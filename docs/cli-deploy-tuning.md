@@ -125,7 +125,7 @@ enable, a stop then a start) is checked against the timeout once, before
 its first half. Once AWS accepted that half, the second half, or putting
 back the first when the second fails, still goes out after the timeout, and
 its waits run on their own bound. Ctrl-C there puts the first half back
-before cdkd stops.
+where it can, or finishes the second, before cdkd stops.
 
 ### Value format
 

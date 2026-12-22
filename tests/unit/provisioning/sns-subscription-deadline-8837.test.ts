@@ -43,7 +43,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { SNSSubscriptionProvider } from '../../../src/provisioning/providers/sns-subscription-provider.js';
-import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { isResourceDeadlineStop, withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 
 const TYPE = 'AWS::SNS::Subscription';
 const TOPIC_ARN = 'arn:aws:sns:us-east-1:123456789012:orders';
@@ -140,7 +140,9 @@ describe('SNS subscription update under --resource-timeout (#8837)', () => {
         { ...BASE, FilterPolicy: { a: ['x'] } }
       )
     );
-    expect(result).toBe('resolved');
+    // The swap runs to its end, then the update stops at the deadline as
+    // every swap does (runSwap).
+    expect(isResourceDeadlineStop(result)).toBe(true);
     expect(setCalls()).toEqual([
       ['FilterPolicy', ''],
       ['FilterPolicyScope', 'MessageBody'],

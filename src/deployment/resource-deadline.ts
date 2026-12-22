@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { startInterruptWatch } from '../provisioning/interrupt-watch.js';
+import { deferInterrupts, startInterruptWatch } from '../provisioning/interrupt-watch.js';
 import { markNotGone } from '../provisioning/not-gone.js';
 import { markNonRetryable } from './retryable-errors/marks.js';
 
@@ -174,7 +174,7 @@ export async function withResourceDeadline<T>(
     // with the stack lock still held. Both are cleared the moment the
     // operation settles, so they never outlive it.
 
-    const outer = deadlineScope.getStore();
+    const outer = activeDeadline();
     const signal =
       outer === undefined ? expiry.signal : AbortSignal.any([expiry.signal, outer.signal]);
     const control: DeadlineControl = {
@@ -247,6 +247,26 @@ interface DeadlineControl {
 const deadlineScope = new AsyncLocalStorage<DeadlineControl>();
 
 /**
+ * A {@link runSwap}'s exemption, flipped by its `accepted()`: from then on the
+ * deadline enclosing the swap (`base`, with every deadline around it) no longer
+ * bounds it. Mutable, so the rest of `first` after the write is exempt too; a
+ * deadline the swap's own work opens still bounds that work.
+ */
+interface SwapExemption {
+  base: DeadlineControl | undefined;
+  exempt: boolean;
+}
+const swapExemption = new AsyncLocalStorage<SwapExemption>();
+
+/** The deadline enclosing the caller, unless an accepted swap exempts it. */
+function activeDeadline(): DeadlineControl | undefined {
+  const control = deadlineScope.getStore();
+  const cell = swapExemption.getStore();
+  if (cell?.exempt === true && control === cell.base) return undefined;
+  return control;
+}
+
+/**
  * Run `fn` outside every deadline enclosing the caller, so a deadline `fn`
  * opens is its own: a readiness wait `--no-wait` deferred (go-to-k/cdkd#6940)
  * runs in the async context of the operation that deferred it, whose deadline
@@ -264,7 +284,7 @@ export function outsideEnclosingDeadlines<T>(fn: () => T): T {
  * runs `fn`.
  */
 export async function whileEnclosingDeadlinesPaused<T>(fn: () => Promise<T>): Promise<T> {
-  const control = deadlineScope.getStore();
+  const control = activeDeadline();
   if (control === undefined) return fn();
   control.pause();
   try {
@@ -281,7 +301,7 @@ export async function whileEnclosingDeadlinesPaused<T>(fn: () => Promise<T>): Pr
  */
 export function enclosingDeadlineExpired(): boolean {
   if (keepGoingScope.getStore() === true) return false;
-  return deadlineScope.getStore()?.expired() ?? false;
+  return activeDeadline()?.expired() ?? false;
 }
 
 /**
@@ -292,7 +312,7 @@ export function enclosingDeadlineExpired(): boolean {
  * outlives it would leave the guard down with nothing left to restore it.
  */
 export function enclosingDeadlineRemainingMs(): number {
-  const control = deadlineScope.getStore();
+  const control = activeDeadline();
   if (control === undefined) return Number.POSITIVE_INFINITY;
   // A cleanup that must finish (`continueAfterDeadline`) is no longer bounded
   // by a deadline that already fired; before it fires, it is.
@@ -323,12 +343,18 @@ export interface DeadlineSwap<T> {
   /** Names the swap in the interrupt error. */
   what: string;
   /**
-   * The first half. It calls `accepted()` once AWS took a change that must not
-   * be left half done (returning counts as accepted); a throw before that
-   * leaves nothing to put back.
+   * The first half: its reads and retries, then its write. It calls
+   * `accepted()` right after AWS took the write that must not be left half
+   * done; until then it is ordinary deadline-bound work, and a throw leaves
+   * nothing to put back. Returning without `accepted()` says it changed
+   * nothing: `second` is then ordinary forward work.
    */
   first: (accepted: () => void) => Promise<T>;
-  /** What makes the change whole: the settle waits, then the second half. */
+  /**
+   * What makes the change whole: the settle waits between the halves, then
+   * the final write. A wait CONFIRMING that final write belongs after the
+   * swap, under the deadline and Ctrl-C.
+   */
   second: (first: T) => Promise<unknown>;
   /**
    * Puts the first half back: after an accepted `first` failed, after `second`
@@ -338,8 +364,8 @@ export interface DeadlineSwap<T> {
   recover?: (error: unknown) => Promise<void>;
   /**
    * The caller still has a step of this change to make (one only it can
-   * decide): the post-swap deadline and Ctrl-C checks are then its own, run
-   * once that step is done.
+   * decide): it runs that step through {@link finishCallerSwap}, or, with
+   * none left, calls {@link finishSwap}, or reports the whole change done.
    */
   callerFinishes?: boolean;
 }
@@ -348,55 +374,103 @@ export interface DeadlineSwap<T> {
  * Run a two-half change (go-to-k/cdkd#8837) so neither the per-resource
  * deadline nor Ctrl-C strands it at its midpoint:
  *
- * - the deadline is checked once, before `first`;
- * - from `first` on, nothing is bounded by the deadline: each wait runs its
- *   own budget ({@link outsideEnclosingDeadlines}), so an accepted first half
- *   always reaches `second`, or `recover` once it failed;
- * - Ctrl-C before `second` runs `recover` instead (or `second`, with no
- *   `recover`: finishing is then the only way back), and Ctrl-C at any point
- *   is rethrown once the swap is whole;
+ * - until `first` calls `accepted()`, the swap is ordinary work: its reads,
+ *   refusals and retries stop at the deadline and on Ctrl-C;
+ * - from `accepted()` on, the deadline enclosing the swap no longer bounds it
+ *   (each wait runs its own cap) and Ctrl-C is deferred
+ *   ({@link deferInterrupts}): `second` runs whole, or `recover` once a half
+ *   failed;
+ * - Ctrl-C seen by then runs `recover` instead of `second` (or `second`, with
+ *   no `recover`: finishing is then the only way back);
  * - the first half's refusal, or the second's, is what propagates;
- * - the deadline is checked again on return, before the caller's next step
- *   (by the caller, once its own last step of the change is done, with
- *   `callerFinishes`).
+ * - once the swap is whole, Ctrl-C and then the deadline are checked before
+ *   the caller's next step (by the caller with `callerFinishes`). A swap run
+ *   inside another swap's `second` or `recover` defers them to that swap.
  */
 export async function runSwap<T>(swap: DeadlineSwap<T>): Promise<T> {
   throwIfDeadlineExpired();
   const watch = startInterruptWatch(swap.what);
   try {
     if (watch.isInterrupted()) throw watch.onInterrupted();
-    const recover = async (error: unknown): Promise<never> => {
-      if (swap.recover !== undefined) await swap.recover(error);
-      throw error;
+    const outer = swapExemption.getStore();
+    const cell: SwapExemption = {
+      base: deadlineScope.getStore(),
+      exempt: outer?.exempt === true && outer.base === deadlineScope.getStore(),
     };
-    const value = await outsideEnclosingDeadlines(async () => {
+    const value = await swapExemption.run(cell, async () => {
       let accepted = false;
+      const recover = async (error: unknown): Promise<never> => {
+        const put = swap.recover;
+        if (put !== undefined) await deferInterrupts(() => put(error));
+        throw error;
+      };
       let first: T;
       try {
         first = await swap.first(() => {
           accepted = true;
+          cell.exempt = true;
         });
       } catch (error) {
         if (!accepted) throw error;
         return recover(error);
       }
+      if (!accepted) {
+        // Nothing changed: the second half is ordinary forward work.
+        if (watch.isInterrupted()) throw watch.onInterrupted();
+        throwIfDeadlineExpired();
+        await swap.second(first);
+        return first;
+      }
       if (watch.isInterrupted() && swap.recover !== undefined) {
         return recover(watch.onInterrupted());
       }
       try {
-        await swap.second(first);
+        await deferInterrupts(() => swap.second(first));
       } catch (error) {
         return recover(error);
       }
       return first;
     });
-    if (swap.callerFinishes === true) return value;
-    if (watch.isInterrupted()) throw watch.onInterrupted();
-    throwIfDeadlineExpired();
+    if (swap.callerFinishes !== true) finishSwap(swap.what);
     return value;
   } finally {
     watch.dispose();
   }
+}
+
+/**
+ * Inside a {@link runSwap}, whether the deadline enclosing the swap has
+ * passed, which the exemption otherwise hides (go-to-k/cdkd#8837): a `second`
+ * that can put the first half back as well as finish it picks the way back
+ * once the operation is out of time. `false` outside a swap.
+ */
+export function swapDeadlinePassed(): boolean {
+  return swapExemption.getStore()?.base?.expired() ?? false;
+}
+
+/**
+ * The last step of a `callerFinishes` swap (go-to-k/cdkd#8837), run as the
+ * swap's second half runs (the deadline enclosing it no longer bounds it,
+ * Ctrl-C deferred), then {@link finishSwap}.
+ */
+export async function finishCallerSwap(what: string, step: () => Promise<void>): Promise<void> {
+  const cell: SwapExemption = { base: deadlineScope.getStore(), exempt: true };
+  await swapExemption.run(cell, () => deferInterrupts(step));
+  finishSwap(what);
+}
+
+/**
+ * The checks after a whole swap (go-to-k/cdkd#8837), before the caller's next
+ * step: Ctrl-C, then the deadline.
+ */
+export function finishSwap(what: string): void {
+  const watch = startInterruptWatch(what);
+  try {
+    if (watch.isInterrupted()) throw watch.onInterrupted();
+  } finally {
+    watch.dispose();
+  }
+  throwIfDeadlineExpired();
 }
 
 /**
@@ -533,7 +607,7 @@ export function deadlineWaiterConfig<
  */
 export function enclosingDeadlineSignal(): AbortSignal | undefined {
   if (keepGoingScope.getStore() === true) return undefined;
-  return deadlineScope.getStore()?.signal;
+  return activeDeadline()?.signal;
 }
 
 /**

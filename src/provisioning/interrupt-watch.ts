@@ -135,6 +135,7 @@
  * `Error` loses `instanceof` under this repo's compile target, which would make
  * {@link isInterruptedWaitError} silently answer `false`.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { pasteableCommand } from '../utils/pasteable-command.js';
 
 export class InterruptedWaitError extends Error {
@@ -319,8 +320,11 @@ function armSharedSigintHandler(): void {
  */
 export function startInterruptWatch(what: string): InterruptWatch {
   armSharedSigintHandler();
-  const state = { interrupted: sigintLatched };
-  liveWatches.add(state);
+  // Inside `deferInterrupts` the watch never fires: the latch stays set for
+  // the first watch after the scope.
+  const deferred = deferredScope.getStore() === true;
+  const state = { interrupted: !deferred && sigintLatched };
+  if (!deferred) liveWatches.add(state);
   let disposed = false;
   return {
     isInterrupted: () => state.interrupted,
@@ -331,6 +335,20 @@ export function startInterruptWatch(what: string): InterruptWatch {
       liveWatches.delete(state);
     },
   };
+}
+
+const deferredScope = new AsyncLocalStorage<true>();
+
+/**
+ * Run `fn` with Ctrl-C deferred (go-to-k/cdkd#8837): every watch started
+ * inside answers not-interrupted, so a change AWS already took runs to its end
+ * (each wait still under its own cap), and the latch, which this leaves alone,
+ * reaches the first watch after. Only `runSwap`'s second half and recovery
+ * call it; a fence refuses any other caller. A second Ctrl-C reaches the
+ * handler as before.
+ */
+export function deferInterrupts<T>(fn: () => T): T {
+  return deferredScope.run(true, fn);
 }
 
 /**

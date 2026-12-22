@@ -94,6 +94,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
 });
 
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import {
   DynamoDBGlobalTableProvider,
   replicaSettingsRefusal,
@@ -988,6 +989,45 @@ describe('DynamoDB GlobalTable replica settings writes (go-to-k/cdkd#5365)', () 
       (target: string, error: () => Error) =>
       (name: string): Error | undefined =>
         name === target ? error() : undefined;
+
+    // go-to-k/cdkd#8837 (X6-10): the replica streams nowhere between the
+    // disable and the enable, so once the disable went out the enable follows
+    // past the deadline.
+    it('enables the new stream past the deadline once the old one was disabled', async () => {
+      vi.useFakeTimers();
+      try {
+        setLive({}, { kinesis: [REMOTE_KS] });
+        const answer = regionalSend.getMockImplementation()!;
+        regionalSend.mockImplementation(async (cmd: unknown) =>
+          cmd instanceof DisableKinesisStreamingDestinationCommand
+            ? new Promise((resolve) => setTimeout(() => resolve(answer(cmd)), 5_000))
+            : answer(cmd)
+        );
+        let inner!: Promise<unknown>;
+        const outer = withResourceDeadline(
+          () => {
+            inner = provider.update(
+              'T',
+              TABLE,
+              RESOURCE_TYPE,
+              base({}, { KinesisStreamSpecification: { StreamArn: REMOTE_KS2 } }),
+              base({}, { KinesisStreamSpecification: { StreamArn: REMOTE_KS } })
+            );
+            return inner;
+          },
+          { warnAfterMs: 1, timeoutMs: 1_000, onTimeout: () => new Error('deadline fired') }
+        );
+        const settled = Promise.allSettled([outer, inner]);
+        await vi.advanceTimersByTimeAsync(3_600_000);
+        await settled;
+        expect(sent(regionalSend, DisableKinesisStreamingDestinationCommand)).toHaveLength(1);
+        expect(sent(regionalSend, EnableKinesisStreamingDestinationCommand).map((c) => c["StreamArn"])).toEqual([
+          REMOTE_KS2,
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
 
     it('takes a refused Kinesis disable whose destination is already off', async () => {
       setLive({}, { kinesis: [] }, {

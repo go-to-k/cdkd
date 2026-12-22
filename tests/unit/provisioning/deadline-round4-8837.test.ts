@@ -228,7 +228,9 @@ describe('IAM policy case-only rename with two recorded spellings under --resour
         'P',
         'CasePol',
         'AWS::IAM::Policy',
-        { PolicyName: 'casepol', PolicyDocument: doc('s3:PutObject'), Roles: ['r'] },
+        // The same document: a respelling alone finishes forward (a changed
+        // document is put back past the deadline, round 6's X6-6).
+        { PolicyName: 'casepol', PolicyDocument: doc('s3:GetObject'), Roles: ['r'] },
         { PolicyName: 'CASEPOL', PolicyDocument: doc('s3:GetObject'), Roles: ['r'] }
       )
     );

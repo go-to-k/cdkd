@@ -1,0 +1,650 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+
+// go-to-k/cdkd#8837 round 6: a swap is exempt from the deadline only once its
+// first write was accepted, its waits after the final write run outside it,
+// and what it puts back is exactly what it took off. Each case runs the real
+// function, under a real `withResourceDeadline` where the deadline is the
+// subject.
+
+const { ccSend, ec2Send, iamSend, providerLogger } = vi.hoisted(() => ({
+  ccSend: vi.fn(),
+  ec2Send: vi.fn(),
+  iamSend: vi.fn(),
+  providerLogger: {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: vi.fn(),
+  },
+}));
+
+vi.mock('../../../src/utils/aws-clients.js', () => {
+  const config = { region: () => Promise.resolve('us-east-1') };
+  return {
+    getAwsClients: () => ({
+      cloudControl: { send: ccSend, config },
+      ec2: { send: ec2Send, config },
+      iam: { send: iamSend, config },
+    }),
+  };
+});
+
+vi.mock('../../../src/utils/logger.js', () => ({
+  getLogger: () => ({ ...providerLogger, child: () => providerLogger }),
+}));
+
+import {
+  CreateResourceCommand,
+  DeleteResourceCommand,
+  GetResourceCommand,
+  GetResourceRequestStatusCommand,
+} from '@aws-sdk/client-cloudcontrol';
+import {
+  AttachVpnGatewayCommand,
+  DescribeVpnGatewaysCommand,
+  DetachVpnGatewayCommand,
+} from '@aws-sdk/client-ec2';
+import {
+  DeregisterTargetsCommand,
+  ElasticLoadBalancingV2Client,
+  RegisterTargetsCommand,
+} from '@aws-sdk/client-elastic-load-balancing-v2';
+import {
+  GetTriggerCommand,
+  StartTriggerCommand,
+  StopTriggerCommand,
+  UpdateTriggerCommand,
+} from '@aws-sdk/client-glue';
+import {
+  AddRoleToInstanceProfileCommand,
+  NoSuchEntityException,
+  RemoveRoleFromInstanceProfileCommand,
+} from '@aws-sdk/client-iam';
+import {
+  AttachTrafficSourcesCommand,
+  DetachLoadBalancerTargetGroupsCommand,
+} from '@aws-sdk/client-auto-scaling';
+import {
+  DescribeStreamSummaryCommand,
+  StartStreamEncryptionCommand,
+  StopStreamEncryptionCommand,
+} from '@aws-sdk/client-kinesis';
+import { ChangeResourceRecordSetsCommand } from '@aws-sdk/client-route-53';
+import {
+  DBProxyTargetNotFoundFault,
+  DeregisterDBProxyTargetsCommand,
+  DescribeDBProxyTargetsCommand,
+  RDSClient,
+  RegisterDBProxyTargetsCommand,
+} from '@aws-sdk/client-rds';
+import type {
+  ClassicElbAttachments,
+  ClassicElbDetachInput,
+  ClassicElbPolicyClient,
+} from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import { runUpdateSteps } from '../../../src/provisioning/cloud-control/update-steps.js';
+import { markWaitAbandoned } from '../../../src/provisioning/wait-abandoned.js';
+import { switchLakeFormationOffServiceLinkedRole } from '../../../src/provisioning/cloud-control/lakeformation-role-switch.js';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
+import { ASGProvider } from '../../../src/provisioning/providers/asg-provider.js';
+import { IAMInstanceProfileProvider } from '../../../src/provisioning/providers/iam-instance-profile-provider.js';
+import { Route53Provider } from '../../../src/provisioning/providers/route53-provider.js';
+import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
+import { GlueTriggerProvider } from '../../../src/provisioning/providers/glue-provider.js';
+import { putRespelledInlinePolicy } from '../../../src/provisioning/providers/iam-policy/respell.js';
+import { KinesisStreamProvider } from '../../../src/provisioning/providers/kinesis-provider.js';
+import { RDSDBProxyTargetGroupProvider } from '../../../src/provisioning/providers/rds-dbproxy-targetgroup-provider.js';
+import {
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+} from '../../../src/provisioning/interrupt-watch.js';
+import {
+  isResourceDeadlineStop,
+  ResourceDeadlineStoppedError,
+  withResourceDeadline,
+} from '../../../src/deployment/resource-deadline.js';
+
+/** Run `work` under a deadline of `timeoutMs`, advancing fake time to the end. */
+async function underDeadline<T>(
+  timeoutMs: number,
+  work: () => Promise<T>
+): Promise<{ inner: Promise<T>; outer: Promise<T> }> {
+  let inner!: Promise<T>;
+  const outer = withResourceDeadline(
+    () => {
+      inner = work();
+      return inner;
+    },
+    { warnAfterMs: 1, timeoutMs, onTimeout: () => new Error('deadline fired') }
+  );
+  const settled = Promise.allSettled([outer, inner]);
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  await settled;
+  return { inner, outer };
+}
+
+/** Run `work` with no deadline, advancing fake time to the end. */
+async function unbounded<T>(work: () => Promise<T>): Promise<unknown> {
+  const result = caught(work());
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  return result;
+}
+
+const later = <T>(ms: number, value: () => T): Promise<T> =>
+  new Promise((resolve, reject) =>
+    setTimeout(() => {
+      try {
+        resolve(value());
+      } catch (error) {
+        reject(error as Error);
+      }
+    }, ms)
+  );
+
+const caught = (p: Promise<unknown>): Promise<unknown> =>
+  p.then(
+    () => 'resolved',
+    (e: unknown) => e
+  );
+
+const sent = (
+  mock: { mock: { calls: unknown[][] } },
+  ctor: abstract new (...args: never[]) => object
+) =>
+  mock.mock.calls
+    .map((c) => c[0] as { input: Record<string, unknown> })
+    .filter((c) => c instanceof ctor);
+
+/** An AWS refusal shaped as the SDK throws it. */
+const refusal = (name: string, message: string): Error =>
+  Object.assign(new Error(message), { name });
+
+beforeEach(() => {
+  providerLogger.child.mockReturnValue(providerLogger);
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** Ctrl-C is delivered through the shared interrupt watch, owned by the command. */
+function commandOwnsInterrupts(): void {
+  beforeEach(() => {
+    disarmInterruptWatchForTests();
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+  });
+  afterEach(() => {
+    disarmInterruptWatchForTests();
+    delete interruptWatchTestSeam.commandOwnsInterrupts;
+  });
+}
+
+
+describe('IAM inline policy respelling past the deadline (X6-6, X6-13)', () => {
+  const OLD_DOC = { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 's3:GetObject', Resource: '*' }] };
+  const NEW_DOC = JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 's3:*', Resource: '*' }] });
+  const respell = (calls: string[], over: { newDocument?: string; put?: (n: string, d: string) => Promise<unknown> } = {}) =>
+    putRespelledInlinePolicy({
+      what: 'respell',
+      oldNames: ['readpolicy'],
+      newName: 'ReadPolicy',
+      newDocument: over.newDocument ?? NEW_DOC,
+      oldDocument: OLD_DOC,
+      remove: async (name) => {
+        await later(5_000, () => undefined);
+        calls.push(`remove ${name}`);
+      },
+      put:
+        over.put ??
+        (async (name, document) => {
+          calls.push(`put ${name} ${document === NEW_DOC ? 'new' : document === JSON.stringify(OLD_DOC) ? 'old' : 'other'}`);
+        }),
+      debug: () => undefined,
+      warn: (message) => calls.push(`warn ${message}`),
+      v: (value) => value,
+    });
+
+  it('puts the old spelling and document back when the new document grants something else', async () => {
+    const calls: string[] = [];
+    const { inner } = await underDeadline(1_000, () => respell(calls));
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(calls.slice(0, 2)).toEqual(['remove readpolicy', 'put readpolicy old']);
+    expect(calls[2]).toMatch(/^warn The resource timeout passed/);
+  });
+
+  it('finishes the respelling when the document is unchanged', async () => {
+    const calls: string[] = [];
+    const same = JSON.stringify(OLD_DOC);
+    const { inner } = await underDeadline(1_000, () => respell(calls, { newDocument: same }));
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(calls).toEqual(['remove readpolicy', 'put ReadPolicy old']);
+  });
+
+  it('puts the new document under the new spelling before the deadline', async () => {
+    const calls: string[] = [];
+    await unbounded(() => respell(calls));
+    expect(calls).toEqual(['remove readpolicy', 'put ReadPolicy new']);
+  });
+
+  it('puts the old spelling back when the put fails, and keeps its refusal', async () => {
+    const calls: string[] = [];
+    const refused = refusal('MalformedPolicyDocument', 'bad');
+    const error = await unbounded(() =>
+      respell(calls, {
+        put: async (name, document) => {
+          if (document === NEW_DOC) throw refused;
+          calls.push(`put ${name} old`);
+        },
+      })
+    );
+    expect(error).toBe(refused);
+    expect(calls).toEqual(['remove readpolicy', 'put readpolicy old']);
+  });
+
+  it('treats an old spelling already gone as nothing taken off: the put stays deadline-bound', async () => {
+    const calls: string[] = [];
+    const { inner } = await underDeadline(1_000, () =>
+      putRespelledInlinePolicy({
+        what: 'respell',
+        oldNames: ['readpolicy'],
+        newName: 'ReadPolicy',
+        newDocument: NEW_DOC,
+        oldDocument: OLD_DOC,
+        remove: async () => {
+          await later(5_000, () => undefined);
+          throw new NoSuchEntityException({ message: 'gone', $metadata: {} });
+        },
+        put: async (name) => {
+          calls.push(`put ${name}`);
+        },
+        debug: () => undefined,
+        warn: () => undefined,
+        v: (value) => value,
+      })
+    );
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('Kinesis key change whose new key is refused (S6-2, X6-15)', () => {
+  const props = (keyId: string) => ({
+    ShardCount: 1,
+    RetentionPeriodHours: 24,
+    StreamEncryption: { EncryptionType: 'KMS', KeyId: keyId },
+  });
+
+  it('starts the old key again and keeps the refusal', async () => {
+    const refused = refusal('KMSAccessDeniedException', 'key-b denied');
+    const send = vi.fn(async (cmd: unknown) => {
+      if (cmd instanceof DescribeStreamSummaryCommand) {
+        return { StreamDescriptionSummary: { StreamStatus: 'ACTIVE', StreamARN: 'arn:stream' } };
+      }
+      if (cmd instanceof StartStreamEncryptionCommand && cmd.input.KeyId === 'key-b') throw refused;
+      return {};
+    });
+    const provider = new KinesisStreamProvider();
+    (provider as unknown as Record<string, unknown>)['client'] = {
+      send,
+      config: { region: () => Promise.resolve('us-east-1') },
+    };
+    const error = await unbounded(() =>
+      provider.update('Stream', 'stream', 'AWS::Kinesis::Stream', props('key-b'), props('key-a'))
+    );
+    expect(String((error as Error).message)).toContain('key-b denied');
+    expect(sent(send, StopStreamEncryptionCommand)).toHaveLength(1);
+    expect(sent(send, StartStreamEncryptionCommand).map((c) => c.input['KeyId'])).toEqual(['key-b', 'key-a']);
+  });
+});
+
+describe('QUIC target swap past the deadline (X6-8)', () => {
+  it('re-registers only the targets it deregistered; a plain addition stays deadline-bound', async () => {
+    const send = vi
+      .spyOn(ElasticLoadBalancingV2Client.prototype, 'send')
+      .mockImplementation(async (cmd: unknown) =>
+        cmd instanceof DeregisterTargetsCommand ? later(5_000, () => ({})) : {}
+      );
+    const props = (quic: string, extra: boolean) => ({
+      Protocol: 'QUIC',
+      Port: 443,
+      VpcId: 'vpc-1',
+      TargetType: 'instance',
+      Targets: [
+        { Id: 'i-1', Port: 443, QuicServerId: quic },
+        ...(extra ? [{ Id: 'i-2', Port: 443, QuicServerId: '0x1111111111111111' }] : []),
+      ],
+    });
+    const { inner } = await underDeadline(1_000, () =>
+      new ELBv2Provider().update(
+        'Tg',
+        'arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/t/1',
+        'AWS::ElasticLoadBalancingV2::TargetGroup',
+        props('0xfedcba9876543210', true),
+        props('0x0123456789abcdef', false)
+      )
+    );
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(sent(send, RegisterTargetsCommand).map((c) => c.input['Targets'])).toEqual([
+      [{ Id: 'i-1', Port: 443, QuicServerId: '0xfedcba9876543210' }],
+    ]);
+  });
+});
+
+describe('Glue trigger update waits out DEACTIVATING (X5-9, C6-4)', () => {
+  const update = (send: ReturnType<typeof vi.fn>) => {
+    const provider = new GlueTriggerProvider();
+    (provider as unknown as Record<string, unknown>)['getClient'] = () => ({ send });
+    const props = { Type: 'SCHEDULED', Schedule: 'cron(0 1 * * ? *)', Actions: [{ JobName: 'j' }] };
+    return provider.update('Trigger', 'trig', 'AWS::Glue::Trigger', props, {
+      ...props,
+      Schedule: 'cron(0 2 * * ? *)',
+    });
+  };
+
+  it('updates and starts the trigger only once it reads DEACTIVATED', async () => {
+    const states = ['ACTIVATED', 'DEACTIVATING', 'DEACTIVATING', 'DEACTIVATED'];
+    const send = vi.fn(async (cmd: unknown) =>
+      cmd instanceof GetTriggerCommand ? { Trigger: { State: states.shift() ?? 'DEACTIVATED' } } : {}
+    );
+    expect(await unbounded(() => update(send))).toBe('resolved');
+    const order = send.mock.calls.map(([c]) => (c as object).constructor.name);
+    expect(order.filter((n) => n !== 'GetTriggerCommand')).toEqual([
+      'StopTriggerCommand',
+      'UpdateTriggerCommand',
+      'StartTriggerCommand',
+    ]);
+    expect(order.lastIndexOf('GetTriggerCommand')).toBeLessThan(order.indexOf('UpdateTriggerCommand'));
+  });
+
+  it('sends no update to a trigger that never settles, and fails', async () => {
+    let reads = 0;
+    const send = vi.fn(async (cmd: unknown) =>
+      cmd instanceof GetTriggerCommand ? { Trigger: { State: reads++ === 0 ? 'ACTIVATED' : 'DEACTIVATING' } } : {}
+    );
+    const error = await unbounded(() => update(send));
+    expect(error).toBeInstanceOf(Error);
+    expect(sent(send, StopTriggerCommand)).toHaveLength(1);
+    expect(sent(send, UpdateTriggerCommand)).toHaveLength(0);
+    // Re-activation also needs the settled state, so none is sent either.
+    expect(sent(send, StartTriggerCommand)).toHaveLength(0);
+  });
+
+  it('propagates a refused StopTrigger, updating nothing', async () => {
+    const refused = refusal('ConcurrentModificationException', 'busy');
+    const send = vi.fn(async (cmd: unknown) => {
+      if (cmd instanceof GetTriggerCommand) return { Trigger: { State: 'ACTIVATED' } };
+      if (cmd instanceof StopTriggerCommand) throw refused;
+      return {};
+    });
+    const error = await unbounded(() => update(send));
+    expect(String((error as Error).message)).toContain('busy');
+    expect(sent(send, UpdateTriggerCommand)).toHaveLength(0);
+  });
+});
+
+describe('DB proxy target change (X6-9)', () => {
+  const ARN = 'arn:aws:rds:us-east-1:111111111111:target-group:prx-tg-1';
+
+  it('a deregister answered not-found past the deadline took nothing off: the register is not sent', async () => {
+    const send = vi.spyOn(RDSClient.prototype, 'send').mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof DeregisterDBProxyTargetsCommand) {
+        return later(5_000, () => {
+          throw new DBProxyTargetNotFoundFault({ message: 'gone', $metadata: {} });
+        });
+      }
+      return {};
+    });
+    const { inner } = await underDeadline(1_000, () =>
+      new RDSDBProxyTargetGroupProvider().update(
+        'TG',
+        ARN,
+        'AWS::RDS::DBProxyTargetGroup',
+        { DBProxyName: 'Proxy', TargetGroupName: 'default', DBClusterIdentifiers: ['c2'] },
+        { DBProxyName: 'Proxy', TargetGroupName: 'default', DBClusterIdentifiers: ['c1'] }
+      )
+    );
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(sent(send, RegisterDBProxyTargetsCommand)).toHaveLength(0);
+  });
+
+  it('a target list that never stops paging ends as unreadable', async () => {
+    const send = vi.spyOn(RDSClient.prototype, 'send').mockImplementation(async (cmd: unknown) =>
+      cmd instanceof DescribeDBProxyTargetsCommand ? { Targets: [], Marker: 'same' } : {}
+    );
+    const error = await unbounded(() =>
+      new RDSDBProxyTargetGroupProvider().update(
+        'TG',
+        ARN,
+        'AWS::RDS::DBProxyTargetGroup',
+        { DBProxyName: 'Proxy', TargetGroupName: 'default', DBClusterIdentifiers: ['c1', 'c2'] },
+        { DBProxyName: 'Proxy', TargetGroupName: 'default', DBClusterIdentifiers: ['c1'] }
+      )
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(sent(send, DescribeDBProxyTargetsCommand).length).toBeLessThanOrEqual(2);
+  });
+});
+
+describe('Lake Formation deregister that failed (X6-12)', () => {
+  const ARN = 'arn:aws:s3:::bucket';
+  const SLR =
+    'arn:aws:iam::123456789012:role/aws-service-role/lakeformation.amazonaws.com/AWSServiceRoleForLakeFormationDataAccess';
+
+  it('registers nothing back over a location still registered, and keeps the refusal', async () => {
+    ccSend.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof GetResourceCommand) {
+        return { ResourceDescription: { Properties: JSON.stringify({ ResourceArn: ARN, RoleArn: SLR }) } };
+      }
+      if (cmd instanceof DeleteResourceCommand) return { ProgressEvent: { RequestToken: 'del' } };
+      if (cmd instanceof GetResourceRequestStatusCommand) {
+        return {
+          ProgressEvent: { OperationStatus: 'FAILED', ErrorCode: 'InvalidRequest', StatusMessage: 'deregister refused' },
+        };
+      }
+      return {};
+    });
+    const error = (await unbounded(() =>
+      switchLakeFormationOffServiceLinkedRole(new CloudControlProvider(), {
+        logicalId: 'Lf',
+        physicalId: ARN,
+        resourceType: 'AWS::LakeFormation::Resource',
+        properties: { ResourceArn: ARN, UseServiceLinkedRole: false, RoleArn: 'arn:aws:iam::123456789012:role/own' },
+        previousProperties: { ResourceArn: ARN, UseServiceLinkedRole: true },
+        log: providerLogger,
+      })
+    )) as Error;
+    expect(error.message).toContain('deregister refused');
+    expect(sent(ccSend, CreateResourceCommand)).toHaveLength(0);
+  });
+});
+
+describe('VPN gateway swap whose detach is answered past the deadline (X6-5)', () => {
+  it('finishes the swap and returns the new attachment id', async () => {
+    const attached: Record<string, string> = { 'vgw-old': 'attached', 'vgw-new': 'detached' };
+    ec2Send.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof DetachVpnGatewayCommand) {
+        return later(5_000, () => {
+          attached[cmd.input.VpnGatewayId!] = 'detached';
+          return {};
+        });
+      }
+      if (cmd instanceof AttachVpnGatewayCommand) attached[cmd.input.VpnGatewayId!] = 'attached';
+      if (cmd instanceof DescribeVpnGatewaysCommand) {
+        const id = cmd.input.VpnGatewayIds![0]!;
+        return { VpnGateways: [{ VpnGatewayId: id, VpcAttachments: [{ VpcId: 'vpc-1', State: attached[id] }] }] };
+      }
+      return {};
+    });
+    const { inner } = await underDeadline(1_000, () =>
+      new EC2Provider().updateVpcGatewayAttachment(
+        'Attach',
+        'vgw-old|vpc-1',
+        'AWS::EC2::VPCGatewayAttachment',
+        { VpcId: 'vpc-1', VpnGatewayId: 'vgw-new' },
+        { VpcId: 'vpc-1', VpnGatewayId: 'vgw-old' }
+      )
+    );
+    // The whole swap landed: the record must name the new gateway.
+    expect(await inner).toMatchObject({ physicalId: expect.stringContaining('vgw-new') });
+    expect(attached).toEqual({ 'vgw-old': 'detached', 'vgw-new': 'attached' });
+  });
+});
+
+describe('Classic ELB update refused after the detach (X4-3)', () => {
+  const proxy = (ports: string[]) => ({
+    PolicyName: 'pp',
+    PolicyType: 'ProxyProtocolPolicyType',
+    Attributes: [{ Name: 'ProxyProtocol', Value: 'true' }],
+    InstancePorts: ports,
+  });
+  const http = [{ LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP', PolicyNames: [] }];
+  const PROVIDER = { cloudControlClient: { config: { region: async () => 'us-east-1' } } } as unknown as CloudControlProvider;
+  const steps = (send: () => Promise<undefined>, calls: string[], warn = vi.fn(), failSet = false, slowRead = false) => {
+    const live: ClassicElbAttachments = {
+      backend: new Map([['80', ['pp']]]),
+      listener: new Map([['80', []]]),
+      stickiness: new Set(),
+    };
+    let sets = 0;
+    const client: ClassicElbPolicyClient = {
+      describe: async () => {
+        if (slowRead) await later(5_000, () => undefined);
+        calls.push('describe');
+        return live;
+      },
+      setBackend: async (_n, port, names) => {
+        calls.push(`setBackend ${port} [${names.join(',')}]`);
+        if (failSet && ++sets > 1) throw new Error('policy gone');
+      },
+      setListener: async (_n, port, names) => {
+        calls.push(`setListener ${port} [${names.join(',')}]`);
+      },
+      deletePolicy: async (_n, name) => {
+        calls.push(`delete ${name}`);
+      },
+      referencePolicyAttributes: async () => undefined,
+      destroy: () => undefined,
+    };
+    return runUpdateSteps(
+      PROVIDER,
+      {
+        logicalId: 'Lb',
+        physicalId: 'lb',
+        resourceType: 'AWS::ElasticLoadBalancing::LoadBalancer',
+        properties: { Policies: [proxy([])], Listeners: http },
+        previousProperties: { Policies: [proxy(['80'])], Listeners: http },
+        log: { debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() } as unknown as ClassicElbDetachInput['log'],
+      },
+      send,
+      async () => client
+    );
+  };
+
+  it('puts the detached policies back and keeps the refusal', async () => {
+    const calls: string[] = [];
+    const refused = refusal('InvalidRequest', 'handler refused');
+    const error = await unbounded(() => steps(async () => Promise.reject(refused), calls));
+    expect(error).toBe(refused);
+    expect(calls).toEqual(['describe', 'setBackend 80 []', 'setBackend 80 [pp]']);
+  });
+
+  it('keeps the refusal, warning, when the put-back fails too', async () => {
+    const calls: string[] = [];
+    const warn = vi.fn();
+    const refused = refusal('InvalidRequest', 'handler refused');
+    const error = await unbounded(() => steps(async () => Promise.reject(refused), calls, warn, true));
+    expect(error).toBe(refused);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('putting back the detached Classic ELB policies failed too'));
+  });
+
+  it('puts nothing back over an update cdkd lost sight of', async () => {
+    const calls: string[] = [];
+    const lost = markWaitAbandoned(new Error('lost sight of the update'));
+    const error = await unbounded(() => steps(async () => Promise.reject(lost), calls));
+    expect(error).toBe(lost);
+    expect(calls).toEqual(['describe', 'setBackend 80 []']);
+  });
+
+  it('a stop at the deadline during the preflight read detaches nothing', async () => {
+    const calls: string[] = [];
+    const send = vi.fn(async () => undefined);
+    const { inner } = await underDeadline(1_000, () => steps(send, calls, vi.fn(), false, true));
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(calls).toEqual(['describe']);
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('AutoScalingGroup target group moved to TrafficSources (X6-7)', () => {
+  it('attaches it as a traffic source past the deadline once its detach went out', async () => {
+    const send = vi.fn(async (cmd: unknown) =>
+      cmd instanceof DetachLoadBalancerTargetGroupsCommand ? later(5_000, () => ({})) : {}
+    );
+    const provider = new ASGProvider();
+    const loose = provider as unknown as Record<string, unknown>;
+    loose['getClient'] = () => ({ send });
+    loose['waitForTargetGroupArnsConvergence'] = async () => undefined;
+    const { inner } = await underDeadline(1_000, () =>
+      provider.applyTrafficListsDiff(
+        'asg',
+        { LoadBalancerNames: [], TargetGroupARNs: [], TrafficSources: [{ Identifier: 'tg-1', Type: 'elbv2' }] },
+        { LoadBalancerNames: [], TargetGroupARNs: ['tg-1'], TrafficSources: [] }
+      )
+    );
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(sent(send, AttachTrafficSourcesCommand).map((c) => c.input['TrafficSources'])).toEqual([
+      [{ Identifier: 'tg-1', Type: 'elbv2' }],
+    ]);
+  });
+});
+
+describe('IAM instance profile role change (X6-11)', () => {
+  it('adds the new role past the deadline once the old one was removed', async () => {
+    iamSend.mockImplementation(async (cmd: unknown) =>
+      cmd instanceof RemoveRoleFromInstanceProfileCommand ? later(5_000, () => ({})) : {}
+    );
+    const { inner } = await underDeadline(1_000, () =>
+      new IAMInstanceProfileProvider().update(
+        'Profile',
+        'profile',
+        'AWS::IAM::InstanceProfile',
+        { Roles: ['new-role'] },
+        { Roles: ['old-role'] }
+      )
+    );
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(sent(iamSend, AddRoleToInstanceProfileCommand).map((c) => c.input['RoleName'])).toEqual(['new-role']);
+  });
+});
+
+describe('Route 53 record set group delete whose zone wait stops at the deadline (X6-14)', () => {
+  it('reports the mutation refusal it was waiting out, not the stop', async () => {
+    const refused = refusal('InvalidChangeBatch', 'HostedZone Z1 is marked disabled for mutation');
+    const send = vi.fn(async (_cmd: unknown) => {
+      throw refused;
+    });
+    const p = new Route53Provider();
+    const loose = p as unknown as Record<string, unknown>;
+    loose['getClient'] = () => ({ send, config: { region: async () => 'us-east-1' } });
+    loose['findLiveRecordSet'] = async () => undefined;
+    // The waiter itself stops at the deadline.
+    loose['waitForAcceleratedRecoveryMutable'] = () =>
+      later(5_000, () => {
+        throw new ResourceDeadlineStoppedError();
+      });
+    const { inner } = await underDeadline(1_000, () =>
+      p.deleteRecordSetGroup('Group', 'Z1|group', 'AWS::Route53::RecordSetGroup', {
+        HostedZoneId: 'Z1',
+        RecordSets: [{ Name: 'www.example.com.', Type: 'A', TTL: '300', ResourceRecords: ['192.0.2.1'] }],
+      })
+    );
+    const error = (await caught(inner)) as Error;
+    expect(error.message).toContain('is marked disabled for mutation');
+    expect(sent(send, ChangeResourceRecordSetsCommand)).toHaveLength(1);
+  });
+});

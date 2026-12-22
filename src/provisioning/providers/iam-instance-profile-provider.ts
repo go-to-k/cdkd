@@ -72,6 +72,7 @@ import {
 } from '../own-write-removals.js';
 import {
   continueAfterDeadline,
+  runSwap,
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
 
@@ -516,55 +517,54 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
         removed: roles.removed,
         warn: (message) => log.warn(message),
       });
-      // Remove old roles that are no longer in the list
-      for (const roleName of roles.removed) {
-        throwIfDeadlineExpired();
-        if (skipRemoval(roleName)) continue;
-        try {
-          await this.iamClient.send(
-            new RemoveRoleFromInstanceProfileCommand({
-              InstanceProfileName: physicalId,
-              RoleName: roleName,
-            })
-          );
-          log.debug(`Removed role ${v(roleName)} from instance profile ${v(physicalId)}`);
-        } catch (error) {
-          if (!(error instanceof NoSuchEntityException)) {
-            throw error;
+      // go-to-k/cdkd#8837: one role per profile, so a change leaves none
+      // between removal and add: once a removal went out, the adds finish.
+      await runSwap({
+        what: `IAM instance profile ${logicalId} role change`,
+        first: async (accepted) => {
+          for (const roleName of roles.removed) {
+            if (skipRemoval(roleName)) continue;
+            try {
+              await this.iamClient.send(
+                new RemoveRoleFromInstanceProfileCommand({
+                  InstanceProfileName: physicalId,
+                  RoleName: roleName,
+                })
+              );
+              accepted();
+              log.debug(`Removed role ${v(roleName)} from instance profile ${v(physicalId)}`);
+            } catch (error) {
+              if (!(error instanceof NoSuchEntityException)) throw error;
+              log.debug(
+                `Role ${v(roleName)} already removed from instance profile ${v(physicalId)}`
+              );
+            }
+            // go-to-k/cdkd#6609: the capture waits for it (`own-write-removals.ts`).
+            recordOwnWriteRemoval(INSTANCE_PROFILE_TYPE, physicalId, 'Roles', roleName);
           }
-          log.debug(`Role ${v(roleName)} already removed from instance profile ${v(physicalId)}`);
-        }
-        // go-to-k/cdkd#6609: noted so the capture right after waits for it
-        // to be gone (`own-write-removals.ts`).
-        recordOwnWriteRemoval(INSTANCE_PROFILE_TYPE, physicalId, 'Roles', roleName);
-      }
-
-      // Add new roles that were not previously attached
-      for (const roleName of roles.added) {
-        throwIfDeadlineExpired();
-        try {
-          await this.iamClient.send(
-            new AddRoleToInstanceProfileCommand({
-              InstanceProfileName: physicalId,
-              RoleName: roleName,
-            })
-          );
-        } catch (error) {
-          // Idempotent (go-to-k/cdkd#4461): a profile already holding THIS
-          // role is the outcome asked for. A failed deploy keeps a re-attach
-          // record without the role even when its add landed, and IAM
-          // refuses a second role with `LimitExceeded`, so every later
-          // deploy would fail. Any other holder still fails loudly.
-          if (!(await this.holdsRole(physicalId, roleName, error))) throw error;
-          log.debug(`Instance profile ${v(physicalId)} already holds role ${v(roleName)}`);
-          continue;
-        }
-        log.debug(`Added role ${v(roleName)} to instance profile ${v(physicalId)}`);
-      }
+        },
+        second: async () => {
+          for (const roleName of roles.added) {
+            try {
+              await this.iamClient.send(
+                new AddRoleToInstanceProfileCommand({
+                  InstanceProfileName: physicalId,
+                  RoleName: roleName,
+                })
+              );
+              log.debug(`Added role ${v(roleName)} to instance profile ${v(physicalId)}`);
+            } catch (error) {
+              // Idempotent (go-to-k/cdkd#4461): THIS role held is the outcome
+              // asked for (a failed deploy's add may have landed); else loud.
+              if (!(await this.holdsRole(physicalId, roleName, error))) throw error;
+              log.debug(`Instance profile ${v(physicalId)} already holds role ${v(roleName)}`);
+            }
+          }
+        },
+      });
 
       log.debug(`Successfully updated IAM instance profile ${logicalId}`);
-
-      // Get updated instance profile info for attributes (unchanged by a role write)
+      // Attributes: a role write changes none of them.
       const getResponse =
         ownRead ??
         (await this.iamClient.send(

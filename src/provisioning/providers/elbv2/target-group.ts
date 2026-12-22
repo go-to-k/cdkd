@@ -521,29 +521,33 @@ export async function updateTargetGroup(
     if (targetsToRegister.length > 0) {
       await this.waitForLambdaTargetsActive(logicalId, properties['TargetType'], targetsToRegister);
     }
-    const register = async (): Promise<void> => {
-      if (targetsToRegister.length === 0) return;
+    const register = async (targets: TargetDescription[]): Promise<void> => {
+      if (targets.length === 0) return;
       await this.getClient().send(
         new RegisterTargetsCommand({
           TargetGroupArn: physicalId,
-          Targets: targetsToRegister,
+          Targets: targets,
         })
       );
-      this.logger.debug(`Registered ${targetsToRegister.length} target(s) for ${logicalId}`);
+      this.logger.debug(`Registered ${targets.length} target(s) for ${logicalId}`);
     };
     if (deregisterFirst.length === 0) {
       throwIfDeadlineExpired();
-      await register();
+      await register(targetsToRegister);
     } else {
-      // go-to-k/cdkd#8837: the early deregister and the register that
-      // follows it run as one swap; a failed register puts the targets back.
+      // go-to-k/cdkd#8837: the early deregister and the register of the same
+      // targets under their new QuicServerId run as one swap; a failed
+      // register puts the targets back. The other new targets are ordinary
+      // forward work after it.
+      const swappedBaseKeys = new Set(deregisterFirst.map(baseKey));
+      const reRegistered = targetsToRegister.filter((t) => swappedBaseKeys.has(baseKey(t)));
       await runSwap({
         what: `TargetGroup ${logicalId} QuicServerId change`,
         first: async (accepted) => {
           await sendDeregister(deregisterFirst);
           accepted();
         },
-        second: register,
+        second: () => register(reRegistered),
         recover: async (registerError) => {
           try {
             await this.getClient().send(
@@ -561,6 +565,7 @@ export async function updateTargetGroup(
           }
         },
       });
+      await register(targetsToRegister.filter((t) => !swappedBaseKeys.has(baseKey(t))));
     }
     await sendDeregister(deregisterAfter);
 

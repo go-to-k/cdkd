@@ -154,8 +154,10 @@ export async function applyKinesisStreamingDestination(
     this.logger.debug(
       maskSecrets(`Enabled Kinesis streaming destination ${newArn} on DynamoDB table ${tableName}`)
     );
-    // go-to-k/cdkd#7132: the enable answers ENABLING, and CloudFormation
-    // completes only once the destination reads ACTIVE.
+  };
+  // go-to-k/cdkd#7132: the enable answers ENABLING, and CloudFormation
+  // completes only once the destination reads ACTIVE.
+  const enabled = async (): Promise<void> => {
     await waitForKinesisEnableActive(
       this.dynamoDBClient,
       tableName,
@@ -169,14 +171,19 @@ export async function applyKinesisStreamingDestination(
     // go-to-k/cdkd#8837: the table streams nowhere between the disable and
     // the enable, so once the disable went out, its settle wait and the
     // enable run to their end.
+    // The wait confirming the enable is the swap's caller's.
     await runSwap({
       what: `DynamoDB table ${tableName} Kinesis destination change`,
-      first: disable,
+      first: async (accepted) => {
+        await disable();
+        accepted();
+      },
       second: async () => {
         await this.waitForKinesisDisableSettled(tableName, prevArn, maskSecrets);
         await enable();
       },
     });
+    await enabled();
   } else if (prevArn) {
     await disable();
     await this.waitForKinesisDisableSettled(tableName, prevArn, maskSecrets);
@@ -186,6 +193,7 @@ export async function applyKinesisStreamingDestination(
   } else if (newArn) {
     throwIfDeadlineExpired();
     await enable();
+    await enabled();
   }
 }
 

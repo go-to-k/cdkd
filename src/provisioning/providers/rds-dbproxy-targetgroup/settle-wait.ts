@@ -215,23 +215,32 @@ export async function waitForProxyTargetsAvailable(
   );
 }
 
+/** More pages of DescribeDBProxyTargets than any target group returns. */
+const MAX_TARGET_PAGES = 100;
+
 async function readTargets(
   client: RDSClient,
   dbProxyName: string,
   targetGroupName: string
 ): Promise<DBProxyTarget[]> {
   const out: DBProxyTarget[] = [];
+  const seen = new Set<string>();
   let marker: string | undefined;
-  do {
-    const page = await client.send(
+  // Bounded on its own (go-to-k/cdkd#8837): a marker repeated, or more pages
+  // than a target group can hold, ends the read as unreadable.
+  for (let page = 0; page < MAX_TARGET_PAGES; page++) {
+    const response = await client.send(
       new DescribeDBProxyTargetsCommand({
         DBProxyName: dbProxyName,
         TargetGroupName: targetGroupName,
         ...(marker ? { Marker: marker } : {}),
       })
     );
-    out.push(...(page.Targets ?? []));
-    marker = page.Marker;
-  } while (marker);
-  return out;
+    out.push(...(response.Targets ?? []));
+    marker = response.Marker;
+    if (!marker) return out;
+    if (seen.has(marker)) break;
+    seen.add(marker);
+  }
+  throw new Error(`DescribeDBProxyTargets did not finish paging within ${MAX_TARGET_PAGES} pages`);
 }

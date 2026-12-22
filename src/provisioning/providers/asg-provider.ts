@@ -72,6 +72,7 @@ import {
   applyMetricsCollectionDiff,
   applyLifecycleHooksDiff,
   applyTrafficSourcesDiff,
+  applyTrafficListsDiff,
   applyNotificationConfigurationsDiff,
 } from './asg/update-lists.js';
 import type { AttachmentKind, ListKind, ListRead } from './asg/shared.js';
@@ -639,6 +640,16 @@ export class ASGProvider implements ResourceProvider {
 
   applyTrafficSourcesDiff(physicalId: string, next: unknown[], prev: unknown[]): Promise<void> {
     return applyTrafficSourcesDiff.call(this, physicalId, next, prev);
+  }
+
+  applyTrafficListsDiff(
+    physicalId: string,
+    next: { LoadBalancerNames: string[]; TargetGroupARNs: string[]; TrafficSources: unknown[] },
+    prev: { LoadBalancerNames: string[]; TargetGroupARNs: string[]; TrafficSources: unknown[] },
+    maskSecrets?: SecretMasker,
+    retainedArns: string[] = []
+  ): Promise<void> {
+    return applyTrafficListsDiff.call(this, physicalId, next, prev, maskSecrets, retainedArns);
   }
 
   applyNotificationConfigurationsDiff(

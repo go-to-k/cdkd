@@ -296,11 +296,21 @@ export async function triggerUpdate(
       // re-activation failing after a successful update surfaces (the trigger
       // really is stuck deactivated then).
       let restartSent = false;
+      // Seen DEACTIVATED: a failed UpdateTrigger leaves it so, with no re-read.
+      let settled = false;
       await runSwap({
         what: `Glue Trigger ${physicalId} update`,
-        first: () => this.getClient().send(new StopTriggerCommand({ Name: physicalId })),
+        first: async (accepted) => {
+          await this.getClient().send(new StopTriggerCommand({ Name: physicalId }));
+          accepted();
+        },
         second: async () => {
-          await this.waitForTriggerDeactivated(physicalId);
+          if (!(await this.waitForTriggerDeactivated(physicalId))) {
+            throw new Error(
+              `the trigger did not settle to DEACTIVATED after StopTrigger, which UpdateTrigger needs`
+            );
+          }
+          settled = true;
           await sendUpdate();
           restartSent = true;
           await this.getClient().send(new StartTriggerCommand({ Name: physicalId }));
@@ -308,7 +318,9 @@ export async function triggerUpdate(
         recover: async () => {
           if (restartSent) return;
           try {
-            await this.waitForTriggerDeactivated(physicalId);
+            if (!settled && !(await this.waitForTriggerDeactivated(physicalId))) {
+              throw new Error('the trigger did not settle to DEACTIVATED');
+            }
             await this.getClient().send(new StartTriggerCommand({ Name: physicalId }));
           } catch (restartError) {
             // The class at default level, AWS's text (which can name the
@@ -400,26 +412,29 @@ export const TRIGGER_READBACK_PLACEHOLDERS: Readonly<Record<string, unknown>> = 
 };
 
 /**
- * Poll GetTrigger until the trigger leaves the ACTIVATED / ACTIVATING state
- * (StopTrigger is async). Returns once DEACTIVATED (or any non-active state)
- * is observed, the trigger is gone, or the attempt budget is exhausted —
- * callers then proceed with UpdateTrigger / DeleteTrigger.
+ * Poll GetTrigger until the trigger has settled out of the ACTIVATED state
+ * (StopTrigger is async): DEACTIVATED or CREATED (`true`), or gone (`false`).
+ * A trigger still ACTIVATING, DEACTIVATING or UPDATING keeps it polling, since
+ * both UpdateTrigger and StartTrigger fail on one (go-to-k/cdkd#8837). `false`
+ * also once the attempt budget is exhausted: the delete then proceeds anyway,
+ * the update refuses.
  */
 export async function waitForTriggerDeactivated(
   this: GlueTriggerProvider,
   physicalId: string
-): Promise<void> {
+): Promise<boolean> {
   for (let attempt = 0; attempt < TRIGGER_DEACTIVATE_MAX_ATTEMPTS; attempt++) {
     try {
       const cur = await this.getClient().send(new GetTriggerCommand({ Name: physicalId }));
       const state = cur.Trigger?.State;
-      if (state !== 'ACTIVATED' && state !== 'ACTIVATING') return;
+      if (state === 'DEACTIVATED' || state === 'CREATED') return true;
     } catch (err) {
-      if (err instanceof EntityNotFoundException) return;
+      if (err instanceof EntityNotFoundException) return false;
       // Inconclusive read — keep polling until the budget is gone.
     }
     await sleep(TRIGGER_DEACTIVATE_POLL_INTERVAL_MS);
   }
+  return false;
 }
 
 export async function triggerDelete(

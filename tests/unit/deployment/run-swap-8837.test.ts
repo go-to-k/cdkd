@@ -8,13 +8,16 @@ import {
   enclosingDeadlineRemainingMs,
   isResourceDeadlineStop,
   runSwap,
+  throwIfDeadlineExpired,
   withResourceDeadline,
   type DeadlineSwap,
 } from '../../../src/deployment/resource-deadline.js';
 import {
+  deferInterrupts,
   disarmInterruptWatchForTests,
   interruptWatchTestSeam,
   isInterruptedWaitError,
+  startInterruptWatch,
 } from '../../../src/provisioning/interrupt-watch.js';
 
 async function underDeadline<T>(timeoutMs: number, work: () => Promise<T>): Promise<{ inner: Promise<T> }> {
@@ -103,12 +106,14 @@ describe('runSwap (#8837)', () => {
     expect(steps).toEqual(['first', 'second one']);
   });
 
-  it('gives each half no deadline, so its own waits run their own bound', async () => {
+  it('bounds the first half until its write is accepted, then lets the swap run on (X6-1)', async () => {
     const seen: number[] = [];
     const { inner } = await underDeadline(1_000, () =>
       runSwap({
         what: 'test swap',
-        first: async () => {
+        first: async (accepted) => {
+          seen.push(enclosingDeadlineRemainingMs());
+          accepted();
           seen.push(enclosingDeadlineRemainingMs());
           await later(5_000, () => undefined);
         },
@@ -118,7 +123,57 @@ describe('runSwap (#8837)', () => {
       })
     );
     await caught(inner);
-    expect(seen).toEqual([Infinity, Infinity]);
+    expect(seen[0]).toBeLessThanOrEqual(1_000);
+    expect(seen.slice(1)).toEqual([Infinity, Infinity]);
+  });
+
+  it("stops a first half's read or retry at the deadline before any write (X6-1)", async () => {
+    const { steps, spec } = swap({
+      first: async (accepted) => {
+        // A read that outlives the deadline, then a deadline-checked write.
+        await later(5_000, () => undefined);
+        throwIfDeadlineExpired();
+        steps.push('first');
+        accepted();
+        return 'one';
+      },
+    });
+    const { inner } = await underDeadline(1_000, () => runSwap(spec));
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(steps).toEqual([]);
+  });
+
+  it('runs a first half that wrote nothing into an ordinary second half: checked, never recovered (X6-1)', async () => {
+    const { steps, spec } = swap({
+      first: async () => {
+        await later(5_000, () => undefined);
+        return 'none';
+      },
+    });
+    const { inner } = await underDeadline(1_000, () => runSwap(spec));
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(steps).toEqual([]);
+  });
+
+  it('lets a deadline opened inside the swap bound its own work', async () => {
+    const seen: number[] = [];
+    await runSwap({
+      what: 'test swap',
+      first: async (accepted) => {
+        accepted();
+      },
+      second: async () => {
+        const nested = withResourceDeadline(
+          async () => {
+            seen.push(enclosingDeadlineRemainingMs());
+          },
+          { warnAfterMs: 1, timeoutMs: 2_000, onTimeout: () => new Error('inner deadline') }
+        );
+        await vi.advanceTimersByTimeAsync(0);
+        await nested;
+      },
+    });
+    expect(seen[0]).toBeLessThanOrEqual(2_000);
   });
 
   it('leaves the post-swap check to a caller that finishes the change', async () => {
@@ -222,5 +277,104 @@ describe('runSwap (#8837)', () => {
       expect(steps).toEqual(['first', 'second one']);
     });
 
+    it('refuses to start on a Ctrl-C already pressed', async () => {
+      const { steps, spec } = swap();
+      // An earlier wait armed the handler (before any, go-to-k/cdkd#8860).
+      startInterruptWatch('earlier wait').dispose();
+      process.emit('SIGINT');
+      expect(isInterruptedWaitError(await caught(runSwap(spec)))).toBe(true);
+      expect(steps).toEqual([]);
+    });
+
+    it('does not let the sticky Ctrl-C abort a swap nested in the recovery (X5-8, X6-3)', async () => {
+      const steps: string[] = [];
+      const error = await caught(
+        runSwap({
+          what: 'outer',
+          first: async (accepted) => {
+            accepted();
+            process.emit('SIGINT');
+          },
+          second: async () => {
+            steps.push('outer second');
+          },
+          recover: async () => {
+            await runSwap({
+              what: 'nested',
+              first: async (accepted) => {
+                steps.push('nested first');
+                accepted();
+              },
+              second: async () => {
+                steps.push('nested second');
+              },
+            });
+          },
+        })
+      );
+      expect(isInterruptedWaitError(error)).toBe(true);
+      expect(steps).toEqual(['nested first', 'nested second']);
+    });
+
+    it('keeps a wait inside the deferral to its own cap, then the next watch outside reads the Ctrl-C (conditions 2, 4)', async () => {
+      const seen: string[] = [];
+      // A capped poll: it ends at its own bound, never on the deferred Ctrl-C.
+      const cappedWait = async (): Promise<void> => {
+        const watch = startInterruptWatch('capped wait');
+        try {
+          for (let polls = 0; polls < 3; polls++) {
+            if (watch.isInterrupted()) throw watch.onInterrupted();
+            await later(1_000, () => undefined);
+          }
+          seen.push('wait ended at its cap');
+        } finally {
+          watch.dispose();
+        }
+      };
+      const run = caught(
+        runSwap({
+          what: 'test swap',
+          first: async (accepted) => {
+            accepted();
+            process.emit('SIGINT');
+          },
+          second: cappedWait,
+          recover: async () => {
+            seen.push('recover');
+            await cappedWait();
+          },
+        })
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(isInterruptedWaitError(await run)).toBe(true);
+      expect(seen).toEqual(['recover', 'wait ended at its cap']);
+      const after = startInterruptWatch('after the swap');
+      expect(after.isInterrupted()).toBe(true);
+      after.dispose();
+    });
+
+    it('marks a Ctrl-C pressed inside the deferral for the first watch after it', async () => {
+      await deferInterrupts(async () => {
+        const inside = startInterruptWatch('inside');
+        process.emit('SIGINT');
+        expect(inside.isInterrupted()).toBe(false);
+        inside.dispose();
+      });
+      const after = startInterruptWatch('after');
+      expect(after.isInterrupted()).toBe(true);
+      after.dispose();
+    });
+
+    it('recovers a second half that failed while Ctrl-C was pressed, and rethrows its refusal', async () => {
+      const refusal = new Error('attach refused');
+      const { steps, spec } = swap({
+        second: async () => {
+          process.emit('SIGINT');
+          throw refusal;
+        },
+      });
+      expect(await caught(runSwap(spec))).toBe(refusal);
+      expect(steps).toEqual(['first', 'recover attach refused']);
+    });
   });
 });

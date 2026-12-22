@@ -20,10 +20,9 @@ import {
   assertInlinePolicyAttachTargets,
   verifyInlinePolicyPrincipals,
 } from './principal-identity.js';
-import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
-import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
-import { runSwap, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import { putRespelledInlinePolicy } from './respell.js';
 
 /**
  * Update an IAM inline policy
@@ -356,65 +355,27 @@ export async function update(
     // `DeleteRolePolicy CasePol`, then `PutRolePolicy casepol`; back the same
     // way), so the new spelling is listed. A put alone keeps IAM's first
     // spelling. Each principal that held the old spelling (a recorded one)
-    // gets that delete right before its put; a put that then fails puts the
-    // old spelling back with the recorded document (best effort) before the
-    // error propagates.
+    // gets that delete right before its put (`putRespelledInlinePolicy`).
     const respelled = oldPolicyNames.filter(
       (name) => name !== newPolicyName && name.toLowerCase() === newPolicyName.toLowerCase()
     );
     const recordedDocument = previousProperties['PolicyDocument'];
-    const previousDoc =
-      typeof recordedDocument === 'string'
-        ? recordedDocument
-        : recordedDocument !== undefined && recordedDocument !== null
-          ? JSON.stringify(recordedDocument)
-          : undefined;
     for (const { kind, desired, recorded, put, remove } of kinds) {
       const held = new Set([...recorded].map((name) => name.toLowerCase()));
       for (const name of desired) {
         const respell = held.has(name.toLowerCase()) ? respelled : [];
-        if (respell.length === 0) {
-          throwIfDeadlineExpired();
-          await put(name, newPolicyName);
-        } else {
-          // go-to-k/cdkd#8837: the policy is absent between the removes and
-          // the put; once a remove went out, the put follows, or the old
-          // spelling is put back.
-          await runSwap({
-            what: `IAM policy ${logicalId} respell on ${kind} ${name}`,
-            first: async (accepted) => {
-              for (const policyName of respell) {
-                try {
-                  await remove(name, policyName);
-                  accepted();
-                } catch (error) {
-                  if (!(error instanceof NoSuchEntityException)) throw error;
-                }
-                log.debug(
-                  `Deleted inline policy ${v(policyName)} from ${kind} ${v(name)} before putting it as ${v(newPolicyName)}`
-                );
-              }
-            },
-            second: () => put(name, newPolicyName),
-            // One spelling is put back (IAM holds one policy for all of them),
-            // and only a recorded document that is what AWS held: a
-            // `{{resolve:` reference or a mask kept in state is not.
-            recover: async () => {
-              const restoreName = respell[0]!;
-              if (previousDoc !== undefined && !holdsSecretDerivedEntry(recordedDocument)) {
-                try {
-                  await put(name, restoreName, previousDoc);
-                  return;
-                } catch {
-                  // warned below
-                }
-              }
-              log.warn(
-                `Could not put inline policy ${v(restoreName)} back on ${kind} ${v(name)} after its respelling as ${v(newPolicyName)} did not finish; it is absent until the next deploy or ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))}`
-              );
-            },
-          });
-        }
+        await putRespelledInlinePolicy({
+          what: `IAM policy ${logicalId} respell on ${kind} ${name}`,
+          oldNames: respell,
+          newName: newPolicyName,
+          newDocument: policyDoc,
+          oldDocument: recordedDocument,
+          remove: (policyName) => remove(name, policyName),
+          put: (policyName, document) => put(name, policyName, document),
+          debug: (message) => log.debug(`${message} (${kind} ${v(name)})`),
+          warn: (message) => log.warn(`${message} (${kind} ${v(name)})`),
+          v,
+        });
         log.debug(`Attached inline policy ${v(newPolicyName)} to ${kind} ${v(name)}`);
       }
       // Principal names are case-insensitive in IAM too: a recorded `MyRole`

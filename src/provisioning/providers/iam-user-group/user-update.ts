@@ -1,3 +1,4 @@
+import { putRespelledInlinePolicy } from '../iam-policy/respell.js';
 import type { IAMUserGroupProvider } from '../iam-user-group-provider.js';
 import {
   GetUserCommand,
@@ -38,12 +39,7 @@ import {
   verifyOwnIdentityBeforeUpdate,
 } from '../iam-policy/principal-identity.js';
 import { planInlinePolicyNames, sameInlinePolicyName } from '../iam-role/update.js';
-import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
-import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
-import {
-  throwIfDeadlineExpired,
-  continueAfterDeadline,
-} from '../../../deployment/resource-deadline.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#6609: each removal below is noted once its call succeeds (a
@@ -472,66 +468,31 @@ export async function updateUserInlinePolicies(
   // Add or update policies. go-to-k/cdkd#6874: a name respelled only in
   // case is the same policy, so its old spelling is deleted right before the
   // put of the new one, as CloudFormation does, and the new spelling is
-  // listed. A put that then fails puts the old spelling back with its
-  // recorded document (best effort) before the error propagates, so the
-  // principal is not left without the policy.
+  // listed (`putRespelledInlinePolicy`).
   for (const [policyName, policyDoc] of newMap) {
     throwIfDeadlineExpired();
     const policyDocument = typeof policyDoc === 'string' ? policyDoc : JSON.stringify(policyDoc);
     const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
-    for (const old of respelled) {
-      throwIfDeadlineExpired();
-      try {
-        await this.iamClient.send(
-          new DeleteUserPolicyCommand({ UserName: userName, PolicyName: old })
-        );
-      } catch (error) {
-        if (!(error instanceof NoSuchEntityException)) throw error;
-      }
-      log.debug(`Deleted inline policy ${v(old)} before putting it as ${v(policyName)}`);
-    }
-    try {
-      throwIfDeadlineExpired();
-      await this.iamClient.send(
-        new PutUserPolicyCommand({
-          UserName: userName,
-          PolicyName: policyName,
-          PolicyDocument: policyDocument,
-        })
-      );
-    } catch (error) {
-      // One spelling is put back (IAM holds one policy for all of them), and
-      // only a recorded document that is what AWS held: a `{{resolve:`
-      // reference or a mask kept in state is not.
-      const restoreName = respelled[0];
-      if (restoreName !== undefined) {
-        const oldDoc = oldMap.get(restoreName);
-        let restored = false;
-        if (oldDoc !== undefined && oldDoc !== null && !holdsSecretDerivedEntry(oldDoc)) {
-          try {
-            // go-to-k/cdkd#8837: the restore runs on past the deadline.
-            await continueAfterDeadline(() =>
-              this.iamClient.send(
-                new PutUserPolicyCommand({
-                  UserName: userName,
-                  PolicyName: restoreName,
-                  PolicyDocument: typeof oldDoc === 'string' ? oldDoc : JSON.stringify(oldDoc),
-                })
-              )
-            );
-            restored = true;
-          } catch {
-            // warned below
-          }
-        }
-        if (!restored) {
-          log.warn(
-            `Could not put inline policy ${v(restoreName)} back after its re-put as ${v(policyName)} failed; it is absent until the next deploy or ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))}`
-          );
-        }
-      }
-      throw error;
-    }
+    await putRespelledInlinePolicy({
+      what: `IAM user ${userName} inline policy ${policyName} respell`,
+      oldNames: respelled,
+      newName: policyName,
+      newDocument: policyDocument,
+      oldDocument: respelled[0] === undefined ? undefined : oldMap.get(respelled[0]),
+      remove: (name) =>
+        this.iamClient.send(new DeleteUserPolicyCommand({ UserName: userName, PolicyName: name })),
+      put: (name, document) =>
+        this.iamClient.send(
+          new PutUserPolicyCommand({
+            UserName: userName,
+            PolicyName: name,
+            PolicyDocument: document,
+          })
+        ),
+      debug: (message) => log.debug(message),
+      warn: (message) => log.warn(message),
+      v,
+    });
     log.debug(`Updated inline policy ${v(policyName)} on user ${v(userName)}`);
   }
 

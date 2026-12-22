@@ -875,6 +875,8 @@ export async function prepareClassicElbUpdate(
     kind: 'backend' | 'listener';
     port: string;
     names: string[];
+    /** What the detach left attached. */
+    keep: string[];
   }> = [];
   const gone = new Set<string>();
   const finish: ClassicElbUpdateFinish = {
@@ -883,14 +885,16 @@ export async function prepareClassicElbUpdate(
     // finishes past the per-resource deadline (go-to-k/cdkd#8837).
     restoreDetached: () =>
       continueAfterDeadline(async () => {
-        for (const { kind, port, names } of done.reverse()) {
+        for (const { kind, port, names, keep } of done.reverse()) {
           const back = names.filter((name) => !gone.has(name));
+          // Nothing to put back when only deleted policies were taken off.
+          if (back.length === keep.length && back.every((name, i) => name === keep[i])) continue;
           if (kind === 'backend') await client.setBackend(physicalId, port, back);
           else await client.setListener(physicalId, port, back);
         }
         if (gone.size === 0) return;
         log.warn(
-          `${logicalId}: the update was not sent after cdkd deleted Classic ELB stickiness ${gone.size === 1 ? 'policy' : 'policies'} ${[...gone].join(', ')}; re-run the deploy to create ${gone.size === 1 ? 'it' : 'them'} again`
+          `${logicalId}: the update did not apply after cdkd deleted Classic ELB stickiness ${gone.size === 1 ? 'policy' : 'policies'} ${[...gone].join(', ')}; re-run the deploy to create ${gone.size === 1 ? 'it' : 'them'} again`
         );
       }),
     // A restore of what the update took off: it finishes past the
@@ -933,6 +937,7 @@ export async function prepareClassicElbUpdate(
           kind: step.kind,
           port: step.port,
           names: live[step.kind].get(step.port) ?? [],
+          keep: step.keep,
         });
         input.onWrite?.();
       }

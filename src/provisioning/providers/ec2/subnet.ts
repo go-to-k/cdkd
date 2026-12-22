@@ -55,7 +55,8 @@ import {
 import type { EC2Provider } from '../ec2-provider.js';
 import {
   continueAfterDeadline,
-  throwIfDeadlineExpired,
+  finishCallerSwap,
+  finishSwap,
 } from '../../../deployment/resource-deadline.js';
 
 /** go-to-k/cdkd#5632: reads of a pool-allocated subnet for its IPv6 association (~20 s). */
@@ -852,10 +853,15 @@ async function updateSubnetInPlace(
     };
     // go-to-k/cdkd#8837: the end of the IPv6 block swap above: what it turned
     // off goes back on once the new block is attached, every one of them past
-    // the deadline too (a stopped read-back of one must not skip the next).
-    await (restore.size > 0 ? continueAfterDeadline(turnOn) : turnOn());
-    // The swap is whole: stop here, before the unrelated writes below.
-    if (swapped) throwIfDeadlineExpired();
+    // the deadline and a Ctrl-C too (a stopped read-back of one must not skip
+    // the next). The swap is whole then: Ctrl-C and the deadline stop here,
+    // before the unrelated writes below.
+    const what = `Subnet ${logicalId} IPv6 block change`;
+    if (restore.size > 0) await finishCallerSwap(what, turnOn);
+    else {
+      if (swapped) finishSwap(what);
+      await turnOn();
+    }
     await applyPrivateDns('rest', blockless);
 
     // Update tags (diff add/remove against previousProperties)

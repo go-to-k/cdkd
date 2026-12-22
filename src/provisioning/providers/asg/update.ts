@@ -244,15 +244,20 @@ export async function update(
     // dedicated API. Each per-shape helper is a no-op when the
     // before/after JSON is identical.
     await this.applyTagsDiff(physicalId, next.Tags, prev.Tags);
-    await this.applyLoadBalancerNamesDiff(
+    // go-to-k/cdkd#8837: the three traffic lists as one swap, so a source
+    // moving from one list to another never leaves the group behind none.
+    await this.applyTrafficListsDiff(
       physicalId,
-      next.LoadBalancerNames as string[],
-      prev.LoadBalancerNames as string[]
-    );
-    await this.applyTargetGroupArnsDiff(
-      physicalId,
-      next.TargetGroupARNs as string[],
-      prev.TargetGroupARNs as string[],
+      {
+        LoadBalancerNames: next.LoadBalancerNames as string[],
+        TargetGroupARNs: next.TargetGroupARNs as string[],
+        TrafficSources: next.TrafficSources,
+      },
+      {
+        LoadBalancerNames: prev.LoadBalancerNames as string[],
+        TargetGroupARNs: prev.TargetGroupARNs as string[],
+        TrafficSources: prev.TrafficSources,
+      },
       mask,
       retained.TargetGroupARNs
     );
@@ -266,7 +271,6 @@ export async function update(
       next.LifecycleHookSpecificationList,
       prev.LifecycleHookSpecificationList
     );
-    await this.applyTrafficSourcesDiff(physicalId, next.TrafficSources, prev.TrafficSources);
     await this.applyNotificationConfigurationsDiff(
       physicalId,
       next.NotificationConfigurations,

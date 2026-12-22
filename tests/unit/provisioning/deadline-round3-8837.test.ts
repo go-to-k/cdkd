@@ -297,7 +297,9 @@ describe('subnet IPv6 change under --resource-timeout (#8837)', () => {
     expect(dns64Writes()).toEqual([false]);
   });
 
-  it('warns about a change left behind when an interrupt skips the recovery', async () => {
+  // go-to-k/cdkd#8837 (S6-1): the recovery runs on Ctrl-C too, so the
+  // attribute the swap cleared is turned back on, with nothing to warn about.
+  it('turns the cleared attribute back on when an interrupt stops the swap', async () => {
     arm();
     const answer = ec2Send.getMockImplementation() as (cmd: unknown) => Promise<unknown>;
     const interrupt = new InterruptedWaitError('the wait');
@@ -307,9 +309,9 @@ describe('subnet IPv6 change under --resource-timeout (#8837)', () => {
     });
     const { inner } = await underDeadline(1_000, change);
     expect(await caught(inner)).toBe(interrupt);
-    expect(providerLogger.warn.mock.calls.map((c) => String(c[0]))).toEqual([
-      expect.stringContaining('IPv6 association recovery failed'),
-    ]);
+    expect(dns64Writes()).toEqual([false, true]);
+    expect(sent(ec2Send, AssociateSubnetCidrBlockCommand)).toHaveLength(0);
+    expect(providerLogger.warn).not.toHaveBeenCalled();
   });
 });
 
@@ -339,31 +341,38 @@ describe('RDS-family modify retry under --resource-timeout (#8837)', () => {
 
 describe('IAM policy case-only rename under --resource-timeout (#8837)', () => {
   // runSwap: the removal went out, so the new spelling is put past the deadline.
-  it('puts the new spelling once the old one was removed, past the deadline', async () => {
+  const doc = (action: string) => ({
+    Version: '2012-10-17',
+    Statement: [{ Effect: 'Allow', Action: action, Resource: '*' }],
+  });
+  const respell = (desiredAction: string) => {
     iamSend.mockImplementation(async (cmd: unknown) =>
       cmd instanceof DeleteRolePolicyCommand ? later(5_000, () => ({})) : {}
     );
-    const doc = (action: string) => ({
-      Version: '2012-10-17',
-      Statement: [{ Effect: 'Allow', Action: action, Resource: '*' }],
-    });
-    const { inner } = await underDeadline(1_000, () =>
+    return underDeadline(1_000, () =>
       new IAMPolicyProvider().update(
         'P',
         'CasePol',
         'AWS::IAM::Policy',
-        { PolicyName: 'casepol', PolicyDocument: doc('s3:PutObject'), Roles: ['r'] },
+        { PolicyName: 'casepol', PolicyDocument: doc(desiredAction), Roles: ['r'] },
         { PolicyName: 'CasePol', PolicyDocument: doc('s3:GetObject'), Roles: ['r'] }
       )
     );
-    const error = await caught(inner);
-    expect(isResourceDeadlineStop(error)).toBe(true);
+  };
+
+  it('puts the new spelling once the old one was removed, past the deadline', async () => {
+    const { inner } = await respell('s3:GetObject');
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
     expect(sent(iamSend, PutRolePolicyCommand).map((c) => c.input)).toEqual([
-      {
-        RoleName: 'r',
-        PolicyName: 'casepol',
-        PolicyDocument: JSON.stringify(doc('s3:PutObject')),
-      },
+      { RoleName: 'r', PolicyName: 'casepol', PolicyDocument: JSON.stringify(doc('s3:GetObject')) },
+    ]);
+  });
+
+  it('puts the old spelling and document back past the deadline when the new document grants something else (X6-6)', async () => {
+    const { inner } = await respell('s3:PutObject');
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(sent(iamSend, PutRolePolicyCommand).map((c) => c.input)).toEqual([
+      { RoleName: 'r', PolicyName: 'CasePol', PolicyDocument: JSON.stringify(doc('s3:GetObject')) },
     ]);
   });
 });

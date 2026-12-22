@@ -12,8 +12,9 @@ import {
 } from '@aws-sdk/client-ec2';
 import {
   continueAfterDeadline,
-  enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
+  finishSwap,
+  runSwap,
   sleepWithinDeadline,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
@@ -455,20 +456,20 @@ export async function applyInstanceMemberUpdates(
   }
   const startAfter = state === 'running' || instancesLeftStoppedByCdkd.has(physicalId);
 
-  let phase: 'stop' | 'modify' | 'start' | 'wait' = 'stop';
+  // Moved by the swap's halves, so not narrowed here.
+  let phase = 'stop' as 'stop' | 'modify' | 'start' | 'wait';
   let stopIssued = false;
-  try {
-    if (state === 'running') {
-      this.logger.info(
-        safeMsg`Stopping EC2 Instance ${logicalId} (${physicalId}) to change its ${stopMembers.join(' and ')}; it is started again afterwards`
-      );
-      // go-to-k/cdkd#8837: checked once before the stop; the start that
-      // undoes it finishes past the deadline.
-      throwIfDeadlineExpired();
-      await this.ec2Client.send(new StopInstancesCommand({ InstanceIds: [physicalId] }));
-      stopIssued = true;
-      await this.waitForInstanceState(logicalId, physicalId, resourceType, 'stopped');
-    }
+  // Set once the swap's recovery ran: the catch below has nothing to add.
+  let restartHandled = false;
+  const startCommand = `aws ec2 start-instances --instance-ids ${physicalId}`;
+  const carriesNow = (): string =>
+    applied.length === 0 ? 'its previous settings' : `${applied.join(' and ')} already applied`;
+  // go-to-k/cdkd#8837: a stopped instance is down until the start; once the
+  // stop went out, the stopped wait, the modifies and the start run as one
+  // swap, and a failure (or Ctrl-C) before the start waits the stop out
+  // (bounded) and starts the instance again instead.
+  const changeWhileStopped = async (): Promise<void> => {
+    if (stopIssued) await this.waitForInstanceState(logicalId, physicalId, resourceType, 'stopped');
     phase = 'modify';
     // go-to-k/cdkd#7023: EBS optimization is turned off BEFORE a type change
     // and on AFTER it, so neither modify meets a type that cannot hold the
@@ -542,10 +543,49 @@ export async function applyInstanceMemberUpdates(
     }
     if (!startAfter) return;
     phase = 'start';
-    await continueAfterDeadline(() =>
-      this.ec2Client.send(new StartInstancesCommand({ InstanceIds: [physicalId] }))
-    );
+    await this.ec2Client.send(new StartInstancesCommand({ InstanceIds: [physicalId] }));
     instancesLeftStoppedByCdkd.delete(physicalId);
+  };
+  try {
+    await runSwap({
+      what: `EC2 Instance ${logicalId} ${stopWhat} change`,
+      callerFinishes: true,
+      first: async (accepted) => {
+        if (state !== 'running') return;
+        this.logger.info(
+          safeMsg`Stopping EC2 Instance ${logicalId} (${physicalId}) to change its ${stopMembers.join(' and ')}; it is started again afterwards`
+        );
+        await this.ec2Client.send(new StopInstancesCommand({ InstanceIds: [physicalId] }));
+        stopIssued = true;
+        accepted();
+      },
+      second: changeWhileStopped,
+      recover: async () => {
+        if (phase === 'start' || !startAfter) return;
+        restartHandled = true;
+        const carries = carriesNow();
+        try {
+          // Past the stop wait (`modify`), it is stopped: no second wait.
+          if (phase === 'stop' && stopIssued) {
+            await this.waitForInstanceState(logicalId, physicalId, resourceType, 'stopped');
+          }
+          await this.ec2Client.send(new StartInstancesCommand({ InstanceIds: [physicalId] }));
+          instancesLeftStoppedByCdkd.delete(physicalId);
+          this.logger.warn(
+            safeMsg`${logicalId}: the ${stopWhat} change failed after instance ${physicalId} was stopped; cdkd started it again, with ${carries}.`
+          );
+        } catch (startFailure) {
+          instancesLeftStoppedByCdkd.add(physicalId);
+          this.logger.warn(
+            safeMsg`${logicalId}: instance ${physicalId} was stopped for a ${stopWhat} change that failed, and starting it again failed too (${describeAwsFailure(startFailure).summary}); it is stopped, with ${carries}. Start it with: ${startCommand}`
+          );
+        }
+      },
+    });
+    // The swap is whole; the wait below confirms its start.
+    if (phase === 'start') phase = 'wait';
+    finishSwap(`EC2 Instance ${logicalId} ${stopWhat} change`);
+    if (!startAfter) return;
     if (process.env['CDKD_NO_WAIT'] === 'true') {
       this.logger.debug(
         safeMsg`Instance ${physicalId} started (skipping running-state wait per --no-wait)`
@@ -564,9 +604,8 @@ export async function applyInstanceMemberUpdates(
       stoppedIsTerminal: true,
     });
   } catch (error) {
-    const carries =
-      applied.length === 0 ? 'its previous settings' : `${applied.join(' and ')} already applied`;
-    const startCommand = `aws ec2 start-instances --instance-ids ${physicalId}`;
+    if (restartHandled) throw error;
+    const carries = carriesNow();
     // The stop itself failed (stop protection, a one-time Spot request):
     // nothing was stopped, so there is nothing to start or warn about.
     if (phase === 'stop' && !stopIssued) throw error;
@@ -581,13 +620,10 @@ export async function applyInstanceMemberUpdates(
       throw error;
     }
     if (!stopIssued && !startAfter) throw error;
-    // go-to-k/cdkd#8837: the restart undoes this update's stop, so it runs
-    // past the deadline too; an instance the deadline caught still stopping
-    // cannot be started yet, and the warning below says how.
-    const retryStart =
-      phase !== 'start' &&
-      !isInterruptedWaitError(error) &&
-      !(phase === 'stop' && enclosingDeadlineExpired());
+    // An instance cdkd left stopped earlier, whose change failed before any
+    // stop of this call: start it again (go-to-k/cdkd#8837: past the deadline
+    // too); after Ctrl-C the warning below says how.
+    const retryStart = phase !== 'start' && !isInterruptedWaitError(error);
     if (retryStart) {
       let startFailure: unknown;
       try {

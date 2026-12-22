@@ -59,7 +59,7 @@
                its sleeps ignore the deadline.
      PairChange   the change (a detach, a disable), after its one
                `throwIfDeadlineExpired()`.
-     PairRestore  its restore (a re-attach, a re-enable).
+     PairRestore  its second half (or restore): a re-attach, a re-enable.
    Fix = FALSE is main before #8836. SharedFinal = FALSE is #8836's first
    cut: the loop stopped on the deadline while the compensation's answer read
    the budget alone. *)

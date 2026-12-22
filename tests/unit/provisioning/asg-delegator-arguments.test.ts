@@ -124,6 +124,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['applyMetricsCollectionDiff', 'update-lists', 'applyMetricsCollectionDiff', 3],
   ['applyLifecycleHooksDiff', 'update-lists', 'applyLifecycleHooksDiff', 3],
   ['applyTrafficSourcesDiff', 'update-lists', 'applyTrafficSourcesDiff', 3],
+  ['applyTrafficListsDiff', 'update-lists', 'applyTrafficListsDiff', 5],
   ['applyNotificationConfigurationsDiff', 'update-lists', 'applyNotificationConfigurationsDiff', 3],
 ];
 

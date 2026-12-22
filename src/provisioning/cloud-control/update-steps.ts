@@ -13,7 +13,9 @@ import {
   type LakeFormationRoleSwitchInput,
 } from './lakeformation-role-switch.js';
 import { applyProvisionedProductTags } from './sc-provisioned-product-tags.js';
-import { runSwap } from '../../deployment/resource-deadline.js';
+import { isResourceDeadlineStop, runSwap } from '../../deployment/resource-deadline.js';
+import { isInterruptedWaitError } from '../interrupt-watch.js';
+import { isWaitAbandonedError } from '../wait-abandoned.js';
 
 /**
  * The type-specific steps around `update()`'s Cloud Control send, in order:
@@ -29,8 +31,9 @@ import { runSwap } from '../../deployment/resource-deadline.js';
  * go-to-k/cdkd#8837: once a detach went out, the listeners hold less than
  * either side wants until the update and the re-attach ran, so the whole
  * transaction runs as one swap: the update then goes out past the deadline,
- * and a detach that failed part way, or a Ctrl-C before the update, puts back
- * what the detaches took off instead.
+ * and a detach that failed part way, a Ctrl-C before the update, or an update
+ * AWS refused (its handler reported, rather than cdkd losing sight of it), puts
+ * back what the detaches took off instead.
  */
 export async function runUpdateSteps(
   provider: CloudControlProvider,
@@ -48,9 +51,11 @@ export async function runUpdateSteps(
   buildClient?: (regionOf: () => Promise<string | undefined>) => Promise<ClassicElbPolicyClient>
 ): Promise<ProgressEvent | undefined> {
   let elb: ClassicElbUpdateFinish | undefined;
+  let reattaching = false;
   const update = async (): Promise<ProgressEvent | undefined> => {
     const event =
       (await switchLakeFormationOffServiceLinkedRole(provider, input)) ?? (await send());
+    reattaching = true;
     await elb?.reattach();
     return event;
   };
@@ -81,8 +86,22 @@ export async function runUpdateSteps(
           updateStarted = true;
           event = await update();
         },
-        recover: async () => {
-          if (!updateStarted) await elb?.restoreDetached();
+        recover: async (error) => {
+          // An update still running (cdkd lost sight of it) may yet apply.
+          const verdictless =
+            isWaitAbandonedError(error) ||
+            isResourceDeadlineStop(error) ||
+            isInterruptedWaitError(error);
+          if (updateStarted && (reattaching || verdictless)) return;
+          try {
+            await elb?.restoreDetached();
+          } catch (restoreError) {
+            if (!updateStarted) throw restoreError;
+            // The refused update's own error is what propagates.
+            input.log.warn(
+              `${input.logicalId}: the update was refused and putting back the detached Classic ELB policies failed too; re-run the deploy to attach them again`
+            );
+          }
         },
       });
       // No detach went out: the update is ordinary forward work.

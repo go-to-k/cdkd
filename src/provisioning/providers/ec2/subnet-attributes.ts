@@ -25,7 +25,7 @@ import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type { UpdateContext } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
-import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
+import { startInterruptWatch } from '../../interrupt-watch.js';
 import { SUBNET_NOT_FOUND_NAMES, isNamedError } from './common.js';
 import {
   AAAA_MEMBER,
@@ -188,15 +188,16 @@ export async function updateSubnetIpv6CidrBlock(
     // A failed attach must not silently leave the old record on a subnet
     // with no IPv6 block. Recover only the live block this call detached
     // (re-attached only over no association, or the one this call made), and
-    // what it turned off for the detach. A Ctrl-C skips it, so a change left
-    // behind is warned about too.
-    recover: async (error) => {
+    // what it turned off for the detach. On Ctrl-C too: it runs with the
+    // interrupt deferred, so its own swap and waits finish (each under its own
+    // cap); what it could not put back is warned about.
+    recover: async () => {
       if (!recoverOnFailure || !(detached || cleared.size > 0)) return;
       const warnRecovery = (): void =>
         this.logger.warn(
           safeMsg`Subnet ${logicalId}: IPv6 association recovery failed; inspect DescribeSubnets and redeploy before using the subnet`
         );
-      if (block === undefined || isInterruptedWaitError(error)) return warnRecovery();
+      if (block === undefined) return warnRecovery();
       try {
         if (detached) {
           await this.updateSubnetIpv6CidrBlock(

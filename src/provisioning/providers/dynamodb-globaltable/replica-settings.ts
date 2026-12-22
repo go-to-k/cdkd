@@ -30,6 +30,7 @@ import {
   SETTING_MEMBER,
   type LiveReplicaSettings,
   type ReplicaSetting,
+  type ReplicaSettingOp,
 } from '../../dynamodb-replica-settings.js';
 import { markUnsettled } from './projection.js';
 import {
@@ -40,7 +41,7 @@ import {
 } from './replica-shape.js';
 import { asRecord } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
-import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import { runSwap, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * `update()`'s customer managed key pass for a table with cross-region
@@ -355,18 +356,35 @@ export async function applyReplicaSettings(
       return arns;
     };
 
-    for (const op of ops) {
+    for (const [index, op] of ops.entries()) {
       throwIfDeadlineExpired(); // go-to-k/cdkd#8837
-      try {
-        await this.sendReplicaSettingOp(
+      const send = (one: ReplicaSettingOp, onSent?: () => void): Promise<void> =>
+        this.sendReplicaSettingOp(
           client,
           tableName,
           region,
           logicalId,
-          op,
+          one,
           describe,
-          maskSecrets
+          maskSecrets,
+          onSent
         );
+      // go-to-k/cdkd#8837: a destination change disables the old stream,
+      // then enables the new one; the replica streams nowhere in between, so
+      // once the disable went out, its settle wait and the enable run as one
+      // swap (the plan puts the enable right after it).
+      const enable = ops[index + 1];
+      if (op.kind === 'kinesisDisable' && enable?.kind === 'kinesisEnable') {
+        await runSwap({
+          what: `the ${region} replica of ${tableName} Kinesis destination change`,
+          first: (accepted) => send(op, accepted),
+          second: () => send(enable),
+        });
+        continue;
+      }
+      if (op.kind === 'kinesisEnable' && ops[index - 1]?.kind === 'kinesisDisable') continue;
+      try {
+        await send(op);
       } catch (error) {
         // A table policy on a replica this operation created is refused on
         // the template path (`replicaSettingsRefusal`, CloudFormation

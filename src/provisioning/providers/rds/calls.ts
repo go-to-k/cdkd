@@ -607,6 +607,8 @@ export async function applyBackupReplication(
       }
       throw error;
     }
+  };
+  const started = async (): Promise<void> => {
     if (wait) {
       await this.waitForInstanceState(
         logicalId,
@@ -620,11 +622,13 @@ export async function applyBackupReplication(
   };
   if (live.length === 0) {
     throwIfDeadlineExpired();
-    return startReplication();
+    await startReplication();
+    return started();
   }
   // go-to-k/cdkd#8837: the instance replicates nowhere between the stop and
   // the start (a region move or a same-region retention or key change), so
-  // once a stop went out, its settle wait and the start run to their end.
+  // once a stop went out, its settle wait and the start run to their end;
+  // the wait confirming the start is the swap's caller's.
   await runSwap({
     what: `automated backup replication change of ${logicalId}`,
     first: stopAll,
@@ -633,6 +637,7 @@ export async function applyBackupReplication(
       await startReplication();
     },
   });
+  await started();
 }
 
 /** The faults CloudFormation's read soft-fails (`DESCRIBE_AUTOMATED_BACKUPS_SOFTFAIL_ERROR_RULE_SET`). */

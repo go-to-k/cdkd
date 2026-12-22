@@ -212,7 +212,9 @@ export async function sendReplicaSettingOp(
   logicalId: string,
   op: ReplicaSettingOp,
   describe: () => Promise<{ tableArn?: string; streamArn?: string }>,
-  maskSecrets: SecretMasker
+  maskSecrets: SecretMasker,
+  /** Called once AWS took the op's write (a `kinesisDisable` reports it; go-to-k/cdkd#8837). */
+  onSent?: () => void
 ): Promise<void> {
   const scope = `the ${region} replica of ${tableName}`;
   const arnFor = async (which: 'tableArn' | 'streamArn'): Promise<string> => {
@@ -321,6 +323,7 @@ export async function sendReplicaSettingOp(
             })
           )
         );
+        onSent?.();
       } catch (error) {
         // Already off (a re-run, or an out-of-band disable) is the goal.
         if (await this.kinesisStreaming(client, tableName, op.streamArn, error)) throw error;

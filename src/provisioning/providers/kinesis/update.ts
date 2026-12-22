@@ -333,33 +333,51 @@ export async function update(
           })
         );
       // Apply new encryption only when it IS KMS-encrypted.
-      const start = async (): Promise<void> => {
-        await this.getClient().send(
+      const start = (keyId: string | undefined): Promise<unknown> =>
+        this.getClient().send(
           new StartStreamEncryptionCommand({
             StreamName: physicalId,
             EncryptionType: 'KMS' as EncryptionType,
-            KeyId: newKeyId,
+            KeyId: keyId,
           })
         );
-        await this.waitForStreamActive(physicalId);
-      };
       if (oldIsKms && newIsKms) {
         // go-to-k/cdkd#8837: a key change stops the old key's encryption and
         // starts the new one's; the stream is unencrypted in between, so the
-        // start always follows a stop that went out.
+        // start always follows a stop that went out, and a new key Kinesis
+        // refuses gives the stream its old key back. The wait confirming the
+        // start is the swap's caller's.
         await runSwap({
           what: `Kinesis stream ${physicalId} encryption key change`,
-          first: stop,
+          first: async (accepted) => {
+            await stop();
+            accepted();
+          },
           second: async () => {
             await this.waitForStreamActive(physicalId);
-            await start();
+            await start(newKeyId);
+          },
+          recover: async () => {
+            try {
+              await this.waitForStreamActive(physicalId);
+              await start(oldKeyId);
+              warn(
+                `Kinesis stream ${physicalId}: starting encryption with the new key failed; cdkd started it again with the old key`
+              );
+            } catch {
+              warn(
+                `Kinesis stream ${physicalId} is left UNENCRYPTED: starting encryption with the new key failed, and with the old key too; re-run the deploy`
+              );
+            }
           },
         });
+        await this.waitForStreamActive(physicalId);
       } else if (oldIsKms) {
         await stop();
         await this.waitForStreamActive(physicalId);
       } else {
-        await start();
+        await start(newKeyId);
+        await this.waitForStreamActive(physicalId);
       }
     }
 

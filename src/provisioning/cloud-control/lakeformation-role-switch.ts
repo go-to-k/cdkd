@@ -178,6 +178,9 @@ export async function switchLakeFormationOffServiceLinkedRole(
   // and the register; once the deregister went out, its wait, the register
   // and, on a failure, the restore below all run to their end.
   let event: ProgressEvent | undefined;
+  // Whether the deregister was seen through: an accepted request whose
+  // operation failed (or was lost sight of) may have left it registered.
+  let deregistered = false;
   await runSwap({
     what: `Lake Formation location ${logicalId} role switch`,
     first: async (accepted) => {
@@ -192,6 +195,7 @@ export async function switchLakeFormationOffServiceLinkedRole(
           ),
         accepted
       );
+      deregistered = true;
     },
     // No IAM propagation wait before the register: a role created moments
     // earlier in the same deploy registers at once (measured: RegisterResource
@@ -202,6 +206,14 @@ export async function switchLakeFormationOffServiceLinkedRole(
     // The location is deregistered now. Put the service-linked registration
     // back, so the record (and a rollback replay) still describes AWS.
     recover: async (registerError) => {
+      // The deregister failed: put back only a location it did take away;
+      // the deregister's own failure is what propagates.
+      if (
+        !deregistered &&
+        (await readLiveRegistration(provider, resourceType, physicalId, log)) !== 'gone'
+      ) {
+        return;
+      }
       try {
         await createRegistration(
           provider,
@@ -221,7 +233,7 @@ export async function switchLakeFormationOffServiceLinkedRole(
               : `The location is registered with ${isServiceLinkedRoleArn(after['RoleArn']) ? 'the service-linked role' : 'its own role'} now; re-run the deploy.`;
         throw markNonRetryable(
           new ProvisioningError(
-            `${logicalId}: cdkd deregistered the Lake Formation location to register it with its own role, the register failed (${failureText(registerError)}), and registering it back with the service-linked role failed too (${failureText(restoreError)}). ${now}`,
+            `${logicalId}: cdkd deregistered the Lake Formation location to register it with its own role, ${deregistered ? 'the register' : 'the deregister wait'} failed (${failureText(registerError)}), and registering it back with the service-linked role failed too (${failureText(restoreError)}). ${now}`,
             resourceType,
             logicalId,
             physicalId,
@@ -231,7 +243,7 @@ export async function switchLakeFormationOffServiceLinkedRole(
         );
       }
       log.warn(
-        `${logicalId}: registering the Lake Formation location with its own role failed; cdkd registered it back with the service-linked role`
+        `${logicalId}: ${deregistered ? 'registering the Lake Formation location with its own role' : 'the deregister'} failed; cdkd registered it back with the service-linked role`
       );
     },
   });
