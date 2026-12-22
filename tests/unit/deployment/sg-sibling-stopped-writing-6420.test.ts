@@ -140,6 +140,24 @@ describe('pruneMembersSiblingsStoppedWriting: security-group rules (go-to-k/cdkd
     expect(stopped.size).toBe(0);
   });
 
+  it.each([
+    ['another group', { GroupId: 'sg-0cccccccccccccccc' }, true],
+    ['the same group', { GroupId: GROUP }, false],
+    ['a group it hides', { GroupId: '***' }, false],
+  ])('a redacted rule on %s: the stopped rule is dropped=%3$s', (_label, on, dropped) => {
+    const g = group([inline, live(5432)]);
+    const secret = {
+      resourceType: 'AWS::EC2::SecurityGroupIngress',
+      physicalId: 'sgr-secret',
+      properties: { IpProtocol: 'tcp', FromPort: 6443, ToPort: 6443, CidrIp: '***', ...on },
+    } as ResourceState;
+    const stopped = sgRulesSiblingsStoppedWriting(
+      { SgA: g, FromB: rule(sibling(5432)), Secret: secret },
+      { SgA: g, Secret: secret }
+    );
+    expect(stopped.has('SgA')).toBe(dropped);
+  });
+
   it('a rule record of the next state cdkd cannot identify (GroupName-addressed) blocks its direction', () => {
     const g = group([inline, live(5432)]);
     const named = {

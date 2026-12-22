@@ -9,6 +9,7 @@ import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { IdLogSink } from './id-log.js';
 import { markMovedIdentifier, previousAtMovedIdentifier } from './moved-identifier.js';
+import { FEATURE_GROUP_TYPE, showsFeatures } from './feature-group-second-call.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import { isRefusedBeforeSend } from './update-live-read.js';
@@ -149,6 +150,15 @@ function showsSent(
   // re-add of another shape.
   if (showsMeasuredRemovedShape(resourceType, name, live[name])) {
     return showsMeasuredRemovedShape(resourceType, name, sent);
+  }
+  // SageMaker keeps a dropped feature; only a rollback or a revert must report it.
+  if (
+    resourceType === FEATURE_GROUP_TYPE &&
+    name === 'FeatureDefinitions' &&
+    context?.replayingState !== true &&
+    context?.desiredFromAwsReadback !== true
+  ) {
+    return showsFeatures(sent, live[name]);
   }
   const update = SERVICE_UPDATES.get(resourceType);
   if (update?.fields.has(name)) return serviceHolds(update, name, sent, live);

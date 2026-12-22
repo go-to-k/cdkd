@@ -1,3 +1,11 @@
+import {
+  confirmBeforeResend,
+  confirmRecordedIdentity,
+  detachedBeforeRefusal,
+  keepFlippedProtectionOff,
+  type GlobalClusterDetachOptions,
+} from '../../recorded-identity-read.js';
+import { RecordedIdentityError } from '../../recorded-identity.js';
 import type { DocDBProvider } from '../docdb-provider.js';
 import { sdkWaitCapMs, withinEnclosingDeadlineMs } from '../../resource-timeout-registry.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
@@ -117,6 +125,21 @@ export async function deleteDBClusterOnce(
   const progress: DeleteProgress = { stripped: false };
 
   try {
+    const confirmIdentity = () =>
+      confirmRecordedIdentity({
+        label: 'DocDB DBCluster',
+        permission: 'rds:DescribeDBClusters',
+        replacedBy: 'a restore from a snapshot or to a point in time under the same identifier',
+        resourceType,
+        logicalId,
+        physicalId,
+        context,
+        read: () => this.describeDBCluster(physicalId),
+        identityOf: (cluster) => cluster?.DbClusterResourceId,
+      });
+    const identityRead = await confirmIdentity();
+    // A wait before the delete leaves time for another resource to take the name.
+    let waited = false;
     if (context?.removeProtection === true) {
       try {
         await observeThenDisableProtection({
@@ -126,19 +149,22 @@ export async function deleteDBClusterOnce(
           mask: context?.maskSecrets,
           guardName: 'DeletionProtection',
           observe: async () =>
-            (await this.describeDBCluster(physicalId))?.DeletionProtection === true,
+            (identityRead ?? (await this.describeDBCluster(physicalId)))?.DeletionProtection ===
+            true,
           // AWS refuses the flip while the cluster is in a transient status (`backing-up` right
           // after create).
           disable: async () => {
+            waited = true;
             await modifyDbInstanceWhenAvailable({
-              send: () =>
+              send: confirmBeforeResend(confirmIdentity, () =>
                 this.getClient().send(
                   new ModifyDBClusterCommand({
                     DBClusterIdentifier: physicalId,
                     DeletionProtection: false,
                     ApplyImmediately: true,
                   })
-                ),
+                )
+              ),
               readStatus: async () => (await this.describeDBCluster(physicalId))?.Status,
               sleep: (ms) => this.sleep(ms),
               logger: this.logger,
@@ -156,6 +182,7 @@ export async function deleteDBClusterOnce(
           `Disabled DeletionProtection on DocDB DBCluster ${logicalId} before delete`
         );
       } catch (disableError) {
+        if (disableError instanceof RecordedIdentityError) throw disableError;
         if (!isDocDBNotFoundError(disableError, 'DBClusterNotFoundFault')) {
           this.logger.debug(
             maskerOrIdentity(context?.maskSecrets)(
@@ -168,11 +195,16 @@ export async function deleteDBClusterOnce(
 
     const globalClusterId = docdbGlobalClusterId(properties?.['GlobalClusterIdentifier']);
     if (globalClusterId !== undefined) {
+      waited = true;
       detachedFrom = (await this.detachFromGlobalCluster(
         logicalId,
         physicalId,
         globalClusterId,
-        { beforeDelete: true, removeProtection: context?.removeProtection === true },
+        {
+          beforeDelete: true,
+          removeProtection: context?.removeProtection === true,
+          confirm: confirmIdentity,
+        },
         progress,
         maskerOrIdentity(context?.maskSecrets)
       ))
@@ -182,8 +214,10 @@ export async function deleteDBClusterOnce(
 
     const finalSnapshotId = context?.finalSnapshotIdentifier;
     // A final snapshot needs `available`, which the protection flip briefly takes away.
-    const sendDelete = () =>
-      this.getClient().send(
+    const sendDelete = async () => {
+      if (flip.flippedOffByThisRun || waited) await confirmIdentity();
+      throwIfDeadlineExpired();
+      return this.getClient().send(
         new DeleteDBClusterCommand({
           DBClusterIdentifier: physicalId,
           ...(finalSnapshotId
@@ -191,6 +225,7 @@ export async function deleteDBClusterOnce(
             : { SkipFinalSnapshot: true }),
         })
       );
+    };
     // A joined delete is latched only once its wait confirms it, so a wrong join keeps the
     // protection restore.
     let joinedInFlight = false;
@@ -240,6 +275,12 @@ export async function deleteDBClusterOnce(
     await this.waitForClusterDeleted(logicalId, physicalId);
     flip.deleteAccepted = true;
   } catch (error) {
+    if (error instanceof RecordedIdentityError) {
+      keepFlippedProtectionOff(flip, this.logger, 'DocDB DBCluster', logicalId);
+      if (detachedFrom !== undefined)
+        this.logger.warn(detachedBeforeRefusal('DocDB DBCluster', logicalId));
+      throw error;
+    }
     if (error instanceof GlobalClusterDetachError) {
       // `markNotGone`: an AWS "not found" here must not read as the cluster being gone. The detach
       // already retried.
@@ -309,7 +350,7 @@ export async function detachFromGlobalCluster(
   logicalId: string,
   physicalId: string,
   globalClusterId: string,
-  { beforeDelete, removeProtection }: { beforeDelete: boolean; removeProtection: boolean },
+  { beforeDelete, removeProtection, confirm }: GlobalClusterDetachOptions,
   progress: DeleteProgress,
   mask: (text: string) => string
 ): Promise<boolean> {
@@ -402,6 +443,8 @@ export async function detachFromGlobalCluster(
 
   let globalBusySince: number | undefined;
   for (;;) {
+    // A detach cannot be undone, and the reads above took time.
+    await confirm?.();
     throwIfDeadlineExpired();
     try {
       await this.getClient().send(

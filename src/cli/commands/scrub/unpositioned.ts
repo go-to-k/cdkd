@@ -10,7 +10,7 @@ import {
   noEchoAttributeNamesOf,
   withAttemptedItemsMasked,
 } from '../../../deployment/deploy-engine/noecho.js';
-import { SURVIVOR_IDENTITY_ATTRIBUTES } from '../../../deployment/recorded-identity-attributes.js';
+import { DELETE_IDENTITY_ATTRIBUTES } from '../../../deployment/recorded-identity-attributes.js';
 import type { ResourceState } from '../../../types/state.js';
 import {
   unpositionedMaskDoneNote,
@@ -85,7 +85,7 @@ export function maskUnpositionedRecord(record: ResourceState): {
   if (record.attributes !== undefined) {
     // Keep the identity attribute: a delete checks it before acting by name, and it is never a
     // NoEcho value.
-    const identity = SURVIVOR_IDENTITY_ATTRIBUTES[record.resourceType];
+    const identity = DELETE_IDENTITY_ATTRIBUTES[record.resourceType];
     const kept =
       identity !== undefined && Object.hasOwn(record.attributes, identity)
         ? record.attributes[identity]

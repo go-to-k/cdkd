@@ -334,8 +334,11 @@ export function separateEgressComparedKeys(
   const siblings = Object.entries(context?.siblings ?? {});
   const rules = separateEgressRules(physicalId, properties, siblings);
   if (rules.length === 0) return [];
-  // A redacted rule cannot be told apart from an added one, and accepting it would store its address.
-  const comparable = rules.every(([, record]) => egressRuleKey(record.properties) !== undefined);
+  // The comparison itself leaves out what may be a redacted rule's; no other unreadable one.
+  const comparable = rules.every(
+    ([, { properties }]) =>
+      egressRuleKey(properties) !== undefined || isRedactedRecordedValue(properties)
+  );
   return comparable ? ['SecurityGroupEgress'] : [];
 }
 

@@ -693,7 +693,13 @@ export async function updateInPlace(
       result.physicalId,
       resourceType,
       resolvedProps,
-      { ...updateCaptureSiblings, afterOwnWrite: true },
+      {
+        ...updateCaptureSiblings,
+        afterOwnWrite: true,
+        ...(currentResource.observedProperties !== undefined && {
+          previousBaseline: currentResource.observedProperties,
+        }),
+      },
       updateSecrets,
       undefined,
       ownWriteSentOf(result, currentResource)

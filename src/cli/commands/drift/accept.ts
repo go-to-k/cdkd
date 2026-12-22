@@ -1,7 +1,14 @@
-import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
+import { isDeepStrictEqual } from 'node:util';
+import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { withoutReplacedDefaultEgress } from '../../../provisioning/sg-egress-holders.js';
 import { acceptRawReadValue } from '../../../provisioning/providers/ec2/instance-drift-ebs.js';
 import { listAcceptedRemovals } from '../../../provisioning/cc-unset-at-capture.js';
+import {
+  recordWithoutRedactedSiblingMembers,
+  stateWithoutRedactedSiblingMembers,
+  resourcesWithoutRedactedSiblingMembers,
+} from '../../../deployment/sibling-redacted-baselines.js';
+import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { getLogger } from '../../../utils/logger.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -134,6 +141,12 @@ export async function stillReportedAfterAccept(
   }
 }
 
+/** As the state file would hold them. */
+const sameRecord = (a: unknown, b: unknown): boolean => {
+  const [left, right] = [a, b].map((v) => JSON.parse(JSON.stringify(v)) as unknown);
+  return isDeepStrictEqual(left, right);
+};
+
 export async function runAccept(
   reports: StackDriftReport[],
   regionScope: (region: string) => { clients: AwsClients; registry: ProviderRegistry },
@@ -208,6 +221,7 @@ export async function runAccept(
       // could delete what was accepted.
       const resources: Record<string, ResourceState> = { ...report.state.resources };
       let acceptedResourceCount = 0;
+      let onlySiblingMembers = false;
       for (const outcome of driftedOutcomes) {
         const existing = resources[outcome.logicalId];
         if (!existing) continue;
@@ -280,8 +294,31 @@ export async function runAccept(
           );
           if (restored !== kept) setAtPath(redactedBaseline, changeAddress(change), restored);
         }
+        const { siblings = {} } = buildReadCurrentStateContext(
+          report.state,
+          outcome.logicalId,
+          report.crossStackWriters?.siblings
+        );
+        const storable = withoutRedactedSiblingMembers(
+          existing.resourceType,
+          existing.physicalId,
+          redactedBaseline,
+          existing.properties,
+          siblings
+        );
+        const storesNothing = (change: PropertyDrift): boolean =>
+          storable !== redactedBaseline &&
+          existing.observedProperties !== undefined &&
+          deepEqualUnordered(
+            getAtPath(storable, changeAddress(change)),
+            getAtPath(existing.observedProperties, changeAddress(change))
+          );
         let recordedChanges = 0;
         for (const change of accepted) {
+          if (storesNothing(change)) {
+            onlySiblingMembers = true;
+            continue;
+          }
           const written =
             acceptRawReadValue(outcome.resourceType, change.path, outcome.awsProperties) ??
             ({ value: change.awsValue } as const);
@@ -366,7 +403,19 @@ export async function runAccept(
           existing.observedProperties === undefined,
           accepted.map((change) => change.path)
         );
-        resources[outcome.logicalId] = acceptedRecord;
+        const stored = recordWithoutRedactedSiblingMembers(acceptedRecord, siblings);
+        if (stored !== acceptedRecord) {
+          logger.warn(
+            safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
+              `a member that may be the value another record redacts was NOT recorded, ` +
+              `so no secret reaches state. cdkd drift may keep reporting it, and a revert keeps it, ` +
+              `until it is declared on this resource or removed.`
+          );
+        }
+        if (accepted.length > 0 && accepted.every(storesNothing) && sameRecord(stored, existing)) {
+          continue;
+        }
+        resources[outcome.logicalId] = stored;
       }
 
       // Drop skippedOutputs: a stale one makes `cdkd diff` preview a key as absent that the next
@@ -375,10 +424,29 @@ export async function runAccept(
       const newState: StackState = {
         ...carriedState,
         ...stackInstanceIdCarriedFrom(report.state),
-        resources,
+        // The save itself checks this stack's records only.
+        resources: resourcesWithoutRedactedSiblingMembers(
+          resources,
+          report.crossStackWriters?.siblings ?? {}
+        ),
         lastModified: Date.now(),
       };
 
+      if (
+        onlySiblingMembers &&
+        acceptedResourceCount === 0 &&
+        !report.migrationPending &&
+        sameRecord(
+          stateWithoutRedactedSiblingMembers(newState, report.crossStackWriters?.siblings)
+            .resources,
+          report.state.resources
+        )
+      ) {
+        logger.info(
+          safeMsg`${report.stackName} (${report.region}): 0 resource(s) accepted — state is unchanged and was not written.`
+        );
+        continue;
+      }
       const saveOptions: { expectedEtag?: string; migrateLegacy?: boolean } = {
         expectedEtag: report.etag,
       };
