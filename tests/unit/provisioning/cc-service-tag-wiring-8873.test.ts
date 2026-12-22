@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { fakeAttempts } from './fake-attempts.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
@@ -14,7 +15,9 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 vi.mock('@aws-sdk/client-credentialbroker-control', async (original) => ({
   ...(await original<object>()),
   CredentialBrokerControlClient: class {
-    send = broker;
+    private readonly attempts = fakeAttempts();
+    middlewareStack = this.attempts.middlewareStack;
+    send = (command: unknown) => this.attempts.attempt(async () => broker(command));
     destroy = () => undefined;
   },
 }));

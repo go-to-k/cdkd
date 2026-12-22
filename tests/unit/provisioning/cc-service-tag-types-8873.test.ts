@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { fakeAttempts } from './fake-attempts.js';
 import {
   applyTypeTags,
   explainRefusedUpdate,
@@ -17,10 +18,16 @@ let status: number | undefined;
 const destroyed: string[] = [];
 let tags: Map<string, string>;
 
+type Sent = { constructor: { name: string }; input: Record<string, unknown> };
 function fake(name: string) {
   return class {
+    private readonly attempts = fakeAttempts();
+    middlewareStack = this.attempts.middlewareStack;
     constructor(readonly config: { region: unknown }) {}
-    send(command: { constructor: { name: string }; input: Record<string, unknown> }) {
+    send(command: Sent) {
+      return this.attempts.attempt(() => this.answer(command));
+    }
+    private answer(command: Sent): Promise<unknown> {
       const kind = command.constructor.name;
       calls.push({ client: name, region: this.config.region, command: kind, input: command.input });
       if (failing.has(kind)) {
@@ -221,12 +228,15 @@ describe('what reaches the service', () => {
     [[429, 400], false],
     [[400], false],
     [['CredentialsProviderError'], false],
+    // An endpoint that cannot be parsed fails before the first attempt.
+    [[], false],
   ])('attempts that end in %j may have set a tag: %s', async (outcomes, maySet) => {
     const { ACMClient, TagResourceCommand } =
       await vi.importActual<typeof import('@aws-sdk/client-acm')>('@aws-sdk/client-acm');
     const left = [...outcomes];
     const client = new ACMClient({
       region: 'us-east-1',
+      ...(outcomes.length === 0 && { endpoint: 'invalid' }),
       credentials: { accessKeyId: 'a', secretAccessKey: 'b' },
       requestHandler: {
         handle: () => {
