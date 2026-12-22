@@ -26,14 +26,13 @@
                    the slot only while the slot holds the child's value, and,
                    with FixChild, not when a surviving parent declares it
                    (`childLeftToInlineParent`)
-     ReplaceChild  the delete-first replacement of a child by one elsewhere; the
-                   new one can take the object from the slot (a new address on
-                   the same instance)
-     RestoreChild  its rollback.  An old child that was handed over to the
-                   parent (`noteOldDeleted`) is looked up first: AdoptOld =
-                   "probe" re-adopts one that is there and re-creates one that
-                   is gone, "blind" re-adopts without looking, "never" always
-                   re-creates, which AWS refuses while the slot is taken
+     ReplaceChild  the delete-first replacement of a child by one elsewhere
+     RestoreChild  its rollback: an old child handed over to the parent is
+                   re-adopted (`noteOldDeleted`); with AdoptOld = FALSE it is
+                   re-created, which AWS refuses while the slot is taken.
+                   ChildFirst: it comes before the parent's revert (a retained
+                   old copy, `reverse-replacement-readopt`), which would
+                   otherwise see no child holding the object
      Fail          any failure: the rollback reverts the parent and deletes a
                    created child, in either order.  A child the deploy deleted
                    is not re-created (`unrecoverable-delete`)
@@ -41,11 +40,11 @@
    Not modelled: a child whose value cannot be read (redacted, or an address
    associated through a network interface) is decided by the live association;
    inline-parent-move-8920.test.ts pins those. *)
-CONSTANTS FixChild, ParentCheck, AdoptOld
+CONSTANTS FixChild, ParentCheck, AdoptOld, ChildFirst
 
-VARIABLES from, to, parent, child, slot, phase, elsewhere, displaced
+VARIABLES from, to, parent, child, slot, phase, elsewhere
 
-vars == <<from, to, parent, child, slot, phase, elsewhere, displaced>>
+vars == <<from, to, parent, child, slot, phase, elsewhere>>
 
 \* A declaration: who declares, and which value.
 Places == {[by |-> b, v |-> x] : b \in {"child", "parent"}, x \in {"a", "b"}}
@@ -57,7 +56,7 @@ Init ==
   /\ from \in {p \in Places : p.v = "a"} \cup {Both}
   /\ to \in IF from = Both THEN {[by |-> "parent", v |-> "a"]}
            ELSE {p \in Places : p.by # from.by} \cup {Nowhere}
-  /\ elsewhere = FALSE /\ displaced = FALSE
+  /\ elsewhere = FALSE
   /\ parent = ValueAt(from, "parent") /\ child = ValueAt(from, "child")
   /\ slot = "a" /\ phase = "deploy"
 
@@ -73,62 +72,61 @@ AfterChildDelete ==
 WriteParent ==
   /\ phase = "deploy" /\ parent # ValueAt(to, "parent")
   /\ parent' = ValueAt(to, "parent") /\ slot' = AfterParent(ValueAt(to, "parent"))
-  /\ UNCHANGED <<from, to, child, phase, elsewhere, displaced>>
+  /\ UNCHANGED <<from, to, child, phase, elsewhere>>
 
 CreateChild ==
   /\ phase = "deploy" /\ to.by = "child" /\ parent = "none" /\ child = "none"
   /\ child' = to.v /\ slot' = to.v
-  /\ UNCHANGED <<from, to, parent, phase, elsewhere, displaced>>
+  /\ UNCHANGED <<from, to, parent, phase, elsewhere>>
 
 DeleteChild ==
   /\ phase = "deploy" /\ to.by # "child" /\ child # "none" /\ from # Both
   /\ parent = ValueAt(to, "parent")
   /\ child' = "none" /\ slot' = AfterChildDelete
-  /\ UNCHANGED <<from, to, parent, phase, elsewhere, displaced>>
+  /\ UNCHANGED <<from, to, parent, phase, elsewhere>>
 
 ReplaceChild ==
-  /\ phase = "deploy" /\ from = Both /\ child # "none"
-  /\ child' = "none" /\ elsewhere' = TRUE
-  /\ displaced' \in BOOLEAN
-  /\ slot' = IF displaced' THEN "none" ELSE AfterChildDelete
+  /\ phase = "deploy" /\ parent = child /\ child # "none"
+  /\ child' = "none" /\ slot' = AfterChildDelete /\ elsewhere' = TRUE
   /\ UNCHANGED <<from, to, parent, phase>>
 
 RestoreChild ==
   /\ phase = "rollback" /\ elsewhere
-  /\ IF AdoptOld = "never" /\ slot # "none"
-     THEN phase' = "stuck" /\ UNCHANGED <<child, slot, elsewhere, displaced>>
-     ELSE /\ child' = from.v /\ elsewhere' = FALSE /\ displaced' = FALSE
-          /\ slot' = IF slot = "none" /\ AdoptOld = "blind" THEN "none" ELSE from.v
-          /\ UNCHANGED phase
+  /\ IF ~(FixChild /\ AdoptOld) /\ slot # "none"
+     THEN phase' = "stuck" /\ UNCHANGED <<child, slot, elsewhere>>
+     ELSE \* A re-adopt writes state only; a re-create puts the object back.
+          /\ child' = from.v /\ elsewhere' = FALSE /\ UNCHANGED phase
+          /\ slot' = IF FixChild /\ AdoptOld THEN slot ELSE from.v
   /\ UNCHANGED <<from, to, parent>>
 
 Finish ==
   /\ phase = "deploy"
   /\ parent = ValueAt(to, "parent") /\ child = ValueAt(to, "child")
   /\ phase' = "done"
-  /\ UNCHANGED <<from, to, parent, child, slot, elsewhere, displaced>>
+  /\ UNCHANGED <<from, to, parent, child, slot, elsewhere>>
 
 Fail ==
   /\ phase = "deploy"
   /\ phase' = "rollback"
-  /\ UNCHANGED <<from, to, parent, child, slot, elsewhere, displaced>>
+  /\ UNCHANGED <<from, to, parent, child, slot, elsewhere>>
 
 RevertParent ==
   /\ phase = "rollback" /\ parent # ValueAt(from, "parent")
+  /\ ChildFirst => ~elsewhere
   /\ parent' = ValueAt(from, "parent") /\ slot' = AfterParent(ValueAt(from, "parent"))
-  /\ UNCHANGED <<from, to, child, phase, elsewhere, displaced>>
+  /\ UNCHANGED <<from, to, child, phase, elsewhere>>
 
 DeleteCreatedChild ==
   /\ phase = "rollback" /\ from.by = "parent" /\ child # "none"
   /\ child' = "none" /\ slot' = AfterChildDelete
-  /\ UNCHANGED <<from, to, parent, phase, elsewhere, displaced>>
+  /\ UNCHANGED <<from, to, parent, phase, elsewhere>>
 
 RolledBack ==
   /\ phase = "rollback"
   /\ ~elsewhere
   /\ parent = ValueAt(from, "parent") /\ (from.by = "parent" => child = "none")
   /\ phase' = "rolledBack"
-  /\ UNCHANGED <<from, to, parent, child, slot, elsewhere, displaced>>
+  /\ UNCHANGED <<from, to, parent, child, slot, elsewhere>>
 
 Ended == phase \in {"done", "rolledBack", "stuck"} /\ UNCHANGED vars
 
@@ -142,7 +140,7 @@ TypeOK ==
   /\ parent \in {"none", "a", "b"} /\ child \in {"none", "a", "b"}
   /\ slot \in {"none", "a", "b"}
   /\ phase \in {"deploy", "rollback", "done", "rolledBack", "stuck"}
-  /\ elsewhere \in BOOLEAN /\ displaced \in BOOLEAN
+  /\ elsewhere \in BOOLEAN
 
 Over == phase \in {"done", "rolledBack"}
 \* AWS refuses no step of a rollback.
@@ -152,6 +150,6 @@ NothingUndeclared == Over => slot \in {"none", parent, child}
 \* And what a record declares is there.  A move to ANOTHER value takes the slot from the old child
 \* before its record goes, so a rollback leaves the slot empty, as before #8920.
 DeclaredIsThere ==
-  Over /\ ~displaced /\ (phase = "done" \/ to.v \in {from.v, "none"} \/ from.by = "parent")
+  Over /\ (phase = "done" \/ to.v \in {from.v, "none"} \/ from.by = "parent")
     => \A x \in {parent, child} \ {"none"} : slot = x
 =============================================================================

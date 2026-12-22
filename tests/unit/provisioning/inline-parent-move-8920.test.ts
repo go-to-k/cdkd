@@ -493,7 +493,7 @@ describe('the whole class: side x route x redaction x several candidates x stale
           if (stale) return refuse('NotFoundException')();
           return { Attributes: { Protocol: 'sqs', Endpoint: value } };
         case 'ListSubscriptionsByTopicCommand':
-          return { Subscriptions: [{ SubscriptionArn: id, Protocol: 'sqs', Endpoint: Q }] };
+          return { Subscriptions: [{ SubscriptionArn: id, Protocol: 'sqs', Endpoint: value }] };
         case 'DescribeAddressesCommand':
           if (stale && byId) return { Addresses: [] };
           return { Addresses: [{ AssociationId: id, AllocationId: 'eipalloc-1', PublicIp: '192.0.2.1', InstanceId: value }] };
@@ -656,7 +656,7 @@ describe('the whole class: side x route x redaction x several candidates x stale
       // With its own id gone, a child whose record does not show the match holds nothing.
       const { type, route, childValue, ref, parentValue } = row;
       const lost = {
-        'AWS::SNS::Subscription': route === 'sdk' ? !parentValue : childValue,
+        'AWS::SNS::Subscription': route === 'cc' || !parentValue,
         'AWS::EC2::VolumeAttachment': false,
       }[type] ?? (childValue || ref || parentValue);
       expect((await dropProperty(row)).taken).toBe(row.stale && lost);
@@ -692,6 +692,46 @@ describe('the whole class: side x route x redaction x several candidates x stale
       await update(to(`${Q}7`));
       expect(plan.mock.calls[1]![3]).toEqual(to(`${Q}7`));
       expect(names()).toEqual([]);
+    });
+    describe('compares with the live subscriptions of the topic', () => {
+      const old = [{ Protocol: 'sqs', Endpoint: Q }, { Protocol: 'sqs', Endpoint: `${Q}7` }];
+      const next = { Protocol: 'sqs', Endpoint: `${Q}8` };
+      const run = async (id: string, child: Bag, live: () => Promise<unknown>) => {
+        const provider = new CloudControlProvider();
+        const plan = vi.spyOn(provider, 'updateInIdLogScope').mockResolvedValue({ physicalId: TOPIC, wasReplaced: false });
+        send.mockImplementation(live);
+        await withStackRecords(replayStackRecordsView({ Child: record(type, id, child) }), () =>
+          provider.update('Parent', TOPIC, 'AWS::SNS::Topic', { Subscription: [next] }, { Subscription: old })
+        );
+        return (plan.mock.calls[0]![3]!['Subscription'] as Bag[]).slice(1).map((entry) => entry['Endpoint']);
+      };
+      const listed = (...arns: string[]) => async () => ({
+        Subscriptions: arns.map((SubscriptionArn) => ({ SubscriptionArn, Protocol: 'sqs', Endpoint: Q })),
+      });
+      const plain = CASES[type]!.child;
+      it('and leaves out a child that was deleted by hand', async () => {
+        expect(await run(SUB_ARN, plain, listed())).toEqual([]);
+        expect(await run(SUB_ARN, childOf(type, true, false), listed(`${SUB_ARN}-new`))).toEqual([]);
+        expect(log.warn).not.toHaveBeenCalled();
+      });
+      it('and finds a child on a later page, in one listing', async () => {
+        let page = 0;
+        const paged = async () => (page++ === 0 ? { Subscriptions: [], NextToken: 'n' } : listed(SUB_ARN)());
+        expect(await run(SUB_ARN, plain, paged)).toEqual([Q]);
+        expect(names()).toEqual(['ListSubscriptionsByTopicCommand', 'ListSubscriptionsByTopicCommand']);
+      });
+      it('and keeps a child recorded as pending only once it is confirmed', async () => {
+        expect(await run('PendingConfirmation', plain, listed('PendingConfirmation'))).toEqual([]);
+        expect(await run('PendingConfirmation', plain, listed(SUB_ARN))).toEqual([Q]);
+      });
+      it('and lists nothing when no child holds another subscription', async () => {
+        expect(await run(SUB_ARN, { ...plain, TopicArn: `${TOPIC}2` }, listed(SUB_ARN))).toEqual([]);
+        expect(await run(SUB_ARN, { ...plain, Endpoint: `${Q}8` }, listed(SUB_ARN))).toEqual([]);
+        expect(names()).toEqual([]);
+      });
+      it('and keeps a readable child when they cannot be listed', async () => {
+        expect(await run(SUB_ARN, plain, refuse('AuthorizationErrorException'))).toEqual([Q]);
+      });
     });
     it('writes nothing, in any order, when children hold every entry it drops', async () => {
       const provider = new CloudControlProvider();

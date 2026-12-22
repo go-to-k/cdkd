@@ -28,8 +28,8 @@ export class ReplacementRunState {
   retainedOldOnReplacement = new Set<string>();
 
   /**
-   * Old resource not confirmed gone. 'deferred': no delete was sent (it waits for cleanup, or
-   * another record declares the object), so the resource is still whole.
+   * Old resource not confirmed gone. 'deferred': the delete waits for cleanup, so the resource is
+   * still whole.
    */
   replacedOldMaySurvive = new Map<string, 'kept' | 'unconfirmed' | 'deferred'>();
 
@@ -69,11 +69,10 @@ export class ReplacementRunState {
     }
   }
 
-  /** Answers whether the old resource is gone; a rollback looks for one handed over first. */
+  /** Answers whether the old resource is gone; one handed over is alive, as a retained one is. */
   noteOldDeleted(logicalId: string, result: void | ResourceDeleteResult): boolean {
     const gone = !deleteHandedOver(result);
-    if (gone) this.oldDeletedBeforeCreate.add(logicalId);
-    else this.replacedOldMaySurvive.set(logicalId, 'deferred');
+    (gone ? this.oldDeletedBeforeCreate : this.retainedOldOnReplacement).add(logicalId);
     return gone;
   }
 

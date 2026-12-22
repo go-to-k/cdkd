@@ -85,7 +85,7 @@ const LIVE_CHILD: Readonly<
 };
 
 /** The child as AWS has it; `undefined` when the read failed. */
-export async function readLiveChild(
+async function readLiveChild(
   site: {
     readonly childType: string;
     readonly logicalId: string;

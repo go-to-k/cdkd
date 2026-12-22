@@ -430,13 +430,9 @@ describe('a gateway attachment or a route table association is replaced delete-f
     expect(vi.mocked(provider.create).mock.calls[1]?.[3]).toMatchObject({ replayingState: true });
   });
 
-  it.each([
-    ['is re-adopted, not re-created', false, false],
-    ['stays recorded when the new create is refused', true, false],
-    ['is re-created when the new link took its place', false, true],
-  ])(
-    'an old link handed over to its parent %s (go-to-k/cdkd#8920)',
-    async (_what, refused, displaced) => {
+  it.each([false, true])(
+    'an old link handed over to its parent is re-adopted, not re-created (go-to-k/cdkd#8920, new create refused: %s)',
+    async (refused) => {
       shape = SHAPES['eip']!;
       live = new Map([['link-a', { [shape.holder]: 'h-1', [shape.moved]: 'a' }]]);
       provider.delete = vi.fn(async (_logicalId: string, physicalId: string) => {
@@ -445,13 +441,11 @@ describe('a gateway attachment or a route table association is replaced delete-f
         live.delete(physicalId);
         return undefined;
       });
-      provider.create = vi.fn(async (_logicalId: string, _type: string, props: Record<string, unknown>) => {
-        const id = props[shape.moved] === 'a' ? 'link-a-2' : 'link-b';
-        order.push(`create ${id}`);
+      provider.create = vi.fn(async () => {
+        order.push('create link-b');
         if (refused) throw new Error('InvalidParameterValue: the create was refused');
-        if (displaced) live.delete('link-a');
-        live.set(id, { ...props });
-        return { physicalId: id, attributes: {} };
+        live.set('link-b', {});
+        return { physicalId: 'link-b', attributes: {} };
       });
       routeFails = true;
       const error = await deploy({ engine: makeEngine({ noRollback: false }) }).catch((e: Error) => e);
@@ -459,17 +453,10 @@ describe('a gateway attachment or a route table association is replaced delete-f
       expect(order).toEqual(
         refused
           ? ['delete link-a', 'create link-b']
-          : [
-              'delete link-a',
-              'create link-b',
-              'update route-1',
-              ...(displaced ? ['create link-a-2'] : []),
-              'delete link-b',
-            ]
+          : ['delete link-a', 'create link-b', 'update route-1', 'delete link-b']
       );
-      const kept = displaced ? 'link-a-2' : 'link-a';
-      expect([...live.keys()]).toEqual([kept]);
-      expect(saved.at(-1)!.resources['Link']).toMatchObject({ physicalId: kept });
+      expect([...live.keys()]).toEqual(['link-a']);
+      expect(saved.at(-1)!.resources['Link']).toMatchObject({ physicalId: 'link-a' });
       expect(printed.info.join()).not.toContain('Old resource deleted');
       if (refused) expect(String((error as Error).cause)).not.toContain('already deleted');
     }

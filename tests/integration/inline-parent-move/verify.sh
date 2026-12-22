@@ -218,11 +218,16 @@ expect_records separate "after the rollback of the other block"
 expect "the subnet's block after the rollback" "$(live | grep '^block ')" "block "
 grep -q 'Subscription: Topic of this stack holds the same object' <<<"${DEPLOY_OUT}" ||
   { echo "FAIL: the old subscription was not handed over to the topic" >&2; exit 1; }
-grep -q 'was not deleted yet — re-adopting it' <<<"${DEPLOY_OUT}" ||
+grep -q 're-adopting the retained old one' <<<"${DEPLOY_OUT}" ||
   { echo "FAIL: the rollback did not re-adopt the old subscription" >&2; exit 1; }
 expect "the live subscription after the rollback" "$(live | sed -n 's/^subscription //p')" "${OLD_SUBSCRIPTION}"
 expect "the recorded subscription after the rollback" "$(state_json | jq -r '.resources.Subscription.physicalId')" "${OLD_SUBSCRIPTION}"
-SUBSCRIPTIONS="$(aws sns list-subscriptions-by-topic --topic-arn "${TOPIC_ARN}" --region "${REGION}" --output json </dev/null)"
+# The list can still show the new subscription for a moment after its Unsubscribe.
+for _ in 1 2 3 4 5 6; do
+  SUBSCRIPTIONS="$(aws sns list-subscriptions-by-topic --topic-arn "${TOPIC_ARN}" --region "${REGION}" --output json </dev/null)"
+  [ "$(jq '.Subscriptions | length' <<<"${SUBSCRIPTIONS}")" != 1 ] || break
+  sleep 5
+done
 expect "the topic's subscriptions after the rollback" "$(jq '.Subscriptions | length' <<<"${SUBSCRIPTIONS}")" 1
 
 echo "==> Phase 7: destroy"

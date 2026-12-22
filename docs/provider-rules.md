@@ -844,8 +844,8 @@ object (`AWS::SNS::Subscription` and the topic's `Subscription`). The child's
 delete runs after the parent's update, so it leaves an object a surviving
 parent declares; the parent's update leaves an object a surviving child record
 holds, which a rolled-back move needs. Such a delete answers `handedOver`, and a
-rollback then looks the old child up and re-adopts it, or re-creates one that is
-gone. `src/provisioning/inline-parent-holders.ts`
+rollback then re-adopts the old child, before it reverts the parent, instead of
+re-creating it. `src/provisioning/inline-parent-holders.ts`
 has one rule per child type, and `inline-parent-pairs-8920.test.ts` requires a
 verdict for every pair in `SIBLING_WRITE_PAIRS` whose child writes the parent
 (issue [#8920](https://github.com/go-to-k/cdkd/issues/8920)).
