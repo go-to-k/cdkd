@@ -26,6 +26,25 @@ export const CC_READ_BACK_EXCLUSIVE_KEYS: Readonly<
   'AWS::DocDB::DBCluster': [
     { readBack: 'MasterUserSecretKmsKeyId', writtenAs: ['RotateMasterUserPassword'] },
   ],
+  // A VPC endpoint target is read back under both VpcEndpointId and GatewayId.
+  'AWS::EC2::Route': [
+    {
+      readBack: 'GatewayId',
+      writtenAs: [
+        'CarrierGatewayId',
+        'CoreNetworkArn',
+        'EgressOnlyInternetGatewayId',
+        'InstanceId',
+        'LocalGatewayId',
+        'NatGatewayId',
+        'NetworkInterfaceId',
+        'OdbNetworkArn',
+        'TransitGatewayId',
+        'VpcEndpointId',
+        'VpcPeeringConnectionId',
+      ],
+    },
+  ],
   'AWS::Events::EventBusPolicy': [
     { readBack: 'Statement', writtenAs: ['Action', 'Principal', 'Condition'] },
   ],

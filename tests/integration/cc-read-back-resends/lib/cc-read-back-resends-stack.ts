@@ -12,6 +12,10 @@ import type { Construct } from 'constructs';
  * covers: AWS::Cognito::UserPool
  * covers: AWS::KinesisFirehose::DeliveryStream
  * covers: AWS::AppSync::Resolver
+ * covers: AWS::SecurityAgent::AgentSpace
+ * covers: AWS::SCN::Instance
+ * covers: AWS::B2BI::Partnership
+ * covers: AWS::IoTTwinMaker::ComponentType
  */
 export class CcReadBackResendsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -90,5 +94,158 @@ export class CcReadBackResendsStack extends cdk.Stack {
     resolver.overrideLogicalId('Resolver');
     resolver.addDependency(schema);
     resolver.addDependency(dataSource);
+
+    this.addReadModelResends(name, phase);
+  }
+
+  /** Types whose read model holds what their own update refuses. */
+  private addReadModelResends(name: string, phase: string): void {
+    const tags = phase === 'untagged' ? undefined : [{ Key: 'Probe', Value: phase }];
+
+    const vendedLogs = new cdk.CfnResource(this, 'AgentLogs', {
+      type: 'AWS::Logs::LogGroup',
+      properties: { LogGroupName: `/aws/vendedlogs/${name}`, RetentionInDays: 1 },
+    });
+    vendedLogs.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    const agentBucket = new s3.Bucket(this, 'AgentBucket', {
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    const agentRole = new iam.Role(this, 'AgentRole', {
+      assumedBy: new iam.ServicePrincipal('securityagent.amazonaws.com'),
+    });
+    const domain = new cdk.CfnResource(this, 'AgentDomain', {
+      type: 'AWS::SecurityAgent::TargetDomain',
+      properties: { TargetDomainName: `${name}.example.com`, VerificationMethod: 'DNS_TXT' },
+    });
+    // The second update meets the `CodeReviewSettings: {}` the first one leaves in the read model.
+    new cdk.CfnResource(this, 'AgentSpace', {
+      type: 'AWS::SecurityAgent::AgentSpace',
+      properties: {
+        Name: name,
+        Description: phase,
+        Tags: tags,
+        AwsResources: {
+          LogGroups: [vendedLogs.getAtt('Arn')],
+          S3Buckets: [agentBucket.bucketArn],
+          IamRoles: [agentRole.roleArn],
+        },
+        TargetDomainIds: [domain.getAtt('TargetDomainId')],
+      },
+    }).overrideLogicalId('AgentSpace');
+
+    // AWS puts its own `aws:scn:` tag on every instance.
+    new cdk.CfnResource(this, 'SupplyChain', {
+      type: 'AWS::SCN::Instance',
+      properties: { InstanceName: name, Tags: tags },
+    }).overrideLogicalId('SupplyChain');
+
+    this.addPartnership(name, tags);
+    this.addComponentTypes(name, phase);
+  }
+
+  /** Only inbound options are declared; the read model adds an outbound half its update refuses. */
+  private addPartnership(name: string, tags: cdk.CfnTag[] | undefined): void {
+    const bucket = new s3.Bucket(this, 'EdiBucket', {
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      autoDeleteObjects: true,
+      eventBridgeEnabled: true,
+    });
+    bucket.grantReadWrite(new iam.ServicePrincipal('b2bi.amazonaws.com'));
+    bucket.addToResourcePolicy(
+      new iam.PolicyStatement({
+        principals: [new iam.ServicePrincipal('b2bi.amazonaws.com')],
+        actions: ['s3:GetBucketNotification', 's3:PutBucketNotification'],
+        resources: [bucket.bucketArn],
+      })
+    );
+    const x12 = { TransactionSet: 'X12_856', Version: 'VERSION_4010' };
+    const transformer = new cdk.CfnResource(this, 'EdiTransformer', {
+      type: 'AWS::B2BI::Transformer',
+      properties: {
+        Name: name,
+        Status: 'active',
+        InputConversion: { FromFormat: 'X12', FormatOptions: { X12: x12 } },
+        Mapping: { TemplateLanguage: 'JSONATA', Template: '$' },
+      },
+    });
+    const capability = new cdk.CfnResource(this, 'EdiCapability', {
+      type: 'AWS::B2BI::Capability',
+      properties: {
+        Name: name,
+        Type: 'edi',
+        Configuration: {
+          Edi: {
+            Type: { X12Details: x12 },
+            InputLocation: { BucketName: bucket.bucketName, Key: 'in/' },
+            OutputLocation: { BucketName: bucket.bucketName, Key: 'out/' },
+            TransformerId: transformer.getAtt('TransformerId'),
+          },
+        },
+      },
+    });
+    capability.node.addDependency(bucket.policy!);
+    const profile = new cdk.CfnResource(this, 'EdiProfile', {
+      type: 'AWS::B2BI::Profile',
+      properties: {
+        Name: name,
+        BusinessName: 'cdkd integ',
+        Phone: '+15555550100',
+        Logging: 'DISABLED',
+      },
+    });
+    const all = 'GENERATE_ALL_SEGMENTS';
+    new cdk.CfnResource(this, 'Partnership', {
+      type: 'AWS::B2BI::Partnership',
+      properties: {
+        Name: name,
+        ProfileId: profile.getAtt('ProfileId'),
+        Email: 'nobody@example.com',
+        Capabilities: [capability.getAtt('CapabilityId')],
+        CapabilityOptions: {
+          InboundEdi: {
+            X12: {
+              AcknowledgmentOptions: { FunctionalAcknowledgment: all, TechnicalAcknowledgment: all },
+            },
+          },
+        },
+        Tags: tags,
+      },
+    }).overrideLogicalId('Partnership');
+  }
+
+  /** The child's read model repeats every definition it inherits, and an update may not. */
+  private addComponentTypes(name: string, phase: string): void {
+    const bucket = new s3.Bucket(this, 'TwinBucket', { removalPolicy: cdk.RemovalPolicy.DESTROY });
+    const role = new iam.Role(this, 'TwinRole', {
+      assumedBy: new iam.ServicePrincipal('iottwinmaker.amazonaws.com'),
+    });
+    bucket.grantReadWrite(role);
+    const workspace = new cdk.CfnResource(this, 'TwinWorkspace', {
+      type: 'AWS::IoTTwinMaker::Workspace',
+      properties: { WorkspaceId: name, Role: role.roleArn, S3Location: bucket.bucketArn },
+    });
+    workspace.overrideLogicalId('TwinWorkspace');
+    workspace.node.addDependency(role);
+    const text = { DataType: { Type: 'STRING' } };
+    const parent = new cdk.CfnResource(this, 'TwinParent', {
+      type: 'AWS::IoTTwinMaker::ComponentType',
+      properties: {
+        WorkspaceId: workspace.ref,
+        ComponentTypeId: 'cdkd.parent',
+        PropertyDefinitions: { inherited: text },
+        PropertyGroups: { inheritedGroup: { GroupType: 'TABULAR', PropertyNames: ['inherited'] } },
+      },
+    });
+    const child = new cdk.CfnResource(this, 'TwinChild', {
+      type: 'AWS::IoTTwinMaker::ComponentType',
+      properties: {
+        WorkspaceId: workspace.ref,
+        ComponentTypeId: 'cdkd.child',
+        Description: phase,
+        PropertyDefinitions: { own: text },
+        ExtendsFrom: phase === 'untagged' ? undefined : ['cdkd.parent'],
+      },
+    });
+    child.addDependency(parent);
   }
 }

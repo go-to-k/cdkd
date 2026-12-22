@@ -1,0 +1,429 @@
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const child = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: vi.fn(() => child),
+  };
+  return { getLogger: () => child };
+});
+
+import { getLogger } from '../../../src/utils/logger.js';
+import {
+  readModelSchemaOf,
+  unsetMembersNamedIn,
+} from '../../../src/provisioning/cc-read-model-refusals.js';
+import { withCcReadBackExclusiveKeyRemovals } from '../../../src/provisioning/cc-read-back-exclusive-keys.js';
+import { readModelReconcilingSend } from '../../../src/provisioning/cloud-control/read-model-reconcile.js';
+import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
+
+type Bag = Record<string, unknown>;
+
+/** AWS's refusals as measured on us-east-1. */
+const validation = (text: string): Error =>
+  Object.assign(new Error(text), {
+    name: 'ValidationException',
+    $metadata: { httpStatusCode: 400 },
+  });
+const failed = (text: string, ccErrorCode = 'InvalidRequest'): Error =>
+  Object.assign(new Error(`UPDATE failed for R: ${text}`), {
+    name: 'CloudControlOperationFailedError',
+    ccOperation: 'UPDATE',
+    ccErrorCode,
+  });
+const SYSTEM_TAGS = 'aws: prefixed tag key names are not allowed for external use.';
+const INCOMPLETE = `Model validation failed (#/CodeReviewSettings: required key [ControlsScanning] not found
+#/CodeReviewSettings: required key [GeneralPurposeScanning] not found)`;
+
+async function drive(args: {
+  type?: string | undefined;
+  schema?: Bag | undefined;
+  live: Bag | undefined;
+  desired?: Bag;
+  previous?: Bag;
+  patch: JsonPatchOp[];
+  errors?: Error[];
+  owner?: object;
+}) {
+  const sent: JsonPatchOp[][] = [];
+  const reads = vi.fn(() => Promise.resolve(structuredClone(args.live)));
+  const type = 'type' in args ? args.type : 'AWS::Test::Type';
+  const lookup = vi.fn(() =>
+    Promise.resolve(args.schema && readModelSchemaOf(type ?? 'AWS::Test::Type', args.schema))
+  );
+  const send = readModelReconcilingSend({
+    resourceType: type,
+    desired: args.desired ?? {},
+    previous: args.previous ?? {},
+    readLiveModel: reads,
+    owner: args.owner ?? {},
+    schema: lookup,
+    send: (patch) => {
+      sent.push([...patch]);
+      const error = args.errors?.[sent.length - 1];
+      return error === undefined ? Promise.resolve('done') : Promise.reject(error);
+    },
+  });
+  const outcome = await send(args.patch).catch((error: unknown) => error);
+  return { sent, outcome, reads, lookup };
+}
+
+const DESCRIBE: JsonPatchOp = { op: 'add', path: '/Description', value: 'd2' };
+const REVIEW_SCHEMA: Bag = {
+  properties: {
+    Description: { type: 'string' },
+    CodeReviewSettings: { $ref: '#/definitions/Review' },
+    Tags: { type: 'array' },
+  },
+  definitions: {
+    Review: {
+      type: 'object',
+      properties: { ControlsScanning: { type: 'boolean' }, GeneralPurposeScanning: {} },
+      required: ['ControlsScanning', 'GeneralPurposeScanning'],
+    },
+  },
+};
+
+beforeEach(() => vi.clearAllMocks());
+
+describe('an ordinary update is sent as it is', () => {
+  it('adds no read, no schema lookup and no op when AWS accepts the patch', async () => {
+    const live = { Description: 'd1', CodeReviewSettings: {}, Tags: [{ Key: 'aws:x', Value: '1' }] };
+    const { sent, outcome, reads, lookup } = await drive({ live, patch: [DESCRIBE] });
+    expect(outcome).toBe('done');
+    expect(sent).toEqual([[DESCRIBE]]);
+    expect(reads).not.toHaveBeenCalled();
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('does nothing without a resource type (drift --revert)', async () => {
+    const error = validation(INCOMPLETE);
+    const { sent, outcome } = await drive({
+      type: undefined,
+      schema: REVIEW_SCHEMA,
+      live: { CodeReviewSettings: {} },
+      patch: [DESCRIBE],
+      errors: [error],
+    });
+    expect(outcome).toBe(error);
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe('an unset member the read model spells empty', () => {
+  const live = { Description: 'd1', CodeReviewSettings: {} };
+  const removal: JsonPatchOp = { op: 'remove', path: '/CodeReviewSettings' };
+
+  it('is left out after the refusal that names it', async () => {
+    const { sent, outcome } = await drive({
+      schema: REVIEW_SCHEMA,
+      live,
+      patch: [DESCRIBE],
+      errors: [validation(INCOMPLETE)],
+    });
+    expect(outcome).toBe('done');
+    expect(sent).toEqual([[DESCRIBE], [DESCRIBE, removal]]);
+  });
+
+  it('is left out where a map key leads to it, with several refused at once', async () => {
+    const functions = { pf: { RequiredProperties: [] }, f1: { RequiredProperties: [] } };
+    const { sent, outcome } = await drive({
+      schema: { properties: { Functions: { type: 'object' } } },
+      live: { Functions: functions },
+      desired: { Functions: { f1: { Scope: 'ENTITY' } } },
+      patch: [DESCRIBE],
+      errors: [
+        validation(
+          'Model validation failed (#/Functions/pf/RequiredProperties: expected minimum item count: 1, found: 0\n#/Functions/f1/RequiredProperties: expected minimum item count: 1, found: 0)'
+        ),
+      ],
+    });
+    expect(outcome).toBe('done');
+    expect(sent[1]).toEqual([
+      DESCRIBE,
+      { op: 'remove', path: '/Functions/pf/RequiredProperties' },
+      { op: 'remove', path: '/Functions/f1/RequiredProperties' },
+    ]);
+  });
+
+  it('starts a later send of the same update corrected', async () => {
+    const owner = {};
+    const args = { schema: REVIEW_SCHEMA, live, patch: [DESCRIBE], owner };
+    await drive({ ...args, errors: [validation(INCOMPLETE)] });
+    const again = await drive(args);
+    expect(again.sent).toEqual([[DESCRIBE, removal]]);
+  });
+
+  it.each([
+    ['declared by the template', { desired: { CodeReviewSettings: {} } }],
+    ['holding a value', { live: { CodeReviewSettings: { ControlsScanning: true } } }],
+    ['written by the patch', { patch: [{ op: 'add', path: '/CodeReviewSettings', value: {} }] }],
+    ['at a create-only path', { fixed: { createOnlyProperties: ['/properties/CodeReviewSettings'] } }],
+    [
+      'above a create-only path',
+      { fixed: { createOnlyProperties: ['/properties/CodeReviewSettings/ControlsScanning'] } },
+    ],
+    ['at a read-only path', { fixed: { readOnlyProperties: ['/properties/CodeReviewSettings'] } }],
+    ['of a type whose schema cannot be read', { schema: undefined }],
+  ])('stays when it is %s', async (_label, over) => {
+    const { fixed, ...rest } = over as { fixed?: Bag } & Partial<Parameters<typeof drive>[0]>;
+    const error = validation(INCOMPLETE);
+    const { sent, outcome } = await drive({
+      schema: { ...REVIEW_SCHEMA, ...fixed },
+      live,
+      patch: [DESCRIBE],
+      errors: [error],
+      ...rest,
+    });
+    expect(outcome).toBe(error);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('leaves a lone empty value to its own retry, and a root key to the absent-key one', () => {
+    expect(
+      unsetMembersNamedIn('Model validation failed (#/A: expected minLength: 1, actual: 0)')
+    ).toEqual([]);
+    expect(unsetMembersNamedIn('Model validation failed (#: required key [A] not found)')).toEqual([]);
+    expect(unsetMembersNamedIn('(#/A/0/B: required key [C] not found)')).toEqual([]);
+  });
+
+  it('propagates the refusal of the corrected send, and never repeats the same patch', async () => {
+    const second = validation(INCOMPLETE);
+    const { sent, outcome } = await drive({
+      schema: REVIEW_SCHEMA,
+      live,
+      patch: [DESCRIBE],
+      errors: [validation(INCOMPLETE), second],
+    });
+    expect(outcome).toBe(second);
+    expect(sent).toHaveLength(2);
+  });
+});
+
+describe('a tag change on a resource that holds aws: tags', () => {
+  const schema: Bag = { properties: { Tags: { type: 'array' } } };
+  const system = { Key: 'aws:cloudformation:stack-name', Value: 'S' };
+  const live = { Tags: [{ Key: 'a', Value: 'b' }, system] };
+
+  it.each([
+    ['a removed Tags', { op: 'remove', path: '/Tags' }, [system]],
+    [
+      'a changed list',
+      { op: 'add', path: '/Tags', value: [{ Key: 'a', Value: 'c' }] },
+      [{ Key: 'a', Value: 'c' }, system],
+    ],
+  ])('carries them over after the refusal: %s', async (_label, op, value) => {
+    for (const error of [validation(SYSTEM_TAGS), failed(SYSTEM_TAGS)]) {
+      const patch = [DESCRIBE, op as JsonPatchOp];
+      const { sent, outcome } = await drive({ schema, live, patch, errors: [error] });
+      expect(outcome).toBe('done');
+      expect(sent).toEqual([patch, [DESCRIBE, { op: 'add', path: '/Tags', value }]]);
+    }
+  });
+
+  it('carries them over in a map, under the property the schema names', async () => {
+    const { sent } = await drive({
+      schema: { properties: { TagMap: {} }, tagging: { tagProperty: '/properties/TagMap' } },
+      live: { TagMap: { a: 'b', 'aws:x': '1' } },
+      patch: [{ op: 'add', path: '/TagMap', value: { a: 'c' } }],
+      errors: [validation(SYSTEM_TAGS)],
+    });
+    expect(sent[1]).toEqual([{ op: 'add', path: '/TagMap', value: { a: 'c', 'aws:x': '1' } }]);
+  });
+
+  it.each([
+    ['no aws: tag is held', { live: { Tags: [{ Key: 'a', Value: 'b' }] } }],
+    ['the patch leaves the tags alone', { patch: [DESCRIBE] }],
+    ['the refusal is a denial', { error: failed(SYSTEM_TAGS, 'AccessDenied') }],
+    ['the refusal says something else', { error: failed('Tag quota exceeded') }],
+  ])('propagates the refusal when %s', async (_label, over) => {
+    const { error = failed(SYSTEM_TAGS), ...rest } = over as { error?: Error } & Partial<
+      Parameters<typeof drive>[0]
+    >;
+    const patch: JsonPatchOp[] = [{ op: 'remove', path: '/Tags' }];
+    const { sent, outcome } = await drive({ schema, live, patch, errors: [error], ...rest });
+    expect(outcome).toBe(error);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('makes both corrections when AWS refuses one after the other, and logs no value', async () => {
+    const secret = 'cdkd-8873-secret-value';
+    const { sent, outcome } = await drive({
+      schema: REVIEW_SCHEMA,
+      live: { CodeReviewSettings: {}, Tags: [{ Key: 'aws:x', Value: secret }] },
+      patch: [{ op: 'add', path: '/Tags', value: [{ Key: 'k', Value: secret }] }],
+      errors: [validation(INCOMPLETE), failed(SYSTEM_TAGS)],
+    });
+    expect(outcome).toBe('done');
+    expect(sent).toHaveLength(3);
+    expect(sent[2]!.map((op) => op.path).sort()).toEqual(['/CodeReviewSettings', '/Tags']);
+    const lines = JSON.stringify(vi.mocked(getLogger().debug).mock.calls);
+    expect(lines).toContain('/CodeReviewSettings');
+    expect(lines).not.toContain(secret);
+  });
+});
+
+describe('measured rows act on the first send', () => {
+  const NODES = 'AWS::EKS::Nodegroup';
+  const nodes = { Version: '1.35', ReleaseVersion: '1.35.11-20261216', Labels: {} };
+  const dropRelease: JsonPatchOp = { op: 'remove', path: '/ReleaseVersion' };
+  const upgrade: JsonPatchOp = { op: 'add', path: '/Version', value: '1.36' };
+
+  it.each([
+    ['a Version upgrade', { Version: '1.36' }, upgrade],
+    ['a removed Version', {}, { op: 'remove', path: '/Version' }],
+  ])('EKS node group, %s: the read-back release is left out', async (_label, desired, op) => {
+    const { sent } = await drive({
+      type: NODES,
+      live: nodes,
+      desired,
+      previous: { Version: '1.35' },
+      patch: [op as JsonPatchOp],
+    });
+    expect(sent).toEqual([[op, dropRelease]]);
+  });
+
+  it.each([
+    ['declared', { Version: '1.36', ReleaseVersion: '1.36.7-20261216' }, [upgrade], nodes],
+    [
+      'written by the patch',
+      { Version: '1.36' },
+      [upgrade, { op: 'add', path: '/ReleaseVersion', value: '1.36.7-20261216' }],
+      nodes,
+    ],
+    ['beside an unchanged Version', { Version: '1.35' }, [DESCRIBE], nodes],
+    ['when AWS already runs the Version', { Version: '1.36' }, [upgrade], { ...nodes, Version: '1.36' }],
+    ['when AWS reads none back', { Version: '1.36' }, [upgrade], { Version: '1.35' }],
+    ['when the model cannot be read', { Version: '1.36' }, [upgrade], undefined],
+  ])('EKS node group: ReleaseVersion is sent as it is %s', async (_label, desired, patch, live) => {
+    const { sent } = await drive({ type: NODES, live, desired, patch: patch as JsonPatchOp[] });
+    expect(sent).toEqual([patch]);
+  });
+
+  it('EKS node group: a model that could not be read is read again after the refusal', async () => {
+    const sent: JsonPatchOp[][] = [];
+    const reads = vi
+      .fn<() => Promise<Bag | undefined>>()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValue(nodes);
+    const send = readModelReconcilingSend({
+      resourceType: NODES,
+      desired: { Version: '1.36' },
+      previous: { Version: '1.35' },
+      readLiveModel: reads,
+      owner: {},
+      send: (patch) => {
+        sent.push([...patch]);
+        return sent.length === 1
+          ? Promise.reject(failed('Requested release version is not valid'))
+          : Promise.resolve('done');
+      },
+    });
+    await expect(send([upgrade])).resolves.toBe('done');
+    expect(sent).toEqual([[upgrade], [upgrade, dropRelease]]);
+  });
+
+  it('AgentCore runtime: the hook port AWS derived goes with a changed protocol', async () => {
+    const hooks = (port?: number): Bag => ({
+      Build: { Warmup: { Action: { HttpPost: { Path: '/w', ...(port && { Port: port }) } } } },
+    });
+    const patch: JsonPatchOp[] = [{ op: 'remove', path: '/ProtocolConfiguration' }];
+    const args = {
+      type: 'AWS::BedrockAgentCore::Runtime',
+      live: { ProtocolConfiguration: 'MCP', HooksConfiguration: hooks(8000) },
+      patch,
+    };
+    const { sent } = await drive({ ...args, desired: { HooksConfiguration: hooks() } });
+    expect(sent[0]).toEqual([
+      ...patch,
+      { op: 'remove', path: '/HooksConfiguration/Build/Warmup/Action/HttpPost/Port' },
+    ]);
+    const declared = await drive({ ...args, desired: { HooksConfiguration: hooks(8000) } });
+    expect(declared.sent[0]).toEqual(patch);
+  });
+
+  describe('proxy attributes', () => {
+    const type = 'AWS::ElasticLoadBalancingProxy::Proxy';
+    const waf = { Key: 'waf.web_acl_arn', Value: '' };
+    const level = (Value: string) => ({ Key: 'envoy.log_level', Value });
+    const live = { Attributes: [waf, level('error')] };
+    const previous = { Attributes: [level('error')] };
+
+    it.each([
+      ['a removed list', {}, { op: 'remove', path: '/Attributes' }, [waf]],
+      [
+        'a changed value',
+        { Attributes: [level('info')] },
+        { op: 'add', path: '/Attributes', value: [level('info')] },
+        [waf, level('info')],
+      ],
+    ])('%s drops only what the template dropped', async (_label, desired, op, value) => {
+      const { sent } = await drive({ type, live, desired, previous, patch: [op as JsonPatchOp] });
+      expect(sent).toEqual([[{ op: 'add', path: '/Attributes', value }]]);
+    });
+
+    it('a tag change sends no attributes', async () => {
+      const patch: JsonPatchOp[] = [{ op: 'remove', path: '/Tags' }];
+      const { sent } = await drive({ type, live, desired: previous, previous, patch });
+      expect(sent).toEqual([patch]);
+    });
+  });
+
+  describe('TwinMaker inherited definitions', () => {
+    const type = 'AWS::IoTTwinMaker::ComponentType';
+    const live = {
+      ExtendsFrom: ['parent'],
+      PropertyDefinitions: { inherited: { DataType: {} }, own: { DataType: {} } },
+      PropertyGroups: { group: { PropertyNames: ['inherited'] } },
+      Functions: { f: { RequiredProperties: [] } },
+    };
+    const own = { PropertyDefinitions: { own: { DataType: {} } } };
+    const cleaned: JsonPatchOp[] = [
+      { op: 'remove', path: '/Functions' },
+      { op: 'remove', path: '/PropertyDefinitions/inherited' },
+      { op: 'remove', path: '/PropertyGroups' },
+    ];
+
+    it('are left out of an update that keeps ExtendsFrom, and of one that drops it', async () => {
+      const kept = await drive({
+        type,
+        live,
+        desired: { ...own, ExtendsFrom: ['parent'] },
+        // Beneath a member that goes away, so it must go first.
+        patch: [DESCRIBE, { op: 'remove', path: '/Functions/f/RequiredProperties' }],
+      });
+      expect(kept.sent).toEqual([[DESCRIBE, ...cleaned]]);
+      const drop: JsonPatchOp = { op: 'remove', path: '/ExtendsFrom' };
+      const dropped = await drive({ type, live, desired: own, patch: [drop] });
+      expect(dropped.sent).toEqual([[drop, ...cleaned]]);
+    });
+
+    it('stay when the type extends nothing', async () => {
+      const { sent } = await drive({
+        type,
+        live: { ...live, ExtendsFrom: [] },
+        desired: own,
+        patch: [DESCRIBE],
+      });
+      expect(sent).toEqual([[DESCRIBE]]);
+    });
+  });
+
+  it('EC2 route: the GatewayId alias of a VPC endpoint goes with a new target', async () => {
+    const patch: JsonPatchOp[] = [
+      { op: 'remove', path: '/VpcEndpointId' },
+      { op: 'add', path: '/NetworkInterfaceId', value: 'eni-1' },
+    ];
+    const live = { VpcEndpointId: 'vpce-1', GatewayId: 'vpce-1' };
+    const sent = await withCcReadBackExclusiveKeyRemovals(
+      'AWS::EC2::Route',
+      patch,
+      { NetworkInterfaceId: 'eni-1' },
+      () => Promise.resolve(live)
+    );
+    expect(sent).toEqual([...patch, { op: 'remove', path: '/GatewayId' }]);
+  });
+});

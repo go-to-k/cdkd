@@ -11200,6 +11200,7 @@
         "cache-streaming",
         "cc-kept-removal-omission",
         "cc-protection-flip",
+        "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
         "cloudtrail-trail",
@@ -11280,6 +11281,9 @@
         ],
         "cc-protection-flip": [
           "l1",
+          "literal"
+        ],
+        "cc-read-back-resends": [
           "literal"
         ],
         "cc-to-sdk-reroute-common-types-12": [
@@ -15072,6 +15076,10 @@
     "AWS::Athena::WorkGroup",
     "AWS::AutoScaling::LifecycleHook",
     "AWS::AutoScaling::ScalingPolicy",
+    "AWS::B2BI::Capability",
+    "AWS::B2BI::Partnership",
+    "AWS::B2BI::Profile",
+    "AWS::B2BI::Transformer",
     "AWS::Backup::BackupPlan",
     "AWS::Backup::BackupSelection",
     "AWS::Backup::BackupVault",
@@ -15195,6 +15203,8 @@
     "AWS::ImageBuilder::InfrastructureConfiguration",
     "AWS::IoT::ThingType",
     "AWS::IoT::TopicRule",
+    "AWS::IoTTwinMaker::ComponentType",
+    "AWS::IoTTwinMaker::Workspace",
     "AWS::KMS::ReplicaKey",
     "AWS::KinesisVideo::SignalingChannel",
     "AWS::KinesisVideo::Stream",
@@ -15252,6 +15262,7 @@
     "AWS::S3::AccessPoint",
     "AWS::S3::StorageLens",
     "AWS::S3Vectors::Index",
+    "AWS::SCN::Instance",
     "AWS::SES::ConfigurationSet",
     "AWS::SES::EmailIdentity",
     "AWS::SMSVOICE::OptOutList",
@@ -15270,6 +15281,8 @@
     "AWS::SecretsManager::ResourcePolicy",
     "AWS::SecretsManager::RotationSchedule",
     "AWS::SecretsManager::SecretTargetAttachment",
+    "AWS::SecurityAgent::AgentSpace",
+    "AWS::SecurityAgent::TargetDomain",
     "AWS::Serverless::Function",
     "AWS::ServiceCatalog::CloudFormationProduct",
     "AWS::ServiceCatalog::CloudFormationProvisionedProduct",

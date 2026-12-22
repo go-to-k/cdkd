@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { displayIdent } from '../../utils/display-safe.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { parsePointer, toPointer } from '../cc-patch-model.js';
+import { readModelReconcilingSend } from './read-model-reconcile.js';
 import {
   latestModelReadThrough,
   offFeatureRemovalsFor,
@@ -100,6 +101,14 @@ export function absentDeclaredKeyResender<T>(args: {
   readonly resourceType?: string;
 }): (patch: readonly JsonPatchOp[]) => Promise<T> {
   const budget = args.budget ?? { used: false, learned: [] };
+  const send = readModelReconcilingSend({
+    resourceType: args.resourceType,
+    desired: args.desired,
+    previous: args.previous,
+    readLiveModel: args.readLiveModel,
+    send: args.send,
+    owner: budget,
+  });
   const topKey = (op: JsonPatchOp): string | undefined => parsePointer(op.path)?.[0];
   const recomputed = (ops: readonly JsonPatchOp[]): JsonPatchOp[] => [
     ...offFeatureRemovalsFor(
@@ -113,7 +122,7 @@ export function absentDeclaredKeyResender<T>(args: {
     const written = new Set(patch.map(topKey));
     const out = [...patch, ...budget.learned.filter((op) => !written.has(topKey(op)))];
     try {
-      return await args.send(out);
+      return await send(out);
     } catch (error) {
       if (budget.used) throw error;
       const keys = requiredTopLevelKeysNamedIn(error);
@@ -140,7 +149,7 @@ export function absentDeclaredKeyResender<T>(args: {
       budget.used = true;
       budget.learned = adds;
       args.onResend(keys);
-      return args.send(recomputed([...out, ...adds]));
+      return send(recomputed([...out, ...adds]));
     }
   };
 }
