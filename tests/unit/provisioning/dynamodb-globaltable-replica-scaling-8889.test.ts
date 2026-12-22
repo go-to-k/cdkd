@@ -1016,6 +1016,12 @@ describe('the delete of a table whose record names targets', () => {
     expect(deregistered().filter((key) => key.includes('gsi')).sort()).toEqual(keys);
   });
 
+  it('a read declared for another region is not looked for in the deploy region', async () => {
+    await destroy({}, undefined, template(fixed(9), { east: fixed(6), west: scaled(5, 10) }));
+    expect(sent.join()).toContain('us-east-1 gsi Write');
+    expect(sent.join()).not.toContain('us-east-1 gsi Read');
+  });
+
   it('with the table gone too, only the owed ones go, as in CloudFormation', async () => {
     aws.tables = {};
     for (const key of ['us-east-1 gsi Read', 'us-east-1 gsi Write']) aws.targets.set(key, '3-6');
