@@ -1,99 +1,9 @@
-/**
- * Tier-2 stateful-candidate derivation (issue [#2553]).
- *
- * `STATEFUL_TYPES` (`src/provisioning/stateful-types.ts`) has two mechanical
- * lower bounds — the `DeletionPolicy: Snapshot`-capable union in
- * `src/provisioning/final-snapshot.ts`, and the providers whose `delete()`
- * consumes `DeleteContext.forceDataDelete`. BOTH can only see types cdkd has
- * an SDK provider for, because both are derived from
- * `src/provisioning/providers/**` and `register-providers.ts`. The larger
- * population by an order of magnitude — tier 2, the types with no SDK
- * provider that route through Cloud Control API — had no derivation at all,
- * and the hand passes that widened the guard list (PR #2519, issue #2548)
- * were both walks of the provider directory, so they could not have seen it.
- *
- * This script is the third bound, and the first one that reads tier 2. It
- * proposes CANDIDATES; it does not decide. For every tier-2 type it reads the
- * CloudFormation registry schema — the same artifact
- * `src/provisioning/create-only-properties.ts` resolves at diff time, via the
- * same `cloudformation:DescribeType` call — and keeps a type when BOTH hold:
- *
- *   1. The schema declares at least one `createOnlyProperties` entry. Without
- *      one, no property change can drive a replacement, so the guard has
- *      nothing to protect on a plain `cdkd deploy`: the type is unreachable by
- *      the paths issue #2514 is about. WITH one, a rename lands as a
- *      property-driven replacement that a plain deploy reaches with no flag —
- *      `src/analyzer/diff-calculator.ts` consults the hand-authored
- *      `ReplacementRulesRegistry` first and falls back to
- *      `create-only-properties.ts`'s schema resolution for every type the
- *      registry does not cover, which is all but a handful of tier 2 (the
- *      ones with a rule, such as `AWS::EC2::Volume` and
- *      `AWS::Lambda::Version`; the rest take the schema fallback). A registry rule is
- *      deliberately NOT an exemption here: it makes the replacement
- *      classification more certain, not less.
- *   2. At least one DATA-BEARING SIGNAL fires on the schema's own property
- *      names — see {@link STATEFUL_SIGNALS}. This is the "its delete is not
- *      obviously a pointer-drop" half of the issue's criterion, and it is a
- *      heuristic by construction: no AWS-published artifact states "deleting
- *      this destroys user data" for a CFn type. What makes it checkable rather
- *      than a hunch is that each signal is a property AWS only puts on a type
- *      that stores something (you do not give a pointer a backup retention
- *      period), the signals are calibrated against the real tier-2 corpus, and
- *      `tests/unit/scripts/stateful-candidates.test.ts` holds a floor AND a
- *      ceiling per signal so neither an inert signal nor one that fires on
- *      everything can pass as a derivation.
- *
- * The output is therefore a REVIEW QUEUE, and the fence is a disposition
- * requirement rather than a containment: every candidate must be either in
- * `STATEFUL_TYPES` or in {@link NOT_GUARDED} with a reason. A tier-2 type that
- * gains a createOnly property or a storage-shaped property in a future AWS
- * schema revision becomes a candidate, is dispositioned by neither, and reds
- * the fence — which is the property the issue asked for and the reason a hand
- * pass over the tier-2 population was the wrong deliverable.
- *
- * Outputs (atomic write via `.tmp` + rename, mirroring
- * `scripts/audit-provider-coverage.ts`):
- *   docs/_generated/stateful-candidates.json — machine-readable cache.
- *   docs/_generated/stateful-candidates.md   — human-readable review queue.
- *
- * Usage:
- *   node scripts/audit-stateful-candidates.ts              # offline: summary from cache
- *   node scripts/audit-stateful-candidates.ts --regenerate # call AWS; rewrite cache
- *   node scripts/audit-stateful-candidates.ts --check      # offline: cache vs guard list
- *
- * Regeneration issues a `cloudformation:DescribeType` per tier-2 type, so
- * budget the same 10-30 minutes as
- * `vp run audit:coverage:regenerate` and expect the same throttling. Raw
- * schemas are cached under the gitignored `.cache/cfn-tier2-schemas/` so a
- * re-derivation after a signal change costs no AWS calls (`--regenerate`
- * reuses a cached schema unless `--refetch` is passed).
- *
- * Deliberately NOT in `vp run gen:all-matrices` and NOT a CI staleness guard,
- * for the same reason `audit:coverage:regenerate` is excluded: it needs AWS
- * credentials and tens of minutes. `--check` is the offline half CI and
- * `/verify-pr` can afford, and it is what the unit fence duplicates. The
- * live half runs daily in `.github/workflows/coverage-refresh.yml`, whose bot
- * PR carries the regenerated report, so a schema revision that makes a type
- * a new candidate reds `--check` in that PR's CI (go-to-k/cdkd#8060). That
- * CI starts only once the PR is closed and reopened, and while one refresh PR
- * is open the next run opens none, so the catch waits on the open PR.
- * Deriving offline from the public schema bundle would be no faster (its
- * snapshot is refreshed by a daily bot PR too) and would miss the types the
- * bundle lacks.
- *
- * `--check` also runs the whole-registry layer (#8241, see
- * `registryPopulation`): every type with a create-only property in the
- * committed captures, any tier, signal or not, needs a verdict.
- */
-
 import { mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DescribeTypeCommand } from '@aws-sdk/client-cloudformation';
 import pLimit from 'p-limit';
-// NOTE: Node 24 native TS strip resolves imports literally — it does NOT
-// rewrite `.js` to `.ts`. See the same note in
-// `scripts/audit-provider-coverage.ts`.
+// Node type stripping resolves imports literally: use `.ts` specifiers, not `.js`.
 import { getAwsClients } from '../src/utils/aws-clients.ts';
 import { STATEFUL_TYPES } from '../src/provisioning/stateful-types.ts';
 import { isRetryableDescribeTypeError } from './audit-provider-coverage.ts';
@@ -103,9 +13,7 @@ const SCHEMA_VERSION = 1;
 
 const DEFAULT_CONCURRENCY = 3;
 const DEFAULT_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000, 16000, 16000] as const;
-/** Backoff for `fetchSchemaDocuments`'s serial re-read: at most ~10s a type. */
 const SERIAL_RETRY_DELAYS_MS = [2000, 8000] as const;
-/** More misses than this is an outage; the serial re-read is skipped. */
 const SERIAL_RETRY_CAP = 25;
 
 const __filename = fileURLToPath(import.meta.url);
@@ -115,56 +23,14 @@ const SCHEMA_CACHE_DIR = resolve(REPO_ROOT, '.cache/cfn-tier2-schemas');
 const OUTPUT_JSON = resolve(REPO_ROOT, 'docs/_generated/stateful-candidates.json');
 const OUTPUT_MARKDOWN = resolve(REPO_ROOT, 'docs/_generated/stateful-candidates.md');
 
-/**
- * A data-bearing signal: a rule over either the resource type's TOP-LEVEL
- * registry schema property names, or the type name's own last segment.
- *
- * Property-name signals are top-level only, and that is a deliberate
- * under-approximation. Nested definitions carry the same words for unrelated
- * reasons — an `AWS::Something::Config` with a nested
- * `LogConfiguration.RetentionInDays` describes the LOGS it configures, not
- * itself — so matching them would fire on configuration types by the hundred
- * and the ceiling in the fence would go red. A type that stores something
- * declares the storage knob at the top level, where CloudFormation users set
- * it.
- *
- * The `type-name` scope exists because the property-name family has a MEASURED
- * blind spot, not as a shortcut: a type whose contents are entirely
- * out-of-band declares nothing about them. `AWS::Backup::BackupVault` — one of
- * the types issue #2553 names — has properties `AccessPolicy`,
- * `BackupVaultArn`, `BackupVaultName`, `BackupVaultTags`, `EncryptionKeyArn`,
- * `LockConfiguration` and `Notifications`, every one a pointer or a setting,
- * while the recovery points the vault holds appear nowhere in the schema. No
- * property-shaped rule can see that vault, and the same is true of a
- * repository, a collection and a bucket. The last name segment is the only
- * mechanical thing left that distinguishes them, so it is used with a tight
- * noun list and its false positives are dispositioned in {@link NOT_GUARDED}
- * rather than pattern-tuned away — a disposition is visible in the generated
- * review queue, a narrowed regex is not.
- */
 export interface StatefulSignal {
-  /** Stable key recorded per candidate in the JSON output. */
   readonly key: string;
-  /** What the signal claims about a type it fires on. Rendered in the .md. */
   readonly rationale: string;
-  /**
-   * What {@link pattern} is tested against: every top-level property name, or
-   * the LAST `::`-separated segment of the type name.
-   */
   readonly scope: 'property-name' | 'type-name';
   readonly pattern: RegExp;
 }
 
-/**
- * The signal set, calibrated against the real tier-2 corpus (see the
- * per-signal counts in `docs/_generated/stateful-candidates.md`).
- *
- * Every pattern is anchored on a WHOLE property name rather than a substring,
- * because the substring spellings all over-fire: an unanchored `/Backup/`
- * matches `BackupPlanId` on `AWS::Backup::BackupSelection` (a pointer to a
- * plan, storing nothing), and an unanchored `/Retention/` matches every
- * type that configures retention SOMEWHERE ELSE.
- */
+/** Patterns match whole property names: substrings over-fire (`BackupPlanId` is only a pointer). */
 export const STATEFUL_SIGNALS: readonly StatefulSignal[] = [
   {
     key: 'snapshot-or-backup',
@@ -224,32 +90,20 @@ export const STATEFUL_SIGNALS: readonly StatefulSignal[] = [
       'out-of-band and therefore absent from its schema (a vault, a repository, ' +
       'a collection). Deliberately the noisiest signal: its false positives are ' +
       'dispositioned in `NOT_GUARDED`, not tuned out of the pattern.',
-    // Anchored on the LAST segment, so `AWS::EC2::LocalGatewayRouteTable`
-    // matches on `Table` and gets a disposition, while a type merely mentioning
-    // a store in the middle of its name does not. Nouns AWS also uses for pure
-    // configuration containers — `Group`, `Environment`, `Pool`, `Queue`,
-    // `Namespace`, `Registry`, `Fleet`, `Instance` — are deliberately OUT: on
-    // the corpus they contributed dozens of types with nothing to lose
-    // (`AWS::CodeDeploy::DeploymentGroup`, `AWS::Batch::JobQueue`,
-    // `AWS::AutoScaling::WarmPool`), and a signal whose hits are almost all
-    // dispositions stops being read.
+    // Generic nouns (Group, Environment, Pool, Queue, Instance etc.) are deliberately excluded:
+    // they over-fire.
     pattern:
       /(Cluster|Database|Table|Vault|Bucket|FileSystem|Volume|Warehouse|Collection|Repository|DataStore|Datastore|Lake|Ledger|Journal|Archive|Index|KeyValueStore|Domain)$/,
   },
 ];
 
-/** One tier-2 type the derivation proposes for review. */
 export interface StatefulCandidate {
   readonly typeName: string;
-  /** Raw `createOnlyProperties` paths from the registry schema, sorted. */
   readonly createOnlyProperties: readonly string[];
-  /** Keys of the signals that fired, sorted. */
   readonly signals: readonly string[];
-  /** Whether the type is currently in `STATEFUL_TYPES`. */
   readonly guarded: boolean;
 }
 
-/** Machine-readable output shape. */
 export interface StatefulCandidateReport {
   readonly schemaVersion: number;
   readonly generatedAt: string;
@@ -257,69 +111,31 @@ export interface StatefulCandidateReport {
     readonly tier2Count: number;
     readonly schemasRead: number;
     readonly withCreateOnly: number;
-    /**
-     * Schemas that parsed but declare NO top-level properties.
-     *
-     * Measured 0 over the real corpus, and that is what makes the field
-     * useful: a truncated or half-written cache file parses as `{}`, counts as
-     * READ, contributes no createOnly and no signal, and is therefore
-     * indistinguishable from a type honestly cleared. `unreadable` cannot see
-     * it — the file exists and parses. This count can, and its ceiling is 0.
-     */
     readonly schemasWithNoProperties: number;
     readonly candidateCount: number;
     readonly guardedCount: number;
     readonly unguardedCount: number;
-    /** How many candidates each signal contributed to, by signal key. */
     readonly signalCounts: Readonly<Record<string, number>>;
   };
   readonly candidates: readonly StatefulCandidate[];
-  /** Tier-2 types whose schema could not be read; excluded from the derivation. */
   readonly unreadable: readonly string[];
 }
 
-/**
- * The subset of a CloudFormation registry schema this derivation reads.
- * Everything else in the document is ignored.
- */
 export interface RegistrySchema {
   readonly typeName?: string;
   readonly createOnlyProperties?: readonly string[];
   readonly properties?: Readonly<Record<string, unknown>>;
 }
 
-/**
- * Top-level property names, in schema order.
- *
- * `properties` is the object CloudFormation template authors write into, so
- * its KEYS are exactly the top-level property names. Every tier-2 schema
- * measured has one — `FLOORS.maxSchemasWithNoProperties` is 0 for that reason —
- * so a schema without one is not a quiet "contributes no signal" case: it is
- * either a truncated cache file or a genuinely new registry shape, and both
- * want a human. `deriveReport` COUNTS them rather than throwing — the count is
- * what `FLOORS.maxSchemasWithNoProperties` reads; the types themselves are not
- * recorded, so the remedy is to re-run with `--regenerate --refetch` rather
- * than to look one up in the report.
- */
 export function topLevelPropertyNames(schema: RegistrySchema): string[] {
   return Object.keys(schema.properties ?? {});
 }
 
-/** The last `::`-separated segment of a CloudFormation type name. */
 export function lastTypeSegment(typeName: string): string {
   const parts = typeName.split('::');
   return parts[parts.length - 1] ?? typeName;
 }
 
-/**
- * Signal keys that fire, sorted for diff-stable output.
- *
- * `typeName` is taken as an ARGUMENT rather than read off `schema.typeName`:
- * the derivation walks the tier-2 list from `provider-coverage.json`, and the
- * name it looked the type up BY is the one the guard list would have to
- * contain. A schema whose own `typeName` disagrees (a stale cache entry, a
- * hand-edited fixture) must not be able to move a signal onto a different type.
- */
 export function signalsFor(typeName: string, schema: RegistrySchema): string[] {
   const names = topLevelPropertyNames(schema);
   const segment = lastTypeSegment(typeName);
@@ -332,15 +148,6 @@ export function signalsFor(typeName: string, schema: RegistrySchema): string[] {
     .sort();
 }
 
-/**
- * Decide whether a tier-2 type is a candidate, and why.
- *
- * Returns `undefined` for a non-candidate so callers can distinguish "read the
- * schema, not a candidate" from "could not read the schema" (the latter lands
- * in `unreadable`, because a type whose schema never arrived has NOT been
- * cleared — treating an unread schema as a clean result is the failed-clean
- * shape this repo has been bitten by).
- */
 export function classifyCandidate(
   typeName: string,
   schema: RegistrySchema,
@@ -362,46 +169,9 @@ export function classifyCandidate(
   };
 }
 
-/**
- * Tier-2 candidates this repo has REVIEWED and deliberately left unguarded,
- * each with the reason.
- *
- * This is the escape hatch that keeps the fence usable: the derivation is a
- * heuristic and will propose types whose delete really is a pointer-drop. An
- * entry here is a decision, not a suppression, so it carries the argument the
- * same way an entry in `STATEFUL_TYPES` does.
- *
- * `tests/unit/scripts/stateful-candidates.test.ts` fences BOTH directions:
- * every candidate must be guarded or listed here, AND every entry here must
- * still be a candidate or a type of the whole-registry population (a
- * create-only property, any tier; #8241) — an entry that is neither (renamed,
- * schema changed) is dead weight that would silently absorb a future type of
- * the same name.
- */
 export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
-  // The rule every entry below is decided by, stated once so a future entry
-  // has something to be measured against. A candidate is left UNGUARDED only
-  // when one of these holds, each checked against the type's own registry
-  // schema rather than recalled:
-  //
-  //   (a) DECLARED CONTENT — everything the resource holds is written in the
-  //       CloudFormation template, or in a sibling template resource, so
-  //       DELETE + CREATE restores it. A route table whose routes are separate
-  //       resources is the shape.
-  //   (b) POINTER OR GROUPING — the resource references storage that OUTLIVES
-  //       it. A global cluster over regional clusters, a storage config naming
-  //       an S3 bucket.
-  //   (c) NO CONTENT — the resource stores nothing at all; what it loses on a
-  //       delete is in-flight or derived.
-  //
-  // Anything else is guarded, INCLUDING the cases where the answer is not
-  // repo-derivable. That is the same fail-safe the `AWS::KMS::ReplicaKey` and
-  // `AWS::Rbin::Rule` entries in `stateful-types.ts` are on: an
-  // unprovable emptiness must not read as empty. The cost of being wrong in
-  // that direction is one `--force-stateful-recreation` flag; the cost of
-  // being wrong in the other is the user's data.
-  // Replacement fixtures and L2 types (#8310), checked against the registry property,
-  // create-only and read-only captures. Keep ambiguous cases guarded.
+  // Leave a type unguarded only if delete loses nothing (content in template, pointer, or empty);
+  // if unprovable, guard it.
   [
     'AWS::EC2::DHCPOptions',
     '(a) DomainName, DNS, NetBIOS, NTP and lease settings define the options. The association and VPC are separate.',
@@ -1348,11 +1118,6 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
       'to the DynamoDB tables, which are separate resources. A recreate starts it cold ' +
       'and loses nothing the tables cannot serve again.',
   ],
-  // L2 types #8310 left guarded although an entry here or a maintainer decision
-  // already writes off the same kind of loss (#8530): source records and
-  // checkpoints (`AWS::Pipes::Pipe`), temporary instance or task disks
-  // (`AWS::EC2::Instance`), a transient backlog (`AWS::SQS::Queue`), and
-  // execution history (`AWS::StepFunctions::StateMachine`).
   [
     'AWS::Lambda::EventSourceMapping',
     '(b) EventSourceArn names a stream, queue or topic that holds the records and outlives ' +
@@ -1425,9 +1190,6 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
       'ArtifactS3Location bucket. Run history is operational output, as for ' +
       '`AWS::StepFunctions::StateMachine`.',
   ],
-  // Decided when the population widened to every registry type with a
-  // create-only property (#8241): the types a signal fires on outside tier 2,
-  // and the tier-1 types `docs/cli-deploy-safety.md` already lists as not guarded.
   [
     'AWS::AppConfig::Environment',
     '(a) DECLARED CONTENT: a name, description, monitors and tags under an application. ' +
@@ -1522,74 +1284,27 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
   ],
 ]);
 
-/**
- * Floors the derivation must clear, as literals.
- *
- * Two different collapses, and neither is detectable by the other. A derivation
- * that reads nothing (a moved cache directory, a `provider-coverage.json`
- * without a `tier2` key) reports zero candidates, zero undispositioned, and
- * exits 0 — a green that means "nothing was examined". A derivation whose
- * signals stopped matching does the same. The magnitudes below are measured
- * against the real corpus and pinned by
- * `tests/unit/scripts/stateful-candidates.test.ts`; they are deliberately well
- * under the measured values, since their job is total collapse, not drift.
- */
 export const FLOORS = {
-  /** Tier-2 types the coverage cache must list. Measured: see the report. */
   tier2: 1000,
-  /** Registry schemas the run must have read. Measured: see the report. */
   schemasRead: 1000,
-  /** Types declaring at least one createOnly property. Measured: see the report. */
   withCreateOnly: 700,
-  /** Candidates proposed. Measured: see the report. */
   candidates: 30,
   /**
-   * A CEILING, not a floor, and the only one in this object. Measured 0 over
-   * the real corpus; see `schemasWithNoProperties`' own note for why 0 is the
-   * right value rather than a slack bound.
+   * A ceiling, not a floor: an empty `{}` cache file parses as read and would pass as a cleared
+   * type.
    */
   maxSchemasWithNoProperties: 0,
 } as const;
 
-/**
- * A signal that fires on NOTHING disposes of nothing; a signal that fires on
- * EVERYTHING makes the review queue unreadable and the fence unusable. Both
- * are silent failures of a derivation, so both are bounded.
- *
- * The ceiling is a FRACTION of the types with a createOnly property — the
- * population a signal is choosing within — rather than of tier 2, so a future
- * AWS release that adds hundreds of pointer-only types cannot loosen it.
- */
 export const SIGNAL_BOUNDS = {
   minCandidatesPerSignal: 1,
-  /**
-   * Measured worst case at introduction: `data-store-noun` fires on 63 of the
-   * 1185 types with a createOnly property, 5.3%. At the first cut this was
-   * 0.25, which review measured as fencing nothing — that signal could grow
-   * 4.7x before tripping. 0.15 leaves roughly a 3x margin over the widest
-   * signal while still refusing one that fires on a sixth of the population.
-   */
   maxShareOfCreateOnlyTypes: 0.15,
 } as const;
 
-/**
- * A fixed corpus with known verdicts, analysed BEFORE the real tree is read.
- *
- * The floors above catch a derivation that collapses toward ZERO. They cannot
- * catch one that collapses toward GREEN: a `classifyCandidate` that returned a
- * candidate for everything, or a `signalsFor` that returned every key, would
- * leave the floors satisfied and the counts larger, not smaller. This is the
- * defence against that direction, and it is why several cases expect
- * `undefined`.
- *
- * Each case is a shape the real corpus either contains or was measured NOT to
- * contain; the negatives are the load-bearing half.
- */
 export const SELF_PROBE_CASES: ReadonlyArray<{
   readonly label: string;
   readonly typeName: string;
   readonly schema: RegistrySchema;
-  /** Expected signal keys, or `null` when the type must not be a candidate. */
   readonly expected: readonly string[] | null;
 }> = [
   {
@@ -1707,9 +1422,7 @@ export const SELF_PROBE_CASES: ReadonlyArray<{
         Name: {},
         MySnapshotWindowOverride: {},
         RetentionPeriodPolicyArn: {},
-        // SUFFIX shape as well as prefix: a prefix-extended name only fences the
-        // TRAILING anchor. Dropping the LEADING `^` needs a name the pattern
-        // matches at its end.
+        // Suffix-shaped names are needed too: they fence the pattern's leading `^` anchor.
         SourceSnapshotWindow: {},
         SnapshotWindowOverride: {},
         DefaultRetentionPeriod: {},
@@ -1803,21 +1516,11 @@ export const SELF_PROBE_CASES: ReadonlyArray<{
   },
 ];
 
-/**
- * Run {@link SELF_PROBE_CASES}, returning the labels that disagreed with their
- * expected verdict. An empty array is the only acceptable result.
- *
- * Exported so the unit test can call it directly; `CDKD_SELF_PROBE_FORCE_FAIL=1`
- * is the seam proving the BINARY still consults it (a `main()` that dropped the
- * call would otherwise be unobservable from the unit test).
- */
 export function runSelfProbe(): string[] {
   const failures: string[] = [];
   if (process.env.CDKD_SELF_PROBE_FORCE_FAIL === '1') {
     failures.push('forced failure via CDKD_SELF_PROBE_FORCE_FAIL');
   }
-  // An EMPTY guard list, so a probe's verdict never depends on what
-  // STATEFUL_TYPES happens to contain today.
   const empty = new Set<string>();
   for (const probe of SELF_PROBE_CASES) {
     const got = classifyCandidate(probe.typeName, probe.schema, empty);
@@ -1840,19 +1543,9 @@ export function runSelfProbe(): string[] {
   return failures;
 }
 
-/** Read the tier-2 list from the provider-coverage cache. */
 export function loadTier2(path: string = COVERAGE_JSON): string[] {
   const parsed = JSON.parse(readFileSync(path, 'utf8')) as { tier2?: readonly string[] };
-  // DEDUPED as defence in depth. `provider-coverage.json`'s `tier2` array used
-  // to carry `AWS::Logs::LogStream` TWICE (1372 entries, 1371 distinct, with
-  // its own `summary.tier2Count` reporting the inflated figure) because
-  // `partitionCoverage` walked `ListTypes` output straight into the tier
-  // arrays. Left as-is, the duplicate is described twice, counted twice in
-  // `withCreateOnly`, and — if it were ever a candidate — proposed twice,
-  // asking the disposition fence for the same decision twice. Issue [#2571]
-  // fixed it at the producer, so this guard is now redundant rather than
-  // load-bearing; it stays because a consumer that assumes its input is a set
-  // should say so, and it costs one `Set` construction.
+  // Deduped: a duplicate tier2 entry would be counted and proposed twice.
   const tier2 = [...new Set(parsed.tier2 ?? [])];
   if (tier2.length === 0) {
     throw new Error(
@@ -1863,7 +1556,6 @@ export function loadTier2(path: string = COVERAGE_JSON): string[] {
   return [...tier2].sort();
 }
 
-/** Cache path for one type's raw registry schema. */
 export function schemaCachePath(typeName: string, dir: string = SCHEMA_CACHE_DIR): string {
   return resolve(dir, `${typeName.replace(/::/g, '-')}.json`);
 }
@@ -1871,19 +1563,10 @@ export function schemaCachePath(typeName: string, dir: string = SCHEMA_CACHE_DIR
 export type Sleep = (ms: number) => Promise<void>;
 const defaultSleep: Sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Minimal CloudFormation client surface this script needs. */
 export interface CfnClientLike {
   send(command: DescribeTypeCommand): Promise<{ Schema?: string }>;
 }
 
-/**
- * `DescribeType` for one type, returning the raw `Schema` document string,
- * retrying throttle- and transport-shaped failures with exponential backoff.
- * Mirrors `describeTypeWithRetry` in `scripts/audit-provider-coverage.ts` and
- * shares its classifier, so a `socket hang up` is retried here too (#2571);
- * kept separate because that one returns `ProvisioningType` and discards the
- * schema this derivation exists to read.
- */
 export async function describeSchemaWithRetry(
   client: CfnClientLike,
   typeName: string,
@@ -1910,10 +1593,6 @@ export async function describeSchemaWithRetry(
   }
 }
 
-/**
- * Build the report from schemas already on disk. Pure apart from the reads, so
- * a signal change is re-derivable offline in seconds against the cache.
- */
 export function deriveReport(
   tier2: readonly string[],
   readSchema: (typeName: string) => RegistrySchema | undefined,
@@ -1968,11 +1647,6 @@ export function deriveReport(
   };
 }
 
-/**
- * Undispositioned candidates: proposed by the derivation, absent from the
- * guard list, and absent from {@link NOT_GUARDED}. This is what `--check` and
- * the unit fence both fail on.
- */
 export function undispositioned(
   report: StatefulCandidateReport,
   guardList: ReadonlySet<string> = STATEFUL_TYPES,
@@ -1984,12 +1658,6 @@ export function undispositioned(
     .sort();
 }
 
-/**
- * {@link NOT_GUARDED} entries the current derivation no longer proposes and
- * the whole-registry population (#8241) does not hold. Such an entry is
- * inert: it disposes of nothing, and it would silently absorb a future type of
- * the same name.
- */
 export function staleNotGuardedEntries(
   report: StatefulCandidateReport,
   notGuarded: ReadonlyMap<string, string> = NOT_GUARDED,
@@ -1999,28 +1667,13 @@ export function staleNotGuardedEntries(
   return [...notGuarded.keys()].filter((t) => !proposed.has(t) && !population.has(t)).sort();
 }
 
-/*
- * The WHOLE-REGISTRY population (go-to-k/cdkd#8241).
- *
- * The candidate derivation above reads tier 2 only and keeps a type only when
- * a signal fires, so a tier-1 (SDK provider) type and a type the signals miss
- * were never asked the question (#8060 was the second shape). This layer asks
- * it of every registry type with at least one create-only property, from the
- * committed captures, offline: each must be in `STATEFUL_TYPES`, in
- * `NOT_GUARDED` with a reason, or in `UNREVIEWED_BASELINE`, a ratchet that only
- * shrinks. A type new to the capture, or one that gained its first create-only
- * property, fails `--check` until decided — never by adding it to the baseline.
- * The signals stay as a PRIORITY, not a filter: a type a signal fires on may
- * not sit in the baseline, so it is reviewed first.
- */
 const CREATE_ONLY_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-create-only-paths.json');
 const TOP_LEVEL_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-top-level-properties.json');
 export const UNREVIEWED_BASELINE = resolve(REPO_ROOT, 'scripts/stateful-unreviewed-baseline.txt');
 
-/** The ratchet's ceiling, a literal: lowered when a baseline line leaves. */
+/** Ratchet ceiling: lower it when a baseline line leaves; never add a new type to the baseline. */
 export const MAX_UNREVIEWED_BASELINE = 1338;
 
-/** Floor on the population, a literal the derivation does not read. */
 export const MIN_REGISTRY_POPULATION = 1700;
 
 function captureTypes(json: string, label: string): Record<string, string[][]> {
@@ -2028,8 +1681,6 @@ function captureTypes(json: string, label: string): Record<string, string[][]> {
   if (typeof types !== 'object' || types === null || Object.keys(types).length === 0) {
     throw new Error(`${label}: no \`types\` map — refusing to read an empty population`);
   }
-  // Every value a list of non-empty string paths: a malformed entry must not
-  // read as "no create-only property" or "no signal".
   for (const [typeName, paths] of Object.entries(types)) {
     const ok =
       Array.isArray(paths) &&
@@ -2042,12 +1693,6 @@ function captureTypes(json: string, label: string): Record<string, string[][]> {
   return types as Record<string, string[][]>;
 }
 
-/**
- * Every registry type with at least one create-only property (top-level or
- * nested), mapped to the signal keys that fire on it. A type the create-only
- * capture lists but the top-level capture lacks throws: its signals would read
- * as none.
- */
 export function registryPopulation(
   createOnlyJson: string,
   topLevelJson: string
@@ -2086,7 +1731,6 @@ export function parseUnreviewedBaseline(text: string): string[] {
     .filter((l) => l !== '' && !l.startsWith('#'));
 }
 
-/** Every way the population disagrees with the verdicts, as human-readable lines. */
 export function populationViolations(
   population: ReadonlyMap<string, readonly string[]>,
   baseline: readonly string[],
@@ -2144,22 +1788,9 @@ export function populationViolations(
   return out;
 }
 
-/**
- * Floor and signal-bound violations in a report, as human-readable lines.
- *
- * Checked on the REPORT rather than inside the derivation so `--check` applies
- * the same bounds to the committed artifact that `--regenerate` applied when it
- * was written: a hand-edited or truncated JSON is exactly the input a fence
- * reading only its `candidates` array would accept.
- */
 export function floorViolations(report: StatefulCandidateReport): string[] {
   const out: string[] = [];
   const s = report.summary;
-  // INTERNAL CONSISTENCY FIRST. Every floor below reads `summary`, so a report
-  // whose `candidates` array was truncated while the summary was left alone
-  // clears all of them — and `--check`'s disposition sweep walks the truncated
-  // array, so it passes too. That is the exact hand-edit the floors claim to
-  // defend against, and it was green until review measured it.
   if (report.candidates.length !== s.candidateCount) {
     out.push(
       `summary.candidateCount ${s.candidateCount} disagrees with the ${report.candidates.length} ` +
@@ -2285,16 +1916,8 @@ export function renderMarkdown(report: StatefulCandidateReport): string {
     const createOnly = c.createOnlyProperties
       .map((p) => `\`${p.replace(/^\/properties\//, '')}\``)
       .join(', ');
-    // Escaped even though a type name and a JSON-pointer property name are
-    // STRUCTURAL, not prose. The split that decides escaping is PROVENANCE, and
-    // these two are the only cells in any generator whose value arrives from an
-    // AWS API rather than from this repository: both are read off a
-    // `cloudformation:DescribeType` response, which for a tier-2 type includes
-    // THIRD-PARTY public-registry schemas. The only thing keeping a `|` out of
-    // them is the provider meta-schema's `^[A-Za-z0-9]{1,64}$` on property
-    // names — a constraint enforced remotely, by a service this repo does not
-    // control and cannot re-check. `tests/unit/scripts/table-cell-escape.test.ts`
-    // pins both sites by name for that reason.
+    // Escape these cells: values come from AWS DescribeType, including third-party registry
+    // schemas.
     lines.push(
       `| \`${escapeCell(c.typeName)}\` | ${c.guarded ? 'yes' : '**no**'} | ${c.signals.join(', ')} | ${escapeCell(createOnly)} |`
     );
@@ -2326,7 +1949,7 @@ export function atomicWriteFile(path: string, content: string): void {
     try {
       unlinkSync(tmp);
     } catch {
-      // ignore — the original error is what the caller needs
+      // keep the original error
     }
     throw err;
   }
@@ -2357,7 +1980,6 @@ export function renderSummaryToStdout(report: StatefulCandidateReport): string {
   return lines.join('\n');
 }
 
-/** Read a cached raw schema, or `undefined` if it is absent or unparseable. */
 export function readCachedSchema(
   typeName: string,
   dir: string = SCHEMA_CACHE_DIR
@@ -2370,15 +1992,8 @@ export function readCachedSchema(
 }
 
 /**
- * Accept only the shapes this derivation can read, and return `undefined` for
- * anything else so the type lands in `unreadable` rather than in a verdict.
- *
- * The cast this replaces was load-bearing in the wrong direction: a cached
- * schema whose `createOnlyProperties` is a STRING spreads character by
- * character in {@link classifyCandidate}, manufacturing a non-empty createOnly
- * list out of a malformed document — a candidate proposed on nothing. A
- * truncated or half-written cache file is the realistic source, and it is
- * exactly what an interrupted `--regenerate` leaves behind.
+ * Reject malformed shapes: a string `createOnlyProperties` would spread into characters and fake a
+ * candidate.
  */
 export function coerceRegistrySchema(value: unknown): RegistrySchema | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -2420,8 +2035,6 @@ async function fetchSchemas(tier2: readonly string[], refetch: boolean): Promise
   );
   const client = getAwsClients().cloudFormation;
   try {
-    // Write the raw document; the derivation parses it separately so a signal
-    // change never needs another AWS call.
     const unread = await fetchSchemaDocuments(client, pending, (typeName, schema) =>
       atomicWriteFile(schemaCachePath(typeName), schema)
     );
@@ -2433,21 +2046,6 @@ async function fetchSchemas(tier2: readonly string[], refetch: boolean): Promise
   }
 }
 
-/**
- * `DescribeType` every type in `pending` at {@link DEFAULT_CONCURRENCY}, then
- * once more, ONE AT A TIME, for each type the first pass could not read, and
- * return the types still unread. A type the walk drops lands in the report's
- * `unreadable` list, which the daily refresh then opens as a PR whose only
- * change is that transient miss (go-to-k/cdkd#5353: three `socket hang up`
- * and one `Rate exceeded` past the whole backoff, every one readable minutes
- * later). The serial pass runs after the parallel one has stopped calling, so
- * the throttle that exhausted a type's budget is no longer competing with it.
- *
- * The serial pass is bounded so it cannot outrun the workflow's job timeout:
- * it uses the short {@link SERIAL_RETRY_DELAYS_MS} backoff, and it is skipped
- * when more than {@link SERIAL_RETRY_CAP} types were missed, which is an outage
- * rather than a blip and would not be cured by asking again.
- */
 export async function fetchSchemaDocuments(
   client: CfnClientLike,
   pending: readonly string[],
@@ -2473,8 +2071,7 @@ export async function fetchSchemaDocuments(
       if (logFailure) console.error(`[stateful-candidates] no Schema returned for ${typeName}`);
       return false;
     }
-    // Outside the `try`: a failed cache write is not a failed read, and must
-    // neither be logged as one nor re-fetched.
+    // Outside the `try`: a failed cache write must not be logged or re-fetched as a failed read.
     onSchema(typeName, schema);
     return true;
   };
@@ -2533,7 +2130,6 @@ async function regenerate(refetch: boolean): Promise<void> {
   writeReport(deriveReport(tier2, readCachedSchema));
 }
 
-/** Offline re-derivation from the schema cache — no AWS calls. */
 function rederive(): void {
   writeReport(deriveReport(loadTier2(), readCachedSchema));
 }
@@ -2554,16 +2150,9 @@ export function check(
     process.exitCode = 1;
     return;
   }
-  // `loadCachedReport` only validates `schemaVersion`, so a report missing
-  // `summary` or `candidates` entirely reaches here and would crash out of
-  // `floorViolations` with a raw TypeError — non-zero, but naming neither the
-  // problem nor the remedy.
   if (
     typeof report.summary !== 'object' ||
     report.summary === null ||
-    // `signalCounts` specifically: `floorViolations` indexes it per signal, so
-    // a summary missing THAT field throws the exact raw TypeError this guard
-    // exists to replace — measured, with the object check alone in place.
     typeof report.summary.signalCounts !== 'object' ||
     report.summary.signalCounts === null ||
     !Array.isArray(report.candidates) ||
@@ -2635,17 +2224,8 @@ Modes (at most one):
   --refetch     with --regenerate only: re-fetch every schema, ignoring the cache`;
 
 /**
- * Reject anything outside the known argument set, and reject two modes at once.
- *
- * Not defensive tidiness: the sibling critics `refresh-cfn-schemas.mjs` and
- * `gen-nested-key-coverage.ts` both carry this guard because a `--chekc` typo
- * fell through to a NON-checking path and exited 0 — in one case rewriting the
- * committed matrix it was meant to validate. This script's `--check` is a CI
- * step, so the same typo in `vite.config.ts` or `ci.yml` would make the critic
- * a no-op that reports success. `--refetch` is rejected without `--regenerate`
- * for the same reason: alone it is a silent no-op that reads as a re-fetch.
- *
- * Returns the error text, or `undefined` when the arguments are usable.
+ * Rejects unknown args and multiple modes (`--help` included): a typo must not exit 0 without
+ * checking.
  */
 export function validateArgs(args: readonly string[]): string | undefined {
   const known = new Set(['--regenerate', '--rederive', '--check', '--refetch', '--help']);
@@ -2653,9 +2233,6 @@ export function validateArgs(args: readonly string[]): string | undefined {
   if (unknown.length > 0) {
     return `unknown argument(s): ${unknown.join(', ')}`;
   }
-  // `--help` counts as a mode: `--check --help` printed usage and exited 0
-  // WITHOUT checking anything, which is the guard's own failure class one
-  // spelling over.
   const modes = args.filter((a) => a !== '--refetch');
   if (modes.length > 1) {
     return `at most one mode may be given, got: ${modes.join(', ')}`;
@@ -2679,9 +2256,6 @@ async function main(): Promise<void> {
     console.log(USAGE);
     return;
   }
-  // Before anything reads the tree or the network: a classifier that has
-  // collapsed toward "everything is a candidate" produces LARGER numbers, so no
-  // floor can see it.
   const probeFailures = runSelfProbe();
   if (probeFailures.length > 0) {
     console.error('[stateful-candidates] self-probe FAILED — the classifier is not trustworthy:');
@@ -2715,8 +2289,6 @@ async function main(): Promise<void> {
   }
 }
 
-// Only run the CLI when invoked directly, so the unit test can import the
-// pure functions above without triggering AWS calls or file writes.
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(__filename)) {
   await main();
 }

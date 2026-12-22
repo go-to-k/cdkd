@@ -49,7 +49,7 @@ export function mapS3DescriptionToCfn(desc: Record<string, unknown>): Record<str
       out['BufferingHints'] = hints;
     }
   }
-  // Always emit these sub-blocks, `{}` if unset, so a console-side enable shows as drift.
+  // Always emit these sub-blocks ({} if unset) so a console-side enable shows as drift.
   out['EncryptionConfiguration'] = pickDefinedDeep(desc['EncryptionConfiguration']) ?? {};
   out['CloudWatchLoggingOptions'] = pickDefinedDeep(desc['CloudWatchLoggingOptions']) ?? {};
   return out;
@@ -148,10 +148,7 @@ export function mapRedshiftDescriptionToCfn(
   return out;
 }
 
-/**
- * CloudFormation reads ReadFromTimestamp as epoch MILLISECONDS and refuses ISO 8601; integer
- * numbers are coerced to string.
- */
+/** CloudFormation reads ReadFromTimestamp as epoch MILLISECONDS and refuses ISO 8601. */
 export const EPOCH_MILLIS = /^[+-]?\d+$/;
 
 export function epochMillisTimestamp(value: unknown): Date | undefined {
@@ -284,10 +281,6 @@ export function mapHttpEndpointDescriptionToCfn(
   return out;
 }
 
-/**
- * A baseline lacking S3Configuration is legacy: template-declared leaves win so real drift still
- * shows; the rest come from AWS.
- */
 export function completeLegacyHttpEndpointBaseline(
   baseline: Record<string, unknown>,
   aws: Record<string, unknown>,

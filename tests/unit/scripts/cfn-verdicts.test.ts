@@ -90,7 +90,7 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'Describes what CloudFormation also does (it does not wait either), not a refusal.',
   },
   'src/state/export-index-store.ts': {
-    hits: 2,
+    hits: 1,
     reason: 'A second producer of one export is CloudFormation template-language semantics.',
   },
   'src/analyzer/replacement-rules/rules.ts': {
@@ -120,10 +120,6 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
   'src/provisioning/providers/s3-bucket-policy-provider.ts': {
     hits: 1,
     reason: 'Safety guard: creating over an existing policy would overwrite statements cdkd does not own.',
-  },
-  'src/deployment/deploy-engine/rollback/perform.ts': {
-    hits: 1,
-    reason: 'Describes what CloudFormation rollback does, not a refusal.',
   },
   'src/provisioning/providers/appsync/update-children.ts': {
     hits: 1,
@@ -212,10 +208,6 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
   'src/cli/commands/export/template-overlay.ts': {
     hits: 2,
     reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
-  },
-  'src/deployment/deploy-engine/outputs/resolve.ts': {
-    hits: 1,
-    reason: 'Two outputs declaring one Export.Name is template-language semantics.',
   },
   'src/deployment/deploy-engine/update-in-place/update-failure-remedy.ts': {
     hits: 1,

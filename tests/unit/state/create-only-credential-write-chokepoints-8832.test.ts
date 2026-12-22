@@ -1,13 +1,3 @@
-/**
- * go-to-k/cdkd#8832: once a state holding an access key's secret in the clear
- * (a record an older cdkd wrote) is loaded, no write the REAL `S3StateBackend`
- * or `ExportIndexStore` sends carries that secret, embedded or base64, by any
- * route: `saveState`, the rollback journal (`putRawObject`), a sidecar body,
- * `rewriteRawObjectIfUnchanged`, the exports index. A `physicalId` is kept.
- *
- * Every PutObject body the in-memory S3 receives is captured, so a writer
- * that bypassed the chokepoints shows up here as a body with the needle.
- */
 import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
@@ -38,18 +28,16 @@ vi.mock('../../../src/utils/aws-region-resolver.js', async (importOriginal) => (
   resolveBucketRegion: vi.fn(async () => 'us-east-1'),
 }));
 
-// An obvious fake of an access key secret's length (40).
+// An obvious fake; keep it 40 characters, which forbidden() assumes.
 const SECRET = 'fake/unit-test/secret/value/0123456789AB';
 const EMBED = `k=${SECRET}`;
 const STACK = 'chokepoint-stack';
 const REGION = 'us-east-1';
 
-/** Every spelling a write must not carry: the value and its base64 at 3 alignments. */
 function forbidden(): string[] {
   const out = [SECRET];
   for (let pad = 0; pad < 3; pad++) {
     const b64 = Buffer.from(`${'a'.repeat(pad)}${SECRET}`).toString('base64');
-    // Drop the bytes the padding shares, keep the core.
     out.push(b64.slice(Math.ceil((8 * pad) / 6), Math.floor((8 * (pad + 40)) / 6)));
   }
   return out;
@@ -62,7 +50,6 @@ const legacyKey = (): ResourceState => ({
   attributes: { SecretAccessKey: SECRET, Id: 'AKIAFAKEKEY' },
 });
 
-/** A reader record carrying the secret embedded, and its base64. */
 const reader = (physicalId = 'arn:fake:param'): ResourceState => ({
   physicalId,
   resourceType: 'AWS::SSM::Parameter',
@@ -104,7 +91,7 @@ function world(): World {
     }
     return send(command);
   };
-  // One bucket name per world: the backend remembers its own writes per bucket + key.
+  // Unique bucket per world: the backend remembers its own writes per bucket and key.
   const backend = new S3StateBackend(client, {
     bucket: `chokepoint-${Math.random().toString(36).slice(2)}`,
     prefix: 'cdkd',
@@ -138,7 +125,6 @@ beforeEach(() => {
 
 describe('state backend write chokepoints mask a loaded legacy credential (go-to-k/cdkd#8832)', () => {
   it('forbidden() spells the base64 cores the needle set masks', () => {
-    // A self-check: the 3 cores differ and none is the value itself.
     const f = forbidden();
     expect(new Set(f).size).toBe(4);
     for (const core of f.slice(1)) expect(core.length).toBeGreaterThan(40);
@@ -147,7 +133,6 @@ describe('state backend write chokepoints mask a loaded legacy credential (go-to
   it('saveState masks every copy in resources, orphans and superseded copies, keeps physicalId', async () => {
     const w = world();
     const etag = await loadLegacy(w);
-    // The save holds no key record: the needle comes from the load alone.
     const next = {
       version: 18,
       stackName: STACK,
@@ -161,7 +146,6 @@ describe('state backend write chokepoints mask a loaded legacy credential (go-to
     await w.backend.saveState(STACK, REGION, next, etag === undefined ? {} : { expectedEtag: etag });
     const statePuts = w.puts.filter((p) => p.key.endsWith('/state.json'));
     expect(statePuts).toHaveLength(1);
-    // The physicalId is the one string kept as is (it is an address).
     const body = JSON.parse(statePuts[0]!.body) as StackState;
     expect(body.resources['Reader']!.physicalId).toBe(`id-${EMBED}`);
     expect(body.resources['Reader']!.properties['Name']).toBe('kept-name');
@@ -239,7 +223,6 @@ describe('state backend write chokepoints mask a loaded legacy credential (go-to
   });
 
   it('a journal segment holding the key record in the clear is its own needle source', async () => {
-    // No state load: the segment's previousState IS the legacy key record.
     const w = world();
     const segment = {
       timestamp: 1,
@@ -343,21 +326,11 @@ describe('state backend write chokepoints mask a loaded legacy credential (go-to
   });
 });
 
-/**
- * Class closure (go-to-k/cdkd#8832): every `new PutObjectCommand(` under
- * `src/state/**`, keyed `<file>#<outermost named function>`, read with a real
- * parser. Each is either a write that masks the create-only credentials this
- * process has seen (its function calls a masking helper, and a behavioural
- * case above sends a needle through it), or a content-free writer that never
- * holds a resource bag, with the reason. A new state writer fails here until
- * it is classified.
- */
 const MASKED: Readonly<Record<string, { count: number; via: string }>> = {
   'src/state/s3-state-backend/state-record.ts#saveState': {
     count: 1,
     via: 'noteAndMaskCreateOnlyCredentials',
   },
-  // Every rollback-journal write and every sidecar (events, ledgers) goes through it.
   'src/state/s3-state-backend/listing.ts#putRawObject': {
     count: 1,
     via: 'maskCreateOnlyCredentialText',
@@ -408,7 +381,6 @@ describe('every PutObject under src/state is classified for create-only credenti
     if (!text.includes('PutObjectCommand')) continue;
     const rel = relative(ROOT_DIR, file).split('\\').join('/');
     const program = parseOrThrow(file, text);
-    // Local names the class is imported under (an alias counts too).
     const locals = new Set<string>();
     walkNodes(program, (n) => {
       if (n.type !== 'ImportSpecifier') return;
@@ -441,8 +413,6 @@ describe('every PutObject under src/state is classified for create-only credenti
         locals.has(n['name'] as string) &&
         parent?.type !== 'ImportSpecifier'
       ) {
-        // Any value reference counts, `new` or not: a class handed elsewhere
-        // writes too.
         const key = `${rel}#${fnName ?? '<module>'}`;
         sites.set(key, (sites.get(key) ?? 0) + 1);
         if (fnNode !== undefined) fnTexts.set(key, text.slice(fnNode.start, fnNode.end));
