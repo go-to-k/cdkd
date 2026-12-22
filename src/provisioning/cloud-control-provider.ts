@@ -42,7 +42,12 @@ import {
 } from './cloud-control/shared.js';
 import type { ProtectedEc2Instance } from './cloud-control/delete-guards.js';
 import { type IdLogSink, IdScrubLog, idLogScope } from './cloud-control/id-log.js';
-import { create, createInIdLogScope, cleanupFailedCreateRemnant } from './cloud-control/create.js';
+import {
+  create,
+  createInIdLogScope,
+  cleanupFailedCreateRemnant,
+  withCreateSideSteps,
+} from './cloud-control/create.js';
 import { declaredCreateKey, refuseHeldCreateKey } from './cloud-control/create-held-key.js';
 import {
   update,
@@ -668,13 +673,8 @@ export class CloudControlProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
-    return resumeCreatedResource.call(
-      this,
-      logicalId,
-      resourceType,
-      identifier,
-      properties,
-      context
+    return withCreateSideSteps(this, logicalId, resourceType, properties, () =>
+      resumeCreatedResource.call(this, logicalId, resourceType, identifier, properties, context)
     );
   }
 
