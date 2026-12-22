@@ -34,6 +34,18 @@ interface OtherStackMembersDeps {
 
 export type DroppedRecords = Partial<Pick<StackState, 'orphans' | 'supersededResources'>>;
 
+function droppedAmong(hosts: readonly DroppedRecords[]): Required<DroppedRecords> {
+  const all = <T>(list: (host: DroppedRecords) => readonly T[] | undefined): T[] =>
+    hosts.flatMap((host) => {
+      const rows = list(host);
+      return Array.isArray(rows) ? (rows as T[]) : [];
+    });
+  return {
+    orphans: all((host) => host.orphans),
+    supersededResources: all((host) => host.supersededResources),
+  };
+}
+
 interface Reading {
   logicalId: string;
   record: Pick<ResourceState, 'resourceType' | 'physicalId' | 'properties'>;
@@ -66,6 +78,25 @@ const withoutSiblings = (
     context: { afterOwnWrite: true },
   });
 
+const withMarksOf = (readback: Bag, kept: Bag): Bag =>
+  kept === readback ? readback : carryRedactionMarks(readback, kept);
+
+/** `kept`: without what may be an own redacted record's. `left`: the keys then unexplained. */
+function explainedByOwn(reading: Omit<Reading, 'logicalId' | 'mask'>): {
+  kept: Bag;
+  left: string[];
+} {
+  const { record, readback, previous } = reading;
+  if (openKeys(record, readback, {}, previous).length === 0) return { kept: readback, left: [] };
+  const own = reading.siblings() ?? {};
+  const kept = withoutSiblings(record, readback, own, previous);
+  // Now only a certain match explains the rest.
+  return {
+    kept,
+    left: openKeys(record, kept, own, previous, true).map(({ path }) => path[0]!),
+  };
+}
+
 /**
  * Keeps a member that may be another stack's secret out of a baseline a deploy or a rollback
  * stores. No stack is listed or read before a readback holds a new member nothing here explains.
@@ -81,31 +112,19 @@ export class OtherStackMembers {
 
   /** This stack's records no longer managed, whose AWS side may still write into a parent. */
   droppedRecords(): DroppedRecords {
-    const hosts = this.deps.dropped ?? [];
-    const all = <T>(list: (host: DroppedRecords) => readonly T[] | undefined): T[] =>
-      hosts.flatMap((host) => {
-        const rows = list(host);
-        return Array.isArray(rows) ? (rows as T[]) : [];
-      });
-    return {
-      orphans: all((host) => host.orphans),
-      supersededResources: all((host) => host.supersededResources),
-    };
+    return droppedAmong(this.deps.dropped ?? []);
   }
 
   /** The top-level keys whose new members nothing in this stack accounts for. No call is made. */
   unexplainedKeysOf(reading: Omit<Reading, 'logicalId' | 'mask'>): string[] {
-    const { record, readback, previous } = reading;
-    if (openKeys(record, readback, {}, previous).length === 0) return [];
-    const own = reading.siblings() ?? {};
-    // First what may be an own redacted record's, then only a certain match explains the rest.
-    const kept = withoutSiblings(record, readback, own, previous);
-    return openKeys(record, kept, own, previous, true).map(({ path }) => path[0]!);
+    return explainedByOwn(reading).left;
   }
 
   async withoutOthersSecrets(reading: Reading): Promise<Bag> {
     const { logicalId, record, readback, previous, mask } = reading;
-    if (this.unexplainedKeysOf(reading).length === 0) return readback;
+    const own = explainedByOwn(reading);
+    // The save gate knows a sibling's rule only by its recorded port, so the stripped bag is stored.
+    if (own.left.length === 0) return withMarksOf(readback, own.kept);
     const { others, unread } = await this.load(logicalId, record);
     const siblings = { ...others.siblings, ...reading.siblings() };
     let kept = withoutSiblings(record, readback, siblings, previous);
@@ -116,7 +135,7 @@ export class OtherStackMembers {
         safeMsg`${mask(logicalId)} (${record.resourceType}): AWS holds a new ${left.map(({ key }) => key).join(', ')} member this stack does not record, and the state of other stacks could not be read (${asIsMessage(mask(unread))}), so the member was left out of the drift baseline: it may be a secret of another stack. ${unreadableStacksRemedy(this.deps.stackName)}`
       );
     }
-    return kept === readback ? readback : carryRedactionMarks(readback, kept);
+    return withMarksOf(readback, kept);
   }
 
   /**
@@ -129,7 +148,7 @@ export class OtherStackMembers {
     resources: Record<string, ResourceState>,
     previous: Readonly<Record<string, ResourceState>>,
     masker: () => (text: string) => string,
-    dropped?: DroppedRecords
+    dropped: readonly DroppedRecords[] = []
   ): Promise<Bag> {
     const record = resources[logicalId]!;
     const before = previous[logicalId];
@@ -139,11 +158,19 @@ export class OtherStackMembers {
       record,
       readback: baseline,
       previous: before.observedProperties,
-      siblings: () =>
-        buildReadCurrentStateContext(
-          { ...dropped, resources: { ...previous, ...resources } },
+      siblings: () => {
+        // The readback may predate the delete of what this deploy replaced.
+        const replaced = Object.entries(previous)
+          .filter(([id, old]) => id in resources && resources[id]?.physicalId !== old?.physicalId)
+          .map(([id, state]) => ({ logicalId: id, orphanedAt: 0, state }));
+        return buildReadCurrentStateContext(
+          {
+            ...droppedAmong([...dropped, { orphans: replaced }]),
+            resources: { ...previous, ...resources },
+          },
           logicalId
-        ).siblings,
+        ).siblings;
+      },
       mask: (text) => masker()(text),
     });
   }

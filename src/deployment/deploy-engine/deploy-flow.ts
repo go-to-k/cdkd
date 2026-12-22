@@ -489,6 +489,8 @@ export async function doDeployWithPrefetch(
       };
     }
 
+    // The cleanup of an old copy takes its record off `currentState` before the drain.
+    const startedWith = { ...currentState };
     await prepareChangeExecution(engine, {
       stackName,
       currentState,
@@ -558,11 +560,10 @@ export async function doDeployWithPrefetch(
     } catch {
       // Best-effort: never block the save.
     }
-    await engine.observedCapture.drainObservedCaptures(
-      newState.resources,
-      currentState.resources,
-      currentState
-    );
+    await engine.observedCapture.drainObservedCaptures(newState.resources, currentState.resources, [
+      startedWith,
+      currentState,
+    ]);
     pruneStoppedSiblingMembersBestEffort(
       engine.logger,
       currentState.resources,

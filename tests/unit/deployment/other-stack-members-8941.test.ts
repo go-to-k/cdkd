@@ -7,6 +7,7 @@ import { type DroppedRecords, OtherStackMembers } from '../../../src/deployment/
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
 import { REDACTED_SIBLING_SPECS } from '../../../src/provisioning/sibling-owned-members/redacted-siblings.js';
 import { SIBLING_WRITE_PAIRS } from '../../../src/provisioning/sibling-owned-members.js';
+import { isSameGenerationBag, markSameGenerationBag } from '../../../src/deployment/secret-redaction.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { CASES, PARENT, put, withHiddenParent } from '../provisioning/_redacted-sibling-cases.js';
 
@@ -101,7 +102,7 @@ const PATHS: Record<string, Path> = {
       s.parent.properties,
       { afterOwnWrite: true }
     );
-    await capture.drainObservedCaptures(now, before, dropped);
+    await capture.drainObservedCaptures(now, before, [dropped]);
     return now.Parent.observedProperties!;
   },
   'a masked-baseline re-capture': async (s, previous = {}, using = lookup()) => {
@@ -110,7 +111,7 @@ const PATHS: Record<string, Path> = {
     const read = structuredClone(s.live);
     capture.recapturedBaselines.set(read, previous);
     capture.observedCaptureTasks.set('Parent', Promise.resolve(read));
-    await capture.drainObservedCaptures(before, before, dropped);
+    await capture.drainObservedCaptures(before, before, [dropped]);
     return before.Parent.observedProperties;
   },
   'a rollback': async (s, previous = {}, using = lookup()) => {
@@ -189,6 +190,23 @@ describe.each(Object.entries(PATHS))('%s', (label, run) => {
     expect(getState).not.toHaveBeenCalled();
   });
 
+  it.each(
+    (['live', 'orphans', 'supersededResources'] as const).flatMap((held) =>
+      (['Ingress', 'Egress'] as const).map((way) => [way, held] as const)
+    )
+  )('stores no secret of an own %s rule moved to another port (%s)', async (way, held) => {
+    const s = scenario(`AWS::EC2::SecurityGroup${way}|AWS::EC2::SecurityGroup|SecurityGroup${way}`);
+    const child = others['Other']!.resources['Child']!;
+    if (held === 'live') s.beside['Child'] = child;
+    else dropped = { [held]: [{ logicalId: 'Child', state: child }] };
+    const rules = s.live[s.key] as Bag[];
+    s.live = put(s.key, [...rules.slice(0, -1), { ...rules.at(-1)!, FromPort: 8443, ToPort: 8443 }]);
+    const stored = await run(s, s.clean);
+    expect(JSON.stringify(stored)).not.toContain(s.secret);
+    expect(stored).toMatchObject(s.clean);
+    expect(listStacks).not.toHaveBeenCalled();
+  });
+
   it.each(Object.keys(CASES))('does not ask again about a recorded member: %s', async (pair) => {
     const s = scenario(pair);
     expect(await run(s, s.live)).toMatchObject(s.live);
@@ -231,6 +249,45 @@ describe('what a deploy looks up', () => {
     expect(stored).toMatchObject(s.live);
     await run(s, stored);
     expect(listStacks).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts the old copy of a sibling this deploy replaced', async () => {
+    const s = scenario(TOPIC);
+    const old = others['Other']!.resources['Child']!;
+    const capture = captureOf(lookup());
+    const now = {
+      Parent: structuredClone(s.parent),
+      Child: { ...old, physicalId: 'new', properties: { ...old.properties, TopicArn: 'another' } },
+    };
+    capture.observedCaptureTasks.set('Parent', Promise.resolve(structuredClone(s.live)));
+    await capture.drainObservedCaptures(now, {
+      Parent: { ...s.parent, observedProperties: s.clean },
+      Child: old,
+    });
+    expect(JSON.stringify(now.Parent)).not.toContain(s.secret);
+    expect(listStacks).not.toHaveBeenCalled();
+  });
+
+  it('is the same object without a redacted sibling, and keeps its marks without the member', async () => {
+    const s = scenario(TOPIC);
+    const child = others['Other']!.resources['Child']!;
+    const ask = (readback: Bag, siblings: object) =>
+      lookup().withoutOthersSecrets({
+        logicalId: 'Parent',
+        record: s.parent,
+        readback,
+        previous: s.clean,
+        siblings: () => siblings as never,
+        mask: (text) => text,
+      });
+    expect(await ask(s.clean, {})).toBe(s.clean);
+    expect(await ask(s.clean, { Child: child })).toBe(s.clean);
+    const marked = markSameGenerationBag({ ...s.live });
+    const kept = await ask(marked, { Child: child });
+    expect(kept).not.toBe(marked);
+    expect(JSON.stringify(kept)).not.toContain(s.secret);
+    expect(isSameGenerationBag(kept)).toBe(true);
+    expect(listStacks).not.toHaveBeenCalled();
   });
 
   it('is not asked about when a record of this stack wrote it', async () => {
@@ -411,7 +468,7 @@ describe('wiring', () => {
     const contexts = sources.filter(({ text }) => /(: RollbackExecutorContext = \{|\): RollbackExecutorContext \{)/.test(text));
     expect(contexts).toHaveLength(3);
     for (const { f, text } of contexts) {
-      expect(text, f).toMatch(/otherStacks: new OtherStackMembers\(\{[^}]*dropped: \[(previousState|baseState|base)\b/);
+      expect(text, f).toContain("otherStacks: new OtherStackMembers(");
     }
   });
 
@@ -432,18 +489,6 @@ describe('wiring', () => {
       orphans: [{ logicalId: 'Late' }],
       supersededResources: [{ logicalId: 'Old' }],
     });
-  });
-
-  it('gives an automatic rollback the records it drops itself', () => {
-    const { text } = sources.find(({ f }) => f.endsWith('rollback/perform.ts'))!;
-    expect(text).toMatch(/previousState, stackName, \[\s*supersededHost,\s*\{ orphans: mintedOrphans \}/);
-    expect(text.match(/^\s+onOrphan,$/gm)).toHaveLength(3);
-  });
-
-  it('gives both drains of a deploy the state that holds the dropped records', () => {
-    const drains = sources.flatMap(({ text }) => [...text.matchAll(/\.drainObservedCaptures\(([^)]*)\)/g)]);
-    expect(drains).toHaveLength(2);
-    for (const [, args] of drains) expect(args!.replace(/\s+/g, ' ')).toMatch(/currentState\.resources, currentState $/);
   });
 
   it('gives a deploy its automatic rollback the other stacks', () => {

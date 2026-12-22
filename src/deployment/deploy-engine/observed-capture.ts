@@ -202,7 +202,7 @@ export class ObservedCapture {
   async drainObservedCaptures(
     stateResources: Record<string, ResourceState>,
     previous: Readonly<Record<string, ResourceState>>,
-    dropped?: DroppedRecords
+    dropped?: readonly DroppedRecords[]
   ): Promise<number> {
     const captured = await this.deps.provenanceCapture().drainProvenanceCaptures(stateResources);
     if (this.observedCaptureTasks.size === 0) return captured;
