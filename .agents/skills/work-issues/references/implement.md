@@ -124,7 +124,7 @@ and MBT.
 **A fix to a value cdkd CAPTURES into state** (a drift baseline, a recorded
 attribute) also heals, or compares around, records written before it, in
 the SAME issue: old state keeps the bad value, and a no-change deploy re-reads
-nothing (#5737 needed #5749).
+nothing (#5749).
 
 ### 5-d. Measurement audits
 
@@ -142,7 +142,7 @@ it: name the CFn message's sibling, re-measure the COMBINED removal, and
 record it conditioned (`onlyWhileDeclared` / `onlyWhileUndeclared`) or, when
 a sibling's VALUE decides, leave the row unrecorded — refusing per property
 refuses what CFn accepts. A lifted
-refusal gets an integ arm on the newly allowed shape: #8053's found #8055.
+refusal gets an integ arm on the newly allowed shape (#8055).
 Record a refusal only from a cdkd log with AWS's error (a dropped required
 member fails `CfnInclude`'s synth — deploy a pre-synthesized assembly via
 `--app <dir>`; the parent greps all lanes' logs for `CfnSynthesisError`, #7810). Pin a CURRENT
@@ -277,6 +277,6 @@ reply (#6512).
   `git status --porcelain` stops a reviewer.
 - Give each agent a unique scratch dir IN ITS PROMPT, one per AGENT, the
   parent's reviewers too (`$SCRATCHPAD/lane<issue><slice>-<role>/`): same-named
-  files overwrite (#5268), helper scripts too (#7538).
+  files overwrite, helper scripts too (#5268).
   A lane's OWN files take the issue number too (`pr<issue>-body.md`,
   `lane<issue>-suite.log`): sibling lanes share one session scratchpad.
