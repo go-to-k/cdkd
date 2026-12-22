@@ -12,6 +12,7 @@ import type { IdScrubLog } from './id-log.js';
 import { applyUpdateInIdLogScope } from './update.js';
 import { updateLiveModelOf } from './update-live-read.js';
 import { withUndeclaredInstanceVolumesKept } from './ec2-instance-volumes.js';
+import { inlineChildHolds } from '../inline-parent-holders.js';
 import { changesInstanceStopKey, withFailedStopRestarted } from './ec2-instance-restart.js';
 
 /**
@@ -171,7 +172,11 @@ export async function gatedUpdateInIdLogScope(
           gate.properties,
           previousProperties,
           live,
-          context?.desiredFromAwsReadback === true
+          context?.desiredFromAwsReadback === true,
+          (volumeId) =>
+            inlineChildHolds('AWS::EC2::VolumeAttachment', logicalId, physicalId, {
+              VolumeId: volumeId,
+            }).some(({ kind }) => kind === 'held')
         ),
       };
     }

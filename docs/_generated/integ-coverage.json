@@ -2166,6 +2166,7 @@
         "ec2-eip-instance-association",
         "ec2-vpc",
         "export",
+        "inline-parent-move",
         "network-firewall-keep-nat-gateways",
         "vpc-nat-gateway"
       ],
@@ -2185,6 +2186,9 @@
           "l1"
         ],
         "export": [
+          "l1"
+        ],
+        "inline-parent-move": [
           "l1"
         ],
         "network-firewall-keep-nat-gateways": [
@@ -2210,6 +2214,7 @@
         "ec2-route-targets",
         "getatt-cache-kinesis-lambda-ec2",
         "import-migrate-vpc",
+        "inline-parent-move",
         "propagation-races-2",
         "remove-protection",
         "remove-protection-compensation",
@@ -2253,6 +2258,9 @@
         ],
         "import-migrate-vpc": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "propagation-races-2": [
           "l1"
@@ -2347,6 +2355,7 @@
         "getatt-vpc-managed-policy",
         "import-migrate-vpc",
         "infra-security",
+        "inline-parent-move",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -2624,6 +2633,9 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "lambda-accelerator-config": [
           "l2"
@@ -4907,6 +4919,7 @@
         "import-attribute-readback-network",
         "import-migrate-vpc",
         "infra-security",
+        "inline-parent-move",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -5250,6 +5263,9 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "lambda-accelerator-config": [
           "l2"
@@ -6090,6 +6106,7 @@
         "import-attribute-readback-network",
         "import-migrate-vpc",
         "infra-security",
+        "inline-parent-move",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -6486,6 +6503,9 @@
         "infra-security": [
           "l2"
         ],
+        "inline-parent-move": [
+          "l1"
+        ],
         "lambda-accelerator-config": [
           "l2"
         ],
@@ -6808,6 +6828,7 @@
         "getatt-vpc-managed-policy",
         "import-migrate-vpc",
         "infra-security",
+        "inline-parent-move",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -7085,6 +7106,9 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "lambda-accelerator-config": [
           "l2"
@@ -12789,6 +12813,7 @@
         "drift-sns-sibling-subscription",
         "export-common-shapes",
         "import-migrate-removed-resource",
+        "inline-parent-move",
         "noecho-named-producer",
         "recreate-sns-topic-subscriptions",
         "replace-resource-flag",
@@ -12821,6 +12846,10 @@
           "literal"
         ],
         "import-migrate-removed-resource": [
+          "literal"
+        ],
+        "inline-parent-move": [
+          "l1",
           "literal"
         ],
         "noecho-named-producer": [
@@ -12909,6 +12938,7 @@
         "import-attribute-readback",
         "import-migrate-removed-resource",
         "importvalue-chain",
+        "inline-parent-move",
         "intrinsics-torture",
         "intrinsics-torture-2",
         "launchtemplate-asg-inplace",
@@ -13078,6 +13108,9 @@
         ],
         "importvalue-chain": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "intrinsics-torture": [
           "l2"
@@ -13396,6 +13429,7 @@
         "import-migrate-removed-resource",
         "import-pending-change",
         "import-retain-destroy",
+        "inline-parent-move",
         "intrinsics-torture",
         "iot-topic-rule-role",
         "kinesis-stream-mode-switch",
@@ -13741,6 +13775,9 @@
           "literal"
         ],
         "import-retain-destroy": [
+          "l1"
+        ],
+        "inline-parent-move": [
           "l1"
         ],
         "intrinsics-torture": [

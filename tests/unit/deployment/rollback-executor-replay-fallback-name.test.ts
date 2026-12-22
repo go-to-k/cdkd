@@ -11,6 +11,12 @@ import {
 } from '../../../src/provisioning/resource-name.js';
 import { awsSdkError } from '../_aws-sdk-error.js';
 
+// Every type reports what follows its delete here; only the inline-parent types do otherwise.
+vi.mock('../../../src/provisioning/inline-parent-holders.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  recreatedAsContext: (_type: string, recreatedAs: Record<string, unknown>) => ({ recreatedAs }),
+}));
+
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({}),
   setAwsClients: vi.fn(),
@@ -127,6 +133,7 @@ describe('the Cloud Control replay-CREATE receives a generated name (#3199)', ()
     expect(del).toHaveBeenCalledTimes(1);
     expect(del.mock.calls[0]![4]).toHaveProperty('stackHoldersStillAttached', true);
     expect(create).toHaveBeenCalledTimes(2);
+    expect(del.mock.calls[0]![4]).toHaveProperty('recreatedAs', { QueueName: `${STACK}-Q` });
     expect(bags).toEqual([{ QueueName: `${STACK}-Q` }, { QueueName: `${STACK}-Q` }]);
     expect(state['Q']?.physicalId).toBe('old-q');
   });
