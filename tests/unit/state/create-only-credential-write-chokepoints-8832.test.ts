@@ -128,8 +128,8 @@ function expectNoNeedle(puts: ReadonlyArray<{ key: string; body: string }>): voi
 async function loadLegacy(w: World): Promise<string | undefined> {
   seed(w, w.backend.getStateKey(STACK, REGION), legacyState());
   const loaded = await w.backend.getState(STACK, REGION);
-  expect(loaded.state?.resources['Key']?.attributes?.['SecretAccessKey']).toBe(SECRET);
-  return loaded.etag;
+  expect(loaded?.state?.resources['Key']?.attributes?.['SecretAccessKey']).toBe(SECRET);
+  return loaded?.etag;
 }
 
 beforeEach(() => {
@@ -196,7 +196,7 @@ describe('state backend write chokepoints mask a loaded legacy credential (go-to
     const w = world();
     seed(w, w.backend.getLegacyStateKey(STACK), legacyState());
     const loaded = await w.backend.getState(STACK, REGION);
-    expect(loaded.state?.resources['Key']?.attributes?.['SecretAccessKey']).toBe(SECRET);
+    expect(loaded?.state?.resources['Key']?.attributes?.['SecretAccessKey']).toBe(SECRET);
     await w.backend.putRawObject('cdkd/_events/run.json', JSON.stringify({ message: EMBED }));
     expectNoNeedle(w.puts);
   });
