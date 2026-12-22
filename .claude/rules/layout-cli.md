@@ -139,11 +139,17 @@ Index of every area: [code-layout.md](code-layout.md).
 - **src/cli/commands/gc.ts** (+ `gc/`) - `cdkd gc` garbage-collects unreferenced objects /
   images from ONE region's cdkd-owned asset storage, with names read from the
   bootstrap marker, not the naming convention (CDK bootstrap storage is
-  never touched). It scans EVERY state file in the bucket for asset references;
-  guards are lock.json and malformed-state aborts, the `--older-than` age
+  never touched). It scans EVERY state file and pending rollback journal in the bucket for asset
+  references (`STACK_OBJECT_ASSET_SOURCES` in `state-file-keys.ts`, shared with
+  bootstrap --destroy's in-use check);
+  guards are lock.json and malformed-state aborts, a scan a deploy or rollback
+  overlapped (`unsettledDuringScan`: locks, or a source's ETag, across two
+  listings), the `--older-than` age
   guard (default 30d, inclusive-KEEP at the boundary) and `ExpectedBucketOwner`
-  on every S3 call. It shares `state-file-keys.ts` with `bootstrap-destroy.ts` so
-  the two commands' state discovery cannot drift. It also sweeps abandoned
+  on every S3 call. Its deletion, and `bootstrap --destroy`'s, runs inside
+  `src/cli/commands/gc/deletion-window.ts`: the `_cdkd-gc/<region>.json` marker goes `running`
+  BEFORE the re-list (a deploy using that storage reads it after its lock), then
+  `done` on every path (#8870). It also sweeps abandoned
   `custom-resource-responses/{requestId}.json` placeholders; that arm runs BEFORE
   the bootstrap-marker check, because the placeholders live in the STATE bucket,
   which exists whether or not the region opted in to asset storage. The prefix is

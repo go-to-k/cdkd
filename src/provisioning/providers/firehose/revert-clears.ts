@@ -1,7 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isPlainRecord } from './shared.js';
 
-/** Each clearing value reads back as sent, never as absent. AWS refuses an empty `CustomTimeZone`. */
+/**
+ * Each clearing value must read back as sent, never as absent; AWS refuses an empty
+ * CustomTimeZone.
+ */
 const S3_MEMBER_CLEARS: Readonly<Record<string, string>> = {
   Prefix: '',
   ErrorOutputPrefix: '',
@@ -67,17 +70,13 @@ function withS3Clears(block: Bag, live: Bag, declared: unknown): Bag {
   return withLoggingClears(withClears(block, live, declared, S3_MEMBER_CLEARS), live, declared);
 }
 
-/**
- * Never clears a member the template (`declared`) names: a baseline captured before cdkd read
- * that member lacks it. An empty nested S3 block stays empty: it is no destination to write to.
- */
+/** Never clear a member `declared` names: an older baseline may lack it. */
 export function withClearedMembersForRevert(desired: Bag, live: Bag, declared: Bag): Bag {
   const out = { ...desired };
   for (const [key, dest] of destinationEntries(desired)) {
     const liveDest = live[key];
     if (!isPlainRecord(liveDest)) continue;
     const isS3 = S3_DESTINATION_KEYS.has(key);
-    // AWS reads both S3 shapes back as ExtendedS3.
     const declaredDest =
       declared[key] ??
       (isS3 ? [...S3_DESTINATION_KEYS].map((k) => declared[k]).find(isPlainRecord) : undefined);
@@ -94,7 +93,7 @@ export function withClearedMembersForRevert(desired: Bag, live: Bag, declared: B
         next[nestedKey] = withS3Clears(nested, liveNested, declaredAt(declaredDest, nestedKey));
       }
     }
-    // ExtendedS3 spells "no processing" as `{}`, converted where it is sent.
+    // ExtendedS3 spells "no processing" as {}, converted where it is sent.
     const liveProcessing = liveDest[PROCESSING_KEY];
     if (
       !isS3 &&
@@ -137,7 +136,7 @@ const DISABLED_BLOCK_FILLS: Readonly<Record<string, Readonly<Bag>>> = {
   DynamicPartitioningConfiguration: { RetryOptions: { DurationInSeconds: 300 } },
 };
 
-/** Cloned first: a side whose secrets were resolved has no prototype, which strict equality compares. */
+/** Cloned first: a secret-resolved side has no prototype, which strict equality compares. */
 function sameValue(a: unknown, b: unknown): boolean {
   return isDeepStrictEqual(structuredClone(a), structuredClone(b));
 }
@@ -185,9 +184,7 @@ function alignS3(baseline: Bag, aws: Bag): Bag {
   return alignLogging(baseline, alignMembers(baseline, aws, S3_MEMBER_CLEARS));
 }
 
-/**
- * Both sides must be unset: a declared `UTC` or `''` stays compared, so a change to it is reported.
- */
+/** Both sides must be unset: a declared UTC or '' stays compared. */
 export function withUnsetSpelledAsBaseline(baseline: Bag, aws: Bag): Bag {
   let out = aws;
   for (const [key, liveDest] of destinationEntries(aws)) {

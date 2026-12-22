@@ -1,23 +1,4 @@
 #!/usr/bin/env bash
-#
-# verify.sh - cdkd state bucket SSE-KMS (go-to-k/cdkd#8829) and the kept KMS
-# default under `bootstrap --force` / `state migrate` (go-to-k/cdkd#8828).
-#
-# The subject is moving a state bucket that ALREADY HOLDS STATE to a KMS key:
-#   1. create a KMS key + alias and a fresh state bucket (`cdkd bootstrap
-#      --no-assets`, SSE-S3), deploy the stack -> state.json is AES256
-#   2. a wrong key is refused before any bucket write (bucket stays AES256)
-#   3. `cdkd bootstrap --state-kms-key-id <alias>` on the EXISTING bucket, no
-#      --force -> default is aws:kms with the resolved KEY ARN (not the alias);
-#      the old state.json object is still AES256 and still readable
-#   4. UPDATE deploy -> it reads the old record and writes a new state.json
-#      encrypted with the key; the parameter carries the new value
-#   5. `cdkd bootstrap --force` without the flag KEEPS the KMS default (#8828)
-#   6. `cdkd state migrate` to a second bucket carries the KMS default and the
-#      copied records are readable there
-#   7. destroy from the KMS bucket; parameter and state gone
-# Cleanup deletes both temporary buckets (every version), the alias, and
-# schedules the key's deletion (7 days, the AWS minimum).
 set -euo pipefail
 
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
@@ -50,8 +31,6 @@ LOCAL_DIST="$(cd ../../../dist && pwd)/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
-# Run-unique names (48 random bits) so parallel or aborted runs never collide,
-# and cleanup only ever touches what this run created.
 RUN_ID="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
 [ "${#RUN_ID}" -eq 12 ] || { echo "[verify] FAIL: could not draw a run id" >&2; exit 1; }
 export CDKD_KMS_IT_RUN_ID="${RUN_ID}"
@@ -63,27 +42,39 @@ KEY_ALIAS="alias/${STACK}-${RUN_ID}"
 KEY_ARN=""
 ALIAS_CREATED=0
 
-# Every version and delete marker, then the bucket. Best-effort: runs from
-# cleanup too. The bucket name is checked against this run's own prefix first
-# so an empty variable can never widen the sweep.
+# Every version and delete marker, then the bucket; returns 1 on any failure, including a
+# delete-objects answer listing per-object Errors. Check the bucket name against this run's prefix
+# first, so an empty variable never widens the sweep.
 empty_and_delete_bucket() { (
   set +eu
-  local b="$1" objs
+  local b="$1" objs out rc=0
   case "${b}" in
     cdkd-kms-it-?*) ;;
-    *) echo "[verify] WARN: teardown sweep refused for bucket '${b}'" >&2; return 0 ;;
+    *) echo "[verify] WARN: teardown sweep refused for bucket '${b}'" >&2; return 1 ;;
   esac
   aws s3api head-bucket --bucket "${b}" >/dev/null 2>&1 || return 0
   for field in Versions DeleteMarkers; do
     while :; do
       objs="$(aws s3api list-object-versions --bucket "${b}" --max-keys 500 \
-        --query "${field}[0:500].{Key:Key,VersionId:VersionId}" --output json)"
+        --query "${field}[0:500].{Key:Key,VersionId:VersionId}" --output json)" || { rc=1; break; }
       if [ -z "${objs}" ] || [ "${objs}" = "null" ] || [ "${objs}" = "[]" ]; then break; fi
-      aws s3api delete-objects --bucket "${b}" \
-        --delete "{\"Objects\": ${objs}, \"Quiet\": true}" >/dev/null || break
+      if ! out="$(aws s3api delete-objects --bucket "${b}" --output json \
+        --delete "{\"Objects\": ${objs}, \"Quiet\": true}" 2>&1)"; then
+        echo "[verify] WARN: delete-objects failed on ${b}: ${out}" >&2
+        rc=1
+        break
+      fi
+      case "${out}" in
+        *'"Errors"'*)
+          echo "[verify] WARN: delete-objects reported per-object errors on ${b}: ${out}" >&2
+          rc=1
+          break
+          ;;
+      esac
     done
   done
-  aws s3api delete-bucket --bucket "${b}"
+  aws s3api delete-bucket --bucket "${b}" || rc=1
+  return "${rc}"
 ) }
 
 cleanup() {
@@ -94,8 +85,8 @@ cleanup() {
     if aws s3api head-object --bucket "${BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
       node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${BUCKET}" --force
     fi
-    # Run-unique name: a deploy that created it but failed to write state
-    # leaves it behind with no record for the destroy above.
+    # A deploy that failed to write state leaves the parameter with no record for destroy, so
+    # delete it by name.
     aws ssm delete-parameter --name "${PARAM_NAME}" >/dev/null 2>&1
   fi
   empty_and_delete_bucket "${BUCKET}"
@@ -118,13 +109,11 @@ fail() {
   exit 1
 }
 
-# "<algorithm> <key id or None>" of a bucket's default encryption.
 bucket_sse() {
   aws s3api get-bucket-encryption --bucket "$1" \
     --query 'ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.[SSEAlgorithm,KMSMasterKeyID]' \
     --output text
 }
-# "<algorithm> <key id or None>" of one object's encryption.
 object_sse() {
   aws s3api head-object --bucket "$1" --key "$2" --query '[ServerSideEncryption,SSEKMSKeyId]' --output text
 }
@@ -180,7 +169,6 @@ printf '%s\n' "${FORCE_OUT}"
 SSE="$(bucket_sse "${BUCKET}")"
 [ "${SSE}" = "$(printf 'aws:kms\t%s' "${KEY_ARN}")" ] || fail "bootstrap --force changed the default to '${SSE}' (go-to-k/cdkd#8828)"
 if ! grep -q "Left the bucket's default encryption unchanged" <<<"${FORCE_OUT}"; then
-  # Sentinel: a reworded line must fail here, not read as "nothing said".
   grep -q 'encryption' <<<"${FORCE_OUT}" && fail "bootstrap --force reported encryption in words this fixture does not parse"
   fail "bootstrap --force did not say it left the default encryption unchanged"
 fi
@@ -191,7 +179,6 @@ SSE="$(bucket_sse "${MIGRATED_BUCKET}")"
 [ "${SSE}" = "$(printf 'aws:kms\t%s' "${KEY_ARN}")" ] || fail "migrated bucket default is '${SSE}', want aws:kms ${KEY_ARN}"
 OBJ="$(object_sse "${MIGRATED_BUCKET}" "${STATE_KEY}")"
 [ "${OBJ}" = "$(printf 'aws:kms\t%s' "${KEY_ARN}")" ] || fail "migrated state.json is '${OBJ}', want aws:kms ${KEY_ARN}"
-# Reading the body needs kms:Decrypt on the key: proves the copy decrypts.
 BODY="$(aws s3 cp "s3://${MIGRATED_BUCKET}/${STATE_KEY}" -)"
 grep -q "${PARAM_NAME}" <<<"${BODY}" || fail "migrated state.json body does not name ${PARAM_NAME}"
 LIST="$(node "${LOCAL_DIST}" state list --state-bucket "${MIGRATED_BUCKET}" 2>&1)"

@@ -1,4 +1,5 @@
 import type { CloudControlProvider } from '../cloud-control-provider.js';
+import { underDeclaredKeys } from '../readback-key-aliases.js';
 import { GetResourceCommand, type GetResourceCommandOutput } from '@aws-sdk/client-cloudcontrol';
 import {
   getAccountInfo,
@@ -417,7 +418,7 @@ export async function readCurrentState(
   physicalId: string,
   _logicalId: string,
   resourceType: string,
-  _properties?: Record<string, unknown>
+  properties?: Record<string, unknown>
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   try {
     const response = await this.cloudControlClient.send(
@@ -467,7 +468,7 @@ export async function readCurrentState(
       );
       recordDetectedCcInstanceVolumes(physicalId, parsed as Record<string, unknown>);
     }
-    return parsed as Record<string, unknown>;
+    return underDeclaredKeys(resourceType, properties, parsed as Record<string, unknown>);
   } catch (error) {
     const err = error as { name?: string };
     if (err.name === 'ResourceNotFoundException') {

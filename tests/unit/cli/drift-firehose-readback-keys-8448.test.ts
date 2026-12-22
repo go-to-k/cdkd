@@ -9,7 +9,8 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 // - every S3 stream, created with S3DestinationConfiguration or with
 //   ExtendedS3DestinationConfiguration, is described with BOTH an
 //   `S3DestinationDescription` and an `ExtendedS3DestinationDescription`, so
-//   `S3DestinationConfiguration` is never reported and never declared;
+//   `S3DestinationConfiguration` is never declared, and reported (in place of
+//   the extended key) only for a record declaring it;
 // - UpdateDestination from an ExtendedS3 stream to Elasticsearch /
 //   Amazonopensearchservice / AmazonOpenSearchServerless / Iceberg is refused,
 //   and no call changes a stream's source, so each block appears only on a
@@ -436,10 +437,10 @@ describe('a declared write-only block appearing on an SDK-managed stream (go-to-
 });
 
 describe('S3DestinationConfiguration is never declared (go-to-k/cdkd#8448)', () => {
-  it('a stream declared with it reads back as ExtendedS3 only (AWS describes both, measured)', async () => {
+  it('a stream declared with it reads back under it alone (AWS describes both, measured)', async () => {
     const resource = await captured(s3Template());
-    expect(resource.observedProperties).not.toHaveProperty('S3DestinationConfiguration');
-    expect(resource.observedProperties).toHaveProperty('ExtendedS3DestinationConfiguration');
+    expect(resource.observedProperties).toHaveProperty('S3DestinationConfiguration');
+    expect(resource.observedProperties).not.toHaveProperty('ExtendedS3DestinationConfiguration');
     expect(new FirehoseProvider().getDriftReadbackKeys(TYPE)).not.toContain(
       'S3DestinationConfiguration'
     );

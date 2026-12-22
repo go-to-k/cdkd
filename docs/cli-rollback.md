@@ -287,8 +287,9 @@ confirm.
   See
   [Reversing a replacement](cli-rollback-limitations.md#reversing-a-replacement).
 - **Old asset objects** must still exist. A revert that points at an old asset
-  (a Lambda function's `Code.S3Key`) needs that object to still exist. The
-  retention window of [`cdkd gc`](cli-gc.md) protects it.
+  (a Lambda function's `Code.S3Key`) needs that object to still exist.
+  [`cdkd gc`](cli-gc.md) keeps every asset a pending rollback journal names;
+  an object deleted another way cannot be restored.
 - **A value fed by a `NoEcho` parameter** is not reverted. See
   [`NoEcho` values are not reverted](cli-rollback-limitations.md#noecho-values-are-not-reverted).
 - **A nested stack** is reverted through its own journal. See

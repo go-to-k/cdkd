@@ -56,6 +56,7 @@ import {
 import { applyStackTagsToTemplate } from '../../../provisioning/stack-tag-targets.js';
 import {
   buildStackState,
+  withPriorSecretPositions,
   dropExcludedDependencies,
   rebuiltLogicalIdsFrom,
   recordImportOnRollbackJournal,
@@ -427,6 +428,9 @@ export async function importNestedStackChildrenRecursive(args: {
         null,
         false
       );
+      for (const [id, record] of Object.entries(childStackState.resources)) {
+        childStackState.resources[id] = withPriorSecretPositions(childPrior?.state, id, record);
+      }
       childStackState.parentStack = parentStackName;
       childStackState.parentLogicalId = childLogicalId;
       childStackState.parentRegion = parentRegion;
@@ -496,7 +500,8 @@ export async function importNestedStackChildrenRecursive(args: {
         logger,
         childUnsafeObservedBaselineLogicalIds,
         childRebuiltIds,
-        new Set([...childRebuiltIds].filter((id) => !childDeployedSourcedIds.has(id)))
+        new Set([...childRebuiltIds].filter((id) => !childDeployedSourcedIds.has(id))),
+        childPrior?.state
       );
 
       await recordImportOnRollbackJournal(

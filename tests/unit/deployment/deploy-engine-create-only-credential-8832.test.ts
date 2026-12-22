@@ -4,23 +4,8 @@ import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 
-// Issue #2274, end to end through the REAL `IntrinsicFunctionResolver` — the
-// resolver is deliberately NOT mocked here, because the registration this
-// feature turns on happens inside `resolveGetAtt` and a mocked resolver would
-// only prove the mock.
-//
-// Two invariants, and they pull in opposite directions, which is the whole
-// reason the design is a mask-only channel rather than masking at capture:
-//
-//   1. `Fn::GetAtt` must keep resolving to the REAL value. CloudFormation
-//      delivers a `NoEcho` custom resource's `Data` to a dependent resource in
-//      the clear (measured against real CFn on the issue thread), so masking at
-//      capture would make a template feeding it into
-//      `AWS::SecretsManager::Secret.SecretString` store the literal mask AS the
-//      secret.
-//   2. The plaintext must not reach `state.json` by ANY route — not just the
-//      custom resource's own `attributes`, but the DEPENDENT's resolved
-//      `properties`, which are persisted too.
+// The resolver stays unmocked: the secret registration under test happens inside its
+// `resolveGetAtt`.
 
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({
@@ -40,9 +25,8 @@ vi.mock('../../../src/utils/logger.js', () => ({
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
-    // A NON-default identity (go-to-k/cdkd#3691), so a writer that keyed the
-    // recovery store by a constant instead of the active clients' identity
-    // records under the wrong one and the recovery assertions below miss.
+    // Must be a non-default identity, so a recovery store keyed by a constant fails the recovery
+    // assertions.
     credentialConfig: { profile: 'create-only-8832' },
   }),
 }));
@@ -334,9 +318,6 @@ describe('DeployEngine - a create-only IAM AccessKey secret never reaches state 
   });
 
   it('rotates the key on a Serial bump: new key, readers get the new secret, old key deleted', async () => {
-    // The documented remedy for a reader that needs the masked secret. The
-    // replacement guard must let it through (an access key holds no data), and
-    // the readers must be updated with the NEW key's secret in the same deploy.
     const NEW_SECRET = 'rotatedSecretValueEXAMPLEonlyForTests0001';
     mockStateBackend['getState']!.mockResolvedValue(
       priorState({
@@ -426,15 +407,12 @@ describe('DeployEngine - a create-only IAM AccessKey secret never reaches state 
       },
     });
 
-    // New key created.
     expect(mockProvider.create.mock.calls.map((c) => c[0])).toEqual(['Key']);
-    // Readers updated with the NEW secret.
     const sentTo = (id: string): Record<string, unknown> =>
       mockProvider.update.mock.calls.find((c) => c[0] === id)![3] as Record<string, unknown>;
     expect(sentTo('Secret')['SecretString']).toBe(NEW_SECRET);
     expect(sentTo('Secret')['Description']).toBe(`k=${NEW_SECRET}`);
     expect(sentTo('Param')['Value']).toBe(NEW_SECRET);
-    // Old key deleted, after the readers moved off it.
     const deletes = mockProvider.delete.mock.calls.filter((c) => c[0] === 'Key');
     expect(deletes.map((c) => c[1])).toEqual(['AKIAEXAMPLE']);
     const deleteOrder = mockProvider.delete.mock.invocationCallOrder[
@@ -443,7 +421,6 @@ describe('DeployEngine - a create-only IAM AccessKey secret never reaches state 
     for (const order of mockProvider.update.mock.invocationCallOrder) {
       expect(order).toBeLessThan(deleteOrder);
     }
-    // State masked throughout, and the record points at the new key.
     for (const state of allSaves()) {
       expect(JSON.stringify(state)).not.toContain(NEW_SECRET);
       expect(JSON.stringify(state)).not.toContain(SECRET);

@@ -26,6 +26,9 @@ cdkd bootstrap --asset-bucket my-org-cdkd-assets
 # encrypt the state bucket with your KMS key (also on an existing bucket)
 cdkd bootstrap --state-kms-key-id alias/cdkd-state
 
+# encrypt the region's asset bucket with your KMS key
+cdkd bootstrap --bootstrap-kms-key-id alias/cdkd-assets
+
 # remove that region's asset storage
 cdkd bootstrap --destroy --region us-west-2
 ```
@@ -43,6 +46,7 @@ into a region [creates its asset storage](#auto-create-on-first-deploy).
 | `--asset-bucket <name>` | `cdkd-assets-{accountId}-{region}` | Custom asset bucket name, recorded in the region's marker. |
 | `--container-repo <name>` | `cdkd-container-assets-{accountId}-{region}` | Custom container-asset ECR repository name, recorded in the region's marker. |
 | `--state-kms-key-id <key>` | SSE-S3 | Encrypt the state bucket with this KMS key. See [Encrypt the state bucket with a KMS key](#encrypt-the-state-bucket-with-a-kms-key). |
+| `--bootstrap-kms-key-id <key>` | SSE-S3 | Encrypt the region's asset bucket with this KMS key (the AWS CDK CLI's flag name). See [Encrypt the asset bucket with a KMS key](#encrypt-the-asset-bucket-with-a-kms-key). |
 | `--force` | `false` | Create: reconfigure existing buckets and repository. Destroy: skip the check for stacks that still use the storage. |
 | `--destroy` | `false` | Tear down the region's asset storage. |
 | `--include-state-bucket` | `false` | With `--destroy`: also delete the state bucket. |
@@ -79,8 +83,9 @@ cdkd configures them as follows:
   run. The current version expires after one day, and the version that
   leaves behind is deleted one day later. S3 rounds each step up to the next
   midnight UTC.
-- The asset bucket is encrypted with SSE-S3 and has the same account-only
-  policy. It is not versioned. It aborts incomplete multipart uploads one day
+- The asset bucket is encrypted with SSE-S3 (or the
+  [`--bootstrap-kms-key-id`](#encrypt-the-asset-bucket-with-a-kms-key) key)
+  and has the same account-only policy. It is not versioned. It aborts incomplete multipart uploads one day
   after they start, as the CDK bootstrap bucket does, so the parts of an
   interrupted upload of a file asset over 5 MiB do not accumulate. On an
   existing bucket `cdkd bootstrap` adds the rule and keeps every rule already
@@ -113,7 +118,7 @@ cdkd bootstrap --state-kms-key-id arn:aws:kms:us-east-1:123456789012:key/1234abc
 | Recorded value | The key ARN, so pointing the alias at another key later does not change the bucket |
 | Existing bucket | Applied without `--force`; the bucket's other settings stay as they are. A DSSE-KMS bucket stays DSSE-KMS, and an SSE-KMS bucket keeps its Bucket Key setting |
 | Existing state | Each object keeps its encryption until cdkd next writes it; earlier object versions keep theirs |
-| Asset bucket | Not affected |
+| Asset bucket | Not affected; use [`--bootstrap-kms-key-id`](#encrypt-the-asset-bucket-with-a-kms-key) |
 
 Without `--state-kms-key-id`, cdkd writes no default encryption: a bucket it
 creates keeps S3's own SSE-S3 default, and a re-run, with or without
@@ -137,6 +142,81 @@ state bucket needs nothing on the key: it writes through a URL cdkd signed,
 so the request runs with the permissions of the identity running cdkd.
 The [bucket policy](state-management-backup-and-security.md#iam-actions-cdkd-needs-on-the-bucket)
 grants no KMS permissions.
+
+## Encrypt the asset bucket with a KMS key
+
+`--bootstrap-kms-key-id` sets the region's cdkd asset bucket to SSE-KMS with
+your key. It is the counterpart of `cdk bootstrap --bootstrap-kms-key-id` for
+the CDK staging bucket, and follows the same rules as
+[`--state-kms-key-id`](#encrypt-the-state-bucket-with-a-kms-key): the same
+accepted values and key checks (in the bootstrap region), the key ARN
+recorded, applied to an existing bucket without `--force`, DSSE-KMS and the
+Bucket Key setting kept, and no default written without the flag. cdkd never
+creates the key and never edits its key policy.
+
+```bash
+cdkd bootstrap --region us-west-2 --bootstrap-kms-key-id alias/cdkd-assets
+```
+
+It cannot be combined with `--no-assets` or `--destroy`, and it is refused
+when the asset bucket is also the state bucket (use `--state-kms-key-id` for
+that one). Assets already in the bucket keep their encryption: a deploy skips
+an asset that is already there, so only assets uploaded after the switch use
+the key. An asset uploaded under an earlier key stays under that key, so keep
+`kms:Decrypt` on the earlier key while a deploy may reuse such an asset. A deploy makes
+no extra AWS call: uploads send no encryption header, so S3 applies the
+bucket's default. A deploy into a region whose asset storage is
+[created on first deploy](#auto-create-on-first-deploy) gets SSE-S3; run
+`cdkd bootstrap --bootstrap-kms-key-id` there to switch it.
+
+### Who reads assets, and needs the key
+
+Every identity that reads an asset object needs `kms:Decrypt` on the key, and
+the identity that uploads needs `kms:GenerateDataKey` (and `kms:Decrypt` for a
+multipart upload of a file over 5 MiB).
+
+| Reader | Whose permissions read the object |
+| --- | --- |
+| `cdkd deploy` / `cdkd publish-assets` uploading assets | The identity running cdkd |
+| Lambda functions and layers (`CreateFunction`, `UpdateFunctionCode`, `PublishLayerVersion` from S3) | The identity running cdkd |
+| Definitions cdkd fetches itself: Step Functions `DefinitionS3Location`, API Gateway `BodyS3Location`, AppSync schema and code locations, CodeCommit initial code | The identity running cdkd |
+| Other resources created through Cloud Control with an S3 location property | The identity running cdkd, or the role the resource names |
+| Glue job scripts, CodeBuild sources, `BucketDeployment`, and anything that reads assets at run time (EC2 user data, EMR steps) | That resource's role |
+| ECS task definition environment files | The task execution role |
+| Nested-stack templates | Nobody: cdkd reads them from `cdk.out` |
+
+The simplest key policy is the one the CDK bootstrap template uses for its
+own key: allow `kms:Decrypt`, `kms:Encrypt`, `kms:ReEncrypt*`,
+`kms:GenerateDataKey*` and `kms:DescribeKey` to every principal of the
+account, through S3 only:
+
+```json
+{
+  "Sid": "AllowAccountUseThroughS3",
+  "Effect": "Allow",
+  "Principal": { "AWS": "*" },
+  "Action": ["kms:Decrypt", "kms:DescribeKey", "kms:Encrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"],
+  "Resource": "*",
+  "Condition": {
+    "StringEquals": {
+      "kms:CallerAccount": "123456789012",
+      "kms:ViaService": "s3.us-west-2.amazonaws.com"
+    }
+  }
+}
+```
+
+This statement covers calls made through S3 only. `cdkd bootstrap
+--bootstrap-kms-key-id` calls KMS directly, so the identity running it also
+needs `kms:DescribeKey` on the key outside that condition (for example from
+the key policy's statement that enables IAM policies), plus
+`s3:GetEncryptionConfiguration` and `s3:PutEncryptionConfiguration` on the
+asset bucket.
+
+To limit decryption further, grant the key to the identities in the table by
+name instead; a role your stack creates (a Glue job's, a `BucketDeployment`
+handler's) then needs its own grant, which CDK does not add for a key it does
+not know.
 
 ## Asset destinations after opt-in (cdkd-assets mode)
 
@@ -408,8 +488,9 @@ asset storage for a new region to an account that is already bootstrapped.
 
 With `--force`, it reconfigures existing resources: it applies versioning, the
 bucket policy, the lifecycle rule and ECR tag immutability again. It does not
-change an existing bucket's default encryption; `--state-kms-key-id` does, with or
-without `--force`.
+change an existing bucket's default encryption; `--state-kms-key-id` (state
+bucket) and `--bootstrap-kms-key-id` (asset bucket) do, with or without
+`--force`.
 
 cdkd adds the lifecycle rule to the state bucket's existing lifecycle
 configuration. It keeps every rule already there, and it adds nothing when a
@@ -475,8 +556,10 @@ the CDK CLI's own prerequisite again.
 | `ASSET_STORAGE_FOREIGN_REGION_BUCKET` | The named asset bucket is owned by this account but is in another region. |
 | `ASSET_STORAGE_FOREIGN_BUCKET` | The named asset bucket is owned by another account, or access to it is denied. |
 | `INVALID_ASSET_STORAGE_NAME` | An `--asset-bucket` / `--container-repo` name fails the validation rules. |
-| `INVALID_OPTIONS` | Contradictory flags: `--asset-bucket` / `--container-repo` with `--destroy` or `--no-assets`, or `--include-state-bucket` without `--destroy`. |
-| `ASSET_STORAGE_IN_USE` | Teardown: a deployed stack's state still references the region's asset storage. `--force` overrides. |
+| `INVALID_OPTIONS` | Contradictory flags: `--asset-bucket` / `--container-repo` / `--bootstrap-kms-key-id` with `--destroy` or `--no-assets`, `--state-kms-key-id` with `--destroy`, or `--include-state-bucket` without `--destroy`. A `--state-kms-key-id` / `--bootstrap-kms-key-id` key that is empty, missing, unreadable, in another region, AWS managed (including `AWS_MANAGED_KEY`), disabled or not a symmetric encryption key. `--bootstrap-kms-key-id` when the asset bucket is also the state bucket. |
+| `STATE_BUCKET_ENCRYPTION_UNREAD` / `ASSET_BUCKET_ENCRYPTION_UNREAD` | `--state-kms-key-id` / `--bootstrap-kms-key-id` on a bucket whose current default encryption cannot be read. |
+| `ASSET_STORAGE_LOCKED` | Teardown: a stack in the state bucket holds a lock. Wait for it, clear a stale one with [`cdkd force-unlock`](cli-force-unlock.md), or pass `--force`. |
+| `ASSET_STORAGE_IN_USE` | Teardown: a deployed stack's state, or a pending rollback journal, still references the region's asset storage, or a deploy or rollback ran during the scan. `--force` overrides. |
 | `STATE_BUCKET_MARKER_SCAN_FAILED` | `--destroy --include-state-bucket` could not list the state bucket, so other markers cannot be checked. |
 | `STATE_BUCKET_NOT_EMPTY` | `--include-state-bucket` with stack state still in the bucket. |
 | `STATE_BUCKET_HOLDS_MARKERS` / `STATE_BUCKET_HOLDS_SIBLING_MARKERS` | `--include-state-bucket` while another region, or another spelling of this one, still has a marker. |

@@ -12,7 +12,6 @@ import { MIN_NEEDLE_LENGTH } from '../../../src/deployment/secret-redaction/rule
 import { buildDisplayOutputs } from '../../../src/deployment/deploy-engine/outputs/resolve.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
-// An obvious fake of an access key secret's length (40).
 const SECRET = 'fake/unit-test/secret/value/0123456789AB';
 const EMBED = `k=${SECRET};`;
 
@@ -46,13 +45,10 @@ function stateWith(key: ResourceState = keyRecord(SECRET)): StackState {
   } as unknown as StackState;
 }
 
-/** The base64 core of `value` when it starts `pad` bytes into an encoded run. */
 function embeddedBase64(value: string, pad: number): string {
   return Buffer.from(`${'a'.repeat(pad)}${value}!`).toString('base64');
 }
 
-// The needle set is process-global (`tests/setup.ts` also resets it after each
-// case); reset here too, so each case states what it has noted.
 beforeEach(() => {
   resetCreateOnlyCredentialNeedles();
 });
@@ -67,8 +63,6 @@ describe('maskCreateOnlyCredentialCopies (go-to-k/cdkd#8832)', () => {
   });
 
   it('masks a state whose OWN legacy key record holds the plaintext, with no sources', () => {
-    // The state being written is noted too: a legacy record loaded by a path
-    // that did not note it (a mocked backend) is still masked at the save.
     const out = maskCreateOnlyCredentialCopies({}, stateWith());
     expect(JSON.stringify(out)).not.toContain(SECRET);
     expect(out.resources['Key']!.attributes?.['SecretAccessKey']).toBe('***');
@@ -293,8 +287,6 @@ describe('needle spellings (go-to-k/cdkd#8832)', () => {
   it('counts each masked leaf and returns the same object when none matched', () => {
     noteCreateOnlyCredentials({ Key: keyRecord(SECRET) });
     const state = stateWith();
-    // Key attr, Reader x4 leaves (Value, List[1], observed Value, Out) x3
-    // containers, and the output O.
     expect(maskCreateOnlyCredentialCopiesCounted(state).masked).toBe(1 + 4 * 3 + 1);
     const clean = { a: ['x', { b: 'y' }] };
     expect(maskCreateOnlyCredentialCopiesCounted(clean).value).toBe(clean);
@@ -318,7 +310,6 @@ describe('maskCreateOnlyCredentialText (go-to-k/cdkd#8832)', () => {
     expect(parsed.previousState.Key.physicalId).toBe('AKIAEXAMPLE');
     expect(parsed.previousState.R.properties['Value']).toBe('***');
     expect(parsed.previousState.R.properties['Name']).toBe('n');
-    // ...and the needle now masks a later write.
     expect(containsCreateOnlyCredential(EMBED)).toBe(true);
   });
 
@@ -361,7 +352,6 @@ describe('the no-credential fast path (go-to-k/cdkd#8832 performance)', () => {
   });
 
   it('does not walk a state body with no credential-typed record', () => {
-    // A record whose leaves count each read: the gate reads only `resourceType`.
     let leafReads = 0;
     const counted = (): ResourceState => {
       const record = reader();
@@ -394,7 +384,6 @@ describe('the no-credential fast path (go-to-k/cdkd#8832 performance)', () => {
       'supersededResources',
       (key: ResourceState) => ({ resources: {}, supersededResources: [{ logicalId: 'K', state: key }] }),
     ],
-    // Fail closed: a container this gate cannot read is walked.
     ['a malformed orphans container', (key: ResourceState) => ({ resources: {}, orphans: { K: key } })],
     ['a malformed resources container', (key: ResourceState) => ({ resources: [key] })],
     ['an orphans entry that is itself the record', (key: ResourceState) => ({ resources: {}, orphans: [key] })],

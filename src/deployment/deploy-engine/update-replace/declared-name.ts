@@ -2,6 +2,7 @@ import {
   alternateNamePropertiesFor,
   explicitNamePropertyFor,
 } from '../../../provisioning/resource-name.js';
+import { findTopLevelRequiredViolation } from '../../../provisioning/top-level-required.js';
 import { reverseReplacementNameKeyKind } from '../../replacement-name-holder/holder-probe.js';
 import { CASE_INSENSITIVE_NAME_TYPES } from '../../replacement-name-holder/name-keys.js';
 import type { PropertyChange } from '../../../types/state.js';
@@ -44,11 +45,13 @@ const STATEFUL_NAMES: Readonly<Record<string, DeclaredName>> = {
   'AWS::Omics::AnnotationStore': { name: ['Name'] },
   'AWS::Omics::VariantStore': { name: ['Name'] },
   'AWS::OpenSearchService::Domain': { name: ['DomainName'] },
+  'AWS::RDS::DBClusterEndpoint': { name: ['DBClusterEndpointIdentifier'] },
   'AWS::Redshift::Cluster': { name: ['ClusterIdentifier'] },
   'AWS::RedshiftServerless::Namespace': { name: ['NamespaceName'] },
   'AWS::RedshiftServerless::Snapshot': { name: ['SnapshotName'] },
   'AWS::Rekognition::Collection': { name: ['CollectionId'] },
   'AWS::Timestream::Database': { name: ['DatabaseName'] },
+  'AWS::Wisdom::KnowledgeBase': { name: ['Name'] },
   'AWS::AmazonMQ::Broker': { name: ['BrokerName'] },
   'AWS::CodeArtifact::Domain': { name: ['DomainName'] },
   'AWS::CodeArtifact::Repository': { name: ['RepositoryName'], scope: ['DomainName'] },
@@ -129,6 +132,15 @@ export function keptDeclaredName(
       !(n.scope ?? []).some((s) => moved([s]))
   );
   return kept?.name.join('.');
+}
+
+/** `change X or remove it`, without the removal where the schema requires the name. */
+export function nameChangeAdvice(
+  resourceType: string,
+  name: string
+): 'change' | 'change or remove' {
+  const required = findTopLevelRequiredViolation(resourceType, {}, undefined)?.missing ?? [];
+  return required.includes(name) ? 'change' : 'change or remove';
 }
 
 export function replaceFreesKeptName(resourceType: string): boolean {

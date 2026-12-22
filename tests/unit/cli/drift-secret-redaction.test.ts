@@ -3238,6 +3238,74 @@ describe('cdkd drift --revert refuses an unresolved intrinsic OBJECT baseline (i
     expect(sent['Value']).toEqual(echoed);
   });
 
+  it('refuses an intrinsic an observed baseline took from the record', async () => {
+    const update = vi.fn();
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    const raw = rawIntrinsicResource();
+    mockGetState.mockResolvedValueOnce(
+      makeState({ Param: { ...raw, observedProperties: structuredClone(raw.properties!) } })
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ ...raw.properties, Value: 'the-live-resolved-value' }),
+      update,
+    });
+
+    await runDrift(['TestStack', '--revert', '--yes']);
+
+    expect(update).not.toHaveBeenCalled();
+    expect(errorSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
+      'refused to revert Value'
+    );
+  });
+
+  it('refuses an intrinsic that also holds a secret reference', async () => {
+    const update = vi.fn();
+    const Value = { 'Fn::Join': ['', ['u:', SECRET_EXPR, { Ref: 'B' }]] };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Param: {
+          ...rawIntrinsicResource(),
+          properties: { Name: 'n', Value },
+          observedProperties: { Name: 'n', Value },
+        },
+      })
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Name: 'n', Value: 'live' }),
+      update,
+    });
+
+    await runDrift(['TestStack', '--revert', '--yes']);
+
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('refuses it where the baseline holds the list in another order', async () => {
+    const update = vi.fn();
+    const raw = { Key: 'a', Value: { Ref: 'B' } };
+    const literal = { Key: 'b', Value: 'v' };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Param: {
+          ...rawIntrinsicResource(),
+          properties: { Name: 'n', Tags: [raw, literal] },
+          observedProperties: { Name: 'n', Tags: [literal, raw] },
+        },
+      })
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Name: 'n', Tags: [literal, { Key: 'a', Value: 'live' }] }),
+      update,
+    });
+
+    await runDrift(['TestStack', '--revert', '--yes']);
+
+    expect(update).not.toHaveBeenCalled();
+    expect(errorSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain('refused to revert');
+  });
+
   it('refuses even when the overlay MERGE fuses the intrinsic with a live record', async () => {
     const update = vi.fn();
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
@@ -3364,6 +3432,30 @@ describe('cdkd drift --revert refuses an unresolved intrinsic OBJECT baseline (i
     expect(update).toHaveBeenCalledTimes(1);
     const sent = update.mock.calls[0]![3] as Record<string, unknown>;
     expect(sent['Cfg']).toEqual(refShaped);
+  });
+
+  it('an OBSERVED baseline holding the record intrinsic is refused where AWS holds other data', async () => {
+    const update = vi.fn();
+    const cfg = { 'Fn::If': ['C', 'a', 'b'] };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Param: {
+          physicalId: '/app/cfg',
+          resourceType: PARAM_TYPE,
+          properties: { Name: '/app/cfg', Cfg: cfg },
+          observedProperties: { Name: '/app/cfg', Cfg: cfg },
+        },
+      })
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Name: '/app/cfg', Cfg: { Ref: ['x'] } }),
+      update,
+    });
+
+    await runDrift(['TestStack', '--revert', '--yes']).catch(() => undefined);
+
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('the mask refusal names all THREE causes and their remedies (issue #2881)', async () => {

@@ -11,6 +11,7 @@ const { mockS3Send, mockStsSend, mockEcrSend, stateBackendMocks, loggerMocks, am
       listRawKeys: vi.fn(),
       listRawObjects: vi.fn(),
       deleteRawObjects: vi.fn(),
+      purgeNoncurrentVersions: vi.fn(async () => undefined),
     },
     loggerMocks: {
       setLevel: vi.fn(),
@@ -26,6 +27,12 @@ const awsClientsConfigs = vi.hoisted(() => [] as { region?: string; profile?: st
 const s3ClientConfigs = vi.hoisted(() => [] as { region?: string }[]);
 
 /** Mock STS, or region resolution reads the developer's real ~/.aws/config. */
+vi.mock('../../../src/state/gc-marker.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/state/gc-marker.js')>()),
+  readGcMarker: vi.fn(async () => null),
+  writeGcMarker: vi.fn(async () => ({ etag: '"gc-marker"' })),
+}));
+
 vi.mock('@aws-sdk/client-sts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@aws-sdk/client-sts')>();
   return {

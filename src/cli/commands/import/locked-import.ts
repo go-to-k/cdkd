@@ -590,7 +590,8 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     rebuiltIds,
     migrationCfnStackName === undefined
       ? 'reconcile-with-aws'
-      : new Set([...rebuiltIds].filter((id) => !deployedSourcedIds.has(id)))
+      : new Set([...rebuiltIds].filter((id) => !deployedSourcedIds.has(id))),
+    existingState
   );
 
   const saveOptions: { expectedEtag?: string; migrateLegacy?: boolean } = {};

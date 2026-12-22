@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -19,7 +20,7 @@ import { resolveStateSecretExpressions, isDriftSecretRefusal } from './secret-re
 import { driftBaselineOf, revertPathSegments } from './redaction.js';
 import { otherPhysicalIds, stripDerivedEchoMembers } from './baseline-keys.js';
 import {
-  collectUnresolvedIntrinsicObjectPaths,
+  collectUnresolvedIntrinsicObjects,
   preserveLiveValuesAtUnresolvedTokens,
 } from './revert-merge.js';
 import {
@@ -236,32 +237,49 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   const unrevertablePaths = outcome.changes
     .map((c) => c.path)
     .filter((path) => mentionsMask(path.split('.', 1)[0] ?? ''));
-  // Gate on no `observedProperties`: a readback baseline can hold a real `Ref`/`Fn::*` key. Keep
-  // before the warnings and preserve passes.
-  if (stateResource.observedProperties === undefined) {
-    const driftedTopLevelKeys = new Set<string>();
-    for (const change of outcome.changes) {
-      const topLevelKey = change.path.split('.', 1)[0];
-      if (topLevelKey) driftedTopLevelKeys.add(topLevelKey);
-    }
-    const intrinsicObjectPaths = collectUnresolvedIntrinsicObjectPaths(
-      desiredProperties,
+  // Keep before the warnings and preserve passes.
+  const driftedTopLevelKeys = new Set<string>();
+  for (const change of outcome.changes) {
+    const topLevelKey = change.path.split('.', 1)[0];
+    if (topLevelKey) driftedTopLevelKeys.add(topLevelKey);
+  }
+  const held = collectUnresolvedIntrinsicObjects(desiredProperties, driftedTopLevelKeys);
+  // A readback can hold a real `Ref` / `Fn::*` key, so in an observed baseline only the record's own
+  // intrinsic, where AWS holds none, is unresolved. By value: a list's order can differ.
+  if (stateResource.observedProperties !== undefined && held.size > 0) {
+    const inAws = collectUnresolvedIntrinsicObjects(
+      outcome.awsProperties ?? {},
       driftedTopLevelKeys
     );
-    if (intrinsicObjectPaths.length > 0) {
-      tally.totalUnresolvable++;
-      logger.error(
-        `  ✗ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
-          `refused to revert ` +
-          `${maskSecretsInText(intrinsicObjectPaths.join(', '), secrets)} — the recorded ` +
-          `baseline holds an unresolved CloudFormation intrinsic there (e.g. Fn::Join, ` +
-          `Ref), which cdkd cannot resolve outside a deploy; writing it would set the ` +
-          `live property to the raw intrinsic object instead of its value. Run ` +
-          `${proseQuoted(cdkdRemedy('cdkd deploy'))} for this stack — the deploy resolves the template and records ` +
-          `a resolvable baseline — then re-run the revert if drift remains.`
+    const spelled = (values: Iterable<unknown>): Set<string> =>
+      new Set([...values].map((value) => JSON.stringify(value)));
+    const template = spelled(
+      collectUnresolvedIntrinsicObjects(resolvedDeclared, driftedTopLevelKeys).values()
+    );
+    const real = spelled(inAws.values());
+    for (const [path, value] of held) {
+      const text = JSON.stringify(value);
+      const isData = isDeepStrictEqual(
+        Object.keys(inAws.get(path) ?? {}),
+        Object.keys(value as object)
       );
-      return;
+      if (!template.has(text) || real.has(text) || isData) held.delete(path);
     }
+  }
+  const intrinsicObjectPaths = [...held.keys()].sort();
+  if (intrinsicObjectPaths.length > 0) {
+    tally.totalUnresolvable++;
+    logger.error(
+      `  ✗ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
+        `refused to revert ` +
+        `${maskSecretsInText(intrinsicObjectPaths.join(', '), secrets)} — the recorded ` +
+        `baseline holds an unresolved CloudFormation intrinsic there (e.g. Fn::Join, ` +
+        `Ref), which cdkd cannot resolve outside a deploy; writing it would set the ` +
+        `live property to the raw intrinsic object instead of its value. Run ` +
+        `${proseQuoted(cdkdRemedy('cdkd deploy'))} for this stack — the deploy resolves the template and records ` +
+        `a resolvable baseline — then re-run the revert if drift remains.`
+    );
+    return;
   }
   if (unrevertablePaths.length > 0) {
     logger.warn(

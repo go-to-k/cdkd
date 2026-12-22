@@ -22,6 +22,12 @@ const { mockS3Send, mockStsSend, mockEcrSend, mockQuestion, stateBackendMocks, l
     },
   }));
 
+vi.mock('../../../src/state/gc-marker.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/state/gc-marker.js')>()),
+  readGcMarker: vi.fn(async () => null),
+  writeGcMarker: vi.fn(async () => ({ etag: '"gc-marker"' })),
+}));
+
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => loggerMocks,
 }));
@@ -325,7 +331,8 @@ describe('cdkd gc: abandoned custom-resource response placeholders (issue #2052)
 
 describe('cdkd gc: only the producer\'s own key shape is swept (issue #2052)', () => {
   it('does NOT collect state written under a colliding --state-prefix', async () => {
-    stateBackendMocks.listRawObjects.mockResolvedValue([
+    stateBackendMocks.listRawObjects.mockImplementation(async (prefix: string) =>
+      prefix !== `${CUSTOM_RESOURCE_RESPONSE_PREFIX}/` ? [] : [
       { key: ABANDONED_KEY, lastModified: OLD, size: 512 },
       {
         key: `${CUSTOM_RESOURCE_RESPONSE_PREFIX}/MyStack/us-east-1/state.json`,
@@ -342,7 +349,8 @@ describe('cdkd gc: only the producer\'s own key shape is swept (issue #2052)', (
         lastModified: OLD,
         size: 40,
       },
-    ]);
+    ]
+    );
 
     await runGc(['--yes']);
 

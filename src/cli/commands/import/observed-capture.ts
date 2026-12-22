@@ -5,6 +5,7 @@ import {
   keepRecordedLiteralLeaves,
   maskReadbackAtCoordinates,
   maskOffTemplateEchoes,
+  leavesInOrderOf,
   noEchoLeavesOf,
   redactForState,
   type RecordedSecretValues,
@@ -23,6 +24,8 @@ import {
   reportImportedPendingChanges,
   type PendingChangeOutcome,
 } from './pending-changes.js';
+import { priorRecordOf } from './stack-state.js';
+import { priorUnderKeysOf } from '../../../provisioning/readback-key-aliases.js';
 import { reportDeployedDifferences } from './deployed-drift-baseline.js';
 import {
   baselineHoldingExpected,
@@ -50,7 +53,8 @@ export async function captureObservedForImportedResources(
   logger: ReturnType<typeof getLogger>,
   unsafeObservedBaselineLogicalIds: ObservedBaselineRefusals,
   rebuiltLogicalIds: ReadonlySet<string>,
-  reconcile: 'reconcile-with-aws' | ReadonlySet<string>
+  reconcile: 'reconcile-with-aws' | ReadonlySet<string>,
+  existingState?: StackState | null
 ): Promise<void> {
   const entries = Object.entries(stackState.resources ?? {});
   if (entries.length === 0) return;
@@ -156,12 +160,23 @@ export async function captureObservedForImportedResources(
               ),
               resource.properties ?? {}
             );
+            const prior = rebuiltLogicalIds.has(logicalId)
+              ? priorRecordOf(existingState, logicalId, resource)
+              : undefined;
             const echoes = maskOffTemplateEchoes({
               bag: redacted,
               readback: observed,
               properties: resource.properties ?? {},
               noEchoLeaves: resource.noEchoLeaves,
               physicalId: resource.physicalId,
+              ...(prior
+                ? {
+                    unsent: true,
+                    prior: [
+                      priorUnderKeysOf(resource.resourceType, resource.properties ?? {}, prior),
+                    ],
+                  }
+                : { previous: leavesInOrderOf(redacted, resource) }),
               publicTokens: new Set(
                 [stackState.region, stackState.stackName].filter(
                   (token): token is string => typeof token === 'string' && token !== ''

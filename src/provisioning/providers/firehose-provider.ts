@@ -96,11 +96,7 @@ import {
 import { withUnsetSpelledAsBaseline } from './firehose/revert-clears.js';
 import { withoutSnowflakeCredentials } from './firehose/snowflake.js';
 
-// Schema write-only blocks the SDK read reports whenever set are declared too
-// (the #8234 population test's WRITE_ONLY_READ_BACK rows: Snowflake
-// go-to-k/cdkd#8458; the other six go-to-k/cdkd#8448). Never
-// `S3DestinationConfiguration`: AWS describes every S3 stream with an
-// `ExtendedS3DestinationDescription` too, and the read reports that one.
+// Never add S3DestinationConfiguration: AWS reports every S3 stream as ExtendedS3 too.
 const DELIVERY_STREAM_READBACK_KEYS = [
   'AmazonOpenSearchServerlessDestinationConfiguration',
   'AmazonopensearchserviceDestinationConfiguration',
@@ -120,15 +116,6 @@ const DELIVERY_STREAM_READBACK_KEYS = [
   'Tags',
 ] as const;
 
-/**
- * SDK Provider for AWS Kinesis Firehose resources
- *
- * Supports:
- * - AWS::KinesisFirehose::DeliveryStream
- *
- * CreateDeliveryStream is synchronous - the CC API adds unnecessary
- * polling overhead for an operation that completes immediately.
- */
 export class FirehoseProvider implements ResourceProvider {
   client: FirehoseClient | undefined;
   createClient: FirehoseClient | undefined;
@@ -167,8 +154,6 @@ export class FirehoseProvider implements ResourceProvider {
     ],
   ]);
 
-  // go-to-k/cdkd#5636: these stay on the Cloud Control route. A by-design row
-  // still auto-routes the resource there, so nothing is dropped.
   unhandledByDesign = new Map<string, ReadonlyMap<string, string>>([
     [
       'AWS::KinesisFirehose::DeliveryStream',
@@ -193,7 +178,6 @@ export class FirehoseProvider implements ResourceProvider {
     return getCreateClient.call(this);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -501,7 +485,6 @@ export class FirehoseProvider implements ResourceProvider {
     return unsettledInTransition.call(this, physicalId, _logicalId, _resourceType, names);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return DELIVERY_STREAM_READBACK_KEYS;
   }
@@ -515,7 +498,6 @@ export class FirehoseProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType, properties);
   }
 
-  /** go-to-k/cdkd#7977: whether the journaled orphan `physicalId` is gone from AWS. */
   readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -532,8 +514,7 @@ export class FirehoseProvider implements ResourceProvider {
     _resourceType: string,
     properties: Record<string, unknown>
   ): Record<string, unknown> {
-    // go-to-k/cdkd#8458: a Snowflake credential is in no read, so it is on
-    // neither side: never compared, printed, or recorded by `--accept`.
+    // Snowflake credentials are in no read, so strip them from both sides of the drift comparison.
     return withoutSnowflakeCredentials(properties);
   }
 
@@ -545,13 +526,6 @@ export class FirehoseProvider implements ResourceProvider {
     return withUnsetSpelledAsBaseline(baseline, aws);
   }
 
-  /**
-   * A baseline from before go-to-k/cdkd#7734 holds a non-S3 destination's
-   * S3 configuration as `S3DestinationDescription`; it is moved to
-   * `S3Configuration` ({@link moveLegacyS3DescriptionInBaseline}). An
-   * HttpEndpoint baseline from then has none, and is completed from the
-   * readback ({@link completeLegacyHttpEndpointBaseline}).
-   */
   canonicalizeDriftPair(
     _resourceType: string,
     baseline: Record<string, unknown>,

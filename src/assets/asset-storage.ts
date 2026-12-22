@@ -34,7 +34,11 @@ export {
 } from './asset-storage/marker.js';
 export type { BootstrapMarkerRead, BootstrapMarker, AssetMode } from './asset-storage/marker.js';
 export { verifyAssetStorageExists } from './asset-storage/verify.js';
-export { ensureAssetStorage } from './asset-storage/ensure.js';
+export {
+  ensureAssetStorage,
+  effectiveAssetBucketName,
+  assetKeyOnStateBucketError,
+} from './asset-storage/ensure.js';
 export type { EnsureAssetStorageOptions } from './asset-storage/ensure.js';
 
 export class AssetModeResolver {

@@ -388,6 +388,38 @@ describe('cdkd drift: a secret echoed under a key the template lacks (go-to-k/cd
     });
     expect(saved.observedMaskedLeaves).toEqual([['Extra']]);
   });
+
+  it('--accept follows a masked position into the list order AWS returns', async () => {
+    const columns = [{ Name: 'a' }, { Name: 'b' }];
+    mockGetState.mockResolvedValue(
+      makeState({
+        Token: param({
+          properties: { Name: 'n', Type: 'String', Columns: columns },
+          observedProperties: {
+            Name: 'n',
+            Type: 'String',
+            Columns: [{ Name: 'a', Comment: SECRET_MASK }, { Name: 'b' }],
+          },
+          observedMaskedLeaves: [['Columns', 0, 'Comment']],
+        }),
+      })
+    );
+    readsBack({
+      Name: 'n',
+      Type: 'SecureString',
+      Columns: [
+        { Name: 'b', Comment: 'public' },
+        { Name: 'a', Comment: LIVE_SECRET },
+      ],
+    });
+
+    await runDrift(['TestStack', '--accept', '--yes']);
+
+    expect(mockSaveState).toHaveBeenCalledTimes(1);
+    const saved = (mockSaveState.mock.calls[0]![2] as StackState).resources['Token']!;
+    expect(saved.observedProperties?.['Type']).toBe('SecureString');
+    expect(JSON.stringify(saved)).not.toContain(LIVE_SECRET);
+  });
 });
 
 describe('maskMarkedNoEchoBaseline: the observedMaskedLeaves coordinates (go-to-k/cdkd#7158)', () => {

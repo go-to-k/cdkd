@@ -80,6 +80,7 @@ import {
   deleteRawObjects,
   purgeNoncurrentVersions,
 } from './s3-state-backend/listing.js';
+import type { ListRawObjectsOptions } from './s3-state-backend/listing.js';
 import {
   loadRetainedResources,
   loadRetainedRecord,
@@ -540,9 +541,10 @@ export class S3StateBackend {
   }
 
   listRawObjects(
-    keyPrefix: string
-  ): Promise<Array<{ key: string; lastModified: Date; size: number }>> {
-    return listRawObjects.call(this, keyPrefix);
+    keyPrefix: string,
+    options?: ListRawObjectsOptions
+  ): Promise<Array<{ key: string; lastModified: Date; size: number; etag?: string }>> {
+    return listRawObjects.call(this, keyPrefix, options);
   }
 
   deleteRawObjects(keys: string[]): Promise<void> {
