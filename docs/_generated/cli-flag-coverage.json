@@ -4955,6 +4955,7 @@
     "--source-kms-key-arn",
     "--source-parameters",
     "--source-type",
+    "--splunk-destination-update",
     "--sql",
     "--stack-name",
     "--stack-region",
