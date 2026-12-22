@@ -50,8 +50,12 @@ const PINNED: Readonly<Record<string, { count: number; why: string }>> = {
     why: 'own-stack custom resources by dependency edge; other stacks are checked beside it through crossStackWriters',
   },
   'src/cli/commands/drift/cross-stack-writers.ts#createCrossStackWriterLoader#state.resources': {
+    count: 2,
+    why: 'whether the stack holds a type some writer can write into (the loader gate), and whether it holds a type of a global service',
+  },
+  'src/cli/commands/drift/cross-stack-writers.ts#loadCrossStackWriters#state.resources': {
     count: 1,
-    why: 'whether the stack holds a type some writer can write into (the loader gate)',
+    why: 'the same loader gate, asked before the stacks are listed',
   },
   'src/cli/commands/drift/cross-stack-writers.ts#load#result?.state?.resources': {
     count: 1,
@@ -75,7 +79,7 @@ const PINNED: Readonly<Record<string, { count: number; why: string }>> = {
     count: 1,
     why: 'reads the reverted resource\'s own record by id for the values its revert sends',
   },
-  'src/cli/commands/drift/accept.ts#runAccept#report.state.resources': { count: 2, why: NOT_A_WRITER_QUESTION },
+  'src/cli/commands/drift/accept.ts#runAccept#report.state.resources': { count: 3, why: NOT_A_WRITER_QUESTION },
   'src/cli/commands/drift/revert.ts#runRevert#report.state.resources': { count: 3, why: NOT_A_WRITER_QUESTION },
   'src/cli/commands/drift/revert-attestation.ts#writeAheadRevertAttestations#report.state.resources': {
     count: 1,

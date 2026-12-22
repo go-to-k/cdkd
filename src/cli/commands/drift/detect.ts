@@ -150,8 +150,12 @@ export async function runDriftForStack(
     );
     const crossStack = await crossStackWriters(stackName, region, state);
     const crossStackWarnings: string[] = [];
-    if (crossStack.unreadableWriterStacks.length > 0) {
-      const line = safeMsg`Could not read the state of ${crossStack.unreadableWriterStacks.length} other stack(s) in ${region} (${crossStack.unreadableWriterStacks.join(', ')}): a member one of them writes onto a resource of ${displayStackName(stackName)} is reported as drift here, and --revert refuses each resource it may write.`;
+    const unreadable = [
+      ...crossStack.unreadableWriterStacks,
+      ...(crossStack.unreadableElsewhere ?? []),
+    ];
+    if (unreadable.length > 0) {
+      const line = safeMsg`Could not read the state of ${unreadable.length} other stack(s) (${unreadable.join(', ')}): a member one of them writes onto a resource of ${displayStackName(stackName)} is reported as drift here, and --revert refuses each resource it may write.`;
       logger.warn(line);
       crossStackWarnings.push(line);
     }

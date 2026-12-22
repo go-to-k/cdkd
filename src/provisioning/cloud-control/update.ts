@@ -75,6 +75,7 @@ import {
 } from '../cc-nested-create-only-patch.js';
 import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
 import { markTouchedKeysOnFailure } from './failed-update-marks.js';
+import { settleSecondCallRefusal } from './feature-group-second-call.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { stringifyJsonProperties, stripNullValues } from './shared.js';
@@ -613,7 +614,18 @@ export async function applyUpdateInIdLogScope(
         `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
       );
       const token = updateResponse.ProgressEvent.RequestToken;
-      const wait = this.waitForOperation(token, logicalId, 'UPDATE', resourceType);
+      const wait = settleSecondCallRefusal(
+        this.waitForOperation(token, logicalId, 'UPDATE', resourceType),
+        {
+          logicalId,
+          resourceType,
+          patch: ops,
+          desired: cleanProperties,
+          read: () => this.readCcResourceModel(resourceType, target.physicalId, idLog),
+          sleep: (ms) => this.sleep(ms),
+          debug: (message) => idLog.debug(message),
+        }
+      );
       const event = await markTouchedKeysOnFailure(wait, ops, context);
       await moveTarget();
       return event;

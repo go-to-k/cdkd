@@ -2,17 +2,21 @@
  * ModifySecurityGroupRules keeps a rule's id, so drift and revert decide sibling ownership by
  * `sgr-` id; a sibling recording no id is matched by identity.
  */
-import { type SecurityGroupRule } from '@aws-sdk/client-ec2';
+import { type SecurityGroup, type SecurityGroupRule } from '@aws-sdk/client-ec2';
 import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { cfnIngressPortValue, recordedSgRuleId, sgProtocolKey } from '../../sg-rule-identity.js';
+import { isMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import {
+  type RuleIdRecord,
   recordedRuleIdOf,
   sgRuleOwnershipIdentity,
   sgSiblingDecidedById,
 } from '../../sg-sibling-rules.js';
-import { type CfnSgRule, sgCidrKey } from './sg-support.js';
+import { redactedSiblingSgRuleIds } from '../../sibling-owned-members/redacted-siblings.js';
+import { type CfnSgRule, flattenIpPermissions, sgCidrKey } from './sg-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
 type SgDirection = 'ingress' | 'egress';
@@ -66,6 +70,7 @@ export interface SiblingIdOwnership {
 export async function siblingIdOwnedSgRules(
   provider: EC2Provider,
   groupId: string,
+  group: Pick<SecurityGroup, 'GroupName' | 'IpPermissions' | 'IpPermissionsEgress'>,
   properties: Record<string, unknown> | undefined,
   context: ReadCurrentStateContext | undefined
 ): Promise<SiblingIdOwnership | undefined> {
@@ -79,6 +84,8 @@ export async function siblingIdOwnedSgRules(
     const id = recordedRuleIdOf(sibling);
     if (id !== undefined) byId.set(id, lid);
   }
+  const redacted = redactedSiblingSgRuleIds(groupId, group.GroupName, context?.siblings);
+  for (const [lid, { id }] of redacted) byId.set(id, lid);
   if (byId.size === 0) return undefined;
   let rules: SecurityGroupRule[] | undefined;
   let failure = 'more pages than cdkd reads';
@@ -97,6 +104,24 @@ export async function siblingIdOwnedSgRules(
     owned: { ingress: new Set(), egress: new Set() },
     decided: new Set(),
   };
+  // With the description, which may be the redacted part.
+  const listedAs = (rule: CfnSgRule, direction: SgDirection): string =>
+    JSON.stringify([sgRuleOwnershipIdentity(rule, direction), rule['Description'] ?? '']);
+  const identitiesIn = (
+    permissions: SecurityGroup['IpPermissions'],
+    direction: SgDirection
+  ): Set<string> =>
+    new Set(
+      redacted.size === 0
+        ? []
+        : flattenIpPermissions(permissions ?? [], direction).map((rule) =>
+            listedAs(rule, direction)
+          )
+    );
+  const readWithGroup = {
+    ingress: identitiesIn(group.IpPermissions, 'ingress'),
+    egress: identitiesIn(group.IpPermissionsEgress, 'egress'),
+  };
   for (const rule of rules) {
     const id = rule.SecurityGroupRuleId;
     const lid = id === undefined ? undefined : byId.get(id);
@@ -108,10 +133,24 @@ export async function siblingIdOwnedSgRules(
       (direction === 'egress' ? 'AWS::EC2::SecurityGroupEgress' : 'AWS::EC2::SecurityGroupIngress')
     )
       continue;
-    const identity = sgRuleOwnershipIdentity(cfnSgRuleOfDescribed(rule), direction);
+    const described = cfnSgRuleOfDescribed(rule);
+    const identity = sgRuleOwnershipIdentity(described, direction);
     if (identity === undefined) continue;
     out.owned[direction].add(identity);
-    out.decided.add(lid);
+    // The group was read before its rule list: a rule changed in between is not settled by its id.
+    if (!redacted.has(lid) || readWithGroup[direction].has(listedAs(described, direction))) {
+      out.decided.add(lid);
+    }
+  }
+  const listedIds = new Set(rules.map((rule) => rule.SecurityGroupRuleId));
+  for (const [lid, { id, onThisGroup }] of redacted) {
+    if (!onThisGroup && !listedIds.has(id)) out.decided.add(lid);
+  }
+  const unlisted = [...redacted.keys()].filter((lid) => !out.decided.has(lid));
+  if (unlisted.length > 0) {
+    provider.logger.warn(
+      safeMsg`readCurrentState: ${unlisted.join(', ')} records a redacted value and a rule id ${groupId} does not hold, so a rule of ${groupId} that may be its own is not compared or recorded`
+    );
   }
   for (const direction of ['ingress', 'egress'] as const) {
     const inline = properties?.[LIST_KEY[direction]];
@@ -182,6 +221,26 @@ function describedRuleMatchesRecord(
   return owner == null || owner === rule.ReferencedGroupInfo?.UserId;
 }
 
+/**
+ * A redacted rule has no identity to read by, only its id, unless another record holds it too. A
+ * mask the record does not mark cannot be compared, so such a rule stays unread.
+ */
+function redactedRuleDecidedById(
+  self: { properties: Record<string, unknown> },
+  recordedId: string,
+  records: ReadonlyArray<readonly [string, RuleIdRecord]>,
+  marked: boolean
+): boolean {
+  const redacted = INGRESS_IDENTITY_KEYS.map((key) => self.properties[key]).filter(
+    isRedactedRecordedValue
+  );
+  return (
+    redacted.length > 0 &&
+    (marked || !redacted.some(isMaskLeaf)) &&
+    !records.some(([, record]) => recordedRuleIdOf(record) === recordedId)
+  );
+}
+
 export async function readSgIngressById(
   provider: EC2Provider,
   groupId: string,
@@ -201,7 +260,17 @@ export async function readSgIngressById(
     properties: { ...properties, GroupId: groupId },
     attributes: context?.attributes,
   };
-  if (!sgSiblingDecidedById(undefined, self, records, groupRecord?.properties)) return 'fallback';
+  if (
+    !sgSiblingDecidedById(undefined, self, records, groupRecord?.properties) &&
+    !redactedRuleDecidedById(
+      self,
+      recordedId,
+      records,
+      context?.provenance?.noEchoLeaves !== undefined
+    )
+  ) {
+    return 'fallback';
+  }
   // A failed listing throws: matching by identity could read a stranger's rule as this record's.
   const rules = await provider.listGroupRules(groupId);
   if (rules === undefined) return 'fallback';

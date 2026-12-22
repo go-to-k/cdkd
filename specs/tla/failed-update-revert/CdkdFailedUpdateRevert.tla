@@ -27,10 +27,18 @@
    unsettled; a marked key is re-sent by the revert and by every later deploy,
    and the handler refuses it each time.
 
+   And a handler that makes the WHOLE change and then reports a failure
+   (go-to-k/cdkd#8945): an `AWS::SageMaker::FeatureGroup` that ever had a TTL
+   is updated once more with an empty one after the feature or throughput
+   change, and that second call is refused (us-east-1, 2026-12-23).  The read
+   shows the change seconds later, and a feature can never be removed.
+   CloudFormation completes the update.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/cloud-control/ec2-instance-restart.ts
      src/provisioning/cloud-control/update.ts
      src/provisioning/cloud-control/failed-update-marks.ts
+     src/provisioning/cloud-control/feature-group-second-call.ts
      src/deployment/deploy-engine/rollback/unsettled-revert.ts
      src/deployment/rollback-executor/replay-deleted-outside.ts
      src/deployment/deleted-outside-cdkd.ts
@@ -52,6 +60,16 @@
                     refuses the patch before any call; RefusalMarksNothing
                     (main, #8750) marks nothing for it (failed-update-marks.ts#handlerRefusedUpdate,
                     handlerRefusedUpdate); before, it marked the patch's keys.
+
+     ReportApplied  the handler made the whole change and reported a failure;
+                    the read does not show it yet (`lag`).
+     Land           SageMaker finishes: the read shows it (`lag` ends).
+     SettleApplied  SettleSecondCall (main, #8945): feature-group-second-call.ts#settleSecondCallRefusal
+                    reads the group until it shows everything sent, then the
+                    update succeeds and marks nothing; before, the failure
+                    was final (GiveUp).  Not modelled: the wait's bound, after
+                    which it is the failure it was (pinned by unit tests),
+                    and two actions refused on the first call (`nothing`).
 
      NextDeploy     the next deploy re-sends every unsettled name.  A name
                     the handler refuses when re-sent fails it again: this
@@ -115,23 +133,24 @@
 EXTENDS Naturals
 
 CONSTANTS MarkSent, RecreateOwn, TruthfulClaim, OwnMarksOnly, JournalOwnMarks,
-          RestartFailedStop, RefusalMarksNothing, DropKeptUnchanged
+          RestartFailedStop, RefusalMarksNothing, DropKeptUnchanged, SettleSecondCall
 
 VARIABLES exists, val, uns, stale, remarked, phase, outside, verdict, ok, stopped,
-          refused, staleRefused, nextOk
+          refused, staleRefused, nextOk, whole, lag
 
 vars == <<exists, val, uns, stale, remarked, phase, outside, verdict, ok, stopped,
-          refused, staleRefused, nextOk>>
+          refused, staleRefused, nextOk, whole, lag>>
 
 Init ==
   /\ exists = TRUE /\ val = "old" /\ uns = FALSE /\ stale \in BOOLEAN /\ remarked = FALSE
   /\ phase = "idle" /\ outside = FALSE /\ verdict = "none" /\ ok = FALSE /\ stopped = FALSE
   /\ refused = FALSE /\ staleRefused \in BOOLEAN /\ (staleRefused => stale) /\ nextOk = FALSE
+  /\ whole = FALSE /\ lag = FALSE
 
 DeleteOutside ==
   /\ phase = "idle" /\ exists
   /\ exists' = FALSE /\ outside' = TRUE
-  /\ UNCHANGED <<val, uns, stale, remarked, phase, verdict, ok, stopped, refused, staleRefused, nextOk>>
+  /\ UNCHANGED <<val, uns, stale, remarked, phase, verdict, ok, stopped, refused, staleRefused, nextOk, whole, lag>>
 
 \* `remarked`: this run's marks name only the key the earlier deploy left.
 Fail(k) ==
@@ -145,7 +164,27 @@ Fail(k) ==
   \* Stop: the handler may have stopped the (live) instance before failing.
   /\ \E stop \in BOOLEAN : stopped' = (stop /\ exists' /\ k \notin {"notfound", "notupdatable"})
   /\ phase' = "failed"
-  /\ UNCHANGED <<stale, outside, verdict, ok, staleRefused, nextOk>>
+  /\ UNCHANGED <<stale, outside, verdict, ok, staleRefused, nextOk, whole, lag>>
+
+\* The whole patch is applied, but the handler reports a failure.
+ReportApplied ==
+  /\ phase = "idle" /\ exists
+  /\ phase' = "reported" /\ whole' = TRUE /\ lag' = TRUE
+  /\ UNCHANGED <<exists, val, uns, stale, remarked, outside, verdict, ok, stopped, refused, staleRefused, nextOk>>
+
+Land ==
+  /\ lag /\ lag' = FALSE /\ val' = "new"
+  /\ UNCHANGED <<exists, uns, stale, remarked, phase, outside, verdict, ok, stopped, refused, staleRefused, nextOk, whole>>
+
+SettleApplied ==
+  /\ phase = "reported" /\ SettleSecondCall /\ val = "new"
+  /\ phase' = "succeeded"
+  /\ UNCHANGED <<exists, val, uns, stale, remarked, outside, verdict, ok, stopped, refused, staleRefused, nextOk, whole, lag>>
+
+GiveUp ==
+  /\ phase = "reported" /\ ~SettleSecondCall
+  /\ phase' = "failed" /\ uns' = MarkSent
+  /\ UNCHANGED <<exists, val, stale, remarked, outside, verdict, ok, stopped, refused, staleRefused, nextOk, whole, lag>>
 
 \* The automatic rollback's evidence that this update removed the resource:
 \* this run's marks (main), or any unsettled name on the record (first design).
@@ -178,17 +217,17 @@ Restored ==
 Restart ==
   /\ phase = "failed" /\ stopped /\ RestartFailedStop
   /\ stopped' = FALSE
-  /\ UNCHANGED <<exists, val, uns, stale, remarked, phase, outside, verdict, ok, refused, staleRefused, nextOk>>
+  /\ UNCHANGED <<exists, val, uns, stale, remarked, phase, outside, verdict, ok, refused, staleRefused, nextOk, whole, lag>>
 
 \* A revert re-sending the refused patch's key is refused again (#8750).
 Rollback(revertOk) ==
-  /\ phase = "failed" /\ ~(RestartFailedStop /\ stopped)
+  /\ phase = "failed" /\ ~(RestartFailedStop /\ stopped) /\ ~lag
   /\ phase' = "rolledBack" /\ ok' = revertOk
-  /\ UNCHANGED <<outside, stale, remarked, stopped, refused, staleRefused, nextOk>>
+  /\ UNCHANGED <<outside, stale, remarked, stopped, refused, staleRefused, nextOk, whole, lag>>
   /\ IF ~uns
      THEN IF exists \/ RunProvenance THEN Kept ELSE Outside
      ELSE IF exists
-     THEN IF revertOk /\ ~refused THEN Restored ELSE Kept
+     THEN IF revertOk /\ ~refused /\ ~whole THEN Restored ELSE Kept
      ELSE IF RecreateOwn
      THEN IF revertOk THEN Restored ELSE Kept
      ELSE Outside
@@ -197,7 +236,7 @@ Rollback(revertOk) ==
 RevertFailed ==
   /\ phase = "rolledBack" /\ verdict \in {"kept", "claimed-restored"} /\ ~exists
   /\ phase' = "revertFailed"
-  /\ UNCHANGED <<outside, stale, remarked, ok, stopped, refused, staleRefused, nextOk>>
+  /\ UNCHANGED <<outside, stale, remarked, ok, stopped, refused, staleRefused, nextOk, whole, lag>>
   /\ IF RecordProvenance /\ RecreateOwn THEN Restored ELSE Outside
 
 \* The next deploy over a resource still there, re-sending every unsettled name.
@@ -205,11 +244,12 @@ NextDeploy ==
   /\ phase = "rolledBack" /\ exists
   /\ phase' = "redeployed"
   /\ nextOk' = ~((uns /\ refused) \/ (staleRefused /\ ~DropKeptUnchanged))
-  /\ UNCHANGED <<exists, val, uns, stale, remarked, outside, verdict, ok, stopped, refused, staleRefused>>
+  /\ UNCHANGED <<exists, val, uns, stale, remarked, outside, verdict, ok, stopped, refused, staleRefused, whole, lag>>
 
 Next ==
   \/ DeleteOutside
   \/ \E k \in {"partial", "delete", "nothing", "notfound", "notupdatable"} : Fail(k)
+  \/ ReportApplied \/ Land \/ SettleApplied \/ GiveUp
   \/ Restart
   \/ \E r \in BOOLEAN : Rollback(r)
   \/ RevertFailed
@@ -220,10 +260,11 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
   /\ exists \in BOOLEAN /\ val \in {"old", "new"} /\ uns \in BOOLEAN
   /\ stale \in BOOLEAN /\ remarked \in BOOLEAN
-  /\ phase \in {"idle", "failed", "rolledBack", "revertFailed", "redeployed"} /\ outside \in BOOLEAN
+  /\ phase \in {"idle", "reported", "succeeded", "failed", "rolledBack", "revertFailed", "redeployed"} /\ outside \in BOOLEAN
   /\ verdict \in {"none", "reverted", "kept", "claimed-restored", "outside"}
   /\ ok \in BOOLEAN /\ stopped \in BOOLEAN
   /\ refused \in BOOLEAN /\ staleRefused \in BOOLEAN /\ nextOk \in BOOLEAN
+  /\ whole \in BOOLEAN /\ lag \in BOOLEAN
 
 \* What the automatic rollback says is true: "reverted" and "restored the
 \* pre-deploy state" only over the record's resource; "deleted outside cdkd"
@@ -253,6 +294,12 @@ RunsAfterFailedUpdate ==
 \* next deploy is not failed by a re-send of the key the handler refuses.
 NextDeployConverges ==
   phase = "redeployed" => nextOk
+
+\* CloudFormation parity (#8945): an update AWS made whole is not a failed one,
+\* and it succeeds only once AWS shows it.
+AppliedIsNotFailed ==
+  /\ whole => phase \in {"reported", "succeeded"}
+  /\ phase = "succeeded" => (val = "new" /\ ~uns)
 
 \* A resource deleted outside cdkd is never re-created by a rollback (#6106):
 \* an earlier deploy's unsettled name is no evidence this update removed it.
