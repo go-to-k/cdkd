@@ -213,6 +213,8 @@ update_with_second_call() { # phase, sent property; the output is shown either w
 unset CDKD_TEST_UPDATE
 echo "==> Create the pool and the stream, then move both to Cloud Control"
 deploy
+IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r}" | jq -er '.physicalId'; done)"
+INSTANCE="$(state SupplyChain | jq -er '.physicalId')"
 deploy --recreate-via-cc-api Pool --recreate-via-cc-api Stream --recreate-via-cc-api Resolver \
   --force-stateful-recreation
 assert_cc Pool
@@ -222,8 +224,6 @@ POOL="$(state Pool | jq -er '.physicalId')"
 assert_pool before
 assert_stream before
 assert_resolver before
-IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r}" | jq -er '.physicalId'; done)"
-INSTANCE="$(state SupplyChain | jq -er '.physicalId')"
 assert_read_model_resends before
 assert_feature_group "id ts" OnDemand null
 
