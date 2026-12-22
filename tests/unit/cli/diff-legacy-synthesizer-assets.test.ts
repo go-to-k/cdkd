@@ -190,6 +190,8 @@ describe('cdkd diff: LegacyStackSynthesizer asset parameters (issue #6421)', () 
       expect(mockLoggerWarn.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
         'Could not bind the LegacyStackSynthesizer asset parameters of stack S'
       );
+      // The deploy binds them itself, so an unbound one is no refusal.
+      expect((payload[0] as { blocking?: unknown[] }).blocking ?? []).toEqual([]);
     } finally {
       modeFailure.value = undefined;
     }

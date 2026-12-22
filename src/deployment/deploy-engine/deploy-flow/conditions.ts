@@ -1,12 +1,6 @@
 import { safeMsg } from '../../../utils/display-safe.js';
-import { refuseNoValueOutputs } from '../../output-value-preflight.js';
-import { refuseFailedTemplateRules } from '../../template-rules.js';
-import {
-  parentSuppliedNumbers,
-  rawParameterValues,
-  refuseParameterConstraintViolations,
-  ruleParameterValues,
-} from '../../parameter-constraints.js';
+import { parentSuppliedNumbers, rawParameterValues } from '../../parameter-constraints.js';
+import { BINDING_CHECKS, type BindingCheckInput } from './binding-checks.js';
 import {
   buildConditionVerdictRecord,
   conditionInputsFrom,
@@ -50,15 +44,15 @@ export async function evaluateDeployConditions(
   engine.logger.debug(
     safeMsg`Evaluated ${Object.keys(conditions).length} conditions: ${Object.keys(conditions).join(', ')}`
   );
-  refuseNoValueOutputs(template.Outputs, conditions);
-  const rawParameters = rawParameterValues(template, engine.options.parameters);
-  const spellingUnknown = parentSuppliedNumbers(template, engine.options.parameters);
-  refuseParameterConstraintViolations(template, rawParameters, spellingUnknown);
-  await refuseFailedTemplateRules(
+  const checked: BindingCheckInput = {
     template,
-    ruleParameterValues(template, parameterValues, rawParameters, spellingUnknown),
-    (name) => engine.resolver.resolve({ Ref: name }, context)
-  );
+    conditions,
+    parameterValues,
+    rawParameters: rawParameterValues(template, engine.options.parameters),
+    spellingUnknown: parentSuppliedNumbers(template, engine.options.parameters),
+    resolvePseudo: (name) => engine.resolver.resolve({ Ref: name }, context),
+  };
+  for (const check of BINDING_CHECKS) await check.run(checked);
   let conditionVerdicts: ReturnType<typeof buildConditionVerdictRecord>;
   if (conditionsReadByDiff(template, conditions).size > 0) {
     const { tokens, unavailable } = deployConditionInputs(

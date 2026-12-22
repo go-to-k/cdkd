@@ -324,6 +324,17 @@ export async function prepareLegacyStackAssets(
   return plan;
 }
 
+/** The template parameters the deploy binds for this stack's legacy assets. */
+export function legacyAssetParameterNames(stack: Pick<StackInfo, 'legacyAssets'>): Set<string> {
+  return new Set(
+    (stack.legacyAssets?.entries ?? []).flatMap((entry) =>
+      ['s3BucketParameter', 's3KeyParameter', 'artifactHashParameter', 'imageNameParameter']
+        .map((key) => (entry as unknown as Record<string, unknown>)[key])
+        .filter((name): name is string => typeof name === 'string')
+    )
+  );
+}
+
 export function createLegacyAssetParameterBinder(
   context: LazyAssetModeContext
 ): (

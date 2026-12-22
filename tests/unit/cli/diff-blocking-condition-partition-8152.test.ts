@@ -85,10 +85,13 @@ interface Source {
   site: string;
   /** The refused row, without its `Condition`. */
   resource: TemplateResource;
+  others?: Record<string, TemplateResource>;
   record?: ResourceState;
   orphan?: ResourceState;
   options: ComputeStackDiffOptions;
   needle: string;
+  /** How its hedged warning starts, when not `If condition Gate holds on deploy:`. */
+  hedge?: string;
 }
 
 const PARAM = { Name: 'p', Type: 'String', Value: 'v' };
@@ -152,14 +155,25 @@ const SOURCES: Source[] = [
     options: { preflight: { registry: preflightRegistry() } },
     needle: 'secure dynamic reference',
   },
+  {
+    site: 'cycle',
+    resource: { Type: PARAM_TYPE, Properties: PARAM, DependsOn: 'Other' },
+    others: { Other: { Type: PARAM_TYPE, Properties: { ...PARAM, Name: 'o' }, DependsOn: 'R' } },
+    options: { preflight: { registry: preflightRegistry() } },
+    needle: 'ircular',
+    hedge: 'Depending on a condition this diff could not settle:',
+  },
 ];
+
+/** Refuses the whole stack, not a row on a condition; `diff-binding-parity-8903` drives it. */
+const STACK_LEVEL_SITES = ['binding'];
 
 /** `R` on condition `Gate`, settled (the parameter has a default) or not (unbound). */
 function caseOf(source: Source, settled: boolean): { state: StackState; template: CloudFormationTemplate } {
   const template = {
     Parameters: { Flag: { Type: 'String', ...(settled && { Default: 'on' }) } },
     Conditions: { Gate: { 'Fn::Equals': [{ Ref: 'Flag' }, 'on'] } },
-    Resources: { R: { ...source.resource, Condition: 'Gate' } },
+    Resources: { R: { ...source.resource, Condition: 'Gate' }, ...source.others },
   } as unknown as CloudFormationTemplate;
   const state: StackState = {
     version: STATE_SCHEMA_VERSION_CURRENT,
@@ -188,7 +202,8 @@ async function diff(source: Source, settled: boolean) {
     STACK,
     backend,
     new DiffCalculator(),
-    source.options
+    // An unbound `Flag` would refuse the stack; one a parent supplies later only unsettles `Gate`.
+    { ...source.options, ...(!settled && { parentUnresolvedParameters: new Set(['Flag']) }) }
   );
 }
 
@@ -213,7 +228,9 @@ describe('every blocking source of cdkd diff x a condition it could or could not
       expect(result.blocking).toEqual([]);
       expect(
         warns().some(
-          (w) => w.startsWith('If condition Gate holds on deploy:') && w.includes(source.needle)
+          (w) =>
+            w.startsWith(source.hedge ?? 'If condition Gate holds on deploy:') &&
+            w.includes(source.needle)
         )
       ).toBe(true);
     }
@@ -301,6 +318,8 @@ describe('the table drives every blocking source compute-stack-diff.ts has', () 
     ...[...source.matchAll(/let \{ blocking \} = (\w+);/g)].map((m) => m[1]!),
     ...spreads(source).flatMap((site) => (site === 'refused' ? spreads(nodeRefusals) : [site])),
   ]);
+  // The sum of `preflight` and `cycle`, both listed on their own.
+  sites.delete('gated');
 
   it('finds the sources (floor)', () => {
     expect(sites.has('refused')).toBe(false);
@@ -308,10 +327,10 @@ describe('the table drives every blocking source compute-stack-diff.ts has', () 
   });
 
   it('has a row for each, and no other assignment to blocking', () => {
-    expect([...sites].sort()).toEqual(SOURCES.map((s) => s.site).sort());
+    expect([...sites].sort()).toEqual([...SOURCES.map((s) => s.site), ...STACK_LEVEL_SITES].sort());
     const assignments = [...source.matchAll(/^\s*(?:let \{ )?blocking\b[^\n]*/gm)].map((m) => m[0].trim());
     for (const line of assignments) {
-      expect(line).toMatch(/^(let \{ blocking \} = orphanSplice;|blocking = \[\.\.\.blocking, \.\.\.\w+\.blocking\];|blocking: shownBlocking,)$/);
+      expect(line).toMatch(/^(let \{ blocking \} = orphanSplice;|blocking = \[(?:\.\.\.binding\.blocking, )?\.\.\.blocking, \.\.\.\w+\.blocking\];|blocking: shownBlocking,)$/);
     }
   });
 });
