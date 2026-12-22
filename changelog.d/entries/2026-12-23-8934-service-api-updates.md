@@ -5,6 +5,6 @@
   `CertificateAuthority`, a provider's `Name` and `ProviderConfigurationInput`, and a dataset's `Description`. The write-only `ProviderConfigurationInput` goes
   with every update of a provider but a pure tag change, as cdkd and CloudFormation do for other write-only properties, so a key rotated behind an unchanged
   secret reference reaches AWS with a rename. A masked or unresolved value is refused before any update call. As with CloudFormation, AWS keeps a `Contact`, an
-  `AllowedKeyAlgorithms` or an `AllowedGrantTypes` that the template drops, and removing a dataset's `Description` fails: cdkd now says so at plan time, and warns when a dropped list stays.
+  `AllowedKeyAlgorithms` or an `AllowedGrantTypes` that the template drops, and removing a dataset's `Description` fails: cdkd now says so at plan time, and warns when AWS keeps a dropped `AllowedGrantTypes`.
   Files: `src/provisioning/cloud-control/service-api-update.ts`, `service-api-update-types.ts`, `service-tag-types.ts`, `late-apply-settle.ts`,
   `src/provisioning/cc-top-level-removals-batch-14.ts`, `cc-top-level-removals-batch-14b.ts`. Tests: `tests/unit/provisioning/service-api-updates-8934.test.ts`; integ `cc-service-tags`.

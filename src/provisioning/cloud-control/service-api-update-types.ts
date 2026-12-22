@@ -30,7 +30,6 @@ const ACME_ENDPOINT_UPDATE: ServiceUpdate = {
         input: 'CertificateAuthority',
         removalFails: true,
         shape: (value) => (keyAlgorithms(value) === undefined ? undefined : value),
-        keptMembers: [['PublicCertificateAuthority', 'AllowedKeyAlgorithms']],
       },
     ],
     ['Contact', { input: 'Contact' }],
@@ -95,12 +94,17 @@ export const PROVIDER_CONFIGURATION_MEMBERS: Readonly<Record<string, string>> = 
   RequesterClientAuthenticationConfiguration: 'ClientAuthenticationMethod ClientId ClientSecret',
 };
 
-function holdsOnlyKnownMembers(value: unknown, parent: string): boolean {
-  if (Array.isArray(value)) return !value.some((item) => typeof item === 'object');
-  if (!isObject(value)) return true;
-  const known = (PROVIDER_CONFIGURATION_MEMBERS[parent] ?? '').split(' ');
+function holdsOnlyKnownMembers(value: unknown, name: string, parent?: string): boolean {
+  // Inside `ClientSecret`, the member of the same name is the text itself.
+  const members = name === parent ? undefined : PROVIDER_CONFIGURATION_MEMBERS[name];
+  if (members === undefined) {
+    if (isObject(value)) return Object.keys(value).length === 0;
+    return !Array.isArray(value) || !value.some((item) => typeof item === 'object');
+  }
+  if (!isObject(value)) return false;
+  const known = members.split(' ');
   return Object.entries(value).every(
-    ([name, member]) => known.includes(name) && holdsOnlyKnownMembers(member, name)
+    ([member, below]) => known.includes(member) && holdsOnlyKnownMembers(below, member, name)
   );
 }
 

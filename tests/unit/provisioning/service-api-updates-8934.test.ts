@@ -84,6 +84,8 @@ let type: string;
 let model: Bag;
 /** The key AWS holds, which no read shows. */
 let heldKey: unknown;
+/** What the provider's update answers, when not the status a read shows. */
+let answered: string | undefined;
 let provider: CloudControlProvider;
 let fault: { kind: string; status?: number; applied: boolean } | undefined;
 
@@ -143,6 +145,7 @@ beforeEach(() => {
   clearWriteOnlyPropertiesCache();
   fault = undefined;
   heldKey = undefined;
+  answered = undefined;
   cc.mockImplementation((command: Command) => {
     if (command.constructor.name === 'GetResourceCommand') {
       const Properties = JSON.stringify(model);
@@ -154,7 +157,10 @@ beforeEach(() => {
   service.mockImplementation((command: Command) => {
     const failing = fault !== undefined && command.constructor.name === `${fault.kind}Command`;
     if (!failing || fault!.applied) apply(command);
-    if (!failing) return Promise.resolve({});
+    if (!failing) {
+      const update = command.constructor.name === 'UpdateCredentialProviderCommand';
+      return Promise.resolve(update ? { status: answered ?? model['Status'] } : {});
+    }
     const $metadata = { httpStatusCode: fault!.status };
     return Promise.reject(Object.assign(new Error(`${fault!.kind} failed`), { $metadata }));
   });
@@ -436,6 +442,8 @@ describe('the secret of a credential provider (#8934)', () => {
     }
     const { leftUnsettled } = await updating;
     expect(leftUnsettled).toEqual(fails === false ? ['ProviderConfigurationInput'] : undefined);
+    // A send while the last one still runs would restart it.
+    expect(sent()).toHaveLength(1);
   });
 
   it('names the grant types AWS keeps, and only when the update drops them', async () => {
@@ -522,20 +530,44 @@ describe('the secret of a credential provider (#8934)', () => {
     expect(shape!({ ApiKeyConfiguration: [{ ApiKeySecretInput: { ApiKey: 'v' } }] })).toBeUndefined();
     expect(shape!({ ApiKeyConfiguration: { ApiKeySecretInput: { ApiKey: { ApiKey: 'v' } } } })).toBeUndefined();
     expect(shape!('text')).toBeUndefined();
+    expect(shape!({ ApiKeyConfiguration: { ApiKeySecretInput: ['v'] } })).toBeUndefined();
+    expect(shape!({ ApiKeyConfiguration: { ApiKeySecretInput: 'v' } })).toBeUndefined();
+    const client = (ClientSecret: unknown) => ({
+      OauthConfiguration: {
+        VendorConfigurationInput: {
+          GithubConfiguration: { ClientAuthenticationConfiguration: { ClientId: 'i', ClientSecret } },
+        },
+      },
+    });
+    expect(shape!(client({ ClientSecret: 'v' }))).toBeDefined();
+    expect(shape!(client({ ClientSecret: { ClientSecretReference: {} } }))).toBeUndefined();
+    expect(shape!(client({ ClientSecret: { ClientSecret: 'v' } }))).toBeUndefined();
+    expect(shape!({ OauthConfiguration: { ProviderEncryptionConfiguration: { InheritFromPool: {} } } })).toBeDefined();
   });
 
   it('fails when the call itself answers FAILED, whatever a read still shows', async () => {
     use(PROVIDER, { Name: 'old' });
-    const applied = service.getMockImplementation()!;
-    service.mockImplementation(async (command) => {
-      await applied(command);
-      return { status: 'FAILED' };
-    });
+    answered = 'FAILED';
     const markUnsettled = vi.fn();
     await expect(
       update(bag('new', key('two')), bag('old', key('one')), { markUnsettled })
     ).rejects.toThrow('reports that the update of the credential provider failed');
     expect(new Set(markUnsettled.mock.calls.flat())).toEqual(new Set(['Name', 'ProviderConfigurationInput']));
+  });
+
+  it('takes the answer of the call over an older read', async () => {
+    use(PROVIDER, { Name: 'n' });
+    answered = 'UPDATING';
+    const pending = await update(bag('n', key('two')), bag('n', key('one')));
+    expect(pending.leftUnsettled).toEqual(['ProviderConfigurationInput']);
+    await expect(
+      update(bag('n', key('two')), bag('n', key('one')), { replayingState: true })
+    ).rejects.toThrow('did not confirm');
+    // Repaired by this update, while the read still shows how the last one ended.
+    model['Status'] = 'FAILED';
+    answered = 'READY';
+    const done = await update(bag('n', key('two')), bag('n', key('one')));
+    expect(done.leftUnsettled).toBeUndefined();
   });
 
   it('is not confirmed by a read that shows no status', async () => {

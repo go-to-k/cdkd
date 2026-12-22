@@ -43,12 +43,26 @@ export interface ServiceUpdate {
   readonly shows: (name: string, desired: unknown, live: unknown) => boolean;
   /** For a service that can finish an update after it answered. */
   readonly progress?: (model: Model) => 'done' | 'running' | 'failed';
-  /** The model `progress` reads, from the call's own answer: a read right after it can be older. */
+  /** The model `progress` reads, from the call's own answer, which wins over an older read. */
   readonly answer?: (response: unknown) => Model;
   readonly open: (
     region: string,
     arn: string
   ) => Promise<{ client: SdkClient; send: (fields: Model) => Promise<unknown> }>;
+}
+
+/** The error of an update the service reports as failed after it accepted it. */
+export function failedUpdate(
+  { resourceType, noun, service }: ServiceUpdate,
+  names: readonly string[],
+  { logicalId, physicalId }: { logicalId: string; physicalId?: string | undefined }
+): ProvisioningError {
+  return new ProvisioningError(
+    `${service} reports that the update of the ${noun} failed. Check its status and the new ${names.join(', ')} before retrying the deploy.`,
+    resourceType,
+    logicalId,
+    physicalId
+  );
 }
 
 /** A property AWS never reads back is held only once the service finished the update. */
@@ -165,15 +179,13 @@ export async function applyServiceUpdate(
     ? await live.readRequired(`find the current ${noun} tags`, true)
     : undefined;
 
-  const failed = (model: Model | undefined): void => {
-    if (model === undefined || update.progress?.(model) !== 'failed') return;
-    fail(
-      `${service} reports that the update of the ${noun} failed. Check its status and the new ${plan.names.join(', ')} before retrying the deploy.`
-    );
-  };
+  let answered: Model | undefined;
   if (plan.names.length > 0) {
     const response = await sendUpdate(update, input, region, plan);
-    failed(update.answer?.(response));
+    answered = update.answer?.(response);
+    if (answered && update.progress?.(answered) === 'failed') {
+      throw failedUpdate(update, plan.names, input);
+    }
   }
   const tagged =
     before === undefined
@@ -191,9 +203,17 @@ export async function applyServiceUpdate(
   if (plan.names.length === 0) {
     return { ...(after && { model: after }), sent: false, ...tagged };
   }
-  failed(after);
+  const answer = answered && update.progress?.(answered);
+  if (after && answer !== 'done' && update.progress?.(after) === 'failed') {
+    throw failedUpdate(update, plan.names, input);
+  }
   const missing = plan.names.filter(
-    (name) => !after || !serviceHolds(update, name, desired[name], after)
+    (name) =>
+      !after ||
+      answer === 'running' ||
+      !(answer === 'done'
+        ? update.shows(name, desired[name], after[name])
+        : serviceHolds(update, name, desired[name], after))
   );
   const unsettled = [...missing, ...(tagged?.unsettled ?? [])];
   if (missing.length > 0) {

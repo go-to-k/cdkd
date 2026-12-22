@@ -445,11 +445,11 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "an identity comparison: a mask answers false, which keeps the refusals; only a boolean leaves, the name is never shown",
   },
-  "src/provisioning/cloud-control/service-api-update.ts#applyServiceUpdate#mentionsMask(desired[name])": {
+  "src/provisioning/cloud-control/service-api-update.ts#refuseMasked#mentionsMask(desired[name])": {
     count: 1,
     why: "go-to-k/cdkd#8934: a hit REFUSES the update before its first call, naming only the property; it never unmasks, sends or prints a value",
   },
-  "src/provisioning/cloud-control/service-api-update.ts#applyServiceUpdate#valueMentionsDynamicReference(desired[name])": {
+  "src/provisioning/cloud-control/service-api-update.ts#refuseMasked#valueMentionsDynamicReference(desired[name])": {
     count: 1,
     why: "go-to-k/cdkd#8934: a hit REFUSES the update before its first call, naming only the property; it never unmasks, sends or prints a value",
   },

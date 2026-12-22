@@ -15,7 +15,7 @@ import { isRefusedBeforeSend } from './update-live-read.js';
 import { holdsStandIn, sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
 import { SERVICE_TAG_TYPES } from './service-tag-types.js';
-import { serviceHolds } from './service-api-update.js';
+import { failedUpdate, serviceHolds } from './service-api-update.js';
 import { SERVICE_UPDATES } from './service-api-update-types.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
@@ -215,6 +215,10 @@ export async function confirmLateApplyRevert(
   let lastSend = start;
   let off: string[] = names;
   let lastLive: Record<string, unknown> | undefined;
+  const service = SERVICE_UPDATES.get(input.resourceType);
+  const serviceNames = names.filter((name) => service?.fields.has(name));
+  const progressOf = (live: Record<string, unknown> | undefined) =>
+    live && serviceNames.length > 0 ? service?.progress?.(live) : undefined;
   // A re-send detaches the Classic ELB policies again: only a read after it proves them attached.
   let attachmentsProven = false;
   for (;;) {
@@ -286,7 +290,13 @@ export async function confirmLateApplyRevert(
     } else {
       heldSince = undefined;
       const onlyUnread = unread && off.length === 1;
-      if (live !== undefined && !onlyUnread && t - lastSend >= LATE_APPLY_STABLE_MS) {
+      const progress = progressOf(live);
+      // Right after the send, a read can still show the failure of an earlier update.
+      if (service && progress === 'failed' && t - lastSend >= LATE_APPLY_STABLE_MS) {
+        throw failedUpdate(service, serviceNames, input);
+      }
+      const wait = onlyUnread || progress === 'running';
+      if (live !== undefined && !wait && t - lastSend >= LATE_APPLY_STABLE_MS) {
         resends += 1;
         input.debug(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
@@ -319,6 +329,9 @@ export async function confirmLateApplyRevert(
     if (!(await pause(LATE_APPLY_POLL_MS))) {
       throw new InterruptedWaitError('the update confirmation');
     }
+  }
+  if (service && progressOf(lastLive) === 'failed') {
+    throw failedUpdate(service, serviceNames, input);
   }
   const unproven =
     input.attachmentsHeld !== undefined && names.includes('Policies') && !attachmentsProven;
