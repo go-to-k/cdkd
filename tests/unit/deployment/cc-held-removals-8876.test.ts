@@ -3,7 +3,7 @@
  * Generated over every `reset` row of the ledger: the read the deploy already makes names the
  * property while AWS still holds the old value, and names nothing once AWS moved.
  */
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
@@ -20,6 +20,8 @@ async function deploy(u: {
   after: Bag;
   read: Bag;
   route?: 'sdk' | 'cc-api';
+  unsettled?: string[];
+  secrets?: string[];
 }): Promise<{ warns: string[]; record: ResourceState; reads: number }> {
   const warns: string[] = [];
   let reads = 0;
@@ -28,7 +30,7 @@ async function deploy(u: {
     options: { captureObservedState: true, dryRun: false },
     resolver: {} as never,
     providerRegistry: realAws,
-    printingSecretsFor: () => undefined,
+    printingSecretsFor: () => u.secrets && (new Set(u.secrets) as never),
     fingerprintNoEchoValues: () => undefined,
     provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
   });
@@ -42,7 +44,9 @@ async function deploy(u: {
   const previous = {
     R: { ...base, properties: u.before, ...(u.beforeRead && { observedProperties: u.beforeRead }) },
   } as Record<string, ResourceState>;
-  const next = { R: { ...base, properties: u.after } } as Record<string, ResourceState>;
+  const next = {
+    R: { ...base, properties: u.after, ...(u.unsettled && { unsettledProperties: u.unsettled }) },
+  } as Record<string, ResourceState>;
   const provider = {
     readCurrentState: async () => {
       reads++;
@@ -168,6 +172,37 @@ describe('a removal AWS never applied is reported (#8876)', () => {
       deploy({ type: 'AWS::Connect::User', before, beforeRead: phone(true), after: {}, read });
     expect((await run(phone(false))).warns).toEqual([]);
     expect((await run(phone(true))).warns).toHaveLength(1);
+  });
+
+  const held = { type: 'AWS::Connect::User', before: { PhoneConfig: { PhoneType: 'SOFT_PHONE' } } };
+  const stays = { ...held, beforeRead: held.before, after: {}, read: held.before };
+
+  it('says nothing about a property the update itself reported as unsettled', async () => {
+    expect((await deploy(stays)).warns).toHaveLength(1);
+    expect((await deploy({ ...stays, unsettled: ['PhoneConfig'] })).warns).toEqual([]);
+  });
+
+  it('says nothing in a --no-wait deploy (CDKD_NO_WAIT)', async () => {
+    vi.stubEnv('CDKD_NO_WAIT', 'true');
+    try {
+      expect((await deploy(stays)).warns).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('masks a secret inside a tag key', async () => {
+    const before = { Tags: [{ Key: 'team-hunter22', Value: 'b' }] };
+    const run = await deploy({
+      type: 'AWS::MSK::Replicator',
+      before,
+      beforeRead: before,
+      after: { Tags: [] },
+      read: before,
+      secrets: ['hunter22'],
+    });
+    expect(run.warns).toHaveLength(1);
+    expect(run.warns[0]).toContain('Tags (team-***)');
   });
 
   it('never prints a value', async () => {

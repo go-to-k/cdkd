@@ -98,27 +98,28 @@ describe('auto-routed SDK-to-Cloud Control update failure (#4904)', () => {
 
   async function runUpdate(
     engine: InstanceType<typeof DeployEngine>,
-    recordedBy: 'sdk' | 'cc-api' | undefined
+    recordedBy: 'sdk' | 'cc-api' | undefined,
+    [type, recorded, desired]: [string, Record<string, unknown>, Record<string, unknown>] = [TYPE, RECORDED_PROPS, DESIRED_PROPS]
   ): Promise<unknown> {
     const change = {
       logicalId: LOGICAL_ID,
       changeType: 'UPDATE',
-      resourceType: TYPE,
-      currentProperties: RECORDED_PROPS,
-      desiredProperties: DESIRED_PROPS,
-      propertyChanges: [
-        {
-          path: 'ArchivePolicy',
-          oldValue: undefined,
-          newValue: DESIRED_PROPS.ArchivePolicy,
+      resourceType: type,
+      currentProperties: recorded,
+      desiredProperties: desired,
+      propertyChanges: [...new Set([...Object.keys(recorded), ...Object.keys(desired)])]
+        .map((path) => ({
+          path,
+          oldValue: (recorded as Record<string, unknown>)[path],
+          newValue: (desired as Record<string, unknown>)[path],
           requiresReplacement: false,
-        },
-      ],
+        }))
+        .filter((c) => JSON.stringify(c.oldValue) !== JSON.stringify(c.newValue)),
     } as unknown as ResourceChange;
     const record = {
       physicalId: 'arn:aws:sns:us-east-1:1:t',
-      resourceType: TYPE,
-      properties: RECORDED_PROPS,
+      resourceType: type,
+      properties: recorded,
       attributes: {},
       dependencies: [],
       ...(recordedBy !== undefined && { provisionedBy: recordedBy }),
@@ -130,7 +131,7 @@ describe('auto-routed SDK-to-Cloud Control update failure (#4904)', () => {
       { [LOGICAL_ID]: record },
       STACK,
       {
-        Resources: { [LOGICAL_ID]: { Type: TYPE, Properties: DESIRED_PROPS } },
+        Resources: { [LOGICAL_ID]: { Type: type, Properties: desired } },
       }
     ).then(
       () => undefined,
@@ -158,6 +159,17 @@ describe('auto-routed SDK-to-Cloud Control update failure (#4904)', () => {
 
   // go-to-k/cdkd#2319: the event recorder reduces AWS's own error to its
   // class, so a remedy appended to it would never reach the persisted row.
+  it('a NotUpdatable refusal that changes no create-only member claims no replacement (#8876)', async () => {
+    updateError = Object.assign(new Error('NotUpdatable'), { name: 'NotUpdatableException' });
+    const change: Parameters<typeof runUpdate>[2] = [
+      'AWS::MSK::Cluster',
+      { ClusterName: 'c', EncryptionInfo: { EncryptionInTransit: { ClientBroker: 'TLS' } } },
+      { ClusterName: 'c' },
+    ];
+    const error = await runUpdate(makeEngine({ provisionedBy: 'cc-api' }), 'cc-api', change);
+    expect(String((error as Error).message)).toContain('CloudFormation may apply this change in place');
+  });
+
   it('wraps an AWS-authored update error, keeping the remedy beside its class', async () => {
     stubLogger.debug.mockClear();
     updateError = awsSdkError(

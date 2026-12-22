@@ -7,6 +7,7 @@ import type { UpdateContext } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import {
   planTagDiff,
+  type CfnTagEntry,
   readTagList,
   refuseMalformedDesiredTags,
   tagPlanWarning,
@@ -96,16 +97,30 @@ export function serviceTagClient(
   return { ...calls, maySet: () => maySet || sending, destroy: () => client.destroy() };
 }
 
+/** The template's tags, refused before anything is sent when AWS cannot take them. */
+export function desiredServiceTags(
+  input: Pick<ServiceTagsInput, 'logicalId' | 'physicalId' | 'resourceType' | 'noun' | 'desired'>
+): CfnTagEntry[] {
+  const { logicalId, physicalId, resourceType, noun, desired } = input;
+  const tags = refuseMalformedDesiredTags(desired['Tags'], resourceType, logicalId, physicalId);
+  if (new Set(tags.map((t) => t.Key)).size !== tags.length) {
+    throw new ProvisioningError(
+      `Duplicate ${noun} tag keys. Declare each Tags key only once.`,
+      resourceType,
+      logicalId,
+      physicalId
+    );
+  }
+  return tags;
+}
+
 export async function applyServiceTags(input: ServiceTagsInput): Promise<ServiceTagsResult> {
   const { logicalId, physicalId, resourceType, noun, service } = input;
-  const { previous, desired, before, live, context } = input;
+  const { previous, before, live, context } = input;
   const fail = (message: string): never => {
     throw new ProvisioningError(message, resourceType, logicalId, physicalId);
   };
-  const tags = refuseMalformedDesiredTags(desired['Tags'], resourceType, logicalId, physicalId);
-  if (new Set(tags.map((t) => t.Key)).size !== tags.length) {
-    return fail(`Duplicate ${noun} tag keys. Declare each Tags key only once.`);
-  }
+  const tags = desiredServiceTags(input);
   // Never diff against all live tags: the resource can have other owners.
   const plan = planTagDiff(previous['Tags'], tags);
   if (context?.unsettledProperties?.has('Tags'))

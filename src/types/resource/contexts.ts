@@ -90,8 +90,11 @@ export interface UpdateContext extends SecretMaskingContext {
 
   unsettledItems?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
 
-  /** The previous side is what a failed update meant to send, not what AWS took. */
-  previousIsAttempted?: true | undefined;
+  /**
+   * The previous side is what a failed update meant to send, not what AWS took. `marks-lost`: that
+   * update may have changed AWS, and a force quit saved no record of what.
+   */
+  previousIsAttempted?: true | 'marks-lost' | undefined;
 
   unsettledProperties?: ReadonlySet<string> | undefined;
 

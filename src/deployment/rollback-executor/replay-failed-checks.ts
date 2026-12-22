@@ -1,3 +1,4 @@
+import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
 import type {
   ResourceState,
@@ -19,6 +20,16 @@ import { removeProtectionTypes } from '../../provisioning/remove-protection-type
 
 export function nonEmptyOrUndefined<T>(items: T[]): T[] | undefined {
   return items.length > 0 ? items : undefined;
+}
+
+/**
+ * Whether a force quit kept the journal's word that the failed update may have changed AWS, but no
+ * record of what: the record then names nothing an earlier failure had not left already.
+ */
+export function ownMarksLost(op: FailedOperation, current: ResourceState): boolean {
+  if (op.ownUpdateMarked !== true) return false;
+  const earlier = unsettledPropertiesOf(op.previousState);
+  return [...unsettledPropertiesOf(current)].every((name) => earlier.has(name));
 }
 
 /**

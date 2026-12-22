@@ -11,6 +11,7 @@ import type { ServiceStepResult } from './omics-workflow-update.js';
 import { segmentTagBaseline } from './segment-tags.js';
 import {
   applyServiceTags,
+  desiredServiceTags,
   serviceTagClient,
   type ServiceTagClient,
   type ServiceTagsResult,
@@ -300,13 +301,15 @@ export async function applyTypeTags(
       before: held ?? before,
       open: () => type.open(region, physicalId),
       ...(list && {
-        confirm: async () => ({ ...(await live.read()), Tags: await list(physicalId) }),
+        confirm: async () => ({ ...((await live.read()) ?? before), Tags: await list(physicalId) }),
       }),
     });
   };
   if (onlyTags) return apply();
+  desiredServiceTags({ ...input, resourceType, noun: type.noun });
   const patch = rest.filter((op) => !alreadyLanded(op, before, input));
-  if (patch.length === 0) return apply();
+  // AWS took these properties from the update before this one: not a resource left as it was.
+  if (patch.length === 0) return { ...(await apply()), sent: true };
   const finish = async (): Promise<ServiceStepResult | undefined> => {
     const result = await apply();
     return result.sent ? result : undefined;

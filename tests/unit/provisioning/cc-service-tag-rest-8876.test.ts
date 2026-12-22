@@ -262,89 +262,27 @@ describe('an attachment whose tags Cloud Control cannot change (#8876)', () => {
       expect(ga).not.toHaveBeenCalled();
     });
 
-    // `rollback --revert-failed`: the previous side is what the failed update meant to send.
-    const revertFailed = (extra: object = {}) =>
-      provider.update('R', ARN, TYPE, bag('old', { a: 'old' }), bag('new', { a: 'old', owner: 'mine' }), {
-        replayingState: true,
-        previousIsAttempted: true,
-        unsettledProperties: new Set(['Name', 'Tags']),
-        ...extra,
-      });
-
-    it.each([
-      ['the tag call failed', ['Name', 'Tags']],
-      ['the Cloud Control half failed', ['Name']],
-    ])("keeps another owner's tag, and writes no tag, when %s", async (_, unsettled) => {
-      live = { Name: 'new', tags: { a: 'old', owner: 'external' } };
-      order.length = 0;
-      await revertFailed({ unsettledProperties: new Set(unsettled) });
-      expect(live).toEqual({ Name: 'old', tags: { a: 'old', owner: 'external' } });
-      if (!unsettled.includes('Tags')) expect(order).toEqual(['/Name']);
-    });
-
-    it('leaves an unchanged tag someone else edited, with no tag call', async () => {
-      live = { Name: 'new', tags: { a: 'edited' } };
-      order.length = 0;
-      const previous = bag('new', { a: 'old', owner: 'mine' });
-      live.tags['owner'] = 'external';
-      await provider.update('R', ARN, TYPE, bag('old', { a: 'old' }), previous, {
-        replayingState: true,
-        previousIsAttempted: true,
-        unsettledProperties: new Set(['Name']),
-      });
-      expect(order).toEqual(['/Name']);
-      expect(live.tags).toEqual({ a: 'edited', owner: 'external' });
-    });
-
-    it('removes a tag the listing does not show yet, which may be an addition that lags', async () => {
-      live = { Name: 'new', tags: { a: 'old' } };
-      order.length = 0;
-      await revertFailed({ unsettledProperties: new Set(['Name']) });
-      expect(order).toContain('UntagResourceCommand');
-    });
-
-    // The state masks a key that holds a secret, and the journal masks a value that holds one.
-    it.each([
-      ['removes a tag whose recorded key and value are masked', ['team***'], '***', {}],
-      ["keeps another owner's tag when nothing was recorded", [], '***', { teamstage: 'stage' }],
-      ["keeps another owner's tag beside a value of asterisks", [], '****', { teamstage: 'stage' }],
-    ])('%s', async (_, items, Value, left) => {
-      live = { Name: 'new', tags: { a: 'old', teamstage: 'stage' } };
-      const previous = bag('new', { a: 'old', teamstage: Value });
-      await provider.update('R', ARN, TYPE, bag('old', { a: 'old' }), previous, {
-        replayingState: true,
-        previousIsAttempted: true,
-        unsettledProperties: new Set(['Name', 'Tags']),
-        ...(items.length > 0 && { unsettledItems: new Map([['Tags', new Set(items)]]) }),
-      });
-      expect(live.tags).toEqual({ a: 'old', ...left });
-    });
-
-    it('removes a tag AWS shows as sent, although a force quit lost the record of it', async () => {
-      live = { Name: 'new', tags: { a: 'old', owner: 'mine' } };
-      await revertFailed();
-      expect(live).toEqual({ Name: 'old', tags: { a: 'old' } });
-    });
-
-    it('removes a tag the failed update is recorded as having set, also one changed since', async () => {
-      live = { Name: 'new', tags: { a: 'old', owner: 'changed' } };
-      await revertFailed({ unsettledItems: new Map([['Tags', new Set(['owner'])]]) });
-      expect(live).toEqual({ Name: 'old', tags: { a: 'old' } });
-    });
-
-    it('removes the tags a successful update set, also one changed since', async () => {
-      live = { Name: 'new', tags: { a: 'old', owner: 'changed' } };
-      const previous = bag('new', { a: 'old', owner: 'mine' });
-      const context = { replayingState: true };
-      await provider.update('R', ARN, TYPE, bag('old', { a: 'old' }), previous, context);
-      expect(live).toEqual({ Name: 'old', tags: { a: 'old' } });
-    });
-
     it('sends no tag call again when only the confirming read failed', async () => {
       await fail('UntagResourceCommand');
       delete live.tags['gone'];
-      await again(template);
+      const result = await again(template);
       expect(order).toEqual([]);
+      // AWS holds the new values from the failed update, so the resource is not as recorded.
+      expect(result.sentNothing).toBeUndefined();
+    });
+
+    it('waits for a tag listing that fails while it confirms', async () => {
+      await fail('UntagResourceCommand');
+      const answer = ga.getMockImplementation()!;
+      let lists = 0;
+      ga.mockImplementation((command: Command) =>
+        command.constructor.name === 'ListTagsForResourceCommand' && ++lists === 3
+          ? Promise.reject(new Error('Rate exceeded'))
+          : answer(command)
+      );
+      await again(template);
+      expect(lists).toBeGreaterThan(3);
+      expect(live).toEqual({ Name: 'new', tags: { a: 'new', added: '1' } });
     });
 
     it.each([
@@ -368,6 +306,23 @@ describe('an attachment whose tags Cloud Control cannot change (#8876)', () => {
       expect(order).toContain('/Name');
       expect(live).toEqual({ Name: 'old', tags: { a: 'old', gone: 'x' } });
     });
+  });
+
+  it.each([
+    ['a tag without a value', [{ Key: 'a' }, { Key: '', Value: 'b' }], 'is not a list of tags'],
+    ['two tags with one key', [{ Key: 'a', Value: '1' }, { Key: 'a', Value: '2' }], 'Duplicate'],
+  ])('refuses %s before Cloud Control changes the name', async (_, Tags, message) => {
+    const update = provider.update('R', ARN, TYPE, { Name: 'new', Tags }, bag('old', { a: 'old' }));
+    await expect(update).rejects.toThrow(message);
+    expect(order).toEqual([]);
+    expect(live.Name).toBe('old');
+  });
+
+  it('marks both unsettled when AWS shows neither yet', async () => {
+    lagging = { until: Number.POSITIVE_INFINITY, shown: { Name: 'old', tags: { a: 'old' } } };
+    const before = bag('old', { a: 'old' });
+    const result = await provider.update('R', ARN, TYPE, bag('new', { a: 'new' }), before);
+    expect(result.leftUnsettled).toEqual(['Name', 'Tags']);
   });
 
   it('marks only the tags unsettled when AWS does not show them yet', async () => {

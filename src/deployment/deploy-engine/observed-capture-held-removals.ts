@@ -5,6 +5,7 @@
 import type { Logger } from '../../types/config.js';
 import type { ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
+import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { calculateResourceDrift } from '../../analyzer/drift-calculator.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { sentDesiredOf, sentValueComparator, sentValueUnheld } from '../unsettled-convergence.js';
@@ -98,15 +99,21 @@ export async function warnHeldRemovals(
   logicalId: string,
   record: ResourceState,
   prior: ResourceState | undefined,
-  readback: Record<string, unknown>
+  readback: Record<string, unknown>,
+  mask: (text: string) => string
 ): Promise<void> {
   if (route === undefined || prior === undefined || record.provisionedBy !== 'cc-api') return;
   if (process.env['CDKD_NO_WAIT'] === 'true') return;
   const keys = await heldRemovedKeys({ provider: route.provider, prior, record, readback });
   const tags = heldRemovedTagKeys(prior.properties ?? {}, record.properties ?? {}, readback);
-  const named = [...keys, ...(tags.length > 0 ? [`Tags (${tags.join(', ')})`] : [])];
+  // The update's own confirmation already named what it left unsettled.
+  const unsettled = unsettledPropertiesOf(record);
+  const named = [
+    ...keys.filter((key) => !unsettled.has(key)),
+    ...(tags.length > 0 && !unsettled.has('Tags') ? [`Tags (${tags.join(', ')})`] : []),
+  ];
   if (named.length === 0) return;
   logger.warn(
-    safeMsg`${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): the template no longer declares ${displaySafe(named.join(', '))}, and the update reported success, but the read right after it still shows the previous value. If that value is the default of the property, nothing is left to do. Otherwise check the resource: to change what AWS holds, declare the value you want and deploy (go-to-k/cdkd#8876).`
+    safeMsg`${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): the template no longer declares ${displaySafe(mask(named.join(', ')))}, and the update reported success, but the read right after it still shows the previous value. If that value is the default of the property, nothing is left to do. Otherwise check the resource: to change what AWS holds, declare the value you want and deploy (go-to-k/cdkd#8876).`
   );
 }

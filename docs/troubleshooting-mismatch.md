@@ -131,8 +131,26 @@ resource. To change what AWS holds, declare the property with the value you
 want and deploy.
 
 The warning covers top-level properties and tags. It is not printed with
-`--no-wait`, when drift capture is off, or for a removed member inside a
-property you still declare.
+`--no-wait`, when drift capture is off, by a rollback or `cdkd drift --revert`,
+for a removed member inside a property you still declare, or for a type whose
+read omits the property, such as the tags of an
+`AWS::GlobalAccelerator::CrossAccountAttachment`.
+
+## a rollback leaves a tag the failed deploy asked for
+
+`cdkd rollback --revert-failed` finishes and warns:
+
+```text
+MyAttachment: the rollback removes no tag with the key owner: the failed update
+asked for it, but cdkd has no record that it added it, so it can be another
+owner's.
+```
+
+The key held a tag before that deploy, AWS refused the deploy's tag call, or the
+deploy was force-quit before it saved what it added. cdkd cannot tell these
+apart, so it removes nothing. If AWS shows the tag and nothing else needs it,
+remove it yourself. This applies to the types whose tags cdkd changes through
+the service's own API.
 
 ## deleting a Cognito `Policies` sub-key changes nothing on the pool
 

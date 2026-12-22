@@ -34,7 +34,8 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   if [ -n "${STATE_BUCKET:-}" ] && [ -f "${LOCAL_DIST}" ]; then
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1 ||
+      echo "WARN: state destroy of ${STACK} failed; check for a leftover stream ${STREAM:-}, document ${DOC:-} and attachment ${ATTACHMENT:-}" >&2
   fi
   set -eu
 }
@@ -112,6 +113,7 @@ echo "==> Phase 3: change the content (a new default version without a name)"
 deploy 3 "${PIN[@]}"
 expect "the version list" "$(versions)" "1=first 2=-"
 expect "the default version" "$(default_version)" "2"
+expect "the route after the pinned deploys" "$(state | jq -r '[.resources.Doc, .resources.Stream] | map(.provisionedBy) | unique | join(",")')" "cc-api"
 expect "the attachment (name, value and new tag together)" "$(attachment)" 'cdkd-cc-removal-two {"a":"2","new":"1"}'
 
 echo "==> Phase 3b: a refused tag call, then rollback --revert-failed (another owner's tag stays)"
@@ -120,7 +122,9 @@ RC=0
 OUT="$(RES_REFUSED_TAG=1 deploy 3 "${PIN[@]}" --no-rollback 2>&1)" || RC=$?
 [ "${RC}" != 0 ] || { echo "${OUT}"; echo "FAIL: the deploy with a tag AWS refuses succeeded" >&2; exit 1; }
 expect "the attachment (name changed, tags refused)" "$(attachment)" 'cdkd-cc-removal-refused {"a":"2","new":"1","owner":"external"}'
-node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert-failed --force
+OUT="$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert-failed --force 2>&1)" || { echo "${OUT}"; echo "FAIL: the rollback failed" >&2; exit 1; }
+echo "${OUT}"
+grep -q "removes no tag with the key .*owner" <<<"${OUT}" || { echo "FAIL: the rollback does not name the tag it left" >&2; exit 1; }
 expect "the attachment (rolled back)" "$(attachment)" 'cdkd-cc-removal-two {"a":"2","new":"1","owner":"external"}'
 
 echo "==> Phase 4: remove StreamModeDetails without a ShardCount (refused before any AWS call)"

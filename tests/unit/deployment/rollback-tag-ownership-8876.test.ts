@@ -1,0 +1,273 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { fakeAttempts } from '../provisioning/fake-attempts.js';
+
+/**
+ * go-to-k/cdkd#8876: which tags a rollback may remove, for the types whose tags cdkd changes through
+ * the service's own API. The tag in question has the key `k`; the failed update meant to send
+ * `k=mine`. `ROWS` is the whole rule: a tag goes only when the record says that cdkd added it, and a
+ * tag the rollback cannot decide stays and is named. Each row runs the real rollback and the real
+ * provider against a fake service, for a tag list (Global Accelerator) and a tag map (Omics).
+ */
+const { cc, cfn, ga, omics, warn } = vi.hoisted(() => ({
+  cc: vi.fn(),
+  cfn: vi.fn(),
+  ga: vi.fn(),
+  omics: vi.fn(),
+  warn: vi.fn(),
+}));
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    cloudControl: { send: cc, config: { region: () => Promise.resolve('us-east-1') } },
+    cloudFormation: { send: cfn },
+  }),
+  setAwsClients: vi.fn(),
+  AwsClients: vi.fn(),
+}));
+vi.mock('../../../src/utils/logger.js', async (original) => {
+  const logger = { debug: vi.fn(), info: vi.fn(), warn, error: vi.fn(), setLevel: vi.fn() };
+  const self = { ...logger, child: () => self };
+  return { ...(await original<object>()), getLogger: () => self };
+});
+vi.mock('@aws-sdk/client-global-accelerator', async (original) => ({
+  ...(await original<object>()),
+  GlobalAcceleratorClient: class {
+    private readonly attempts = fakeAttempts();
+    middlewareStack = this.attempts.middlewareStack;
+    send = (command: unknown) => this.attempts.attempt(async () => ga(command));
+    destroy = () => undefined;
+  },
+}));
+vi.mock('@aws-sdk/client-omics', async (original) => ({
+  ...(await original<object>()),
+  OmicsClient: class {
+    send = omics;
+    destroy = () => undefined;
+  },
+}));
+
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import {
+  replayFailedOperations,
+  replayRollback,
+  type CompletedOperation,
+  type FailedOperation,
+  type RollbackExecutorContext,
+} from '../../../src/deployment/rollback-executor.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+type Tags = Record<string, string>;
+type Command = { constructor: { name: string }; input: Record<string, unknown> };
+
+let name: string;
+let tags: Tags;
+let calls: string[];
+/** Tags that reads show only from this time on, although AWS holds them. */
+let late: { until: number; keys: string[] } | undefined;
+let listingFailsAfter: number;
+const shown = (): Tags =>
+  Object.fromEntries(
+    Object.entries(tags).filter(([key]) => !(late && Date.now() < late.until && late.keys.includes(key)))
+  );
+
+function setTags(added: Tags): Promise<object> {
+  calls.push(`tag ${Object.keys(added).join()}`);
+  Object.assign(tags, added);
+  return Promise.resolve({});
+}
+function removeTags(keys: string[]): Promise<object> {
+  calls.push(`untag ${keys.join()}`);
+  for (const key of keys) delete tags[key];
+  return Promise.resolve({});
+}
+
+const asList = (t: Tags) => Object.entries(t).map(([Key, Value]) => ({ Key, Value }));
+const WORLDS = {
+  'a Global Accelerator attachment (tag list)': {
+    type: 'AWS::GlobalAccelerator::CrossAccountAttachment',
+    id: 'arn:aws:globalaccelerator::account:attachment/1',
+    bag: (Name: string, t: Tags) => ({ Name, Tags: asList(t) }),
+    // The real read model answers `Tags: []` whatever AWS holds.
+    model: () => ({ Name: name, Tags: [], AttachmentArn: 'arn:aws:globalaccelerator::account:attachment/1' }),
+  },
+  'an Omics workflow (tag map)': {
+    type: 'AWS::Omics::Workflow',
+    id: '8789728',
+    bag: (Name: string, t: Tags) => ({ Name, Tags: t }),
+    model: () => ({ Name: name, Tags: shown(), Id: '8789728', Arn: 'arn:aws:omics:us-east-1:account:workflow/8789728' }),
+  },
+};
+
+interface Row {
+  /** Who set the tag `k`, as far as cdkd can know. */
+  who: string;
+  /** Names the saved record holds as unsettled, and the tags it says the failed update added. */
+  unsettled?: string[];
+  added?: string[];
+  /** The journal says the failed update may have changed AWS. */
+  marked?: true;
+  /** The record is not from a failed update: that update completed. */
+  completed?: true;
+  /** The run that failed rolls back itself. */
+  sameRun?: true;
+  restored?: Tags;
+  attempted?: Tags;
+  live: Tags;
+  late?: true;
+  unreadable?: true;
+  after: Tags;
+  says: boolean;
+}
+const BOTH = ['Name', 'Tags'];
+const kept = { keep: '1' };
+const ROWS: Row[] = [
+  // The record the rollback restores holds the key.
+  { who: 'the record; AWS shows another value', unsettled: BOTH, restored: { k: 'recorded' }, live: { k: 'other' }, after: { k: 'recorded' }, says: false },
+  { who: 'the record; the failed update removed it', unsettled: BOTH, restored: { k: 'recorded' }, attempted: {}, live: {}, after: { k: 'recorded' }, says: false },
+  // The failed update, and the record says so.
+  { who: 'the failed update, recorded', unsettled: BOTH, added: ['k'], live: { k: 'mine' }, after: {}, says: false },
+  { who: 'the failed update, recorded; changed since', unsettled: BOTH, added: ['k'], live: { k: 'other' }, after: {}, says: false },
+  { who: 'the failed update, recorded; AWS shows it late', unsettled: BOTH, added: ['k'], live: { k: 'mine' }, late: true, after: {}, says: false },
+  { who: 'the failed update, recorded; already gone', unsettled: BOTH, added: ['k'], live: {}, after: {}, says: false },
+  { who: 'the failed update, which rolls back itself', sameRun: true, unsettled: BOTH, added: ['k'], live: { k: 'mine' }, after: {}, says: false },
+  { who: 'an update that completed', completed: true, live: { k: 'mine' }, after: {}, says: false },
+  { who: 'an update that completed; changed since', completed: true, live: { k: 'other' }, after: {}, says: false },
+  // No record that the failed update added it: someone else, or nobody can tell.
+  { who: 'someone else, another value', unsettled: BOTH, live: { k: 'other' }, after: { k: 'other' }, says: true },
+  { who: 'someone else, or cdkd over their value', unsettled: BOTH, live: { k: 'mine' }, after: { k: 'mine' }, says: true },
+  { who: 'someone else; the update failed before its tag call', unsettled: ['Name'], live: { k: 'other' }, after: { k: 'other' }, says: true },
+  { who: 'unknown; AWS shows it late', unsettled: BOTH, live: { k: 'mine' }, late: true, after: { k: 'mine' }, says: true },
+  { who: 'unknown; the record masks the key', unsettled: BOTH, added: ['***'], live: { k: 'mine' }, after: { k: 'mine' }, says: true },
+  { who: 'unknown; the journal masks the value', unsettled: BOTH, attempted: { k: '***' }, live: { k: 'mine' }, after: { k: 'mine' }, says: true },
+  { who: 'unknown; a force quit lost the record', marked: true, live: { k: 'mine' }, after: { k: 'mine' }, says: true },
+  { who: 'unknown; a force quit lost the record, and AWS shows no tag yet', marked: true, live: {}, after: {}, says: true },
+  { who: 'nobody: AWS refused the tag', unsettled: BOTH, live: {}, after: {}, says: false },
+  // A key neither side names.
+  { who: 'someone else, a key no template asked for', unsettled: BOTH, attempted: {}, live: { k: 'other' }, after: { k: 'other' }, says: false },
+];
+
+describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (label, world) => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    calls = [];
+    late = undefined;
+    listingFailsAfter = Number.POSITIVE_INFINITY;
+    cfn.mockRejectedValue(new Error('denied'));
+    cc.mockImplementation((command: Command) => {
+      const ProgressEvent = { RequestToken: 't', OperationStatus: 'SUCCESS', Identifier: world.id };
+      if (command.constructor.name === 'UpdateResourceCommand') {
+        for (const op of JSON.parse(command.input['PatchDocument'] as string) as Array<{ path: string; value: string }>)
+          if (op.path === '/Name') name = op.value;
+        return Promise.resolve({ ProgressEvent });
+      }
+      if (command.constructor.name === 'GetResourceRequestStatusCommand')
+        return Promise.resolve({ ProgressEvent });
+      const Properties = JSON.stringify(world.model());
+      return Promise.resolve({ ResourceDescription: { Identifier: world.id, Properties } });
+    });
+    ga.mockImplementation((command: Command) => {
+      switch (command.constructor.name) {
+        case 'ListTagsForResourceCommand':
+          return listingFailsAfter-- > 0
+            ? Promise.resolve({ Tags: asList(shown()) })
+            : Promise.reject(new Error('listing denied'));
+        case 'TagResourceCommand':
+          return setTags(
+            Object.fromEntries((command.input['Tags'] as Array<{ Key: string; Value: string }>).map((t) => [t.Key, t.Value]))
+          );
+        default:
+          return removeTags(command.input['TagKeys'] as string[]);
+      }
+    });
+    omics.mockImplementation((command: Command) => {
+      if (command.constructor.name === 'TagResourceCommand') return setTags(command.input['tags'] as Tags);
+      if (command.constructor.name === 'UntagResourceCommand') return removeTags(command.input['tagKeys'] as string[]);
+      name = command.input['name'] as string;
+      return Promise.resolve({});
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  async function rollback(row: Row): Promise<string[]> {
+    const provider = new CloudControlProvider();
+    provider.sleep = (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+      return Promise.resolve();
+    };
+    name = 'new';
+    tags = { ...kept, ...row.live };
+    if (row.late) late = { until: Date.now() + 8_000, keys: ['k'] };
+    const record = (properties: object, extra: object = {}): ResourceState =>
+      ({
+        physicalId: world.id,
+        resourceType: world.type,
+        provisionedBy: 'cc-api',
+        properties,
+        attributes: {},
+        dependencies: [],
+        ...extra,
+      }) as ResourceState;
+    const before = world.bag('old', { ...kept, ...row.restored });
+    const attempted = world.bag('new', { ...kept, ...(row.attempted ?? { k: 'mine' }) });
+    const op = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: world.type,
+      physicalId: world.id,
+      provisionedBy: 'cc-api',
+      previousState: record(before),
+    };
+    const ctx = {
+      region: 'us-east-1',
+      logger: { debug: vi.fn(), info: vi.fn(), warn, error: warn, setLevel: vi.fn() },
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'cc-api' }) },
+      recordEvent: vi.fn(),
+    } as unknown as RollbackExecutorContext;
+    if (row.completed) {
+      const done = [op as unknown as CompletedOperation];
+      const result = await replayRollback(done, { R: record(attempted) }, 'stack', ctx);
+      expect(result.failures, JSON.stringify(warn.mock.calls)).toBe(0);
+    } else {
+      const state = {
+        R: record(before, {
+          ...(row.unsettled && { unsettledProperties: row.unsettled }),
+          ...(row.added && { unsettledItems: { Tags: row.added } }),
+        }),
+      };
+      const failed = {
+        ...op,
+        attemptedProperties: attempted,
+        ...((row.marked || row.unsettled) && { ownUpdateMarked: true }),
+      } as unknown as FailedOperation;
+      const own = {
+        names: new Set(row.unsettled),
+        items: new Map([['Tags', new Set(row.added)]]),
+        lateSuccess: false,
+      };
+      const options = row.sameRun ? { previousFromRecord: new Map([['R', own]]) } : {};
+      const result = await replayFailedOperations([failed], state, 'stack', ctx, options as never);
+      expect(result.failures, JSON.stringify(warn.mock.calls)).toBe(0);
+    }
+    expect(name).toBe('old');
+    return warn.mock.calls.map(([message]) => String(message)).filter((m) => m.includes('no record that it added'));
+  }
+
+  it.each(ROWS)('$who: $live -> $after', async (row) => {
+    const said = await rollback(row);
+    expect(tags).toEqual({ ...kept, ...row.after });
+    expect(said).toHaveLength(row.says ? 1 : 0);
+    if (row.says) {
+      expect(said[0]).toContain('with the key k:');
+      // Never the value: it can be a secret.
+      expect(said[0]).not.toContain('mine');
+      expect(calls.filter((call) => call.startsWith('untag'))).toEqual([]);
+    }
+  });
+
+  it('names the tag when AWS cannot be read any more', async () => {
+    if (label.includes('Omics')) return;
+    listingFailsAfter = 1;
+    const said = await rollback({ who: '', unsettled: ['Name'], live: {}, after: {}, says: true });
+    expect(said).toHaveLength(1);
+  });
+});

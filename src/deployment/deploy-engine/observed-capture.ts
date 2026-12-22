@@ -237,7 +237,11 @@ export class ObservedCapture {
           stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
           stampUndeclaredWrittenKeys(target, undeclaredWrittenKeysOf(read, target, prior));
           await markUnappliedSentKeys(this.deps.logger, route, logicalId, target, prior, observed);
-          await warnHeldRemovals(this.deps.logger, route, logicalId, target, prior, observed);
+          const mask = createUnionSecretMasker([
+            this.deps.printingSecretsFor(logicalId),
+            this.deps.fingerprintNoEchoValues(),
+          ]);
+          await warnHeldRemovals(this.deps.logger, route, logicalId, target, prior, observed, mask);
         }
       }
     }
