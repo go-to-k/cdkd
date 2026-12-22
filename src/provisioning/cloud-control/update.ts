@@ -86,7 +86,8 @@ import { applyRefusedUpdate, explainRefusedUpdate } from './service-tag-types.js
 import { applyOmicsWorkflowUpdate, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
 import { moveReceiptRuleToHead, removesReceiptRuleAfter } from './ses-receipt-rule-position.js';
 import { confirmNatClear } from './nat-clear.js';
-import { confirmedUpdate } from './late-apply-settle.js';
+import { classicElbPoliciesHeld, confirmedUpdate } from './late-apply-settle.js';
+import { CLASSIC_ELB_RESOURCE_TYPE } from './elb-classic-policy-detach.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
@@ -597,6 +598,8 @@ export async function applyUpdateInIdLogScope(
         previousProperties: cleanPreviousProperties,
         desiredFromAwsReadback: context?.desiredFromAwsReadback,
         previousPoliciesReadBack: classicElbRecordedPolicySides(context),
+        classicElbAttachedPorts: context?.classicElbAttachedPorts,
+        replaying: context?.replayingState === true,
         log: idLog,
         patch,
         live,
@@ -718,6 +721,15 @@ export async function applyUpdateInIdLogScope(
         live: withoutMaskedPlaceholders(resourceType, result.attributes),
         writeOnly: writeOnlyProperties,
       });
+      // The read model spells Classic ELB policies apart from the template; the settle confirms their ports with ELB.
+      if (
+        resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
+        context?.unsettledProperties?.has('Policies') === true &&
+        unapplied.some((path) => path[0] === 'Policies') &&
+        classicElbPoliciesHeld(cleanProperties, result.attributes, cleanPreviousProperties, context)
+      ) {
+        unapplied = unapplied.filter((path) => path[0] !== 'Policies');
+      }
       // Also compare when undetected: a half-failed run or an out-of-band address leaves live
       // differing from previous.
       if (
