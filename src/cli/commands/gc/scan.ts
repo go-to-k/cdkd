@@ -32,6 +32,33 @@ function sourceScanRefusal(key: string): CdkdError {
   );
 }
 
+function otherAssetSourceKeys(keys: string[]): string[] {
+  return keys.filter((k) => {
+    const suffix = assetSourceSuffixOf(k);
+    return suffix !== undefined && suffix !== STATE_FILE_SUFFIX;
+  });
+}
+
+async function collectOtherSourceReferences(
+  stateBackend: Pick<S3StateBackend, 'getRawObject'>,
+  keys: string[],
+  marker: BootstrapMarker,
+  refs: AssetReferences
+): Promise<void> {
+  for (const key of keys) {
+    const body = await stateBackend.getRawObject(key);
+    if (body === null) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      // No cause: V8's SyntaxError quotes the body.
+      throw sourceScanRefusal(key);
+    }
+    collectAssetReferences(parsed, marker, refs);
+  }
+}
+
 /** Name the key and container, never a value: the state document is untrusted and may hold secrets. */
 function signalScanRefusal(key: string, reason: string): CdkdError {
   return new CdkdError(
@@ -88,13 +115,7 @@ export async function scanReferencedAssets(
   };
   const allKeys = await stateBackend.listRawKeys('');
   const stateKeys = allKeys.filter((k) => k.endsWith(STATE_FILE_SUFFIX));
-  const otherSourceKeys =
-    marker === null
-      ? []
-      : allKeys.filter((k) => {
-          const suffix = assetSourceSuffixOf(k);
-          return suffix !== undefined && suffix !== STATE_FILE_SUFFIX;
-        });
+  const otherSourceKeys = marker === null ? [] : otherAssetSourceKeys(allKeys);
   const purpose =
     marker !== null && signals !== undefined
       ? 'asset and wait condition handle references'
@@ -104,6 +125,10 @@ export async function scanReferencedAssets(
   const journals =
     otherSourceKeys.length === 0 ? '' : ` and ${otherSourceKeys.length} rollback journal(s)`;
   logger.info(safeMsg`Scanning ${stateKeys.length} state file(s)${journals} for ${purpose}...`);
+  // Journals before AND after the state files: a rollback finishing mid-scan moves an asset from
+  // its journal into state.json, and a deploy failing mid-scan moves one the other way.
+  if (marker !== null)
+    await collectOtherSourceReferences(stateBackend, otherSourceKeys, marker, refs);
   for (const key of stateKeys) {
     const body = await stateBackend.getRawObject(key);
     if (body === null) {
@@ -175,18 +200,8 @@ export async function scanReferencedAssets(
     }
   }
   if (marker !== null) {
-    for (const key of otherSourceKeys) {
-      const body = await stateBackend.getRawObject(key);
-      if (body === null) continue;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(body);
-      } catch {
-        // No cause: V8's SyntaxError quotes the body.
-        throw sourceScanRefusal(key);
-      }
-      collectAssetReferences(parsed, marker, refs);
-    }
+    const keysAfter = otherAssetSourceKeys(await stateBackend.listRawKeys(''));
+    await collectOtherSourceReferences(stateBackend, keysAfter, marker, refs);
   }
   if (signals !== undefined) {
     await collectRetainedReferences(stateBackend, account.stateBucket, signals.referenced, logger);

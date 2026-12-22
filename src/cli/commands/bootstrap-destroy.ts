@@ -42,6 +42,7 @@ import {
   STATE_FILE_SUFFIX,
   DEFAULT_STATE_PREFIX,
 } from './state-file-keys.js';
+import { mentionsAssetStorage } from './gc/asset-references.js';
 import { displayIdent } from '../../utils/display-safe.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { awsClientDefaults } from '../../utils/aws-client-defaults.js';
@@ -91,10 +92,7 @@ export async function promptBootstrapDestroyConfirm(input: {
   }
 }
 
-/**
- * Substring match over raw state JSON catches every reference shape; the whole bucket covers
- * custom --state-prefix.
- */
+/** The whole bucket covers custom --state-prefix. */
 export async function scanStateReferences(
   stateBackend: Pick<S3StateBackend, 'listRawKeys' | 'getRawObject'>,
   names: string[]
@@ -105,7 +103,7 @@ export async function scanStateReferences(
     if (suffix === undefined) continue;
     const body = await stateBackend.getRawObject(key);
     if (body === null) continue;
-    if (!names.some((name) => body.includes(name))) continue;
+    if (!mentionsAssetStorage(body, names)) continue;
     const stackKey = key.slice(0, -suffix.length);
     const entry = byStack.get(stackKey) ?? {
       label: describeStateKey(key, suffix, DEFAULT_STATE_PREFIX),

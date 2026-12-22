@@ -135,6 +135,36 @@ function buildReferenceExtractors(marker: BootstrapMarker): {
   };
 }
 
+/**
+ * Whether a state-bucket object names any of `names`, in any case and inside a base64 string too,
+ * as gc's matchers read them. Over-matching only refuses a teardown `--force` can still run.
+ */
+export function mentionsAssetStorage(body: string, names: string[]): boolean {
+  const needles = names.map((n) => n.toLowerCase());
+  const hit = (text: string): boolean => {
+    const lower = text.toLowerCase();
+    return needles.some((n) => lower.includes(n));
+  };
+  if (hit(body)) return true;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  const walk = (value: unknown): boolean => {
+    if (typeof value === 'string') {
+      const decoded = tryDecodeBase64Text(value);
+      return decoded !== null && hit(decoded);
+    }
+    if (value !== null && typeof value === 'object') {
+      return Object.values(value as Record<string, unknown>).some(walk);
+    }
+    return false;
+  };
+  return walk(parsed);
+}
+
 /** Walk the whole state document: over-collecting only keeps more. */
 export function collectAssetReferences(
   stateDocument: unknown,

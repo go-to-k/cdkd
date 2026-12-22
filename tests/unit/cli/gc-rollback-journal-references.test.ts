@@ -78,23 +78,86 @@ describe('gc reads a pending rollback journal for asset references', () => {
   });
 
   it('refuses the run on a journal that is not valid JSON, without quoting it', async () => {
-    const secret = 'pw-do-not-print';
-    await expect(
-      scanReferencedAssets(
+    // V8's SyntaxError quotes a body this short whole, so a leak through the message, cause or
+    // debug log would carry it.
+    const secret = 'hunter2xyz';
+    expect(() => JSON.parse(secret)).toThrow(secret);
+    const debug = vi.fn();
+    const error = await scanReferencedAssets(
+      backend({
+        'cdkd/App/us-east-1/state.json': stateBody,
+        'cdkd/App/us-east-1/rollback-journal.json': secret,
+      }),
+      MARKER,
+      { ...(logger as object), debug } as never,
+      account
+    ).catch((e: unknown) => e as Error & { code?: string });
+    expect(error).toBeInstanceOf(Error);
+    expect((error as { code?: string }).code).toBe('GC_STATE_UNREADABLE');
+    expect((error as Error).message).toContain('rollback-journal.json');
+    expect((error as Error).message).not.toContain(secret);
+    expect(String((error as Error).cause ?? '')).not.toContain(secret);
+    expect(JSON.stringify(debug.mock.calls)).not.toContain(secret);
+  });
+
+  const stateNaming = (key: string) => stateBody.replace(NEW, key);
+
+  it('keeps the asset when a rollback finishes between reading the journal and the state', async () => {
+    const objects: Record<string, string> = {
+      'cdkd/App/us-east-1/state.json': stateNaming(NEW),
+      'cdkd/App/us-east-1/rollback-journal.json': journalBody,
+    };
+    let rolledBack = false;
+    const store = {
+      listRawKeys: vi.fn(async () => Object.keys(objects)),
+      getRawObject: vi.fn(async (key: string) => {
+        const body = objects[key] ?? null;
+        // The rollback lands right after whichever file gc reads first.
+        if (!rolledBack) {
+          rolledBack = true;
+          objects['cdkd/App/us-east-1/state.json'] = stateNaming(OLD);
+          delete objects['cdkd/App/us-east-1/rollback-journal.json'];
+        }
+        return body;
+      }),
+    };
+    const refs = await scanReferencedAssets(store, MARKER, logger, account);
+    expect(refs.s3Keys.has(OLD)).toBe(true);
+  });
+
+  it('keeps the asset when a deploy fails between reading the journal and the state', async () => {
+    const objects: Record<string, string> = {
+      'cdkd/App/us-east-1/state.json': stateNaming(OLD),
+    };
+    const store = {
+      listRawKeys: vi.fn(async () => Object.keys(objects)),
+      getRawObject: vi.fn(async (key: string) => {
+        if (key.endsWith('/state.json') && !('cdkd/App/us-east-1/rollback-journal.json' in objects)) {
+          objects['cdkd/App/us-east-1/state.json'] = stateNaming(NEW);
+          objects['cdkd/App/us-east-1/rollback-journal.json'] = journalBody;
+        }
+        return objects[key] ?? null;
+      }),
+    };
+    const refs = await scanReferencedAssets(store, MARKER, logger, account);
+    expect(refs.s3Keys.has(OLD)).toBe(true);
+  });
+
+  it('bootstrap --destroy sees a reference in base64 UserData or an upper-cased host', async () => {
+    const userData = Buffer.from(
+      `#!/bin/bash\naws s3 cp s3://${BUCKET}/${OLD} /tmp/x\n`,
+      'utf8'
+    ).toString('base64');
+    const upperHost = `https://${BUCKET.toUpperCase()}.S3.US-EAST-1.AMAZONAWS.COM/${OLD}`;
+    for (const value of [userData, upperHost]) {
+      const referencing = await scanStateReferences(
         backend({
-          'cdkd/App/us-east-1/state.json': stateBody,
-          'cdkd/App/us-east-1/rollback-journal.json': `{"x":"${secret}"`,
+          'cdkd/App/us-east-1/state.json': JSON.stringify({ resources: { R: { properties: { V: value } } } }),
         }),
-        MARKER,
-        logger,
-        account
-      )
-    ).rejects.toSatisfy(
-      (e: Error & { code?: string }) =>
-        e.code === 'GC_STATE_UNREADABLE' &&
-        e.message.includes('rollback-journal.json') &&
-        !e.message.includes(secret)
-    );
+        [BUCKET, MARKER.containerRepo]
+      );
+      expect(referencing).toEqual(['App (us-east-1)']);
+    }
   });
 
   it('does not read journals when the region has no asset storage', async () => {
