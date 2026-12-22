@@ -5,7 +5,10 @@ import type { PropertyChange } from '../types/state.js';
 
 export function isReplacementCeiling(pc: PropertyChange): boolean {
   return (
-    pc.requiresReplacement && (pc.inPlacePropagated === true || pc.replacementPropagated === true)
+    pc.requiresReplacement &&
+    (pc.inPlacePropagated === true ||
+      pc.replacementPropagated === true ||
+      pc.provisionalReplacement === true)
   );
 }
 

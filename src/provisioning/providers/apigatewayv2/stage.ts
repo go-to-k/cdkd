@@ -12,8 +12,9 @@ import {
   ProvisioningError,
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
-import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
+import { cdkdRemedy, deployReplaceCommand, proseQuoted } from '../../../utils/pasteable-command.js';
 import { markNotGone } from '../../not-gone.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import type {
@@ -373,6 +374,9 @@ export async function updateStage(
 
   try {
     await this.getClient().send(new UpdateStageCommand(input));
+    if (restoreFromAws) {
+      await resetRouteSettings.call(this, log, apiId, physicalId, properties, previousProperties);
+    }
     await this.applyStageRemovals(apiId, physicalId, accessLogRemoved, droppedRouteSettingKeys);
     await this.applyTagDiff(stageTagPath(apiId, physicalId), tagDiff);
     return { physicalId, wasReplaced: false };
@@ -391,4 +395,57 @@ export async function updateStage(
         )
     );
   }
+}
+
+/**
+ * UpdateStage keeps a route's omitted members. Run this only after it accepted the recorded
+ * settings, so that a refusal leaves no route without them.
+ */
+async function resetRouteSettings(
+  this: ApiGatewayV2Provider,
+  log: MaskedLogSinks,
+  apiId: string,
+  stageName: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>
+): Promise<void> {
+  const recorded = properties['RouteSettings'] as Record<string, RouteSettings>;
+  for (const routeKey of routeKeysWithDroppedMembers(
+    recorded,
+    previousProperties['RouteSettings']
+  )) {
+    throwIfDeadlineExpired();
+    await this.applyStageRemovals(apiId, stageName, false, [routeKey]);
+    // No deadline check before the resend: stopping here leaves the route without its settings.
+    try {
+      await this.getClient().send(
+        new UpdateStageCommand({
+          ApiId: apiId,
+          StageName: stageName,
+          RouteSettings: { [routeKey]: recorded[routeKey]! },
+        })
+      );
+    } catch (error) {
+      log.warn(
+        `Route "${routeKey}" of stage ${stageName} uses the stage's default settings until its ` +
+          `recorded ones are sent again. If this revert fails, run ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} again.`
+      );
+      throw error;
+    }
+  }
+}
+
+function routeKeysWithDroppedMembers(next: unknown, previous: unknown): string[] {
+  const settingsOf = (value: unknown): Record<string, unknown> =>
+    typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  const kept = settingsOf(next);
+  return Object.entries(settingsOf(previous)).flatMap(([routeKey, live]) => {
+    if (!Object.hasOwn(kept, routeKey)) return [];
+    const recorded = settingsOf(kept[routeKey]);
+    return Object.entries(settingsOf(live)).some(
+      ([member, value]) => value !== undefined && recorded[member] === undefined
+    )
+      ? [routeKey]
+      : [];
+  });
 }
