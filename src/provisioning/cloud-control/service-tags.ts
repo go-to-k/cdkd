@@ -139,7 +139,7 @@ export function desiredServiceTags(
     )
   ) {
     throw new ProvisioningError(
-      `Refusing to tag the ${input.noun}: cdkd holds only a masked or unresolved value for one of its Tags, so nothing was sent. Deploy again with the real value in the template.`,
+      `Refusing to tag the ${input.noun}: cdkd holds only a masked or unresolved value for one of its Tags, so nothing was changed. Deploy again with the real value in the template.`,
       resourceType,
       logicalId,
       physicalId

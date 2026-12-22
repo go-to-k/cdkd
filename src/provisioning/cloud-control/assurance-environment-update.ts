@@ -1,4 +1,5 @@
 /** Updates an environment through Assurance, once Cloud Control refused the model it reads back. */
+import { isDeepStrictEqual } from 'node:util';
 import { enclosingDeadlineSignal } from '../../deployment/resource-deadline.js';
 import {
   mentionsMask,
@@ -7,6 +8,7 @@ import {
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { parsePointer } from '../cc-patch-model.js';
+import { showsMeasuredRemovedShape } from '../cc-read-only-removal-proof.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import type { ServiceStepResult } from './omics-workflow-update.js';
 import type { TypeTagsInput } from './service-tag-types.js';
@@ -16,7 +18,6 @@ import {
   watchAttempts,
   type ServiceTagClient,
 } from './service-tags.js';
-import { showsDesired } from './unapplied-update.js';
 
 type Model = Record<string, unknown>;
 
@@ -26,20 +27,18 @@ interface Field {
   readonly input: string;
   /** What CloudFormation sends for a removal. Without it, it sends nothing and AWS keeps the value. */
   readonly cleared?: unknown;
-  /** The value the model shows once cleared, when it is not simply absent. */
-  readonly clearedModel?: unknown;
   /** The value in the shape of the call; undefined when it cannot hold every member. */
   readonly shape?: (value: unknown) => unknown;
 }
 
 /**
  * CloudFormation's own calls, read from CloudTrail on us-east-1. A successful update of
- * IdentityStore, of OrganizationalUnitIds and to `ORGANIZATION` was not measured: the account has
- * no organization and no Identity Center.
+ * IdentityStore, of OrganizationalUnitIds and to `ORGANIZATION`, their removals included, was not
+ * measured: the account has no organization and no Identity Center.
  */
 export const ENVIRONMENT_FIELDS: ReadonlyMap<string, Field> = new Map<string, Field>([
   ['Description', { input: 'description' }],
-  ['EnvironmentScope', { input: 'environmentScope', cleared: 'SINGLE_ACCOUNT', clearedModel: 'SINGLE_ACCOUNT' }], // prettier-ignore
+  ['EnvironmentScope', { input: 'environmentScope', cleared: 'SINGLE_ACCOUNT' }],
   ['IdentityStore', { input: 'identityStore', cleared: { disabled: true }, shape: identityStore }],
   ['KmsKeyArn', { input: 'kmsKeyArn', cleared: '' }],
   ['OperatorRole', { input: 'operatorRole' }],
@@ -99,13 +98,25 @@ function holdsNothing(value: unknown): boolean {
   return typeof value === 'object' && Object.keys(value).length === 0;
 }
 
+/** Exact, as every value is an identifier or free text; the lists have no order. */
+function sameValue(sent: unknown, live: unknown): boolean {
+  if (Array.isArray(sent) && Array.isArray(live)) {
+    return isDeepStrictEqual([...sent].sort(), [...live].sort());
+  }
+  if (typeof sent === 'object' && sent !== null && typeof live === 'object' && live !== null) {
+    return Object.entries(sent)
+      .filter(([name]) => !IDENTITY_STORE_READ_ONLY.has(name))
+      .every(([name, value]) => (live as Model)[name] === value);
+  }
+  return sent === live;
+}
+
 function shown(name: string, desired: unknown, live: unknown): boolean {
   if (holdsNothing(live)) return holdsNothing(desired);
   if (desired === undefined || desired === null) {
-    const cleared = ENVIRONMENT_FIELDS.get(name)?.clearedModel;
-    return cleared !== undefined && live === cleared;
+    return showsMeasuredRemovedShape(ENVIRONMENT_TYPE, name, live);
   }
-  return showsDesired(desired, live);
+  return sameValue(desired, live);
 }
 
 /** Undefined leaves Cloud Control's refusal as it is. Nothing was applied before this. */
@@ -125,7 +136,7 @@ export async function applyEnvironmentUpdate(
   );
   if (masked.length > 0) {
     return fail(
-      `Refusing to update ${logicalId}: cdkd holds only a masked or unresolved value for ${masked.join(', ')}, so nothing was sent. Deploy again with the real value in the template.`
+      `Refusing to update ${logicalId}: cdkd holds only a masked or unresolved value for ${masked.join(', ')}, so nothing was changed. Deploy again with the real value in the template.`
     );
   }
   if (!region || !physicalId.startsWith('arn:')) {

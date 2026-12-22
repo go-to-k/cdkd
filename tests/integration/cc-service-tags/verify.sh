@@ -208,10 +208,17 @@ for id in Environment Endpoint; do
     Environment) TYPE="${ENVIRONMENT_TYPE}" CAUSE='' OLD=probe NEW=changed ;;
     Endpoint) TYPE="${ENDPOINT_TYPE}" CAUSE='required key [CertificateAuthority] not found' OLD=REQUIRED NEW=NOT_REQUIRED ;;
   esac
-  if out="$(CDKD_TEST_UPDATE="mixed-${id}" deploy --no-rollback 2>&1)"; then
+  if out="$(CDKD_TEST_UPDATE="mixed-${id}" deploy --no-rollback --verbose 2>&1)"; then
     [ "${id}" != Endpoint ] || echo "NOTICE: Cloud Control applied the update of ${id}; review neverUpdates of ${TYPE} in service-tag-types.ts"
     assert_held "${id}" "${NEW}" "mixed-${id}"
     state "${id}" | jq -e '(.unsettledProperties // []) == []' >/dev/null || fail "${id} was left unsettled"
+    if [ "${id}" = Environment ]; then
+      through="Environment: Cloud Control refused its own read model; updated through the service's API"
+      case "${PREFIX}" in
+        [0-9]*) grep -qF "${through}" <<<"${out}" || fail "Cloud Control now accepts the prefix ${PREFIX}" ;;
+        *) ! grep -qF "${through}" <<<"${out}" || fail "Cloud Control refused the prefix ${PREFIX}" ;;
+      esac
+    fi
     CDKD_TEST_UPDATE=after deploy
   else
     [ "${id}" = Endpoint ] || fail "the update of ${id} failed: ${out}"

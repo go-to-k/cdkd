@@ -246,7 +246,7 @@ describe('every property of an environment Cloud Control refuses to update (#890
   it('records a kept removal as the other kept rows are, so a later re-add does not wait', () => {
     const record = (resourceType: string, properties: Bag) =>
       ({ physicalId: ARN, resourceType, properties }) as ResourceState;
-    const names = { Description: 'x', OperatorRole: ROLE, Regions: ['a'] };
+    const names = { Description: 'x', EnvironmentScope: 'SINGLE_ACCOUNT', OperatorRole: ROLE, Regions: ['a'] };
     for (const type of [ENVIRONMENT_TYPE, 'AWS::AppIntegrations::DataIntegration']) {
       const target = record(type, {});
       const before = type === ENVIRONMENT_TYPE ? names : { Description: 'x' };
@@ -275,8 +275,26 @@ describe('an update the call cannot carry (#8908)', () => {
     expect(markUnsettled).not.toHaveBeenCalled();
   });
 
+  it.each<[string, Error]>([
+    ['another refusal of the model', Object.assign(new Error('Model validation failed (#/Description: maxLength)'), { name: 'ValidationException' })],
+    ['a missing permission', Object.assign(new Error('not authorized: cloudformation:UpdateResource'), { name: 'AccessDeniedException' })],
+  ])('leaves %s to Cloud Control', async (_, error) => {
+    const answer = cc.getMockImplementation()!;
+    cc.mockImplementation((command: Command) =>
+      command.constructor.name === 'UpdateResourceCommand' ? Promise.reject(error) : answer(command)
+    );
+    await expect(update({ Description: 'new' }, { Description: 'old' })).rejects.toThrow(error.message);
+    expect(assurance).not.toHaveBeenCalled();
+  });
+
+  it('refuses an identifier that is not an ARN', async () => {
+    const failed = provider.update('R', 'name', ENVIRONMENT_TYPE, { Description: 'new' }, {});
+    await expect(failed).rejects.toThrow('Cannot identify the environment');
+    expect(assurance).not.toHaveBeenCalled();
+  });
+
   it.each(['***', 'for ***', '{{resolve:secretsmanager:s:SecretString}}'])(
-    'refuses the value %s before any call',
+    'refuses the value %s before any call to Assurance',
     async (value) => {
       const markUnsettled = vi.fn();
       const failed = update({ Description: value, Tags: tag('2') }, { Tags: tag('1') }, { markUnsettled });
@@ -286,18 +304,25 @@ describe('an update the call cannot carry (#8908)', () => {
     }
   );
 
-  it.each<[string, Bag]>([
-    ['alone', {}],
-    ['beside another property', { Description: 'new' }],
-  ])('sends no masked tag value %s, but leaves an unchanged one alone', async (_, extra) => {
+  it.each<[string, Bag, string]>([
+    ['alone', {}, '***'],
+    ['alone', {}, '{{resolve:secretsmanager:s:SecretString}}'],
+    ['beside another property', { Description: 'new' }, '***'],
+  ])('sends no masked tag value %s, but leaves an unchanged one alone', async (_, extra, Value) => {
     model['Tags'] = tag('1');
-    const masked = [{ Key: 'Q', Value: '***' }];
+    const masked = [{ Key: 'Q', Value }];
     await expect(update({ ...extra, Tags: masked }, { Tags: tag('1') })).rejects.toThrow(
       'only a masked or unresolved value for one of its Tags'
     );
     expect(assurance).not.toHaveBeenCalled();
     await update({ ...extra, Tags: [...masked, ...tag('2')] }, { Tags: [...masked, ...tag('1')] });
     expect(sent().at(-1)).toEqual(['TagResource', { resourceArn: ARN, tags: [{ key: 'P', value: '2' }] }]);
+    // Unsettled tags are all sent again, the unchanged ones too.
+    assurance.mockClear();
+    const unsettledProperties = new Set(['Tags']);
+    const failed = update({ ...extra, Tags: masked }, { Tags: masked }, { unsettledProperties });
+    await expect(failed).rejects.toThrow('only a masked or unresolved value for one of its Tags');
+    expect(assurance).not.toHaveBeenCalled();
   });
 
   it('refuses tags AWS cannot take before it changes the other property', async () => {
@@ -388,9 +413,42 @@ describe('a failed update of both, and its rollback on the same environment (#89
     expect(result.leftUnsettled).toEqual(['Description', 'Regions']);
     expect(result.effectiveProperties).toMatchObject({ Description: 'old' });
     expect(result.effectiveProperties?.['Regions']).toBeUndefined();
-    await expect(
-      update({ ...old, Description: 'new' }, old, { replayingState: true })
-    ).rejects.toThrow("did not confirm the environment's new Description");
+    for (const context of [{ replayingState: true }, { desiredFromAwsReadback: true }]) {
+      await expect(update({ ...old, Description: 'new' }, old, context as Context)).rejects.toThrow(
+        "did not confirm the environment's new Description"
+      );
+    }
+  });
+
+  it.each<[string, unknown, unknown, unknown]>([
+    ['Description', 'prod', 'Prod', 'prod'],
+    ['KmsKeyArn', KEY, undefined, KEY],
+    ['OrganizationalUnitIds', ['ou-1'], undefined, ['ou-1']],
+    ['EnvironmentScope', 'ORGANIZATION', undefined, 'ORGANIZATION'],
+    ['IdentityStore', undefined, STORE, { InstanceArn: STORE.InstanceArn }],
+    ['Regions', ['a'], ['a', 'b'], ['a']],
+  ])('does not take an old %s for the new one', async (name, before, after, shows) => {
+    stale = { ...model, [name]: shows };
+    const result = await update({ [name]: after }, { [name]: before });
+    expect(result.leftUnsettled).toEqual([name]);
+  });
+
+  it.each([
+    ['a deploy that drops it', {}],
+    ['a rollback with no snapshot', { replayingState: true }],
+  ])('confirms the scope AWS returns to, in %s', async (_, context) => {
+    model['EnvironmentScope'] = 'SINGLE_ACCOUNT';
+    vi.useFakeTimers({ toFake: ['Date'] });
+    provider.sleep = (ms) => {
+      vi.setSystemTime(Date.now() + ms);
+      return Promise.resolve();
+    };
+    const result = await update({}, { EnvironmentScope: 'SINGLE_ACCOUNT' }, {
+      ...context,
+      unsettledProperties: new Set(['EnvironmentScope']),
+    });
+    expect(result.leftUnsettled).toBeUndefined();
+    expect(kinds()).toEqual(['UpdateEnvironment']);
   });
 
   it('names both when neither the property nor the tag shows yet', async () => {
