@@ -223,8 +223,7 @@ export async function purgeLockVersions(
       if (path === 'reap') this.logger.warn(message);
       else this.logger.debug(message);
     } catch {
-      // Deliberately empty: the message is the least important thing on a path whose whole
-      // contract is not t
+      // A failed log line must not throw out of the purge.
     }
   };
   try {

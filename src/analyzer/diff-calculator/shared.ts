@@ -541,8 +541,8 @@ function maskedJsonForLog(value: unknown, mask: MaskerFn): string {
 }
 
 /**
- * State holds old `NoEcho` values in the clear and only current ones are needles: if the new side
- * masks, withhold the old too.
+ * An older state record can hold a previous `NoEcho` value in the clear, and only current values are
+ * needles: if the new side masks, withhold the old too.
  */
 export function replacementSidesForLog(
   oldValue: unknown,

@@ -101,6 +101,10 @@ export interface DeployEngineOptions {
 
   replace?: boolean;
 
+  /**
+   * Exempt replacements: "Three exemptions apply to this trigger specifically" in
+   * docs/cli-deploy-safety.md.
+   */
   forceStatefulRecreation?: boolean;
 
   strictGetAtt?: boolean;

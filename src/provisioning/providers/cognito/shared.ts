@@ -216,8 +216,8 @@ export const STANDARD_USER_POOL_ATTRIBUTES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * UpdateUserPool cannot change these; CloudFormation refuses the change although its schema lists
- * no create-only paths.
+ * UpdateUserPool cannot change these, and the CloudFormation schema lists no create-only paths, so
+ * a change reaches the update path instead of a replacement.
  */
 export function createTimeOnlyChanges(
   properties: Record<string, unknown>,

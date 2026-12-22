@@ -50,10 +50,7 @@ export const CONTENT_COMPARED_DELETE_TYPES: ReadonlySet<string> = new Set([
   'AWS::SNS::TopicPolicy',
 ]);
 
-/**
- * `arn:cdkd-local:…:nested-stack/<parent>/<logicalId>`, whose delete acts on
- * the child stack's own state record.
- */
+/** Synthetic physical ids: the delete acts on the child stack's own state record. */
 export const CDKD_NAMESPACE_ID_TYPES: ReadonlySet<string> = new Set(['AWS::CloudFormation::Stack']);
 
 export function orphanDeleteNeedsIdentity(resourceType: string): boolean {

@@ -15,8 +15,8 @@ export interface WarmThroughputCoercion {
 }
 
 /**
- * Number() accepts hex, exponent etc. that CloudFormation rejects: use for guards only; forwarders
- * to AWS must use toCfnInteger or coerceCfnInteger.
+ * Number() accepts hex, exponent etc. and CloudFormation does not: use for guards only;
+ * forwarders to AWS must use toCfnInteger or coerceCfnInteger.
  */
 export function toFiniteNumber(value: unknown): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;

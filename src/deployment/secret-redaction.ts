@@ -1,6 +1,6 @@
 /**
  * Resolved secret plaintext must never be persisted or printed. Import from this barrel only,
- * never from secret-redaction.
+ * never from a file under secret-redaction/.
  */
 export {
   type RecordedSecretValues,

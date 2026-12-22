@@ -2517,15 +2517,15 @@ describe('claims this lane corrected stay corrected TREE-WIDE', () => {
    * `tests/integration/s3-versions.sh`, whose quotation carries `issue #2107`
    * FIVE lines below the marker.
    */
-  // MEASURED over the corpus: three silenced quotations, whose nearest citation
-  // sits at offset 0, -5 and +5. So 5 covers the tree today and 6 carries ONE
+  // MEASURED over the corpus: the silenced quotation's nearest citation sits
+  // at offset +5. So 5 covers the tree today and 6 carries ONE
   // line of deliberate slack, because a paragraph reflow that pushes a citation
   // one line further should not red a legitimate quotation. The 5 is the
   // measurement and the 6 is the choice -- widen it only when a real quotation
   // needs it, never to silence a fresh hit. To re-derive the 5 rather than
   // argue it: lower this constant until the suite reds and take the last green
-  // value. Measured that way, 5 is green and 4 reds BOTH signals -- two live
-  // residuals, and the silenced count below at 1 instead of 3.
+  // value. Measured that way, 5 is green and 4 reds BOTH signals -- a live
+  // residual, and the silenced count below at 0 instead of 1.
   const CITATION_WINDOW = 6;
   const isRetiredQuotation = (lines: readonly string[], i: number): boolean => {
     if (!RETIREMENT_MARKER.test(lines[i]!)) return false;
@@ -2552,7 +2552,7 @@ describe('claims this lane corrected stay corrected TREE-WIDE', () => {
       `the retired-quotation escape now covers ${silenced.length} line(s):\n  ${silenced.join('\n  ')}\n` +
         'If that is intended, raise the literal here in the same commit and say why. ' +
         'If it is not, the new line is silencing a live claim.'
-    ).toBe(3);
+    ).toBe(1);
   });
 
   it.each(FALSIFIED_CLAIMS.map((c) => [c.re.source, c] as const))(

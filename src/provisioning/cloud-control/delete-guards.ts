@@ -170,8 +170,8 @@ export function sdkDeleteFamilyOf(resourceType: string): SdkDeleteFamily | undef
 }
 
 /**
- * RDS CC delete always takes a final snapshot, even under Delete policy, so these go to the SDK
- * provider.
+ * Cloud Control deletes of these RDS / Neptune types take a final snapshot even under a Delete
+ * policy, so they go to the SDK provider.
  */
 export function deletesThroughSdkProvider(
   resourceType: string,

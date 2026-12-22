@@ -551,7 +551,8 @@ export function parseObjectLockConfiguration(
         if (eventHold === undefined) {
           return undefined;
         }
-        // S3 accepts an empty DefaultEventHold and drops the hold; CloudFormation refuses it.
+        // S3 accepts an empty DefaultEventHold and drops the hold; CloudFormation's request is
+        // refused (MalformedXML).
         refuseEmptyStruct(
           'ObjectLockConfiguration.Rule.DefaultRetention.DefaultEventHold',
           eventHold,

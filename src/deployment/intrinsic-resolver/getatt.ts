@@ -277,11 +277,6 @@ export async function resolveGetAtt(
       );
       // `sourceKey` comes from the RAW GetAtt argument, as the persist path derives it. Resolve in
       // the child's region: secret names are regional.
-      // `arn:cdkd-local:<childRegion>:...` physicalId `NestedStackProvider`
-      // recorded — a secret NAME is regional, so the consumer's own region
-      // can answer with a different secret. `undefined` (an unparseable or
-      // hand-edited id) falls back to this resolver, which is the pre-fix
-      // region and still strictly better than shipping the token.
       if (reresolvesNestedReference) {
         const childRegion = nestedStackChildRegionFromLocalArn(resource.physicalId);
         const nestedOrigin = `nested stack ${logicalId} ${displayLeaf(resolver, attributeName, context)}`;
@@ -359,13 +354,8 @@ export async function resolveGetAtt(
     }
   }
 
-  // the SYNTHETIC `arn:cdkd-local:<region>:<account>:nested-stack/<parent>/<id>`,
-  // which starts with `arn:`. So the #1103 guard PASSES and a free-text
-  // property (an SSM value, a tag, an env var) accepts that bogus
-  // `cdkd-local` partition with a green deploy. Suffix matching cannot see
-  // this -- measured -- because the value is ARN-shaped for an `*Arn`
-  // attribute and the attribute here is usually not `*Arn` at all; the type
-  // plus the `Outputs.` prefix is what identifies it.
+  // The fallback would be the synthetic `arn:cdkd-local:...` id, which passes the ARN-shape guard:
+  // refuse by type and `Outputs.` prefix.
   if (
     resource.resourceType === NESTED_STACK_RESOURCE_TYPE &&
     attributeName.startsWith(NESTED_STACK_OUTPUT_ATTRIBUTE_PREFIX)

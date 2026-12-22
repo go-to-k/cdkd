@@ -75,14 +75,14 @@ export interface DeleteContext extends SecretMaskingContext {
   noEchoReresolver?: TemplateNoEchoReresolver | undefined;
 
   /**
-   * Set only by `destroy-runner.ts`: on a deploy, advising `cdkd state orphan <stack>` would drop
-   * live resources' records.
+   * Whole-stack destroy only: an unconfirmable delete then keeps its record, while a deploy warns
+   * and drops it. Never set it on a deploy.
    */
   stackDestroy?: boolean | undefined;
 
   /**
-   * A superseded copy that cannot be deleted is dropped from state, so warnings must not promise a
-   * kept record or retry.
+   * A skipped (unconfirmed) delete of a superseded copy drops its record, so a skip warning must
+   * not promise a kept record or retry; a failed delete keeps it.
    */
   supersededCopy?: boolean | undefined;
 

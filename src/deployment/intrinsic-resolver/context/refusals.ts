@@ -3,11 +3,6 @@ import { dynamicReferenceTokens, errorCauseChain } from '../../secret-redaction.
 
 export const NESTED_STACK_RESOURCE_TYPE = 'AWS::CloudFormation::Stack';
 export const NESTED_STACK_OUTPUT_ATTRIBUTE_PREFIX = 'Outputs.';
-/**
- * `arn:cdkd-local:<childRegion>:<accountId>:nested-stack/<parent>/<logicalId>` —
- * the synthesized physicalId `NestedStackProvider.synthesizeArn` records on the
- * parent's `AWS::CloudFormation::Stack` row.
- */
 export const NESTED_STACK_LOCAL_ARN = /^arn:cdkd-local:([a-z0-9-]+):[^:]*:nested-stack\//i;
 
 export function nestedStackChildRegionFromLocalArn(

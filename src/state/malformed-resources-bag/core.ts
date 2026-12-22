@@ -42,9 +42,10 @@ export function safeIdentifier(value: string, maxCodePoints: number): string {
   return truncated ? `${text}...` : text;
 }
 
-/** Stack names need the wider cap: nested `Parent~Child~...` names exceed the region's 128. */
-
-/** Enough for read-only commands; one that writes must also require the result to equal the input. */
+/**
+ * Nested `Parent~Child~...` names exceed the region's 128. A command that writes must also require
+ * the result to equal the input.
+ */
 export function safeStackName(value: string): string {
   return safeIdentifier(value, STACK_REF_MAX_CODE_POINTS);
 }

@@ -85,8 +85,8 @@ export async function provisionDelete(
     );
     delete stateResources[logicalId];
     await noteRetainedResource(resourceType, logicalId);
-    // Legacy stacks must not write new retain records: one ends the generated-name guard's history
-    // fallback.
+    // A stack without an instance id records only what a later create re-adopts: a wider record
+    // would end the generated-name guard's history fallback.
     const recorded =
       getCurrentStackInstanceId() !== undefined
         ? keptForRetainedRecord(currentResource)

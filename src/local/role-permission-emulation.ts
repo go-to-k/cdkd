@@ -5,8 +5,6 @@ import { getLogger } from '../utils/logger.js';
 import { parseIamRoleArn, sendableAssumeRoleCommand } from '../utils/role-arn.js';
 import { mixedModeEmulatorOverride } from './local-aws-wiring.js';
 
-/** NONE */
-
 export interface EmulatedRoleCredentials {
   accessKeyId: string;
   secretAccessKey: string;

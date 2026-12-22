@@ -16,7 +16,10 @@ export function isUserTagKey(key: string): boolean {
 const RUNTIME_TAGS_WHAT =
   'a map of tag keys to scalar values or a list of tags with a non-empty string Key and a scalar Value';
 
-/** Refuse reserved `aws:` tag keys rather than drop them: CloudFormation refuses such a template. */
+/**
+ * Refuse reserved `aws:` tag keys: AWS rejects setting one, so dropping it would deploy a template
+ * CloudFormation refuses.
+ */
 export function desiredRuntimeTags(
   raw: unknown,
   resourceType: string,

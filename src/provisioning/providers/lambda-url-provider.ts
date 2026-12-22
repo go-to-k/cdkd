@@ -122,7 +122,7 @@ export class LambdaUrlProvider implements ResourceProvider {
     }
 
     // Never default a blank AuthType to 'NONE' (a PUBLIC URL). Only a state replay may default an
-    // absent one, with a warning.
+    // absent or malformed one, with a warning.
     if (context?.replayingState !== true && properties['AuthType'] === undefined) {
       // cfn-verdict: lambda-url-auth-type (dated in scripts/cfn-verdicts.ts, #8006)
       throw new ProvisioningError(

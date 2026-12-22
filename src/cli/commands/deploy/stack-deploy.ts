@@ -463,9 +463,7 @@ export async function deployStackInScope(
     if (options.dryRun) {
       logger.info(`\n${green('✓')} ${bold('Dry run completed')} - no actual changes made`);
     } else if (stackUnaddressed > 0) {
-      // Printed even under --allow-unaddressed: that flag suppresses the
-      // exit code, not the finding. A run whose operator opted out still
-      // has to be able to see, in its own log, that something survived.
+      // Printed even under --allow-unaddressed: that flag suppresses the exit code, not the finding.
       logger.warn(
         `\n⚠ ${bold(
           `Stack ${deployResult.stackName} deployed, but ${stackUnaddressed} ` +

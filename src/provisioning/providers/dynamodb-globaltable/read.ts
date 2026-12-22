@@ -598,7 +598,8 @@ export async function readCurrentState(
           Enabled: true,
         };
       } else if (ttlStatus === 'DISABLED') {
-        // Disabled TTL is omitted: CFn rejects the block without an AttributeName.
+        // Disabled TTL is omitted: CFn rejects TimeToLiveSpecification without an
+        // AttributeName.
       }
     } catch (ttlErr) {
       if (strictFor('TimeToLiveSpecification') || !(ttlErr instanceof ResourceNotFoundException))

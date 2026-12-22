@@ -20,7 +20,7 @@ export interface ReplacementEvidence {
   readonly kind: ReplacementEvidenceKind;
   readonly refs: readonly number[];
   /**
-   * CloudFormation fails this replacement while the name is kept, losing no data; the refusal says
+   * While the name is kept, CloudFormation's replacement fails and loses no data; the refusal says
    * so.
    */
   readonly cfnKeepsName?: string;

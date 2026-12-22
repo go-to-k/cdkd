@@ -165,8 +165,8 @@ export async function pointInTimeRestoreEngine(
       return response.DBInstances?.[0];
     });
     if (instance === undefined) {
-      // Retained backups of a deleted instance are a valid restore source, but CloudFormation's
-      // engine lookup fails here too.
+      // Retained backups of a deleted instance are a valid restore source, but the CloudFormation
+      // handler reads the engine only from a live instance.
       return refuseNotFound(
         'SourceDbiResourceId',
         resourceId,

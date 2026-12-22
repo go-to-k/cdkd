@@ -14,11 +14,6 @@ function diffReplaces(change: ResourceChange | undefined, record: ResourceState)
   return updateReplacesForCertain(change, record.resourceType);
 }
 
-/**
- * wins (more informative). Empty allow-set:
- * `--allow-unsupported-properties` is a deploy-only flag, so diff
- * renders every actionable drop as an auto-route hint.
- */
 export function collectCcApiRoutes(
   template: CloudFormationTemplate,
   state: StackState,

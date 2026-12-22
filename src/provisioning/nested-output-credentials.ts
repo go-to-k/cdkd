@@ -6,10 +6,8 @@ export const EMBEDDED_CREDENTIAL_FLOOR = 16;
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 const OUTPUT_PREFIX = 'Outputs.';
 /**
- * Copy of the resolver's NESTED_STACK_LOCAL_ARN; keep in sync.
- * A nested row's `arn:cdkd-local:<region>:...` physical id; the same pattern
- * as the resolver's `NESTED_STACK_LOCAL_ARN`, copied: this module stays free
- * of the resolver graph.
+ * Copy of the resolver's `NESTED_STACK_LOCAL_ARN`; keep in sync. This module stays free of the
+ * resolver graph.
  */
 const LOCAL_ARN_REGION = /^arn:cdkd-local:([a-z0-9-]+):[^:]*:nested-stack\//i;
 
@@ -146,11 +144,7 @@ export function judgedOutputLeavesOf(
   return leaves;
 }
 
-/**
- * Mutates `state`; the caller must never save it.
- * row's child region is read off its `arn:cdkd-local:<region>:...` id, else
- * the parent's.
- */
+/** Mutates `state`; the caller must never save it. */
 export async function markUnjudgedNestedCredentialOutputs(
   state: unknown,
   parentStackName: string,
