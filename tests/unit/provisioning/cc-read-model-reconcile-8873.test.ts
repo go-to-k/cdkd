@@ -356,10 +356,23 @@ describe('measured rows act on the first send', () => {
     }
   );
 
+  it('reports the refusal, not an unsent update, when the model is lost after a send', async () => {
+    const owner = {};
+    const refused = validation('Taints cannot be removed');
+    const args = { type: NODES, patch: [upgrade], owner };
+    await drive({ ...args, live: nodes, errors: [refused] });
+    const again = await drive({ ...args, live: undefined });
+    expect(again.sent).toEqual([]);
+    expect(again.outcome).toBe(refused);
+  });
+
   it('sends nothing when the model a row needs cannot be read, and the rest as it is', async () => {
     const blind = await drive({ type: NODES, live: undefined, patch: [upgrade] });
     expect(blind.sent).toEqual([]);
     expect((blind.outcome as Error).message).toContain('nothing was sent');
+    const release: JsonPatchOp = { op: 'add', path: '/ReleaseVersion', value: '1.36.7-20261216' };
+    const whole = await drive({ type: NODES, live: undefined, patch: [upgrade, release] });
+    expect(whole.sent).toEqual([[upgrade, release]]);
     const other = await drive({ type: NODES, live: undefined, patch: [DESCRIBE] });
     expect(other.sent).toEqual([[DESCRIBE]]);
     const TWIN = 'AWS::IoTTwinMaker::ComponentType';

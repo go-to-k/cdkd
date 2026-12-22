@@ -147,7 +147,7 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         'VPC endpoint to network interface: "The request must contain exactly one of gatewayId, ..."; with the read-back GatewayId removed the route moves',
-      needsModel: ({ patch }) => touches(patch, 'VpcEndpointId'),
+      needsModel: ({ patch }) => touches(patch, 'VpcEndpointId') && !reaches(patch, ['GatewayId']),
       apply: routeTargetAlias(),
     },
   ],
@@ -156,7 +156,7 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         'Version changed or removed: "Requested release version 1.35.11-20261216 is not valid for kubernetes version 1.36"; without the read-back ReleaseVersion EKS moves both',
-      needsModel: ({ patch }) => touches(patch, 'Version'),
+      needsModel: ({ patch }) => touches(patch, 'Version') && !reaches(patch, ['ReleaseVersion']),
       apply: derivedFrom('Version', ['ReleaseVersion']),
     },
   ],

@@ -28,6 +28,8 @@ interface Learned {
   rowNames: Set<string>;
   /** The first refusal answered since the last accepted send. */
   first?: string | undefined;
+  /** What the last send failed with, while none has been accepted since. */
+  failed?: { readonly error: unknown } | undefined;
 }
 
 const learnedBy = new WeakMap<object, Learned>();
@@ -80,6 +82,7 @@ export function readModelReconcilingSend<T>(args: {
     }
     if (live === undefined) {
       if (!ccReadModelRowNeedsModel(resourceType, patch, desired, previous)) return [...patch];
+      if (learned.failed !== undefined) throw learned.failed.error;
       throw refusedBeforeSend(
         new Error(
           safeMsg`cdkd could not read the current ${resourceType} from Cloud Control, and this ` +
@@ -128,8 +131,10 @@ export function readModelReconcilingSend<T>(args: {
       try {
         const result = await send(out);
         learned.first = undefined;
+        learned.failed = undefined;
         return result;
       } catch (error) {
+        learned.failed = { error };
         if (!learnFrom(error)) return propagate(error);
         const next = await corrected(patch).catch(() => out);
         if (JSON.stringify(next) === JSON.stringify(out)) return propagate(error);
