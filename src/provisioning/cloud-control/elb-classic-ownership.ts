@@ -27,7 +27,8 @@ function spelled(value: unknown): string {
 export function classicElbListenersShown(
   desired: Bag,
   live: unknown,
-  managedBefore: ReadonlySet<string> = new Set()
+  managedBefore: ReadonlySet<string> = new Set(),
+  attachedPorts?: ReadonlyMap<string, ReadonlySet<string>>
 ): boolean {
   const byPort = (list: unknown): Map<string, Bag> | undefined => {
     const out = new Map<string, Bag>();
@@ -53,7 +54,8 @@ export function classicElbListenersShown(
     const names = new Set(arrayOf(shown['PolicyNames']).filter((n) => typeof n === 'string'));
     for (const name of expected.get(port) ?? []) if (!names.has(name)) return false;
     for (const name of names) {
-      if (managed.has(name) && !(expected.get(port)?.has(name) ?? false)) return false;
+      if (ownedAt(managed, attachedPorts, name, port) && !(expected.get(port)?.has(name) ?? false))
+        return false;
     }
   }
   return true;
@@ -93,35 +95,39 @@ export function ownedForwardSide(
 }
 
 /**
- * Policies a failed update did not create but attached through `LoadBalancerPorts` / `InstancePorts`
- * where the pre-deploy read showed them on no listener: ownership of those attachments only.
+ * Listener ports, by policy, where a failed update attached a policy it did not create through
+ * `LoadBalancerPorts` and the pre-deploy read showed it absent; the read model shows no backend ones.
  */
-export function attachedOnlyNames(
+export function attachedOnlyPorts(
   forward: Bag,
   recorded: Bag,
   observedBefore: Bag | undefined
-): Set<string> {
-  const out = new Set<string>();
+): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
   if (observedBefore === undefined) return out;
   const before = managedNames(recorded);
   const held = managedNames(observedBefore);
-  const attached = new Set(
-    [...listenerPolicyNames(observedBefore).values()].flatMap((names) => [...names])
-  );
+  const shown = listenerPolicyNames(observedBefore);
   for (const policy of arrayOf(forward['Policies'])) {
     const name = policyName(policy);
-    if (name === undefined || before.has(name) || !held.has(name) || attached.has(name)) continue;
-    const ports = ['LoadBalancerPorts', 'InstancePorts'].flatMap((key) =>
-      isObject(policy) ? arrayOf(policy[key]) : []
-    );
-    if (ports.length > 0) out.add(name);
+    if (name === undefined || before.has(name) || !held.has(name) || !isObject(policy)) continue;
+    for (const value of arrayOf(policy['LoadBalancerPorts'])) {
+      const port = portKey(value);
+      if (port === undefined || (shown.get(port)?.has(name) ?? false)) continue;
+      const ports = out.get(name) ?? new Set<string>();
+      ports.add(port);
+      out.set(name, ports);
+    }
   }
   return out;
 }
 
-/** A side naming only attachments, for the readers that take managed names from every side. */
-export function attachmentSide(names: ReadonlySet<string> | undefined): Bag[] {
-  return names === undefined || names.size === 0
-    ? []
-    : [{ Listeners: [{ PolicyNames: [...names] }] }];
+/** Whether `name` at listener `port` is managed: by name, or as an attachment the failed update made there. */
+function ownedAt(
+  managed: ReadonlySet<string>,
+  ports: ReadonlyMap<string, ReadonlySet<string>> | undefined,
+  name: string,
+  port: string
+): boolean {
+  return managed.has(name) || (ports?.get(name)?.has(port) ?? false);
 }

@@ -97,8 +97,8 @@ export interface UpdateContext extends SecretMaskingContext {
   /** Read only member keys from this; never write it into a record (it may hold secret plaintext). */
   unsettledForwardValues?: Readonly<Record<string, unknown>> | undefined;
 
-  /** Classic ELB: policies a failed update attached but did not create (attachment, not deletion, ownership). */
-  classicElbAttachedNames?: ReadonlySet<string> | undefined;
+  /** Classic ELB: listener ports, by policy, a failed update attached a policy it did not create to. */
+  classicElbAttachedPorts?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
 
   currentRecordObservedProperties?: Readonly<Record<string, unknown>> | undefined;
 

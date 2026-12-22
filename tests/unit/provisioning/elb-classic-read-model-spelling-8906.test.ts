@@ -246,7 +246,7 @@ describe('CloudControlProvider.update reverting an unsettled Policies over its r
   });
 
   it('detaches an attachment the failed update made to an existing policy before the revert', async () => {
-    const detached = async (attached?: Set<string>) => {
+    const detached = async (attached?: Map<string, Set<string>>) => {
       const sent: unknown[] = [];
       vi.spyOn(ElasticLoadBalancingClient.prototype, 'send').mockImplementation(
         async (command: { constructor: { name: string }; input?: unknown }) => {
@@ -269,12 +269,12 @@ describe('CloudControlProvider.update reverting an unsettled Policies over its r
       await provider()
         .update('Lb', LB, T, V1, previous, {
           ...context,
-          ...(attached !== undefined && { classicElbAttachedNames: attached }),
+          ...(attached !== undefined && { classicElbAttachedPorts: attached }),
         })
         .catch(() => undefined);
       return sent;
     };
-    expect(await detached(new Set(['x']))).toContainEqual(
+    expect(await detached(new Map([['x', new Set(['80'])]]))).toContainEqual(
       expect.objectContaining({ LoadBalancerPort: 80, PolicyNames: ['st'] })
     );
     expect(await detached()).toEqual([]);
@@ -309,7 +309,11 @@ describe('the late-apply settle confirms Listeners in the read model spelling', 
       },
     ],
   });
-  function run(names: string[], forward?: Record<string, unknown>, attached?: Set<string>) {
+  function run(
+    names: string[],
+    forward?: Record<string, unknown>,
+    attached?: Map<string, Set<string>>
+  ) {
     let clock = 0;
     return {
       logicalId: 'Lb',
@@ -320,7 +324,7 @@ describe('the late-apply settle confirms Listeners in the read model spelling', 
         replayingState: true,
         unsettledProperties: new Set(['Listeners']),
         ...(forward !== undefined && { unsettledForwardValues: forward }),
-        ...(attached !== undefined && { classicElbAttachedNames: attached }),
+        ...(attached !== undefined && { classicElbAttachedPorts: attached }),
       },
       first: { physicalId: LB, wasReplaced: false },
       read: async () => structuredClone(model(names)),
@@ -348,8 +352,11 @@ describe('the late-apply settle confirms Listeners in the read model spelling', 
   });
 
   it('a listener still holding an attachment the failed update made to an existing policy fails', async () => {
-    const r = run([DEFAULT_SSL, 'oob'], undefined, new Set(['oob']));
+    const r = run([DEFAULT_SSL, 'oob'], undefined, new Map([['oob', new Set(['443'])]]));
     await expect(confirmLateApplyRevert(r)).rejects.toThrow(/Failed to restore Lb/);
+    // Owned on another port only: this port's attachment is out of band.
+    const other = run([DEFAULT_SSL, 'oob'], undefined, new Map([['oob', new Set(['80'])]]));
+    await expect(confirmLateApplyRevert(other)).resolves.toMatchObject({ physicalId: LB });
   });
 
   it('an out-of-band policy on the listener is left alone', async () => {
@@ -363,5 +370,9 @@ describe('the late-apply settle confirms Listeners in the read model spelling', 
     expect(provider.unsettledValueSettled(T, 'Listeners', desired, left.Listeners, left, LB)).toBe(true);
     provider.noteClassicElbManagedNames(LB, new Set(['st9']));
     expect(provider.unsettledValueSettled(T, 'Listeners', desired, left.Listeners, left, LB)).toBe(false);
+    provider.noteClassicElbManagedNames(LB, new Set(), new Map([['st9', new Set(['443'])]]));
+    expect(provider.unsettledValueSettled(T, 'Listeners', desired, left.Listeners, left, LB)).toBe(false);
+    provider.noteClassicElbManagedNames(LB, new Set(), new Map([['st9', new Set(['80'])]]));
+    expect(provider.unsettledValueSettled(T, 'Listeners', desired, left.Listeners, left, LB)).toBe(true);
   });
 });

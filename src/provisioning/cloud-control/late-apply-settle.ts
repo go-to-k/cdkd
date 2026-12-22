@@ -29,7 +29,7 @@ import {
   previouslyManagedNames,
   type ClassicElbPolicyClient,
 } from './elb-classic-policy-detach.js';
-import { attachmentSide, classicElbListenersShown } from './elb-classic-ownership.js';
+import { classicElbListenersShown } from './elb-classic-ownership.js';
 
 export const LATE_APPLY_STABLE_MS = 60_000;
 export const LATE_APPLY_BOUND_MS = 300_000;
@@ -236,7 +236,8 @@ export async function confirmLateApplyRevert(
                   ? !classicElbListenersShown(
                       { ...desired },
                       live[name],
-                      new Set([...previouslyManaged, ...(context?.classicElbAttachedNames ?? [])])
+                      previouslyManaged,
+                      context?.classicElbAttachedPorts
                     )
                   : removals.has(name)
                     ? !showsRemoved(input.resourceType, name, live[name], context)
@@ -353,7 +354,11 @@ export async function confirmedUpdate(
       physicalId: string,
       desired: Record<string, unknown> | undefined
     ) => void;
-    noteClassicElbManagedNames?: (physicalId: string, names: ReadonlySet<string>) => void;
+    noteClassicElbManagedNames?: (
+      physicalId: string,
+      names: ReadonlySet<string>,
+      attachedPorts?: ReadonlyMap<string, ReadonlySet<string>>
+    ) => void;
     cloudControlClient?: { config: { region: () => Promise<string | undefined> } };
     buildClassicElbClient?: typeof buildClassicElbPolicyClient;
   },
@@ -389,10 +394,13 @@ export async function confirmedUpdate(
             const live = await (await elb).describe(current);
             return (
               live !== undefined &&
-              holdsDesiredAttachments({ ...ids.desired }, live, [
-                ...classicElbPreviousSides(ids.previous, ids.context),
-                ...attachmentSide(ids.context?.classicElbAttachedNames),
-              ])
+              holdsDesiredAttachments(
+                { ...ids.desired },
+                live,
+                classicElbPreviousSides(ids.previous, ids.context),
+                false,
+                ids.context?.classicElbAttachedPorts
+              )
             );
           } catch (error) {
             ids.log.debug(
@@ -437,14 +445,12 @@ export async function confirmedUpdate(
       provider.noteClassicElbAttachmentsHeld?.(current, confirmed ? { ...ids.desired } : undefined);
       provider.noteClassicElbManagedNames?.(
         current,
-        new Set([
-          ...previouslyManagedNames(
-            classicElbPreviousSides(ids.previous, ids.context),
-            { ...ids.desired },
-            false
-          ),
-          ...(ids.context?.classicElbAttachedNames ?? []),
-        ])
+        previouslyManagedNames(
+          classicElbPreviousSides(ids.previous, ids.context),
+          { ...ids.desired },
+          false
+        ),
+        ids.context?.classicElbAttachedPorts
       );
     }
     if (elb !== undefined) await elb.then((client) => client.destroy()).catch(() => undefined);

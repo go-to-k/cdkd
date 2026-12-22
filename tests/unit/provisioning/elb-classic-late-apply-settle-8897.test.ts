@@ -529,7 +529,7 @@ describe('confirmedUpdate reads the attachments from ELB', () => {
     expect(p.value.buildClassicElbClient).toHaveBeenCalledTimes(1);
     expect(p.value.noteClassicElbAttachmentsHeld).toHaveBeenLastCalledWith('lb-1', desired);
     // The provider verdict on Listeners reads the names the update's sides managed (go-to-k/cdkd#8906).
-    expect(p.value.noteClassicElbManagedNames).toHaveBeenLastCalledWith('lb-1', new Set());
+    expect(p.value.noteClassicElbManagedNames).toHaveBeenLastCalledWith('lb-1', new Set(), undefined);
     expect(p.destroy).toHaveBeenCalledTimes(1);
   });
 
@@ -539,10 +539,14 @@ describe('confirmedUpdate reads the attachments from ELB', () => {
     const run = vi.fn(async () => ({ physicalId: 'lb-1', wasReplaced: false }));
     const attached = {
       ...ids(),
-      context: { ...ids().context, classicElbAttachedNames: new Set(['x']) },
+      context: { ...ids().context, classicElbAttachedPorts: new Map([['x', new Set(['80'])]]) },
     };
     await expect(confirmedUpdate(p.value, attached, run)).rejects.toThrow(/Failed to restore Lb/);
-    expect(p.value.noteClassicElbManagedNames).toHaveBeenLastCalledWith('lb-1', new Set(['x']));
+    expect(p.value.noteClassicElbManagedNames).toHaveBeenLastCalledWith(
+      'lb-1',
+      new Set(),
+      new Map([['x', new Set(['80'])]])
+    );
     const plain = provider(async () => left());
     await expect(confirmedUpdate(plain.value, ids(), run)).resolves.toMatchObject({ physicalId: 'lb-1' });
   });

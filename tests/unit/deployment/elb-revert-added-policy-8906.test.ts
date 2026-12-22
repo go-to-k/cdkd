@@ -19,8 +19,7 @@ import {
   type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
 import {
-  attachedOnlyNames,
-  attachmentSide,
+  attachedOnlyPorts,
   ownedForwardSide,
 } from '../../../src/provisioning/cloud-control/elb-classic-ownership.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -164,14 +163,19 @@ describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#
     const client: ClassicElbPolicyClient = {
       describe: vi.fn(async () => live(['st', 'st9'])),
       setBackend: vi.fn(async () => undefined),
-      setListener: vi.fn(async () => undefined),
+      setListener: vi.fn(async (_name: string, port: string, names: string[]) => {
+        calls.push(`listener ${port} ${names.join(',')}`);
+      }),
       deletePolicy: vi.fn(async (_name: string, policy: string) => {
         calls.push(`delete ${policy}`);
       }),
       referencePolicyAttributes: vi.fn(async () => undefined),
       destroy: vi.fn(),
     };
-    const run = async (previousPoliciesReadBack: Record<string, unknown>[]) => {
+    const run = async (
+      previousPoliciesReadBack: Record<string, unknown>[],
+      classicElbAttachedPorts?: Map<string, Set<string>>
+    ) => {
       calls.length = 0;
       const finish = await prepareClassicElbUpdate(
         { cloudControlClient: { config: { region: async () => 'us-east-1' } } } as never,
@@ -182,6 +186,7 @@ describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#
           properties: V1,
           previousProperties: V1,
           previousPoliciesReadBack,
+          classicElbAttachedPorts,
           log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
         },
         async () => client
@@ -191,6 +196,11 @@ describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#
     };
     expect(await run([ATTEMPTED])).toEqual(['delete st9']);
     expect(await run([])).toEqual([]);
+    // Only an attachment to undo: the step still runs.
+    const before = client.describe;
+    client.describe = vi.fn(async () => ({ ...live(['st', 'st9']), listener: new Map([['80', ['st', 'st9']]]) }));
+    expect(await run([], new Map([['st9', new Set(['80'])]]))).toContain('listener 80 st');
+    client.describe = before;
   });
 });
 
@@ -245,30 +255,58 @@ describe('attachment ownership apart from policy ownership', () => {
     ...live(['st', 'st9']),
     listener: new Map([['80', ['st', 'st9']]]),
   };
+  const at = (name: string, ...ports: string[]) => new Map([[name, new Set(ports)]]);
 
-  it('names an attachment the failed update made to a policy it did not create', () => {
-    expect(attachedOnlyNames(ATTACHES_ST9, V1, OBSERVED_ST9)).toEqual(new Set(['st9']));
+  it('names the ports where the failed update attached a policy it did not create', () => {
+    expect(attachedOnlyPorts(ATTACHES_ST9, V1, OBSERVED_ST9)).toEqual(at('st9', '80'));
     expect(ownedForwardSide(ATTACHES_ST9, V1, OBSERVED_ST9)['Policies']).toEqual([PP, ST]);
   });
 
-  it('names none it cannot prove: created by the update, attached before, or no pre-deploy read', () => {
-    expect(attachedOnlyNames(ATTACHES_ST9, V1, OBSERVED)).toEqual(new Set());
+  it('names none it cannot prove: created by the update, attached before, backend only, or no read', () => {
+    expect(attachedOnlyPorts(ATTACHES_ST9, V1, OBSERVED)).toEqual(new Map());
     const attachedBefore = {
       ...OBSERVED_ST9,
       Listeners: [{ ...LISTENER, InstanceProtocol: 'HTTP', PolicyNames: ['st', 'st9'] }],
     };
-    expect(attachedOnlyNames(ATTACHES_ST9, V1, attachedBefore)).toEqual(new Set());
-    expect(attachedOnlyNames(ATTACHES_ST9, V1, undefined)).toEqual(new Set());
+    expect(attachedOnlyPorts(ATTACHES_ST9, V1, attachedBefore)).toEqual(new Map());
+    expect(attachedOnlyPorts(ATTACHES_ST9, V1, undefined)).toEqual(new Map());
+    // No read shows a backend attachment, so InstancePorts alone proves nothing.
+    const backend = { ...ATTACHES_ST9, Policies: [PP, ST, { ...ST9, InstancePorts: ['80'] }] };
+    expect(attachedOnlyPorts(backend, V1, OBSERVED_ST9)).toEqual(new Map());
+  });
+
+  it('a policy attached out of band on one port and by the update on another owns only the new port', () => {
+    const twoPorts = {
+      ...OBSERVED_ST9,
+      Listeners: [
+        { ...LISTENER, InstanceProtocol: 'HTTP', PolicyNames: ['st', 'st9'] },
+        { ...LISTENER, LoadBalancerPort: '81', InstanceProtocol: 'HTTP', PolicyNames: [] },
+      ],
+    };
+    const forward = { ...ATTACHES_ST9, Policies: [PP, ST, { ...ST9, LoadBalancerPorts: ['80', '81'] }] };
+    const ports = attachedOnlyPorts(forward, V1, twoPorts);
+    expect(ports).toEqual(at('st9', '81'));
+    const desired = { ...V1, Listeners: [LISTENER, { ...LISTENER, LoadBalancerPort: '81' }] };
+    const left: ClassicElbAttachments = {
+      ...attached,
+      listener: new Map([['80', ['st', 'st9']], ['81', ['st9']]]),
+    };
+    const plan = planClassicElbDetaches(desired, desired, left, { attachedPorts: ports });
+    expect(plan).toEqual([expect.objectContaining({ kind: 'listener', port: '81', drop: ['st9'] })]);
+    expect(holdsDesiredAttachments(desired, left, desired, false, ports)).toBe(false);
+    const fixed: ClassicElbAttachments = { ...left, listener: new Map([['80', ['st', 'st9']], ['81', []]]) };
+    expect(holdsDesiredAttachments(desired, fixed, desired, false, ports)).toBe(true);
   });
 
   it('detaches it and fails the leftover attachment, but never deletes the policy', () => {
-    const sides = [ownedForwardSide(ATTACHES_ST9, V1, OBSERVED_ST9), ...attachmentSide(new Set(['st9']))];
-    expect(planClassicElbDetaches(V1, V1, attached, { previousPoliciesReadBack: sides })).toContainEqual(
-      expect.objectContaining({ kind: 'listener', port: '80', drop: ['st9'] })
-    );
+    const ports = at('st9', '80');
+    const sides = [ownedForwardSide(ATTACHES_ST9, V1, OBSERVED_ST9)];
+    expect(
+      planClassicElbDetaches(V1, V1, attached, { previousPoliciesReadBack: sides, attachedPorts: ports })
+    ).toContainEqual(expect.objectContaining({ kind: 'listener', port: '80', drop: ['st9'] }));
     expect(stickinessPoliciesToDelete(V1, V1, attached, { previousPoliciesReadBack: sides })).toEqual([]);
-    expect(holdsDesiredAttachments(V1, attached, [V1, ...sides])).toBe(false);
-    expect(holdsDesiredAttachments(V1, attached, [V1, sides[0]!])).toBe(true);
+    expect(holdsDesiredAttachments(V1, attached, [V1, ...sides], false, ports)).toBe(false);
+    expect(holdsDesiredAttachments(V1, attached, [V1, ...sides])).toBe(true);
   });
 });
 
@@ -374,11 +412,11 @@ describe('the automatic rollback hands the failed update values to the revert (g
 
   it('passes the attachments the failed update made to a policy it did not create', async () => {
     const auto = await replay(ATTACHES_ST9, { observed: OBSERVED_ST9 });
-    expect(auto.classicElbAttachedNames).toEqual(new Set(['st9']));
+    expect(auto.classicElbAttachedPorts).toEqual(new Map([['st9', new Set(['80'])]]));
     const manual = await replay(ATTACHES_ST9, { manual: true, observed: OBSERVED_ST9 });
-    expect(manual.classicElbAttachedNames).toEqual(new Set(['st9']));
+    expect(manual.classicElbAttachedPorts).toEqual(new Map([['st9', new Set(['80'])]]));
     const other = await replay(ATTACHES_ST9, { manual: true, observed: OBSERVED_ST9, type: 'AWS::OpenSearchService::Domain' });
-    expect(other).not.toHaveProperty('classicElbAttachedNames');
+    expect(other).not.toHaveProperty('classicElbAttachedPorts');
   });
 
   it('--revert-failed sends only the policies the failed update owned as its recorded side', async () => {

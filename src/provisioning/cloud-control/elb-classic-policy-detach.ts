@@ -265,7 +265,8 @@ export function holdsDesiredAttachments(
   desired: Bag,
   live: ClassicElbAttachments,
   previous: Bag | readonly Bag[] = {},
-  previousReadBack = false
+  previousReadBack = false,
+  attachedPorts?: ReadonlyMap<string, ReadonlySet<string>>
 ): boolean {
   const want = desiredAttachments(desired);
   const managed = new Set<string>([
@@ -273,13 +274,21 @@ export function holdsDesiredAttachments(
     ...managedNames(desired),
     ...[...want.listener.values()].flatMap((names) => [...names]),
   ]);
-  const same = (wanted: Map<string, Set<string>>, held: Map<string, string[]>): boolean =>
+  const same = (
+    wanted: Map<string, Set<string>>,
+    held: Map<string, string[]>,
+    ports?: ReadonlyMap<string, ReadonlySet<string>>
+  ): boolean =>
     [...new Set([...wanted.keys(), ...held.keys()])].every((port) => {
-      const have = new Set((held.get(port) ?? []).filter((name) => managed.has(name)));
+      const have = new Set(
+        (held.get(port) ?? []).filter(
+          (name) => managed.has(name) || (ports?.get(name)?.has(port) ?? false)
+        )
+      );
       const need = wanted.get(port) ?? new Set<string>();
       return have.size === need.size && [...need].every((name) => have.has(name));
     });
-  return same(want.backend, live.backend) && same(want.listener, live.listener);
+  return same(want.backend, live.backend) && same(want.listener, live.listener, attachedPorts);
 }
 
 /** What {@link holdsDesiredAttachments} confirmed for `desired`, as one comparable string. */
@@ -409,6 +418,7 @@ export function planClassicElbDetaches(
   options: {
     desiredFromAwsReadback?: boolean | undefined;
     previousPoliciesReadBack?: readonly Bag[] | undefined;
+    attachedPorts?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
   } = {}
 ): ClassicElbDetach[] {
   const readback = options.desiredFromAwsReadback === true;
@@ -436,8 +446,11 @@ export function planClassicElbDetaches(
       const drop: string[] = [];
       for (const name of attached) {
         const listed = kind === 'listener' && (named.get(port)?.has(name) ?? false);
+        const owned =
+          managed.has(name) ||
+          (kind === 'listener' && (options.attachedPorts?.get(name)?.has(port) ?? false));
         const dropped =
-          managed.has(name) &&
+          owned &&
           (deleted.has(name) ||
             (!listed &&
               !(kind === 'listener' && listenersRecreated) &&
@@ -793,6 +806,8 @@ export interface ClassicElbDetachInput {
   desiredFromAwsReadback?: boolean | undefined;
   /** Set when the previous `Policies` is AWS's read-back: the template-sourced sides that name what cdkd sent. */
   previousPoliciesReadBack?: readonly Bag[] | undefined;
+  /** Listener ports, by policy, a failed update attached a policy it did not create to. */
+  classicElbAttachedPorts?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
   log: IdLogSink;
   patch?: PatchOp[] | undefined;
   live?: UpdateLiveModel | undefined;
@@ -854,7 +869,10 @@ export async function prepareClassicElbUpdate(
     ...previousProperties,
     ...side,
   }));
-  if (![previousProperties, ...sides].some((side) => touchesPolicies(side, properties))) {
+  if (
+    (input.classicElbAttachedPorts?.size ?? 0) === 0 &&
+    ![previousProperties, ...sides].some((side) => touchesPolicies(side, properties))
+  ) {
     await keepLive(false);
     return undefined;
   }
@@ -903,7 +921,10 @@ export async function prepareClassicElbUpdate(
       desiredFromAwsReadback: input.desiredFromAwsReadback,
       previousPoliciesReadBack: input.previousPoliciesReadBack,
     };
-    finish.plan = planClassicElbDetaches(previousProperties, properties, live, options);
+    finish.plan = planClassicElbDetaches(previousProperties, properties, live, {
+      ...options,
+      attachedPorts: input.classicElbAttachedPorts,
+    });
     const deleted = stickinessPoliciesToDelete(previousProperties, properties, live, options);
     // Check the deadline only before the first write: stopping between detaches would leave them
     // off with nothing re-attaching.

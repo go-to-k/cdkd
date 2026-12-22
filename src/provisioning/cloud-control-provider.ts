@@ -604,10 +604,17 @@ export class CloudControlProvider implements ResourceProvider {
   private readonly classicElbAttachmentsHeld = new Map<string, string>();
 
   /** Names a Classic ELB update's previous sides managed, by physical id: a listener left holding one is not restored. */
-  private readonly classicElbManagedNames = new Map<string, ReadonlySet<string>>();
+  private readonly classicElbManagedNames = new Map<
+    string,
+    { names: ReadonlySet<string>; ports?: ReadonlyMap<string, ReadonlySet<string>> | undefined }
+  >();
 
-  noteClassicElbManagedNames(physicalId: string, names: ReadonlySet<string>): void {
-    this.classicElbManagedNames.set(physicalId, names);
+  noteClassicElbManagedNames(
+    physicalId: string,
+    names: ReadonlySet<string>,
+    attachedPorts?: ReadonlyMap<string, ReadonlySet<string>>
+  ): void {
+    this.classicElbManagedNames.set(physicalId, { names, ports: attachedPorts });
   }
 
   noteClassicElbAttachmentsHeld(
@@ -632,13 +639,11 @@ export class CloudControlProvider implements ResourceProvider {
     physicalId?: string
   ): boolean | undefined {
     if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return undefined;
-    if (name === 'Listeners')
-      return classicElbListenersShown(
-        desired,
-        live,
-        (physicalId === undefined ? undefined : this.classicElbManagedNames.get(physicalId)) ??
-          new Set()
-      );
+    if (name === 'Listeners') {
+      const noted =
+        physicalId === undefined ? undefined : this.classicElbManagedNames.get(physicalId);
+      return classicElbListenersShown(desired, live, noted?.names ?? new Set(), noted?.ports);
+    }
     if (name !== 'Policies') return undefined;
     if (physicalId === undefined) return undefined;
     const confirmed = this.classicElbAttachmentsHeld.get(physicalId);

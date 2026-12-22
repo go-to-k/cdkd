@@ -15,7 +15,7 @@ import {
 } from './replay-failed-checks.js';
 import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
 import {
-  attachedOnlyNames,
+  attachedOnlyPorts,
   ownedForwardSide,
 } from '../../provisioning/cloud-control/elb-classic-ownership.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
@@ -813,7 +813,10 @@ export async function replayFailedOperationsUnbound(
 function classicElbForwardValues(
   op: FailedOperation,
   own: OwnUnsettled
-): { unsettledForwardValues?: Record<string, unknown>; classicElbAttachedNames?: Set<string> } {
+): {
+  unsettledForwardValues?: Record<string, unknown>;
+  classicElbAttachedPorts?: Map<string, Set<string>>;
+} {
   if (op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return {};
   // A key an earlier failed deploy left unsettled stays as AWS holds it.
   const earlier = own.lateSuccess ? unsettledPropertiesOf(op.previousState) : new Set<string>();
@@ -836,9 +839,9 @@ function classicElbForwardValues(
 function classicElbAttached(
   previous: ResourceState | undefined,
   sent: Record<string, unknown>
-): { classicElbAttachedNames?: Set<string> } {
-  const names = attachedOnlyNames(sent, previous?.properties ?? {}, previous?.observedProperties);
-  return names.size > 0 ? { classicElbAttachedNames: names } : {};
+): { classicElbAttachedPorts?: Map<string, Set<string>> } {
+  const ports = attachedOnlyPorts(sent, previous?.properties ?? {}, previous?.observedProperties);
+  return ports.size > 0 ? { classicElbAttachedPorts: ports } : {};
 }
 
 /** `--revert-failed` sends the attempted bag as a recorded side: keep only what that update owned. */
