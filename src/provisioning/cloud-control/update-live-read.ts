@@ -16,6 +16,7 @@ import {
 import { readCcResourceModelOutcome, type CcModelReadOutcome } from './read.js';
 
 const refusedBeforeSendErrors = new WeakSet<object>();
+const liveModels = new WeakMap<object, UpdateLiveModel>();
 const warnedKeys = new WeakMap<object, Set<string>>();
 
 /**
@@ -92,13 +93,30 @@ export function updateLiveModelOf(
   ids: { logicalId: string; physicalId: string; resourceType: string },
   log: IdLogSink
 ): UpdateLiveModel {
-  return updateLiveModel(
+  const live = updateLiveModel(
     () =>
       readCcResourceModelOutcome.call(provider, ids.resourceType, ids.physicalId, log, {
         retryThrottles: true,
       }),
     ids
   );
+  liveModels.set(log, live);
+  return live;
+}
+
+/** The model of the update that logs to `log`, or a refusal that names why it could not be read. */
+export async function requireModelBeforeSend(
+  log: object | undefined,
+  purpose: string
+): Promise<Record<string, unknown>> {
+  try {
+    const model = await (log && liveModels.get(log))?.readRequired(purpose, true);
+    if (model !== undefined) return model;
+  } catch (error) {
+    if (error instanceof ProvisioningError) refusedBeforeSendErrors.add(error);
+    throw error;
+  }
+  throw new Error(`cdkd has no Cloud Control model, and the update needs it to ${purpose}`);
 }
 
 export function carryPurpose(gaps: ReadonlyArray<readonly string[]>): string {
