@@ -32,7 +32,7 @@ export function forwardSigtermToSigint(): () => void {
 
 function installSigtermForwarder(): () => void {
   const handler = (): void => {
-    if (process.listenerCount('SIGINT') === 0) {
+    if (process.listenerCount('SIGINT') - interruptWatchListenerCount() === 0) {
       // Lock-taking commands must register SIGINT before acquiring the lock, so this exit never
       // strands one.
       process.exit(143);
