@@ -11,11 +11,11 @@ import { fakeAttempts } from '../provisioning/fake-attempts.js';
  * `markAttempted` cases of cc-service-tag-types-8873 and cloud-control-omics-workflow-update-8798 prove
  * that side. The run that failed names nothing: its own error already told about the tag. Each row runs
  * the real rollback and the real provider against a fake service: a tag list (Global Accelerator), a tag
- * map (Omics), and a whole update sent through the service because Cloud Control refuses its own read
- * model (Assurance).
+ * map (Omics), and each type whose whole update goes through the service because Cloud Control refuses
+ * its own read model.
  */
-const { assurance, cc, cfn, ga, omics, warn } = vi.hoisted(() => ({
-  assurance: vi.fn(),
+const { refused, cc, cfn, ga, omics, warn } = vi.hoisted(() => ({
+  refused: vi.fn(),
   cc: vi.fn(),
   cfn: vi.fn(),
   ga: vi.fn(),
@@ -44,14 +44,29 @@ vi.mock('@aws-sdk/client-global-accelerator', async (original) => ({
     destroy = () => undefined;
   },
 }));
+const refusedClient = vi.hoisted(() => (attemptsOf: () => ReturnType<typeof fakeAttempts>) =>
+  class {
+    private readonly attempts = attemptsOf();
+    middlewareStack = this.attempts.middlewareStack;
+    send = (command: unknown) => this.attempts.attempt(async () => refused(command));
+    destroy = () => undefined;
+  }
+);
 vi.mock('@aws-sdk/client-assurance', async (original) => ({
   ...(await original<object>()),
-  AssuranceClient: class {
-    private readonly attempts = fakeAttempts();
-    middlewareStack = this.attempts.middlewareStack;
-    send = (command: unknown) => this.attempts.attempt(async () => assurance(command));
-    destroy = () => undefined;
-  },
+  AssuranceClient: refusedClient(() => fakeAttempts()),
+}));
+vi.mock('@aws-sdk/client-acm', async (original) => ({
+  ...(await original<object>()),
+  ACMClient: refusedClient(() => fakeAttempts()),
+}));
+vi.mock('@aws-sdk/client-credentialbroker-control', async (original) => ({
+  ...(await original<object>()),
+  CredentialBrokerControlClient: refusedClient(() => fakeAttempts()),
+}));
+vi.mock('@aws-sdk/client-supplychain', async (original) => ({
+  ...(await original<object>()),
+  SupplyChainClient: refusedClient(() => fakeAttempts()),
 }));
 vi.mock('@aws-sdk/client-omics', async (original) => ({
   ...(await original<object>()),
@@ -70,6 +85,7 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import { unprovenTagsWarning } from '../../../src/provisioning/cloud-control/rollback-tag-ownership.js';
+import { SERVICE_TAG_TYPES } from '../../../src/provisioning/cloud-control/service-tag-types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 type Tags = Record<string, string>;
@@ -109,6 +125,9 @@ interface World {
   refusal?: string;
 }
 const ENVIRONMENT = 'arn:aws:assurance:us-east-1:account:environment/1';
+const ENDPOINT = 'arn:aws:acm:us-east-1:account:acme-endpoint/1';
+const PROVIDER = 'arn:aws:credentialbroker:us-east-1:account:credentialproviderpool/p/credentialprovider/one';
+const DATASET = 'arn:aws:scn:us-east-1:account:instance/i-1/namespaces/ns/datasets/ds';
 const WORLDS: Record<string, World> = {
   'a Global Accelerator attachment (tag list)': {
     type: 'AWS::GlobalAccelerator::CrossAccountAttachment',
@@ -138,6 +157,30 @@ const WORLDS: Record<string, World> = {
       Tags: asList(shown()),
     }),
     refusal: 'Model validation failed (#/DomainPrefix: failed validation constraint for keyword [pattern])',
+  },
+  'an ACME endpoint (Cloud Control refuses the update)': {
+    type: 'AWS::CertificateManager::AcmeEndpoint',
+    id: ENDPOINT,
+    other: 'Contact',
+    bag: (Contact, t) => ({ Contact, Tags: asList(t) }),
+    model: () => ({ AcmeEndpointArn: ENDPOINT, Contact: name, Tags: asList(shown()) }),
+    refusal: 'Model validation failed (#: required key [CertificateAuthority] not found)',
+  },
+  'a credential provider (Cloud Control refuses the update)': {
+    type: 'AWS::CredentialBroker::CredentialProvider',
+    id: PROVIDER,
+    other: 'Name',
+    bag: (Name, t) => ({ Name, Tags: asList(t) }),
+    model: () => ({ CredentialProviderArn: PROVIDER, Name: name, Status: 'READY', Tags: asList(shown()) }),
+    refusal: 'Model validation failed (#: required key [ProviderConfigurationInput] not found)',
+  },
+  'a Supply Chain dataset (Cloud Control refuses the update)': {
+    type: 'AWS::SCN::Dataset',
+    id: DATASET,
+    other: 'Description',
+    bag: (Description, t) => ({ Name: 'ds', Description, Tags: asList(t) }),
+    model: () => ({ Arn: DATASET, Name: 'ds', Description: name, Tags: asList(shown()) }),
+    refusal: 'Model validation failed (#/Schema/PrimaryKeys: expected minimum item count: 1, found: 0)',
   },
 };
 
@@ -195,6 +238,13 @@ const ROWS: Row[] = [
   { who: 'someone else, a key no template asked for', unsettled: BOTH, attempted: {}, live: { k: 'other' }, after: { k: 'other' }, says: false },
 ];
 
+it('covers every type whose tags a service step changes beside another property', () => {
+  const covered = new Set(Object.values(WORLDS).map(({ type }) => type));
+  const missing = [...SERVICE_TAG_TYPES.keys()].filter((type) => !covered.has(type));
+  // It can update nothing but its tags, through the same step.
+  expect(missing).toEqual(['AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation']);
+});
+
 describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (label, world) => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -231,14 +281,20 @@ describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (lab
           return removeTags(command.input['TagKeys'] as string[]);
       }
     });
-    assurance.mockImplementation((command: Command) => {
-      if (command.constructor.name === 'TagResourceCommand')
+    refused.mockImplementation((command: Command) => {
+      const { input } = command;
+      if (command.constructor.name === 'TagResourceCommand') {
+        const sent = (input['tags'] ?? input['Tags']) as Tags | Array<Record<string, string>>;
         return setTags(
-          Object.fromEntries((command.input['tags'] as Array<{ key: string; value: string }>).map((t) => [t.key, t.value]))
+          Array.isArray(sent)
+            ? Object.fromEntries(sent.map((t) => [t['key'] ?? t['Key'], t['value'] ?? t['Value']]))
+            : sent
         );
-      if (command.constructor.name === 'UntagResourceCommand') return removeTags(command.input['tagKeys'] as string[]);
-      name = command.input['description'] as string;
-      return Promise.resolve({});
+      }
+      if (command.constructor.name === 'UntagResourceCommand')
+        return removeTags((input['tagKeys'] ?? input['TagKeys']) as string[]);
+      name = (input['description'] ?? input['Contact'] ?? input['name']) as string;
+      return Promise.resolve({ status: 'READY' });
     });
     omics.mockImplementation((command: Command) => {
       if (command.constructor.name === 'TagResourceCommand') return setTags(command.input['tags'] as Tags);
