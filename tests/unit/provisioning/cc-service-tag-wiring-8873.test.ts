@@ -115,16 +115,16 @@ describe('CloudControlProvider.update of a type Cloud Control cannot update (#88
     expect(live).toEqual({ 'aws:cloudformation:stack-name': 'S' });
   });
 
-  it('fails a mixed update before any tag call, and says what can be changed', async () => {
+  it('fails an update no call can carry before any tag call, and says what can be changed', async () => {
     const failed = provider.update(
       'R',
       ARN,
       TYPE,
-      bag({ a: 'new' }, key('v2')),
+      bag({ a: 'new' }, { ApiKeyConfiguration: { New: 'member' } }),
       bag({ a: 'old', gone: 'x' })
     );
     await expect(failed).rejects.toThrow(
-      /required key \[ProviderConfigurationInput\] not found[^]*did not change the resource\. cdkd can change its Tags/
+      /required key \[ProviderConfigurationInput\] not found[^]*did not change the resource\. cdkd can change its Tags, Name, ProviderConfigurationInput/
     );
     expect(updates().length).toBeGreaterThan(0);
     expect(broker).not.toHaveBeenCalled();

@@ -41,6 +41,8 @@ ENDPOINT_TYPE=AWS::CertificateManager::AcmeEndpoint
 PROVIDER_TYPE=AWS::CredentialBroker::CredentialProvider
 POOL_TYPE=AWS::CredentialBroker::CredentialProviderPool
 ENVIRONMENT_TYPE=AWS::Assurance::Environment
+DATASET_TYPE=AWS::SCN::Dataset
+INSTANCE_TYPE=AWS::SCN::Instance
 echo "==> Run ${NAME}"
 
 state() { # logical id
@@ -116,13 +118,18 @@ cleanup() {
       sweep "${ENVIRONMENT_TYPE}" '.EnvironmentName == $n'
       local pool
       for pool in $(pool_ids); do
-        sweep "${PROVIDER_TYPE}" '.Name == $n' "{\"CredentialProviderPoolIdentifier\":\"${pool}\"}"
+        sweep "${PROVIDER_TYPE}" '.Name == $n or .Name == $n + "-new"' "{\"CredentialProviderPoolIdentifier\":\"${pool}\"}"
       done
       sweep "${POOL_TYPE}" '.Name == $n'
-      if ! (gone_probe aws secretsmanager describe-secret --secret-id "${NAME}" --region "${REGION}"); then
-        aws secretsmanager delete-secret --secret-id "${NAME}" --force-delete-without-recovery \
-          --region "${REGION}" >/dev/null || echo "WARN: the secret may still exist" >&2
-      fi
+      # Its namespace and dataset go with the instance.
+      sweep "${INSTANCE_TYPE}" '.InstanceName == $n'
+      local secret
+      for secret in "${NAME}" "${NAME}-other"; do
+        if ! (gone_probe aws secretsmanager describe-secret --secret-id "${secret}" --region "${REGION}"); then
+          aws secretsmanager delete-secret --secret-id "${secret}" --force-delete-without-recovery \
+            --region "${REGION}" >/dev/null || echo "WARN: the secret ${secret} may still exist" >&2
+        fi
+      done
       # The current state stays for `cdkd state destroy`.
       s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX}" noncurrent || true
     fi
@@ -143,7 +150,7 @@ deploy() {
 }
 assert_tags() { # expected {key: value} of every resource
   local pair actual
-  for pair in "${ENDPOINT_TYPE} ${ENDPOINT}" "${PROVIDER_TYPE} ${PROVIDER}" "${ENVIRONMENT_TYPE} ${ENVIRONMENT}"; do
+  for pair in "${ENDPOINT_TYPE} ${ENDPOINT}" "${PROVIDER_TYPE} ${PROVIDER}" "${ENVIRONMENT_TYPE} ${ENVIRONMENT}" "${DATASET_TYPE} ${DATASET}"; do
     actual="$(model ${pair} | jq -cS '[.Tags[]? | {(.Key): .Value}] | add // {}')" || fail "cannot read ${pair%% *}"
     [ "${actual}" = "$(jq -cS . <<<"$1")" ] || fail "${pair%% *}: expected tags $1, got ${actual}"
   done
@@ -152,26 +159,42 @@ assert_held() { # logical id, its other property, its Probe tag; no tag may be m
   local read
   case "$1" in
     Environment) read="$(model "${ENVIRONMENT_TYPE}" "${ENVIRONMENT}" | jq -c '[.Description, .Tags]')" ;;
-    Endpoint) read="$(model "${ENDPOINT_TYPE}" "${ENDPOINT}" | jq -c '[.Contact, .Tags]')" ;;
+    Dataset) read="$(model "${DATASET_TYPE}" "${DATASET}" | jq -c '[.Description, .Tags]')" ;;
+    Provider) read="$(model "${PROVIDER_TYPE}" "${PROVIDER}" | jq -c '[.Name, .Tags]')" ;;
+    Endpoint) read="$(model "${ENDPOINT_TYPE}" "${ENDPOINT}" | jq -c '[
+      .Contact + " " + (.CertificateAuthority.PublicCertificateAuthority.AllowedKeyAlgorithms // [] | sort | join(",")), .Tags]')" ;;
     *) fail "no mixed phase for $1" ;;
   esac
   jq -e --arg other "$2" --arg probe "$3" --arg run "${CDKD_TEST_RUN_ID}" '.[0] == $other
     and ([.[1][]? | {(.Key): .Value}] | add) == {Probe: $probe, Run: $run}' <<<"${read}" >/dev/null ||
     fail "$1: expected $2 and the tags Probe=$3 and Run, AWS holds ${read}"
 }
+assert_key() { # the API key the provider must hold; none is a real one, but no value is printed
+  local arn held
+  arn="$(model "${PROVIDER_TYPE}" "${PROVIDER}" | jq -er '.ProviderConfiguration.ApiKeyConfiguration.ApiKeySecretOutput.ApiKeySecretArn')" ||
+    fail "the provider names no secret"
+  held="$(aws secretsmanager get-secret-value --secret-id "${arn}" --region "${REGION}" --query SecretString --output text)" ||
+    fail "cannot read the key the provider holds"
+  case "${held}" in
+    "$1" | *"\"$1\""*) ;;
+    *) fail "the provider does not hold the key of the phase: $2" ;;
+  esac
+}
 
 provider_updated_at() { model "${PROVIDER_TYPE}" "${PROVIDER}" | jq -er '.UpdatedAt'; }
 
 unset CDKD_TEST_UPDATE
-echo "==> Create the three resources"
+echo "==> Create the resources"
 deploy
-for id in Endpoint Provider Environment; do
+for id in Endpoint Provider Environment Dataset; do
   state "${id}" | jq -e '.provisionedBy == "cc-api"' >/dev/null || fail "${id} is not on Cloud Control"
 done
 ENDPOINT="$(state Endpoint | jq -er '.physicalId')"
 PROVIDER="$(state Provider | jq -er '.physicalId')"
 POOL="$(state Pool | jq -er '.physicalId')"
 ENVIRONMENT="$(state Environment | jq -er '.physicalId')"
+DATASET="$(state Dataset | jq -er '.physicalId')"
+INSTANCE="$(state Instance | jq -er '.physicalId')"
 assert_tags "{\"Probe\":\"before\",\"Dropped\":\"x\",\"Run\":\"${CDKD_TEST_RUN_ID}\"}"
 
 UPDATED_AT="$(provider_updated_at)"
@@ -179,6 +202,8 @@ AFTER="{\"Probe\":\"after\",\"Run\":\"${CDKD_TEST_RUN_ID}\"}"
 echo "==> Change one tag and drop another"
 CDKD_TEST_UPDATE=after deploy
 assert_tags "${AFTER}"
+[ "$(provider_updated_at)" = "${UPDATED_AT}" ] || fail "a tag change also updated the credential provider"
+assert_key not-a-real-key "after a tag change"
 
 PREFIX="$(model "${ENVIRONMENT_TYPE}" "${ENVIRONMENT}" | jq -er '.DomainPrefix')"
 case "${PREFIX}" in
@@ -186,7 +211,7 @@ case "${PREFIX}" in
   *) echo "NOTICE: generated DomainPrefix ${PREFIX}: this run updates the environment through Cloud Control only" ;;
 esac
 
-echo "==> A failed deploy puts the tags and the environment's description back, also beside the marks an earlier cdkd left"
+echo "==> A failed deploy puts the tags and every other property back, also beside the marks an earlier cdkd left"
 MARKED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ce '
   .resources.Endpoint.unsettledProperties = ["CertificateAuthority", "Tags"]
   | .resources.Provider.unsettledProperties = ["ProviderConfigurationInput", "Tags"]')"
@@ -195,76 +220,87 @@ aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" <<<"${MARKE
 if out="$(CDKD_TEST_UPDATE=rollback deploy 2>&1)"; then fail "the refused role deployed"; fi
 out="$(plain <<<"${out}")"
 grep -qF 'Failed to create resource Refused' <<<"${out}" || fail "the role was not what failed: ${out}"
-for id in Endpoint Provider Environment; do
+for id in Endpoint Provider Environment Dataset; do
   grep -qE "✓ ${id} .*updated" <<<"${out}" || fail "${id} was not updated before the failure: ${out}"
   grep -qF "Rollback: ${id} restored successfully" <<<"${out}" || fail "${id} was not rolled back: ${out}"
 done
 assert_tags "${AFTER}"
 assert_held Environment probe after
+assert_held Endpoint 'REQUIRED EC_prime256v1' after
+assert_held Provider "${NAME}" after
+assert_held Dataset probe after
+assert_key not-a-real-key "after the rollback"
 
-echo "==> Another change beside the tags is applied to the environment, and refused as a whole for the endpoint"
-for id in Environment Endpoint; do
+echo "==> Another change beside the tags is applied to each"
+for id in Environment Endpoint Provider Dataset; do
   case "${id}" in
-    Environment) TYPE="${ENVIRONMENT_TYPE}" CAUSE='' OLD=probe NEW=changed ;;
-    Endpoint) TYPE="${ENDPOINT_TYPE}" CAUSE='required key [CertificateAuthority] not found' OLD=REQUIRED NEW=NOT_REQUIRED ;;
+    Environment) OLD=probe NEW=changed ;;
+    Endpoint) OLD='REQUIRED EC_prime256v1' NEW='NOT_REQUIRED EC_prime256v1,RSA_2048' ;;
+    Provider) OLD="${NAME}" NEW="${NAME}-new" ;;
+    # The space and the capital must reach AWS, and be read back, as written.
+    Dataset) OLD=probe NEW='Changed ' ;;
   esac
-  if out="$(CDKD_TEST_UPDATE="mixed-${id}" deploy --no-rollback --verbose 2>&1)"; then
-    [ "${id}" != Endpoint ] || echo "NOTICE: Cloud Control applied the update of ${id}; review neverUpdates of ${TYPE} in service-tag-types.ts"
-    assert_held "${id}" "${NEW}" "mixed-${id}"
-    state "${id}" | jq -e '(.unsettledProperties // []) == []' >/dev/null || fail "${id} was left unsettled"
-    if [ "${id}" = Environment ]; then
-      through="Environment: Cloud Control refused its own read model; updated through the service's API"
-      case "${PREFIX}" in
-        [0-9]*) grep -qF "${through}" <<<"${out}" || fail "Cloud Control now accepts the prefix ${PREFIX}" ;;
-        *)
-          grep -qF 'Update request submitted for Environment, token' <<<"${out}" || fail "the update did not go through Cloud Control"
-          ! grep -qF "${through}" <<<"${out}" || fail "Cloud Control refused the prefix ${PREFIX}"
-          ;;
-      esac
-    fi
-    CDKD_TEST_UPDATE=after deploy
-  else
-    [ "${id}" = Endpoint ] || fail "the update of ${id} failed: ${out}"
-    echo "Cloud Control refused the mixed update of ${id}"
-    out="$(plain <<<"${out}")"
-    for text in "${CAUSE}" "Cloud Control refuses every update of this ${TYPE}," \
-      'cdkd can change its Tags, in an update that changes nothing else'; do
-      grep -qF "${text}" <<<"${out}" || fail "the refusal of ${id} does not say '${text}': ${out}"
-    done
-    state "${id}" | jq -e '(.unsettledProperties // []) == []' >/dev/null || fail "${id} was left unsettled"
+  out="$(CDKD_TEST_UPDATE="mixed-${id}" deploy --no-rollback --verbose 2>&1)" || fail "the update of ${id} failed: ${out}"
+  assert_held "${id}" "${NEW}" "mixed-${id}"
+  state "${id}" | jq -e '(.unsettledProperties // []) == []' >/dev/null || fail "${id} was left unsettled"
+  through="${id}: Cloud Control refused its own read model; updated through the service's API"
+  case "${id}${PREFIX}" in
+    Environment[!0-9]*)
+      grep -qF 'Update request submitted for Environment, token' <<<"${out}" || fail "the update did not go through Cloud Control"
+      ! grep -qF "${through}" <<<"${out}" || fail "Cloud Control refused the prefix ${PREFIX}"
+      ;;
+    *) grep -qF "${through}" <<<"${out}" || fail "Cloud Control now updates ${id}: review service-tag-types.ts" ;;
+  esac
+  if [ "${id}" = Provider ]; then
+    assert_key not-a-real-key-other "after the key changed"
+    ! grep -qF not-a-real-key <<<"${out}" || fail "the output shows the key"
   fi
-  # Without a rollback, a change applied before a refusal would still show.
+  CDKD_TEST_UPDATE=after deploy
   assert_held "${id}" "${OLD}" after
   assert_tags "${AFTER}"
 done
+assert_key not-a-real-key "after the key changed back"
 
-echo "==> Remove the tags, and the environment's regions, which AWS keeps"
+echo "==> A key rotated behind an unchanged reference goes with the next update of the provider, as with CloudFormation"
+aws secretsmanager put-secret-value --secret-id "${NAME}" --secret-string not-a-real-key-rotated --region "${REGION}" >/dev/null
+CDKD_TEST_UPDATE=renamed deploy
+[ "$(model "${PROVIDER_TYPE}" "${PROVIDER}" | jq -r .Name)" = "${NAME}-new" ] || fail "the provider was not renamed"
+assert_key not-a-real-key-rotated "after the rename"
+CDKD_TEST_UPDATE=after deploy
+UPDATED_AT="$(provider_updated_at)"
+
+echo "==> Remove the tags, the environment's regions and the endpoint's contact; AWS keeps the last two"
 CDKD_TEST_UPDATE=untagged deploy
 assert_tags '{}'
 model "${ENVIRONMENT_TYPE}" "${ENVIRONMENT}" | jq -e --arg r "${REGION}" '
   .Regions == [$r] and .Description == "probe" and .EnvironmentScope == "SINGLE_ACCOUNT"' >/dev/null ||
   fail "the environment does not hold its regions, description and scope"
-for pair in "Endpoint ${ENDPOINT}" "Provider ${PROVIDER}" "Environment ${ENVIRONMENT}"; do
+model "${ENDPOINT_TYPE}" "${ENDPOINT}" | jq -e '.Contact == "REQUIRED"' >/dev/null || fail "the endpoint lost its contact"
+for pair in "Dataset ${DATASET}" "Endpoint ${ENDPOINT}" "Provider ${PROVIDER}" "Environment ${ENVIRONMENT}"; do
   [ "$(state "${pair%% *}" | jq -er '.physicalId')" = "${pair#* }" ] || fail "${pair%% *} was replaced"
 done
 
-[ "$(provider_updated_at)" = "${UPDATED_AT}" ] || fail "a tag change also updated the credential provider"
+[ "$(provider_updated_at)" = "${UPDATED_AT}" ] || fail "the tag removal also updated the credential provider"
 
 echo "==> Destroy and verify cleanup"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --force
 assert_gone "ACME endpoint still exists" aws cloudcontrol get-resource --type-name "${ENDPOINT_TYPE}" --identifier "${ENDPOINT}" --region "${REGION}"
 assert_gone "credential provider still exists" aws cloudcontrol get-resource --type-name "${PROVIDER_TYPE}" --identifier "${PROVIDER}" --region "${REGION}"
+assert_gone "dataset still exists" aws cloudcontrol get-resource --type-name "${DATASET_TYPE}" --identifier "${DATASET}" --region "${REGION}"
+assert_gone "Supply Chain instance still exists" aws cloudcontrol get-resource --type-name "${INSTANCE_TYPE}" --identifier "${INSTANCE}" --region "${REGION}"
 assert_gone "Assurance environment still exists" aws cloudcontrol get-resource --type-name "${ENVIRONMENT_TYPE}" --identifier "${ENVIRONMENT}" --region "${REGION}"
 assert_gone "credential provider pool still exists" aws cloudcontrol get-resource --type-name "${POOL_TYPE}" --identifier "${POOL}" --region "${REGION}"
 # A deleted secret can stay describable for a moment, with its deletion date.
-if out="$(aws secretsmanager describe-secret --secret-id "${NAME}" --region "${REGION}" --query DeletedDate --output text 2>&1)"; then
-  [ "${out}" != None ] || fail "secret still exists"
-else
-  grep -qF ResourceNotFoundException <<<"${out}" || fail "cannot check the secret: ${out}"
-fi
+for secret in "${NAME}" "${NAME}-other"; do
+  if out="$(aws secretsmanager describe-secret --secret-id "${secret}" --region "${REGION}" --query DeletedDate --output text 2>&1)"; then
+    [ "${out}" != None ] || fail "secret ${secret} still exists"
+  else
+    grep -qF ResourceNotFoundException <<<"${out}" || fail "cannot check the secret: ${out}"
+  fi
+done
 assert_no_state
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-service-tags state teardown"
-echo "[verify] PASS — tag changes, a rollback, mixed updates and a tag removal of three types, and clean destroy"
+echo "[verify] PASS — tag changes, a rollback, mixed updates and a tag removal of four types, and clean destroy"
