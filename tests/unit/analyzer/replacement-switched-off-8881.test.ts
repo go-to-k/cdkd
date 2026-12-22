@@ -28,7 +28,9 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { resolvedCreateOnlyMove } from '../../../src/analyzer/diff-calculator/resolved-create-only-move.js';
 import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
 import { MEASURED_REMOVAL_REPLACEMENTS } from '../../../src/analyzer/replacement-rules/removal-arm.js';
-import { raiseResolvedCreateOnlyReplacements } from '../../../src/deployment/deploy-engine/update/create-only-moves.js';
+import { findDestructiveChanges } from '../../../src/analyzer/destructive-changes.js';
+import { isReplacementCeiling } from '../../../src/deployment/deploy-value-equality.js';
+import { nestedCeilingMoved, raiseResolvedCreateOnlyReplacements } from '../../../src/deployment/deploy-engine/update/create-only-moves.js';
 import { refuseStatefulPropertyReplacement } from '../../../src/deployment/deploy-engine/update-replace/preflight.js';
 import { getCreateOnlyPropertyPaths } from '../../../src/provisioning/create-only-properties.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
@@ -202,7 +204,7 @@ describe('switching an encryption setting off replaces the domain (go-to-k/cdkd#
 
   it.each(RULES)('$type $block: an off read from a sibling this deploy updates waits for the deploy', async ({ type, block, member }) => {
     const child = 'AWS::CloudFormation::Stack';
-    const run = async (value: unknown, stale: string) => {
+    const run = async (blockValue: unknown, stale: string) => {
       const state: StackState = {
         version: 1,
         stackName: 'Off8881',
@@ -218,34 +220,81 @@ describe('switching an encryption setting off replaces the domain (go-to-k/cdkd#
         outputs: {},
         lastModified: 0,
       };
-      const resolve = async (v: unknown): Promise<unknown> =>
-        JSON.parse(
-          JSON.stringify(v).replaceAll(
-            JSON.stringify({ 'Fn::GetAtt': ['Child', 'Outputs.Flag'] }),
-            JSON.stringify(stale)
-          )
-        );
+      const resolve = async (v: unknown): Promise<unknown> => {
+        const walk = (node: unknown): unknown => {
+          if (node === null || typeof node !== 'object') return node;
+          const { 'Fn::GetAtt': getAtt, 'Fn::If': fnIf, 'Fn::Sub': sub } = node as Bag;
+          if (getAtt !== undefined || sub !== undefined) return stale;
+          if (Array.isArray(fnIf)) return walk(fnIf[1]);
+          return Object.fromEntries(Object.entries(node).map(([k, x]) => [k, walk(x)]));
+        };
+        return walk(v);
+      };
       const changes = await new DiffCalculator().calculateDiff(
         state,
         {
           Resources: {
             Child: { Type: child, Properties: { TemplateURL: 'new' } },
-            R: { Type: type, Properties: { [block]: { [member]: value, Note: { 'Fn::GetAtt': ['Child', 'Outputs.Flag'] } } } },
+            R: { Type: type, Properties: { [block]: blockValue } },
           },
         },
-        resolve
+        resolve,
+        ...(Array(12).fill(undefined) as undefined[]),
+        { conditions: { Yes: true } } as never
       );
-      return changes.get('R')!.propertyChanges!.find((pc) => pc.path === block)!;
+      const found = findDestructiveChanges('Off8881', changes.values(), state.resources).find(
+        (d) => d.logicalId === 'R'
+      );
+      return {
+        row: changes.get('R')!.propertyChanges!.find((pc) => pc.path === block)!,
+        impact: found?.impact,
+      };
     };
     const read = { 'Fn::GetAtt': ['Child', 'Outputs.Flag'] };
-    const waiting = await run(read, 'false');
-    expect(waiting.newValueKnownAfterDeploy).toBe(true);
-    expect(waiting.requiresReplacement).toBe(false);
-    expect(isCertainReplacement(waiting)).toBe(false);
-    // The template states the off itself; only another member waits.
-    const stated = await run(false, 'x');
-    expect(stated.newValueKnownAfterDeploy).toBe(true);
-    expect(stated.requiresReplacement).toBe(true);
+    const computed = { 'Fn::GetAtt': ['Child', { 'Fn::Join': ['', ['Outputs.', 'Flag']] }] };
+    for (const waits of [
+      { [member]: read },
+      { [member]: computed },
+      { [member]: { 'Fn::Sub': '${Child.Outputs.Flag}' } },
+      { [member]: { 'Fn::If': ['Yes', read, false] } },
+      { [member]: { 'Fn::If': ['Unsettled', false, read] } },
+      { 'Fn::If': ['Yes', { [member]: read }, { [member]: false }] },
+    ]) {
+      const { row, impact } = await run(waits, 'false');
+      const label = JSON.stringify(waits);
+      expect(isCertainReplacement(row), label).toBe(false);
+      expect(isReplacementCeiling(row), label).toBe(true);
+      expect(impact, label).toBe('MAY_REPLACE');
+    }
+    // The deploy confirms the ceiling on the resolved value.
+    for (const [resolved, moved] of [
+      ['true', false],
+      ['false', true],
+    ] as const) {
+      const verdict = await nestedCeilingMoved(
+        {
+          engine: { diffCalculator: new DiffCalculator(), logger: { warn: vi.fn() } } as never,
+          logicalId: 'R',
+          resourceType: type,
+          template: undefined,
+          current: { [block]: { [member]: true } },
+          desired: { [block]: { [member]: resolved, Note: 'x' } },
+        },
+        block,
+        false
+      );
+      expect(verdict, resolved).toBe(moved);
+    }
+    // The template states the off itself; only another member, or an arm not taken, waits.
+    for (const stated of [
+      { [member]: false, Note: read },
+      { [member]: { 'Fn::If': ['Yes', 'false', read] } },
+      { 'Fn::If': ['Yes', { [member]: false }, { [member]: read }] },
+    ]) {
+      const { row, impact } = await run(stated, 'false');
+      expect(isCertainReplacement(row), JSON.stringify(stated)).toBe(true);
+      expect(impact, JSON.stringify(stated)).toBe('WILL_REPLACE');
+    }
   });
 
   it.each(RULES)('$type $block: refused without --force-stateful-recreation, as its removal is', async ({ type, block, member }) => {
