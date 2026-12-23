@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
-const mocks = vi.hoisted(() => ({ send: vi.fn(), info: vi.fn(), region: 'us-west-2' }));
+const mocks = vi.hoisted(() => ({ send: vi.fn(), info: vi.fn(), region: '' }));
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
@@ -50,6 +50,7 @@ interface Cluster {
   region: string;
   status: 'CREATING' | 'ACTIVE' | 'CREATE_FAILED';
 }
+let region = 0;
 let clusters: Cluster[];
 let createMs: number;
 let failing: Set<string>;
@@ -72,7 +73,8 @@ function start(name: string, region = mocks.region): Cluster {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  mocks.region = 'us-west-2';
+  // The line outlives a test that hangs, so each test stands in its own.
+  mocks.region = `us-west-${++region}`;
   mocks.info.mockReset();
   mocks.send.mockReset();
   clusters = [];
@@ -312,21 +314,26 @@ describe('one AWS::PCS::Cluster is created at a time (#9005)', () => {
     expect(result!.status).toBe('rejected');
   });
 
-  it('slow list timeouts do not stretch the poll cap', async () => {
+  it.each([
+    ['time out', undefined, 120 * MINUTE],
+    ['answer in 20 s', 20_000, 120 * MINUTE + 10_000],
+  ])('lists that %s do not stretch the poll cap', async (_label, answerMs, sentAfter) => {
     const send = mocks.send.getMockImplementation()!;
     createMs = 100 * 60 * MINUTE;
     start('stuck');
     let lists = 0;
     mocks.send.mockImplementation((command: { constructor: { name: string } }) => {
-      if (command.constructor.name === 'ListResourcesCommand' && ++lists > 1) {
-        return new Promise(() => undefined);
-      }
-      return send(command);
+      if (command.constructor.name !== 'ListResourcesCommand') return send(command);
+      lists += 1;
+      const delay = lists === 1 ? 20_000 : answerMs;
+      if (delay === undefined) return new Promise(() => undefined);
+      return new Promise((resolve) => setTimeout(() => resolve(send(command)), delay));
     });
     const begun = Date.now();
     await run([create('A')], 5 * 60 * MINUTE);
-    expect(sentAt['A']! - begun).toBeGreaterThanOrEqual(30 * MINUTE);
-    expect(sentAt['A']! - begun).toBeLessThanOrEqual(120 * MINUTE + 15_000);
+    expect(sentAt['A']! - begun).toBe(sentAfter);
+    const unreadable = mocks.info.mock.calls.some(([line]) => String(line).includes('could not list'));
+    expect(unreadable).toBe(answerMs === undefined);
   });
 
   it('clusters in two Regions do not wait for each other', async () => {

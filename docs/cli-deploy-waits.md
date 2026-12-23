@@ -426,7 +426,7 @@ for a cluster create, then sends the create anyway if enough time is left. With 
 nothing was sent.
 
 **What still fails.** If another process starts a cluster in the moment between
-the list and the create, AWS refuses the create. Run the deploy again.
+the list and the create, AWS may refuse the create. Run the deploy again.
 
 **Permissions.** The list needs `cloudformation:ListResources` and
 `pcs:ListClusters`. Without them cdkd cannot see other processes: it sends the

@@ -93,7 +93,7 @@ export async function withCreateSlot<T>(
       deps.info(
         safeMsg`${logicalId}: waiting for another ${resourceType} to finish creating; AWS creates one at a time per account and Region`
       );
-      // The create ahead has its own deadline, so this one's budget starts after it.
+      // The create ahead is bounded, so this one's budget starts after it.
       await whileEnclosingDeadlinesPaused(() => untilSettled(ahead, throwIfStopped, deps.sleep));
     }
     const listed = await untilNoneCreating(logicalId, resourceType, creating, throwIfStopped, deps);
