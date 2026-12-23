@@ -131,11 +131,16 @@ describe('AWS::LakeFormation::DataLakeSettings routing (#8998)', () => {
     ['a change to REPLACE, which it refuses', REPLACE, {}, 1],
     ['a change from REPLACE, which it refuses', {}, REPLACE, 1],
     ['REPLACE on both sides stays on Cloud Control', REPLACE, REPLACE, 0],
-  ])('Cloud Control hands an update over: %s', async (_name, desired, previous, calls) => {
+    ['a drift revert of REPLACE, whose readback has no mode, stays too', REPLACE, {}, 0, true],
+    ['a drift revert of APPEND', {}, {}, 1, true],
+  ] as Array<[string, Record<string, unknown>, Record<string, unknown>, number, true?]>)('Cloud Control hands an update over: %s', async (_name, desired, previous, calls, drift) => {
     const own = vi
       .spyOn(classes.LakeFormationDataLakeSettingsProvider.prototype, 'update')
       .mockResolvedValue({ physicalId: '1|main', wasReplaced: false });
-    const context = { recordedAttributes: { UniqueId: 'main' } };
+    const context = {
+      recordedAttributes: { UniqueId: 'main' },
+      ...(drift && { desiredFromAwsReadback: drift }),
+    };
     const cloudControl = new CloudControlProvider();
     vi.spyOn(cloudControl, 'updateInIdLogScope').mockResolvedValue({
       physicalId: '1|main',

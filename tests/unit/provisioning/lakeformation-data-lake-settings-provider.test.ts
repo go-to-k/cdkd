@@ -1650,3 +1650,29 @@ describe('hand-over details', () => {
     expect(warned().match(/SET_CONTEXT/g)).toHaveLength(1);
   });
 });
+
+describe('a rollback beside a sibling that declares the value of now', () => {
+  it.each([
+    [{ AllowFullTableExternalDataAccess: false }, { AllowFullTableExternalDataAccess: true }],
+    [{ AllowFullTableExternalDataAccess: true }, { AllowFullTableExternalDataAccess: false }],
+    [{ Parameters: { CROSS_ACCOUNT_VERSION: '5' } }, { Parameters: { CROSS_ACCOUNT_VERSION: '4' } }],
+  ])('leaves %j', async (now, was) => {
+    const one = await created({ ...was, Admins: who('a') });
+    const two = await updated(one, { ...now, Admins: who('a') });
+    const keep = recordOf(now, { physicalId: `${ACCOUNT}|main` });
+    const records = { S: two, Keep: keep };
+    await withStackRecords(replayStackRecordsView(records), () => rolledBack(two, one));
+    expect(live).toMatchObject(now);
+    await withStackRecords(replayStackRecordsView({ S: two }), () => rolledBack(two, one));
+    expect(live).toMatchObject(was);
+  });
+
+  it('a destroy after an update of an unowned record still names the secret list', async () => {
+    const secret = { Admins: [{ DataLakePrincipalIdentifier: '{{resolve:ssm:x}}' }] };
+    const record = recordOf(secret, { physicalId: `${ACCOUNT}|main` });
+    const next = await updated(record, { ...secret, TrustedResourceOwners: ['444455556666'] });
+    mockWarn.mockReset();
+    await destroyed(next);
+    expect(warned()).toContain('an entry of Admins that was built from a secret');
+  });
+});

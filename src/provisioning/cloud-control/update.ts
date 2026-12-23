@@ -138,7 +138,12 @@ export async function update(
   recordedPrevious: Record<string, unknown>,
   recordedContext?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  const updater = await appendSettingsUpdater(resourceType, [declared, recordedPrevious]);
+  const updater = await appendSettingsUpdater(
+    resourceType,
+    declared,
+    recordedPrevious,
+    recordedContext
+  );
   if (updater !== undefined) {
     return updater.update(logicalId, physicalId, resourceType, declared, recordedPrevious, recordedContext); // prettier-ignore
   }

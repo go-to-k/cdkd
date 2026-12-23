@@ -11,6 +11,7 @@ import {
   STRING_LISTS,
   declaredBoolean,
   declaredParameters,
+  isSecretMark,
   liveEntries,
   ownershipAttributes,
   readOwnership,
@@ -21,6 +22,7 @@ import {
   type AddedSettings,
   type BooleanKey,
   type ListKey,
+  type OwnershipRecord,
   type Plan,
 } from './settings-merge.js';
 
@@ -298,21 +300,26 @@ export function changedBy(written: WrittenScalars, owned: AddedSettings): Record
 
 /**
  * The booleans and Parameters a reverted update changed, at their values before it. One that now
- * holds another value than that update wrote was changed since, and stays, as does a boolean that
- * another resource of the stack declares.
+ * holds another value than that update wrote was changed since, and stays, as does one that
+ * another resource of the stack declares as it is.
  */
 export function scalarsToRestore(
   live: DataLakeSettings,
   properties: Readonly<Record<string, unknown>>,
   reverted: Readonly<Record<string, unknown>>,
   changed: Readonly<Record<string, boolean>>,
-  shares: readonly HolderShare[]
+  { logicalId, physicalId }: Pick<UndoTarget, 'logicalId' | 'physicalId'>
 ): Record<string, unknown> {
+  const siblings = holders(logicalId, false).filter(
+    ([, record]) => catalogOf(record.physicalId) === catalogOf(physicalId)
+  );
+  const held = (name: string, value: unknown): boolean =>
+    siblings.some(([, { properties: declared }]) => holdsScalar(declared, name, value));
   const out: Record<string, unknown> = {};
   for (const key of BOOLEAN_KEYS) {
     const wrote = declaredBoolean(reverted, key);
     if (!Object.hasOwn(changed, key) || wrote === undefined) continue;
-    if (shares.some(({ share }) => share.Booleans?.includes(key))) continue;
+    if (held(key, wrote)) continue;
     // The restored template says the same: the update being reverted is not the recorded one.
     if (declaredBoolean(properties, key) === wrote || (live[key] ?? false) !== wrote) continue;
     out[key] = !wrote;
@@ -323,7 +330,8 @@ export function scalarsToRestore(
       Object.hasOwn(changed, `Parameters.${name}`) &&
       wrote[name] !== undefined &&
       wrote[name] !== value &&
-      live.Parameters?.[name] === wrote[name]
+      live.Parameters?.[name] === wrote[name] &&
+      !held(`${PARAMETER}${name}`, wrote[name])
   );
   if (parameters.length > 0) out['Parameters'] = Object.fromEntries(parameters);
   return out;
@@ -406,6 +414,17 @@ export function withoutForeign(
 ): AddedSettings {
   const foreign = (added.Booleans ?? []).filter((key) => changed[key] !== true);
   return withoutRemoved(added, removalOf({ Booleans: foreign }));
+}
+
+/** The lists that may hold an entry built from a secret, which cannot be looked up in the settings. */
+export function secretLists(
+  recorded: OwnershipRecord | undefined,
+  properties: Readonly<Record<string, unknown>> | undefined
+): ListKey[] {
+  return LIST_KEYS.filter(
+    (key) =>
+      recorded?.untracked.includes(key) || [...recordedIds(properties, key)].some(isSecretMark)
+  );
 }
 
 export function withoutSecrets(added: AddedSettings, mask: MaskerFn): AddedSettings {

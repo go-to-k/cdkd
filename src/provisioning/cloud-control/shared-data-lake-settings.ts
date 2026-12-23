@@ -1,4 +1,4 @@
-import type { ResourceProvider } from '../../types/resource.js';
+import type { ResourceProvider, UpdateContext } from '../../types/resource.js';
 import {
   DATA_LAKE_SETTINGS_TYPE,
   isReplaceMode,
@@ -11,9 +11,14 @@ import {
  */
 export async function appendSettingsUpdater(
   resourceType: string,
-  bags: readonly Record<string, unknown>[]
+  desired: Record<string, unknown>,
+  previous: Record<string, unknown>,
+  context: UpdateContext | undefined
 ): Promise<ResourceProvider | undefined> {
-  if (resourceType !== DATA_LAKE_SETTINGS_TYPE || bags.every(isReplaceMode)) return undefined;
+  if (resourceType !== DATA_LAKE_SETTINGS_TYPE) return undefined;
+  // A drift revert's previous side is AWS's answer, which never holds the write-only MutationType.
+  const bags = context?.desiredFromAwsReadback === true ? [desired] : [desired, previous];
+  if (bags.every(isReplaceMode)) return undefined;
   const { LakeFormationDataLakeSettingsProvider } =
     await import('../providers/lakeformation-data-lake-settings-provider.js');
   return new LakeFormationDataLakeSettingsProvider();

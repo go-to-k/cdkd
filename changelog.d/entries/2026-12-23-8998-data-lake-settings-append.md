@@ -8,7 +8,8 @@
     also removes a declared administrator that was there before the stack. cdkd keeps it and warns.
   - `cdkd drift` compares only the entries the template declares, `cdkd import` takes the account id, and `cdkd export`
     imports the resource as CloudFormation requires.
-  - A resource an older cdkd imported moves to the new provider at the next deploy that changes it. Destroying one no
+  - A resource an older cdkd imported moves to the new provider at the next deploy that changes it, unless
+    `--pin-cc-api` names it. Destroying one no
     longer empties the Region's settings, as the Cloud Control delete did.
   - `--recreate-via-cc-api` refuses such a resource, because Cloud Control could not create it again.
   - Permissions: `lakeformation:GetDataLakeSettings`, `lakeformation:PutDataLakeSettings`.

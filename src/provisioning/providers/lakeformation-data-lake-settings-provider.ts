@@ -48,7 +48,6 @@ import {
   declaresBoolean,
   declaredProjection,
   isReplaceMode,
-  isSecretMark,
   liveEntries,
   malformedProperty,
   ownershipAttributes,
@@ -74,6 +73,7 @@ import {
   idAttributes,
   keptParameters,
   leftNew,
+  secretLists,
   ignoredEmptyPermissions,
   turnedOffForeign,
   isNamed,
@@ -661,11 +661,14 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         catalogOf(physicalId),
         (live, wrote) => {
           claimAt(live, wrote);
-          const { owned, mine, shares } = claim!;
+          const { owned, mine } = claim!;
           let wanted = properties;
           if (rollback) {
             // APPEND removed no entry, so one a rollback misses was taken out by somebody else.
-            wanted = scalarsToRestore(live, properties, previousProperties, restorable, shares);
+            wanted = scalarsToRestore(live, properties, previousProperties, restorable, {
+              logicalId,
+              physicalId,
+            });
             // A value somebody changed before cdkd's write is theirs, whoever sets it next.
             if (!wrote) restorable = stillRestorable(restorable, wanted);
           }
@@ -926,10 +929,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         )
       );
     }
-    // Without a record, a declared entry spelled as a reference or the mask cannot be looked up.
-    const untracked =
-      recorded?.untracked ??
-      LIST_KEYS.filter((key) => [...recordedIds(properties, key)].some(isSecretMark));
+    const untracked = secretLists(recorded, properties);
     if (untracked.length > 0) {
       this.logger.warn(
         safeMsg`Data lake settings ${logicalId}: an entry of ${untracked.join(' and ')} that was built from a secret may still be there, because cdkd does not record such an entry. Remove it in Lake Formation if nothing needs it.`
