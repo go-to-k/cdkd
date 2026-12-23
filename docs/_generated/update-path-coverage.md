@@ -13,8 +13,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 ## Summary
 
 - SDK provider types: **154**
-- Handled properties classified: **1627**
-- Read on the update path: **1187**
+- Handled properties classified: **1628**
+- Read on the update path: **1188**
 - Replacement: **418**
 - Allow-listed (does NOT block CI): **22**
 - Handled names outside the schema's writable properties (not classified): **13**
@@ -103,7 +103,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::EC2::NetworkAclEntry` | `EC2Provider` | CidrBlock, Icmp, Ipv6CidrBlock, PortRange, Protocol, RuleAction | Egress, NetworkAclId, RuleNumber |
 | `AWS::EC2::Route` | `EC2Provider` | CarrierGatewayId, CoreNetworkArn, EgressOnlyInternetGatewayId, GatewayId, InstanceId, LocalGatewayId, NatGatewayId, NetworkInterfaceId, OdbNetworkArn, TransitGatewayId, VpcEndpointId, VpcPeeringConnectionId | DestinationCidrBlock, DestinationIpv6CidrBlock, DestinationPrefixListId, RouteTableId |
 | `AWS::EC2::RouteTable` | `EC2Provider` | Tags | VpcId |
-| `AWS::EC2::SecurityGroup` | `EC2Provider` | SecurityGroupEgress, SecurityGroupIngress, Tags | GroupDescription, GroupName, VpcId |
+| `AWS::EC2::SecurityGroup` | `EC2Provider` | MaxRules, SecurityGroupEgress, SecurityGroupIngress, Tags | GroupDescription, GroupName, VpcId |
 | `AWS::EC2::SecurityGroupIngress` | `EC2Provider` | Description | CidrIp, CidrIpv6, FromPort, GroupId, IpProtocol, SourcePrefixListId, SourceSecurityGroupId, SourceSecurityGroupOwnerId, ToPort |
 | `AWS::EC2::Subnet` | `EC2Provider` | AssignIpv6AddressOnCreation, EnableDns64, Ipv6CidrBlock, MapPublicIpOnLaunch, PrivateDnsNameOptionsOnLaunch, Tags | AvailabilityZone, AvailabilityZoneId, CidrBlock, Ipv4IpamPoolId, Ipv4NetmaskLength, Ipv6IpamPoolId, Ipv6Native, Ipv6NetmaskLength, VpcId |
 | `AWS::EC2::SubnetNetworkAclAssociation` | `EC2Provider` |  | NetworkAclId, SubnetId |

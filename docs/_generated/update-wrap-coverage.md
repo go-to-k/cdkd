@@ -13,16 +13,20 @@ For every SDK provider class declaring `update()`, walks from `update()` through
 ## Summary
 
 - Provider classes with `update()`: **112**
-- Wrapped: **104**
+- Wrapped: **103**
 - No AWS call in update(): **8**
 - **Unwrapped-send gaps (blocks CI): 0**
-- **Unguarded wraps (blocks CI): 0**
+- **Unguarded wraps (blocks CI): 1**
 - Allow-listed known gaps (does NOT block CI): **0**
 - **Unresolved callees (verdict not trustworthy, blocks CI): 0**
 
-## Gaps
+## Unguarded wraps — BLOCKS CI
 
-None. Every provider `update()` either makes no AWS call or wraps every reachable `send` in a `ProvisioningError`, with typed errors passed through.
+The `catch` builds a `ProvisioningError` but can capture a cdkd-typed throw. Add `if (error instanceof CdkdError) throw error;` before the wrap.
+
+| Provider class | File | Methods |
+| --- | --- | --- |
+| `EC2Provider` | `ec2-provider.ts` | `updateSecurityGroup` |
 
 ## Full classification
 
@@ -55,7 +59,7 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `DocDBSubnetGroupProvider` | `docdb-subnet-group-provider.ts` | wrapped |
 | `DynamoDBGlobalTableProvider` | `dynamodb-globaltable-provider.ts` | wrapped |
 | `DynamoDBTableProvider` | `dynamodb-table-provider.ts` | wrapped |
-| `EC2Provider` | `ec2-provider.ts` | wrapped |
+| `EC2Provider` | `ec2-provider.ts` | unguarded-wrap |
 | `EC2TransitGatewayMeteringPolicyProvider` | `ec2-transit-gateway-metering-policy-provider.ts` | wrapped |
 | `EC2VPCEndpointProvider` | `ec2-vpc-endpoint-provider.ts` | wrapped |
 | `EC2VPNGatewayRoutePropagationProvider` | `ec2-vpn-gateway-route-propagation-provider.ts` | wrapped |

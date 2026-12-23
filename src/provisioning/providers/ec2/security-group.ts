@@ -38,6 +38,7 @@ import {
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { updateSgRuleDescription } from './sg-rule-description.js';
 import { refuseRevertRevokingSiblingRules, sgRuleDiffKey } from './sg-revert-guard.js';
+import { declaredMaxRules, maxRulesChangeOrder } from './sg-max-rules.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
@@ -99,6 +100,7 @@ export async function createSecurityGroup(
 
   let leftBehindId: string | undefined;
   let described: SecurityGroup | undefined | null;
+  const maxRules = declaredMaxRules(properties);
   try {
     // No idempotency token: a replay collides on the group name, so the create client surfaces 5xx
     // for withRetry to mark.
@@ -115,6 +117,7 @@ export async function createSecurityGroup(
               generatedNameFor('AWS::EC2::SecurityGroup', logicalId),
             Description: groupDescription,
             VpcId: (properties['VpcId'] as string) ?? undefined,
+            ...(maxRules !== undefined && { MaxRules: maxRules }),
             ...(TagSpecifications && { TagSpecifications }),
           })
         )
@@ -296,6 +299,16 @@ export async function updateSecurityGroup(
       maskerOrIdentity(context?.maskSecrets)
     );
 
+    const maxRulesOrder = maxRulesChangeOrder(properties, previousProperties);
+    if (maxRulesOrder === 'before-rules') {
+      await this.applySecurityGroupMaxRules(
+        logicalId,
+        physicalId,
+        resourceType,
+        declaredMaxRules(properties)
+      );
+    }
+
     await this.applySecurityGroupRuleDiff(
       physicalId,
       (previousProperties['SecurityGroupIngress'] as Array<Record<string, unknown>>) ?? [],
@@ -342,6 +355,15 @@ export async function updateSecurityGroup(
       'egress',
       logicalId
     );
+
+    if (maxRulesOrder === 'after-rules') {
+      await this.applySecurityGroupMaxRules(
+        logicalId,
+        physicalId,
+        resourceType,
+        declaredMaxRules(properties)
+      );
+    }
 
     this.logger.debug(`Successfully updated SecurityGroup ${logicalId}`);
 

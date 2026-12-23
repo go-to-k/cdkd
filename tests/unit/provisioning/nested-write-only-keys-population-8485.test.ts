@@ -40,8 +40,8 @@ for (const [type, paths] of WRITE_ONLY_PATHS_SNAPSHOT) {
 
 describe('keysCarryingNoWriteOnlyValue over the write-only snapshot (go-to-k/cdkd#8485)', () => {
   it('sees the population the issue counted', () => {
-    expect(nestedOnly.length).toBe(128);
-    expect(new Set(nestedOnly.map((p) => p.type)).size).toBe(99);
+    expect(nestedOnly.length).toBe(129);
+    expect(new Set(nestedOnly.map((p) => p.type)).size).toBe(100);
     expect(topLevel.length).toBeGreaterThan(500);
   });
 
@@ -230,6 +230,7 @@ const LEDGER: ReadonlyMap<string, Entry> = new Map<string, Entry>([
   ['AWS::MSK::Cluster BrokerNodeGroupInfo', ['resend-idempotent', 'one-shot', 'Tags-only A/B on a Standard to Express migrated cluster (TopicReassignment declared): TagResource only either way (CloudTrail), both succeeded; the handler sends TopicReassignment only with an InstanceType change']],
   ['AWS::ObservabilityAdmin::OrganizationTelemetryRule Rule', ['unmeasurable', 'config', 'needs an AWS Organizations management account']],
   ['AWS::ObservabilityAdmin::TelemetryRule Rule', ['unmeasurable', 'config', 'needs telemetry config enabled for the account (an account-level change)']],
+  ['AWS::RedshiftServerless::Namespace SystemTableIntegration', ['unmeasurable', 'config', 'turning it on creates an S3 table bucket that the delete handler has no permission to remove, so a probe leaves it in the account']],
   ['AWS::RoboMaker::RobotApplication RobotSoftwareSuite', ['unmeasurable', 'config', 'RoboMaker has reached end of support']],
   ['AWS::RoboMaker::SimulationApplication RobotSoftwareSuite', ['unmeasurable', 'config', 'RoboMaker has reached end of support']],
   ['AWS::RoboMaker::SimulationApplication SimulationSoftwareSuite', ['unmeasurable', 'config', 'RoboMaker has reached end of support']],
@@ -286,7 +287,7 @@ describe('every residual nested write-only pair has one verdict (go-to-k/cdkd#84
       'type-rule': 1,
       unreachable: 2,
       'cfn-parity': 1,
-      unmeasurable: 29,
+      unmeasurable: 30,
     });
   });
 

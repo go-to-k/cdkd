@@ -69,6 +69,7 @@ const READBACK_KEYS: Record<string, readonly string[]> = {
   'AWS::EC2::SecurityGroup': [
     'GroupDescription',
     'GroupName',
+    'MaxRules',
     'SecurityGroupEgress',
     'SecurityGroupIngress',
     'Tags',

@@ -70,7 +70,6 @@ change AWS::Transfer::Server IpAddressType
 change AWS::Transfer::Server ProtocolDetails.SftpPorts
 change AWS::Wisdom::MessageTemplateVersion MessageTemplateContentSha256
 change AWS::WorkspacesInstances::WorkspaceInstance Tags
-removal AWS::APIPortal::Product ApiSelectionConfiguration
 removal AWS::AccessAnalyzer::Analyzer AnalyzerConfiguration
 removal AWS::AppSync::GraphQLApi LambdaAuthorizerConfig
 removal AWS::AppSync::GraphQLApi OpenIDConnectConfig
