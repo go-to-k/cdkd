@@ -64,6 +64,36 @@ describe('pendingOldCopyDeletes', () => {
     ).toEqual([{ ...OLD_COPY, constructPath: 'S/Proj/Resource' }]);
   });
 
+  it('leaves out a rotated key kept for its readers, which no deploy deletes (#8841)', () => {
+    expect(
+      pendingOldCopyDeletes('S', {
+        resources: { Key: record('AKIANEWEXAMPLE', 'AWS::IAM::AccessKey') },
+        supersededResources: [
+          {
+            ...entry('Key', record('AKIAHELDEXAMPLE', 'AWS::IAM::AccessKey')),
+            heldForCredentialReaders: { holders: [{ logicalId: 'Param' }] },
+          },
+        ],
+      })
+    ).toEqual([]);
+  });
+
+  it('leaves out an old IAM user owning a kept rotated key, never deleted with it (#8841)', () => {
+    const user = record('u-old', 'AWS::IAM::User');
+    const key = { ...record('AKIAHELDEXAMPLE', 'AWS::IAM::AccessKey'), properties: { UserName: 'u-old' } };
+    const other = record('u-other', 'AWS::IAM::User');
+    expect(
+      pendingOldCopyDeletes('S', {
+        resources: { User: record('u-new', 'AWS::IAM::User') },
+        supersededResources: [
+          entry('User', user),
+          entry('Other', other),
+          { ...entry('Key', key), heldForCredentialReaders: { holders: [{ logicalId: 'Param' }] } },
+        ],
+      }).map((c) => c.logicalId)
+    ).toEqual(['Other']);
+  });
+
   it('leaves out an old copy a record holds again, which the deploy drops without deleting', () => {
     expect(
       pendingOldCopyDeletes('S', {

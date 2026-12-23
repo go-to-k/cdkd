@@ -219,7 +219,7 @@ export async function replaceFallbackFor(
         : safeMsg`UPDATE not supported for ${logicalId} (${resourceType}), replacing (DELETE → CREATE)`
   );
   if (retainOldOnReplace) {
-    await noteRetainedResource(resourceType, logicalId);
+    await noteRetainedResource(resourceType, logicalId, currentResource.physicalId);
   }
   let handedOver = false;
   if (!retainOldOnReplace && !createFirst) {

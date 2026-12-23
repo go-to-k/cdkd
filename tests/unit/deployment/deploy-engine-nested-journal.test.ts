@@ -18,6 +18,7 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { getNestedRevertRun } from '../../../src/deployment/nested-child-journal.js';
 import { performRollback } from '../../../src/deployment/deploy-engine/rollback.js';
 import { settleJournaledOrphansOnSuccess } from '../../../src/deployment/rollback-executor/journaled-orphans.js';
+import { keepRetainedAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
@@ -1066,6 +1067,43 @@ describe('DeployEngine — nested child journal lifecycle (#3754)', () => {
       const child = calls.find((a) => a.stackName === `${STACK}~Child`)!;
       expect(root.stackInstanceId).toBe(ROOT_ID);
       expect(child.stackInstanceId).toBe(CHILD_ID);
+    });
+
+    // go-to-k/cdkd#8841 (Codex M93): the child settle keeps a key in the CHILD's retained.json,
+    // never the parent's.
+    it("a key the child settle keeps goes to the child's retained.json", async () => {
+      const { engine, backend } = build({
+        nested: false,
+        changes: new Map([['Q', createChange('Q')]]),
+        resources: { Child: record('Child', NESTED) },
+        childState: {
+          version: 8,
+          stackName: `${STACK}~Child`,
+          region: REGION,
+          resources: { Leaf: record('Leaf') },
+          outputs: {},
+          lastModified: 0,
+        } as never,
+      });
+      const saved: string[] = [];
+      Object.assign(backend, {
+        loadRetainedRecord: vi.fn(async () => []),
+        saveRetainedResources: vi.fn(async (stack: string) => void saved.push(stack)),
+        ensureRetainedTombstone: vi.fn(async () => undefined),
+      });
+      const real = vi.mocked(settleJournaledOrphansOnSuccess).getMockImplementation()!;
+      vi.mocked(settleJournaledOrphansOnSuccess).mockImplementation(async (args) => {
+        if (args.stackName === `${STACK}~Child`) {
+          await keepRetainedAccessKeys('AWS::IAM::AccessKey', 'ChildKey', 'AKIACHILDEXAMPLE');
+        }
+        return real(args);
+      });
+      try {
+        await engine.deploy(STACK, templateOf(['Q']));
+      } finally {
+        vi.mocked(settleJournaledOrphansOnSuccess).mockImplementation(real);
+      }
+      expect(saved).toEqual([`${STACK}~Child`]);
     });
 
     it("ownership is judged by the CHILD's record: one holding the orphan id keeps it, journal dropped", async () => {

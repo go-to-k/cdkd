@@ -52,6 +52,7 @@ vi.mock('../../../src/provisioning/nested-stack-context.js', async (importOrigin
 });
 
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
+import { stackRecordsAccessKey } from '../../../src/deployment/stack-access-keys.js';
 
 const REGION = 'us-east-1';
 
@@ -69,6 +70,7 @@ function install(): void {
         dependencies: [],
         provisionedBy: 'sdk',
       },
+      Key: { physicalId: 'AKIASTACKEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {}, attributes: {} },
     },
     outputs: {},
     lastModified: 1,
@@ -142,6 +144,16 @@ describe('cdkd rollback threads --remove-protection into nested reverts (go-to-k
       statePrefix: 'cdkd',
       removeProtection: true,
     });
+  });
+
+  it("replays in a scope owning the stack's access keys", async () => {
+    const seen: boolean[] = [];
+    provider.delete.mockImplementation(() => {
+      seen.push(stackRecordsAccessKey('AKIASTACKEXAMPLE'));
+      return Promise.resolve(undefined);
+    });
+    await rollbackCommand('S', BASE);
+    expect(seen).toEqual([true]);
   });
 
   it.each([

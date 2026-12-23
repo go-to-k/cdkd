@@ -1,6 +1,7 @@
 import graphlib from 'graphlib';
 import type { CloudFormationTemplate, TemplateResource } from '../types/resource.js';
 import { TemplateParser } from './template-parser.js';
+import { literalUsersOfAccessKey } from './access-key-user-edge.js';
 import { extractLambdaVpcDeleteDeps } from './lambda-vpc-deps.js';
 import { defensiveDependsOnToSkip } from './cdk-defensive-deps.js';
 import { displayIdent, safeMsg } from '../utils/display-safe.js';
@@ -181,6 +182,8 @@ export class DagBuilder {
     edgeCount += this.addLambdaVpcEdges(graph, template);
 
     edgeCount += this.addWaitConditionSignallerEdges(graph, template);
+
+    edgeCount += this.addAccessKeyUserEdges(graph, template);
 
     if (!alg.isAcyclic(graph)) {
       const cycles = this.findCycles(graph);
@@ -367,6 +370,19 @@ export class DagBuilder {
         this.logger.debug(
           safeMsg`Added implicit edge (wait condition signaller) from ${displayIdent(id)} to ${displayIdent(wait.id)}`
         );
+      }
+    }
+    return added;
+  }
+
+  private addAccessKeyUserEdges(graph: GraphType, template: CloudFormationTemplate): number {
+    let added = 0;
+    for (const keyId of this.parser.getResourceIds(template)) {
+      for (const userId of literalUsersOfAccessKey(template, keyId)) {
+        if (!graph.hasNode(userId) || graph.hasEdge(userId, keyId)) continue;
+        if (this.getAllDependents(graph, keyId).has(userId)) continue;
+        graph.setEdge(userId, keyId);
+        added++;
       }
     }
     return added;

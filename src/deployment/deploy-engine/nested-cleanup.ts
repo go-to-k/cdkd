@@ -1,3 +1,5 @@
+import { recordStackAccessKeys, withStackAccessKeys } from '../stack-access-keys.js';
+import { keptAccessKeyWriter } from '../retained-readoption.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { stackInstanceIdCarriedFrom } from '../../types/state/helpers.js';
@@ -39,6 +41,7 @@ import { carryReadOutputs } from './state-persist.js';
 import { retiredNameGenerationsAfter } from '../../state/name-generation.js';
 import type { QueuedRemovalMode, RemovalCleanup } from './execute/cleanup-removals.js';
 import { withPendingChildDeletesSettled } from '../../provisioning/providers/nested-stack/shared.js';
+import { heldKeyUserNames } from './credential-held-superseded.js';
 
 export async function runCleanupPhase(
   engine: DeployEngine,
@@ -62,16 +65,19 @@ export async function runCleanupPhase(
     removals?: CleanupRemovals & { held: Map<string, string> };
   }
 ): Promise<void> {
+  // A rotated key IAM reported gone is dropped unsent: it holds nothing any more.
+  const dropped = new Set<SupersededResourceRecord>();
   const sendable =
     carried.length === 0
       ? []
-      : await carriedNotHeldByConsumers(engine, stackName, carried, resources);
+      : await carriedNotHeldByConsumers(engine, stackName, carried, resources, host, dropped);
+  const sent = sendable.length === carried.length ? undefined : new Set(sendable);
+  const keptRows =
+    sent === undefined ? [] : carried.filter((entry) => !sent.has(entry) && !dropped.has(entry));
   if (removals !== undefined && sendable.length < carried.length) {
-    holdRemovalsOfKeptRows(
-      carried.filter((entry) => !sendable.includes(entry)),
-      removals
-    );
+    holdRemovalsOfKeptRows(keptRows, removals);
   }
+  keepUsersOfHeldKeys(engine, keptRows);
   const retryCarried =
     sendable.length === 0
       ? undefined
@@ -140,7 +146,41 @@ export function holdRemovalsOfKeptRows(
       if (namesVpcTarget(vpcNames, removal.logicalId, removal)) uses.push(removal.logicalId);
       if (namesRetainedTarget(retained, removal)) uses.push(removal.logicalId);
     }
+    // A user owning a kept key is not deleted while that key exists.
+    for (const userName of heldKeyUserNames([row])) {
+      for (const removal of removals.removals) {
+        if (
+          removal.resourceType === 'AWS::IAM::User' &&
+          removal.physicalId?.toLowerCase() === userName
+        ) {
+          uses.push(removal.logicalId);
+        }
+      }
+    }
     for (const dep of uses) if (!removals.held.has(dep)) removals.held.set(dep, row.logicalId);
+  }
+}
+
+/**
+ * Keeps this deploy's replaced old copy of an IAM user owning a kept rotated key: its superseded
+ * entry stays for a later deploy, which deletes it only once the key is gone.
+ */
+function keepUsersOfHeldKeys(
+  engine: DeployEngine,
+  keptRows: readonly SupersededResourceRecord[]
+): void {
+  const deferred = engine.replacementRun.deferredReplacedDeletes;
+  const owners = heldKeyUserNames(keptRows);
+  if (deferred === undefined || owners.size === 0) return;
+  for (const [logicalId, entry] of deferred) {
+    if (entry.resourceType !== 'AWS::IAM::User' || !owners.has(entry.physicalId.toLowerCase())) {
+      continue;
+    }
+    if (!engine.replacementRun.supersededEntries.has(logicalId)) continue;
+    deferred.delete(logicalId);
+    engine.logger.warn(
+      safeMsg`  ⚠ The old ${logicalId} (IAM user ${displayPhysicalId(entry.resourceType, entry.physicalId)}) was not deleted: it owns an access key cdkd keeps for its readers. A later deploy deletes it once that key is gone.`
+    );
   }
 }
 
@@ -383,7 +423,18 @@ async function runQueuedNestedCleanup(
         deleted: [],
         notOwed: [],
       };
-      await pass(stillOwed, counts, queued);
+      const refusedBefore = run.refusedOldCopies;
+      // Its own scope from the state re-read under its lock: the caller's may be another stack's.
+      await withStackAccessKeys(
+        false,
+        () => {
+          recordStackAccessKeys(read.state);
+          return pass(stillOwed, counts, queued);
+        },
+        undefined,
+        keptAccessKeyWriter(engine.stateBackend, stackName, region)
+      );
+      counts.deleteSkipped += run.refusedOldCopies - refusedBefore;
       // Compare by key, not identity: a delete that failed may swap its row for one without the
       // owed snapshot.
       const after = supersededResourcesOf(host);

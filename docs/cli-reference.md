@@ -101,7 +101,7 @@ Commands that read or write state also take:
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--state-bucket <bucket>` | `CDKD_STATE_BUCKET`, then `cdk.json`, then `cdkd-state-{accountId}` | The S3 bucket holding state. |
-| `--state-prefix <prefix>` | `cdkd` | Key prefix for state files in that bucket. |
+| `--state-prefix <prefix>` | `cdkd` | Key prefix for state files in that bucket. Deleting an IAM user with access keys still reads the whole bucket. |
 
 Every command that takes stack arguments matches them the same way.
 [Selecting stacks](cli-list.md#selecting-stacks) has the rules.

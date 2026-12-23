@@ -16,6 +16,7 @@ import {
   isConditionFailure,
   isNoSuchKey,
 } from './shared.js';
+import { ACCESS_KEY, keptKeysInBody } from '../kept-access-keys.js';
 
 export async function loadRetainedResources(
   this: S3StateBackend,
@@ -33,7 +34,7 @@ export async function loadRetainedRecord(
   const key = this.getRetainedKey(stackName, region);
   let body: string | null;
   try {
-    body = await this.getRawObject(key);
+    body = await this.readStackFile(key);
   } catch (error) {
     throw new CrossPrefixReadError(key, error);
   }
@@ -66,6 +67,7 @@ export async function ensureRetainedTombstone(
         IfNoneMatch: '*',
       })
     );
+  this.noteBody(key, undefined);
   try {
     try {
       await put();
@@ -74,6 +76,7 @@ export async function ensureRetainedTombstone(
       if (!isConditionalConflict(error)) throw error;
       await put();
     }
+    this.noteBody(key, JSON.stringify({ retainedVersion: 1, resources: [] }));
   } catch (error) {
     if (isConditionFailure(error) && !isConditionalConflict(error)) return;
     if (!isNotImplemented(error)) throw error;
@@ -83,28 +86,40 @@ export async function ensureRetainedTombstone(
   }
 }
 
-/** An empty list is written, not deleted: it is the tombstone that ends the history license. */
+/**
+ * An empty list is written, not deleted: it is the tombstone that ends the history license. Every
+ * access key entry of the current record the list lacks is carried over verbatim unless
+ * `forgetKeptKeys` (whole-stack `state orphan`).
+ */
 export async function saveRetainedResources(
   this: S3StateBackend,
   stackName: string,
   region: string,
-  entries: readonly RetainedResource[]
+  listed: readonly RetainedResource[],
+  options: { forgetKeptKeys?: boolean } = {}
 ): Promise<void> {
   await this.ensureClientForBucket();
   const key = this.getRetainedKey(stackName, region);
-  const put = (resources: readonly RetainedResource[]) =>
-    this.ownerParam().then((owner) =>
-      this.s3Client.send(
-        new PutObjectCommand({
-          Bucket: this.config.bucket,
-          ...owner,
-          Key: key,
-          Body: JSON.stringify({ retainedVersion: 1, resources }),
-          ContentType: 'application/json',
-        })
-      )
+  const entries: readonly RetainedResource[] =
+    options.forgetKeptKeys === true
+      ? listed
+      : withKeptKeyEntries(key, await this.keyBearingBody(key), listed);
+  const put = async (resources: readonly RetainedResource[]) => {
+    const body = JSON.stringify({ retainedVersion: 1, resources });
+    this.noteBody(key, undefined);
+    await this.s3Client.send(
+      new PutObjectCommand({
+        Bucket: this.config.bucket,
+        ...(await this.ownerParam()),
+        Key: key,
+        Body: body,
+        ContentType: 'application/json',
+      })
     );
-  const fresh = new Set(entries.filter((e) => e.keptAt === undefined));
+    this.noteBody(key, body);
+  };
+  // Only the caller's new entries are stamped; a carried-over one keeps what it had.
+  const fresh = new Set(listed.filter((e) => e.keptAt === undefined));
   // Stamp the local clock first so a crash before the S3-time restamp still leaves a bound.
   const provisional = Date.now();
   await put(entries.map((e) => (fresh.has(e) ? { ...e, keptAt: provisional } : e)));
@@ -286,4 +301,30 @@ export async function releaseRegistryMarker(
     })
   );
   return 'released';
+}
+
+/** `listed` plus each access key entry of `body` it lacks, as stored; a lost held mark is put back. */
+function withKeptKeyEntries(
+  key: string,
+  body: string | null,
+  listed: readonly RetainedResource[]
+): RetainedResource[] {
+  const records = keptKeysInBody(body, 'retained');
+  // A body that never names the type holds no key: overwritten as before.
+  if (records === undefined && !body!.includes(ACCESS_KEY)) return [...listed];
+  if (records === undefined) {
+    throw new CrossPrefixReadError(
+      key,
+      Object.assign(new Error('not a retained-resource record'), { name: 'MalformedRecord' })
+    );
+  }
+  const out = [...listed];
+  for (const r of records) {
+    const at = out.findIndex((e) => e.resourceType === ACCESS_KEY && e.physicalId === r.keyId);
+    if (at === -1) out.push(r.raw as RetainedResource);
+    else if (r.kind === 'kept' && out[at]!.heldForCredentialReaders !== true) {
+      out[at] = { ...out[at]!, heldForCredentialReaders: true };
+    }
+  }
+  return out;
 }

@@ -1,3 +1,4 @@
+import { dispatchedIntrinsicKeyOf } from './secret-redaction/dispatched-intrinsic.js';
 import { updateReplacesForCertain } from '../analyzer/replacement-certainty.js';
 import { createOnlyCredentialAttributesOf } from '../provisioning/create-only-credential-attributes.js';
 import {
@@ -326,7 +327,7 @@ interface CredentialReadSite {
 }
 
 /** An unresolvable attribute name counts as reading every credential of the producer. */
-function credentialReadSites(
+export function credentialReadSites(
   properties: unknown,
   ctx: {
     conditions: Readonly<Record<string, boolean>> | undefined;
@@ -361,8 +362,10 @@ function credentialReadSites(
     }
     if (value === null || typeof value !== 'object') return;
     const entries = Object.entries(value as Record<string, unknown>);
-    if (entries.length === 1) {
-      const [name, operand] = entries[0]!;
+    // The resolver's dispatch rule: a multi-key object is an intrinsic too.
+    const name = dispatchedIntrinsicKeyOf(value);
+    if (name !== undefined) {
+      const operand = (value as Record<string, unknown>)[name];
       if (name === 'Fn::If') {
         walkIf(operand, ctx.conditions, (branch) => walk(branch, path, false));
         return;
@@ -376,7 +379,7 @@ function credentialReadSites(
         for (const [producer, attribute] of subPlaceholderReads(operand)) {
           add(producer, attribute, path);
         }
-        if (Array.isArray(operand)) walk(operand[1], path, false);
+        if (Array.isArray(operand)) walkSubVariables(operand[1], (v) => walk(v, path, false));
         return;
       }
       if (name === 'Ref' || name.startsWith('Fn::')) {
@@ -432,8 +435,7 @@ function getAttOperand(
   const ref =
     attribute !== null &&
     typeof attribute === 'object' &&
-    !Array.isArray(attribute) &&
-    Object.keys(attribute).length === 1
+    dispatchedIntrinsicKeyOf(attribute) === 'Ref'
       ? (attribute as Record<string, unknown>)['Ref']
       : undefined;
   if (typeof ref === 'string' && parameters !== undefined && Object.hasOwn(parameters, ref)) {
@@ -441,6 +443,13 @@ function getAttOperand(
     if (typeof bound === 'string') return { producer: operand[0], attribute: bound };
   }
   return { producer: operand[0], attribute: undefined };
+}
+
+/** The resolver resolves each variable-map value on its own: a key named `Ref` is a variable. */
+function walkSubVariables(variables: unknown, walk: (value: unknown) => void): void {
+  if (variables === null || typeof variables !== 'object') return;
+  if (Array.isArray(variables)) walk(variables);
+  else for (const value of Object.values(variables)) walk(value);
 }
 
 function subPlaceholderReads(operand: unknown): Array<[string, string]> {
@@ -566,8 +575,10 @@ function nestedOutputReadNodes(
     }
     if (value === null || typeof value !== 'object') return;
     const entries = Object.entries(value as Record<string, unknown>);
-    if (entries.length === 1) {
-      const [name, operand] = entries[0]!;
+    // The resolver's dispatch rule: a multi-key object is an intrinsic too.
+    const name = dispatchedIntrinsicKeyOf(value);
+    if (name !== undefined) {
+      const operand = (value as Record<string, unknown>)[name];
       if (name === 'Fn::If') {
         walkIf(operand, conditions, walk);
         return;
@@ -588,7 +599,7 @@ function nestedOutputReadNodes(
             out.push({ 'Fn::GetAtt': [target, attribute] });
           }
         }
-        if (variables !== null && typeof variables === 'object') walk(variables);
+        walkSubVariables(variables, walk);
         return;
       }
       if (name === 'Fn::GetAtt') {
@@ -676,14 +687,20 @@ function crossStackReadNodes(
     }
     if (value === null || typeof value !== 'object') return;
     const entries = Object.entries(value as Record<string, unknown>);
-    if (entries.length === 1) {
-      const [name, operand] = entries[0]!;
+    // The resolver's dispatch rule: a multi-key object is an intrinsic too.
+    const name = dispatchedIntrinsicKeyOf(value);
+    if (name !== undefined) {
+      const operand = (value as Record<string, unknown>)[name];
       if (name === 'Fn::If') {
         walkIf(operand, conditions, (branch) => walk(branch, path, frozen));
         return;
       }
       if (name === 'Fn::ImportValue' || name === 'Fn::GetStackOutput') {
         out.push({ node: value, path });
+        return;
+      }
+      if (name === 'Fn::Sub') {
+        if (Array.isArray(operand)) walkSubVariables(operand[1], (v) => walk(v, path, true));
         return;
       }
       if (name.startsWith('Fn::')) {

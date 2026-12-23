@@ -56,6 +56,7 @@ import {
   takePreDeleteSnapshot,
 } from './delete-context.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
+import { ACCESS_KEY_REFUSED_SKIP_REASON, isAccessKeySkipReason } from '../../stack-access-keys.js';
 
 /** A failed or skipped delete of the old resource only warns: its replacement already exists. */
 export async function deleteReplacedAfterCreate(
@@ -295,6 +296,28 @@ export async function deleteReplacedAfterCreate(
     );
   }
   const recorded = isRetry ? run.supersededEntries.get(logicalId) : undefined;
+  // A user with a key this stack may not delete: tracked as an old copy; a refusal also exits 2.
+  const keySkip = deleteSkipReason(deleteResult);
+  if (isAccessKeySkipReason(keySkip)) {
+    if (keySkip === ACCESS_KEY_REFUSED_SKIP_REASON) {
+      run.replacedDeleteSkips.set(
+        logicalId,
+        `the replaced ${oldResourceType} (${displayPhysicalId(oldResourceType, currentResource.physicalId)}) was not deleted (${keySkip}) and stays recorded as an old copy`
+      );
+    }
+    if (!isRetry) {
+      recordSupersededForDeferral(run, deps, logicalId, currentResource, {
+        updateReplacePolicy,
+        finalSnapshotIdentifier: sentSnapshotIdentifier,
+        noEchoDeleteValues,
+        inlinePolicyClaimed,
+      });
+    }
+    if (run.supersededEntries.has(logicalId)) {
+      run.replacedOldMaySurvive.set(logicalId, 'kept');
+      return;
+    }
+  }
   if (recorded !== undefined && !deleteFailed && run.supersededHost !== undefined) {
     removeSuperseded(run.supersededHost, recorded);
     run.supersededEntries.delete(logicalId);

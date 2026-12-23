@@ -57,7 +57,7 @@ export class RemovalDeletesKept {
     this.keptBy.set(logicalId, logicalId);
     if (progress) progress.current++;
     counts.deleteSkipped++;
-    const reason = `the old ${oldCopy} still uses it and waits for the stacks importing this stack's outputs`;
+    const reason = `the old ${oldCopy} still uses it and is kept until nothing needs it`;
     getLiveRenderer().removeTask(logicalId);
     engine.logger.warn(
       safeMsg`${logicalId} (${change.resourceType}) was removed from the template, but ${reason}, so it stays in AWS and its cdkd state record was KEPT: the next 'cdkd deploy' deletes it.`

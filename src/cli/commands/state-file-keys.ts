@@ -22,7 +22,7 @@ export const LOCK_FILE_SUFFIX = '/lock.json';
  * `eusc` is the EU Sovereign Cloud prefix. Do not widen to {2,4}: stack names like `demo-app-1`
  * would read as regions.
  */
-const REGION_SEGMENT = /^(?:[a-z]{2}|eusc)(-[a-z]+)+-\d+$/;
+export const REGION_SEGMENT = /^(?:[a-z]{2}|eusc)(-[a-z]+)+-\d+$/;
 
 /**
  * Scan the whole bucket: `--state-prefix` puts live state under any prefix, and a narrower scan

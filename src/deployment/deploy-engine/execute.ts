@@ -1,3 +1,4 @@
+import { recordStackAccessKeys } from '../stack-access-keys.js';
 import { LeftoverRun } from './create-over-leftover.js';
 import { exportsToCompareAfterUpdates } from './late-export-check.js';
 import { redactOutputs, rememberRecoverableMaskedOutputs } from './masking.js';
@@ -110,6 +111,7 @@ async function executeDeploymentBody(
   engine.deployChanges = changes;
   const newResources: Record<string, ResourceState> = { ...currentState.resources };
   engine.deployStateResources = newResources;
+  recordStackAccessKeys({ resources: newResources });
   const actualCounts: ProvisionCounts = {
     created: 0,
     updated: 0,
@@ -635,6 +637,7 @@ async function executeDeploymentBody(
       try {
         try {
           await cleanup(carriedSuperseded, actualCounts);
+          actualCounts.deleteSkipped += engine.replacementRun.refusedOldCopies;
         } finally {
           await timePhase(phaseScope, 'wait for queued saves (cleanup)', () => saveChain);
         }
