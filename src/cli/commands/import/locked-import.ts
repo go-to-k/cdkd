@@ -22,6 +22,7 @@ import { refuseMalformedResourceEntriesForImportSave } from '../../../state/malf
 import {
   confirmPrompt,
   importOne,
+  refuseIncompleteImport,
   printSummary,
   refuseLostReplacedRows,
   warnMigrationOrphans,
@@ -311,6 +312,17 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         override: overrides.get(logicalId),
         overrides: refValues,
         overrideFromCloudFormation: !userOverrideIds.has(logicalId),
+        siblings: (id) => {
+          const entry = dispatchResources.find((r) => r.logicalId === id);
+          const physicalId = refValues.get(id);
+          // A sibling still to be looked up can get another id than its old record has.
+          if (physicalId === undefined) {
+            return entry !== undefined && !selectiveMode
+              ? undefined
+              : existingState?.resources?.[id];
+          }
+          return entry && { resourceType: entry.resource.Type, physicalId };
+        },
         ...(deployedTemplate !== undefined && {
           cloudFormationDeployedProperties: deployedPropertiesOf(deployedTemplate, logicalId),
         }),
@@ -407,12 +419,14 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
 
   if (options.dryRun) {
     logger.info('--dry-run: state will NOT be written. Re-run without --dry-run to apply.');
+    refuseIncompleteImport(rows, userOverrideIds);
     return;
   }
 
   let importedRows = rows.filter((r) => r.outcome === 'imported');
   if (importedRows.length === 0) {
     logger.warn('No resources were successfully imported. State will not be written.');
+    refuseIncompleteImport(rows, userOverrideIds);
     return;
   }
 
@@ -662,6 +676,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   );
   logger.info(`✓ State written: ${stackInfo.stackName} (${targetRegion})`);
   const recordIndex = newMigrationRecordIndex();
+  const failedInChildren: string[] = [];
   registerStackRecords(recordIndex, stackInfo.stackName, rows, deployedOnlyIds);
   await claimRegistryMarkerAfterImport(stateBackend, stackInfo.stackName, targetRegion, logger);
   logger.info(
@@ -698,6 +713,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         assetRedirect,
         cfnClient: regionClients.cloudFormation,
         recordIndex,
+        failedInChildren,
         preRetainTemplates: nestedPreRetainTemplates,
       });
       await captureAfterChildren(importedStack, captureArgs, captureOptions.refused, savedEtag);
@@ -736,4 +752,5 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         unmanagedInChildren
     );
   }
+  refuseIncompleteImport(rows, userOverrideIds, failedInChildren);
 }

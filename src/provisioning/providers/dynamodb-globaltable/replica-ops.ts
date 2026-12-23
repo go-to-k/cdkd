@@ -23,6 +23,7 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { isResourcePolicyPrincipalError } from '../../../deployment/retryable-errors.js';
+import { hasUpdatingTableIndex } from '../../dynamodb-index-busy-delete.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
 import {
   deadlineRetrySleep,
@@ -501,6 +502,7 @@ export async function waitForGlobalTableSettled(
     budget?: ElapsedBudget | undefined;
     maxPolls?: number;
     interruptible?: boolean;
+    ignoreIndexes?: boolean;
   } = {}
 ): Promise<TableDescription> {
   const wait = beginDeleteWait(
@@ -511,6 +513,8 @@ export async function waitForGlobalTableSettled(
   const watch = startInterruptWatch(
     maskSecrets(`DynamoDB global table ${tableName} settling after an update`)
   );
+  // Settled except for an index still UPDATING.
+  let settledTable: TableDescription | undefined;
   try {
     while (wait.nextPoll()) {
       if (opts.interruptible !== false && watch.isInterrupted()) throw watch.onInterrupted();
@@ -519,6 +523,7 @@ export async function waitForGlobalTableSettled(
       );
       const table = response.Table;
       const writes = table?.ProvisionedThroughput?.WriteCapacityUnits;
+      settledTable = undefined;
       if (
         table?.TableStatus === 'ACTIVE' &&
         (opts.writeBounds === undefined ||
@@ -529,20 +534,41 @@ export async function waitForGlobalTableSettled(
         (table.Replicas ?? []).every((r) => r.ReplicaStatus === 'ACTIVE')
       ) {
         const region = opts.replicaUpdate?.RegionName ?? opts.region;
-        if (region === undefined) return table;
-        const replica = await this.getRegionalClient(region).send(
-          new DescribeTableCommand({ TableName: tableName })
-        );
+        const replica =
+          region === undefined
+            ? undefined
+            : await this.getRegionalClient(region).send(
+                new DescribeTableCommand({ TableName: tableName })
+              );
         if (
-          replica.Table?.TableStatus === 'ACTIVE' &&
-          (!opts.replicaUpdate || hasReplicaReads(replica.Table, opts.replicaUpdate))
-        )
-          return table;
+          replica === undefined ||
+          (replica.Table?.TableStatus === 'ACTIVE' &&
+            (!opts.replicaUpdate || hasReplicaReads(replica.Table, opts.replicaUpdate)))
+        ) {
+          settledTable = table;
+          // The delete path passes a budget and waits for the indexes itself.
+          if (
+            opts.budget !== undefined ||
+            opts.ignoreIndexes === true ||
+            !(hasUpdatingTableIndex(table) || hasUpdatingTableIndex(replica?.Table))
+          ) {
+            return table;
+          }
+        }
       }
       await deadlineSleep(1000);
     }
   } finally {
     watch.dispose();
+  }
+  if (settledTable !== undefined) {
+    this.logger.warn(
+      maskSecrets(
+        `Indexes on ${tableName} (${logicalId}) were still being updated after ${wait.pollsRun}s. ` +
+          'Proceeding; AWS may refuse the next change to the table.'
+      )
+    );
+    return settledTable;
   }
   throw new ProvisioningError(
     maskSecrets(
@@ -599,6 +625,8 @@ export async function restoreReplicaDeletionProtection(
           region,
           maxPolls: REPLICA_PROTECTION_SETTLE_POLLS,
           interruptible: false,
+          // The replica is unprotected until the write below.
+          ignoreIndexes: true,
         }).catch(() => undefined);
       }
       await this.writeReplicaDeletionProtection(tableName, region, true);

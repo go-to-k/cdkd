@@ -52,6 +52,8 @@ import {
 import { parameterKeySet } from './job.js';
 import { isValidatedViewWithoutSpark, viewRevertPlan } from './view-definition.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import { generatedNameFor } from '../../resource-name.js';
+import { declaredName } from './declared-name.js';
 
 function createTableSinks(
   provider: GlueProvider,
@@ -97,14 +99,8 @@ export function createTablePreflight(
   }
 
   const tableName =
-    (tableInput['Name'] as string | undefined) ?? (properties['Name'] as string | undefined);
-  if (!tableName) {
-    throw new ProvisioningError(
-      `TableInput.Name or top-level Name is required for Glue Table ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
+    declaredName(tableInput['Name'], properties['Name']) ??
+    generatedNameFor('AWS::Glue::Table', logicalId);
 
   const catalogId = properties['CatalogId'] as string | undefined;
 

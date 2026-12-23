@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-2 (dated in scripts/cfn-verdicts.ts, #8006) */
+import { KEPT_15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
 import { APPSYNC_FUNCTION_10, KEPT_10, RESET_10 } from './cc-top-level-removals-batch-10.js';
@@ -225,6 +226,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::CodeDeploy::DeploymentGroup',
     {
+      Deployment: KEPT_15,
       DeploymentQueue: RESET_14,
       AlarmConfiguration: KEPT,
       AutoRollbackConfiguration: KEPT,

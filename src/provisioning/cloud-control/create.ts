@@ -43,9 +43,12 @@ import {
   refuseHeldCreateKey,
   unnamedReplayCollides,
 } from './create-held-key.js';
+import { withCreateSlot } from './create-slot.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
+import { createTokenFor, noteCreateAnswered } from '../../deployment/create-token-scope.js';
+import { injectiveKey } from '../../state/record-keys.js';
 
 /**
  * The identifier may be secret-derived: add it to idLog as soon as an event or error carries it,
@@ -71,7 +74,17 @@ export async function create(
     inIdLogScope(idLog, () =>
       this.createInIdLogScope(logicalId, resourceType, properties, idLog, mask)
     );
-  return withCreateSideSteps(this, logicalId, resourceType, properties, send);
+  return withCreateSlot(
+    logicalId,
+    resourceType,
+    {
+      client: this.cloudControlClient,
+      sleep: (ms) => this.sleep(ms),
+      info: (message) => this.logger.info(message),
+      debug: (message) => this.logger.debug(message),
+    },
+    () => withCreateSideSteps(this, logicalId, resourceType, properties, send)
+  );
 }
 
 /** What CloudFormation's create also does, around a create or the resume of an interrupted one. */
@@ -121,8 +134,10 @@ export async function createInIdLogScope(
       new CreateResourceCommand({
         TypeName: resourceType,
         DesiredState: desiredState,
+        ClientToken: createTokenFor(logicalId, injectiveKey(resourceType, desiredState)),
       })
     );
+    noteCreateAnswered(logicalId);
 
     if (!createResponse.ProgressEvent?.RequestToken) {
       throw new ProvisioningError(

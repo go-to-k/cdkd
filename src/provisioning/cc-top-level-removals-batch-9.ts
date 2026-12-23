@@ -204,7 +204,14 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   ['AWS::EC2::InternetGateway', { Tags: RESET_9 }],
   ['AWS::EC2::NetworkAcl', { Tags: RESET_9 }],
   ['AWS::EC2::RouteTable', { Tags: RESET_9 }],
-  ['AWS::EC2::SecurityGroup', { Tags: RESET_9, SecurityGroupEgress: RESET_10 }],
+  [
+    'AWS::EC2::SecurityGroup',
+    {
+      MaxRules: { measuredOn: '2026-12-23', evidence: '#9015', verdict: 'reset' },
+      Tags: RESET_9,
+      SecurityGroupEgress: RESET_10,
+    },
+  ],
   ['AWS::EC2::SecurityGroupIngress', { Description: RESET_9 }],
   [
     'AWS::EC2::Subnet',

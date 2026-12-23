@@ -104,6 +104,7 @@
     "AWS::Kinesis::Stream",
     "AWS::Kinesis::StreamConsumer",
     "AWS::KinesisFirehose::DeliveryStream",
+    "AWS::LakeFormation::DataLakeSettings",
     "AWS::Lambda::EventInvokeConfig",
     "AWS::Lambda::EventSourceMapping",
     "AWS::Lambda::Function",
@@ -991,6 +992,7 @@
         "appsync",
         "cc-patch-read-back-paths",
         "cc-read-back-resends",
+        "drift-no-snapshot-spellings",
         "import-migrate-appsync",
         "secret-derived-immutable-names"
       ],
@@ -1003,6 +1005,9 @@
           "literal"
         ],
         "cc-read-back-resends": [
+          "l1"
+        ],
+        "drift-no-snapshot-spellings": [
           "l1"
         ],
         "import-migrate-appsync": [
@@ -1022,6 +1027,7 @@
         "cc-patch-read-back-paths",
         "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-8",
+        "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
         "export",
         "getatt-appsync-s3express-s3tables",
@@ -1048,6 +1054,9 @@
         "cc-to-sdk-reroute-common-types-8": [
           "l1",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert-readback-placeholders": [
           "l1"
@@ -1082,6 +1091,7 @@
         "appsync",
         "appsync-schema-update-drift",
         "cc-read-back-resends",
+        "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
         "import-migrate-appsync"
       ],
@@ -1093,6 +1103,9 @@
           "l1"
         ],
         "cc-read-back-resends": [
+          "l1"
+        ],
+        "drift-no-snapshot-spellings": [
           "l1"
         ],
         "drift-revert-readback-placeholders": [
@@ -1108,6 +1121,7 @@
       "integs": [
         "appsync",
         "cc-read-back-resends",
+        "drift-no-snapshot-spellings",
         "import-migrate-appsync"
       ],
       "signals": {
@@ -1117,6 +1131,9 @@
         "cc-read-back-resends": [
           "l1",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "import-migrate-appsync": [
           "l1"
@@ -1292,6 +1309,7 @@
         "custom-resource-resolved-secret",
         "depends-on-flip",
         "destroy-nested-cross-region",
+        "diff-fail-on-destructive",
         "export-nested-stack",
         "generated-name-lifecycle",
         "import-migrate-cfn-drift",
@@ -1330,6 +1348,9 @@
           "literal"
         ],
         "destroy-nested-cross-region": [
+          "literal"
+        ],
+        "diff-fail-on-destructive": [
           "literal"
         ],
         "export-nested-stack": [
@@ -1931,6 +1952,7 @@
         "dynamodb-globaltable-replica-settings",
         "dynamodb-globaltable-unsettled-index-insights",
         "dynamodb-globaltable-unsettled-replica-capacity",
+        "dynamodb-tableclass-switch",
         "globaltable-absent-billing-mode",
         "globaltable-delete-protection-preflight",
         "globaltable-fix-forward-orphan",
@@ -1970,6 +1992,9 @@
         "dynamodb-globaltable-unsettled-replica-capacity": [
           "l2",
           "literal"
+        ],
+        "dynamodb-tableclass-switch": [
+          "l2"
         ],
         "globaltable-absent-billing-mode": [
           "l1",
@@ -2389,6 +2414,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
@@ -2431,6 +2457,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -2633,6 +2660,9 @@
         "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
+        "ecs-service-crash-loop": [
+          "l2"
+        ],
         "ecs-service-default-desired-count": [
           "l2"
         ],
@@ -2760,6 +2790,9 @@
           "l2"
         ],
         "no-wait-cr-nat-egress": [
+          "l2"
+        ],
+        "pcs-cluster-serial-create": [
           "l2"
         ],
         "propagation-races-2": [
@@ -2933,6 +2966,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
@@ -2971,6 +3005,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -3166,6 +3201,9 @@
         "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
+        "ecs-service-crash-loop": [
+          "l2"
+        ],
         "ecs-service-default-desired-count": [
           "l2"
         ],
@@ -3281,6 +3319,9 @@
           "l2",
           "literal"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -3394,6 +3435,7 @@
       "resourceType": "AWS::EC2::NetworkAcl",
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
+        "drift-no-snapshot-spellings",
         "ec2-route-targets",
         "ec2-vpc",
         "foreign-holder-creates",
@@ -3405,6 +3447,9 @@
         "cc-to-sdk-reroute-common-types-2": [
           "l1",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "ec2-route-targets": [
           "l1",
@@ -3430,11 +3475,15 @@
     {
       "resourceType": "AWS::EC2::NetworkAclEntry",
       "integs": [
+        "drift-no-snapshot-spellings",
         "ec2-route-targets",
         "ec2-vpc",
         "getatt-vpc-managed-policy"
       ],
       "signals": {
+        "drift-no-snapshot-spellings": [
+          "l1"
+        ],
         "ec2-route-targets": [
           "l1",
           "literal"
@@ -3502,6 +3551,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
@@ -3542,6 +3592,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -3736,6 +3787,9 @@
         "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
+        "ecs-service-crash-loop": [
+          "l2"
+        ],
         "ecs-service-default-desired-count": [
           "l2"
         ],
@@ -3856,6 +3910,9 @@
           "l2"
         ],
         "no-wait-cr-nat-egress": [
+          "l2"
+        ],
+        "pcs-cluster-serial-create": [
           "l2"
         ],
         "propagation-races-2": [
@@ -4023,6 +4080,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
@@ -4063,6 +4121,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -4261,6 +4320,9 @@
         "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
+        "ecs-service-crash-loop": [
+          "l2"
+        ],
         "ecs-service-default-desired-count": [
           "l2"
         ],
@@ -4381,6 +4443,9 @@
           "l2"
         ],
         "no-wait-cr-nat-egress": [
+          "l2"
+        ],
+        "pcs-cluster-serial-create": [
           "l2"
         ],
         "propagation-races-2": [
@@ -4529,6 +4594,7 @@
         "ec2-instance",
         "ec2-instance-fanout",
         "ec2-sg-ipv6-default-egress",
+        "ec2-sg-max-rules",
         "ec2-sg-separate-egress",
         "ec2-sg-source-group-name",
         "ec2-vpc",
@@ -4657,6 +4723,7 @@
           "l2"
         ],
         "drift-no-snapshot-spellings": [
+          "l1",
           "l2"
         ],
         "drift-revert-arrays": [
@@ -4680,6 +4747,10 @@
         "ec2-sg-ipv6-default-egress": [
           "l1",
           "l2",
+          "literal"
+        ],
+        "ec2-sg-max-rules": [
+          "l1",
           "literal"
         ],
         "ec2-sg-separate-egress": [
@@ -5000,6 +5071,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
@@ -5051,6 +5123,7 @@
         "no-wait-getatt-rds-endpoint",
         "orphan-getatt-takeover",
         "partial-create-handback",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -5299,6 +5372,9 @@
         "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
+        "ecs-service-crash-loop": [
+          "l2"
+        ],
         "ecs-service-default-desired-count": [
           "l2"
         ],
@@ -5461,6 +5537,9 @@
           "l1",
           "literal"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -5596,11 +5675,15 @@
     {
       "resourceType": "AWS::EC2::SubnetNetworkAclAssociation",
       "integs": [
+        "drift-no-snapshot-spellings",
         "ec2-vpc",
         "foreign-holder-creates",
         "held-key-rename"
       ],
       "signals": {
+        "drift-no-snapshot-spellings": [
+          "l1"
+        ],
         "ec2-vpc": [
           "literal"
         ],
@@ -5665,6 +5748,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
@@ -5704,6 +5788,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -5893,6 +5978,9 @@
         "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
+        "ecs-service-crash-loop": [
+          "l2"
+        ],
         "ecs-service-default-desired-count": [
           "l2"
         ],
@@ -6010,6 +6098,9 @@
           "l2"
         ],
         "no-wait-cr-nat-egress": [
+          "l2"
+        ],
+        "pcs-cluster-serial-create": [
           "l2"
         ],
         "propagation-races-2": [
@@ -6198,6 +6289,7 @@
         "ec2-instance-volume-attachment-drift",
         "ec2-route-targets",
         "ec2-sg-ipv6-default-egress",
+        "ec2-sg-max-rules",
         "ec2-sg-separate-egress",
         "ec2-subnet-dns64",
         "ec2-transit-gateway-metering-policy",
@@ -6209,6 +6301,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
@@ -6262,6 +6355,7 @@
         "no-wait-getatt-rds-endpoint",
         "orphan-getatt-takeover",
         "partial-create-handback",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -6512,6 +6606,10 @@
           "l1",
           "literal"
         ],
+        "ec2-sg-max-rules": [
+          "l1",
+          "literal"
+        ],
         "ec2-sg-separate-egress": [
           "l1"
         ],
@@ -6545,6 +6643,9 @@
           "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-crash-loop": [
           "l2"
         ],
         "ecs-service-default-desired-count": [
@@ -6723,6 +6824,9 @@
         "partial-create-handback": [
           "l1",
           "literal"
+        ],
+        "pcs-cluster-serial-create": [
+          "l2"
         ],
         "propagation-races-2": [
           "l2"
@@ -6950,6 +7054,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
@@ -6992,6 +7097,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -7194,6 +7300,9 @@
         "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
+        "ecs-service-crash-loop": [
+          "l2"
+        ],
         "ecs-service-default-desired-count": [
           "l2"
         ],
@@ -7322,6 +7431,9 @@
           "l2"
         ],
         "no-wait-cr-nat-egress": [
+          "l2"
+        ],
+        "pcs-cluster-serial-create": [
           "l2"
         ],
         "propagation-races-2": [
@@ -7557,6 +7669,7 @@
         "ecs-fargate",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
@@ -7612,6 +7725,9 @@
           "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-crash-loop": [
           "l2"
         ],
         "ecs-service-default-desired-count": [
@@ -7675,10 +7791,12 @@
         "ecs-bluegreen",
         "ecs-fargate",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
+        "import-rule-event-bus",
         "local-ecs-service-connect",
         "local-engine-role-identity",
         "local-run-task-wait",
@@ -7716,6 +7834,9 @@
         "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
+        "ecs-service-crash-loop": [
+          "l2"
+        ],
         "ecs-service-default-desired-count": [
           "l2"
         ],
@@ -7729,6 +7850,9 @@
         "ecs-taskdef-tags-launch-type": [
           "l1",
           "literal"
+        ],
+        "import-rule-event-bus": [
+          "l1"
         ],
         "local-ecs-service-connect": [
           "l1",
@@ -7775,6 +7899,7 @@
         "ecs-fargate",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
@@ -7824,6 +7949,9 @@
           "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-crash-loop": [
           "l2"
         ],
         "ecs-service-default-desired-count": [
@@ -8092,6 +8220,7 @@
       "integs": [
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "drift-no-snapshot-spellings",
         "elasticache-replicationgroup-getatt",
         "elasticache-snapshot-arns",
         "getatt-cache-kinesis-lambda-ec2"
@@ -8102,6 +8231,10 @@
           "l2"
         ],
         "cc-final-snapshot-handlers": [
+          "l1",
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l1",
           "l2"
         ],
@@ -8448,6 +8581,7 @@
         "eventbridge-archive",
         "eventbus-policy",
         "getatt-asg-arn-rule-name",
+        "import-rule-event-bus",
         "local-aws-emulator",
         "logs-delivery",
         "recreate-renamed-logs-delivery",
@@ -8495,6 +8629,10 @@
         "getatt-asg-arn-rule-name": [
           "l2"
         ],
+        "import-rule-event-bus": [
+          "l1",
+          "literal"
+        ],
         "local-aws-emulator": [
           "l1",
           "literal"
@@ -8524,6 +8662,7 @@
         "generated-name-lifecycle",
         "getatt-asg-arn-rule-name",
         "iam-propagation-stress",
+        "import-rule-event-bus",
         "nested-stack-secret",
         "partial-create-handback",
         "perf-cross-backend-check",
@@ -8562,6 +8701,10 @@
         ],
         "iam-propagation-stress": [
           "l2"
+        ],
+        "import-rule-event-bus": [
+          "l1",
+          "literal"
         ],
         "nested-stack-secret": [
           "l1",
@@ -8653,12 +8796,16 @@
       "resourceType": "AWS::Glue::Crawler",
       "integs": [
         "cc-to-sdk-reroute-common-types-4",
+        "drift-no-snapshot-spellings",
         "glue-update-hardening"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-4": [
           "l1",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "glue-update-hardening": [
           "l1"
@@ -8707,6 +8854,7 @@
       "integs": [
         "cc-removal-read-back-groups",
         "cc-to-sdk-reroute-common-types-3",
+        "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
         "glue-update-hardening"
       ],
@@ -8718,6 +8866,9 @@
         "cc-to-sdk-reroute-common-types-3": [
           "l1",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert-readback-placeholders": [
           "l1"
@@ -9079,6 +9230,7 @@
         "codebuild-webhook",
         "cross-stack-replace-consumer-rollback",
         "custom-resource-provider",
+        "diff-fail-on-destructive",
         "drift-cross-stack-writers",
         "drift-verbatim-readback",
         "export",
@@ -9120,6 +9272,9 @@
         ],
         "custom-resource-provider": [
           "l2"
+        ],
+        "diff-fail-on-destructive": [
+          "literal"
         ],
         "drift-cross-stack-writers": [
           "literal"
@@ -9232,6 +9387,7 @@
         "datasync-location-role",
         "deep-getatt-chains",
         "destroy-interrupt",
+        "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
         "diff-prefix-migration",
         "diff-superseded-old-copy",
@@ -9266,6 +9422,7 @@
         "firehose-msk-source",
         "force-delete-options",
         "gamelift-game-server-group",
+        "gamelift-realtime-fleet-ports",
         "gc-custom-asset-names",
         "generated-name-lifecycle",
         "getatt-cache-kinesis-lambda-ec2",
@@ -9296,6 +9453,7 @@
         "infra-security",
         "intrinsic-functions",
         "iot-topic-rule-role",
+        "lakeformation-data-lake-settings",
         "lakeformation-role-switch",
         "lambda-esm-self-managed-kafka",
         "lambda-esm-vpc-destroy",
@@ -9533,6 +9691,9 @@
         "destroy-interrupt": [
           "l2"
         ],
+        "diff-fail-on-destructive": [
+          "l2"
+        ],
         "diff-intrinsic-target-change": [
           "l2"
         ],
@@ -9642,6 +9803,9 @@
         "gamelift-game-server-group": [
           "l2"
         ],
+        "gamelift-realtime-fleet-ports": [
+          "l2"
+        ],
         "gc-custom-asset-names": [
           "l2",
           "literal"
@@ -9738,6 +9902,9 @@
           "l2"
         ],
         "iot-topic-rule-role": [
+          "l2"
+        ],
+        "lakeformation-data-lake-settings": [
           "l2"
         ],
         "lakeformation-role-switch": [
@@ -10242,6 +10409,7 @@
         "propagation-races-2",
         "rds-cluster-az-removal",
         "rds-dbinstance-backfill",
+        "redshift-serverless-system-tables",
         "rollback-invalid-refusal",
         "s3-directory-bucket",
         "s3-replication-and-filter",
@@ -10353,6 +10521,9 @@
           "l2"
         ],
         "rds-dbinstance-backfill": [
+          "l2"
+        ],
+        "redshift-serverless-system-tables": [
           "l2"
         ],
         "rollback-invalid-refusal": [
@@ -11721,6 +11892,7 @@
         "destroy-cr-provider-log-group",
         "diagnose-failed-deploy",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert",
         "drift-revert-firehose",
         "drift-rotation-schedule-revert",
@@ -11842,6 +12014,9 @@
         ],
         "drift-nested-unset-members": [
           "l2"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert": [
           "l1"
@@ -12429,6 +12604,7 @@
       "integs": [
         "cc-to-sdk-reroute-hosted-zone",
         "cc-write-only-reapplied-inputs",
+        "drift-no-snapshot-spellings",
         "drift-sibling-query-logging-archive-rule",
         "ec2-vpc",
         "rollback-observed-baseline-refresh",
@@ -12443,6 +12619,9 @@
           "literal"
         ],
         "cc-write-only-reapplied-inputs": [
+          "l1"
+        ],
+        "drift-no-snapshot-spellings": [
           "l1"
         ],
         "drift-sibling-query-logging-archive-rule": [
@@ -12500,10 +12679,14 @@
     {
       "resourceType": "AWS::Route53::RecordSetGroup",
       "integs": [
+        "drift-no-snapshot-spellings",
         "route53",
         "route53-drift-import"
       ],
       "signals": {
+        "drift-no-snapshot-spellings": [
+          "l1"
+        ],
         "route53": [
           "l1"
         ],
@@ -13825,6 +14008,7 @@
         "stepfunctions-removal-keep",
         "tags-propagation",
         "update-deleted-outside",
+        "validate-command",
         "vpclattice-vpc-association-sg",
         "wide-independent"
       ],
@@ -13944,6 +14128,7 @@
           "l2"
         ],
         "diff-fail-on-destructive": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -14392,6 +14577,10 @@
         "update-deleted-outside": [
           "l2"
         ],
+        "validate-command": [
+          "l2",
+          "literal"
+        ],
         "vpclattice-vpc-association-sg": [
           "l1"
         ],
@@ -14577,6 +14766,8 @@
         "inplace-attr-propagation",
         "intrinsics-torture",
         "intrinsics-torture-2",
+        "ivs-ad-configuration-name-replace",
+        "lakeformation-data-lake-settings",
         "lambda-web-function-revision-replace",
         "legacy-bucket-name-fallback",
         "legacy-state-migration",
@@ -14603,6 +14794,7 @@
         "orphan-getatt-takeover",
         "output-never-resolved-diff",
         "outputs-only-export",
+        "pcs-cluster-serial-create",
         "perf-cross-backend-check",
         "profile-region-default",
         "rds-dbinstance-getatt-attributes",
@@ -14785,6 +14977,7 @@
           "l2"
         ],
         "diff-fail-on-destructive": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -14903,6 +15096,12 @@
         "intrinsics-torture-2": [
           "l1"
         ],
+        "ivs-ad-configuration-name-replace": [
+          "l1"
+        ],
+        "lakeformation-data-lake-settings": [
+          "l1"
+        ],
         "lambda-web-function-revision-replace": [
           "l1",
           "literal"
@@ -14993,6 +15192,9 @@
         ],
         "outputs-only-export": [
           "l2"
+        ],
+        "pcs-cluster-serial-create": [
+          "l1"
         ],
         "perf-cross-backend-check": [
           "l2",
@@ -15651,7 +15853,8 @@
         "getatt-iam-waf-s3vectors-evaluator",
         "import-attribute-readback-final",
         "unrecognized-key-autoroute",
-        "wafv2"
+        "wafv2",
+        "wafv2-sets-update"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-10": [
@@ -15671,12 +15874,16 @@
         ],
         "wafv2": [
           "l1"
+        ],
+        "wafv2-sets-update": [
+          "l1"
         ]
       }
     }
   ],
   "orphans": [
-    "AWS::CloudFormation::WaitCondition"
+    "AWS::CloudFormation::WaitCondition",
+    "AWS::LakeFormation::DataLakeSettings"
   ],
   "allowListed": [
     {
@@ -15777,6 +15984,7 @@
     "AWS::DataSync::LocationObjectStorage",
     "AWS::DataSync::LocationS3",
     "AWS::DataSync::Task",
+    "AWS::Detective::Graph",
     "AWS::DocDB::DBClusterParameterGroup",
     "AWS::DocDB::EventSubscription",
     "AWS::DocDB::GlobalCluster",
@@ -15784,6 +15992,7 @@
     "AWS::EC2::DHCPOptions",
     "AWS::EC2::EIPAssociation",
     "AWS::EC2::EgressOnlyInternetGateway",
+    "AWS::EC2::FlowLog",
     "AWS::EC2::Host",
     "AWS::EC2::IPAM",
     "AWS::EC2::IPAMPool",
@@ -15834,6 +16043,8 @@
     "AWS::Events::ApiDestination",
     "AWS::Events::Connection",
     "AWS::Events::EventBusPolicy",
+    "AWS::GameLift::Fleet",
+    "AWS::GameLift::Script",
     "AWS::GlobalAccelerator::CrossAccountAttachment",
     "AWS::Glue::DataCatalogEncryptionSettings",
     "AWS::Glue::DataQualityRuleset",
@@ -15846,12 +16057,16 @@
     "AWS::IAM::RolePolicy",
     "AWS::IAM::UserPolicy",
     "AWS::IAM::VirtualMFADevice",
+    "AWS::IVS::AdConfiguration",
+    "AWS::IVS::Channel",
     "AWS::IVSChat::LoggingConfiguration",
     "AWS::IVSChat::Room",
     "AWS::ImageBuilder::DistributionConfiguration",
     "AWS::ImageBuilder::ImagePipeline",
     "AWS::ImageBuilder::ImageRecipe",
     "AWS::ImageBuilder::InfrastructureConfiguration",
+    "AWS::IoT::AccountAuditConfiguration",
+    "AWS::IoT::ScheduledAudit",
     "AWS::IoT::ThingType",
     "AWS::IoT::TopicRule",
     "AWS::IoTTwinMaker::ComponentType",
@@ -15905,6 +16120,7 @@
     "AWS::RDS::DBClusterParameterGroup",
     "AWS::RDS::DBParameterGroup",
     "AWS::RDS::GlobalCluster",
+    "AWS::RDS::OptionGroup",
     "AWS::RedshiftServerless::Namespace",
     "AWS::RedshiftServerless::Workgroup",
     "AWS::ResilienceHub::App",

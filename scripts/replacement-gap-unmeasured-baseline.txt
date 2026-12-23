@@ -70,7 +70,6 @@ change AWS::Transfer::Server IpAddressType
 change AWS::Transfer::Server ProtocolDetails.SftpPorts
 change AWS::Wisdom::MessageTemplateVersion MessageTemplateContentSha256
 change AWS::WorkspacesInstances::WorkspaceInstance Tags
-removal AWS::APIPortal::Product ApiSelectionConfiguration
 removal AWS::AccessAnalyzer::Analyzer AnalyzerConfiguration
 removal AWS::AppSync::GraphQLApi LambdaAuthorizerConfig
 removal AWS::AppSync::GraphQLApi OpenIDConnectConfig
@@ -88,15 +87,11 @@ removal AWS::CodeStar::GitHubRepository RepositoryDescription
 removal AWS::CodeStar::GitHubRepository RepositoryName
 removal AWS::CodeStar::GitHubRepository RepositoryOwner
 removal AWS::Connect::ViewVersion VersionDescription
-removal AWS::DataSync::LocationEFS AccessPointArn
-removal AWS::DataSync::LocationEFS FileSystemAccessRoleArn
-removal AWS::DataSync::LocationEFS InTransitEncryption
 removal AWS::DataSync::LocationEFS Subdirectory
 removal AWS::DataSync::LocationFSxLustre Subdirectory
 removal AWS::DataSync::LocationFSxONTAP Protocol
 removal AWS::DataSync::LocationFSxONTAP Subdirectory
 removal AWS::DataSync::LocationFSxOpenZFS Subdirectory
-removal AWS::DataSync::LocationFSxWindows Domain
 removal AWS::DataSync::LocationFSxWindows Subdirectory
 removal AWS::DataSync::LocationNFS ServerHostname
 removal AWS::DataSync::LocationObjectStorage ServerHostname
@@ -104,7 +99,6 @@ removal AWS::DataSync::LocationS3 Subdirectory
 removal AWS::DataSync::LocationSMB ServerHostname
 removal AWS::DataZone::Project ProjectProfileId
 removal AWS::DynamoDB::GlobalTable GlobalTableSourceArn
-removal AWS::DynamoDB::GlobalTable VectorIndexes
 removal AWS::EC2::EIP Domain
 removal AWS::EC2::Instance AdditionalInfo
 removal AWS::EC2::Instance KernelId
@@ -122,8 +116,6 @@ removal AWS::FSx::FileSystem LustreConfiguration
 removal AWS::FSx::FileSystem OntapConfiguration
 removal AWS::FSx::FileSystem OpenZFSConfiguration
 removal AWS::FSx::FileSystem WindowsConfiguration
-removal AWS::HealthLake::FHIRDatastore DatastoreName
-removal AWS::HealthLake::FHIRDatastore IdentityProviderConfiguration
 removal AWS::ImageBuilder::Image ImagePipelineExecutionSettings
 removal AWS::KinesisAnalytics::ApplicationOutput Output
 removal AWS::KinesisAnalyticsV2::ApplicationOutput Output
@@ -143,7 +135,6 @@ removal AWS::Organizations::Account RoleName
 removal AWS::RDS::DBSecurityGroup DBSecurityGroupIngress
 removal AWS::RTBFabric::InboundExternalLink LinkAttributes
 removal AWS::RTBFabric::Link HttpResponderAllowed
-removal AWS::RTBFabric::Link LinkAttributes
 removal AWS::RTBFabric::OutboundExternalLink LinkAttributes
 removal AWS::RTBFabric::RequesterGateway Description
 removal AWS::RTBFabric::ResponderGateway AcmCertificateArn
@@ -152,11 +143,6 @@ removal AWS::RTBFabric::ResponderGateway DomainName
 removal AWS::RTBFabric::ResponderGateway GatewayType
 removal AWS::RTBFabric::ResponderGateway ManagedEndpointConfiguration
 removal AWS::RTBFabric::ResponderGateway TrustStoreConfiguration
-removal AWS::Route53RecoveryControl::SafetyRule AssertionRule
-removal AWS::Route53RecoveryControl::SafetyRule ControlPanelArn
-removal AWS::Route53RecoveryControl::SafetyRule GatingRule
-removal AWS::Route53RecoveryControl::SafetyRule RuleConfig
-removal AWS::Route53RecoveryControl::SafetyRule Tags
 removal AWS::SES::DedicatedIpPool ScalingMode
 removal AWS::SageMaker::App Tags
 removal AWS::SageMaker::FeatureGroup OnlineStoreConfig
@@ -164,12 +150,8 @@ removal AWS::SageMaker::ModelPackage AdditionalInferenceSpecificationsToAdd
 removal AWS::ServiceCatalog::PortfolioShare AcceptLanguage
 removal AWS::Timestream::ScheduledQuery ClientToken
 removal AWS::Wisdom::MessageTemplateVersion MessageTemplateContentSha256
-removal AWS::WorkSpaces::Workspace RootVolumeEncryptionEnabled
-removal AWS::WorkSpaces::Workspace UserVolumeEncryptionEnabled
-removal AWS::WorkSpaces::Workspace VolumeEncryptionKey
 removal AWS::WorkSpacesWeb::UserSettings AdditionalEncryptionContext
 removal AWS::WorkSpacesWeb::UserSettings CustomerManagedKey
-removal AWS::WorkspacesInstances::WorkspaceInstance Tags
 switch-off AWS::AutoScaling::AutoScalingGroup MixedInstancesPolicy.LaunchTemplate.Overrides.*.InstanceRequirements.RequireHibernateSupport
 switch-off AWS::CodeStar::GitHubRepository EnableIssues
 switch-off AWS::CodeStar::GitHubRepository IsPrivate

@@ -198,6 +198,18 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
         blocking: preview.blocking.length > 0,
         warning: preview.warnings.length > 0,
       }).toEqual({ blocking: verdict.kind === 'blocking', warning: verdict.kind !== 'blocking' });
+      // `cdkd validate` judges a deploy without flags, so every refusal blocks.
+      const flagless = await previewTemplatePreflightRefusals(
+        template,
+        {},
+        registry(),
+        undefined,
+        identity,
+        undefined,
+        true
+      );
+      expect(flagless.warnings).toEqual([]);
+      expect(flagless.blocking.join('\n')).toContain(refusal!.replace(/\s*\n\s*/g, ' ').trim());
     });
   }
 

@@ -29,8 +29,10 @@ import {
 import { customResourceWrittenDriftKeys } from './custom-resource-written-keys.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-write.js';
+import { withoutServiceAddedEntries } from '../../../provisioning/cc-service-added-entries.js';
 import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
 import { isCapturedEmpty, unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
+import { neverReadKeysMissingFrom } from '../../../provisioning/never-read-properties.js';
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
 import { withoutClearedNestedMembers } from './revert-nested-unset.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
@@ -189,7 +191,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
         resource.resourceType,
         canonicalized.baseline,
         canonicalized.aws,
-        resource.properties ?? {}
+        resource.properties ?? {},
+        resource
       )
     : canonicalized;
   const spelled = provider.spellUnsetAsBaseline
@@ -289,7 +292,11 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     readOnlyPathsLookup ? await readOnlyPathsLookup : undefined,
     resource.properties
   );
+  const neverReadPaths = useObserved
+    ? []
+    : neverReadKeysMissingFrom(resource.resourceType, paired.aws);
   const extraIgnorePaths = [
+    ...neverReadPaths,
     ...observedIgnorePaths.filter((key) => !unsetKeys.includes(key) && !pairRewritten.has(key)),
     ...ownedIgnorePaths,
     ...preFixIgnorePaths,
@@ -319,6 +326,13 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     comparedBaseline,
     comparedAws,
     resource.physicalId
+  );
+  // A baseline without a read, or from before the service added them, does not hold them.
+  comparedAws = withoutServiceAddedEntries(
+    resource.resourceType,
+    comparedAws,
+    comparedBaseline,
+    resource.properties ?? {}
   );
   return calculateResourceDrift(comparedBaseline, comparedAws, {
     ignorePaths: extraIgnorePaths.length ? [...ignorePaths, ...extraIgnorePaths] : ignorePaths,

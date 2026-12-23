@@ -225,6 +225,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
         measurement.onlyWhileDeclared !== undefined ||
         measurement.onlyWhileUndeclared !== undefined ||
         measurement.onlyWhileMemberDeclared !== undefined ||
+        measurement.onlyWhileSiblingValue !== undefined ||
         (measurement.onlyWhileRecordedMember !== undefined &&
           measurement.onlyWhileRecordedMember.property !== property) ||
         measurement.onlyWhileSetUnchanged !== undefined
@@ -237,6 +238,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
       [...(measurement.onlyWhileDeclared ?? []), ...(measurement.onlyWhileUndeclared ?? []),
         ...(measurement.onlyWhileSetUnchanged ? [measurement.onlyWhileSetUnchanged] : []),
         ...(measurement.onlyWhileMemberDeclared ? [measurement.onlyWhileMemberDeclared.property] : []),
+        ...(measurement.onlyWhileSiblingValue ? [measurement.onlyWhileSiblingValue.property] : []),
         ...(measurement.onlyWhileRecordedMember && measurement.onlyWhileRecordedMember.property !== property
           ? [measurement.onlyWhileRecordedMember.property] : [])]
         .filter((sibling) => sibling === property || !known(type).has(sibling))
@@ -564,9 +566,11 @@ describe('every refusal row is refused, and only on a removal (#8037, #8169)', (
   const siblingsOf = (type: string, property: string): Record<string, unknown> => {
     const row = CC_TOP_LEVEL_REMOVALS.get(type)?.[property];
     const nested = row?.onlyWhileMemberDeclared;
+    const byValue = row?.onlyWhileSiblingValue;
     return {
       ...Object.fromEntries((row?.onlyWhileDeclared ?? []).map((s) => [s, 's'])),
       ...(nested ? { [nested.property]: { [nested.member]: 's' } } : {}),
+      ...(byValue ? { [byValue.property]: byValue.values[0] } : {}),
     };
   };
 

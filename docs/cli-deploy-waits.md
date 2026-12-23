@@ -386,6 +386,16 @@ tag-only change returns at once. RDS refuses the next modify or delete
 of a proxy or endpoint that is still `modifying`. That includes the call a
 rollback replays, so returning early would only move the failure later.
 
+Changing or removing `MaxRules` on an `AWS::EC2::SecurityGroup` waits in every
+mode, usually about 10 seconds. EC2 applies the limit asynchronously, and it
+checks new rules against the old limit until then.
+
+Removing `SystemTableIntegration` from an `AWS::RedshiftServerless::Namespace`
+waits in every mode until the namespace stops publishing, usually a few
+seconds. Changing its tables or `Granularity` while it declares a `KmsKeyId`
+waits until the listed tables are published, so that AWS creates them with that
+key.
+
 An `AWS::AppSync::GraphQLSchema` waits in every mode as well. AppSync applies
 a schema asynchronously, so a create or a schema change returns only once
 `GetSchemaCreationStatus` leaves `PROCESSING`; the rollback of a schema change
@@ -396,6 +406,43 @@ reads `FAILED`, which fails the resource as CloudFormation does (AWS's reason
 is in the `--verbose` output). The wait polls up to 15 minutes (an explicit
 `--resource-timeout` below 30 minutes lowers it to half of that value), and
 honors Ctrl-C.
+
+### `AWS::PCS::Cluster`: one create at a time
+
+AWS PCS creates one cluster at a time per account and Region, and refuses a
+second create meanwhile. cdkd therefore waits before it sends one, in every mode:
+
+- Clusters of one `cdkd` command, in one stack or several, are created one after
+  another. The time in line does not count against `--resource-timeout`.
+- cdkd also lists the clusters first, and waits while one that another process
+  started is still `CREATING`. This time does count.
+
+A cluster takes about 6 minutes, so two take about 12, as with CloudFormation.
+A waiting cluster keeps its place under `--concurrency`.
+
+**A cluster stuck in `CREATING`.** By default cdkd waits up to its usual limit
+for a cluster create, then sends the create anyway if enough time is left. With an explicit
+`--resource-timeout`, the deploy fails shortly before that timeout instead, and
+nothing was sent.
+
+**What still fails.** If another process starts a cluster in the moment between
+the list and the create, AWS may refuse the create. Run the deploy again.
+
+**Permissions.** The list needs `cloudformation:ListResources` and
+`pcs:ListClusters`. Without them cdkd cannot see other processes: it sends the
+create, and says so if that create fails.
+
+### `AWS::HealthLake::FHIRDatastore`: one create per minute
+
+AWS HealthLake accepts one create request per minute per account and Region
+([quotas](https://docs.aws.amazon.com/general/latest/gr/Amazon-HealthLake.html)).
+cdkd therefore sends the creates of one `cdkd` command 65 seconds apart, across
+its stacks and in a rollback too. One datastore alone does not wait. The wait
+does not count against `--resource-timeout`.
+
+cdkd does not see creates of other processes. If one used the same minute, the
+create can fail with `InternalFailure`: check that it left no datastore behind,
+then deploy again after a minute.
 
 ### `AWS::Lambda::NetworkConnector`
 
@@ -438,14 +485,18 @@ The service is done when it is stable and its rollout has completed:
 | Wait for steady state | 600 seconds | The deploy fails. |
 | The deployment this deploy started turns `FAILED` | Checked on every poll | The deploy fails at once. |
 | The service settles on a different deployment | Checked once stable | The deploy fails. |
-| Poll the primary deployment's `rolloutState` until `COMPLETED` | About two minutes | cdkd warns and continues. |
+| Poll the primary deployment's `rolloutState` until `COMPLETED` | What is left of the 600 seconds, at least two minutes | The deploy fails. |
 
 With a [deployment circuit breaker](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html),
 the wait ends as soon as ECS gives a verdict. The breaker marks a failing
 deployment `FAILED`, and with `Rollback: true` it returns the service to its
 last completed deployment. Either way the deploy fails with a message naming
-the circuit breaker. Without a breaker, a service that never stabilizes fails
-at the wait limit.
+the circuit breaker. Without a breaker, a service that never stabilizes, or
+whose tasks keep failing their health checks, fails at the wait limit.
+
+Add a circuit breaker to catch a container that exits as soon as it starts.
+Without one, ECS counts the moment the task ran and marks the rollout
+`COMPLETED`, so the deploy succeeds, as it does through CloudFormation.
 
 A service can need longer than 600 seconds because of a large task count, a
 slow image pull or a long health-check grace period. Raise the limit for that
@@ -454,6 +505,12 @@ type; the timeout message names the flag:
 ```bash
 cdkd deploy MyStack --resource-timeout AWS::ECS::Service=20m
 ```
+
+ECS also holds a healthy rollout in progress while it bakes: with deployment
+alarms, a `BakeTimeInMinutes`, or a blue/green, linear or canary strategy. For
+such a service cdkd stops two minutes after it is stable, warns that ECS has
+given no verdict yet, and continues. A rollout that fails later does not fail
+the deploy.
 
 [`--resource-timeout`](cli-deploy-tuning.md#per-resource-timeout) can only
 raise this limit. It never lowers it.
@@ -464,7 +521,7 @@ stay visible for about an hour.
 
 | Operation | What cdkd does when the wait fails |
 | --- | --- |
-| Create | Deletes the new service, so the next deploy does not collide on the name, then fails the deploy. |
+| Create | Deletes the new service, then fails the deploy. A deploy started while ECS still drains that service waits until the name is free. |
 | Update | Fails the deploy and leaves the service in place; the automatic rollback re-applies its previous configuration. |
 | Automatic rollback, `cdkd rollback` | Warns and continues, so a rollout that does not settle never leaves the stack unable to roll back. |
 

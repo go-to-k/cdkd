@@ -395,6 +395,23 @@ When the stack already has state, cdkd adds the listed resources to it and
 keeps the records already there. You need `--force` only when a listed
 resource is already in state, because its record would be overwritten.
 
+### The ID and the template must name the same parent
+
+Some IDs also name what the resource belongs to: the ARN of an EventBridge
+rule names its event bus, and the ARN of an ECS service names its cluster. A
+later deploy takes the bus or cluster from the template. When the two differ,
+cdkd refuses the import, because the deploy would create or change another
+resource and leave the one you named behind. The error names the property to
+correct.
+
+This covers rules, ECS services, Lambda event invoke configs and permissions,
+AppSync schemas, Route 53 record sets, S3 bucket policies, SQS queue policies,
+SNS topic policies and security group ingress rules. cdkd does not
+compare a property that the import cannot resolve yet, a record set that
+names its zone with `HostedZoneName`, or a resource that Cloud Control
+manages. A rule given by its bare name needs its ARN instead when the import
+cannot resolve `EventBusName`.
+
 ### Several resources, or a mapping file
 
 ```bash
@@ -702,6 +719,7 @@ of the same name.
 | ELB v2 | `AWS::ElasticLoadBalancingV2::Listener`, `AWS::ElasticLoadBalancingV2::ListenerCertificate` |
 | EventBridge Scheduler | `AWS::Scheduler::Schedule` |
 | IAM | `AWS::IAM::AccessKey`, `AWS::IAM::Policy`, `AWS::IAM::UserToGroupAddition` |
+| Lake Formation | `AWS::LakeFormation::DataLakeSettings` |
 | Lambda | `AWS::Lambda::EventInvokeConfig`, `AWS::Lambda::EventSourceMapping`, `AWS::Lambda::MicrovmImage`, `AWS::Lambda::NetworkConnector`, `AWS::Lambda::Permission`, `AWS::Lambda::Url`, `AWS::Lambda::WebFunctionEndpoint`, `AWS::Lambda::WebFunctionRevision` |
 | RDS | `AWS::RDS::DBProxyTargetGroup` |
 | S3 | `AWS::S3::BucketPolicy` |

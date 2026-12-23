@@ -86,7 +86,7 @@ export async function applySseAndDeletionProtectionUpdates(
           DeletionProtectionEnabled: desiredDeletionProtection,
         })
       );
-      await this.waitForTableActiveAfterUpdate(physicalId);
+      await this.waitForTableActiveAfterUpdate(physicalId, maskSecrets);
       debug(
         `Set DeletionProtectionEnabled=${desiredDeletionProtection} on DynamoDB table ${physicalId}`
       );
@@ -130,7 +130,7 @@ export async function applyStreamSpecificationUpdate(
           StreamSpecification: { StreamEnabled: false } as StreamSpecification,
         })
       );
-      await this.waitForTableActiveAfterUpdate(physicalId);
+      await this.waitForTableActiveAfterUpdate(physicalId, maskSecrets);
       const reenable = await this.dynamoDBClient.send(
         new UpdateTableCommand({
           TableName: physicalId,
@@ -140,7 +140,7 @@ export async function applyStreamSpecificationUpdate(
           } as StreamSpecification,
         })
       );
-      await this.waitForTableActiveAfterUpdate(physicalId);
+      await this.waitForTableActiveAfterUpdate(physicalId, maskSecrets);
       latestStreamArn = await this.resolveMintedStreamArn(
         physicalId,
         reenable.TableDescription?.LatestStreamArn,
@@ -164,7 +164,7 @@ export async function applyStreamSpecificationUpdate(
           } as StreamSpecification,
         })
       );
-      await this.waitForTableActiveAfterUpdate(physicalId);
+      await this.waitForTableActiveAfterUpdate(physicalId, maskSecrets);
       latestStreamArn = await this.resolveMintedStreamArn(
         physicalId,
         enable.TableDescription?.LatestStreamArn,
@@ -179,7 +179,7 @@ export async function applyStreamSpecificationUpdate(
           StreamSpecification: { StreamEnabled: false } as StreamSpecification,
         })
       );
-      await this.waitForTableActiveAfterUpdate(physicalId);
+      await this.waitForTableActiveAfterUpdate(physicalId, maskSecrets);
       latestStreamArn = undefined;
       this.logger.debug(`Disabled DynamoDB Stream on table ${physicalId}`);
     }

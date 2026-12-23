@@ -287,9 +287,10 @@ export class EMRClusterProvider implements ResourceProvider, DriftOnlyReadKeysSo
   }
 
   toJobFlowInstancesConfig(
-    config: Record<string, unknown> | undefined
+    config: Record<string, unknown> | undefined,
+    omittedKeepAlive?: boolean
   ): JobFlowInstancesConfig | undefined {
-    return toJobFlowInstancesConfig.call(this, config);
+    return toJobFlowInstancesConfig.call(this, config, omittedKeepAlive);
   }
 
   toInstanceGroupConfig(raw: Record<string, unknown>, role: InstanceRoleType): InstanceGroupConfig {

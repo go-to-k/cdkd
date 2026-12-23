@@ -333,6 +333,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::EC2::SecurityGroup': {
+    MaxRules: '#9015',
     SecurityGroupEgress: '#7538',
     SecurityGroupIngress: '#7538',
     Tags: '#7538',

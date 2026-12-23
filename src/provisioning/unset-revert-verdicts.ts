@@ -47,7 +47,18 @@ const EMR_CREATE_ONLY: UnsetRevertVerdict = {
     'EMR fixes it when the cluster is created and no EMR call changes or removes it afterwards; only a replacement puts the recorded value back',
 };
 
+const M_9015 = { measuredOn: '2026-12-23', evidence: '#9015' } as const;
+const SG_MAX_RULES: UnsetRevertVerdict = { ...M_9015, verdict: 'reset-by-operation' };
+
 const M_8878 = { measuredOn: '2026-12-22', evidence: '#8878' } as const;
+
+const DATA_LAKE_SHARED: UnsetRevertVerdict = {
+  measuredOn: '2026-12-23',
+  evidence: '#8998',
+  verdict: 'irreversible',
+  reason:
+    'the data lake settings of a Region are shared, and MutationType APPEND only adds, so a value this resource does not declare may belong to another stack and stays',
+};
 
 const M_8448 = { measuredOn: '2026-12-17', evidence: '#8448' } as const;
 const FIREHOSE_OPENSEARCH_SWITCH: UnsetRevertVerdict = {
@@ -103,6 +114,7 @@ export const UNSET_REVERT_VERDICTS: Readonly<
   Record<UnsetRevertRoute, ReadonlyMap<string, Readonly<Record<string, UnsetRevertVerdict>>>>
 > = {
   'cc-api': new Map<string, Readonly<Record<string, UnsetRevertVerdict>>>([
+    ['AWS::EC2::SecurityGroup', { MaxRules: SG_MAX_RULES }],
     ['AWS::S3::Bucket', { VersioningConfiguration: S3_VERSIONING }],
   ]),
   sdk: new Map<string, Readonly<Record<string, UnsetRevertVerdict>>>([
@@ -198,7 +210,7 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     ['AWS::ECR::Repository', { LifecyclePolicy: BY_OPERATION }],
     ['AWS::CloudWatch::Alarm', { DatapointsToAlarm: BY_OPERATION }],
     ['AWS::Events::Rule', { Description: BY_OPERATION }],
-    ['AWS::EC2::SecurityGroup', { Tags: BY_OPERATION }],
+    ['AWS::EC2::SecurityGroup', { MaxRules: SG_MAX_RULES, Tags: BY_OPERATION }],
     ['AWS::IAM::User', { Tags: BY_OPERATION_8283 }],
     ['AWS::EC2::VPC', { Tags: BY_OPERATION_8283 }],
     ['AWS::EC2::Subnet', { Tags: BY_OPERATION_8283 }],
@@ -207,6 +219,21 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     ['AWS::EC2::RouteTable', { Tags: BY_OPERATION_8283 }],
     ['AWS::EC2::NetworkAcl', { Tags: BY_OPERATION_8283 }],
     ['AWS::EC2::EIP', { Tags: BY_OPERATION_8283 }],
+    [
+      'AWS::LakeFormation::DataLakeSettings',
+      {
+        Admins: DATA_LAKE_SHARED,
+        AllowExternalDataFiltering: DATA_LAKE_SHARED,
+        AllowFullTableExternalDataAccess: DATA_LAKE_SHARED,
+        AuthorizedSessionTagValueList: DATA_LAKE_SHARED,
+        CreateDatabaseDefaultPermissions: DATA_LAKE_SHARED,
+        CreateTableDefaultPermissions: DATA_LAKE_SHARED,
+        ExternalDataFilteringAllowList: DATA_LAKE_SHARED,
+        Parameters: DATA_LAKE_SHARED,
+        ReadOnlyAdmins: DATA_LAKE_SHARED,
+        TrustedResourceOwners: DATA_LAKE_SHARED,
+      },
+    ],
     [
       'AWS::EC2::TransitGatewayMeteringPolicy',
       {

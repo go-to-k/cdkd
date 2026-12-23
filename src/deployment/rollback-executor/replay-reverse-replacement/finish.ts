@@ -94,6 +94,7 @@ export async function finishReverseReplacement(
     oldType,
     newType: op.resourceType,
     createLayer: createProvisionedBy,
+    oldLayer: current.provisionedBy ?? op.provisionedBy,
     oldProperties: prev.properties,
     newProperties: current.properties,
     physicalId: current.physicalId,
@@ -188,6 +189,8 @@ export async function finishReverseReplacement(
         physicalId: createResult.physicalId,
         attributes: createResult.attributes ?? {},
         properties: restoredProperties,
+        // The create can leave a recorded Cloud Control route.
+        ...(prev.provisionedBy && createProvisionedBy && { provisionedBy: createProvisionedBy }),
         acceptedCreateOnlyDrops: acceptedCreateOnlyDropsEvidence(
           restoredProperties,
           oldType,

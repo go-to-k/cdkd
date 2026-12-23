@@ -3,6 +3,7 @@ import { crossStackTaintOf, markCrossStackReadTainted } from '../display-taint.j
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { displayLeaf, displayMasked, logOperand } from '../masking-display.js';
 import { markNonRetryable } from '../../retryable-errors.js';
+import { IntrinsicResolutionRefusalError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { ExportIndexEntry, ExportIndexStore } from '../../../state/export-index-store.js';
 import { importableOutputKeys, type StackState } from '../../../types/state.js';
@@ -79,7 +80,7 @@ export async function resolveImportValue(
     const producer = displayMasked(resolver, previewed.producerStack, context);
     if (previewed.kind === 'unknown') {
       throw markNonRetryable(
-        new Error(
+        new IntrinsicResolutionRefusalError(
           `Fn::ImportValue ${quotedRender(loggedExportName, "'")}: stack ${producer}, diffed in this run, publishes a new value only when it deploys`
         )
       );

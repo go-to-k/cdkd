@@ -63,6 +63,10 @@ import {
   deleteThroughCloudControl,
   ec2ClientInCcRegion,
 } from './cloud-control/delete.js';
+import {
+  isRdsParameterGroup,
+  withSystemParameterValues,
+} from './cloud-control/rds-parameter-defaults.js';
 import { sdkDeleteDelegateInCcRegion } from './cloud-control/sdk-delete-delegate.js';
 import { unsubscribeBeforeCcTopicDelete } from './cloud-control/sns-topic-subscriptions.js';
 import {
@@ -115,6 +119,7 @@ import {
   readResourceAbsence,
   maskDeployedNonAttributeKeys,
 } from './cloud-control/read.js';
+import { withoutEmptyNestedName } from './resource-name.js';
 import { registryDriftUnorderedPaths } from './registry-unordered-paths.js';
 import { alignCidrSpellings } from './providers/ec2/cidr-spelling.js';
 import { projectInstanceEbsBag } from './providers/ec2/instance-drift-ebs.js';
@@ -219,7 +224,13 @@ export class CloudControlProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     enterCcOperation(resourceType, 'CREATE');
-    return create.call(this, logicalId, resourceType, properties, context);
+    return create.call(
+      this,
+      logicalId,
+      resourceType,
+      withoutEmptyNestedName(resourceType, properties),
+      context
+    );
   }
 
   createInIdLogScope(
@@ -305,8 +316,8 @@ export class CloudControlProvider implements ResourceProvider {
       logicalId,
       physicalId,
       resourceType,
-      properties,
-      previousProperties,
+      withoutEmptyNestedName(resourceType, properties),
+      withoutEmptyNestedName(resourceType, previousProperties),
       context
     );
   }
@@ -787,6 +798,13 @@ export class CloudControlProvider implements ResourceProvider {
     return [...registryDriftUnorderedPaths(resourceType)];
   }
 
+  canonicalizeDriftProperties(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return withoutEmptyNestedName(resourceType, properties);
+  }
+
   getDriftUnknownPaths(resourceType: string): string[] {
     return maskedMemberPaths(resourceType).map((path) => path.join('.'));
   }
@@ -799,6 +817,16 @@ export class CloudControlProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
     const aligned = alignCidrSpellings(resourceType, baseline, aws);
+    if (isRdsParameterGroup(resourceType)) {
+      const io = {
+        region: () => this.ccClientRegion(),
+        warn: (m: string) => this.logger.warn(m),
+      };
+      return {
+        baseline,
+        aws: await withSystemParameterValues(io, resourceType, baseline, aligned),
+      };
+    }
     if (resourceType !== 'AWS::EC2::Instance') return { baseline, aws: aligned };
     const io = {
       ec2: () => this.ec2ClientInCcRegion(resourceType, 'drift baseline', 'lookup'),

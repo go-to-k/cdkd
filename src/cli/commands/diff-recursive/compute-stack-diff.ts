@@ -1,3 +1,4 @@
+import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { settleStackTagChildRuns } from '../../../deployment/nested-stack-tags.js';
 import { diffScalarConversion } from '../../../deployment/scalar-coerce.js';
 import { stripControlChars, stripForDisplay } from '../../../utils/regexp.js';
@@ -30,6 +31,8 @@ import {
   recordedNoEchoValuesOf,
   unionOfSecretBags,
 } from '../../../deployment/secret-redaction.js';
+import { isMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
 import {
   noEchoComparisonForTemplate,
   noEchoParameterNamesOf,
@@ -61,6 +64,7 @@ import {
   previewZonelessDbInstanceHeal,
 } from './preview-record-heals.js';
 import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
+import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
 import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
 import {
@@ -71,17 +75,35 @@ import {
   maskResourceChangeForDisplay,
   maskOutputChangeForDisplay,
 } from './printing.js';
-import { bindParametersAndConditions } from './parameters-conditions.js';
+import {
+  bindParametersAndConditions,
+  unknownConditionNames,
+  warnMovedConditions,
+} from './parameters-conditions.js';
 import { previewOrphanSplice } from './orphan-splice.js';
 import { outputChangesAfterResolutionFailure } from './outputs-failure.js';
 import { trustedResourceNames } from './trust.js';
+import { takenFnIfArms } from '../../../deployment/recreate-target-readers.js';
+import { createSecretReaders } from './secret-readers.js';
 import { healerUnderRecordPrintingBag } from './child-parameters.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { previewNoEchoMacChanges } from './noecho-macs.js';
-import { markProducerTaint, recordProducerPreview } from '../../../analyzer/cross-stack-preview.js';
+import {
+  markProducerTaint,
+  type MovedInputs,
+  type MovedValueInput,
+  movedValueReader,
+  namesCondition,
+  previewProducerValues,
+  readsUnknownPreviewValue,
+  recordProducerPreview,
+} from '../../../analyzer/cross-stack-preview.js';
 import { producerReadsSecretFedName } from './cross-stack-taint.js';
 import { previewReplaceResourcePlan, withoutWarnings } from './replace-resource-preview.js';
 import { prefixRenameIdsForPlan } from '../prefix-migration-check.js';
+
+const printable = (value: unknown): string =>
+  typeof value === 'object' ? JSON.stringify(value) : String(value);
 
 export async function computeStackDiff(
   loadedState: StackState,
@@ -108,6 +130,7 @@ export async function computeStackDiff(
     attributeHealer: unboundAttributeHealer,
     readLiveDbInstanceZone,
     parentUnresolvedParameters,
+    parentMovedParameters,
     mayWriteSsm,
     inheritedNoEchoParameters,
     inheritedNoEchoParametersAnyVerdict,
@@ -174,12 +197,25 @@ export async function computeStackDiff(
     mayWriteSsm,
   });
 
+  const movedInputs: MovedInputs | undefined =
+    parentMovedParameters !== undefined && parentMovedParameters.size > 0
+      ? {
+          parameters: parentMovedParameters,
+          conditions: unknownConditionNames(template, parentMovedParameters),
+        }
+      : undefined;
+  if (movedInputs !== undefined && Object.keys(currentState.resources ?? {}).length > 0) {
+    warnMovedConditions(template, movedInputs.conditions, stackName);
+  }
+
   // `diffSecrets` log-only needles are for printing only and must not drive decisions.
   const diffSecrets: RecordedSecretValues = new Map();
   const splitPieces: RecordedSecretValues = new Map();
   // Separate bags for `splitPieces`/`derivedNames`: the corpus is inherited by nested children and
   // must exclude them.
   const derivedNames: RecordedSecretValues = credentialAttributeNeedles(currentState);
+  // The resolver registers the encoded or split form only of a needle its sink already holds.
+  if (inheritedDerivedNames) carryLogOnlyValues(inheritedDerivedNames, derivedNames);
   const scalarConversion = diffScalarConversion(
     [diffSecrets, inheritedSecrets, splitPieces, derivedNames],
     template,
@@ -276,6 +312,27 @@ export async function computeStackDiff(
     ]
   );
   const maskForLog: MaskerFn = printing.mask;
+  const readsMovedInput =
+    movedInputs && movedValueReader({ changes: new Map(), template, movedInputs });
+  const unmovedConditions = Object.fromEntries(
+    Object.entries(conditions ?? {}).filter(
+      ([name]) =>
+        !stillUnknown.includes(name) &&
+        !unsettledConditions.has(name) &&
+        movedInputs?.conditions.has(name) !== true
+    )
+  );
+  const secretReaders = createSecretReaders(
+    new IntrinsicFunctionResolver(region, {
+      cfnFallback: false,
+      quiet: true,
+      ...(producerLookup && { producerLookup }),
+      ...(consumerAccount && { consumerAccount }),
+    }),
+    printing.mask,
+    (value) => takenFnIfArms(value, unmovedConditions),
+    options.parentSecretParameters
+  );
 
   const resolveRecordingInto =
     (
@@ -285,8 +342,8 @@ export async function computeStackDiff(
       redactedAttributeReads?: RedactedAttributeRead[],
       backend: S3StateBackend = stateBackend
     ) =>
-    (value: unknown): Promise<unknown> =>
-      intrinsicResolver.resolve(value, {
+    async (value: unknown): Promise<unknown> => {
+      const context: ResolverContext = {
         recordedSecretValues: bag,
         ...(redactedAttributeReads && { redactedAttributeReads }),
         ...(printingSecrets && { printingSecrets }),
@@ -304,6 +361,7 @@ export async function computeStackDiff(
         stateBackend: backend,
         stackName,
         ...(crossStackPreview && { crossStackPreview }),
+        ...(movedInputs && { movedInputs }),
         stackIdTail: () => stackIdTailOf(currentState, stackName),
         stackIdOverride: () => currentState?.signalReceiverStackId,
         bestEffort: true,
@@ -315,7 +373,26 @@ export async function computeStackDiff(
         // resolving would print plaintext.
         skipDynamicReferences: true,
         ...(attributeHealer && { attributeHealer }),
-      });
+      };
+      try {
+        return await intrinsicResolver.resolve(value, context);
+      } catch (error) {
+        const {
+          movedInputs: _moved,
+          crossStackPreview: _preview,
+          crossStackReads: _reads,
+          redactedAttributeReads: _redacted,
+          attributeHealer: _healer,
+          ...recorded
+        } = context;
+        await secretReaders.note(
+          value,
+          { ...recorded, ...(crossStackPreview && { crossStackTaint: crossStackPreview }) },
+          readsMovedInput?.(value) === true || crossStackPreview?.holdsAnyUnknown() === true
+        );
+        throw error;
+      }
+    };
   const crossStackReads = new Map<string, CrossStackRead>();
   const resolveFn = resolveRecordingInto(diffSecrets, undefined, crossStackReads);
   const conditionScope: ConditionScope = { template: effectiveTemplate, conditions, stillUnknown };
@@ -341,7 +418,8 @@ export async function computeStackDiff(
   );
   noteAdoptedSsmNameHeals(currentState, adoptedRecords, template, stackName);
   let { blocking } = orphanSplice;
-  for (const warning of orphanSplice.refusalWarnings) logger.warn(printing.mask(warning));
+  for (const warning of orphanSplice.refusalWarnings)
+    warnOfRefusal(logger, stackName, printing.mask(warning));
 
   let maskedInputs: Parameters<DiffCalculator['calculateDiff']>[8];
   if (options.previewMaskedInputs === true) {
@@ -447,7 +525,7 @@ export async function computeStackDiff(
     template: effectiveTemplate,
     conditions: namingConditions ?? {},
     scope: conditionScope,
-    warn: (message) => logger.warn(printing.mask(message)),
+    warn: (message) => warnOfRefusal(logger, stackName, printing.mask(message)),
   });
   const { changes, settled: childStackTags } = planned;
   blocking = [...blocking, ...planned.blocking];
@@ -487,10 +565,14 @@ export async function computeStackDiff(
       : Object.fromEntries(
           Object.entries(conditions).filter(([name]) => !stillUnknown.includes(name))
         );
+  const undecidedConditions = new Set([
+    ...unsettledConditions,
+    ...(options.preflight?.withoutFlags ? (movedInputs?.conditions ?? []) : []),
+  ]);
   const settledConditions =
     knownConditions &&
     Object.fromEntries(
-      Object.entries(knownConditions).filter(([name]) => !unsettledConditions.has(name))
+      Object.entries(knownConditions).filter(([name]) => !undecidedConditions.has(name))
     );
   const noEchoReaders = Object.keys(effectiveTemplate.Resources ?? {}).filter(
     (logicalId) =>
@@ -513,16 +595,24 @@ export async function computeStackDiff(
     template: effectiveTemplate,
     knownConditions: settledConditions,
     maskForLog,
-    scope: { ...conditionScope, stillUnknown: [...unsettledConditions] },
+    scope: { ...conditionScope, stillUnknown: [...undecidedConditions] },
     options: { ...options, ssmNameHeal },
   });
   const binding = underNodeCondition(bindingRefusals, options.preflight);
   blocking = [...binding.blocking, ...blocking, ...refused.blocking];
   for (const warning of [...binding.warnings, ...refused.warnings]) {
-    logger.warn(printing.mask(warning));
+    if (refused.notes.includes(warning)) logger.warn(printing.mask(warning));
+    else warnOfRefusal(logger, stackName, printing.mask(warning));
   }
 
+  const flagRefusalsBlock =
+    options.preflight?.withoutFlags === true && deployRunsPreflight({ ...options, ssmNameHeal });
+  const uncertainRefusals = new Set<string>();
   for (const reason of await deployRefusalWarnings(changes, stateForDiff.resources, {
+    ...(flagRefusalsBlock && {
+      uncertain: uncertainRefusals,
+      unsettledConditions: undecidedConditions,
+    }),
     template: effectiveTemplate,
     ccRouteUnavailableReason,
     conditionSettled: conditionSettledIn(conditions, stillUnknown),
@@ -540,7 +630,13 @@ export async function computeStackDiff(
         producerStatesFrom(crossStackReads, stateBackend)
       )(node),
   })) {
-    logger.warn(printing.mask(reason));
+    const certain = flagRefusalsBlock && !uncertainRefusals.has(reason);
+    const flagged = certain
+      ? underNodeCondition([reason], options.preflight)
+      : { blocking: [], warnings: [reason] };
+    blocking = [...blocking, ...flagged.blocking];
+    for (const warning of flagged.warnings)
+      warnOfRefusal(logger, stackName, printing.mask(warning));
   }
 
   // Must be decided after `changes`: an output referencing a resource being changed must not bind
@@ -647,6 +743,63 @@ export async function computeStackDiff(
     });
   }
 
+  const plannedMoves: MovedValueInput = {
+    changes,
+    template: effectiveTemplate,
+    state: stateForDiff,
+    ...(knownConditions !== undefined && { conditions: knownConditions }),
+    ...(settledConditions !== undefined && { settledConditions }),
+    ...(movedInputs && { movedInputs }),
+  };
+  const holdsSecret = (text: string): boolean => printing.mask(text) !== text;
+  const noEchoOutputs = new Set(
+    compareNoEchoOutputs(currentState.outputs, resolved.outputs).masked
+  );
+  const movedOutputs: StackDiffResult['movedOutputs'] = (nestedOutputs, parentRow) => {
+    const moved = new Set(
+      previewProducerValues({
+        ...plannedMoves,
+        nestedOutputs,
+        stackName,
+        desiredOutputs: resolved.outputs,
+        storedOutputs: currentState.outputs,
+        exportNameOf: new Map(),
+        holdsSecret,
+        noEchoOutputs,
+        ...(crossStackPreview && {
+          readsUnknownPreview: (value: unknown) =>
+            readsUnknownPreviewValue(crossStackPreview, region, value),
+        }),
+      }).outputs.keys()
+    );
+    const readsChangedParameter = movedValueReader({
+      changes: new Map(),
+      template: effectiveTemplate,
+      ...(settledConditions !== undefined && { settledConditions }),
+      movedInputs: {
+        parameters: parentRow.changedParameters,
+        conditions: unknownConditionNames(template, parentRow.changedParameters),
+      },
+    });
+    for (const [name, value] of Object.entries(outputTemplateValues)) {
+      const stored = currentState.outputs?.[name];
+      // A masked output cannot be compared, so ask whether what feeds it changes.
+      if (isMaskLeaf(stored) && readsChangedParameter(value)) moved.add(name);
+      // A killed deploy can leave the nested stack's record ahead of the parent's.
+      const recorded = parentRow.recordedAttributes?.[`Outputs.${name}`];
+      if (
+        stored !== undefined &&
+        recorded !== undefined &&
+        !isMaskLeaf(stored) &&
+        !isMaskLeaf(recorded) &&
+        printable(stored) !== printable(recorded)
+      ) {
+        moved.add(name);
+      }
+    }
+    return moved;
+  };
+
   const readsSecretFed = producerReadsSecretFedName(secretFedNames);
   const producer = {
     stackName,
@@ -661,7 +814,9 @@ export async function computeStackDiff(
       changes,
       state: stateForDiff,
       ...(knownConditions !== undefined && { conditions: knownConditions }),
-      holdsSecret: (text) => printing.mask(text) !== text,
+      ...(settledConditions !== undefined && { settledConditions }),
+      holdsSecret,
+      noEchoOutputs,
     });
   } else if (crossStackPreview && readsSecretFed) {
     await markProducerTaint(crossStackPreview, resolveFn, producer);
@@ -672,18 +827,22 @@ export async function computeStackDiff(
   let shownOutputChanges = outputChanges;
   let shownBlocking = blocking;
   let shownDeployRefusals = deployRefusals;
+  // The logger would mask the refusals that otherwise warn; its needles are gone once they print.
+  const maskLine = options.preflight?.withoutFlags ? currentLogLineMasker() : undefined;
+  // Before the sanitizing below, which can break a needle, and again after it.
+  if (maskLine) shownBlocking = shownBlocking.map(maskLine);
   if (hasMaskableValues(printing.maskCorpus())) {
     const mask: MaskerFn = printing.mask;
     // Mask after each sanitizing step: stripping can assemble a secret that was not matchable
     // before.
     const maskReason = (reason: string): string =>
       mask(stripForDisplay(mask(stripControlChars(mask(reason)))));
-    shownBlocking = blocking.map(maskReason);
+    shownBlocking = shownBlocking.map(maskReason);
     shownDeployRefusals = deployRefusals.map(maskReason);
     shownChanges = new Map(
       [...changes].map(([logicalId, change]) => [
         logicalId,
-        maskResourceChangeForDisplay(change, mask),
+        maskResourceChangeForDisplay(change, mask, secretReaders.holds),
       ])
     );
     const nameCorpus = printingCorpusOf(printing.maskCorpus());
@@ -692,9 +851,14 @@ export async function computeStackDiff(
     );
   }
 
+  if (maskLine) shownBlocking = shownBlocking.map(maskLine);
+
   return {
     changes: shownChanges,
     childStackTags,
+    readsMoved: (nestedOutputs) => movedValueReader({ ...plannedMoves, nestedOutputs }),
+    movedOutputs,
+    readsSecret: secretReaders.holds,
     ...changeChecks(
       stackName,
       changes,
@@ -703,7 +867,9 @@ export async function computeStackDiff(
       printing.mask,
       resolved,
       knownConditions,
-      options.replaceResources
+      options.replaceResources,
+      movedInputs && ((value) => namesCondition(value, movedInputs.conditions)),
+      secretReaders.holds
     ),
     outputChanges: shownOutputChanges,
     adoptedOrphans,

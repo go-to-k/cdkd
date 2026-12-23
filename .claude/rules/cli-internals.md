@@ -31,7 +31,7 @@ Implemented in `src/cli/config-loader.ts`; option parsing in
   (`resolveEffectiveRegion`; #2100), copied into `process.env.AWS_REGION`
   for the synth subprocess. **It is NOT a no-op** — do not "clean up" a
   fixture's `--region`. The state-bucket client still finds the bucket's
-  region via `GetBucketLocation`, whatever the flag.
+  region from S3 itself, whatever the flag.
 - **`--context` / `-c`** — repeatable `key=value`, merged over cdk.json context.
 - **`--tags` / `-t`** (deploy/diff/import/export) REPLACES stack tags, else
   cdk.json `tags`.
@@ -86,9 +86,11 @@ reaches stdout, so the payload is the LAST stdout line. Contract in
   malformed `TYPE`, and `warn >= timeout` (globally and per type). Cancellation
   is `Promise.race`-style — the provider call keeps running after the timer
   fires; a retry loop the deadline times starts no new attempt after it
-  (`withRetry`'s `stopAtResourceDeadline`, engine call sites only;
+  (`withRetry`'s `stopAtResourceDeadline`, engine call sites and the rollback delete loop;
   `sleepWithinDeadline`); the timeout error and a provider loop's stopped
-  refusal carry `markNotGone`, and a rollback runs outside it (#8836). A provider
+  refusal carry `markNotGone`, and a rollback runs outside it (#8836). A delete
+  no row encloses (an old copy, a journaled leftover) takes
+  `withOwnDeleteDeadline` (#9055). A provider
   loop stops itself; its cleanups run under `continueAfterDeadline`, a two-half
   change through `runSwap` (deadline-free only once AWS accepted its first
   write): helpers in `src/deployment/resource-deadline.ts`, the population in

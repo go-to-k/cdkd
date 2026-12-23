@@ -1,3 +1,4 @@
+import { isOwnershipKey } from '../../provisioning/providers/lakeformation-data-lake-settings/settings-merge.js';
 import {
   cfnRefValueFromPhysicalId,
   isImpossibleEmptyStoredAttribute,
@@ -261,7 +262,9 @@ export class AttributeFetcher {
     }
     // Own keys only: the attribute name is template text (`constructor`, `__proto__`).
     const stored =
-      bag !== undefined && Object.hasOwn(bag as object, attribute)
+      bag !== undefined &&
+      !isOwnershipKey(orphan.resourceType, attribute) &&
+      Object.hasOwn(bag as object, attribute)
         ? (bag as Record<string, unknown>)[attribute]
         : undefined;
     const cached = isImpossibleEmptyStoredAttribute(

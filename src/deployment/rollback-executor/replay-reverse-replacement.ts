@@ -1,3 +1,4 @@
+import { replayCreateBags } from '../../provisioning/cloud-control/shared-data-lake-settings.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { assertNoUnmeasuredProtection } from '../../provisioning/unmeasured-protection.js';
@@ -391,6 +392,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     ctx.providerRegistry.getProviderFor({
       resourceType: oldType,
       provisionedBy: prev.provisionedBy,
+      ...replayCreateBags(oldType, resolvedPrevProps),
     });
   // A Cloud Control create needs the generated name the record lacks: add it to the sent bag only,
   // never the record; keep the outer spread (fresh copy).

@@ -54,7 +54,7 @@ the account through STS and runs the context lookups the app asks for
 
 You select stacks by name or by pattern, and every command that takes stack
 arguments matches them the same way: `deploy`, `diff`, `destroy`,
-`publish-assets`, `scrub`, `synth` and `list`. The rules are the ones the AWS
+`publish-assets`, `scrub`, `synth`, `validate` and `list`. The rules are the ones the AWS
 CDK CLI uses.
 
 ```bash

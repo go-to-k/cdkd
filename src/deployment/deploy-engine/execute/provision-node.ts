@@ -132,6 +132,14 @@ export async function provisionCreateUpdateNode(
       const owner = engine.deferredReadiness.logicalIdOf(physicalId);
       return owner === undefined ? undefined : engine.deferredReadiness.awaitReady(owner, reason);
     },
+    // Not the parent stack's failure: a child that stopped for it would skip its own rollback.
+    stoppedBy: () => {
+      // Stopping a re-create on a sibling's failure would leave neither the old nor the new one.
+      if (engine.replacementRun.oldDeletedBeforeCreate.has(logicalId)) {
+        return engine.userInterrupted ? 'user' : undefined;
+      }
+      return engine.interrupted ? (engine.interruptCause ?? 'user') : undefined;
+    },
   };
   run.inFlightCreatedSinks.set(logicalId, createdSink);
   markRotationsThisOpReads(run, logicalId);

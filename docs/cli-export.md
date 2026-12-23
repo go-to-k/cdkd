@@ -335,6 +335,7 @@ cdkd takes it from the recorded properties.
 | API Gateway (HTTP) | `AWS::ApiGatewayV2::Integration`, `AWS::ApiGatewayV2::Route`, `AWS::ApiGatewayV2::Stage`, `AWS::ApiGatewayV2::Authorizer` |
 | Cognito | `AWS::Cognito::UserPoolClient`, `AWS::Cognito::UserPoolDomain` |
 | EC2 | `AWS::EC2::VPCGatewayAttachment`, `AWS::EC2::VPCCidrBlock`, `AWS::EC2::Route`, `AWS::EC2::EIP` |
+| Lake Formation | `AWS::LakeFormation::DataLakeSettings` |
 | Lambda | `AWS::Lambda::EventInvokeConfig`, `AWS::Lambda::Permission` |
 | AppSync | `AWS::AppSync::ApiKey` |
 | S3 Tables | `AWS::S3Tables::Namespace` |

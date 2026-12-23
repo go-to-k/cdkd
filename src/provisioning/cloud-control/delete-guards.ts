@@ -1,3 +1,4 @@
+import { DATA_LAKE_SETTINGS_TYPE } from '../providers/lakeformation-data-lake-settings/settings-merge.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { isTerminationProtectionPropagationError } from '../ec2-termination-protection.js';
 import type { EC2Client } from '@aws-sdk/client-ec2';
@@ -142,6 +143,12 @@ export const CC_DELETE_HAND_OFFS = {
   emr: {
     types: new Set(['AWS::EMR::Cluster']),
     when: (c: DeleteContext | undefined) => c?.removeProtection === true,
+  },
+  // DeleteResource empties the settings that every stack of the Region shares; the delete branch
+  // keeps MutationType REPLACE on Cloud Control.
+  'shared-data-lake-settings': {
+    types: new Set([DATA_LAKE_SETTINGS_TYPE]),
+    when: () => true,
   },
   'final-snapshot': {
     types: new Set(SNAPSHOT_SDK_DELETE_FAMILIES.keys()),

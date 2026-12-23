@@ -143,6 +143,7 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   'AWS::CustomerProfiles::Domain',
   'AWS::DataZone::Domain',
   'AWS::Connect::Instance',
+  'AWS::APIPortal::Product',
 
   'AWS::CleanRooms::IdMappingTable',
   'AWS::CleanRooms::IntermediateTable',

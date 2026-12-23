@@ -322,6 +322,11 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
     'sns-topic-policy-provider.ts'
   ),
   'AWS::SQS::Queue': named('CreateQueue hands back the queue of that name'),
+  'AWS::LakeFormation::DataLakeSettings': holder(
+    'upserts-other-id',
+    'PutDataLakeSettings merges into the one settings object of the Region (#8998)',
+    'lakeformation-data-lake-settings/ownership.ts'
+  ),
   'AWS::SQS::QueuePolicy': holder(
     'upserts-other-id',
     'SetQueueAttributes overwrites the one policy of each queue (#7371)',
@@ -430,6 +435,7 @@ export const FOREIGN_HOLDER: Readonly<Record<string, ForeignHolderRow>> = {
   'AWS::SNS::Topic': nameRefused,
   'AWS::SNS::TopicPolicy': cfnAdopts(`SetTopicAttributes overwrites the policy under both (${MEASURED_7433})`),
   'AWS::SQS::Queue': nameRefused,
+  'AWS::LakeFormation::DataLakeSettings': cfnAdopts('two stacks that name one administrator both create, and either delete removes it (measured, #8998)'),
   'AWS::SQS::QueuePolicy': cfnAdopts(`SetQueueAttributes overwrites the policy under both (${MEASURED_7433})`),
   'AWS::StepFunctions::StateMachine': nameRefused,
 };

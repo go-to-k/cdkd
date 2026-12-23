@@ -63,10 +63,6 @@ export const DRIFT_READBACK_BASELINE: ReadonlyMap<string, BaselineEntry> = new M
     { reason: 'an idempotency token outside the schema capture: no read returns it' },
   ],
   [
-    'AWS::DocDB::DBCluster#MasterUserPassword',
-    { reason: 'a password: DescribeDBClusters never returns it' },
-  ],
-  [
     'AWS::Route53::RecordSetGroup#Comment',
     { reason: 'the change-batch comment, kept by no record set: nothing returns it' },
   ],

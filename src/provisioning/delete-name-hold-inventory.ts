@@ -510,6 +510,9 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
   'AWS::S3::BucketPolicy': unnamed(
     `${API}AmazonS3/latest/API/API_PutBucketPolicy.html (a put overwrites the bucket's policy)`
   ),
+  'AWS::LakeFormation::DataLakeSettings': unnamed(
+    'measured (#8998): one settings object per Region that always exists; a put right after another is accepted'
+  ),
   'AWS::SQS::QueuePolicy': unnamed(
     `${API}AWSSimpleQueueService/latest/APIReference/API_SetQueueAttributes.html (a queue attribute; a set overwrites it)`
   ),

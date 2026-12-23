@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-22T11:59:12.550Z",
+  "generatedAt": "2026-12-23T16:11:00.017Z",
   "summary": {
-    "tier1Count": 154,
-    "tier2Count": 1715,
+    "tier1Count": 155,
+    "tier2Count": 1714,
     "tier3Count": 324,
     "totalCount": 2193
   },
@@ -112,6 +112,7 @@
     "AWS::Kinesis::Stream",
     "AWS::Kinesis::StreamConsumer",
     "AWS::KinesisFirehose::DeliveryStream",
+    "AWS::LakeFormation::DataLakeSettings",
     "AWS::Lambda::EventInvokeConfig",
     "AWS::Lambda::EventSourceMapping",
     "AWS::Lambda::Function",
@@ -1129,7 +1130,6 @@
     "AWS::KinesisVideo::SignalingChannel",
     "AWS::KinesisVideo::Stream",
     "AWS::LakeFormation::DataCellsFilter",
-    "AWS::LakeFormation::DataLakeSettings",
     "AWS::LakeFormation::PrincipalPermissions",
     "AWS::LakeFormation::Resource",
     "AWS::LakeFormation::Tag",

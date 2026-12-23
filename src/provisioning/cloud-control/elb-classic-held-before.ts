@@ -6,6 +6,7 @@ import {
   unsettledItemsTopKey,
   unsettledPropertiesOf,
 } from '../../state/unsettled-properties.js';
+import type { UpdateContext } from '../../types/resource.js';
 import type { ClassicElbAttachments } from './elb-classic-pre-write.js';
 
 export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
@@ -306,4 +307,16 @@ export function withoutHeldBeforeItems(
 ): ReadonlyMap<string, ReadonlySet<string>> {
   if (!CLASSIC_ELB_HELD_BEFORE_PATHS.some((path) => items.has(path))) return items;
   return new Map([...items].filter(([path]) => !CLASSIC_ELB_HELD_BEFORE_PATHS.includes(path)));
+}
+
+/** Set when the previous `Policies` is AWS's read-back: the template-sourced sides naming what cdkd sent. */
+export function classicElbRecordedPolicySides(
+  context: UpdateContext | undefined
+): Record<string, unknown>[] | undefined {
+  if (context?.unsettledProperties?.has('Policies') === true) {
+    return [context.unsettledRecordedValues, context.unsettledForwardValues]
+      .filter((side) => side !== undefined)
+      .map((side) => ({ ...side }));
+  }
+  return context?.desiredFromAwsReadback === true ? [] : undefined;
 }

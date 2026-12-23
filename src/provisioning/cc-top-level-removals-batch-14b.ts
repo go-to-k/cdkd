@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-14b (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_15, RESET_15, refused15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_8874, RESET_8874, keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 import { KEPT_14, RESET_14, RESET_8876, refused14 } from './cc-top-level-removals-batch-14.js';
@@ -64,7 +65,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
     'AWS::KinesisFirehose::DeliveryStream',
     { DeliveryStreamEncryptionConfigurationInput: RESET_14, Tags: RESET_14 },
   ],
-  ['AWS::LakeFormation::Resource', { HybridAccessEnabled: RESET_14 }],
+  ['AWS::LakeFormation::Resource', { WithFederation: KEPT_15, HybridAccessEnabled: RESET_14 }],
   [
     'AWS::LicenseManager::License',
     {
@@ -164,15 +165,41 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   ['AWS::NetworkFirewall::ContainerAssociation', { Description: RESET_14, Tags: RESET_14 }],
   ['AWS::NetworkFirewall::TLSInspectionConfiguration', { Description: RESET_14, Tags: RESET_14 }],
   ['AWS::NetworkFlowMonitor::PerformanceMonitor', { Tags: RESET_14 }],
-  ['AWS::NetworkManager::ConnectAttachment', { Tags: RESET_14 }],
+  [
+    'AWS::NetworkManager::ConnectAttachment',
+    {
+      NatGatewaySupport: refused15(
+        'a network attachment with NAT gateway rules must declare NatGatewaySupport',
+        'keep NatGatewaySupport in the template',
+        { onlyWhileDeclared: ['NatGatewayRules'] }
+      ),
+      Tags: RESET_14,
+    },
+  ],
   ['AWS::NetworkManager::ConnectPeer', { Tags: RESET_14 }],
   [
     'AWS::NetworkManager::DirectConnectGatewayAttachment',
-    { NatSystemRouteSupport: KEPT_14, Tags: RESET_14 },
+    {
+      NatGatewaySupport: refused15(
+        'a network attachment with NAT gateway rules must declare NatGatewaySupport',
+        'keep NatGatewaySupport in the template',
+        { onlyWhileDeclared: ['NatGatewayRules'] }
+      ),
+      NatSystemRouteSupport: KEPT_14,
+      Tags: RESET_14,
+    },
   ],
   [
     'AWS::NetworkManager::SiteToSiteVpnAttachment',
-    { NatSystemRouteSupport: KEPT_14, Tags: RESET_14 },
+    {
+      NatGatewaySupport: refused15(
+        'a network attachment with NAT gateway rules must declare NatGatewaySupport',
+        'keep NatGatewaySupport in the template',
+        { onlyWhileDeclared: ['NatGatewayRules'] }
+      ),
+      NatSystemRouteSupport: KEPT_14,
+      Tags: RESET_14,
+    },
   ],
   ['AWS::NetworkManager::TransitGatewayPeering', { Tags: RESET_14 }],
   ['AWS::NetworkManager::TransitGatewayRouteTableAttachment', { Tags: RESET_14 }],
@@ -204,7 +231,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   ['AWS::Notifications::NotificationConfiguration', { AggregationDuration: KEPT_14 }],
   [
     'AWS::OSIS::Pipeline',
-    { BufferOptions: KEPT_14, LogPublishingOptions: KEPT_14, Tags: RESET_14 },
+    {
+      EncryptionAtRestOptions: KEPT_15,
+      ResourcePolicy: RESET_15,
+      BufferOptions: KEPT_14,
+      LogPublishingOptions: KEPT_14,
+      Tags: RESET_14,
+    },
   ],
   ['AWS::OpenSearch::DataSource', { Description: KEPT_14 }],
   [
@@ -254,6 +287,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   [
     'AWS::PCS::ComputeNodeGroup',
     {
+      Tags: RESET_15,
       InstanceHealthChecks: RESET_14,
       NodeLifecycleActions: RESET_14,
       PurchaseOption: refused14(
@@ -265,7 +299,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
       SshKeyName: RESET_14,
     },
   ],
-  ['AWS::PCS::Queue', { ComputeNodeGroupConfigurations: RESET_14, SlurmConfiguration: RESET_14 }],
+  [
+    'AWS::PCS::Queue',
+    { Tags: RESET_15, ComputeNodeGroupConfigurations: RESET_14, SlurmConfiguration: RESET_14 },
+  ],
   ['AWS::PaymentCryptography::Alias', { KeyArn: RESET_14 }],
   [
     'AWS::PaymentCryptography::Key',
@@ -334,7 +371,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
       Tags: { ...RESET_14, evidence: '#8934' },
     },
   ],
-  ['AWS::SCN::Instance', { InstanceDescription: KEPT_14, InstanceName: KEPT_14 }],
+  ['AWS::SCN::Instance', { Tags: RESET_15, InstanceDescription: KEPT_14, InstanceName: KEPT_14 }],
   [
     'AWS::SCN::Namespace',
     {
@@ -347,7 +384,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   ],
   ['AWS::SMSVOICE::RegistrationAttachment', { Tags: RESET_14 }],
   ['AWS::SSMQuickSetup::LifecycleAutomation', { Tags: RESET_14 }],
-  ['AWS::SageMaker::Cluster', { NodeRecovery: KEPT_14, Tags: RESET_14 }],
+  [
+    'AWS::SageMaker::Cluster',
+    {
+      AutoScaling: RESET_15,
+      ClusterRole: KEPT_15,
+      TieredStorageConfig: RESET_15,
+      NodeRecovery: KEPT_14,
+      Tags: RESET_14,
+    },
+  ],
   [
     'AWS::SageMaker::Extension',
     { ConfigurationValues: KEPT_14, ExtensionVersion: KEPT_14, Tags: RESET_14 },
@@ -360,7 +406,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   ['AWS::SageMaker::InferenceRouter', { Tags: RESET_14 }],
   [
     'AWS::SecurityAgent::AgentSpace',
-    { AwsResources: RESET_14, Description: RESET_14, Tags: RESET_14, TargetDomainIds: KEPT_14 },
+    {
+      CodeReviewSettings: RESET_15,
+      AwsResources: RESET_14,
+      Description: RESET_14,
+      Tags: RESET_14,
+      TargetDomainIds: KEPT_14,
+    },
   ],
   [
     'AWS::SecurityAgent::Pentest',

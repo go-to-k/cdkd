@@ -4,7 +4,7 @@ import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { readsNoEchoDeleteValues } from '../../../deployment/noecho-delete-reresolution.js';
 import { formatResourceLine } from '../../../utils/resource-line.js';
-import { ccDeleteMayHandOff } from '../../../provisioning/cloud-control/delete-guards.js';
+import { deleteMinTimeoutMs } from '../../../deployment/own-delete-deadline.js';
 import type { DeleteContext } from '../../../provisioning/region-check.js';
 import {
   deleteIndeterminateGuards,
@@ -296,23 +296,13 @@ export async function deleteStackResource(
       deletionPolicy: policy ?? 'Delete',
       ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
     };
-    // A Cloud Control delete that may hand off to the SDK provider needs that provider's timeout
-    // floor, which a lowered --resource-timeout would cut.
-    const delegateMinTimeoutMs =
-      resource.provisionedBy === 'cc-api' &&
-      ccDeleteMayHandOff(resource.resourceType, handOffContext)
-        ? (destroyProviderRegistry
-            .getProviderFor({
-              resourceType: resource.resourceType,
-              provisionedBy: 'sdk',
-              quiet: true,
-            })
-            .provider.getMinResourceTimeoutMs?.() ?? 0)
-        : 0;
-    const providerMinTimeoutMs = Math.max(
-      provider.getMinResourceTimeoutMs?.() ?? 0,
-      delegateMinTimeoutMs
-    );
+    const providerMinTimeoutMs = deleteMinTimeoutMs({
+      providerRegistry: destroyProviderRegistry,
+      provider,
+      resourceType: resource.resourceType,
+      provisionedBy: resource.provisionedBy,
+      context: handOffContext,
+    });
     // A deploy that removes a nested stack passes neither limit through the context.
     const warnAfterMs =
       ctx.resourceWarnAfterByType?.[resource.resourceType] ??

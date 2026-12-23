@@ -47,12 +47,12 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::APIPortal::Portal',
-    '{"Authorization":{"AuthorizationConfig":{"CognitoConfig":{"AppClientId":"s","UserPoolArn":"s","UserPoolDomain":"s"}},"FineGrainedAccessControl":"s"},"EndpointConfiguration":{"ACMManaged":{"CertificateArn":"s","DomainName":"s"},"CertificateArn":"s","DomainName":"s","PortalDefaultDomainName":"s","PortalDomainHostedZoneId":"s"},"IncludedProductArns":{"[]":"s"},"LogoUri":"s","PortalArn":"s","PortalContent":{"Description":"s","DisplayName":"s","Theme":{"CustomColors":{"AccentColor":"s","BackgroundColor":"s","ErrorValidationColor":"s","HeaderColor":"s","NavigationColor":"s","TextColor":"s"},"LogoUploadedAt":"s"}},"PortalId":"s","PublishDescription":"s","PublishStatus":"s","PublishedAt":"s","RumAppMonitorName":"s","StatusException":{"Exception":"s","Message":"s"},"Tags":{"[]":{"Key":"s","Value":"s"}},"UpdatedAt":"s"}',
+    '{"Authorization":{"AuthorizationConfig":{"CognitoConfig":{"AppClientId":"s","IdentityPoolId":"s","UserPoolArn":"s","UserPoolDomain":"s"}},"FineGrainedAccessControl":"s"},"EndpointConfiguration":{"ACMManaged":{"CertificateArn":"s","DomainName":"s"},"CertificateArn":"s","DomainName":"s","PortalDefaultDomainName":"s","PortalDomainHostedZoneId":"s"},"IncludedProductArns":{"[]":"s"},"LogoUri":"s","PortalArn":"s","PortalContent":{"Description":"s","DisplayName":"s","Theme":{"CustomColors":{"AccentColor":"s","BackgroundColor":"s","ErrorValidationColor":"s","HeaderColor":"s","NavigationColor":"s","TextColor":"s"},"LogoUploadedAt":"s"}},"PortalId":"s","PublishDescription":"s","PublishStatus":"s","PublishedAt":"s","RumAppMonitorName":"s","StatusException":{"Exception":"s","Message":"s"},"Tags":{"[]":{"Key":"s","Value":"s"}},"UpdatedAt":"s"}',
   ],
   ['AWS::APIPortal::PortalPublication', '{"ChangeToken":"s","Description":"s","PortalArn":"s"}'],
   [
     'AWS::APIPortal::Product',
-    '{"ApiSelectionConfiguration":{"ApiSelectionMode":"s"},"Description":"s","DisplayName":"s","ProductArn":"s","ProductId":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"UpdatedAt":"s"}',
+    '{"ApiSelectionConfiguration":{"ApiSelectionMode":"s","RuleFilters":{"[]":{"Key":"s","Values":{"[]":"s"}}}},"Description":"s","DisplayName":"s","ProductArn":"s","ProductId":"s","Status":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"UpdatedAt":"s"}',
   ],
   [
     'AWS::APIPortal::ProductApiPage',
@@ -2577,7 +2577,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::EC2::SecurityGroup',
-    '{"GroupDescription":"s","GroupId":"s","GroupName":"s","Id":"s","SecurityGroupEgress":{"[]":{"CidrIp":"s","CidrIpv6":"s","Description":"s","DestinationPrefixListId":"s","DestinationSecurityGroupId":"s","FromPort":"i","IpProtocol":"s","ToPort":"i"}},"SecurityGroupIngress":{"[]":{"CidrIp":"s","CidrIpv6":"s","Description":"s","FromPort":"i","IpProtocol":"s","SourcePrefixListId":"s","SourceSecurityGroupId":"s","SourceSecurityGroupName":"s","SourceSecurityGroupOwnerId":"s","ToPort":"i"}},"Tags":{"[]":{"Key":"s","Value":"s"}},"VpcId":"s"}',
+    '{"GroupDescription":"s","GroupId":"s","GroupName":"s","Id":"s","MaxRules":"i","SecurityGroupEgress":{"[]":{"CidrIp":"s","CidrIpv6":"s","Description":"s","DestinationPrefixListId":"s","DestinationSecurityGroupId":"s","FromPort":"i","IpProtocol":"s","ToPort":"i"}},"SecurityGroupIngress":{"[]":{"CidrIp":"s","CidrIpv6":"s","Description":"s","FromPort":"i","IpProtocol":"s","SourcePrefixListId":"s","SourceSecurityGroupId":"s","SourceSecurityGroupName":"s","SourceSecurityGroupOwnerId":"s","ToPort":"i"}},"Tags":{"[]":{"Key":"s","Value":"s"}},"VpcId":"s"}',
   ],
   [
     'AWS::EC2::SecurityGroupEgress',
@@ -5660,7 +5660,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::RedshiftServerless::Namespace',
-    '{"AdminPasswordSecretKmsKeyId":"s","AdminUserPassword":"s","AdminUsername":"s","DbName":"s","DefaultIamRoleArn":"s","FinalSnapshotName":"s","FinalSnapshotRetentionPeriod":"i","IamRoles":{"[]":"s"},"KmsKeyId":"s","LogExports":{"[]":"s"},"ManageAdminPassword":"b","Namespace":{"AdminPasswordSecretArn":"s","AdminPasswordSecretKmsKeyId":"s","AdminUsername":"s","CreationDate":"s","DbName":"s","DefaultIamRoleArn":"s","IamRoles":{"[]":"s"},"KmsKeyId":"s","LogExports":{"[]":"s"},"NamespaceArn":"s","NamespaceId":"s","NamespaceName":"s","Status":"s"},"NamespaceName":"s","RedshiftIdcApplicationArn":"s","SnapshotCopyConfigurations":{"[]":{"DestinationKmsKeyId":"s","DestinationRegion":"s","SnapshotRetentionPeriod":"i"}},"Tags":{"[]":{"Key":"s","Value":"s"}}}',
+    '{"AdminPasswordSecretKmsKeyId":"s","AdminUserPassword":"s","AdminUsername":"s","DbName":"s","DefaultIamRoleArn":"s","FinalSnapshotName":"s","FinalSnapshotRetentionPeriod":"i","IamRoles":{"[]":"s"},"KmsKeyId":"s","LogExports":{"[]":"s"},"ManageAdminPassword":"b","Namespace":{"AdminPasswordSecretArn":"s","AdminPasswordSecretKmsKeyId":"s","AdminUsername":"s","CreationDate":"s","DbName":"s","DefaultIamRoleArn":"s","IamRoles":{"[]":"s"},"KmsKeyId":"s","LogExports":{"[]":"s"},"NamespaceArn":"s","NamespaceId":"s","NamespaceName":"s","Status":"s"},"NamespaceName":"s","RedshiftIdcApplicationArn":"s","SnapshotCopyConfigurations":{"[]":{"DestinationKmsKeyId":"s","DestinationRegion":"s","SnapshotRetentionPeriod":"i"}},"SystemTableIntegration":{"Granularity":"s","KmsKeyId":"s","S3TableNamespace":"s","SystemTables":{"[]":"s"}},"Tags":{"[]":{"Key":"s","Value":"s"}}}',
   ],
   [
     'AWS::RedshiftServerless::Snapshot',
@@ -6854,7 +6854,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::Timestream::InfluxDBCluster',
-    '{"AllocatedStorage":"i","Arn":"s","Bucket":"s","DbInstanceType":"s","DbParameterGroupIdentifier":"s","DbStorageType":"s","DeploymentType":"s","EffectiveDbParameterGroupIdentifier":"s","Endpoint":"s","EngineType":"s","FailoverMode":"s","Id":"s","InfluxAuthParametersSecretArn":"s","KmsKeyId":"s","LogDeliveryConfiguration":{"S3Configuration":{"BucketName":"s","Enabled":"b"}},"MaintenanceSchedule":{"PreferredMaintenanceWindow":"s","Timezone":"s"},"MemberCount":"i","MemberModeCounts":{"[]":{"Count":"i","Mode":"s"}},"Name":"s","NetworkType":"s","NextMaintenanceTime":"s","Organization":"s","Password":"s","Port":"i","PubliclyAccessible":"b","ReaderEndpoint":"s","Status":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"Username":"s","VpcSecurityGroupIds":{"[]":"s"},"VpcSubnetIds":{"[]":"s"}}',
+    '{"AllocatedStorage":"i","Arn":"s","Bucket":"s","DbInstanceType":"s","DbParameterGroupIdentifier":"s","DbStorageType":"s","DeploymentConfiguration":{"InfluxDBv3Enterprise":{"NodeGroups":{"[]":{"Count":"i","InstanceModes":{"[]":"s"},"InstanceType":"s"}}}},"DeploymentType":"s","EffectiveDbParameterGroupIdentifier":"s","Endpoint":"s","EngineType":"s","FailoverMode":"s","Id":"s","InfluxAuthParametersSecretArn":"s","KmsKeyId":"s","LogDeliveryConfiguration":{"S3Configuration":{"BucketName":"s","Enabled":"b"}},"MaintenanceSchedule":{"PreferredMaintenanceWindow":"s","Timezone":"s"},"MemberCount":"i","MemberModeCounts":{"[]":{"Count":"i","Mode":"s"}},"Name":"s","NetworkType":"s","NextMaintenanceTime":"s","Organization":"s","Password":"s","Port":"i","PubliclyAccessible":"b","ReaderEndpoint":"s","Status":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"Username":"s","VpcSecurityGroupIds":{"[]":"s"},"VpcSubnetIds":{"[]":"s"}}',
   ],
   [
     'AWS::Timestream::InfluxDBInstance',

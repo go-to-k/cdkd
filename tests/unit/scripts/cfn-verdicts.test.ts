@@ -89,6 +89,11 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'Describes what CloudFormation also does (it does not wait either), not a refusal.',
   },
+  'scripts/api-create-only-candidates.ts': {
+    hits: 1,
+    reason:
+      'Defines a value of its dated measurement rows. cdkd still sends those updates, so it follows AWS if AWS starts to accept one.',
+  },
   'src/state/export-index-store.ts': {
     hits: 1,
     reason: 'A second producer of one export is CloudFormation template-language semantics.',

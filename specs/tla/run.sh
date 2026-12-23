@@ -64,8 +64,8 @@ BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced"
 BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk delete-in-flight/N-prefix:OwnRetryJoins delete-in-flight/N-message:WaitsOnADelete"
 CI_CONFIGS="$CI_CONFIGS esm-residue/E esm-residue/E-cc"
 BUG_CONFIGS="$BUG_CONFIGS esm-residue/E-prefix:NoSgFailure esm-residue/E-wait-prefix:NoSgFailure esm-residue/E-clean-prefix:NoStrandedEni esm-residue/E-late-foreign-prefix:NoStrandedEniAnywhere esm-residue/E-cc-prefix:NoStrandedEniAnywhere"
-CI_CONFIGS="$CI_CONFIGS global-table-capacity/C global-table-capacity/R"
-BUG_CONFIGS="$BUG_CONFIGS global-table-capacity/C-prefix:CapacityOrder global-table-capacity/R-prefix:ReplicaBaseline"
+CI_CONFIGS="$CI_CONFIGS global-table-capacity/C global-table-capacity/R global-table-capacity/I"
+BUG_CONFIGS="$BUG_CONFIGS global-table-capacity/C-prefix:CapacityOrder global-table-capacity/R-prefix:ReplicaBaseline global-table-capacity/I-prefix:NextSendAccepted"
 CI_CONFIGS="$CI_CONFIGS replica-scaling/I replica-scaling/L"
 BUG_CONFIGS="$BUG_CONFIGS replica-scaling/I-prefix:ReadAfterIndex replica-scaling/L-prefix:NoForgottenTarget"
 CI_CONFIGS="$CI_CONFIGS remnant-settle/R"
@@ -112,6 +112,10 @@ observed-restore/RX-prefix:RevertCompletes"
 # late-apply/CdkdLateApply.tla (#8098; SR: #8453; removals: #8464, #8493, #8509; DR: #8610).
 CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/SR late-apply/DR late-apply/DR-add"
 BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RecordTruthful late-apply/LA-fwd-prefix:RollbackRestores late-apply/DR-prefix:RecordTruthful late-apply/DR-add-prefix:RecordTruthful"
+# ecs-rollout-wait/CdkdEcsRolloutWait.tla (#9024, #9029).
+CI_CONFIGS="$CI_CONFIGS ecs-rollout-wait/E"
+BUG_CONFIGS="$BUG_CONFIGS ecs-rollout-wait/E-prefix:NoBrokenPassed ecs-rollout-wait/E-drain-prefix:DrainWaitedOut"
+
 # managed-stack-settle/CdkdManagedStackSettle.tla (#8173).
 CI_CONFIGS="$CI_CONFIGS managed-stack-settle/M"
 BUG_CONFIGS="$BUG_CONFIGS managed-stack-settle/M-prefix:NoFailedStackRecorded"
@@ -170,6 +174,8 @@ BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-unshared-final:NoGuardLeftStripped"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-loops-prefix:NoPollAfterTimeout"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-cleanup-stopped:NoCleanupAbandoned"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-restore-stopped:NoChangeStranded"
+# #9055: a delete outside any resource row has its own deadline.
+BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-own-scope-prefix:NoCopySendPastLimit"
 # superseded-entries/CdkdSupersededEntries.tla (#8842, #8977).
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E superseded-entries/E-minted"
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E-taken superseded-entries/E-renamed"
@@ -179,6 +185,15 @@ BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-renamed-drop:NoRenamedCopyDropped
 # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
 CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
 BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete"
+# generated-name-order/CdkdGeneratedNameOrder.tla (#9017).
+CI_CONFIGS="$CI_CONFIGS generated-name-order/N"
+BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld generated-name-order/N-order-prefix:RefusedCreateKeepsOld generated-name-order/N-holder-prefix:RefusedCreateKeepsOld"
+# create-slot/CdkdCreateSlot.tla (#9005; C-race: the assumption off).
+CI_CONFIGS="$CI_CONFIGS create-slot/C"
+BUG_CONFIGS="$BUG_CONFIGS create-slot/C-prefix:NoRefusedCreate create-slot/C-slot-only:NoRefusedCreate create-slot/C-list-only:NoRefusedCreate create-slot/C-race:NoRefusedCreate"
+# create-interval/CdkdCreateInterval.tla (#9027; I-foreign: the assumption off).
+CI_CONFIGS="$CI_CONFIGS create-interval/I"
+BUG_CONFIGS="$BUG_CONFIGS create-interval/I-prefix:NoRefusedCreate create-interval/I-split-prefix:NoRefusedCreate create-interval/I-late-prefix:NoRefusedCreate create-interval/I-foreign:NoRefusedCreate"
 
 module_for() {
   case "$1" in
@@ -190,6 +205,8 @@ module_for() {
     rollback-order) echo CdkdRollbackOrder.tla ;;
     observed-restore) echo CdkdObservedRestore.tla ;;
     create-settle) echo CdkdCreateSettle.tla ;;
+    create-slot) echo CdkdCreateSlot.tla ;;
+    create-interval) echo CdkdCreateInterval.tla ;;
     cc-create-budget) echo CdkdCcCreateBudget.tla ;;
     delete-in-flight) echo CdkdDeleteInFlight.tla ;;
     esm-residue) echo CdkdEsmResidue.tla ;;
@@ -206,6 +223,7 @@ module_for() {
     retained-reference) echo CdkdRetainedReference.tla ;;
     segments) echo CdkdSegments.tla ;;
     late-apply) echo CdkdLateApply.tla ;;
+    ecs-rollout-wait) echo CdkdEcsRolloutWait.tla ;;
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;
     failed-create-recovery) echo CdkdFailedCreateRecovery.tla ;;
     topic-recreate) echo CdkdTopicRecreate.tla ;;
@@ -230,6 +248,7 @@ module_for() {
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
+    generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

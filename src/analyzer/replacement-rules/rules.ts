@@ -13,6 +13,7 @@ import {
   attributeTypeChangedForSharedAttribute,
   dynamoDbLocalSecondaryIndexesRemoved,
   logGroupClassChanged,
+  nameCleared,
   budgetNameChanged,
   iamRolePathChanged,
   glueTableNameChanged,
@@ -318,6 +319,12 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
     conditionalReplacements: new Map([['ThingTypeProperties', thingTypeReplacingMemberChanged]]),
   });
 
+  this.rules.set('AWS::IVS::AdConfiguration', {
+    replacementProperties: new Set<string>(),
+    conditionalReplacements: new Map([['Name', nameCleared]]),
+    replacedWhenEmptied: new Set(['Name']),
+  });
+
   this.rules.set('AWS::NetworkFirewall::Firewall', {
     replacementProperties: new Set<string>(),
     conditionalReplacements: new Map([['VpcEndpoint', networkFirewallVpcEndpointVpcChanged]]),
@@ -585,6 +592,11 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
       ['AZMode', elastiCacheAzModeRemovedFromSingleAz],
       ['PreferredAvailabilityZones', elastiCachePreferredAvailabilityZonesReplaced],
     ]),
+  });
+
+  // Neither the registry schema nor the service spec says so; UpdateRuleGroup takes no Capacity.
+  this.rules.set('AWS::WAFv2::RuleGroup', {
+    replacementProperties: new Set(['Capacity']),
   });
 
   this.rules.set('AWS::EMR::Cluster', {

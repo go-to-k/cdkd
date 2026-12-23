@@ -160,7 +160,8 @@ export async function previewTemplatePreflightRefusals(
   registry: ProviderRegistry,
   conditions: Readonly<Record<string, boolean>> | undefined,
   maskForLog: MaskerFn,
-  scope?: ConditionScope
+  scope?: ConditionScope,
+  withoutFlags = false
 ): Promise<{ blocking: string[]; warnings: string[] }> {
   const resources: PropertyCheckResource[] = Object.entries(template.Resources ?? {})
     .filter(([, r]) => r.Type !== 'AWS::CDK::Metadata')
@@ -227,7 +228,9 @@ export async function previewTemplatePreflightRefusals(
           : (await refusalOf(check.run, [resource], { ...input, ...verdict.lift(resource) })) ===
             undefined);
       if (lifted) {
-        warnings.push(`cdkd deploy refuses this unless ${verdict.flag} lifts it: ${reason}`);
+        const conditional = `cdkd deploy refuses this unless ${verdict.flag} lifts it: ${reason}`;
+        if (withoutFlags) blocking.push([resource.logicalId, conditional]);
+        else warnings.push(conditional);
       } else {
         blocking.push([resource.logicalId, reason]);
       }

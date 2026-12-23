@@ -1,11 +1,11 @@
 {
   "summary": {
-    "types": 154,
+    "types": 155,
     "noReadback": 1,
-    "properties": 1636,
-    "read": 1533,
-    "unknown": 84,
-    "baseline": 19,
+    "properties": 1648,
+    "read": 1544,
+    "unknown": 86,
+    "baseline": 18,
     "gap": 0,
     "outsideSchema": 12
   },
@@ -2038,8 +2038,7 @@
         },
         {
           "property": "MasterUserPassword",
-          "status": "baseline",
-          "reason": "a password: DescribeDBClusters never returns it"
+          "status": "unknown"
         },
         {
           "property": "MasterUserSecretKmsKeyId",
@@ -2786,6 +2785,10 @@
         },
         {
           "property": "GroupName",
+          "status": "read"
+        },
+        {
+          "property": "MaxRules",
           "status": "read"
         },
         {
@@ -5144,6 +5147,59 @@
         },
         {
           "property": "Tags",
+          "status": "read"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "resourceType": "AWS::LakeFormation::DataLakeSettings",
+      "file": "src/provisioning/providers/lakeformation-data-lake-settings-provider.ts",
+      "className": "LakeFormationDataLakeSettingsProvider",
+      "hasReadback": true,
+      "properties": [
+        {
+          "property": "Admins",
+          "status": "read"
+        },
+        {
+          "property": "AllowExternalDataFiltering",
+          "status": "read"
+        },
+        {
+          "property": "AllowFullTableExternalDataAccess",
+          "status": "read"
+        },
+        {
+          "property": "AuthorizedSessionTagValueList",
+          "status": "read"
+        },
+        {
+          "property": "CreateDatabaseDefaultPermissions",
+          "status": "read"
+        },
+        {
+          "property": "CreateTableDefaultPermissions",
+          "status": "read"
+        },
+        {
+          "property": "ExternalDataFilteringAllowList",
+          "status": "read"
+        },
+        {
+          "property": "MutationType",
+          "status": "unknown"
+        },
+        {
+          "property": "Parameters",
+          "status": "read"
+        },
+        {
+          "property": "ReadOnlyAdmins",
+          "status": "read"
+        },
+        {
+          "property": "TrustedResourceOwners",
           "status": "read"
         }
       ],

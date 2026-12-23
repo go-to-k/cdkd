@@ -1,3 +1,4 @@
+import { replayCreateBags } from '../../provisioning/cloud-control/shared-data-lake-settings.js';
 import { convertReplayedScalars } from '../scalar-coerce.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -169,12 +170,13 @@ export async function recreateFailedReplacedDeleted(
         ? `the failed update removed it before it failed (AWS reports it gone)`
         : `its replacement deleted the old resource before the new one's create failed`)
   );
+  const resolvedPrevProps =
+    (await resolveReplayProps(prev.properties, s.resolver, secrets, ctx, op.logicalId, prev)) ?? {};
   const { provider, provisionedBy } = ctx.providerRegistry.getProviderFor({
     resourceType: oldType,
     provisionedBy: prev.provisionedBy,
+    ...replayCreateBags(oldType, resolvedPrevProps),
   });
-  const resolvedPrevProps =
-    (await resolveReplayProps(prev.properties, s.resolver, secrets, ctx, op.logicalId, prev)) ?? {};
   refuseMarkedNoEchoRecreate(resolvedPrevProps, noEchoLeavesOf(prev), op.logicalId);
   refuseMaskedReplayBaseline(resolvedPrevProps, op.logicalId);
   // Use the prefix flag and name generation the OLD resource was created under; some types derive
@@ -279,6 +281,8 @@ export async function recreateFailedReplacedDeleted(
         physicalId: createResult.physicalId,
         attributes: createResult.attributes ?? {},
         properties: restoredProperties,
+        // The create can leave a recorded Cloud Control route.
+        ...(prev.provisionedBy && provisionedBy && { provisionedBy }),
         acceptedCreateOnlyDrops: acceptedCreateOnlyDropsEvidence(
           restoredProperties,
           oldType,

@@ -370,6 +370,12 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
         onlyWhileDeclared: ['ManageAdminPassword'],
         orWhileRemovedWith: ['AdminUsername'],
       },
+      // Applied by stopSystemTablePublishing.
+      SystemTableIntegration: {
+        verdict: 'update-step-cfn-parity',
+        measuredOn: '2026-12-23',
+        evidence: '#9015',
+      },
     },
   ],
   [
@@ -797,5 +803,5 @@ export function renderCcWriteOnlyRemovalRefusal(
 }
 
 export function ccWriteOnlyRemovalBlockingReason(refusal: CcWriteOnlyRemovalRefusal): string {
-  return `${rowText(refusal)} cdkd deploy refuses this removal before any AWS call.`;
+  return `${rowText(refusal)} cdkd deploy refuses this removal before any AWS call that changes a resource.`;
 }

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { refuseImportOfKeysHeldElsewhere } from './held-key-elsewhere.js';
 import * as nodePath from 'node:path';
+import { logicalIdShown } from '../../../provisioning/composite-id.js';
 import { withSharedDrainBudget } from '../../../deployment/drain-budget.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -187,6 +188,8 @@ export async function importNestedStackChildrenRecursive(args: {
   assetRedirect?: AssetRedirectMap | undefined;
   cfnClient: CloudFormationClient;
   recordIndex: MigrationRecordIndex;
+  /** Filled with every resource of a nested stack that failed to import. */
+  failedInChildren: string[];
   preRetainTemplates: ReadonlyMap<string, CloudFormationTemplate>;
 }): Promise<number> {
   let leftUnmanaged = 0;
@@ -545,6 +548,12 @@ export async function importNestedStackChildrenRecursive(args: {
       );
       const savedEtag = await stateBackend.saveState(childStackName, childRegion, childStackState);
       registerStackRecords(args.recordIndex, childStackName, rows, childDeployedOnlyIds);
+      for (const row of rows) {
+        if (row.outcome !== 'failed') continue;
+        args.failedInChildren.push(
+          `${logicalIdShown(row.logicalId)} in ${displaySafe(childStackName)}`
+        );
+      }
       logger.info(
         `✓ Nested stack state written: ${childStackName} (${childRegion}) — ` +
           `${rows.filter((r) => r.outcome === 'imported').length} resource(s) imported.`
@@ -578,6 +587,7 @@ export async function importNestedStackChildrenRecursive(args: {
           assetRedirect,
           cfnClient: args.cfnClient,
           recordIndex: args.recordIndex,
+          failedInChildren: args.failedInChildren,
           preRetainTemplates: args.preRetainTemplates,
         });
         await captureAfterChildren(childStack, captureArgs, captureOptions.refused, savedEtag);

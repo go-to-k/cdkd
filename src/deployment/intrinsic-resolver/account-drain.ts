@@ -10,6 +10,8 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { withPasteableAwsProfile } from '../../utils/pasteable-aws-profile.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { AccountIdUnavailableError } from '../../utils/error-handler.js';
+import { awsEndpointOverrideUrl } from '../../utils/aws-client-defaults.js';
+import { knownAccountIdOf } from '../../utils/expected-bucket-owner.js';
 import { clearRecoverableMaskedOutputs } from '../secret-redaction.js';
 import {
   ambientCredentialConfig,
@@ -185,9 +187,17 @@ export const accountInfoInFlight = new Map<string, Promise<CachedAccountIdentity
 /** Bumped on reset so an in-flight lookup cannot repopulate the cleared cache. */
 export let accountInfoGeneration = 0;
 
+/** The endpoint too: an emulator answers the same credentials with an account of its own. */
+function ambientIdentityKey(): string {
+  return injectiveKey(
+    awsEndpointOverrideUrl() ?? '',
+    credentialFingerprint(ambientCredentialConfig())
+  );
+}
+
 /** Read identityKey before any await, so it matches the STS client that answers. Never log it. */
 export async function getAccountInfo(overrideRegion?: string): Promise<AwsAccountInfo> {
-  const identityKey = credentialFingerprint(ambientCredentialConfig());
+  const identityKey = ambientIdentityKey();
   const cached = cachedAccountIdentities.get(identityKey);
   if (cached) return accountInfoFor(cached, overrideRegion);
 
@@ -209,7 +219,7 @@ const rereadAccountLookupRefused = new Set<string>();
 export async function accountIdForReread(overrideRegion?: string): Promise<string | undefined> {
   let identityKey: string;
   try {
-    identityKey = credentialFingerprint(ambientCredentialConfig());
+    identityKey = ambientIdentityKey();
   } catch {
     return undefined;
   }
@@ -271,6 +281,14 @@ export async function resolveAccountIdentity(identityKey: string): Promise<Cache
   const logger = getLogger().child('IntrinsicFunctionResolver');
   const awsClients = getAwsClients();
   const stsClient = awsClients.sts;
+
+  const lookup = knownAccountIdOf(stsClient);
+  const known = lookup && (await lookup);
+  if (known) {
+    const resolved: CachedAccountIdentity = { accountId: known };
+    if (stillCurrent()) cachedAccountIdentities.set(identityKey, resolved);
+    return resolved;
+  }
 
   let reason: string;
   try {

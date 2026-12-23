@@ -332,6 +332,8 @@ const CLUSTER_CASE: TypeCase = {
             ])
           )
         ),
+        'create:Instances.KeepJobFlowAliveWhenNoSteps':
+          'an omitted member is sent as true, as CloudFormation does (go-to-k/cdkd#9002), so a declared true reaches the wire as the same request',
         'update-vary:Instances.UnhealthyNodeReplacement':
           "the vary probe's base drops all of Instances, a replacing change refused before any call; the 'unhealthy node replacement' bag varies it alone",
         'update-remove:StepConcurrencyLevel':

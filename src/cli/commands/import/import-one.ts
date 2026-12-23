@@ -1,6 +1,7 @@
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { PartialFailureError } from '../../../utils/error-handler/deploy-errors.js';
 import { confirmOrRefuse } from '../confirm-prompt.js';
 import {
   hasMaskableValues,
@@ -18,6 +19,7 @@ import { secretNamePrintingBag } from '../../../deployment/secret-name-needles.j
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { importRouteFor } from '../../../provisioning/provider-registry/import-route.js';
 import { getPrimaryIdentifierFields } from '../../../provisioning/cc-import-identifier.js';
+import { refuseIdOfAnotherAddress } from './address-in-id.js';
 import { substituteOverrideRefs } from './overrides.js';
 import { resolvePseudoParameterIntrinsics } from './pseudo-parameters.js';
 import type { ImportOutcome, ImportRow, ImportTask } from './types.js';
@@ -165,6 +167,21 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       };
     }
     if (!result) return notFoundRow(logicalId, resource.Type);
+    // Cloud Control later addresses by the id itself, whose format differs too.
+    if (
+      override !== undefined &&
+      overrideFromCloudFormation !== true &&
+      route.provisionedBy !== 'cc-api'
+    ) {
+      refuseIdOfAnotherAddress({
+        resourceType: resource.Type,
+        givenId: override,
+        physicalId: result.physicalId,
+        properties,
+        conditions: task.conditions,
+        sibling: (id) => task.siblings?.(id),
+      });
+    }
     return {
       logicalId,
       resourceType: resource.Type,
@@ -317,4 +334,22 @@ export async function confirmPrompt(prompt: string): Promise<boolean> {
       'environment. Pass -y / --yes to confirm the state write, or run the command ' +
       'from a real terminal.',
   });
+}
+
+/** A row the automatic mode does not find is a resource the deploy will create, not a failure. */
+export function refuseIncompleteImport(
+  rows: readonly ImportRow[],
+  named: ReadonlySet<string>,
+  failedInChildren: readonly string[] = []
+): void {
+  const missed = rows
+    .filter((r) => r.outcome === 'failed' || (named.has(r.logicalId) && r.outcome !== 'imported'))
+    .map((r) => logicalIdShown(r.logicalId))
+    .concat(failedInChildren);
+  if (missed.length === 0) return;
+  throw new PartialFailureError(
+    `${missed.length} resource(s) were not imported: ${missed.join(', ')}. The output above gives ` +
+      `each reason. Fix it and import them before the next deploy, which would create a new ` +
+      `resource for each one that has no record in state.`
+  );
 }

@@ -1,3 +1,4 @@
+import { withCreateTokens } from '../create-token-scope.js';
 import { warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { markCreateNameTaken } from './execute/name-taken-create.js';
 import { noteFailureToDiagnose } from '../diagnosis/target.js';
@@ -425,6 +426,8 @@ export async function provisionResourceBody(
     async () => priorAttemptsInJournal(await loadJournal(), logicalId, change.resourceType),
     async () => provenOrphanIdsInJournal(await loadJournal(), logicalId, change.resourceType)
   );
+  const attempted = <T>(fn: () => T): T =>
+    withPriorAttempts(priorAttempts, () => withCreateTokens(logicalId, fn));
   // Await first: the UPDATE comparison and the save read the NoEcho MACs synchronously.
   if (change.changeType === 'CREATE' || change.changeType === 'UPDATE') {
     await awaitNoEchoMacsFor(engine, logicalId, stateResources, template, conditions);
@@ -435,7 +438,7 @@ export async function provisionResourceBody(
     (): Promise<ResourceOutcomeSignal | void> | undefined => {
       switch (change.changeType) {
         case 'CREATE':
-          return withPriorAttempts(priorAttempts, () =>
+          return attempted(() =>
             provisionCreate(
               engine,
               logicalId,
@@ -453,7 +456,7 @@ export async function provisionResourceBody(
             return outcome;
           });
         case 'UPDATE':
-          return withPriorAttempts(priorAttempts, () =>
+          return attempted(() =>
             provisionUpdate(
               engine,
               logicalId,

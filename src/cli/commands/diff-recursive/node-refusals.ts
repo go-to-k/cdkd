@@ -8,9 +8,12 @@ import { previewTemplatePreflightRefusals } from './preflight-refusals.js';
 import {
   type ConditionScope,
   unsettledConditionOf,
+  previewLiveHeldRemovals,
   previewTypeAndServiceTokenRefusals,
   previewUpdatePolicyRefusals,
 } from './refusals.js';
+import { CloudControlProvider } from '../../../provisioning/cloud-control-provider.js';
+import type { CcModelReader } from '../../../provisioning/cc-live-held-removals.js';
 import type { ComputeStackDiffOptions, NodePreflight } from './types.js';
 
 /** `ssmNameHeal: 'pending'` means the deploy runs no engine for this node. */
@@ -85,14 +88,25 @@ export async function previewNodeRefusals(args: {
     ComputeStackDiffOptions,
     'createRouteOf' | 'preflight' | 'ssmNameHeal' | 'updatePolicy'
   >;
-}): Promise<{ blocking: string[]; warnings: string[] }> {
+}): Promise<{ blocking: string[]; warnings: string[]; notes: string[] }> {
   const { changes, stateResources, maskForLog, scope, options } = args;
+  const { createRouteOf, preflight: node } = options;
+  // Built in the stack's region: a provider keeps the client it was constructed with.
+  const readModel: CcModelReader = (resourceType, physicalId, log) =>
+    (node?.inStackRegion ?? ((run) => run()))(() =>
+      new CloudControlProvider().readCcResourceModel(resourceType, physicalId, log)
+    );
+  const liveHeld =
+    createRouteOf === undefined || node === undefined
+      ? undefined
+      : await previewLiveHeldRemovals(changes, stateResources, createRouteOf, readModel);
   const plan = previewTypeAndServiceTokenRefusals(
     changes,
     stateResources,
     maskForLog,
     options.createRouteOf,
-    scope
+    scope,
+    liveHeld
   );
   const updatePolicy = previewUpdatePolicyRefusals(
     changes,
@@ -103,8 +117,9 @@ export async function previewNodeRefusals(args: {
   );
   const blocking = [...plan.blocking, ...updatePolicy.blocking];
   const warnings = [...plan.warnings, ...updatePolicy.warnings];
+  const notes = plan.notes ?? [];
   if (options.preflight === undefined || !deployRunsPreflight(options)) {
-    return { blocking, warnings };
+    return { blocking, warnings, notes };
   }
   const { registry, inStackRegion = (run) => run() } = options.preflight;
   const preflight = await inStackRegion(() =>
@@ -114,7 +129,8 @@ export async function previewNodeRefusals(args: {
       registry,
       args.knownConditions,
       maskForLog,
-      scope
+      scope,
+      options.preflight?.withoutFlags
     )
   );
   const cycle = previewCycleRefusal(args.template, scope, options.updatePolicy === true);
@@ -122,6 +138,7 @@ export async function previewNodeRefusals(args: {
   return {
     blocking: [...blocking, ...gated.blocking],
     warnings: [...warnings, ...gated.warnings, ...preflight.warnings, ...cycle.warnings],
+    notes,
   };
 }
 

@@ -12,11 +12,11 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 ## Summary
 
-- SDK provider types: **154** (without a readback, reported as `drift unknown`: **1**)
-- Handled properties classified: **1636**
-- Named on the readback path: **1533**
-- Declared unreadable by `getDriftUnknownPaths`: **84**
-- In the committed baseline (does NOT block CI): **19**
+- SDK provider types: **155** (without a readback, reported as `drift unknown`: **1**)
+- Handled properties classified: **1648**
+- Named on the readback path: **1544**
+- Declared unreadable by `getDriftUnknownPaths`: **86**
+- In the committed baseline (does NOT block CI): **18**
 - Classified though the schema capture does not list them: **12**
 - **Gaps (blocks CI): 0**
 
@@ -31,7 +31,6 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::CloudFormation::WaitCondition` | `Handle` | baseline |  | cdkd-side input to the S3 signal poll: no AWS resource holds it |
 | `AWS::CloudFormation::WaitCondition` | `Timeout` | baseline |  | cdkd-side input to the S3 signal poll: no AWS resource holds it |
 | `AWS::Connect::Instance` | `DirectoryId` | baseline |  | write-only in the CloudFormation registry schema: AWS never returns it |
-| `AWS::DocDB::DBCluster` | `MasterUserPassword` | baseline |  | a password: DescribeDBClusters never returns it |
 | `AWS::EFS::FileSystem` | `BypassPolicyLockoutSafetyCheck` | baseline |  | write-only in the CloudFormation registry schema: AWS never returns it |
 | `AWS::Events::EventBus` | `EventSourceName` | baseline |  | write-only in the CloudFormation registry schema: AWS never returns it |
 | `AWS::Glue::Trigger` | `StartOnCreation` | baseline |  | write-only in the CloudFormation registry schema: AWS never returns it |
@@ -92,7 +91,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::Cognito::UserPool` | `CognitoUserPoolProvider` | AccountRecoverySetting, AcrConfiguration, AdminCreateUserConfig, AliasAttributes, AutoVerifiedAttributes, DcrConfiguration, DeletionProtection, DeviceConfiguration, EmailAuthenticationMessage, EmailAuthenticationSubject, EmailConfiguration, EmailVerificationMessage, EmailVerificationSubject, EnabledMfas, IssuerConfiguration, KeyConfiguration, LambdaConfig, MfaConfiguration, Policies, Schema, SmsAuthenticationMessage, SmsConfiguration, SmsVerificationMessage, UserAttributeUpdateSettings, UsernameAttributes, UsernameConfiguration, UserPoolAddOns, UserPoolName, UserPoolTags, UserPoolTier, VerificationMessageTemplate, WebAuthnFactorConfiguration, WebAuthnRelyingPartyID, WebAuthnUserVerification |  |
 | `AWS::Connect::Instance` | `ConnectInstanceProvider` | Attributes, IdentityManagementType, InstanceAlias, Tags |  |
 | `AWS::DLM::LifecyclePolicy` | `DLMLifecyclePolicyProvider` | CopyTags, CreateInterval, CrossRegionCopyConfiguration, CrossRegionCopyTargets, DefaultPolicy, Description, Exclusions, ExecutionRoleArn, ExtendDeletion, PolicyClass, PolicyDetails, RetainInterval, State, Tags |  |
-| `AWS::DocDB::DBCluster` | `DocDBProvider` | AvailabilityZones, BackupRetentionPeriod, CopyTagsToSnapshot, DBClusterIdentifier, DBClusterParameterGroupName, DBSubnetGroupName, DeletionProtection, EnableCloudwatchLogsExports, EngineVersion, GlobalClusterIdentifier, KmsKeyId, ManageMasterUserPassword, MasterUsername, MasterUserSecretKmsKeyId, NetworkType, Port, PreferredBackupWindow, PreferredMaintenanceWindow, RestoreToTime, RestoreType, ServerlessV2ScalingConfiguration, SnapshotIdentifier, SourceDBClusterIdentifier, StorageEncrypted, StorageType, Tags, UseLatestRestorableTime, VpcSecurityGroupIds | RotateMasterUserPassword |
+| `AWS::DocDB::DBCluster` | `DocDBProvider` | AvailabilityZones, BackupRetentionPeriod, CopyTagsToSnapshot, DBClusterIdentifier, DBClusterParameterGroupName, DBSubnetGroupName, DeletionProtection, EnableCloudwatchLogsExports, EngineVersion, GlobalClusterIdentifier, KmsKeyId, ManageMasterUserPassword, MasterUsername, MasterUserSecretKmsKeyId, NetworkType, Port, PreferredBackupWindow, PreferredMaintenanceWindow, RestoreToTime, RestoreType, ServerlessV2ScalingConfiguration, SnapshotIdentifier, SourceDBClusterIdentifier, StorageEncrypted, StorageType, Tags, UseLatestRestorableTime, VpcSecurityGroupIds | MasterUserPassword, RotateMasterUserPassword |
 | `AWS::DocDB::DBInstance` | `DocDBProvider` | AutoMinorVersionUpgrade, AvailabilityZone, CACertificateIdentifier, DBClusterIdentifier, DBInstanceClass, DBInstanceIdentifier, EnablePerformanceInsights, PreferredMaintenanceWindow, Tags | CertificateRotationRestart |
 | `AWS::DocDB::DBSubnetGroup` | `DocDBSubnetGroupProvider` | DBSubnetGroupDescription, DBSubnetGroupName, SubnetIds, Tags |  |
 | `AWS::DynamoDB::GlobalTable` | `DynamoDBGlobalTableProvider` | AttributeDefinitions, BillingMode, DeletionProtectionEnabled, GlobalSecondaryIndexes, KeySchema, LocalSecondaryIndexes, ReadOnDemandThroughputSettings, ReadProvisionedThroughputSettings, Replicas, SSESpecification, StreamSpecification, TableClass, TableName, TimeToLiveSpecification, VectorIndexes, WarmThroughput, WriteOnDemandThroughputSettings, WriteProvisionedThroughputSettings | TableType |
@@ -105,7 +104,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::EC2::NetworkAclEntry` | `EC2Provider` | CidrBlock, Egress, Icmp, Ipv6CidrBlock, NetworkAclId, PortRange, Protocol, RuleAction, RuleNumber |  |
 | `AWS::EC2::Route` | `EC2Provider` | CarrierGatewayId, CoreNetworkArn, DestinationCidrBlock, DestinationIpv6CidrBlock, DestinationPrefixListId, EgressOnlyInternetGatewayId, GatewayId, InstanceId, LocalGatewayId, NatGatewayId, NetworkInterfaceId, OdbNetworkArn, RouteTableId, TransitGatewayId, VpcEndpointId, VpcPeeringConnectionId |  |
 | `AWS::EC2::RouteTable` | `EC2Provider` | Tags, VpcId |  |
-| `AWS::EC2::SecurityGroup` | `EC2Provider` | GroupDescription, GroupName, SecurityGroupEgress, SecurityGroupIngress, Tags, VpcId |  |
+| `AWS::EC2::SecurityGroup` | `EC2Provider` | GroupDescription, GroupName, MaxRules, SecurityGroupEgress, SecurityGroupIngress, Tags, VpcId |  |
 | `AWS::EC2::SecurityGroupIngress` | `EC2Provider` | CidrIp, CidrIpv6, Description, FromPort, GroupId, IpProtocol, SourcePrefixListId, SourceSecurityGroupId, SourceSecurityGroupOwnerId, ToPort |  |
 | `AWS::EC2::Subnet` | `EC2Provider` | AssignIpv6AddressOnCreation, AvailabilityZone, AvailabilityZoneId, CidrBlock, EnableDns64, Ipv4NetmaskLength, Ipv6CidrBlock, Ipv6Native, Ipv6NetmaskLength, MapPublicIpOnLaunch, PrivateDnsNameOptionsOnLaunch, Tags, VpcId | Ipv4IpamPoolId, Ipv6IpamPoolId |
 | `AWS::EC2::SubnetNetworkAclAssociation` | `EC2Provider` | NetworkAclId, SubnetId |  |
@@ -157,6 +156,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::KinesisFirehose::DeliveryStream` | `FirehoseProvider` | AmazonOpenSearchServerlessDestinationConfiguration, AmazonopensearchserviceDestinationConfiguration, DeliveryStreamEncryptionConfigurationInput, DeliveryStreamName, DeliveryStreamType, DirectPutSourceConfiguration, ElasticsearchDestinationConfiguration, ExtendedS3DestinationConfiguration, HttpEndpointDestinationConfiguration, IcebergDestinationConfiguration, KinesisStreamSourceConfiguration, MSKSourceConfiguration, RedshiftDestinationConfiguration, S3DestinationConfiguration, SplunkDestinationConfiguration, Tags |  |
 | `AWS::KMS::Alias` | `KMSProvider` | AliasName, TargetKeyId |  |
 | `AWS::KMS::Key` | `KMSProvider` | Description, Enabled, EnableKeyRotation, KeyPolicy, KeySpec, KeyUsage, MultiRegion, Origin, RotationPeriodInDays, Tags | BypassPolicyLockoutSafetyCheck, PendingWindowInDays |
+| `AWS::LakeFormation::DataLakeSettings` | `LakeFormationDataLakeSettingsProvider` | Admins, AllowExternalDataFiltering, AllowFullTableExternalDataAccess, AuthorizedSessionTagValueList, CreateDatabaseDefaultPermissions, CreateTableDefaultPermissions, ExternalDataFilteringAllowList, Parameters, ReadOnlyAdmins, TrustedResourceOwners | MutationType |
 | `AWS::Lambda::EventInvokeConfig` | `LambdaEventInvokeConfigProvider` | DestinationConfig, FunctionName, MaximumEventAgeInSeconds, MaximumRetryAttempts, Qualifier |  |
 | `AWS::Lambda::EventSourceMapping` | `LambdaEventSourceMappingProvider` | AmazonManagedKafkaEventSourceConfig, BatchSize, BisectBatchOnFunctionError, DestinationConfig, DocumentDBEventSourceConfig, Enabled, EventSourceArn, FilterCriteria, FunctionName, FunctionResponseTypes, KmsKeyArn, LoggingConfig, MaximumBatchingWindowInSeconds, MaximumRecordAgeInSeconds, MaximumRetryAttempts, MetricsConfig, ParallelizationFactor, ProvisionedPollerConfig, Queues, ScalingConfig, SelfManagedEventSource, SelfManagedKafkaEventSourceConfig, SourceAccessConfigurations, StartingPosition, StartingPositionTimestamp, Tags, Topics, TumblingWindowInSeconds |  |
 | `AWS::Lambda::Function` | `LambdaFunctionProvider` | AcceleratorConfig, Architectures, CapacityProviderConfig, Code, CodeSigningConfigArn, DeadLetterConfig, Description, DurableConfig, Environment, EphemeralStorage, FileSystemConfigs, FunctionName, FunctionScalingConfig, Handler, ImageConfig, KmsKeyArn, Layers, LoggingConfig, MemorySize, PackageType, RecursiveLoop, ReservedConcurrentExecutions, Role, Runtime, RuntimeConfig, RuntimeManagementConfig, SnapStart, Tags, TenancyConfig, Timeout, TracingConfig, VpcConfig | PublishToLatestPublished |

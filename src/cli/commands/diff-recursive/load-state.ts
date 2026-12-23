@@ -1,3 +1,4 @@
+import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { hasPendingMovesOut, pendingMovesRefusalMessage } from '../../../state/pending-moves.js';
 import {
   readRefactorMarkerOnce,
@@ -62,13 +63,21 @@ export async function loadStateOrEmpty(
     // in both.
     const deployRefusals: string[] = [];
     if (repairMalformedResourcesForReadOnly(result.state)) {
-      logger.warn(malformedResourcesWarning(stackName, region, refusalRecovery));
+      warnOfRefusal(
+        logger,
+        stackName,
+        malformedResourcesWarning(stackName, region, refusalRecovery)
+      );
       unreadableContainers.push('resources');
       deployRefusals.push(DEPLOY_REFUSES_RESOURCES_BAG_REASON);
     }
     const dropped = repairMalformedResourceEntriesForReadOnly(result.state);
     if (dropped.length > 0) {
-      logger.warn(malformedResourceEntriesWarning(stackName, region, dropped, refusalRecovery));
+      warnOfRefusal(
+        logger,
+        stackName,
+        malformedResourceEntriesWarning(stackName, region, dropped, refusalRecovery)
+      );
       // Push one at a time: spreading a huge array into push throws RangeError.
       for (const id of dropped) unreadable.push(id);
       deployRefusals.push(deployRefusesResourceEntriesReason(dropped));
@@ -77,18 +86,20 @@ export async function loadStateOrEmpty(
     // dropped.
     const unreadableProps = repairMalformedResourcePropertiesForReadOnly(result.state);
     if (unreadableProps.length > 0) {
-      logger.warn(
+      warnOfRefusal(
+        logger,
+        stackName,
         malformedResourcePropertiesWarning(stackName, region, unreadableProps, refusalRecovery)
       );
       deployRefusals.push(deployRefusesPropertiesReason(unreadableProps));
     }
     if (repairMalformedOutputsForReadOnly(result.state)) {
-      logger.warn(malformedOutputsWarning(stackName, region, refusalRecovery));
+      warnOfRefusal(logger, stackName, malformedOutputsWarning(stackName, region, refusalRecovery));
       deployRefusals.push(DEPLOY_REFUSES_OUTPUTS_REASON);
     }
     // Repair orphans at load: a string `orphans` passes the preview's `length` gate.
     if (repairMalformedOrphansForReadOnly(result.state)) {
-      logger.warn(malformedOrphansWarning(stackName, region, refusalRecovery));
+      warnOfRefusal(logger, stackName, malformedOrphansWarning(stackName, region, refusalRecovery));
       unreadableContainers.push('orphans');
       deployRefusals.push(DEPLOY_REFUSES_ORPHANS_CONTAINER_REASON);
     }

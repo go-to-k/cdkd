@@ -51,6 +51,9 @@ export interface StackInfo {
 
   stagePath?: string | undefined;
 
+  /** The Stages around `stagePath`, outermost first. */
+  outerStagePaths?: readonly string[] | undefined;
+
   artifactId: string;
 
   template: CloudFormationTemplate;
@@ -157,7 +160,7 @@ export class AssemblyReader {
     assemblyDir: string,
     manifest: AssemblyManifest,
     assetOutdir: string,
-    stagePath?: string
+    stagePaths: readonly string[] = []
   ): StackInfo[] {
     if (!manifest.artifacts) {
       this.logger.warn('No artifacts found in manifest');
@@ -178,7 +181,8 @@ export class AssemblyReader {
           assetManifestMap,
           assetOutdir
         );
-        if (stagePath !== undefined) stackInfo.stagePath = stagePath;
+        if (stagePaths.length > 0) stackInfo.stagePath = stagePaths.at(-1);
+        if (stagePaths.length > 1) stackInfo.outerStagePaths = stagePaths.slice(0, -1);
         stacks.push(stackInfo);
       } else if (artifact.type === 'cdk:cloud-assembly') {
         const props = artifact.properties as
@@ -213,7 +217,12 @@ export class AssemblyReader {
           }
 
           try {
-            stacks.push(...this.collectStacks(nestedDir, nestedManifest, assetOutdir, stagePath));
+            stacks.push(
+              ...this.collectStacks(nestedDir, nestedManifest, assetOutdir, [
+                ...stagePaths,
+                stagePath,
+              ])
+            );
           } catch (error) {
             throw stageScopedError(stagePath, error);
           }

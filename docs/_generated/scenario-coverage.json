@@ -1399,6 +1399,11 @@
       ]
     },
     {
+      "name": "detective-graph-tags",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "diagnose-failed-deploy",
       "annotated": false,
       "scenarios": []
@@ -1739,6 +1744,11 @@
       "scenarios": []
     },
     {
+      "name": "ec2-sg-max-rules",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ec2-sg-separate-egress",
       "annotated": false,
       "scenarios": []
@@ -1815,6 +1825,11 @@
     },
     {
       "name": "ecs-service-circuit-breaker-rollback",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "ecs-service-crash-loop",
       "annotated": false,
       "scenarios": []
     },
@@ -2068,6 +2083,11 @@
       "scenarios": []
     },
     {
+      "name": "gamelift-realtime-fleet-ports",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "gc-custom-asset-names",
       "annotated": true,
       "scenarios": [
@@ -2196,6 +2216,11 @@
     },
     {
       "name": "healthimaging-stateful-update-fallback",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "healthlake-datastore-create-rate",
       "annotated": false,
       "scenarios": []
     },
@@ -2418,6 +2443,11 @@
       ]
     },
     {
+      "name": "import-rule-event-bus",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "import-secret-observed",
       "annotated": false,
       "scenarios": []
@@ -2476,6 +2506,11 @@
       "scenarios": []
     },
     {
+      "name": "ivs-ad-configuration-name-replace",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "kinesis-esm-filter",
       "annotated": false,
       "scenarios": []
@@ -2502,6 +2537,11 @@
     },
     {
       "name": "kvs-import-source-replace",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "lakeformation-data-lake-settings",
       "annotated": false,
       "scenarios": []
     },
@@ -3263,6 +3303,11 @@
       "scenarios": []
     },
     {
+      "name": "pcs-cluster-serial-create",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "perf-cross-backend-check",
       "annotated": false,
       "scenarios": []
@@ -3447,6 +3492,11 @@
     },
     {
       "name": "redshift-serverless-snapshot-copy",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "redshift-serverless-system-tables",
       "annotated": false,
       "scenarios": []
     },
@@ -4327,6 +4377,11 @@
       "scenarios": [
         "update-replace-breadth"
       ]
+    },
+    {
+      "name": "validate-command",
+      "annotated": false,
+      "scenarios": []
     },
     {
       "name": "verified-access-endpoint-policy",
@@ -5346,6 +5401,7 @@
     "destroy-failed-delete-keeps-dependencies",
     "destroy-nested-cross-region",
     "destroy-network-gaps",
+    "detective-graph-tags",
     "diagnose-failed-deploy",
     "diff-fail-on-destructive",
     "diff-orphan-retained-removal",
@@ -5399,6 +5455,7 @@
     "ec2-instance-volume-attachment-drift",
     "ec2-route-targets",
     "ec2-sg-ipv6-default-egress",
+    "ec2-sg-max-rules",
     "ec2-sg-separate-egress",
     "ec2-sg-source-group-name",
     "ec2-subnet-dns64",
@@ -5411,6 +5468,7 @@
     "ecs-gateway-role-propagation",
     "ecs-schedule-targets",
     "ecs-service-circuit-breaker-rollback",
+    "ecs-service-crash-loop",
     "ecs-service-default-desired-count",
     "ecs-service-gateway-connectors",
     "ecs-taskdef-tags-launch-type",
@@ -5439,6 +5497,7 @@
     "force-delete-options",
     "foreign-holder-creates",
     "gamelift-game-server-group",
+    "gamelift-realtime-fleet-ports",
     "generated-name-security-group",
     "getatt-appsync-s3express-s3tables",
     "getatt-asg-arn-rule-name",
@@ -5459,6 +5518,7 @@
     "groundstation-telemetry-sink",
     "guardduty-detector-update",
     "healthimaging-stateful-update-fallback",
+    "healthlake-datastore-create-rate",
     "held-key-rename",
     "iam-managed-policy",
     "iam-managed-policy-outside-principal",
@@ -5475,15 +5535,18 @@
     "import-noecho-parameter",
     "import-pending-change",
     "import-reimport-masked-attrs",
+    "import-rule-event-bus",
     "import-secret-observed",
     "inline-parent-move",
     "inplace-attr-propagation",
     "iot-topic-rule-role",
+    "ivs-ad-configuration-name-replace",
     "kinesis-esm-filter",
     "kinesis-stream-mode-switch",
     "kinesisvideo-empty-tags-update",
     "kms-pending-deletion",
     "kvs-import-source-replace",
+    "lakeformation-data-lake-settings",
     "lakeformation-role-switch",
     "lambda-accelerator-config",
     "lambda-alias-provisioned-concurrency",
@@ -5564,6 +5627,7 @@
     "opensearch-domain-removal-replace",
     "orphan-getatt-takeover",
     "partial-create-handback",
+    "pcs-cluster-serial-create",
     "perf-cross-backend-check",
     "pipes-fix-forward-orphan",
     "pipes-input-template-removal",
@@ -5593,6 +5657,7 @@
     "recreate-via-cc-api",
     "recreate-via-sdk-provider",
     "redshift-serverless-snapshot-copy",
+    "redshift-serverless-system-tables",
     "ref-shape-compound-cc-ids",
     "ref-shape-vector-namespace-attachment",
     "refactor-command",
@@ -5696,6 +5761,7 @@
     "termination-protection",
     "unrecognized-key-autoroute",
     "update-deleted-outside",
+    "validate-command",
     "verified-access-endpoint-policy",
     "vpclattice-default-name",
     "vpclattice-rule-update",

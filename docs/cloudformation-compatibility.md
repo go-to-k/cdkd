@@ -71,6 +71,18 @@ Control route. See [Provisioning Layers](provisioning-layers.md) to check
 which path applies and [Property removal behavior](property-removal-behavior.md)
 for the exact combination.
 
+An `AWS::CloudTrail::Trail` that sets `IsMultiRegionTrail: true` and omits
+`IncludeGlobalServiceEvents` deploys through cdkd with global service events
+on. CloudFormation sends `false` for the omitted member, and CloudTrail refuses
+that on a multi-region trail, so CloudFormation fails the same template. Declare
+`IncludeGlobalServiceEvents: true` to deploy it with both tools. On a
+single-region trail that cdkd creates, an omitted member means `false`, as in
+CloudFormation. An update does not turn recording off on its own: a trail an
+older cdkd created with `true`, or one that was multi-region before, keeps
+recording, while a CloudFormation update would turn it off. A change that
+replaces the trail, such as a new `TrailName`, creates it with `false`. Declare
+`true` or `false` to choose.
+
 ### When cdkd can safely work around a CloudFormation restriction
 
 If CloudFormation rejects a removal, a provider may still restore a documented
@@ -93,6 +105,73 @@ otherwise resets it the same way.
 
 A queue updated through Cloud Control, for example one pinned with
 `--pin-cc-api`, gets the Cloud Control handler's value.
+
+### Data lake administrators that other stacks share
+
+A Region has one Lake Formation settings object. An
+`AWS::LakeFormation::DataLakeSettings` without `MutationType: REPLACE` (what
+CDK generates) adds its administrators and other entries to that object, beside
+those of other stacks. Creates and updates match CloudFormation for the lists:
+they only add, and an entry you remove from the template stays, with a warning
+from cdkd. The two booleans and `Parameters` have one value per Region, so a
+declared value replaces the current one.
+
+A **destroy differs**, to keep an administrator the stack did not add:
+
+| On destroy | cdkd | CloudFormation |
+| --- | --- | --- |
+| An entry this resource added and still declares | Removed | Removed |
+| An entry it declares that was there before it | **Kept, with a warning** | Removed |
+| An entry it added that the template later dropped | Kept, with a warning | Kept |
+| `Parameters` | Kept, with a warning | Kept |
+
+- **Two stacks that declare the same administrator:** the stack that added it
+  removes it on destroy, even while the other still declares it. Deploying the
+  other does not add it again unless its settings change; `cdkd drift --revert`
+  puts it back. Destroying the other stack first leaves the administrator.
+- **A boolean that another stack set:** CloudFormation lets one stack per Region
+  declare `AllowExternalDataFiltering` or `AllowFullTableExternalDataAccess`.
+  cdkd cannot see other stacks, so it writes the declared value, with a warning
+  when that turns off what this resource had not turned on.
+- **A change by another tool at the same moment** can be lost, as with
+  CloudFormation: the API replaces the whole object and has no version to check.
+  cdkd reads the settings right before it writes, and reads them again
+  afterwards, so its own entries are added again if another writer dropped them.
+- **An administrator moved between two resources of one stack** goes when both are
+  destroyed together. If the first one is removed from the template earlier, the
+  second takes the entry over, and its destroy removes it. The entry stays, with a
+  warning, when the destroy stops between the two, or when the resource is an old
+  copy that a replacement left behind.
+- **A setting newer than this cdkd** can be reset by a write, because the API
+  replaces the whole object and the AWS SDK drops what it does not know. cdkd
+  names it in a warning before it writes.
+- **A rollback** takes back what the failed deploy added or changed. It leaves
+  what somebody else changed in the meantime, such as an administrator they
+  removed or a boolean they turned off, and warns. A `Parameters` value that the
+  template had not declared before the deploy is not put back: cdkd names it in a
+  warning, because it does not record the old value.
+- **The last account of the external data filtering allow list** cannot go while
+  filtering is on. A destroy turns filtering off if this resource had turned it
+  on, and otherwise keeps the account.
+- **A resource imported by an older cdkd** is recorded on Cloud Control, whose
+  delete empties the whole object and whose update drops other stacks' entries. cdkd
+  sends both through the provider described here, and the next deploy that changes
+  the resource moves the record (not with `--pin-cc-api`). Until then `cdkd drift`
+  also lists what other stacks added.
+- **An entry built from a secret** is masked in the state, so `cdkd drift` cannot
+  see that somebody removed it outside cdkd.
+- **An imported resource**, or a deploy that was interrupted before it saved its
+  state: cdkd does not know who added the entries, so a destroy keeps them, with
+  a warning. Remove them in the Lake Formation console.
+- **After `cdkd export`**, CloudFormation's rules apply, so deleting the
+  CloudFormation stack removes every entry it declares. CloudFormation imports
+  one such resource per Region.
+- **An administrator whose IAM role was deleted** blocks every change to the
+  settings. cdkd removes the entry when this resource added it. Otherwise it
+  stops and names the entry for you to remove.
+- `MutationType` cannot change on an existing resource, and
+  `AllowExternalDataFiltering` / `AllowFullTableExternalDataAccess` cannot be
+  added to one created without either, as in CloudFormation.
 
 ## Using both tools
 

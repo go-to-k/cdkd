@@ -10,7 +10,7 @@
 # for the array / object paths a type's one-path property-shape verdict covers unprobed.
 # Measuring one deletes its line and lowers the ceiling (here and CEILING in the test). A line is
 # added only for an entry no measurement reaches today, raising both in the same reviewed PR.
-# Ceiling: 5074
+# Ceiling: 5071
 nested-required AWS::CustomerProfiles::IntentDefinition 61d84f0cbdd2
 nested-required AWS::DeviceFarm::DevicePool d7a6a0490a2e
 nested-required AWS::DeviceFarm::InstanceProfile d7a6a0490a2e
@@ -3781,7 +3781,6 @@ property-shape-unprobed AWS::APIPortal::DiscoveryConfiguration 4 4cde08b4d402
 property-shape-unprobed AWS::APIPortal::ManagedApi 2 706b7fbcabfa
 property-shape-unprobed AWS::APIPortal::OrganizationDiscoveryConfiguration 11 f78fa40a1189
 property-shape-unprobed AWS::APIPortal::Portal 13 bc54e47d01f7
-property-shape-unprobed AWS::APIPortal::Product 2 706b7fbcabfa
 property-shape-unprobed AWS::APIPortal::ProductApiPage 7 4163d16ae8fd
 property-shape-unprobed AWS::APIPortal::ProductDisplayOrder 3 c7e4c95b2c7d
 property-shape-unprobed AWS::APIPortal::ProductPage 2 706b7fbcabfa
@@ -4767,7 +4766,6 @@ property-shape-unprobed AWS::Redshift::SnapshotCopyGrant 1 b4b29323506a
 property-shape-unprobed AWS::Redshift::SnapshotSchedule 2 706b7fbcabfa
 property-shape-unprobed AWS::Redshift::UsageLimit 1 b4b29323506a
 property-shape-unprobed AWS::RedshiftServerless::ExpressConfiguration 8 a1367f176b91
-property-shape-unprobed AWS::RedshiftServerless::Namespace 9 5dfddd15e143
 property-shape-unprobed AWS::RedshiftServerless::Snapshot 2 706b7fbcabfa
 property-shape-unprobed AWS::RedshiftServerless::Workgroup 17 256b5e73ab08
 property-shape-unprobed AWS::RefactorSpaces::Application 2 706b7fbcabfa
@@ -4965,7 +4963,6 @@ property-shape-unprobed AWS::SystemsManagerSAP::Application 6 35b6aa3da2a2
 property-shape-unprobed AWS::Textract::Adapter 2 706b7fbcabfa
 property-shape-unprobed AWS::Timestream::Database 1 b4b29323506a
 property-shape-unprobed AWS::Timestream::InfluxDBBackup 7 4b9ef1cac6b0
-property-shape-unprobed AWS::Timestream::InfluxDBCluster 8 6d7d2b10d7c7
 property-shape-unprobed AWS::Timestream::InfluxDBInstance 6 c2a37be7a5a1
 property-shape-unprobed AWS::Timestream::ScheduledQuery 17 0ae5cc96d3c9
 property-shape-unprobed AWS::Timestream::Table 8 ff5c8951601b

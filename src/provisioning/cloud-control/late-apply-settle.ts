@@ -24,10 +24,11 @@ import {
 } from './rollback-tag-ownership.js';
 import { failedUpdate, serviceHolds } from './service-api-update.js';
 import { SERVICE_UPDATES } from './service-api-update-types.js';
+import { withoutServiceAddedEntries } from '../cc-service-added-entries.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
-import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
+import { CC_TOP_LEVEL_REMOVALS, keepsRemovedValue } from '../cc-top-level-removals.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { TOP_LEVEL_DEFAULTS } from '../top-level-required.generated.js';
 import { showsRemovedHolder } from '../cc-nested-create-only-patch.js';
@@ -108,12 +109,12 @@ export function confirmableRemovals(
   desired: Readonly<Record<string, unknown>>,
   unsettled: ReadonlySet<string> | undefined
 ): string[] {
-  const measured = CC_TOP_LEVEL_REMOVALS.get(resourceType);
+  const measured = CC_TOP_LEVEL_REMOVALS.get(resourceType) ?? {};
   return [...(unsettled ?? [])].filter(
     (name) =>
       desired[name] === undefined &&
       name !== 'Tags' &&
-      measured?.[name]?.verdict !== 'kept-cfn-parity'
+      !(measured[name] && keepsRemovedValue(measured[name]))
   );
 }
 
@@ -253,7 +254,7 @@ export async function confirmLateApplyRevert(
   for (;;) {
     const live = withoutHeldBeforeLive(
       input.resourceType,
-      await input.read(),
+      withoutServiceAddedEntries(input.resourceType, await input.read(), desired),
       context,
       desired,
       input.previous
@@ -362,7 +363,7 @@ export async function confirmLateApplyRevert(
           resends -= 1;
           unmade += 1;
           input.debug(
-            `${input.logicalId}: the re-send was not made: the model it needs was still throttled (go-to-k/cdkd#8814)`
+            `${input.logicalId}: the re-send was not made: the model it needs could not be read (go-to-k/cdkd#8814)`
           );
         }
       }
@@ -381,7 +382,7 @@ export async function confirmLateApplyRevert(
   const what =
     `Cloud Control accepted the update of ${input.logicalId}, but AWS did not hold the sent ` +
     `${unheld.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s within ${bound / 1000}s ` +
-    `(${resends} re-send(s)${unmade > 0 ? `; ${unmade} more not made, the model read each needs still throttled after retries (go-to-k/cdkd#8814)` : ''}; ` +
+    `(${resends} re-send(s)${unmade > 0 ? `; ${unmade} more not made, as the model each needs could not be read (go-to-k/cdkd#8814)` : ''}; ` +
     `the service applies these changes after reporting success, go-to-k/cdkd#8098)`;
   const accept = proseQuoted(cdkdRemedy('cdkd drift', '--accept'));
   const removed = unheld.filter((name) => removals.has(name));
@@ -504,7 +505,10 @@ export async function confirmedUpdate(
   let confirmed = false;
   const read = async (listTags = ids.context?.unsettledProperties?.has('Tags')) => {
     const model = await provider.readCcResourceModel(ids.resourceType, current, ids.log);
-    return listTags ? withListedTags(ids.resourceType, current, model) : model;
+    if (!listTags) return model;
+    const names = ids.context?.unsettledProperties;
+    const others = [...(names ?? [])].some((name) => name !== 'Tags');
+    return withListedTags(ids.resourceType, current, model, !others);
   };
   try {
     const result = await confirmLateApplyRevert({

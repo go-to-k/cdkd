@@ -116,6 +116,13 @@ export async function resolveRef(
   onParameter?: () => void,
   fallback?: 'GetAtt'
 ): Promise<unknown> {
+  if (context.movedInputs?.parameters.has(logicalId)) {
+    throw markNonRetryable(
+      new IntrinsicResolutionRefusalError(
+        `Cannot resolve Ref ${displayMasked(resolver, logicalId, context)}: the parent stack's deploy moves this parameter's value`
+      )
+    );
+  }
   const resource = lookupResourceRecord(resolver, logicalId, 'Ref', context);
   if (resource) {
     // Check the result: `Fn::GetAtt`'s fallback serves the composite id, which starts with `arn:`

@@ -1,6 +1,5 @@
 export const UNMEASURED_SPEC_REPLACEMENT_CANDIDATES: ReadonlySet<string> = new Set([
   // The schema enum holds only CUSTOM, so no change can be deployed yet.
-  'AWS::APIPortal::Product#ApiSelectionConfiguration.ApiSelectionMode',
   // Member changes apply in place, but a protocol switch is refused; neither verdict fits.
   'AWS::DataSync::LocationFSxONTAP#Protocol',
   // ElasticLoadBalancing applies in place while IpFamily / ServiceIpv4Cidr replace; neither

@@ -26,7 +26,8 @@ export class ResourceTimeoutStopsRetriesStack extends cdk.Stack {
     if (mode === 'v2') return;
     new ec2.SecurityGroup(this, 'Group', {
       vpc,
-      description: 'cdkd 8836 group',
+      // A changed description replaces the group.
+      description: mode === 'replaced' ? 'cdkd 8836 group, replaced' : 'cdkd 8836 group',
       allowAllOutbound: true,
     });
   }

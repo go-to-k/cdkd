@@ -10,6 +10,7 @@ import { deleteSkippedMessage } from '../delete-outcome.js';
 import { withPrintingSecrets } from '../resource-secrets-scope.js';
 import { createSecretMasker, maskSecretsInText, unionOfSecretBags } from '../secret-redaction.js';
 import { orphanRecordsPrintingBag } from '../secret-name-needles.js';
+import { deleteMinTimeoutMs, withOwnDeleteDeadline } from '../own-delete-deadline.js';
 import { untrackedOldCopyNote } from '../old-copy-mismatch.js';
 import { withStackRecords } from '../stack-records-scope.js';
 import {
@@ -109,6 +110,24 @@ export function carriedSupersededRetrier(
             maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
             stop: () => engine.interrupted,
             once: options.waitInUse !== true,
+            withDeadline: (context, send) =>
+              withOwnDeleteDeadline(
+                {
+                  logicalId,
+                  resourceType,
+                  region: engine.stackRegion,
+                  minTimeoutMs: deleteMinTimeoutMs({
+                    providerRegistry: engine.providerRegistry,
+                    provider: route.provider,
+                    resourceType,
+                    provisionedBy: entry.state.provisionedBy,
+                    context,
+                  }),
+                  label: `Old ${logicalId}`,
+                  warn: (message) => engine.logger.warn(message),
+                },
+                send
+              ),
             holderProvider: () => engine.providerRegistry.getProvider(resourceType),
             warn: (message) =>
               engine.logger.warn(

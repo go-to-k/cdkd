@@ -37,7 +37,7 @@ commands, which have their own tables.
 
 ## Exit `1` as a result
 
-Two commands use `1` to report a finding instead of an error, so that a CI
+Three commands use `1` to report a finding instead of an error, so that a CI
 job can gate on it:
 
 - `cdkd drift` exits `1` when it finds drift. A resource deleted outside cdkd
@@ -45,6 +45,8 @@ job can gate on it:
 - `cdkd diff --fail-on any-change` (or `--fail`) exits `1` on any change.
   `cdkd diff --fail-on destructive` exits `1` on a change that replaces,
   deletes or orphans a resource.
+- `cdkd validate` exits `1` when it finds an error, and with `--strict` on a
+  warning too.
 
 ## Exit `2`: partial failure
 
@@ -67,6 +69,11 @@ What counts as a partial failure depends on the command:
   delete then failed. Under
   [`--allow-unaddressed`](cli-deploy-safety-ci-flags.md#allow-unaddressed-deploy) the
   deploy exits `0` in that case.
+- **`cdkd import`.** A resource failed to import, or one named with
+  `--resource` / `--resource-mapping` was not found or cannot be imported. The
+  others are written to state. Fix and import the rest before the next deploy,
+  which would create a new resource for each. A resource that automatic mode
+  does not find is not a failure, and answering `n` to the prompt exits `0`.
 - **`cdkd publish-assets`.** The assets of one or more stacks failed to
   publish.
 - **`cdkd rollback`.** An operation failed or was skipped, or a reverted

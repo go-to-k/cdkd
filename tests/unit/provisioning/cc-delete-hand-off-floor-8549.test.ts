@@ -31,6 +31,7 @@ import {
 import { ASGProvider } from '../../../src/provisioning/providers/asg-provider.js';
 import { EMRClusterProvider } from '../../../src/provisioning/providers/emr-cluster-provider.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
+import { LakeFormationDataLakeSettingsProvider } from '../../../src/provisioning/providers/lakeformation-data-lake-settings-provider.js';
 import type { DeleteContext } from '../../../src/provisioning/region-check.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
@@ -46,6 +47,7 @@ const OPENS: Record<CcDeleteHandOff, DeleteContext> = {
   'remove-protection': { deletionPolicy: 'Delete', removeProtection: true },
   'mrsc-global-table': { deletionPolicy: 'Delete' },
   'iam-user': { deletionPolicy: 'Delete' },
+  'shared-data-lake-settings': { deletionPolicy: 'Delete' },
 };
 
 /** The delegate the branch builds, as `delete.ts` builds it. */
@@ -53,6 +55,7 @@ async function delegateOf(branch: CcDeleteHandOff, type: string): Promise<Resour
   if (branch === 'asg') return new ASGProvider();
   if (branch === 'emr') return new EMRClusterProvider();
   if (branch === 'iam-user') return new IAMUserGroupProvider();
+  if (branch === 'shared-data-lake-settings') return new LakeFormationDataLakeSettingsProvider();
   return new CloudControlProvider().sdkDeleteDelegateInCcRegion(type, 'R', 'r-1');
 }
 
@@ -90,7 +93,10 @@ describe('Cloud Control delete hand-offs and their deadline floor (#8549)', () =
     for (const [branch, type] of ROWS) {
       // The user hand-off is unconditional: the handler would strip every key the user has.
       if (branch === 'iam-user') continue;
-      expect(ccDeleteMayHandOff(type, { deletionPolicy: 'Retain' }), type).toBe(false);
+      // Deleting the shared settings through Cloud Control empties them, whatever the policy.
+      expect(ccDeleteMayHandOff(type, { deletionPolicy: 'Retain' }), type).toBe(
+        branch === 'shared-data-lake-settings'
+      );
     }
   });
 

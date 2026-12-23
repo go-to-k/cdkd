@@ -210,7 +210,12 @@ export async function deleteTableResource(
           `Disabled DeletionProtectionEnabled on DynamoDB table ${logicalId}, waiting for ACTIVE`
         );
         try {
-          await this.waitForTableActiveAfterUpdate(physicalId, TABLE_ACTIVE_WAIT_ATTEMPTS, budget);
+          await this.waitForTableActiveAfterUpdate(
+            physicalId,
+            maskerOrIdentity(context?.maskSecrets),
+            TABLE_ACTIVE_WAIT_ATTEMPTS,
+            budget
+          );
         } catch (waitErr) {
           this.logger.debug(
             maskerOrIdentity(context?.maskSecrets)(

@@ -1,11 +1,15 @@
 import type { JsonPatchOp } from '../json-patch-generator.js';
-import { withMeasuredOffFeatureSettingsRemoved } from '../cc-read-model-omitted-enablers.js';
+import {
+  isUnusedFeatureSetting,
+  withMeasuredOffFeatureSettingsRemoved,
+} from '../cc-read-model-omitted-enablers.js';
 import type { ResourceUpdateResult } from '../../types/resource.js';
 import { sameUncutValue } from './unapplied-update.js';
 
 export const CC_CLEARED_SIBLING_TAG = '[cc-cleared-sibling]';
 
 export interface ClearedSiblingInput {
+  resourceType: string;
   previous: Readonly<Record<string, unknown>>;
   desired: Readonly<Record<string, unknown>>;
   observedBefore: Readonly<Record<string, unknown>> | undefined;
@@ -30,6 +34,8 @@ export function provenClearedSiblings(input: ClearedSiblingInput): string[] {
     if (isEmpty(declared)) continue;
     if (sent.has(key) || input.writeOnly.has(key) || omitted.has(key)) continue;
     if (input.createOnly?.has(key) === true) continue;
+    // Gone with the feature the template turned off; the update that turns it on sends it.
+    if (isUnusedFeatureSetting(input.resourceType, key, desired)) continue;
     if (input.heldBeforeSend !== undefined && isEmpty(input.heldBeforeSend[key])) continue;
     if (!Object.hasOwn(previous, key) || !sameUncutValue(previous[key], declared)) continue;
     if (!Object.hasOwn(observedBefore, key)) continue;
@@ -98,7 +104,6 @@ export function isExplicitRefusal(error: unknown): boolean {
 
 type SettleInput = ClearedSiblingInput & {
   logicalId: string;
-  resourceType: string;
   desiredFromAwsReadback?: boolean | undefined;
   replayingState?: boolean | undefined;
   reread: () => Promise<Readonly<Record<string, unknown>> | undefined>;

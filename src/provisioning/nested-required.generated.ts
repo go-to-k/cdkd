@@ -1184,6 +1184,18 @@ export const NESTED_REQUIRED: ReadonlyMap<string, ReadonlyMap<string, readonly s
   ],
   ['AWS::KMS::Key', new Map<string, readonly string[]>([['Tags', ['Key', 'Value']]])],
   [
+    'AWS::LakeFormation::DataLakeSettings',
+    new Map<string, readonly string[]>([
+      ['Admins', ['DataLakePrincipalIdentifier']],
+      ['CreateDatabaseDefaultPermissions', ['Permissions', 'Principal']],
+      ['CreateDatabaseDefaultPermissions.Principal', ['DataLakePrincipalIdentifier']],
+      ['CreateTableDefaultPermissions', ['Permissions', 'Principal']],
+      ['CreateTableDefaultPermissions.Principal', ['DataLakePrincipalIdentifier']],
+      ['ExternalDataFilteringAllowList', ['DataLakePrincipalIdentifier']],
+      ['ReadOnlyAdmins', ['DataLakePrincipalIdentifier']],
+    ]),
+  ],
+  [
     'AWS::Lambda::EventInvokeConfig',
     new Map<string, readonly string[]>([
       ['DestinationConfig.OnFailure', ['Destination']],
@@ -2239,7 +2251,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::APIPortal::Product',
-    '{"ApiSelectionConfiguration":{"$":["ApiSelectionMode"]},"Tags":{"$":["Key","Value"]}}',
+    '{"ApiSelectionConfiguration":{"$":["ApiSelectionMode"],"RuleFilters":{"$":["Key","Values"]}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::APIPortal::ProductApiPage',
@@ -4755,7 +4767,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ['AWS::Redshift::UsageLimit', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::RedshiftServerless::Namespace',
-    '{"SnapshotCopyConfigurations":{"$":["DestinationRegion"]},"Tags":{"$":["Key","Value"]}}',
+    '{"SnapshotCopyConfigurations":{"$":["DestinationRegion"]},"SystemTableIntegration":{"$":["SystemTables"]},"Tags":{"$":["Key","Value"]}}',
   ],
   ['AWS::RedshiftServerless::Snapshot', '{"Tags":{"$":["Key","Value"]}}'],
   ['AWS::RedshiftServerless::Workgroup', '{"Tags":{"$":["Key","Value"]}}'],
@@ -5321,7 +5333,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::Timestream::InfluxDBCluster',
-    '{"LogDeliveryConfiguration":{"$":["S3Configuration"],"S3Configuration":{"$":["BucketName","Enabled"]}},"MaintenanceSchedule":{"$":["PreferredMaintenanceWindow","Timezone"]},"MemberModeCounts":{"$":["Count","Mode"]},"Tags":{"$":["Key"]}}',
+    '{"DeploymentConfiguration":{"$":["InfluxDBv3Enterprise"],"InfluxDBv3Enterprise":{"$":["NodeGroups"],"NodeGroups":{"$":["Count","InstanceModes","InstanceType"]}}},"LogDeliveryConfiguration":{"$":["S3Configuration"],"S3Configuration":{"$":["BucketName","Enabled"]}},"MaintenanceSchedule":{"$":["PreferredMaintenanceWindow","Timezone"]},"MemberModeCounts":{"$":["Count","Mode"]},"Tags":{"$":["Key"]}}',
   ],
   [
     'AWS::Timestream::InfluxDBInstance',

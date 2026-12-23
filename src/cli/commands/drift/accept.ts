@@ -1,3 +1,4 @@
+import type { RecordedProvenanceFields } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { isDeepStrictEqual } from 'node:util';
 import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { withoutReplacedDefaultEgress } from '../../../provisioning/sg-egress-holders.js';
@@ -107,14 +108,16 @@ export async function stillReportedAfterAccept(
       resourceType: string,
       baseline: Record<string, unknown>,
       aws: Record<string, unknown>,
-      properties?: Record<string, unknown>
+      properties?: Record<string, unknown>,
+      provenance?: RecordedProvenanceFields
     ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }>;
   },
   resourceType: string,
   newBaseline: Record<string, unknown>,
   aws: Record<string, unknown>,
   properties: Record<string, unknown>,
-  acceptedPaths: readonly string[]
+  acceptedPaths: readonly string[],
+  provenance?: RecordedProvenanceFields
 ): Promise<string[]> {
   if (!provider.canonicalizeDriftPair || acceptedPaths.length === 0) return [];
   const side = (bag: Record<string, unknown>): Record<string, unknown> =>
@@ -127,7 +130,8 @@ export async function stillReportedAfterAccept(
       resourceType,
       baseline,
       side(aws),
-      properties
+      properties,
+      provenance
     );
     if (pair.baseline === baseline) return [];
     return acceptedPaths.filter((path) => {
@@ -359,7 +363,8 @@ export async function runAccept(
           newBaseline,
           outcome.awsProperties,
           existing.properties ?? {},
-          accepted.map((change) => change.path)
+          accepted.map((change) => change.path),
+          existing
         );
         if (
           accepted.some((change) => change.path.startsWith('SecurityGroupEgress')) &&

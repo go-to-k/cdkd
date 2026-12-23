@@ -508,6 +508,32 @@ describe('AWS::EMR::Cluster drift compares what the reads return (go-to-k/cdkd#8
     });
   }
 
+  const omittingKeepAlive = (extra: Partial<ResourceState>) => {
+    const recorded = stack(extra);
+    const instances = recorded.state.resources['C']!.properties['Instances'] as Record<string, unknown>;
+    delete instances['KeepJobFlowAliveWhenNoSteps'];
+    return recorded;
+  };
+
+  for (const [label, extra] of [
+    ['a template baseline', async () => ({})],
+    ['an observed baseline', async () => ({ observedProperties: await capture() })],
+    ['a baseline captured before the read', async () => ({ observedProperties: legacyObserved() })],
+  ] as const) {
+    it(`${label}: an undeclared KeepJobFlowAliveWhenNoSteps on a cluster created auto-terminating is clean (go-to-k/cdkd#9002)`, async () => {
+      live.cluster['AutoTerminate'] = true;
+      mockGetState.mockResolvedValue(omittingKeepAlive(await extra()));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    });
+  }
+
+  it('an observed baseline: an undeclared KeepJobFlowAliveWhenNoSteps turned off out of band is drift (go-to-k/cdkd#9002)', async () => {
+    const observedProperties = await capture();
+    live.cluster['AutoTerminate'] = true;
+    mockGetState.mockResolvedValue(omittingKeepAlive({ observedProperties }));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Instances.KeepJobFlowAliveWhenNoSteps']);
+  });
+
   for (const [label, extra] of [
     ['a template baseline', async () => ({})],
     ['an observed baseline', async () => ({ observedProperties: await capture() })],
