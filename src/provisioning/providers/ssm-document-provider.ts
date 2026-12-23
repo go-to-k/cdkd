@@ -23,6 +23,7 @@ import {
   getCurrentResourceSecrets,
 } from '../../deployment/resource-secrets-scope.js';
 import { hasMaskableValues } from '../../deployment/secret-redaction.js';
+import { redactedAwsCause } from '../../utils/local-aws-failure.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { clientDefaultsFor, type CredentialConfig } from '../../utils/ambient-client-defaults.js';
 import { withoutServerErrorRetries } from './ambiguous-create.js';
@@ -780,7 +781,8 @@ export class SSMDocumentProvider implements ResourceProvider {
         safeMsg`SSM document ${logicalId}: Systems Manager refused the update (${refusal instanceof Error ? refusal.name : 'unknown error'}), and ${reason}`,
         RESOURCE_TYPE,
         logicalId,
-        input.Name
+        input.Name,
+        redactedAwsCause(refusal, 'Systems Manager refused the update')
       );
     }
     const mismatches = versionMismatches(named, input, sameContent);
