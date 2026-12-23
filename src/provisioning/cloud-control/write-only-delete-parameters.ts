@@ -1,6 +1,7 @@
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import type { DeleteContext } from '../region-check.js';
+import type { MaskerFn } from '../masked-retry-logger.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import {
@@ -45,6 +46,7 @@ export interface DirectDelete {
     physicalId: string;
     properties: Record<string, unknown> | undefined;
     logger: DirectDeleteLogger;
+    mask: MaskerFn;
   }) => Promise<void | 'use-cloud-control'>;
 }
 

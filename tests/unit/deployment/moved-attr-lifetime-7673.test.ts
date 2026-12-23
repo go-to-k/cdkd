@@ -121,6 +121,7 @@ describe('moved-attribute lifetimes (#7673)', () => {
       'AWS::EC2::Subnet.Ipv6CidrBlocks',
       'AWS::EC2::VPCEndpoint.DnsEntries',
       'AWS::EC2::VPCEndpoint.NetworkInterfaceIds',
+      'AWS::FraudDetector::Detector.DetectorVersionId',
       'AWS::IAM::Group.Arn',
       'AWS::IAM::User.Arn',
       'AWS::Neptune::DBCluster.Port',

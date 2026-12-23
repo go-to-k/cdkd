@@ -105,6 +105,7 @@ Direct SDK calls via `src/provisioning/register-providers.ts`. Fastest, drift-aw
 - `AWS::Events::EventBus`
 - `AWS::Events::Rule`
 - `AWS::FSx::FileSystem`
+- `AWS::FraudDetector::Detector`
 - `AWS::GameLift::GameServerGroup`
 - `AWS::Glue::Connection`
 - `AWS::Glue::Crawler`
@@ -944,7 +945,6 @@ No dedicated SDK Provider, but `ProvisioningType` is `FULLY_MUTABLE` or `IMMUTAB
 - `AWS::FinSpace::Environment`
 - `AWS::Forecast::Dataset`
 - `AWS::Forecast::DatasetGroup`
-- `AWS::FraudDetector::Detector`
 - `AWS::FraudDetector::EntityType`
 - `AWS::FraudDetector::EventType`
 - `AWS::FraudDetector::Label`

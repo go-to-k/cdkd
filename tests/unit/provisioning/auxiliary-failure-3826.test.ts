@@ -40,6 +40,7 @@ import { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { EC2Client } from '@aws-sdk/client-ec2';
 import { ECRClient } from '@aws-sdk/client-ecr';
+import { FraudDetectorClient } from '@aws-sdk/client-frauddetector';
 import { EFSClient } from '@aws-sdk/client-efs';
 import { NeptuneClient } from '@aws-sdk/client-neptune';
 import { IAMClient } from '@aws-sdk/client-iam';
@@ -78,6 +79,7 @@ import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers
 import { DynamoDBTableProvider } from '../../../src/provisioning/providers/dynamodb-table-provider.js';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import { ECRProvider } from '../../../src/provisioning/providers/ecr-provider.js';
+import { FraudDetectorDetectorProvider } from '../../../src/provisioning/providers/frauddetector-detector-provider.js';
 import { EFSProvider } from '../../../src/provisioning/providers/efs-provider.js';
 import { NeptuneProvider } from '../../../src/provisioning/providers/neptune-provider.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
@@ -561,6 +563,29 @@ const CASES: Case[] = [
       CreateFileSystemCommand: { FileSystemId: 'fs-1', CreationTime: new Date(), FileSystemArn: 'arn:aws:elasticfilesystem:us-east-1:123456789012:file-system/fs-1' },
       DescribeFileSystemsCommand: { FileSystems: [{ FileSystemId: 'fs-1', LifeCycleState: 'available' }] },
     },
+  },
+  {
+    name: 'frauddetector-detector AWS::FraudDetector::Detector',
+    provider: () => new FraudDetectorDetectorProvider(),
+    resourceType: 'AWS::FraudDetector::Detector',
+    properties: {
+      DetectorId: 'd',
+      EventType: {
+        Name: 'e',
+        Inline: true,
+        EventVariables: [{ Name: 'v', Inline: true, DataSource: 'EVENT', DataType: 'STRING', DefaultValue: 'x' }],
+        EntityTypes: [{ Name: 'n', Inline: true }],
+        Labels: [{ Name: 'l', Inline: true }],
+      },
+      Rules: [
+        { RuleId: 'r', DetectorId: 'd', Language: 'DETECTORPL', Expression: '$v == "a"', Outcomes: [{ Name: 'o', Inline: true }] },
+      ],
+    },
+    clients: [FraudDetectorClient],
+    main: 'PutDetectorCommand',
+    aux: 'CreateVariableCommand',
+    auxRunsFirst: true,
+    mainCollisionNotRaised: 'PutDetector is an upsert; the read before it refuses a detector that exists',
   },
   {
     name: 'elbv2 AWS::ElasticLoadBalancingV2::LoadBalancer',

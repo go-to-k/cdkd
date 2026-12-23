@@ -895,6 +895,18 @@ export const NESTED_REQUIRED: ReadonlyMap<string, ReadonlyMap<string, readonly s
     ]),
   ],
   [
+    'AWS::FraudDetector::Detector',
+    new Map<string, readonly string[]>([
+      ['EventType.EntityTypes.Tags', ['Key', 'Value']],
+      ['EventType.EventVariables.Tags', ['Key', 'Value']],
+      ['EventType.Labels.Tags', ['Key', 'Value']],
+      ['EventType.Tags', ['Key', 'Value']],
+      ['Rules.Outcomes.Tags', ['Key', 'Value']],
+      ['Rules.Tags', ['Key', 'Value']],
+      ['Tags', ['Key', 'Value']],
+    ]),
+  ],
+  [
     'AWS::FSx::FileSystem',
     new Map<string, readonly string[]>([
       ['LustreConfiguration.LogConfiguration', ['Level']],

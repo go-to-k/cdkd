@@ -16,8 +16,8 @@
   ],
   "servedIdentifierAttributes": [],
   "summary": {
-    "classifiedCount": 155,
-    "covered": 79,
+    "classifiedCount": 156,
+    "covered": 80,
     "noArnAttr": 76,
     "gap": 0,
     "knownGap": 0,
@@ -690,6 +690,17 @@
     },
     {
       "resourceType": "AWS::Events::Rule",
+      "bucket": "covered",
+      "arnAttributes": [
+        {
+          "name": "Arn",
+          "status": "cached"
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "resourceType": "AWS::FraudDetector::Detector",
       "bucket": "covered",
       "arnAttributes": [
         {

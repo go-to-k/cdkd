@@ -1,8 +1,8 @@
 {
   "summary": {
-    "classifiedCount": 113,
+    "classifiedCount": 114,
     "wrapped": 105,
-    "noAws": 8,
+    "noAws": 9,
     "gap": 0,
     "unguardedWrap": 0,
     "allowListed": 0,
@@ -365,6 +365,14 @@
       "file": "firehose-provider.ts",
       "className": "FirehoseProvider",
       "bucket": "wrapped",
+      "unwrappedSendMethods": [],
+      "unguardedWrapMethods": [],
+      "unresolvedCallees": []
+    },
+    {
+      "file": "frauddetector-detector-provider.ts",
+      "className": "FraudDetectorDetectorProvider",
+      "bucket": "no-aws",
       "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],
       "unresolvedCallees": []

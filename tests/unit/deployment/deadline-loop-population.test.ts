@@ -401,6 +401,7 @@ const KEEP_GOING: Record<string, { count: number; reason: string }> = {
   'src/provisioning/providers/ec2/instance-ssm.ts': { count: 1, reason: "a terminated instance's SSM association cleanup" },
   'src/provisioning/cloud-control/elb-classic-policy-detach.ts': { count: 3, reason: 'finishes the detach it started; puts back what a failed prepare detached; re-attaches the listener policies after the update' },
   'src/provisioning/providers/ec2/instance-apply.ts': { count: 1, reason: 'starts again an instance cdkd left stopped earlier, on failure' },
+  'src/provisioning/providers/frauddetector-detector-provider.ts': { count: 3, reason: "a failed create's cleanup (#2169), and the entities to record and the rule and detector versions a failed update made" },
   'src/provisioning/providers/lambda-alias-provider.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/cloud-control/copied-nested-tags.ts': { count: 1, reason: "a failed create's remnant delete" },
   'src/provisioning/cloud-control/create.ts': { count: 2, reason: "a failed create's remnant delete and its companions' sweep" },

@@ -59,6 +59,7 @@ const DATA_LAKE_SHARED: UnsetRevertVerdict = {
   reason:
     'the data lake settings of a Region are shared, and MutationType APPEND only adds, so a value this resource does not declare may belong to another stack and stays',
 };
+const M_9003 = { measuredOn: '2026-12-23', evidence: '#9003' } as const;
 
 const M_8448 = { measuredOn: '2026-12-17', evidence: '#8448' } as const;
 const FIREHOSE_OPENSEARCH_SWITCH: UnsetRevertVerdict = {
@@ -244,6 +245,15 @@ export const UNSET_REVERT_VERDICTS: Readonly<
           verdict: 'irreversible',
           reason: 'EC2 has no call that moves a metering policy to another transit gateway',
         },
+      },
+    ],
+    [
+      'AWS::FraudDetector::Detector',
+      {
+        Description: { ...M_9003, verdict: 'reset-by-operation' },
+        DetectorVersionStatus: { ...M_9003, verdict: 'reset-by-operation' },
+        RuleExecutionMode: { ...M_9003, verdict: 'reset-by-operation' },
+        Tags: { ...M_9003, verdict: 'reset-by-operation' },
       },
     ],
     [

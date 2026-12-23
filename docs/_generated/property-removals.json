@@ -698,7 +698,7 @@
 {"type":"AWS::FinSpace::Environment","sdk":false,"properties":{"Description":null,"FederationMode":null}},
 {"type":"AWS::Forecast::Dataset","sdk":false,"properties":{"DataFrequency":null,"EncryptionConfig":null,"Tags":null}},
 {"type":"AWS::Forecast::DatasetGroup","sdk":false,"properties":{"DatasetArns":null,"Tags":null}},
-{"type":"AWS::FraudDetector::Detector","sdk":false,"properties":{"AssociatedModels":null,"Description":null,"DetectorVersionStatus":null,"RuleExecutionMode":null,"Tags":null}},
+{"type":"AWS::FraudDetector::Detector","sdk":true,"properties":{"AssociatedModels":null,"Description":null,"DetectorVersionStatus":null,"RuleExecutionMode":null,"Tags":null}},
 {"type":"AWS::FraudDetector::EntityType","sdk":false,"properties":{"Description":{"measuredOn":"2026-12-13","evidence":"#8040","verdict":"reset"},"Tags":{"measuredOn":"2026-12-13","evidence":"#8040","verdict":"reset"}}},
 {"type":"AWS::FraudDetector::EventType","sdk":false,"properties":{"Description":{"measuredOn":"2026-12-23","evidence":"#8040","verdict":"reset"},"Tags":{"measuredOn":"2026-12-23","evidence":"#8040","verdict":"reset"}}},
 {"type":"AWS::FraudDetector::Label","sdk":false,"properties":{"Description":{"measuredOn":"2026-12-13","evidence":"#8040","verdict":"reset"},"Tags":{"measuredOn":"2026-12-13","evidence":"#8040","verdict":"reset"}}},

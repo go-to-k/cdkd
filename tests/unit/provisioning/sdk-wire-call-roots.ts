@@ -39,6 +39,8 @@ const scalingTarget: CommandRoot = (input) => {
   return `${resource}-${kind}-${units.startsWith('Write') ? 'write' : 'read'}`;
 };
 
+const arnResourceType = (arn: unknown): string => String(arn).split(':')[5]?.split('/')[0] ?? '';
+
 const PER_REGION =
   'one call per replica region through that region\'s client, after a switch to PROVISIONED, each sending the same declared write bounds (go-to-k/cdkd#8877)';
 
@@ -59,6 +61,10 @@ export const CALL_ROOTS: Record<string, CallRoots> = {
     repeated: {
       PutNotificationConfigurationCommand: PER_ITEM('NotificationConfigurations', 'TopicARN'),
     },
+  },
+  'AWS::FraudDetector::Detector': {
+    // The ARN's resource type: detector, detector-version, event-type, variable and the rest.
+    roots: { TagResourceCommand: (input) => arnResourceType(input['resourceARN']) },
   },
   'AWS::EC2::Instance': {
     repeated: {

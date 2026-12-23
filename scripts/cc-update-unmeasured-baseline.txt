@@ -3,7 +3,7 @@
 # the L2-synthesized types to every Cloud Control-routed one. Regenerating only removes lines
 # (a type measured, derived from its schema, or gone) and lowers the ceiling with them; a type
 # a registry or coverage refresh adds is measured into scripts/cc-update-measurements.ts.
-# Ceiling: 1171
+# Ceiling: 1170
 AWS::ACMPCA::CertificateAuthority
 AWS::ACMPCA::CertificateAuthorityActivation
 AWS::AIOps::InvestigationGroup
@@ -486,7 +486,6 @@ AWS::FSx::Volume
 AWS::FinSpace::Environment
 AWS::Forecast::Dataset
 AWS::Forecast::DatasetGroup
-AWS::FraudDetector::Detector
 AWS::FraudDetector::EntityType
 AWS::FraudDetector::EventType
 AWS::FraudDetector::Label

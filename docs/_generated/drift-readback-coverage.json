@@ -1,9 +1,9 @@
 {
   "summary": {
-    "types": 155,
+    "types": 156,
     "noReadback": 1,
-    "properties": 1648,
-    "read": 1544,
+    "properties": 1656,
+    "read": 1552,
     "unknown": 86,
     "baseline": 18,
     "gap": 0,
@@ -4224,6 +4224,47 @@
         },
         {
           "property": "Targets",
+          "status": "read"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "resourceType": "AWS::FraudDetector::Detector",
+      "file": "src/provisioning/providers/frauddetector-detector-provider.ts",
+      "className": "FraudDetectorDetectorProvider",
+      "hasReadback": true,
+      "properties": [
+        {
+          "property": "AssociatedModels",
+          "status": "read"
+        },
+        {
+          "property": "Description",
+          "status": "read"
+        },
+        {
+          "property": "DetectorId",
+          "status": "read"
+        },
+        {
+          "property": "DetectorVersionStatus",
+          "status": "read"
+        },
+        {
+          "property": "EventType",
+          "status": "read"
+        },
+        {
+          "property": "RuleExecutionMode",
+          "status": "read"
+        },
+        {
+          "property": "Rules",
+          "status": "read"
+        },
+        {
+          "property": "Tags",
           "status": "read"
         }
       ],

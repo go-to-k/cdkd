@@ -225,6 +225,7 @@ export const REVERSE_REPLACEMENT_NAME_KEYS: Readonly<Record<string, NameKey>> = 
   },
   'AWS::Glue::Trigger': flat('Name'),
   'AWS::Glue::Workflow': flat('Name'),
+  'AWS::FraudDetector::Detector': flat('DetectorId'),
   'AWS::Kinesis::StreamConsumer': { name: [['ConsumerName']], scope: [['StreamARN']] },
   'AWS::KinesisFirehose::DeliveryStream': flat('DeliveryStreamName'),
   'AWS::KMS::Alias': flat('AliasName'),

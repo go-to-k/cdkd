@@ -992,6 +992,7 @@ describe('real-repo coverage floors', () => {
     expect(noAws).toEqual([
       'AgentCoreBrowserProvider',
       'AgentCoreCodeInterpreterProvider',
+      'FraudDetectorDetectorProvider',
       'GlueSecurityConfigurationProvider',
       'LambdaLayerVersionProvider',
       'LambdaWebFunctionRevisionProvider',

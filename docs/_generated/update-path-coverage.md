@@ -12,10 +12,10 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 ## Summary
 
-- SDK provider types: **155**
-- Handled properties classified: **1639**
-- Read on the update path: **1198**
-- Replacement: **418**
+- SDK provider types: **156**
+- Handled properties classified: **1647**
+- Read on the update path: **1205**
+- Replacement: **419**
 - Allow-listed (does NOT block CI): **23**
 - Handled names outside the schema's writable properties (not classified): **13**
 - **Gaps (blocks CI): 0**
@@ -133,6 +133,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::Events::Archive` | `EventBridgeArchiveProvider` | Description, EventPattern, KmsKeyIdentifier, RetentionDays | ArchiveName, SourceArn |
 | `AWS::Events::EventBus` | `EventBridgeBusProvider` | DeadLetterConfig, Description, KmsKeyIdentifier, LogConfig, Policy, Tags | Name |
 | `AWS::Events::Rule` | `EventBridgeRuleProvider` | Description, EventPattern, RoleArn, ScheduleExpression, State, Tags, Targets | EventBusName, Name |
+| `AWS::FraudDetector::Detector` | `FraudDetectorDetectorProvider` | AssociatedModels, Description, DetectorVersionStatus, EventType, RuleExecutionMode, Rules, Tags | DetectorId |
 | `AWS::FSx::FileSystem` | `FSxFileSystemProvider` | FileSystemTypeVersion, LustreConfiguration, NetworkType, OntapConfiguration, OpenZFSConfiguration, StorageCapacity, StorageType, Tags, WindowsConfiguration | BackupId, FileSystemType, KmsKeyId, SecurityGroupIds, SubnetIds |
 | `AWS::GameLift::GameServerGroup` | `GameLiftGameServerGroupProvider` | AutoScalingPolicy, BalancingStrategy, DeleteOption, GameServerGroupName, GameServerProtectionPolicy, InstanceDefinitions, LaunchTemplate, MaxSize, MinSize, RoleArn, Tags, VpcSubnets |  |
 | `AWS::Glue::Connection` | `GlueConnectionProvider` | ConnectionInput, Tags | CatalogId |
