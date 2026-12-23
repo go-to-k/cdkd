@@ -50,6 +50,106 @@ export async function readEarlierStateResources(
   return read.filter((r): r is EarlierStateRecord => r !== undefined);
 }
 
+/** Versions and bytes one walk reads at most. A deploy writes about one version per resource. */
+export const STATE_VERSION_WALK_MAX = 200;
+export const STATE_VERSION_WALK_MAX_BYTES = 64 * 1024 * 1024;
+const STATE_VERSION_WALK_BATCH = 8;
+/** The deploy waits for the walk before its last save, and the S3 client has no read timeout. */
+export const STATE_VERSION_WALK_MAX_MS = 60_000;
+
+/** Rejects at the abort: the SDK drops its signal once the headers are in, so a body can stall. */
+async function textOf(
+  body: { transformToString(): Promise<string>; destroy?: unknown } | undefined,
+  signal: AbortSignal
+): Promise<string> {
+  let onAbort = (): void => undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = (): void => {
+      reject(signal.reason as Error);
+      if (typeof body?.destroy === 'function') body.destroy();
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort);
+  });
+  try {
+    return (await Promise.race([body?.transformToString(), aborted])) ?? '';
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+/** The parser's own message quotes the text, which can hold a secret. */
+function parseVersion(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('an earlier version of the state is not valid JSON');
+  }
+}
+
+/**
+ * The bodies written before the one with `etag`, newest first, with none left out: it ends at a
+ * deletion, at a write S3 kept no version of, and at the caps, and rejects on an unreadable one
+ * or once `STATE_VERSION_WALK_MAX_MS` have passed.
+ */
+export async function* stateVersionsBefore(
+  s3: S3Client,
+  bucket: string,
+  owner: { ExpectedBucketOwner?: string },
+  key: string,
+  etag: string
+): AsyncGenerator<unknown, void, undefined> {
+  const abortSignal = AbortSignal.timeout(STATE_VERSION_WALK_MAX_MS);
+  const listed = await s3.send(
+    new ListObjectVersionsCommand({
+      Bucket: bucket,
+      ...owner,
+      Prefix: key,
+      EncodingType: LISTING_ENCODING_TYPE,
+    }),
+    { abortSignal }
+  );
+  // S3 lists newest first; `LastModified` has whole seconds only, so sorting by it loses the order.
+  const written = (listed.Versions ?? []).filter((v) => decodeListingKey(v.Key) === key);
+  const deletedAt = Math.max(
+    -Infinity,
+    ...(listed.DeleteMarkers ?? [])
+      .filter((m) => decodeListingKey(m.Key) === key)
+      .map((m) => m.LastModified?.getTime() ?? Infinity)
+  );
+  const from = written.findIndex((v) => v.ETag === etag);
+  // A suspended bucket overwrites its `null` version, so what was before it is not all there.
+  const isKept = (id: string | undefined): boolean => id !== undefined && id !== 'null';
+  if (from < 0 || !isKept(written[from]!.VersionId)) return;
+  const versions: string[] = [];
+  let bytes = 0;
+  for (const v of written.slice(from + 1, from + 1 + STATE_VERSION_WALK_MAX)) {
+    bytes += v.Size ?? 0;
+    if (
+      !isKept(v.VersionId) ||
+      (v.LastModified?.getTime() ?? -Infinity) <= deletedAt ||
+      bytes > STATE_VERSION_WALK_MAX_BYTES
+    ) {
+      break;
+    }
+    versions.push(v.VersionId!);
+  }
+  for (let at = 0; at < versions.length; at += STATE_VERSION_WALK_BATCH) {
+    const batch = versions
+      .slice(at, at + STATE_VERSION_WALK_BATCH)
+      .map(async (VersionId): Promise<unknown> => {
+        const got = await s3.send(
+          new GetObjectCommand({ Bucket: bucket, ...owner, Key: key, VersionId }),
+          { abortSignal }
+        );
+        return parseVersion(await textOf(got.Body, abortSignal));
+      });
+    // One that fails must not take the newer ones with it, and may do so before its turn.
+    for (const read of batch) read.catch(() => undefined);
+    for (const read of batch) yield await read;
+  }
+}
+
 /** A failed listing answers true, so a denial never suppresses the kept-versions warning. */
 export async function keyMayHaveVersions(
   s3: S3Client,

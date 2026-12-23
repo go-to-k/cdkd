@@ -178,7 +178,8 @@ as before the check existed; any other lookup failure refuses that create.
 Two more permissions are optional, beside the registry's below:
 `s3:ListBucketVersions` and `s3:GetObjectVersion` on the state bucket, for the
 earlier record versions after an upgrade; without them that source licenses
-nothing.
+nothing. The deploy after a killed one reads the same versions for its drift
+baseline (#9001).
 
 **After `cdkd state orphan`.** The orphan drops the record and empties the
 kept list, so nothing this stack records names its resources any more. The

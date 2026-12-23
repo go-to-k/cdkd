@@ -33,6 +33,7 @@ STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 QUEUE_NAME="${STACK}-failing"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG_DIR="$(mktemp -d)"
+KILLED_PID=""
 
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)" || {
   echo "FAIL: could not read the account id" >&2
@@ -125,6 +126,12 @@ assert_record_restored() { # assert_record_restored <phase label>
 cleanup() {
   echo "==> Cleanup"
   set +eu
+  if [ -n "${KILLED_PID}" ]; then
+    kill -KILL "${KILLED_PID}" 2>/dev/null
+    wait "${KILLED_PID}" 2>/dev/null
+    KILLED_PID=""
+    node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --yes >/dev/null 2>&1
+  fi
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws s3 rb "s3://${BUCKET}" --force --region "${REGION}" >/dev/null 2>&1
   local url
@@ -392,8 +399,76 @@ expect_eq "Phase 6: drift --revert restored the public access block" "$(live_pub
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    OK: no drift after drift --revert"
 
+echo "==> Phase 7: the same changes outside cdkd, then a deploy whose process is killed and a successful one"
+live_role_description() {
+  aws iam get-role --role-name "${ROLE_NAME}" --query Role.Description --output text
+}
+expect_eq "Phase 7: the bucket blocks public ACLs" "$(live_public_block)" "True"
+expect_eq "Phase 7: the role has no managed policy" "$(live_grants)" ""
+expect_eq "Phase 7: the role's description" "$(live_role_description)" "v1"
+expect_eq "Phase 7: both records hold a baseline" "$(baselines)" "held held"
+aws s3api delete-public-access-block --bucket "${BUCKET}" --region "${REGION}"
+aws iam attach-role-policy --role-name "${ROLE_NAME}" --policy-arn "${GRANT_ARN}"
+# Updates the bucket and the role, then waits for a signal nothing sends.
+ROLLBACK_BASELINE_KILL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/deploy-killed.log" 2>&1 &
+KILLED_PID=$!
+SAVED=""
+for _ in $(seq 1 90); do
+  if ! kill -0 "${KILLED_PID}" 2>/dev/null; then
+    sed 's/^/  /' "${LOG_DIR}/deploy-killed.log" >&2
+    echo "FAIL: Phase 7: premise not reproduced: the deploy ended before it was killed" >&2; exit 1
+  fi
+  # The deploy can save between the two requests of one read, which then fails.
+  SAVED="$(baselines 2>/dev/null)" || SAVED="unread"
+  if [ "${SAVED}" = "missed missed" ] && [ "$(live_role_description)" = "v2" ] \
+    && [ "$(state_field 'r.properties.LifecycleConfiguration === undefined')" = "true" ]; then
+    break
+  fi
+  sleep 2
+done
+expect_eq "Phase 7: the deploy saved both records without a baseline" "${SAVED}" "missed missed"
+kill -KILL "${KILLED_PID}"
+wait "${KILLED_PID}" 2>/dev/null || true
+sed 's/^/  /' "${LOG_DIR}/deploy-killed.log" || true
+assert_gone "Phase 7: premise not reproduced: the killed deploy left a rollback journal" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/rollback-journal.json"
+# The killed process still holds the lock.
+node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --stack-region "${REGION}" --yes
+KILLED_PID=""
+expect_eq "Phase 7: the killed deploy updated the role" "$(live_role_description)" "v2"
+# Updates the bucket again (its lifecycle rule); the role has nothing to update.
+ROLLBACK_BASELINE_ROLE_V2=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+expect_eq "Phase 7: both records hold a baseline again" "$(baselines)" "held held"
+expect_eq "Phase 7: the public access block is still gone" "$(live_public_block)" "none"
+expect_eq "Phase 7: the policy is still attached" "$(live_grants)" "${GRANT_ARN}"
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  >"${LOG_DIR}/drift-killed.log" 2>&1
+DRIFT_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/drift-killed.log" || true
+expect_eq "Phase 7: exit code of drift after the deploys (go-to-k/cdkd#9001)" "${DRIFT_RC}" "1"
+for NAMED in ManagedPolicyArns AWSDenyAll PublicAccessBlockConfiguration; do
+  if ! grep -q "${NAMED}" "${LOG_DIR}/drift-killed.log"; then
+    echo "FAIL: Phase 7: drift does not name ${NAMED}" >&2; exit 1
+  fi
+done
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+expect_eq "Phase 7: drift --revert detached the policy" "$(live_grants)" ""
+expect_eq "Phase 7: drift --revert restored the public access block" "$(live_public_block)" "True"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    OK: no drift after drift --revert"
+
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+# S3 can answer for a bucket for a few seconds after its deletion.
+for _ in $(seq 1 10); do
+  if gone_probe aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}"; then break; fi
+  sleep 3
+done
 assert_gone "bucket ${BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}"
 echo "    OK: bucket gone"
 # An assignment, so a failed lookup stops the run instead of reading as "gone".

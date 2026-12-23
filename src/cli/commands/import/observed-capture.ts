@@ -177,6 +177,8 @@ export async function captureObservedForImportedResources(
             delete resource.observedProperties;
             delete resource.observedMaskedLeaves;
             resource.observedCaptureMissed = true;
+            // Tells the next deploy that an import, not an update, left no baseline here.
+            resource.awsReadRecordedKeys ??= [];
             noteUncompared(logicalId, resource.resourceType);
             return;
           }

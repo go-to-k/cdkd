@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as cloudformation from 'aws-cdk-lib/aws-cloudformation';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as route53 from 'aws-cdk-lib/aws-route53';
@@ -11,11 +12,14 @@ export class RollbackObservedBaselineStack extends cdk.Stack {
     super(scope, id, props);
 
     const fail = process.env.ROLLBACK_BASELINE_FAIL === 'true';
+    // The deploy verify.sh kills while it waits for a signal nothing sends.
+    const kill = process.env.ROLLBACK_BASELINE_KILL === 'true';
 
     const bucket = new s3.Bucket(this, 'Bkt', {
       bucketName: `cdkd-rb-baseline-${this.account}-${this.region}`,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
-      ...(!fail && {
+      ...(!fail &&
+        !kill && {
         lifecycleRules: [{ expiration: cdk.Duration.days(30), prefix: 'tmp/' }],
       }),
     });
@@ -41,7 +45,7 @@ export class RollbackObservedBaselineStack extends cdk.Stack {
     // Declares no managed policy; ROLLBACK_BASELINE_ROLE_V2 deploys only another description.
     const role = new iam.CfnRole(this, 'Role', {
       roleName: `cdkd-rb-baseline-${this.region}`,
-      description: process.env.ROLLBACK_BASELINE_ROLE_V2 === 'true' ? 'v2' : 'v1',
+      description: kill || process.env.ROLLBACK_BASELINE_ROLE_V2 === 'true' ? 'v2' : 'v1',
       assumeRolePolicyDocument: {
         Version: '2012-10-17',
         Statement: [
@@ -65,6 +69,16 @@ export class RollbackObservedBaselineStack extends cdk.Stack {
       failing.node.addDependency(record);
       failing.node.addDependency(logGroup);
       failing.node.addDependency(role);
+    }
+
+    if (kill) {
+      const handle = new cloudformation.CfnWaitConditionHandle(this, 'NeverHandle');
+      const wait = new cloudformation.CfnWaitCondition(this, 'NeverSignaled', {
+        handle: handle.ref,
+        timeout: '1800',
+      });
+      wait.node.addDependency(bucket);
+      wait.node.addDependency(role);
     }
   }
 }

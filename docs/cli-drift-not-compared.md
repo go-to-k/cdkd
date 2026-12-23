@@ -138,10 +138,27 @@ so the next `cdkd drift` reports the change. After a failed or interrupted
 deploy that updated the resource, the baseline also keeps what the one before
 it held at properties that grant or open access, such as a bucket's public
 access block. A property such a deploy added, changed or removed is compared
-with the template only. There is no such earlier
-baseline to keep when the deploy's process was killed, or when the deploy
-succeeded and the read failed twice. `cdkd state refresh-observed`
-records the baseline too, but takes what AWS holds now as correct.
+with the template only.
+
+When the deploy's process was killed, or the deploy succeeded and the read
+failed twice, only an earlier version of the state file still holds that
+baseline. The next deploy looks for it in the 200 versions before the current
+one (64 MiB and one minute at most). It finds none, and compares every property
+with the template only, when:
+
+- the state bucket keeps no versions, or they have expired
+- the credentials lack `s3:ListBucketVersions` or `s3:GetObjectVersion`
+- cdkd cannot tell that the resource is still the one the earlier version
+  describes, for example after a replacement or an import
+
+When the stack has or uses a secret, a property whose value in that earlier
+version holds text or a number is compared with the template only too, because
+it might repeat what is a secret now. That does not apply when the template
+declared that text then and still does, or when AWS still returns the same
+value. A value that a killed deploy sent and did not save is not known to cdkd. Nor, when the earlier
+versions cannot be read, is one that a deploy killed after a failed one sent.
+`cdkd state refresh-observed` records the baseline too, but takes what AWS holds
+now as correct.
 
 ### `baselineRefused`: an import recorded no snapshot
 

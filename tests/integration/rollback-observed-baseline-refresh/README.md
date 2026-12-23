@@ -13,7 +13,9 @@ cdkd that the rollback did not send keeps its earlier value in the baseline, so
 [#8969](https://github.com/go-to-k/cdkd/issues/8969): so does a policy attached
 outside cdkd to a role after a successful deploy of another of its properties;
 and for [#8986](https://github.com/go-to-k/cdkd/issues/8986): so do changes made
-outside cdkd before a failed `--no-rollback` deploy, after the next successful one.
+outside cdkd before a failed `--no-rollback` deploy, after the next successful one;
+and for [#9001](https://github.com/go-to-k/cdkd/issues/9001): so do they when the
+deploy's process was killed and left no rollback journal.
 
 ## Fixture
 
@@ -37,6 +39,10 @@ outside cdkd before a failed `--no-rollback` deploy, after the next successful o
   the queue depends on it too, so the rollback re-creates `www`.
   Only the log group's tag changes.
 - `ROLLBACK_BASELINE_ROLE_V2=true`: v1 with another role description.
+- `ROLLBACK_BASELINE_KILL=true`: the rule is removed, the role has the other
+  description, and an `AWS::CloudFormation::WaitCondition` that depends on both
+  waits for a signal nothing sends, so the deploy can be killed after it saved
+  both.
 
 ## Automated run (`verify.sh`)
 
@@ -73,7 +79,14 @@ Env: `AWS_REGION` (default `us-east-1`), `STATE_BUCKET` (required).
    bucket but not the role). Assert `cdkd drift` exits 1 naming both changes
    (before #8986 it was clean), `cdkd drift --revert --yes` undoes them, and
    drift is clean.
-8. `cdkd destroy --force`; assert the bucket, the hosted zone, the log group, the
+8. Make the same two changes again, start the `ROLLBACK_BASELINE_KILL` deploy,
+   and `kill -KILL` it once state records both updates without a baseline.
+   Assert there is no rollback journal, release the lock with
+   `cdkd force-unlock`, and deploy `ROLLBACK_BASELINE_ROLE_V2` (it updates the
+   bucket but not the role). Assert `cdkd drift` exits 1 naming both changes
+   (before #9001 only the role's), `cdkd drift --revert --yes` undoes them, and
+   drift is clean.
+9. `cdkd destroy --force`; assert the bucket, the hosted zone, the log group, the
    role and state are gone, then sweep the state prefix's object versions.
 
 Run it via `/run-integ rollback-observed-baseline-refresh`.

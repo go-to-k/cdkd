@@ -161,6 +161,53 @@ describe('DeployEngine - auto-refresh observed-properties on v2 state load', () 
     );
   }
 
+  it('keeps the baseline a killed deploy left in an earlier version of the state (#9001)', async () => {
+    const [was, is] = [true, false].map((on) => ({ PublicAccessBlockConfiguration: { BlockPublicAcls: on } }));
+    const record = { physicalId: 'b', resourceType: 'AWS::S3::Bucket', properties: { BucketName: 'b' } };
+    const state = (resource: object) => ({
+      version: STATE_SCHEMA_VERSION_CURRENT,
+      region: 'us-east-1',
+      stackName,
+      stackInstanceId: '11111111-1111-4111-8111-111111111111',
+      resources: { Bucket: { ...record, ...resource } },
+      outputs: {},
+      lastModified: 0,
+    });
+    const template: CloudFormationTemplate = {
+      Resources: { Bucket: { Type: 'AWS::S3::Bucket', Properties: record.properties } },
+    };
+    mockProvider.readCurrentState.mockResolvedValue({ BucketName: 'b', ...is });
+    mockDiffCalculator.calculateDiff.mockResolvedValue(
+      new Map([['Bucket', { logicalId: 'Bucket', changeType: 'NO_CHANGE', resourceType: 'AWS::S3::Bucket' }]])
+    );
+    mockDiffCalculator.hasChanges.mockReturnValue(false);
+    const versions = vi.fn(async function* () {
+      yield state({ observedProperties: { BucketName: 'b', ...was } });
+    });
+    Object.assign(mockStateBackend, {
+      stateVersionsBefore: versions,
+      loadRollbackJournal: vi.fn().mockResolvedValue(null),
+      rollbackJournalReadAbsent: vi.fn().mockReturnValue(true),
+      purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
+    });
+
+    mockStateBackend.getState.mockResolvedValue({
+      state: state({ observedProperties: { BucketName: 'b', ...is } }),
+      etag: 'etag-old',
+    });
+    await makeEngine().deploy(stackName, template);
+    expect(versions, 'an ordinary deploy').not.toHaveBeenCalled();
+
+    mockStateBackend.getState.mockResolvedValue({
+      state: state({ observedCaptureMissed: true }),
+      etag: 'etag-old',
+    });
+    await makeEngine().deploy(stackName, template);
+    expect(versions.mock.calls).toEqual([[stackName, 'us-east-1', 'etag-old']]);
+    const saved = mockStateBackend.saveState.mock.calls.at(-1)![2] as StackState;
+    expect(saved.resources['Bucket']!.observedProperties).toEqual({ BucketName: 'b', ...was });
+  });
+
   it('refreshes observed-properties for v2 NO_CHANGE resources and persists them as v3', async () => {
     const v2State: StackState = {
       version: 2,

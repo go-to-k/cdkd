@@ -26,7 +26,8 @@ export interface ResourceState {
 
   /**
    * Top-level keys `cdkd import` recorded from AWS's read; Cloud Control must not remove nested
-   * members on their strength.
+   * members on their strength. On a record with no baseline, even an empty list says that no
+   * earlier baseline may be used for it.
    */
   awsReadRecordedKeys?: string[];
 
