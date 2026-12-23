@@ -48,9 +48,12 @@ export function namedPolicyNames(bags: readonly Bag[]): Set<string> {
   return out;
 }
 
-/** The policies a pre-write read of the load balancer holds that no `owners` bag names. */
+/**
+ * The policies a pre-write read of the load balancer holds that no `owners` bag names and no live
+ * listener attaches: an attached one is left to the plan's ownership (go-to-k/cdkd#8970).
+ */
 export function heldBeforeNames(model: Bag | undefined, owners: readonly Bag[]): string[] {
-  const defined = namedPolicyNames(owners);
+  const defined = namedPolicyNames([...owners, { Listeners: model?.['Listeners'] }]);
   const out = new Set<string>();
   for (const key of POLICY_LIST_KEYS) {
     for (const entry of arrayOf(model?.[key])) {

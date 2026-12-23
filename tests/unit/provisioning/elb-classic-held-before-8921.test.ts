@@ -92,6 +92,11 @@ describe('heldBeforeNames (go-to-k/cdkd#8921)', () => {
     expect(heldBeforeNames(model, [previous, attaching])).toEqual([]);
   });
 
+  it('a policy a live listener attaches is not held before', () => {
+    const model = { Listeners: [{ ...LISTENER, PolicyNames: ['oob-ssl'] }], Policies: [{ PolicyName: 'oob-ssl' }] };
+    expect(heldBeforeNames(model, [])).toEqual([]);
+  });
+
   it('never records a name that spells a secret reference or a mask', () => {
     const model = { Policies: [{ PolicyName: '{{resolve:ssm:p}}' }, { PolicyName: '***' }] };
     expect(heldBeforeNames(model, [])).toEqual([]);
