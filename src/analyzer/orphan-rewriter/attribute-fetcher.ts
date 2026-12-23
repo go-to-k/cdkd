@@ -1,3 +1,4 @@
+import { isOwnershipKey } from '../../provisioning/providers/lakeformation-data-lake-settings/settings-merge.js';
 import {
   cfnRefValueFromPhysicalId,
   isImpossibleEmptyStoredAttribute,
@@ -259,10 +260,11 @@ export class AttributeFetcher {
         reason: `${reason}; the state.attributes cache is not a readable map`,
       };
     }
-    // Own keys only: the attribute name is template text (`constructor`, `__proto__`). A `cdkd:`
-    // key is cdkd's own bookkeeping, not an attribute.
+    // Own keys only: the attribute name is template text (`constructor`, `__proto__`).
     const stored =
-      bag !== undefined && !attribute.startsWith('cdkd:') && Object.hasOwn(bag as object, attribute)
+      bag !== undefined &&
+      !isOwnershipKey(orphan.resourceType, attribute) &&
+      Object.hasOwn(bag as object, attribute)
         ? (bag as Record<string, unknown>)[attribute]
         : undefined;
     const cached = isImpossibleEmptyStoredAttribute(

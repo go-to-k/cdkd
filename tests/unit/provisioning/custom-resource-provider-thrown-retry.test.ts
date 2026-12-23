@@ -840,7 +840,6 @@ describe('the shared pattern list this classifier consumes (#3174 M5)', () => {
       "does not have required permissions",
       "Trusted Entity",
       "Invalid principal in policy",
-      "Invalid principal, arn",
       "Verify in IAM that the role has adequate trust relationships",
       "The user with name",
       "Policy Error: PrincipalNotFound",

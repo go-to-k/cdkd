@@ -125,15 +125,23 @@ A **destroy differs**, to keep an administrator the stack did not add:
   CloudFormation: the API replaces the whole object and has no version to check.
   cdkd reads the settings right before it writes, and reads them again
   afterwards, so its own entries are added again if another writer dropped them.
-- **An administrator moved between two resources of one stack** stays, with a
-  warning, when both are destroyed together. If the first one is removed from the
-  template earlier, the second takes the entry over, and its destroy removes it.
+- **An administrator moved between two resources of one stack** goes when both are
+  destroyed together. If the first one is removed from the template earlier, the
+  second takes the entry over, and its destroy removes it.
+- **A setting newer than this cdkd** can be reset by a write, because the API
+  replaces the whole object and the AWS SDK drops what it does not know. cdkd
+  names it in a warning before it writes.
 - **A rollback** takes back what the failed deploy added or changed. It leaves
   what somebody else changed in the meantime, such as an administrator they
-  removed or a boolean they turned off, and warns.
+  removed or a boolean they turned off, and warns. A `Parameters` value that the
+  template had not declared before the deploy is not put back: cdkd names it in a
+  warning, because it does not record the old value.
 - **The last account of the external data filtering allow list** cannot go while
   filtering is on. A destroy turns filtering off if this resource had turned it
   on, and otherwise keeps the account.
+- **A resource imported by an older cdkd** is recorded on Cloud Control, whose
+  delete empties the whole object. The next deploy moves it to the provider
+  described here, and a destroy before that uses this provider too.
 - **An imported resource**, or a deploy that was interrupted before it saved its
   state: cdkd does not know who added the entries, so a destroy keeps them, with
   a warning. Remove them in the Lake Formation console.

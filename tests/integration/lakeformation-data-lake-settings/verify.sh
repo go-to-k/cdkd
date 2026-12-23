@@ -53,7 +53,7 @@ restore_settings() { (
   if [ -n "${SAVED}" ]; then
     wanted="${SAVED}"
   else
-    # Left by an earlier run: only this fixture's own roles go, and the boolean only with them.
+    # Left by an earlier run: only this fixture's own roles go.
     current="$(settings)"
     if [ -z "${current}" ]; then
       echo "WARN: could not read the data lake settings of ${REGION}" >&2
@@ -61,9 +61,10 @@ restore_settings() { (
     fi
     wanted="$(jq --arg own ":role/${STACK}-(pre|extra|failed|AdminRole-[A-Za-z0-9]+)$" '
       def own: .DataLakePrincipalIdentifier | test($own);
-      if any(.DataLakeAdmins[]?; own)
-      then .DataLakeAdmins |= map(select(own | not)) | .AllowFullTableExternalDataAccess = false
-      else . end' <<<"${current}")"
+      .DataLakeAdmins |= map(select(own | not))' <<<"${current}")"
+    if [ "$(jq -r '.AllowFullTableExternalDataAccess // false' <<<"${current}")" = true ]; then
+      echo "WARN: AllowFullTableExternalDataAccess is on in ${REGION}. A killed run of this fixture may have left it on, or it was on before that run, so it stays: turn it off yourself if nothing needs it" >&2
+    fi
     [ "$(jq -S . <<<"${wanted}")" = "${current}" ] && return 0
   fi
   for _ in 1 2 3 4 5; do
@@ -126,6 +127,13 @@ record() { # usage: record <jq path under the Settings record>
 }
 expect() { # usage: expect <what> <actual> <expected>
   [ "$2" = "$3" ] || { echo "FAIL: $1 is '$2', expected '$3'" >&2; exit 1; }
+}
+# Makes the record what an import by a cdkd without the SDK provider left: one on Cloud Control.
+set_cc_layer() {
+  local state
+  state="$(state_json | jq '.resources.Settings.provisionedBy = "cc-api"')"
+  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --content-type application/json <<<"${state}" >/dev/null
+  expect "the rewritten layer" "$(record provisionedBy)" cc-api
 }
 deploy_phase() { # usage: deploy_phase <initial|update|failing|removal>
   CDKD_TEST_PHASE="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -204,9 +212,12 @@ grep -q 'Rollback: Settings restored' "${RUN_LOG}" ||
   { echo "FAIL: the settings update was not rolled back, so this phase proved nothing" >&2; exit 1; }
 expect "the administrators after the rollback" "$(admins)" extra,pre,role
 
-echo "==> Phase 4: an administrator the template drops stays, as in CloudFormation"
+echo "==> Phase 4: an administrator the template drops stays, and a Cloud Control record returns to the SDK provider"
+set_cc_layer
 deploy_phase removal 2>&1 | tee "${RUN_LOG}"
 expect "the administrators after the removal" "$(admins)" extra,pre,role
+expect "the layer after the removal" "$(record provisionedBy)" sdk
+expect "the id after the removal" "$(record physicalId)" "${ID}"
 grep -q 'no longer declared but still in the Region' "${RUN_LOG}" ||
   { echo "FAIL: the deploy did not warn about the administrator it kept" >&2; exit 1; }
 
@@ -218,7 +229,8 @@ grep -q 'deleting old Settings .*before creating its replacement' "${RUN_LOG}" |
   { echo "FAIL: the resource was not replaced, so this phase proved nothing" >&2; exit 1; }
 expect "the administrators after the replacement" "$(admins)" extra,pre,role
 
-echo "==> Phase 5: destroy keeps the administrator that was there before the stack"
+echo "==> Phase 5: destroy keeps the administrator that was there before the stack, from a Cloud Control record too"
+set_cc_layer
 CDKD_TEST_PHASE=update node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${RUN_LOG}"
 grep -q "left in the Region's settings: Admins: .*-pre" "${RUN_LOG}" ||

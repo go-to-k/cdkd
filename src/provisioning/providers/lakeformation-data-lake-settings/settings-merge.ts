@@ -142,6 +142,10 @@ export function declaredBoolean(
   return coerceCfnBoolean(properties?.[key]);
 }
 
+export function declaresBoolean(properties: Readonly<Record<string, unknown>>): boolean {
+  return BOOLEAN_KEYS.some((key) => properties[key] != null);
+}
+
 export function declaredParameters(
   properties: Readonly<Record<string, unknown>> | undefined
 ): Record<string, string> | 'malformed' | undefined {
@@ -195,8 +199,8 @@ const FILTERING = 'AllowExternalDataFiltering';
 const ALLOW_LIST = 'ExternalDataFilteringAllowList';
 
 /**
- * The settings after adding `desired` and taking `removal` out. Everything else is sent back as
- * read, since the API replaces the whole object.
+ * The settings after adding `desired` and taking `removal` out. Everything else the SDK read is
+ * sent back, since the API replaces the whole object.
  */
 export function planSettings(
   live: DataLakeSettings,
@@ -315,6 +319,14 @@ function parsedObject(value: unknown): Record<string, unknown> | undefined {
   }
 }
 
+/** Whether a recorded attribute is cdkd's own bookkeeping, which no template may read. */
+export function isOwnershipKey(resourceType: string, attribute: string): boolean {
+  return (
+    resourceType === DATA_LAKE_SETTINGS_TYPE &&
+    (attribute === ADDED_SETTINGS_KEY || attribute === LAST_WRITE_KEY)
+  );
+}
+
 /** `undefined`: an imported or unreadable record, whose entries cdkd cannot claim. */
 export function readOwnership(
   attributes: Readonly<Record<string, unknown>> | undefined
@@ -336,6 +348,17 @@ export function readOwnership(
       ? untracked.filter((key): key is string => typeof key === 'string')
       : [],
   };
+}
+
+/** The bookkeeping of `attributes` as it is, for an operation that changed nothing. */
+export function recordedOwnershipKeys(
+  attributes: Readonly<Record<string, unknown>> | undefined
+): Record<string, unknown> {
+  return Object.fromEntries(
+    [ADDED_SETTINGS_KEY, LAST_WRITE_KEY].flatMap((key) =>
+      attributes !== undefined && Object.hasOwn(attributes, key) ? [[key, attributes[key]]] : []
+    )
+  );
 }
 
 export function ownershipAttributes(
@@ -360,8 +383,10 @@ export function declaredProjection(
     const held = new Set(liveEntries(live, key).map((entry) => entry.id));
     out[key] = (value as unknown[]).filter((raw) => {
       const entry = entryOf(key, raw);
-      // An entry built from a secret is recorded as its reference, which no live entry spells.
-      return entry !== undefined && (held.has(entry.id) || entry.id.includes('{{resolve:'));
+      if (entry === undefined) return false;
+      // An entry built from a secret is recorded as its reference or as the redaction mask, which
+      // no live entry spells.
+      return held.has(entry.id) || ['{{resolve:', '***'].some((mark) => entry.id.includes(mark));
     });
   }
   for (const key of BOOLEAN_KEYS) if (properties[key] != null) out[key] = live[key] ?? false;

@@ -1,3 +1,4 @@
+import { DATA_LAKE_SETTINGS_TYPE } from './providers/lakeformation-data-lake-settings/settings-merge.js';
 import type { ResourceProvider } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
 import { CloudControlProvider } from './cloud-control-provider.js';
@@ -188,8 +189,13 @@ export function wouldReturnToSdkProvider(input: ReturnToSdkInput): boolean {
   if (forceCcApi) return false;
   if (desiredProperties === undefined) return false;
   if (previousProperties === undefined) return false;
+  // Cloud Control would write a change to REPLACE over what other stacks added; the SDK provider
+  // refuses it, as CloudFormation does.
+  const recorded = resourceType === DATA_LAKE_SETTINGS_TYPE ? previousProperties : undefined;
   return [desiredProperties, previousProperties].every(
-    (bag) => findActionableSdkUnwired(resourceType, bag, allowedUnsupportedProperties).length === 0
+    (bag) =>
+      findActionableSdkUnwired(resourceType, bag, allowedUnsupportedProperties, recorded).length ===
+      0
   );
 }
 

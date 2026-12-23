@@ -1,6 +1,9 @@
 import type { DataLakeSettings } from '@aws-sdk/client-lakeformation';
 import type { MaskerFn } from '../../masked-retry-logger.js';
+import { getStackRecords } from '../../../deployment/stack-records-scope.js';
+import type { ResourceState } from '../../../types/state.js';
 import { otherSurvivingRecordsOfType, recordSurvivorMovedId } from '../../surviving-holders.js';
+import { namesPrincipal, shownId } from './entry-text.js';
 import {
   BOOLEAN_KEYS,
   DATA_LAKE_SETTINGS_TYPE,
@@ -22,6 +25,11 @@ import {
 
 export function catalogOf(physicalId: string): string {
   return physicalId.split('|')[0]!;
+}
+
+export function idAttributes(physicalId: string): Record<string, string> {
+  const [catalog, unique] = physicalId.split('|');
+  return { CatalogId: catalog!, ...(unique !== undefined && { UniqueId: unique }) };
 }
 
 export function presentIn(live: DataLakeSettings, added: AddedSettings): AddedSettings {
@@ -62,13 +70,23 @@ export function withoutDeclared(
 }
 
 export function declares(properties: Readonly<Record<string, unknown>>, arn: string): boolean {
-  return LIST_KEYS.some((key) => recordedIds(properties, key).has(arn));
+  return LIST_KEYS.some((key) =>
+    [...recordedIds(properties, key)].some((id) => namesPrincipal(id, arn))
+  );
 }
 
-export function deadEntry(owned: AddedSettings, arn: string): AddedSettings {
+/** Every entry of `owned` that names `arn`. */
+export function entriesOf(owned: AddedSettings, arn: string): AddedSettings {
   return Object.fromEntries(
-    LIST_KEYS.filter((key) => owned[key]?.includes(arn)).map((key) => [key, [arn]])
+    LIST_KEYS.flatMap((key) => {
+      const ids = (owned[key] ?? []).filter((id) => namesPrincipal(id, arn));
+      return ids.length > 0 ? [[key, ids]] : [];
+    })
   );
+}
+
+export function isNamed(added: AddedSettings, arn: string): boolean {
+  return Object.keys(entriesOf(added, arn)).length > 0;
 }
 
 export function parametersOf(
@@ -101,6 +119,27 @@ export function writtenScalars(live: DataLakeSettings, { next, scalars }: Plan):
   );
 }
 
+export function turnedOffForeign(owned: AddedSettings, written: WrittenScalars): BooleanKey[] {
+  return BOOLEAN_KEYS.filter((key) => {
+    const write = written.get(key);
+    return (
+      write?.value === false && write.before === true && owned.Booleans?.includes(key) !== true
+    );
+  });
+}
+
+export function ignoredEmptyPermissions(
+  properties: Readonly<Record<string, unknown>>,
+  live: DataLakeSettings
+): ListKey[] {
+  return (['CreateDatabaseDefaultPermissions', 'CreateTableDefaultPermissions'] as const).filter(
+    (key) => {
+      const value = properties[key];
+      return Array.isArray(value) && value.length === 0 && liveEntries(live, key).length > 0;
+    }
+  );
+}
+
 /** What `written` replaced, where the settings still hold the value it wrote. */
 export function priorScalars(
   live: DataLakeSettings,
@@ -122,15 +161,26 @@ export interface HolderShare {
   readonly share: AddedSettings;
 }
 
+/** The records of this stack that stay; with `superseded`, also the copy that replaced this one. */
+function holders(logicalId: string, superseded: boolean): Array<readonly [string, ResourceState]> {
+  const others = otherSurvivingRecordsOfType(DATA_LAKE_SETTINGS_TYPE, logicalId);
+  if (!superseded) return others;
+  const own = [...(getStackRecords()?.survivors() ?? [])].filter(
+    ([name, record]) => name === logicalId && record.resourceType === DATA_LAKE_SETTINGS_TYPE
+  );
+  return [...others, ...own];
+}
+
 /** Splits off what another record of this stack still declares; that record then answers for it. */
 export function splitByHolder(
   added: AddedSettings,
   logicalId: string,
-  physicalId: string
+  physicalId: string,
+  superseded = false
 ): { mine: AddedSettings; shares: HolderShare[] } {
   let mine = added;
   const shares: HolderShare[] = [];
-  for (const [holder, record] of otherSurvivingRecordsOfType(DATA_LAKE_SETTINGS_TYPE, logicalId)) {
+  for (const [holder, record] of holders(logicalId, superseded)) {
     if (catalogOf(record.physicalId) !== catalogOf(physicalId)) continue;
     const share = declaredPart(mine, record.properties);
     if (Object.keys(share).length === 0) continue;
@@ -140,17 +190,59 @@ export function splitByHolder(
   return { mine, shares };
 }
 
+/** The part of `added` that a record this operation deletes as well declares. */
+export function declaredByLeaving(
+  added: AddedSettings,
+  logicalId: string,
+  physicalId: string
+): AddedSettings {
+  const view = getStackRecords();
+  return [...(view?.live() ?? []), ...(view?.removing?.() ?? [])]
+    .filter(
+      ([name, record]) =>
+        name !== logicalId &&
+        record.resourceType === DATA_LAKE_SETTINGS_TYPE &&
+        catalogOf(record.physicalId) === catalogOf(physicalId)
+    )
+    .map(([, record]) => declaredPart(added, record.properties))
+    .reduce(unionAdded, {});
+}
+
+/** `written` without what another record of this stack declares at the value it wrote. */
+export function withoutHeldScalars(
+  written: WrittenScalars,
+  logicalId: string,
+  physicalId: string
+): WrittenScalars {
+  const held = holders(logicalId, false).filter(
+    ([, record]) => catalogOf(record.physicalId) === catalogOf(physicalId)
+  );
+  return new Map(
+    [...written].filter(
+      ([name, { value }]) =>
+        !held.some(([, { properties }]) =>
+          name.startsWith(PARAMETER)
+            ? parametersOf(properties)[name.slice(PARAMETER.length)] === value
+            : declaredBoolean(properties, name as BooleanKey) === value
+        )
+    )
+  );
+}
+
 /** An entry gone from the settings is nobody's, so its next holder must not get it. */
 export function stillIn(live: DataLakeSettings, shares: readonly HolderShare[]): HolderShare[] {
   return shares.map(({ holder, share }) => ({ holder, share: presentIn(live, share) }));
 }
 
-export function handOver(shares: readonly HolderShare[], logicalId: string): void {
+/** The holder's latest write gets it too: a rollback of that write then takes it back. */
+export function handOver(
+  shares: readonly HolderShare[],
+  logicalId: string,
+  superseded = false
+): void {
   for (const { holder, share } of shares) {
     // Read now: another delete of this run may have handed over since the shares were split.
-    const record = otherSurvivingRecordsOfType(DATA_LAKE_SETTINGS_TYPE, logicalId).find(
-      ([name]) => name === holder
-    )?.[1];
+    const record = holders(logicalId, superseded).find(([name]) => name === holder)?.[1];
     if (record === undefined) continue;
     const theirs = readOwnership(record.attributes);
     recordSurvivorMovedId(
@@ -159,6 +251,10 @@ export function handOver(shares: readonly HolderShare[], logicalId: string): voi
       ownershipAttributes({
         all: unionAdded(theirs?.all ?? {}, share),
         untracked: theirs?.untracked ?? [],
+        last: {
+          added: unionAdded(theirs?.last.added ?? {}, share),
+          changed: theirs?.last.changed ?? {},
+        },
       })
     );
   }
@@ -204,6 +300,26 @@ export function scalarsToRestore(
   return out;
 }
 
+/**
+ * The Parameters a reverted update wrote over a value the restored template does not declare, and
+ * that still hold what it wrote. Only names are recorded, so the old value is not known.
+ */
+export function unrestoredParameters(
+  live: DataLakeSettings,
+  properties: Readonly<Record<string, unknown>>,
+  reverted: Readonly<Record<string, unknown>>,
+  changed: Readonly<Record<string, boolean>>
+): string[] {
+  const declared = parametersOf(properties);
+  return Object.entries(parametersOf(reverted)).flatMap(([name, value]) =>
+    Object.hasOwn(changed, `${PARAMETER}${name}`) &&
+    declared[name] === undefined &&
+    live.Parameters?.[name] === value
+      ? [`${PARAMETER}${name}`]
+      : []
+  );
+}
+
 export function stillRestorable(
   names: Readonly<Record<string, boolean>>,
   wanted: Readonly<Record<string, unknown>>
@@ -243,7 +359,7 @@ export function withoutForeign(
 export function withoutSecrets(added: AddedSettings, mask: MaskerFn): AddedSettings {
   return Object.fromEntries(
     Object.entries(added).flatMap(([key, ids]) => {
-      const kept = ids.filter((id) => mask(id) === id);
+      const kept = ids.filter((id) => shownId(id, mask) === id);
       return kept.length > 0 ? [[key, kept]] : [];
     })
   );

@@ -806,6 +806,19 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
     },
   ],
   [
+    'AWS::LakeFormation::DataLakeSettings',
+    {
+      // Only `cdkd import` could record an APPEND resource as cc-api: Cloud Control's create refuses
+      // that mode. A REPLACE one stays there by its value route.
+      mode: 'sdk-coverage' as const,
+      physicalIdForm:
+        'both layers store <CatalogId>|<UniqueId>: that is the Cloud Control primary identifier ' +
+        'and what LakeFormationDataLakeSettingsProvider.create records',
+      issue: 'https://github.com/go-to-k/cdkd/issues/8998',
+      integFixture: 'lakeformation-data-lake-settings',
+    },
+  ],
+  [
     'AWS::SSM::Document', // Keep the 'AWS::SSM::Document' key as a literal in this map: generators read it as text.
     SSM_DOCUMENT_ENTRY,
   ],

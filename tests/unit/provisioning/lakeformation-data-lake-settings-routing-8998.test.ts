@@ -1,4 +1,10 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import {
+  isFreshRoleRefusalError,
+  isIamPropagationError,
+  isRetryableTransientError,
+} from '../../../src/deployment/retryable-errors.js';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import * as classes from '../../../src/provisioning/provider-classes.js';
 import { registerAllProviders } from '../../../src/provisioning/register-providers.js';
@@ -22,6 +28,8 @@ describe('AWS::LakeFormation::DataLakeSettings routing (#8998)', () => {
     ['REPLACE recorded on Cloud Control', REPLACE, REPLACE, 'cc-api', 'cc-api'],
     ['REPLACE to APPEND stays where the record is', {}, REPLACE, 'cc-api', 'cc-api'],
     ['APPEND to REPLACE stays on the provider that refuses it', REPLACE, {}, 'sdk', 'sdk'],
+    ['an imported APPEND record returns from Cloud Control', {}, { Admins: [] }, 'cc-api', 'sdk'],
+    ['an imported APPEND record to REPLACE goes where it is refused', REPLACE, { Admins: [] }, 'cc-api', 'sdk'],
     ['the same with only Parameters', REPLACE, { Parameters: { A: 'b' } }, 'sdk', 'sdk'],
     ['REPLACE where the logical id was another type', REPLACE, { RoleName: 'r' }, undefined, 'cc-api'],
   ] as const)('%s', (_name, properties, previousProperties, provisionedBy, expected) => {
@@ -74,6 +82,55 @@ describe('AWS::LakeFormation::DataLakeSettings routing (#8998)', () => {
     expect(await get('UniqueId')).toBe('main');
     const read = await get('cdkd:AddedSettings').catch((error: Error) => error.message);
     expect(String(read)).not.toContain('Admins');
+  });
+
+  it('another type keeps an attribute whose name starts with cdkd:', async () => {
+    const attributes = { 'cdkd:x': 'v', 'cdkd:AddedSettings': 'w' };
+    const custom = {
+      physicalId: 'p',
+      resourceType: 'Custom::Thing',
+      properties: {},
+      attributes,
+      dependencies: [],
+    };
+    const context = {
+      template: { Resources: { R: { Type: 'Custom::Thing', Properties: {} } } },
+      resources: { R: custom },
+    } as never;
+    const none = { getProviderFor: () => ({ provider: {} }) } as never;
+    // A custom resource's Data is never spliced, so another type stands in for the orphan.
+    const other = { ...custom, resourceType: 'AWS::SSM::Parameter' };
+    const fetcher = new AttributeFetcher({ R: other } as never, none, { force: true });
+    for (const [name, value] of Object.entries(attributes)) {
+      expect(
+        await new IntrinsicFunctionResolver().resolve({ 'Fn::GetAtt': ['R', name] }, context)
+      ).toBe(value);
+      expect(await fetcher.getAtt('R', name)).toMatchObject({ ok: true, value });
+    }
+  });
+
+  it('Cloud Control hands the delete of an APPEND record over, and keeps a REPLACE one', async () => {
+    const cloudControl = new CloudControlProvider();
+    vi.spyOn(cloudControl, 'assertRecordedRegionAgainstClient').mockResolvedValue(undefined as never);
+    vi.spyOn(cloudControl, 'confirmDeleteTargetIdentity').mockResolvedValue(undefined);
+    const own = vi
+      .spyOn(classes.LakeFormationDataLakeSettingsProvider.prototype, 'delete')
+      .mockResolvedValue(undefined);
+    const remove = (properties: Record<string, unknown>) =>
+      cloudControl.delete('R', '1|main', TYPE, properties, { deletionPolicy: 'Delete' });
+    await remove({ Admins: [] });
+    expect(own).toHaveBeenCalledTimes(1);
+    await remove(REPLACE).catch(() => undefined);
+    expect(own).toHaveBeenCalledTimes(1);
+    own.mockRestore();
+  });
+
+  it('retries a role Lake Formation cannot see yet, but replays no custom resource for it', () => {
+    const text = 'Invalid principal, arn: arn:aws:iam::123456789012:role/new';
+    expect(isRetryableTransientError(new Error(text), text)).toBe(true);
+    expect(isFreshRoleRefusalError(text)).toBe(true);
+    expect(isIamPropagationError(text)).toBe(false);
+    expect(isRetryableTransientError(new Error('x'), 'Invalid principal, arn is malformed')).toBe(false);
   });
 
   it('state orphan --force does not splice the ownership record into another resource', async () => {

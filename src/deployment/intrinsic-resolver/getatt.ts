@@ -54,6 +54,7 @@ import {
   refuseRejectedGetAtt,
   refuseUnexposedRecordedIdentity,
 } from './getatt-refusals.js';
+import { isOwnershipKey } from '../../provisioning/providers/lakeformation-data-lake-settings/settings-merge.js';
 import { reresolveCrossStackValue } from './cross-stack.js';
 import { recordProducerCredentialNeedles } from './cross-stack/producer-credentials.js';
 import { mayCarryUnjudgedCredential } from '../../provisioning/nested-output-credentials.js';
@@ -160,9 +161,8 @@ export async function resolveGetAtt(
     context
   );
 
-  // `cdkd:` keys are cdkd's own records, not attributes of the resource.
   const skipCachedAttribute =
-    attributeName.startsWith('cdkd:') ||
+    isOwnershipKey(resource.resourceType, attributeName) ||
     isAlwaysLiveAttribute(resource.resourceType, attributeName);
 
   if (!skipCachedAttribute && resource.attributes !== undefined) {

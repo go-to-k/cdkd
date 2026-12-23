@@ -36,6 +36,7 @@ import {
 import {
   deployStackRecordsView,
   destroyStackRecordsView,
+  replayStackRecordsView,
   withStackRecords,
 } from '../../../src/deployment/stack-records-scope.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -86,7 +87,6 @@ beforeEach(() => {
     AllowExternalDataFiltering: false,
     ExternalDataFilteringAllowList: [],
     AuthorizedSessionTagValueList: [],
-    AFieldNewerThanCdkd: 'keep me',
   };
   missing = new Set();
   afterPut = undefined;
@@ -196,7 +196,7 @@ function denyReadAfterPut(n = 1, lost?: Error): void {
 }
 
 describe('create', () => {
-  it('adds the declared entries and sends every other setting back as read', async () => {
+  it('adds the declared entries and sends every other setting the SDK reads back', async () => {
     const before = structuredClone(live);
     const record = await created({ Admins: who('a') });
     expect(live).toEqual({ ...before, DataLakeAdmins: who('human', 'a') });
@@ -1299,5 +1299,231 @@ describe('drift, attributes and import', () => {
     } as never);
     expect(result!.physicalId).toMatch(id);
     expect(result!.attributes).not.toHaveProperty([ADDED_SETTINGS_KEY]);
+  });
+});
+
+/** What a deploy's records look like to the providers it runs. */
+const inDeploy = <T>(records: Record<string, ResourceState>, run: () => Promise<T>, deleting: string[] = []) =>
+  withStackRecords(
+    deployStackRecordsView(records, records, new Set(deleting), () => false, undefined, () => true),
+    run
+  );
+const grant = (name: string, ...permissions: string[]) => ({
+  Principal: { DataLakePrincipalIdentifier: role(name) },
+  Permissions: permissions,
+});
+
+describe('reverting an update that was refused before any write', () => {
+  it.each([true, 'marks-lost'])('settles a refused mode change (%s)', async (previousIsAttempted) => {
+    const record = await created({ Admins: who('a') });
+    const attempted = { Admins: who('a'), MutationType: 'REPLACE' };
+    await expect(updated(record, attempted)).rejects.toThrow(/MutationType cannot change/);
+    const writes = puts.length;
+    const back = await updated({ ...record, properties: attempted }, record.properties, {
+      replayingState: true,
+      previousIsAttempted,
+    });
+    expect(puts).toHaveLength(writes);
+    expect(back.physicalId).toBe(record.physicalId);
+    expect(back.attributes).toEqual(record.attributes);
+  });
+
+  it('restores a boolean that an imported record had under a UUID id', async () => {
+    live = { ...live, AllowFullTableExternalDataAccess: true };
+    const before = recordOf(
+      { Admins: who('human'), AllowFullTableExternalDataAccess: true },
+      { physicalId: `${ACCOUNT}|11111111-2222-4333-8444-555555555555` }
+    );
+    const after = await updated(before, { Admins: who('human') });
+    await rolledBack(after, before);
+    expect(live['AllowFullTableExternalDataAccess']).toBe(true);
+    await expect(updated(after, before.properties)).rejects.toThrow(/cannot be added/);
+  });
+});
+
+describe('a principal named only in default permissions', () => {
+  it('is the template\'s own, so a role IAM just created is retried', async () => {
+    missing.add(role('new'));
+    const error = await created({ CreateTableDefaultPermissions: [grant('new', 'SELECT')] }).catch(
+      (e: Error) => e
+    );
+    expect(isRetryableTransientError(error, retryClassificationText(error))).toBe(true);
+  });
+
+  it('is cdkd\'s own entry to drop once IAM lost the role, but not a longer name', async () => {
+    const first = { CreateTableDefaultPermissions: [grant('gone', 'SELECT', 'ALTER'), grant('gone-2', 'SELECT')] };
+    const record = await updated(await created(first), { Admins: who('a') });
+    missing.add(role('gone'));
+    const next = await updated(record, { Admins: who('a', 'b') });
+    expect(live['CreateTableDefaultPermissions']).toEqual([...IAP, grant('gone-2', 'SELECT')]);
+    expect(ownership(next).all['CreateTableDefaultPermissions']).toEqual([`${role('gone-2')}: SELECT`]);
+    expect(warned()).toContain(`removing ${role('gone')}`);
+  });
+});
+
+describe('a Parameter cdkd cannot put back', () => {
+  it('a rollback names the one the reverted deploy wrote over, without a value', async () => {
+    const record = await created({ Admins: who('a') });
+    const after = await updated(record, { ...record.properties, Parameters: { CROSS_ACCOUNT_VERSION: '5' } });
+    mockWarn.mockReset();
+    await rolledBack(after, record);
+    const line = mockWarn.mock.calls.map(String).find((text) => text.includes('the reverted deploy changed'));
+    expect(line).toContain('Parameters.CROSS_ACCOUNT_VERSION');
+    expect(line).not.toMatch(/[45]/);
+  });
+
+  it('a rollback says nothing about one the deploy found at that value', async () => {
+    const record = await created({ Admins: who('a') });
+    const after = await updated(record, { ...record.properties, Parameters: { CROSS_ACCOUNT_VERSION: '4' } });
+    await rolledBack(after, record);
+    expect(warned()).not.toContain('the reverted deploy changed');
+  });
+
+  it('a failed write names the new one it leaves', async () => {
+    denyReadAfterPut();
+    await expect(created({ Admins: who('a'), Parameters: { NEW_NAME: 'hush' } })).rejects.toThrow();
+    expect(admins()).toEqual(['human']);
+    expect(warned()).toContain('a failed write set Parameters.NEW_NAME');
+    expect(warned()).not.toContain('hush');
+  });
+});
+
+describe('secrets in messages and records', () => {
+  // As the real masker: a short secret is replaced only where it is the whole value.
+  const maskSecrets = (text: string) => (text === 'abc' ? '***' : text);
+  const secret = { DataLakePrincipalIdentifier: 'abc' };
+
+  it('masks a short secret in every list of entries', async () => {
+    live = { ...live, DataLakeAdmins: [...who('human'), secret], TrustedResourceOwners: ['abc'] };
+    const properties = { Admins: [secret], TrustedResourceOwners: ['abc'] };
+    const run = { maskSecrets } as never;
+    const made = await provider().create('S', TYPE, properties, run);
+    await provider().update('S', made.physicalId, TYPE, {}, properties, {
+      maskSecrets,
+      recordedAttributes: made.attributes,
+    } as never);
+    await provider().delete('S', made.physicalId, TYPE, properties, {
+      maskSecrets,
+      recordedAttributes: made.attributes,
+    } as never);
+    live = { ...live, DataLakeAdmins: [] };
+    await provider().update('S', made.physicalId, TYPE, properties, properties, {
+      maskSecrets,
+      replayingState: true,
+    } as never);
+    expect(mockWarn.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(warned()).not.toContain('abc');
+    expect(warned()).toContain('***');
+  });
+
+  it('neither records nor prints a permission entry built from a short secret', async () => {
+    const properties = { CreateTableDefaultPermissions: [{ Principal: secret, Permissions: ['ALL'] }] };
+    const made = await provider().create('S', TYPE, properties, { maskSecrets } as never);
+    expect(JSON.stringify(made.attributes)).not.toContain('abc');
+    expect(warned()).toContain('built from a secret');
+  });
+
+  it('an entry recorded as the redaction mask is no drift', async () => {
+    const properties = { Admins: [{ DataLakePrincipalIdentifier: '***' }, ...who('human')] };
+    expect(await provider().readCurrentState(`${ACCOUNT}|main`, 'S', TYPE, properties)).toEqual(properties);
+  });
+});
+
+describe('entries that several copies or resources declare', () => {
+  it('a whole destroy takes out an administrator that had moved to a sibling, in either order', async () => {
+    for (const order of [['A', 'B'], ['B', 'A']] as const) {
+      const a = await created({ Admins: who('x') }, 'A');
+      const b = await created({ Admins: who('x') }, 'B');
+      const records: Record<string, ResourceState> = { A: await updated(a, { Admins: who('y') }), B: b };
+      await withStackRecords(destroyStackRecordsView(records), async () => {
+        for (const id of order) await destroyed(records[id]!, id);
+      });
+      expect(admins(), order.join()).toEqual(['human']);
+    }
+  });
+
+  it('a deploy that removes both takes it out too', async () => {
+    const b = await created({ Admins: who('x') }, 'B');
+    const a = { ...b, properties: { Admins: who('y') } };
+    const records = { A: a, B: { ...b, attributes: {} } };
+    await inDeploy(records, () => destroyed(a, 'A'), ['A', 'B']);
+    expect(admins()).toEqual(['human']);
+  });
+
+  it('a destroy that retains the sibling leaves it', async () => {
+    const made = await created({ Admins: who('x') }, 'A');
+    const a = { ...made, properties: { Admins: who('y') } };
+    const b = { ...made, attributes: {}, deletionPolicy: 'Retain' } as ResourceState;
+    await withStackRecords(destroyStackRecordsView({ A: a, B: b }), () => destroyed(a, 'A'));
+    expect(admins()).toEqual(['human', 'x']);
+  });
+
+  it.each([
+    [['B', 'A']],
+    [['A', 'B']],
+  ])('two updates newly declared it; the rollback in order %s takes it out', async (order) => {
+    const before = { A: await created({ Admins: who('a') }, 'A'), B: await created({ Admins: who('b') }, 'B') };
+    const records: Record<string, ResourceState> = { ...before };
+    const forward = { A: { Admins: who('a', 'x') }, B: { Admins: who('b', 'x') } };
+    const run = async (id: 'A' | 'B', to: Settings, context: Settings = {}) => {
+      const from = records[id]!;
+      const result = await inDeploy(records, () =>
+        provider().update(id, from.physicalId, TYPE, to, from.properties, {
+          recordedAttributes: from.attributes,
+          ...context,
+        } as never)
+      );
+      records[id] = { ...from, properties: to, attributes: { ...from.attributes, ...result.attributes } };
+    };
+    await run('A', forward.A);
+    await run('B', forward.B);
+    expect(admins()).toEqual(['human', 'a', 'b', 'x']);
+    for (const id of order as Array<'A' | 'B'>) {
+      await run(id, before[id].properties, { replayingState: true });
+    }
+    expect(admins()).toEqual(['human', 'a', 'b']);
+  });
+
+  it('deleting the copy a rollback replaced keeps what the restored copy declares', async () => {
+    const superseded = await created({ Admins: who('x', 'only-new') });
+    const restored = await created({ Admins: who('x') });
+    const records = { S: restored };
+    await withStackRecords(replayStackRecordsView(records), () =>
+      provider().delete('S', superseded.physicalId, TYPE, superseded.properties, {
+        recordedAttributes: superseded.attributes,
+        supersededCopy: true,
+      } as never)
+    );
+    expect(admins()).toEqual(['human', 'x']);
+    expect(ownership(records.S).all).toEqual({ Admins: [role('x')] });
+  });
+
+  it('the undo of a failed write leaves what a finished sibling declares, and hands it over', async () => {
+    const declared = {
+      Admins: who('x'),
+      AllowFullTableExternalDataAccess: true,
+      Parameters: { CROSS_ACCOUNT_VERSION: '5' },
+    };
+    const records: Record<string, ResourceState> = {};
+    denyReadAfterPut();
+    // The sibling finds the entry between this write and the read that fails.
+    afterPut = () => {
+      afterPut = undefined;
+      records['Two'] = recordOf(declared, { physicalId: `${ACCOUNT}|main` });
+    };
+    await expect(
+      inDeploy(records, () =>
+        provider().create('One', TYPE, { ...declared, Admins: who('x', 'mine') })
+      )
+    ).rejects.toThrow();
+    expect(admins()).toEqual(['human', 'x']);
+    expect(live).toMatchObject({
+      AllowFullTableExternalDataAccess: true,
+      Parameters: { CROSS_ACCOUNT_VERSION: '5' },
+    });
+    expect(ownership(records['Two']!).all).toEqual({
+      Admins: [role('x')],
+      Booleans: ['AllowFullTableExternalDataAccess'],
+    });
   });
 });
