@@ -35,6 +35,11 @@ export async function verifyAssetStorageExists(
     ...clientOpts,
   });
   try {
+    // Beside the bucket check, not after it; the bucket's refusal still wins.
+    const repository = ecrClient.send(
+      new DescribeRepositoriesCommand({ repositoryNames: [marker.containerRepo] })
+    );
+    repository.catch(() => undefined);
     try {
       await s3Client.send(
         new HeadBucketCommand({ Bucket: marker.assetBucket, ExpectedBucketOwner: accountId })
@@ -70,9 +75,7 @@ export async function verifyAssetStorageExists(
     }
 
     try {
-      await ecrClient.send(
-        new DescribeRepositoriesCommand({ repositoryNames: [marker.containerRepo] })
-      );
+      await repository;
     } catch (error) {
       const err = error as { name?: string };
       if (err.name === 'RepositoryNotFoundException') {

@@ -10,6 +10,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { withPasteableAwsProfile } from '../../utils/pasteable-aws-profile.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { AccountIdUnavailableError } from '../../utils/error-handler.js';
+import { knownAccountIdOf } from '../../utils/expected-bucket-owner.js';
 import { clearRecoverableMaskedOutputs } from '../secret-redaction.js';
 import {
   ambientCredentialConfig,
@@ -271,6 +272,13 @@ export async function resolveAccountIdentity(identityKey: string): Promise<Cache
   const logger = getLogger().child('IntrinsicFunctionResolver');
   const awsClients = getAwsClients();
   const stsClient = awsClients.sts;
+
+  const known = await knownAccountIdOf(stsClient);
+  if (known !== undefined) {
+    const resolved: CachedAccountIdentity = { accountId: known };
+    if (stillCurrent()) cachedAccountIdentities.set(identityKey, resolved);
+    return resolved;
+  }
 
   let reason: string;
   try {

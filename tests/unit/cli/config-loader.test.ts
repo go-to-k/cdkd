@@ -500,6 +500,45 @@ describe('config-loader', () => {
       expect(result).toBe('cdkd-state-123456789012');
     });
 
+    it.each([
+      ['a 200', () => Promise.resolve({ BucketRegion: 'us-east-1' }), 'us-east-1'],
+      [
+        'a cross-region 301',
+        () =>
+          Promise.reject(
+            Object.assign(new Error('Unknown'), {
+              $metadata: { httpStatusCode: 301 },
+              $response: { headers: { 'x-amz-bucket-region': 'ap-northeast-1' } },
+            })
+          ),
+        'ap-northeast-1',
+      ],
+    ])('keeps the bucket region %s names, so nothing asks for it again (issue #9026)', async (_n, head, region) => {
+      const { clearBucketRegionCache, resolveBucketRegion } = await import(
+        '../../../src/utils/aws-region-resolver.js'
+      );
+      clearBucketRegionCache();
+      s3SendMock.mockImplementation((cmd: { input: { Bucket: string } }) =>
+        cmd.input.Bucket === 'cdkd-state-123456789012'
+          ? head()
+          : Promise.reject(
+              Object.assign(new Error('NotFound'), {
+                name: 'NotFound',
+                $metadata: { httpStatusCode: 404 },
+              })
+            )
+      );
+      const { resolveStateBucketWithDefault: fn } = await import(
+        '../../../src/cli/config-loader.js'
+      );
+      const bucket = await fn(undefined, 'us-east-1');
+      const calls = s3SendMock.mock.calls.length;
+
+      expect(await resolveBucketRegion(bucket)).toBe(region);
+      expect(s3SendMock).toHaveBeenCalledTimes(calls);
+      clearBucketRegionCache();
+    });
+
     it('falls back to legacy name when new returns NoSuchBucket', async () => {
       planS3({ newHead: '404', legacyHead: 'ok' });
       const { resolveStateBucketWithDefault: fn } = await import(
