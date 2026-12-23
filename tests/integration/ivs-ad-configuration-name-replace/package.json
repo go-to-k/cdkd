@@ -1,0 +1,10 @@
+{
+  "name": "cdkd-integ-ivs-ad-configuration-name-replace",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd fixture: removing or emptying an IVS ad configuration's Name replaces it (go-to-k/cdkd#9004)",
+  "scripts": { "build": "tsc", "watch": "tsc -w" },
+  "devDependencies": { "@types/node": "^20.0.0", "typescript": "^5.0.0" },
+  "dependencies": { "aws-cdk-lib": "^2.260.0", "constructs": "^10.0.0" },
+  "type": "module"
+}

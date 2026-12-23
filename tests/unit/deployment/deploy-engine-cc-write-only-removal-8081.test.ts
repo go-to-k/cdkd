@@ -948,7 +948,7 @@ describe("cdkd diff's preview blocks on the same rows (#8081)", () => {
     );
     expect(blocking).toHaveLength(1);
     expect(blocking[0]).toContain(`R (${TABLE}): ReplicaSpecifications is removed from the template`);
-    expect(blocking[0]).toContain('cdkd deploy refuses this removal before any AWS call.');
+    expect(blocking[0]).toContain('cdkd deploy refuses this removal before any AWS call that changes a resource.');
     expect(route).toHaveBeenCalledWith(
       expect.objectContaining({ resourceType: TABLE, provisionedBy: 'cc-api' })
     );

@@ -130,7 +130,7 @@ export function refuseNestedRename(args: {
   mask: MaskerFn;
 }): void {
   const { desiredName: raw, recordedName, mask } = args;
-  if (raw == null) return;
+  if (raw == null || raw === '') return;
   const comparable =
     typeof raw === 'string' || (typeof raw === 'number' && Number.isSafeInteger(raw));
   if (!comparable) {

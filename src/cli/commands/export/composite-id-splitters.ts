@@ -31,6 +31,11 @@ export type CompositeIdSplitter = (
 ) => CompositeIdResult;
 
 export const COMPOSITE_ID_SPLITTERS: Record<string, CompositeIdSplitter> = {
+  // CloudFormation imports the settings of a Region only as `main`, whichever id created them.
+  'AWS::LakeFormation::DataLakeSettings': (id) => ({
+    resourceIdentifier: { CatalogId: id.split('|')[0]!, UniqueId: 'main' },
+    propertiesOverlay: {},
+  }),
   'AWS::ApiGateway::Method': (id) => {
     const parts = id.split('|');
     if (parts.length !== 3) {

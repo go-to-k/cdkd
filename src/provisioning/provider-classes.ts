@@ -46,6 +46,7 @@ export { ConnectInstanceProvider } from './providers/connect-instance-provider.j
 export { GameLiftGameServerGroupProvider } from './providers/gamelift-game-server-group-provider.js';
 export { EC2Provider } from './providers/ec2-provider.js';
 export { EC2VPCEndpointProvider } from './providers/ec2-vpc-endpoint-provider.js';
+export { LakeFormationDataLakeSettingsProvider } from './providers/lakeformation-data-lake-settings-provider.js';
 export { EC2TransitGatewayMeteringPolicyProvider } from './providers/ec2-transit-gateway-metering-policy-provider.js';
 export { ApiGatewayProvider } from './providers/apigateway-provider.js';
 export { ApiGatewayV2Provider } from './providers/apigatewayv2-provider.js';

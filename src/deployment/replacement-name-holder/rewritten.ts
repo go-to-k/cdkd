@@ -4,6 +4,8 @@ import { alternateNamePropertiesFor } from '../../provisioning/resource-name.js'
 import {
   applyDefaultNameForFallback,
   explicitNamePropertyFor,
+  fallbackNamePathFor,
+  lacksNestedName,
   fallbackNamePropertyFor,
   generateResourceNameWithFallback,
   getCurrentSkipPrefix,
@@ -14,10 +16,16 @@ import { withDerivedNameMasks } from '../../provisioning/masked-retry-logger.js'
 import {
   ownEntry,
   SENT_NAME_REWRITTEN,
+  ASCII_CASE_INSENSITIVE_NAME_TYPES,
   CASE_INSENSITIVE_NAME_TYPES,
   GENERATED_NAME_VERBATIM,
 } from './name-keys.js';
-import { valueAt, holderIdNames, DERIVED_GENERATED_NAMES } from './holder-probe.js';
+import {
+  valueAt,
+  holderIdNames,
+  nestedNameIdNames,
+  DERIVED_GENERATED_NAMES,
+} from './holder-probe.js';
 import { type ReplacementNameChange, replacementCreateAdoptsName } from './deploy-name.js';
 
 export type ReplayPrefixChoice =
@@ -138,6 +146,23 @@ export function replacementSentNameMoves(input: {
   };
 }
 
+/** Both routes send the generated name of a type named inside a block verbatim. */
+function generatedNestedName(
+  resourceType: string,
+  createdVia: ProvisionedBy | undefined,
+  desired: Record<string, unknown> | undefined,
+  logicalId: string
+): { property: string; name: string } | undefined {
+  const path = fallbackNamePathFor(resourceType);
+  const bag = desired ?? {};
+  if (path === undefined || !lacksNestedName(resourceType, bag)) return undefined;
+  const name =
+    createdVia === 'cc-api'
+      ? valueAt(applyDefaultNameForFallback(logicalId, resourceType, bag, 'omit'), path)
+      : ownEntry(DERIVED_GENERATED_NAMES, resourceType)?.derive(logicalId);
+  return name === undefined ? undefined : { property: path.join('.'), name };
+}
+
 function generatedReplacementName(
   resourceType: string,
   createdVia: ProvisionedBy | undefined,
@@ -149,6 +174,8 @@ function generatedReplacementName(
     return value !== undefined && value !== null && value !== '';
   };
   if (alternateNamePropertiesFor(resourceType).some(declared)) return undefined;
+  const nested = generatedNestedName(resourceType, createdVia, desired, logicalId);
+  if (nested !== undefined) return nested;
   const fallbackProperty = fallbackNamePropertyFor(resourceType);
   if (createdVia === 'cc-api' || GENERATED_NAME_VERBATIM.has(resourceType)) {
     if (fallbackProperty === undefined || declared(fallbackProperty)) return undefined;
@@ -177,13 +204,17 @@ function generatedReplacementName(
 export function replacementGeneratedNameMoves(input: {
   oldResourceType: string;
   newResourceType: string;
+  /** The route that made the old resource: it decides how its id is spelled. */
+  oldVia?: ProvisionedBy | undefined;
   createdVia: ProvisionedBy | undefined;
   desiredProperties: Record<string, unknown> | undefined;
   physicalId: string;
   logicalId: string;
 }): ReplacementNameChange | undefined {
-  if (getCurrentStackInstanceId() === undefined) return undefined;
   if (input.oldResourceType !== input.newResourceType) return undefined;
+  // Without an instance id the name never moves, except from an import under another nested name.
+  const nested = (fallbackNamePathFor(input.newResourceType)?.length ?? 0) > 1;
+  if (getCurrentStackInstanceId() === undefined && !nested) return undefined;
   const generated = generatedReplacementName(
     input.newResourceType,
     input.createdVia,
@@ -193,8 +224,27 @@ export function replacementGeneratedNameMoves(input: {
   if (generated === undefined || generated.name === '') return undefined;
   const fold = CASE_INSENSITIVE_NAME_TYPES.has(input.newResourceType)
     ? (value: string): string => value.toLowerCase()
-    : (value: string): string => value;
-  if (input.physicalId === '' || holderIdNames(fold(input.physicalId), fold(generated.name))) {
+    : // Glue folds a database name too.
+      ASCII_CASE_INSENSITIVE_NAME_TYPES.has(input.newResourceType) ||
+        input.newResourceType === 'AWS::Glue::Database'
+      ? (value: string): string => value.replace(/[A-Z]/g, (c) => c.toLowerCase())
+      : (value: string): string => value;
+  const byId = nestedNameIdNames(
+    input.newResourceType,
+    input.physicalId,
+    generated.name,
+    input.desiredProperties,
+    input.oldVia,
+    fold
+  );
+  // The name may be the same one, so keep the order that always works.
+  if (byId === 'unknown' && getCurrentStackInstanceId() === undefined) return undefined;
+  if (
+    input.physicalId === '' ||
+    (byId === undefined
+      ? holderIdNames(fold(input.physicalId), fold(generated.name))
+      : byId === true)
+  ) {
     return undefined;
   }
   return {

@@ -36,6 +36,7 @@ import {
   awaitDeferredResource,
   awaitUpstreamReadiness,
   deferReadiness,
+  deployStopCause,
   withDeferredReadinessScope,
 } from '../../../src/provisioning/deferred-readiness.js';
 import {
@@ -170,6 +171,56 @@ describe('a nested stack child custom resource also waits for its parent row ups
         })
     );
     expect(parentUpstream).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a provider asks its own row why the deploy stopped (#9005)', () => {
+  const stopSeen = async (stopped: object, parent?: 'sibling-failure'): Promise<unknown[]> => {
+    const seen: unknown[] = [];
+    mocks.provisionResource.mockImplementation(async () => {
+      seen.push(deployStopCause('Nat', TYPE), deployStopCause('Other', TYPE));
+    });
+    const run = runFor(readiness());
+    Object.assign(run.engine, stopped);
+    const provision = () =>
+      provisionCreateUpdateNode(run, new DagExecutor(), () => undefined, { id: 'Nat', data: change });
+    await (parent === undefined
+      ? provision()
+      : withDeferredReadinessScope(
+          {
+            logicalId: 'ChildStack',
+            resourceType: 'AWS::CloudFormation::Stack',
+            deferred: new Map(),
+            awaitUpstreamReadiness: async () => undefined,
+            awaitUpstreamReadinessRaw: async () => undefined,
+            awaitDeferredResource: () => undefined,
+            stoppedBy: () => parent,
+          },
+          provision
+        ));
+    return seen;
+  };
+
+  it('answers from its own engine, not the parent stack, and only for that row', async () => {
+    expect(await stopSeen({})).toEqual([undefined, undefined]);
+    expect(await stopSeen({ interrupted: true, interruptCause: 'sibling-failure' })).toEqual([
+      'sibling-failure',
+      undefined,
+    ]);
+    expect(await stopSeen({ interrupted: true })).toEqual(['user', undefined]);
+    expect(await stopSeen({}, 'sibling-failure')).toEqual([undefined, undefined]);
+  });
+
+  it('a re-create whose old resource is already deleted stops only for the user', async () => {
+    const replacementRun = new Proxy(
+      {},
+      {
+        get: (_, key) => (key === 'oldDeletedBeforeCreate' ? new Set(['Nat']) : new Map()),
+      }
+    );
+    const failed = { interrupted: true, interruptCause: 'sibling-failure', replacementRun };
+    expect(await stopSeen(failed)).toEqual([undefined, undefined]);
+    expect(await stopSeen({ ...failed, userInterrupted: true })).toEqual(['user', undefined]);
   });
 });
 

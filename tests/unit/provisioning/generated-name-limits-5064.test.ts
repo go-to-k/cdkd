@@ -74,6 +74,10 @@ describe('generated names fit their name property (#5064)', () => {
       ? { LocationName: ZONE }
       : type === 'AWS::Glue::Connection'
         ? { ConnectionInput: { ConnectionType: 'JDBC' } }
+        : type === 'AWS::Glue::Database'
+          ? { DatabaseInput: {} }
+        : type === 'AWS::Glue::Table'
+          ? { TableInput: {} }
         : type === 'AWS::Budgets::Budget'
           ? { Budget: { BudgetType: 'COST' } }
           : {};
@@ -107,6 +111,9 @@ describe('generated names fit their name property (#5064)', () => {
     'AWS::SSM::Document',
     // go-to-k/cdkd#7366: the SDK provider refused it; the handler named it.
     'AWS::Glue::Workflow',
+    // go-to-k/cdkd#9017: the same, for a Glue database and table.
+    'AWS::Glue::Database',
+    'AWS::Glue::Table',
     'AWS::ApiGateway::Stage',
     // CodeBuild's legacy Cloud Control fill is its rule's name, not the bare id.
     ...BARE_LOGICAL_ID.filter((t) => t !== 'AWS::CodeBuild::Project'),

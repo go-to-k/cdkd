@@ -52,6 +52,14 @@ const SG_MAX_RULES: UnsetRevertVerdict = { ...M_9015, verdict: 'reset-by-operati
 
 const M_8878 = { measuredOn: '2026-12-22', evidence: '#8878' } as const;
 
+const DATA_LAKE_SHARED: UnsetRevertVerdict = {
+  measuredOn: '2026-12-23',
+  evidence: '#8998',
+  verdict: 'irreversible',
+  reason:
+    'the data lake settings of a Region are shared, and MutationType APPEND only adds, so a value this resource does not declare may belong to another stack and stays',
+};
+
 const M_8448 = { measuredOn: '2026-12-17', evidence: '#8448' } as const;
 const FIREHOSE_OPENSEARCH_SWITCH: UnsetRevertVerdict = {
   ...M_8448,
@@ -211,6 +219,21 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     ['AWS::EC2::RouteTable', { Tags: BY_OPERATION_8283 }],
     ['AWS::EC2::NetworkAcl', { Tags: BY_OPERATION_8283 }],
     ['AWS::EC2::EIP', { Tags: BY_OPERATION_8283 }],
+    [
+      'AWS::LakeFormation::DataLakeSettings',
+      {
+        Admins: DATA_LAKE_SHARED,
+        AllowExternalDataFiltering: DATA_LAKE_SHARED,
+        AllowFullTableExternalDataAccess: DATA_LAKE_SHARED,
+        AuthorizedSessionTagValueList: DATA_LAKE_SHARED,
+        CreateDatabaseDefaultPermissions: DATA_LAKE_SHARED,
+        CreateTableDefaultPermissions: DATA_LAKE_SHARED,
+        ExternalDataFilteringAllowList: DATA_LAKE_SHARED,
+        Parameters: DATA_LAKE_SHARED,
+        ReadOnlyAdmins: DATA_LAKE_SHARED,
+        TrustedResourceOwners: DATA_LAKE_SHARED,
+      },
+    ],
     [
       'AWS::EC2::TransitGatewayMeteringPolicy',
       {

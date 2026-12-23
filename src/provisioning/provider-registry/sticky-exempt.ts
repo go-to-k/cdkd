@@ -442,7 +442,8 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare database name: the schema primaryIdentifier is ' +
-        'DatabaseName and the Glue provider records DatabaseInput.Name, else DatabaseName',
+        'DatabaseName and the Glue provider records DatabaseInput.Name, else DatabaseName, ' +
+        'else the name it generated',
       issue: 'https://github.com/go-to-k/cdkd/issues/6454',
       integFixture: 'cc-to-sdk-reroute-common-types-3',
     },
@@ -803,6 +804,19 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
         'records the CreateTransitGatewayMeteringPolicy id',
       issue: 'https://github.com/go-to-k/cdkd/issues/8878',
       integFixture: 'ec2-transit-gateway-metering-policy',
+    },
+  ],
+  [
+    'AWS::LakeFormation::DataLakeSettings',
+    {
+      // Only `cdkd import` could record an APPEND resource as cc-api: Cloud Control's create refuses
+      // that mode. A REPLACE one stays there by its value route.
+      mode: 'sdk-coverage' as const,
+      physicalIdForm:
+        'both layers store <CatalogId>|<UniqueId>: that is the Cloud Control primary identifier ' +
+        'and what LakeFormationDataLakeSettingsProvider.create records',
+      issue: 'https://github.com/go-to-k/cdkd/issues/8998',
+      integFixture: 'lakeformation-data-lake-settings',
     },
   ],
   [

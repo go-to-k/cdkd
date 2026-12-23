@@ -202,6 +202,20 @@ describe('cdkd import records AWS value for a property the template changes (#82
     expect(immutable.log.text()).toContain('Config (applying it would replace the resource)');
   });
 
+  it('an empty Glue connection name does not hide a difference beside it (#9017)', async () => {
+    createOnly.paths = [['ConnectionInput', 'Name']];
+    const { state } = await capture({
+      resources: {
+        Conn: record(
+          { ConnectionInput: { Name: '', Description: 't' } },
+          { resourceType: 'AWS::Glue::Connection' }
+        ),
+      },
+      read: () => ({ ConnectionInput: { Name: 'live-name', Description: 'live' } }),
+    });
+    expect(state.resources['Conn']!.properties).toEqual({ ConnectionInput: { Description: 'live' } });
+  });
+
   it.each([
     [
       'a dynamic reference beside a differing member',
@@ -457,5 +471,33 @@ describe('reconcileImportedProperties on an SDK-routed record with a write-only 
       observed: { Port: 443, DefaultActions: [{ ...oidc({})[0]!, Order: 2 }] },
     });
     expect(outcome.recorded).toEqual(['DefaultActions']);
+  });
+});
+
+describe('reconcileImportedProperties of a nested name the template does not declare (go-to-k/cdkd#9017)', () => {
+  const reconcile = (declared: Record<string, unknown>, observed: Record<string, unknown>) =>
+    reconcileImportedProperties({
+      logicalId: 'Table',
+      resource: record(declared, { resourceType: 'AWS::Glue::Table', physicalId: 'db|t-abc' }),
+      provider: {} as never,
+      observed,
+    });
+  const live = { DatabaseName: 'db', TableInput: { Name: 't-abc', Description: 'live' } };
+
+  it('records the other live members without the name', async () => {
+    const outcome = await reconcile(
+      { DatabaseName: 'db', TableInput: { Description: 'template' } },
+      live
+    );
+    expect(outcome.recorded).toEqual(['TableInput']);
+    expect(outcome.properties['TableInput']).toEqual({ Description: 'live' });
+  });
+
+  it('keeps a declared name', async () => {
+    const outcome = await reconcile(
+      { DatabaseName: 'db', TableInput: { Name: 't-abc', Description: 'template' } },
+      live
+    );
+    expect(outcome.properties['TableInput']).toEqual({ Name: 't-abc', Description: 'live' });
   });
 });

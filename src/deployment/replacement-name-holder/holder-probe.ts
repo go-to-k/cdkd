@@ -1,4 +1,9 @@
-import { explicitNamePropertyFor, generatedNameFor } from '../../provisioning/resource-name.js';
+import {
+  explicitNamePropertyFor,
+  fallbackNamePathFor,
+  generatedNameFor,
+} from '../../provisioning/resource-name.js';
+import type { ProvisionedBy } from '../../provisioning/provider-registry.js';
 import { displayIdent } from '../../utils/display-safe.js';
 import {
   NOT_NAME_KEYED_TYPES,
@@ -51,6 +56,7 @@ export function replacementNameKeyMoves(input: {
   recorded: Record<string, unknown> | undefined;
   observed: Record<string, unknown> | undefined;
   physicalId: string;
+  oldVia?: ProvisionedBy | undefined;
 }): ReplacementNameChange | undefined {
   const key = nameKeyFor(input.resourceType);
   if (key === undefined) return undefined;
@@ -64,7 +70,18 @@ export function replacementNameKeyMoves(input: {
     if (held.unreadable || held.value === undefined) return undefined;
     const desired = fold(desiredName);
     if (fold(held.value) === desired) return undefined;
-    if (input.physicalId === '' || physicalIdNames(fold(input.physicalId), desired)) {
+    const byId = nestedNameIdNames(
+      input.resourceType,
+      input.physicalId,
+      desired,
+      input.recorded,
+      input.oldVia,
+      fold
+    );
+    if (
+      input.physicalId === '' ||
+      (byId === undefined ? physicalIdNames(fold(input.physicalId), desired) : byId === true)
+    ) {
       return undefined;
     }
     const property = path.join('.');
@@ -144,6 +161,50 @@ export function holderIdNames(physicalId: string, name: string): boolean {
       physicalId
     );
   return elbv2 !== null && elbv2[1] === name;
+}
+
+/**
+ * The physical id a resource named inside a block gets from the route that made it (no route: an old
+ * SDK record). `undefined`: the id does not carry the name, or `scope` does not say the rest of it.
+ */
+function nestedNameId(
+  resourceType: string,
+  name: string,
+  scope: Record<string, unknown> | undefined,
+  via: ProvisionedBy | undefined
+): string | undefined {
+  const cc = via === 'cc-api';
+  const under = (...keys: string[]): string | undefined => {
+    const parts = keys.map((key) => valueAt(scope, [key]));
+    return parts.includes(undefined) ? undefined : [...parts, name].join('|');
+  };
+  switch (resourceType) {
+    case 'AWS::Glue::Table':
+      return cc ? under('CatalogId', 'DatabaseName') : under('DatabaseName');
+    case 'AWS::Glue::Connection':
+      return cc ? under('CatalogId') : name;
+    case 'AWS::Budgets::Budget':
+      return cc ? undefined : name;
+    default:
+      return name;
+  }
+}
+
+/**
+ * Compares the whole id: a name in a block may hold `|`, so an id ending in `|<name>` can be another
+ * resource's. `undefined`: not such a type; `'unknown'`: the id cannot answer.
+ */
+export function nestedNameIdNames(
+  resourceType: string,
+  physicalId: string,
+  name: string,
+  scope: Record<string, unknown> | undefined,
+  via: ProvisionedBy | undefined,
+  fold: (value: string) => string
+): boolean | 'unknown' | undefined {
+  if ((fallbackNamePathFor(resourceType)?.length ?? 0) <= 1) return undefined;
+  const id = nestedNameId(resourceType, name, scope, via);
+  return id === undefined ? 'unknown' : fold(id) === fold(physicalId);
 }
 
 export const dnsFold = (value: string): string => value.toLowerCase().replace(/\.$/, '');
@@ -253,6 +314,7 @@ export const DERIVED_GENERATED_NAMES: Readonly<
     'AWS::AutoScaling::AutoScalingGroup',
     'asg-provider.ts'
   ),
+  'AWS::Budgets::Budget': derivedEntry('AWS::Budgets::Budget', 'budgets-budget/create.ts'),
   'AWS::CodeCommit::Repository': derivedEntry(
     'AWS::CodeCommit::Repository',
     'codecommit-repository-provider.ts'
@@ -261,6 +323,9 @@ export const DERIVED_GENERATED_NAMES: Readonly<
     'AWS::DynamoDB::GlobalTable',
     'dynamodb-globaltable-provider.ts'
   ),
+  'AWS::Glue::Connection': derivedEntry('AWS::Glue::Connection', 'glue/connection.ts'),
+  'AWS::Glue::Database': derivedEntry('AWS::Glue::Database', 'glue/database.ts'),
+  'AWS::Glue::Table': derivedEntry('AWS::Glue::Table', 'glue/table-write.ts'),
   'AWS::Logs::LogGroup': derivedEntry('AWS::Logs::LogGroup', 'logs-loggroup-provider.ts'),
   'AWS::RDS::DBProxy': derivedEntry('AWS::RDS::DBProxy', 'rds-dbproxy-provider.ts'),
   'AWS::RDS::DBProxyEndpoint': derivedEntry(

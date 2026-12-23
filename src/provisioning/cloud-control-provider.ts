@@ -119,6 +119,7 @@ import {
   readResourceAbsence,
   maskDeployedNonAttributeKeys,
 } from './cloud-control/read.js';
+import { withoutEmptyNestedName } from './resource-name.js';
 import { registryDriftUnorderedPaths } from './registry-unordered-paths.js';
 import { alignCidrSpellings } from './providers/ec2/cidr-spelling.js';
 import { projectInstanceEbsBag } from './providers/ec2/instance-drift-ebs.js';
@@ -222,7 +223,13 @@ export class CloudControlProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     enterCcOperation(resourceType, 'CREATE');
-    return create.call(this, logicalId, resourceType, properties, context);
+    return create.call(
+      this,
+      logicalId,
+      resourceType,
+      withoutEmptyNestedName(resourceType, properties),
+      context
+    );
   }
 
   createInIdLogScope(
@@ -308,8 +315,8 @@ export class CloudControlProvider implements ResourceProvider {
       logicalId,
       physicalId,
       resourceType,
-      properties,
-      previousProperties,
+      withoutEmptyNestedName(resourceType, properties),
+      withoutEmptyNestedName(resourceType, previousProperties),
       context
     );
   }
@@ -780,6 +787,13 @@ export class CloudControlProvider implements ResourceProvider {
 
   getDriftUnorderedPaths(resourceType: string): string[] {
     return [...registryDriftUnorderedPaths(resourceType)];
+  }
+
+  canonicalizeDriftProperties(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return withoutEmptyNestedName(resourceType, properties);
   }
 
   getDriftUnknownPaths(resourceType: string): string[] {
