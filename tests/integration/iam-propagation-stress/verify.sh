@@ -120,12 +120,12 @@ if [ "${malformed_rc}" -eq 0 ]; then
   echo "FAIL: PREMISE - Lambda accepted the one-character variable name" >&2
   exit 1
 fi
-if ! grep -q 'failed to satisfy constraint' <<<"${MALFORMED_OUT}"; then
+if ! grep -q "at 'environment.variables' failed to satisfy constraint" <<<"${MALFORMED_OUT}"; then
   echo "FAIL: PREMISE - the deploy failed for another reason:" >&2
   tail -n 30 <<<"${MALFORMED_OUT}" >&2
   exit 1
 fi
-if grep -E 'MalformedFn[A-F0-9]*: gave up|MalformedFn[A-F0-9]*.*attempt [0-9]+/26' <<<"${MALFORMED_OUT}" >&2; then
+if grep -E 'MalformedFn[A-F0-9]*: gave up|MalformedFn[A-F0-9]*.*attempt [0-9]+/[0-9]+' <<<"${MALFORMED_OUT}" >&2; then
   echo "FAIL: the malformed request was retried as IAM propagation" >&2
   exit 1
 fi

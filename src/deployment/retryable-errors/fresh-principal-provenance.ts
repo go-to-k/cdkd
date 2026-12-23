@@ -292,8 +292,9 @@ const PERMISSION_WORDS =
 
 // "Member must" is the request model's own wording. A service can answer "failed to satisfy
 // constraint: 'Principal not found'" for a role that has not propagated.
-const REQUEST_SHAPE_REFUSAL =
-  /\b\d+ validation errors? detected: [\s\S]*\bfailed to satisfy constraint: (?:Map (?:keys|value) must satisfy constraint: )?\[?Member must\b/;
+const REQUEST_SHAPE_HEADER = /\b\d+ validation errors? detected: /;
+const REQUEST_SHAPE_CONSTRAINT =
+  /\bfailed to satisfy constraint: (?:Map (?:keys|value) must satisfy constraint: )?\[?Member must\b/;
 
 /** AWS refused the request's own shape, which no propagation changes. */
 export function isRequestShapeRefusal(error: unknown): boolean {
@@ -304,7 +305,13 @@ export function isRequestShapeRefusal(error: unknown): boolean {
     depth++
   ) {
     const message = (current as { message?: unknown }).message;
-    if (typeof message === 'string' && REQUEST_SHAPE_REFUSAL.test(message)) return true;
+    if (
+      typeof message === 'string' &&
+      REQUEST_SHAPE_HEADER.test(message) &&
+      REQUEST_SHAPE_CONSTRAINT.test(message)
+    ) {
+      return true;
+    }
     current = (current as { cause?: unknown }).cause;
   }
   return false;

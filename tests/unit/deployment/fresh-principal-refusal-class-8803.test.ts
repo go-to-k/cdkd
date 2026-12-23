@@ -232,6 +232,20 @@ describe('fresh-principal refusal class (#8803): retried on provenance, whatever
     }
   );
 
+  it.each(['execution role', 'the bucket does not exist', 'cannot be assumed'])(
+    '3: a value the refusal quotes ("%s") does not make a shape refusal retryable (#9056)',
+    async (value) => {
+      const make = (): Error =>
+        sdk(
+          `1 validation error detected: Value '${value}' at 'name' failed to satisfy constraint: Member must have length less than or equal to 3`,
+          400
+        );
+      for (const age of [0, undefined]) {
+        expect(await run(make, 3, age)).toMatchObject({ ok: false, calls: 1 });
+      }
+    }
+  );
+
   it.each([
     "1 validation error detected: Value 'arn' at 'grantee' failed to satisfy constraint: 'Grantee not known yet'",
     '1 validation error detected: the target cannot be used',
