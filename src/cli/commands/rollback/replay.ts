@@ -1,5 +1,6 @@
 import { holdStartedRotations } from '../../../deployment/rollback-executor/started-credential-readers.js';
 import { heldKeyIdsOf, rotationHoldMarker } from '../../../deployment/rotation-hold-marks.js';
+import { refuseUnreadableKeyJournal } from '../../../deployment/unsettled-key-holds.js';
 import { refuseOrphanedHeldRotations } from '../../../deployment/rollback-executor/orphan-targets.js';
 import {
   recordsToReplay,
@@ -86,7 +87,10 @@ import {
   type StackOrphanRecord,
   type SupersededResourceRecord,
 } from '../../../types/state.js';
-import { splitImportedOps } from '../../../types/rollback-journal.js';
+import {
+  MalformedRollbackJournalError,
+  splitImportedOps,
+} from '../../../types/rollback-journal.js';
 import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import {
   refuseMalformedOrphanRecords,
@@ -208,7 +212,14 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const stateData = await setup.stateBackend.getState(stackName, region);
     recordStackAccessKeys(stateData?.state);
     const stackInstanceId = stackInstanceIdOf(stateData?.state, displayStackName(stackName));
-    let journal = await setup.stateBackend.loadRollbackJournal(stackName, region);
+    const loadJournal = () =>
+      setup.stateBackend.loadRollbackJournal(stackName, region).catch((error: unknown) => {
+        if (error instanceof MalformedRollbackJournalError) {
+          refuseUnreadableKeyJournal(stackName, error, stateData?.state, 'cdkd rollback');
+        }
+        throw error;
+      });
+    let journal = await loadJournal();
     if (interrupted) throw interruptedError();
     // Before the first write: resolving pending Cloud Control requests rewrites the journal.
     if (journal) refuseOrphanedHeldRotations(journal.segments, new Set(options.orphan ?? []));
@@ -233,7 +244,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         throw isInterruptedWaitError(error) ? interruptedError() : error;
       })
     ) {
-      journal = await setup.stateBackend.loadRollbackJournal(stackName, region);
+      journal = await loadJournal();
     }
     const orphanedPending = journal
       ? await judgeNestedPendingRecords(setup, stackName, region, journal.segments)

@@ -806,11 +806,21 @@ export async function ec2ClientInCcRegion(
   return ec2;
 }
 
-/** Cloud Control answered the DeleteResource call with a refusal: no request of it runs. */
+/**
+ * Cloud Control refused the DeleteResource call's only attempt: no request of it runs. An SDK
+ * retry's refusal can follow an accepted attempt whose response was lost.
+ */
 function deleteRequestRefused(error: unknown): boolean {
-  const status = (error as { $metadata?: { httpStatusCode?: unknown } } | null)?.$metadata
-    ?.httpStatusCode;
-  return typeof status === 'number' && status >= 400 && status < 500 && !isCcConflict(error);
+  const meta = (error as { $metadata?: { httpStatusCode?: unknown; attempts?: unknown } } | null)
+    ?.$metadata;
+  const status = meta?.httpStatusCode;
+  return (
+    meta?.attempts === 1 &&
+    typeof status === 'number' &&
+    status >= 400 &&
+    status < 500 &&
+    !isCcConflict(error)
+  );
 }
 
 /** The polled request reached FAILED or CANCEL_COMPLETE; a conflict names another one still running. */

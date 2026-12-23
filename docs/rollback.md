@@ -613,23 +613,26 @@ successful deploy are gone, since that deploy's journal delete removes them.
      --version-id def456 \
      journal-backup.json
    jq -e '(.journalVersion | type == "number") and (.segments | type == "array")
-     and all(.segments[]; type == "object" and (.operations | type == "array"))' \
+     and all(.segments[]; type == "object" and (.operations | type == "array")
+       and ((.failedOperations // []) | type == "array"))' \
      journal-backup.json
    ```
 
-   `jq .` alone passes a journal cdkd cannot read; this checks the shape cdkd
-   needs. `cdkd rollback` checks the rest in the next step.
+   `jq .` alone passes a journal cdkd cannot read. This checks the outer
+   shape only; `cdkd rollback` checks every operation in the next step.
 
 3. Put it back and run `cdkd rollback` without `--force`
 
    ```bash
    aws s3 cp journal-backup.json \
      s3://cdkd-state-123456789012/cdkd/MyStack/us-east-1/rollback-journal.json
-   cdkd rollback MyStack
+   cdkd rollback MyStack --stack-region us-east-1
    ```
 
    `cdkd rollback` reads the whole journal before its confirmation prompt and
    changes nothing when it cannot. Answer `y` once it lists the operations.
+   If it refuses the journal, this version is not safe either: go to
+   [When no earlier version passes](#when-no-earlier-version-passes).
 
 4. Delete the downloaded copy
 
@@ -644,16 +647,22 @@ successful deploy are gone, since that deploy's journal delete removes them.
 
 If the version before the unreadable one is missing, or fails step 2 or 3,
 no version is safe to put back. Leave the journal in place and settle each
-access key it may name by hand:
+access key the stack's files may name by hand. Every command below names
+the stack's region: the same stack name in another region is another record.
 
 ::: steps
 1. Find the keys and their users
 
    ```bash
-   cdkd state resources MyStack   # the AWS::IAM::AccessKey rows
-   aws s3 cp s3://cdkd-state-123456789012/cdkd/MyStack/us-east-1/rollback-journal.json - \
-     | grep -oE 'AKIA[A-Z0-9]{16}|"UserName": *"[^"]*"' | sort -u
+   cdkd state resources MyStack --stack-region us-east-1   # the AWS::IAM::AccessKey rows
+   for f in state.json retained.json rollback-journal.json; do
+     aws s3 cp "s3://cdkd-state-123456789012/cdkd/MyStack/us-east-1/$f" - 2>/dev/null
+   done | grep -oE 'AKIA[A-Z0-9]{16}|"UserName": *"[^"]*"' | sort -u
    ```
+
+   The grep covers what `cdkd state resources` does not list: replaced copies
+   and rollback orphans in `state.json`, keys kept in `retained.json`, and the
+   journal's own records.
 
 2. Confirm each key with IAM
 
@@ -662,19 +671,27 @@ access key it may name by hand:
    aws iam get-access-key-last-used --access-key-id AKIAIOSFODNN7EXAMPLE
    ```
 
-   Keep a key anything still uses; delete one nothing uses with
-   `aws iam delete-access-key --user-name my-user --access-key-id ...`.
+3. Settle each key before cdkd forgets it
 
-3. Drop the stack's record
+   The next step makes cdkd forget these keys. A key cdkd no longer records
+   is deleted together with its IAM user by any later cdkd delete of that
+   user, from any stack in the bucket. So, for each key:
+
+   - nothing uses it: delete it with
+     `aws iam delete-access-key --user-name my-user --access-key-id ...`;
+   - something still uses it and its user is one a cdkd stack manages:
+     create a key on an IAM user no cdkd stack manages, move its readers to
+     that key, then delete this one.
+
+4. Drop the stack's record in that region
 
    ```bash
-   cdkd state orphan MyStack
+   cdkd state orphan MyStack --stack-region us-east-1
    ```
 
-   This removes the state record and its journal and leaves every AWS
-   resource in place, the keys you kept included; cdkd no longer tracks
-   them. Bring the stack back under cdkd with
-   [`cdkd import`](import.md) when you need to.
+   This removes the stack's state record and journal in `us-east-1` only and
+   leaves every AWS resource in place; cdkd no longer tracks them. Bring the
+   stack back under cdkd with [`cdkd import`](import.md) when you need to.
 :::
 
 ## Related

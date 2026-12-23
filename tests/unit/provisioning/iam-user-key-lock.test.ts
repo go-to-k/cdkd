@@ -227,6 +227,27 @@ describe('a Cloud Control user delete through its real polling path', () => {
     ],
     ['a status read without a ProgressEvent', 'no-event-user', accepted, () => Promise.resolve({})],
     [
+      'a refusal of an SDK retry, after an attempt whose answer was lost',
+      'retried-refusal-user',
+      () =>
+        Promise.reject(
+          Object.assign(new Error('Rate exceeded'), {
+            name: 'ThrottlingException',
+            $metadata: { httpStatusCode: 400, attempts: 2 },
+          })
+        ),
+      status({}),
+    ],
+    [
+      'a refusal that does not say how many attempts it took',
+      'uncounted-refusal-user',
+      () =>
+        Promise.reject(
+          Object.assign(new Error('denied'), { name: 'AccessDeniedException', $metadata: { httpStatusCode: 400 } })
+        ),
+      status({}),
+    ],
+    [
       'a conflict naming another delete still running',
       'conflict-user',
       accepted,
@@ -252,7 +273,10 @@ describe('a Cloud Control user delete through its real polling path', () => {
       'refused-user',
       () =>
         Promise.reject(
-          Object.assign(new Error('denied'), { name: 'AccessDeniedException', $metadata: { httpStatusCode: 400 } })
+          Object.assign(new Error('denied'), {
+            name: 'AccessDeniedException',
+            $metadata: { httpStatusCode: 400, attempts: 1 },
+          })
         ),
       status({}),
       true,
@@ -269,12 +293,42 @@ describe('a Cloud Control user delete through its real polling path', () => {
     mockSend.mockImplementation((cmd: unknown) =>
       cmd instanceof ListAccessKeysCommand
         ? Promise.reject(new NoSuchEntityException({ message: 'gone', $metadata: {} }))
-        : Promise.resolve({})
+        : cmd instanceof GetUserCommand
+          ? Promise.resolve({ User: { UserName: 'nosuch-user', UserId: 'AIDAEXAMPLEUSERID' } })
+          : Promise.resolve({})
     );
     answer(accepted, status({ OperationStatus: 'SUCCESS' }));
-    await withStackAccessKeys(false, () => deleteUnder('nosuch-user')).catch(() => undefined);
+    // Skipped, so the engine keeps the user's record: the user may still exist.
+    expect(await withStackAccessKeys(false, () => deleteUnder('nosuch-user'))).toMatchObject({
+      outcome: 'skipped',
+    });
     expect(ccSend.mock.calls.some(([c]) => c instanceof DeleteResourceCommand)).toBe(false);
+    expect(mockSend.mock.calls.some(([c]) => c instanceof DeleteUserCommand)).toBe(false);
     forgetCreatedAccessKey(keyId(11));
+  });
+
+  it('the SDK user delete keeps the record when the listing answers NoSuchEntity over a run-created key', async () => {
+    noteCreatedAccessKey(keyId(12), 'sdk-nosuch-user');
+    mockSend.mockImplementation((cmd: unknown) =>
+      cmd instanceof ListAccessKeysCommand
+        ? Promise.reject(new NoSuchEntityException({ message: 'gone', $metadata: {} }))
+        : cmd instanceof GetUserCommand
+          ? Promise.resolve({ User: { UserName: 'sdk-nosuch-user', UserId: 'AIDAEXAMPLEUSERID' } })
+          : Promise.resolve({})
+    );
+    const result = await withStackAccessKeys(false, () =>
+      new IAMUserGroupProvider().delete('User', 'sdk-nosuch-user', 'AWS::IAM::User', {})
+    );
+    expect(result).toMatchObject({ outcome: 'skipped' });
+    expect(mockSend.mock.calls.some(([c]) => c instanceof DeleteUserCommand)).toBe(false);
+    forgetCreatedAccessKey(keyId(12));
+    // With no run-created key the same listing still reads as a user already gone.
+    mockSend.mockClear();
+    expect(
+      await withStackAccessKeys(false, () =>
+        new IAMUserGroupProvider().delete('User', 'sdk-nosuch-user', 'AWS::IAM::User', {})
+      )
+    ).toBeUndefined();
   });
 });
 

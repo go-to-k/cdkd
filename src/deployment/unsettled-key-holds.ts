@@ -82,9 +82,29 @@ export function refuseUnsettledKeyHolds(
   );
 }
 
+const UNREADABLE_JOURNAL_GUIDE = 'https://cdkd.dev/rollback/#an-unreadable-rollback-journal';
+
+/** A journal that may hold an access key's only record: its state or its own text names one. */
+function keyJournal(error: unknown, state: unknown): boolean {
+  // Scoped like the storage primitives: a file whose text never names the type records no key.
+  if (error instanceof MalformedRollbackJournalError && error.namesAccessKey) return true;
+  return state !== null && state !== undefined && JSON.stringify(state).includes(ACCESS_KEY);
+}
+
 /**
- * Refuses `command` when the journal could not be read and the state names an access key: the
- * journal may keep one for readers the state does not record.
+ * A malformed journal's failure text for a line that goes on: keeps the journal where it may hold
+ * an access key's only record, else the parser's own remedy.
+ */
+export function malformedJournalText(error: unknown, state: unknown, fallback: string): string {
+  if (!(error instanceof MalformedRollbackJournalError) || !keyJournal(error, state)) {
+    return fallback;
+  }
+  return `${error.reason} Keep the journal: it may hold the only record of an access key (${UNREADABLE_JOURNAL_GUIDE}).`;
+}
+
+/**
+ * Refuses `command` when the journal could not be read and may keep an access key for readers
+ * the state does not record.
  */
 export function refuseUnreadableKeyJournal(
   stackName: string,
@@ -92,8 +112,7 @@ export function refuseUnreadableKeyJournal(
   state: unknown,
   command: string
 ): void {
-  // Scoped like the storage primitives: a state whose text never names the type records no key.
-  if (state === null || state === undefined || !JSON.stringify(state).includes(ACCESS_KEY)) return;
+  if (!keyJournal(error, state)) return;
   // The parser's own remedy discards the journal, which may hold the only record of the key.
   const cause =
     error instanceof MalformedRollbackJournalError
@@ -103,11 +122,11 @@ export function refuseUnreadableKeyJournal(
     new CdkdError(
       safeMsg`Not running ${command} on ${displayStackName(stackName)}: cdkd could not read its ` +
         `rollback journal (${cause}), which may keep an access key ` +
-        `the stack's state records for resources that may still read it. Nothing was changed. ` +
+        `for resources that may still read it. Nothing was changed. ` +
         `Re-run once the journal reads. If it stays unreadable, inspect the stack with ` +
         `${cdkdRemedy('cdkd state show')}, then put back the version of its rollback-journal.json ` +
         `just before it became unreadable, from the state bucket's object versions, as "An unreadable rollback ` +
-        `journal" at https://cdkd.dev/rollback/#an-unreadable-rollback-journal shows. Never delete ` +
+        `journal" at ${UNREADABLE_JOURNAL_GUIDE} shows. Never delete ` +
         `the journal: it may hold the only record of the key.`,
       'UNREADABLE_ACCESS_KEY_JOURNAL'
     )

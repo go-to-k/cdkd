@@ -105,12 +105,14 @@ async function deleteLockedUser(
     const prior = listedUnderLock.get(physicalId);
     listedUnderLock.delete(physicalId);
     const listed = prior ?? (await listAllAccessKeyIds.call(this, physicalId));
-    // IAM's listing can lag a key this run just created: it counts, listed or not.
-    const keyIds = listed && [...new Set([...listed, ...createdAccessKeysOf(physicalId)])];
-    if (keyIds === undefined) {
+    // IAM's listing can lag a key this run just created: it counts, listed or not, and a
+    // NoSuchEntity listing contradicting it proves no user gone.
+    const created = createdAccessKeysOf(physicalId);
+    if (listed === undefined && created.length === 0) {
       log.debug(`User ${v(physicalId)} is gone before its keys were listed, skipping deletion`);
       return;
     }
+    const keyIds = [...new Set([...(listed ?? []), ...created])];
     const skip = await userAccessKeysDeleteSkip(physicalId, keyIds, log);
     if (skip !== undefined) return skip;
     // The bucket scan is long: the name may now hold another user, which nothing here may touch.

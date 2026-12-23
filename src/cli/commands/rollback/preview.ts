@@ -21,6 +21,7 @@ import {
 } from '../../../deployment/rollback-executor.js';
 import { type ResourceState } from '../../../types/state.js';
 import { splitImportedOps } from '../../../types/rollback-journal.js';
+import { malformedJournalText } from '../../../deployment/unsettled-key-holds.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { isPasteableIdent } from '../../../utils/display-safe.js';
 import type { StateSetup } from '../state.js';
@@ -192,7 +193,7 @@ export async function previewNestedChildRevert(
   } catch (error) {
     return withPointer([
       `      (${shown}: could not preview its revert: ` +
-        `${backendErrorText(error, childStackName, region)})`,
+        `${malformedJournalText(error, undefined, backendErrorText(error, childStackName, region))})`,
     ]);
   }
 }

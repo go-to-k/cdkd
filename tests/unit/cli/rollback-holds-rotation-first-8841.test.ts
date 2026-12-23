@@ -80,6 +80,7 @@ vi.mock('../../../src/cli/commands/state.js', async () => {
 
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { accessKeyDeleteRefusal } from '../../../src/deployment/stack-access-keys.js';
+import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
 
 const REGION = 'us-east-1';
 const STACK = 'S';
@@ -330,6 +331,25 @@ describe('cdkd rollback holds a started rotation before its first destructive st
     await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).catch(() => undefined);
     const [first, retry] = backend['saveState']!.mock.calls.map((c) => c[2]);
     expect(retry).toBe(first);
+  });
+
+  it("a malformed journal of a stack recording an access key stops with the keep-the-journal remedy", async () => {
+    const backend = install([{ operations: [rotation] }]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    let malformed: unknown;
+    try {
+      parseRollbackJournal(JSON.stringify({ journalVersion: 1, segments: [{ operations: [], failedOperations: 7 }] }), STACK);
+    } catch (error) {
+      malformed = error;
+    }
+    backend['loadRollbackJournal']!.mockRejectedValue(malformed);
+    const thrown = (await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).catch(
+      (e: unknown) => e
+    )) as { code?: string; message?: string };
+    expect(thrown.code).toBe('UNREADABLE_ACCESS_KEY_JOURNAL');
+    expect(thrown.message).toContain('failedOperations must be an array');
+    expect(thrown.message).not.toContain("Remove the stack's rollback-journal.json");
+    expect(thrown.message).toContain('https://cdkd.dev/rollback/#an-unreadable-rollback-journal');
+    expect(backend['saveState']).not.toHaveBeenCalled();
   });
 
   it('a mark it cannot write warns and still saves the hold', async () => {

@@ -856,7 +856,7 @@ describe('the IAM user delete on the Cloud Control route', () => {
     const calls = iam([{ ids: [] }]);
     // A refused request, so no unsettled delete of Owner leaks into later tests.
     sends.cc.mockRejectedValue(
-      Object.assign(new Error('cloud control reached'), { name: 'AccessDeniedException', $metadata: { httpStatusCode: 400 } })
+      Object.assign(new Error('cloud control reached'), { name: 'AccessDeniedException', $metadata: { httpStatusCode: 400, attempts: 1 } })
     );
     await expect(new CloudControlProvider().delete('User', 'Owner', 'AWS::IAM::User', {})).rejects.toThrow();
     expect(calls).toEqual(['ListAccessKeysCommand']);
