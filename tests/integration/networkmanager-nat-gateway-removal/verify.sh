@@ -125,13 +125,20 @@ assert_nat() { # usage: assert_nat <ENABLED|DISABLED> <what>
 }
 # An update cdkd gave up on goes on in AWS: wait until it has landed.
 wait_nat() { # usage: wait_nat <ENABLED|DISABLED>
-  local live="" i
+  local live="" running="" i
   for i in $(seq 1 60); do
     live="$(nat_support)" || fail "cannot read the attachment"
-    [ "${live}" = "AVAILABLE $1" ] && return 0
+    # The attachment can be AVAILABLE before Cloud Control ends the request that changed it.
+    if [ "${live}" = "AVAILABLE $1" ]; then
+      running="$(aws cloudcontrol list-resource-requests --region "${REGION}" --output json \
+        --resource-request-status-filter 'Operations=UPDATE,OperationStatuses=PENDING,IN_PROGRESS' |
+        jq --arg id "${ATTACHMENT}" '[.ResourceRequestStatusSummaries[] | select(.Identifier == $id)] | length')" ||
+        fail "cannot list the Cloud Control requests"
+      [ "${running}" = 0 ] && return 0
+    fi
     sleep 10
   done
-  fail "the attachment did not reach AVAILABLE $1: ${live}"
+  fail "the attachment did not settle at AVAILABLE $1: ${live}, ${running:-?} requests running"
 }
 # The update takes about two minutes, so 20 s always ends cdkd's wait after the send.
 interrupted_deploy() { # usage: interrupted_deploy <phase>
@@ -191,7 +198,7 @@ echo "==> Interrupt an update that adds both, then roll it back"
 interrupted_deploy on
 wait_nat ENABLED
 node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
-  --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force
+  --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force --revert-failed
 assert_nat DISABLED "rollback of the interrupted addition"
 assert_undeclared "rollback of the interrupted addition"
 
