@@ -300,11 +300,12 @@ things are outside its reach:
   start, naming the key and the `cdkd rollback` command, and change nothing.
   A journal that cannot be read refuses them the same way while the stack's
   state records an access key. Importing the key into the stack is refused
-  too. Only a rollback's decision stops them: an automatic rollback records
-  it with its journal step, and `cdkd rollback` records it before its first
-  change, so a failed write stops that rollback. After a `--no-rollback` or
-  interrupted deploy no rollback has run, the new key is still the stack's
-  current key, and a fix-forward `cdkd deploy` goes ahead.
+  too. Only a rollback's decision to keep the key stops them: every rollback
+  marks the rotation in the journal just before the save that keeps the key,
+  and warns when that mark fails. After a `--no-rollback` or interrupted
+  deploy, or a rollback that refused to revert a reader and left the new key
+  as the stack's current key, nothing is kept, and a fix-forward
+  `cdkd deploy` (or `cdkd destroy`) goes ahead.
 
   `cdkd rollback --orphan <Key>` refuses, before it changes anything, when
   `<Key>` is such a rotation (or the journal cannot tell): orphaning would
@@ -561,6 +562,46 @@ nothing uses it.
 
 [`cdkd rollback`](cli-rollback.md) covers the remaining cases, and
 `--drop-failed` for a journal entry cdkd cannot act on.
+
+### An unreadable rollback journal
+
+When the stack's state records an access key and cdkd cannot read the
+stack's `rollback-journal.json`, `cdkd deploy`, `cdkd destroy` and
+`cdkd export` refuse with `UNREADABLE_ACCESS_KEY_JOURNAL` and change nothing.
+A throttle or a dropped connection clears on a re-run. A journal that stays
+unreadable holds invalid JSON. Do not delete it: it may be the only record
+of an access key a rollback kept for its readers. A state bucket created by
+`cdkd bootstrap` keeps every version, so put the last readable one back.
+
+::: steps
+1. List the journal's versions
+
+   ```bash
+   aws s3api list-object-versions \
+     --bucket cdkd-state-123456789012 \
+     --prefix cdkd/MyStack/us-east-1/rollback-journal.json \
+     --query 'Versions[].{VersionId:VersionId,LastModified:LastModified}'
+   ```
+
+2. Download the newest one and check it
+
+   ```bash
+   aws s3api get-object \
+     --bucket cdkd-state-123456789012 \
+     --key cdkd/MyStack/us-east-1/rollback-journal.json \
+     --version-id def456 \
+     journal-backup.json
+   jq . journal-backup.json > /dev/null   # fails if it is not valid JSON
+   ```
+
+3. Put it back, then run `cdkd rollback`
+
+   ```bash
+   aws s3 cp journal-backup.json \
+     s3://cdkd-state-123456789012/cdkd/MyStack/us-east-1/rollback-journal.json
+   cdkd rollback MyStack
+   ```
+:::
 
 ## Related
 

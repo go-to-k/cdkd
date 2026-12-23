@@ -63,7 +63,8 @@ function stateWith(extra: Partial<StackState> = {}): StackState {
   };
 }
 
-const journal = (readerStarted: boolean) => ({
+// `decided`: the rollback marked the rotation before the save recording its hold.
+const journal = (readerStarted: boolean, decided = true) => ({
   journalVersion: 1,
   stackName: STACK,
   region: REGION,
@@ -81,6 +82,7 @@ const journal = (readerStarted: boolean) => ({
           readersPresent: true,
           readerStarted,
           ...(readerStarted && { startedReaders: ['Fn'] }),
+          ...(decided && { rotationHoldDecided: true }),
           previousState: keyState('AKIAOLDEXAMPLE'),
         },
       ],
@@ -145,12 +147,27 @@ describe('a destroy over a journal-only access key hold stops before any write (
     expect(h.getProviderFor).not.toHaveBeenCalled();
   });
 
+  it('refuses a hold another process left while it waited for the lock, before any delete', async () => {
+    let reads = 0;
+    const state = stateWith();
+    const h = makeCtx(async () => (++reads === 1 ? journal(true, false) : journal(true)), true);
+    (h.ctx.stateBackend.getState as ReturnType<typeof vi.fn>).mockResolvedValue({ state: structuredClone(state), etag: 'e' });
+    const thrown = (await runDestroyForStack(STACK, state, h.ctx).catch((e: unknown) => e)) as CdkdError | undefined;
+    expect(reads, String(thrown?.message)).toBeGreaterThanOrEqual(2);
+    expect(h.acquireLock).toHaveBeenCalled();
+    expect(thrown?.code).toBe('UNSETTLED_ACCESS_KEY_HOLD');
+    expect(h.deleteState).not.toHaveBeenCalled();
+    expect(h.getProviderFor).not.toHaveBeenCalled();
+  });
+
   it('refuses a journal it cannot read only while the state records an access key', async () => {
     const failing = async () => {
       throw new Error('SlowDown');
     };
     const keyed = await outcome(stateWith(), failing);
     expect(keyed.thrown?.code).toBe('UNREADABLE_ACCESS_KEY_JOURNAL');
+    expect(keyed.thrown?.message).toContain('cdkd state show');
+    expect(keyed.thrown?.message).toContain('https://cdkd.dev/rollback/#an-unreadable-rollback-journal');
     expect(keyed.h.deleteState).not.toHaveBeenCalled();
     const keyless = await outcome(stateWith({ resources: {} as StackState['resources'] }), failing);
     expect(keyless.thrown?.code).not.toBe('UNREADABLE_ACCESS_KEY_JOURNAL');
@@ -158,6 +175,8 @@ describe('a destroy over a journal-only access key hold stops before any write (
 
   it.each([
     ['no reader started', journal(false), stateWith()],
+    // A refused reader revert leaves the new key as the stack's current key: nothing is held.
+    ['the rollback left the new key as the current key', journal(true, false), stateWith()],
     [
       'the state holds the key for readers',
       journal(true),

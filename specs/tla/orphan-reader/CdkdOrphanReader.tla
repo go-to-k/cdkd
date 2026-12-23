@@ -111,11 +111,11 @@
                  removal of it refuse at their start (`refuseUnsettledKeyHolds`,
                  unsettled-key-holds.ts), so no owner action runs until
                  `cdkd rollback` saves the hold into state (`Rollback`).  Only a
-                 rollback's decision sets `holdIn`: the journal records it before
-                 any hold (an automatic rollback's `auto-rollback-started`
-                 segment, else the mark `cdkd rollback` and a nested revert write,
-                 `decidesRotationHolds`), so a `--no-rollback` or interrupted
-                 deploy's rotation stops nothing.  Another stack's user delete
+                 rollback's decision sets `holdIn`: every rollback driver marks
+                 the rotation op `rotationHoldDecided` before the save that holds
+                 its new key (`rotationHoldMarker`, rotation-hold-marks.ts), so a
+                 `--no-rollback` or interrupted deploy's rotation, or one a
+                 rollback left current, stops nothing.  Another stack's user delete
                  counts the journal's op as a record either way
                  (`journalKeyRows`, kept-access-keys.ts; access-key-records.ts).
 

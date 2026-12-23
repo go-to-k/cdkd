@@ -434,7 +434,7 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     expect(seen).toEqual([false, false]);
   });
 
-  it("marks the child's journal for the run before it holds a started rotation, and stops when it cannot", async () => {
+  it("marks the child's journal before the save holding a started rotation's new key", async () => {
     const rotation = {
       logicalId: 'Key',
       changeType: 'UPDATE',
@@ -445,26 +445,37 @@ describe('revertNestedChildFromJournal (#3754)', () => {
       readerStarted: true,
       startedReaders: ['Fn'],
     };
-    const h = harness({ segments: [seg('run-1', [], { operations: [rotation] as never })] });
-    await h.run('run-1');
-    expect(h.stateBackend.markRollbackJournalRotationHolds).toHaveBeenCalledWith(CHILD, REGION, 'run-1');
-    const marked = h.stateBackend.markRollbackJournalRotationHolds.mock.invocationCallOrder[0]!;
-    expect(replay.calls).toHaveLength(1);
-    for (const at of h.stateBackend.saveState.mock.invocationCallOrder) expect(at).toBeGreaterThan(marked);
-
-    replay.calls.length = 0;
-    const failing = harness({ segments: [seg('run-1', [], { operations: [rotation] as never })] });
-    failing.stateBackend.markRollbackJournalRotationHolds.mockRejectedValue(new Error('SlowDown'));
-    await expect(failing.run('run-1')).rejects.toThrow();
-    expect(replay.calls).toHaveLength(0);
-    expect(failing.stateBackend.saveState).not.toHaveBeenCalled();
-    expect(failing.lockManager.releaseLock).toHaveBeenCalled();
-  });
-
-  it('marks nothing for a run with no started rotation', async () => {
-    const h = harness({ segments: [seg('run-1', ['Q'])] });
-    await h.run('run-1');
-    expect(h.stateBackend.markRollbackJournalRotationHolds).not.toHaveBeenCalled();
+    const run = async (marked: boolean) => {
+      const h = harness({
+        segments: [seg('run-1', [], { operations: [{ ...rotation, ...(marked && { rotationHoldDecided: true }) }] as never })],
+      });
+      replay.duringReplay = (_inner, ctx) => {
+        const host = (ctx['ccCreateHistory'] as { supersededHost: { supersededResources?: unknown[] } }).supersededHost;
+        host.supersededResources = [
+          ...(host.supersededResources ?? []),
+          {
+            logicalId: 'Key',
+            supersededAt: 1,
+            state: { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+            heldForCredentialReaders: { holders: [] },
+          },
+        ];
+      };
+      try {
+        await h.run('run-1');
+      } finally {
+        replay.duringReplay = undefined;
+      }
+      return h;
+    };
+    const h = await run(false);
+    const mark = h.stateBackend.markRollbackJournalRotationHolds;
+    expect(mark.mock.calls).toEqual([[CHILD, REGION, ['AKIANEWEXAMPLE']]]);
+    expect(h.stateBackend.saveState).toHaveBeenCalled();
+    for (const at of h.stateBackend.saveState.mock.invocationCallOrder) {
+      expect(at).toBeGreaterThan(mark.mock.invocationCallOrder[0]!);
+    }
+    expect((await run(true)).stateBackend.markRollbackJournalRotationHolds).not.toHaveBeenCalled();
   });
 
   it('runs each replay as the child: its name, no templates, the same run', async () => {

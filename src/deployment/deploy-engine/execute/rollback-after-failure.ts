@@ -57,6 +57,7 @@ import {
   StateOverwriteRefusedError,
 } from '../../../state/state-save-conflict.js';
 import { displacedKeyRecorder } from '../../retained-readoption.js';
+import { rotationHoldMarker } from '../../rotation-hold-marks.js';
 
 export function interruptedRemedy(parentStack: string | undefined, stackName: string): string {
   if (parentStack === undefined) return partialStateRemedy(stackName);
@@ -317,6 +318,15 @@ export async function rollbackFailedDeploy(
       ),
       lastModified: Date.now(),
     };
+    if (autoRollbackJournaled) {
+      await rotationHoldMarker({
+        backend: engine.stateBackend,
+        stackName,
+        region: engine.stackRegion,
+        ops: completedOperations,
+        logger: engine.logger,
+      })(postRollbackState);
+    }
     await engine.stateBackend.saveState(
       stackName,
       engine.stackRegion,

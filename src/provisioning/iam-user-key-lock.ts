@@ -33,6 +33,11 @@ export function noteCreatedAccessKey(keyId: string): void {
   created.add(keyId);
 }
 
+/** Called once a key is deleted or proven gone: a lagging listing of it must not refuse a user delete. */
+export function forgetCreatedAccessKey(keyId: string): void {
+  created.delete(keyId);
+}
+
 export function createdAccessKeyHere(keyId: string): boolean {
   return created.has(keyId);
 }

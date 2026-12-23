@@ -238,7 +238,7 @@ describe('cdkd import of an access key another stack records', () => {
       physicalId: 'AKIAHELDEXAMPLE',
       readersPresent: true,
       readerStarted,
-      ...(readerStarted && { startedReaders: ['Fn'] }),
+      ...(readerStarted && { startedReaders: ['Fn'], rotationHoldDecided: true }),
       previousState: { physicalId: 'AKIAPRIOREXAMPLE', resourceType: KEY, properties: {} },
     });
     const journal = (readerStarted: boolean) => ({

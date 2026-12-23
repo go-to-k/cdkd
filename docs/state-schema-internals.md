@@ -290,7 +290,10 @@ The rollback keeps the new copy when the mark is set, or when either field is
 absent, malformed or contradicts `startedReaders` (an older binary's
 journal). All additive, no `journalVersion` bump: a bump makes an older binary
 refuse every journal; that binary instead ignores these fields and deletes the
-new copy as it did before.
+new copy as it did before. Every rollback driver sets `rotationHoldDecided: true`
+on the rotation op just before the state save that keeps its new key held, so
+only that mark makes the journal-only hold stop a later deploy, destroy or
+export; an older binary ignores it.
 It is deliberately **not** part of the state
 schema (its own `journalVersion` field, no `StackState.version` bump) and
 **not** under the `deployments/` prefix (that layer survives destroy by

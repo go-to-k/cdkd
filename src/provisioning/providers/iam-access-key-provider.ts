@@ -1,4 +1,8 @@
-import { noteCreatedAccessKey, withIamUserKeyLock } from '../iam-user-key-lock.js';
+import {
+  forgetCreatedAccessKey,
+  noteCreatedAccessKey,
+  withIamUserKeyLock,
+} from '../iam-user-key-lock.js';
 import {
   IAMClient,
   CreateAccessKeyCommand,
@@ -283,6 +287,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         await this.iamClient.send(
           new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: id })
         );
+        forgetCreatedAccessKey(id);
         retractCreatedResource(logicalId, resourceType, id);
         leftBehindKeyId = undefined;
       });
@@ -483,6 +488,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         await this.iamClient.send(
           new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: accessKeyId })
         );
+        forgetCreatedAccessKey(accessKeyId);
         deleted.add(accessKeyId);
       } catch (error) {
         const lead = `Failed to delete the orphaned IAM access key ${v(accessKeyId)} for user ${v(userName)}`;
@@ -670,6 +676,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         const current = await this.keptKeyCurrentOwner(physicalId, properties, kept.ownerUserId);
         if (current === RESOURCE_NOT_FOUND) {
           this.logger.debug(safeMsg`Kept access key ${physicalId} is gone, skipping deletion`);
+          forgetCreatedAccessKey(physicalId);
           return;
         }
         if (current !== undefined) userName = current;
@@ -700,6 +707,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
           const current = await this.keptKeyCurrentOwner(physicalId, properties, kept.ownerUserId);
           if (current === RESOURCE_NOT_FOUND) {
             this.logger.debug(safeMsg`Kept access key ${physicalId} is gone, skipping deletion`);
+            forgetCreatedAccessKey(physicalId);
             return;
           }
           if (current === undefined || current === userName || attempt >= 2) {
@@ -710,6 +718,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         }
       }
 
+      forgetCreatedAccessKey(physicalId);
       this.logger.debug(`Successfully deleted IAM access key ${logicalId}`);
     } catch (error) {
       if (error instanceof NoSuchEntityException && ownerUnproven) {
@@ -733,6 +742,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
           logicalId,
           physicalId
         );
+        forgetCreatedAccessKey(physicalId);
         this.logger.debug(`Access key ${physicalId} does not exist, skipping deletion`);
         return;
       }

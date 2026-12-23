@@ -1,7 +1,5 @@
-import {
-  holdStartedRotations,
-  needsRotationHoldMark,
-} from '../../../deployment/rollback-executor/started-credential-readers.js';
+import { holdStartedRotations } from '../../../deployment/rollback-executor/started-credential-readers.js';
+import { heldKeyIdsOf, rotationHoldMarker } from '../../../deployment/rotation-hold-marks.js';
 import { refuseOrphanedHeldRotations } from '../../../deployment/rollback-executor/orphan-targets.js';
 import {
   recordsToReplay,
@@ -478,6 +476,13 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     let savedHolds = heldKeyIdsOf(baseState);
     let holdUnsaved = false;
     const keepDisplacedKeys = displacedKeyRecorder(stackName, logger);
+    const markHolds = rotationHoldMarker({
+      backend: setup.stateBackend,
+      stackName,
+      region,
+      ops: journal.segments.flatMap((segment) => segment.operations ?? []),
+      logger,
+    });
     const saveState = async (): Promise<void> => {
       if (declinedRewrite) return;
       if (!(await keepDisplacedKeys(baseState, mintedOrphans))) {
@@ -509,6 +514,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           ledgerLetGo
         );
       };
+      await markHolds(next());
       try {
         currentEtag = await setup.stateBackend.saveState(stackName, region, next(), {
           ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
@@ -568,10 +574,6 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     ]);
     await snapshotSegmentSurvivors(ctx, journal.segments);
     const orphaned = orphanReaders(journal.segments, stateResources, orphanLogicalIds);
-    // Recorded before any hold, so a later operation never takes a kept key for a current one.
-    if (needsRotationHoldMark(journal.segments)) {
-      await setup.stateBackend.markRollbackJournalRotationHolds(stackName, region);
-    }
     // Before any pass of any segment, the failed-op passes included.
     holdStartedRotations(journal.segments.flatMap((segment) => segment.operations ?? []));
     try {
@@ -832,15 +834,3 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
 }
 
 /** The access key ids `state` keeps for readers. */
-function heldKeyIdsOf(state: Pick<StackState, 'supersededResources'>): Set<string> {
-  const ids = new Set<string>();
-  for (const entry of supersededResourcesOf(state)) {
-    if (
-      entry.heldForCredentialReaders !== undefined &&
-      typeof entry.state?.physicalId === 'string'
-    ) {
-      ids.add(entry.state.physicalId);
-    }
-  }
-  return ids;
-}

@@ -802,9 +802,9 @@ export class S3StateBackend {
   markRollbackJournalRotationHolds(
     stackName: string,
     region: string,
-    runId?: string
+    keyIds: readonly string[]
   ): Promise<void> {
-    return markRollbackJournalRotationHolds.call(this, stackName, region, runId);
+    return markRollbackJournalRotationHolds.call(this, stackName, region, keyIds);
   }
 
   markRollbackJournalImported(

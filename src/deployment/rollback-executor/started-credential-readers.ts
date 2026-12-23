@@ -2,12 +2,7 @@
  * Whether a rotated credential's new copy may be held by a reader: the deploy marks the rotation
  * when such a reader's op starts, so the rollback never deletes that copy.
  */
-import {
-  heldRotationKey,
-  isCredentialRotation,
-  startedCredentialReaders,
-} from '../credential-rotation-marks.js';
-import { decidesRotationHolds, type RollbackJournalSegment } from '../../types/rollback-journal.js';
+import { isCredentialRotation, startedCredentialReaders } from '../credential-rotation-marks.js';
 import type { CompletedOperation } from './types.js';
 import { noteHeldAccessKey } from '../stack-access-keys.js';
 
@@ -40,13 +35,4 @@ export function holdStartedRotations(
     if (startedCredentialReaders(op, outputsPublished).length > 0)
       noteHeldAccessKey(op.physicalId!);
   }
-}
-
-/** Whether a segment's started rotation still needs the journal mark before a rollback holds it. */
-export function needsRotationHoldMark(segments: readonly RollbackJournalSegment[]): boolean {
-  return segments.some(
-    (segment) =>
-      !decidesRotationHolds(segment) &&
-      segment.operations.some((op) => heldRotationKey(op) !== undefined)
-  );
 }

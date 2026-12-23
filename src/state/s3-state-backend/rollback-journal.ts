@@ -7,7 +7,6 @@ import {
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import {
   ROLLBACK_JOURNAL_VERSION,
-  decidesRotationHolds,
   parseRollbackJournal,
   type ImportedResourceMark,
   type RollbackJournal,
@@ -331,26 +330,23 @@ export async function markRollbackJournalSuperseded(
   );
 }
 
-/**
- * Marks the segments (of `runId` when given) holding a started rotation as decided to keep it,
- * before the rollback holds any; throws when it cannot, so no rollback runs on an unmarked hold.
- */
+/** Marks each journaled started rotation of `keyIds` as kept for readers by the rollback. */
 export async function markRollbackJournalRotationHolds(
   this: S3StateBackend,
   stackName: string,
   region: string,
-  runId?: string
+  keyIds: readonly string[]
 ): Promise<void> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return;
-  const marking = journal.segments.filter(
-    (segment) =>
-      (runId === undefined || segment.runId === runId) &&
-      !decidesRotationHolds(segment) &&
-      segment.operations.some((op) => heldRotationKey(op) !== undefined)
-  );
+  const marking = journal.segments
+    .flatMap((segment) => segment.operations)
+    .filter((op) => {
+      const id = heldRotationKey(op);
+      return id !== undefined && keyIds.includes(id) && op.rotationHoldDecided !== true;
+    });
   if (marking.length === 0) return;
-  for (const segment of marking) segment.rotationHoldsDecided = true;
+  for (const op of marking) op.rotationHoldDecided = true;
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)

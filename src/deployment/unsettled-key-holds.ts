@@ -98,8 +98,11 @@ export function refuseUnreadableKeyJournal(
       safeMsg`Not running ${command} on ${displayStackName(stackName)}: cdkd could not read its ` +
         `rollback journal (${describeAwsFailure(error).summary}), which may keep an access key ` +
         `the stack's state records for resources that may still read it. Nothing was changed. ` +
-        `Re-run once the journal reads; if it stays unreadable, inspect it with ` +
-        `${cdkdRemedy('cdkd state show')}.`,
+        `Re-run once the journal reads. If it stays unreadable, inspect the stack with ` +
+        `${cdkdRemedy('cdkd state show')}, then put back the last readable version of its ` +
+        `rollback-journal.json from the state bucket's object versions, as "An unreadable rollback ` +
+        `journal" at https://cdkd.dev/rollback/#an-unreadable-rollback-journal shows. Never delete ` +
+        `the journal: it may hold the only record of the key.`,
       'UNREADABLE_ACCESS_KEY_JOURNAL'
     )
   );

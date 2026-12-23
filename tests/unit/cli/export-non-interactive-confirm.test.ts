@@ -225,6 +225,7 @@ describe('cdkd export prompts REFUSE a non-interactive stdin (issue #2275)', () 
                 readersPresent: true,
                 readerStarted: true,
                 startedReaders: ['Fn'],
+                rotationHoldDecided: true,
                 previousState: { physicalId: 'AKIAOLDEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
               },
             ],
@@ -237,6 +238,31 @@ describe('cdkd export prompts REFUSE a non-interactive stdin (issue #2275)', () 
       expect(exitSpy).toHaveBeenCalled();
       expect(message).toContain('Not running cdkd export');
       expect(message).toContain('AKIANEWEXAMPLE (Key)');
+      expect(mockAcquireLock).not.toHaveBeenCalled();
+      expect(mockDeleteState).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['refuses cleanly while the state records an access key', true],
+      ['fails as before on a key-less stack', false],
+    ])('a journal it cannot read %s (#8841)', async (_l, keyed) => {
+      const record = stateRecord();
+      if (keyed) {
+        (record.state['resources'] as Record<string, unknown>)['Key'] = {
+          physicalId: 'AKIANEWEXAMPLE',
+          resourceType: 'AWS::IAM::AccessKey',
+          properties: {},
+        };
+      }
+      mockGetState.mockResolvedValue(record);
+      mockLoadRollbackJournal.mockRejectedValue(new Error('SlowDown'));
+
+      const message = await runExport([...baseArgs(), '--yes']);
+
+      expect(exitSpy).toHaveBeenCalled();
+      expect(message).toContain('SlowDown');
+      if (keyed) expect(message).toContain('could not read its rollback journal');
+      else expect(message).not.toContain('could not read its rollback journal');
       expect(mockAcquireLock).not.toHaveBeenCalled();
       expect(mockDeleteState).not.toHaveBeenCalled();
     });

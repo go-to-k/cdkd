@@ -1,6 +1,9 @@
-import { decidesRotationHolds, parseRollbackJournal } from '../types/rollback-journal.js';
+import { parseRollbackJournal } from '../types/rollback-journal.js';
 import { isReadableBag } from '../types/state.js';
-import { heldRotationKey } from '../deployment/credential-rotation-marks.js';
+import {
+  decidedHeldRotationKey,
+  heldRotationKey,
+} from '../deployment/credential-rotation-marks.js';
 
 export const ACCESS_KEY = 'AWS::IAM::AccessKey';
 
@@ -81,9 +84,9 @@ export function journalKeyRows(
   const segments = (journal as { segments?: unknown } | null | undefined)?.segments;
   if (!Array.isArray(segments)) return rows;
   for (const segment of segments as Array<Record<string, unknown> | null>) {
-    const operations = decidesRotationHolds(segment) ? segment?.['operations'] : undefined;
+    const operations = segment?.['operations'];
     for (const op of Array.isArray(operations) ? operations : []) {
-      const id = heldRotationKey(op);
+      const id = decidedHeldRotationKey(op);
       if (id !== undefined && wellFormed(id)) {
         rows.push({ keyId: id, logicalId: logicalIdOf(op as Record<string, unknown>), held: true });
       }
@@ -111,7 +114,6 @@ function journalRecords(file: Record<string, unknown>): FileKeyRecord[] | undefi
   for (const segment of file['segments'] as Array<Record<string, unknown>>) {
     // A rotation whose reader started is kept once a rollback decided to keep it; before that its
     // new key is still a record (the user-delete scan counts it), but no removal carries it over.
-    const decided = decidesRotationHolds(segment);
     for (const op of segment['operations'] as unknown[]) {
       const id = heldRotationKey(op);
       if (id === undefined) continue;
@@ -119,7 +121,7 @@ function journalRecords(file: Record<string, unknown>): FileKeyRecord[] | undefi
       const o = op as Record<string, unknown>;
       found.push({
         keyId: id,
-        kind: decided ? 'kept' : 'current',
+        kind: decidedHeldRotationKey(op) !== undefined ? 'kept' : 'current',
         logicalId: logicalIdOf(o),
         record: { physicalId: id },
         raw: op,
