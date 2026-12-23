@@ -20,6 +20,29 @@ type Bag = Record<string, unknown>;
 
 const REFUSAL = /Invalid desired state: readOnlyProperties \[([^\]]*)\] cannot be specified/;
 
+/**
+ * Read-only in the schema, but AWS documents them as the way to reference an existing object
+ * (`Inline: false`). What CloudFormation does with them is not measured: never drop one silently.
+ */
+export const DOCUMENTED_INPUT_PATHS: ReadonlyMap<string, readonly string[]> = new Map([
+  [
+    'AWS::FraudDetector::Detector',
+    [
+      'AssociatedModels.*.Arn',
+      'EventType.Arn',
+      'EventType.EntityTypes.*.Arn',
+      'EventType.EventVariables.*.Arn',
+      'EventType.Labels.*.Arn',
+      'Rules.*.Outcomes.*.Arn',
+    ],
+  ],
+  ['AWS::FraudDetector::EventType', ['EntityTypes.*.Arn', 'EventVariables.*.Arn', 'Labels.*.Arn']],
+]);
+
+function isDocumentedInput(resourceType: string, path: string): boolean {
+  return DOCUMENTED_INPUT_PATHS.get(resourceType)?.includes(path) === true;
+}
+
 /** CloudFormation also applies a path its schema marks both read-only and create-only. */
 export function readOnlyPathCfnApplies(resourceType: string, path: string): boolean {
   const applied = CFN_APPLIED_READ_ONLY_PATHS.get(resourceType) ?? [];
@@ -31,7 +54,9 @@ export function withReadOnlyElementPaths(
   resourceType: string,
   paths: readonly string[] | undefined
 ): readonly string[] | undefined {
-  const elements = (READ_ONLY_ELEMENT_PATHS.get(resourceType) ?? []).map((path) => path.join('.'));
+  const elements = (READ_ONLY_ELEMENT_PATHS.get(resourceType) ?? [])
+    .map((path) => path.join('.'))
+    .filter((path) => !isDocumentedInput(resourceType, path));
   return elements.length === 0 ? paths : [...(paths ?? []), ...elements];
 }
 
@@ -41,7 +66,9 @@ export async function ignoredReadOnlyPaths(resourceType: string): Promise<string
       resourceType,
       await getReadOnlyPropertyPathsWithoutLookup(resourceType)
     ) ?? [];
-  return paths.filter((path) => !readOnlyPathCfnApplies(resourceType, path));
+  return paths.filter(
+    (path) => !readOnlyPathCfnApplies(resourceType, path) && !isDocumentedInput(resourceType, path)
+  );
 }
 
 /** Only the synchronous refusal: a failed progress event may have made a resource. */
@@ -120,12 +147,15 @@ export async function createWithoutReadOnly<T>(
     const refused = refusedReadOnlyPaths(error);
     if (refused.length === 0) throw error;
     const applied = refused.filter((path) => readOnlyPathCfnApplies(resourceType, path));
-    if (applied.length > 0) {
+    const inputs = refused.filter((path) => isDocumentedInput(resourceType, path));
+    if (applied.length > 0 || inputs.length > 0) {
+      const reason =
+        applied.length > 0 ? 'CloudFormation applies it' : 'AWS documents it as an input';
       throw markNonRetryable(
         new ProvisioningError(
           safeMsg`Failed to create resource ${logicalId}: Cloud Control refuses ` +
-            safeMsg`${displaySafe(outermost(applied).join(', '))} in this Region (the schema marks it read-only), ` +
-            'but CloudFormation applies it, so cdkd does not create the resource without it. ' +
+            safeMsg`${displaySafe(outermost([...applied, ...inputs]).join(', '))} in this Region (the schema marks it read-only), ` +
+            `but ${reason}, so cdkd does not create the resource without it. ` +
             'Remove it from the template to create the resource without the value, or create the ' +
             'resource with CloudFormation',
           resourceType,
@@ -137,7 +167,8 @@ export async function createWithoutReadOnly<T>(
     }
     const required = await requiredProperty(resourceType);
     if (!dropDeclaredReadOnlyPaths([sent], refused, undefined, required)) throw error;
+    const response = await send(sent);
     warn(droppedWarning(logicalId, resourceType, [...identifiers, ...outermost(refused)]));
-    return { response: await send(sent), sent };
+    return { response, sent };
   }
 }

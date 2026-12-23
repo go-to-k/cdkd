@@ -29,6 +29,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import {
   createWithoutReadOnly,
+  DOCUMENTED_INPUT_PATHS,
   ignoredReadOnlyPaths,
   readOnlyIdentifierPaths,
   readOnlyPathCfnApplies,
@@ -122,6 +123,12 @@ describe('every registry type and read-only path, against a Region that refuses 
         const before = structuredClone(properties);
         const { made, error, sends, warns } = await create(type, properties);
         expect(properties, at).toEqual(before);
+        if (DOCUMENTED_INPUT_PATHS.get(type)?.includes(path.join('.'))) {
+          expect(error?.message, at).toContain('but AWS documents it as an input');
+          expect(sends, at).toHaveLength(1);
+          expect(warns, at).toEqual([]);
+          continue;
+        }
         if (readOnlyPathCfnApplies(type, path.join('.'))) {
           expect(error?.message, at).toContain('but CloudFormation applies it');
           expect(sends, at).toHaveLength(1);
@@ -153,7 +160,11 @@ describe('every registry type and read-only path, against a Region that refuses 
     for (const [type, all] of rows) {
       // Needs a live security group read before its create.
       if (type === 'AWS::EC2::SecurityGroupEgress') continue;
-      const paths = all.filter((path) => !readOnlyPathCfnApplies(type, path.join('.')));
+      const inputs = DOCUMENTED_INPUT_PATHS.get(type) ?? [];
+      const paths = all.filter(
+        (path) =>
+          !readOnlyPathCfnApplies(type, path.join('.')) && !inputs.includes(path.join('.'))
+      );
       if (paths.length === 0) continue;
       const properties: Bag = { ZzWritable: 1 };
       for (const path of [...paths].sort((a, b) => a.length - b.length)) {
@@ -353,6 +364,10 @@ describe('a later deploy that changes only the read-only value', () => {
         put(before, path, 'old');
         put(after, path, 'new');
         dropDeclaredReadOnlyPaths([before, after], paths);
+        if (path.includes('*') && DOCUMENTED_INPUT_PATHS.get(type)?.includes(path.join('.'))) {
+          expect(after, `${type} ${path.join('.')}`).not.toEqual(before);
+          continue;
+        }
         expect(after, `${type} ${path.join('.')}`).toEqual(before);
       }
     }
@@ -377,6 +392,32 @@ describe('a later deploy that changes only the read-only value', () => {
     ).rejects.toThrow('stop after UpdateResource');
     expect(patch).toContain('"Priority":2');
     expect(patch).not.toContain(SECRET);
+  });
+
+  it('CloudControlProvider.update still sends a changed reference to an existing model', async () => {
+    clearReadOnlyPropertiesCache();
+    let patch = '';
+    mockCcSend.mockImplementation(async (command: { input: { PatchDocument?: string } }) => {
+      if (command.input.PatchDocument === undefined) {
+        return { ResourceDescription: { Properties: '{"AssociatedModels":[{"Arn":"m1"}]}' } };
+      }
+      patch = command.input.PatchDocument;
+      throw new Error('stop after UpdateResource');
+    });
+    const type = 'AWS::FraudDetector::Detector';
+    const models = (...arns: string[]) => ({ AssociatedModels: arns.map((Arn) => ({ Arn })) });
+    await expect(
+      new CloudControlProvider().update('R', 'd-1', type, models('m1', 'm2'), models('m1'))
+    ).rejects.toThrow('stop after UpdateResource');
+    expect(patch).toContain('"Arn":"m2"');
+    expect(patch).not.toContain('{}');
+  });
+
+  it('names only read-only paths of the schema as documented inputs', () => {
+    for (const [type, paths] of DOCUMENTED_INPUT_PATHS) {
+      const known = (READ_ONLY_PATHS_SNAPSHOT.get(type) ?? []).map((path) => path.join('.'));
+      expect(known, type).toEqual(expect.arrayContaining([...paths]));
+    }
   });
 
   it('marks nothing unsettled, though AWS never shows the declared value', async () => {
