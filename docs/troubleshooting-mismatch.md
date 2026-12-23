@@ -12,6 +12,8 @@ On this page:
 - [A property you set in the template never reaches AWS](#a-property-you-set-in-the-template-never-reaches-aws)
 - [`cdkd diff` shows `[returning to SDK provider]`](#cdkd-diff-shows-returning-to-sdk-provider)
 - [the deploy warns that a removed property still shows its previous value](#the-deploy-warns-that-a-removed-property-still-shows-its-previous-value)
+- [the deploy warns that an update goes out without a declared property](#the-deploy-warns-that-an-update-goes-out-without-a-declared-property)
+- [a Redshift cluster copies snapshots without the declared grant](#a-redshift-cluster-copies-snapshots-without-the-declared-grant)
 - [deleting a Cognito `Policies` sub-key changes nothing on the pool](#deleting-a-cognito-policies-sub-key-changes-nothing-on-the-pool)
 - [deleting a Cognito `AccountRecoverySetting`, `SmsConfiguration`, `UserPoolTier`, `DeletionProtection` or `IssuerConfiguration` changes nothing on the pool](#deleting-a-cognito-accountrecoverysetting-smsconfiguration-userpooltier-deletionprotection-or-issuerconfiguration-changes-nothing-on-the-pool)
 
@@ -154,6 +156,40 @@ else needs it, remove it yourself.
 This applies when cdkd changes the tags through the service's own API. When
 Cloud Control applies the rollback, it sets the tags to those of the restored
 record, and a tag of another owner can go without a warning.
+
+## the deploy warns that an update goes out without a declared property
+
+```
+MyResource: this update goes out without the declared SomeProperty, which Cloud Control does not report for this resource, so AWS may drop or ignore it. After the deploy, check SomeProperty on the resource in AWS (go-to-k/cdkd#9007).
+```
+
+Cloud Control applies an update to what it reads from AWS. When that read
+leaves out a property the template declares, the update carries the property
+only if you change it. Most services keep the value, but some act as if it
+was never declared. cdkd sends such a property again only where that was
+measured to be safe, because some services treat a repeated value as a change.
+
+Check the property on the live resource. If AWS lost it, change its value in
+the template, or replace the resource with `--replace-resource`.
+
+## a Redshift cluster copies snapshots without the declared grant
+
+```
+MyCluster: SnapshotCopyGrantName is declared but not in effect: ...
+```
+
+An encrypted `AWS::Redshift::Cluster` copies its snapshots to
+`DestinationRegion` under the key of `SnapshotCopyGrantName`. An older cdkd
+version turned the copy on without the grant, or the copy was started outside
+cdkd with another one. Redshift cannot change the grant
+while the copy is on, so turn the copy off and on again:
+
+1. Remove `DestinationRegion` from the template, keep the other
+   `SnapshotCopy*` properties, and deploy. The copy stops.
+2. Add `DestinationRegion` back and deploy. The copy starts with the grant and
+   the retention period.
+
+The copies Redshift made before this keep the key they were made with.
 
 ## deleting a Cognito `Policies` sub-key changes nothing on the pool
 

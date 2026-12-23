@@ -1,5 +1,5 @@
 import type { ResourceChange } from '../../types/state.js';
-import type { ReplacementSiblings } from '../replacement-rules.js';
+import type { ReplacementRulesRegistry, ReplacementSiblings } from '../replacement-rules.js';
 import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
 import { SECRET_MASK } from '../../deployment/secret-redaction.js';
 import { mentionsMask } from '../../deployment/secret-redaction/recorded-secrecy.js';
@@ -589,7 +589,12 @@ export function siblingsOf(change: {
   return { oldProperties: change.currentProperties, newProperties: change.desiredProperties };
 }
 
-export function markNewValueKnownAfterDeploy(change: ResourceChange, path: string): void {
+export function markNewValueKnownAfterDeploy(
+  change: ResourceChange,
+  path: string,
+  rules: ReplacementRulesRegistry
+): void {
+  const replacedWhenEmptied = rules.rules.get(change.resourceType)?.replacedWhenEmptied?.has(path);
   for (const pc of change.propertyChanges ?? []) {
     if (
       pc.path !== path ||
@@ -603,5 +608,9 @@ export function markNewValueKnownAfterDeploy(change: ResourceChange, path: strin
     }
     pc.newValueKnownAfterDeploy = true;
     pc.newValueTemplate = change.desiredProperties?.[path];
+    // The empty string may become text in this deploy, which the rule may keep in place.
+    if (replacedWhenEmptied === true && pc.requiresReplacement && pc.newValue === '') {
+      pc.provisionalReplacement = true;
+    }
   }
 }

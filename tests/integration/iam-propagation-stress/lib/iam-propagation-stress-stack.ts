@@ -21,6 +21,17 @@ export class IamPropagationStressStack extends cdk.Stack {
 
     cdk.Tags.of(this).add('cdkd:integ-fixture', 'iam-propagation-stress');
 
+    if (process.env['CDKD_TEST_MALFORMED'] === 'true') {
+      // Lambda refuses a one-character variable name; CDK does not check it.
+      new lambda.Function(this, 'MalformedFn', {
+        runtime: lambda.Runtime.PYTHON_3_12,
+        code: lambda.Code.fromInline('def handler(event, context): return 1'),
+        handler: 'index.handler',
+        environment: { Q: 'x' },
+      });
+      return;
+    }
+
     // Explicit role, not CDK's implicit one: the function must follow the role create immediately
     // to race IAM.
     const lambdaRole = new iam.Role(this, 'WorkerLambdaRole', {

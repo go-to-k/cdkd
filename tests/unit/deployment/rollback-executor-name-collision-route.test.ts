@@ -4,6 +4,7 @@ import {
   type CompletedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
+import { ccAlreadyExistsError } from '../_aws-sdk-error.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
@@ -156,5 +157,80 @@ describe('a cdkd refusal quoting a template value does not reach delete-new-firs
       expect(del).not.toHaveBeenCalled();
       expect(state['Tg']?.physicalId).toBe(NEW_ARN);
     });
+  });
+});
+
+describe('a Glue connection id is read by the route that made it (#9017)', () => {
+  // `1|orders` is the connection `orders` of catalog 1 on Cloud Control, and a connection really
+  // named `1|orders` on the SDK route.
+  it.each([
+    ['cc-api', undefined, true],
+    [undefined, 'cc-api', true],
+    ['sdk', undefined, false],
+    [undefined, undefined, false],
+  ] as const)('record route %s, journal route %s: deletes the new one: %s', async (route, opRoute, deletes) => {
+    const resourceType = 'AWS::Glue::Connection';
+    const create = vi
+      .fn()
+      .mockRejectedValueOnce(
+        ccAlreadyExistsError(
+          "CREATE failed for Conn: Resource of type 'AWS::Glue::Connection' with identifier 'orders' already exists."
+        )
+      )
+      .mockResolvedValue({ physicalId: 'orders', attributes: {} });
+    const del = vi.fn().mockResolvedValue(undefined);
+    const inner = (name?: string) => ({ CatalogId: '1', ConnectionInput: { ...(name && { Name: name }) } });
+    const state: Record<string, ResourceState> = {
+      Conn: res({
+        physicalId: '1|orders',
+        resourceType,
+        properties: inner(),
+        ...(route && { provisionedBy: route }),
+      }),
+    };
+    const op: CompletedOperation = {
+      logicalId: 'Conn',
+      changeType: 'UPDATE',
+      resourceType,
+      physicalId: '1|orders',
+      ...(opRoute && { provisionedBy: opRoute }),
+      previousState: res({ physicalId: 'orders', resourceType, properties: inner('orders') }),
+    };
+    const result = await replayRollback([op], state, 'CdkdX', makeCtx({ create, delete: del }));
+    expect(result.failures).toBe(deletes ? 0 : 1);
+    expect(del).toHaveBeenCalledTimes(deletes ? 1 : 0);
+    const lines = vi.mocked(silentLogger.warn).mock.calls.map((call) => String(call[0]));
+    expect(lines.some((line) => line.includes('Underlying collision'))).toBe(!deletes);
+  });
+});
+
+describe('rollback of a connection move whose two ids are spelled alike (#9017)', () => {
+  it('re-creates the old one and deletes the new one', async () => {
+    const resourceType = 'AWS::Glue::Connection';
+    const row = (provisionedBy: 'sdk' | 'cc-api', name: string) =>
+      res({
+        physicalId: '1|orders',
+        resourceType,
+        properties: { CatalogId: '1', ConnectionInput: { Name: name } },
+        provisionedBy,
+      });
+    const now = row('cc-api', 'orders');
+    const state: Record<string, ResourceState> = { Conn: now };
+    const create = vi.fn().mockResolvedValue({ physicalId: '1|orders', attributes: {} });
+    const del = vi.fn().mockResolvedValue(undefined);
+    const op: CompletedOperation = {
+      logicalId: 'Conn',
+      changeType: 'UPDATE',
+      resourceType,
+      physicalId: now.physicalId,
+      properties: now.properties,
+      provisionedBy: 'cc-api',
+      previousState: row('sdk', '1|orders'),
+    };
+    const result = await replayRollback([op], state, 'CdkdX', makeCtx({ create, delete: del }));
+    expect(result.failures).toBe(0);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(state['Conn']).toMatchObject({ provisionedBy: 'sdk', properties: op.previousState!.properties });
   });
 });

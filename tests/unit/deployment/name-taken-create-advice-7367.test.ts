@@ -592,6 +592,23 @@ describe('a record whose name or scope is unsettled is no holder', () => {
   });
 });
 
+it('a scope absent on both sides matches only for a catalog (#9017)', () => {
+  const service = 'AWS::ServiceDiscovery::Service';
+  const cause = COLLISIONS[0]![1]();
+  const fields = nameTakenCreateFields({
+    error: markCreateNameTaken(new ProvisioningError(`Failed to create resource ${ID}`, service, ID, undefined, cause), cause, ID, 'CREATE'),
+    logicalId: ID,
+    resourceType: service,
+    recordsNoResource: true,
+    attemptedProperties: { Name: NAME, DnsConfig: { NamespaceId: 'ns-a' } },
+    resources: {
+      Other: { ...rec('Other')[1], resourceType: service, properties: { Name: NAME, DnsConfig: { NamespaceId: 'ns-b' } } },
+    },
+    isUnsettled: () => false,
+  });
+  expect(fields).toEqual({ nameTakenAtCreate: true });
+});
+
 // go-to-k/cdkd#7367 review (N6): a sibling this deploy is still writing (an
 // in-place rename X -> Y in flight still records X), or one with an unsettled
 // mark, is no holder.

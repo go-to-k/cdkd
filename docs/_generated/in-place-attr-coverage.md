@@ -12,8 +12,8 @@ Whether an in-place update moves each read-only `Fn::GetAtt` attribute (issue [#
 
 Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
 
-- SDK-provider types: **135**, pairs classified by hand: **401** (moving: **90**)
-- Cloud Control types: **1630**, pairs: **5872** — by rule: `no-in-place-update` 1005, `creation-timestamp` 401, `own-identity` 657, `primary-identifier` 586, `arn-template` 125, `update-timestamp` 390, `creator` 26, `owner-account` 31, `identifier-arn-member` 91, `update-marker` 146, `parent-fixed` 2, `operational-status` 677; by hand: **120**; in the baseline: **1615**
+- SDK-provider types: **136**, pairs classified by hand: **403** (moving: **90**)
+- Cloud Control types: **1629**, pairs: **5870** — by rule: `no-in-place-update` 1005, `creation-timestamp` 401, `own-identity` 657, `primary-identifier` 584, `arn-template` 125, `update-timestamp` 390, `creator` 26, `owner-account` 31, `identifier-arn-member` 91, `update-marker` 146, `parent-fixed` 2, `operational-status` 677; by hand: **120**; in the baseline: **1615**
 
 ## SDK-provider types (hand classification)
 
@@ -532,6 +532,11 @@ Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the liv
 ### `AWS::KinesisFirehose::DeliveryStream`
 
 - `Arn`: never — the ARN is built from create-only inputs
+
+### `AWS::LakeFormation::DataLakeSettings`
+
+- `CatalogId`: never — the account id
+- `UniqueId`: never — an id AWS mints at create, fixed for the resource life
 
 ### `AWS::Lambda::EventSourceMapping`
 

@@ -7,6 +7,7 @@ import {
   unknownListPaths,
   withoutUnreadWriteOnlyLeaves,
 } from '../cli/commands/drift/write-only-gaps.js';
+import { withoutServiceAddedEntries } from '../provisioning/cc-service-added-entries.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { ProvisioningError } from '../utils/error-handler.js';
 import { isRedactedRecordedValue } from '../provisioning/redacted-delete-address.js';
@@ -344,9 +345,10 @@ export function sentValueUnheld(
   name: string,
   desired: Record<string, unknown>,
   sentDesired: Record<string, unknown>,
-  live: Record<string, unknown>,
+  shown: Record<string, unknown>,
   physicalId?: string
 ): boolean {
+  const live = withoutServiceAddedEntries(cmp.resourceType, shown, desired);
   if (MERGE_SEMANTICS_KEYS.has(name)) return !tagsHeld(desired[name], live[name]);
   if (heldWhereFoldDropped(desired[name], sentDesired[name], live[name])) return true;
   if (sentDesired[name] === undefined) return false;

@@ -12,11 +12,11 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 ## Summary
 
-- SDK provider types: **154**
-- Handled properties classified: **1628**
-- Read on the update path: **1188**
+- SDK provider types: **155**
+- Handled properties classified: **1639**
+- Read on the update path: **1198**
 - Replacement: **418**
-- Allow-listed (does NOT block CI): **22**
+- Allow-listed (does NOT block CI): **23**
 - Handled names outside the schema's writable properties (not classified): **13**
 - **Gaps (blocks CI): 0**
 
@@ -45,6 +45,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::Glue::SecurityConfiguration` | `EncryptionConfiguration` | allow-listed | `GlueSecurityConfigurationProvider` | refused: the update refuses every change with ResourceUpdateNotSupportedError, as Glue has no UpdateSecurityConfiguration |
 | `AWS::Glue::Trigger` | `StartOnCreation` | allow-listed | `GlueTriggerProvider` | create-time action: TriggerUpdate has no such member; CloudFormation documents No interruption (unmeasured) |
 | `AWS::KMS::Key` | `PendingWindowInDays` | allow-listed | `KMSProvider` | delete-time input: ScheduleKeyDeletion reads it from the record the update rewrites |
+| `AWS::LakeFormation::DataLakeSettings` | `MutationType` | allow-listed | `LakeFormationDataLakeSettingsProvider` | update() refuses a change of it before any call (#8998) |
 | `AWS::RDS::DBCluster` | `MasterUsername` | allow-listed | `RDSProvider` | ModifyDBCluster has no such member; CloudFormation completes the update in place and keeps the old user (measured, #5467) |
 
 ## Full classification
@@ -155,6 +156,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::KinesisFirehose::DeliveryStream` | `FirehoseProvider` | AmazonOpenSearchServerlessDestinationConfiguration, AmazonopensearchserviceDestinationConfiguration, DeliveryStreamEncryptionConfigurationInput, ElasticsearchDestinationConfiguration, ExtendedS3DestinationConfiguration, HttpEndpointDestinationConfiguration, IcebergDestinationConfiguration, RedshiftDestinationConfiguration, S3DestinationConfiguration, SplunkDestinationConfiguration, Tags | DeliveryStreamName, DeliveryStreamType, DirectPutSourceConfiguration, KinesisStreamSourceConfiguration, MSKSourceConfiguration |
 | `AWS::KMS::Alias` | `KMSProvider` | TargetKeyId | AliasName |
 | `AWS::KMS::Key` | `KMSProvider` | BypassPolicyLockoutSafetyCheck, Description, Enabled, EnableKeyRotation, KeyPolicy, KeySpec, KeyUsage, MultiRegion, Origin, RotationPeriodInDays, Tags |  |
+| `AWS::LakeFormation::DataLakeSettings` | `LakeFormationDataLakeSettingsProvider` | Admins, AllowExternalDataFiltering, AllowFullTableExternalDataAccess, AuthorizedSessionTagValueList, CreateDatabaseDefaultPermissions, CreateTableDefaultPermissions, ExternalDataFilteringAllowList, Parameters, ReadOnlyAdmins, TrustedResourceOwners |  |
 | `AWS::Lambda::EventInvokeConfig` | `LambdaEventInvokeConfigProvider` | DestinationConfig, FunctionName, MaximumEventAgeInSeconds, MaximumRetryAttempts | Qualifier |
 | `AWS::Lambda::EventSourceMapping` | `LambdaEventSourceMappingProvider` | AmazonManagedKafkaEventSourceConfig, BatchSize, BisectBatchOnFunctionError, DestinationConfig, DocumentDBEventSourceConfig, Enabled, FilterCriteria, FunctionName, FunctionResponseTypes, KmsKeyArn, LoggingConfig, MaximumBatchingWindowInSeconds, MaximumRecordAgeInSeconds, MaximumRetryAttempts, MetricsConfig, ParallelizationFactor, ProvisionedPollerConfig, Queues, ScalingConfig, SelfManagedKafkaEventSourceConfig, SourceAccessConfigurations, Tags, Topics, TumblingWindowInSeconds | EventSourceArn, SelfManagedEventSource, StartingPosition, StartingPositionTimestamp |
 | `AWS::Lambda::Function` | `LambdaFunctionProvider` | AcceleratorConfig, Architectures, CapacityProviderConfig, Code, CodeSigningConfigArn, DeadLetterConfig, Description, DurableConfig, Environment, EphemeralStorage, FileSystemConfigs, FunctionScalingConfig, Handler, ImageConfig, KmsKeyArn, Layers, LoggingConfig, MemorySize, PublishToLatestPublished, RecursiveLoop, ReservedConcurrentExecutions, Role, Runtime, RuntimeConfig, RuntimeManagementConfig, SnapStart, Tags, Timeout, TracingConfig, VpcConfig | FunctionName, PackageType, TenancyConfig |

@@ -28,7 +28,8 @@ import {
 } from '../../../src/analyzer/replacement-rules/predicates.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import type { StackState } from '../../../src/types/state.js';
+import { generatedNameFor, withStackScope } from '../../../src/provisioning/resource-name.js';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 describe('glueTableNameChanged (issue #3750)', () => {
   it.each([
@@ -38,13 +39,58 @@ describe('glueTableNameChanged (issue #3750)', () => {
     // Wider than the provider's ASCII fold on purpose: a doubt must answer false.
     ['a non-ASCII case difference', { Name: 'café' }, { Name: 'CAFÉ' }, false],
     ['another TableInput member only', { Name: 'a', Description: 'x' }, { Name: 'a', Description: 'y' }, false],
-    ['an absent old name', { Description: 'x' }, { Name: 'b' }, false],
-    ['an absent new name', { Name: 'a' }, { Description: 'x' }, false],
+    // go-to-k/cdkd#9017: CloudFormation replaces on both (measured 2026-12-23, us-west-2).
+    ['an added name', { Description: 'x' }, { Name: 'b' }, true],
+    ['a removed name', { Name: 'a' }, { Description: 'x' }, true],
+    ['a removed name, spelled null', { Name: 'a' }, { Name: null }, true],
+    ['a removed name, spelled empty', { Name: 'a' }, { Name: '' }, true],
+    ['an empty name that is now omitted', { Name: '' }, {}, false],
+    ['an omitted name that is now empty', {}, { Name: '' }, false],
+    ['no name on either side', { Description: 'x' }, { Description: 'y' }, false],
+    ['an added unresolved intrinsic name', { Description: 'x' }, { Name: { Ref: 'P' } }, false],
     ['an unresolved intrinsic name', { Name: 'a' }, { Name: { Ref: 'P' } }, false],
+    ['a block that is still an intrinsic', { Name: 'a' }, { 'Fn::If': ['C', { Name: 'a' }, {}] }, false],
+    ['a block that was an intrinsic', { Ref: 'P' }, { Name: 'a' }, false],
     ['a non-object block', 'junk', { Name: 'b' }, false],
     ['an array block', [], { Name: 'b' }, false],
   ])('%s -> %s', (_label, oldValue, newValue, expected) => {
     expect(glueTableNameChanged(oldValue, newValue)).toBe(expected);
+  });
+
+  it.each([
+    ['the top-level Name stays', { Name: 'a' }, { Name: 'a' }, false],
+    ['the top-level Name takes over', {}, { Name: 'a' }, false],
+    ['a different top-level Name takes over', {}, { Name: 'b' }, true],
+  ])('a removed TableInput.Name when %s -> %o', (_label, oldTop, newTop, expected) => {
+    const siblings = { oldProperties: oldTop, newProperties: newTop };
+    expect(glueTableNameChanged({ Name: 'a' }, { Description: 'x' }, siblings)).toBe(expected);
+  });
+
+  it.each([
+    ['the name the table has', 'Orders', false],
+    ['another name', 'sales', true],
+    ['a suffix of the name', 'ders', true],
+    ['a masked name', '***', false],
+    ['a dynamic reference', '{{resolve:ssm:/table}}', false],
+  ])('declaring %s on a nameless record -> %s', (_label, name, expected) => {
+    const siblings = {
+      oldProperties: { DatabaseName: 'DB' },
+      newProperties: {},
+      physicalId: 'db|orders',
+    };
+    expect(glueTableNameChanged({}, { Name: name }, siblings)).toBe(expected);
+  });
+
+  it.each([
+    ['a table whose name holds a pipe', 'db', 'db|archive|orders', true],
+    ['a Cloud Control id', 'db', '111111111111|db|orders', false],
+    ['a table whose name holds the database name', 'db', 'db|archive|db|orders', true],
+    ['a table imported from another database', 'target', 'source|orders', false],
+    ['a hidden database name', '***', 'db|orders', false],
+    ['no recorded id', 'db', undefined, true],
+  ])('declaring `orders` on %s -> %s', (_label, database, physicalId, expected) => {
+    const siblings = { oldProperties: { DatabaseName: database }, newProperties: {}, physicalId };
+    expect(glueTableNameChanged({}, { Name: 'orders' }, siblings)).toBe(expected);
   });
 
   it('is the registry rule for AWS::Glue::Table TableInput, and only TableInput is classified', () => {
@@ -221,14 +267,25 @@ describe('Glue nested-name rename through the diff (issue #3750)', () => {
   const diffOf = async (
     type: string,
     recorded: Record<string, unknown>,
-    desired: Record<string, unknown>
+    desired: Record<string, unknown>,
+    physicalId = 'p',
+    over: { record?: Partial<ResourceState>; state?: Partial<StackState> } = {}
   ) => {
     const state: StackState = {
       version: 1,
       stackName: 'S',
-      resources: { R: { physicalId: 'p', resourceType: type, properties: recorded, attributes: {} } },
+      resources: {
+        R: {
+          physicalId,
+          resourceType: type,
+          properties: recorded,
+          attributes: {},
+          ...over.record,
+        },
+      },
       outputs: {},
       lastModified: 0,
+      ...over.state,
     };
     const template: CloudFormationTemplate = { Resources: { R: { Type: type, Properties: desired } } };
     return (await new DiffCalculator().calculateDiff(state, template)).get('R');
@@ -259,6 +316,72 @@ describe('Glue nested-name rename through the diff (issue #3750)', () => {
 
   it('a Table TableInput.Name rename is a replacement', async () => {
     expect(replaces(await diffOf('AWS::Glue::Table', table('a'), table('b')))).toBe(true);
+  });
+
+  it('declaring the name the table already has stays in place', async () => {
+    const nameless = { CatalogId: '111111111111', DatabaseName: 'db', TableInput: { TableType: 'EXTERNAL_TABLE' } };
+    const pinned = await diffOf('AWS::Glue::Table', nameless, table('orders'), 'db|orders');
+    expect(pinned?.changeType).toBe('UPDATE');
+    expect(replaces(pinned)).toBe(false);
+    expect(replaces(await diffOf('AWS::Glue::Table', nameless, table('sales'), 'db|orders'))).toBe(true);
+  });
+
+  it('measures the folded database prefix, which can be longer than the name', async () => {
+    const own = (extra: Record<string, unknown>) => ({ ...table('x'), DatabaseName: 'İdb', TableInput: extra });
+    const pinned = await diffOf('AWS::Glue::Table', own({}), own({ Name: 'a|b' }), 'İdb|a|b');
+    expect(replaces(pinned)).toBe(false);
+    expect(replaces(await diffOf('AWS::Glue::Table', own({}), own({ Name: 'b' }), 'İdb|a|b'))).toBe(true);
+  });
+
+  it('removing the name cdkd generates again stays in place (go-to-k/cdkd#9017)', async () => {
+    const nameless = { ...table('x'), TableInput: { TableType: 'EXTERNAL_TABLE' } };
+    // Stack `S`, logical id `R`, no stack instance id.
+    const same = await diffOf('AWS::Glue::Table', table('s-r'), nameless, 'db|s-r');
+    expect(same?.changeType).toBe('UPDATE');
+    expect(replaces(same)).toBe(false);
+    expect(replaces(await diffOf('AWS::Glue::Table', table('orders'), nameless, 'db|orders'))).toBe(true);
+  });
+
+  it('removing the name of the current generation stays in place, an older one replaces (#9017)', async () => {
+    const nameless = { ...table('x'), TableInput: { TableType: 'EXTERNAL_TABLE' } };
+    const state = { stackInstanceId: '3f2c1d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f' };
+    const record = { nameGeneration: 2 };
+    const nameAt = (generation: number): string =>
+      withStackScope(
+        { stackName: 'S', stackInstanceId: state.stackInstanceId, nameGenerations: new Map([['R', generation]]) },
+        () => generatedNameFor('AWS::Glue::Table', 'R')
+      );
+    const removed = async (name: string) =>
+      replaces(await diffOf('AWS::Glue::Table', table(name), nameless, `db|${name}`, { state, record }));
+    expect(nameAt(1)).not.toBe(nameAt(2));
+    expect(await removed(nameAt(2))).toBe(false);
+    expect(await removed(nameAt(1))).toBe(true);
+  });
+
+  it.each(
+    (
+      [
+        ['AWS::Glue::Table', 'TableInput', 'Name'],
+        ['AWS::Glue::Database', 'DatabaseInput', 'Name'],
+        ['AWS::Glue::Connection', 'ConnectionInput', 'Name'],
+        ['AWS::Budgets::Budget', 'Budget', 'BudgetName'],
+      ] as const
+    ).flatMap((row) => (['sdk', 'cc-api'] as const).map((via) => [...row, via] as const))
+  )('%s: an empty %s.%s is the omitted one, on both sides (%s, #9017)', async (type, block, key, via) => {
+    const empty = { [block]: { [key]: '', Description: 'd' } };
+    const omitted = { [block]: { Description: 'd' } };
+    for (const [from, to] of [[empty, empty], [empty, omitted], [omitted, empty]] as const) {
+      const change = await diffOf(type, from, to, 'p', { record: { provisionedBy: via } });
+      expect(change?.changeType).toBe('NO_CHANGE');
+    }
+  });
+
+  it('a TableInput that cannot resolve yet plans no replacement', async () => {
+    const unresolved = {
+      ...table('a'),
+      TableInput: { 'Fn::If': ['C', table('a', { Description: { Ref: 'NewBucket' } }).TableInput, table('a').TableInput] },
+    };
+    expect(replaces(await diffOf('AWS::Glue::Table', table('a'), unresolved))).toBe(false);
   });
 
   it('a Table case-only rename, and any other TableInput edit, stay in place', async () => {

@@ -58,10 +58,12 @@ export function reportSdkUnwiredDecisions(
     const autoRoutedDrops = drops
       .map(({ property }) => property)
       .filter((property) => !this.allowedUnsupportedProperties.has(`${resourceType}:${property}`));
-    const valueRoutes = findValueRoutedProperties(resourceType, properties).map((v) => ({
-      ...v,
-      allowed: this.allowedUnsupportedProperties.has(`${resourceType}:${v.property}`),
-    }));
+    const valueRoutes = findValueRoutedProperties(resourceType, properties, previousProperties).map(
+      (v) => ({
+        ...v,
+        allowed: this.allowedUnsupportedProperties.has(`${resourceType}:${v.property}`),
+      })
+    );
     const valueRouted = valueRoutes.filter((v) => !v.allowed);
     const autoRouted = [
       ...new Set([...autoRoutedDrops, ...unrecognizedRoute, ...valueRouted.map((v) => v.property)]),

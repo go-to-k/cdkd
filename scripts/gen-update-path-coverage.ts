@@ -28,6 +28,10 @@ export const UPDATE_PATH_ALLOW_LIST: ReadonlyMap<string, AllowListEntry> = new M
 >([
   ['AWS::AppConfig::Environment#DeletionProtectionCheck', DELETE_TIME('DeleteEnvironment (#5875)')],
   ['AWS::ECR::Repository#EmptyOnDelete', DELETE_TIME("DeleteRepository's force flag (#1340)")],
+  [
+    'AWS::LakeFormation::DataLakeSettings#MutationType',
+    { rationale: 'update() refuses a change of it before any call (#8998)' },
+  ],
   ['AWS::KMS::Key#PendingWindowInDays', DELETE_TIME('ScheduleKeyDeletion')],
   ...(['Count', 'Handle', 'Timeout'] as const).map(
     (prop): [string, AllowListEntry] => [
@@ -1265,9 +1269,13 @@ export function parseReplacementRules(source: string): Map<string, RuleSets> {
         if (
           !ts.isPropertyAssignment(p) ||
           !ts.isIdentifier(p.name) ||
-          !['replacementProperties', 'updateableProperties', 'conditionalReplacements'].includes(
-            p.name.text
-          )
+          ![
+            'replacementProperties',
+            'updateableProperties',
+            'conditionalReplacements',
+            // Only says more about a conditional property.
+            'replacedWhenEmptied',
+          ].includes(p.name.text)
         ) {
           throw new Error(`replacement rules: unmodelled member in ${typeArg.text}: ${p.getText().slice(0, 60)}`);
         }

@@ -27,6 +27,7 @@ import { isMarkedNotGone, markNotGone } from '../not-gone.js';
 import { deleteAutomatedBackupsInput } from '../providers/rds/shared.js';
 import { liveGlobalClusterOf } from './write-only-delete-parameters/rds-global-member.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
+import { isReplaceMode } from '../providers/lakeformation-data-lake-settings/settings-merge.js';
 import { withIndeterminateGuard } from '../../deployment/delete-outcome.js';
 import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-claims.js';
 import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
@@ -37,6 +38,7 @@ import { withSnsClientInCcRegion } from './sns-topic-subscriptions.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import type { DeleteContext } from '../region-check.js';
+import { UNKNOWN_SETTINGS_SKIP_REASON } from './shared-data-lake-settings.js';
 import { ccProtectionProperty, ccProtectionSite } from '../cc-protection-properties.js';
 import { innerWaitCapMs } from '../slow-cc-operation-timeouts.js';
 import type { ResourceDeleteResult, IndeterminateGuard } from '../../types/resource.js';
@@ -268,6 +270,27 @@ export async function deleteInIdLogScope(
     const { EMRClusterProvider } = await import('../providers/emr-cluster-provider.js');
     return withIndeterminateGuard(
       await new EMRClusterProvider().delete(
+        logicalId,
+        physicalId,
+        resourceType,
+        properties,
+        context
+      ),
+      indeterminateGuard
+    );
+  }
+
+  if (
+    ccDeleteHandsOff('shared-data-lake-settings', resourceType, context) &&
+    !isReplaceMode(properties)
+  ) {
+    if (properties === undefined) {
+      return { outcome: 'skipped', reason: UNKNOWN_SETTINGS_SKIP_REASON };
+    }
+    const { LakeFormationDataLakeSettingsProvider } =
+      await import('../providers/lakeformation-data-lake-settings-provider.js');
+    return withIndeterminateGuard(
+      await new LakeFormationDataLakeSettingsProvider().delete(
         logicalId,
         physicalId,
         resourceType,

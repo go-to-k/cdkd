@@ -58,6 +58,7 @@ vi.mock('../../../src/provisioning/nested-stack-context.js', () => ({
   withNestedStackContext: (_ctx: unknown, fn: () => unknown) => fn(),
 }));
 vi.mock('../../../src/provisioning/resource-name.js', () => ({
+  fallbackNamePathFor: () => undefined,
   // go-to-k/cdkd#5064 phase 2: a replay binds the record's name generation.
   withNameGeneration: (_binding: unknown, fn: () => unknown) => fn(),
   isNameGeneration: (value: unknown) =>

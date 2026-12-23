@@ -656,6 +656,10 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
     { kind: 'derived', evidence: 'this.generatedCreateName(resourceType, logicalId, properties)', note: 'a generated physical name when the template names none' },
   ],
   [
+    'AWS::LakeFormation::DataLakeSettings PutDataLakeSettings.DataLakeSettings',
+    { kind: 'derived', evidence: 'DataLakeSettings: planned.next', note: 'the live settings with the declared ones merged in (#8998)' },
+  ],
+  [
     'AWS::SQS::QueuePolicy SetQueueAttributes.Attributes',
     { kind: 'cfn-required', evidence: 'Policy: policyDoc ?? \'\'', note: 'from the CFn-required PolicyDocument' },
   ],

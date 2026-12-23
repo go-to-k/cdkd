@@ -48,6 +48,8 @@ function shaped(shape: 'string' | 'object' | 'list', text: string): unknown {
   return [{ Key: 'k1', Value: text }];
 }
 
+const TYPE = 'AWS::CloudFormation::StackSet';
+
 describe('provenClearedSiblings — generated invariant over the input space (#8175)', () => {
   const cells: Array<{ proven: boolean; name: string }> = [];
   for (const changed of changedAxis)
@@ -74,6 +76,7 @@ describe('provenClearedSiblings — generated invariant over the input space (#8
                 if (readBack === 'empty') live['Key'] = shape === 'string' ? '' : shape === 'object' ? {} : [];
                 if (readBack === 'other') live['Key'] = shaped(shape, OTHER);
                 const keys = provenClearedSiblings({
+                  resourceType: TYPE,
                   previous,
                   desired,
                   observedBefore,
@@ -108,6 +111,7 @@ describe('provenClearedSiblings — generated invariant over the input space (#8
     for (const declared of ['', [], {}, null]) {
       expect(
         provenClearedSiblings({
+          resourceType: TYPE,
           previous: { Key: declared },
           desired: { Key: declared },
           observedBefore: { Key: declared },
@@ -119,6 +123,7 @@ describe('provenClearedSiblings — generated invariant over the input space (#8
     }
     expect(
       provenClearedSiblings({
+        resourceType: TYPE,
         previous: {},
         desired: { Key: DECLARED },
         observedBefore: { Key: DECLARED },
@@ -133,6 +138,7 @@ describe('provenClearedSiblings — generated invariant over the input space (#8
     for (const declared of ['{{resolve:ssm:/p}}', '{{resolve:secretsmanager:s}}']) {
       expect(
         provenClearedSiblings({
+          resourceType: TYPE,
           previous: { Key: declared },
           desired: { Key: declared },
           observedBefore: { Key: declared },
@@ -146,6 +152,7 @@ describe('provenClearedSiblings — generated invariant over the input space (#8
 
   it('the proven cell is narrowed by a pre-send read and the create-only set, never widened', () => {
     const cell = {
+      resourceType: TYPE,
       previous: { Key: DECLARED },
       desired: { Key: DECLARED },
       observedBefore: { Key: DECLARED },
@@ -164,6 +171,7 @@ describe('provenClearedSiblings — generated invariant over the input space (#8
   it('proves nothing without a read-back', () => {
     expect(
       provenClearedSiblings({
+        resourceType: TYPE,
         previous: { Key: DECLARED },
         desired: { Key: DECLARED },
         observedBefore: { Key: DECLARED },

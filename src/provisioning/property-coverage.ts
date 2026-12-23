@@ -5,6 +5,11 @@ import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js'
 import { sameRegion } from '../utils/aws-partition.js';
 import { ambientRegion } from '../utils/stack-aws-scope.js';
 import { findSdkUnmodelledNestedProperties } from './sdk-unmodelled-nested-paths.js';
+import {
+  BOOLEAN_KEYS,
+  DATA_LAKE_SETTINGS_TYPE,
+  LIST_KEYS,
+} from './providers/lakeformation-data-lake-settings/settings-merge.js';
 import { isCfnIgnoredProperty } from './cfn-ignored-registry.js';
 
 export { PROPERTY_COVERAGE_BY_TYPE };
@@ -45,7 +50,11 @@ export function findActionableSdkUnwired(
   recordedProperties?: Record<string, unknown>,
   options?: UnresolvedValueOption
 ): Array<{ property: string; rationale: string }> {
-  const valueRouted = findValueRoutedProperties(resourceType, templateProperties);
+  const valueRouted = findValueRoutedProperties(
+    resourceType,
+    templateProperties,
+    recordedProperties
+  );
   const drops = (
     valueRouted.length === 0
       ? findSdkUnwiredProperties(resourceType, templateProperties)
@@ -76,15 +85,56 @@ export const AWS_CN_CROSS_REGION_REPLICA_RATIONALE =
  */
 export function findValueRoutedProperties(
   resourceType: string,
-  templateProperties: Record<string, unknown> | undefined
+  templateProperties: Record<string, unknown> | undefined,
+  recordedProperties?: Record<string, unknown>
 ): Array<{ property: string; rationale: string }> {
   const nested = findSdkUnmodelledNestedProperties(resourceType, templateProperties);
+  if (resourceType === DATA_LAKE_SETTINGS_TYPE) {
+    return replacesDataLakeSettings(templateProperties, recordedProperties)
+      ? [...nested, { property: 'MutationType', rationale: DATA_LAKE_REPLACE_RATIONALE }]
+      : nested;
+  }
   const property = CROSS_REGION_REPLICA_SOURCE_KEYS[resourceType];
   if (property === undefined) return nested;
   const source = templateProperties?.[property];
   if (typeof source !== 'string' || !source.startsWith('arn:aws-cn:')) return nested;
   if (sameRegion(ambientRegion(), source.split(':')[3])) return nested;
   return [...nested, { property, rationale: AWS_CN_CROSS_REGION_REPLICA_RATIONALE }];
+}
+
+const DATA_LAKE_REPLACE_RATIONALE =
+  "Cloud Control's handler writes REPLACE mode as CloudFormation does; cdkd's SDK provider writes APPEND";
+
+/**
+ * A recorded APPEND resource stays on the SDK provider, whose update refuses the mode change:
+ * Cloud Control would replace settings that other stacks share.
+ */
+function replacesDataLakeSettings(
+  properties: Record<string, unknown> | undefined,
+  recorded: Record<string, unknown> | undefined
+): boolean {
+  if (properties?.['MutationType'] !== 'REPLACE') return false;
+  if (recorded === undefined || recorded['MutationType'] === 'REPLACE') return true;
+  // A record that only names other properties is of another type: the logical id changed its type.
+  const own: ReadonlySet<string> = new Set([
+    ...LIST_KEYS,
+    ...BOOLEAN_KEYS,
+    'Parameters',
+    'MutationType',
+  ]);
+  const names = Object.keys(recorded);
+  return names.length > 0 && !names.some((name) => own.has(name));
+}
+
+/** Why Cloud Control cannot write this bag of a type it otherwise takes. */
+export function ccRefusesValueReason(
+  resourceType: string,
+  properties: Record<string, unknown> | undefined
+): string | undefined {
+  if (resourceType !== DATA_LAKE_SETTINGS_TYPE || properties?.['MutationType'] === 'REPLACE') {
+    return undefined;
+  }
+  return 'Cloud Control only accepts it with MutationType REPLACE';
 }
 
 const CROSS_REGION_REPLICA_SOURCE_KEYS: Readonly<Record<string, string>> = {
@@ -112,6 +162,7 @@ export function findRoutableUnrecognizedProperties(
   const coverage = getPropertyCoverage(resourceType);
   if (!templateProperties || !coverage) return [];
   if (coverage.ccRouteUnavailable || hasNoCloudControlHandlers(resourceType)) return [];
+  if (ccRefusesValueReason(resourceType, templateProperties) !== undefined) return [];
   return findUnrecognizedProperties(resourceType, templateProperties).filter(
     (property) =>
       !coverage.readOnly.has(property) &&
@@ -174,7 +225,7 @@ export function findAcceptedSdkUnwired(
       allowedKeys,
       recordedProperties
     ).length > 0 ||
-    findValueRoutedProperties(resourceType, templateProperties).some(
+    findValueRoutedProperties(resourceType, templateProperties, recordedProperties).some(
       ({ property }) => !allowedKeys.has(`${resourceType}:${property}`)
     )
   ) {

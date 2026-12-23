@@ -54,6 +54,7 @@ import {
   refuseRejectedGetAtt,
   refuseUnexposedRecordedIdentity,
 } from './getatt-refusals.js';
+import { isOwnershipKey } from '../../provisioning/providers/lakeformation-data-lake-settings/settings-merge.js';
 import { reresolveCrossStackValue } from './cross-stack.js';
 import { recordProducerCredentialNeedles } from './cross-stack/producer-credentials.js';
 import { mayCarryUnjudgedCredential } from '../../provisioning/nested-output-credentials.js';
@@ -160,7 +161,9 @@ export async function resolveGetAtt(
     context
   );
 
-  const skipCachedAttribute = isAlwaysLiveAttribute(resource.resourceType, attributeName);
+  const skipCachedAttribute =
+    isOwnershipKey(resource.resourceType, attributeName) ||
+    isAlwaysLiveAttribute(resource.resourceType, attributeName);
 
   if (!skipCachedAttribute && resource.attributes !== undefined) {
     // `Object.hasOwn`: `attributeName` is free-form template text, so `constructor` must not read

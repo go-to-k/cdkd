@@ -1,10 +1,10 @@
 {
   "summary": {
-    "types": 154,
-    "properties": 1628,
-    "update": 1188,
+    "types": 155,
+    "properties": 1639,
+    "update": 1198,
     "replacement": 418,
-    "allowListed": 22,
+    "allowListed": 23,
     "gap": 0,
     "outsideSchema": 13
   },
@@ -5415,6 +5415,60 @@
         },
         {
           "property": "Tags",
+          "status": "update"
+        }
+      ],
+      "outsideSchema": [],
+      "unresolved": []
+    },
+    {
+      "resourceType": "AWS::LakeFormation::DataLakeSettings",
+      "file": "src/provisioning/providers/lakeformation-data-lake-settings-provider.ts",
+      "className": "LakeFormationDataLakeSettingsProvider",
+      "properties": [
+        {
+          "property": "Admins",
+          "status": "update"
+        },
+        {
+          "property": "AllowExternalDataFiltering",
+          "status": "update"
+        },
+        {
+          "property": "AllowFullTableExternalDataAccess",
+          "status": "update"
+        },
+        {
+          "property": "AuthorizedSessionTagValueList",
+          "status": "update"
+        },
+        {
+          "property": "CreateDatabaseDefaultPermissions",
+          "status": "update"
+        },
+        {
+          "property": "CreateTableDefaultPermissions",
+          "status": "update"
+        },
+        {
+          "property": "ExternalDataFilteringAllowList",
+          "status": "update"
+        },
+        {
+          "property": "MutationType",
+          "status": "allow-listed",
+          "rationale": "update() refuses a change of it before any call (#8998)"
+        },
+        {
+          "property": "Parameters",
+          "status": "update"
+        },
+        {
+          "property": "ReadOnlyAdmins",
+          "status": "update"
+        },
+        {
+          "property": "TrustedResourceOwners",
           "status": "update"
         }
       ],

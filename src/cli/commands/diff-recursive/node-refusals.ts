@@ -8,9 +8,12 @@ import { previewTemplatePreflightRefusals } from './preflight-refusals.js';
 import {
   type ConditionScope,
   unsettledConditionOf,
+  previewLiveHeldRemovals,
   previewTypeAndServiceTokenRefusals,
   previewUpdatePolicyRefusals,
 } from './refusals.js';
+import { CloudControlProvider } from '../../../provisioning/cloud-control-provider.js';
+import type { CcModelReader } from '../../../provisioning/cc-live-held-removals.js';
 import type { ComputeStackDiffOptions, NodePreflight } from './types.js';
 
 /** `ssmNameHeal: 'pending'` means the deploy runs no engine for this node. */
@@ -87,12 +90,23 @@ export async function previewNodeRefusals(args: {
   >;
 }): Promise<{ blocking: string[]; warnings: string[]; notes: string[] }> {
   const { changes, stateResources, maskForLog, scope, options } = args;
+  const { createRouteOf, preflight: node } = options;
+  // Built in the stack's region: a provider keeps the client it was constructed with.
+  const readModel: CcModelReader = (resourceType, physicalId, log) =>
+    (node?.inStackRegion ?? ((run) => run()))(() =>
+      new CloudControlProvider().readCcResourceModel(resourceType, physicalId, log)
+    );
+  const liveHeld =
+    createRouteOf === undefined || node === undefined
+      ? undefined
+      : await previewLiveHeldRemovals(changes, stateResources, createRouteOf, readModel);
   const plan = previewTypeAndServiceTokenRefusals(
     changes,
     stateResources,
     maskForLog,
     options.createRouteOf,
-    scope
+    scope,
+    liveHeld
   );
   const updatePolicy = previewUpdatePolicyRefusals(
     changes,

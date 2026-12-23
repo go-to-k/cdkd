@@ -1,6 +1,7 @@
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { recreateDirectionFor } from '../routing.js';
+import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
 import {
   findActionableSdkUnwired,
@@ -45,6 +46,8 @@ import { finishUpdate } from './finish.js';
 import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
 import { lateReplacementApproval } from './late-approval.js';
 import {
+  emptiedKeys,
+  filledInByDeploy,
   nestedCeilingMoved,
   raiseResolvedCreateOnlyReplacements,
   readersReplacedWith,
@@ -53,7 +56,10 @@ import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
 import { macWriteOnlyKeys, noEchoMacVerdicts } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
 import { updatePolicyReplacementRefusal } from '../update-policy.js';
-import { getCurrentStackInstanceId } from '../../../provisioning/resource-name.js';
+import {
+  generatedNameInScope,
+  getCurrentStackInstanceId,
+} from '../../../provisioning/resource-name.js';
 
 export async function provisionUpdate(
   engine: DeployEngine,
@@ -261,15 +267,25 @@ export async function provisionUpdate(
     template,
     current: currentPropsAsWritten,
     desired: desiredForSkipCheckAsWritten,
+    physicalId: currentResource.physicalId,
   };
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
   );
+  // A replaced upstream marks the row provisional again; `--replace-resource` is not provisional.
+  const forced =
+    replaceResourceIdsFor(engine.options.replaceResources, stackName)?.has(logicalId) === true;
   if (change.propertyChanges?.some((pc) => pc.requiresReplacement) === true) {
     const lowered: PropertyChange[] = [];
-    for (const pc of change.propertyChanges) {
+    for (const row of change.propertyChanges) {
+      const { provisionalReplacement: _provisional, ...asked } = row;
+      const pc = forced ? asked : row;
       if (!pc.requiresReplacement || parameterCreateOnlyPaths.has(pc.path)) {
         lowered.push(pc);
+        continue;
+      }
+      if (!typeChanged && !forced && filledInByDeploy(createOnlyInputs, pc, resolvedProps)) {
+        lowered.push({ ...pc, requiresReplacement: false });
         continue;
       }
       const freshLeaves = [
@@ -294,6 +310,8 @@ export async function provisionUpdate(
               {
                 oldProperties: currentPropsAsWritten,
                 newProperties: desiredForSkipCheckAsWritten,
+                physicalId: currentResource.physicalId,
+                generatedName: () => generatedNameInScope(resourceType, logicalId),
               }
             )
           : undefined;
@@ -585,15 +603,16 @@ export async function provisionUpdate(
     lostWithParent === undefined &&
     recreateDirectionFor(engine.options, stackName, logicalId) === undefined
   ) {
+    const emptied = emptiedKeys(createOnlyInputs, resolvedProps);
     await raiseResolvedCreateOnlyReplacements({
       ...createOnlyInputs,
+      emptied,
       change,
       templateProperties: desiredProps,
       judged: (key) =>
         ceilingKeys.has(key) ||
         confirmedPaths.has(key) ||
-        pendingParameterLeaves.has(key) ||
-        otherFreshAt(key).length > 0 ||
+        (!emptied.has(key) && (pendingParameterLeaves.has(key) || otherFreshAt(key).length > 0)) ||
         unsettledNames.has(key),
       approve: approveReplacementOf,
       declinedWhy: late.declinedWhy,

@@ -1055,6 +1055,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'SplunkDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig': '#7683',
     'SplunkDestinationConfiguration.SecretsManagerConfiguration': '#7683',
   },
+  'AWS::LakeFormation::DataLakeSettings': { Parameters: '#8998' },
   'AWS::Lambda::EventInvokeConfig': {
     'DestinationConfig': '#7683',
     'DestinationConfig.OnFailure': REQUIRED_MEMBERS_ONLY,

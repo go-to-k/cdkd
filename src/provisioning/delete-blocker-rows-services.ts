@@ -110,6 +110,13 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
     )
   ),
   none(
+    'AWS::LakeFormation::DataLakeSettings',
+    'PutDataLakeSettingsCommand',
+    perms(
+      'lakeformation:GetDataLakeSettings, lakeformation:PutDataLakeSettings (the delete itself)'
+    )
+  ),
+  none(
     'AWS::EC2::TransitGatewayMeteringPolicy',
     'DeleteTransitGatewayMeteringPolicyCommand',
     perms(
@@ -283,6 +290,9 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
         `${T}eventbridge-rule-provider.test.ts`,
         'should remove targets and delete rule'
       ),
+    ],
+    beyondCfn: [
+      'removes a target added outside the stack, which the handler refuses over ("Rule can\'t be deleted since it has targets", 2026-12-23 A/B); only the link goes, not what the target points to',
     ],
   },
   none(

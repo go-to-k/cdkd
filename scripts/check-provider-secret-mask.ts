@@ -134,6 +134,8 @@ const MESSAGE_SINK_FACTORIES: ReadonlySet<string> = new Set([
   'revertReplacementRefusal',
   'vpcEndpointRefusal',
   'meteringPolicyRefusal',
+  'settingsRefusal',
+  'deadPrincipalError',
   'handleError',
   'wrapError',
   'wrapUpdateError',

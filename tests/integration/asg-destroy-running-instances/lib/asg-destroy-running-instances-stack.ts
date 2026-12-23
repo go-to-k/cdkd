@@ -27,7 +27,7 @@ export class AsgDestroyRunningInstancesStack extends cdk.Stack {
         cpuType: ec2.AmazonLinuxCpuType.ARM_64,
       }),
     });
-    new autoscaling.AutoScalingGroup(this, 'Asg', {
+    const group = new autoscaling.AutoScalingGroup(this, 'Asg', {
       autoScalingGroupName: `${id}-asg`,
       vpc,
       vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
@@ -37,5 +37,20 @@ export class AsgDestroyRunningInstancesStack extends cdk.Stack {
       desiredCapacity: 1,
       newInstancesProtectedFromScaleIn: props.protectedFromScaleIn,
     });
+    if (props.protectedFromScaleIn) {
+      // AWS refuses ForceDelete while this trigger is `retain`.
+      const cfnGroup = group.node.defaultChild as autoscaling.CfnAutoScalingGroup;
+      cfnGroup.addPropertyOverride('LifecycleHookSpecificationList', [
+        {
+          LifecycleHookName: 'terminating',
+          LifecycleTransition: 'autoscaling:EC2_INSTANCE_TERMINATING',
+          DefaultResult: 'ABANDON',
+          HeartbeatTimeout: 60,
+        },
+      ]);
+      cfnGroup.addPropertyOverride('InstanceLifecyclePolicy', {
+        RetentionTriggers: { TerminateHookAbandon: 'retain' },
+      });
+    }
   }
 }
