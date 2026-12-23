@@ -55,7 +55,7 @@ cleanup() { (
   set +eu
   if [ "${STARTED}" = true ] &&
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1; then
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
   fi
 ) }
@@ -76,8 +76,8 @@ deploy() { # usage: deploy <none|one|two> [flags...]
 assert_topic() { # usage: assert_topic <topic ARN, or empty> <what>
   local live
   live="$(aws autoscaling describe-notification-configurations --auto-scaling-group-names "${GROUP}" \
-    --region "${REGION}" --output json | jq -r '[.NotificationConfigurations[].TopicARN] | unique | join(" ")')" ||
-    fail "cannot read the notifications"
+    --region "${REGION}" --query 'NotificationConfigurations[].TopicARN' --output json)" || return 1
+  live="$(jq -r 'unique | join(" ")' <<<"${live}")" || return 1
   [ "${live}" = "$1" ] || fail "$2: expected the topic '$1', got '${live}'"
 }
 # The launch template version does not exist, so AWS accepts the update and then fails it.
