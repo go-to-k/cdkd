@@ -3,6 +3,7 @@ import { abandonedRequestOf } from '../../../provisioning/wait-abandoned.js';
 import { isJournalRequestToken } from '../../../types/rollback-journal-pending-replacement.js';
 import { type RollbackRetainedCopy } from '../../kept-in-history.js';
 import { type DeployEngine } from '../../deploy-engine.js';
+import type { LateExportWatch } from '../../export-change-guard.js';
 import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
 import type { ResourceChange, StackState, SupersededResourceRecord } from '../../../types/state.js';
 import type { ResourceDeleteResult, ResourceUpdateResult } from '../../../types/resource.js';
@@ -38,6 +39,8 @@ export class ReplacementRunState {
   recreatedUnderSameId = new Set<string>();
 
   replacedFromInPlaceRow = new Set<string>();
+
+  lateExports: LateExportWatch | undefined = undefined;
 
   plan: ReadonlyMap<string, ResourceChange> | undefined = undefined;
 
@@ -76,11 +79,19 @@ export class ReplacementRunState {
     return gone;
   }
 
+  /** Returns whether the plan's export check did not know of this replacement. */
+  noteLateReplacement(logicalId: string): boolean {
+    if (this.lateExports === undefined || this.lateExports.planned.has(logicalId)) return false;
+    this.lateExports.replacedLate = true;
+    return true;
+  }
+
   noteInPlaceUpdate(
     logicalId: string,
     result: Pick<ResourceUpdateResult, 'wasReplaced' | 'oldDeletedBeforeCreate'>
   ): void {
     this.updateWasReplaced.set(logicalId, result.wasReplaced === true);
+    if (result.wasReplaced === true) this.noteLateReplacement(logicalId);
     if (result.wasReplaced === true && result.oldDeletedBeforeCreate === true) {
       this.oldDeletedBeforeCreate.add(logicalId);
     }

@@ -61,6 +61,7 @@ import {
   unionOfSecretBags,
 } from '../../secret-redaction.js';
 import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
+import type { ExportClearance } from '../late-export-check.js';
 import type { RecordedSecretValues } from '../../secret-redaction.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
@@ -105,6 +106,8 @@ export async function replaceFallbackFor(
     updateProvider: ProviderRoutingDecision['provider'];
     updateReplacePolicy: 'Delete' | 'Retain' | 'Snapshot' | undefined;
     updateSecrets: RecordedSecretValues;
+    /** Type-only: a caller cannot replace without checking the exports first. */
+    exportClearance: ExportClearance;
   }
 ) {
   // Retain makes this create-only: the old resource is kept, and rollback relies on that to

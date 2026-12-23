@@ -24,6 +24,7 @@ import type { LiveRenderer } from '../../utils/live-renderer.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { maskedInputSources } from './resolver-context.js';
+import type { ExportClearance } from './late-export-check.js';
 import { refuseUnsafeReplacement } from './update-replace/preflight.js';
 import { recreateDestroyThenCreate } from './update-replace/recreate.js';
 import { TemplateParser } from '../../analyzer/template-parser.js';
@@ -90,6 +91,8 @@ export async function updateByReplacement(
     lostWithParent?: string | undefined;
     nameGenerationFields: Pick<ResourceState, 'nameGeneration' | 'nameGenerationHigh'>;
     policyReplacement?: boolean;
+    /** Type-only: a caller cannot replace without checking the exports first. */
+    exportClearance: ExportClearance;
   }
 ): Promise<ResourceOutcomeSignal | void> {
   const noEchoDeleteValues = await noEchoDeleteValuesFromResolved({
