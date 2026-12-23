@@ -156,6 +156,44 @@ export function withLatestHeldBefore<R extends object>(
   return without as R;
 }
 
+const STICKINESS_KEYS: Record<string, [attribute: string, type: string]> = {
+  LBCookieStickinessPolicy: ['CookieExpirationPeriod', 'LBCookieStickinessPolicyType'],
+  AppCookieStickinessPolicy: ['CookieName', 'AppCookieStickinessPolicyType'],
+};
+
+/**
+ * A settled `Policies` plus the stickiness policies a read lists only under their own keys, which
+ * no side names and the pre-write read did not hold: Cloud Control never reads them under `Policies`.
+ */
+export function withStickinessReadUnderPolicies(
+  resourceType: string,
+  settled: Bag,
+  live: Bag,
+  items: ReadonlyMap<string, ReadonlySet<string>> | undefined,
+  desired: Bag | undefined,
+  substituted: ReadonlySet<string>
+): Bag {
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || !substituted.has('Policies')) return settled;
+  const held = items?.get(CLASSIC_ELB_HELD_BEFORE_PATH) ?? new Set<string>();
+  const skip = namedPolicyNames([settled, ...(desired !== undefined ? [desired] : [])]);
+  const folded: Bag[] = [];
+  for (const [key, [attribute, type]] of Object.entries(STICKINESS_KEYS)) {
+    for (const entry of arrayOf(live[key])) {
+      const name = policyName(entry);
+      if (name === undefined || skip.has(name) || held.has(name)) continue;
+      skip.add(name);
+      const value = (entry as Bag)[attribute];
+      folded.push({
+        PolicyName: name,
+        PolicyType: type,
+        Attributes: value === undefined ? [] : [{ Name: attribute, Value: String(value) }],
+      });
+    }
+  }
+  if (folded.length === 0) return settled;
+  return { ...settled, Policies: [...arrayOf(settled['Policies']), ...folded] };
+}
+
 export function isHeldBeforePath(path: string): boolean {
   return CLASSIC_ELB_HELD_BEFORE_PATHS.includes(path);
 }
