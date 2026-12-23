@@ -419,23 +419,30 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
   ): Promise<void> {
     const watch = startInterruptWatch(`VPC endpoint ${logicalId} pending wait`);
     const giveUpAt = Date.now() + this.endpointWait.pendingBeforeDeleteMs;
-    try {
-      while (Date.now() < giveUpAt) {
-        if (watch.isInterrupted()) throw watch.onInterrupted();
+    const stopIfAsked = (): void => {
+      if (watch.isInterrupted()) throw watch.onInterrupted();
+      throwIfDeadlineExpired();
+    };
+    const isHeldPending = async (): Promise<boolean> => {
+      try {
         const endpoint = await this.describe(endpointId);
-        if (watch.isInterrupted()) throw watch.onInterrupted();
-        throwIfDeadlineExpired();
-        if (endpointState(endpoint) !== 'pending' || endpoint?.PrivateDnsEnabled !== true) return;
+        return endpointState(endpoint) === 'pending' && endpoint?.PrivateDnsEnabled === true;
+      } catch (error) {
+        rethrowIfDeadlineStopped(error);
+        this.logger.debug(
+          mask(
+            `VPC endpoint ${endpointId}: not readable before its delete (${describeAwsFailure(error).summary})`
+          )
+        );
+        return false;
+      }
+    };
+    try {
+      while (Date.now() < giveUpAt && (await isHeldPending())) {
+        stopIfAsked();
         await this.endpointWait.sleep(this.endpointWait.pollIntervalMs);
       }
-    } catch (error) {
-      rethrowIfDeadlineStopped(error);
-      if (isInterruptedWaitError(error)) throw error;
-      this.logger.debug(
-        mask(
-          `VPC endpoint ${endpointId}: not readable before its delete (${describeAwsFailure(error).summary})`
-        )
-      );
+      stopIfAsked();
     } finally {
       watch.dispose();
     }

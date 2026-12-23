@@ -21,7 +21,7 @@
  */
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vite-plus/test';
 import { SQSClient } from '@aws-sdk/client-sqs';
-import { orphanDeleteNeedsIdentity } from '../../../src/deployment/rollback-executor/orphan-identity.js';
+import { DECLARED_CREATE_TOKEN, orphanDeleteNeedsIdentity } from '../../../src/deployment/rollback-executor/orphan-identity.js';
 import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { AwsClients, resetAwsClients, setAwsClients } from '../../../src/utils/aws-clients.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
@@ -38,6 +38,7 @@ const ROWS: ReadonlyArray<readonly [string, AbsenceClass, string]> = [
   ['AWS::AutoScaling::AutoScalingGroup', 'read', 'DescribeAutoScalingGroups with the exact name answered empty with no NextToken'],
   ['AWS::BedrockAgentCore::Browser', 'none', 'create adopts the AWS-managed default browser and delete is a no-op: cdkd never makes one to read'],
   ['AWS::BedrockAgentCore::CodeInterpreter', 'none', 'create adopts the AWS-managed default code interpreter and delete is a no-op: cdkd never makes one to read'],
+  ['AWS::BedrockAgentCore::Runtime', 'read', 'GetAgentRuntime ResourceNotFoundException; id is the runtime id'],
   ['AWS::Budgets::Budget', 'read-global', 'DescribeBudget NotFoundException in the caller\'s account; Budgets has one endpoint and an account-wide namespace'],
   ['AWS::CloudFormation::WaitCondition', 'none', 'no AWS resource: the id is a cdkd-made string and delete is a no-op'],
   ['AWS::CloudFormation::WaitConditionHandle', 'none', 'no AWS resource of its own: the id is a pre-signed URL into cdkd\'s state bucket'],
@@ -162,6 +163,7 @@ const SAMPLE_IDS: Readonly<Record<string, string>> = {
   'AWS::S3Tables::Table': `arn:aws:s3tables:${R}:${A}:bucket/my-table-bucket|my_ns|my_table`,
   'AWS::S3Vectors::VectorBucket': 'my-vector-bucket',
   'AWS::Budgets::Budget': 'my-budget',
+  'AWS::BedrockAgentCore::Runtime': 'my_agent-AbCdEf1234',
   'AWS::KMS::Alias': 'alias/my-alias',
   'AWS::SNS::Topic': `arn:aws:sns:${R}:${A}:my-topic`,
   'AWS::SNS::Subscription': `arn:aws:sns:${R}:${A}:my-topic:${UUID}`,
@@ -204,7 +206,9 @@ beforeAll(() => {
   population = [...registries]
     .filter(
       ([type, registry]) =>
-        orphanDeleteNeedsIdentity(type, mintedShapedId(type)) &&
+        // A declared token takes the proof away from an id AWS assigned.
+        (orphanDeleteNeedsIdentity(type, mintedShapedId(type)) ||
+          Object.hasOwn(DECLARED_CREATE_TOKEN, type)) &&
         typeof registry.getProvider(type).resourceIdentity !== 'function'
     )
     .map(([type]) => type)

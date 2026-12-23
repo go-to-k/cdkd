@@ -36,13 +36,11 @@ export interface LeftoverCreate {
   readonly logicalId: string;
   readonly resourceType: string;
   readonly stackName: string;
-  readonly stateResources: Record<string, ResourceState>;
 }
 
 /**
- * A leftover of this logical id's own interrupted create can be what AWS refuses the new create for
- * (a VPC endpoint's private DNS name), so a refusal deletes it and creates once more. Nothing is
- * read unless the create was refused.
+ * AWS can refuse a create over what this logical id's own interrupted create left (a VPC endpoint's
+ * private DNS name). An accepted create must read nothing here.
  */
 export async function createOverOwnLeftover<T>(
   engine: DeployEngine,
@@ -129,7 +127,8 @@ function refusedWithNothingMade(error: unknown, input: LeftoverCreate): boolean 
 }
 
 async function deleteOwnLeftover(engine: DeployEngine, input: LeftoverCreate): Promise<boolean> {
-  const { logicalId, resourceType, stackName, stateResources } = input;
+  const { logicalId, resourceType, stackName } = input;
+  const stateResources: Record<string, ResourceState> = engine.deployStateResources ?? {};
   const previousState: StackState | undefined = engine.leftoverRun.stateAtStart;
   if (previousState === undefined) return false;
   const deps = engine.rollbackDeps();
@@ -145,6 +144,8 @@ async function deleteOwnLeftover(engine: DeployEngine, input: LeftoverCreate): P
     op.logicalId === logicalId &&
     op.resourceType === resourceType &&
     op.physicalIdRecoveredFromError === true &&
+    // Its journal entry is what a rollback re-creates the already deleted old resource from.
+    op.replacedResourceDeleted !== true &&
     (op.deletionPolicy === undefined ||
       op.deletionPolicy === 'Delete' ||
       op.deletionPolicy === 'RetainExceptOnCreate') &&

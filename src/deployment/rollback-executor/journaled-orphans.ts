@@ -1,4 +1,5 @@
 /** Do not re-export from the rollback-executor.ts barrel: this module imports the barrel. */
+import { isReplacementOrphan } from './plan/failed-ops.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import { type RollbackJournalSegment, splitImportedOps } from '../../types/rollback-journal.js';
 import type { ResourceState } from '../../types/state.js';
@@ -556,6 +557,25 @@ export function isHandledOrphan(
       h.op.changeType === op.changeType &&
       h.op.resourceType === op.resourceType &&
       h.op.physicalId === op.physicalId
+  );
+}
+
+/** A handled orphan, or the failed UPDATE of the replacement that made it: there is nothing to revert. */
+export function isSettledWithOrphan(
+  handled: Parameters<typeof isHandledOrphan>[0],
+  segment: RollbackJournalSegment,
+  op: FailedOperation
+): boolean {
+  if (isHandledOrphan(handled, segment, op)) return true;
+  return (
+    op.changeType === 'UPDATE' &&
+    (segment.failedOperations ?? []).some(
+      (made) =>
+        isReplacementOrphan(made) &&
+        made.logicalId === op.logicalId &&
+        made.replacedPhysicalId === op.physicalId &&
+        isHandledOrphan(handled, segment, made)
+    )
   );
 }
 

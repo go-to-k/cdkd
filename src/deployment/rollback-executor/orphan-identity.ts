@@ -8,7 +8,12 @@ import type { ResourceState } from '../../types/state.js';
 import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
 import type { ForeignHolding } from './journaled-orphans.js';
 import type { FailedOperation, RollbackExecutorContext } from './types.js';
-import { mintedIdPart, sdkMintedIdsDiffer, sdkPhysicalIdIsMinted } from '../physical-id-classes.js';
+import {
+  idHidesMintedId,
+  mintedIdPart,
+  sdkMintedIdsDiffer,
+  sdkPhysicalIdIsMinted,
+} from '../physical-id-classes.js';
 import { backoffSleep, guardReadRetryDelays, withGuardReadRetry } from '../guard-read-retry.js';
 
 /**
@@ -63,9 +68,10 @@ export function createMayReturnTokenHolder(op: CreatedIdOp): boolean {
 
 /** Whether the id alone names the resource the failed create made, and no later one. */
 export function createdIdIsProof(op: CreatedIdOp): boolean {
+  if (createMayReturnTokenHolder(op)) return false;
   return op.provisionedBy === 'cc-api'
     ? op.createdIdentifierUnique === true
-    : mintedIdIsProof(op.resourceType, op.physicalId) && !createMayReturnTokenHolder(op);
+    : mintedIdIsProof(op.resourceType, op.physicalId);
 }
 
 export function orphanDeleteNeedsIdentity(
@@ -248,9 +254,15 @@ export function mintedRecordDiffers(op: CreatedIdOp, record: ResourceState): boo
   );
 }
 
-/** `samePhysicalId`, where an ARN and its bare AWS-assigned id are also one resource. */
+/**
+ * `samePhysicalId`, where an ARN and its bare AWS-assigned id are also one resource, and an id that
+ * hides the one it names (a KMS alias) may be any.
+ */
 export function sameResourceId(resourceType: string, a: string, b: string): boolean {
-  return samePhysicalId(resourceType, mintedIdPart(resourceType, a), mintedIdPart(resourceType, b));
+  return (
+    idHidesMintedId(resourceType, a) !== idHidesMintedId(resourceType, b) ||
+    samePhysicalId(resourceType, mintedIdPart(resourceType, a), mintedIdPart(resourceType, b))
+  );
 }
 
 export function recordHoldsId(

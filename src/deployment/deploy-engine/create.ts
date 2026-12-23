@@ -274,28 +274,25 @@ export async function provisionCreate(
     await awaitPendingLambdaFunctionsReferencedBy(logicalId, resourceType, resolvedProps);
     engine.generatedNameGuard?.noteSent(logicalId);
     try {
-      result = await createOverOwnLeftover(
-        engine,
-        { logicalId, resourceType, stackName, stateResources },
-        () =>
-          engine.withRetry(
-            () =>
-              withCurrentResourceSecrets(createSecrets, () =>
-                withLicensedNameHolder(licensedHolder, () =>
-                  createProvider.create(logicalId, resourceType, createProps, {
-                    maskSecrets: createSecretMasker(createSecrets),
-                    ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
-                    ...(customResourceStackId !== undefined && { customResourceStackId }),
-                  })
-                )
-              ),
-            logicalId,
-            undefined,
-            undefined,
-            createProvider,
-            undefined,
-            resourceType
-          )
+      result = await createOverOwnLeftover(engine, { logicalId, resourceType, stackName }, () =>
+        engine.withRetry(
+          () =>
+            withCurrentResourceSecrets(createSecrets, () =>
+              withLicensedNameHolder(licensedHolder, () =>
+                createProvider.create(logicalId, resourceType, createProps, {
+                  maskSecrets: createSecretMasker(createSecrets),
+                  ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
+                  ...(customResourceStackId !== undefined && { customResourceStackId }),
+                })
+              )
+            ),
+          logicalId,
+          undefined,
+          undefined,
+          createProvider,
+          undefined,
+          resourceType
+        )
       );
     } catch (error) {
       engine.generatedNameGuard?.noteFailed(logicalId, error);
@@ -411,7 +408,9 @@ export async function guardedReplacementCreate<T>(
   createCall: () => Promise<T>
 ): Promise<T> {
   const create = (): Promise<T> =>
-    engine.replacementRun.noteAbandonedCreate(input.logicalId, createCall);
+    createOverOwnLeftover(engine, input, () =>
+      engine.replacementRun.noteAbandonedCreate(input.logicalId, createCall)
+    );
   const guard = engine.generatedNameGuard;
   if (input.keepsName === true || guard?.candidate(input.logicalId) === undefined) {
     return create();

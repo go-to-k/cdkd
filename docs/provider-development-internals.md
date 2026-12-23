@@ -471,10 +471,11 @@ behind under the same logical id.
    * Optional, but without it a successful deploy never deletes a proven
    * orphan of a name-keyed type: it warns and exits 2. Not needed for a type
    * `SDK_PHYSICAL_ID_CLASSES` (src/deployment/physical-id-classes.ts) lists as
-   * `minted`: AWS generates its id and never reuses it. When the create can
-   * answer with a resource that already existed, add the type to
-   * `CREATE_MAY_RETURN_EXISTING`
-   * (src/deployment/rollback-executor/orphan-identity.ts). Build the token from an immutable AWS id
+   * `minted` and `MINTED_ID_UNPROVEN` there does not name: AWS generates its
+   * id and never reuses it. When the create can answer with a resource that
+   * already existed, add the type to `CREATE_MAY_RETURN_EXISTING`, or to
+   * `DECLARED_CREATE_TOKEN` when only a token the template declares can do
+   * that (src/deployment/rollback-executor/orphan-identity.ts). Build the token from an immutable AWS id
    * where one exists, else the ARN plus the creation time. Return
    * `RESOURCE_NOT_FOUND` only on AWS's not-found answer, and `undefined` for
    * an id form you do not recognise, a client region other than

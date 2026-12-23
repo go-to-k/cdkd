@@ -4,7 +4,7 @@ import { getCurrentSkipPrefix } from '../../../provisioning/resource-name.js';
 import { getCdkdVersion } from '../../../state/deployment-events-store.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
-import { isHandledOrphan } from '../../rollback-executor/journaled-orphans.js';
+import { isSettledWithOrphan } from '../../rollback-executor/journaled-orphans.js';
 import type { CompletedOperation, FailedOperation } from '../../rollback-executor.js';
 import { maskOutputsByPosition } from '../noecho.js';
 import type { RollbackDeps } from './deps.js';
@@ -81,7 +81,7 @@ export async function writeRollbackJournalSegment(
             stackName,
             deps.stackRegion,
             segment,
-            (op, of) => isHandledOrphan(cleared, of, op)
+            (op, of) => isSettledWithOrphan(cleared, of, op)
           );
     await trackJournalWrite(
       append,

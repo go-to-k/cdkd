@@ -1,6 +1,6 @@
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { StackState } from '../../../types/state.js';
-import { mintedIdPart } from '../../physical-id-classes.js';
+import { idHidesMintedId, mintedIdPart } from '../../physical-id-classes.js';
 import { physicalIdKey } from '../../replacement-name-holder/name-keys.js';
 import {
   hasReadableOrphans,
@@ -22,6 +22,7 @@ export function makeForeignHolderScan(
 }) => (resourceType: string, physicalId: string) => Promise<ForeignHolding> {
   type Scan = {
     holders: Map<string, Array<{ stackName: string; region: string }>>;
+    hidden: Map<string, Array<{ stackName: string; region: string }>>;
     unreadable?: string;
   };
   let scan: Promise<Scan> | undefined;
@@ -29,11 +30,12 @@ export function makeForeignHolderScan(
     JSON.stringify([type, mintedIdPart(type, physicalIdKey(type, id))]);
   const run = async (): Promise<Scan> => {
     const holders: Scan['holders'] = new Map();
+    const hidden: Scan['hidden'] = new Map();
     let refs: Awaited<ReturnType<S3StateBackend['listStacks']>>;
     try {
       refs = await stateBackend.listStacks();
     } catch {
-      return { holders, unreadable: 'the state bucket listing (it could not be read)' };
+      return { holders, hidden, unreadable: 'the state bucket listing (it could not be read)' };
     }
     let unreadable: string | undefined;
     await Promise.all(
@@ -72,25 +74,33 @@ export function makeForeignHolderScan(
         for (const record of held) {
           const r = record as { resourceType?: unknown; physicalId?: unknown } | null;
           if (typeof r?.resourceType !== 'string' || typeof r.physicalId !== 'string') continue;
-          const k = key(r.resourceType, r.physicalId);
-          const list = holders.get(k) ?? [];
-          list.push({ stackName: ref.stackName, region });
-          holders.set(k, list);
+          const add = (to: Scan['holders'], k: string): void => {
+            to.set(k, [...(to.get(k) ?? []), { stackName: ref.stackName, region }]);
+          };
+          add(holders, key(r.resourceType, r.physicalId));
+          if (idHidesMintedId(r.resourceType, r.physicalId)) add(hidden, r.resourceType);
         }
       })
     );
-    return { holders, ...(unreadable !== undefined && { unreadable }) };
+    return { holders, hidden, ...(unreadable !== undefined && { unreadable }) };
   };
   return (self) => async (resourceType, physicalId) => {
     scan ??= run();
-    const { holders, unreadable } = await scan;
-    const other = (holders.get(key(resourceType, physicalId)) ?? []).find(
-      (h) => !(h.stackName === self.stackName && h.region === self.region)
-    );
+    const { holders, hidden, unreadable } = await scan;
+    const foreign = (h: { stackName: string; region: string }): boolean =>
+      !(h.stackName === self.stackName && h.region === self.region);
+    const other = (holders.get(key(resourceType, physicalId)) ?? []).find(foreign);
     if (other) {
       return {
         kind: 'held',
         by: safeMsg`the state record of stack ${displayIdent(other.stackName)} (${displaySafe(other.region)})`,
+      };
+    }
+    const maybe = (hidden.get(resourceType) ?? []).find(foreign);
+    if (maybe) {
+      return {
+        kind: 'unreadable',
+        what: safeMsg`the state record of stack ${displayIdent(maybe.stackName)} (${displaySafe(maybe.region)}) names one by an alias or address`,
       };
     }
     return unreadable === undefined ? undefined : { kind: 'unreadable', what: unreadable };

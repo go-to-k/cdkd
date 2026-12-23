@@ -12,6 +12,8 @@ import {
   CREATE_MAY_RETURN_EXISTING,
   DECLARED_CREATE_TOKEN,
   createdIdIsProof,
+  mintedRecordDiffers,
+  recordHoldsId,
   createdResourceStillThere,
   orphanDeleteNeedsIdentity,
   orphanNeedsIdentity,
@@ -448,6 +450,9 @@ describe('a create token the template declares (go-to-k/cdkd#8967)', () => {
     ['when the journal kept no properties', undefined, false],
   ])('the runtime id %s', (_when, sent, proof) => {
     expect(createdIdIsProof(runtime(sent))).toBe(proof);
+    expect(
+      createdIdIsProof({ ...runtime(sent), provisionedBy: 'cc-api', createdIdentifierUnique: true })
+    ).toBe(proof);
     expect(orphanNeedsIdentity(runtime(sent))).toBe(!proof);
   });
 
@@ -521,4 +526,47 @@ describe('a redeploy beside its leftover (go-to-k/cdkd#8968)', () => {
     expect(deleted(r)).toBe(0);
     expect(r.warned).toContain('Other');
   });
+});
+
+it('tells apart two stream consumers that share a name and a second, on two streams', () => {
+  const type = 'AWS::Kinesis::StreamConsumer';
+  const arn = (stream: string): string =>
+    `arn:aws:kinesis:us-east-1:123456789012:stream/${stream}/consumer/app:1700000000`;
+  const record = { resourceType: type, physicalId: arn('one') } as never;
+  expect(recordHoldsId(record, type, arn('one'))).toBe(true);
+  expect(recordHoldsId(record, type, arn('two'))).toBe(false);
+});
+
+it('may hold any key when it records one by an alias', () => {
+  const type = 'AWS::KMS::Key';
+  const id = '1234abcd-12ab-34cd-56ef-1234567890ab';
+  const record = (physicalId: string) => ({ resourceType: type, physicalId }) as never;
+  expect(recordHoldsId(record('alias/app'), type, id)).toBe(true);
+  expect(recordHoldsId(record('9999abcd-12ab-34cd-56ef-1234567890ab'), type, id)).toBe(false);
+});
+
+it('cannot tell whether another stack holds the key it records by an alias', async () => {
+  const type = 'AWS::KMS::Key';
+  const scan = makeForeignHolderScan({
+    listStacks: async () => [{ stackName: 'Other', region: 'us-east-1' }],
+    getState: async () => ({
+      state: { resources: { K: { resourceType: type, physicalId: 'alias/app' } }, outputs: {} },
+    }),
+  } as never)({ stackName: 'App', region: 'us-east-1' });
+  expect(await scan(type, '1234abcd-12ab-34cd-56ef-1234567890ab')).toMatchObject({
+    kind: 'unreadable',
+    what: expect.stringContaining('Other'),
+  });
+  expect(await scan('AWS::EC2::VPCEndpoint', 'vpce-0aaaaaaaaaaaaaaaa')).toBeUndefined();
+});
+
+it('proves no difference where Cloud Control made either side', () => {
+  const type = 'AWS::EC2::VPCEndpoint';
+  const op = { resourceType: type, physicalId: 'vpce-0aaaaaaaaaaaaaaaa' };
+  const record = { resourceType: type, physicalId: 'vpce-0bbbbbbbbbbbbbbbb' };
+  const differs = (o: object, r: object): boolean =>
+    mintedRecordDiffers({ ...op, ...o } as never, { ...record, ...r } as never);
+  expect(differs({}, {})).toBe(true);
+  expect(differs({ provisionedBy: 'cc-api' }, {})).toBe(false);
+  expect(differs({}, { provisionedBy: 'cc-api' })).toBe(false);
 });

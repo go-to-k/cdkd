@@ -10,6 +10,7 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
 });
 
 import { createOverOwnLeftover, LeftoverRun } from '../../../src/deployment/deploy-engine/create-over-leftover.js';
+import { guardedReplacementCreate } from '../../../src/deployment/deploy-engine/create.js';
 import { writeRollbackJournalSegment } from '../../../src/deployment/deploy-engine/rollback/journal-write.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { DeployEngine } from '../../../src/deployment/deploy-engine.js';
@@ -102,7 +103,7 @@ function engineWith(
   return { engine, loadRollbackJournal, logger };
 }
 
-const input = { logicalId: 'Vpce', resourceType: TYPE, stackName: 'App', stateResources: {} };
+const input = { logicalId: 'Vpce', resourceType: TYPE, stackName: 'App' };
 
 function refusedOnce(error: unknown = refusal()) {
   let n = 0;
@@ -158,6 +159,32 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
     const create = refusedOnce(error);
     await expect(createOverOwnLeftover(engine, input, create)).rejects.toBe(error);
     expect(create).toHaveBeenCalledOnce();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('covers the create of a replacement, leaving the resource it replaces', async () => {
+    const own = { Vpce: { resourceType: TYPE, physicalId: 'vpce-0old', properties: {} } };
+    const { engine } = engineWith({ own, failed: [failedCreate({ replacedPhysicalId: 'vpce-0old' })] });
+    const withRun = Object.assign(engine, {
+      deployStateResources: own,
+      replacementRun: {
+        noteAbandonedCreate: (_id: string, create: () => Promise<unknown>) => create(),
+      },
+    }) as unknown as DeployEngine;
+    const made = await guardedReplacementCreate(
+      withRun,
+      { ...input, createdVia: 'sdk', resolvedProps: {} },
+      refusedOnce()
+    );
+    expect(made).toBe('made');
+    expect(calls.filter((c) => c !== 'journal')).toEqual(['create', `delete ${LEFT}`, 'create']);
+  });
+
+  it('keeps the entry a rollback re-creates the already deleted old resource from', async () => {
+    const { engine } = engineWith({
+      failed: [failedCreate({ replacedPhysicalId: 'vpce-0old', replacedResourceDeleted: true })],
+    });
+    await expect(createOverOwnLeftover(engine, input, refusedOnce())).rejects.toThrow();
     expect(del).not.toHaveBeenCalled();
   });
 
@@ -275,13 +302,13 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
 });
 
 describe('the journal after a cleared leftover', () => {
-  const append = async (clear: boolean) => {
+  const append = async (clear: boolean, made = failedCreate(), more: unknown[] = []) => {
     const twin = failedCreate({ logicalId: 'Twin', physicalId: 'vpce-0cccccccccccccccc' });
-    const old = { timestamp: 1, runId: 'r1', operations: [], failedOperations: [failedCreate(), twin] };
+    const old = { timestamp: 1, runId: 'r1', operations: [], failedOperations: [made, twin, ...more] };
     const { engine } = engineWith();
     const deps = engine.rollbackDeps() as unknown as Record<string, unknown>;
     if (clear) {
-      engine.leftoverRun.cleared.push({ segment: old as never, op: failedCreate() as never });
+      engine.leftoverRun.cleared.push({ segment: old as never, op: made as never });
     }
     let written: { segments: Array<{ failedOperations?: Array<{ logicalId: string }> }> };
     const backend = {
@@ -316,6 +343,15 @@ describe('the journal after a cleared leftover', () => {
 
   it('keeps every entry when nothing was cleared', async () => {
     expect(await append(false)).toEqual([['Vpce', 'Twin'], ['New']]);
+  });
+
+  it.each([
+    ['the failed UPDATE of the replacement that made it goes too', 'vpce-0old', [['Twin'], ['New']]],
+    ['another failed UPDATE stays', 'vpce-0other', [['Twin', 'Vpce'], ['New']]],
+  ])('%s', async (_what, updatedId, expected) => {
+    const made = failedCreate({ replacedPhysicalId: 'vpce-0old' });
+    const update = { logicalId: 'Vpce', changeType: 'UPDATE', resourceType: TYPE, physicalId: updatedId };
+    expect(await append(true, made, [update])).toEqual(expected);
   });
 
   it('records what it cleared', async () => {

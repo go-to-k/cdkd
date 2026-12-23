@@ -85,6 +85,7 @@ stack_iface_ids() { # $1 = VPC id -> ids of its live Interface endpoints
 }
 
 CLEANED_UP=0
+JOURNALED_ID=""
 cleanup() {
   if [ "${CLEANED_UP:-0}" = "1" ]; then
     return 0
@@ -367,8 +368,14 @@ interrupt_during_endpoint_create() { # sets LEFT_VPC and LEFT_ID
 echo "==> Phase 6: Ctrl-C during the endpoint's create, then deploy again"
 interrupt_during_endpoint_create
 FIRST_ID="${LEFT_ID}"
+REDEPLOY_LOG="$(mktemp)"
 CDKD_TEST_PRIVATE_DNS=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${REDEPLOY_LOG}"
+if ! grep -q "AWS refused to create" "${REDEPLOY_LOG}"; then
+  echo "FAIL: the second deploy never reported the refused create (log: ${REDEPLOY_LOG})" >&2
+  exit 1
+fi
+rm -f "${REDEPLOY_LOG}"
 read -r IFACE_ID GW_ID <<<"$(endpoint_ids)"
 if [ "${IFACE_ID}" = "${FIRST_ID}" ] || [ "$(endpoint_field "${IFACE_ID}" State)" != "available" ]; then
   echo "FAIL: the second deploy recorded '${IFACE_ID}' (interrupted one: ${FIRST_ID})" >&2

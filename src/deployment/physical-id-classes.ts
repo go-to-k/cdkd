@@ -366,9 +366,24 @@ export function sdkPhysicalIdIsMinted(resourceType: string, physicalId: string):
   return shape === undefined || shape.test(physicalId);
 }
 
+/** Whether the id is another form of a shaped type's id (a KMS alias), which hides the one it names. */
+export function idHidesMintedId(resourceType: string, physicalId: string): boolean {
+  return (
+    Object.hasOwn(MINTED_ID_SHAPES, resourceType) &&
+    !sdkPhysicalIdIsMinted(resourceType, physicalId)
+  );
+}
+
+/** The last part of these ARNs is unique only within the parent the ARN names. */
+const TAIL_NOT_UNIQUE: ReadonlySet<string> = new Set(['AWS::Kinesis::StreamConsumer']);
+
 /** The AWS-assigned part of an SDK id, so an ARN and its bare id compare equal; else the id itself. */
 export function mintedIdPart(resourceType: string, physicalId: string): string {
-  if (physicalId.includes('|') || !sdkPhysicalIdIsMinted(resourceType, physicalId)) {
+  if (
+    physicalId.includes('|') ||
+    TAIL_NOT_UNIQUE.has(resourceType) ||
+    !sdkPhysicalIdIsMinted(resourceType, physicalId)
+  ) {
     return physicalId;
   }
   return physicalId.slice(physicalId.lastIndexOf('/') + 1) || physicalId;
