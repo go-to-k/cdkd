@@ -1,5 +1,6 @@
 import type { JsonPatchOp } from './json-patch-generator.js';
 import type { UpdateContext } from '../types/resource.js';
+import { mayBeHeld, wasRecorded } from './cc-unread-previous.js';
 import { VERIFICATION_COMPANIONS } from './cc-top-level-removals-batch-8.js';
 
 type Bag = Readonly<Record<string, unknown>>;
@@ -51,7 +52,9 @@ export async function restoreCognitoVerification(
   // Replay copies write-only `EnabledMfas` onto the restored side, so verification may still need
   // restoring then.
   const factor = VERIFICATION_COMPANIONS.some(
-    (key) => has(previous, key) && (!has(desired, key) || context.replayKeptProperties?.has(key))
+    (key) =>
+      mayBeHeld(key, previous, context) &&
+      (!has(desired, key) || context.replayKeptProperties?.has(key))
   );
   if (!explicit && !(factor && validSetting(value))) return;
   const knownAbsent =
@@ -83,10 +86,7 @@ export async function withCognitoRemovals(
   read: () => Promise<Bag | undefined>,
   context?: UpdateContext
 ): Promise<JsonPatchOp[]> {
-  const restoreOff =
-    context?.replayingState === true &&
-    observedSetting(context.restoredObservedProperties, physicalId, 'MfaConfiguration') === 'OFF';
-  patch = withCognitoMfaOff(patch, previous, desired, restoreOff);
+  patch = withCognitoMfaOff(patch, previous, desired, physicalId, context);
   const observed = observedSetting(context?.observedBeforeUpdate, physicalId);
   // CloudFormation clears a dropped setting even if first observed later; protect changes made
   // since that observation.
@@ -96,7 +96,9 @@ export async function withCognitoRemovals(
     !has(desired, verification) &&
     !has(previous, verification) &&
     validSetting(observed) &&
-    VERIFICATION_COMPANIONS.some((key) => has(desired, key) && !has(previous, key));
+    VERIFICATION_COMPANIONS.some(
+      (key) => has(desired, key) && !wasRecorded(key, previous, context)
+    );
   const textPaths = new Set(['/' + template, ...aliases.map(([legacy]) => '/' + legacy)]);
   const needsRead =
     patch.some(
@@ -142,15 +144,24 @@ export function withCognitoMfaOff(
   patch: JsonPatchOp[],
   previous: Bag,
   desired: Bag,
-  restoreOff = false
+  physicalId: string,
+  context?: UpdateContext
 ): JsonPatchOp[] {
   const removed = patch.some((op) => op.op === 'remove' && op.path === '/MfaConfiguration');
   if (!removed || has(desired, 'MfaConfiguration') || has(desired, 'EnabledMfas')) return patch;
-  if (!has(previous, 'EnabledMfas')) {
-    if (!restoreOff) return patch;
+  if (!wasRecorded('EnabledMfas', previous, context)) {
+    const replaying = context?.replayingState === true;
+    const baseline = replaying
+      ? context.restoredObservedProperties
+      : context?.currentRecordObservedProperties;
+    const wasOff = observedSetting(baseline, physicalId, 'MfaConfiguration') === 'OFF';
+    const attempted = mayBeHeld('EnabledMfas', previous, context);
+    // CloudFormation keeps MFA on when the template never declared a factor.
+    if (!wasOff || (!replaying && !attempted)) return patch;
     return [
       ...patch.filter((op) => op.path !== '/MfaConfiguration'),
       { op: 'add', path: '/MfaConfiguration', value: 'OFF' },
+      ...(attempted ? [{ op: 'add' as const, path: '/EnabledMfas', value: [] }] : []),
     ];
   }
   return [

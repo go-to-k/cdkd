@@ -508,7 +508,7 @@ export async function applyUpdateInIdLogScope(
       context
     );
     patch = await shapeKeyRemovals(resourceType, patch, cleanProperties, readLiveModel, context);
-    patch = withNatGatewayRulesRemoved(resourceType, patch, cleanPreviousProperties, cleanProperties); // prettier-ignore
+    patch = withNatGatewayRulesRemoved(resourceType, patch, cleanPreviousProperties, cleanProperties, context); // prettier-ignore
 
     if (resourceType === 'AWS::Cognito::UserPool') {
       patch = await withCognitoRemovals(

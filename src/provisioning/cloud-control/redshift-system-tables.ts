@@ -12,6 +12,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isPlainObject } from '../cc-patch-model.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import { onlySecretReferencesDiffer } from '../secret-reference-immutable.js';
+import { mayBeHeld } from '../cc-unread-previous.js';
 import { maskCallerIdentity } from './caller-identity.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 
@@ -31,7 +32,7 @@ export function removesSystemTableIntegration(
   context: UpdateContext | undefined
 ): boolean {
   if (resourceType !== NAMESPACE_TYPE || declared(desired[PROPERTY])) return false;
-  return declared(previous[PROPERTY]) || context?.unsettledProperties?.has(PROPERTY) === true;
+  return mayBeHeld(PROPERTY, previous, context);
 }
 
 interface Target {

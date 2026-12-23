@@ -3,6 +3,7 @@ import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
 import { scalarTypeTreeFor } from '../provisioning/schema-scalar-coerce.js';
 import { getSettledWriteOnlyPropertyPaths } from '../provisioning/write-only-properties.js';
 import { CloudControlProvider } from '../provisioning/cloud-control-provider.js';
+import { readModelAliasTarget } from '../provisioning/cc-read-model-aliases.js';
 import {
   unknownListPaths,
   withoutUnreadWriteOnlyLeaves,
@@ -144,7 +145,13 @@ export async function settleUnsettledPrevious(
   }
   let out = { ...previous };
   for (const name of substituted) {
-    if (Object.hasOwn(live, name) && live[name] !== undefined) out[name] = live[name];
+    // Cloud Control reads an alias back under another key: without it the removal is never sent.
+    const alias =
+      provider instanceof CloudControlProvider
+        ? readModelAliasTarget(args.resourceType, name)
+        : undefined;
+    const read = Object.hasOwn(live, name) || alias === undefined ? name : alias;
+    if (Object.hasOwn(live, read) && live[read] !== undefined) out[name] = live[read];
     else delete out[name];
   }
   // A policy the record or the template defines is cdkd's, whatever an older read held.

@@ -179,6 +179,9 @@ BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-renamed-drop:NoRenamedCopyDropped
 # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
 CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
 BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete"
+# unread-removal/CdkdUnreadRemoval.tla (#9041).
+CI_CONFIGS="$CI_CONFIGS unread-removal/U"
+BUG_CONFIGS="$BUG_CONFIGS unread-removal/U-prefix:RemovalTurnsOff"
 
 module_for() {
   case "$1" in
@@ -230,6 +233,7 @@ module_for() {
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
+    unread-removal) echo CdkdUnreadRemoval.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

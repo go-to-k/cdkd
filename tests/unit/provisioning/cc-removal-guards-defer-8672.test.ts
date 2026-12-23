@@ -281,7 +281,7 @@ describe('removal guards defer to a measured completing row (go-to-k/cdkd#8672)'
       { op: 'add', path: '/EnabledMfas', value: [] },
     ];
     const tags = { op: 'add', path: '/UserPoolTags', value: { k: 'v' } } as const;
-    expect(withCognitoMfaOff([tags, removal], previous, {})).toEqual([tags, ...off]);
+    expect(withCognitoMfaOff([tags, removal], previous, {}, 'p')).toEqual([tags, ...off]);
     // Through the update's Cognito step (no read needed for this shape).
     expect(
       await withCognitoRemovals([removal], previous, {}, 'p', () => Promise.resolve(undefined))
@@ -293,8 +293,8 @@ describe('removal guards defer to a measured completing row (go-to-k/cdkd#8672)'
       // MFA on with no factor recorded (SMS by default): both engines keep MFA, go-to-k/cdkd#8681.
       [{ MfaConfiguration: 'OPTIONAL' }, {}],
     ] as const) {
-      expect(withCognitoMfaOff([removal], prev, desired)).toEqual([removal]);
+      expect(withCognitoMfaOff([removal], prev, desired, 'p')).toEqual([removal]);
     }
-    expect(withCognitoMfaOff([tags], previous, {})).toEqual([tags]);
+    expect(withCognitoMfaOff([tags], previous, {}, 'p')).toEqual([tags]);
   });
 });

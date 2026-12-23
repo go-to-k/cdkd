@@ -6,6 +6,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
+import { mayBeHeld } from '../cc-unread-previous.js';
 import { maskCallerIdentity } from './caller-identity.js';
 
 export const RECEIPT_RULE_TYPE = 'AWS::SES::ReceiptRule';
@@ -23,7 +24,7 @@ export function removesReceiptRuleAfter(
 ): boolean {
   if (resourceType !== RECEIPT_RULE_TYPE || declared(desired['After'])) return false;
   if (context?.desiredFromAwsReadback === true) return false;
-  return declared(previous['After']) || context?.unsettledProperties?.has('After') === true;
+  return mayBeHeld('After', previous, context);
 }
 
 /**

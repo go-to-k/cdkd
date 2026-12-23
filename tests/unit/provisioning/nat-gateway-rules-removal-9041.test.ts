@@ -103,11 +103,22 @@ describe('withNatGatewayRulesRemoved (go-to-k/cdkd#9041)', () => {
   it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
     ['the rules stay', RECORDED, { NatGatewayRules: RECORDED.NatGatewayRules }],
     ['the support stays', RECORDED, { NatGatewaySupport: 'DISABLE' }],
-    ['no rules were recorded', { NatGatewaySupport: 'DISABLE' }, {}],
-    ['the recorded rules are empty', { NatGatewaySupport: 'DISABLE', NatGatewayRules: [] }, {}],
+    ['the support was off with no rules', { NatGatewaySupport: 'DISABLE' }, {}],
+    ['AWS reads the support off', { NatGatewaySupport: 'DISABLED' }, {}],
     ['no support was recorded', { NatGatewayRules: RECORDED.NatGatewayRules }, {}],
   ])('adds nothing when %s', (_label, previous, desired) => {
     expect(send(previous, desired)).toBe(patch);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['rules the plan guard accepts in any shape', { NatGatewaySupport: 'ENABLE', NatGatewayRules: '***' }],
+    ['rules kept while the support is off', { ...RECORDED, NatGatewaySupport: 'DISABLE' }],
+    ['a support AWS reads on, with no rules in the record', { NatGatewaySupport: 'ENABLED' }],
+  ])('sends the empty rule list for %s', (_label, previous) => {
+    expect(send(previous, {})).toEqual([
+      ...patch,
+      { op: 'add', path: '/NatGatewayRules', value: [] },
+    ]);
   });
 
   it('leaves another type alone', () => {
