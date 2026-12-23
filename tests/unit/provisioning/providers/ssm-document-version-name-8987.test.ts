@@ -514,6 +514,24 @@ describe('a secret under four characters inside a longer text', () => {
     expect(isMarkedRefusedForGood(error)).toBe(false);
   });
 
+  it('of another resource hides the name but leaves the refusal final', async () => {
+    const error = await scoped({ ...REL_ONE, Content: content('v9') }, withPrintingSecrets);
+    expect(error.message).toMatch(/its VersionName is already used/);
+    expect(isMarkedRefusedForGood(error)).toBe(true);
+  });
+
+  it('in the document name does not stay in the cause of an unpromoted version', async () => {
+    aws.versions = [
+      { text: pretty('v2'), format: 'JSON' },
+      { text: pretty('v1'), format: 'JSON', attachments: ['k'] },
+    ];
+    aws.defaultVersion = 1;
+    const { VersionName: _name, ...unnamed } = REL_ONE;
+    const error = await scoped(unnamed);
+    expect(error.message).toMatch(/version 2, which is not the default/);
+    expect(error.cause).toBeUndefined();
+  });
+
   it('in a VersionName no version has: no advice about permissions', async () => {
     const error = await scoped({ ...REL_TWO, VersionName: 'release-zq' });
     expect(error.message).toMatch(/no version has its VersionName\. Change Content as well\.$/);

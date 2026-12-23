@@ -18,7 +18,10 @@ import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure, verbosePointerTail } from '../../utils/aws-failure-text.js';
-import { boundPrintingBags } from '../../deployment/resource-secrets-scope.js';
+import {
+  boundPrintingBags,
+  getCurrentResourceSecrets,
+} from '../../deployment/resource-secrets-scope.js';
 import { hasMaskableValues } from '../../deployment/secret-redaction.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { clientDefaultsFor, type CredentialConfig } from '../../utils/ambient-client-defaults.js';
@@ -158,6 +161,9 @@ function holdsSecret(value: unknown, mask: MaskerFn): boolean {
     Object.values(value).some((entry) => holdsSecret(entry, mask))
   );
 }
+
+/** The masker misses a very short secret inside a longer text, and AWS's text quotes names. */
+const secretsBound = (): boolean => boundPrintingBags().some((bag) => hasMaskableValues(bag));
 
 const isDocumentNotFound = (error: unknown): boolean => errorNamed(error, 'InvalidDocument');
 
@@ -714,7 +720,7 @@ export class SSMDocumentProvider implements ResourceProvider {
               RESOURCE_TYPE,
               logicalId,
               input.Name,
-              error instanceof Error ? error : undefined
+              error instanceof Error && !secretsBound() ? error : undefined
             )
           );
         }
@@ -742,15 +748,14 @@ export class SSMDocumentProvider implements ResourceProvider {
     latest?: DocumentDescription
   ): Promise<DocumentDescription> {
     if (input.VersionName === undefined) throw refusal;
-    // The masker matches a very short secret only as a whole value, so one inside a longer text
-    // shows only here. AWS's own text quotes the name.
     const secretFed =
-      boundPrintingBags().some((bag) => hasMaskableValues(bag)) ||
+      hasMaskableValues(getCurrentResourceSecrets()) ||
       holdsSecret(
         NEW_VERSION_PROPERTIES.map((key) => properties[key]),
         mask
       );
-    const shownName = secretFed ? 'its VersionName' : safeMsg`VersionName ${input.VersionName}`;
+    const hidden = secretFed || secretsBound();
+    const shownName = hidden ? 'its VersionName' : safeMsg`VersionName ${input.VersionName}`;
     let named: DocumentDescription | undefined;
     let sameContent = false;
     try {
@@ -766,7 +771,7 @@ export class SSMDocumentProvider implements ResourceProvider {
         holdsSentContent(named, input) === true ||
         (await this.versionReadsAs(input.Name, named.DocumentVersion, properties['Content']));
     } catch (readError) {
-      if (!secretFed) throw refusal;
+      if (!hidden) throw refusal;
       const absent = readError === refusal || isDocumentNotFound(readError);
       const reason = absent
         ? 'no version has its VersionName. Change Content as well.'
@@ -795,7 +800,7 @@ export class SSMDocumentProvider implements ResourceProvider {
           RESOURCE_TYPE,
           logicalId,
           input.Name,
-          refusal instanceof Error && !secretFed ? refusal : undefined
+          refusal instanceof Error && !hidden ? refusal : undefined
         )
       );
       // A re-run may read the recorded version of a referenced secret, or find the version gone.
