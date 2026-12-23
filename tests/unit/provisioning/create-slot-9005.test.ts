@@ -35,7 +35,10 @@ import {
   priorAttemptLookup,
   withPriorAttempts,
 } from '../../../src/deployment/prior-attempt-scope.js';
-import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import {
+  outsideEnclosingDeadlines,
+  withResourceDeadline,
+} from '../../../src/deployment/resource-deadline.js';
 import { isRetryableTransientError } from '../../../src/deployment/retryable-errors.js';
 import { isInterruptedWaitError } from '../../../src/provisioning/interrupt-watch.js';
 
@@ -309,6 +312,23 @@ describe('one AWS::PCS::Cluster is created at a time (#9005)', () => {
     expect(result!.status).toBe('rejected');
   });
 
+  it('slow list timeouts do not stretch the poll cap', async () => {
+    const send = mocks.send.getMockImplementation()!;
+    createMs = 100 * 60 * MINUTE;
+    start('stuck');
+    let lists = 0;
+    mocks.send.mockImplementation((command: { constructor: { name: string } }) => {
+      if (command.constructor.name === 'ListResourcesCommand' && ++lists > 1) {
+        return new Promise(() => undefined);
+      }
+      return send(command);
+    });
+    const begun = Date.now();
+    await run([create('A')], 5 * 60 * MINUTE);
+    expect(sentAt['A']! - begun).toBeGreaterThanOrEqual(30 * MINUTE);
+    expect(sentAt['A']! - begun).toBeLessThanOrEqual(120 * MINUTE + 15_000);
+  });
+
   it('clusters in two Regions do not wait for each other', async () => {
     const a = create('A');
     await vi.advanceTimersByTimeAsync(1_000);
@@ -373,6 +393,23 @@ describe('what ends a wait in line (#9005)', () => {
     expect(sentAt['B']! - begun).toBeGreaterThanOrEqual(10 * MINUTE);
     expect(results.map((r) => r.status)).toEqual(['rejected', 'fulfilled']);
     expect(Object.keys(sentAt)).toEqual(['B']);
+  });
+
+  it('a rollback create, which no deadline bounds, gives up its place when its call never answers', async () => {
+    const send = mocks.send.getMockImplementation()!;
+    let hung = false;
+    mocks.send.mockImplementation((command: { constructor: { name: string } }) => {
+      if (command.constructor.name !== 'CreateResourceCommand' || hung) return send(command);
+      hung = true;
+      return new Promise(() => undefined);
+    });
+    const begun = Date.now();
+    void within(() => outsideEnclosingDeadlines(() => create('A')), 10 * MINUTE).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const [b] = await run([within(() => create('B'), 10 * MINUTE)], 5 * 60 * MINUTE);
+    expect(b!.status).toBe('fulfilled');
+    // Not before a create that does answer could still be running.
+    expect(sentAt['B']! - begun).toBeGreaterThan(120 * MINUTE);
   });
 
   it("a wait for another process's cluster ends before the deadline, sent and journaled nowhere", async () => {

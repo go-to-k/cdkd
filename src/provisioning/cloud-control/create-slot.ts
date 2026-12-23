@@ -36,6 +36,8 @@ export const CREATE_SLOT_POLL_MS = 15_000;
 const LIST_TIMEOUT_MS = 60_000;
 /** Kept before the resource deadline, so a create is not sent too late to record its request. */
 const SEND_ROOM_MS = 15_000;
+/** Added to the poll cap: how long a create that no deadline bounds may keep its place. */
+const HOLD_HEADROOM_MS = 15 * 60_000;
 
 export interface CreateSlotDeps {
   client: CloudControlClient;
@@ -77,6 +79,7 @@ export async function withCreateSlot<T>(
     leave();
   };
   deadline?.addEventListener('abort', end, { once: true });
+  let lifetime: NodeJS.Timeout | undefined;
   const throwIfStopped = (): void => {
     const cause = watch.isInterrupted() ? 'user' : deployStopCause(logicalId, resourceType);
     if (cause === undefined) return;
@@ -94,6 +97,14 @@ export async function withCreateSlot<T>(
       await whileEnclosingDeadlinesPaused(() => untilSettled(ahead, throwIfStopped, deps.sleep));
     }
     const listed = await untilNoneCreating(logicalId, resourceType, creating, throwIfStopped, deps);
+    if (deadline === undefined) {
+      // A rollback runs outside every deadline.
+      lifetime = setTimeout(
+        end,
+        ccPollCapMs(resourceType, 'CREATE', CREATE_SLOT_POLL_MS) + HOLD_HEADROOM_MS
+      );
+      lifetime.unref();
+    }
     try {
       return await create();
     } catch (error) {
@@ -106,6 +117,7 @@ export async function withCreateSlot<T>(
       throw error;
     }
   } finally {
+    clearTimeout(lifetime);
     deadline?.removeEventListener('abort', end);
     watch.dispose();
     leave();
@@ -172,11 +184,18 @@ async function untilNoneCreating(
       );
     }
   };
-  for (let waited = 0; ; waited += CREATE_SLOT_POLL_MS) {
+  const startedAt = Date.now();
+  const leftMs = (): number => capMs - (Date.now() - startedAt);
+  for (;;) {
     throwIfTooLate();
+    if (leftMs() <= 0) return listed;
     try {
       // A list that never answers would hold every create in line, whose own deadlines are paused.
-      const timeoutMs = Math.min(LIST_TIMEOUT_MS, enclosingDeadlineRemainingMs() - SEND_ROOM_MS);
+      const timeoutMs = Math.min(
+        LIST_TIMEOUT_MS,
+        leftMs(),
+        enclosingDeadlineRemainingMs() - SEND_ROOM_MS
+      );
       const known = holder;
       holder = await withReadDeadline(
         (signal) => findCreating(deps.client, resourceType, creating, known, signal),
@@ -192,7 +211,7 @@ async function untilNoneCreating(
     // Also after the read: the create ahead may have just failed this deploy.
     throwIfStopped();
     throwIfDeadlineExpired();
-    if (holder === undefined || waited >= capMs) {
+    if (holder === undefined || leftMs() <= 0) {
       throwIfTooLate();
       return listed;
     }

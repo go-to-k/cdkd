@@ -10,8 +10,10 @@
 
    Slot is withCreateSlot's in-process line, Lists the read of what is still
    creating before the send. A create leaves the line when cdkd stops
-   watching it or its resource deadline passes, which can be before AWS is
-   done with it (Abandon), so the line alone is not enough. Other is a cluster another process creates.
+   watching it or its resource deadline passes (without a deadline, as in a
+   rollback, a fixed time after the send), which can be before AWS is done
+   with it (Abandon), so the line alone is not enough. Other is a cluster
+   another process creates.
    Race lets it start between the read and the send, which no read can close:
    the Race config is that assumption switched off. AWS is modeled as always
    refusing; it was measured to accept two creates sent in the same second.
