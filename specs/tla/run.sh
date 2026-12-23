@@ -112,6 +112,10 @@ observed-restore/RX-prefix:RevertCompletes"
 # late-apply/CdkdLateApply.tla (#8098; SR: #8453; removals: #8464, #8493, #8509; DR: #8610).
 CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/SR late-apply/DR late-apply/DR-add"
 BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RecordTruthful late-apply/LA-fwd-prefix:RollbackRestores late-apply/DR-prefix:RecordTruthful late-apply/DR-add-prefix:RecordTruthful"
+# ecs-rollout-wait/CdkdEcsRolloutWait.tla (#9024, #9029).
+CI_CONFIGS="$CI_CONFIGS ecs-rollout-wait/E"
+BUG_CONFIGS="$BUG_CONFIGS ecs-rollout-wait/E-prefix:NoBrokenPassed ecs-rollout-wait/E-drain-prefix:DrainWaitedOut"
+
 # managed-stack-settle/CdkdManagedStackSettle.tla (#8173).
 CI_CONFIGS="$CI_CONFIGS managed-stack-settle/M"
 BUG_CONFIGS="$BUG_CONFIGS managed-stack-settle/M-prefix:NoFailedStackRecorded"
@@ -209,6 +213,7 @@ module_for() {
     retained-reference) echo CdkdRetainedReference.tla ;;
     segments) echo CdkdSegments.tla ;;
     late-apply) echo CdkdLateApply.tla ;;
+    ecs-rollout-wait) echo CdkdEcsRolloutWait.tla ;;
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;
     failed-create-recovery) echo CdkdFailedCreateRecovery.tla ;;
     topic-recreate) echo CdkdTopicRecreate.tla ;;

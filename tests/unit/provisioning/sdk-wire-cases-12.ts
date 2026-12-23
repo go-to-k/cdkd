@@ -1132,11 +1132,23 @@ const LAUNCH_TYPE_SILENT: Record<string, string> = {
     'a changed LaunchType replaces the service (replacement-rules.ts:221-242); the vary base lacks it, so this is the add above. `describeEcsExtras` pins that update() refuses a change and sends nothing',
 };
 
+/** A missing service keeps the steady-state wait polling, so answer a settled one. */
+const armSettledService = (): void =>
+  setOutputOverrides({
+    DescribeServicesCommand: () => ({
+      services: [
+        { status: 'ACTIVE', desiredCount: 0, runningCount: 0, deployments: [{ rolloutState: 'COMPLETED' }] },
+      ],
+      failures: [],
+    }),
+  });
+
 const SERVICE_CASE: TypeCase = {
   resourceType: 'AWS::ECS::Service',
   provider: () => new ECSProvider(),
   physicalId: SERVICE_ARN,
   createOnly: createOnlyOf('AWS::ECS::Service'),
+  arm: armSettledService,
   wholeFromNext: {
     keys: (key) => SERVICE_FROM_NEXT.has(key),
     reason:
@@ -1198,7 +1210,7 @@ export function describeEcsExtras(): void {
     const bag = SERVICE_CASE.bags[0]!.bag;
     const run = (next: Bag, prev: Bag, desiredFromAwsReadback = false) => {
       let thrown: unknown;
-      setOutputOverrides(undefined);
+      armSettledService();
       return record(async () => {
         try {
           await new ECSProvider().update(
