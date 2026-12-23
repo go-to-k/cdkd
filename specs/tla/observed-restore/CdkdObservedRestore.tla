@@ -26,6 +26,7 @@
      src/deployment/rollback-executor/replay-revert.ts
      src/deployment/rollback-executor/replay-failed.ts
      src/deployment/rollback-executor/replay-observed-refresh.ts
+     src/deployment/rollback-executor/replay-revert-unapplied.ts
      src/cli/commands/rollback/replay.ts
      src/provisioning/providers/s3-bucket/accelerate-restore.ts
      src/provisioning/providers/s3-bucket/apply-diffs.ts
@@ -436,19 +437,27 @@ Revert(prev, failedDecl, u, cur) ==
              IF prev.decl # None THEN after # prev.decl
              ELSE prev.obs # None /\ failedDecl # None /\ after = failedDecl
                   /\ after # prev.obs
+      \* replay-revert-unapplied.ts#baselineAfterRevert (#8963): the revert sent
+      \* nothing for a declared P, so its snapshot stays unless AWS holds the declared
+      \* value.  An undeclared P takes the read, as after a deploy.
+      untouched == prev.decl # None /\ failedDecl = prev.decl /\ ~u /\ after # prev.decl
   IN <<after, x[2],
        \* replay-observed-refresh.ts#withRefreshedObservedBaseline: re-read only a record that has a snapshot;
        \* an undeclared P kept unsettled keeps the restored snapshot's value
        \* (withUnprovenUnsettled, unsettled-convergence.ts, #8464).
        Rec(prev.decl,
            IF prev.obs = None THEN None
-           ELSE IF uns /\ prev.decl = None THEN prev.obs ELSE after,
+           ELSE IF (uns /\ prev.decl = None) \/ untouched THEN prev.obs ELSE after,
            uns), refused>>
 
 \* A capture clears the out-of-band flag only when AWS holds what the record
 \* declares: a reading of a drifted declared value keeps it (drift, which
 \* CloudFormation does not repair on an unrelated update either).
 Captured(r, l) == r.decl # None /\ r.decl # l
+\* A rollback that sent nothing for a declared P keeps the snapshot (#8963), so a drift it
+\* shows stays one.
+RolledBack(r, rv) ==
+  Captured(r, rv[1]) \/ (drift /\ ~rv[3].uns /\ rv[3].obs # None /\ rv[3].obs # rv[1])
 
 \* ------------------------------------------------- spec
 Init ==
@@ -522,7 +531,7 @@ Deploy(t, touched, out, applied, lagged) ==
                     LET rv == Revert(r, t, stillUns \/ r.uns, mid) IN
                     /\ live' = rv[1]
                     /\ rec' = rv[3]
-                    /\ drift' = IF r.obs # None THEN Captured(r, rv[1]) ELSE drift
+                    /\ drift' = IF r.obs # None THEN RolledBack(r, rv) ELSE drift
                     /\ preAttempt' = IF rv[3].uns THEN preAttempt ELSE None
                     /\ seg' = NoSeg
                     /\ ev' = [fwd EXCEPT !.rb = TRUE, !.rbFrom = mid, !.after = rv[1],
@@ -545,7 +554,7 @@ Deploy(t, touched, out, applied, lagged) ==
                   LET rv == Revert(r, t, TRUE, L1) IN
                   /\ live' = rv[1]
                   /\ rec' = rv[3]
-                  /\ drift' = IF r.obs # None THEN Captured(r, rv[1]) ELSE drift
+                  /\ drift' = IF r.obs # None THEN RolledBack(r, rv) ELSE drift
                   /\ preAttempt' = IF rv[3].uns THEN pa ELSE None
                   /\ seg' = NoSeg
                   /\ ev' = [base EXCEPT !.mid = L1, !.rb = TRUE, !.rbFrom = L1, !.after = rv[1],
@@ -559,7 +568,7 @@ ManualRollback ==
   /\ LET rv == Revert(seg.prev, seg.failedDecl, seg.failedUns \/ seg.prev.uns, live) IN
      /\ live' = rv[1]
      /\ rec' = rv[3]
-     /\ drift' = IF seg.prev.obs # None THEN Captured(seg.prev, rv[1]) ELSE drift
+     /\ drift' = IF seg.prev.obs # None THEN RolledBack(seg.prev, rv) ELSE drift
      /\ preAttempt' = IF rv[3].uns THEN seg.pa ELSE None
      /\ ev' = [Ev("rollback") EXCEPT !.rb = TRUE, !.before = seg.pre, !.rbFrom = live,
                                      !.after = rv[1], !.rbWarned = rv[2], !.rbRefused = rv[4],

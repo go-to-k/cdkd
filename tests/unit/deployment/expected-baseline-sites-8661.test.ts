@@ -642,7 +642,32 @@ describe('B: a rollback in-place revert AWS reported applied but did not take', 
     );
   });
 
-  it('a restored record with no earlier baseline has no proof: the read is installed', async () => {
+  it.each([
+    ['the same resource', 'q', 'arn-accepted'],
+    ['another resource', 'q-other', 'arn'],
+  ])('takes the newer snapshot only of %s', async (_label, physicalId, QueueArn) => {
+    const properties = { VisibilityTimeout: 60, QueueArn: 'arn' };
+    const restored = { ...record(properties, { observedProperties: properties }), physicalId: 'q' };
+    const accepted = { VisibilityTimeout: 90, QueueArn: 'arn-accepted' };
+    const forward = { VisibilityTimeout: 90, QueueArn: 'arn' };
+    const out = await withRefreshedObservedBaseline(restored, {
+      provider: provider(() => ({ VisibilityTimeout: 60, QueueArn: 'arn-outside' })),
+      op: { logicalId: ID, resourceType: TYPE, properties: forward },
+      desiredProps: properties,
+      restored,
+      stateResources: { [ID]: { ...record(forward, { observedProperties: accepted }), physicalId } },
+      secrets: new Map(),
+      noEcho: { substituted: [] },
+      mask: (t) => t,
+      logger: { debug: () => {} },
+      inScope: (fn) => fn(),
+      capture: true,
+      publicTokens: new Set(),
+    });
+    expect(out.observedProperties).toEqual({ VisibilityTimeout: 60, QueueArn });
+  });
+
+  it('a journal record without a snapshot is compared with the template alone, as a deploy does', async () => {
     const noProof = record({ VisibilityTimeout: 60 });
     const out = await withRefreshedObservedBaseline(
       { ...structuredClone(noProof), observedProperties: { VisibilityTimeout: 90 } },
@@ -661,7 +686,7 @@ describe('B: a rollback in-place revert AWS reported applied but did not take', 
         publicTokens: new Set(),
       }
     );
-    expect(out.observedProperties).toEqual(notTaken);
+    expect(out.observedProperties).toEqual({ ...notTaken, VisibilityTimeout: 60 });
   });
 
   it('a key AWS is still changing is left while a settled one is kept', async () => {

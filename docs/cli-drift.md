@@ -98,11 +98,36 @@ A snapshot taken after AWS was already changed out of band keeps that change
 visible. When cdkd records a snapshot for a property it did not just write
 (a deploy that updates other properties of the resource, the next deploy after
 a failed or interrupted one left a resource without a snapshot, `cdkd import`,
-a rollback whose update AWS reported done but did not apply), each property
-where AWS differs from what cdkd recorded keeps cdkd's value in the snapshot,
-so drift reports it and `--revert` restores it.
+a rollback, for the properties it did not send or that AWS reported done but
+did not apply), each property your app declares where AWS differs from what
+cdkd recorded keeps cdkd's value in the snapshot, so drift reports it and
+`--revert` restores it. That includes a member only AWS holds in a map or a list
+you declare, such as a Lambda environment variable. A deploy or a rollback also
+keeps what the snapshot had at an undeclared property that decides who has
+access: the policies, permissions boundary and groups of an IAM role, user or
+group, a security group's rules, a resource policy, and the public access
+settings of a bucket, subnet or database. For any other property your app does
+not declare, it takes what AWS holds then, because AWS moves some of them itself
+(an Auto Scaling group's `DesiredCapacity`). So does a rollback under
+`--no-wait` for a property it sent.
+
+A deploy or a rollback that changes a list of managed policies, inline policies,
+groups or security group rules sends only its own changes, so a member added
+outside cdkd is still attached afterwards. Such a member stays out of the
+snapshot, whatever was sent: drift reports it, and `--revert` removes it. A
+member that your template, the earlier snapshot or another resource accounts for
+is not reported, and neither is one in a list that holds a masked or unresolved
+name, which takes what AWS holds. The `Roles`, `Users` and `Groups` your
+template sets on a managed policy work the same way. IAM names and policy ARNs
+are compared ignoring case, as AWS does. A member a newer cdkd starts to read inside a block you declare
+looks the same as one added by hand, so it stays reported until `--accept` or
+`cdkd state refresh-observed`.
+
+If a comparison fails and cdkd has no earlier value to
+keep, it warns with the resource's name.
 [`cdkd state refresh-observed`](cli-state-writing.md#cdkd-state-refresh-observed)
-and `--accept` are the exceptions: they take what AWS holds.
+and `--accept` are the exceptions: they take what AWS holds. A value recorded
+that way after a failed deploy stays recorded when you then run `cdkd rollback`.
 
 Some resources have no snapshot, for example one deployed with
 `--no-capture-observed-state`. For those, drift compares against the

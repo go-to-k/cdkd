@@ -1,3 +1,4 @@
+import { diffPrincipalNames } from '../../iam-policy-targets.js';
 import { putRespelledInlinePolicy, type PreparedRespell } from '../iam-policy/respell.js';
 import type { IAMUserGroupProvider } from '../iam-user-group-provider.js';
 import {
@@ -671,34 +672,29 @@ export async function updateGroupManagedPolicies(
   log: MaskedLogSinks
 ): Promise<void> {
   const { value: v } = log;
-  const newSet = new Set(newPolicies || []);
-  const oldSet = new Set(oldPolicies || []);
+  const { added, removed } = diffPrincipalNames(newPolicies, oldPolicies);
 
-  for (const policyArn of newSet) {
-    if (!oldSet.has(policyArn)) {
-      throwIfDeadlineExpired();
-      await this.iamClient.send(
-        new AttachGroupPolicyCommand({
-          GroupName: groupName,
-          PolicyArn: policyArn,
-        })
-      );
-      log.debug(`Attached managed policy ${v(policyArn)} to group ${v(groupName)}`);
-    }
+  for (const policyArn of added) {
+    throwIfDeadlineExpired();
+    await this.iamClient.send(
+      new AttachGroupPolicyCommand({
+        GroupName: groupName,
+        PolicyArn: policyArn,
+      })
+    );
+    log.debug(`Attached managed policy ${v(policyArn)} to group ${v(groupName)}`);
   }
 
-  for (const policyArn of oldSet) {
-    if (!newSet.has(policyArn)) {
-      throwIfDeadlineExpired();
-      await this.iamClient.send(
-        new DetachGroupPolicyCommand({
-          GroupName: groupName,
-          PolicyArn: policyArn,
-        })
-      );
-      recordOwnWriteRemoval(GROUP_TYPE, groupName, 'ManagedPolicyArns', policyArn);
-      log.debug(`Detached managed policy ${v(policyArn)} from group ${v(groupName)}`);
-    }
+  for (const policyArn of removed) {
+    throwIfDeadlineExpired();
+    await this.iamClient.send(
+      new DetachGroupPolicyCommand({
+        GroupName: groupName,
+        PolicyArn: policyArn,
+      })
+    );
+    recordOwnWriteRemoval(GROUP_TYPE, groupName, 'ManagedPolicyArns', policyArn);
+    log.debug(`Detached managed policy ${v(policyArn)} from group ${v(groupName)}`);
   }
 }
 

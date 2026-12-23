@@ -133,18 +133,17 @@ describe('sibling-owned strips: what counts as the sibling\'s member (go-to-k/cd
     // IAM accepts AddUserToGroup with the group name in another case and
     // lists the group as stored (measured), and names are unique ignoring case.
     const owned = new Set(['admins']);
-    expect(withoutSiblingOwned(['Admins', 'Admins2', 'Ops'], owned, undefined, 'Groups', true)).toEqual([
+    expect(withoutSiblingOwned(['Admins', 'Admins2', 'Ops'], owned, undefined, 'Groups')).toEqual([
       'Admins2',
       'Ops',
     ]);
   });
 
-  it('managed policy ARNs match exactly', () => {
+  it('managed policy ARNs match ignoring case, like the names in them', () => {
     const arn = 'arn:aws:iam::123456789012:policy/MyPolicy';
-    expect(withoutSiblingOwned([arn, arn.toLowerCase(), `${arn}2`], new Set([arn]), undefined, 'ManagedPolicyArns')).toEqual([
-      arn.toLowerCase(),
-      `${arn}2`,
-    ]);
+    const lower = arn.toLowerCase();
+    expect(withoutSiblingOwned([arn, `${arn}2`], new Set([lower]), undefined, 'ManagedPolicyArns')).toEqual([`${arn}2`]);
+    expect(withoutSiblingOwned([arn], new Set([arn]), { ManagedPolicyArns: [lower] }, 'ManagedPolicyArns')).toEqual([arn]);
   });
 
   it('a member the template also declares stays compared', () => {

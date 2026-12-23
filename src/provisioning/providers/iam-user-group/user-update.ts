@@ -334,40 +334,35 @@ export async function updateUserManagedPolicies(
   log: MaskedLogSinks
 ): Promise<void> {
   const { value: v } = log;
-  const newSet = new Set(newPolicies || []);
-  const oldSet = new Set(oldPolicies || []);
+  const { added, removed } = diffPrincipalNames(newPolicies, oldPolicies);
 
-  for (const policyArn of newSet) {
-    if (!oldSet.has(policyArn)) {
-      throwIfDeadlineExpired();
+  for (const policyArn of added) {
+    throwIfDeadlineExpired();
+    await this.iamClient.send(
+      new AttachUserPolicyCommand({
+        UserName: userName,
+        PolicyArn: policyArn,
+      })
+    );
+    log.debug(`Attached managed policy ${v(policyArn)} to user ${v(userName)}`);
+  }
+
+  for (const policyArn of removed) {
+    throwIfDeadlineExpired();
+    try {
       await this.iamClient.send(
-        new AttachUserPolicyCommand({
+        new DetachUserPolicyCommand({
           UserName: userName,
           PolicyArn: policyArn,
         })
       );
-      log.debug(`Attached managed policy ${v(policyArn)} to user ${v(userName)}`);
-    }
-  }
-
-  for (const policyArn of oldSet) {
-    throwIfDeadlineExpired();
-    if (!newSet.has(policyArn)) {
-      try {
-        await this.iamClient.send(
-          new DetachUserPolicyCommand({
-            UserName: userName,
-            PolicyArn: policyArn,
-          })
-        );
-        log.debug(`Detached managed policy ${v(policyArn)} from user ${v(userName)}`);
-      } catch (error) {
-        if (!(error instanceof NoSuchEntityException)) {
-          throw error;
-        }
+      log.debug(`Detached managed policy ${v(policyArn)} from user ${v(userName)}`);
+    } catch (error) {
+      if (!(error instanceof NoSuchEntityException)) {
+        throw error;
       }
-      recordOwnWriteRemoval(USER_TYPE, userName, 'ManagedPolicyArns', policyArn);
     }
+    recordOwnWriteRemoval(USER_TYPE, userName, 'ManagedPolicyArns', policyArn);
   }
 }
 

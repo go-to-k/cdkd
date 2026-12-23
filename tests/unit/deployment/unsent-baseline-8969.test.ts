@@ -1,0 +1,542 @@
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
+import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
+import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
+import { keptUndeclaredKeys } from '../../../src/deployment/unsent-baseline.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+/**
+ * go-to-k/cdkd#8969: the read after a deploy or a rollback may hold a change made outside cdkd at a
+ * key neither of them sent. `cdkd drift` keeps reporting it, and an ordinary deploy adds no report.
+ *
+ * Property twin of `CdkdCaptureBaseline.tla:217` (NoLaunderedDeclared).
+ */
+
+type Bag = Record<string, unknown>;
+type Records = Record<string, ResourceState>;
+const ID = 'R';
+const NAME = 'r-1';
+const ADMIN = 'arn:aws:iam::aws:policy/AdministratorAccess';
+const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+let unknownPaths: string[] = [];
+beforeEach(() => {
+  vi.clearAllMocks();
+  unknownPaths = [];
+});
+
+const record = (resourceType: string, properties: Bag, extra: Partial<ResourceState> = {}): ResourceState => ({
+  physicalId: NAME,
+  resourceType,
+  properties,
+  attributes: {},
+  dependencies: [],
+  ...extra,
+});
+const providerOf = (live: Bag) => ({
+  readCurrentState: vi.fn(async () => structuredClone(live)),
+  getDriftUnknownPaths: () => unknownPaths,
+});
+
+/** An in-place update to `properties`, after which AWS answers `live`. */
+async function deploy(state: Records, properties: Bag, live: Bag, siblings: Records = {}, extra: Partial<ResourceState> = {}): Promise<Records> {
+  const before = state[ID]!;
+  const provider = providerOf(live);
+  const capture = new ObservedCapture({
+    logger,
+    options: { captureObservedState: true, dryRun: false },
+    resolver: {} as never,
+    providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) } as never,
+    printingSecretsFor: () => undefined,
+    fingerprintNoEchoValues: () => undefined,
+    provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+  });
+  const { observedProperties: _was, ...rest } = before;
+  const now: Records = { ...structuredClone(siblings), [ID]: { ...structuredClone(rest), properties, ...extra } };
+  capture.kickOffObservedCapture(
+    provider as never, ID, before.physicalId, before.resourceType, properties,
+    { afterOwnWrite: true }, undefined, undefined, { sent: [], inPlace: true }
+  );
+  await capture.drainObservedCaptures(now, structuredClone(state));
+  expect(provider.readCurrentState).toHaveBeenCalledTimes(1);
+  return now;
+}
+
+/** The rollback of a deploy that had sent `forward`, after which AWS answers `live`. */
+async function rollBack(state: Records, forward: Bag, live: Bag, siblings: Records = {}, routedTo?: 'sdk' | 'cc-api'): Promise<Records> {
+  const restored = structuredClone(state[ID]!);
+  const provider = providerOf(live);
+  const stateResources = { ...structuredClone(siblings), [ID]: { ...restored, properties: forward } };
+  const next = await withRefreshedObservedBaseline(restored, {
+    provider: provider as never,
+    op: { logicalId: ID, resourceType: restored.resourceType, properties: forward },
+    desiredProps: restored.properties,
+    restored,
+    stateResources,
+    secrets: new Map(),
+    noEcho: { substituted: [] },
+    mask: (text) => text,
+    logger,
+    inScope: (fn) => fn(),
+    capture: true,
+    publicTokens: new Set(),
+    ...(routedTo && { routedTo }),
+  });
+  expect(provider.readCurrentState).toHaveBeenCalledTimes(1);
+  return { ...stateResources, [ID]: next };
+}
+
+async function drift(state: Records, live: Bag): Promise<string[]> {
+  const resource = state[ID]!;
+  const changes = await computeDriftChanges({
+    resource,
+    logicalId: ID,
+    provider: providerOf(live) as never,
+    comparisonBaseline: resource.observedProperties ?? resource.properties,
+    aws: structuredClone(live),
+    resolvePrincipalUniqueId: async () => undefined,
+    readContext: buildReadCurrentStateContext({ resources: state } as never, ID),
+  });
+  return changes.map((change) => change.path).sort();
+}
+
+interface Outside {
+  type: string;
+  /** Beside `Description`, which is what the deploy or the rollback sends. */
+  declared: Bag;
+  snapshot: Bag;
+  live: Bag;
+  reported: string[];
+}
+
+const inline = (PolicyName: string): Bag => ({
+  PolicyName,
+  PolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: '*', Resource: '*' }] },
+});
+const GRANTS: Record<string, unknown> = {
+  ManagedPolicyArns: [ADMIN],
+  PermissionsBoundary: ADMIN,
+  Policies: [inline('outside')],
+  Groups: ['admins'],
+};
+const grantKeys: Record<string, string[]> = {
+  'AWS::IAM::Role': ['ManagedPolicyArns', 'PermissionsBoundary', 'Policies'],
+  'AWS::IAM::User': ['Groups', 'ManagedPolicyArns', 'PermissionsBoundary', 'Policies'],
+  'AWS::IAM::Group': ['ManagedPolicyArns', 'Policies'],
+};
+const rule = (port: number, CidrIp: string): Bag => ({ IpProtocol: 'tcp', FromPort: port, ToPort: port, CidrIp });
+const document = (Principal: string): Bag => ({
+  Version: '2012-10-17',
+  Statement: [{ Effect: 'Allow', Principal, Action: '*', Resource: '*' }],
+});
+const blocked = (on: boolean): Bag => ({
+  BlockPublicAcls: on, BlockPublicPolicy: on, IgnorePublicAcls: on, RestrictPublicBuckets: on,
+});
+
+const undeclared = (type: string, key: string, was: unknown, now: unknown, path = key): Outside => ({
+  type,
+  declared: {},
+  snapshot: was === undefined ? {} : { [key]: was },
+  live: { [key]: now },
+  reported: Array.isArray(path) ? path : [path],
+});
+
+const OUTSIDE: Record<string, Outside> = {
+  ...Object.fromEntries(
+    Object.entries(grantKeys).flatMap(([type, keys]) =>
+      keys.map((key) => [`${key} attached to an ${type}`, undeclared(type, key, undefined, GRANTS[key])])
+    )
+  ),
+  'a grant beside an empty list in the snapshot': undeclared('AWS::IAM::Role', 'ManagedPolicyArns', [], [ADMIN]),
+  'a grant beside a declared one': {
+    type: 'AWS::IAM::Role',
+    declared: { ManagedPolicyArns: ['arn:aws:iam::aws:policy/ReadOnlyAccess'] },
+    snapshot: { ManagedPolicyArns: ['arn:aws:iam::aws:policy/ReadOnlyAccess'] },
+    live: { ManagedPolicyArns: ['arn:aws:iam::aws:policy/ReadOnlyAccess', ADMIN] },
+    reported: ['ManagedPolicyArns'],
+  },
+  'a permissions boundary removed': undeclared('AWS::IAM::Role', 'PermissionsBoundary', ADMIN, undefined),
+  'a Lambda variable': {
+    type: 'AWS::Lambda::Function',
+    declared: { Environment: { Variables: { A: '1' } } },
+    snapshot: { Environment: { Variables: { A: '1' } } },
+    live: { Environment: { Variables: { A: '1', B: 'outside' } } },
+    reported: ['Environment.Variables.B'],
+  },
+  'a tag': {
+    type: 'AWS::Lambda::Function',
+    declared: { Tags: [{ Key: 'a', Value: '1' }] },
+    snapshot: { Tags: [{ Key: 'a', Value: '1' }] },
+    live: { Tags: [{ Key: 'a', Value: '1' }, { Key: 'b', Value: 'outside' }] },
+    reported: ['Tags'],
+  },
+  'a value accepted, then changed again': {
+    type: 'AWS::Logs::LogGroup',
+    declared: { RetentionInDays: 7 },
+    snapshot: { RetentionInDays: 30 },
+    live: { RetentionInDays: 90 },
+    reported: ['RetentionInDays'],
+  },
+  'a rule beside a declared one': {
+    type: 'AWS::EC2::SecurityGroup',
+    declared: { SecurityGroupIngress: [rule(22, '10.0.0.0/8')] },
+    snapshot: { SecurityGroupIngress: [rule(22, '10.0.0.0/8')] },
+    live: { SecurityGroupIngress: [rule(22, '10.0.0.0/8'), rule(22, '0.0.0.0/0')] },
+    reported: ['SecurityGroupIngress'],
+  },
+  'a rule beside an undeclared one the snapshot holds': undeclared(
+    'AWS::EC2::SecurityGroup', 'SecurityGroupIngress',
+    [rule(22, '10.0.0.0/8')], [rule(22, '10.0.0.0/8'), rule(22, '0.0.0.0/0')]
+  ),
+  'a bucket opened to the public': {
+    ...undeclared('AWS::S3::Bucket', 'PublicAccessBlockConfiguration', blocked(true), blocked(false)),
+    reported: Object.keys(blocked(true)).map((key) => `PublicAccessBlockConfiguration.${key}`),
+  },
+  'a key policy replaced': {
+    ...undeclared('AWS::KMS::Key', 'KeyPolicy', document('own'), document('*')),
+    reported: ['KeyPolicy.Statement'],
+  },
+  'a database made public': undeclared('AWS::RDS::DBInstance', 'PubliclyAccessible', false, true),
+  'a subnet that hands out public addresses': undeclared('AWS::EC2::Subnet', 'MapPublicIpOnLaunch', false, true),
+};
+
+const WRITERS = { deploy, rollback: rollBack };
+
+describe.each(Object.entries(WRITERS))('a change made outside cdkd before a %s of another property', (writer, write) => {
+  it.each(Object.entries(OUTSIDE))('stays reported: %s', async (_name, c) => {
+    const [from, to] = [{ Description: 'one' }, { Description: 'two' }];
+    const start: Records = {
+      [ID]: record(c.type, { ...c.declared, ...from }, { observedProperties: { ...c.snapshot, ...from } }),
+    };
+    const after = writer === 'deploy' ? to : from;
+    const live = JSON.parse(JSON.stringify({ ...c.live, ...after })) as Bag;
+    expect(await drift(start, { ...live, ...from }), 'before').toEqual(c.reported);
+    const once = await write(start, { ...c.declared, ...to }, live);
+    expect(once[ID]!.observedProperties).toEqual({ ...c.snapshot, ...after });
+    expect(await drift(once, live)).toEqual(c.reported);
+    const later = writer === 'deploy' ? { ...live, Description: 'three' } : live;
+    const twice = await write(once, { ...c.declared, Description: 'three' }, later);
+    expect(await drift(twice, later), 'after another').toEqual(c.reported);
+    // What was accepted, or restored, clears it.
+    expect(await drift(once, { ...c.snapshot, ...after })).toEqual([]);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+});
+
+const ROLE = 'AWS::IAM::Role';
+const policyOf = (PolicyName: string, Roles: string[]): ResourceState =>
+  record('AWS::IAM::Policy', { ...inline(PolicyName), Roles }, { physicalId: PolicyName });
+const managedOf = (Roles: string[]): ResourceState =>
+  record('AWS::IAM::ManagedPolicy', { Roles }, { physicalId: 'arn:aws:iam::123456789012:policy/m' });
+const MANAGED = 'arn:aws:iam::123456789012:policy/m';
+
+interface Step {
+  properties: Bag;
+  live: Bag;
+  /** Records of this stack, and of another one, which only `cdkd drift` loads. */
+  siblings?: Records;
+  elsewhere?: Records;
+}
+interface Clean {
+  type: string;
+  steps: Step[];
+  unknown?: string[];
+  start?: Partial<ResourceState>;
+}
+const step = (n: number, live: Bag = {}, more: Partial<Step> = {}, declared: Bag = {}): Step => ({
+  properties: { ...declared, Description: `${n}` },
+  live: { ...live, Description: `${n}` },
+  ...more,
+});
+
+const ASG_TAG = { Key: 'a', Value: '1', PropagateAtLaunch: true };
+const ECS_TAG = { Key: 'AmazonECSManaged', Value: '', PropagateAtLaunch: true };
+const ATTRIBUTE = { Key: 'deletion_protection.enabled', Value: 'false' };
+
+const CLEAN: Record<string, Clean> = {
+  'an inline policy of this stack added, changed and removed': {
+    type: ROLE,
+    steps: [
+      step(1),
+      step(2, { Policies: [inline('p')] }, { siblings: { P: policyOf('p', [NAME]) } }),
+      step(3, { Policies: [inline('p'), inline('q')] }, { siblings: { P: policyOf('p', [NAME]), Q: policyOf('q', [NAME]) } }),
+      step(4, { Policies: [inline('q')] }, { siblings: { Q: policyOf('q', [NAME]) } }),
+      step(5, { Policies: [] }, { siblings: { Q: policyOf('q', ['another']) } }),
+      step(6, { Policies: [inline('q')] }, { siblings: { Q: policyOf('q', [NAME]) } }),
+      step(7, {}),
+    ],
+  },
+  'a managed policy of this stack that names the role, then not': {
+    type: ROLE,
+    steps: [
+      step(1, { ManagedPolicyArns: [] }),
+      step(2, { ManagedPolicyArns: [MANAGED] }, { siblings: { M: managedOf([NAME]) } }),
+      step(3, { ManagedPolicyArns: [MANAGED] }, { siblings: { M: managedOf([NAME, 'x']) } }),
+      step(4, { ManagedPolicyArns: [] }, { siblings: { M: managedOf(['x']) } }),
+      step(5, { ManagedPolicyArns: [] }),
+    ],
+  },
+  'a membership of this stack': {
+    type: 'AWS::IAM::User',
+    steps: [
+      step(1, { Groups: [] }),
+      step(2, { Groups: ['g'] }, {
+        siblings: { G: record('AWS::IAM::UserToGroupAddition', { GroupName: 'g', Users: [NAME] }, { physicalId: 'g' }) },
+      }),
+      step(3, { Groups: [] }),
+    ],
+  },
+  'a policy of another stack attached, kept and removed': {
+    type: ROLE,
+    steps: [
+      step(1),
+      step(2, { Policies: [inline('p')] }, { elsewhere: { P: policyOf('p', [NAME]) } }),
+      step(3, { Policies: [inline('p')] }, { elsewhere: { P: policyOf('p', [NAME]) } }),
+      step(4, { Policies: [] }),
+    ],
+  },
+  'an inline policy moved to a resource of its own, and back': {
+    type: ROLE,
+    steps: [
+      step(1, { Policies: [inline('p')] }, {}, { Policies: [inline('p')] }),
+      step(2, { Policies: [inline('p')] }, { siblings: { P: policyOf('p', [NAME]) } }),
+      step(3, { Policies: [inline('p')] }, { siblings: { P: policyOf('p', [NAME]) } }),
+      step(4, { Policies: [inline('p')] }, {}, { Policies: [inline('p')] }),
+    ],
+  },
+  'keys the update adds and removes': {
+    type: 'AWS::Logs::LogGroup',
+    steps: [
+      step(1, { RetentionInDays: 7 }, {}, { RetentionInDays: 7 }),
+      step(2),
+      step(3, { RetentionInDays: 30, KmsKeyId: 'k' }, {}, { RetentionInDays: 30, KmsKeyId: 'k' }),
+      step(4, { RetentionInDays: 30 }, {}, { RetentionInDays: 30 }),
+    ],
+  },
+  'grants the update adds and removes': {
+    type: ROLE,
+    steps: [
+      step(1, { ManagedPolicyArns: [] }),
+      step(2, { ManagedPolicyArns: [ADMIN], PermissionsBoundary: ADMIN }, {}, { ManagedPolicyArns: [ADMIN], PermissionsBoundary: ADMIN }),
+      step(3, { ManagedPolicyArns: [] }),
+      step(4, { ManagedPolicyArns: [] }),
+    ],
+  },
+  'rules the update adds and removes': {
+    type: 'AWS::EC2::SecurityGroup',
+    steps: [
+      step(1, { SecurityGroupIngress: [] }),
+      step(2, { SecurityGroupIngress: [rule(22, '10.0.0.0/8')] }, {}, { SecurityGroupIngress: [rule(22, '10.0.0.0/8')] }),
+      step(3, { SecurityGroupIngress: [] }),
+    ],
+  },
+  'a rule of this stack': {
+    type: 'AWS::EC2::SecurityGroup',
+    steps: [
+      step(1, { SecurityGroupIngress: [] }),
+      step(2, { SecurityGroupIngress: [rule(22, '10.0.0.0/8')] }, {
+        siblings: { I: record('AWS::EC2::SecurityGroupIngress', { ...rule(22, '10.0.0.0/8'), GroupId: NAME }, { physicalId: 'sgr-1' }) },
+      }),
+      step(3, { SecurityGroupIngress: [] }),
+    ],
+  },
+  'the egress rule AWS adds with an IPv6 block': {
+    type: 'AWS::EC2::SecurityGroup',
+    steps: [
+      step(1, { SecurityGroupEgress: [{ IpProtocol: '-1', CidrIp: '0.0.0.0/0' }] }),
+      step(2, { SecurityGroupEgress: [{ IpProtocol: '-1', CidrIp: '0.0.0.0/0' }, { IpProtocol: '-1', CidrIpv6: '::/0' }] }),
+    ],
+  },
+  'properties a newer read model returns': {
+    type: 'AWS::Lambda::Function',
+    steps: [
+      step(1, { Timeout: 3 }, {}, { Timeout: 3 }),
+      step(2, { Timeout: 3, TracingConfig: { Mode: 'PassThrough' } }, {}, { Timeout: 3 }),
+      step(3, { Timeout: 3, TracingConfig: { Mode: 'PassThrough' }, Architectures: ['x86_64'] }, {}, { Timeout: 3 }),
+    ],
+  },
+  'a member AWS moves by itself in a declared map': {
+    type: 'AWS::Lambda::Function',
+    unknown: ['Config.Moving'],
+    steps: [
+      step(1, { Config: { A: 1, Moving: 1 } }, {}, { Config: { A: 1 } }),
+      step(2, { Config: { A: 1, Moving: 2 } }, {}, { Config: { A: 1 } }),
+    ],
+  },
+  'an engine version AWS upgraded within the declared one': {
+    type: 'AWS::RDS::DBInstance',
+    steps: [
+      step(1, { EngineVersion: '15.4' }, {}, { EngineVersion: '15' }),
+      step(2, { EngineVersion: '15.5' }, {}, { EngineVersion: '15' }),
+      step(3, { EngineVersion: '15.6' }, {}, { EngineVersion: '15' }),
+    ],
+  },
+  'an engine version AWS upgraded within a declared 6.x': {
+    type: 'AWS::ElastiCache::CacheCluster',
+    steps: [
+      step(1, { EngineVersion: '6.2.5' }, {}, { EngineVersion: '6.x' }),
+      step(2, { EngineVersion: '6.2.6' }, {}, { EngineVersion: '6.x' }),
+      step(3, { EngineVersion: '6.2.6' }, {}, { EngineVersion: '6.x' }),
+    ],
+  },
+  'the tag a capacity provider puts on its group': {
+    type: 'AWS::AutoScaling::AutoScalingGroup',
+    steps: [
+      step(1, { Tags: [ASG_TAG] }, {}, { Tags: [ASG_TAG] }),
+      step(2, { Tags: [ASG_TAG, ECS_TAG] }, {}, { Tags: [ASG_TAG] }),
+      step(3, { Tags: [ECS_TAG, ASG_TAG] }, {}, { Tags: [ASG_TAG] }),
+    ],
+  },
+  "a service's tag as the read changes from a map to a list": {
+    type: 'AWS::S3::Bucket',
+    steps: [
+      step(1, { Tags: { a: '1' } }, {}, { Tags: [{ Key: 'a', Value: '1' }] }),
+      step(2, { Tags: [{ Key: 'a', Value: '1' }, { Key: 'aws:x', Value: 'y' }] }, {}, { Tags: [{ Key: 'a', Value: '1' }] }),
+    ],
+  },
+  'an attribute a load balancer starts to return': {
+    type: 'AWS::ElasticLoadBalancingV2::LoadBalancer',
+    steps: [
+      step(1, { LoadBalancerAttributes: [ATTRIBUTE] }, {}, { LoadBalancerAttributes: [ATTRIBUTE] }),
+      step(2, { LoadBalancerAttributes: [ATTRIBUTE, { Key: 'new', Value: 'x' }] }, {}, { LoadBalancerAttributes: [ATTRIBUTE] }),
+    ],
+  },
+  "a tag AWS's own service adds": {
+    type: 'AWS::S3::Bucket',
+    steps: [
+      step(1, { Tags: [{ Key: 'a', Value: '1' }] }, {}, { Tags: [{ Key: 'a', Value: '1' }] }),
+      step(2, { Tags: [{ Key: 'aws:x', Value: 'y' }, { Key: 'a', Value: '1' }] }, {}, { Tags: [{ Key: 'a', Value: '1' }] }),
+    ],
+  },
+  'a record that starts without a baseline': {
+    type: ROLE,
+    start: { observedProperties: undefined as never },
+    steps: [step(1), step(2, { ManagedPolicyArns: [] }), step(3, { ManagedPolicyArns: [] })],
+  },
+};
+
+describe.each(['sdk', 'cc-api'] as const)('consecutive deploys with no change made outside cdkd, routed to %s', (provisionedBy) => {
+  it.each(Object.entries(CLEAN))('report nothing, and store what AWS holds: %s', async (_name, c) => {
+    unknownPaths = c.unknown ?? [];
+    let state: Records = {
+      [ID]: record(c.type, { Description: '0' }, { provisionedBy, observedProperties: { Description: '0' }, ...c.start }),
+    };
+    for (const [n, { properties, live, siblings, elsewhere }] of c.steps.entries()) {
+      state = await deploy(state, properties, live, siblings);
+      expect(await drift({ ...state, ...elsewhere }, live), `step ${n + 1}`).toEqual([]);
+    }
+    // Cloud Control may keep a removed property, which the capture names.
+    if (provisionedBy === 'sdk') expect(logger.warn).not.toHaveBeenCalled();
+  });
+});
+
+it.each(['the tag a capacity provider puts on its group', 'an engine version AWS upgraded within a declared 6.x', 'an attribute a load balancer starts to return'])(
+  'a rollback of another property reports nothing either: %s',
+  async (name) => {
+    const { type, steps } = CLEAN[name]!;
+    const [first, second] = steps as [Step, Step];
+    const from: Records = { [ID]: record(type, first.properties, { observedProperties: first.live }) };
+    const live = { ...second.live, Description: '1' };
+    const back = await rollBack(from, second.properties, live);
+    expect(await drift(back, live)).toEqual([]);
+  }
+);
+
+it('keeps a tag added outside beside the one a service adds', async () => {
+  const from: Records = {
+    [ID]: record('AWS::AutoScaling::AutoScalingGroup', { Tags: [ASG_TAG], Description: '1' }, { observedProperties: { Tags: [ASG_TAG], Description: '1' } }),
+  };
+  const outside = { Key: 'b', Value: 'outside', PropagateAtLaunch: true };
+  const live = { Tags: [ASG_TAG, ECS_TAG, outside], Description: '2' };
+  const next = await deploy(from, { Tags: [ASG_TAG], Description: '2' }, live);
+  expect(await drift(next, live)).toEqual(['Tags']);
+  // What `--revert` leaves.
+  expect(await drift(next, { ...live, Tags: [ASG_TAG, ECS_TAG] })).toEqual([]);
+});
+
+it('stores what AWS holds at an undeclared property AWS moves with another one', async () => {
+  const start = { MinSize: '1', MaxSize: '4' };
+  const state: Records = {
+    [ID]: record('AWS::AutoScaling::AutoScalingGroup', start, { observedProperties: { ...start, DesiredCapacity: '1' } }),
+  };
+  const live = { MinSize: '2', MaxSize: '4', DesiredCapacity: '2' };
+  const next = await deploy(state, { MinSize: '2', MaxSize: '4' }, live);
+  expect(next[ID]!.observedProperties).toEqual(live);
+});
+
+it('keeps no secret of a sibling an earlier snapshot holds', async () => {
+  const hook = (LifecycleHookName: string, more: Bag = {}): Bag => ({ LifecycleHookName, LifecycleTransition: 'launch', ...more });
+  const own = { LifecycleHookSpecificationList: [hook('own')] };
+  const siblings: Records = {
+    Hook: record(
+      'AWS::AutoScaling::LifecycleHook',
+      { ...hook('theirs'), NotificationMetadata: '***', AutoScalingGroupName: NAME },
+      { physicalId: `${NAME}|theirs` }
+    ),
+  };
+  const state: Records = {
+    ...siblings,
+    [ID]: record('AWS::AutoScaling::AutoScalingGroup', { ...own, Cooldown: '1' }, {
+      observedProperties: { LifecycleHookSpecificationList: [hook('own'), hook('theirs', { NotificationMetadata: 'hunter2' })], Cooldown: '1' },
+    }),
+  };
+  const live = { LifecycleHookSpecificationList: [hook('own', { HeartbeatTimeout: 60 })], Cooldown: '2' };
+  const next = await deploy(state, { ...own, Cooldown: '2' }, live, siblings);
+  expect(next[ID]!.observedProperties).toEqual({ ...own, Cooldown: '2' });
+});
+
+it('stores the declared value where the resource holds exactly that again', async () => {
+  const state: Records = {
+    [ID]: record('AWS::Logs::LogGroup', { RetentionInDays: 7, Tags: [] }, { observedProperties: { RetentionInDays: 30, Tags: [] } }),
+  };
+  const live = { RetentionInDays: 7, Tags: [{ Key: 'k', Value: 'v' }] };
+  const next = await deploy(state, live, live);
+  expect(next[ID]!.observedProperties).toEqual(live);
+});
+
+it('keeps the undeclared properties that grant or open access, by type', () => {
+  expect(keptUndeclaredKeys('AWS::IAM::Role', {})).toEqual(
+    expect.arrayContaining(['ManagedPolicyArns', 'PermissionsBoundary', 'Policies'])
+  );
+  expect(keptUndeclaredKeys('AWS::IAM::Role', { Policies: [] })).not.toContain('Policies');
+  expect(keptUndeclaredKeys('AWS::IAM::User', {})).toEqual(expect.arrayContaining(['Groups', 'LoginProfile']));
+  expect(keptUndeclaredKeys('AWS::EC2::SecurityGroup', {})).toEqual(
+    expect.arrayContaining(['SecurityGroupIngress', 'SecurityGroupEgress'])
+  );
+  expect(keptUndeclaredKeys('AWS::AutoScaling::AutoScalingGroup', {})).not.toContain('DesiredCapacity');
+});
+
+describe('an earlier baseline that cannot be compared with what AWS holds now', () => {
+  const from = { Description: 'one' };
+  const to = { Description: 'two' };
+  const start = (declared: Bag, snapshot: Bag, extra: Partial<ResourceState> = {}): Records => ({
+    [ID]: record('AWS::Logs::LogGroup', { ...declared, ...from }, { observedProperties: { ...snapshot, ...from }, ...extra }),
+  });
+
+  it('gives way to the read where the previous deploy left the property unsettled, so this one sent it', async () => {
+    const state = start({ RetentionInDays: 7 }, { RetentionInDays: 3 }, { unsettledProperties: ['RetentionInDays'] });
+    const next = await deploy(state, { RetentionInDays: 7, ...to }, { RetentionInDays: 5, ...to }, {}, { unsettledProperties: undefined as never });
+    expect(next[ID]!.observedProperties).toEqual({ RetentionInDays: 5, ...to });
+  });
+
+  it('gives way to the read where it is masked', async () => {
+    const next = await deploy(start({ Env: 'e' }, { Env: '***' }), { Env: 'e', ...to }, { Env: 'e', ...to });
+    expect(next[ID]!.observedProperties).toEqual({ Env: 'e', ...to });
+  });
+
+  it('gives way to the read at a property whose dropped value was accepted', async () => {
+    const extra = { acceptedCreateOnlyDrops: ['RetentionInDays'] } as Partial<ResourceState>;
+    const next = await deploy(start({ RetentionInDays: 7 }, { RetentionInDays: 30 }, extra), { RetentionInDays: 7, ...to }, { RetentionInDays: 90, ...to });
+    expect(next[ID]!.observedProperties).toEqual({ RetentionInDays: 90, ...to });
+  });
+
+  const Config = { A: 1 };
+  const other = { Config: { A: 1, Spelled: 'here' } };
+  it('gives way to the read of another route', async () => {
+    const state = start({ Config }, { Config }, { provisionedBy: 'sdk' });
+    const next = await deploy(state, { Config, ...to }, { ...other, ...to }, {}, { provisionedBy: 'cc-api' });
+    expect(next[ID]!.observedProperties).toEqual({ ...other, ...to });
+    const back = await rollBack(state, { Config, ...to }, { ...other, ...from }, {}, 'cc-api');
+    expect(back[ID]!.observedProperties).toEqual({ ...other, ...from });
+  });
+});

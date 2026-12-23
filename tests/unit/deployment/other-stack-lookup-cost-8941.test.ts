@@ -6,7 +6,8 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 /**
  * go-to-k/cdkd#8941: consecutive updates of a resource another stack writes to. A list the resource
- * declares inline is stored as declared, so a member of another stack costs no read of its state.
+ * declares inline, or a grant it does not declare, keeps its earlier baseline, so a member of
+ * another stack costs no read of its state.
  */
 
 type Bag = Record<string, unknown>;
@@ -135,9 +136,9 @@ describe.each([
     // Listed as [readable, declares the list inline, reads of the other stack].
     ['a readable member', SECRET, true, [0, 0, 0]],
     ['a redacted member', HIDDEN, true, [0, 0, 0]],
-    ['a readable member', SECRET, false, [1, 0, 0]],
-    // Storing neither the member nor a trace of it, each update has to ask again.
-    ['a redacted member', HIDDEN, false, [1, 1, 1]],
+    ['a readable member', SECRET, false, parent === ROLE ? [0, 0, 0] : [1, 0, 0]],
+    // Drift does not compare a group's empty list, so what AWS holds is stored, or asked again.
+    ['a redacted member', HIDDEN, false, parent === ROLE ? [0, 0, 0] : [1, 1, 1]],
   ])('beside %s (%s), declared inline: %s', async (_member, value, inline, expected) => {
     const { record, live } = setUp(parent, value, inline);
     let now = record;
@@ -149,9 +150,8 @@ describe.each([
       now = await update(now, { ...now.properties, Tags: tags }, live(tags));
       reads.push(getState.mock.calls.length);
       expect(listStacks).toHaveBeenCalledTimes(getState.mock.calls.length);
-      const stored = now.observedProperties![parent.key];
-      const theirs = value === SECRET && !inline ? [parent.theirs] : [];
-      expect(stored).toEqual([...(inline ? [parent.own] : []), ...theirs]);
+      const theirs = parent === GROUP && value === SECRET && !inline ? [parent.theirs] : [];
+      expect(now.observedProperties![parent.key]).toEqual([...(inline ? [parent.own] : []), ...theirs]);
     }
     expect(reads).toEqual(expected);
   });
@@ -187,8 +187,9 @@ describe.each([
       const stillThere = { ...attempted, [parent.key]: [added, parent.theirs] };
       const next = await rollBack(parent, record, attempted, stillThere);
       // The other record's rule may be on any port, so the group's added one is left out too.
-      expect(next.observedProperties![parent.key]).toEqual(parent === GROUP ? [] : [added]);
-      expect(listStacks).toHaveBeenCalledTimes(1);
+      expect(next.observedProperties![parent.key]).toEqual([]);
+      // No template, snapshot or sibling accounts for the role's two, so there is nothing to ask.
+      expect(listStacks).toHaveBeenCalledTimes(parent === GROUP ? 1 : 0);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -207,17 +208,45 @@ describe.each([
   });
 });
 
-it('asks again in each tag-only update whose accepted snapshot differs from the template', async () => {
+it('leaves out a hidden member of a list the rollback sent, beside a value it keeps', async () => {
+  vi.stubEnv('CDKD_NO_WAIT', 'true');
+  try {
+    const { record } = setUp(ROLE, HIDDEN, true);
+    const properties = { ...record.properties, Description: 'd' };
+    const described = { ...record, properties, observedProperties: { ...record.observedProperties, Description: 'd' } };
+    const attempted = { ...properties, Policies: [policy('added', 'b')] };
+    const live = { ...properties, Description: 'outside', Policies: [ROLE.own, ROLE.theirs] };
+    const next = await rollBack(ROLE, described, attempted, live);
+    expect(next.observedProperties).toMatchObject({ Description: 'd', Policies: [ROLE.own] });
+    expect(listStacks).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('asks nothing in tag-only rollbacks whose accepted snapshot differs from the template', async () => {
+  const accepted = policy('accepted', 'a');
+  const { record } = setUp(ROLE, HIDDEN, true);
+  let now: ResourceState = { ...record, observedProperties: { ...record.observedProperties, Policies: [ROLE.own, accepted] } };
+  const tags = record.properties['Tags'];
+  for (const version of ['1', '2', '3']) {
+    const attempted = { ...record.properties, Tags: [{ Key: 'v', Value: version }] };
+    now = await rollBack(ROLE, now, attempted, { Tags: tags, Policies: [ROLE.own, accepted, ROLE.theirs] });
+    expect(now.observedProperties!['Policies']).toEqual([ROLE.own, accepted]);
+  }
+  expect(listStacks).not.toHaveBeenCalled();
+});
+
+it('asks nothing in tag-only updates whose accepted snapshot differs from the template', async () => {
   const accepted = policy('accepted', 'a');
   const { record } = setUp(ROLE, HIDDEN, true);
   const snapshot = { ...record.observedProperties, Policies: [ROLE.own, accepted] };
   let now: ResourceState = { ...record, observedProperties: snapshot };
   for (const version of ['1', '2', '3']) {
-    listStacks.mockClear();
     const tags = [{ Key: 'v', Value: version }];
     const live = { Tags: tags, Policies: [ROLE.own, accepted, ROLE.theirs] };
     now = await update(now, { ...now.properties, Tags: tags }, live);
     expect(now.observedProperties!['Policies']).toEqual([ROLE.own, accepted]);
-    expect(listStacks).toHaveBeenCalledTimes(1);
   }
+  expect(listStacks).not.toHaveBeenCalled();
 });

@@ -8,6 +8,7 @@ import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-
 import { REDACTED_SIBLING_SPECS } from '../../../src/provisioning/sibling-owned-members/redacted-siblings.js';
 import { SIBLING_WRITE_PAIRS } from '../../../src/provisioning/sibling-owned-members.js';
 import { isSameGenerationBag, markSameGenerationBag } from '../../../src/deployment/secret-redaction.js';
+import { keptUndeclaredKeys } from '../../../src/deployment/unsent-baseline.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { DECLARED_MEMBERS } from '../provisioning/_declared-member-cases.js';
 import { CASES, PARENT, put, withHiddenParent } from '../provisioning/_redacted-sibling-cases.js';
@@ -137,9 +138,14 @@ const PATHS: Record<string, Path> = {
 };
 
 describe.each(Object.entries(PATHS))('%s', (label, run) => {
-  // A rollback stores a list it left alone as this stack declares it, so there is nothing to ask.
-  const looksUp = (pair: string): boolean =>
-    label !== 'a rollback' || CASES[pair]!.parentProperties === undefined;
+  // A rollback keeps a declared list, and a grant, it left alone as the snapshot has it.
+  const looksUp = (pair: string): boolean => {
+    const [, type, key] = pair.split('|') as [string, string, string];
+    // Drift compares no `Policy` of an event bus that declares none.
+    const grant = keptUndeclaredKeys(type, {}).includes(key) && type !== 'AWS::Events::EventBus';
+    const kept = CASES[pair]!.parentProperties !== undefined || grant;
+    return label !== 'a rollback' || !kept;
+  };
 
   it.each(Object.keys(CASES))('stores no secret of another stack: %s', async (pair) => {
     const s = scenario(pair);
@@ -168,7 +174,9 @@ describe.each(Object.entries(PATHS))('%s', (label, run) => {
       s.beside['Hidden'] = withHiddenParent(pair) as unknown as ResourceState;
       expect(JSON.stringify(await run(s, s.clean))).not.toContain(s.secret);
     }
-    expect(listStacks).toHaveBeenCalledTimes(looksUp(pair) ? 2 : 0);
+    // Drift does not compare a member the hidden record may own by its name, so the rollback asks.
+    const mayOwn = /AutoScalingGroup|EMR|ArchiveRules/.test(pair);
+    expect(listStacks).toHaveBeenCalledTimes(looksUp(pair) || mayOwn ? 2 : 0);
   });
 
   it.each(Object.keys(CASES))('asks nothing about the member of a redacted record of this stack: %s', async (pair) => {

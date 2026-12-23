@@ -327,6 +327,7 @@ const CLIENTS = [
 ];
 
 let deletes = 0;
+const realSetTimeout = globalThis.setTimeout;
 let reads = 0;
 let respond: (command: string, input: Record<string, unknown>) => unknown;
 
@@ -381,7 +382,11 @@ async function run(
       (error: unknown) => error ?? new Error('rejected with nothing')
     )
     .finally(() => (done = true));
-  for (let i = 0; i < 2000 && !done; i++) await vi.advanceTimersByTimeAsync(5_000);
+  for (let i = 0; i < 2000 && !done; i++) {
+    await vi.advanceTimersByTimeAsync(5_000);
+    // No wait needs this many steps, so it is held by real I/O, which fake time does not move.
+    if (i > 100) await new Promise((resolve) => realSetTimeout(resolve, 1));
+  }
   expect(done).toBe(true);
   return result;
 }

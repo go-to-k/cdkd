@@ -2,6 +2,8 @@ import type { Logger } from '../../types/config.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import { type SettleBaseline, baselineHoldingExpected } from '../expected-baseline.js';
+import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
+import { warnUncompared } from '../deploy-engine/observed-capture-expected.js';
 import { notInTransition } from '../deploy-engine/observed-capture-unapplied.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
@@ -23,52 +25,94 @@ export function revertSentKeys(
   return out;
 }
 
-export async function withUnappliedRevertKeys(args: {
+/**
+ * The baseline after an in-place revert: AWS's value, but the restored one where AWS did not take
+ * the revert, and the earlier one (`kept`) at a key it did not send where drift differs.
+ */
+export async function baselineAfterRevert(args: {
   logicalId: string;
   record: ResourceState;
+  /** The newest snapshot of the resource, if any. */
+  earlier: Record<string, unknown> | undefined;
   proof: Record<string, unknown> | undefined;
   reverted: readonly (Record<string, unknown> | undefined)[];
+  /** Keys the revert sent beside those the bags show. */
+  sent?: ReadonlySet<string> | undefined;
+  /** Keys AWS may still be changing. */
+  converged: ReadonlySet<string>;
   read: Record<string, unknown>;
+  /** The revert ran through another route than the earlier baseline's, which spells it otherwise. */
+  otherRoute?: boolean | undefined;
   provider: ResourceProvider;
   readContext?: ReadCurrentStateContext;
   settle?: SettleBaseline | undefined;
-  /** Keys `settle` would ask about: one the revert left as declared is stored as declared. */
-  settleKeys?: readonly string[] | undefined;
   logger: Pick<Logger, 'debug'> & Partial<Pick<Logger, 'warn'>>;
-}): Promise<Record<string, unknown>> {
-  const { logicalId, record, proof, read, provider } = args;
-  const sent =
-    proof === undefined || process.env['CDKD_NO_WAIT'] === 'true'
-      ? new Set<string>()
-      : revertSentKeys(record.properties, args.reverted);
-  const seed = (keys: ReadonlySet<string>, settle?: SettleBaseline) =>
+}): Promise<{ baseline: Record<string, unknown>; kept: string[] }> {
+  const { logicalId, record, earlier, proof, read, provider } = args;
+  const changed = revertSentKeys(record.properties, args.reverted);
+  for (const key of args.sent ?? []) changed.add(key);
+  const common = {
+    logicalId,
+    provider,
+    ...(args.readContext && { readContext: args.readContext }),
+  };
+  const seed = (keys: ReadonlySet<string>) =>
     baselineHoldingExpected({
-      logicalId,
+      ...common,
       record,
       read,
-      provider,
       against: 'template',
       keys,
-      settle,
       ...(proof !== undefined && { proof }),
-      ...(args.readContext && { readContext: args.readContext }),
     });
-  const first = await seed(sent);
+  const first = await seed(
+    earlier === undefined || process.env['CDKD_NO_WAIT'] === 'true' ? new Set() : changed
+  );
   const settled =
     first.seeded.length === 0
       ? []
       : await notInTransition(provider, logicalId, record, first.seeded);
-  const changed = revertSentKeys(record.properties, args.reverted);
-  const leftAlone = (args.settleKeys ?? []).filter(
-    (key) => Object.hasOwn(record.properties ?? {}, key) && !changed.has(key)
-  );
-  const expected = await seed(new Set([...settled, ...leftAlone]), args.settle);
-  const unapplied = expected.seeded.filter((key) => settled.includes(key));
-  if (unapplied.length > 0) {
+  const expected = await seed(new Set(settled));
+  if (expected.seeded.length > 0) {
+    const names = expected.seeded;
     (args.logger.warn ?? args.logger.debug).call(
       args.logger,
-      safeMsg`Rollback: ${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): the revert reported success, but the read right after it does not hold the restored ${displaySafe(unapplied.join(', '))}; 'cdkd drift' reports ${unapplied.length === 1 ? 'it' : 'them'}, and ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} sends ${unapplied.length === 1 ? 'it' : 'them'} again (go-to-k/cdkd#8661).`
+      safeMsg`Rollback: ${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): the revert reported success, but the read right after it does not hold the restored ${displaySafe(names.join(', '))}; 'cdkd drift' reports ${names.length === 1 ? 'it' : 'them'}, and ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} sends ${names.length === 1 ? 'it' : 'them'} again (go-to-k/cdkd#8661).`
     );
   }
-  return expected.baseline;
+  if (!first.compared || !expected.compared)
+    warnUncompared(args.logger, logicalId, record.resourceType);
+  const kept = await baselineHoldingExpected({
+    ...common,
+    record,
+    read: expected.baseline,
+    keys: untouchedKeys(args, expected.baseline),
+    // With nothing reverted in place, the resource is a new one.
+    unsent: args.reverted.length > 0 ? earlier : undefined,
+    byTemplate: () => args.otherRoute === true,
+    settle: args.settle,
+  });
+  const names = kept.seeded;
+  if (names.length > 0) {
+    args.logger.debug(
+      safeMsg`Rollback: ${displaySafe(logicalId)}: the drift baseline keeps its earlier value at ${displaySafe(names.join(', '))}, which the revert did not send.`
+    );
+  }
+  return { baseline: kept.baseline, kept: names };
+}
+
+/** What a deploy that left these keys alone keeps too. With no bag, what was sent is unknown. */
+function untouchedKeys(
+  { record, earlier, reverted, converged }: Parameters<typeof baselineAfterRevert>[0],
+  read: Record<string, unknown>
+): Set<string> {
+  if (earlier === undefined) return new Set();
+  const unsent = reverted.flatMap((bag) =>
+    bag === undefined ? [] : [unsentKeys(record.resourceType, bag, record.properties)]
+  );
+  const [first = new Set<string>(), ...others] = unsent;
+  const alone = [...first].filter(
+    (key) => !converged.has(key) && others.every((keys) => keys.has(key))
+  );
+  return keysReadDifferently(new Set(alone), earlier, read);
 }

@@ -711,6 +711,7 @@ export async function replayFailedOperationsUnbound(
                     provider,
                     routedTo: revertVia,
                     op,
+                    sent: own && { from: current.properties, names: own.names },
                     desiredProps,
                     restored: prev,
                     stateResources,

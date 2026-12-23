@@ -9239,6 +9239,7 @@
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
         "rollback-lost-copy-settle",
+        "rollback-observed-baseline-refresh",
         "rollback-orphan-reader-keep",
         "rollback-replay-cc-generated-name",
         "rollback-type-change-same-id",
@@ -9808,6 +9809,9 @@
           "l2"
         ],
         "rollback-lost-copy-settle": [
+          "l1"
+        ],
+        "rollback-observed-baseline-refresh": [
           "l1"
         ],
         "rollback-orphan-reader-keep": [
@@ -11586,6 +11590,7 @@
         "recreate-renamed-logs-delivery",
         "ref-shape-compound-cc-ids",
         "remove-protection",
+        "rollback-observed-baseline-refresh",
         "rollback-replacement-retain",
         "rollback-same-id-recreate",
         "route53",
@@ -11786,6 +11791,9 @@
           "literal"
         ],
         "remove-protection": [
+          "l1"
+        ],
+        "rollback-observed-baseline-refresh": [
           "l1"
         ],
         "rollback-replacement-retain": [

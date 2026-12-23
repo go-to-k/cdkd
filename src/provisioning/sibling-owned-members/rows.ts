@@ -136,8 +136,9 @@ export function withAt(
   return kept;
 }
 
+/** Lower case, like the principal of the IAM rows: IAM compares names ignoring case. */
 function inlinePolicyName(element: unknown): string | undefined {
-  return isPlainRecord(element) ? plainString(element['PolicyName']) : undefined;
+  return isPlainRecord(element) ? plainString(element['PolicyName'])?.toLowerCase() : undefined;
 }
 
 function inlinePolicyMemberName(member: string): string | undefined {
@@ -161,7 +162,7 @@ function inlinePolicyMemberValue(member: string): unknown {
 
 function inlinePolicyIdentity(element: unknown): string | undefined {
   if (!isPlainRecord(element)) return undefined;
-  const name = plainString(element['PolicyName']);
+  const name = inlinePolicyName(element);
   const doc = canonicalJson(element['PolicyDocument']);
   return name === undefined || doc === undefined ? undefined : JSON.stringify([name, doc]);
 }
@@ -172,7 +173,7 @@ function iamPolicyWrites(field: 'Roles' | 'Users' | 'Groups') {
     const names = properties[field];
     if (member === undefined || !Array.isArray(names)) return [];
     return names.flatMap((n) => {
-      const parent = plainString(n);
+      const parent = plainString(n)?.toLowerCase();
       return parent === undefined ? [] : [{ parent, member }];
     });
   };
@@ -181,7 +182,7 @@ function iamPolicyWrites(field: 'Roles' | 'Users' | 'Groups') {
 function standalonePolicyWrites(field: 'RoleName' | 'UserName' | 'GroupName') {
   return (properties: Record<string, unknown>): SiblingWrite[] => {
     const member = inlinePolicyIdentity(properties);
-    const parent = plainString(properties[field]);
+    const parent = plainString(properties[field])?.toLowerCase();
     return member === undefined || parent === undefined ? [] : [{ parent, member }];
   };
 }
@@ -269,6 +270,8 @@ function archiveRuleWrites(properties: Record<string, unknown>): SiblingWrite[] 
     ? []
     : [{ parent: analyzerName(analyzer), member }];
 }
+
+const iamParentIds = (physicalId: string): string[] => [physicalId.toLowerCase()];
 
 const PRINCIPALS = [
   ['AWS::IAM::Role', 'Roles', 'AWS::IAM::RolePolicy', 'RoleName'],
@@ -363,6 +366,7 @@ export const SIBLING_OWNED_ROWS: readonly SiblingOwnedRow[] = [
       key: 'Policies',
       writes: iamPolicyWrites(field),
       identity: inlinePolicyIdentity,
+      parentIds: iamParentIds,
       nameOf: inlinePolicyName,
       memberName: inlinePolicyMemberName,
       memberValue: inlinePolicyMemberValue,
@@ -373,6 +377,7 @@ export const SIBLING_OWNED_ROWS: readonly SiblingOwnedRow[] = [
       key: 'Policies',
       writes: standalonePolicyWrites(nameField),
       identity: inlinePolicyIdentity,
+      parentIds: iamParentIds,
       nameOf: inlinePolicyName,
       memberName: inlinePolicyMemberName,
       memberValue: inlinePolicyMemberValue,

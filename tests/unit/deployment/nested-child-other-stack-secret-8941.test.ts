@@ -105,8 +105,11 @@ function expectRestored(getState: ReturnType<typeof loadState>, asks: boolean): 
   expect(getState.mock.calls.some(([name]) => name === 'Other')).toBe(asks);
 }
 
-it.each(Object.entries(CASES))('restores without the member: %s', async (_label, held) => {
-  const getState = loadState(stateOf(held));
+async function run(
+  getState: ReturnType<typeof loadState>,
+  segments: object[][],
+  used: object
+): Promise<void> {
   await revertNestedChildFromJournal({
     ctx: {
       stateBackend: {
@@ -114,7 +117,7 @@ it.each(Object.entries(CASES))('restores without the member: %s', async (_label,
         listStacks,
         saveState,
         loadRollbackJournal: async () => ({
-          segments: [[update], held.newer ?? []]
+          segments: segments
             .filter((operations) => operations.length > 0)
             .map((operations, i) => ({
               runId: 'r',
@@ -128,7 +131,7 @@ it.each(Object.entries(CASES))('restores without the member: %s', async (_label,
         saveCreateTokenLedger: async () => {},
       },
       lockManager: { acquireLockWithRetry: async () => true, releaseLock: async () => {} },
-      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+      providerRegistry: { getProviderFor: () => ({ provider: used, provisionedBy: 'sdk' }) },
       parentStackName: 'Parent',
       parentRegion: REGION,
       accountId: '1',
@@ -141,5 +144,38 @@ it.each(Object.entries(CASES))('restores without the member: %s', async (_label,
     run: { runId: 'r', settled: new Map(), warnings: 0 },
     logger: getLogger(),
   });
+}
+
+it.each(Object.entries(CASES))('restores without the member: %s', async (_label, held) => {
+  const getState = loadState(stateOf(held));
+  await run(getState, [[update], held.newer ?? []], provider);
   expectRestored(getState, held.asks === true);
+});
+
+/** The template and the journal's snapshot hold `declared`; the failed deploy changed the tags only. */
+const tagged = (Value: string, DisplayName = 'declared') => ({
+  TopicName: 't',
+  DisplayName,
+  Tags: [{ Key: 'k', Value }],
+});
+const retag = { ...update, properties: tagged('new'), previousState: topic(tagged('old')) };
+const outside = {
+  ...provider,
+  readCurrentState: vi.fn(async () => ({ ...tagged('old', 'outside'), Subscription: [] })),
+};
+it.each([
+  ['keeps a change made outside cdkd reported', undefined, 'declared'],
+  ['keeps a value accepted after the failed deploy', tagged('new', 'outside'), 'outside'],
+])('%s', async (_label, accepted, DisplayName) => {
+  const { observedProperties: _none, ...kept } = topic(tagged('new'));
+  const current = { ...kept, ...(accepted && { observedProperties: accepted }) };
+  const own = { ...stateOf({}), resources: { Topic: current } };
+  saveState.mockClear();
+  await run(loadState(own), [[retag]], outside);
+  const saved = saveState.mock.calls.at(-1)![2] as { resources: Record<string, ReturnType<typeof topic>> };
+  expect(saved.resources['Topic']!.properties).toEqual(tagged('old'));
+  expect(saved.resources['Topic']!.observedProperties).toEqual({
+    ...tagged('old', DisplayName),
+    Subscription: [],
+  });
 });

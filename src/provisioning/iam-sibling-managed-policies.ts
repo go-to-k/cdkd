@@ -11,6 +11,10 @@ const ATTACHMENT_FIELD: Readonly<Record<string, 'Roles' | 'Users' | 'Groups'>> =
   'AWS::IAM::Group': 'Groups',
 };
 
+/** IAM compares names and ARNs ignoring case. */
+export const sameIamName = (a: unknown, b: string): boolean =>
+  typeof a === 'string' && a.toLowerCase() === b.toLowerCase();
+
 export function managedPolicyAttachmentField(
   resourceType: string
 ): 'Roles' | 'Users' | 'Groups' | undefined {
@@ -29,7 +33,7 @@ export function collectManagedPolicyArnsAttachedBySiblings(
     if (typeof arn !== 'string' || arn === '') continue;
     const attachments = sibling.properties[attachmentField];
     if (!Array.isArray(attachments)) continue;
-    if (attachments.some((a) => a === targetPhysicalId)) result.add(arn);
+    if (attachments.some((a) => sameIamName(a, targetPhysicalId))) result.add(arn);
   }
   return result;
 }
@@ -73,16 +77,13 @@ export function withoutSiblingOwned(
   members: readonly string[],
   owned: ReadonlySet<string>,
   properties: Record<string, unknown> | undefined,
-  key: string,
-  foldCase = false
+  key: string
 ): string[] {
   if (owned.size === 0) return [...members];
   const declared = properties?.[key];
-  const own = new Set(Array.isArray(declared) ? declared : []);
-  if (!foldCase) return members.filter((m) => !owned.has(m) || own.has(m));
   const fold = (v: unknown): unknown => (typeof v === 'string' ? v.toLowerCase() : v);
   const ownedFolded = new Set([...owned].map(fold));
-  const ownFolded = new Set([...own].map(fold));
+  const ownFolded = new Set((Array.isArray(declared) ? declared : []).map(fold));
   return members.filter((m) => !ownedFolded.has(fold(m)) || ownFolded.has(fold(m)));
 }
 
@@ -119,7 +120,7 @@ export function collectPrincipalsAttachingPolicy(
     const name = sibling.physicalId;
     const arns = sibling.properties['ManagedPolicyArns'];
     if (typeof name !== 'string' || name === '' || !Array.isArray(arns)) continue;
-    if (arns.some((a) => a === policyArn)) result.add(name);
+    if (arns.some((a) => sameIamName(a, policyArn))) result.add(name);
   }
   return result;
 }
@@ -135,22 +136,21 @@ function siblingOwnedMembers(
   resourceType: string,
   physicalId: string,
   context: ReadCurrentStateContext | undefined
-): Array<[string, Set<string>, boolean]> {
-  const out: Array<[string, Set<string>, boolean]> = [];
+): Array<[string, Set<string>]> {
+  const out: Array<[string, Set<string>]> = [];
   const field = managedPolicyAttachmentField(resourceType);
   if (field !== undefined) {
     out.push([
       'ManagedPolicyArns',
       collectManagedPolicyArnsAttachedBySiblings(physicalId, context, field),
-      false,
     ]);
   }
   if (resourceType === 'AWS::IAM::User') {
-    out.push(['Groups', collectGroupsAddedBySiblings(physicalId, context), true]);
+    out.push(['Groups', collectGroupsAddedBySiblings(physicalId, context)]);
   }
   if (resourceType === 'AWS::IAM::ManagedPolicy') {
     for (const key of ['Roles', 'Users', 'Groups'] as const) {
-      out.push([key, collectPrincipalsAttachingPolicy(physicalId, context, key), false]);
+      out.push([key, collectPrincipalsAttachingPolicy(physicalId, context, key)]);
     }
   }
   return out.filter(([, owned]) => owned.size > 0);
@@ -169,10 +169,10 @@ export function stripSiblingOwnedMembers(
   if (owned.length === 0) return { baseline, aws };
   const strip = (bag: Record<string, unknown>): Record<string, unknown> => {
     let out = bag;
-    for (const [key, members, foldCase] of owned) {
+    for (const [key, members] of owned) {
       const list = stringsAt(bag, key);
       if (list === undefined) continue;
-      const kept = withoutSiblingOwned(list, members, properties, key, foldCase);
+      const kept = withoutSiblingOwned(list, members, properties, key);
       if (kept.length !== list.length) out = { ...out, [key]: kept };
     }
     return out;
@@ -183,7 +183,6 @@ export function stripSiblingOwnedMembers(
 export interface StoppedSiblingMembers {
   key: string;
   members: Set<string>;
-  foldCase: boolean;
 }
 
 export interface WriterRecord {
@@ -224,34 +223,35 @@ export function isStoredExpression(value: string): boolean {
   return value.includes('{{resolve:') || value.includes('***');
 }
 
-function siblingWritesOf(record: WriterRecord): Array<[string, string, string, string, boolean]> {
-  const out: Array<[string, string, string, string, boolean]> = [];
+/** `[target type, target id, key, member]`, the id and the member in lower case. */
+function siblingWritesOf(record: WriterRecord): Array<[string, string, string, string]> {
+  const out: Array<[string, string, string, string]> = [];
   const props = record.properties ?? {};
   const id = record.physicalId;
   if (record.resourceType === 'AWS::IAM::ManagedPolicy' && typeof id === 'string' && id !== '') {
     for (const field of ['Roles', 'Users', 'Groups'] as const) {
       for (const name of stringsAt(props, field) ?? []) {
-        out.push([PRINCIPAL_TYPE[field], name, 'ManagedPolicyArns', id, false]);
+        out.push([PRINCIPAL_TYPE[field], name, 'ManagedPolicyArns', id]);
       }
     }
   }
   const field = managedPolicyAttachmentField(record.resourceType);
   if (field !== undefined && typeof id === 'string' && id !== '') {
     for (const arn of stringsAt(props, 'ManagedPolicyArns') ?? []) {
-      out.push(['AWS::IAM::ManagedPolicy', arn, field, id, false]);
+      out.push(['AWS::IAM::ManagedPolicy', arn, field, id]);
     }
   }
   if (record.resourceType === 'AWS::IAM::UserToGroupAddition') {
     const group = props['GroupName'];
     if (typeof group === 'string' && group !== '') {
       for (const user of stringsAt(props, 'Users') ?? []) {
-        out.push(['AWS::IAM::User', user.toLowerCase(), 'Groups', group.toLowerCase(), true]);
+        out.push(['AWS::IAM::User', user, 'Groups', group]);
       }
     }
   }
-  return out.filter(
-    ([, target, , member]) => !isStoredExpression(target) && !isStoredExpression(member)
-  );
+  return out
+    .filter(([, target, , member]) => !isStoredExpression(target) && !isStoredExpression(member))
+    .map(([type, target, key, member]) => [type, target.toLowerCase(), key, member.toLowerCase()]);
 }
 
 /**
@@ -264,8 +264,8 @@ export function membersSiblingsStoppedWriting(
   oldMaySurvive: (logicalId: string) => boolean = () => false,
   templatePolicies?: TemplatePolicies
 ): Map<string, StoppedSiblingMembers[]> {
-  const encode = (w: [string, string, string, string, boolean]): string =>
-    injectiveKey(w[0], w[1], w[2], w[3], String(w[4]));
+  const encode = (w: [string, string, string, string]): string =>
+    injectiveKey(w[0], w[1], w[2], w[3]);
   const stillWritten = new Set<string>();
   for (const record of Object.values(next)) {
     for (const w of siblingWritesOf(record)) stillWritten.add(encode(w));
@@ -281,12 +281,12 @@ export function membersSiblingsStoppedWriting(
     }
     for (const w of writes) {
       if (stillWritten.has(encode(w))) continue;
-      const [targetType, targetId, key, member, foldCase] = w;
-      const target = injectiveKey(targetType, String(foldCase), targetId);
+      const [targetType, targetId, key, member] = w;
+      const target = injectiveKey(targetType, targetId);
       let byKey = stopped.get(target);
       if (byKey === undefined) stopped.set(target, (byKey = new Map()));
       let entry = byKey.get(key);
-      if (entry === undefined) byKey.set(key, (entry = { key, members: new Set(), foldCase }));
+      if (entry === undefined) byKey.set(key, (entry = { key, members: new Set() }));
       entry.members.add(member);
     }
   }
@@ -295,11 +295,8 @@ export function membersSiblingsStoppedWriting(
   for (const [logicalId, record] of Object.entries(next)) {
     const id = record.physicalId;
     if (typeof id !== 'string' || id === '') continue;
-    const entries = [
-      ...(stopped.get(injectiveKey(record.resourceType, 'false', id))?.values() ?? []),
-      ...(stopped.get(injectiveKey(record.resourceType, 'true', id.toLowerCase()))?.values() ?? []),
-    ];
-    if (entries.length > 0) result.set(logicalId, entries);
+    const entries = stopped.get(injectiveKey(record.resourceType, id.toLowerCase()));
+    if (entries !== undefined) result.set(logicalId, [...entries.values()]);
   }
   return result;
 }
@@ -310,10 +307,10 @@ export function withoutStoppedSiblingMembers(
   properties: Record<string, unknown> | undefined
 ): Record<string, unknown> {
   let out = bag;
-  for (const { key, members, foldCase } of stopped) {
+  for (const { key, members } of stopped) {
     const list = stringsAt(out, key);
     if (list === undefined) continue;
-    const kept = withoutSiblingOwned(list, members, properties, key, foldCase);
+    const kept = withoutSiblingOwned(list, members, properties, key);
     if (kept.length !== list.length) out = { ...out, [key]: kept };
   }
   return out;

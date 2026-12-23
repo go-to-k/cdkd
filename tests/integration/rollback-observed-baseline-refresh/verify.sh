@@ -43,6 +43,10 @@ BUCKET="cdkd-rb-baseline-${ACCOUNT}-${REGION}"
 # zone down.
 ZONE_NAME="cdkd-rb-baseline-${ACCOUNT}-${REGION}.internal"
 RECORD_ID="CnameCA570E29"
+LOG_GROUP="/cdkd/${STACK}"
+ROLE_NAME="cdkd-rb-baseline-${REGION}"
+# Harmless while attached: it denies everything.
+GRANT_ARN="arn:aws:iam::aws:policy/AWSDenyAll"
 
 expect_eq() { # expect_eq <description> <actual> <expected>
   if [ "$2" != "$3" ]; then echo "FAIL: $1: expected '$3', got '$2'" >&2; exit 1; fi
@@ -60,6 +64,23 @@ state_field() { # state_field <js expression over r, the bucket's record>
 record_field() { # record_field <js expression over r, the CNAME's record>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const st=JSON.parse(s);const r=st.resources["'"${RECORD_ID}"'"];const v=('"$1"');process.stdout.write(v===undefined||v===null?"":String(v))})'
+}
+live_retention() { # the log group's retention in days
+  aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" --region "${REGION}" \
+    --query "logGroups[?logGroupName=='${LOG_GROUP}'].retentionInDays | [0]" --output text
+}
+live_group_tag() { # the log group's `phase` tag
+  aws logs list-tags-for-resource --region "${REGION}" \
+    --resource-arn "arn:aws:logs:${REGION}:${ACCOUNT}:log-group:${LOG_GROUP}" \
+    --query 'tags.phase' --output text
+}
+group_field() { # group_field <js expression over r, the log group's record>
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const st=JSON.parse(s);const r=st.resources["Group"];const v=('"$1"');process.stdout.write(v===undefined||v===null?"":String(v))})'
+}
+live_grants() { # the managed policies attached to the role
+  aws iam list-attached-role-policies --role-name "${ROLE_NAME}" \
+    --query 'AttachedPolicies[].PolicyArn' --output text
 }
 zone_ids() { # every hosted zone named ZONE_NAME (a leftover may repeat it)
   aws route53 list-hosted-zones-by-name --dns-name "${ZONE_NAME}." --max-items 100 \
@@ -109,6 +130,9 @@ cleanup() {
   local url
   url="$(aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null)"
   [ -n "${url}" ] && aws sqs delete-queue --queue-url "${url}" --region "${REGION}" >/dev/null 2>&1
+  aws logs delete-log-group --log-group-name "${LOG_GROUP}" --region "${REGION}" >/dev/null 2>&1
+  aws iam detach-role-policy --role-name "${ROLE_NAME}" --policy-arn "${GRANT_ARN}" >/dev/null 2>&1
+  aws iam delete-role --role-name "${ROLE_NAME}" >/dev/null 2>&1
   delete_zone_leftovers
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -220,6 +244,11 @@ if [ "${DEPLOY_RC}" -eq 0 ]; then
   exit 1
 fi
 expect_eq "Phase 3: --no-rollback left the rename in place" "$(live_cnames)" "www2.${ZONE_NAME}."
+# Accepted between the failed deploy and the rollback, which must keep it.
+aws logs put-retention-policy --log-group-name "${LOG_GROUP}" --retention-in-days 30 --region "${REGION}"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --accept --yes
+expect_eq "Phase 3: drift --accept recorded the retention" \
+  "$(group_field 'r.observedProperties?.RetentionInDays')" "30"
 node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
   >"${LOG_DIR}/rollback.log" 2>&1 || { sed 's/^/  /' "${LOG_DIR}/rollback.log"; echo "FAIL: cdkd rollback failed" >&2; exit 1; }
 sed 's/^/  /' "${LOG_DIR}/rollback.log" || true
@@ -238,6 +267,71 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
   exit 1
 fi
 echo "    OK: no drift after cdkd rollback"
+expect_eq "Phase 3: the rollback left the accepted retention" "$(live_retention)" "30"
+expect_eq "Phase 3: the baseline keeps the accepted retention (go-to-k/cdkd#8963)" \
+  "$(group_field 'r.observedProperties?.RetentionInDays')" "30"
+aws logs put-retention-policy --log-group-name "${LOG_GROUP}" --retention-in-days 7 --region "${REGION}"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --accept --yes
+
+echo "==> Phase 4: retention changed outside cdkd, then a failed deploy that updates only the group's tag"
+expect_eq "Phase 4: retention before the change" "$(live_retention)" "7"
+aws logs put-retention-policy --log-group-name "${LOG_GROUP}" --retention-in-days 30 --region "${REGION}"
+expect_eq "Phase 4: retention changed outside cdkd" "$(live_retention)" "30"
+set +e
+ROLLBACK_BASELINE_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/deploy-v2-outside.log" 2>&1
+DEPLOY_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/deploy-v2-outside.log" || true
+if [ "${DEPLOY_RC}" -eq 0 ]; then
+  echo "FAIL: Phase 4: the v2 deploy unexpectedly SUCCEEDED" >&2
+  exit 1
+fi
+if ! grep -q "Rollback: Group restored successfully" "${LOG_DIR}/deploy-v2-outside.log"; then
+  echo "FAIL: premise not reproduced: the rollback did not restore the log group" >&2; exit 1
+fi
+expect_eq "Phase 4: the rollback restored the tag" "$(live_group_tag)" "v1"
+expect_eq "Phase 4: the rollback did not send the retention" "$(live_retention)" "30"
+expect_eq "Phase 4: the baseline keeps the retention cdkd set" \
+  "$(group_field 'r.observedProperties?.RetentionInDays')" "7"
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  >"${LOG_DIR}/drift-outside.log" 2>&1
+DRIFT_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/drift-outside.log" || true
+expect_eq "Phase 4: exit code of drift after the rollback (go-to-k/cdkd#8963)" "${DRIFT_RC}" "1"
+if ! grep -q "RetentionInDays" "${LOG_DIR}/drift-outside.log"; then
+  echo "FAIL: Phase 4: drift does not name RetentionInDays" >&2; exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+expect_eq "Phase 4: drift --revert restored the retention" "$(live_retention)" "7"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    OK: no drift after drift --revert"
+
+echo "==> Phase 5: a policy attached outside cdkd, then a successful deploy of the role's description"
+expect_eq "Phase 5: the role has no managed policy" "$(live_grants)" ""
+aws iam attach-role-policy --role-name "${ROLE_NAME}" --policy-arn "${GRANT_ARN}"
+expect_eq "Phase 5: the policy is attached" "$(live_grants)" "${GRANT_ARN}"
+ROLLBACK_BASELINE_ROLE_V2=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+expect_eq "Phase 5: the deploy updated the description" \
+  "$(aws iam get-role --role-name "${ROLE_NAME}" --query Role.Description --output text)" "v2"
+expect_eq "Phase 5: the deploy left the policy attached" "$(live_grants)" "${GRANT_ARN}"
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  >"${LOG_DIR}/drift-grant.log" 2>&1
+DRIFT_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/drift-grant.log" || true
+expect_eq "Phase 5: exit code of drift after the deploy (go-to-k/cdkd#8969)" "${DRIFT_RC}" "1"
+if ! grep -q "ManagedPolicyArns" "${LOG_DIR}/drift-grant.log" || ! grep -q "AWSDenyAll" "${LOG_DIR}/drift-grant.log"; then
+  echo "FAIL: Phase 5: drift does not name the attached policy" >&2; exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+expect_eq "Phase 5: drift --revert detached the policy" "$(live_grants)" ""
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    OK: no drift after drift --revert"
 
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -246,6 +340,10 @@ echo "    OK: bucket gone"
 # An assignment, so a failed lookup stops the run instead of reading as "gone".
 ZONES_LEFT="$(zone_ids)"
 expect_eq "hosted zone ${ZONE_NAME} gone after destroy" "$(tr '\n' ' ' <<<"${ZONES_LEFT}" | sed 's/ $//')" ""
+GROUPS_LEFT="$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" --region "${REGION}" \
+  --query "logGroups[?logGroupName=='${LOG_GROUP}'].logGroupName" --output text)"
+expect_eq "log group ${LOG_GROUP} gone after destroy" "${GROUPS_LEFT}" ""
+assert_gone "role ${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 echo "==> Final teardown + state-version sweep"

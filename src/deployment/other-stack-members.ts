@@ -120,11 +120,6 @@ export class OtherStackMembers {
     return droppedAmong(this.deps.dropped ?? []);
   }
 
-  /** The top-level keys whose new members nothing in this stack accounts for. No call is made. */
-  unexplainedKeysOf(reading: Omit<Reading, 'logicalId' | 'mask'>): string[] {
-    return explainedByOwn(reading).left;
-  }
-
   async withoutOthersSecrets(reading: Reading): Promise<Bag> {
     const { logicalId, record, readback, previous, mask } = reading;
     const own = explainedByOwn(reading);

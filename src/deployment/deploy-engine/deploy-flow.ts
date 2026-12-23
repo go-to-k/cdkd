@@ -567,7 +567,9 @@ export async function doDeployWithPrefetch(
     await engine.observedCapture.drainObservedCaptures(
       newState.resources,
       currentState.resources,
-      dropped
+      dropped,
+      engine.replacementRun,
+      effectiveTemplate
     );
     pruneStoppedSiblingMembersBestEffort(
       engine.logger,

@@ -8,6 +8,7 @@ import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.j
 import { markUnappliedSentKeys } from './observed-capture-unapplied.js';
 import { warnHeldRemovals } from './observed-capture-held-removals.js';
 import { installExpectedBaseline } from './observed-capture-expected.js';
+import { keptInAws, listedAsKept } from '../outside-members.js';
 import {
   stampCcUnsetKeysAtCapture,
   stampProviderOf,
@@ -48,6 +49,8 @@ import {
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import {
   managedPolicyAttachmentField,
+  sameIamName,
+  type TemplatePolicies,
   membersSiblingsStoppedWriting,
   withoutStoppedSiblingMembers,
 } from '../../provisioning/iam-sibling-managed-policies.js';
@@ -207,7 +210,9 @@ export class ObservedCapture {
   async drainObservedCaptures(
     stateResources: Record<string, ResourceState>,
     previous: Readonly<Record<string, ResourceState>>,
-    dropped?: { before?: DroppedRecords; now?: DroppedRecords }
+    dropped?: { before?: DroppedRecords; now?: DroppedRecords },
+    replacementRun?: ReplacedOldCopies,
+    template?: CloudFormationTemplate
   ): Promise<number> {
     const captured = await this.deps.provenanceCapture().drainProvenanceCaptures(stateResources);
     if (this.observedCaptureTasks.size === 0) return captured;
@@ -221,6 +226,10 @@ export class ObservedCapture {
     this.refreshTasks.clear();
     const resolved = await Promise.all(entries.map(([, p]) => p));
     let installed = 0;
+    const kept = [
+      ...keptInAws(previous, stateResources, ...survivalOf(replacementRun, template)),
+      ...listedAsKept(dropped?.now),
+    ];
     for (let i = 0; i < entries.length; i++) {
       const logicalId = entries[i]![0];
       const target = stateResources[logicalId];
@@ -269,7 +278,8 @@ export class ObservedCapture {
             carried,
             stateResources,
             prior,
-            settle
+            settle,
+            kept
           );
         } else {
           const read = settle ? await settle(carried) : carried;
@@ -477,30 +487,40 @@ export class ObservedCapture {
   }
 }
 
+interface ReplacedOldCopies {
+  retainedOldOnReplacement: ReadonlySet<string>;
+  replacedOldMaySurvive: ReadonlyMap<string, unknown>;
+}
+
+/** How to tell whether the object of a record this deploy dropped or replaced stays in AWS. */
+function survivalOf(
+  replacementRun: ReplacedOldCopies | undefined,
+  template: CloudFormationTemplate | undefined
+): [(logicalId: string) => boolean, TemplatePolicies] {
+  return [
+    (logicalId) =>
+      replacementRun !== undefined &&
+      (replacementRun.retainedOldOnReplacement.has(logicalId) ||
+        replacementRun.replacedOldMaySurvive.has(logicalId)),
+    (logicalId) => {
+      const def = template?.Resources?.[logicalId];
+      return def === undefined
+        ? undefined
+        : { deletionPolicy: def.DeletionPolicy, updateReplacePolicy: def.UpdateReplacePolicy };
+    },
+  ];
+}
+
 /** Replace changed records, never mutate them: unchanged ones are shared with the loaded state. */
 export function pruneMembersSiblingsStoppedWriting(
   previous: Readonly<Record<string, ResourceState>>,
   next: Record<string, ResourceState>,
-  replacementRun?: {
-    retainedOldOnReplacement: ReadonlySet<string>;
-    replacedOldMaySurvive: ReadonlyMap<string, unknown>;
-  },
+  replacementRun?: ReplacedOldCopies,
   template?: CloudFormationTemplate,
   dropped: { before?: DroppedRecords; now?: DroppedRecords } = {}
 ): number {
-  const oldMaySurvive = (logicalId: string): boolean =>
-    replacementRun !== undefined &&
-    (replacementRun.retainedOldOnReplacement.has(logicalId) ||
-      replacementRun.replacedOldMaySurvive.has(logicalId));
+  const [oldMaySurvive, templatePolicies] = survivalOf(replacementRun, template);
   let changed = 0;
-  const templatePolicies = (
-    logicalId: string
-  ): { deletionPolicy?: unknown; updateReplacePolicy?: unknown } | undefined => {
-    const def = template?.Resources?.[logicalId];
-    return def === undefined
-      ? undefined
-      : { deletionPolicy: def.DeletionPolicy, updateReplacePolicy: def.UpdateReplacePolicy };
-  };
   for (const [logicalId, stopped] of membersSiblingsStoppedWriting(
     previous,
     next,
@@ -653,7 +673,7 @@ export async function buildObservedCaptureSiblings(
         Array.isArray(attachments) &&
         typeof arn === 'string' &&
         arn !== '' &&
-        attachments.some((a) => isRefTo(a, capturedLogicalId) || a === capturedPhysicalId)
+        attachments.some((a) => isRefTo(a, capturedLogicalId) || sameIamName(a, capturedPhysicalId))
       ) {
         siblings[lid] = {
           resourceType: 'AWS::IAM::ManagedPolicy',
@@ -668,7 +688,7 @@ export async function buildObservedCaptureSiblings(
       res.Type === 'AWS::IAM::Policy' ? props[attachmentField] : [props[standaloneType.field]];
     if (!Array.isArray(attachments)) continue;
     const attachesToCaptured = attachments.some(
-      (a) => isRefTo(a, capturedLogicalId) || a === capturedPhysicalId
+      (a) => isRefTo(a, capturedLogicalId) || sameIamName(a, capturedPhysicalId)
     );
     if (!attachesToCaptured) continue;
     let policyName: unknown = props['PolicyName'];
@@ -700,7 +720,7 @@ export async function buildObservedCaptureSiblings(
     const recorded = rec.properties?.[attachmentField];
     const arn = rec.physicalId;
     if (typeof arn !== 'string' || arn === '' || !Array.isArray(recorded)) continue;
-    if (!recorded.some((a) => a === capturedPhysicalId)) continue;
+    if (!recorded.some((a) => sameIamName(a, capturedPhysicalId))) continue;
     siblings[lid] = {
       resourceType: 'AWS::IAM::ManagedPolicy',
       physicalId: arn,
