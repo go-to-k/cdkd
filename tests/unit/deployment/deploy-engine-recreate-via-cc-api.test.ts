@@ -266,7 +266,7 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
       const state = makeState();
       await invokeProvision(engine, makeUpdateChange(), state, templateWithRetain());
       expect([...retainedSet(engine)]).toEqual(['MyLambda']);
-      expect(noteRetained).toHaveBeenCalledWith('AWS::Lambda::Function', 'MyLambda');
+      expect(noteRetained).toHaveBeenCalledWith('AWS::Lambda::Function', 'MyLambda', 'old-sdk-pid');
       expect(sdkProvider.delete).not.toHaveBeenCalled();
     });
 

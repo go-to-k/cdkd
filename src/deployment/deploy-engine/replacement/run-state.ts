@@ -1,3 +1,4 @@
+import type { CompletedOperation } from '../../rollback-executor.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import { abandonedRequestOf } from '../../../provisioning/wait-abandoned.js';
 import { isJournalRequestToken } from '../../../types/rollback-journal-pending-replacement.js';
@@ -17,6 +18,10 @@ import type { DeferredReplacedDelete } from './deferred-deletes.js';
 export class ReplacementRunState {
   ccCreateSegments: readonly RollbackJournalSegment[] | null | undefined;
   replacedDeleteSkips = new Map<string, string>();
+  /** Old copies an access-key refusal kept: each one is an unaddressed delete (exit 2). */
+  refusedOldCopies = 0;
+  /** Producers this deploy rotated whose credential a template reader reads. */
+  rotatedCredentialProducers = new Map<string, CompletedOperation>();
   deferredReplacedDeletes: Map<string, DeferredReplacedDelete> | undefined = undefined;
   supersededHost:
     | (Pick<StackState, 'supersededResources'> & Partial<Pick<StackState, 'resources' | 'orphans'>>)

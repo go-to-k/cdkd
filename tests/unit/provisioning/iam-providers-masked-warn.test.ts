@@ -55,6 +55,7 @@ import { IAMPolicyProvider } from '../../../src/provisioning/providers/iam-polic
 import { IAMManagedPolicyProvider } from '../../../src/provisioning/providers/iam-managed-policy-provider.js';
 import { IAMInstanceProfileProvider } from '../../../src/provisioning/providers/iam-instance-profile-provider.js';
 import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-access-key-provider.js';
+import { withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import {
   createMaskedLogSinks,
   withDerivedNameMasks,
@@ -333,7 +334,7 @@ describe('IAMRoleProvider (issue #2177)', () => {
 
 describe('the IAM deletes mask with DeleteContext.maskSecrets (go-to-k/cdkd#2007)', () => {
   /** Every cleanup step answers with something to log about. */
-  function answerDelete(): void {
+  function answerDelete(extra: Record<string, unknown> = {}): void {
     answerIam(
       {},
       {
@@ -347,6 +348,7 @@ describe('the IAM deletes mask with DeleteContext.maskSecrets (go-to-k/cdkd#2007
         ListAttachedGroupPoliciesCommand: { AttachedPolicies: [{ PolicyArn: SECRET_ARN }] },
         ListGroupPoliciesCommand: { PolicyNames: [SHORT] },
         GetGroupCommand: { Group: {}, Users: [{ UserName: SECRET }] },
+        ...extra,
       }
     );
   }
@@ -356,9 +358,21 @@ describe('the IAM deletes mask with DeleteContext.maskSecrets (go-to-k/cdkd#2007
     ['AWS::IAM::User', () => new IAMUserGroupProvider()],
     ['AWS::IAM::Group', () => new IAMUserGroupProvider()],
   ])('%s: every delete() line, the cleanup helpers included', async (type, make) => {
-    answerDelete();
-    await make().delete('Res', SECRET, type, undefined, { maskSecrets });
+    answerDelete({ ListAccessKeysCommand: { AccessKeyMetadata: [] } });
+    await withStackAccessKeys(false, () => {
+      return make().delete('Res', SECRET, type, undefined, { maskSecrets });
+    });
     expect(debugSpy.mock.calls.length).toBeGreaterThan(3);
+    expectTranscriptMasked();
+  });
+
+  it('AWS::IAM::User: the refusal over a key the stack does not own is masked', async () => {
+    answerDelete();
+    const result = await new IAMUserGroupProvider().delete('Res', SECRET, 'AWS::IAM::User', undefined, {
+      maskSecrets,
+    });
+    expect(result).toMatchObject({ outcome: 'skipped' });
+    expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain('AKIAEXAMPLEKEY');
     expectTranscriptMasked();
   });
 
@@ -1223,12 +1237,11 @@ describe('IAMAccessKeyProvider paste-ready commands (issue #2177)', () => {
 
   it('withholds the orphan-reconcile commands, on both the minted and the unattributable arm', async () => {
     let lists = 0;
+    // A partial response names the key, so this attempt provably minted it.
     answerIam(
+      { DeleteAccessKeyCommand: new Error('delete failed') },
       {
-        CreateAccessKeyCommand: new Error('response lost'),
-        DeleteAccessKeyCommand: new Error('delete failed'),
-      },
-      {
+        CreateAccessKeyCommand: { AccessKey: { AccessKeyId: 'AKIAMINTED' } },
         ListAccessKeysCommand: () =>
           ++lists === 1
             ? { AccessKeyMetadata: [] }
@@ -1242,7 +1255,7 @@ describe('IAMAccessKeyProvider paste-ready commands (issue #2177)', () => {
     );
     await expect(
       new IAMAccessKeyProvider().create('MyKey', TYPE, { UserName: SECRET }, { maskSecrets })
-    ).rejects.toThrow('response lost');
+    ).rejects.toThrow('returned no AccessKeyId/SecretAccessKey');
     expectCommandsWithheld('Failed to delete the orphaned IAM access key AKIAMINTED');
     expectCommandsWithheld('IAM access key AKIAOLDKEY appeared on user');
   });
@@ -1504,8 +1517,9 @@ describe('masking leaves the wire and the recorded ids alone (issue #2177 review
   it('IAMAccessKeyProvider deletes the orphan by its PLAINTEXT user name', async () => {
     let lists = 0;
     answerIam(
-      { CreateAccessKeyCommand: new Error('response lost') },
+      {},
       {
+        CreateAccessKeyCommand: { AccessKey: { AccessKeyId: 'AKIAMINTED' } },
         ListAccessKeysCommand: () =>
           ++lists === 1
             ? { AccessKeyMetadata: [] }
@@ -1514,7 +1528,7 @@ describe('masking leaves the wire and the recorded ids alone (issue #2177 review
     );
     await expect(
       new IAMAccessKeyProvider().create('K', 'AWS::IAM::AccessKey', { UserName: SECRET }, { maskSecrets })
-    ).rejects.toThrow('response lost');
+    ).rejects.toThrow('returned no AccessKeyId/SecretAccessKey');
     expect(inputsOf('DeleteAccessKeyCommand')[0]).toMatchObject({
       UserName: SECRET,
       AccessKeyId: 'AKIAMINTED',

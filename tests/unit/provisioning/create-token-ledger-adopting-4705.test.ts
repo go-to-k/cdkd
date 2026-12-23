@@ -103,8 +103,8 @@ describe('a Retain lets the resource go (review CB-19)', () => {
     const store = storeOf();
     const ledger = new CreateTokenLedger(store);
     await withCreateTokenLedger(ledger, async () => {
-      await noteRetainedResource(QUEUE, 'A');
-      await noteRetainedResource('AWS::S3::Bucket', 'Bucket');
+      await noteRetainedResource(QUEUE, 'A', undefined);
+      await noteRetainedResource('AWS::S3::Bucket', 'Bucket', undefined);
     });
     expect(store.load).not.toHaveBeenCalled();
     expect(store.save).not.toHaveBeenCalled();

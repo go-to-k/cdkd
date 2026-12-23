@@ -5,9 +5,17 @@ import { displaySafe, displayStackName, safeMsg } from '../../../utils/display-s
 import { getLiveRenderer } from '../../../utils/live-renderer.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
 import { deleteStateAndReceiver } from './state-and-receiver.js';
+import {
+  isAccessKeySkipReason,
+  keepRetainedAccessKeys,
+} from '../../../deployment/stack-access-keys.js';
 import { ledgerKeepsDestroyedRecord } from './ledger-only-creates.js';
 import type { RetainedResource } from '../../../state/s3-state-backend.js';
-import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
+import {
+  recordRetainedForReadoption,
+  startEarlierRetainedRead,
+  type EarlierRead,
+} from '../../../deployment/retained-readoption.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { acquireStackLock } from '../stack-lock-guard.js';
 import { retiredNameGenerationsLeaving } from '../../../state/name-generation.js';
@@ -115,14 +123,11 @@ export async function destroyStackUnderLock({
   restoreBaseRegionAndClients,
 }: UnderLockFrame): Promise<DestroyRunnerResult> {
   const retainedForReadoption: RetainedResource[] = [];
-  let retainedEarlier: Promise<readonly RetainedResource[] | null> | undefined;
+  let retainedEarlier: EarlierRead | undefined;
   const guardIndeterminateTargets = new Set<string>();
   const startRetainedEarlierRead = (): void => {
     if (retainedEarlier === undefined) {
-      retainedEarlier = Promise.resolve().then(() =>
-        ctx.stateBackend.loadRetainedRecord(stackName, regionForState)
-      );
-      retainedEarlier.catch(() => undefined);
+      retainedEarlier = startEarlierRetainedRead(ctx.stateBackend, stackName, regionForState);
     }
   };
 
@@ -466,6 +471,11 @@ export async function destroyStackUnderLock({
           outcome.kind === 'notDeleted'
             ? outcome.reason
             : maskSecretsInText(describeAwsFailure(outcome.error).detail, bag);
+        // A key this stack may not delete: the guard warned, the record and state are kept.
+        if (outcome.kind === 'notDeleted' && isAccessKeySkipReason(outcome.reason)) {
+          result.skippedCount++;
+          return false;
+        }
         if (outcome.kind === 'notDeleted') {
           drop();
           result.skippedCount++;
@@ -544,7 +554,13 @@ export async function destroyStackUnderLock({
       result.blockedCount > 0 ||
       result.skippedCount > result.journaledOrphanSkips ||
       // State is also kept while a create that only the create-token ledger names is unsettled.
-      (await ledgerKeepsDestroyedRecord(resourceFrame, regionForState, journaledUnderLock));
+      (await ledgerKeepsDestroyedRecord(resourceFrame, regionForState, journaledUnderLock)) ||
+      // A kept access key must reach retained.json before the state that records it goes.
+      !(await recordKeptAccessKeys(
+        [...retainedForReadoption, ...orphanRowsOf(state)],
+        result,
+        logger
+      ));
     statePreserved = preserveState;
     if (!preserveState) {
       result.stateDeleted = await deleteStateAndReceiver(resourceFrame, regionForState);
@@ -671,4 +687,43 @@ export async function destroyStackUnderLock({
   }
 
   return result;
+}
+
+async function recordKeptAccessKeys(
+  kept: ReadonlyArray<{ logicalId: string; resourceType: unknown; physicalId: unknown }>,
+  result: { errorCount: number },
+  logger: { error(message: string): void }
+): Promise<boolean> {
+  for (const entry of kept) {
+    try {
+      await keepRetainedAccessKeys(entry.resourceType, entry.logicalId, entry.physicalId);
+    } catch (error) {
+      logger.error(safeMsg`  ✗ ${describeAwsFailure(error).detail}`);
+      result.errorCount++;
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Rollback orphans the state carries: they stay in AWS once the state goes. */
+function orphanRowsOf(state: StackState): Array<{
+  logicalId: string;
+  resourceType: unknown;
+  physicalId: unknown;
+}> {
+  const rows: unknown = state.orphans;
+  if (!Array.isArray(rows)) return [];
+  return (
+    rows as Array<{
+      logicalId?: unknown;
+      state?: { resourceType?: unknown; physicalId?: unknown };
+    } | null>
+  )
+    .filter((row) => typeof row?.logicalId === 'string')
+    .map((row) => ({
+      logicalId: row!.logicalId as string,
+      resourceType: row!.state?.resourceType,
+      physicalId: row!.state?.physicalId,
+    }));
 }

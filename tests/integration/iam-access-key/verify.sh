@@ -155,6 +155,8 @@ read_needle() { # usage: read_needle aws <service> <read-verb> [args...]
     return 0
   fi
   grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" && return 0
+  # A refused destroy still force-deletes the secret; AWS answers this until the delete finishes.
+  grep -qF 'because it was marked for deletion' <<<"${out}" && return 0
   echo "FAIL: could not read a key to compare against ($2 $3): ${out}" >&2
   exit 1
 }

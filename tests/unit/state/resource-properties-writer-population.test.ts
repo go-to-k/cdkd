@@ -129,6 +129,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'rename',
     why: 'Repoints moved dependency values of the existing bag.',
   },
+  'src/deployment/rollback-executor/replay-failed.ts#keptAccessKeyRecord': {
+    sites: 1,
+    kind: 'mask',
+    why: 'The orphan row of a kept key no state held: an empty bag claims no value.',
+  },
   'src/deployment/rollback-executor/replay-noecho.ts#maskRestoredNoEchoRecord': {
     sites: 1,
     kind: 'mask',

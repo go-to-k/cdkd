@@ -1,6 +1,7 @@
 import type { LockManager } from '../lock-manager.js';
 import type { LockInfo } from '../../types/state.js';
 import { stackRef, errorDetail, type HeldLock } from './shared.js';
+import { noteStackLockAcquired } from '../stack-lock-epochs.js';
 
 export function trackHeldLock(
   this: LockManager,
@@ -14,6 +15,7 @@ export function trackHeldLock(
 ): void {
   const previous = this.heldLocks.get(args.key);
   if (previous) this.stopRenewal(previous);
+  noteStackLockAcquired(this.config.bucket, args.key);
 
   const held: HeldLock = {
     stackName: args.stackName,

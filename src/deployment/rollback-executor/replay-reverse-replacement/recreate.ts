@@ -32,6 +32,7 @@ import {
   safe,
   throwIfDeleteSkipped,
   rollbackRetainsNewResource,
+  retainedSurvivorId,
   rollbackFinalSnapshotId,
   rerunRollbackPhrase,
   replayingStateCreateContext,
@@ -55,6 +56,7 @@ import { recreatedAsContext } from '../../../provisioning/inline-parent-holders.
 import { deleteMarkedRecreate, embeddedFailureText, stampRedacted } from './failures.js';
 import type { ReverseReplacementScope } from './scope.js';
 import { awaitPendingLambdaFunctionsReferencedBy } from '../../../provisioning/lambda-pending-functions.js';
+import { keepRetainedAccessKeys } from '../../stack-access-keys.js';
 
 export async function recreateOldResource(
   s: ReplayOpScope,
@@ -78,6 +80,15 @@ export async function recreateOldResource(
     newCopyClaimed,
     recreateCleanup,
   } = r;
+  // The kept new copy is recorded before the old one is re-created over its record.
+  if (rollbackRetainsNewResource(current)) {
+    await keepRetainedAccessKeys(
+      op.resourceType,
+      op.logicalId,
+      retainedSurvivorId(current, op),
+      current.physicalId
+    );
+  }
   // A failed or skipped delete must throw BEFORE the record is dropped, so state still names the
   // live resource and a re-run works.
   const deleteNewResourceFirst = async (purpose: string): Promise<void> => {

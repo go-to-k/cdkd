@@ -201,7 +201,9 @@
      A5  A delete-first reversal's delete of the new resource is never refused
          in use: the forward deleted the old one under the same references
          (for "pdf" too: its type let the forward delete the old copy while
-         the readers' old configurations still named it).
+         the readers' old configurations still named it).  An IAM user whose
+         new copy holds an access key the segment created is outside it: the
+         implicit key-before-user edge (unmodelled) orders that key's delete first.
      A6  A completed op's record carries the NEW template's dependencies, any
          other record its old ones (create.ts#provisionCreate; a failed deploy refreshes
          none, record-shape.ts#withTemplateDependencies). *)
@@ -451,6 +453,8 @@ Exec(k, st, as, so) ==
 \* each level in completion order.
 \* The per-resource implicit delete edges it also reads (#8608) order types
 \* this model's resources never have; band-recreate models that kind.
+\* orderReplaySteps reads them too, for the copies its steps and delete-first reversals delete
+\* (#8902), unmodelled likewise.
 CDeps(r) == Nearest(r, [x \in Res |-> CurDeps(x)], SetOf(CreateOps))
 RECURSIVE Levels(_)
 Levels(rem) ==

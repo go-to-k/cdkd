@@ -1,3 +1,4 @@
+import { holdRetainedNewKey, keepRemedy, recordKeep } from './readopt-keep.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -9,7 +10,7 @@ import { revertUpdatePolicyContext } from '../deploy-engine/update-policy.js';
 import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from './replay-scope.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { replacementDeletePolicy } from '../../provisioning/final-snapshot.js';
-import { displaySafe, safeMsg } from '../../utils/display-safe.js';
+import { asIsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import {
   STATE_RESOURCES_MALFORMED,
@@ -78,6 +79,7 @@ import {
 import { withForwardRemovals } from './forward-removals.js';
 import { namesToConfirm } from '../confirmed-lists.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
+import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 
 /**
  * No `reason` for a deferred delete that was never sent: a reason on the event marks a survivor
@@ -186,6 +188,9 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
   );
   let survivorReason: string | undefined;
   const survivorId = retainedSurvivorId(current, op);
+  const retainedReaders = rollbackRetainsNewResource(current)
+    ? s.readersOnNewCopy?.(true)
+    : undefined;
   const readers = rollbackRetainsNewResource(current) ? undefined : s.readersOnNewCopy?.();
   const settled = readers?.settled ?? [];
   const keepAsSuperseded =
@@ -195,7 +200,9 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     readers.recordSuperseded !== undefined &&
     canRecordSuperseded(current, {});
   const holders =
-    readers === undefined ? [] : [...readers.blocking, ...(keepAsSuperseded ? [] : settled)];
+    readers === undefined
+      ? []
+      : [...new Set([...readers.blocking, ...(keepAsSuperseded ? [] : settled)])];
   if (holders.length > 0) {
     const one = holders.length === 1;
     const orphaned = new Set(readers?.settledOrphaned ?? []);
@@ -234,21 +241,12 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       current.resourceType ?? op.resourceType,
       current.physicalId
     );
-    if (verifiable) {
-      readers.recordSuperseded!({
-        logicalId: op.logicalId,
-        supersededAt: Date.now(),
-        state: current,
-        ...recorded,
-      });
-    }
+    const held = verifiable ? recordKeep(readers, op.logicalId, current, recorded) : undefined;
     logger.warn(
       safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
         safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
         safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
-        (verifiable
-          ? safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
-          : safeMsg`${UNVERIFIED_COPY_REMEDY}.`)
+        safeMsg`${asIsMessage(keepRemedy(held, verifiable, current))}`
     );
     if (!verifiable) {
       survivorReason =
@@ -257,21 +255,28 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     }
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
+    await keepRetainedAccessKeys(op.resourceType, op.logicalId, survivorId, current.physicalId);
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
-    // `UpdateReplacePolicy: Retain` on the NEW copy governs this delete: CloudFormation reports
-    // DELETE_SKIPPED and orphans it.
-    const survivorMessages = retainedSurvivorMessages(
-      op.logicalId,
-      op.resourceType,
-      survivorId === undefined
-        ? 'no recorded id'
-        : String(displayPhysicalId(current.resourceType, survivorId)),
-      `State is restored to the old resource (${displayPhysicalId(prev.resourceType, prev.physicalId)}).`,
-      mask
-    );
-    logger.warn(survivorMessages.warn);
-    survivorReason = survivorMessages.reason;
-    result.warnings++;
+    const heldLine = await holdRetainedNewKey(ctx, retainedReaders, op.logicalId, current);
+    if (heldLine !== undefined) {
+      logger.warn(mask(heldLine));
+      result.warnings++;
+    } else {
+      // `UpdateReplacePolicy: Retain` on the NEW copy governs this delete: CloudFormation reports
+      // DELETE_SKIPPED and orphans it.
+      const survivorMessages = retainedSurvivorMessages(
+        op.logicalId,
+        op.resourceType,
+        survivorId === undefined
+          ? 'no recorded id'
+          : String(displayPhysicalId(current.resourceType, survivorId)),
+        `State is restored to the old resource (${displayPhysicalId(prev.resourceType, prev.physicalId)}).`,
+        mask
+      );
+      logger.warn(survivorMessages.warn);
+      survivorReason = survivorMessages.reason;
+      result.warnings++;
+    }
   } else {
     // Resolve inside this arm: `getProviderFor` throws for unroutable types, and the retain arm
     // needs no provider.
@@ -642,7 +647,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     (message) => logger.warn(mask(message))
   );
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
-  queueMovedIdCleanup(s.movedIdCleanups, s, op, current, revertResult, {
+  await queueMovedIdCleanup(s.movedIdCleanups, s, op, current, revertResult, {
     provider,
     provisionedBy: revertVia,
     secrets,

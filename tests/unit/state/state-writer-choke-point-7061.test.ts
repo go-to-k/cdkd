@@ -152,14 +152,14 @@ const SITES: Record<string, Site> = {
     via: IMPORT_VIA,
     count: 1,
   },
-  ['src/cli/commands/rollback/replay.ts#saveState#next()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
-  ['src/cli/commands/rollback/replay.ts#runRollbackReplay#<ref>']: {
+  ['src/cli/commands/rollback/replay.ts#saveState#await markedBag()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
+  ['src/cli/commands/rollback/replay.ts#runRollbackReplayScoped#<ref>']: {
     kind: 'carry',
     why: 'hands the local `saveState` closure above (classified) to the replay as its afterOp (the failed-op passes share one option set with the completed replay, go-to-k/cdkd#7725)',
     count: 2,
   },
   ['src/cli/commands/rollback/replay.ts#set#ops']: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  ['src/deployment/nested-child-state-saver.ts#save#nextState()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
+  ['src/deployment/nested-child-state-saver.ts#save#await built()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
   ['src/deployment/nested-child-journal.ts#recordChildTemplateDependencies#{ ...state, ...stackInstanceIdCarriedFrom(state), resources, lastModified: Date.now(), }']:
     { kind: 'carry', why: "rewrites only the loaded records' dependency lists", count: 1 },
   ['src/cli/commands/orphan.ts#orphanCommand#rewriteResult.state']: { kind: 'scrubbed', via: ORPHAN_VIA, count: 1 },
@@ -204,6 +204,7 @@ const SITES: Record<string, Site> = {
   [`${JOURNAL}#popRollbackJournalSegment#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#markRollbackJournalSuperseded#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#markRollbackJournalImported#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
+  [`${JOURNAL}#markRollbackJournalRotationHolds#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#dropRollbackJournalSegments#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   ['src/state/s3-state-backend/sidecars.ts#saveCreateTokenLedger#JSON.stringify(ledger, null, 2)']: {
     kind: 'no-record',
@@ -240,7 +241,7 @@ const SITES: Record<string, Site> = {
     { kind: 'redacted', by: 'redactOutputs', count: 1 },
   [`${ENGINE}/deploy-flow/no-change.ts#deployWithoutChanges#importableOutputs( maskCreateOnlyCredentialCopies(refreshedState.resources, { ...refreshedState, outputs: redactOutputs(engine.maskingDeps(), refreshedState.outputs), }) )`]:
     { kind: 'redacted', by: 'redactOutputs', count: 1 },
-  ['src/deployment/nested-child-journal.ts#revertNestedChildFromJournal#importableOutputs(nextState())']: {
+  ['src/deployment/nested-child-journal.ts#revertNestedChildScoped#importableOutputs(nextState())']: {
     kind: 'carry',
     why: "publishes the child's outputs the revert restored from its journal, copied from state at rest",
     count: 1,
@@ -365,10 +366,10 @@ describe('every state writer goes through the redaction choke point (go-to-k/cdk
     expect(text).not.toBe(real(rel));
     const problems = violations({ [rel]: text });
     expect(problems).toContain(
-      `src/cli/commands/rollback/replay.ts#saveState#next(): ${rel}#redactRollbackRecord does not call scrubResourceRecord`
+      `src/cli/commands/rollback/replay.ts#saveState#await markedBag(): ${rel}#redactRollbackRecord does not call scrubResourceRecord`
     );
     expect(problems).toContain(
-      `src/deployment/nested-child-state-saver.ts#save#nextState(): ${rel}#redactRollbackRecord does not call scrubResourceRecord`
+      `src/deployment/nested-child-state-saver.ts#save#await built(): ${rel}#redactRollbackRecord does not call scrubResourceRecord`
     );
   });
 

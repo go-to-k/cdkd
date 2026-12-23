@@ -1,7 +1,14 @@
+import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
+import { rotationHoldMarker } from './rotation-hold-marks.js';
 /**
  * A child's journal segments match the parent's by runId, not position: a self-rolled-back child
  * leaves segments the parent never reverts.
  */
+import {
+  recordStackAccessKeys,
+  withStackAccessKeys,
+  withReplaySegmentStart,
+} from './stack-access-keys.js';
 import { OtherStackMembers } from './other-stack-members.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { withPrintingSecrets } from './resource-secrets-scope.js';
@@ -87,6 +94,8 @@ import {
   ledgerForStack,
   withCreateTokenLedger,
 } from '../provisioning/providers/create-token-ledger.js';
+import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
+import { refuseKeyJournalParseFailure } from './unsettled-key-holds.js';
 
 export const NESTED_PENDING_PARENT_REASON = 'nested-pending-parent' as const;
 
@@ -476,7 +485,19 @@ function warnUncleared(logger: Pick<Logger, 'warn'>, child: string, error: unkno
  * Never restore by re-deploying a template: the current synth diffs NO_CHANGE over the failed
  * config. Throws rather than fake a restore.
  */
-export async function revertNestedChildFromJournal(args: {
+/** The child's revert strips only the child's own keys. */
+export function revertNestedChildFromJournal(
+  args: Parameters<typeof revertNestedChildScoped>[0]
+): Promise<{ warnings: number }> {
+  return withStackAccessKeys(
+    false,
+    () => revertNestedChildScoped(args),
+    undefined,
+    keptAccessKeyWriter(args.ctx.stateBackend, args.childStackName, args.region)
+  );
+}
+
+async function revertNestedChildScoped(args: {
   ctx: NestedStackProviderContext;
   logicalId: string;
   childStackName: string;
@@ -513,6 +534,7 @@ export async function revertNestedChildFromJournal(args: {
       refuse("its state record's region field disagrees with the key it is stored under.");
     }
     const base: StackState = stateData!.state;
+    recordStackAccessKeys(base);
     const refusalRecovery = {
       profile: ctx.destroyOptions?.profile,
       stateBucket: ctx.stateBucket,
@@ -527,7 +549,12 @@ export async function revertNestedChildFromJournal(args: {
       base
     );
 
-    const journal = await ctx.stateBackend.loadRollbackJournal(childStackName, region);
+    const journal = await ctx.stateBackend
+      .loadRollbackJournal(childStackName, region)
+      .catch((error: unknown) => {
+        refuseKeyJournalParseFailure(childStackName, error, base, 'the nested stack revert');
+        throw error;
+      });
     const segments = (journal?.segments ?? []).filter((segment) => segment.runId === runId);
     if (segments.length === 0) {
       refuse(
@@ -540,6 +567,8 @@ export async function revertNestedChildFromJournal(args: {
     const mintedOrphans: StackOrphanRecord[] = [];
     const rolledBackCreates: RolledBackCreate[] = [];
     const supersededHost: { supersededResources?: SupersededResourceRecord[] } = {};
+    recordStackAccessKeys({ resources: stateResources });
+    recordStackAccessKeys(supersededHost);
     // Use the oldest segment that CARRIES a snapshot: segments[0] may be the child's own failure
     // segment, which has none.
     const restoredOutputs = segments.find((s) => s.previousOutputs)?.previousOutputs;
@@ -576,17 +605,31 @@ export async function revertNestedChildFromJournal(args: {
       if (restoredReads && !restoredReads.outputReads) delete state.outputReads;
       return state;
     };
+    const markHolds = rotationHoldMarker({
+      backend: ctx.stateBackend,
+      stackName: childStackName,
+      region,
+      ops: segments.flatMap((segment) => segment.operations ?? []),
+      logger,
+    });
     const saver = childStateSaver({
       stateBackend: ctx.stateBackend,
       childStackName,
       region,
       etag: stateData!.etag,
       nextState,
+      beforeSave: markHolds,
       shownChild,
       logicalId,
       logger,
     });
-    const save = saver.save;
+    const keepDisplacedKeys = displacedKeyRecorder(childStackName, logger);
+    let displacedUnsaved = false;
+    const save = async (): Promise<void> => {
+      displacedUnsaved = !(await keepDisplacedKeys(base, mintedOrphans));
+      if (displacedUnsaved) return;
+      await saver.save();
+    };
 
     const producerRegions = inheritProducerRegions(
       producerRegionsFromState({
@@ -648,6 +691,10 @@ export async function revertNestedChildFromJournal(args: {
     const inlinePolicyWriters = new RollbackInlinePolicyWriters();
     const settledBelow: SettledNestedRows = new Map();
     await snapshotSegmentSurvivors(execCtx, segments);
+    holdStartedRotations(
+      segments.flatMap((segment) => segment.operations ?? []),
+      true
+    );
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
@@ -656,22 +703,27 @@ export async function revertNestedChildFromJournal(args: {
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
             withCreateTokenLedger(ledgerForStack(ctx.stateBackend, childStackName, region), () =>
-              withNestedRevertRun(runId, async (inner) => {
-                const replayed = await withPrintingSecrets(
-                  journaledOrphanPrintingBag(completedReplayEntries(split.replay), stateResources),
-                  () =>
-                    replayRollback(split.replay, stateResources, childStackName, execCtx, {
-                      afterOp: save,
-                      onOrphan: (record) => mintedOrphans.push(record),
-                      onRolledBackCreate: (create) => rolledBackCreates.push(create),
-                      inlinePolicyWriters,
-                      failedOperations: segment.failedOperations,
-                      ...segmentCleanupOptions(false, supersededHost, base),
-                    })
-                );
-                for (const [id, below] of inner.settled) settledBelow.set(id, below);
-                return { ...replayed, warnings: replayed.warnings + inner.warnings };
-              })
+              withReplaySegmentStart(segment.timestamp, () =>
+                withNestedRevertRun(runId, async (inner) => {
+                  const replayed = await withPrintingSecrets(
+                    journaledOrphanPrintingBag(
+                      completedReplayEntries(split.replay),
+                      stateResources
+                    ),
+                    () =>
+                      replayRollback(split.replay, stateResources, childStackName, execCtx, {
+                        afterOp: save,
+                        onOrphan: (record) => mintedOrphans.push(record),
+                        onRolledBackCreate: (create) => rolledBackCreates.push(create),
+                        inlinePolicyWriters,
+                        failedOperations: segment.failedOperations,
+                        ...segmentCleanupOptions(false, supersededHost, base),
+                      })
+                  );
+                  for (const [id, below] of inner.settled) settledBelow.set(id, below);
+                  return { ...replayed, warnings: replayed.warnings + inner.warnings };
+                })
+              )
             )
           )
         )
@@ -710,6 +762,9 @@ export async function revertNestedChildFromJournal(args: {
     }
     await save();
     saver.throwIfDeclined();
+    if (displacedUnsaved) {
+      refuse('a kept access key could not be recorded, so its state was not saved.');
+    }
     if (restoring && saver.persisted() && restoredOutputs && ctx.exportIndexStore) {
       await ctx.exportIndexStore.updateForStack(
         childStackName,

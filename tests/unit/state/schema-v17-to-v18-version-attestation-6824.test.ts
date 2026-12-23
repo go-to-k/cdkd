@@ -3,6 +3,7 @@ import type { S3Client } from '@aws-sdk/client-s3';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import {
   STATE_SCHEMA_VERSION_CURRENT,
+  STATE_SCHEMA_VERSION_WITH_VERSION_ATTESTATION,
   STATE_SCHEMA_VERSIONS_READABLE,
   stateSchemaVersionFor,
   type StackState,
@@ -111,10 +112,11 @@ describe('State schema v18 — conditional on versionsSent (go-to-k/cdkd#6824)',
     return (JSON.parse(body!) as StackState).version;
   };
 
-  it('v18 is current, and every version 1..18 is readable', () => {
-    expect(STATE_SCHEMA_VERSION_CURRENT).toBe(18);
+  it('v18 is the attestation version (v19, go-to-k/cdkd#8841, is current), and every version 1..18 is readable', () => {
+    expect(STATE_SCHEMA_VERSION_WITH_VERSION_ATTESTATION).toBe(18);
+    expect(STATE_SCHEMA_VERSION_CURRENT).toBe(19);
     for (let v = 1; v <= 18; v++) expect(STATE_SCHEMA_VERSIONS_READABLE).toContain(v);
-    expect(STATE_SCHEMA_VERSIONS_READABLE).not.toContain(19);
+    expect(STATE_SCHEMA_VERSIONS_READABLE).not.toContain(20);
   });
 
   it('a plain singleton (no attestation) is saved as 16, a MAC beside it as 17', async () => {
@@ -145,11 +147,11 @@ describe('State schema v18 — conditional on versionsSent (go-to-k/cdkd#6824)',
     expect(read.resources['R']?.referenceProvenance?.[TOKEN]?.versionsSent).toBe(true);
   });
 
-  it('refuses version 19 with the "Upgrade cdkd" error, as a v17 binary refuses 18', async () => {
-    serve(JSON.stringify({ version: 19, stackName: 'S', resources: {}, outputs: {}, lastModified: 0 }));
+  it('refuses version 20 with the "Upgrade cdkd" error, as a v17 binary refuses 18', async () => {
+    serve(JSON.stringify({ version: 20, stackName: 'S', resources: {}, outputs: {}, lastModified: 0 }));
     const caught = await backend.getState('S', 'us-east-1').catch((e: unknown) => e);
     expect(caught).toBeInstanceOf(StateError);
-    expect((caught as Error).message).toMatch(/Unsupported state schema version 19/);
+    expect((caught as Error).message).toMatch(/Unsupported state schema version 20/);
     expect((caught as Error).message).toMatch(/Upgrade cdkd/);
   });
 });

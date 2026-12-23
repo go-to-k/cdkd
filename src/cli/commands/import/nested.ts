@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { refuseImportOfKeysHeldElsewhere } from './held-key-elsewhere.js';
 import * as nodePath from 'node:path';
 import { logicalIdShown } from '../../../provisioning/composite-id.js';
 import { withSharedDrainBudget } from '../../../deployment/drain-budget.js';
@@ -427,6 +428,10 @@ export async function importNestedStackChildrenRecursive(args: {
         unmanagedTemplateRows(childResources, rows, childTreeNode.resources) +
         warnUnadoptedDeployedOnly(logger, settled.plan, rows, displaySafe(childStackName));
 
+      await refuseImportOfKeysHeldElsewhere(stateBackend, rows, {
+        stackName: childStackName,
+        region: childRegion,
+      });
       const childStackState = buildStackState(
         childStackName,
         childRegion,

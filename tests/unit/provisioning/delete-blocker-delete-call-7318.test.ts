@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -93,14 +94,20 @@ async function runDelete(type: string, c: DeleteCase, until?: string): Promise<O
   let error: unknown;
   vi.useFakeTimers();
   try {
+    // Every real delete runs inside a stack operation's access-key scope; here no state records a key.
     void runs
       .run(run, () =>
-        registry
-          .getProvider(type)
-          .delete('Probe', c.physicalId ?? 'probe-id', type, c.properties ?? {}, {
-            expectedRegion: REGION,
-            ...(c.recordedAttributes && { recordedAttributes: c.recordedAttributes }),
-          })
+        withStackAccessKeys(
+          false,
+          () =>
+            registry
+              .getProvider(type)
+              .delete('Probe', c.physicalId ?? 'probe-id', type, c.properties ?? {}, {
+                expectedRegion: REGION,
+                ...(c.recordedAttributes && { recordedAttributes: c.recordedAttributes }),
+              }),
+          async () => ({ records: [] })
+        )
       )
       .then(
         () => (settled = true),

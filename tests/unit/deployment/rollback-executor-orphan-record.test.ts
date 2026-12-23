@@ -129,7 +129,12 @@ describe('rollback records what it orphans (#2934)', () => {
     expect(del).not.toHaveBeenCalled();
     expect(state['KeptRole']).toBeUndefined();
     // go-to-k/cdkd#4438: the kept resource holds the stack's create token.
-    expect(noteRetained).toHaveBeenCalledWith('AWS::IAM::Role', 'KeptRole');
+    expect(noteRetained).toHaveBeenCalledWith(
+      'AWS::IAM::Role',
+      'KeptRole',
+      'cdkd-sandbox-KeptRole',
+      'cdkd-sandbox-KeptRole'
+    );
     expect(result.orphaned).toHaveLength(1);
     const record = result.orphaned[0]!;
     expect(record.logicalId).toBe('KeptRole');
@@ -204,7 +209,12 @@ describe('rollback records what it orphans (#2934)', () => {
     expect(result.orphaned).toEqual([]);
     // go-to-k/cdkd#4438: `--orphan` lets the resource go while it still holds
     // the stack's create token, so the nonce is rotated for it.
-    expect(noteRetained).toHaveBeenCalledWith('AWS::IAM::Role', 'KeptRole');
+    expect(noteRetained).toHaveBeenCalledWith(
+      'AWS::IAM::Role',
+      'KeptRole',
+      'cdkd-sandbox-KeptRole',
+      'cdkd-sandbox-KeptRole'
+    );
   });
 });
 
@@ -317,7 +327,12 @@ describe('the failed-in-flight CREATE arm records too (#2934)', () => {
     // deleting this arm's push left the whole suite green.
     expect(del).not.toHaveBeenCalled();
     expect(state['PartialRole']).toBeUndefined();
-    expect(noteRetained).toHaveBeenCalledWith('AWS::IAM::Role', 'PartialRole');
+    expect(noteRetained).toHaveBeenCalledWith(
+      'AWS::IAM::Role',
+      'PartialRole',
+      'cdkd-sandbox-PartialRole',
+      'cdkd-sandbox-PartialRole'
+    );
     expect(result.orphaned).toHaveLength(1);
     expect(result.orphaned[0]?.logicalId).toBe('PartialRole');
     expect(result.orphaned[0]?.state.properties).toEqual({ Path: '/partial/' });

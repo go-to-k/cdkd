@@ -129,6 +129,11 @@ export const STORAGE_ROWS: readonly DeleteBlockerRow[] = [
         USER_STRIP,
         'an access key deleted'
       ),
+      refused(
+        'access keys a cdkd state records (any stack, any prefix)',
+        'src/deployment/stack-access-keys.ts',
+        'a cdkd state records its access '
+      ),
     ],
     beyondCfn: [
       'deletes the permissions boundary, which DeleteUser does not need removed',

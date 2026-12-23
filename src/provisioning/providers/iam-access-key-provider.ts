@@ -1,4 +1,10 @@
 import {
+  forgetCreatedAccessKey,
+  noteCreatedAccessKey,
+  userDeleteUnsettled,
+  withIamUserKeyLock,
+} from '../iam-user-key-lock.js';
+import {
   IAMClient,
   CreateAccessKeyCommand,
   UpdateAccessKeyCommand,
@@ -25,7 +31,11 @@ import { requireConfigString } from '../config-shape.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../masked-retry-logger.js';
 import { accessKeyCreatePreflight } from './iam-access-key-preflight.js';
 import { pasteableAwsCommand } from '../replacement-protection-advice.js';
-import type { CreateContext, UpdateContext } from '../../types/resource.js';
+import type {
+  CreateContext,
+  RefuseCreateAfterReadsContext,
+  UpdateContext,
+} from '../../types/resource.js';
 import {
   isAuxiliaryFailure,
   markAuxiliaryFailure,
@@ -41,11 +51,30 @@ import type {
   ResourceImportResult,
   ResourceNotFound,
   ResourceIdentityVerdict,
+  ResourceDeleteResult,
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { replayFollowedAmbiguousAttempt } from './ambiguous-create.js';
 import { createOnlyCredentialAttributesOf } from '../create-only-credential-attributes.js';
+import { heldAccessKeyDeleteSkip } from '../held-key-delete-guard.js';
+import {
+  ACCESS_KEY_HELD_SKIP_REASON,
+  currentReplaySegmentStart,
+  heldAccessKeyOwner,
+  keptKeyOwnerCheckCommands,
+  bucketRecordedKeys,
+  stackRecordsAccessKey,
+} from '../../deployment/stack-access-keys.js';
+import { pasteableCommand } from '../../utils/pasteable-command.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import {
+  accessKeyPageGap,
+  boundOwnerId,
+  findAccessKey,
+  readHeldKey,
+  recordedOwner,
+} from './iam-access-key/held-read.js';
 import {
   continueAfterDeadline,
   throwIfDeadlineExpired,
@@ -59,6 +88,9 @@ const ACCESS_KEY_ID_PATTERN = /^AKIA[A-Z0-9]{16}$/;
  * foreign keys become deletable.
  */
 const CREATE_DATE_SKEW_MARGIN_MS = 5_000;
+
+// Refusals sent no CreateAccessKey, so there is no attempt to reconcile.
+const refusedBeforeCreate = new WeakSet<Error>();
 
 export class IAMAccessKeyProvider implements ResourceProvider {
   private iamClient: IAMClient;
@@ -136,8 +168,94 @@ export class IAMAccessKeyProvider implements ResourceProvider {
       context
     );
 
-    return this.withUserCreateLock(userName, () =>
-      this.createAccessKeyUnderUserLock(logicalId, resourceType, userName, status, log)
+    return this.withUserCreateLock(userName, async () => {
+      if (context?.replayingState === true) {
+        await this.refuseUnrecordedReplayKeys(logicalId, userName, log);
+      }
+      return this.createAccessKeyUnderUserLock(logicalId, resourceType, userName, status, log);
+    });
+  }
+
+  /** A delete-first reversal runs the replay re-create's leftover check before its delete. */
+  async refuseCreateAfterReads(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: RefuseCreateAfterReadsContext
+  ): Promise<void> {
+    if (context?.replayingState !== true) return;
+    const log = createMaskedLogSinks(this.logger, context.maskSecrets);
+    const { userName } = accessKeyCreatePreflight(
+      logicalId,
+      resourceType,
+      properties,
+      log,
+      context
+    );
+    await this.refuseUnrecordedReplayKeys(logicalId, userName, log);
+  }
+
+  /**
+   * A rollback re-create refuses while the user holds a key newer than the reverted segment that no
+   * state records: an earlier attempt of this rollback made it, then failed to save it.
+   */
+  private async refuseUnrecordedReplayKeys(
+    logicalId: string,
+    userName: string,
+    log: MaskedLogSinks
+  ): Promise<void> {
+    const since = currentReplaySegmentStart();
+    if (since === undefined) return;
+    const { value: v } = log;
+    const aws = pasteableAwsCommand(log.mask);
+    const keys = await this.tryListAccessKeyMetadata(userName, logicalId, log);
+    if (keys === undefined) {
+      throw markNonRetryable(
+        new ProvisioningError(
+          `Refusing to re-create IAM access key ${logicalId}: cdkd could not list the keys of user ${v(userName)}, so it cannot tell whether an earlier attempt of this rollback already created one it failed to record. ` +
+            `Grant iam:ListAccessKeys and re-run the rollback.`,
+          'AWS::IAM::AccessKey',
+          logicalId
+        )
+      );
+    }
+    const leftovers = keys.filter(
+      (key) =>
+        !this.accessKeyIdsCreatedByThisProcess.has(key.accessKeyId) &&
+        !stackRecordsAccessKey(key.accessKeyId) &&
+        (key.createDateMs === undefined || key.createDateMs >= since - CREATE_DATE_SKEW_MARGIN_MS)
+    );
+    if (leftovers.length === 0) return;
+    // Another stack's record is not a leftover of this rollback: never advise deleting it.
+    const elsewhere = await bucketRecordedKeys(leftovers.map((key) => key.accessKeyId));
+    if (elsewhere.unreadable !== undefined) {
+      throw markNonRetryable(
+        new ProvisioningError(
+          safeMsg`Refusing to re-create IAM access key ${logicalId}: user ${v(userName)} holds keys created since the deploy this rollback reverts that this stack does not record (${leftovers.map((key) => key.accessKeyId).join(', ')}), ` +
+            safeMsg`and cdkd could not read the state bucket to check whether another stack records them (${elsewhere.unreadable}). Retry once every state in the bucket can be read.`,
+          'AWS::IAM::AccessKey',
+          logicalId
+        )
+      );
+    }
+    const unrecorded = leftovers.filter((key) => !elsewhere.recorded.has(key.accessKeyId));
+    if (unrecorded.length === 0) return;
+    const steps = unrecorded
+      .map(
+        (key) =>
+          `${v(key.accessKeyId)} (created ${key.createDateMs === undefined ? 'at an unknown time' : new Date(key.createDateMs).toISOString()}): ` +
+          aws`aws iam delete-access-key --user-name ${userName} --access-key-id ${key.accessKeyId}`.render()
+      )
+      .join('; ');
+    throw markNonRetryable(
+      new ProvisioningError(
+        `Refusing to re-create IAM access key ${logicalId}: user ${v(userName)} holds ${unrecorded.length === 1 ? 'a key' : 'keys'} created since the deploy this rollback reverts that no state records. ` +
+          `An earlier attempt of this rollback may have created it and then failed to save state (cdkd cannot recover its secret, and a reader that attempt reverted may use it), or another process may have created it. ` +
+          `List the user's keys and confirm the key is not in use elsewhere: ${aws`aws iam list-access-keys --user-name ${userName}`.render()}. ` +
+          `Then move every reader off it, delete it, and re-run the rollback: ${steps}`,
+        'AWS::IAM::AccessKey',
+        logicalId
+      )
     );
   }
 
@@ -173,12 +291,30 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         await this.iamClient.send(
           new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: id })
         );
+        forgetCreatedAccessKey(id);
         retractCreatedResource(logicalId, resourceType, id);
         leftBehindKeyId = undefined;
       });
     try {
       const createClient = await this.createClient.get();
-      const response = await createClient.send(new CreateAccessKeyCommand({ UserName: userName }));
+      // A user delete of this run lists and strips under the same lock, so it sees this key.
+      const response = await withIamUserKeyLock(userName, async () => {
+        if (userDeleteUnsettled(userName)) {
+          const refusal = markNonRetryable(
+            new ProvisioningError(
+              `Not creating IAM access key ${logicalId}: this cdkd run deleted user ${v(userName)} through Cloud Control API and could not confirm the delete ended, so it may still delete a key created now. Check the user, then re-run.`,
+              resourceType,
+              logicalId
+            )
+          );
+          refusedBeforeCreate.add(refusal);
+          throw refusal;
+        }
+        const created = await createClient.send(new CreateAccessKeyCommand({ UserName: userName }));
+        const id = created.AccessKey?.AccessKeyId;
+        if (id) noteCreatedAccessKey(id, userName);
+        return created;
+      });
 
       const accessKeyId = response.AccessKey?.AccessKeyId;
       const secretAccessKey = response.AccessKey?.SecretAccessKey;
@@ -259,8 +395,17 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         noEchoAttributeNames: createOnlyCredentialAttributesOf('AWS::IAM::AccessKey'),
       };
     } catch (error) {
+      if (error instanceof Error && refusedBeforeCreate.has(error)) throw error;
       const reconciled = await continueAfterDeadline(() =>
-        this.deleteOrphanFromFailedAttempt(userName, logicalId, baseline, attemptStartMs, log)
+        this.deleteOrphanFromFailedAttempt(
+          userName,
+          logicalId,
+          baseline,
+          attemptStartMs,
+          log,
+          'failed',
+          leftBehindKeyId
+        )
       );
       if (leftBehindKeyId !== undefined && reconciled.has(leftBehindKeyId)) {
         retractCreatedResource(logicalId, resourceType, leftBehindKeyId);
@@ -311,8 +456,8 @@ export class IAMAccessKeyProvider implements ResourceProvider {
   }
 
   /**
-   * Delete only keys absent from the baseline, created since the attempt began (less clock skew)
-   * and not recorded by this process; a wrong delete is worse.
+   * Deletes only `minted`, the key this attempt's own response named; any other new key may be
+   * another process's, so it is reported, never deleted.
    */
   private async deleteOrphanFromFailedAttempt(
     userName: string,
@@ -320,7 +465,8 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     baseline: ReadonlySet<string> | undefined,
     attemptStartMs: number,
     log: MaskedLogSinks,
-    cause: 'failed' | 'replayed' = 'failed'
+    cause: 'failed' | 'replayed' = 'failed',
+    minted?: string
   ): Promise<ReadonlySet<string>> {
     const { value: v } = log;
     const aws = pasteableAwsCommand(log.mask);
@@ -335,25 +481,30 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     for (const key of current) {
       throwIfDeadlineExpired();
       const accessKeyId = key.accessKeyId;
-      if (baseline.has(accessKeyId) || this.accessKeyIdsCreatedByThisProcess.has(accessKeyId)) {
-        continue;
-      }
+      // A key the operating stack records (one it keeps for readers included) is no orphan.
+      const known = this.accessKeyIdsCreatedByThisProcess.has(accessKeyId);
+      if (baseline.has(accessKeyId) || known || stackRecordsAccessKey(accessKeyId)) continue;
       if (key.createDateMs === undefined || key.createDateMs < attemptStartMs) {
         log.warn(
           `IAM access key ${v(accessKeyId)} appeared on user ${v(userName)} while creating ${logicalId}, but cdkd cannot attribute it to this attempt (created ${key.createDateMs === undefined ? 'at an unknown time' : new Date(key.createDateMs).toISOString()}, attempt started ${new Date(attemptStartMs).toISOString()}). Leaving it in place. If it is an orphan of a failed cdkd deploy, delete it with: ${aws`aws iam delete-access-key --user-name ${userName} --access-key-id ${accessKeyId}`.render()}`
         );
         continue;
       }
+      if (accessKeyId !== minted) {
+        log.warn(
+          `IAM access key ${v(accessKeyId)} appeared on user ${v(userName)} while creating ${logicalId}${cause === 'replayed' ? ' (the AWS SDK sent CreateAccessKey again)' : ''}, but cdkd cannot prove this attempt created it: another process may have. Leaving it in place. If it is an orphan of this deploy, its secret is lost; delete it with: ${aws`aws iam delete-access-key --user-name ${userName} --access-key-id ${accessKeyId}`.render()}`
+        );
+        continue;
+      }
       log.warn(
-        cause === 'replayed'
-          ? `IAM access key ${v(accessKeyId)} was minted on user ${v(userName)} by the CreateAccessKey attempt for ${logicalId} that the AWS SDK then sent again, and its secret was lost with that attempt's response, so it is unusable and unrecorded; deleting it (the key the replay returned is recorded)`
-          : `IAM access key ${v(accessKeyId)} was minted on user ${v(userName)} by this failed attempt at ${logicalId} and its secret was lost with the response, so it is unusable and unrecorded; deleting it before the retry`
+        `IAM access key ${v(accessKeyId)} was minted on user ${v(userName)} by this failed attempt at ${logicalId} and its secret was lost with the response, so it is unusable and unrecorded; deleting it before the retry`
       );
       try {
         throwIfDeadlineExpired();
         await this.iamClient.send(
           new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: accessKeyId })
         );
+        forgetCreatedAccessKey(accessKeyId);
         deleted.add(accessKeyId);
       } catch (error) {
         const lead = `Failed to delete the orphaned IAM access key ${v(accessKeyId)} for user ${v(userName)}`;
@@ -388,13 +539,13 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         const page = await this.iamClient.send(
           new ListAccessKeysCommand({ UserName: userName, ...(marker && { Marker: marker }) })
         );
+        const gap = accessKeyPageGap(page);
+        if (gap !== undefined) throw new Error(gap);
         for (const key of page.AccessKeyMetadata ?? []) {
-          if (key.AccessKeyId) {
-            keys.push({
-              accessKeyId: key.AccessKeyId,
-              createDateMs: key.CreateDate ? key.CreateDate.getTime() : undefined,
-            });
-          }
+          keys.push({
+            accessKeyId: key.AccessKeyId!,
+            createDateMs: key.CreateDate ? key.CreateDate.getTime() : undefined,
+          });
         }
         marker = page.IsTruncated ? page.Marker : undefined;
       } while (marker);
@@ -485,15 +636,50 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     }
   }
 
+  /** A kept key's current owner name by its id; `RESOURCE_NOT_FOUND` when gone; unknown else. */
+  private async keptKeyCurrentOwner(
+    accessKeyId: string,
+    properties: Record<string, unknown> | undefined,
+    ownerUserId: string | undefined
+  ): Promise<string | ResourceNotFound | undefined> {
+    try {
+      const lastUsed = await this.iamClient.send(
+        new GetAccessKeyLastUsedCommand({ AccessKeyId: accessKeyId })
+      );
+      if (lastUsed.UserName) return lastUsed.UserName;
+    } catch (err) {
+      if (err instanceof NoSuchEntityException) return RESOURCE_NOT_FOUND;
+    }
+    const read = await readHeldKey(
+      this.iamClient,
+      accessKeyId,
+      recordedOwner(properties),
+      ownerUserId
+    ).catch(() => undefined);
+    if (read === RESOURCE_NOT_FOUND || read === undefined) return read;
+    return typeof read['UserName'] === 'string' ? read['UserName'] : undefined;
+  }
+
   async delete(
     logicalId: string,
     physicalId: string,
     resourceType: string,
     properties?: Record<string, unknown>,
     context?: DeleteContext
-  ): Promise<void> {
+  ): Promise<void | ResourceDeleteResult> {
+    const held = heldAccessKeyDeleteSkip(
+      logicalId,
+      resourceType,
+      physicalId,
+      properties,
+      this.logger
+    );
+    if (held !== undefined) return held;
     this.logger.debug(`Deleting IAM access key ${logicalId}: ${physicalId}`);
 
+    // A kept key's owner may have been renamed: its recorded name's not-found proves nothing.
+    const kept = heldAccessKeyOwner(physicalId);
+    let ownerUnproven = false;
     try {
       // A redacted UserName names no user, so look it up with GetAccessKeyLastUsed, as for an
       // absent one.
@@ -502,6 +688,16 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         typeof recordedUserName === 'string' && !isRedactedRecordedValue(recordedUserName)
           ? recordedUserName
           : undefined;
+      if (kept !== undefined) {
+        const current = await this.keptKeyCurrentOwner(physicalId, properties, kept.ownerUserId);
+        if (current === RESOURCE_NOT_FOUND) {
+          this.logger.debug(safeMsg`Kept access key ${physicalId} is gone, skipping deletion`);
+          forgetCreatedAccessKey(physicalId);
+          return;
+        }
+        if (current !== undefined) userName = current;
+        else ownerUnproven = true;
+      }
       if (!userName) {
         const lastUsed = await this.iamClient.send(
           new GetAccessKeyLastUsedCommand({ AccessKeyId: physicalId })
@@ -514,12 +710,45 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         throw new Error(`cannot resolve the owning user for access key ${physicalId}`);
       }
 
-      await this.iamClient.send(
-        new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: physicalId })
-      );
+      // A kept key's not-found under a name proves nothing: its owner may be renamed meanwhile.
+      for (let attempt = 0; ; attempt++) {
+        throwIfDeadlineExpired();
+        try {
+          await this.iamClient.send(
+            new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: physicalId })
+          );
+          break;
+        } catch (error) {
+          if (!(error instanceof NoSuchEntityException) || kept === undefined) throw error;
+          const current = await this.keptKeyCurrentOwner(physicalId, properties, kept.ownerUserId);
+          if (current === RESOURCE_NOT_FOUND) {
+            this.logger.debug(safeMsg`Kept access key ${physicalId} is gone, skipping deletion`);
+            forgetCreatedAccessKey(physicalId);
+            return;
+          }
+          if (current === undefined || current === userName || attempt >= 2) {
+            ownerUnproven = true;
+            throw error;
+          }
+          userName = current;
+        }
+      }
 
+      forgetCreatedAccessKey(physicalId);
       this.logger.debug(`Successfully deleted IAM access key ${logicalId}`);
     } catch (error) {
+      if (error instanceof NoSuchEntityException && ownerUnproven) {
+        this.logger.warn(
+          safeMsg`Not dropping the kept access key ${physicalId} of ${logicalId}: IAM has no such ` +
+            'key under the user cdkd addressed, and cdkd could not prove it gone, so it may live ' +
+            safeMsg`on under a renamed user. Check with ${keptKeyOwnerCheckCommands({ properties }).join(' and ')}. ` +
+            "Once it is deleted and this destroy left nothing else 'not deleted', drop the stack's " +
+            'remaining state with ' +
+            safeMsg`${pasteableCommand('cdkd state orphan', [{ hole: 'stack' }, { flag: '--stack-region', hole: 'region' }]).command} ` +
+            safeMsg`(never with --resource: that drops the stack's current record of ${logicalId}, not this kept copy).`
+        );
+        return { outcome: 'skipped', reason: ACCESS_KEY_HELD_SKIP_REASON };
+      }
       if (error instanceof NoSuchEntityException) {
         const clientRegion = await this.iamClient.config.region();
         assertRegionMatch(
@@ -529,6 +758,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
           logicalId,
           physicalId
         );
+        forgetCreatedAccessKey(physicalId);
         this.logger.debug(`Access key ${physicalId} does not exist, skipping deletion`);
         return;
       }
@@ -588,45 +818,24 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     _logicalId: string,
     _resourceType: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    const found = await this.findAccessKey(physicalId);
+    const found = await findAccessKey(this.iamClient, physicalId);
     if (found === undefined || found === RESOURCE_NOT_FOUND) return found;
     const result: Record<string, unknown> = { UserName: found.userName };
     if (found.status !== undefined) result['Status'] = found.status;
     return result;
   }
 
-  private async findAccessKey(
-    accessKeyId: string
-  ): Promise<{ userName: string; status: string | undefined } | ResourceNotFound | undefined> {
-    let userName: string | undefined;
-    try {
-      const lastUsed = await this.iamClient.send(
-        new GetAccessKeyLastUsedCommand({ AccessKeyId: accessKeyId })
-      );
-      userName = lastUsed.UserName;
-    } catch (err) {
-      if (err instanceof NoSuchEntityException) return RESOURCE_NOT_FOUND;
-      throw err;
-    }
-    if (!userName) return undefined;
+  async readHeldKey(
+    accessKeyId: string,
+    properties: Record<string, unknown> | undefined,
+    owner: { ownerUserId?: string }
+  ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
+    return readHeldKey(this.iamClient, accessKeyId, recordedOwner(properties), owner.ownerUserId);
+  }
 
-    let marker: string | undefined;
-    do {
-      let page;
-      try {
-        page = await this.iamClient.send(
-          new ListAccessKeysCommand({ UserName: userName, ...(marker && { Marker: marker }) })
-        );
-      } catch (err) {
-        if (err instanceof NoSuchEntityException) return RESOURCE_NOT_FOUND;
-        throw err;
-      }
-      for (const key of page.AccessKeyMetadata ?? []) {
-        if (key.AccessKeyId === accessKeyId) return { userName, status: key.Status };
-      }
-      marker = page.IsTruncated ? page.Marker : undefined;
-    } while (marker);
-    return RESOURCE_NOT_FOUND;
+  /** The UserId of `userName` while its full listing holds `accessKeyId`. */
+  async readKeyOwnerId(userName: string, accessKeyId: string): Promise<string | undefined> {
+    return boundOwnerId(this.iamClient, userName, accessKeyId);
   }
 
   /**
@@ -649,9 +858,9 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     if (journaledPhysicalId === record.physicalId) return 'same';
     const clientRegion = await this.iamClient.config.region();
     if (clientRegion !== context.expectedRegion) return 'unknown';
-    const recordKey = await this.findAccessKey(record.physicalId);
+    const recordKey = await findAccessKey(this.iamClient, record.physicalId);
     if (recordKey === undefined || recordKey === RESOURCE_NOT_FOUND) return 'unknown';
-    const journaledKey = await this.findAccessKey(journaledPhysicalId);
+    const journaledKey = await findAccessKey(this.iamClient, journaledPhysicalId);
     return journaledKey === undefined ? 'unknown' : 'different';
   }
 
