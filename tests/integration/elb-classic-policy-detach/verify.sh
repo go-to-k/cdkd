@@ -226,15 +226,13 @@ expect_attachments "pp|st|pp|st=60" "Phase 1c (after the automatic rollback; st9
 expect_settled Lb "Phase 1c"
 
 # A failed update leaves Policies unsettled (--no-rollback), and the fix-forward deploy takes the
-# previous Policies from AWS's read. oobpp, created out of band and attached to backend port 80,
-# must stay: only st9, which the failed update added, may go.
+# previous Policies from AWS's read. oobpp, created out of band (unattached: a backend port takes
+# one ProxyProtocol policy), must stay: only st9, which the failed update added, may go.
 echo "==> Phase 1d: an out-of-band policy through a failed update and the converging deploy (go-to-k/cdkd#8921)"
 aws elb create-load-balancer-policy --region "${REGION}" --load-balancer-name "${LB}" \
   --policy-name oobpp --policy-type-name ProxyProtocolPolicyType \
   --policy-attributes AttributeName=ProxyProtocol,AttributeValue=true
-aws elb set-load-balancer-policies-for-backend-server --region "${REGION}" --load-balancer-name "${LB}" \
-  --instance-port 80 --policy-names pp oobpp
-expect_attachments "oobpp,pp|st|oobpp,pp|st=60" "Phase 1d (premise: oobpp attached out of band)"
+expect_attachments "pp|st|oobpp,pp|st=60" "Phase 1d (premise: oobpp created out of band)"
 BAD_LOG="$(mktemp)"
 if CDKD_TEST_PHASE=badadd node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --yes --no-rollback >"${BAD_LOG}" 2>&1; then
@@ -256,10 +254,8 @@ case "${MARKS}" in
   *) echo "FAIL: Phase 1d: state marks are '${MARKS}', want Policies unsettled and oobpp held before" >&2; exit 1 ;;
 esac
 deploy_phase v1
-expect_attachments "oobpp,pp|st|oobpp,pp|st=60" "Phase 1d (after the converging deploy; oobpp kept, st9 gone)"
+expect_attachments "pp|st|oobpp,pp|st=60" "Phase 1d (after the converging deploy; oobpp kept, st9 gone)"
 expect_settled Lb "Phase 1d"
-aws elb set-load-balancer-policies-for-backend-server --region "${REGION}" --load-balancer-name "${LB}" \
-  --instance-port 80 --policy-names pp
 aws elb delete-load-balancer-policy --region "${REGION}" --load-balancer-name "${LB}" --policy-name oobpp
 expect_attachments "pp|st|pp|st=60" "Phase 1d (oobpp removed by the fixture)"
 
