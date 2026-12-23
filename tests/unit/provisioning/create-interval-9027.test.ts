@@ -32,6 +32,7 @@ import {
   priorAttemptLookup,
   withPriorAttempts,
 } from '../../../src/deployment/prior-attempt-scope.js';
+import { isRetryableTransientError } from '../../../src/deployment/retryable-errors.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 
 const DATASTORE = 'AWS::HealthLake::FHIRDatastore';
@@ -220,6 +221,21 @@ describe('a type AWS creates at most once per minute (#9027)', () => {
     const [result] = await run([create('A')]);
     expect(result!.status).toBe('rejected');
     expect(commands('CreateResourceCommand')).toHaveLength(1);
-    expect(said('Deploy again after a minute')).toHaveLength(1);
+    expect(said('Check that this create left none behind, then deploy again after a minute')).toHaveLength(1);
+  });
+
+  it('a create whose answer was lost is not sent again, which would make a second one', async () => {
+    const lost = Object.assign(new Error('Gateway Timeout'), {
+      name: 'GatewayTimeout',
+      $metadata: { httpStatusCode: 504 },
+    });
+    mocks.send.mockImplementation(async () => {
+      throw lost;
+    });
+    const [store, other] = await run([create('A'), create('B', 'AWS::SNS::Topic')]);
+    const retried = (r: PromiseSettledResult<unknown>) =>
+      isRetryableTransientError((r as PromiseRejectedResult).reason, 'Gateway Timeout');
+    expect(retried(store!)).toBe(false);
+    expect(retried(other!)).toBe(true);
   });
 });
