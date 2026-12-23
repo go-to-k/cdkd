@@ -3,6 +3,7 @@ import {
   UpdateAutoScalingGroupCommand,
   DeleteAutoScalingGroupCommand,
   type DeletionProtection,
+  type AutoScalingGroup,
 } from '@aws-sdk/client-auto-scaling';
 import { DescribeInstancesCommand } from '@aws-sdk/client-ec2';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -272,18 +273,21 @@ export async function deleteOnce(
       const live = await this.describeGroup(physicalId);
       if (live) assertRecordedGroup(live, context, logicalId, resourceType, physicalId);
     }
-    try {
-      await this.getClient().send(
-        new DeleteAutoScalingGroupCommand({
-          AutoScalingGroupName: physicalId,
-          ForceDelete: context?.removeProtection === true,
-        })
-      );
-    } catch (refusal) {
-      if (context?.removeProtection === true) {
-        if (!isRetentionTriggerRefusal(refusal)) throw refusal;
-        await forceDeleteWithoutRetention(this, logicalId, physicalId, context);
-      } else {
+    if (context?.removeProtection === true) {
+      await forceDeleteGroup(this, logicalId, physicalId, {
+        mask: maskerOrIdentity(context.maskSecrets),
+        assertOwned: (group) =>
+          assertRecordedGroup(group, context, logicalId, resourceType, physicalId),
+      });
+    } else {
+      try {
+        await this.getClient().send(
+          new DeleteAutoScalingGroupCommand({
+            AutoScalingGroupName: physicalId,
+            ForceDelete: false,
+          })
+        );
+      } catch (refusal) {
         if (!isGroupNotEmptyRefusal(refusal)) throw refusal;
         await scaleInThenDelete(this, logicalId, physicalId, resourceType, context, refusal);
       }
@@ -440,37 +444,58 @@ export function isRetentionTriggerRefusal(error: unknown): boolean {
   );
 }
 
-/** ForceDelete is refused while the group retains instances whose termination hook is abandoned. */
-async function forceDeleteWithoutRetention(
+/**
+ * AWS refuses ForceDelete while the group retains instances whose termination hook is abandoned, so
+ * that refusal alone turns the retention trigger off and deletes again. With `assertOwned`, a failed
+ * delete puts the trigger back.
+ */
+export async function forceDeleteGroup(
   provider: ASGProvider,
   logicalId: string,
-  physicalId: string,
-  context: DeleteContext | undefined
+  groupName: string,
+  options: { mask: SecretMasker; assertOwned?: (group: AutoScalingGroup) => void }
 ): Promise<void> {
+  const forceDelete = async (): Promise<void> => {
+    await provider
+      .getClient()
+      .send(
+        new DeleteAutoScalingGroupCommand({ AutoScalingGroupName: groupName, ForceDelete: true })
+      );
+  };
   const setTrigger = async (TerminateHookAbandon: 'retain' | 'terminate'): Promise<void> => {
     await provider.getClient().send(
       new UpdateAutoScalingGroupCommand({
-        AutoScalingGroupName: physicalId,
+        AutoScalingGroupName: groupName,
         InstanceLifecyclePolicy: { RetentionTriggers: { TerminateHookAbandon } },
       })
     );
   };
-  throwIfDeadlineExpired();
-  await setTrigger('terminate');
   try {
+    await forceDelete();
+    return;
+  } catch (refusal) {
+    if (!isRetentionTriggerRefusal(refusal)) throw refusal;
+  }
+  const current = await provider.describeGroup(groupName);
+  if (current) options.assertOwned?.(current);
+  throwIfDeadlineExpired();
+  try {
+    await setTrigger('terminate');
     throwIfDeadlineExpired();
-    await provider
-      .getClient()
-      .send(
-        new DeleteAutoScalingGroupCommand({ AutoScalingGroupName: physicalId, ForceDelete: true })
-      );
+    await forceDelete();
   } catch (error) {
-    if (!provider.isNotFoundError(error)) {
+    if (options.assertOwned && !provider.isNotFoundError(error)) {
       try {
-        await setTrigger('retain');
+        // Read first: a lost response hides whether the trigger changed or the delete started.
+        const live = await provider.describeGroup(groupName);
+        if (live && !live.Status) {
+          options.assertOwned(live);
+          const trigger = live.InstanceLifecyclePolicy?.RetentionTriggers?.TerminateHookAbandon;
+          if (trigger === 'terminate') await setTrigger('retain');
+        }
       } catch (restoreError) {
         provider.logger.warn(
-          maskerOrIdentity(context?.maskSecrets)(
+          options.mask(
             `The delete of AutoScalingGroup ${logicalId} failed after cdkd set its TerminateHookAbandon retention trigger to terminate, and setting it back to retain failed: ${describeAwsFailure(restoreError).summary}. Set it back (UpdateAutoScalingGroup) if the group is to keep running.`
           )
         );

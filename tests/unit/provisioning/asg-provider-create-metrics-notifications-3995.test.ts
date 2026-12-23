@@ -187,6 +187,38 @@ describe('ASGProvider.create — MetricsCollection / NotificationConfigurations 
       });
     }
 
+    it('retires a group whose lifecycle policy retains instances (#9047)', async () => {
+      failOn(PutNotificationConfigurationCommand);
+      const base = mockSend.getMockImplementation()!;
+      let refused = false;
+      mockSend.mockImplementation((command: unknown) => {
+        if (command instanceof DeleteAutoScalingGroupCommand && !refused) {
+          refused = true;
+          return Promise.reject(
+            Object.assign(
+              new Error("You can't force delete: the TerminateHookAbandon retention trigger is set to retain."),
+              { name: 'ValidationError' }
+            )
+          );
+        }
+        return base(command);
+      });
+      const error = await provider
+        .create('MyAsg', TYPE, {
+          ...BASE,
+          InstanceLifecyclePolicy: { RetentionTriggers: { TerminateHookAbandon: 'retain' } },
+          NotificationConfigurations: [{ TopicARN: TOPIC_A, NotificationTypes: ['x'] }],
+        })
+        .catch((e: unknown) => e as Error);
+      expect((error as Error).message).toContain('issue3995 wiring failed');
+      expect(isMarkedNonRetryable(error)).toBe(false);
+      expect(sent(DeleteAutoScalingGroupCommand)).toHaveLength(2);
+      expect(sent(UpdateAutoScalingGroupCommand)).toContainEqual({
+        AutoScalingGroupName: 'my-asg',
+        InstanceLifecyclePolicy: { RetentionTriggers: { TerminateHookAbandon: 'terminate' } },
+      });
+    });
+
     it('retires the group with ForceDelete and re-throws the original error, marked auxiliary', async () => {
       failOn(PutNotificationConfigurationCommand);
       const error = await provider

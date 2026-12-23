@@ -4,7 +4,6 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import {
   CreateAutoScalingGroupCommand,
   UpdateAutoScalingGroupCommand,
-  DeleteAutoScalingGroupCommand,
   EnableMetricsCollectionCommand,
   PutNotificationConfigurationCommand,
   type InstanceLifecyclePolicy,
@@ -27,6 +26,7 @@ import {
   holdsAllKnownMetrics,
 } from './shared.js';
 import { launchTemplateRefusal } from './core.js';
+import { forceDeleteGroup } from './delete.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
   continueAfterDeadline,
@@ -351,9 +351,9 @@ export async function retireFailedCreate(
     const flipped = new Set<string>();
     await this.removeInstanceTerminationProtection(groupName, logicalId, maskSecrets, flipped);
     await this.removeInstanceTerminationProtection(groupName, logicalId, maskSecrets, flipped);
-    await this.getClient().send(
-      new DeleteAutoScalingGroupCommand({ AutoScalingGroupName: groupName, ForceDelete: true })
-    );
+    await forceDeleteGroup(this, logicalId, groupName, {
+      mask: maskSecrets,
+    });
     deleteAccepted = true;
     if (waitForGone) await this.waitForGroupDeleted(groupName);
     debug(`Retired AutoScalingGroup ${logicalId} after its create-time wiring failed`);

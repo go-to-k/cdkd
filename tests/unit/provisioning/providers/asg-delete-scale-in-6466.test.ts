@@ -38,13 +38,23 @@ vi.mock('../../../../src/utils/logger.js', () => ({
   }),
 }));
 
-const deadline = vi.hoisted(() => ({ expired: false, remainingMs: Number.POSITIVE_INFINITY }));
+const deadline = vi.hoisted(() => ({
+  expired: false,
+  stopsBeforeCall: 0,
+  remainingMs: Number.POSITIVE_INFINITY,
+}));
 vi.mock('../../../../src/deployment/resource-deadline.js', async (importOriginal) => {
   const orig = (await importOriginal()) as Record<string, unknown>;
   return {
     ...orig,
     enclosingDeadlineExpired: () => deadline.expired,
     enclosingDeadlineRemainingMs: () => deadline.remainingMs,
+    throwIfDeadlineExpired: (last?: unknown) => {
+      if (deadline.stopsBeforeCall > 0 && --deadline.stopsBeforeCall === 0) {
+        throw new Error('deadline passed');
+      }
+      (orig['throwIfDeadlineExpired'] as (last?: unknown) => void)(last);
+    },
   };
 });
 
@@ -719,6 +729,17 @@ describe('ASG delete of a group with running instances (#6466)', () => {
       expect(policyWrites()).toEqual([policy('terminate'), policy('retain')]);
     });
 
+    it.each([
+      [1, []],
+      [2, [policy('terminate'), policy('retain')]],
+    ])('sends no second delete once the deadline passed (check %i)', async (check, writes) => {
+      script({ group: RUNNING, deleteErrors: [retained(), undefined] });
+      deadline.stopsBeforeCall = check;
+      await expect(run()).rejects.toThrow('Failed to delete AutoScalingGroup Asg');
+      expect(policyWrites()).toEqual(writes);
+      expect(forceDeletes()).toHaveLength(1);
+    });
+
     it('says so when the trigger cannot be put back', async () => {
       script({ group: RUNNING, deleteErrors: [retained(), awsError('AccessDenied', 'no')] });
       const base = asgSend.getMockImplementation()!;
@@ -729,6 +750,61 @@ describe('ASG delete of a group with running instances (#6466)', () => {
       );
       await expect(run()).rejects.toThrow('Failed to delete AutoScalingGroup Asg');
       expect(childLogger.warn).toHaveBeenCalledWith(expect.stringContaining('back to retain failed'));
+    });
+
+    const ARN = (id: string) =>
+      `arn:aws:autoscaling:us-east-1:123456789012:autoScalingGroup:${id}:autoScalingGroupName/${ASG}`;
+    /** Another group holds the name once AWS has answered `after` deletes. */
+    const swapAfterDeletes = (after: number) => {
+      const base = asgSend.getMockImplementation()!;
+      let deletes = 0;
+      asgSend.mockImplementation(async (command: Cmd) => {
+        if (command.constructor.name === 'DeleteAutoScalingGroupCommand') deletes++;
+        const out = await base(command);
+        if (command.constructor.name !== 'DescribeAutoScalingGroupsCommand') return out;
+        const AutoScalingGroupARN = ARN(deletes >= after ? 'other' : 'mine');
+        return {
+          AutoScalingGroups: out.AutoScalingGroups.map((g: Group) => ({ ...g, AutoScalingGroupARN })),
+        };
+      });
+    };
+    const runRecorded = () =>
+      new ASGProvider().delete('Asg', ASG, RESOURCE_TYPE, undefined, {
+        removeProtection: true,
+        recordedAttributes: { Arn: ARN('mine') },
+      });
+
+    it('writes nothing to a group that took the name after the refusal', async () => {
+      script({ group: RUNNING, deleteErrors: [retained(), undefined] });
+      swapAfterDeletes(1);
+      await expect(runRecorded()).rejects.toThrow('not the one cdkd created');
+      expect(policyWrites()).toEqual([]);
+      expect(forceDeletes()).toHaveLength(1);
+    });
+
+    it('does not put the trigger back on a group that took the name', async () => {
+      script({ group: RUNNING, deleteErrors: [retained(), awsError('AccessDenied', 'no')] });
+      swapAfterDeletes(2);
+      await expect(runRecorded()).rejects.toThrow('Failed to delete AutoScalingGroup Asg');
+      expect(policyWrites()).toEqual([policy('terminate')]);
+    });
+
+    it.each([
+      ['applied', true, [policy('terminate'), policy('retain')]],
+      ['not applied', false, [policy('terminate')]],
+    ])('a failed trigger write that AWS had %s', async (_name, applied, writes) => {
+      script({ group: RUNNING, deleteErrors: [retained()] });
+      const base = asgSend.getMockImplementation()!;
+      asgSend.mockImplementation(async (command: Cmd) => {
+        if (JSON.stringify(command.input).includes('"terminate"')) {
+          if (applied) await base(command);
+          throw awsError('TimeoutError', 'socket hang up');
+        }
+        return base(command);
+      });
+      await expect(run()).rejects.toThrow('Failed to delete AutoScalingGroup Asg');
+      expect(policyWrites()).toEqual(writes);
+      expect(forceDeletes()).toHaveLength(1);
     });
 
     it('is done when the group is already gone at the second delete', async () => {

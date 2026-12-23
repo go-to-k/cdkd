@@ -46,6 +46,9 @@ cleanup() {
       node "${LOCAL_DIST}" destroy "${stack}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force --remove-protection >/dev/null 2>&1
       node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes --remove-protection >/dev/null 2>&1
     fi
+    # AWS refuses --force-delete while the retention trigger is `retain`.
+    aws autoscaling update-auto-scaling-group --region "${REGION}" --auto-scaling-group-name "$(asg_name "${stack}")" \
+      --instance-lifecycle-policy 'RetentionTriggers={TerminateHookAbandon=terminate}' >/dev/null 2>&1 || true
     aws autoscaling delete-auto-scaling-group --region "${REGION}" --auto-scaling-group-name "$(asg_name "${stack}")" --force-delete >/dev/null 2>&1 || true
     if [ -n "${STATE_BUCKET:-}" ]; then
       aws s3 rm "s3://${STATE_BUCKET}/$(state_key "${stack}")" >/dev/null 2>&1 || true
