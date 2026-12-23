@@ -169,9 +169,8 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'unscrubbed; the redaction is `tests/unit/deployment/' +
       "rollback-revert-observed-refresh-6526.test.ts`'s to pin. The third is NOT a " +
       'write: `withoutReplacedBaseline` (go-to-k/cdkd#8255) STRIPS the old ' +
-      "resource's bag off a record a replacing revert left unread. The fourth is not " +
-      'saved either: a view of the restored record, whose snapshot the capture compares ' +
-      'the read with (go-to-k/cdkd#8963). The fifth copies values the current record ' +
+      "resource's bag off a record a replacing revert left unread. The fourth " +
+      '(go-to-k/cdkd#8963) copies values the current record ' +
       'already holds in state form, none of them masked.',
   },
   'src/deployment/rollback-executor/revision-readers.ts': {
