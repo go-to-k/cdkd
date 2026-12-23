@@ -175,7 +175,12 @@ export function withStickinessReadUnderPolicies(
 ): Bag {
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || !substituted.has('Policies')) return settled;
   const held = items?.get(CLASSIC_ELB_HELD_BEFORE_PATH) ?? new Set<string>();
-  const skip = namedPolicyNames([settled, ...(desired !== undefined ? [desired] : [])]);
+  // A listener's attachment is no definition: the read lists one the failed update made.
+  const definitions = (bag: Bag): Bag =>
+    Object.fromEntries(POLICY_LIST_KEYS.map((key) => [key, bag[key]]));
+  const skip = namedPolicyNames(
+    [settled, ...(desired !== undefined ? [desired] : [])].map(definitions)
+  );
   const folded: Bag[] = [];
   for (const [key, [attribute, type]] of Object.entries(STICKINESS_KEYS)) {
     for (const entry of arrayOf(live[key])) {

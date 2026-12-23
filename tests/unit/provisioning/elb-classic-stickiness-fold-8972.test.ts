@@ -68,6 +68,31 @@ describe('the converge reads a stickiness policy under Policies (go-to-k/cdkd#89
     expect(names).toEqual(['pp']);
   });
 
+  it('folds a policy the failed update also attached to a listener', async () => {
+    const live = { ...LIVE, Listeners: [{ ...LISTENER, PolicyNames: ['st9'] }] };
+    const previous = await settle(live);
+    const names = (previous['Policies'] as Array<{ PolicyName: string }>).map((p) => p.PolicyName);
+    expect(names).toContain('st9');
+  });
+
+  it('folds one the record names under Policies, but not one a substituted stickiness key lists', async () => {
+    const st9 = { ...ST, PolicyName: 'st9', Attributes: [{ Name: 'CookieExpirationPeriod', Value: '120' }] };
+    const recorded = await settleUnsettledPrevious({
+      provider: { readCurrentState: vi.fn(async () => LIVE) } as unknown as ResourceProvider,
+      logicalId: 'Lb',
+      physicalId: 'lb-1',
+      resourceType: TYPE,
+      recordedProperties: { ...RECORD, Policies: [PP, ST, st9] },
+      names: new Set(['Policies']),
+      previous: { ...RECORD, Policies: [PP, ST, st9] },
+      desired: RECORD,
+    });
+    expect((recorded['Policies'] as Array<{ PolicyName: string }>).map((p) => p.PolicyName)).toContain('st9');
+    const both = await settle(LIVE, { names: ['Policies', 'LBCookieStickinessPolicy'] });
+    expect((both['Policies'] as Array<{ PolicyName: string }>).map((p) => p.PolicyName)).toEqual(['pp', 'ap']);
+    expect(both['LBCookieStickinessPolicy']).toEqual(LIVE.LBCookieStickinessPolicy);
+  });
+
   it('folds nothing when Policies is not substituted, or for another type', async () => {
     expect((await settle(LIVE, { names: ['Listeners'] }))['Policies']).toEqual(RECORD.Policies);
     const other = await settle(LIVE, { type: 'AWS::Some::Type' });
