@@ -117,7 +117,7 @@
                  `--no-rollback` or interrupted deploy's rotation, or one a
                  rollback left current, stops nothing.  Another stack's user delete
                  counts the journal's op as a record either way
-                 (`journalKeyRows`, kept-access-keys.ts; access-key-records.ts).
+                 (`keptKeysInFile`, kept-access-keys.ts; access-key-records.ts).
 
    `OrphanHolds = FALSE` is main before #8469 (the `O-prefix` witness);
    `OrphanFromStart = FALSE` counts an orphan only after its step ran (the
