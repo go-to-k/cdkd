@@ -40,6 +40,7 @@ import { CloudControlOperationFailedError } from '../../../src/provisioning/clou
 import { switchLakeFormationOffServiceLinkedRole } from '../../../src/provisioning/cloud-control/lakeformation-role-switch.js';
 import { dropDeclaredReadOnlyPaths } from '../../../src/provisioning/cc-declared-read-only-paths.js';
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
+import { holdsOnlyReadOnlyMembers } from '../../../src/provisioning/cc-read-only-removal-proof.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors/marks.js';
@@ -411,6 +412,17 @@ describe('a later deploy that changes only the read-only value', () => {
     ).rejects.toThrow('stop after UpdateResource');
     expect(patch).toContain('"Arn":"m2"');
     expect(patch).not.toContain('{}');
+  });
+
+  it('a removed list still counts as a removal to confirm, over every list member', () => {
+    for (const [type, segments] of rows) {
+      for (const path of segments.filter((p) => p.includes('*'))) {
+        const bag: Bag = {};
+        put(bag, path, 'v');
+        const at = `${type} ${path.join('.')}`;
+        expect(holdsOnlyReadOnlyMembers(type, path[0]!, bag[path[0]!]), at).toBe(false);
+      }
+    }
   });
 
   it('names only read-only paths of the schema as documented inputs', () => {
