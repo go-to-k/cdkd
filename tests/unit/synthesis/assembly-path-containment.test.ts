@@ -115,6 +115,30 @@ describe('AssemblyReader: a nested assembly directoryName', () => {
     ).toThrow();
   });
 
+  it('records every Stage around a stack', () => {
+    const { dir } = assembly();
+    const stage = (directoryName: string, displayName: string) =>
+      ({
+        type: 'cdk:cloud-assembly',
+        properties: { directoryName, displayName },
+      }) as ArtifactManifest;
+    mkdirSync(join(dir, 'outer', 'inner'), { recursive: true });
+    writeFileSync(
+      join(dir, 'outer', 'manifest.json'),
+      JSON.stringify(manifest({ Inner: stage('inner', 'P/Outer/Inner') }))
+    );
+    writeFileSync(
+      join(dir, 'outer', 'inner', 'manifest.json'),
+      JSON.stringify(manifest({ Api: stackArtifact({ templateFile: 'Api.template.json' }) }))
+    );
+    writeFileSync(join(dir, 'outer', 'inner', 'Api.template.json'), '{"Resources":{}}');
+    const [api] = new AssemblyReader().getAllStacks(
+      dir,
+      manifest({ Outer: stage('outer', 'P/Outer') })
+    );
+    expect(api).toMatchObject({ stagePath: 'P/Outer/Inner', outerStagePaths: ['P/Outer'] });
+  });
+
   it('still reads an ordinary sub-directory, and one that normalises back inside', () => {
     // The nested manifest carries a STACK, and the assertion is that it comes
     // back. An empty expectation would be satisfied by the warn-and-skip this

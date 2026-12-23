@@ -35,7 +35,7 @@
   "src/cli/commands/destroy/select-targets.ts": 1,
   "src/cli/commands/diff-recursive/outputs-failure.ts": 2,
   "src/cli/commands/diff-recursive/parameters-conditions.ts": 3,
-  "src/cli/commands/diff.ts": 4,
+  "src/cli/commands/diff.ts": 2,
   "src/cli/commands/drift/accept.ts": 5,
   "src/cli/commands/drift/command.ts": 3,
   "src/cli/commands/drift/compare.ts": 2,
