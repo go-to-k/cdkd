@@ -31,7 +31,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 # Keep below ~225 s, the run time of the security group provider's retry loop alone when the
 # timeout does not stop it.
-BOUND_SECONDS=150
+BOUND_SECONDS=200
 TIMEOUT_FLAGS=(--resource-warn-after 'AWS::EC2::SecurityGroup=20s' --resource-timeout 'AWS::EC2::SecurityGroup=1m')
 unset CDKD_TEST_UPDATE
 
@@ -97,6 +97,13 @@ state_field() { # usage: state_field <jq path>
 LOG="$(mktemp)"
 CLEANUP_FILES="${LOG}"
 
+expect_old_copy_kept() { # usage: expect_old_copy_kept <phase>
+  aws ec2 describe-security-groups --region "${REGION}" --group-ids "${OLD_ID}" --query 'SecurityGroups[0].GroupId' --output text | grep -qx "${OLD_ID}" || {
+    echo "FAIL: $1: the old copy ${OLD_ID} is gone though it was still referenced" >&2; exit 1; }
+  [ "$(state_field '[.supersededResources[]?.state.physicalId] | join(",")')" = "${OLD_ID}" ] || {
+    echo "FAIL: $1: state does not keep the old copy ${OLD_ID} as its one superseded resource" >&2; exit 1; }
+}
+
 expect_bounded_failure() { # usage: expect_bounded_failure <phase> <command...>
   local phase="$1" started rc elapsed clean
   shift
@@ -141,16 +148,49 @@ grep -q 'DependencyViolation' <<<"${PROBE}" || {
   echo "FAIL: phase 1 premise: deleting ${GROUP_ID} was not refused DependencyViolation: ${PROBE}" >&2; exit 1; }
 echo "    OK: ${OOB_ID} references ${GROUP_ID}; its delete is refused DependencyViolation"
 
+echo "==> Phase 1b: a replacement of Group under a 1m timeout ends within ${BOUND_SECONDS}s, its old copy kept"
+OLD_ID="${GROUP_ID}"
+STARTED=$(date +%s)
+set +e
+CDKD_TEST_UPDATE=replaced node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes "${TIMEOUT_FLAGS[@]}" 2>&1 | tee "${LOG}"
+REPLACE_RC=${PIPESTATUS[0]}
+set -e
+ELAPSED=$(( $(date +%s) - STARTED ))
+[ "${REPLACE_RC}" = "0" ] || { echo "FAIL: phase 1b: the replacing deploy exited ${REPLACE_RC}" >&2; exit 1; }
+CLEAN="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG}")"
+grep -q 'has been deleting for 20s' <<<"${CLEAN}" || {
+  echo "FAIL: phase 1b: no --resource-warn-after line for the old copy's delete (go-to-k/cdkd#9055)" >&2; exit 1; }
+grep -q 'timed out after 1m' <<<"${CLEAN}" || {
+  echo "FAIL: phase 1b: the old copy's delete was not ended by --resource-timeout (go-to-k/cdkd#9055)" >&2; exit 1; }
+[ "${ELAPSED}" -le "${BOUND_SECONDS}" ] || {
+  echo "FAIL: phase 1b: ran ${ELAPSED}s, more than ${BOUND_SECONDS}s, after a 1m --resource-timeout (go-to-k/cdkd#9055)" >&2; exit 1; }
+GROUP_ID="$(state_field ".resources[\"${GROUP_LID}\"].physicalId // \"\"")"
+case "${GROUP_ID}" in sg-?*) ;; *) echo "FAIL: phase 1b: Group recorded '${GROUP_ID}'" >&2; exit 1 ;; esac
+[ "${GROUP_ID}" != "${OLD_ID}" ] || { echo "FAIL: phase 1b premise: the new description did not replace Group" >&2; exit 1; }
+expect_old_copy_kept "phase 1b"
+aws ec2 authorize-security-group-ingress --region "${REGION}" --group-id "${OOB_ID}" \
+  --ip-permissions "IpProtocol=tcp,FromPort=443,ToPort=443,UserIdGroupPairs=[{GroupId=${GROUP_ID}}]" >/dev/null
+echo "    OK: Group is ${GROUP_ID}; the old copy ${OLD_ID} is kept in AWS and state"
+
 echo "==> Phase 2: deploy v2 (Group removed) under a 1m timeout ends within ${BOUND_SECONDS}s"
 export CDKD_TEST_UPDATE=v2
 expect_bounded_failure "phase 2" node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "${TIMEOUT_FLAGS[@]}"
 unset CDKD_TEST_UPDATE
+grep -E "Failed to delete old resource ${GROUP_LID} \\(${OLD_ID}\\).*timed out after 1m" "${LOG}" >/dev/null || {
+  echo "FAIL: phase 2: the kept old copy's delete did not end at its timeout (go-to-k/cdkd#9055)" >&2; exit 1; }
+expect_old_copy_kept "phase 2"
 echo "    OK: the deploy ended at the timeout; Group kept in AWS and state"
 
+# Two deletes one after the other, 1m each: Group, then its old copy.
+BOUND_SECONDS=200
 echo "==> Phase 3: destroy under a 1m timeout ends within ${BOUND_SECONDS}s"
 expect_bounded_failure "phase 3" node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force "${TIMEOUT_FLAGS[@]}"
+grep -E "superseded AWS::EC2::SecurityGroup \\(${OLD_ID}\\) was not deleted: .*timed out after 1m" "${LOG}" >/dev/null || {
+  echo "FAIL: phase 3: Group's old copy did not end at its timeout (go-to-k/cdkd#9055)" >&2; exit 1; }
+expect_old_copy_kept "phase 3"
 echo "    OK: the destroy ended at the timeout; Group kept in AWS and state"
 
 echo "==> Phase 4: without the reference, one destroy removes everything"
@@ -162,6 +202,8 @@ set -e
 [ "${DESTROY_RC}" = "0" ] || { echo "FAIL: phase 4: cdkd destroy exited ${DESTROY_RC}" >&2; exit 1; }
 assert_gone "phase 4: Group ${GROUP_ID} still exists" \
   aws ec2 describe-security-groups --group-ids "${GROUP_ID}" --region "${REGION}"
+assert_gone "phase 4: Group's old copy ${OLD_ID} still exists" \
+  aws ec2 describe-security-groups --group-ids "${OLD_ID}" --region "${REGION}"
 assert_gone "phase 4: VPC ${VPC_ID} still exists" \
   aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
 assert_gone "state file of ${STACK} still exists after destroy" \
