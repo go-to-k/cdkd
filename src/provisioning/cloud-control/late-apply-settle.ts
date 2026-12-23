@@ -362,7 +362,7 @@ export async function confirmLateApplyRevert(
           resends -= 1;
           unmade += 1;
           input.debug(
-            `${input.logicalId}: the re-send was not made: the model it needs was still throttled (go-to-k/cdkd#8814)`
+            `${input.logicalId}: the re-send was not made: the model it needs could not be read (go-to-k/cdkd#8814)`
           );
         }
       }
@@ -381,7 +381,7 @@ export async function confirmLateApplyRevert(
   const what =
     `Cloud Control accepted the update of ${input.logicalId}, but AWS did not hold the sent ` +
     `${unheld.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s within ${bound / 1000}s ` +
-    `(${resends} re-send(s)${unmade > 0 ? `; ${unmade} more not made, the model read each needs still throttled after retries (go-to-k/cdkd#8814)` : ''}; ` +
+    `(${resends} re-send(s)${unmade > 0 ? `; ${unmade} more not made, as the model each needs could not be read (go-to-k/cdkd#8814)` : ''}; ` +
     `the service applies these changes after reporting success, go-to-k/cdkd#8098)`;
   const accept = proseQuoted(cdkdRemedy('cdkd drift', '--accept'));
   const removed = unheld.filter((name) => removals.has(name));

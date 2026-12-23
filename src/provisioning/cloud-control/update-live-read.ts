@@ -12,6 +12,7 @@ import type { JsonPatchOp } from '../json-patch-generator.js';
 import type { UpdateContext } from '../../types/resource.js';
 import {
   CC_READ_MODEL_OFF_FEATURE_SETTINGS,
+  isFixedOnceOn,
   measuredFeatureKeysNeedingModel,
 } from '../cc-read-model-omitted-enablers.js';
 import {
@@ -151,7 +152,9 @@ export async function requireFeatureKeysModel(
     .join(' and ');
   let model: Record<string, unknown> | undefined;
   try {
-    model = await live.readRequired(purpose);
+    // Sent without this setting, the feature turns on for good without it.
+    const mustRead = keys.some((k) => isFixedOnceOn(resourceType, k));
+    model = await live.readRequired(purpose, mustRead);
   } catch (error) {
     if (typeof error === 'object' && error !== null) refusedBeforeSendErrors.add(error);
     throw error;

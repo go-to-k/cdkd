@@ -21,6 +21,8 @@ import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { CC_WRITE_ONLY_REMOVAL_REFUSED } from '../../../src/provisioning/cc-write-only-removals.js';
 import { previewTypeAndServiceTokenRefusals } from '../../../src/cli/commands/diff-recursive/refusals.js';
+import { previewNodeRefusals } from '../../../src/cli/commands/diff-recursive/node-refusals.js';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import {
@@ -91,6 +93,9 @@ const TAGS = [{ Key: 'team', Value: 'secret-team-name' }];
 type Provider = Record<string, ReturnType<typeof vi.fn>>;
 type Backend = { getState: ReturnType<typeof vi.fn>; saveState: ReturnType<typeof vi.fn> };
 
+/** What Cloud Control returns when the plan re-reads a resource; undefined reads nothing. */
+const readCcResourceModel = vi.fn();
+
 function makeEngine(provider: Provider, stateBackend: Backend, options: Record<string, unknown> = {}) {
   const engine = new DeployEngine(
     stateBackend as never,
@@ -103,6 +108,7 @@ function makeEngine(provider: Provider, stateBackend: Backend, options: Record<s
     {
       getProvider: vi.fn().mockReturnValue(provider),
       getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'cc-api' }),
+      getCloudControlProvider: () => ({ readCcResourceModel }),
       getRegisteredTypes: vi.fn().mockReturnValue([]),
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
@@ -227,6 +233,21 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
     expect(p['update']).not.toHaveBeenCalled();
   });
 
+  it('deploys a removal whose recorded omission is stale: Cloud Control returns the key now (#9007)', async () => {
+    const type = 'AWS::Example::Unmeasured';
+    const extra = { observedProperties: { Name: 'n' }, ccReadModelOmittedKeys: ['Flavor'] };
+    const run = (p: Provider) =>
+      makeEngine(p, backend({ R: record(type, { Name: 'n', Flavor: 'x' }, extra) }));
+    readCcResourceModel.mockResolvedValueOnce({ Name: 'n', Flavor: 'x' });
+    const p = provider();
+    await run(p).deploy(STACK, template(type, { Name: 'n' }));
+    expect(p['update']).toHaveBeenCalledTimes(1);
+    expect(readCcResourceModel.mock.calls).toEqual([[type, 'p', expect.objectContaining({ withheld: true })]]);
+    // A changed sibling refuses nothing, so the plan reads nothing.
+    await run(provider()).deploy(STACK, template(type, { Name: 'n2', Flavor: 'x' }));
+    expect(readCcResourceModel).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ['the own-write read-back holds Tags', { ccReadModelOmittedKeys: [], observedProperties: { ...MFA_READBACK, Tags: TAGS } }],
     ['the record has no read-back', {}],
@@ -278,6 +299,55 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
 });
 
 describe("cdkd diff blocks on the same rows (#8171)", () => {
+  it('stops blocking a stale omission, reading in the stack region, and keeps a current one (#9007)', async () => {
+    const type = 'AWS::Example::Unmeasured';
+    const change = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: type,
+      desiredProperties: { Name: 'n' },
+      propertyChanges: [{ path: 'Flavor', oldValue: 'x', newValue: undefined, requiresReplacement: false }],
+    } as ResourceChange;
+    const stale = record(type, { Name: 'n', Flavor: 'x' }, { observedProperties: { Name: 'n' }, ccReadModelOmittedKeys: ['Flavor'] });
+    const run = async (model: Record<string, unknown> | undefined) => {
+      let inRegion = false;
+      const read = vi
+        .spyOn(CloudControlProvider.prototype, 'readCcResourceModel')
+        .mockImplementation(() => {
+          expect(inRegion).toBe(true);
+          return Promise.resolve(model);
+        });
+      const inStackRegion = async <T>(body: () => Promise<T>): Promise<T> => {
+        inRegion = true;
+        try {
+          return await body();
+        } finally {
+          inRegion = false;
+        }
+      };
+      const { blocking } = await previewNodeRefusals({
+        changes: new Map([['R', change]]),
+        stateResources: { R: stale },
+        stackHasInstanceId: true,
+        template: template(type, { Name: 'n' }),
+        knownConditions: {},
+        maskForLog: (t) => t,
+        scope: { template: template(type, { Name: 'n' }), knownConditions: {} } as never,
+        options: {
+          createRouteOf: () => ({ provisionedBy: 'cc-api' }),
+          ssmNameHeal: 'pending',
+          preflight: { registry: new ProviderRegistry(), inStackRegion },
+        },
+      });
+      expect(read).toHaveBeenCalledTimes(1);
+      read.mockRestore();
+      return blocking.join('\n');
+    };
+    expect(await run({ Name: 'n', Flavor: 'x' })).toBe('');
+    expect(await run({ Name: 'n' })).toContain('Flavor is removed from the template');
+    expect(await run(undefined)).toContain('Flavor is removed from the template');
+  });
+
   const records = {
     R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK, ccReadModelOmittedKeys: ['Tags'] }),
   };
@@ -299,7 +369,7 @@ describe("cdkd diff blocks on the same rows (#8171)", () => {
     );
     expect(blocking).toHaveLength(1);
     expect(blocking[0]).toContain(`R (${MFA}): Tags is removed from the template`);
-    expect(blocking[0]).toContain('cdkd deploy refuses this removal before any AWS call.');
+    expect(blocking[0]).toContain('cdkd deploy refuses this removal before any AWS call that changes a resource.');
   });
 
   it('warns, never blocks, in the preview when only an unstamped observed bag lacks the key', () => {

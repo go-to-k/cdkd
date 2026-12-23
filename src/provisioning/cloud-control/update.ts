@@ -725,6 +725,7 @@ export async function applyUpdateInIdLogScope(
           desiredIsReadBack: context?.desiredFromAwsReadback === true,
           retryNamedUndeclaredMembers: context?.desiredFromAwsReadback !== true,
           readLiveModel,
+          provenOmitted: context?.readModelOmittedKeys,
           // Must stay innermost, so its one re-send precedes the retries above.
           send: absentDeclaredKeyResender({
             desired: cleanProperties,
@@ -763,7 +764,7 @@ export async function applyUpdateInIdLogScope(
               });
             },
           }),
-          ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog)),
+          ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog), idLog),
         }).catch(async (error: unknown) => {
           segment = await applyRefusedUpdate(resourceType, error, stepInput);
           if (!segment) throw explainRefusedUpdate(resourceType, error);

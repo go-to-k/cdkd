@@ -95,10 +95,15 @@ describe('withMeasuredOmittedEnablersDeclared (go-to-k/cdkd#8579)', () => {
         });
         const out = withMeasuredOmittedEnablersDeclared(type, patch, desired, liveModel);
         const added = out.slice(patch.length);
-        const absentUnwritten = (i: number): boolean => bit(i, 0) && !bit(i, 1) && !bit(i, 2);
-        const expected = absentUnwritten(0)
+        // A held value is still sent when it can be set only as the feature turns on.
+        const fixed = (i: number): boolean => enabler.fixedOnceOn?.keys.includes(keys[i]!) === true;
+        const lostUnwritten = (i: number): boolean =>
+          bit(i, 0) && (!bit(i, 1) || fixed(i)) && !bit(i, 2);
+        // The update turns the feature on: it is off, or the patch writes the enabler (#9007).
+        const enables = bit(0, 0) && (!bit(0, 1) || bit(0, 2));
+        const expected = enables
           ? keys
-              .filter((_, i) => absentUnwritten(i))
+              .filter((_, i) => lostUnwritten(i))
               .map((k) => ({ op: 'add', path: `/${k}`, value: `declared-${k}` }))
           : [];
         expect(added, `${type} mask ${mask}`).toEqual(expected);

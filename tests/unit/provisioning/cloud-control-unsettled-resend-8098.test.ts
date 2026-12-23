@@ -378,6 +378,23 @@ describe('an update re-sending an unsettled property is confirmed against AWS (g
     expect(result.leftUnsettled).toBeUndefined();
   });
 
+  it('names a declared key the read lacks once, however often the update is sent again (#9007)', async () => {
+    const aws = new EventualAws(BEFORE);
+    aws.serve();
+    const provider = newProvider();
+    await provider.update('Mw', 'w', TYPE, FAILED, BEFORE);
+    const sentBefore = aws.patches.length;
+    mockWarn.mockReset();
+    const secret = { Hidden: 'x' };
+    await provider.update('Mw', 'w', TYPE, { ...BEFORE, ...secret }, { ...BEFORE, ...secret }, {
+      unsettledProperties: new Set(['Description', 'Duration', 'Schedule']),
+      readModelOmittedKeys: ['Hidden'],
+    });
+    expect(aws.patches.length - sentBefore).toBeGreaterThan(1);
+    const named = mockWarn.mock.calls.filter(([line]) => String(line).includes('without the declared Hidden'));
+    expect(named).toHaveLength(1);
+  });
+
   it('a revert with no unsettled names takes no confirmation read', async () => {
     const aws = new EventualAws(FAILED);
     aws.lag = false;

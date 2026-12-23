@@ -31,6 +31,10 @@ import {
   ccWriteOnlyRemovalBlockingReason,
   findCcWriteOnlyRemovalRefusals,
 } from '../../../provisioning/cc-write-only-removals.js';
+import {
+  withoutLiveHeldRemovals,
+  type CcModelReader,
+} from '../../../provisioning/cc-live-held-removals.js';
 import { ccReadbackOmittedRemovalWarning } from '../../../provisioning/cc-readback-omitted-removals.js';
 import {
   ccUpdateRefusedMemberBlockingReason,
@@ -299,12 +303,44 @@ export function previewUpdatePolicyRefusals(
   return partitionByCondition(refused, scope);
 }
 
+const recordedRoute =
+  (createRouteOf: CreateRouteOf | undefined) =>
+  (_logicalId: string, change: ResourceChange, record: ResourceState): boolean =>
+    createRouteOf !== undefined &&
+    createRouteOf({
+      resourceType: change.resourceType,
+      properties: change.desiredProperties ?? {},
+      previousProperties: record.properties,
+      provisionedBy: record.provisionedBy,
+    }).provisionedBy !== 'sdk';
+
+/** Removals the record alone would refuse, though Cloud Control returns the property now. */
+export async function previewLiveHeldRemovals(
+  changes: Map<string, ResourceChange>,
+  stateResources: Record<string, ResourceState>,
+  createRouteOf: CreateRouteOf,
+  readModel: CcModelReader
+): Promise<ReadonlySet<string>> {
+  const routesToCloudControl = recordedRoute(createRouteOf);
+  const recorded = findCcWriteOnlyRemovalRefusals({
+    changes,
+    stateResources,
+    routesToCloudControl,
+  });
+  const kept = new Set(await withoutLiveHeldRemovals(recorded, stateResources, readModel));
+  return new Set(recorded.filter((row) => !kept.has(row)).map(removalKey));
+}
+
+const removalKey = (row: { logicalId: string; property: string }): string =>
+  JSON.stringify([row.logicalId, row.property]);
+
 export function previewTypeAndServiceTokenRefusals(
   changes: Map<string, ResourceChange>,
   stateResources: Record<string, ResourceState>,
   maskForLog: MaskerFn,
   createRouteOf?: CreateRouteOf,
-  scope?: ConditionScope
+  scope?: ConditionScope,
+  liveHeldRemovals?: ReadonlySet<string>
 ): { blocking: string[]; warnings: string[] } {
   const refused: Array<readonly [string, string]> = findNestedStackTypeChanges({
     changes,
@@ -316,18 +352,7 @@ export function previewTypeAndServiceTokenRefusals(
       (refusal) => [refusal.logicalId, serviceTokenBlockingReason(refusal, maskForLog)] as const
     )
   );
-  const routesToCloudControl = (
-    _logicalId: string,
-    change: ResourceChange,
-    record: ResourceState
-  ): boolean =>
-    createRouteOf !== undefined &&
-    createRouteOf({
-      resourceType: change.resourceType,
-      properties: change.desiredProperties ?? {},
-      previousProperties: record.properties,
-      provisionedBy: record.provisionedBy,
-    }).provisionedBy !== 'sdk';
+  const routesToCloudControl = recordedRoute(createRouteOf);
   refused.push(
     ...findCcTopLevelRemovalRefusals({ changes, stateResources, routesToCloudControl }).map(
       (refusal) => [refusal.logicalId, ccTopLevelRemovalBlockingReason(refusal)] as const
@@ -344,7 +369,9 @@ export function previewTypeAndServiceTokenRefusals(
           resentWarnings.push(
             ccReadbackOmittedRemovalWarning(row.logicalId, row.resourceType, row.property)
           ),
-      }).map((refusal) => [refusal.logicalId, ccWriteOnlyRemovalBlockingReason(refusal)] as const)
+      })
+        .filter((refusal) => liveHeldRemovals?.has(removalKey(refusal)) !== true)
+        .map((refusal) => [refusal.logicalId, ccWriteOnlyRemovalBlockingReason(refusal)] as const)
     );
     const memberHits = findCcUpdateRefusedMembers({
       changes,

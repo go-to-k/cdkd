@@ -27,6 +27,11 @@ import {
   withMeasuredFeatureKeysAsDeclared,
   withOffFeatureSettingsGuard,
 } from './cc-read-model-omitted-enablers.js';
+import {
+  unreadDeclaredKeys,
+  unreadDeclaredWarnings,
+  type UnreadDeclaredInput,
+} from './cc-unread-declared-keys.js';
 import { refusalText } from './cc-up-front-removal-fallback.js';
 import { throwIfDeadlineExpired } from '../deployment/resource-deadline.js';
 import { keptUndeclaredLog, unnamedRefusalFallbacks } from './cc-kept-undeclared-retry.js';
@@ -301,10 +306,14 @@ export function describeRefusals(refusals: readonly EmptyMemberRefusal[]): strin
   return refusals.map((r) => `${r.path.join('.')} (${r.empty})`).join(', ');
 }
 
+/** By update() call: a confirmation re-run sends the same update again. */
+const shownUnread = new WeakMap<object, Set<string>>();
+
 export function retryDebugLogs(
   logicalId: string,
   log: (line: string) => void,
-  warn: (line: string) => void = log
+  warn: (line: string) => void = log,
+  update: object = {}
 ): {
   onRetry: (refusals: readonly EmptyMemberRefusal[]) => void;
   onRemovalRefused: (paths: readonly string[]) => void;
@@ -314,9 +323,21 @@ export function retryDebugLogs(
   onFeatureKeysSent: (ops: readonly JsonPatchOp[]) => void;
   onUpFrontRemovalsDropped: (paths: readonly string[]) => void;
   onKeptUndeclaredRemoved: (paths: readonly string[]) => void;
+  onUnreadDeclared: (input: UnreadDeclaredInput) => void;
 } {
   return {
     ...keptUndeclaredLog(logicalId, warn),
+    onUnreadDeclared: (input) => {
+      const shown = shownUnread.get(update) ?? new Set<string>();
+      shownUnread.set(update, shown);
+      const provenOmitted = input.provenOmitted?.filter((key) => !shown.has(key));
+      const unread = { ...input, provenOmitted };
+      for (const line of unreadDeclaredWarnings(logicalId, unread)) {
+        if (!shown.has(line)) warn(line);
+        shown.add(line);
+      }
+      for (const key of unreadDeclaredKeys(unread)) shown.add(key);
+    },
     onRetry: (refusals) =>
       log(
         `${logicalId}: the update was refused over read-back empty ${describeRefusals(refusals)}; re-sending it with those members removed (go-to-k/cdkd#7799, #8033)`
@@ -491,6 +512,9 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   onDeclaredSpellingRetry?: (paths: readonly string[]) => void;
   onDeclaredSpellingSent?: (paths: readonly string[]) => void;
   onFeatureKeysSent?: (ops: readonly JsonPatchOp[]) => void;
+  /** Keys cdkd's own write proved the read model omits (`ccReadModelOmittedKeys`). */
+  provenOmitted?: readonly string[] | undefined;
+  onUnreadDeclared?: (input: UnreadDeclaredInput) => void;
 }): Promise<T> {
   const templateBag =
     args.retryNamedUndeclaredMembers === true &&
@@ -543,8 +567,15 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   }
   let preRemovals = patch.slice(base.length);
   let lastRefusal: unknown;
+  let unread: UnreadDeclaredInput | undefined;
+  if (templateBag && preRead !== undefined) {
+    const { resourceType, desired, provenOmitted } = args;
+    unread = { resourceType: resourceType!, patch: base, desired, live: preRead, provenOmitted };
+  }
   for (;;) {
     throwIfDeadlineExpired(lastRefusal);
+    if (unread !== undefined) args.onUnreadDeclared?.(unread);
+    unread = undefined;
     try {
       return await args.send(patch);
     } catch (error) {

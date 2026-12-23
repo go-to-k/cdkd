@@ -267,6 +267,10 @@ describe('a measured feature key never goes out as the read model holds it (go-t
       expect(measuredFeatureKeysNeedingModel(row.type, [], desiredFor(row, 'b'))).toEqual([]);
     }
     expect(measuredFeatureKeysNeedingModel('AWS::S3::Bucket', [TAGS_OP], {})).toEqual([]);
+    // An empty Region turns the copy off, so no grant goes out and no read is needed for it.
+    const off = { DestinationRegion: '', SnapshotCopyGrantName: 'g', LoggingProperties: {} };
+    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/DestinationRegion', value: '' }];
+    expect(measuredFeatureKeysNeedingModel('AWS::Redshift::Cluster', patch, off)).toEqual([]);
   });
 
   it('sends the correction from a read that succeeds, throttled or not', async () => {
@@ -320,6 +324,37 @@ describe('a measured feature key never goes out as the read model holds it (go-t
         );
       }
     }
+  });
+
+  it('refuses to turn a feature on without a setting it can take only then, whatever failed the read (#9007)', async () => {
+    let arms = 0;
+    for (const [type, { key, with: settings, fixedOnceOn }] of Object.entries(CC_READ_MODEL_OMITTED_ENABLERS)) {
+      if (fixedOnceOn === undefined) continue;
+      const row = ROWS.find((r) => r.type === type && r.key === key)!;
+      const off = Object.fromEntries(settings.map((k) => [k, 'declared']));
+      for (const arm of ['throttled', 'gone', 'denied', 'no-model'] as const) {
+        wire(armReads(arm, {}));
+        const error = await update(row, { ...off, [key]: 'on' }, off);
+        expect(sends, `${type} ${arm}`).toEqual([]);
+        for (const k of fixedOnceOn.keys) expect((error as Error).message).toContain(`send ${k} as declared`);
+        arms++;
+      }
+    }
+    expect(arms).toBeGreaterThanOrEqual(4);
+  });
+
+  it('names a key the update goes out without, from the record the engine passes, once (#9007)', async () => {
+    wire([() => Promise.resolve({ ResourceDescription: { Properties: '{"Name":"c"}' } })]);
+    const bag = { Name: 'c', ConnectionType: 'secret-value' };
+    await new CloudControlProvider()
+      .update('R', 'id-1', 'AWS::Athena::DataCatalog', { ...bag, Description: 'b' }, { ...bag, Description: 'a' }, {
+        readModelOmittedKeys: ['ConnectionType'],
+      })
+      .catch(() => undefined);
+    expect(sends).toHaveLength(1);
+    const warned = mockWarn.mock.calls.map((c) => String(c[0]));
+    expect(warned.filter((line) => line.includes('without the declared ConnectionType'))).toHaveLength(1);
+    expect(warned.join('\n')).not.toContain('secret-value');
   });
 
   it('never refuses a throttled read the key does not need: written, the other declaration, a drift --revert bag', async () => {
@@ -519,7 +554,7 @@ describe('the #8181 re-send and the #8098 re-send keep the measured keys (go-to-
     expect(input.warn).toHaveBeenCalledWith(expect.stringContaining('(0 re-send(s)'));
     // The cause of every unmade re-send is in the diagnostic.
     expect(input.warn).toHaveBeenCalledWith(
-      expect.stringContaining('more not made, the model read each needs still throttled')
+      expect.stringContaining('more not made, as the model each needs could not be read')
     );
     expect(debug).toHaveBeenCalledWith(expect.stringContaining('the re-send was not made'));
     // Any other re-send failure still fails the update.

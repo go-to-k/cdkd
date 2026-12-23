@@ -57,12 +57,14 @@ export class RedshiftClusterStack extends cdk.Stack {
       clusterSubnetGroupName: subnetGroup.ref,
       vpcSecurityGroupIds: [sg.securityGroupId],
       publiclyAccessible: false,
-      destinationRegion: copyRegion,
+      encrypted: true,
+      destinationRegion: phase === 8 ? undefined : copyRegion,
+      snapshotCopyGrantName: process.env.CDKD_TEST_COPY_GRANT,
       snapshotCopyManual: true,
       snapshotCopyRetentionPeriod: phase >= 2 ? 2 : 1,
       loggingProperties:
         phase === 3 ? { bucketName: logBucket.bucketName, s3KeyPrefix: 'rs/' } : undefined,
-      tags: phase >= 5 ? [{ key: 'cdkd-phase', value: '5' }] : undefined,
+      tags: phase >= 5 ? [{ key: 'cdkd-phase', value: phase >= 7 ? '7' : '5' }] : undefined,
       preferredMaintenanceWindow: phase >= 6 ? 'sun:08:00-sun:08:30' : undefined,
     });
     cluster.addDependency(subnetGroup);

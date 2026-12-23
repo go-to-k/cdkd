@@ -31,7 +31,9 @@ against the cluster's `Endpoint.Address` / `Endpoint.Port`.
    changes `SnapshotCopyRetentionPeriod` 1 -> 2 and succeeds, leaving
    cross-region snapshot copy enabled to the declared region with retention 2
    and audit logging off, as CloudFormation's update does. The create leaves the
-   copy off under both engines.
+   copy off under both engines. The declared `SnapshotCopyGrantName` (a grant
+   `verify.sh` creates in the copy region) is in effect and manual copies never
+   expire (go-to-k/cdkd#9007).
 4. **(load-bearing, go-to-k/cdkd#8800)** phase 3 declares audit logging to the
    fixture's log bucket, named once per run (`CDKD_TEST_PHASE=3`), phase 4 removes
    `LoggingProperties`, and phase 5 changes only `Tags`: logging stays off. Cloud
@@ -44,7 +46,11 @@ against the cluster's `Endpoint.Address` / `Endpoint.Port`.
    turned logging back on. The revert now asks `DescribeLoggingStatus` and,
    with logging off, sends the key removed
    (`src/cli/commands/drift/revert-off-feature-settings.ts`).
-6. Destroy is clean: state + SSM params + log bucket + cluster all gone, 0 orphans.
+6. **(load-bearing, go-to-k/cdkd#9007)** with the copy restarted out of band
+   without its grant, phase 7 (a tag change) warns that the grant is not in
+   effect; phase 8 removes `DestinationRegion` and phase 9 adds it back, which
+   applies the grant.
+7. Destroy is clean: state + SSM params + log bucket + cluster all gone, 0 orphans.
    Automated snapshot copies in the destination region expire on their own.
 
 Run via `/run-integ redshift-cluster-getatt`.
