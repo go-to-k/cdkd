@@ -344,6 +344,7 @@ describe('a rollback re-create that made its resource and failed (go-to-k/cdkd#4
       expectedRegion: 'us-east-1',
       // go-to-k/cdkd#6770: the failed re-create made it.
       stackHoldersStillAttached: true,
+      recordNamesAnother: true,
       deletionPolicy: 'Delete',
       maskSecrets: expect.any(Function),
     });

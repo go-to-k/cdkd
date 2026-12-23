@@ -242,7 +242,10 @@ aws iam delete-role --role-name "${ROLE_B}"
 echo "==> Phase 5: destroy, with the old copy's name held by somebody else (#8977)"
 fail_a_rename rename,desc "${ROLE_A}"
 take_role_name "${ROLE_A}"
-CDKD_TEST_UPDATE=rename,desc run_cdkd destroy "${STACK}" --force
+export CDKD_TEST_UPDATE=rename,desc
+RC=0
+node "${LOCAL_DIST}" destroy "${STACK}" --force --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  </dev/null >"${LOG}" 2>&1 || RC=$?
 expect_rc 0 "destroy over an old copy whose name somebody else holds"
 expect_strangers_role_left "${ROLE_A}"
 assert_gone "role ${ROLE_B} still exists after destroy" \

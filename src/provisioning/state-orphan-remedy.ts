@@ -3,8 +3,13 @@ import type { DeleteContext } from './region-check.js';
 
 /** Whole-stack `state orphan` drops every record, so each text naming it carries this. */
 export const ONLY_ENTRY_LEFT =
-  `'cdkd destroy' has deleted everything else, so that 'cdkd state show' lists no other resource ` +
-  `of the stack (a nested stack goes by its own 'Parent~Child' name)`;
+  `'cdkd destroy' has deleted everything else, so that 'cdkd state show --json' holds no resource ` +
+  `and no other supersededResources entry (a nested stack goes by its own 'Parent~Child' name)`;
+
+/** For a skipped delete: the caller drops an old copy's entry, so no record is kept to repair. */
+export const SKIPPED_OLD_COPY_REMEDY =
+  `This is the old copy of a replaced resource: remove it by hand, because a re-run sends no ` +
+  `delete for it either.`;
 
 const STACK_TARGET = [{ hole: 'stack' }, { flag: '--stack-region', hole: 'region' }] as const;
 

@@ -338,7 +338,7 @@ export async function deleteGlobalTableResource(
     preDeleteTable = describe.Table;
     if (beforeFlipId && preDeleteTable?.TableId !== beforeFlipId) {
       flip.flippedOffByThisRun = false;
-      throw markNonRetryable(
+      const refusal = markNonRetryable(
         new ProvisioningError(
           'Cannot confirm the GlobalTable after disabling deletion protection. Check which table holds the name and its protection before retrying.',
           resourceType,
@@ -346,6 +346,7 @@ export async function deleteGlobalTableResource(
           physicalId
         )
       );
+      throw isUsableIdentityValue(preDeleteTable?.TableId) ? markNameTaken(refusal) : refusal;
     }
     // Refuse before the first write if any copy is protected, or replicas get stripped before the
     // delete is refused.

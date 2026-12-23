@@ -21,6 +21,8 @@ import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js'
 import { replayFailedOperations, replayRollback } from '../../../src/deployment/rollback-executor.js';
 import { DELETE_IDENTITY_ATTRIBUTES } from '../../../src/deployment/recorded-identity-attributes.js';
 import { deniedIdentityReadRefusal } from '../../../src/provisioning/identity-read-denied.js';
+import { confirmTableForRetry } from '../../../src/provisioning/dynamodb-retry-identity.js';
+import { isMarkedNameTaken, markNameTaken } from '../../../src/provisioning/name-taken.js';
 import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { stateOrphanRecordRemedy, orphanRecordRemedy } from '../../../src/provisioning/state-orphan-remedy.js';
@@ -48,10 +50,12 @@ const KEPT = new Set([
   'AWS::Lambda::WebFunctionEndpoint',
   'AWS::Logs::LogGroup',
   'AWS::Neptune::DBCluster',
+  'AWS::OpenSearchServerless::Index',
   'AWS::RDS::DBCluster',
   'AWS::RDS::DBInstance',
   'AWS::RDS::DBProxy',
   'AWS::RDS::DBProxyEndpoint',
+  'AWS::RDS::DBShardGroup',
   'AWS::RDS::DBSnapshot',
   'AWS::RUM::AppMonitor',
   'AWS::S3Tables::Table',
@@ -233,7 +237,7 @@ describe('the record-dropping advice', () => {
         expect(text).not.toContain('--resource');
         expect(text).not.toContain('cdkd orphan');
         expect(text).toContain("only if cdkd says it keeps this old copy in state");
-        expect(text).toContain("'cdkd state show' lists no other resource");
+        expect(text).toContain("holds no resource and no other supersededResources entry");
       }
     }
   );
@@ -264,6 +268,30 @@ describe('a rollback delete of a copy beside the live record', () => {
       ctx({ create: create as never, delete: del as never })
     );
     expect(del).toHaveBeenCalledWith('X', 'x-made', TYPE, expect.anything(), expect.objectContaining({ recordNamesAnother: true }));
+  });
+
+  it.each([true, false])('advises deleting it by hand only when the name is not taken: taken %s', async (taken) => {
+    printed.length = 0;
+    const create = vi.fn(async () => {
+      throw markCreatedBeforeFailure(new Error('tagging failed'), 'X', TYPE, 'x-made');
+    });
+    const refusal = Object.assign(new Error('refused'), { name: 'InvalidRequestException' });
+    await replayRollback(
+      [{ logicalId: 'X', changeType: 'UPDATE', resourceType: TYPE, physicalId: 'x-new', previousState: { ...live().X!, physicalId: 'x-old', properties: { a: 1 } } }],
+      live(),
+      'S',
+      ctx({ create: create as never, delete: vi.fn(async () => { throw taken ? markNameTaken(refusal) : refusal; }) as never })
+    );
+    const text = printed.join('\n');
+    expect(text.includes('delete it yourself')).toBe(!taken);
+    expect(text.includes('Leave the resource holding that name alone')).toBe(taken);
+  });
+
+  it.each([['other-id', true], [undefined, false]])('marks a DynamoDB re-read that finds another table: %s', async (TableId, marked) => {
+    const client = { send: async () => ({ Table: { TableId } }) } as never;
+    const error = await confirmTableForRetry(client, 't', 'X', 'AWS::DynamoDB::Table', 'own-id')().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(isMarkedNameTaken(error)).toBe(marked);
   });
 
   it('a failed replacement made it', async () => {
@@ -306,7 +334,8 @@ describe('a skipped delete of an old copy whose recorded address cannot be used'
     const result = await providers.getProvider(type).delete('X', id, type, properties, { supersededCopy: true, expectedRegion: 'us-east-1' });
     const text = printed.join('\n');
     expect(result).toMatchObject({ outcome: 'skipped' });
-    expect(text).toContain('cdkd state orphan');
+    expect(text).toContain('remove it by hand');
+    expect(text).not.toMatch(/record is kept|state\.json/i);
     namesNoHarmfulCommand(text);
   });
 });

@@ -202,8 +202,9 @@ export function unresolvedTokenDeleteRemedy(
 ): string {
   if (context?.supersededCopy === true) {
     return (
-      `put the provider's Lambda function or SNS topic ARN back as ServiceToken in this old copy's ` +
-      `entry under supersededResources in state.json and re-run to recover.`
+      `if state.json lists this old copy under supersededResources, put the provider's Lambda ` +
+      `function or SNS topic ARN back as ServiceToken there and re-run; otherwise tear down by hand ` +
+      `what the handler manages.`
     );
   }
   return context?.stackDestroy === true

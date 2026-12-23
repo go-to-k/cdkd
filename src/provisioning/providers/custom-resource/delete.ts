@@ -6,7 +6,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { DeleteContext } from '../../region-check.js';
-import { stateOrphanRecordRemedy } from '../../state-orphan-remedy.js';
+import { stateOrphanRecordRemedy, recordNamesAnother } from '../../state-orphan-remedy.js';
 import type { ResourceDeleteResult } from '../../../types/resource.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { getCurrentResourceSecrets } from '../../../deployment/resource-secrets-scope.js';
@@ -56,8 +56,11 @@ export async function deleteImpl(
     this.logger.warn(
       `No properties available for custom resource ${logicalId}, skipping deletion — the ` +
         `handler is never invoked, so anything this custom resource manages is LEFT IN ` +
-        `PLACE. Restore the record's properties in state.json and re-run, or tear the ` +
-        `resource down by hand. ${DEPLOY_SKIP_CAVEAT}`
+        `PLACE. ` +
+        (recordNamesAnother(context)
+          ? CR_SUPERSEDED_COPY_REMEDY
+          : `Restore the record's properties in state.json and re-run, or tear the ` +
+            `resource down by hand. ${DEPLOY_SKIP_CAVEAT}`)
     );
     return { outcome: 'skipped', reason: CR_NO_PROPERTIES_SKIP_REASON };
   }
@@ -68,8 +71,11 @@ export async function deleteImpl(
     this.logger.warn(
       `No ServiceToken found for custom resource ${logicalId}, skipping deletion — there is ` +
         `no handler to send the Delete request to, so anything this custom resource manages ` +
-        `is LEFT IN PLACE. Restore ServiceToken in state.json and re-run, or tear the ` +
-        `resource down by hand. ${DEPLOY_SKIP_CAVEAT}`
+        `is LEFT IN PLACE. ` +
+        (recordNamesAnother(context)
+          ? CR_SUPERSEDED_COPY_REMEDY
+          : `Restore ServiceToken in state.json and re-run, or tear the ` +
+            `resource down by hand. ${DEPLOY_SKIP_CAVEAT}`)
     );
     return { outcome: 'skipped', reason: CR_NO_SERVICE_TOKEN_SKIP_REASON };
   }
@@ -142,9 +148,12 @@ export async function deleteImpl(
         `'***' redaction mask, which no NoEcho coordinate of the record names, so cdkd cannot ` +
         `re-resolve it and its handler would receive the mask in ResourceProperties; skipping ` +
         `deletion — the handler is not invoked, so anything this custom resource manages is ` +
-        safeMsg`LEFT IN PLACE. For a record 'cdkd import' or 'cdkd scrub' wrote, a ${proseQuoted(cdkdRemedy('cdkd deploy'))} of the ` +
-        safeMsg`app first records which positions hold a NoEcho value, after which ${proseQuoted(cdkdRemedy('cdkd destroy'))} ` +
-        `sends the delete. ` +
+        `LEFT IN PLACE. ` +
+        (recordNamesAnother(context)
+          ? ''
+          : safeMsg`For a record 'cdkd import' or 'cdkd scrub' wrote, a ${proseQuoted(cdkdRemedy('cdkd deploy'))} of the ` +
+            safeMsg`app first records which positions hold a NoEcho value, after which ${proseQuoted(cdkdRemedy('cdkd destroy'))} ` +
+            `sends the delete. `) +
         safeMsg`${noEchoPropertiesRemedy(context, logicalId)}`
     );
     return {
