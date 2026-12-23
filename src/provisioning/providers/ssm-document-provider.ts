@@ -105,16 +105,21 @@ function holdsVersionChanges(
   );
 }
 
-function holdsSentContent(live: DocumentDescription, input: UpdateDocumentCommandInput): boolean {
+/** Undefined when AWS gives no SHA-256: an old document can have a Sha1 hash. */
+function holdsSentContent(
+  live: DocumentDescription,
+  input: UpdateDocumentCommandInput
+): boolean | undefined {
+  if (live.Hash === undefined || (live.HashType ?? 'Sha256') !== 'Sha256') return undefined;
   const hash = createHash('sha256')
     .update(input.Content ?? '')
     .digest('hex');
-  return (live.HashType === undefined || live.HashType === 'Sha256') && live.Hash === hash;
+  return live.Hash === hash;
 }
 
 function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommandInput): boolean {
   return (
-    holdsSentContent(latest, input) &&
+    holdsSentContent(latest, input) === true &&
     // An omitted TargetType keeps the previous one, so compare only a sent one.
     (input.TargetType === undefined || latest.TargetType === input.TargetType) &&
     (input.DocumentFormat === undefined ||
@@ -648,8 +653,9 @@ export class SSMDocumentProvider implements ResourceProvider {
 
   /**
    * DuplicateDocumentContent compares with $LATEST: if it is not the default, an earlier attempt
-   * failed to promote it, so take it up. 'unchanged': the default version has the sent content and
-   * every declared value, or only a removal is missing, which CloudFormation completes with the values kept
+   * failed to promote it, so take it up. 'unchanged': the default version has the sent content, as
+   * far as its hash tells, and every declared value, or only a removal is missing, which
+   * CloudFormation completes with the values kept
    * (cfn-verdict: ssm-document-new-version-removal).
    */
   private async sendNewVersion(
@@ -674,7 +680,8 @@ export class SSMDocumentProvider implements ResourceProvider {
       }
       if (latest?.DocumentVersion === undefined) throw error;
       if (latest.DocumentVersion === latest.DefaultVersion) {
-        if (holdsSentContent(latest, input) && defaultIsEnough(latest)) return 'unchanged';
+        if (holdsSentContent(latest, input) !== false && defaultIsEnough(latest))
+          return 'unchanged';
         throw error;
       }
       if (!isSentVersion(latest, input)) throw error;

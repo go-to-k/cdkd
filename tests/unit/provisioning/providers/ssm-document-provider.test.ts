@@ -527,6 +527,15 @@ describe('SSMDocumentProvider', () => {
         for (const key of keys) expect(said).toContain(key);
       });
 
+      it.each([
+        ['a legacy Sha1 hash', { HashType: 'Sha1', Hash: 'a'.repeat(40) }],
+        ['no hash', { HashType: undefined, Hash: undefined }],
+      ])('completes the removal when AWS gives %s', async (_label, hash) => {
+        refuse({ ...live, ...hash });
+        const result = await provider.update('Doc', 'my-doc', TYPE, without('VersionName'), all);
+        expect(result).toEqual({ physicalId: 'my-doc', wasReplaced: false });
+      });
+
       it('takes the new version when AWS makes one', async () => {
         mockSend.mockResolvedValueOnce({
           DocumentDescription: { Status: 'Active', DocumentVersion: '2', DefaultVersion: '1' },
