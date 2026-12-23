@@ -27,7 +27,11 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { withDeferredReadinessScope } from '../../../src/provisioning/deferred-readiness.js';
-import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
+import {
+  isRefusedBeforeApplying,
+  priorAttemptLookup,
+  withPriorAttempts,
+} from '../../../src/deployment/prior-attempt-scope.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 
 const DATASTORE = 'AWS::HealthLake::FHIRDatastore';
@@ -169,6 +173,30 @@ describe('a type AWS creates at most once per minute (#9027)', () => {
     expect(isRefusedBeforeApplying(reason, 'B')).toBe(true);
     expect(sentAt['B']).toBeUndefined();
     expect(sentAt['C']! - sentAt['A']!).toBeLessThanOrEqual(66_000);
+  });
+
+  it('a stop during the last second of the wait still keeps the create from being sent', async () => {
+    let stopped: 'sibling-failure' | undefined;
+    const work = [create('A'), scoped(() => stopped, 'B', () => create('B'))];
+    await vi.advanceTimersByTimeAsync(64_500);
+    stopped = 'sibling-failure';
+    const results = await run(work);
+    expect(results[1]!.status).toBe('rejected');
+    expect(sentAt['B']).toBeUndefined();
+  });
+
+  it('a create stopped after an attempt that may have landed is not called unsent', async () => {
+    accepted.set(mocks.region, Date.now());
+    const [result] = await run([
+      withPriorAttempts(priorAttemptLookup('A', async () => []), async () => {
+        await expect(create('A')).rejects.toThrow();
+        return scoped(() => 'sibling-failure', 'A', () => create('A'));
+      }),
+    ]);
+    const { reason } = result as PromiseRejectedResult;
+    expect(String(reason)).toContain('Waiting to create A');
+    expect(isRefusedBeforeApplying(reason, 'A')).toBe(false);
+    expect(commands('CreateResourceCommand')).toHaveLength(1);
   });
 
   it('a create whose call never answers does not hold the next one', async () => {

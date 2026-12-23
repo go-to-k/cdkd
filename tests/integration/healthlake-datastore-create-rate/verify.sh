@@ -43,7 +43,7 @@ echo "==> Installing fixture deps"
 [ -d node_modules ] || npm install
 
 list_datastores() { # usage: list_datastores <JMESPath over DatastorePropertiesList[]>
-  aws healthlake list-fhir-datastores --region "${REGION}" --query "$1" --output text
+  aws healthlake list-fhir-datastores --max-results 500 --region "${REGION}" --query "$1" --output text
 }
 
 # Before the trap: a cleanup must not destroy a stack or a datastore another run left.
@@ -55,10 +55,12 @@ LEFT="$(list_datastores "DatastorePropertiesList[?DatastoreStatus!='DELETED' && 
 MINE="DatastorePropertiesList[?DatastoreStatus!='DELETED' && starts_with(DatastoreName || '', '${CDKD_TEST_PREFIX}-')]"
 
 delete_datastores() { # AWS accepts one delete per minute, and none while a datastore is still creating.
-  local ids id
+  local ids id empty=0
   for _ in $(seq 1 60); do
     if ids="$(list_datastores "${MINE}.DatastoreId")"; then
-      [ -n "${ids}" ] || return 0
+      # Twice in a row: a create just sent may not be listed yet.
+      if [ -n "${ids}" ]; then empty=0; else empty=$((empty + 1)); fi
+      [ "${empty}" -lt 2 ] || return 0
       for id in ${ids}; do
         aws healthlake delete-fhir-datastore --datastore-id "${id}" --region "${REGION}" >/dev/null 2>&1
       done
