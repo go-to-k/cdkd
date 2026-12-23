@@ -364,21 +364,22 @@ import-attribute-readback-final	2026-11-29T11:13:50Z	PASS	233	verify.sh	rc ok, o
 import-attribute-readback-misc	2026-11-29T11:08:53Z	PASS	258	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attribute-readback-network	2026-11-29T10:50:28Z	PASS	302	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attributes	2026-12-16T20:41:31Z	PASS	75	verify.sh	rc ok, orph clean; Phase 6b ok (#8468, PR #8478)
-import-auto-mode	2026-12-02T09:42:44Z	PASS	101	verify.sh	phase 4d undeclared-property import refusal, state ETag unchanged; destroy 0 errors, orph clean; at 12bd38e23 (#7593)
+import-auto-mode	2026-12-23T16:48:52Z	PASS	115	verify.sh	rc ok, orph clean, #9034 #9045
 import-deployed-parameter-secret	2026-11-29T10:47:35Z	PASS	358	verify.sh	rc ok, orph clean; #7208 full sweep
 import-heal-prefix-record	2026-11-29T11:41:36Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-appsync	2026-11-29T12:33:36Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
-import-migrate-cfn-drift	2026-12-22T22:16:49Z	PASS	283	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
+import-migrate-cfn-drift	2026-12-23T16:42:39Z	PASS	290	verify.sh	rc ok, orph clean, #9034 #9045
 import-migrate-custom-resource-stackid	2026-12-01T06:52:22Z	PASS	200	verify.sh	#7478 PR #7485 at 2b7a87916 (adds the plain-import arm); own state bucket; rc ok, orph clean
 import-migrate-pending-change	2026-12-15T22:15:58Z	PASS	160	verify.sh	rc ok, orph clean; role and policy identity preserved
-import-migrate-removed-resource	2026-12-01T04:48:23Z	PASS	241	verify.sh	#7449 PR #7454 at 7b5a21571; own state bucket; rc ok, orph clean
+import-migrate-removed-resource	2026-12-23T16:46:56Z	PASS	251	verify.sh	rc ok, orph clean, #9034 #9045
 import-migrate-vpc	2026-12-15T12:23:26Z	PASS	381	verify.sh	6b2c478c4 rc ok, orph clean (rerun alone; first run lost a Vite build lock)
-import-nested-stack	2026-12-22T22:14:10Z	PASS	168	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
+import-nested-stack	2026-12-23T16:35:12Z	PASS	181	verify.sh	rc ok, orph clean, #9034 #9045
 import-noecho-parameter	2026-12-20T15:33:07Z	PASS	145	verify.sh	3 deleted, orph clean
-import-pending-change	2026-12-22T11:12:32Z	PASS	80	verify.sh	rc ok, orph clean
+import-pending-change	2026-12-23T16:32:14Z	PASS	80	verify.sh	rc ok, orph clean, #9034 #9045
 import-reimport-masked-attrs	2026-11-29T11:40:02Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
-import-retain-destroy	2026-11-29T12:30:19Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
+import-retain-destroy	2026-12-23T16:37:50Z	PASS	155	verify.sh	rc ok, orph clean, #9034 #9045
+import-rule-event-bus	2026-12-23T16:48:03Z	PASS	65	verify.sh	rc ok, orph clean, #9034 #9045
 import-secret-observed	2026-12-22T22:16:36Z	PASS	146	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 import-value-strong-ref	2026-12-23T00:54:13Z	PASS	246	verify.sh	PR 8956 at 3f948819a, us-east-1; rc ok, orph clean
 importvalue-chain	2026-11-29T12:26:40Z	PASS	107	verify.sh	rc ok, orph clean; #7208 full sweep
