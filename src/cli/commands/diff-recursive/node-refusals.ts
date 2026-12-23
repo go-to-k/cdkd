@@ -85,7 +85,7 @@ export async function previewNodeRefusals(args: {
     ComputeStackDiffOptions,
     'createRouteOf' | 'preflight' | 'ssmNameHeal' | 'updatePolicy'
   >;
-}): Promise<{ blocking: string[]; warnings: string[] }> {
+}): Promise<{ blocking: string[]; warnings: string[]; notes: string[] }> {
   const { changes, stateResources, maskForLog, scope, options } = args;
   const plan = previewTypeAndServiceTokenRefusals(
     changes,
@@ -103,8 +103,9 @@ export async function previewNodeRefusals(args: {
   );
   const blocking = [...plan.blocking, ...updatePolicy.blocking];
   const warnings = [...plan.warnings, ...updatePolicy.warnings];
+  const notes = plan.notes ?? [];
   if (options.preflight === undefined || !deployRunsPreflight(options)) {
-    return { blocking, warnings };
+    return { blocking, warnings, notes };
   }
   const { registry, inStackRegion = (run) => run() } = options.preflight;
   const preflight = await inStackRegion(() =>
@@ -123,6 +124,7 @@ export async function previewNodeRefusals(args: {
   return {
     blocking: [...blocking, ...gated.blocking],
     warnings: [...warnings, ...gated.warnings, ...preflight.warnings, ...cycle.warnings],
+    notes,
   };
 }
 

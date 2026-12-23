@@ -307,7 +307,12 @@ export function previewTypeAndServiceTokenRefusals(
   maskForLog: MaskerFn,
   createRouteOf?: CreateRouteOf,
   scope?: ConditionScope
-): { blocking: string[]; warnings: string[] } {
+): {
+  blocking: string[];
+  warnings: string[];
+  /** The `warnings` about an update that a deploy makes without refusing it. */
+  notes?: string[];
+} {
   const refused: Array<readonly [string, string]> = findNestedStackTypeChanges({
     changes,
     stateResources,
@@ -368,6 +373,7 @@ export function previewTypeAndServiceTokenRefusals(
       ...warnings,
       ...resentWarnings,
     ],
+    ...(resentWarnings.length > 0 && { notes: resentWarnings }),
   };
 }
 

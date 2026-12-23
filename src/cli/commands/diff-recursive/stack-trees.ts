@@ -56,6 +56,7 @@ export interface StackTreeReader {
   /** Read the trees in this order: a consumer previews what its producers' deploys change. */
   ordered: StackInfo[];
   shownName: (stack: StackInfo) => string;
+  regionOf: (stack: StackInfo) => Promise<string>;
   read: (stack: StackInfo) => Promise<{ tree: DiffTreeNode; env: string }>;
   destroy: () => void;
 }
@@ -296,6 +297,7 @@ export function createStackTreeReader(args: {
   return {
     ordered,
     shownName: shownNameOf,
+    regionOf: (stack) => regionForStack(stack.stackName, stack.region),
     read,
     destroy: () => {
       for (const { clients } of stackRegionScopes.values()) clients.destroy();

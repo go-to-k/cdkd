@@ -109,7 +109,7 @@ describe('a refusal only a flag lifts, judged without flags', () => {
         SecretTable: { Type: TABLE, Properties: { ...table('b'), TableName: 'ab\ncd' } },
         Reader: {
           Type: 'Custom::Probe',
-          Properties: { ServiceToken: 't', 'x-ab\ncd': '{{resolve:secretsmanager:s}}' },
+          Properties: { ServiceToken: 't', Password: '{{resolve:secretsmanager:s}}' },
         },
       });
     const { blocking } = await withPrintingSecrets(new Map([['ab\ncd', '***']]), run);

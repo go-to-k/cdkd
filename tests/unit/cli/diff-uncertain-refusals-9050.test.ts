@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
 import { deployRefusalWarnings } from '../../../src/cli/commands/diff-recursive/refusals.js';
 import type { RedactedAttributeRead } from '../../../src/deployment/intrinsic-resolver/context/refusals.js';
@@ -79,6 +80,17 @@ const tableCase = (extra: object, properties: object): Case => ({
   state: { T: record(TABLE) },
 });
 
+const twoKeys = (): Case => {
+  const input = tableCase({}, { TableName: 'b', KeySchema: ON_GATE });
+  return { ...input, changes: [change('T', TABLE, ['TableName', 'KeySchema'])] };
+};
+const chained = (): Case => {
+  const input = tableCase({}, { TableName: { Ref: 'Reader' } });
+  const Reader = { Type: 'AWS::SQS::Queue', Properties: { QueueName: { Ref: 'Conditional' } } };
+  const Conditional = { Type: 'AWS::SQS::Queue', Properties: { QueueName: ON_GATE } };
+  return { ...input, resources: { ...input.resources, Reader, Conditional } };
+};
+
 const SUBNET = 'AWS::EC2::Subnet';
 const subnetCase = (value: unknown): Case => ({
   resources: { S: { Type: SUBNET, Properties: { OutpostArn: value } } },
@@ -156,6 +168,8 @@ describe('which refusals a deploy without flags is certain to make', () => {
       tableCase({}, { TableName: 'b', Tags: [{ Key: 'k', Value: ON_GATE }] }),
       'certain',
     ],
+    ['one with a second key on the condition', twoKeys(), 'certain'],
+    ['one whose key reads the condition through two resources', chained(), 'uncertain'],
     ['an unwritten create-only key', subnetCase('arn'), 'certain'],
     ['one read from the condition', subnetCase(ON_GATE), 'uncertain'],
     ['one of a child whose parent stays', subscriptionCase([]), 'certain'],
@@ -178,5 +192,28 @@ describe('which refusals a deploy without flags is certain to make', () => {
     ],
   ])('%s: %#', async (_what, input, expected) => {
     expect(await judge(input)).toBe(expected);
+  });
+});
+
+describe('the warnings of the deploy checks', () => {
+  // `cdkd validate --strict` fails only on a warning logged through `warnOfRefusal`.
+  it('logs each one as a possible refusal, but for the notes listed here', () => {
+    const dir = new URL('../../../src/cli/commands/diff-recursive/', import.meta.url);
+    const notes = Object.fromEntries(
+      readdirSync(dir)
+        .map((file) => [
+          file,
+          [...readFileSync(new URL(file, dir), 'utf8').matchAll(/logger\.warn\(/g)].length,
+        ])
+        .filter(([, count]) => count !== 0)
+    );
+    expect(notes).toEqual({
+      'allow-change.ts': 2,
+      'build-tree.ts': 1,
+      'compute-stack-diff.ts': 1,
+      'load-state.ts': 1,
+      'outputs-failure.ts': 2,
+      'parameters-conditions.ts': 1,
+    });
   });
 });

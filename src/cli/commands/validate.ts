@@ -22,7 +22,6 @@ import {
   exportInferredRegionForSdk,
   foldRegionOption,
   legacyStateBucketFallbackRegion,
-  regionNeedsReconciliation,
   resolveEffectiveRegion,
   type EffectiveRegion,
 } from '../region-options.js';
@@ -139,10 +138,6 @@ async function runValidate(
   if (stacks.length === 0) throw new Error(renderNoStackMatch(stackPatterns, allStacks));
 
   logger.info(safeMsg`Validating ${stacks.length} of ${allStacks.length} stack(s)...`);
-  const deployed = withDependencyStacks(stacks, allStacks);
-  const deployedNames = new Set(deployed.map(({ stackName }) => stackName));
-  const sharesName = (stack: StackInfo): boolean =>
-    !deployed.includes(stack) && deployedNames.has(stack.stackName) && stack.region !== undefined;
   const sections: Array<[title: string, findings: Finding[]]> = [
     ['Validation plugins', pluginFindings(result.assemblyDir, stacks, allStacks, staleReport)],
     ['Construct annotations', annotationFindings(stacks)],
@@ -150,15 +145,6 @@ async function runValidate(
       'Deploy checks',
       [
         ...refusalFindings(() => refuseFailedLookups(stacks, allStacks, result.failedLookups)),
-        ...refusalFindings(() =>
-          refuseStackNameRegionCollisions(
-            deployed.concat(allStacks.filter(sharesName)),
-            (stack) =>
-              stack.region ??
-              (regionNeedsReconciliation(effectiveRegion) ? undefined : effectiveRegion.region),
-            new Set(deployed)
-          )
-        ),
         ...(await deployCheckFindings(stacks, allStacks, options, effectiveRegion)),
       ],
     ],
@@ -215,13 +201,45 @@ function refusalFindings(check: () => void, subject?: string): Finding[] {
   }
 }
 
+/** The two passes of `cdkd deploy`: on the declared regions, then on the resolved ones. */
+function nameCollisionFindings(
+  stacks: readonly StackInfo[],
+  allStacks: readonly StackInfo[]
+): {
+  findings: Finding[];
+  resolved: (regionOf: (stack: StackInfo) => Promise<string>) => Promise<Finding[]>;
+} {
+  const deployed = new Set(withDependencyStacks(stacks, allStacks));
+  const names = new Set([...deployed].map(({ stackName }) => stackName));
+  const candidates = allStacks.filter(
+    (stack) => deployed.has(stack) || (names.has(stack.stackName) && stack.region !== undefined)
+  );
+  const check = (regionOf: (stack: StackInfo) => string | undefined): Finding[] =>
+    refusalFindings(() => refuseStackNameRegionCollisions(candidates, regionOf, deployed));
+  const findings = check((stack) => stack.region);
+  return {
+    findings,
+    resolved: async (regionOf) => {
+      const shared = candidates.filter(
+        ({ stackName }, i) => candidates.findIndex((s) => s.stackName === stackName) !== i
+      );
+      if (findings.length > 0 || shared.length === 0) return [];
+      const regions = new Map(
+        await Promise.all(candidates.map(async (s) => [s, await regionOf(s)] as const))
+      );
+      return check((stack) => regions.get(stack));
+    },
+  };
+}
+
 async function deployCheckFindings(
   stacks: StackInfo[],
   allStacks: StackInfo[],
   options: ValidateCommandOptions,
   effectiveRegion: EffectiveRegion
 ): Promise<Finding[]> {
-  const findings: Finding[] = [];
+  const collisions = nameCollisionFindings(stacks, allStacks);
+  const findings: Finding[] = [...collisions.findings];
   let checking: { subject: string; stackName: string } | undefined;
   const collect = ({ message, refusalOf }: CollectedWarning): void => {
     const nested = refusalOf !== undefined && refusalOf !== checking?.stackName;
@@ -254,10 +272,18 @@ async function deployCheckFindings(
   }
   if (checkable.size === 0) return findings;
   await withWarningSink(collect, () =>
-    checkStacks(stacks, allStacks, options, effectiveRegion, findings, (subject, stack) => {
-      checking = { subject, stackName: stack.stackName };
-      return checkable.has(stack);
-    })
+    checkStacks(
+      stacks,
+      allStacks,
+      options,
+      effectiveRegion,
+      findings,
+      (subject, stack) => {
+        checking = { subject, stackName: stack.stackName };
+        return checkable.has(stack);
+      },
+      collisions.resolved
+    )
   );
   return findings;
 }
@@ -268,7 +294,8 @@ async function checkStacks(
   options: ValidateCommandOptions,
   effectiveRegion: EffectiveRegion,
   findings: Finding[],
-  checksStack: (subject: string, stack: StackInfo) => boolean
+  checksStack: (subject: string, stack: StackInfo) => boolean,
+  collisions: ReturnType<typeof nameCollisionFindings>['resolved']
 ): Promise<void> {
   const logger = getLogger();
   const providerClasses = await loadProviderClasses();
@@ -297,6 +324,7 @@ async function checkStacks(
       announce: false,
       withoutFlags: true,
     });
+    findings.push(...(await collisions(reader.regionOf)));
     for (const stack of reader.ordered) {
       const subject = reader.shownName(stack);
       if (!checksStack(subject, stack)) continue;

@@ -522,7 +522,8 @@ export async function computeStackDiff(
   const binding = underNodeCondition(bindingRefusals, options.preflight);
   blocking = [...binding.blocking, ...blocking, ...refused.blocking];
   for (const warning of [...binding.warnings, ...refused.warnings]) {
-    warnOfRefusal(logger, stackName, printing.mask(warning));
+    if (refused.notes.includes(warning)) logger.warn(printing.mask(warning));
+    else warnOfRefusal(logger, stackName, printing.mask(warning));
   }
 
   const flagRefusalsBlock =

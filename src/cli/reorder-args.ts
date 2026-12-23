@@ -98,13 +98,30 @@ export const VALUE_OPTIONS = new Set([
   '-t',
 ]);
 
+/** Options whose value may be left out, and the commands that take them. */
+export const OPTIONAL_VALUE_OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['--assume-role', ['local']],
+  ['--assume-task-role', ['local']],
+  ['--from-cfn-stack', ['local']],
+  ['--migrate-from-cloudformation', ['import']],
+]);
+
 /** Commander reads a global option only after the subcommand. */
 export function reorderArgs(argv: string[], subcommands: ReadonlySet<string>): string[] {
   const prefix = argv.slice(0, 2);
   const userArgs = argv.slice(2);
 
+  const isOptionalValue = (i: number): boolean => {
+    const owners = OPTIONAL_VALUE_OPTIONS.get(userArgs[i - 1] ?? '');
+    return (
+      owners !== undefined &&
+      !owners.includes(userArgs[i]!) &&
+      userArgs.slice(i + 1).some((arg) => owners.includes(arg))
+    );
+  };
   const cmdIndex = userArgs.findIndex(
-    (arg, i) => subcommands.has(arg) && !VALUE_OPTIONS.has(userArgs[i - 1] ?? '')
+    (arg, i) =>
+      subcommands.has(arg) && !VALUE_OPTIONS.has(userArgs[i - 1] ?? '') && !isOptionalValue(i)
   );
   if (cmdIndex <= 0) return argv;
 

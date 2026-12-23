@@ -77,6 +77,7 @@ describe('readPluginFindings', () => {
     ['its Stage', 'S', 'error'],
     ['a construct outside every stack', 'Loose', 'error'],
     ['another Stage', 'T', 'warning'],
+    ['a construct beside the selected stack', 'S/Helper', 'error'],
     ['a construct beside the stacks of another Stage', 'T/Helper', 'warning'],
   ])('judges an error on %s', (_what, path, level) => {
     write(plugin('failure', [violation('error', path)]));
@@ -123,11 +124,11 @@ describe('readPluginFindings', () => {
   });
 
   it('counts an unselected stack holding a selected nested Stage as another stack', () => {
-    write(plugin('failure', [violation('error', 'Pipeline'), violation('error', 'Pipeline/Prod')]));
+    write(plugin('failure', [violation('error', 'Pipeline'), violation('error', 'Pipeline/Prod/Helper')]));
     const all = [stack('Pipeline'), stack('Pipeline/Prod/Api')];
     const found = readPluginFindings(dir, [all[1]!], all);
     expect(found.map(({ level, constructs }) => [level, ...constructs])).toEqual([
-      ['error', 'Pipeline/Prod'],
+      ['error', 'Pipeline/Prod/Helper'],
       ['warning'],
     ]);
   });

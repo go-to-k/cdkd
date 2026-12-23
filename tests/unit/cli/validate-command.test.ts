@@ -323,6 +323,16 @@ describe('cdkd validate', () => {
     expect(said).toContain('share the physical stack name');
   });
 
+  it('reports a shared name once the region of an env-agnostic stack is known', async () => {
+    app(
+      stack('A', { Q: QUEUE }, { displayName: 'S1/A', region: undefined }),
+      stack('A', { Q: QUEUE }, { displayName: 'S2/A', region: 'us-west-2' })
+    );
+    expect((await run('--region', 'us-west-2')).said).toContain('share the physical stack name');
+    logged.lines = [];
+    expect((await run('--region', 'us-east-1')).said).not.toContain('share the physical');
+  });
+
   it('shows a warning about the preview itself as a note', async () => {
     app(stack('A', { Q: QUEUE }));
     resolveBucket.mockImplementation(async () => {

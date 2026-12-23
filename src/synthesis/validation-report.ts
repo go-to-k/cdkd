@@ -86,12 +86,15 @@ function concernsSelection(
   selected: readonly string[],
   all: readonly string[]
 ): boolean {
-  if (!all.includes(path) && selected.some((id) => isUnder(id, path))) return true;
-  const owner = all.filter((id) => isUnder(path, id)).sort((a, b) => b.length - a.length)[0];
-  if (owner !== undefined) return selected.includes(owner);
-  const inStageOf = (id: string): boolean =>
-    id.includes('/') && isUnder(path, id.slice(0, id.lastIndexOf('/')));
-  return selected.some(inStageOf) || !all.some((id) => inStageOf(id) || isUnder(id, path));
+  const stages = all.flatMap((id) => {
+    const parts = id.split('/');
+    return parts.slice(1).map((_, i) => parts.slice(0, i + 1).join('/'));
+  });
+  const owner = [...all, ...stages]
+    .filter((id) => isUnder(path, id))
+    .sort((a, b) => b.length - a.length)[0];
+  if (owner === undefined || selected.includes(owner)) return true;
+  return !all.includes(owner) && selected.some((id) => isUnder(id, owner));
 }
 
 function findingsOf(
