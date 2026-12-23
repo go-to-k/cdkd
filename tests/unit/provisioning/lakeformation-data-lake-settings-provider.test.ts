@@ -1698,6 +1698,36 @@ describe('a rollback beside a sibling that declares the value of now', () => {
     }
   );
 
+  it('names a boolean it leaves for a sibling, which a delete of that sibling does not restore', async () => {
+    live = { ...live, [FULL]: true };
+    const one = recordOf({}, { physicalId: `${ACCOUNT}|main` });
+    const two = await updated(one, { [FULL]: false });
+    const fresh = recordOf({ [FULL]: false }, { physicalId: `${ACCOUNT}|main` });
+    mockWarn.mockReset();
+    await withStackRecords(replayStackRecordsView({ S: two, New: fresh }), () => rolledBack(two, one));
+    expect(live).toMatchObject({ [FULL]: false });
+    expect(warned()).toContain(`the rollback left ${FULL} as the reverted deploy set it`);
+  });
+
+  it('restores a boolean the restored template declares, whatever a sibling declares', async () => {
+    live = { ...live, [FULL]: true };
+    const one = recordOf({ [FULL]: true }, { physicalId: `${ACCOUNT}|main` });
+    const two = await updated(one, { [FULL]: false });
+    const keep = recordOf({ [FULL]: false }, { physicalId: `${ACCOUNT}|main` });
+    await withStackRecords(replayStackRecordsView({ S: two, Keep: keep }), () => rolledBack(two, one));
+    expect(live).toMatchObject({ [FULL]: true });
+  });
+
+  it('an ordinary update hands no name of an earlier deploy to a sibling', async () => {
+    live = { ...live, [FULL]: true };
+    const one = await created({ [FULL]: false });
+    const records = { S: one, T: recordOf({ [FULL]: false }, { physicalId: `${ACCOUNT}|main` }) };
+    mockWarn.mockReset();
+    await withStackRecords(replayStackRecordsView(records), () => updated(one, {}));
+    expect(records.T.attributes?.[LAST_WRITE_KEY]).toBeUndefined();
+    expect(warned()).not.toContain('the rollback left');
+  });
+
   it('restores a Parameter that a resource created in the reverted deploy declares too', async () => {
     const one = await created({ Parameters: { V: '4' } });
     const two = await updated(one, { Parameters: { V: '5' } });

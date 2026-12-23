@@ -638,8 +638,9 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     const replay = context?.replayingState === true;
     const rollback = replay && context.desiredFromAwsReadback !== true;
     // A failed update recorded nothing: the recorded write is an older deploy's.
-    const reverted = context?.previousIsAttempted ? undefined : recorded?.last;
-    let restorable = reverted?.changed ?? {};
+    const reverted = rollback && !context?.previousIsAttempted ? recorded?.last : undefined;
+    const changed = reverted?.changed ?? {};
+    let restorable = changed;
     let dead: AddedSettings = {};
     let claim:
       | {
@@ -697,21 +698,16 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         target
       );
       const { owned, takeBack, shares } = claim!;
-      const left = booleansLeft(
-        last,
-        properties,
-        previousProperties,
-        reverted?.changed ?? {},
-        target
-      );
+      const left = booleansLeft(last, properties, previousProperties, changed, target);
+      this.warnLeftForSibling(logicalId, left);
       handOver([...stillIn(last, shares), ...left], logicalId);
       // What is gone or off by now belongs to whoever brings it back, and a boolean a rollback
       // turned on again belongs to whoever had it on before.
       const kept = withoutRemoved(owned, removalOf(unionAdded(takeBack, dead)));
-      const claimed = rollback ? withoutForeign(added, reverted?.changed ?? {}) : added;
+      const claimed = rollback ? withoutForeign(added, changed) : added;
       const all = presentIn(last, unionAdded(kept, claimed));
       const unrestored = rollback
-        ? unrestoredParameters(last, properties, previousProperties, reverted?.changed ?? {})
+        ? unrestoredParameters(last, properties, previousProperties, changed)
         : [];
       if (rollback) {
         this.warnNotPutBack(logicalId, properties, last, mask);
@@ -769,6 +765,14 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       mask(
         safeMsg`Data lake settings ${logicalId}: the Region's settings differ from the restored template: ${parts}. The rollback left it, because the reverted deploy did not cause it or another resource of this stack declares it. ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} applies the template.`
       )
+    );
+  }
+
+  private warnLeftForSibling(logicalId: string, left: readonly HolderShare[]): void {
+    const names = [...new Set(left.flatMap(({ changed }) => Object.keys(changed ?? {})))];
+    if (names.length === 0) return;
+    this.logger.warn(
+      safeMsg`Data lake settings ${logicalId}: the rollback left ${names.join(', ')} as the reverted deploy set it, because another resource of this stack declares it. If that resource is rolled back too, check the value.`
     );
   }
 
