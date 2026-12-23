@@ -476,8 +476,19 @@ export async function forceDeleteGroup(
   } catch (refusal) {
     if (!isRetentionTriggerRefusal(refusal)) throw refusal;
   }
-  const current = await provider.describeGroup(groupName);
-  if (current) options.assertOwned?.(current);
+  const triggerOf = (group: AutoScalingGroup): string | undefined =>
+    group.InstanceLifecyclePolicy?.RetentionTriggers?.TerminateHookAbandon;
+  if (options.assertOwned) {
+    const current = await provider.describeGroup(groupName);
+    if (!current) return;
+    options.assertOwned(current);
+    if (triggerOf(current) === 'terminate') {
+      // Changed outside cdkd since the refusal, so it is not cdkd's to put back.
+      throwIfDeadlineExpired();
+      await forceDelete();
+      return;
+    }
+  }
   throwIfDeadlineExpired();
   try {
     await setTrigger('terminate');
@@ -490,10 +501,11 @@ export async function forceDeleteGroup(
         const live = await provider.describeGroup(groupName);
         if (live && !live.Status) {
           options.assertOwned(live);
-          const trigger = live.InstanceLifecyclePolicy?.RetentionTriggers?.TerminateHookAbandon;
-          if (trigger === 'terminate') await setTrigger('retain');
+          if (triggerOf(live) === 'terminate') await setTrigger('retain');
         }
       } catch (restoreError) {
+        // Another group holds the name: there is nothing of ours to put back.
+        if (restoreError instanceof ScaleInRefusal) throw error;
         provider.logger.warn(
           options.mask(
             `The delete of AutoScalingGroup ${logicalId} failed after cdkd set its TerminateHookAbandon retention trigger to terminate, and setting it back to retain failed: ${describeAwsFailure(restoreError).summary}. Set it back (UpdateAutoScalingGroup) if the group is to keep running.`

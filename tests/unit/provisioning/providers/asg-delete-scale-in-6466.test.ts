@@ -108,6 +108,7 @@ interface Group {
   DesiredCapacity: number;
   Instances: Inst[];
   WarmPoolConfiguration?: { Status?: string };
+  Status?: string;
 }
 
 /**
@@ -782,11 +783,45 @@ describe('ASG delete of a group with running instances (#6466)', () => {
       expect(forceDeletes()).toHaveLength(1);
     });
 
+    it('writes nothing when the group went after the refusal', async () => {
+      script({ group: RUNNING, deleteErrors: [retained()] });
+      const base = asgSend.getMockImplementation()!;
+      asgSend.mockImplementation((command: Cmd) =>
+        command.constructor.name === 'DescribeAutoScalingGroupsCommand'
+          ? Promise.resolve({ AutoScalingGroups: [] })
+          : base(command)
+      );
+      await run();
+      expect(policyWrites()).toEqual([]);
+      expect(forceDeletes()).toHaveLength(1);
+    });
+
+    it('keeps a trigger someone else set to terminate after the refusal', async () => {
+      script({
+        group: { ...RUNNING, ...policy('terminate') } as Group,
+        deleteErrors: [retained(), awsError('AccessDenied', 'no')],
+      });
+      await expect(run()).rejects.toThrow('Failed to delete AutoScalingGroup Asg');
+      expect(policyWrites()).toEqual([]);
+      expect(forceDeletes()).toHaveLength(2);
+    });
+
+    it('leaves the trigger alone when the failed delete had started', async () => {
+      script({
+        group: { ...RUNNING, Status: 'Delete in progress' },
+        deleteErrors: [retained(), awsError('TimeoutError', 'socket hang up')],
+      });
+      await expect(run()).rejects.toThrow('Failed to delete AutoScalingGroup Asg');
+      expect(policyWrites()).toEqual([policy('terminate')]);
+    });
+
     it('does not put the trigger back on a group that took the name', async () => {
+      childLogger.warn.mockReset();
       script({ group: RUNNING, deleteErrors: [retained(), awsError('AccessDenied', 'no')] });
       swapAfterDeletes(2);
       await expect(runRecorded()).rejects.toThrow('Failed to delete AutoScalingGroup Asg');
       expect(policyWrites()).toEqual([policy('terminate')]);
+      expect(childLogger.warn).not.toHaveBeenCalledWith(expect.stringContaining('Set it back'));
     });
 
     it.each([
