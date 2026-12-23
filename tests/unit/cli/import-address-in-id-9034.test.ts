@@ -100,7 +100,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     },
   },
   'AWS::S3::BucketPolicy': {
-    Bucket: { id: (b) => b, names: ['bucket-a', 'bucket-b'], spell: (b) => [b], parentId: (b) => b, silent: [] },
+    Bucket: { id: (b) => b, names: ['bucket-a', 'bucket-b'], spell: (b) => [b], parentId: (b) => b, silent: ['Stack-Policy-1ABC'] },
   },
   'AWS::SQS::QueuePolicy': {
     Queues: {

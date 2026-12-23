@@ -4,6 +4,7 @@ import {
 } from '../../../provisioning/providers/ecs/shared.js';
 import { graphQLSchemaApiId } from '../../../provisioning/providers/appsync/shared.js';
 import { parseRecordSetCompositeId } from '../../../provisioning/providers/route53/shared.js';
+import { isS3BucketName } from '../../../provisioning/s3-bucket-policy-helpers.js';
 import { isRedactedRecordedValue } from '../../../provisioning/redacted-delete-address.js';
 import { lambdaFunctionNameForMask } from '../../../utils/lambda-function-name.js';
 
@@ -123,7 +124,7 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
     {
       property: 'Bucket',
       parentType: 'AWS::S3::Bucket',
-      inId: (id) => id,
+      inId: (id) => (isS3BucketName(id) ? id : undefined),
       nameOf: (bucket) => bucket.split(':').at(-1),
     },
   ],
