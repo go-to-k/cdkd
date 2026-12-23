@@ -442,7 +442,7 @@ does not count against `--resource-timeout`.
 
 cdkd does not see creates of other processes. If one used the same minute, the
 create can fail with `InternalFailure`: check that it left no datastore behind,
-then deploy again after a minute. A create whose answer was lost is not sent again.
+then deploy again after a minute.
 
 ### `AWS::Lambda::NetworkConnector`
 

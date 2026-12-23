@@ -181,13 +181,8 @@ async function withCreateInterval<T>(
   try {
     return await create();
   } catch (error) {
-    const code = handlerVerdict(error, 'CREATE')?.ccErrorCode;
-    if (isAmbiguousOutcomeError(error)) {
-      getPriorAttempts(logicalId)?.notePossiblyLanded();
-      // The answer was lost: a second send could create a second one.
-      if (code === undefined && error instanceof Error) markNonRetryable(error);
-    }
-    if (code === 'InternalFailure') {
+    if (isAmbiguousOutcomeError(error)) getPriorAttempts(logicalId)?.notePossiblyLanded();
+    if (handlerVerdict(error, 'CREATE')?.ccErrorCode === 'InternalFailure') {
       deps.info(
         safeMsg`${logicalId}: AWS accepts one ${resourceType} create per minute per account and Region. A recent create, or another process, may have used it. Check that this create left none behind, then deploy again after a minute.`
       );
