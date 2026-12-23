@@ -77,6 +77,26 @@ export const RESOURCE_NAME_KEYS: Readonly<
 /** AWS accepts only a same-account, same-Region ARN for these types' names. */
 const LOCAL_ONLY_TYPES: ReadonlySet<string> = new Set(['AWS::KMS::Alias']);
 
+/**
+ * List-element members AWS fills in whose loss is a change, so a baseline that holds one keeps it
+ * compared. Add a row only from a measurement.
+ */
+export const FILLED_ON_READ: Readonly<
+  Record<string, readonly { readonly path: readonly string[]; readonly value: unknown }[]>
+> = {
+  'AWS::S3::Bucket': [
+    {
+      path: [
+        'BucketEncryption',
+        'ServerSideEncryptionConfiguration',
+        '*',
+        'BlockedEncryptionTypes',
+      ],
+      value: { EncryptionType: ['SSE-C'] },
+    },
+  ],
+};
+
 const USER_POOL = 'AWS::Cognito::UserPool';
 
 export function alignAwsSpellings(
@@ -98,6 +118,9 @@ export function alignAwsSpellings(
   }
   for (const path of EMPTY_OMITTED_PATHS[resourceType] ?? []) {
     out = withOmittedEmpty(baseline, out, path) as Record<string, unknown>;
+  }
+  for (const { path, value } of FILLED_ON_READ[resourceType] ?? []) {
+    out = withoutFilled(baseline, out, path, value) as Record<string, unknown>;
   }
   return resourceType === USER_POOL ? alignUserPoolSchema(baseline, out) : out;
 }
@@ -138,6 +161,8 @@ function sameResource(
   const readArn = parseArn(read);
   const arn = sentArn ?? readArn;
   if (arn === undefined || (sentArn !== undefined && readArn !== undefined)) return false;
+  // Every Region's replica of a multi-Region key has the same id.
+  if (ownArns === undefined && arn.resource.startsWith('key/mrk-')) return false;
   if (!arnNames(arn, sentArn === undefined ? sent : read, prefixes)) return false;
   return (
     ownArns === undefined ||
@@ -214,6 +239,30 @@ function withOmittedEmpty(baseline: unknown, aws: unknown, path: readonly string
     : aws;
 }
 
+function withoutFilled(
+  baseline: unknown,
+  aws: unknown,
+  path: readonly string[],
+  value: unknown
+): unknown {
+  const [segment, ...rest] = path;
+  if (segment === undefined) return aws;
+  if (segment === '*') {
+    if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
+    return mapChanged(aws, (item, i) => withoutFilled(baseline[i], item, rest, value));
+  }
+  if (!isPlainObject(baseline) || !isPlainObject(aws) || !holds(aws, segment)) return aws;
+  if (rest.length > 0) {
+    const next = withoutFilled(baseline[segment], aws[segment], rest, value);
+    return next === aws[segment] ? aws : { ...aws, [segment]: next };
+  }
+  if (holds(baseline, segment) || JSON.stringify(aws[segment]) !== JSON.stringify(value)) {
+    return aws;
+  }
+  const { [segment]: _filled, ...others } = aws;
+  return others;
+}
+
 /** Also an object holding only empty containers: a read drops that whole. */
 function isEmptyContainer(value: unknown): boolean {
   return Array.isArray(value)
@@ -245,7 +294,9 @@ function alignUserPoolSchema(
       read.find((a) => typeof name === 'string' && a['Name'] === `${prefix}${name}`);
     if (live === undefined || !unmatched.delete(live)) return aws;
     aligned.push(
-      coversDeclared({ Required: false, ...attribute, Name: live['Name'] }, live) ? attribute : live
+      coversDeclared({ ...ATTRIBUTE_DEFAULTS, ...attribute, Name: live['Name'] }, live)
+        ? attribute
+        : live
     );
   }
   for (const attribute of unmatched) {
@@ -253,6 +304,8 @@ function alignUserPoolSchema(
   }
   return { ...aws, Schema: aligned };
 }
+
+const ATTRIBUTE_DEFAULTS = { Required: false, Mutable: true };
 
 function isUntouchedStandardAttribute(attribute: Record<string, unknown>): boolean {
   const name = attribute['Name'];

@@ -10,7 +10,7 @@ interface FilledElementDefault {
   readonly derived?: (
     value: unknown,
     parent: Record<string, unknown>,
-    bag: Record<string, unknown>
+    declared: unknown
   ) => boolean;
   readonly holds?: (container: Record<string, unknown>) => boolean;
 }
@@ -92,15 +92,6 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       path: ['BucketEncryption', 'ServerSideEncryptionConfiguration', '*', 'BucketKeyEnabled'],
       values: [false],
     },
-    {
-      path: [
-        'BucketEncryption',
-        'ServerSideEncryptionConfiguration',
-        '*',
-        'BlockedEncryptionTypes',
-      ],
-      values: [{ EncryptionType: ['SSE-C'] }],
-    },
   ],
   'AWS::Backup::BackupPlan': Object.entries(BACKUP_RULE_DEFAULTS).map(([member, value]) => ({
     path: ['BackupPlan', 'BackupPlanRule', '*', member],
@@ -116,13 +107,11 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
     {
       // Under bridge networking 0 means a port chosen at run time, and any other value a fixed one.
       path: [...CONTAINERS, 'PortMappings', '*', 'HostPort'],
-      derived: (value, mapping, bag) =>
-        sameJsonOrScalarText(
-          value,
-          bag['NetworkMode'] === 'awsvpc' || bag['NetworkMode'] === 'host'
-            ? mapping['ContainerPort']
-            : 0
-        ),
+      derived: (value, mapping, declared) => {
+        const mode = isPlainObject(declared) ? declared['NetworkMode'] : undefined;
+        const fixed = mode === 'awsvpc' || mode === 'host';
+        return sameJsonOrScalarText(value, fixed ? mapping['ContainerPort'] : 0);
+      },
     },
   ],
   'AWS::ElasticLoadBalancingV2::Listener': elbv2ActionFilledDefaults('DefaultActions'),
@@ -153,7 +142,7 @@ export function stripArrayElementMembers(
       0,
       (value, parent) =>
         (values ?? []).some((d) => sameJsonOrScalarText(value, d)) ||
-        (derived !== undefined && derived(value, parent, bag))
+        (derived !== undefined && derived(value, parent, declared))
     ) as Record<string, unknown>;
   }
   return out;

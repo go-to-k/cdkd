@@ -178,10 +178,15 @@ drift either, with or without a snapshot:
 
 An ARN in another account or Region is reported, and so is a filled-in member
 that no longer holds the default. Without a snapshot, the attribute lists of a
-load balancer, listener and target group compare only the keys you set. An ECS service whose template names a
-task definition family without a revision is reported too: the read cannot show
-whether its revision is the one that was deployed. Take a snapshot, or name the
-revision.
+load balancer, listener and target group compare only the keys you set.
+
+Without a snapshot, two more are reported because the read cannot show whether
+the value is yours:
+
+- an ECS service whose template names a task definition family without a
+  revision. Take a snapshot, or name the revision.
+- a KMS alias whose template names a multi-Region key by ARN: every Region's
+  replica has the same key id. Take a snapshot.
 
 You can record a snapshot without redeploying:
 

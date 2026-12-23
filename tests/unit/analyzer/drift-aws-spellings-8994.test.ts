@@ -351,6 +351,12 @@ describe('a user pool schema', () => {
     expect(compare([{ Name: 'email' }], email(true))).not.toEqual([]);
   });
 
+  it('reports a declared attribute AWS froze though the template does not say so', () => {
+    const name = (Mutable: boolean) => [read[0], standard('name', { Mutable })];
+    expect(compare([{ Name: 'name', Required: false }], name(true))).toEqual([]);
+    expect(compare([{ Name: 'name', Required: false }], name(false))).not.toEqual([]);
+  });
+
   it('matches a developer-only attribute by its own prefix', () => {
     const dev = { Name: 'level', DeveloperOnlyAttribute: true };
     const live = (name: string) => standard(name, { DeveloperOnlyAttribute: true });
@@ -511,6 +517,49 @@ describe('the measured pairs', () => {
     ],
   ])('%s', (type, sent, read) => {
     expect(drift(type, sent, read)).toEqual([]);
+  });
+});
+
+describe('a value AWS filled in that a baseline can also hold', () => {
+  const encryption = (extra: object) => ({
+    BucketEncryption: {
+      ServerSideEncryptionConfiguration: [
+        { ServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms' }, ...extra },
+      ],
+    },
+  });
+  const blocked = (...EncryptionType: string[]) =>
+    encryption({ BlockedEncryptionTypes: { EncryptionType } });
+  const compare = (snapshot: Record<string, unknown>, aws: Record<string, unknown>) =>
+    calculateResourceDrift(snapshot, aws, {
+      resourceType: 'AWS::S3::Bucket',
+      unionWalkObjects: true,
+      declaredProperties: encryption({}),
+    }).map((change) => change.path);
+
+  it('reports SSE-C no longer blocked against a snapshot that holds the block', () => {
+    expect(compare(blocked('SSE-C'), blocked('SSE-C'))).toEqual([]);
+    expect(compare(blocked('SSE-C'), encryption({}))).not.toEqual([]);
+    expect(compare(blocked('SSE-C'), blocked('NONE'))).not.toEqual([]);
+    expect(compare(encryption({}), blocked('NONE'))).not.toEqual([]);
+  });
+
+  it('reports a multi-Region key alias naming another Region', () => {
+    const id = 'mrk-1234';
+    const arn = `arn:aws:kms:us-west-2:${ACCOUNT}:key/${id}`;
+    expect(drift('AWS::KMS::Alias', { TargetKeyId: arn }, { TargetKeyId: id })).not.toEqual([]);
+  });
+
+  it('reads the network mode from the template, not from AWS', () => {
+    const task = (mapping: object) => ({
+      ContainerDefinitions: [{ PortMappings: [{ ContainerPort: 80, ...mapping }] }],
+    });
+    expect(
+      drift('AWS::ECS::TaskDefinition', task({}), {
+        NetworkMode: 'host',
+        ...task({ HostPort: 80, Protocol: 'tcp' }),
+      })
+    ).not.toEqual([]);
   });
 });
 
