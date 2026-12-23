@@ -78,7 +78,7 @@ describe('CloudTrailProvider', () => {
         S3BucketName: 'my-bucket',
         S3KeyPrefix: undefined,
         IsMultiRegionTrail: undefined,
-        IncludeGlobalServiceEvents: undefined,
+        IncludeGlobalServiceEvents: false,
         EnableLogFileValidation: undefined,
         TagsList: undefined,
       });
@@ -192,7 +192,7 @@ describe('CloudTrailProvider', () => {
         S3BucketName: 'new-bucket',
         S3KeyPrefix: undefined,
         IsMultiRegionTrail: true,
-        IncludeGlobalServiceEvents: undefined,
+        IncludeGlobalServiceEvents: true,
         EnableLogFileValidation: undefined,
       });
     });
