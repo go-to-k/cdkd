@@ -589,6 +589,7 @@ describe('SSMDocumentProvider', () => {
         ['a changed value sits beside the removal', { ...without('TargetType'), VersionName: 'vn2' }, all, live],
         ['Attachments is what was removed', all, { ...all, Attachments: attachments }, live],
         ['the format sent is not the live one', { ...all, DocumentFormat: 'YAML', Content: JSON.stringify(CONTENT, null, 2) }, { ...all, Content: JSON.stringify(CONTENT, null, 2) }, { ...live, DocumentFormat: 'JSON' }],
+        ['the live content is not the sent one', without('VersionName'), all, { ...live, Hash: 'f'.repeat(64) }],
         ['$LATEST is not the default', without('VersionName'), all, { ...live, DocumentVersion: '2' }],
       ])('keeps the refusal when %s', async (_label, desired, before, document) => {
         refuse(document);

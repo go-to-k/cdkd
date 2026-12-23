@@ -105,13 +105,16 @@ function holdsVersionChanges(
   );
 }
 
-function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommandInput): boolean {
+function holdsSentContent(live: DocumentDescription, input: UpdateDocumentCommandInput): boolean {
   const hash = createHash('sha256')
     .update(input.Content ?? '')
     .digest('hex');
+  return (live.HashType === undefined || live.HashType === 'Sha256') && live.Hash === hash;
+}
+
+function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommandInput): boolean {
   return (
-    (latest.HashType === undefined || latest.HashType === 'Sha256') &&
-    latest.Hash === hash &&
+    holdsSentContent(latest, input) &&
     // An omitted TargetType keeps the previous one, so compare only a sent one.
     (input.TargetType === undefined || latest.TargetType === input.TargetType) &&
     (input.DocumentFormat === undefined ||
@@ -645,8 +648,8 @@ export class SSMDocumentProvider implements ResourceProvider {
 
   /**
    * DuplicateDocumentContent compares with $LATEST: if it is not the default, an earlier attempt
-   * failed to promote it, so take it up. 'unchanged': the default version has every declared value,
-   * or only a removal is missing, which CloudFormation completes with the values kept
+   * failed to promote it, so take it up. 'unchanged': the default version has the sent content and
+   * every declared value, or only a removal is missing, which CloudFormation completes with the values kept
    * (cfn-verdict: ssm-document-new-version-removal).
    */
   private async sendNewVersion(
@@ -671,7 +674,7 @@ export class SSMDocumentProvider implements ResourceProvider {
       }
       if (latest?.DocumentVersion === undefined) throw error;
       if (latest.DocumentVersion === latest.DefaultVersion) {
-        if (defaultIsEnough(latest)) return 'unchanged';
+        if (holdsSentContent(latest, input) && defaultIsEnough(latest)) return 'unchanged';
         throw error;
       }
       if (!isSentVersion(latest, input)) throw error;
