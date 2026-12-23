@@ -13,6 +13,7 @@ import { applyServiceUpdate, refuseMaskedSecrets } from './service-api-update.js
 import { SERVICE_UPDATES } from './service-api-update-types.js';
 import {
   applyServiceTags,
+  desiredServiceTags,
   serviceTagClient,
   type ServiceTagClient,
   type ServiceTagsResult,
@@ -23,17 +24,25 @@ type Model = Record<string, unknown>;
 interface ServiceTagType {
   readonly noun: string;
   readonly service: string;
-  /** What Cloud Control answers when it refuses the model it reads back, measured on us-east-1. */
+  /** What Cloud Control answers when it cannot change the tags, measured on us-east-1. */
   readonly evidence: string;
-  /** The part of that answer that tells it from a refusal of the template's own values. */
-  readonly refusal: string;
+  /**
+   * The part of that answer that tells it from a refusal of the template's own values. Absent when
+   * Cloud Control fails only the tag changes: it then applies the rest of the update.
+   */
+  readonly refusal?: string;
   readonly open: (region: string, arn: string) => Promise<ServiceTagClient>;
+  /** For a type whose Cloud Control read answers `Tags: []` whatever AWS holds. */
+  readonly list?: (arn: string) => Promise<unknown[]>;
 }
 
+/** The control plane of this global service answers in us-west-2 only. */
+const GLOBAL_ACCELERATOR_REGION = 'us-west-2';
+
 /**
- * Types whose read model can fail their own schema, and then no patch corrects it: always for a
- * credential provider, whose refused member is never read back, else depending on the resource's
- * values. Each physical id is an ARN.
+ * Types whose tags Cloud Control cannot change. The read model can fail its own schema, which no patch
+ * corrects: always for a credential provider, whose refused member is never read back, else depending
+ * on the resource's values. Or the handler fails the tag calls. Each physical id is an ARN.
  */
 export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
   string,
@@ -128,6 +137,46 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
     },
   ],
   [
+    'AWS::GlobalAccelerator::CrossAccountAttachment',
+    {
+      noun: 'attachment',
+      service: 'Global Accelerator',
+      evidence:
+        'a removed tag reports success and stays; the read answers `Tags: []` (go-to-k/cdkd#8876)',
+      open: async (_region, ResourceArn) => {
+        const { GlobalAcceleratorClient, TagResourceCommand, UntagResourceCommand } =
+          await import('@aws-sdk/client-global-accelerator');
+        const client = new GlobalAcceleratorClient({
+          ...ambientClientDefaults(),
+          region: GLOBAL_ACCELERATOR_REGION,
+        });
+        return serviceTagClient(client, {
+          tag: (tags) =>
+            client.send(
+              new TagResourceCommand({
+                ResourceArn,
+                Tags: Object.entries(tags).map(([Key, Value]) => ({ Key, Value })),
+              })
+            ),
+          untag: (TagKeys) => client.send(new UntagResourceCommand({ ResourceArn, TagKeys })),
+        });
+      },
+      list: async (ResourceArn) => {
+        const { GlobalAcceleratorClient, ListTagsForResourceCommand } =
+          await import('@aws-sdk/client-global-accelerator');
+        const client = new GlobalAcceleratorClient({
+          ...ambientClientDefaults(),
+          region: GLOBAL_ACCELERATOR_REGION,
+        });
+        try {
+          return (await client.send(new ListTagsForResourceCommand({ ResourceArn }))).Tags ?? [];
+        } finally {
+          client.destroy();
+        }
+      },
+    },
+  ],
+  [
     'AWS::SCN::Dataset',
     {
       noun: 'dataset',
@@ -184,16 +233,42 @@ function changesOnlyTags(input: Omit<TypeTagsInput, 'live'>): boolean {
 }
 
 /**
+ * Whether a failed update already applied this property before its tag call failed. A live value
+ * equal to the recorded one can be a read that lags, so it counts only when the two differ, and a
+ * rollback sends everything.
+ */
+function alreadyLanded(
+  op: JsonPatchOp,
+  live: Model,
+  { desired, context }: Pick<TypeTagsInput, 'desired' | 'context'>
+): boolean {
+  const key = parsePointer(op.path)?.[0];
+  const recorded = context?.unsettledRecordedValues;
+  return (
+    key !== undefined &&
+    context?.replayingState !== true &&
+    context?.unsettledProperties?.has(key) === true &&
+    recorded !== undefined &&
+    Object.hasOwn(recorded, key) &&
+    !isDeepStrictEqual(recorded[key], desired[key]) &&
+    isDeepStrictEqual(live[key], desired[key])
+  );
+}
+
+/**
  * Undefined leaves the update to Cloud Control: with another change beside the tags it applies or
- * refuses the whole update, so no tag is changed for an update that fails.
+ * refuses the whole update, so no tag is changed for an update that fails. Where it fails only the
+ * tags, they follow it: its handler sends every tag it knows again, so it would undo one set before.
  */
 export async function applyTypeTags(
   resourceType: string,
   input: TypeTagsInput
-): Promise<ServiceTagsResult | undefined> {
+): Promise<ServiceStepResult | undefined> {
   const type = SERVICE_TAG_TYPES.get(resourceType);
   if (type === undefined) return undefined;
-  if (!changesOnlyTags(input)) {
+  const onlyTags = changesOnlyTags(input);
+  const rest = input.patch.filter((op) => parsePointer(op.path)?.[0] !== 'Tags');
+  if (!onlyTags && (type.refusal !== undefined || rest.length === input.patch.length)) {
     const update = SERVICE_UPDATES.get(resourceType);
     if (update) refuseMaskedSecrets(update, input);
     return undefined;
@@ -209,14 +284,51 @@ export async function applyTypeTags(
       `Cannot identify the ${type.noun} for tagging. Check its ARN and stack region before retrying.`
     );
   }
-  return applyServiceTags({
-    ...input,
-    resourceType,
-    noun: type.noun,
-    service: type.service,
-    before,
-    open: () => type.open(region, physicalId),
-  });
+  const apply = async (): Promise<ServiceTagsResult> => {
+    const { list } = type;
+    const held = list && { ...before, Tags: await list(physicalId) };
+    return applyServiceTags({
+      ...input,
+      resourceType,
+      noun: type.noun,
+      service: type.service,
+      before: held ?? before,
+      open: () => type.open(region, physicalId),
+      ...(list && {
+        confirm: async () => ({ ...((await live.read()) ?? before), Tags: await list(physicalId) }),
+      }),
+    });
+  };
+  if (onlyTags) return apply();
+  desiredServiceTags({ ...input, resourceType, noun: type.noun });
+  const patch = rest.filter((op) => !alreadyLanded(op, before, input));
+  // AWS took these properties from the update before this one: not a resource left as it was.
+  if (patch.length === 0) return { ...(await apply()), sent: true };
+  const finish = async (): Promise<ServiceStepResult | undefined> => {
+    const result = await apply();
+    return result.sent ? result : undefined;
+  };
+  return { model: before, sent: false, rest: { patch, finish } };
+}
+
+/** Whether cdkd reads the tags from the service, because Cloud Control's read never shows them. */
+export function listsOwnTags(resourceType: string): boolean {
+  return SERVICE_TAG_TYPES.get(resourceType)?.list !== undefined;
+}
+
+/** The model with the tags the service lists. Undefined, a failed read, when they cannot be listed. */
+export async function withListedTags(
+  resourceType: string,
+  arn: string,
+  model: Model | undefined
+): Promise<Model | undefined> {
+  const list = SERVICE_TAG_TYPES.get(resourceType)?.list;
+  if (list === undefined || model === undefined) return model;
+  try {
+    return { ...model, Tags: await list(arn) };
+  } catch {
+    return undefined;
+  }
 }
 
 /** `AWS::SageMaker::App` has no row above: its 10 MB client would ship for one tag call. */

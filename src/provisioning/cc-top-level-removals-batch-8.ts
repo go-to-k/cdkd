@@ -1,5 +1,11 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-8 (dated in scripts/cfn-verdicts.ts) */
-import { KEPT_14, RESET_14, refused14, refusedViaCc14 } from './cc-top-level-removals-batch-14.js';
+import {
+  KEPT_14,
+  RESET_14,
+  kept8876,
+  refused14,
+  refusedViaCc14,
+} from './cc-top-level-removals-batch-14.js';
 import { KEPT_13, RESET_13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12 } from './cc-top-level-removals-batch-12.js';
 import { KEPT_11, RESET_11, refused11, refusedViaCc11 } from './cc-top-level-removals-batch-11.js';
@@ -672,7 +678,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       KmsMasterKeyId: RESET_10,
     },
   ],
-  ['AWS::SSM::Document', { Tags: RESET }],
+  [
+    'AWS::SSM::Document',
+    {
+      Tags: RESET,
+      VersionName: kept8876(
+        'Cloud Control would publish a new default version, without the name, of a YAML document CloudFormation leaves as it is'
+      ),
+    },
+  ],
   ['AWS::SageMaker::Image', { ImageDescription: RESET, ImageDisplayName: RESET, Tags: RESET }],
   [
     'AWS::SageMaker::Pipeline',

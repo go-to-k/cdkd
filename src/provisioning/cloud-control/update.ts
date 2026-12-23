@@ -33,6 +33,7 @@ import {
 } from '../rds-option-group-patch.js';
 import {
   hasCcReadBackDefaultPaths,
+  staleCopiesPurpose,
   withCcReadBackDefaultRemovals,
 } from '../cc-read-back-default-paths.js';
 import {
@@ -74,7 +75,8 @@ import {
   writesTopLevelObject,
 } from '../cc-nested-create-only-patch.js';
 import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
-import { markTouchedKeysOnFailure } from './failed-update-marks.js';
+import { markTouchedKeysOnFailure, patchTouchedTopLevelKeys } from './failed-update-marks.js';
+import { retryHandlerToken } from './handler-token-retry.js';
 import { settleSecondCallRefusal } from './feature-group-second-call.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
@@ -98,7 +100,12 @@ import { dropUnsentReadds } from '../cc-kept-removal-revert.js';
 import { restoreCognitoVerification, withCognitoRemovals } from '../cc-cognito-removals.js';
 import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
-import { carryPurpose, requireFeatureKeysModel, updateLiveModelOf } from './update-live-read.js';
+import {
+  carryPurpose,
+  requireFeatureKeysModel,
+  requireModelBeforeSend,
+  updateLiveModelOf,
+} from './update-live-read.js';
 import { withInstanceDeleteOnTerminationOps } from './ec2-instance-block-devices.js';
 import { keysCarryingNoWriteOnlyValue, writeOnlyKeysSent } from './nested-write-only-keys.js';
 import { withMaskedReadMembersResent, withoutMaskedPlaceholders } from './read-masked-members.js';
@@ -430,7 +437,9 @@ export async function applyUpdateInIdLogScope(
       );
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
-    if (hasCcReadBackDefaultPaths(resourceType)) {
+    if (hasCcReadBackDefaultPaths(resourceType, patch, cleanProperties)) {
+      const stale = staleCopiesPurpose(resourceType, patch, cleanProperties);
+      if (stale !== undefined) await requireModelBeforeSend(idLog, stale);
       patch = withCcReadBackDefaultRemovals(
         resourceType,
         patch,
@@ -535,7 +544,7 @@ export async function applyUpdateInIdLogScope(
 
     // Write removal defaults before the gap check: a nested removal needs them even with no
     // read-only gap.
-    patch = withMeasuredRemovedObjects(patch, cleanPreviousProperties, resourceType);
+    patch = withMeasuredRemovedObjects(patch, cleanPreviousProperties, resourceType, context);
     if (writesTopLevelObject(patch)) {
       const [createOnlyPaths, readOnlyPaths] = await Promise.all([
         getCreateOnlyPropertyPaths(resourceType),
@@ -594,7 +603,7 @@ export async function applyUpdateInIdLogScope(
     );
 
     await requireFeatureKeysModel(target, patch, cleanProperties, context, live, idLog);
-    const submit = async (ops: readonly JsonPatchOp[]) => {
+    const submitOnce = async (ops: readonly JsonPatchOp[]) => {
       const updateResponse = await this.cloudControlClient.send(
         new UpdateResourceCommand({
           TypeName: resourceType,
@@ -630,6 +639,11 @@ export async function applyUpdateInIdLogScope(
       await moveTarget();
       return event;
     };
+    const submit = (ops: readonly JsonPatchOp[]) =>
+      retryHandlerToken(resourceType, () => submitOnce(ops), {
+        sleep: (ms) => this.sleep(ms),
+        debug: (message) => idLog.debug(message),
+      });
     const sent: string[] = [];
     const stepUnapplied: string[][] = [];
     let preSendLive: Record<string, unknown> | undefined;
@@ -669,11 +683,12 @@ export async function applyUpdateInIdLogScope(
           if (segment) {
             if (segment.sent)
               sent.push(...(segment.written ?? patchWrittenTopLevelKeys(patch.filter((op) => op.path === '/Tags')))); // prettier-ignore
-            return undefined;
+            if (!segment.rest) return undefined;
           }
         }
-        return sendWithEmptyKeyRetry({
-          patch,
+        const rest = segment?.rest;
+        const event = await sendWithEmptyKeyRetry({
+          patch: rest?.patch ?? patch,
           desired: cleanProperties,
           resourceType,
           desiredIsReadBack: context?.desiredFromAwsReadback === true,
@@ -715,6 +730,16 @@ export async function applyUpdateInIdLogScope(
           sent.splice(0, sent.length, ...(segment.sent ? patchWrittenTopLevelKeys(patch) : []));
           return undefined;
         });
+        if (rest) {
+          // AWS holds these now. At --resource-timeout the engine saves the marks at once, not when
+          // the tag calls end; a success clears them.
+          for (const key of [...patchTouchedTopLevelKeys(rest.patch), 'Tags'])
+            context?.markUnsettled?.(key);
+          segment = await rest.finish();
+          if (segment?.sent)
+            sent.push(...patchWrittenTopLevelKeys(patch.filter((op) => op.path === '/Tags')));
+        }
+        return event;
       }
     );
 
@@ -827,7 +852,10 @@ export async function applyUpdateInIdLogScope(
           `${CC_SILENT_NOOP_TAG} ${logicalId} (${resourceType}): Cloud Control reported success but ${unapplied.map(formatUnappliedPath).join(', ')} still holds its previous value; the record keeps the previous value and marks it unsettled, so the next deploy, or a rollback, sends it again (AWS may still apply this change after the read; go-to-k/cdkd#8098). If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#7099).`
         );
         result.effectiveProperties = withPreviousAtPaths(properties, previousProperties, unapplied, context); // prettier-ignore
-        result.leftUnsettled = unappliedTopLevelNames(unapplied);
+        result.leftUnsettled = unappliedTopLevelNames([
+          ...unapplied,
+          ...(result.leftUnsettled ?? []).map((name) => [name]),
+        ]);
       }
       const cleared = await settleClearedSiblings({
         logicalId,

@@ -6,6 +6,7 @@ import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
 import { markUnappliedSentKeys } from './observed-capture-unapplied.js';
+import { warnHeldRemovals } from './observed-capture-held-removals.js';
 import { installExpectedBaseline } from './observed-capture-expected.js';
 import {
   stampCcUnsetKeysAtCapture,
@@ -255,6 +256,11 @@ export class ObservedCapture {
           stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
           stampUndeclaredWrittenKeys(target, undeclaredWrittenKeysOf(read, target, prior));
           await markUnappliedSentKeys(this.deps.logger, route, logicalId, target, prior, observed);
+          const mask = createUnionSecretMasker([
+            this.deps.printingSecretsFor(logicalId),
+            this.deps.fingerprintNoEchoValues(),
+          ]);
+          await warnHeldRemovals(this.deps.logger, route, logicalId, target, prior, observed, mask);
         }
       }
     }
