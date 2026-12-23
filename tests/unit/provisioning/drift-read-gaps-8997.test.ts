@@ -140,6 +140,12 @@ describe('a secret imported from another stack', () => {
     expect(at({ 'Fn::If': ['C', branch, []] }, resolved)).toEqual([['Value', 0, 'Value']]);
   });
 
+  it('is marked where an omitted element shifts the list', () => {
+    const list = [{ 'Fn::If': ['C', 'x', { Ref: 'AWS::NoValue' }] }, { Value: imported }];
+    expect(at(list, [{ Value: secret }])).toEqual([['Value', 0, 'Value']]);
+    expect(at(list, [{ Value: 'public' }])).toEqual([]);
+  });
+
   it('is not marked for a literal, a public import or a value of this stack', () => {
     expect(at(SECRET_MASK, SECRET_MASK)).toEqual([]);
     expect(at(imported, 'public')).toEqual([]);

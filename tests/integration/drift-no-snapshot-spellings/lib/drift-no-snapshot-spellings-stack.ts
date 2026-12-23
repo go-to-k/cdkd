@@ -68,7 +68,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       generateSecretString: { passwordLength: 32, requireEachIncludedType: true },
     });
 
-    new s3.CfnBucket(this, 'Bucket', {
+    const bucket = new s3.CfnBucket(this, 'Bucket', {
       bucketEncryption: {
         serverSideEncryptionConfiguration: [
           { serverSideEncryptionByDefault: { sseAlgorithm: 'aws:kms', kmsMasterKeyId: key.keyArn } },
@@ -83,7 +83,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     this.addCompute(role);
     this.addCognito();
     this.addPolicies();
-    this.addData(role);
+    this.addData(role, bucket);
   }
 
   private addCompute(role: iam.Role): void {
@@ -193,7 +193,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     });
   }
 
-  private addData(role: iam.Role): void {
+  private addData(role: iam.Role, bucket: s3.CfnBucket): void {
     new rds.CfnDBParameterGroup(this, 'Parameters', {
       family: 'postgres16',
       description: 'd',
@@ -219,7 +219,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     new glue.CfnCrawler(this, 'Crawler', {
       role: role.roleName,
       databaseName: 'none',
-      targets: { s3Targets: [{ path: 's3://none/none' }] },
+      targets: { s3Targets: [{ path: `s3://${bucket.ref}/none/` }] },
       tags: { team: 'a' },
     });
     new wafv2.CfnIPSet(this, 'Addresses', {

@@ -289,6 +289,8 @@ export function derivedSecretCoordinatesOf(
         node.forEach((element, i) => walk(element, bag[i], [...path, i]));
       } else if (node.some((element) => derivesTransformedSecret(element, secrets))) {
         out.push(path);
+      } else {
+        out.push(...importedSecretCoordinates(node, bag, secrets, path));
       }
       return;
     }

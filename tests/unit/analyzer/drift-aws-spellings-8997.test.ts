@@ -249,6 +249,9 @@ describe('a Lightsail disk', () => {
     const live = disks({ ...sent, SizeInGb: '8' }, { DiskName: 'f', Path: '/dev/xvdg' });
     const [change] = calculateResourceDrift(disks(sent, second), live, { resourceType: type });
     expect(JSON.stringify(change!.awsValue)).toContain('"SizeInGb":"8"');
+    const left = disks({ ...sent, SizeInGb: '8' });
+    const [removed] = calculateResourceDrift(disks(sent, second), left, { resourceType: type });
+    expect(JSON.stringify(removed!.awsValue)).toContain('"SizeInGb":"8"');
   });
 });
 
@@ -326,6 +329,15 @@ describe('the qualifier of a function URL', () => {
     expect(drifted(type, sent, read(`${arn}:other`))).toBe(true);
     expect(drifted(type, sent, read(`${arn}2:live`))).toBe(true);
     expect(drifted(type, { ...sent, Qualifier: '' }, read(`${arn}:live`))).toBe(true);
+    const named = { ...sent, TargetFunctionArn: 'live' };
+    const nameOf = (target: string) =>
+      calculateResourceDrift(named, read(target), { resourceType: type, ownArns: [arn] });
+    expect(nameOf(`${arn.replace(/fn$/, 'live')}:live`)).toEqual([]);
+    expect(nameOf(`${arn}:live`)).toHaveLength(1);
+    const same = { ...sent, TargetFunctionArn: arn.replace(/fn$/, 'live') };
+    expect(drifted(type, same, read(`${same.TargetFunctionArn}:live`))).toBe(false);
+    const both = { ...sent, TargetFunctionArn: `${arn}:live` };
+    expect(drifted(type, both, read(`${arn}:live`))).toBe(false);
     const { Qualifier: _none, ...unqualified } = sent;
     expect(drifted(type, unqualified, read(`${arn}:live`))).toBe(true);
   });
@@ -389,6 +401,9 @@ describe('the order AWS returns', () => {
     const sent = { OptionConfigurations: [audit, cache] };
     expect(drifted(type, sent, read('ON'))).toBe(false);
     expect(drifted(type, sent, read('OFF'))).toBe(true);
+    const removed = { OptionConfigurations: (read('ON')['OptionConfigurations'] as Bag[]).slice(1) };
+    const [change] = calculateResourceDrift(sent, removed, { resourceType: type });
+    expect(JSON.stringify(change!.awsValue)).toContain('SERVER_AUDIT_LOGGING');
   });
 
   it('does not decide whether the methods of a cache behavior are the default', () => {

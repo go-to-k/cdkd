@@ -282,7 +282,8 @@ function withQualifierApart(
   if (typeof sent !== 'string' || typeof read !== 'string') return aws;
   if (typeof qualifier !== 'string' || qualifier === '' || holds(aws, 'Qualifier')) return aws;
   const suffix = `:${qualifier}`;
-  if (sent.endsWith(suffix) || !read.endsWith(suffix)) return aws;
+  const alreadyQualified = read === sent || read.endsWith(`:function:${sent}`);
+  if (alreadyQualified || !read.endsWith(suffix)) return aws;
   return { ...aws, TargetFunctionArn: read.slice(0, -suffix.length), Qualifier: qualifier };
 }
 
@@ -489,9 +490,12 @@ function withoutFilled(
   if (segment === '*') {
     if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
     const pairs = aws.map((_item, i) => pairedElement(baseline, aws, i, row.by));
-    const own = mapChanged(aws, (item, i) => withoutFilled(pairs[i], item, rest, row));
-    // --accept records the list whole, so beside one changed element the others keep theirs too.
-    return own.every((item, i) => sameContent(pairs[i], item)) ? own : aws;
+    return ownElementsOr(
+      aws,
+      baseline,
+      pairs,
+      mapChanged(aws, (item, i) => withoutFilled(pairs[i], item, rest, row))
+    );
   }
   if (!isPlainObject(baseline) || !isPlainObject(aws) || !holds(aws, segment)) return aws;
   const next = withoutFilled(baseline[segment], aws[segment], rest, row);
@@ -526,14 +530,12 @@ function withoutFilledElements(
   const [segment, ...rest] = path;
   if (segment === '*') {
     if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
-    return mapChanged(aws, (item, i) =>
-      withoutFilledElements(
-        pairedElement(baseline, aws, i, within?.key),
-        item,
-        rest,
-        elements,
-        within
-      )
+    const pairs = aws.map((_item, i) => pairedElement(baseline, aws, i, within?.key));
+    return ownElementsOr(
+      aws,
+      baseline,
+      pairs,
+      mapChanged(aws, (item, i) => withoutFilledElements(pairs[i], item, rest, elements, within))
     );
   }
   if (segment !== undefined) {
@@ -612,6 +614,18 @@ function isUntouchedStandardAttribute(attribute: Record<string, unknown>): boole
     attribute['Required'] !== true &&
     attribute['Mutable'] !== false
   );
+}
+
+/** --accept records a list whole: beside a changed, added or removed element all keep theirs. */
+function ownElementsOr(
+  aws: readonly unknown[],
+  baseline: readonly unknown[],
+  pairs: readonly unknown[],
+  own: readonly unknown[]
+): readonly unknown[] {
+  const same =
+    own.length === baseline.length && own.every((item, i) => sameContent(pairs[i], item));
+  return same ? own : aws;
 }
 
 function pairedElement(
