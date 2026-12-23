@@ -3,6 +3,7 @@ import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.j
 import { ARRAY_ELEMENT_FILLED_DEFAULTS } from '../../../src/analyzer/drift-array-element-members.js';
 import {
   EMPTY_OMITTED_PATHS,
+  ZERO_OMITTED_PATHS,
   ENUM_CASE_PATHS,
   LOCAL_ONLY_TYPES,
   RESOURCE_NAME_KEYS,
@@ -157,6 +158,18 @@ describe('members sent empty that the read omits', () => {
     const held = { Value: 'x' };
     expect(drift(type, bag(path, held, beside), bag(path, undefined, beside))).not.toEqual([]);
     expect(drift(type, bag(path, [], beside), bag(path, [held], beside))).not.toEqual([]);
+  });
+
+  const zeros = Object.entries(ZERO_OMITTED_PATHS).flatMap(([type, paths]) =>
+    paths.map((path) => ({ type, path }))
+  );
+
+  it.each(zeros)('$type $path left out as 0', ({ type, path }) => {
+    const beside = { Marker: 'kept' };
+    const absent = bag(path, undefined, beside);
+    for (const zero of [0, '0']) expect(drift(type, bag(path, zero, beside), absent)).toEqual([]);
+    expect(drift(type, bag(path, 7, beside), absent)).not.toEqual([]);
+    expect(drift(type, bag(path, 0, beside), bag(path, 7, beside))).not.toEqual([]);
   });
 
   it('takes every container member the ECS read drops when empty', () => {

@@ -302,6 +302,9 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       UrlEncodeChildManifest: false,
     }),
   ],
+  'AWS::NetworkFirewall::Firewall': filled(['VpcEndpoint', 'SubnetMappings', '*'], {
+    IPAddressType: 'IPV4',
+  }),
   'AWS::MediaPackage::PackagingConfiguration': filled(HLS_MANIFESTS, {
     AdMarkers: 'NONE',
     ManifestName: 'index',

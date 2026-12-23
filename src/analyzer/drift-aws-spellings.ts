@@ -62,6 +62,11 @@ export const EMPTY_OMITTED_PATHS: Readonly<Record<string, readonly (readonly str
   'AWS::Scheduler::Schedule': [['Target', 'SqsParameters']],
 };
 
+/** Numbers a read leaves out when they are 0. Add a row only from a measurement. */
+export const ZERO_OMITTED_PATHS: Readonly<Record<string, readonly (readonly string[])[]>> = {
+  'AWS::FSx::FileSystem': [['OntapConfiguration', 'AutomaticBackupRetentionDays']],
+};
+
 /**
  * Properties that name another resource, where AWS reads back the ARN for a name or the name for an
  * ARN, with what precedes the name in the ARN's resource part. Add a row only from a measurement:
@@ -252,7 +257,10 @@ export function alignAwsSpellings(
     out = alignEnumCase(baseline, out, path) as Record<string, unknown>;
   }
   for (const path of EMPTY_OMITTED_PATHS[resourceType] ?? []) {
-    out = withOmittedEmpty(baseline, out, path) as Record<string, unknown>;
+    out = withOmitted(baseline, out, path, isEmptyContainer) as Record<string, unknown>;
+  }
+  for (const path of ZERO_OMITTED_PATHS[resourceType] ?? []) {
+    out = withOmitted(baseline, out, path, isZero) as Record<string, unknown>;
   }
   for (const { path, as } of TEXT_SPELLING_PATHS[resourceType] ?? []) {
     out = alignText(baseline, out, path, as) as Record<string, unknown>;
@@ -462,20 +470,27 @@ function alignEnumCase(baseline: unknown, aws: unknown, path: readonly string[])
   return next === aws[segment] ? aws : { ...aws, [segment]: next };
 }
 
-function withOmittedEmpty(baseline: unknown, aws: unknown, path: readonly string[]): unknown {
+const isZero = (value: unknown): boolean => value === 0 || value === '0';
+
+function withOmitted(
+  baseline: unknown,
+  aws: unknown,
+  path: readonly string[],
+  omitted: (value: unknown) => boolean
+): unknown {
   const [segment, ...rest] = path;
   if (segment === undefined) return aws;
   if (segment === '*') {
     if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
-    return mapChanged(aws, (item, i) => withOmittedEmpty(baseline[i], item, rest));
+    return mapChanged(aws, (item, i) => withOmitted(baseline[i], item, rest, omitted));
   }
   if (!isPlainObject(baseline) || !isPlainObject(aws) || !holds(baseline, segment)) return aws;
   if (rest.length > 0) {
     if (!holds(aws, segment)) return aws;
-    const next = withOmittedEmpty(baseline[segment], aws[segment], rest);
+    const next = withOmitted(baseline[segment], aws[segment], rest, omitted);
     return next === aws[segment] ? aws : { ...aws, [segment]: next };
   }
-  return isEmptyContainer(baseline[segment]) && !holds(aws, segment)
+  return omitted(baseline[segment]) && !holds(aws, segment)
     ? { ...aws, [segment]: baseline[segment] }
     : aws;
 }
