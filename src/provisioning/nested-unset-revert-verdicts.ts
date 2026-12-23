@@ -832,6 +832,21 @@ export const NESTED_UNSET_REVERT_VERDICTS: NestedUnsetVerdictTable = {
       },
     ],
     [
+      'AWS::LakeFormation::DataLakeSettings',
+      neverUnset(
+        'the schema requires the member, and cdkd refuses an entry without it before any call; Lake Formation refuses one without its principal',
+        'Admins.[].DataLakePrincipalIdentifier',
+        'ReadOnlyAdmins.[].DataLakePrincipalIdentifier',
+        'ExternalDataFilteringAllowList.[].DataLakePrincipalIdentifier',
+        'CreateDatabaseDefaultPermissions.[].Permissions',
+        'CreateDatabaseDefaultPermissions.[].Principal',
+        'CreateDatabaseDefaultPermissions.[].Principal.DataLakePrincipalIdentifier',
+        'CreateTableDefaultPermissions.[].Permissions',
+        'CreateTableDefaultPermissions.[].Principal',
+        'CreateTableDefaultPermissions.[].Principal.DataLakePrincipalIdentifier'
+      ),
+    ],
+    [
       'AWS::Lambda::Function',
       {
         ...recorded(

@@ -1,0 +1,206 @@
+{
+  "resourceType": "AWS::LakeFormation::DataLakeSettings",
+  "generatedAt": "2026-12-23",
+  "properties": [
+    "Admins",
+    "AllowExternalDataFiltering",
+    "AllowFullTableExternalDataAccess",
+    "AuthorizedSessionTagValueList",
+    "CatalogId",
+    "CreateDatabaseDefaultPermissions",
+    "CreateTableDefaultPermissions",
+    "ExternalDataFilteringAllowList",
+    "MutationType",
+    "Parameters",
+    "ReadOnlyAdmins",
+    "TrustedResourceOwners",
+    "UniqueId"
+  ],
+  "readOnlyProperties": [
+    "CatalogId",
+    "UniqueId"
+  ],
+  "createOnlyProperties": [],
+  "createOnlyPropertyPaths": [],
+  "primaryIdentifier": [
+    "CatalogId",
+    "UniqueId"
+  ],
+  "nestedProperties": {
+    "Admins": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "ReadOnlyAdmins": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "CreateDatabaseDefaultPermissions": [
+      "DataLakePrincipalIdentifier",
+      "Permissions",
+      "Principal"
+    ],
+    "CreateTableDefaultPermissions": [
+      "DataLakePrincipalIdentifier",
+      "Permissions",
+      "Principal"
+    ],
+    "ExternalDataFilteringAllowList": [
+      "DataLakePrincipalIdentifier"
+    ]
+  },
+  "nestedPropertyPaths": {
+    "Admins": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "ReadOnlyAdmins": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "CreateDatabaseDefaultPermissions": [
+      "Permissions",
+      "Principal",
+      "Principal.DataLakePrincipalIdentifier"
+    ],
+    "CreateTableDefaultPermissions": [
+      "Permissions",
+      "Principal",
+      "Principal.DataLakePrincipalIdentifier"
+    ],
+    "ExternalDataFilteringAllowList": [
+      "DataLakePrincipalIdentifier"
+    ]
+  },
+  "definitionShapes": {
+    "#top": {
+      "CatalogId": "scalar",
+      "UniqueId": "scalar",
+      "Admins": "array",
+      "ReadOnlyAdmins": "array",
+      "AllowExternalDataFiltering": "scalar",
+      "AllowFullTableExternalDataAccess": "scalar",
+      "AuthorizedSessionTagValueList": "array",
+      "CreateDatabaseDefaultPermissions": "array",
+      "CreateTableDefaultPermissions": "array",
+      "ExternalDataFilteringAllowList": "array",
+      "MutationType": "scalar",
+      "Parameters": "object",
+      "TrustedResourceOwners": "array"
+    },
+    "DataLakePrincipal": {
+      "DataLakePrincipalIdentifier": "scalar"
+    },
+    "PrincipalPermissions": {
+      "Principal": "object",
+      "Permissions": "array"
+    }
+  },
+  "definitionRequired": {
+    "DataLakePrincipal": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "PrincipalPermissions": [
+      "Permissions",
+      "Principal"
+    ]
+  },
+  "nestedRequired": {
+    "Admins": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "CreateDatabaseDefaultPermissions": [
+      "Permissions",
+      "Principal"
+    ],
+    "CreateDatabaseDefaultPermissions.Principal": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "CreateTableDefaultPermissions": [
+      "Permissions",
+      "Principal"
+    ],
+    "CreateTableDefaultPermissions.Principal": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "ExternalDataFilteringAllowList": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "ReadOnlyAdmins": [
+      "DataLakePrincipalIdentifier"
+    ]
+  },
+  "propertyShapes": {
+    "Admins": "array",
+    "Admins[]": "object",
+    "AuthorizedSessionTagValueList": "array",
+    "CreateDatabaseDefaultPermissions": "array",
+    "CreateDatabaseDefaultPermissions[]": "object",
+    "CreateDatabaseDefaultPermissions[].Permissions": "array",
+    "CreateDatabaseDefaultPermissions[].Principal": "object",
+    "CreateTableDefaultPermissions": "array",
+    "CreateTableDefaultPermissions[]": "object",
+    "CreateTableDefaultPermissions[].Permissions": "array",
+    "CreateTableDefaultPermissions[].Principal": "object",
+    "ExternalDataFilteringAllowList": "array",
+    "ExternalDataFilteringAllowList[]": "object",
+    "Parameters": "object",
+    "ReadOnlyAdmins": "array",
+    "ReadOnlyAdmins[]": "object",
+    "TrustedResourceOwners": "array"
+  },
+  "propertyTypes": {
+    "Admins": "array",
+    "Admins[]": "object",
+    "Admins[].DataLakePrincipalIdentifier": "string",
+    "AllowExternalDataFiltering": "boolean",
+    "AllowFullTableExternalDataAccess": "boolean",
+    "AuthorizedSessionTagValueList": "array",
+    "AuthorizedSessionTagValueList[]": "string",
+    "CatalogId": "string",
+    "CreateDatabaseDefaultPermissions": "array",
+    "CreateDatabaseDefaultPermissions[]": "object",
+    "CreateDatabaseDefaultPermissions[].Permissions": "array",
+    "CreateDatabaseDefaultPermissions[].Permissions[]": "string",
+    "CreateDatabaseDefaultPermissions[].Principal": "object",
+    "CreateDatabaseDefaultPermissions[].Principal.DataLakePrincipalIdentifier": "string",
+    "CreateTableDefaultPermissions": "array",
+    "CreateTableDefaultPermissions[]": "object",
+    "CreateTableDefaultPermissions[].Permissions": "array",
+    "CreateTableDefaultPermissions[].Permissions[]": "string",
+    "CreateTableDefaultPermissions[].Principal": "object",
+    "CreateTableDefaultPermissions[].Principal.DataLakePrincipalIdentifier": "string",
+    "ExternalDataFilteringAllowList": "array",
+    "ExternalDataFilteringAllowList[]": "object",
+    "ExternalDataFilteringAllowList[].DataLakePrincipalIdentifier": "string",
+    "MutationType": "string",
+    "Parameters": "object",
+    "ReadOnlyAdmins": "array",
+    "ReadOnlyAdmins[]": "object",
+    "ReadOnlyAdmins[].DataLakePrincipalIdentifier": "string",
+    "TrustedResourceOwners": "array",
+    "TrustedResourceOwners[]": "string",
+    "UniqueId": "string"
+  },
+  "closedObjectMembers": {
+    "Admins": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "CreateDatabaseDefaultPermissions": [
+      "Permissions",
+      "Principal"
+    ],
+    "CreateDatabaseDefaultPermissions.Principal": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "CreateTableDefaultPermissions": [
+      "Permissions",
+      "Principal"
+    ],
+    "CreateTableDefaultPermissions.Principal": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "ExternalDataFilteringAllowList": [
+      "DataLakePrincipalIdentifier"
+    ],
+    "ReadOnlyAdmins": [
+      "DataLakePrincipalIdentifier"
+    ]
+  }
+}

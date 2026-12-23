@@ -1394,6 +1394,11 @@
       ]
     },
     {
+      "name": "detective-graph-tags",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "diagnose-failed-deploy",
       "annotated": false,
       "scenarios": []
@@ -2073,6 +2078,11 @@
       "scenarios": []
     },
     {
+      "name": "gamelift-realtime-fleet-ports",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "gc-custom-asset-names",
       "annotated": true,
       "scenarios": [
@@ -2486,6 +2496,11 @@
       "scenarios": []
     },
     {
+      "name": "ivs-ad-configuration-name-replace",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "kinesis-esm-filter",
       "annotated": false,
       "scenarios": []
@@ -2512,6 +2527,11 @@
     },
     {
       "name": "kvs-import-source-replace",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "lakeformation-data-lake-settings",
       "annotated": false,
       "scenarios": []
     },
@@ -3274,6 +3294,11 @@
     },
     {
       "name": "partial-create-handback",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "pcs-cluster-serial-create",
       "annotated": false,
       "scenarios": []
     },
@@ -5357,6 +5382,7 @@
     "destroy-failed-delete-keeps-dependencies",
     "destroy-nested-cross-region",
     "destroy-network-gaps",
+    "detective-graph-tags",
     "diagnose-failed-deploy",
     "diff-fail-on-destructive",
     "diff-orphan-retained-removal",
@@ -5452,6 +5478,7 @@
     "force-delete-options",
     "foreign-holder-creates",
     "gamelift-game-server-group",
+    "gamelift-realtime-fleet-ports",
     "generated-name-security-group",
     "getatt-appsync-s3express-s3tables",
     "getatt-asg-arn-rule-name",
@@ -5493,11 +5520,13 @@
     "inline-parent-move",
     "inplace-attr-propagation",
     "iot-topic-rule-role",
+    "ivs-ad-configuration-name-replace",
     "kinesis-esm-filter",
     "kinesis-stream-mode-switch",
     "kinesisvideo-empty-tags-update",
     "kms-pending-deletion",
     "kvs-import-source-replace",
+    "lakeformation-data-lake-settings",
     "lakeformation-role-switch",
     "lambda-accelerator-config",
     "lambda-alias-provisioned-concurrency",
@@ -5579,6 +5608,7 @@
     "opensearch-domain-removal-replace",
     "orphan-getatt-takeover",
     "partial-create-handback",
+    "pcs-cluster-serial-create",
     "perf-cross-backend-check",
     "pipes-fix-forward-orphan",
     "pipes-input-template-removal",

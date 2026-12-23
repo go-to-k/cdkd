@@ -183,6 +183,12 @@ BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-renamed-drop:NoRenamedCopyDropped
 # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
 CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
 BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete"
+# generated-name-order/CdkdGeneratedNameOrder.tla (#9017).
+CI_CONFIGS="$CI_CONFIGS generated-name-order/N"
+BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld generated-name-order/N-order-prefix:RefusedCreateKeepsOld generated-name-order/N-holder-prefix:RefusedCreateKeepsOld"
+# create-slot/CdkdCreateSlot.tla (#9005; C-race: the assumption off).
+CI_CONFIGS="$CI_CONFIGS create-slot/C"
+BUG_CONFIGS="$BUG_CONFIGS create-slot/C-prefix:NoRefusedCreate create-slot/C-slot-only:NoRefusedCreate create-slot/C-list-only:NoRefusedCreate create-slot/C-race:NoRefusedCreate"
 # unread-removal/CdkdUnreadRemoval.tla (#9041).
 CI_CONFIGS="$CI_CONFIGS unread-removal/U"
 BUG_CONFIGS="$BUG_CONFIGS unread-removal/U-prefix:RecordedTurnsOff unread-removal/U-prefix-marks:LeavesUnowned"
@@ -197,6 +203,7 @@ module_for() {
     rollback-order) echo CdkdRollbackOrder.tla ;;
     observed-restore) echo CdkdObservedRestore.tla ;;
     create-settle) echo CdkdCreateSettle.tla ;;
+    create-slot) echo CdkdCreateSlot.tla ;;
     cc-create-budget) echo CdkdCcCreateBudget.tla ;;
     delete-in-flight) echo CdkdDeleteInFlight.tla ;;
     esm-residue) echo CdkdEsmResidue.tla ;;
@@ -238,6 +245,7 @@ module_for() {
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
+    generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
     unread-removal) echo CdkdUnreadRemoval.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac

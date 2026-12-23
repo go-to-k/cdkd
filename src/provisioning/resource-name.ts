@@ -27,11 +27,14 @@ export {
 export type { ResourceNameOptions } from './resource-name/generate.js';
 export {
   generatedNameFor,
+  generatedNameInScope,
   applyDefaultNameForFallback,
   fallbackNameRuleTypes,
   fallbackNamePropertyFor,
   fallbackNamePathFor,
   withoutGeneratedFallbackName,
+  withoutEmptyNestedName,
+  lacksNestedName,
   explicitNamePropertyFor,
   alternateNamePropertiesFor,
 } from './resource-name/fallback.js';

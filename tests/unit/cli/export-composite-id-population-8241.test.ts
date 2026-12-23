@@ -34,7 +34,7 @@ import { isNonProvisionable } from '../../../src/provisioning/unsupported-types.
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/composite-id-splitter-unreviewed-baseline.txt';
-const BASELINE_CEILING = 316;
+const BASELINE_CEILING = 315;
 
 const REGISTRY = (
   JSON.parse(
@@ -222,6 +222,12 @@ const SPLITTER_SAMPLES: Readonly<
     'MyStatement',
     { FunctionName: 'my-fn' },
     { FunctionName: 'my-fn', Id: 'MyStatement' },
+  ],
+  // CloudFormation refuses to import any id but `main` (measured, #8998).
+  'AWS::LakeFormation::DataLakeSettings': [
+    '123456789012|2d0a3ba6-b0aa-430f-8f2a-b730b681ed18',
+    {},
+    { CatalogId: '123456789012', UniqueId: 'main' },
   ],
   'AWS::AppSync::ApiKey': ['abc123|da2-key456', {}, { ApiId: 'abc123', ApiKeyId: 'da2-key456' }],
   'AWS::Cognito::UserPoolClient': [

@@ -16,12 +16,12 @@ Gap severity depends on the tier. A gap on an **SDK-backed** type (`sdk-fallback
 
 ## Summary
 
-- Classified types (cached schema): **154**
-- Fully enriched: **52**
+- Classified types (cached schema): **155**
+- Fully enriched: **53**
 - No computed attribute (Ref == physicalId is correct): **19**
 - **Pure-CC latent gaps (unenriched-computed, blocks CI): 0**
 - SDK-fallback gaps (informational, #614 path only): **83**
-- Types with allow-listed (not-a-gap) attributes: **94**
+- Types with allow-listed (not-a-gap) attributes: **95**
 
 ## Pure-CC latent gaps
 
@@ -225,6 +225,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::KinesisFirehose::DeliveryStream` | yes | sdk-fallback-gap | `Arn` (GAP) |
 | `AWS::KMS::Alias` | yes | no-computed-attr | _(none)_ |
 | `AWS::KMS::Key` | yes | enriched | `Arn` (OK), `KeyId` (OK) |
+| `AWS::LakeFormation::DataLakeSettings` | yes | enriched | `CatalogId` (allow), `UniqueId` (allow) |
 | `AWS::Lambda::EventInvokeConfig` | yes | no-computed-attr | _(none)_ |
 | `AWS::Lambda::EventSourceMapping` | yes | sdk-fallback-gap | `EventSourceMappingArn` (GAP), `Id` (allow) |
 | `AWS::Lambda::Function` | yes | sdk-fallback-gap | `Arn` (GAP), `SnapStartResponse` (GAP) |

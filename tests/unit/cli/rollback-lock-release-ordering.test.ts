@@ -45,6 +45,7 @@ vi.mock('../../../src/provisioning/nested-stack-context.js', () => ({
 }));
 
 vi.mock('../../../src/provisioning/resource-name.js', () => ({
+  fallbackNamePathFor: () => undefined,
   withNameGeneration: (_binding: unknown, fn: () => unknown) => fn(),
   isNameGeneration: (value: unknown) =>
     typeof value === 'number' && Number.isSafeInteger(value) && value >= 0,

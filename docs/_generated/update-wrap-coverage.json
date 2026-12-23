@@ -1,7 +1,7 @@
 {
   "summary": {
-    "classifiedCount": 112,
-    "wrapped": 104,
+    "classifiedCount": 113,
+    "wrapped": 105,
     "noAws": 8,
     "gap": 0,
     "unguardedWrap": 0,
@@ -508,6 +508,14 @@
     {
       "file": "kms-provider.ts",
       "className": "KMSProvider",
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
+      "unguardedWrapMethods": [],
+      "unresolvedCallees": []
+    },
+    {
+      "file": "lakeformation-data-lake-settings-provider.ts",
+      "className": "LakeFormationDataLakeSettingsProvider",
       "bucket": "wrapped",
       "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],

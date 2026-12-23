@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "types": 154,
+    "types": 155,
     "typesWithoutCreateCall": 5,
-    "createOperations": 165,
+    "createOperations": 166,
     "requiredMembersCfnRequired": 179,
-    "sites": 139,
+    "sites": 140,
     "constant": 14,
-    "derived": 87,
+    "derived": 88,
     "cfnRequired": 22,
     "cfnRefuses": 15,
     "cfnSame": 1,
@@ -1271,6 +1271,18 @@
         {
           "client": "kms",
           "operation": "CreateKey"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::LakeFormation::DataLakeSettings",
+      "unit": "src/provisioning/providers/lakeformation-data-lake-settings-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "lakeformation",
+          "operation": "PutDataLakeSettings"
         }
       ],
       "note": ""
@@ -2762,6 +2774,17 @@
       "classification": "derived",
       "evidence": "generatedNameFor('AWS::KinesisFirehose::DeliveryStream', logicalId",
       "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::LakeFormation::DataLakeSettings PutDataLakeSettings.DataLakeSettings",
+      "type": "AWS::LakeFormation::DataLakeSettings",
+      "unit": "src/provisioning/providers/lakeformation-data-lake-settings-provider.ts",
+      "operation": "PutDataLakeSettings",
+      "member": "DataLakeSettings",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "DataLakeSettings: planned.next",
+      "note": "the live settings with the declared ones merged in (#8998)"
     },
     {
       "key": "AWS::Lambda::Function CreateFunction.FunctionName",

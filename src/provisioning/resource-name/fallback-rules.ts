@@ -9,6 +9,8 @@ export interface GeneratedNameRule {
   zoneSuffix?: true;
   refusedPrefix?: string | readonly string[];
   nestedIn?: string;
+  /** A top-level property that names the resource when the nested one is absent. */
+  topLevelName?: string;
   reservedLength?: (properties: Record<string, unknown>) => number;
   nameSuffix?: (properties: Record<string, unknown>) => string;
   separator?: '_';
@@ -406,6 +408,23 @@ export const FALLBACK_NAME_RULES: Record<string, GeneratedNameRule> = {
     nestedIn: 'ConnectionInput',
     options: { maxLength: 255 },
     legacy: { sdk: 'logicalId', cloudControl: 'none' },
+    notAdopted: true,
+  },
+  // Glue stores database and table names in lower case.
+  'AWS::Glue::Database': {
+    nameProperty: 'Name',
+    nestedIn: 'DatabaseInput',
+    topLevelName: 'DatabaseName',
+    options: { maxLength: 255, lowercase: true },
+    legacy: { cloudControl: 'none' },
+    notAdopted: true,
+  },
+  'AWS::Glue::Table': {
+    nameProperty: 'Name',
+    nestedIn: 'TableInput',
+    topLevelName: 'Name',
+    options: { maxLength: 255, lowercase: true },
+    legacy: { cloudControl: 'none' },
     notAdopted: true,
   },
   'AWS::Glue::Trigger': {

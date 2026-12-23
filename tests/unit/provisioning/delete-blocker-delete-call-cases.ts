@@ -8,6 +8,7 @@
 export interface DeleteCase {
   readonly physicalId?: string;
   readonly properties?: Record<string, unknown>;
+  readonly recordedAttributes?: Record<string, unknown>;
   /** Command class name -> its answer, merged over the schema-generated one. */
   readonly responses?: Record<string, Record<string, unknown>>;
 }
@@ -51,6 +52,21 @@ export const DELETE_CASES: Readonly<Record<string, DeleteCase>> = {
     },
   },
   'AWS::EMR::InstanceFleetConfig': { properties: { InstanceFleetType: 'TASK', ClusterId: 'j-1' } },
+  // Only an entry the record says cdkd added is taken out.
+  'AWS::LakeFormation::DataLakeSettings': {
+    physicalId: `${ACCOUNT}|main`,
+    properties: { Admins: [{ DataLakePrincipalIdentifier: ARN('iam', 'role/r') }] },
+    recordedAttributes: {
+      'cdkd:AddedSettings': JSON.stringify({ all: { Admins: [ARN('iam', 'role/r')] }, last: {} }),
+    },
+    responses: {
+      GetDataLakeSettingsCommand: {
+        DataLakeSettings: {
+          DataLakeAdmins: [{ DataLakePrincipalIdentifier: ARN('iam', 'role/r') }],
+        },
+      },
+    },
+  },
   'AWS::Lambda::Permission': {
     properties: { FunctionName: 'f', Action: 'lambda:InvokeFunction', Principal: 's3.amazonaws.com' },
   },

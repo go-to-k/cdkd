@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "classifiedCount": 154,
-    "enriched": 52,
+    "classifiedCount": 155,
+    "enriched": 53,
     "noComputedAttr": 19,
     "unenrichedGap": 0,
     "sdkFallbackGap": 83,
-    "allowListedTypes": 94
+    "allowListedTypes": 95
   },
   "types": [
     {
@@ -2430,6 +2430,29 @@
         {
           "name": "KeyId",
           "status": "enriched"
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "resourceType": "AWS::LakeFormation::DataLakeSettings",
+      "bucket": "enriched",
+      "sdkBacked": true,
+      "readOnlyProperties": [
+        "CatalogId",
+        "UniqueId"
+      ],
+      "enrichedKeys": [],
+      "attributes": [
+        {
+          "name": "CatalogId",
+          "status": "allow-listed",
+          "rationale": "primaryIdentifier == physicalId; resolves via the resolver physicalId fallback"
+        },
+        {
+          "name": "UniqueId",
+          "status": "allow-listed",
+          "rationale": "primaryIdentifier == physicalId; resolves via the resolver physicalId fallback"
         }
       ],
       "gaps": []

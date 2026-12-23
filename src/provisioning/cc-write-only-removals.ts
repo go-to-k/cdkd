@@ -813,5 +813,5 @@ export function renderCcWriteOnlyRemovalRefusal(
 }
 
 export function ccWriteOnlyRemovalBlockingReason(refusal: CcWriteOnlyRemovalRefusal): string {
-  return `${rowText(refusal)} cdkd deploy refuses this removal before any AWS call.`;
+  return `${rowText(refusal)} cdkd deploy refuses this removal before any AWS call that changes a resource.`;
 }

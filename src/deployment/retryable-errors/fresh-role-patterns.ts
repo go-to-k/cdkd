@@ -30,6 +30,8 @@ export const FRESH_ROLE_UNNAMED_REFUSALS: readonly string[] = [
   'Unable to validate provided Kinesis Data Stream',
   'Insufficient privileges for accessing data in S3',
   'Insufficient privileges for put metric to cloudwatch',
+  // Lake Formation, for about 9 s after an IAM role is created.
+  'Invalid principal, arn: arn:',
   // Capitalized on purpose: the table's lowercase `not authorized to perform` misses it.
   'Not authorized to perform ',
 ];

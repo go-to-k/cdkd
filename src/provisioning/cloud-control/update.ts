@@ -1,4 +1,8 @@
-import { CLASSIC_ELB_STICKINESS_SENT_PATH } from './elb-classic-held-before.js';
+import { appendSettingsUpdater } from './shared-data-lake-settings.js';
+import {
+  CLASSIC_ELB_STICKINESS_SENT_PATH,
+  classicElbRecordedPolicySides,
+} from './elb-classic-held-before.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { UpdateResourceCommand } from '@aws-sdk/client-cloudcontrol';
 import { isDeepStrictEqual } from 'node:util';
@@ -11,7 +15,7 @@ import {
   formatUnappliedPath,
   resender,
   unappliedTopLevelNames,
-  unappliedUpdatePaths,
+  unappliedDeclaredPaths,
   withPreviousAtPaths,
 } from './unapplied-update.js';
 import {
@@ -26,6 +30,7 @@ import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { withGuardDutyDetectorReadBackOps } from '../guardduty-detector-patch.js';
+import { withServiceAddedEntriesKept } from '../cc-service-added-entries.js';
 import { withListenerRuleConditionOps } from '../elbv2-listener-rule-patch.js';
 import { withChangedElbv2Attributes } from '../elbv2-attributes-patch.js';
 import {
@@ -57,10 +62,8 @@ import { maskDeep, maskerOrIdentity } from '../masked-retry-logger.js';
 import {
   getTopLevelKeysHoldingUnreadableCreateOnly,
   getSettledWriteOnlyPropertyPaths,
-  getTopLevelWriteOnlyProperties,
   getWriteOnlyKeysKeptWhenOmitted,
   isWriteOnlyKeyRefusedOnUpdate,
-  WriteOnlyLookupUnresolvedError,
 } from '../write-only-properties.js';
 import {
   getReadOnlyPropertyPaths,
@@ -109,6 +112,7 @@ import {
   requireFeatureKeysModel,
   requireModelBeforeSend,
   updateLiveModelOf,
+  writeOnlyPropertiesOrRefuse,
 } from './update-live-read.js';
 import { withInstanceDeleteOnTerminationOps } from './ec2-instance-block-devices.js';
 import { keysCarryingNoWriteOnlyValue, writeOnlyKeysSent } from './nested-write-only-keys.js';
@@ -138,6 +142,15 @@ export async function update(
   recordedPrevious: Record<string, unknown>,
   recordedContext?: UpdateContext
 ): Promise<ResourceUpdateResult> {
+  const updater = await appendSettingsUpdater(
+    resourceType,
+    declared,
+    recordedPrevious,
+    recordedContext
+  );
+  if (updater !== undefined) {
+    return updater.update(logicalId, physicalId, resourceType, declared, recordedPrevious, recordedContext); // prettier-ignore
+  }
   await awaitRefusalEdgeTarget(logicalId, resourceType, declared);
   // Every line that can name the identifier, and the thrown error, must go through `idLog`.
   const mask = maskerOrIdentity(recordedContext?.maskSecrets);
@@ -430,6 +443,9 @@ export async function applyUpdateInIdLogScope(
       context?.desiredFromAwsReadback === true ? { previous: cleanPreviousProperties } : undefined
     );
 
+    patch = await withServiceAddedEntriesKept(resourceType, patch, cleanProperties, (purpose) =>
+      requireModelBeforeSend(idLog, purpose)
+    );
     patch = withListenerRuleConditionOps(resourceType, patch, cleanProperties);
     patch = withCcReadModelAliasOps(resourceType, patch, cleanPreviousProperties, cleanProperties);
     if (context?.desiredFromAwsReadback === true) {
@@ -715,6 +731,7 @@ export async function applyUpdateInIdLogScope(
           desiredIsReadBack: context?.desiredFromAwsReadback === true,
           retryNamedUndeclaredMembers: context?.desiredFromAwsReadback !== true,
           readLiveModel,
+          provenOmitted: context?.readModelOmittedKeys,
           // Must stay innermost, so its one re-send precedes the retries above.
           send: absentDeclaredKeyResender({
             desired: cleanProperties,
@@ -753,7 +770,7 @@ export async function applyUpdateInIdLogScope(
               });
             },
           }),
-          ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog)),
+          ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog), idLog),
         }).catch(async (error: unknown) => {
           segment = await applyRefusedUpdate(resourceType, error, stepInput);
           if (!segment) throw explainRefusedUpdate(resourceType, error);
@@ -820,7 +837,7 @@ export async function applyUpdateInIdLogScope(
           result.attributes = cleared;
         }
       }
-      let unapplied = unappliedUpdatePaths({
+      let unapplied = unappliedDeclaredPaths(resourceType, {
         previous: cleanPreviousProperties,
         desired: cleanProperties,
         live: withoutMaskedPlaceholders(resourceType, result.attributes),
@@ -954,43 +971,4 @@ export async function applyUpdateInIdLogScope(
       throw wrapped instanceof Error ? markNonRetryable(wrapped) : wrapped; // Non-retryable: a retry would target the old identifier.
     }
   }
-}
-
-/**
- * Refuse even under replayingState: a patch built without write-only names loses those values or
- * gets handler defaults.
- */
-async function writeOnlyPropertiesOrRefuse(
-  resourceType: string,
-  logicalId: string,
-  physicalId: string
-): Promise<ReadonlySet<string>> {
-  try {
-    return await getTopLevelWriteOnlyProperties(resourceType);
-  } catch (error) {
-    if (!(error instanceof WriteOnlyLookupUnresolvedError)) throw error;
-    throw markNonRetryable(
-      new ProvisioningError(
-        `Refusing to update ${logicalId} (${resourceType}): ${error.message}. An update ` +
-          `without them would drop their values, or apply the type's defaults there. ` +
-          `Grant cloudformation:DescribeType, or re-run once its throttling subsides.`,
-        resourceType,
-        logicalId,
-        physicalId,
-        error
-      )
-    );
-  }
-}
-
-/** Set when the previous `Policies` is AWS's read-back: the template-sourced sides naming what cdkd sent. */
-function classicElbRecordedPolicySides(
-  context: UpdateContext | undefined
-): Record<string, unknown>[] | undefined {
-  if (context?.unsettledProperties?.has('Policies') === true) {
-    return [context.unsettledRecordedValues, context.unsettledForwardValues]
-      .filter((side) => side !== undefined)
-      .map((side) => ({ ...side }));
-  }
-  return context?.desiredFromAwsReadback === true ? [] : undefined;
 }

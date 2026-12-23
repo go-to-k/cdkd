@@ -4,7 +4,10 @@
  * orphan-adoption planner on a stack with an instance id.
  */
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { replacementGeneratedNameMoves } from '../../../src/deployment/replacement-name-holder.js';
+import {
+  replacementGeneratedNameMoves,
+  replacementNameKeyMoves,
+} from '../../../src/deployment/replacement-name-holder.js';
 import { planOrphanAdoption } from '../../../src/deployment/orphan-adoption.js';
 import {
   generatedReplacementHolderAdvice,
@@ -12,6 +15,9 @@ import {
 } from '../../../src/deployment/deploy-engine/name-collision.js';
 import { CdkdError, ProvisioningError } from '../../../src/utils/error-handler.js';
 import {
+  fallbackNamePathFor,
+  fallbackNameRuleTypes,
+  generatedNameFor,
   stackInstanceNameSuffix,
   withNameGeneration,
   withStackScope,
@@ -122,6 +128,136 @@ describe('replacementGeneratedNameMoves for a Cloud Control directory bucket (#5
     expect(
       atNext({ ...dir, logicalId: 'Bucket', desiredProperties: { LocationName: 'us-east-1a' } })
     ).toBeUndefined();
+  });
+});
+
+describe('replacementGeneratedNameMoves for a name inside a block (#9017)', () => {
+  const nested = fallbackNameRuleTypes().filter((type) => fallbackNamePathFor(type)!.length === 2);
+  const block = (type: string) => fallbackNamePathFor(type)![0]!;
+  const leaf = (type: string) => fallbackNamePathFor(type)![1]!;
+  const ask = (type: string, inner: Record<string, unknown>, createdVia: 'sdk' | 'cc-api', at0 = 0) => {
+    const id = withStackScope(v13, () =>
+      withNameGeneration({ logicalId: 'Thing', generation: at0 }, () => generatedNameFor(type, 'Thing'))
+    );
+    return atNext({
+      logicalId: 'Thing',
+      oldResourceType: type,
+      newResourceType: type,
+      createdVia,
+      desiredProperties: { DatabaseName: 'db', [block(type)]: inner },
+      physicalId: type === 'AWS::Glue::Table' ? `db|${id}` : id,
+    });
+  };
+
+  it('the population is every nested generated name', () => {
+    expect([...nested].sort()).toEqual([
+      'AWS::Budgets::Budget',
+      'AWS::Glue::Connection',
+      'AWS::Glue::Database',
+      'AWS::Glue::Table',
+    ]);
+  });
+
+  it.each(['sdk', 'cc-api'] as const)('an un-named one moves to the next generation via %s', (via) => {
+    for (const type of nested) {
+      // The database's own top-level name spelling is `DatabaseName`.
+      if (type === 'AWS::Glue::Database') continue;
+      for (const inner of [{}, { [leaf(type)]: '' }]) {
+        const change = ask(type, inner, via);
+        const next = withStackScope(v13, () =>
+          withNameGeneration({ logicalId: 'Thing', generation: 1 }, () => generatedNameFor(type, 'Thing'))
+        );
+        expect(change, type).toMatchObject({
+          property: `${block(type)}.${leaf(type)}`,
+          desiredName: next,
+          generated: true,
+        });
+      }
+      expect(ask(type, { [leaf(type)]: 'mine' }, via), type).toBeUndefined();
+      expect(ask(type, {}, via, 1), type).toBeUndefined();
+    }
+    const db = 'AWS::Glue::Database';
+    const move = (desiredProperties: Record<string, unknown>) =>
+      atNext({ logicalId: 'Db', oldResourceType: db, newResourceType: db, createdVia: via, desiredProperties, physicalId: 'old' });
+    expect(move({ DatabaseInput: {} })?.desiredName).toBe(`app-db-${stackInstanceNameSuffix(ID, 'Db', 1)}`);
+    expect(move({ DatabaseInput: {}, DatabaseName: 'top' })).toBeUndefined();
+    expect(move({ DatabaseInput: { Name: 'mine' } })).toBeUndefined();
+  });
+
+  it('an id that only ends in the next name still moves, the whole id under its scope does not', () => {
+    for (const type of nested) {
+      const next = withStackScope(v13, () =>
+        withNameGeneration({ logicalId: 'Thing', generation: 1 }, () => generatedNameFor(type, 'Thing'))
+      );
+      const at = (physicalId: string, oldVia: 'sdk' | 'cc-api' = 'sdk') =>
+        atNext({
+          oldVia,
+          logicalId: 'Thing',
+          oldResourceType: type,
+          newResourceType: type,
+          createdVia: 'sdk',
+          desiredProperties: {
+            CatalogId: '1',
+            ...(type === 'AWS::Glue::Table' && { DatabaseName: 'DB' }),
+            [block(type)]: {},
+          },
+          physicalId,
+        });
+      expect(at(`archive|${next}`)?.desiredName, type).toBe(next);
+      expect(at(`1|archive|${next}`)?.desiredName, type).toBe(next);
+      const [whole, viaCc] = {
+        'AWS::Glue::Table': [`db|${next}`, `1|db|${next}`],
+        'AWS::Glue::Connection': [next, `1|${next}`],
+        'AWS::Glue::Database': [next, next],
+        'AWS::Budgets::Budget': [next, undefined],
+      }[type] as [string, string | undefined];
+      expect(at(whole), type).toBeUndefined();
+      if (viaCc !== undefined) expect(at(viaCc, 'cc-api'), type).toBeUndefined();
+      expect(at(`1|${whole}`, 'sdk')?.desiredName, type).toBe(next);
+      // Glue folds database and table names.
+      const folds = type === 'AWS::Glue::Table' || type === 'AWS::Glue::Database';
+      expect(at(whole.toUpperCase()) === undefined, type).toBe(folds);
+    }
+  });
+
+  it('a declared rename to the end of the old id moves, not to the whole of it', () => {
+    const type = 'AWS::Glue::Connection';
+    const ask = (physicalId: string) =>
+      replacementNameKeyMoves({
+        resourceType: type,
+        desiredProperties: { CatalogId: '1', ConnectionInput: { Name: 'orders' } },
+        recorded: { CatalogId: '1', ConnectionInput: { Name: 'archive|orders' } },
+        observed: undefined,
+        physicalId,
+      });
+    expect(ask('archive|orders')?.desiredName).toBe('orders');
+    expect(ask('orders')).toBeUndefined();
+  });
+
+  it('on a stack without an instance id, only a resource imported under another name moves', () => {
+    const legacy = { stackName: 'App', stackInstanceId: undefined, nameGenerations: undefined };
+    for (const type of nested) {
+      withStackScope(legacy, () => {
+        const own = generatedNameFor(type, 'Thing');
+        const at = (physicalId: string, oldVia: 'sdk' | 'cc-api' = 'sdk') =>
+          replacementGeneratedNameMoves({
+            logicalId: 'Thing',
+            oldResourceType: type,
+            newResourceType: type,
+            createdVia: 'sdk',
+            oldVia,
+            desiredProperties: {
+              ...(type === 'AWS::Glue::Table' && { DatabaseName: 'db' }),
+              [block(type)]: {},
+            },
+            physicalId,
+          });
+        expect(at(type === 'AWS::Glue::Table' ? `db|${own}` : own), type).toBeUndefined();
+        expect(at('imported')?.desiredName, type).toBe(own);
+        // A Cloud Control budget id does not show the name, so the order stays.
+        if (type === 'AWS::Budgets::Budget') expect(at('opaque', 'cc-api')).toBeUndefined();
+      });
+    }
   });
 });
 

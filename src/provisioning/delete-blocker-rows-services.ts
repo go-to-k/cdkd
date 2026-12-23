@@ -110,6 +110,13 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
     )
   ),
   none(
+    'AWS::LakeFormation::DataLakeSettings',
+    'PutDataLakeSettingsCommand',
+    perms(
+      'lakeformation:GetDataLakeSettings, lakeformation:PutDataLakeSettings (the delete itself)'
+    )
+  ),
+  none(
     'AWS::EC2::TransitGatewayMeteringPolicy',
     'DeleteTransitGatewayMeteringPolicyCommand',
     perms(

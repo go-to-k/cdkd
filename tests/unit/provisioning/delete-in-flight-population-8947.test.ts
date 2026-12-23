@@ -44,6 +44,8 @@ const WAITS: Record<string, WaitClass> = {
   [`${P}elasticache/cache-cluster.ts#waitForClusterDeleted`]: 'rereads',
   [`${P}emr-cluster/delete.ts#waitForClusterTerminated`]: 'rereads',
   [`${P}fsx-filesystem/lifecycle.ts#waitForFileSystemDeleted`]: 'rereads',
+  [`${P}lakeformation-data-lake-settings-provider.ts#converge`]: 'rereads',
+  [`${P}lakeformation-data-lake-settings-provider.ts#undo`]: 'rereads',
   [`${P}lambda-microvm-image-provider.ts#waitForDeleted`]: 'rereads',
   [`${P}lambda-network-connector-provider.ts#waitForGone`]: 'rereads',
   [`${P}lambda-web-function-endpoint-provider.ts#waitForGone`]: 'rereads',

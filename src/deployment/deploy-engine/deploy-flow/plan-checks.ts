@@ -46,6 +46,7 @@ import {
   findCcWriteOnlyRemovalRefusals,
   renderCcWriteOnlyRemovalRefusal,
 } from '../../../provisioning/cc-write-only-removals.js';
+import { withoutLiveHeldRemovals } from '../../../provisioning/cc-live-held-removals.js';
 import { ccReadbackOmittedRemovalWarning } from '../../../provisioning/cc-readback-omitted-removals.js';
 import {
   CC_UPDATE_REFUSED_MEMBER,
@@ -294,7 +295,7 @@ export async function refuseUnsafePlan(
     );
   }
 
-  const writeOnlyRemovalRefusals = findCcWriteOnlyRemovalRefusals({
+  const recordedRemovalRefusals = findCcWriteOnlyRemovalRefusals({
     changes,
     stateResources: currentState.resources,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
@@ -304,6 +305,14 @@ export async function refuseUnsafePlan(
         ccReadbackOmittedRemovalWarning(row.logicalId, row.resourceType, row.property)
       ),
   });
+  const writeOnlyRemovalRefusals = await withoutLiveHeldRemovals(
+    recordedRemovalRefusals,
+    currentState.resources,
+    (resourceType, physicalId, log) =>
+      engine.providerRegistry
+        .getCloudControlProvider()
+        .readCcResourceModel(resourceType, physicalId, log)
+  );
   if (writeOnlyRemovalRefusals.length > 0) {
     throw markNonRetryable(
       new CdkdError(
