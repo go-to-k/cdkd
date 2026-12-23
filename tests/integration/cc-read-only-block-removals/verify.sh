@@ -43,6 +43,7 @@ MEMORY_ID=""
 RB_MEMORY_ID=""
 HID=""
 RB_HID=""
+RUNTIME_IDS=""
 
 
 harness_id() { # usage: harness_id [name]
@@ -63,12 +64,16 @@ wait_for() {
   exit 1
 }
 
-# AgentCore makes a log group per harness and keeps it after the harness is deleted.
-delete_harness_logs() { # usage: delete_harness_logs [harness id]...
+# AgentCore names a harness's log group after its runtime id, and keeps it after the harness is deleted.
+runtime_id() { # usage: runtime_id <harness id>
+  aws bedrock-agentcore-control get-harness --harness-id "$1" --region "${REGION}" --output json |
+    jq -r '.harness.environment.agentCoreRuntimeEnvironment.agentRuntimeId // empty'
+}
+delete_harness_logs() {
   local id
-  for id in "$@"; do
-    aws logs delete-log-group --log-group-name "/aws/bedrock-agentcore/runtimes/harness_${id}-DEFAULT" \
-      --region "${REGION}" >/dev/null 2>&1 || true
+  for id in $(tr ' ' '\n' <<<"${RUNTIME_IDS}" | sort -u); do
+    aws logs delete-log-group --log-group-name "/aws/bedrock-agentcore/runtimes/${id}-DEFAULT" \
+      --region "${REGION}" >/dev/null 2>&1
   done
 }
 
@@ -86,7 +91,9 @@ cleanup() {
   role="$(owned HarnessRoleB55BF37F)"
   harnesses=""
   for id in "$(owned Harness)" "$(owned RollbackHarness)"; do
-    [ -n "${id}" ] && harnesses="${harnesses} ${id##*/}"
+    [ -n "${id}" ] || continue
+    harnesses="${harnesses} ${id##*/}"
+    RUNTIME_IDS="${RUNTIME_IDS} $(runtime_id "${id##*/}" 2>/dev/null)"
   done
   mems="${MEMORY_ID} ${RB_MEMORY_ID} $(jq -r '[.resources.Harness, .resources.RollbackHarness]
     | map(.observedProperties.Memory.ManagedMemoryConfiguration.Arn // empty) | map(split("/") | last) | join(" ")' \
@@ -118,8 +125,7 @@ cleanup() {
       sleep 5
     done
   done
-  # Unquoted: a list of ids, and an empty one passes no argument.
-  delete_harness_logs ${harnesses} ${HID} ${RB_HID}
+  delete_harness_logs
   for mem in $(tr ' ' '\n' <<<"${mems}" | sort -u); do
     aws bedrock-agentcore-control delete-memory --memory-id "${mem}" --region "${REGION}" >/dev/null 2>&1
   done
@@ -196,6 +202,9 @@ HID="$(jq -r '.resources.Harness.physicalId // empty' <<<"${STATE}")"
 HID="${HID##*/}"
 [ -n "${HID}" ] && [ "$(harness_id)" = "${HID}" ] ||
   { echo "FAIL: harness ${HARNESS_NAME} is not the one the record holds ('${HID}')" >&2; exit 1; }
+RUNTIME_ID="$(runtime_id "${HID}")"
+[ -n "${RUNTIME_ID}" ] || { echo "FAIL: harness ${HID} reports no runtime id" >&2; exit 1; }
+RUNTIME_IDS="${RUNTIME_ID}"
 wait_for "disk attached after phase 1" True disk_attached
 wait_for "ports after phase 1" '[22,443]' ports
 wait_for "rule-based matching after phase 1" True matching_enabled
@@ -266,6 +275,9 @@ RB_HID="$(state_json | jq -r '.resources.RollbackHarness.physicalId // empty')" 
 RB_HID="${RB_HID##*/}"
 [ -n "${RB_HID}" ] && [ "$(harness_id "${RB_HARNESS_NAME}")" = "${RB_HID}" ] ||
   { echo "FAIL: harness ${RB_HARNESS_NAME} is not the one the record holds ('${RB_HID}')" >&2; exit 1; }
+RUNTIME_ID="$(runtime_id "${RB_HID}")"
+[ -n "${RUNTIME_ID}" ] || { echo "FAIL: harness ${RB_HID} reports no runtime id" >&2; exit 1; }
+RUNTIME_IDS="${RUNTIME_IDS} ${RUNTIME_ID}"
 set +e
 deploy 4 >"${LOG}" 2>&1
 RC=$?
@@ -338,7 +350,13 @@ assert_gone "role ${ROLE} still exists after destroy" aws iam get-role --role-na
 echo "    OK: instance, disk, domain, both harnesses, their managed memories and role gone"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state gone"
-delete_harness_logs "${HID}" "${RB_HID}"
+# The groups may never have been written, so a refused delete is judged by the read below.
+set +e; delete_harness_logs; set -e
+for id in ${RUNTIME_IDS}; do
+  LEFT="$(aws logs describe-log-groups --log-group-name-prefix "/aws/bedrock-agentcore/runtimes/${id}" \
+    --region "${REGION}" --query 'length(logGroups)' --output text)"
+  [ "${LEFT}" = "0" ] || { echo "FAIL: ${LEFT} log group(s) of runtime ${id} remain" >&2; exit 1; }
+done
 trap - EXIT INT TERM
 rm -f "${LOG}"
 echo ""
