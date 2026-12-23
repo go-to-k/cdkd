@@ -20,47 +20,50 @@ import {
   carrySupersededIds,
   addSupersededIds,
 } from './shared.js';
-import { keepKeyEntries, keptKeysOfFiles } from './kept-keys.js';
+import {
+  keepKeyEntries,
+  keptKeysOfFiles,
+  withoutSettledHolds,
+  type KeptKeyEntry,
+} from './kept-keys.js';
+import { journalKeyRows } from '../kept-access-keys.js';
 
-const ACCESS_KEY = 'AWS::IAM::AccessKey';
-
-/** The access keys a journal keeps under a Retain policy (its failed ops), by key id. */
-export function journalRetainedKeys(journal: unknown): Map<string, string> {
-  const held = new Map<string, string>();
-  const segments = (journal as { segments?: unknown } | null | undefined)?.segments;
-  if (!Array.isArray(segments)) return held;
-  for (const segment of segments as Array<{ failedOperations?: unknown } | null>) {
-    const ops = segment?.failedOperations;
-    if (!Array.isArray(ops)) continue;
-    for (const op of ops as Array<Record<string, unknown> | null>) {
-      const id = op?.['physicalId'];
-      if (op?.['resourceType'] !== ACCESS_KEY || op['deletionPolicy'] !== 'Retain') continue;
-      if (typeof id === 'string' && id !== '') held.set(id, String(op['logicalId']));
-    }
+/** The access keys a journal keeps (its `Retain` failed creates and held rotations), by key id. */
+export function journalRetainedKeys(journal: unknown): Map<string, KeptKeyEntry> {
+  const held = new Map<string, KeptKeyEntry>();
+  for (const row of journalKeyRows(journal)) {
+    const known = held.get(row.keyId);
+    if (known !== undefined && (known.heldForCredentialReaders === true || !row.held)) continue;
+    held.set(row.keyId, {
+      logicalId: row.logicalId,
+      physicalId: row.keyId,
+      ...(row.held && { heldForCredentialReaders: true as const }),
+    });
   }
   return held;
 }
 
 /**
- * Before a journal write that drops a Retain key op, records the key in this stack's
- * `retained.json`; throws when it cannot, so the journal keeps its record.
+ * Before a journal write that drops a key it keeps, records the key in this stack's
+ * `retained.json`; throws when it cannot, so the journal keeps its record. A held rotation the
+ * stack's state records, or that this operation deleted, has its record already.
  */
 async function keepLeavingKeys(
   backend: S3StateBackend,
   stackName: string,
   region: string,
-  held: ReadonlyMap<string, string>,
+  held: ReadonlyMap<string, KeptKeyEntry>,
   after: RollbackJournal | null
 ): Promise<void> {
   if (held.size === 0) return;
   const now = journalRetainedKeys(after);
-  const leaving = [...held].filter(([id]) => !now.has(id));
+  const leaving = [...held.values()].filter((e) => !now.has(e.physicalId));
   if (leaving.length === 0) return;
   await keepKeyEntries(
     backend,
     stackName,
     region,
-    leaving.map(([physicalId, logicalId]) => ({ logicalId, physicalId }))
+    await withoutSettledHolds(backend, stackName, region, leaving)
   );
 }
 

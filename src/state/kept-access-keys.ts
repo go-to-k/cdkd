@@ -1,5 +1,6 @@
 import { parseRollbackJournal } from '../types/rollback-journal.js';
 import { isReadableBag } from '../types/state.js';
+import { heldRotationKey } from '../deployment/credential-rotation-marks.js';
 
 export const ACCESS_KEY = 'AWS::IAM::AccessKey';
 
@@ -68,6 +69,34 @@ export function keptKeysInBody(body: string | null, kind: KeyFile): FileKeyRecor
   return keptKeysInFile(file, kind);
 }
 
+/**
+ * The access keys a journal records, leniently, for its writers and the operation's memory: each
+ * `Retain` failed create, and each rotation whose reader started (`held`). Malformed ops are skipped.
+ */
+export function journalKeyRows(
+  journal: unknown
+): Array<{ keyId: string; logicalId: string; held: boolean }> {
+  const rows: Array<{ keyId: string; logicalId: string; held: boolean }> = [];
+  const segments = (journal as { segments?: unknown } | null | undefined)?.segments;
+  if (!Array.isArray(segments)) return rows;
+  for (const segment of segments as Array<Record<string, unknown> | null>) {
+    const operations = segment?.['operations'];
+    for (const op of Array.isArray(operations) ? operations : []) {
+      const id = heldRotationKey(op);
+      if (id !== undefined && wellFormed(id)) {
+        rows.push({ keyId: id, logicalId: logicalIdOf(op as Record<string, unknown>), held: true });
+      }
+    }
+    const failed = segment?.['failedOperations'];
+    for (const op of Array.isArray(failed) ? (failed as unknown[]) : []) {
+      if (!isObject(op) || op['deletionPolicy'] !== 'Retain') continue;
+      const id = keyIdIn(op);
+      if (typeof id === 'string') rows.push({ keyId: id, logicalId: logicalIdOf(op), held: false });
+    }
+  }
+  return rows;
+}
+
 function journalRecords(file: Record<string, unknown>): FileKeyRecord[] | undefined {
   try {
     // What the replay cannot parse is unreadable here too.
@@ -77,6 +106,20 @@ function journalRecords(file: Record<string, unknown>): FileKeyRecord[] | undefi
   }
   const found: FileKeyRecord[] = [];
   for (const segment of file['segments'] as Array<Record<string, unknown>>) {
+    // A rotation whose reader started: the rollback keeps its new key, until it records the hold.
+    for (const op of segment['operations'] as unknown[]) {
+      const id = heldRotationKey(op);
+      if (id === undefined) continue;
+      if (!wellFormed(id)) return undefined;
+      const o = op as Record<string, unknown>;
+      found.push({
+        keyId: id,
+        kind: 'kept',
+        logicalId: logicalIdOf(o),
+        record: { physicalId: id },
+        raw: op,
+      });
+    }
     const ops = segment['failedOperations'];
     if (ops === undefined) continue;
     for (const op of ops as unknown[]) {

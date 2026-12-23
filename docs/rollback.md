@@ -221,8 +221,9 @@ things are outside its reach:
   refuse the delete. cdkd lists the user's keys in full first and, only when it
   finds one, reads every state, `retained.json` and rollback journal in the
   bucket, under any state prefix. A key any stack records as a resource, as a
-  replaced copy, kept for readers, or left in AWS under a `Retain` policy (by
-  a rollback, a destroy, or a journaled failed create) makes cdkd keep the user: it warns with each such key's
+  replaced copy, kept for readers (a rollback journal's rotation whose reader
+  started included), or left in AWS under a `Retain` policy (by a rollback, a
+  destroy, or a journaled failed create) makes cdkd keep the user: it warns with each such key's
   `aws iam delete-access-key` command, keeps the record and exits 2. So does a
   state it cannot read (a record whose type or key id is blank or carries
   whitespace included), naming the `cdkd state show` command; a key listing
@@ -233,8 +234,11 @@ things are outside its reach:
   reads the user again and stops if the name now names another user (or IAM
   returns no user id); just before the keys it also lists them and reads the
   bucket again, keeping any key a state now records. A state that
-  disappears after the listing, holds invalid JSON or a record cdkd cannot
-  read (a missing or malformed resource map included) refuses the same way. The scan needs `s3:ListBucket` and `s3:GetObject` on the whole
+  disappears after the listing refuses the same way, and so does one that
+  holds invalid JSON or a record cdkd cannot read (a missing or malformed
+  resource map included) when its text names `AWS::IAM::AccessKey`; one that
+  never names it records no access key. A user whose full listing shows no
+  key is deleted as before, through Cloud Control when it routes there. The scan needs `s3:ListBucket` and `s3:GetObject` on the whole
   bucket, so credentials scoped to one `--state-prefix` make such a delete
   refuse.
 
@@ -262,13 +266,15 @@ things are outside its reach:
   re-create writes it before it creates the successor. The operation itself
   never deletes the key once it decides to keep it, even if that write fails;
   the step then fails and the record (or journal entry) stays. A rollback
-  journal's failed CREATE of a key under `DeletionPolicy: Retain` keeps the
-  key from every delete of the next deploy, and any change that drops that
-  journal entry writes the key to `retained.json` first; when that write
+  journal's failed CREATE of a key under `DeletionPolicy: Retain`, or its
+  rotation whose reader started, keeps the key from every delete of the next
+  deploy but the stack's explicit destroy, and any change that drops that
+  journal entry writes the key to `retained.json` first, unless the stack's
+  state already records it or the operation deleted it; when that write
   fails, the journal is left as it was. `--dry-run` writes nothing. A
   destroy, export or rollback that removes a stack's state record or journal
   first moves the keys they keep (rollback orphans, keys kept for readers,
-  the journal's `Retain` failed creates) to `retained.json`, a key kept for
+  the journal's `Retain` failed creates and started rotations) to `retained.json`, a key kept for
   readers staying marked so. When it cannot write the keys, or cannot read a
   file that names `AWS::IAM::AccessKey`, it removes nothing and fails, naming
   `cdkd state show`; a file naming no access key is removed as before. A

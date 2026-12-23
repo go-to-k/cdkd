@@ -1,6 +1,7 @@
 import type { S3StateBackend } from '../s3-state-backend.js';
-import { ACCESS_KEY, keptKeysInBody, type KeyFile } from '../kept-access-keys.js';
+import { ACCESS_KEY, keptKeysInBody, keyRecordsInFile, type KeyFile } from '../kept-access-keys.js';
 import { StateError } from '../../utils/error-handler.js';
+import { accessKeysDeletedHere } from '../../deployment/stack-access-keys.js';
 import { displayStackName, safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy } from '../../utils/pasteable-command.js';
 
@@ -43,6 +44,8 @@ export async function keptKeysOfFiles(
 ): Promise<KeptKeyEntry[]> {
   const bodies = await Promise.all(files.map((f) => backend.keyBearingBody(f.key)));
   const out: KeptKeyEntry[] = [];
+  const journalHolds = new Set<string>();
+  const otherFiles = new Set<string>();
   for (const [i, file] of files.entries()) {
     const body = bodies[i] ?? null;
     const records = keptKeysInBody(body, file.kind);
@@ -56,6 +59,8 @@ export async function keptKeysOfFiles(
       );
     }
     for (const r of records) {
+      if (file.kind === 'journal' && r.kind === 'kept') journalHolds.add(r.keyId);
+      if (file.kind !== 'journal') otherFiles.add(r.keyId);
       if (out.some((e) => e.physicalId === r.keyId)) continue;
       out.push({
         logicalId: r.logicalId,
@@ -64,5 +69,53 @@ export async function keptKeysOfFiles(
       });
     }
   }
-  return out;
+  const journalOnly = [...journalHolds].filter((id) => !otherFiles.has(id));
+  if (journalOnly.length === 0) return out;
+  const at = files.findIndex((f) => f.kind === 'state');
+  const settled = await settledKeys(
+    backend,
+    stackName,
+    region,
+    at < 0 ? undefined : (bodies[at] ?? null)
+  );
+  return out.filter((e) => !(journalOnly.includes(e.physicalId) && settled.has(e.physicalId)));
+}
+
+/**
+ * Drops the held rotations `entries` names that already have a record: the stack's state records
+ * the key (not as a replaced copy, which a deploy deletes), or this operation deleted it.
+ */
+export async function withoutSettledHolds(
+  backend: S3StateBackend,
+  stackName: string,
+  region: string,
+  entries: readonly KeptKeyEntry[]
+): Promise<KeptKeyEntry[]> {
+  if (!entries.some((e) => e.heldForCredentialReaders === true)) return [...entries];
+  const settled = await settledKeys(backend, stackName, region, undefined);
+  return entries.filter((e) => e.heldForCredentialReaders !== true || !settled.has(e.physicalId));
+}
+
+async function settledKeys(
+  backend: S3StateBackend,
+  stackName: string,
+  region: string,
+  stateBody: string | null | undefined
+): Promise<Set<string>> {
+  const settled = new Set(accessKeysDeletedHere());
+  const body =
+    stateBody !== undefined
+      ? stateBody
+      : await backend.keyBearingBody(backend.getStateKey(stackName, region));
+  if (body === null) return settled;
+  let file: unknown;
+  try {
+    file = JSON.parse(body);
+  } catch {
+    return settled;
+  }
+  for (const r of keyRecordsInFile(file, 'state') ?? []) {
+    if (r.kind !== 'replaced') settled.add(r.keyId);
+  }
+  return settled;
 }

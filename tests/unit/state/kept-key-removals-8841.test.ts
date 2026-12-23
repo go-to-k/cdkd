@@ -12,7 +12,13 @@ import {
   recordRetainedForReadoption,
 } from '../../../src/deployment/retained-readoption.js';
 import { removeExportedStackRecord } from '../../../src/cli/commands/export/per-stack-plan.js';
-import { bucketKeyRecords } from '../../../src/deployment/stack-access-keys.js';
+import {
+  accessKeyDeleteRefusal,
+  bucketKeyRecords,
+  noteAccessKeyDeleted,
+  noteJournalKeptAccessKeys,
+  withStackAccessKeys,
+} from '../../../src/deployment/stack-access-keys.js';
 import { JournalS3, type Proc } from './_journal-s3.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -403,5 +409,122 @@ describe('saveRetainedResources never drops an access key entry it was not told 
     expect(w.retained()).toHaveLength(1);
     await w.backend.saveRetainedResources(STACK, REGION, [], { forgetKeptKeys: true });
     expect(w.retained()).toEqual([]);
+  });
+});
+
+const rotation = (marks: Record<string, unknown>) => ({
+  logicalId: 'Key',
+  changeType: 'UPDATE',
+  resourceType: KEY,
+  physicalId: 'AKIANEWEXAMPLE',
+  wasReplaced: true,
+  provisionedBy: 'sdk',
+  previousState: { physicalId: 'AKIAOLDEXAMPLE', resourceType: KEY, properties: { UserName: 'u' } },
+  ...marks,
+});
+const STARTED = { readersPresent: true, readerStarted: true, startedReaders: ['Fn'] };
+const NOT_STARTED = { readersPresent: true, readerStarted: false };
+const rotationJournal = (marks: Record<string, unknown>) => ({
+  journalVersion: 1,
+  segments: [{ timestamp: 1, reason: 'no-rollback-failure', initialDeploy: false, operations: [rotation(marks)] }],
+});
+
+describe('a journaled rotation whose reader started holds its new key', () => {
+  it('moves the key to retained.json when the journal goes and the state lacks it', async () => {
+    const w = world();
+    w.seed(STATE, state());
+    w.seed(JOURNAL, rotationJournal(STARTED));
+    await w.backend.deleteRollbackJournal(STACK, REGION);
+    expect(w.s3.body(JOURNAL)).toBeUndefined();
+    expect(w.retained()).toEqual([
+      expect.objectContaining({ logicalId: 'Key', physicalId: 'AKIANEWEXAMPLE', heldForCredentialReaders: true }),
+    ]);
+  });
+
+  it.each([
+    ['the state records it as current', state({ resources: { Key: keyState('AKIANEWEXAMPLE') } })],
+    [
+      'the state holds it for readers',
+      state({ supersededResources: [{ state: keyState('AKIANEWEXAMPLE'), heldForCredentialReaders: {} }] }),
+    ],
+  ])('adds nothing when %s', async (_l, body) => {
+    const w = world();
+    w.seed(STATE, body);
+    w.seed(JOURNAL, rotationJournal(STARTED));
+    await w.backend.deleteRollbackJournal(STACK, REGION);
+    expect(w.s3.body(JOURNAL)).toBeUndefined();
+    expect(w.retained()).toBeUndefined();
+  });
+
+  it.each([
+    ['moves it when the state lacks it', state(), 1],
+    ['adds nothing when the state holds it', state({ resources: { Key: keyState('AKIANEWEXAMPLE') } }), 0],
+  ])('a journal write dropping its segment %s', async (_l, body, moved) => {
+    const w = world();
+    w.seed(STATE, body);
+    const two = rotationJournal(STARTED);
+    two.segments.unshift({ ...two.segments[0]!, timestamp: 0, operations: [] });
+    w.seed(JOURNAL, two);
+    await w.backend.popRollbackJournalSegment(STACK, REGION);
+    expect(w.s3.body(JOURNAL)).toBeDefined();
+    expect(w.retained() ?? []).toHaveLength(moved);
+  });
+
+  it('adds nothing for a key this operation deleted', async () => {
+    const w = world();
+    w.seed(STATE, state());
+    w.seed(JOURNAL, rotationJournal(STARTED));
+    await withStackAccessKeys(true, async () => {
+      noteAccessKeyDeleted('AKIANEWEXAMPLE');
+      await w.backend.deleteState(STACK, REGION);
+    });
+    expect(w.retained()).toBeUndefined();
+  });
+
+  it('holds nothing for a rotation no reader started', async () => {
+    const w = world();
+    w.seed(STATE, state());
+    w.seed(JOURNAL, rotationJournal(NOT_STARTED));
+    await w.backend.deleteRollbackJournal(STACK, REGION);
+    expect(w.retained()).toBeUndefined();
+    expect((await bucketKeyRecords(w.backend)(new Set(['AKIANEWEXAMPLE']))).records).toEqual([]);
+  });
+
+  it('counts for another stack\'s user delete when only the journal records it', async () => {
+    const w = world();
+    w.seed(STATE, state());
+    w.seed(JOURNAL, rotationJournal(STARTED));
+    const scan = await bucketKeyRecords(w.backend)(new Set(['AKIANEWEXAMPLE']));
+    expect(scan.unreadable).toBeUndefined();
+    expect(scan.records).toEqual([expect.objectContaining({ keyId: 'AKIANEWEXAMPLE', kind: 'kept' })]);
+  });
+
+  it('refuses a later deploy\'s delete of it while the journal holds it; the explicit destroy goes ahead', async () => {
+    const loaded = rotationJournal(STARTED);
+    const refusal = (explicitDestroy: boolean) =>
+      withStackAccessKeys(explicitDestroy, () => {
+        noteJournalKeptAccessKeys(loaded);
+        return accessKeyDeleteRefusal('AKIANEWEXAMPLE', 'u', 'Key');
+      });
+    expect(refusal(false)?.message).toMatch(/rollback journal records that resources may still read it/);
+    expect(refusal(true)).toBeUndefined();
+    expect(
+      withStackAccessKeys(false, () => {
+        noteJournalKeptAccessKeys(rotationJournal(NOT_STARTED));
+        return accessKeyDeleteRefusal('AKIANEWEXAMPLE', 'u', 'Key');
+      })
+    ).toBeUndefined();
+  });
+});
+
+describe('the bucket scan reads a file it cannot parse only when its text names the type', () => {
+  it.each([
+    ['skips', '{not json', false],
+    ['refuses', `{not json ${KEY}`, true],
+  ])('%s an unreadable body', async (_l, body, refused) => {
+    const w = world();
+    w.seed(STATE, body);
+    const scan = await bucketKeyRecords(w.backend)(new Set(['AKIAANYEXAMPLE']));
+    expect(scan.unreadable !== undefined).toBe(refused);
   });
 });

@@ -2,58 +2,15 @@
  * Whether a rotated credential's new copy may be held by a reader: the deploy marks the rotation
  * when such a reader's op starts, so the rollback never deletes that copy.
  */
-import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
+import { isCredentialRotation, startedCredentialReaders } from '../credential-rotation-marks.js';
 import type { CompletedOperation } from './types.js';
 import { noteHeldAccessKey } from '../stack-access-keys.js';
 
-/** A completed create-first replacement of a type with a create-only credential. */
-export function isCredentialRotation(op: CompletedOperation): boolean {
-  return (
-    op.changeType === 'UPDATE' &&
-    createOnlyCredentialAttributesOf(op.resourceType).length > 0 &&
-    typeof op.physicalId === 'string' &&
-    op.physicalId !== op.previousState?.physicalId
-  );
-}
-
-/** Shown for a reader the journal does not name (an older journal, or none recorded). */
-export const UNNAMED_READER = 'UnrecordedReader';
-
-/**
- * The readers (logical ids, and `Outputs.<name>` of a nested child's published Outputs) that may
- * hold `target`'s new copy; empty only when the rotation's own marks prove none started.
- */
-export function startedCredentialReaders(
-  target: CompletedOperation,
-  outputsPublished: boolean
-): string[] {
-  if (!isCredentialRotation(target)) return [];
-  const readers = new Set<string>();
-  const present: unknown = target.readersPresent;
-  const started: unknown = target.readerStarted;
-  const names: unknown = target.startedReaders;
-  // Absent, malformed or contradictory marks keep: only an explicit `false` proves none started.
-  if (
-    typeof present !== 'boolean' ||
-    typeof started !== 'boolean' ||
-    (started === false && names !== undefined)
-  ) {
-    readers.add(UNNAMED_READER);
-  } else if (started) {
-    for (const name of Array.isArray(names) ? names : []) {
-      if (typeof name === 'string' && /^[A-Za-z0-9]+$/.test(name)) readers.add(name);
-    }
-    if (readers.size === 0) readers.add(UNNAMED_READER);
-  }
-  if (outputsPublished) {
-    const outputs: unknown = target.newCredentialOutputReads;
-    if (outputs !== undefined && !Array.isArray(outputs)) readers.add('Outputs');
-    for (const name of Array.isArray(outputs) ? outputs : []) {
-      readers.add(typeof name === 'string' ? `Outputs.${name}` : 'Outputs');
-    }
-  }
-  return [...readers].sort();
-}
+export {
+  isCredentialRotation,
+  startedCredentialReaders,
+  UNNAMED_READER,
+} from '../credential-rotation-marks.js';
 
 /** Marks every rotation among `completed` that `reads` names: a reader's op is starting. */
 export function markReaderStarted(

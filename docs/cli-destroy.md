@@ -140,8 +140,10 @@ A destroy that exits `0` can still leave these behind:
   `AWS::IAM::AccessKey` cannot be read, the destroy keeps the state and fails
   ([what a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
   The removal reuses the reads the destroy already makes under the stack's
-  lock, so a stack with no access key costs no extra S3 read. One that names
-  an access key costs one more read of each file that names it.
+  lock, so a stack with no access key costs no extra S3 read, in the legacy
+  layout too. One whose files name `AWS::IAM::AccessKey` (as a type or as any
+  value) costs one more read of each such file, and one more read of the state
+  record when the journal holds a rotated key for readers.
 - **Stacks inside a CDK Stage, when you passed `--all`.** `--all` selects
   top-level stacks only. Use `cdkd destroy 'MyStage/*'` or `'**'`.
 

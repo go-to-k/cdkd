@@ -197,6 +197,28 @@ describe('the state-file GETs a key-less stack costs', () => {
     );
   });
 
+  it('a destroy of a stack in the legacy layout', async () => {
+    const s3 = new JournalS3(() => undefined);
+    const proc: Proc = { id: 'x', dead: false, deletesFailed: 0 };
+    const config = { bucket: `cost-${Math.random().toString(36).slice(2)}`, prefix: 'cdkd' };
+    const client = s3.clientFor(proc);
+    s3.objects.set('cdkd/Legacy/state.json', {
+      body: JSON.stringify({ version: 1, stackName: 'Legacy', resources: {}, outputs: {}, lastModified: 1 }),
+      etag: 900,
+      lastModified: 1,
+    });
+    const backend = new S3StateBackend(client, config);
+    const locks = new LockManager(client, config);
+    expect(await locks.acquireLock('Legacy', REGION)).toBe(true);
+    expect((await backend.getState('Legacy', REGION))?.migrationPending).toBe(true);
+    await backend.loadRollbackJournal('Legacy', REGION);
+    gets = [];
+    await backend.deleteState('Legacy', REGION);
+    await locks.releaseLock('Legacy', REGION);
+    // The region-scoped state's absence was read under the lock, so it is not read again.
+    expect(byFile()).toEqual(['cdkd/Legacy/state.json']);
+  });
+
   it("a deploy's success clearing a nested child's journal", async () => {
     const { backend, locks } = tree();
     await dropNestedChildJournals({

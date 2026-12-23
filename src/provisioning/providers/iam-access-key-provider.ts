@@ -59,6 +59,7 @@ import {
   keptKeyOwnerCheckCommands,
   bucketRecordedKeys,
   stackRecordsAccessKey,
+  noteAccessKeyDeleted,
 } from '../../deployment/stack-access-keys.js';
 import { pasteableCommand } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -663,6 +664,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         const current = await this.keptKeyCurrentOwner(physicalId, properties, kept.ownerUserId);
         if (current === RESOURCE_NOT_FOUND) {
           this.logger.debug(safeMsg`Kept access key ${physicalId} is gone, skipping deletion`);
+          noteAccessKeyDeleted(physicalId);
           return;
         }
         if (current !== undefined) userName = current;
@@ -693,6 +695,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
           const current = await this.keptKeyCurrentOwner(physicalId, properties, kept.ownerUserId);
           if (current === RESOURCE_NOT_FOUND) {
             this.logger.debug(safeMsg`Kept access key ${physicalId} is gone, skipping deletion`);
+            noteAccessKeyDeleted(physicalId);
             return;
           }
           if (current === undefined || current === userName || attempt >= 2) {
@@ -703,6 +706,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         }
       }
 
+      noteAccessKeyDeleted(physicalId);
       this.logger.debug(`Successfully deleted IAM access key ${logicalId}`);
     } catch (error) {
       if (error instanceof NoSuchEntityException && ownerUnproven) {
@@ -727,6 +731,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
           physicalId
         );
         this.logger.debug(`Access key ${physicalId} does not exist, skipping deletion`);
+        noteAccessKeyDeleted(physicalId);
         return;
       }
       const cause = error instanceof Error ? error : undefined;

@@ -101,7 +101,7 @@ export async function settleJournalAtStart(
   try {
     if (journalReadError !== undefined) throw journalReadError;
     const loaded = journalAtStart;
-    noteJournalKeptAccessKeys(loaded?.segments);
+    noteJournalKeptAccessKeys(loaded);
     engine.replacementRun.ccCreateSegments = loaded?.segments;
     engine.journalSegmentsAtStart =
       engine.options.parentStackInfo !== undefined

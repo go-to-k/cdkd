@@ -310,6 +310,19 @@ export async function listAllAccessKeyIds(
   return ids;
 }
 
+/** Whether a full listing fails to show `userName` has no access keys; a gone user has none. */
+export async function mayHoldAccessKeys(
+  this: IAMUserGroupProvider,
+  userName: string
+): Promise<boolean> {
+  try {
+    const ids = await listAllAccessKeyIds.call(this, userName);
+    return ids !== undefined && ids.length > 0;
+  } catch {
+    return true;
+  }
+}
+
 export async function detachAllUserPolicies(
   this: IAMUserGroupProvider,
   userName: string,

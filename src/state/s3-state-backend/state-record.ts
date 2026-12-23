@@ -212,6 +212,7 @@ export async function getState(
           )
       );
     }
+    this.noteBody(newKey, null, readAt);
     this.logger.debug(`No state at new key for stack: ${shownStackName} (${shownRegionName})`);
   }
 

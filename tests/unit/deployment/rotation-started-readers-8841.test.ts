@@ -947,6 +947,29 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(seen.every((r) => r === true)).toBe(true);
     });
 
+    it('a key a journaled rotation holds for a started reader is not deleted by a later deploy removing it', async () => {
+      keyDeleteAsksScope();
+      const rotated = {
+        logicalId: 'Key',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::IAM::AccessKey',
+        physicalId: 'AKIAOLDEXAMPLE',
+        readersPresent: true,
+        readerStarted: true,
+        startedReaders: ['Fn'],
+        previousState: { physicalId: 'AKIAPRIOREXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+      };
+      await deploy([], {
+        keyChange: 'DELETE',
+        journal: { segments: [{ runId: 'r0', operations: [rotated], failedOperations: [] }] },
+      });
+      const sent = provider.delete.mock.calls.findIndex((c) => c[1] === 'AKIAOLDEXAMPLE');
+      expect(sent).toBeGreaterThanOrEqual(0);
+      await expect(provider.delete.mock.results[sent]?.value).resolves.toEqual(
+        expect.objectContaining({ outcome: 'skipped' })
+      );
+    });
+
     it.each([
       ['recorded first, then the save drops its row', false],
       ['not recorded, so no save drops its row', true],

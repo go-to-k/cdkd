@@ -34,6 +34,7 @@ import {
   userAccessKeysRefusal,
   stackRecordsAccessKey,
   withStackAccessKeys,
+  accessKeysDeletedHere,
 } from '../../../src/deployment/stack-access-keys.js';
 import { isAlreadyDeletedFailure } from '../../../src/deployment/already-deleted.js';
 import {
@@ -83,6 +84,7 @@ function iam(pages: Array<{ ids: string[]; truncated?: boolean; marker?: string 
   return calls;
 }
 
+const NAMED = 'AWS::IAM::AccessKey';
 const OTHER = { key: 'cdkd/Other/us-east-1/state.json', prefix: 'cdkd', stackName: 'Other', region: 'us-east-1', ownPrefix: true };
 /** A bucket where stack Other records `hits`; records each id set it is asked about. */
 function bucket(
@@ -242,12 +244,14 @@ describe('the stack scope', () => {
   });
 
   it('the bucket reader counts a state it cannot fully read as unreadable, never as recording nothing', async () => {
-    const SECRET_BYTES = '{"resources": {"K": {"secret": "s3cr3tv4lue"';
+    const SECRET_BYTES = '{"resources": {"K": {"resourceType": "AWS::IAM::AccessKey", "secret": "s3cr3tv4lue"';
     const bodies: Record<string, string | null> = {
       'cdkd/Torn/us-east-1/state.json': SECRET_BYTES,
       'cdkd/Gone/us-east-1/state.json': null,
-      'cdkd/Odd/us-east-1/state.json': JSON.stringify({ resources: { K: { physicalId: 'AKIAX' } } }),
-      'cdkd/Row/us-east-1/state.json': JSON.stringify({ supersededResources: ['junk'] }),
+      'cdkd/Odd/us-east-1/state.json': JSON.stringify({ resources: { K: { physicalId: 'AKIAX' } }, note: NAMED }),
+      'cdkd/Row/us-east-1/state.json': JSON.stringify({ supersededResources: ['junk'], note: NAMED }),
+      // Text that never names the type records no access key, whatever its shape.
+      'cdkd/Keyless/us-east-1/state.json': '{oops',
       'cdkd/Fine/us-east-1/state.json': JSON.stringify({ resources: { Q: { resourceType: 'AWS::SQS::Queue', physicalId: 'q' } } }),
     };
     const backend = { config: { prefix: 'cdkd' }, listRawKeys: async () => Object.keys(bodies), getRawObject: async (k: string) => bodies[k]! };
@@ -300,6 +304,14 @@ describe('the stack scope', () => {
 });
 
 describe('the bucket reader: Retain records and shapes it cannot read', () => {
+  /** The body with the type's name in its text, so the scan must parse it. */
+  const named = (body: unknown): unknown =>
+    typeof body === 'string' ? `${body} ${NAMED}` : Array.isArray(body) ? [...body, NAMED] : { ...(body as object), note: NAMED };
+  /** A body whose text never names the type, which the scan reads as recording no key. */
+  const keyless = async (key: string, body: unknown) => {
+    if (JSON.stringify(body).includes(NAMED)) return;
+    expect((await reader({ [key]: body })(new Set(['AKIAOTHER']))).unreadable).toBeUndefined();
+  };
   const reader = (bodies: Record<string, unknown>) =>
     bucketKeyRecords({
       config: { prefix: 'cdkd' },
@@ -335,8 +347,9 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
     ['a key id with a trailing space', { resources: { K: { resourceType: 'AWS::IAM::AccessKey', physicalId: 'AKIAOTHER ' } } }],
     ['a blank key id', { resources: {}, orphans: [{ logicalId: 'K', state: { resourceType: 'AWS::IAM::AccessKey', physicalId: '  ' } }] }],
   ])('a state with %s is unreadable, never empty', async (_l, body) => {
-    const scan = await reader({ 'cdkd/A/us-east-1/state.json': body })(new Set(['AKIAOTHER']));
+    const scan = await reader({ 'cdkd/A/us-east-1/state.json': named(body) })(new Set(['AKIAOTHER']));
     expect(scan.unreadable?.stacks.map((r) => r.stackName)).toEqual(['A']);
+    await keyless('cdkd/A/us-east-1/state.json', body);
   });
 
   it.each([
@@ -346,8 +359,9 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
     ['an entry with a padded type', { retainedVersion: 1, resources: [{ resourceType: 'AWS::IAM::AccessKey ', physicalId: 'AKIAX' }] }],
     ['an array root', [{ retainedVersion: 1, resources: [] }]],
   ])('a retained.json with %s is unreadable', async (_l, body) => {
-    const scan = await reader({ 'cdkd/A/us-east-1/retained.json': body })(new Set(['AKIAOTHER']));
+    const scan = await reader({ 'cdkd/A/us-east-1/retained.json': named(body) })(new Set(['AKIAOTHER']));
     expect(scan.unreadable?.stacks.map((r) => [r.stackName, r.retained])).toEqual([['A', true]]);
+    await keyless('cdkd/A/us-east-1/retained.json', body);
   });
 
   // Codex M87: a Retain op of a failed create in any stack's journal is a record; one AWS gave no
@@ -399,8 +413,9 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
       },
     ],
   ])('a journal with %s is unreadable', async (_l, body) => {
-    const scan = await reader({ 'cdkd/A/us-east-1/rollback-journal.json': body })(new Set(['AKIAOTHER']));
+    const scan = await reader({ 'cdkd/A/us-east-1/rollback-journal.json': named(body) })(new Set(['AKIAOTHER']));
     expect(scan.unreadable?.stacks.map((r) => [r.stackName, r.journal])).toEqual([['A', true]]);
+    await keyless('cdkd/A/us-east-1/rollback-journal.json', body);
   });
 
   it('a failed first read is read again at the next ask; a complete one is not', async () => {
@@ -769,6 +784,21 @@ describe('the IAM user delete on the Cloud Control route', () => {
     expect(calls.at(-1)).toBe('DeleteUserCommand');
     expect(sends.cc).not.toHaveBeenCalled();
   });
+
+  it('keeps the Cloud Control delete for a user one full listing shows keyless', async () => {
+    const calls = iam([{ ids: [] }]);
+    sends.cc.mockRejectedValue(new Error('cloud control reached'));
+    await expect(new CloudControlProvider().delete('User', 'Owner', 'AWS::IAM::User', {})).rejects.toThrow();
+    expect(calls).toEqual(['ListAccessKeysCommand']);
+    expect(sends.cc).toHaveBeenCalled();
+  });
+
+  it('hands a user whose listing fails to the SDK delete, which deletes nothing', async () => {
+    const calls = iam(new Error('Throttling'));
+    await expect(new CloudControlProvider().delete('User', 'Owner', 'AWS::IAM::User', {})).rejects.toThrow();
+    expect(calls).not.toContain('DeleteUserCommand');
+    expect(sends.cc).not.toHaveBeenCalled();
+  });
 });
 
 describe('the access key delete', () => {
@@ -788,11 +818,15 @@ describe('the access key delete', () => {
 
   it("the explicit destroy deletes it; any operation deletes a key it does not hold", async () => {
     let calls = iam([]);
-    await withStackAccessKeys(true, () => {
+    await withStackAccessKeys(true, async () => {
       recordStackAccessKeys(STATE);
-      return new IAMAccessKeyProvider().delete('Key', 'AKIAHELDEXAMPLE', 'AWS::IAM::AccessKey', {
-        UserName: 'Owner',
-      });
+      // A nested stack's delete counts for the whole operation's record removals.
+      await withStackAccessKeys(true, () =>
+        new IAMAccessKeyProvider().delete('Key', 'AKIAHELDEXAMPLE', 'AWS::IAM::AccessKey', {
+          UserName: 'Owner',
+        })
+      );
+      expect([...accessKeysDeletedHere()]).toEqual(['AKIAHELDEXAMPLE']);
     });
     expect(calls).toContain('DeleteAccessKeyCommand:AKIAHELDEXAMPLE');
     calls = iam([]);
@@ -803,6 +837,18 @@ describe('the access key delete', () => {
       });
     });
     expect(calls).toContain('DeleteAccessKeyCommand:AKIAOWNEXAMPLE');
+  });
+
+  it('a key IAM reports already gone counts as deleted for the record removals', async () => {
+    iam([]);
+    sends.iam.mockImplementation(async (command: object) => {
+      if (command instanceof DeleteAccessKeyCommand) throw new NoSuchEntityException({ message: 'gone', $metadata: {} });
+      return {};
+    });
+    await withStackAccessKeys(false, async () => {
+      await new IAMAccessKeyProvider().delete('Key', 'AKIAOWNEXAMPLE', 'AWS::IAM::AccessKey', { UserName: 'Owner' });
+      expect([...accessKeysDeletedHere()]).toEqual(['AKIAOWNEXAMPLE']);
+    });
   });
 
   it("the explicit destroy deletes a kept key under its current owner; an unproven not-found keeps the record", async () => {

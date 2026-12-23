@@ -3,7 +3,9 @@ import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { pasteableCommand } from '../utils/pasteable-command.js';
 import { STATE_FILE_SUFFIX, parseStateKey } from '../cli/commands/state-file-keys.js';
-import { keyRecordsInFile } from '../state/kept-access-keys.js';
+import { ACCESS_KEY as ACCESS_KEY_TYPE, keyRecordsInFile } from '../state/kept-access-keys.js';
+
+const KEYLESS: unique symbol = Symbol('keyless');
 
 const READ_CONCURRENCY = 8;
 const RETAINED_FILE_SUFFIX = '/retained.json';
@@ -101,6 +103,8 @@ export async function loadBucketStates(
         const body = await backend.getRawObject(ref.key);
         // A listed state that is gone may have moved (a layout migration) with its records.
         if (body === null) throw new Error('it disappeared after the bucket listing');
+        // A file whose text never names the type records no access key, whatever its shape.
+        if (!body.includes(ACCESS_KEY_TYPE)) return KEYLESS;
         try {
           return JSON.parse(body) as unknown;
         } catch {
@@ -159,6 +163,7 @@ function recordsIn(
   ref: StateRef,
   keyIds: ReadonlySet<string>
 ): KeyRecord[] | undefined {
+  if (file === KEYLESS) return [];
   const kind = ref.journal === true ? 'journal' : ref.retained === true ? 'retained' : 'state';
   const records = keyRecordsInFile(file, kind);
   return records

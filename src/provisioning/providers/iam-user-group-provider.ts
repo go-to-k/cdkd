@@ -43,6 +43,7 @@ import {
 } from './iam-user-group/user-update.js';
 import {
   deleteUser,
+  mayHoldAccessKeys,
   readLiveGroups,
   removeUserFromAllGroups,
   detachAllUserPolicies,
@@ -232,6 +233,10 @@ export class IAMUserGroupProvider implements ResourceProvider {
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
     return deleteUser.call(this, logicalId, physicalId, resourceType, context);
+  }
+
+  mayHoldAccessKeys(userName: string): Promise<boolean> {
+    return mayHoldAccessKeys.call(this, userName);
   }
 
   readLiveGroups(userName: string): Promise<string[]> {

@@ -261,20 +261,17 @@ export async function deleteInIdLogScope(
     );
   }
 
-  // Cloud Control's handler deletes every access key of the user; the SDK delete takes only keys
-  // no cdkd state records and refuses while any recorded one remains.
+  // Cloud Control's handler deletes every access key of the user: a user that may hold one goes to
+  // the SDK delete, which keeps a key a cdkd state records.
   if (ccDeleteHandsOff('iam-user', resourceType, context)) {
     const { IAMUserGroupProvider } = await import('../providers/iam-user-group-provider.js');
-    return withIndeterminateGuard(
-      await new IAMUserGroupProvider().delete(
-        logicalId,
-        physicalId,
-        resourceType,
-        properties,
-        context
-      ),
-      indeterminateGuard
-    );
+    const users = new IAMUserGroupProvider();
+    if (await users.mayHoldAccessKeys(physicalId)) {
+      return withIndeterminateGuard(
+        await users.delete(logicalId, physicalId, resourceType, properties, context),
+        indeterminateGuard
+      );
+    }
   }
 
   if (ccDeleteHandsOff('emr', resourceType, context)) {
