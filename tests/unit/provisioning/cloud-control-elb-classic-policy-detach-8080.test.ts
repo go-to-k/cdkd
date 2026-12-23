@@ -165,4 +165,16 @@ describe('CloudControlProvider.update on a Classic ELB (go-to-k/cdkd#8080)', () 
     });
     expect(markAttempted).not.toHaveBeenCalledWith('Policies.heldBefore', expect.anything());
   });
+
+  it('a forward update records the stickiness policies it sends under Policies (go-to-k/cdkd#8972)', async () => {
+    const st9 = {
+      PolicyName: 'st9',
+      PolicyType: 'LBCookieStickinessPolicyType',
+      Attributes: [{ Name: 'CookieExpirationPeriod', Value: '120' }],
+    };
+    readExtra = { Policies: [PP] };
+    const markAttempted = vi.fn();
+    await provider().update('Lb', LB, T, { ...V1, Policies: [PP, st9] }, V1, { markAttempted });
+    expect(markAttempted).toHaveBeenCalledWith('Policies.stickinessSent', ['st9']);
+  });
 });

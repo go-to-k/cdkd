@@ -16,10 +16,9 @@ import {
 
 import {
   arrayOf,
-  CLASSIC_ELB_HELD_BEFORE_PATHS,
   CLASSIC_ELB_RESOURCE_TYPE,
-  heldBeforeNames,
   isObject,
+  markClassicElbEvidence,
   policyName,
 } from './elb-classic-held-before.js';
 
@@ -861,8 +860,7 @@ export async function prepareClassicElbUpdate(
     const held = await liveModel.readRequired(purpose);
     const owners = [previousProperties, ...(input.previousPoliciesReadBack ?? []), properties];
     if (input.replaying !== true)
-      for (const path of CLASSIC_ELB_HELD_BEFORE_PATHS)
-        input.markAttempted?.(path, heldBeforeNames(held, owners));
+      markClassicElbEvidence(input.markAttempted, held, owners, properties);
   }
   const sides = (input.previousPoliciesReadBack ?? []).map((side) => ({
     ...previousProperties,

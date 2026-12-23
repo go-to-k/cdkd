@@ -161,9 +161,35 @@ const STICKINESS_KEYS: Record<string, [attribute: string, type: string]> = {
   AppCookieStickinessPolicy: ['CookieName', 'AppCookieStickinessPolicyType'],
 };
 
+/** `unsettledItems` path naming the stickiness policies an update sent under `Policies` that its pre-write read did not hold. */
+export const CLASSIC_ELB_STICKINESS_SENT_PATH = 'Policies.stickinessSent';
+
+const definitions = (bag: Bag): Bag =>
+  Object.fromEntries(POLICY_LIST_KEYS.map((key) => [key, bag[key]]));
+
+/** Records a forward update's pre-write evidence: what it found held, and what it creates. */
+export function markClassicElbEvidence(
+  markAttempted: ((path: string, items: readonly string[]) => void) | undefined,
+  held: Bag | undefined,
+  owners: readonly Bag[],
+  properties: Bag
+): void {
+  for (const path of CLASSIC_ELB_HELD_BEFORE_PATHS)
+    markAttempted?.(path, heldBeforeNames(held, owners));
+  if (held === undefined) return;
+  const present = namedPolicyNames([definitions(held)]);
+  const sent = arrayOf(properties['Policies'])
+    .filter(
+      (p) => isObject(p) && Object.values(STICKINESS_KEYS).some(([, t]) => t === p['PolicyType'])
+    )
+    .map(policyName)
+    .filter((n): n is string => n !== undefined && !present.has(n) && isUsableAttemptedName(n));
+  markAttempted?.(CLASSIC_ELB_STICKINESS_SENT_PATH, sent);
+}
+
 /**
- * A settled `Policies` plus the stickiness policies a read lists only under their own keys, which
- * no side names and the pre-write read did not hold: Cloud Control never reads them under `Policies`.
+ * A settled `Policies` plus the stickiness policies a failed update sent there that the read lists
+ * only under their own keys: Cloud Control never reads one back under `Policies`.
  */
 export function withStickinessReadUnderPolicies(
   resourceType: string,
@@ -174,10 +200,9 @@ export function withStickinessReadUnderPolicies(
   substituted: ReadonlySet<string>
 ): Bag {
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || !substituted.has('Policies')) return settled;
-  const held = items?.get(CLASSIC_ELB_HELD_BEFORE_PATH) ?? new Set<string>();
+  const sent = items?.get(CLASSIC_ELB_STICKINESS_SENT_PATH);
+  if (sent === undefined) return settled;
   // A listener's attachment is no definition: the read lists one the failed update made.
-  const definitions = (bag: Bag): Bag =>
-    Object.fromEntries(POLICY_LIST_KEYS.map((key) => [key, bag[key]]));
   const skip = namedPolicyNames(
     [settled, ...(desired !== undefined ? [desired] : [])].map(definitions)
   );
@@ -185,7 +210,7 @@ export function withStickinessReadUnderPolicies(
   for (const [key, [attribute, type]] of Object.entries(STICKINESS_KEYS)) {
     for (const entry of arrayOf(live[key])) {
       const name = policyName(entry);
-      if (name === undefined || skip.has(name) || held.has(name)) continue;
+      if (name === undefined || skip.has(name) || !sent.has(name)) continue;
       skip.add(name);
       const value = (entry as Bag)[attribute];
       folded.push({
