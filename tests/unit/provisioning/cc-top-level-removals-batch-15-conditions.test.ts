@@ -68,12 +68,16 @@ const REFUSED_WHILE_A_SIBLING_STAYS: ReadonlyArray<[string, string, readonly str
   ['AWS::RDS::DBInstance', 'DomainOu', ['DomainAuthSecretArn', 'DomainDnsIps', 'DomainFqdn']],
 ];
 
-/** Refused while this sibling does not change. */
-const LIFTED_BY_A_CHANGED_SIBLING: ReadonlyArray<[string, string, string]> = [
-  ['AWS::IoT::ScheduledAudit', 'DayOfMonth', 'Frequency'],
-  ['AWS::IoT::ScheduledAudit', 'DayOfWeek', 'Frequency'],
-  ['AWS::SSM::DefaultHostManagementConfiguration', 'CustomerManagedRoleArn', 'PermissionModel'],
-  ['AWS::SecurityHub::FindingAggregator', 'Regions', 'RegionLinkingMode'],
+/** Refused while the sibling ends the update with one of the first values, not with the others. */
+const REFUSED_BY_A_SIBLING_VALUE: ReadonlyArray<
+  [string, string, string, readonly string[], readonly string[]]
+> = [
+  ['AWS::IoT::EncryptionConfiguration', 'KmsAccessRoleArn', 'EncryptionType', ['CUSTOMER_MANAGED_KMS_KEY'], ['AWS_OWNED_KMS_KEY']],
+  ['AWS::IoT::EncryptionConfiguration', 'KmsKeyArn', 'EncryptionType', ['CUSTOMER_MANAGED_KMS_KEY'], ['AWS_OWNED_KMS_KEY']],
+  ['AWS::IoT::ScheduledAudit', 'DayOfMonth', 'Frequency', ['MONTHLY'], ['DAILY', 'WEEKLY', 'BIWEEKLY']],
+  ['AWS::IoT::ScheduledAudit', 'DayOfWeek', 'Frequency', ['WEEKLY', 'BIWEEKLY'], ['DAILY', 'MONTHLY']],
+  ['AWS::SSM::DefaultHostManagementConfiguration', 'CustomerManagedRoleArn', 'PermissionModel', ['SELF_MANAGED'], ['SERVICE_MANAGED']],
+  ['AWS::SecurityHub::FindingAggregator', 'Regions', 'RegionLinkingMode', ['ALL_REGIONS_EXCEPT_SPECIFIED', 'SPECIFIED_REGIONS'], ['ALL_REGIONS', 'NO_REGIONS']],
 ];
 
 describe('batch 15 refusals that a sibling lifts (go-to-k/cdkd#8040)', () => {
@@ -90,13 +94,31 @@ describe('batch 15 refusals that a sibling lifts (go-to-k/cdkd#8040)', () => {
     expect(refused(type, property)).toBe(false);
     for (const sibling of siblings) {
       expect(refused(type, property, { [sibling]: ['x'] }), `${sibling} kept`).toBe(true);
+      expect(refused(type, property, {}, { [sibling]: [undefined, ['x']] }), `${sibling} added`).toBe(true);
       expect(refused(type, property, {}, { [sibling]: [['x'], undefined] }), `${sibling} removed too`).toBe(false);
     }
   });
 
-  it.each(LIFTED_BY_A_CHANGED_SIBLING)('%s %s: not when %s changes too', (type, property, sibling) => {
-    expect(refused(type, property, { [sibling]: 'a' })).toBe(true);
-    expect(refused(type, property, {}, { [sibling]: ['a', 'b'] })).toBe(false);
-    expect(refused(type, property, {}, { [sibling]: ['a', undefined] })).toBe(false);
+  it.each(REFUSED_BY_A_SIBLING_VALUE)('%s %s: only while %s takes it', (type, property, sibling, needs, others) => {
+    expect(refused(type, property)).toBe(false);
+    for (const value of needs) {
+      expect(refused(type, property, { [sibling]: value }), `${value} kept`).toBe(true);
+      expect(refused(type, property, {}, { [sibling]: [others[0], value] }), `changed to ${value}`).toBe(true);
+    }
+    for (const value of others) {
+      expect(refused(type, property, { [sibling]: value }), `${value} kept`).toBe(false);
+      expect(refused(type, property, {}, { [sibling]: [needs[0], value] }), `changed to ${value}`).toBe(false);
+    }
+  });
+
+  it.each([
+    ['KmsKeyArn', 'KmsAccessRoleArn'],
+    ['KmsAccessRoleArn', 'KmsKeyArn'],
+  ])('an IoT customer managed key: %s may go while %s stays, never both', (property, other) => {
+    const type = 'AWS::IoT::EncryptionConfiguration';
+    const mode = { EncryptionType: 'CUSTOMER_MANAGED_KMS_KEY' };
+    expect(refused(type, property, { ...mode, [other]: 'arn' })).toBe(false);
+    expect(refused(type, property, mode, { [other]: ['arn', undefined] })).toBe(true);
+    expect(refused(type, property, mode, { [other]: [undefined, 'arn'] })).toBe(false);
   });
 });

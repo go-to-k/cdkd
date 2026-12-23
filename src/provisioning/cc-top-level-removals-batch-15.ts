@@ -3,7 +3,7 @@ import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 type Condition = Pick<
   CcRemovalMeasurement,
-  'onlyWhileDeclared' | 'onlyWhileUndeclared' | 'onlyWhileSetUnchanged'
+  'onlyWhileDeclared' | 'onlyWhileUndeclared' | 'onlyWhileSiblingValue'
 >;
 const BATCH_15 = { measuredOn: '2026-12-23', evidence: '#8040' } as const;
 export const RESET_15: CcRemovalMeasurement = { ...BATCH_15, verdict: 'reset' };
@@ -273,7 +273,34 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
   ['AWS::IVS::AdConfiguration', { PostRollConfiguration: RESET_15, Tags: RESET_15 }],
   ['AWS::InspectorV2::CisScanConfiguration', { Tags: RESET_15 }],
   ['AWS::IoT::CertificateProvider', { Tags: RESET_15 }],
-  ['AWS::IoT::EncryptionConfiguration', { KmsAccessRoleArn: KEPT_15, KmsKeyArn: KEPT_15 }],
+  [
+    'AWS::IoT::EncryptionConfiguration',
+    {
+      // AWS keeps the value while the other one stays declared.
+      KmsAccessRoleArn: refused15(
+        'encryption with a customer managed key needs KmsKeyArn or KmsAccessRoleArn',
+        'keep KmsAccessRoleArn or KmsKeyArn, or change EncryptionType in the same deploy',
+        {
+          onlyWhileUndeclared: ['KmsKeyArn'],
+          onlyWhileSiblingValue: {
+            property: 'EncryptionType',
+            values: ['CUSTOMER_MANAGED_KMS_KEY'],
+          },
+        }
+      ),
+      KmsKeyArn: refused15(
+        'encryption with a customer managed key needs KmsKeyArn or KmsAccessRoleArn',
+        'keep KmsKeyArn or KmsAccessRoleArn, or change EncryptionType in the same deploy',
+        {
+          onlyWhileUndeclared: ['KmsAccessRoleArn'],
+          onlyWhileSiblingValue: {
+            property: 'EncryptionType',
+            values: ['CUSTOMER_MANAGED_KMS_KEY'],
+          },
+        }
+      ),
+    },
+  ],
   [
     'AWS::IoT::FleetMetric',
     {
@@ -295,14 +322,14 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
     'AWS::IoT::ScheduledAudit',
     {
       DayOfMonth: refused15(
-        'the audit frequency that takes DayOfMonth requires it',
+        'a MONTHLY audit requires DayOfMonth',
         'keep DayOfMonth, or change Frequency in the same deploy',
-        { onlyWhileSetUnchanged: 'Frequency' }
+        { onlyWhileSiblingValue: { property: 'Frequency', values: ['MONTHLY'] } }
       ),
       DayOfWeek: refused15(
-        'the audit frequency that takes DayOfWeek requires it',
-        'keep DayOfWeek, or change Frequency in the same deploy',
-        { onlyWhileSetUnchanged: 'Frequency' }
+        'a WEEKLY or BIWEEKLY audit requires DayOfWeek',
+        'keep DayOfWeek, or change Frequency to DAILY or MONTHLY in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Frequency', values: ['WEEKLY', 'BIWEEKLY'] } }
       ),
       Tags: RESET_15,
     },
@@ -496,9 +523,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
     'AWS::SSM::DefaultHostManagementConfiguration',
     {
       CustomerManagedRoleArn: refused15(
-        'the permission model that takes a customer managed role requires its ARN',
+        'the SELF_MANAGED permission model requires the ARN of a role',
         'keep CustomerManagedRoleArn, or change PermissionModel in the same deploy',
-        { onlyWhileSetUnchanged: 'PermissionModel' }
+        { onlyWhileSiblingValue: { property: 'PermissionModel', values: ['SELF_MANAGED'] } }
       ),
     },
   ],
@@ -519,9 +546,14 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
     'AWS::SecurityHub::FindingAggregator',
     {
       Regions: refused15(
-        'the Region linking mode that takes a Region list rejects an empty one',
-        'keep Regions, or change RegionLinkingMode in the same deploy',
-        { onlyWhileSetUnchanged: 'RegionLinkingMode' }
+        'a Region linking mode that names Regions rejects an empty list',
+        'keep Regions, or change RegionLinkingMode to one that takes no Region list in the same deploy',
+        {
+          onlyWhileSiblingValue: {
+            property: 'RegionLinkingMode',
+            values: ['ALL_REGIONS_EXCEPT_SPECIFIED', 'SPECIFIED_REGIONS'],
+          },
+        }
       ),
     },
   ],

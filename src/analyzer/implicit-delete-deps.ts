@@ -381,9 +381,13 @@ function recordedTargetArn(target: DeleteOrderingResource): string | undefined {
 
 /** The id a holder names when the physical id has another form. */
 function otherTargetId(target: DeleteOrderingResource): string | undefined {
+  const id = target.physicalId;
+  if (target.resourceType === 'AWS::Redshift::SnapshotCopyGrant') {
+    // The id is an ARN; a cluster names the grant, which Redshift stores in lower case.
+    return typeof id === 'string' ? id.slice(id.lastIndexOf(':') + 1).toLowerCase() : undefined;
+  }
   if (target.resourceType !== 'AWS::EC2::EIP') return apiGatewayTargetId(target);
   // <public ip>|<allocation id>, or only the allocation id with the address in PublicIp.
-  const id = target.physicalId;
   if (typeof id !== 'string') return undefined;
   const ip = id.includes('|') ? id.slice(0, id.indexOf('|')) : target.attributes?.['PublicIp'];
   return typeof ip === 'string' ? ip : undefined;
@@ -483,10 +487,6 @@ const RETAINED_ARN_PATHS = new Map<string, ReadonlyMap<string, readonly ArnPath[
     ]),
   ],
   [
-    'AWS::WorkSpaces::Workspace',
-    new Map<string, readonly ArnPath[]>([['VolumeEncryptionKey', [['AWS::KMS::Key']]]]),
-  ],
-  [
     'AWS::MSK::Cluster',
     new Map<string, readonly ArnPath[]>([
       ['ConfigurationInfo', [['AWS::MSK::Configuration', 'Arn']]],
@@ -529,9 +529,20 @@ const RETAINED_ARN_PATHS = new Map<string, ReadonlyMap<string, readonly ArnPath[
 ]);
 
 /** Kept references whose name does not end in Id(s) or Arn(s). */
-const RETAINED_OTHER_KEYS: ReadonlyMap<string, string> = new Map([
-  ['AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier'],
-  ['AWS::Redshift::Cluster', 'ElasticIp'],
+const RETAINED_OTHER_KEYS: ReadonlySet<string> = new Set([
+  'AWS::DMS::InstanceProfile.SubnetGroupIdentifier',
+  'AWS::Redshift::Cluster.ElasticIp',
+  'AWS::Redshift::Cluster.SnapshotCopyGrantName',
+  'AWS::WorkSpaces::Workspace.VolumeEncryptionKey',
+]);
+
+/** Kept objects that hold a bare id in one member. */
+const RETAINED_ID_MEMBERS: ReadonlyMap<string, readonly [type: string, member: string]> = new Map([
+  ['AWS::AppStream::Fleet.DomainJoinInfo', ['AWS::AppStream::DirectoryConfig', 'DirectoryName']],
+  [
+    'AWS::WorkSpaces::Directory.WorkspaceCreationProperties',
+    ['AWS::EC2::SecurityGroup', 'CustomSecurityGroupId'],
+  ],
 ]);
 
 function addArnsAt(
@@ -570,6 +581,12 @@ function addRetainedId(
     for (const [type, ...members] of paths) addArnsAt(result, type, value, members);
     return;
   }
+  const nested = RETAINED_ID_MEMBERS.get(`${resource.resourceType}.${key}`);
+  if (nested) {
+    const id = (value as Record<string, unknown> | null)?.[nested[1]];
+    if (typeof id === 'string' && id !== '') result.add(typedId(nested[0], id));
+    return;
+  }
   if (typeof value !== 'string') return;
   switch (`${resource.resourceType}.${key}`) {
     // The value is the bare group id; the group records an ARN of the same Connect instance.
@@ -590,6 +607,11 @@ function addRetainedId(
       break;
     case 'AWS::Redshift::Cluster.ElasticIp':
       if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) result.add(typedId('AWS::EC2::EIP', value));
+      break;
+    case 'AWS::Redshift::Cluster.SnapshotCopyGrantName':
+      if (/^[a-z0-9-]+$/i.test(value)) {
+        result.add(typedId('AWS::Redshift::SnapshotCopyGrant', value.toLowerCase()));
+      }
       break;
     case 'AWS::EC2::ClientVpnEndpoint.VpcId':
       if (/^vpc-[a-f0-9]+$/.test(value)) result.add(typedId('AWS::EC2::VPC', value));
@@ -648,6 +670,7 @@ function addRetainedId(
     case 'AWS::Redshift::Cluster.KmsKeyId':
     case 'AWS::RedshiftServerless::Namespace.KmsKeyId':
     case 'AWS::SecretsManager::Secret.KmsKeyId':
+    case 'AWS::WorkSpaces::Workspace.VolumeEncryptionKey':
       if (
         /^(?:arn:[^:]+:kms:[^:]+:[^:]+:key\/)?(?:mrk-[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(
           value
@@ -686,7 +709,8 @@ export function retainedReferences(resource: DeleteOrderingResource): ReadonlySe
     if (
       /ids?$|^SecurityGroups$/i.test(key) ||
       RETAINED_ARN_PATHS.get(resource.resourceType)?.has(key) ||
-      RETAINED_OTHER_KEYS.get(resource.resourceType) === key
+      RETAINED_OTHER_KEYS.has(`${resource.resourceType}.${key}`) ||
+      RETAINED_ID_MEMBERS.has(`${resource.resourceType}.${key}`)
     ) {
       addRetainedId(result, resource, key, value);
       continue;

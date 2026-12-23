@@ -14,6 +14,7 @@ export function removalRows(types: RemovalType[]) {
         measurement?.onlyWhileDeclared ||
         measurement?.onlyWhileUndeclared ||
         measurement?.onlyWhileSetUnchanged ||
+        measurement?.onlyWhileSiblingValue ||
         measurement?.onlyWhileMemberDeclared ||
         measurement?.onlyWhileRecordedMember,
       ),

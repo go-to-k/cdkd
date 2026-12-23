@@ -65,6 +65,15 @@ audit_config_role() { # the role of the account's audit configuration in this Re
 cleanup() {
   echo "==> Cleanup"
   set +eu
+  # Both destroys delete the Region's audit configuration, so stop when it is no longer this run's.
+  local audit_role
+  if ! audit_role=$(audit_config_role 2>/dev/null); then
+    echo "    WARN: could not read the IoT audit configuration of ${REGION}; check it for a leftover role ${AUDIT_ROLE}" >&2
+  elif [ -n "${audit_role}" ] && [[ "${audit_role}" != *":role/${AUDIT_ROLE}" ]]; then
+    echo "    WARN: ${REGION} has an IoT audit configuration that is not this run's; nothing was cleaned up. Remove stack ${STACK} by hand" >&2
+    set -eu
+    return 0
+  fi
   [ -f "${LOCAL_DIST}" ] && CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --stack-region "${REGION}" --yes >/dev/null 2>&1
   [ -n "${RCS_ID}" ] && aws pinpoint-sms-voice-v2 delete-rcs-agent --rcs-agent-id "${RCS_ID}" --region "${REGION}" >/dev/null 2>&1
   aws pinpoint-sms-voice-v2 delete-opt-out-list --opt-out-list-name "${OPT_OUT_NAME}" --region "${REGION}" >/dev/null 2>&1
@@ -209,6 +218,8 @@ ENDPOINT=$(read_endpoint)
 [ "$(member '.DashManifests[0].ManifestName' "${ENDPOINT}")" = "dash" ] || { echo "FAIL: phase 1: DASH manifest: $(got .DashManifests "${ENDPOINT}")" >&2; exit 1; }
 [ "$(member '.HlsManifests[0].ManifestName' "${ENDPOINT}")" = "hls" ] || { echo "FAIL: phase 1: HLS manifest: $(got .HlsManifests "${ENDPOINT}")" >&2; exit 1; }
 AUDIT_PID=$(cc_record Audit)
+AUDIT_NOW=$(audit_config_role)
+[[ "${AUDIT_NOW}" == *":role/${AUDIT_ROLE}" ]] || { echo "FAIL: phase 1: the IoT audit configuration does not name this run's role" >&2; exit 1; }
 AUDIT=$(read_audit)
 [ "$(member '.frequency + "/" + .dayOfWeek' "${AUDIT}")" = "WEEKLY/THU" ] || { echo "FAIL: phase 1: scheduled audit: $(got '{frequency, dayOfWeek}' "${AUDIT}")" >&2; exit 1; }
 echo "    OK: Definition, both guardrail policies, the schema, both manifests and the weekly audit are live, all on cc-api"
@@ -264,6 +275,8 @@ echo "    OK: new schema version beside the Description removal, AWS keeps the t
 echo "    OK: media triple cleared, flow on DefinitionString, word policy gone, topic policy kept — in place, on cc-api"
 
 echo "==> Destroy"
+AUDIT_NOW=$(audit_config_role)
+[[ "${AUDIT_NOW}" == *":role/${AUDIT_ROLE}" ]] || { echo "FAIL: the IoT audit configuration is no longer this run's; not destroying it" >&2; exit 1; }
 CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "RCS agent ${RCS_ID} still exists after destroy" aws pinpoint-sms-voice-v2 describe-rcs-agents --rcs-agent-ids "${RCS_ID}" --region "${REGION}"
 assert_gone "opt-out list ${OPT_OUT_NAME} still exists after destroy" aws pinpoint-sms-voice-v2 describe-opt-out-lists --opt-out-list-names "${OPT_OUT_NAME}" --region "${REGION}"

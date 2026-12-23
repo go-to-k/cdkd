@@ -44,6 +44,11 @@ export interface CcRemovalMeasurement {
   readonly omitRemoval?: string;
   readonly removeReadBack?: readonly string[];
   readonly onlyWhileValue?: MeasuredValueShape;
+  /** Refused only while this sibling ends the update with one of these values. */
+  readonly onlyWhileSiblingValue?: {
+    readonly property: string;
+    readonly values: readonly string[];
+  };
   readonly onlyWhileMemberDeclared?: { readonly property: string; readonly member: string };
   /** Refused only while the recorded value of this property holds this member value. */
   readonly onlyWhileRecordedMember?: {
@@ -668,6 +673,11 @@ export function refusalAppliesBeside(
     return false;
   }
   if (measurement.onlyWhileUndeclared?.some(declared)) return false;
+  const sibling = measurement.onlyWhileSiblingValue;
+  if (sibling !== undefined) {
+    const value = values(sibling.property)[1];
+    if (typeof value !== 'string' || !sibling.values.includes(value)) return false;
+  }
   const recorded = measurement.onlyWhileRecordedMember;
   if (recorded !== undefined) {
     const holder = values(recorded.property)[0];
