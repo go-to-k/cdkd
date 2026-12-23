@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+
+cd "$(dirname "$0")"
+
+STACK="CdkdDriftNoSnapshotSpellings"
+REGION="${AWS_REGION:-us-east-1}"
+STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+WORK_DIR=""
+
+# Each is changed out of band in Phase 3, and nothing else may drift there.
+CHANGED="BackupPlan Bucket Build EventDestination KeyAlias PatchBaseline ResourceServer TargetGroup"
+
+run_drift() { # usage: run_drift <json file>
+  local rc
+  set +e
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+    --json >"$1" 2>"$1.err"
+  rc=$?
+  set -e
+  echo "${rc}"
+}
+
+assert_clean() { # usage: assert_clean "<phase>" <json file>
+  local rc drifted compared
+  rc="$(run_drift "$2")"
+  drifted="$(jq -r '[.[] | .drifted[]? | .logicalId as $id | .changes[]? | "\($id).\(.path)"] | join(", ")' "$2")" || {
+    echo "FAIL: $1: drift --json is not readable (rc ${rc})" >&2
+    cat "$2" "$2.err" >&2
+    exit 1
+  }
+  if [ "${rc}" != "0" ] || [ -n "${drifted}" ]; then
+    echo "FAIL: $1: drift exited ${rc} with [${drifted}] on untouched resources" >&2
+    cat "$2.err" >&2
+    exit 1
+  fi
+  compared="$(jq '[.[] | .clean[]?] | length' "$2")"
+  if [ "${compared}" -lt 40 ]; then
+    echo "FAIL: $1: only ${compared} resources were compared" >&2
+    exit 1
+  fi
+  echo "    drift exit 0, ${compared} resources compared and clean"
+}
+
+physical_id() { # usage: physical_id <logical id>
+  jq -er --arg id "$1" '.resources[$id].physicalId' "${WORK_DIR}/state.json"
+}
+
+cleanup() {
+  echo "==> Cleanup: dropping any leftover state + AWS resources"
+  set +eu
+  if [ -f "${LOCAL_DIST}" ]; then
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  fi
+  if [ -n "${WORK_DIR:-}" ]; then rm -rf "${WORK_DIR}"; fi
+  set -eu
+}
+
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+if [ -z "${STATE_BUCKET:-}" ]; then
+  echo "FAIL: STATE_BUCKET env var is required" >&2; exit 1
+fi
+if [ ! -f "${LOCAL_DIST}" ]; then
+  echo "FAIL: local binary not built at ${LOCAL_DIST} — run 'vp run build' from repo root first" >&2; exit 1
+fi
+
+echo "==> Installing fixture deps"
+if [ ! -d node_modules ]; then npm install; fi
+
+echo "==> Pre-run cleanup"
+cleanup
+WORK_DIR="$(mktemp -d)"
+
+echo "==> Phase 1: deploy without snapshots"
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --no-capture-observed-state --yes
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK_DIR}/state.json" >/dev/null
+SNAPSHOTS="$(jq '[.resources[] | select(has("observedProperties"))] | length' "${WORK_DIR}/state.json")"
+if [ "${SNAPSHOTS}" != "0" ]; then
+  echo "FAIL: Phase 1 premise: ${SNAPSHOTS} records hold a snapshot" >&2
+  exit 1
+fi
+
+echo "==> Phase 2: drift on an untouched stack reports nothing"
+assert_clean "Phase 2" "${WORK_DIR}/drift2.json"
+
+echo "==> Phase 3: change eight resources out of band; drift names exactly those"
+BUCKET="$(physical_id Bucket)"
+KEY_ARN="$(jq -er '.resources.Bucket.properties.BucketEncryption.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.KMSMasterKeyID' "${WORK_DIR}/state.json")"
+aws s3api put-bucket-encryption --region "${REGION}" --bucket "${BUCKET}" \
+  --server-side-encryption-configuration "$(jq -nc --arg k "${KEY_ARN}" \
+    '{Rules: [{ApplyServerSideEncryptionByDefault: {SSEAlgorithm: "aws:kms", KMSMasterKeyID: $k}, BucketKeyEnabled: true}]}')"
+aws codebuild update-project --region "${REGION}" --name "$(physical_id Build)" \
+  --encryption-key alias/aws/s3 >/dev/null
+OTHER_KEY="$(jq -er '.resources | to_entries[] | select(.key | startswith("OtherKey")) | .value.physicalId' "${WORK_DIR}/state.json")"
+aws kms update-alias --region "${REGION}" --alias-name "alias/${STACK}" --target-key-id "${OTHER_KEY}"
+aws elbv2 modify-target-group-attributes --region "${REGION}" \
+  --target-group-arn "$(physical_id TargetGroup)" \
+  --attributes Key=deregistration_delay.timeout_seconds,Value=9 >/dev/null
+POOL_ID="$(jq -er '.resources.ResourceServer.properties.UserPoolId' "${WORK_DIR}/state.json")"
+aws cognito-idp update-resource-server --region "${REGION}" --user-pool-id "${POOL_ID}" \
+  --identifier rs --name rs --scopes ScopeName=a,ScopeDescription=a ScopeName=w,ScopeDescription=changed \
+  ScopeName=m,ScopeDescription=m >/dev/null
+TOPIC_ARN="$(jq -er '.resources.EventDestination.properties.EventDestination.SnsDestination.TopicARN' "${WORK_DIR}/state.json")"
+aws sesv2 update-configuration-set-event-destination --region "${REGION}" \
+  --configuration-set-name "${STACK}" --event-destination-name events \
+  --event-destination "$(jq -nc --arg t "${TOPIC_ARN}" \
+    '{Enabled: true, MatchingEventTypes: ["SEND", "BOUNCE", "DELIVERY_DELAY"], SnsDestination: {TopicArn: $t}}')"
+BASELINE_ID="$(physical_id PatchBaseline)"
+aws ssm get-patch-baseline --region "${REGION}" --baseline-id "${BASELINE_ID}" --query ApprovalRules \
+  --output json >"${WORK_DIR}/rules.json"
+jq '.PatchRules[0].EnableNonSecurity = true' "${WORK_DIR}/rules.json" >"${WORK_DIR}/rules-new.json"
+aws ssm update-patch-baseline --region "${REGION}" --baseline-id "${BASELINE_ID}" \
+  --approval-rules "file://${WORK_DIR}/rules-new.json" >/dev/null
+PLAN_ID="$(aws backup list-backup-plans --region "${REGION}" \
+  --query "BackupPlansList[?BackupPlanName=='${STACK}'].BackupPlanId | [0]" --output text)"
+aws backup get-backup-plan --region "${REGION}" --backup-plan-id "${PLAN_ID}" --query BackupPlan \
+  --output json >"${WORK_DIR}/plan.json"
+jq '(.Rules[] | select(.RuleName == "defaults") | .StartWindowMinutes) = 600 | del(.Rules[].RuleId)' \
+  "${WORK_DIR}/plan.json" >"${WORK_DIR}/plan-new.json"
+aws backup update-backup-plan --region "${REGION}" --backup-plan-id "${PLAN_ID}" \
+  --backup-plan "file://${WORK_DIR}/plan-new.json" >/dev/null
+
+RC="$(run_drift "${WORK_DIR}/drift3.json")"
+DRIFTED="$(jq -r '[.[] | .drifted[]? | .logicalId] | sort | join(" ")' "${WORK_DIR}/drift3.json")"
+if [ "${RC}" != "1" ] || [ "${DRIFTED}" != "${CHANGED}" ]; then
+  echo "FAIL: Phase 3: drift exited ${RC} naming [${DRIFTED}]; expected exit 1 naming [${CHANGED}]" >&2
+  cat "${WORK_DIR}/drift3.json.err" >&2
+  exit 1
+fi
+echo "    drift exit 1, exactly the eight changed resources"
+
+echo "==> Phase 4: --revert puts all eight back"
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+WINDOW="$(aws backup get-backup-plan --region "${REGION}" --backup-plan-id "${PLAN_ID}" \
+  --query "BackupPlan.Rules[?RuleName=='defaults'].StartWindowMinutes | [0]" --output text)"
+DELAY="$(aws elbv2 describe-target-group-attributes --region "${REGION}" \
+  --target-group-arn "$(physical_id TargetGroup)" \
+  --query "Attributes[?Key=='deregistration_delay.timeout_seconds'].Value | [0]" --output text)"
+if [ "${WINDOW}" != "480" ] || [ "${DELAY}" != "5" ]; then
+  echo "FAIL: Phase 4: AWS holds start window '${WINDOW}' (want 480) and delay '${DELAY}' (want 5)" >&2
+  exit 1
+fi
+assert_clean "Phase 4" "${WORK_DIR}/drift4.json"
+
+echo "==> Phase 5: an ordinary deploy records snapshots that hold no false drift"
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+SNAPSHOTS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq '[.resources[] | select(has("observedProperties"))] | length')"
+if [ "${SNAPSHOTS}" -lt 40 ]; then
+  echo "FAIL: Phase 5 premise: only ${SNAPSHOTS} records hold a snapshot" >&2
+  exit 1
+fi
+assert_clean "Phase 5" "${WORK_DIR}/drift5.json"
+
+echo "==> Phase 6: destroy"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "bucket ${BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${BUCKET}"
+assert_gone "configuration set still exists after destroy" aws sesv2 get-configuration-set --region "${REGION}" --configuration-set-name "${STACK}"
+assert_gone "user pool ${POOL_ID} still exists after destroy" aws cognito-idp describe-user-pool --region "${REGION}" --user-pool-id "${POOL_ID}"
+assert_gone "patch baseline ${BASELINE_ID} still exists after destroy" aws ssm get-patch-baseline --region "${REGION}" --baseline-id "${BASELINE_ID}"
+assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+echo "    resources and state gone"
+
+trap - EXIT INT TERM
+rm -rf "${WORK_DIR}"
+echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, eight real changes are named and reverted (issues #8993, #8994), all 6 phases passed"

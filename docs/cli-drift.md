@@ -157,7 +157,25 @@ also write `Version: 2008-10-17` into a document that omits `Version`, which is
 what the omission means, so drift does not report that either. A live
 `2012-10-17` against a template without `Version` is reported. EFS adds the file
 system's own ARN as `Resource` to a statement without one, and drift does not
-report that. You can record a snapshot without redeploying:
+report that.
+
+For the types cdkd has measured, a value AWS only writes differently is not
+drift either, with or without a snapshot:
+
+- a member AWS fills in on a list element with its default, such as
+  `BucketKeyEnabled: false` on a bucket encryption rule or `Essential: true` on
+  an ECS container
+- a list AWS returns in its own order, such as the scopes of a Cognito app
+  client or the headers of a CloudFront cache policy
+- a value in another letter case, such as an SES event type
+- the attributes AWS adds to a Cognito user pool's `Schema`
+
+For every type, the name and the ARN of the same resource are one value when
+the ARN is in the resource's own account and Region. An ARN in another account
+or Region is reported, and so is a filled-in member that no longer holds the
+default.
+
+You can record a snapshot without redeploying:
 
 ```bash
 cdkd state refresh-observed MyStack

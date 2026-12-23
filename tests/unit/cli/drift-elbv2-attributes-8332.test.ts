@@ -130,10 +130,15 @@ describe.each([
     expect(mismatch.changes[0]?.awsValue).toEqual(expect.arrayContaining(aws[name]!));
     expect((await compare(resource, { [name]: [extra] })).kind).toBe('drifted');
     expect((await compare(resource, { [name]: [wanted, wanted] })).kind).toBe('drifted');
+    // #8994: a read returns every attribute, so a snapshot equal to the template's list is one a
+    // deploy seeded from the template; a read snapshot still reports an attribute it lacks.
     expect((await compare({ ...resource, observedProperties: properties }, live)).kind).toBe(
-      'drifted'
+      'clean'
     );
-    expect((await compare({ ...resource, provisionedBy: 'sdk' }, live)).kind).toBe('drifted');
+    const read = { [name]: [wanted, { ...extra, Value: 'true' }] };
+    expect((await compare({ ...resource, observedProperties: read }, live)).kind).toBe('drifted');
+    expect((await compare({ ...resource, provisionedBy: 'sdk' }, live)).kind).toBe('clean');
+    expect((await compare({ ...resource, provisionedBy: 'sdk' }, aws)).kind).toBe('drifted');
   });
 
   it.each([true, false])(

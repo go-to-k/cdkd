@@ -29,7 +29,10 @@ import {
 import { customResourceWrittenDriftKeys } from './custom-resource-written-keys.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-write.js';
-import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
+import {
+  alignDeclaredElbv2Attributes,
+  elbv2AttributeKeys,
+} from '../../../provisioning/elbv2-attributes-patch.js';
 import { isCapturedEmpty, unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
 import { withoutClearedNestedMembers } from './revert-nested-unset.js';
@@ -307,7 +310,13 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     comparedBaseline = withoutUnreadWriteOnlyLeaves(comparedBaseline, {}, unreadListPaths);
     comparedAws = withoutUnreadWriteOnlyLeaves(comparedAws, {}, unreadListPaths);
   }
-  if (!useObserved && resource.provisionedBy === 'cc-api') {
+  // A read returns every attribute, so a baseline equal to the template's list came from it.
+  if (
+    !useObserved ||
+    elbv2AttributeKeys(resource.resourceType).some((key) =>
+      isDeepStrictEqual(ownValue(comparedBaseline, key), ownValue(resource.properties ?? {}, key))
+    )
+  ) {
     comparedAws = alignDeclaredElbv2Attributes(
       resource.resourceType,
       comparedBaseline,
@@ -328,7 +337,14 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     unionWalkPaths: verbatimEchoDriftKeys(resource.resourceType),
     resourceType: resource.resourceType,
     declaredProperties: resource.properties ?? {},
+    ownArns: ownArnsOf(resource),
   });
+}
+
+export function ownArnsOf(resource: Pick<ResourceState, 'physicalId' | 'attributes'>): string[] {
+  return [resource.physicalId, ...Object.values(resource.attributes ?? {})].filter(
+    (value): value is string => typeof value === 'string' && value.startsWith('arn:')
+  );
 }
 
 /**

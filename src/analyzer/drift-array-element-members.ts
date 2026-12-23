@@ -41,6 +41,17 @@ function elbv2ActionFilledDefaults(list: string): FilledElementDefault[] {
   ];
 }
 
+const BACKUP_RULE_DEFAULTS: Readonly<Record<string, unknown>> = {
+  CompletionWindowMinutes: 10080,
+  StartWindowMinutes: 480,
+  ScheduleExpression: 'cron(0 5 ? * * *)',
+  ScheduleExpressionTimezone: 'Etc/UTC',
+  RecoveryPointTags: {},
+  CopyActions: [],
+};
+
+const CONTAINERS = ['ContainerDefinitions', '*'] as const;
+
 function isSingleTargetForwardExpansion(value: unknown, action: Record<string, unknown>): boolean {
   const target = action['TargetGroupArn'];
   if (action['Type'] !== 'forward' || typeof target !== 'string' || target === '') return false;
@@ -70,6 +81,39 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
     {
       path: ['FirewallRules', '*', 'FirewallDomainRedirectionAction'],
       values: ['INSPECT_REDIRECTION_DOMAIN'],
+    },
+  ],
+  'AWS::S3::Bucket': [
+    {
+      path: ['BucketEncryption', 'ServerSideEncryptionConfiguration', '*', 'BucketKeyEnabled'],
+      values: [false],
+    },
+    {
+      path: [
+        'BucketEncryption',
+        'ServerSideEncryptionConfiguration',
+        '*',
+        'BlockedEncryptionTypes',
+      ],
+      values: [{ EncryptionType: ['SSE-C'] }],
+    },
+  ],
+  'AWS::Backup::BackupPlan': Object.entries(BACKUP_RULE_DEFAULTS).map(([member, value]) => ({
+    path: ['BackupPlan', 'BackupPlanRule', '*', member],
+    values: [value],
+  })),
+  'AWS::SSM::PatchBaseline': [
+    { path: ['ApprovalRules', 'PatchRules', '*', 'EnableNonSecurity'], values: [false] },
+    { path: ['ApprovalRules', 'PatchRules', '*', 'ComplianceLevel'], values: ['UNSPECIFIED'] },
+  ],
+  'AWS::ECS::TaskDefinition': [
+    { path: [...CONTAINERS, 'Essential'], values: [true] },
+    { path: [...CONTAINERS, 'PortMappings', '*', 'Protocol'], values: ['tcp'] },
+    {
+      // 0 under bridge networking, the container port under awsvpc and host.
+      path: [...CONTAINERS, 'PortMappings', '*', 'HostPort'],
+      derived: (value, mapping) =>
+        sameJsonOrScalarText(value, 0) || sameJsonOrScalarText(value, mapping['ContainerPort']),
     },
   ],
   'AWS::ElasticLoadBalancingV2::Listener': elbv2ActionFilledDefaults('DefaultActions'),

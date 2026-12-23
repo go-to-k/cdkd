@@ -1620,6 +1620,7 @@
         "codebuild-drift-readback",
         "codebuild-project",
         "codebuild-webhook",
+        "drift-no-snapshot-spellings",
         "force-delete-options",
         "secrets-array-nested"
       ],
@@ -1636,6 +1637,9 @@
         ],
         "codebuild-webhook": [
           "l2"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "force-delete-options": [
           "l2",
@@ -1690,6 +1694,7 @@
         "cognito-resource-server",
         "cognito-schema-rollback",
         "cognito-userpool-user-ref",
+        "drift-no-snapshot-spellings",
         "export-common-shapes",
         "import-attribute-readback-final",
         "local-start-alb-cognito-from-state",
@@ -1752,6 +1757,9 @@
           "l2"
         ],
         "cognito-userpool-user-ref": [
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l2"
         ],
         "export-common-shapes": [
@@ -2361,6 +2369,7 @@
         "docdb-restore",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -2559,6 +2568,9 @@
           "l2"
         ],
         "drift-nested-unset-members": [
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -2898,6 +2910,7 @@
         "docdb-restore",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -3089,6 +3102,9 @@
           "l2"
         ],
         "drift-nested-unset-members": [
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -3458,6 +3474,7 @@
         "docdb-restore",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -3645,6 +3662,9 @@
           "l2"
         ],
         "drift-nested-unset-members": [
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -3971,6 +3991,7 @@
         "docdb-restore",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -4163,6 +4184,9 @@
           "l2"
         ],
         "drift-nested-unset-members": [
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -4482,6 +4506,7 @@
         "destroy-interrupt",
         "docdb-neptune",
         "drift-cross-stack-writers",
+        "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
@@ -4613,6 +4638,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -4932,6 +4960,7 @@
         "docdb-restore",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -5172,6 +5201,9 @@
           "l2"
         ],
         "drift-nested-unset-members": [
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -5594,6 +5626,7 @@
         "docdb-restore",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -5778,6 +5811,9 @@
           "l2"
         ],
         "drift-nested-unset-members": [
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -6120,6 +6156,7 @@
         "drift-cross-stack-writers",
         "drift-firewall-rule-group",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -6389,6 +6426,9 @@
           "literal"
         ],
         "drift-nested-unset-members": [
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -6862,6 +6902,7 @@
         "docdb-restore",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -7059,6 +7100,9 @@
           "l2"
         ],
         "drift-nested-unset-members": [
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -7471,6 +7515,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "drift-ecs-capacity-association",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert",
         "drift-revert-autoscaling",
         "drift-sdk-unset-keys",
@@ -7504,6 +7549,9 @@
         ],
         "drift-nested-unset-members": [
           "l2"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert": [
           "l1"
@@ -7585,6 +7633,7 @@
       "integs": [
         "cc-to-sdk-reroute-ecs-service",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert-autoscaling",
         "ecs-bluegreen",
         "ecs-fargate",
@@ -7610,6 +7659,9 @@
         "drift-nested-unset-members": [
           "l2",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert-autoscaling": [
           "l2",
@@ -7676,6 +7728,7 @@
       "integs": [
         "cc-to-sdk-reroute-ecs-service",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert-autoscaling",
         "ecs-bluegreen",
         "ecs-fargate",
@@ -7710,6 +7763,9 @@
         ],
         "drift-nested-unset-members": [
           "l2"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert-autoscaling": [
           "l2"
@@ -8107,6 +8163,7 @@
         "cc-elbv2-attributes",
         "cc-to-sdk-reroute-common-types-4",
         "deletion-ordering-complex",
+        "drift-no-snapshot-spellings",
         "drift-revert-vpc",
         "ecs-bluegreen",
         "generated-name-lifecycle",
@@ -8152,6 +8209,9 @@
         "deletion-ordering-complex": [
           "l2",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert-vpc": [
           "l2"
@@ -8228,6 +8288,7 @@
         "cc-elbv2-attributes",
         "cc-to-sdk-reroute-common-types",
         "deletion-ordering-complex",
+        "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "elbv2-same-name-replacement",
         "generated-name-lifecycle",
@@ -8257,6 +8318,9 @@
         ],
         "deletion-ordering-complex": [
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert-arrays": [
           "l1"
@@ -9123,6 +9187,7 @@
         "docdb-neptune",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert",
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
@@ -9436,6 +9501,9 @@
           "l2"
         ],
         "drift-nested-unset-members": [
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l2"
         ],
         "drift-revert": [
@@ -10035,6 +10103,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "composite-stack",
         "docdb-neptune",
+        "drift-no-snapshot-spellings",
         "drift-verbatim-readback",
         "dynamodb-globaltable-replica-settings",
         "infra-security",
@@ -10050,6 +10119,9 @@
         ],
         "docdb-neptune": [
           "l2"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -10080,6 +10152,7 @@
         "composite-stack",
         "cross-backend-same-stack",
         "docdb-neptune",
+        "drift-no-snapshot-spellings",
         "drift-revert",
         "drift-sdk-unset-keys",
         "drift-verbatim-readback",
@@ -10144,6 +10217,9 @@
           "literal"
         ],
         "docdb-neptune": [
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l2"
         ],
         "drift-revert": [
@@ -10521,6 +10597,7 @@
         "destroy-cr-provider-log-group",
         "destroy-interrupt",
         "docker-image-asset",
+        "drift-no-snapshot-spellings",
         "drift-revert",
         "drift-revert-firehose",
         "drift-rotation-schedule-revert",
@@ -10789,6 +10866,9 @@
         ],
         "docker-image-asset": [
           "l2"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert": [
           "l2"
@@ -11369,6 +11449,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
         "composite-stack",
+        "drift-no-snapshot-spellings",
         "import-lambda-url-attributes",
         "lambda-url-authtype-replay"
       ],
@@ -11379,6 +11460,9 @@
         ],
         "composite-stack": [
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "import-lambda-url-attributes": [
           "literal"
@@ -12377,6 +12461,7 @@
         "diff-intrinsic-target-change",
         "drift-cc-unset-keys",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert",
         "drift-revert-arrays",
         "drift-revert-cloudfront-dependents",
@@ -12547,6 +12632,9 @@
         ],
         "drift-nested-unset-members": [
           "l2"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert": [
           "l2"
@@ -13049,6 +13137,7 @@
         "deep-getatt-chains",
         "deployment-events",
         "drift-cc-unset-keys",
+        "drift-no-snapshot-spellings",
         "drift-revert",
         "drift-revert-arrays",
         "drift-sdk-unset-keys",
@@ -13183,6 +13272,9 @@
         ],
         "drift-cc-unset-keys": [
           "l1"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l2"
         ],
         "drift-revert": [
           "l2"
@@ -13520,6 +13612,7 @@
         "diff-superseded-old-copy",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-create-only",
         "drift-s3-fresh-bucket-baseline",
@@ -13783,6 +13876,9 @@
           "l2"
         ],
         "drift-nested-unset-members": [
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -15541,6 +15637,7 @@
     "AWS::CloudFront::CachePolicy",
     "AWS::CloudFront::Function",
     "AWS::CloudFront::KeyValueStore",
+    "AWS::CloudFront::OriginRequestPolicy",
     "AWS::CloudFront::ResponseHeadersPolicy",
     "AWS::CloudWatch::CompositeAlarm",
     "AWS::CloudWatch::Dashboard",
@@ -15556,6 +15653,7 @@
     "AWS::Cognito::UserPoolClient",
     "AWS::Cognito::UserPoolDomain",
     "AWS::Cognito::UserPoolGroup",
+    "AWS::Cognito::UserPoolResourceServer",
     "AWS::Cognito::UserPoolUser",
     "AWS::Cognito::UserPoolUserToGroupAttachment",
     "AWS::Connect::ContactFlow",

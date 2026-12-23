@@ -16,6 +16,7 @@ import {
   type ScalarNode,
 } from './drift-scalar-text.js';
 import type { ScalarTypeTree } from '../provisioning/schema-scalar-coerce.js';
+import { alignAwsSpellings } from './drift-aws-spellings.js';
 import { alignRespelledDocuments } from './drift-respelled-documents.js';
 import { canonicalPolicyDocument, isPolicyDocument } from './drift-unordered-policy-normalize.js';
 import {
@@ -52,6 +53,8 @@ export function calculateResourceDrift(
     resourceType?: string;
     declaredProperties?: Record<string, unknown>;
     sentScalarTypes?: ScalarTypeTree | undefined;
+    /** ARNs of the resource itself: they name the account and Region a bare name means. */
+    ownArns?: readonly string[];
   }
 ): PropertyDrift[] {
   const drifts: PropertyDrift[] = [];
@@ -68,6 +71,12 @@ export function calculateResourceDrift(
   // Must run before the sorts below, so both sides of an unordered list sort on the same members.
   if (options?.resourceType !== undefined) {
     stateProperties = alignRespelledDocuments(options.resourceType, stateProperties, awsProperties);
+    awsProperties = alignAwsSpellings(
+      options.resourceType,
+      stateProperties,
+      awsProperties,
+      options.ownArns
+    );
     stateProperties = stripArrayElementMembers(
       stateProperties,
       options.resourceType,
@@ -197,10 +206,28 @@ function diffAt(
     return;
   }
 
+  if (awsForm === undefined && holdsOnlyIgnored(path, stateForm, ignorePaths)) return;
+
   out.push(
     pathKeys.some((key) => key.includes('.'))
       ? { path, keys: pathKeys, stateValue, awsValue }
       : { path, stateValue, awsValue }
+  );
+}
+
+/** A read omits a container when it can read none of the members the container was sent with. */
+function holdsOnlyIgnored(path: string, value: unknown, ignorePaths: readonly string[]): boolean {
+  if (!isPlainObject(value) || Array.isArray(value)) return false;
+  const keys = definedKeys(value);
+  return (
+    keys.length > 0 &&
+    keys.every((key) => {
+      const childPath = `${path}.${key}`;
+      return (
+        isIgnoredPath(childPath, ignorePaths) ||
+        holdsOnlyIgnored(childPath, value[key], ignorePaths)
+      );
+    })
   );
 }
 

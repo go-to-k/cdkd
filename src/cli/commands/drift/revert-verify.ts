@@ -42,7 +42,8 @@ export function sentDiffPaths(
   resourceType: string,
   recordedProperties: Record<string, unknown>,
   sentScalarTypes?: ScalarTypeTree,
-  physicalId?: string
+  physicalId?: string,
+  ownArns?: readonly string[]
 ): string[] {
   const keys = new Set(paths.map((p) => p.split('.', 1)[0] ?? ''));
   const sentTargets: Record<string, unknown> = {};
@@ -85,6 +86,7 @@ export function sentDiffPaths(
       resourceType,
       declaredProperties: recordedProperties,
       sentScalarTypes,
+      ...(ownArns && { ownArns }),
     }
   )
     .map((change) => change.path)
