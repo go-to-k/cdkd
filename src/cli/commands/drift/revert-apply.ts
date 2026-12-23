@@ -1,4 +1,8 @@
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
+import {
+  isHeldBeforePath,
+  withoutHeldBeforeItems,
+} from '../../../provisioning/cloud-control/elb-classic-held-before.js';
 import { redactedSiblingsWithheld } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { convertReplayedScalars } from '../../../deployment/scalar-coerce.js';
 import { differingIdentityWarning } from '../../../provisioning/recorded-identity.js';
@@ -111,7 +115,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       resourceType: outcome.resourceType,
       recordedProperties: stateResource.properties ?? {},
       names: convergeNames,
-      attemptedItems: unsettledItemsOf(stateResource),
+      attemptedItems: withoutHeldBeforeItems(unsettledItemsOf(stateResource)),
       previous: outcome.awsProperties,
       desired: newProperties,
     });
@@ -292,16 +296,23 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           recordedProperties: stateResource.properties ?? {},
           names: unsettledNames,
           desired: newProperties,
-          attemptedItems: unsettledItemsOf(stateResource),
+          attemptedItems: withoutHeldBeforeItems(unsettledItemsOf(stateResource)),
         },
         (message) => logger.warn(maskSecretsInText(message, secrets))
       );
       // The revert was not told these, and its read cannot show them.
       const owed = owedItemsOf(stateResource);
       const owedNames = [...owed.keys()].map(unsettledItemsTopKey);
+      // The proof read without the held-before evidence; a key it left unsettled keeps it.
+      const stillUnsettled = unsettledPropertiesOf(converged);
+      const keptItems = [...unsettledItemsOf(stateResource)].filter(
+        ([path]) =>
+          keptMarks.includes(unsettledItemsTopKey(path)) ||
+          (isHeldBeforePath(path) && stillUnsettled.has(unsettledItemsTopKey(path)))
+      );
       const settled = withUnsettledItems(
         withUnsettledProperties(withUnappliedMarksKept(converged, keptMarks), owedNames),
-        owed
+        new Map([...keptItems, ...owed])
       );
       const unproven = new Set([...unsettledPropertiesOf(converged), ...owedNames]);
       if (unproven.size < unsettledNames.size) {

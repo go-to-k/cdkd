@@ -514,6 +514,59 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
 
   // go-to-k/cdkd#5498: a name drift keeps unsettled keeps its attempted items;
   // a name it settles drops them.
+  it('--revert keeps the items of a refused key it keeps marked (go-to-k/cdkd#8921)', async () => {
+    const { saved } = await runDrift(
+      stateWith({
+        drifted: {
+          properties: { DeliveryStreamName: 'renamed', DeliveryStreamType: 'DirectPut' },
+          observedProperties: { DeliveryStreamName: 'drifted', DeliveryStreamType: 'DirectPut' },
+          unsettledProperties: ['DeliveryStreamName', ENC],
+          unsettledItems: { 'DeliveryStreamName.heldBefore': ['a'], [ENC]: ['y'] },
+        },
+      }),
+      ['--revert', '--yes'],
+      undefined,
+      async (names) => new Set([...names].filter((n) => n === 'DeliveryStreamName'))
+    );
+    expect(saved?.resources['Drifted']?.unsettledProperties).toEqual(['DeliveryStreamName']);
+    expect(saved?.resources['Drifted']?.unsettledItems).toEqual({
+      'DeliveryStreamName.heldBefore': ['a'],
+    });
+  });
+
+  it('--revert converges without a Classic ELB held-before mark: it restores the baseline (go-to-k/cdkd#8921)', async () => {
+    const { attempted } = await runDrift(
+      stateWith({
+        drifted: {
+          unsettledProperties: ['DeliveryStreamType', 'Policies'],
+          unsettledItems: { 'Policies.heldBefore': ['a'], DeliveryStreamType: ['x'] },
+        },
+      }),
+      ['--revert', '--yes']
+    );
+    // The convergence read before the update and the proof after it.
+    expect(attempted.length).toBeGreaterThanOrEqual(2);
+    for (const items of attempted) expect(items).toEqual({ DeliveryStreamType: ['x'] });
+  });
+
+  it('--revert keeps the held-before evidence of a key its proof leaves unsettled (go-to-k/cdkd#8921)', async () => {
+    let calls = 0;
+    const { saved } = await runDrift(
+      stateWith({
+        drifted: {
+          unsettledProperties: ['DeliveryStreamType', 'Policies'],
+          unsettledItems: { 'Policies.heldBefore': ['a'], DeliveryStreamType: ['x'] },
+        },
+      }),
+      ['--revert', '--yes'],
+      undefined,
+      // Policies settles for the revert, then reads as still changing in its proof.
+      async (names) =>
+        ++calls > 1 ? new Set([...names].filter((n) => n === 'Policies')) : new Set<string>()
+    );
+    expect(saved?.resources['Drifted']?.unsettledItems?.['Policies.heldBefore']).toEqual(['a']);
+  });
+
   it('--revert with two names, one unproven: the kept name keeps its items, the settled one\'s go', async () => {
     const { saved, attempted } = await runDrift(
       stateWith({

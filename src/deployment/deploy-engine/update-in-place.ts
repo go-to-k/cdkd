@@ -1,3 +1,4 @@
+import { withLatestHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { rollingSignalsFor, warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
@@ -288,6 +289,7 @@ export async function updateInPlace(
   );
 
   let result;
+  let attemptMarks: ReadonlyMap<string, ReadonlySet<string>> | undefined;
   let resultProvisionedBy = updateDecision.provisionedBy;
   // captureProvider moves in lockstep with resultProvisionedBy from the same decision; re-deriving
   // via getProviderFor can pick another layer.
@@ -377,6 +379,7 @@ export async function updateInPlace(
     );
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
     engine.unsettledMarks.delete(logicalId);
+    attemptMarks = engine.unsettledItemMarks.get(logicalId);
     engine.unsettledItemMarks.delete(logicalId);
     // Only the provider's own partial replacement goes here; the deliberate Retain survivor is
     // recorded in retainedOldOnReplacement.
@@ -656,7 +659,8 @@ export async function updateInPlace(
     ...(recordedUnsettled.length > 0 && {
       unsettledProperties: recordedUnsettled,
       ...stillUnsettledFields(
-        withoutReportedItems(currentResource, result),
+        // A success left unsettled still replaces the earlier pre-write read.
+        withLatestHeldBefore(withoutReportedItems(currentResource, result), attemptMarks),
         recordedUnsettled,
         new Map<string, Iterable<string>>([...heldItems, ...leftUnsettledItemsOf(result)])
       ),

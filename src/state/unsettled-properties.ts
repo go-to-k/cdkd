@@ -62,6 +62,15 @@ export function unsettledItemsOf(record: unknown): ReadonlyMap<string, ReadonlyS
   return out;
 }
 
+export function withoutItemPath<R extends ResourceState>(record: R, path: string): R {
+  const items = (record as { unsettledItems?: unknown }).unsettledItems;
+  if (items === null || typeof items !== 'object' || !Object.hasOwn(items, path)) return record;
+  const rest = Object.fromEntries(Object.entries(items).filter(([key]) => key !== path));
+  if (Object.keys(rest).length > 0) return { ...record, unsettledItems: rest };
+  const { unsettledItems: _dropped, ...without } = record;
+  return without as R;
+}
+
 export function isUsableAttemptedName(name: string): boolean {
   return !mentionsDynamicReference(name) && !mentionsMask(name);
 }
@@ -222,6 +231,9 @@ export function leftUnsettledItemsOf(
   return new Map(Object.entries(result.leftUnsettledItems ?? {}));
 }
 
+/** A path naming what AWS held before the latest failed update that left its key unsettled. */
+export const HELD_BEFORE_SUFFIX = '.heldBefore';
+
 export function unsettledContextOf(...records: unknown[]): {
   unsettledProperties?: ReadonlySet<string>;
   unsettledItems?: ReadonlyMap<string, ReadonlySet<string>>;
@@ -229,8 +241,11 @@ export function unsettledContextOf(...records: unknown[]): {
   const names = new Set<string>();
   const items = new Map<string, Set<string>>();
   for (const record of records) {
+    const newer = new Set(names);
     for (const name of unsettledPropertiesOf(record)) names.add(name);
     for (const [path, set] of unsettledItemsOf(record)) {
+      // A newer record whose key is still unsettled read again; its silence means none held.
+      if (path.endsWith(HELD_BEFORE_SUFFIX) && newer.has(unsettledItemsTopKey(path))) continue;
       const merged = items.get(path) ?? new Set<string>();
       for (const name of set) merged.add(name);
       items.set(path, merged);

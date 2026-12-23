@@ -50,6 +50,8 @@ const NONE = { AvailabilityZones: ['us-east-1a'], Listeners: LISTENERS };
 
 /** Every call in order, Cloud Control's and Elastic Load Balancing's alike. */
 let order: string[];
+/** Extra properties Cloud Control's read of the load balancer reports. */
+let readExtra: Record<string, unknown>;
 
 function serve(): void {
   mockCcSend.mockImplementation(async (command: { constructor: { name: string } }) => {
@@ -57,7 +59,7 @@ function serve(): void {
     if (name !== 'GetResourceRequestStatusCommand') order.push(`cc:${name}`);
     switch (name) {
       case 'GetResourceCommand':
-        return { ResourceDescription: { Properties: JSON.stringify({ ...NONE, LoadBalancerName: LB }) } };
+        return { ResourceDescription: { Properties: JSON.stringify({ ...NONE, ...readExtra, LoadBalancerName: LB }) } };
       case 'UpdateResourceCommand':
         return { ProgressEvent: { RequestToken: 'upd', OperationStatus: 'IN_PROGRESS' } };
       case 'GetResourceRequestStatusCommand':
@@ -107,6 +109,7 @@ const provider = (): CloudControlProvider => {
 describe('CloudControlProvider.update on a Classic ELB (go-to-k/cdkd#8080)', () => {
   beforeEach(() => {
     order = [];
+    readExtra = {};
     mockCcSend.mockReset();
     mockCfnSend.mockReset();
     clearCreateOnlyPropertiesCache();
@@ -147,5 +150,19 @@ describe('CloudControlProvider.update on a Classic ELB (go-to-k/cdkd#8080)', () 
     await provider().update('Lb', LB, T, { ...V1, CrossZone: true }, V1);
     expect(order.filter((c) => c.startsWith('elb:'))).toEqual([]);
     expect(order).toContain('cc:UpdateResourceCommand');
+  });
+
+  it('a forward update records the policies the load balancer held that its record does not own (go-to-k/cdkd#8921)', async () => {
+    const oob = { PolicyName: 'oob', PolicyType: 'ProxyProtocolPolicyType', Attributes: [] };
+    readExtra = { Policies: [PP, oob] };
+    const markAttempted = vi.fn();
+    await provider().update('Lb', LB, T, { ...V1, CrossZone: true }, V1, { markAttempted });
+    expect(markAttempted).toHaveBeenCalledWith('Policies.heldBefore', ['oob']);
+    markAttempted.mockClear();
+    await provider().update('Lb', LB, T, { ...V1, CrossZone: true }, V1, {
+      markAttempted,
+      replayingState: true,
+    });
+    expect(markAttempted).not.toHaveBeenCalledWith('Policies.heldBefore', expect.anything());
   });
 });

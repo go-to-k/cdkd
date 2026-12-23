@@ -671,6 +671,7 @@ export async function applyUpdateInIdLogScope(
         previousPoliciesReadBack: classicElbRecordedPolicySides(context),
         classicElbAttachedPorts: context?.classicElbAttachedPorts,
         replaying: context?.replayingState === true,
+        markAttempted: context?.markAttempted,
         log: idLog,
         patch,
         live,

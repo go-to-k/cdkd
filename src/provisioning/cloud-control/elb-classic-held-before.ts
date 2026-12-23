@@ -1,0 +1,169 @@
+import {
+  HELD_BEFORE_SUFFIX,
+  isUsableAttemptedName,
+  unsettledItemsOf,
+  unsettledPropertiesOf,
+} from '../../state/unsettled-properties.js';
+
+export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
+
+const POLICY_LIST_KEYS = ['Policies', 'LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'];
+
+/**
+ * `unsettledItems` paths naming the policies the load balancer held before a failed update wrote
+ * that no record owned, one per key: a record keeps a path's items only while its key is unsettled.
+ */
+export const CLASSIC_ELB_HELD_BEFORE_PATHS: readonly string[] = POLICY_LIST_KEYS.map(
+  (key) => key + HELD_BEFORE_SUFFIX
+);
+export const CLASSIC_ELB_HELD_BEFORE_PATH = 'Policies.heldBefore';
+
+type Bag = Record<string, unknown>;
+
+export function isObject(value: unknown): value is Bag {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function arrayOf(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+export function policyName(policy: unknown): string | undefined {
+  if (!isObject(policy)) return undefined;
+  const name = policy['PolicyName'];
+  return typeof name === 'string' && name !== '' ? name : undefined;
+}
+
+/** The policies `bags` define or attach to a listener, as the plan and the patch count them. */
+export function namedPolicyNames(bags: readonly Bag[]): Set<string> {
+  const out = new Set<string>();
+  for (const bag of bags) {
+    for (const key of POLICY_LIST_KEYS) {
+      for (const entry of arrayOf(bag[key])) {
+        const name = policyName(entry);
+        if (name !== undefined) out.add(name);
+      }
+    }
+    for (const listener of arrayOf(bag['Listeners'])) {
+      if (!isObject(listener)) continue;
+      for (const name of arrayOf(listener['PolicyNames']))
+        if (typeof name === 'string' && name !== '') out.add(name);
+    }
+  }
+  return out;
+}
+
+/**
+ * The policies a pre-write read of the load balancer holds that no `owners` bag names and no live
+ * listener attaches: an attached one is left to the plan's ownership.
+ */
+export function heldBeforeNames(model: Bag | undefined, owners: readonly Bag[]): string[] {
+  const defined = namedPolicyNames([...owners, { Listeners: model?.['Listeners'] }]);
+  const out = new Set<string>();
+  for (const key of POLICY_LIST_KEYS) {
+    for (const entry of arrayOf(model?.[key])) {
+      const name = policyName(entry);
+      if (name === undefined || defined.has(name)) continue;
+      if (isUsableAttemptedName(name)) out.add(name);
+    }
+  }
+  return [...out].sort();
+}
+
+/**
+ * A converged previous side read from AWS lists every policy the load balancer holds; one held
+ * before the failed update and owned by no record is not cdkd's, so it leaves that side.
+ */
+export function withoutHeldBefore(
+  resourceType: string,
+  previous: Bag,
+  substituted: ReadonlySet<string>,
+  items: ReadonlyMap<string, ReadonlySet<string>> | undefined
+): Bag {
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return previous;
+  let out = previous;
+  for (const key of POLICY_LIST_KEYS) {
+    // Each key's own evidence: a rollback joins records whose keys settled at different updates.
+    const held = items?.get(key + HELD_BEFORE_SUFFIX);
+    if (held === undefined || held.size === 0) continue;
+    if (!substituted.has(key) || !Array.isArray(previous[key])) continue;
+    const list = previous[key] as unknown[];
+    const kept = list.filter((entry) => !held.has(policyName(entry) ?? ''));
+    if (kept.length !== list.length) out = { ...out, [key]: kept };
+  }
+  return out;
+}
+
+/**
+ * A read model less what a converging update keeps: each key's own held-before names, except one
+ * `bags` (the template, the record) name, which is cdkd's to confirm.
+ */
+export function withoutKeptHeldBefore(
+  resourceType: string,
+  live: Bag,
+  items: ReadonlyMap<string, ReadonlySet<string>> | undefined,
+  bags: readonly Bag[],
+  keys: ReadonlySet<string> = new Set(POLICY_LIST_KEYS)
+): Bag {
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || items === undefined) return live;
+  const named = namedPolicyNames(bags);
+  const kept = new Map(
+    [...items].map(([path, set]) => [path, new Set([...set].filter((n) => !named.has(n)))])
+  );
+  return withoutHeldBefore(resourceType, live, keys, kept);
+}
+
+/**
+ * A failed update's held-before marks, given the record it failed from. A read after an earlier
+ * failure cannot tell that failure's policies from out-of-band ones, so it only narrows the old marks.
+ */
+export function heldBeforeAfterFailure(
+  record: unknown,
+  marks: ReadonlyMap<string, ReadonlySet<string>> | undefined
+): ReadonlyMap<string, ReadonlySet<string>> | undefined {
+  if (marks === undefined) return marks;
+  const unsettled = unsettledPropertiesOf(record);
+  if (!POLICY_LIST_KEYS.some((key) => unsettled.has(key))) return marks;
+  const before = unsettledItemsOf(record);
+  return new Map(
+    [...marks].map(([path, names]) =>
+      isHeldBeforePath(path)
+        ? [path, new Set([...names].filter((n) => before.get(path)?.has(n) === true))]
+        : [path, names]
+    )
+  );
+}
+
+/** The record with each held-before path a pre-write read marked replaced by that read. */
+export function withLatestHeldBefore<R extends object>(
+  record: R,
+  marks: ReadonlyMap<string, ReadonlySet<string>> | undefined
+): R {
+  const items = (record as { unsettledItems?: unknown }).unsettledItems;
+  const base = isObject(items) ? items : {};
+  const next: Record<string, unknown> = { ...base };
+  let changed = false;
+  for (const path of CLASSIC_ELB_HELD_BEFORE_PATHS) {
+    const names = marks?.get(path);
+    if (names === undefined) continue;
+    changed = true;
+    delete next[path];
+    if (names.size > 0) next[path] = [...names].sort();
+  }
+  if (!changed) return record;
+  if (Object.keys(next).length > 0) return { ...record, unsettledItems: next };
+  const { unsettledItems: _dropped, ...without } = record as R & { unsettledItems?: unknown };
+  return without as R;
+}
+
+export function isHeldBeforePath(path: string): boolean {
+  return CLASSIC_ELB_HELD_BEFORE_PATHS.includes(path);
+}
+
+/** `drift --revert` restores the baseline, not the template, so a held-before policy is drift to it. */
+export function withoutHeldBeforeItems(
+  items: ReadonlyMap<string, ReadonlySet<string>>
+): ReadonlyMap<string, ReadonlySet<string>> {
+  if (!CLASSIC_ELB_HELD_BEFORE_PATHS.some((path) => items.has(path))) return items;
+  return new Map([...items].filter(([path]) => !CLASSIC_ELB_HELD_BEFORE_PATHS.includes(path)));
+}
