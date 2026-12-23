@@ -87,6 +87,8 @@ export interface ResolverContext {
   stackIdOverride?: () => string | undefined;
   exportIndex?: ExportIndexStore;
   crossStackPreview?: CrossStackPreview;
+  /** Preview only: names whose value the parent stack's deploy moves, so reading one throws. */
+  movedInputs?: import('../../analyzer/cross-stack-preview.js').MovedInputs;
   crossStackTaint?: Pick<
     CrossStackPreview,
     'exportTainted' | 'stackOutputTainted' | 'holdsAnyTaint'

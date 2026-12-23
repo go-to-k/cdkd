@@ -1012,15 +1012,16 @@ describe('only inputs the parent node TRUSTS feed a child fingerprint (default d
     expect(root.children[0]!.children[0]!.changes.get('Local')!.changeType).toBe('UPDATE');
   });
 
-  it('a NO_CHANGE middle resource whose properties read a guessed parameter is not trusted (probe7)', async () => {
-    // `ResM.Name` reads Mid's `Mode`, bound to its Default as a guess, so
-    // ResM's NO_CHANGE is computed from a guess: the deploy may replace it.
+  it('a middle resource whose properties read a parameter the parent decides on deploy is not trusted (probe7)', async () => {
+    // `ResM.Name` reads Mid's `Mode`, whose value the parent's deploy decides,
+    // so ResM is previewed as changing (go-to-k/cdkd#9031): the deploy may
+    // replace it.
     const root = await guessedMidTree({}, { Ref: 'ResM' }, 'pid', {
       template: { ResM: { Type: SSM, Properties: { Name: { Ref: 'Mode' }, Type: 'String', Value: 'v' } } },
       state: { ResM: res(SSM, { Name: 'off', Type: 'String', Value: 'v' }) },
     });
     const mid = root.children[0]!;
-    expect(mid.changes.get('ResM')!.changeType).toBe('NO_CHANGE');
+    expect(mid.changes.get('ResM')!.changeType).toBe('UPDATE');
     expect(mid.children[0]!.changes.get('Local')!.changeType).toBe('UPDATE');
   });
 

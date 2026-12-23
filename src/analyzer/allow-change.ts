@@ -13,7 +13,7 @@ import {
   shortConstructPath,
 } from './destructive-changes.js';
 import { isScrutinizedProperty, SecurityChanges } from './security-changes.js';
-import { securityDiffTemplates } from './security-diff.js';
+import { securityDiffTemplates, undecidedChanges, type UndecidedValue } from './security-diff.js';
 import { isCertainReplacement } from './replacement-certainty.js';
 import {
   PROVIDER_REPLACEMENT_PLANNERS,
@@ -148,6 +148,7 @@ interface Plan {
   records: Records;
   template?: CloudFormationTemplate | undefined;
   recreateTargets?: ReadonlySet<string> | undefined;
+  undecidedValue?: UndecidedValue | undefined;
 }
 
 function withoutProperties(
@@ -191,6 +192,15 @@ function relevant(plan: Plan, original: ResourceChange, filtered?: ResourceChang
       (c) =>
         isScrutinizedProperty(c.resourceType, c.path) &&
         !after?.maskedChanges.some((other) => other.path === c.path)
+    )
+  )
+    return true;
+  const undecidedAfter = after
+    ? undecidedChanges(after.newTemplate, plan.undecidedValue).map((c) => c.path)
+    : [];
+  if (
+    undecidedChanges(before.newTemplate, plan.undecidedValue).some(
+      (c) => !undecidedAfter.includes(c.path)
     )
   )
     return true;
