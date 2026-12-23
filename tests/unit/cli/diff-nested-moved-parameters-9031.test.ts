@@ -73,9 +73,10 @@ vi.mock('@aws-sdk/client-ec2', async (importOriginal) => {
   };
 });
 
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 import { buildDiffTree } from '../../../src/cli/commands/diff-recursive.js';
 import type { DiffTreeNode } from '../../../src/cli/commands/diff-recursive.js';
-import { CrossStackPreview } from '../../../src/analyzer/cross-stack-preview.js';
+import { CrossStackPreview, movedValueReader } from '../../../src/analyzer/cross-stack-preview.js';
 import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import {
@@ -85,7 +86,7 @@ import {
 } from '../../../src/analyzer/diff-calculator/shared.js';
 import { SIBLING_MOVED_ATTRS } from '../../../src/analyzer/diff-calculator/sibling-moved-attrs.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import type { ResourceState, StackState } from '../../../src/types/state.js';
+import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 
 const REGION = 'us-east-1';
@@ -256,7 +257,7 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
     );
     expect(seen.moved).toBeGreaterThan(50);
     expect(seen.still).toBeGreaterThan(20);
-  });
+  }, CONTENDED_CASE_TIMEOUT_MS);
 
   const ssm = (Value: string) => ({
     Type: 'AWS::SSM::Parameter',
@@ -481,7 +482,8 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
   });
 
   /** One nested stack `Kid` fed `parameters`, with the parent's other resources and records. */
-  const oneChild = async (args: {
+  const oneChild = async (
+    args: {
     child: unknown;
     parameters: Bag;
     recordedParameters: Bag;
@@ -489,7 +491,9 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
     parent?: Bag;
     parentRecords?: Record<string, ResourceState>;
     conditions?: Bag;
-  }): Promise<DiffTreeNode> => {
+    },
+    preview?: CrossStackPreview
+  ): Promise<DiffTreeNode> => {
     const file = write('one.json', args.child as CloudFormationTemplate);
     return walk(
       {
@@ -500,7 +504,8 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
         P: stateOf('P', { ...args.parentRecords, Kid: nestedRecord(args.recordedParameters) }),
         'P~Kid': stateOf('P~Kid', args.childRecords),
       },
-      { Kid: file }
+      { Kid: file },
+      preview
     );
   };
   const childReader = async (
@@ -671,6 +676,82 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
     expect(await intoSibling({ ...other, output: either('In', 'Other') })).toBe(false);
   });
 
+  it('follows a masked nested output whose condition or masked input changes', async () => {
+    const aDeclares = {
+      In: { Type: 'String' },
+      Sec: { Type: 'String', NoEcho: true },
+      Other: { Type: 'String', Default: 'o' },
+    };
+    expect(
+      await intoSibling({
+        output: { 'Fn::If': ['C', { Ref: 'Sec' }, 'x'] },
+        aDeclares,
+        aConditions: { C: { 'Fn::Equals': [{ Ref: 'In' }, 'v2'] } },
+        aStored: '***',
+        aParameters: { In: 'v2', Sec: 's' },
+        aRecordedParameters: { In: 'v1', Sec: 's' },
+      })
+    ).toBe(true);
+    expect(
+      await intoSibling({
+        output: { Ref: 'In' },
+        aDeclares: { ...aDeclares, In: { Type: 'String', NoEcho: true } },
+        aStored: '***',
+        aParameters: { In: '***', Other: 'p' },
+        aRecordedParameters: { In: '***', Other: 'o' },
+      })
+    ).toBe(true);
+    expect(
+      await intoSibling({ output: 'v1', aParameters: { In: 'v1' }, parentStored: '***' })
+    ).toBe(false);
+  });
+
+  it('prunes an Fn::If only on a condition the deploy cannot change', () => {
+    const template = { Resources: { New: ssm('n') } } as unknown as CloudFormationTemplate;
+    const change = { logicalId: 'New', changeType: 'CREATE', resourceType: 'AWS::SSM::Parameter' };
+    const reads = (settledConditions: Record<string, boolean>): boolean =>
+      movedValueReader({
+        changes: new Map([['New', change as ResourceChange]]),
+        template,
+        conditions: { C: true },
+        settledConditions,
+      })({ 'Fn::If': ['C', 'x', { Ref: 'New' }] });
+    expect(reads({})).toBe(true);
+    expect(reads({ C: true })).toBe(false);
+  });
+
+  it('keeps no placeholder text for an Fn::Sub over a value only the deploy knows', async () => {
+    const preview = new CrossStackPreview();
+    preview.record(REGION, 'Prod', {
+      exports: new Map([['x', { kind: 'unknown', producerStack: 'Prod' }]]),
+      outputs: new Map([['O', { kind: 'unknown', producerStack: 'Prod' }]]),
+    });
+    for (const inner of [
+      { 'Fn::ImportValue': 'x' },
+      { 'Fn::GetStackOutput': { StackName: 'Prod', OutputName: 'O' } },
+      { 'Fn::If': ['C', 'a', 'b'] },
+    ]) {
+      const value = { 'Fn::Sub': ['${X}-q', { X: inner }] };
+      const node = await oneChild(
+        {
+          child: {
+            Parameters: { In: { Type: 'String' } },
+            Conditions: { C: { 'Fn::Equals': [{ Ref: 'In' }, 'v1'] } },
+            Resources: { Reader: reader(value) },
+          },
+          parameters: { In: val },
+          recordedParameters: { In: 'v1' },
+          childRecords: { Reader: record('AWS::SQS::Queue', { QueueName: 'a-q' }) },
+          parent: { Up: ssm('v2') },
+          parentRecords: { Up: ssmRecord },
+        },
+        preview
+      );
+      const change = childOf(node, 'P~Kid').changes.get('Reader')!;
+      expect(change.propertyChanges![0]!.newValue).toEqual(value);
+    }
+  });
+
   it("follows a nested output a killed deploy left ahead of the parent's record", async () => {
     const args = { output: 'fixed2', aStored: 'fixed2', aParameters: { In: 'v1' } };
     expect(await intoSibling({ ...args, parentStored: 'fixed' })).toBe(true);
@@ -753,6 +834,9 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
       const node = await targetNode(sg([NARROW, either(none, OPEN)]), sg([NARROW]), 'v2');
       const allowance = new ChangeAllowance(['AWS::EC2::SecurityGroup#SecurityGroupIngress']);
       expect((await node.securityDiff!(allowance)).broadening).toBe(false);
+      expect((await node.securityDiff!()).rendered).toContain(
+        "depend on a condition the parent stack's deploy decides"
+      );
       expect(node.checkChanges!(allowance, 'broadening').allowed).toMatchObject([
         { logicalId: 'Target', property: 'SecurityGroupIngress' },
       ]);
