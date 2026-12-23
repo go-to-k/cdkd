@@ -4,6 +4,7 @@ import {
   CreateServiceCommand,
   DeleteServiceCommand,
   DescribeServicesCommand,
+  type DescribeServicesCommandOutput,
   waitUntilServicesStable,
   type Deployment,
   type LaunchType,
@@ -37,6 +38,7 @@ import {
 } from '../create-ownership.js';
 import { settleAmbiguousCreateService } from './service-create-ambiguous.js';
 import { readsStatusAgain } from '../../status-read-again.js';
+import { startInterruptWatch } from '../../interrupt-watch.js';
 import { emptyServiceStructRefusal } from './empty-structs.js';
 import {
   convertTags,
@@ -173,7 +175,8 @@ export async function createService(
         );
         const nameReleased = drainingNameWait(
           () => this.serviceNameHeld(properties['Cluster'] as string | undefined, serviceName),
-          (error) => readsStatusAgain(error, log, `ECS service ${logicalId}`)
+          (error) => readsStatusAgain(error, log, `ECS service ${logicalId}`),
+          `ECS service ${logicalId} name release wait`
         );
         for (;;) {
           if (!(await nameReleased())) throw createError;
@@ -362,23 +365,33 @@ export function isDrainingRefusal(error: unknown): boolean {
 
 /**
  * Each call waits until the name is released, all within one limit. False when it is still held
- * then or cannot be read.
+ * then or cannot be read. Ctrl-C throws, so no create is sent after it.
  */
 function drainingNameWait(
   held: () => Promise<boolean>,
-  readAgain: (error: unknown) => boolean
+  readAgain: (error: unknown) => boolean,
+  what: string
 ): () => Promise<boolean> {
   const deadline = serviceInactiveWait.now() + sdkWaitCapMs('AWS::ECS::Service', DRAIN_WAIT_MS);
   return async () => {
-    while (serviceInactiveWait.now() < deadline) {
-      await serviceInactiveWait.sleep(3_000);
-      try {
-        if (!(await held())) return !enclosingDeadlineExpired();
-      } catch (error) {
-        if (!readAgain(error)) return false;
+    const watch = startInterruptWatch(what);
+    try {
+      while (serviceInactiveWait.now() < deadline) {
+        await serviceInactiveWait.sleep(3_000);
+        if (watch.isInterrupted()) throw watch.onInterrupted();
+        let stillHeld = true;
+        try {
+          stillHeld = await held();
+        } catch (error) {
+          if (!readAgain(error)) return false;
+        }
+        if (watch.isInterrupted()) throw watch.onInterrupted();
+        if (!stillHeld) return !enclosingDeadlineExpired();
       }
+      return false;
+    } finally {
+      watch.dispose();
     }
-    return false;
   };
 }
 
@@ -527,12 +540,22 @@ export async function settleService(
     let settledDeployment: Deployment | undefined;
     for (;;) {
       throwIfReadinessAborted(signal);
-      const settled = await this.getClient().send(
-        new DescribeServicesCommand({
-          cluster,
-          services: [serviceRef],
-        })
-      );
+      let settled: DescribeServicesCommandOutput;
+      try {
+        settled = await this.getClient().send(
+          new DescribeServicesCommand({ cluster, services: [serviceRef] })
+        );
+      } catch (error) {
+        // Failing here deletes a new service that may be healthy.
+        if (
+          Date.now() >= rolloutEnds ||
+          !readsStatusAgain(error, log, `ECS service ${logicalId}`)
+        ) {
+          throw error;
+        }
+        await abortableSleep(settleRolloutDelays.sleep, 3_000, signal);
+        continue;
+      }
       const service = settled?.services?.[0];
       const deployments = service?.deployments;
       const failedNow = failedRequestedDeployment(requested, deployments);

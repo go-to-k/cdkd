@@ -56,6 +56,11 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import {
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+  isInterruptedWaitError,
+} from '../../../src/provisioning/interrupt-watch.js';
+import {
   ECSProvider,
   controllerSkipsWait,
   failedRequestedDeployment,
@@ -359,6 +364,42 @@ describe('ECS Service wait semantics (go-to-k/cdkd#5571)', () => {
         expect(read).toBe(4);
       });
 
+      it('reads again after a throttle instead of deleting the new service', async () => {
+        const throttle = Object.assign(new Error('slow'), { name: 'ThrottlingException' });
+        let read = 0;
+        mockSend.mockImplementation(async () => {
+          if (read++ < 2) throw throttle;
+          return rollout('COMPLETED');
+        });
+        await create();
+        expect(read).toBe(3);
+        expect(deleted()).toBe(false);
+      });
+
+      it('stops at the limit when every read is throttled', async () => {
+        const start = Date.now();
+        mockSend.mockImplementation(async (cmd: unknown) => {
+          if (cmd instanceof DescribeServicesCommand) {
+            throw Object.assign(new Error('slow'), { name: 'ThrottlingException' });
+          }
+          return {};
+        });
+        await expect(create()).rejects.toThrow('Failed to create ECS service');
+        expect(Date.now() - start).toBe(600_000);
+      });
+
+      it('fails at once on a read that is refused', async () => {
+        const start = Date.now();
+        mockSend.mockImplementation(async (cmd: unknown) => {
+          if (cmd instanceof DescribeServicesCommand) {
+            throw Object.assign(new Error('no'), { name: 'AccessDeniedException' });
+          }
+          return {};
+        });
+        await expect(create()).rejects.toThrow('Failed to create ECS service');
+        expect(Date.now() - start).toBe(0);
+      });
+
       it('gives a service that turned steady just before the limit two more minutes', async () => {
         waitUntilServicesStableMock.mockImplementation(async () => {
           vi.setSystemTime(Date.now() + 590_000);
@@ -421,6 +462,23 @@ describe('ECS Service wait semantics (go-to-k/cdkd#5571)', () => {
           .mockResolvedValueOnce(false);
         await create();
         expect(creates()).toBe(2);
+      });
+
+      it('sends no create after Ctrl-C, even when the name was just released', async () => {
+        interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+        try {
+          answerCreates(draining());
+          serviceNameHeldSpy.mockImplementation(async () => {
+            process.emit('SIGINT');
+            return false;
+          });
+          const error = await create().catch((e: unknown) => e);
+          expect(isInterruptedWaitError(error)).toBe(true);
+          expect(creates()).toBe(1);
+        } finally {
+          delete interruptWatchTestSeam.commandOwnsInterrupts;
+          disarmInterruptWatchForTests();
+        }
       });
 
       it('gives up with the refusal at the limit', async () => {
