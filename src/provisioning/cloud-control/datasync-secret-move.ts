@@ -50,9 +50,10 @@ export async function withDataSyncSecretMove(
     if (context?.replayingState !== true || !leavesCustomSecret(patch)) return patch;
     // AWS keeps the key of a block the template drops, so the revert puts back an undeclared one.
     const observed = context.restoredObservedProperties;
-    const held = keysTakenOff.get(site.physicalId) ?? kmsKeyOf(observed);
+    const seen = keysTakenOff.has(site.physicalId);
+    const held = seen ? keysTakenOff.get(site.physicalId) : kmsKeyOf(observed);
     if (held === undefined) {
-      if (observed === undefined && !keysTakenOff.has(site.physicalId)) {
+      if (observed === undefined && !seen) {
         site.warn(
           safeMsg`  ${site.logicalId}: cdkd has no record of a KMS key this location had before this deploy, so DataSync ` +
             `stores the secret under the AWS managed key. If it had one, declare it in CmkSecretConfig and deploy again.`
@@ -68,8 +69,11 @@ export async function withDataSyncSecretMove(
   }
   const live = await readLive('drop the secret DataSync manages');
   const taken = kmsKeyOf(live);
-  // A retried move finds the key already gone: keep the one the first attempt took off.
-  if (live !== undefined && (taken !== undefined || !keysTakenOff.has(site.physicalId))) {
+  if (context?.replayingState === true) {
+    // An older deploy's record, not this key, says what a further revert restores.
+    keysTakenOff.delete(site.physicalId);
+  } else if (live !== undefined && (taken !== undefined || !keysTakenOff.has(site.physicalId))) {
+    // A retried move finds the key already gone: keep the one the first attempt took off.
     keysTakenOff.set(site.physicalId, taken);
   }
   if (taken === undefined) return rest;
@@ -89,6 +93,7 @@ function nameHeld(error: unknown): boolean {
 const SECRET_RESEND_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000];
 
 const resendsUsed = new WeakMap<object, number>();
+const lastRefusals = new WeakMap<object, unknown>();
 const sentWithoutKey = new WeakSet<object>();
 
 /**
@@ -110,29 +115,26 @@ export async function resendWhileSecretNameHeld<T>(
   }
 ): Promise<T> {
   if (!MEASURED_LOCATIONS.has(resourceType) || !leavesCustomSecret(patch)) return send(patch);
-  let refusal: unknown;
+  const what = `waiting to re-send the update of ${options.logicalId}`;
+  const waitOrStop = async (ms: number, refusal: unknown): Promise<void> => {
+    throwIfDeadlineExpired(refusal);
+    if (!(await waitUnlessInterrupted(options.sleep, ms, what))) {
+      // The refusal itself would make the re-sends around this one send again.
+      throw Object.assign(new InterruptedWaitError(what), { cause: refusal });
+    }
+  };
   for (;;) {
+    // Also set when a re-send around this one enters again: none of them looks for Ctrl-C.
+    const refusal = lastRefusals.get(options.owner);
+    if (refusal !== undefined) await waitOrStop(0, refusal);
     throwIfDeadlineExpired(refusal);
     try {
       return await send(patch);
     } catch (error) {
-      refusal = error;
+      lastRefusals.set(options.owner, error);
       if (!nameHeld(error)) throw error;
       const used = resendsUsed.get(options.owner) ?? 0;
       const delay = SECRET_RESEND_DELAYS_MS[used];
-      const what = `waiting to re-send the update of ${options.logicalId}`;
-      const waitOrStop = async (ms: number): Promise<void> => {
-        if (!(await waitUnlessInterrupted(options.sleep, ms, what))) {
-          // The refusal itself would make the re-sends around this one send again.
-          throw Object.assign(new InterruptedWaitError(what), { cause: error });
-        }
-      };
-      // Before any exit too: the re-sends around this one do not look for Ctrl-C.
-      const stopIfOver = async (): Promise<void> => {
-        throwIfDeadlineExpired(error);
-        await waitOrStop(0);
-      };
-      await stopIfOver();
       const withoutKey = patch.filter((op) => op.path !== '/CmkSecretConfig');
       if (
         delay === undefined &&
@@ -141,13 +143,13 @@ export async function resendWhileSecretNameHeld<T>(
         !sentWithoutKey.has(options.owner)
       ) {
         // The key may be gone since the template dropped it: the declared secret still goes back.
-        const event = await send(withoutKey).catch(async (refusal: unknown) => {
+        await waitOrStop(0, error);
+        throwIfDeadlineExpired(error);
+        const event = await send(withoutKey).catch((last: unknown) => {
+          lastRefusals.set(options.owner, last);
           // The name is held for good; another refusal is for the re-sends around this one.
-          if (nameHeld(refusal)) {
-            sentWithoutKey.add(options.owner);
-            await stopIfOver();
-          }
-          throw refusal;
+          if (nameHeld(last)) sentWithoutKey.add(options.owner);
+          throw last;
         });
         options.warn(
           safeMsg`  ${options.logicalId}: DataSync could not store the secret under the KMS key it had before this ` +
@@ -164,7 +166,7 @@ export async function resendWhileSecretNameHeld<T>(
         safeMsg`  ${options.logicalId}: DataSync cannot write its secret yet, as Secrets Manager may still ` +
           `hold the previous one; re-sending the update after a wait`
       );
-      await waitOrStop(delay);
+      await waitOrStop(delay, error);
     }
   }
 }

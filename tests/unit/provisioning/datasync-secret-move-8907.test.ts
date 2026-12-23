@@ -212,6 +212,24 @@ describe.each(LOCATIONS)('%s', (type, secretKey, secret, base) => {
     expect(JSON.stringify(logged.mock.calls)).not.toContain('no record of a KMS key');
   });
 
+  it("a rollback of several deploys restores each record's own KMS key", async () => {
+    const id = `${ID}-segments`;
+    const provider = new CloudControlProvider();
+    const newer = { KmsKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/newer' };
+    // Reverting the newer deploy moves the location back to the customer-managed secret.
+    wire({ ...base, CmkSecretConfig: { ...LIVE_CMK, ...newer } });
+    await provider.update('R', id, type, custom, managed, { replayingState: true });
+    send.mockClear();
+    wire({ ...base, CustomSecretConfig: CUSTOM });
+    await provider.update('R', id, type, managed, custom, {
+      replayingState: true,
+      restoredObservedProperties: { ...managed, CmkSecretConfig: LIVE_CMK },
+    });
+    expect(at(patchSent(), 'CmkSecretConfig')).toEqual([
+      { op: 'add', path: '/CmkSecretConfig', value: KEY },
+    ]);
+  });
+
   it.each([
     ['nothing saw the location before', 'unseen', undefined, true],
     ['the record holds observed values without a key', 'keyless', { ...managed }, false],
@@ -530,7 +548,15 @@ describe('the name of the secret DataSync just deleted', () => {
       6,
       { replayingState: true, restoredObservedProperties: { ...managed, CmkSecretConfig: LIVE_CMK } },
     ],
-  ])('lets no fallback re-send after Ctrl-C during %s', async (_what, desired, pressAt, context) => {
+    ['the live read of the fallback', { ...managed, CmkSecretConfig: KEY }, 5, undefined, true],
+  ] as const)('lets no fallback re-send after Ctrl-C during %s', async (...row) => {
+    const [, desired, pressAt, context, inRead = false] = row as readonly [
+      string,
+      Bag,
+      number,
+      UpdateContext | undefined,
+      boolean?,
+    ];
     beginCommandInterruptScope();
     const command = (): void => undefined;
     process.on('SIGINT', command);
@@ -544,12 +570,14 @@ describe('the name of the secret DataSync just deleted', () => {
     const answer = send.getMockImplementation()!;
     let polls = 0;
     send.mockImplementation(async (cmd: { constructor: { name: string } }) => {
-      if (cmd.constructor.name === 'GetResourceRequestStatusCommand' && ++polls === pressAt) {
-        process.emit('SIGINT');
-      }
+      const polled = cmd.constructor.name === 'GetResourceRequestStatusCommand';
+      if (polled) polls++;
+      const now = inRead ? cmd.constructor.name === 'GetResourceCommand' : polled;
+      if (now && polls === pressAt) process.emit('SIGINT');
       return answer(cmd);
     });
     const { error, patches } = await run(desired, custom, undefined, context);
+    expect(polls).toBe(pressAt);
     expect(isInterruptedWaitError(error)).toBe(true);
     expect(patches).toHaveLength(pressAt);
   });

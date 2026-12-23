@@ -214,9 +214,10 @@ move_to() { # usage: move_to <kind> <phase>
   assert_no_secret "$2"
   assert_kind "$1" "$2"
 }
+NO_CAPTURE=""
 fail_move_to() { # usage: fail_move_to <kind> <kind it goes back to> <phase> [recorded kind]
   local log="${WORK}/fail-$1.log"
-  if CDKD_TEST_SECRET="$1" CDKD_TEST_REMOVAL=true CDKD_TEST_FAIL=true deploy --verbose >"${log}" 2>&1; then
+  if CDKD_TEST_SECRET="$1" CDKD_TEST_REMOVAL=true CDKD_TEST_FAIL=true deploy --verbose ${NO_CAPTURE} >"${log}" 2>&1; then
     echo "FAIL: $3: the deploy succeeded, but the failing queue should have failed it" >&2
     exit 1
   fi
@@ -248,25 +249,38 @@ echo "==> Phase 3b: move to the customer-managed secret beside a failing queue: 
 fail_move_to custom cmk "phase 3b"
 assert_key "phase 3b"
 
-echo "==> Phase 3c: drop CmkSecretConfig, whose key AWS keeps, then fail a move and roll back in a new process"
-CDKD_TEST_SECRET=dropped CDKD_TEST_REMOVAL=true deploy >"${WORK}/dropped.log" 2>&1 ||
-  { assert_no_secret "phase 3c"; tail -40 "${WORK}/dropped.log" >&2; echo "FAIL: phase 3c: the deploy failed" >&2; exit 1; }
-assert_kind cmk "phase 3c" ""
+drop_key() { # usage: drop_key <phase>; AWS keeps the key of a block the template drops
+  CDKD_TEST_SECRET=dropped CDKD_TEST_REMOVAL=true deploy ${NO_CAPTURE} >"${WORK}/dropped.log" 2>&1 ||
+    { assert_no_secret "$1"; tail -40 "${WORK}/dropped.log" >&2; echo "FAIL: $1: the deploy failed" >&2; exit 1; }
+  assert_kind cmk "$1" ""
+}
+echo "==> Phase 3c: drop CmkSecretConfig, then fail a move: only the move itself saw the key"
+NO_CAPTURE="--no-capture-observed-state"
+drop_key "phase 3c"
+jq -e '.resources.Loc.observedProperties == null' "${WORK}/state.json" >/dev/null ||
+  { echo "FAIL: phase 3c: the record holds observed values, so the arm did not run" >&2; exit 1; }
+fail_move_to custom cmk "phase 3c" ""
+assert_key "phase 3c"
+NO_CAPTURE=""
+move_to cmk "phase 3c"
+
+echo "==> Phase 3c2: the same with observed values, rolled back in a new process"
+drop_key "phase 3c2"
 if CDKD_TEST_SECRET=custom CDKD_TEST_REMOVAL=true CDKD_TEST_FAIL=true deploy --no-rollback >"${WORK}/stopped.log" 2>&1; then
-  echo "FAIL: phase 3c: the deploy succeeded, but the failing queue should have failed it" >&2
+  echo "FAIL: phase 3c2: the deploy succeeded, but the failing queue should have failed it" >&2
   exit 1
 fi
 # The journal must hold the location's own operation, or the scan below proves nothing about it.
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}rollback-journal.json" "${WORK}/journal.json" >/dev/null
 jq -e '[.segments[].operations[] | select(.logicalId == "Loc" and .changeType == "UPDATE")] | length > 0' "${WORK}/journal.json" >/dev/null ||
-  { echo "FAIL: phase 3c: the journal holds no update of Loc" >&2; exit 1; }
-assert_no_secret "phase 3c, before the rollback"
-assert_kind custom "phase 3c, before the rollback"
+  { echo "FAIL: phase 3c2: the journal holds no update of Loc" >&2; exit 1; }
+assert_no_secret "phase 3c2, before the rollback"
+assert_kind custom "phase 3c2, before the rollback"
 node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${WORK}/explicit.log" 2>&1 ||
-  { assert_no_secret "phase 3c"; tail -40 "${WORK}/explicit.log" >&2; echo "FAIL: phase 3c: the rollback failed" >&2; exit 1; }
-assert_no_secret "phase 3c"
-assert_restored "${WORK}/explicit.log" cmk "phase 3c" ""
-assert_key "phase 3c"
+  { assert_no_secret "phase 3c2"; tail -40 "${WORK}/explicit.log" >&2; echo "FAIL: phase 3c2: the rollback failed" >&2; exit 1; }
+assert_no_secret "phase 3c2"
+assert_restored "${WORK}/explicit.log" cmk "phase 3c2" ""
+assert_key "phase 3c2"
 
 echo "==> Phase 3d: the same with a key AWS can no longer use: the secret comes back without it"
 aws kms disable-key --region "${REGION}" --key-id "${KEY_ID}"
