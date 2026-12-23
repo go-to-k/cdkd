@@ -2,9 +2,9 @@
   "summary": {
     "types": 155,
     "noReadback": 1,
-    "properties": 1637,
-    "read": 1534,
-    "unknown": 85,
+    "properties": 1648,
+    "read": 1544,
+    "unknown": 86,
     "baseline": 18,
     "gap": 0,
     "outsideSchema": 12
