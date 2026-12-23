@@ -394,6 +394,7 @@ kinesisvideo-empty-tags-update	2026-12-23T10:55:00Z	PASS	206	verify.sh	PR 9009 a
 kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 kms-pending-deletion	2026-12-21T04:28:46Z	PASS	85	verify.sh	rc ok, orph clean
 kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
+lakeformation-data-lake-settings	2026-12-23T14:55:32Z	PASS	166	verify.sh	PR 9018 at 9613d1ec0: rc ok, orph clean
 lakeformation-role-switch	2026-12-22T10:03:16Z	PASS	201	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 lambda	2026-12-23T14:38:58Z	PASS	170	verify.sh	PR 9015 at eed6400d5c: rc ok, orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
