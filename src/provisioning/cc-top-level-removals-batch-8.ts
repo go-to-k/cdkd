@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-8 (dated in scripts/cfn-verdicts.ts) */
+import { RESET_15 } from './cc-top-level-removals-batch-15.js';
 import {
   KEPT_14,
   RESET_14,
@@ -326,6 +327,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   [
     'AWS::DeviceFarm::Project',
     {
+      ExecutionRoleArn: RESET_15,
+      VpcConfig: RESET_15,
       DefaultJobTimeoutMinutes: KEPT,
       EnvironmentVariables: RESET,
       Name: requiredInBatch8('Name'),

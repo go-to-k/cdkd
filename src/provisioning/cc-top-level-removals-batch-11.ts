@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-11 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_15, RESET_15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_CMK_UNLESS_CUSTOM, keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
 import { KEPT_14, RESET_14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13, RESET_13, refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
@@ -121,7 +122,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
       ),
       EnableLogFileValidation: RESET_11,
       EventSelectors: RESET_11,
-      IncludeGlobalServiceEvents: KEPT_11,
+      IncludeGlobalServiceEvents: RESET_15,
       InsightSelectors: RESET_11,
       IsMultiRegionTrail: RESET_11,
       KMSKeyId: RESET_11,
@@ -158,7 +159,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
       Tags: RESET_11,
     },
   ],
-  ['AWS::DataSync::LocationFSxWindows', { CmkSecretConfig: KEPT_CMK_UNLESS_CUSTOM }],
+  [
+    'AWS::DataSync::LocationFSxWindows',
+    {
+      CustomSecretConfig: KEPT_15,
+      Domain: KEPT_15,
+      Tags: RESET_15,
+      CmkSecretConfig: KEPT_CMK_UNLESS_CUSTOM,
+    },
+  ],
   [
     'AWS::DataSync::LocationHDFS',
     {

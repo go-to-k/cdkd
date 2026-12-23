@@ -23,6 +23,11 @@ export const TERMINAL_STATES: ReadonlySet<ClusterState> = new Set<ClusterState>(
   'TERMINATED_WITH_ERRORS',
 ]);
 
+export const ENDING_STATES: ReadonlySet<ClusterState> = new Set<ClusterState>([
+  'TERMINATING',
+  ...TERMINAL_STATES,
+]);
+
 export const MUTABLE_TOP_LEVEL_PROPS = new Set<string>([
   'Tags',
   'VisibleToAllUsers',
@@ -58,6 +63,17 @@ export const keptVisibleToAllUsersWarning = (
   caller === 'rollback'
     ? safeMsg`${logicalId} (AWS::EMR::Cluster): property VisibleToAllUsers is absent from the state being restored and cdkd recorded no usable pre-deploy reading of it, so the rollback keeps the value the failed deploy applied. Declare VisibleToAllUsers to set it.`
     : safeMsg`${logicalId} (AWS::EMR::Cluster): property VisibleToAllUsers was removed from the template and keeps its current AWS value, as CloudFormation leaves it; cdkd sends no SetVisibleToAllUsers. Declare the intended value explicitly to change it.`;
+
+/** `recorded: false`: no reading from before the deploy says whether the cluster was auto-terminating. */
+export const autoTerminateNotRestoredWarning = (logicalId: string, recorded: boolean): string => {
+  const before = recorded
+    ? "cdkd's record says this cluster was set to end after its last step before the failed deploy"
+    : 'cdkd has no record of whether this cluster was set to end after its last step before the failed deploy; one that an older cdkd created without KeepJobFlowAliveWhenNoSteps was';
+  return safeMsg`${logicalId} (AWS::EMR::Cluster): ${before}. That deploy may have turned this off, and the rollback does not turn it back on, because that would end an idle cluster at once. If the cluster is still running, it may stay up and be billed until you terminate it; to turn auto-termination back on, run aws emr modify-cluster-attributes with --cluster-id and --auto-terminate.`;
+};
+
+export const keepAliveUnconfirmedWarning = (logicalId: string): string =>
+  safeMsg`${logicalId} (AWS::EMR::Cluster): Instances.KeepJobFlowAliveWhenNoSteps: true was sent, but the cluster could not be read afterwards. EMR accepts that call on an ended cluster without an error, so check that the cluster is still running.`;
 
 export const toNumber = (v: unknown): number | undefined => {
   if (v === undefined) return undefined;
@@ -151,6 +167,7 @@ export interface InstancesResize {
 export interface InstancesInPlacePlan {
   readonly terminationProtected: boolean;
   readonly unhealthyNodeReplacement: boolean;
+  readonly keepAliveDeclared: boolean;
   readonly groups: readonly InstancesResize[];
   readonly fleets: readonly InstancesResize[];
 }
@@ -175,6 +192,7 @@ export const IDENTITY_MASK: MaskerFn = maskerOrIdentity(undefined);
 export const EMPTY_INSTANCES_PLAN: InstancesInPlacePlan = {
   terminationProtected: false,
   unhealthyNodeReplacement: false,
+  keepAliveDeclared: false,
   groups: [],
   fleets: [],
 };
@@ -223,6 +241,9 @@ export function planInstancesInPlace(
       prev['UnhealthyNodeReplacement'],
       next['UnhealthyNodeReplacement']
     ),
+    keepAliveDeclared:
+      prev['KeepJobFlowAliveWhenNoSteps'] == null &&
+      toBoolean(next['KeepJobFlowAliveWhenNoSteps']) === true,
     groups: entries('CoreInstanceGroup', 'TaskInstanceGroups', GROUP_IN_PLACE_MEMBERS),
     fleets: entries('CoreInstanceFleet', 'TaskInstanceFleets', FLEET_IN_PLACE_MEMBERS),
   };
@@ -276,4 +297,20 @@ export function emrClusterProtectionSite(
       };
     },
   };
+}
+
+/** The reading the restored record holds, when a replay restores a template without the member. */
+export function observedKeepAlive(
+  context:
+    | {
+        replayingState?: boolean | undefined;
+        restoredObservedProperties?: Readonly<Record<string, unknown>> | undefined;
+      }
+    | undefined
+): boolean | undefined {
+  const observed = context?.replayingState
+    ? context.restoredObservedProperties?.['Instances']
+    : undefined;
+  const value = isPlainObject(observed) ? observed['KeepJobFlowAliveWhenNoSteps'] : undefined;
+  return typeof value === 'boolean' ? value : undefined;
 }

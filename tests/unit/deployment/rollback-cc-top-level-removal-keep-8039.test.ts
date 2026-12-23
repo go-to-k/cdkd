@@ -67,16 +67,19 @@ const REFUSE_ROWS: Array<[string, string]> = [...CC_TOP_LEVEL_REMOVALS].flatMap(
 /**
  * The bag every per-row case starts from: the siblings a row refused only
  * beside them (`onlyWhileDeclared`, #8040) or beside a sibling's member
- * (`onlyWhileMemberDeclared`, #8673) needs, held on every side.
+ * (`onlyWhileMemberDeclared`, #8673) needs, or the sibling value it is refused
+ * for (`onlyWhileSiblingValue`), held on every side.
  */
 function baseBag(type: string, property: string): Record<string, unknown> {
   const row = CC_TOP_LEVEL_REMOVALS.get(type)?.[property];
   const siblings = row?.onlyWhileDeclared ?? [];
   const nested = row?.onlyWhileMemberDeclared;
+  const byValue = row?.onlyWhileSiblingValue;
   return {
     VpcIdentifier: 'vpc-1',
     ...Object.fromEntries(siblings.map((s) => [s, 's'])),
     ...(nested ? { [nested.property]: { [nested.member]: 's' } } : {}),
+    ...(byValue ? { [byValue.property]: byValue.values[0] } : {}),
   };
 }
 
@@ -90,6 +93,10 @@ const NOT_KEY_MATERIAL = new Set([
   'AWS::ElasticLoadBalancingV2::TrustStore CaCertificatesBundleS3Key',
   // The ARNs of the associated secrets, not their values.
   'AWS::MSK::BatchScramSecret SecretArnList',
+  // The ARN of the Active Directory secret, not its value.
+  'AWS::RDS::DBInstance DomainAuthSecretArn',
+  // The ARN of a KMS key.
+  'AWS::CustomerProfiles::DomainObjectType EncryptionKey',
 ]);
 
 function makeLogger() {

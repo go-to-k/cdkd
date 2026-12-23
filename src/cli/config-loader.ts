@@ -9,6 +9,7 @@ import {
   utf8ByteLength,
 } from '../utils/json-parse-failure.js';
 import { awsClientDefaults } from '../utils/aws-client-defaults.js';
+import { recordBucketRegion } from '../utils/aws-region-resolver.js';
 import { displayIdent, safeMsg } from '../utils/display-safe.js';
 import { StateError } from '../utils/error-handler.js';
 import { missingStateBucketRemedy } from '../utils/missing-state-bucket-remedy.js';
@@ -395,9 +396,10 @@ async function probeBucket(
 ): Promise<BucketProbeOutcome> {
   const { HeadBucketCommand, expectedOwnerParam } = deps;
   try {
-    await client.send(
+    const head = await client.send(
       new HeadBucketCommand({ Bucket: bucketName, ...(await expectedOwnerParam(client)) })
     );
+    recordBucketRegion(bucketName, head?.BucketRegion);
     return 'ok';
   } catch (error) {
     const err = error as {
