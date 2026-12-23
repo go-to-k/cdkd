@@ -5,6 +5,7 @@ import { currentLogLineMasker, type LogLineMasker } from './log-line-masker.js';
 import { registerVerboseRunProbe } from './aws-failure-text.js';
 import { getCurrentStackOutputBuffer } from './stack-context.js';
 import { isLogMuted } from './log-mute.js';
+import { currentWarningSink } from './log-warning-sink.js';
 
 const colors = {
   reset: '\x1b[0m',
@@ -88,12 +89,16 @@ export class ConsoleLogger implements Logger {
     return messageLevelIndex >= currentLevelIndex;
   }
 
-  private formatMessage(level: LogLevel, message: string, ...args: unknown[]): string {
+  private renderBody(message: string, args: unknown[]): string {
     // Mask before sanitizing, or secrets stop matching. JSON.stringify leaves C1 and U+2028 raw,
     // so args need displaySafe.
     const mask = currentLogLineMasker();
     const formattedArgs = args.length > 0 ? ' ' + displaySafe(renderArgs(args, mask)) : '';
-    message = terminalSafe(mask === undefined ? message : mask(message));
+    return terminalSafe(mask === undefined ? message : mask(message)) + formattedArgs;
+  }
+
+  private formatMessage(level: LogLevel, message: string, ...args: unknown[]): string {
+    const body = this.renderBody(message, args);
 
     if (this.level === 'debug') {
       const timestamp = formatTimestamp();
@@ -107,23 +112,23 @@ export class ConsoleLogger implements Logger {
           error: colors.red,
         }[level];
 
-        return `${colors.dim}${timestamp}${colors.reset} ${levelColor}${levelStr}${colors.reset} ${message}${formattedArgs}`;
+        return `${colors.dim}${timestamp}${colors.reset} ${levelColor}${levelStr}${colors.reset} ${body}`;
       }
 
-      return `${timestamp} ${levelStr} ${message}${formattedArgs}`;
+      return `${timestamp} ${levelStr} ${body}`;
     }
 
     if (this.useColors) {
       if (level === 'error') {
-        return `${colors.red}${message}${formattedArgs}${colors.reset}`;
+        return `${colors.red}${body}${colors.reset}`;
       }
       if (level === 'warn') {
-        return `${colors.yellow}${message}${formattedArgs}${colors.reset}`;
+        return `${colors.yellow}${body}${colors.reset}`;
       }
-      return `${message}${formattedArgs}`;
+      return body;
     }
 
-    return `${message}${formattedArgs}`;
+    return body;
   }
 
   /**
@@ -159,7 +164,9 @@ export class ConsoleLogger implements Logger {
   }
 
   warn(message: string, ...args: unknown[]): void {
-    if (this.shouldLog('warn')) {
+    const sink = currentWarningSink();
+    if (sink) sink(this.renderBody(message, args));
+    else if (this.shouldLog('warn')) {
       this.emit('warn', this.formatMessage('warn', message, ...args));
     }
   }

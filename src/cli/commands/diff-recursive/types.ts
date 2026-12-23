@@ -174,4 +174,6 @@ export interface NodePreflight {
   registry: ProviderRegistry;
   inStackRegion?: <T>(run: () => Promise<T>) => Promise<T>;
   underCondition?: string;
+  /** Judge a deploy that passes no flags: a refusal only a flag lifts blocks instead of warning. */
+  withoutFlags?: boolean;
 }

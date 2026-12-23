@@ -84,11 +84,16 @@ describe('every producer-to-consumer preview path (#7090)', () => {
     expect(caller.match(/\b(recordProducerPreview|markProducerTaint)\(crossStackPreview/g)).toHaveLength(2);
   });
 
-  it('builds a preview only in `cdkd diff`, and every node seeds its taint from it', () => {
-    expect(filesMatching(/new CrossStackPreview\(/)).toEqual(['src/cli/commands/diff.ts']);
+  it('builds a preview only in the reader `cdkd diff` and `cdkd validate` share, and every node seeds its taint from it', () => {
+    expect(filesMatching(/new CrossStackPreview\(/)).toEqual([
+      'src/cli/commands/diff-recursive/stack-trees.ts',
+    ]);
     const tree = readFileSync(join(ROOT, 'src/cli/commands/diff-recursive/build-tree.ts'), 'utf8');
     expect(tree).toContain('subtreeTaintedNames(');
-    const diff = readFileSync(join(ROOT, 'src/cli/commands/diff.ts'), 'utf8');
+    const diff = readFileSync(
+      join(ROOT, 'src/cli/commands/diff-recursive/stack-trees.ts'),
+      'utf8'
+    );
     expect(diff).toContain('markAppProducerTaint(crossStackPreview, allStacks)');
     expect(tree).toContain('crossStackPreview?.taintedValues()');
     expect(tree).toContain('secretFedNames: passedSecretNames');

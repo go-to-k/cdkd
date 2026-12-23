@@ -3,8 +3,6 @@ import { findRefactorHints, withMovedTo } from '../../analyzer/refactor-hints.js
 import { checkAllowedChanges } from './diff-recursive/allow-change.js';
 import { allowChangeOption, resolveAllowChange } from './allow-change.js';
 import { nodeHasOtherChanges } from './diff-recursive/tree.js';
-import { withPrintingSecrets } from '../../deployment/resource-secrets-scope.js';
-import { orphanRecordsPrintingBag } from '../../deployment/secret-name-needles.js';
 import {
   appOptions,
   commonOptions,
@@ -22,7 +20,6 @@ import {
 import { resolveStackTagsOverride, stackTagsOption } from '../options/stack-tags.js';
 import { getLogger } from '../../utils/logger.js';
 import { withErrorHandling, CdkdError } from '../../utils/error-handler.js';
-import { nullPrototypeRecord } from '../../utils/own-keys.js';
 import { safeMsg, stringifyJsonPayload } from '../../utils/display-safe.js';
 import {
   Synthesizer,
@@ -30,34 +27,15 @@ import {
   type SynthesisOptions,
 } from '../../synthesis/synthesizer.js';
 import { refuseFailedLookups } from '../../synthesis/failed-lookups.js';
-import { S3StateBackend } from '../../state/s3-state-backend.js';
-import type { LockRecoveryContext } from '../../state/lock-contention-message.js';
-import { DiffCalculator } from '../../analyzer/diff-calculator.js';
-import {
-  createAssetRedirectResolver,
-  createLazyAssetModeContext,
-  rewriteTemplateAssetReferences,
-} from '../../assets/asset-redirect.js';
-import {
-  createLegacyAssetParameterBinder,
-  legacyAssetParameterNames,
-} from '../../assets/legacy-synthesizer-assets.js';
-import { setAwsClients, AwsClients, runWithStackAwsClients } from '../../utils/aws-clients.js';
+import { setAwsClients, AwsClients } from '../../utils/aws-clients.js';
 import { applyRoleArnIfSet } from '../../utils/role-arn.js';
 import {
   exportInferredRegionForSdk,
   foldRegionOption,
   legacyStateBucketFallbackRegion,
   resolveEffectiveRegion,
-  stackRegionResolver,
 } from '../region-options.js';
-import {
-  resolveApp,
-  resolveSkipPrefix,
-  resolveStateBucketWithDefault,
-  resolveUpdatePolicy,
-  resolveUseCdkBootstrapAssets,
-} from '../config-loader.js';
+import { resolveApp, resolveSkipPrefix, resolveStateBucketWithDefault } from '../config-loader.js';
 import {
   matchStacks,
   describeStack,
@@ -65,29 +43,12 @@ import {
   renderAllLeftOutStageStacks,
   renderAllNoTopLevelStacks,
   renderNoStackMatch,
-  stacksForDependency,
 } from '../stack-matcher.js';
-import { CrossStackPreview, orderProducersFirst } from '../../analyzer/cross-stack-preview.js';
-import { markAppProducerTaint } from './diff-recursive/cross-stack-taint.js';
-import { withReadOnceStateReads } from './diff-recursive/read-once-backend.js';
-import { keptOldCopiesReaders } from './diff-recursive/kept-old-copies.js';
-import { inferCrossStackDepsByStack } from '../../analyzer/cross-stack-deps.js';
-import {
-  loadProviderClasses,
-  registerAllProviders,
-} from '../../provisioning/register-providers.js';
-import { ProviderRegistry } from '../../provisioning/provider-registry.js';
-import { makeCanonicalizePropertiesFn } from '../../provisioning/canonicalize-properties.js';
-import { planOrphanAdoption, makeSiblingClaimReader } from '../../deployment/orphan-adoption.js';
-import { explicitNamePropertyFor, withSkipPrefix } from '../../provisioning/resource-name.js';
-import { createReadOnlyAttributeHealerFactory } from '../../deployment/read-only-attribute-healer.js';
-import { readDbInstanceAvailabilityZone } from '../../provisioning/providers/rds/live-zone.js';
-import type { ResourceState, StackState } from '../../types/state.js';
+import { loadProviderClasses } from '../../provisioning/register-providers.js';
+import { withSkipPrefix } from '../../provisioning/resource-name.js';
 import type { ChangeAllowance } from '../../analyzer/allow-change.js';
 import { PERMISSIONS_NO_LONGER_CANCEL, type SecurityDiff } from '../../analyzer/security-diff.js';
-import type { CloudFormationTemplate } from '../../types/resource.js';
 import {
-  buildDiffTree,
   diffTreeToJson,
   renderDiffTree,
   treeHasChanges,
@@ -97,13 +58,9 @@ import {
   type DiffTreeNode,
 } from './diff-recursive.js';
 import { formatDestructiveChange } from '../../analyzer/destructive-changes.js';
-import {
-  checkReplaceResourceOptions,
-  replaceResourcesForStack,
-} from './deploy/replace-resource-checks.js';
+import { checkReplaceResourceOptions } from './deploy/replace-resource-checks.js';
 import { withDependencyStacks } from './deploy/dependency-closure.js';
-import { otherStacksMayWriteSsm } from './diff-recursive/run-written-ssm.js';
-import { producerLookupOver } from '../../deployment/intrinsic-resolver/cdk-cross-account-ref.js';
+import { createStackTreeReader, type StackTreeReader } from './diff-recursive/stack-trees.js';
 
 function treeNodes(node: DiffTreeNode): DiffTreeNode[] {
   return [node, ...node.children.flatMap(treeNodes)];
@@ -274,7 +231,7 @@ async function runDiff(
     ...(options.profile && { profile: options.profile }),
   });
   setAwsClients(awsClients);
-  const stackRegionScopes = new Map<string, { clients: AwsClients; registry: ProviderRegistry }>();
+  let treeReader: StackTreeReader | undefined;
 
   try {
     logger.info(synthesisStatusMessage(app, 'Synthesizing CDK app...'));
@@ -349,218 +306,27 @@ async function runDiff(
       }
     }
 
-    const stateConfig = {
-      bucket: stateBucket,
-      prefix: options.statePrefix,
-    };
-    const stateBackend = new S3StateBackend(awsClients.s3, stateConfig, {
-      region,
-      ...(options.profile && { profile: options.profile }),
-    });
-    const regionForStack = stackRegionResolver({
-      effective: effectiveRegion,
-      probe: stateBackend,
-      logger,
-      siblings: allStacks.filter((s) => !s.region).map((s) => s.stackName),
-    });
-    const diffCalculator = new DiffCalculator();
-    const diffTreeBackend = withReadOnceStateReads(stateBackend);
-    const refusalRecovery: LockRecoveryContext = {
-      profile: options.profile,
+    treeReader = createStackTreeReader({
+      targetStacks,
+      allStacks,
+      options,
+      effectiveRegion,
       stateBucket,
-      statePrefix: options.statePrefix,
-    };
-    const diffProviderRegistry = new ProviderRegistry();
-    registerAllProviders(diffProviderRegistry, providerClasses);
-    const canonicalizeProperties = makeCanonicalizePropertiesFn(diffProviderRegistry);
-
-    // Provider reads must use the stack's region, or a same-named resource in another region
-    // answers for it.
-    const stackRegionScope = (
-      scopeRegion: string
-    ): { clients: AwsClients; registry: ProviderRegistry } => {
-      let scope = stackRegionScopes.get(scopeRegion);
-      if (scope === undefined) {
-        const clients = new AwsClients({
-          region: scopeRegion,
-          ...(options.profile && { profile: options.profile }),
-        });
-        const registry = runWithStackAwsClients(clients, () => {
-          const scoped = new ProviderRegistry();
-          registerAllProviders(scoped, providerClasses);
-          return scoped;
-        });
-        scope = { clients, registry };
-        stackRegionScopes.set(scopeRegion, scope);
-      }
-      return scope;
-    };
-
-    const siblingClaims = new Map<string, Promise<ReadonlySet<string>>>();
-    const previewOrphanAdoption = async (
-      state: StackState,
-      effectiveTemplate: CloudFormationTemplate,
-      orphanStackName: string,
-      orphanRegion: string
-    ): Promise<{ adopted: Record<string, ResourceState>; refusals: string[] }> => {
-      const { clients, registry } = stackRegionScope(orphanRegion);
-      // The planner's log lines print record ids, so it must run under a printing bag.
-      const outcome = await runWithStackAwsClients(clients, () =>
-        withPrintingSecrets(orphanRecordsPrintingBag(state.orphans ?? []), () =>
-          planOrphanAdoption({
-            records: state.orphans ?? [],
-            managedLogicalIds: new Set(Object.keys(state.resources ?? {})),
-            template: effectiveTemplate,
-            stackName: orphanStackName,
-            region: orphanRegion,
-            getProvider: (resourceType, provisionedBy) =>
-              registry.getProviderFor({ resourceType, provisionedBy }).provider,
-            nameProperties: (resourceType) => {
-              const property = explicitNamePropertyFor(resourceType);
-              return property ? [property] : [];
-            },
-            readSiblingClaims: () => {
-              const key = JSON.stringify([orphanStackName, orphanRegion]);
-              let read = siblingClaims.get(key);
-              if (read === undefined) {
-                read = makeSiblingClaimReader({
-                  stateBackend,
-                  selfStackName: orphanStackName,
-                  selfRegion: orphanRegion,
-                  logger,
-                })();
-                read.catch(() => siblingClaims.delete(key));
-                siblingClaims.set(key, read);
-              }
-              return read;
-            },
-            logger,
-            newScheme: state.stackInstanceId !== undefined,
-          })
-        )
-      );
-      // Notices are dropped on purpose: they would repeat on every diff.
-      return { adopted: outcome.adopted, refusals: outcome.refusals };
-    };
-    const attributeHealerFor = createReadOnlyAttributeHealerFactory({
-      getProvider: (resource, healRegion) =>
-        stackRegionScope(healRegion).registry.getProviderFor({
-          resourceType: resource.resourceType,
-          properties: resource.properties,
-          provisionedBy: resource.provisionedBy,
-          previousProperties: resource.properties,
-        }).provider,
-      inRegion: (healRegion, fn) =>
-        runWithStackAwsClients(stackRegionScope(healRegion).clients, fn),
+      awsClients,
+      providerClasses,
+      stackTagsOverride,
+      recursive:
+        (options.recursive ?? false) ||
+        failOn === 'destructive' ||
+        failOn === 'broadening' ||
+        securityOnly,
     });
-    const liveDbInstanceZoneReaderFor = (zoneRegion: string) => (identifier: string) =>
-      runWithStackAwsClients(stackRegionScope(zoneRegion).clients, () =>
-        readDbInstanceAvailabilityZone(identifier, zoneRegion)
-      );
-    const recursive =
-      (options.recursive ?? false) ||
-      failOn === 'destructive' ||
-      failOn === 'broadening' ||
-      securityOnly;
-
-    const assetModeOptions = {
-      stateBackend,
-      stsRegion: region,
-      ...(options.profile && { profile: options.profile }),
-      useCdkBootstrapAssets: resolveUseCdkBootstrapAssets(options.useCdkBootstrapAssets),
-      suppressLegacyNotice: true,
-    };
-    const assetModeContext = createLazyAssetModeContext(assetModeOptions);
-    const resolveAssetRedirect = createAssetRedirectResolver(assetModeOptions, assetModeContext);
-    const bindLegacyAssets = createLegacyAssetParameterBinder(assetModeContext);
-
     const trees: DiffTreeNode[] = [];
     const treeEnvs: string[] = [];
-    const producerLookup = producerLookupOver(allStacks);
-    const crossStackPreview = new CrossStackPreview();
-    markAppProducerTaint(crossStackPreview, allStacks);
-    const inferredProducers = inferCrossStackDepsByStack(targetStacks);
-    targetStacks = orderProducersFirst(targetStacks, (stack) => [
-      ...stack.dependencyNames.flatMap((name) => stacksForDependency(name, stack, targetStacks)),
-      ...(inferredProducers.get(stack) ?? []),
-    ]);
-    const sharedNames = new Set(
-      targetStacks.map((s) => s.stackName).filter((name, i, names) => names.indexOf(name) !== i)
-    );
-    const keptFor = keptOldCopiesReaders(diffTreeBackend, targetStacks, allStacks, regionForStack);
-    const mayWriteSsmBefore = otherStacksMayWriteSsm(targetStacks, allStacks);
-    for (const stackInfo of targetStacks) {
-      const shownName = sharedNames.has(stackInfo.stackName)
-        ? describeStack(stackInfo)
-        : stackInfo.stackName;
-      logger.info(`\nCalculating diff for stack: ${shownName}`);
-      const stackRegion = await regionForStack(stackInfo.stackName, stackInfo.region);
-      const assetRedirect = await resolveAssetRedirect(stackInfo.assetManifestPath, stackRegion);
-      let deployBoundParameters: ReadonlySet<string> | undefined;
-      try {
-        await bindLegacyAssets(stackInfo, stackRegion);
-      } catch (error) {
-        deployBoundParameters = legacyAssetParameterNames(stackInfo);
-        logger.warn(
-          safeMsg`Could not bind the LegacyStackSynthesizer asset parameters of stack ${stackInfo.stackName}, ` +
-            safeMsg`so values built from them show as unresolved: ${error instanceof Error ? error.message : String(error)}`
-        );
-      }
-      if (assetRedirect) {
-        const rewritten = rewriteTemplateAssetReferences(stackInfo.template, assetRedirect);
-        logger.debug(
-          `Rewrote ${rewritten} asset reference(s) to cdkd asset storage in template of ` +
-            `stack ${stackInfo.stackName}`
-        );
-      }
-      const stackTags = stackTagsOverride ?? stackInfo.tags;
-      const replaceResources = replaceResourcesForStack(
-        options.replaceResource,
-        stackInfo.stackName,
-        stackInfo.template
-      );
-      trees.push(
-        await buildDiffTree({
-          stackName: stackInfo.stackName,
-          displayName: shownName,
-          region: stackRegion,
-          template: stackInfo.template,
-          ...(stackTags !== undefined && { stackTags }),
-          // Keep the null prototype: a row named `toString` or `valueOf` must not read an
-          // inherited member.
-          nestedTemplates: stackInfo.nestedTemplates ?? nullPrototypeRecord<string>(),
-          recursive,
-          stateBackend: diffTreeBackend,
-          diffCalculator,
-          canonicalizeProperties,
-          ccRouteUnavailableReason: (resourceType) =>
-            diffProviderRegistry.ccRouteUnavailableReason(resourceType),
-          createRouteOf: (input) => diffProviderRegistry.getProviderFor(input),
-          preflight: {
-            registry: diffProviderRegistry,
-            ...(stackRegion !== region && {
-              inStackRegion: (run) =>
-                runWithStackAwsClients(stackRegionScope(stackRegion).clients, run),
-            }),
-          },
-          ...(assetRedirect && { assetRedirect }),
-          mayWriteSsm: mayWriteSsmBefore(stackInfo),
-          ...(deployBoundParameters && { parentUnresolvedParameters: deployBoundParameters }),
-          ...(options.cfnFallback === false && { cfnFallback: false }),
-          ...(resolveUpdatePolicy(options.updatePolicy) === true && { updatePolicy: true }),
-          ...(replaceResources && { replaceResources: replaceResources.logicalIds }),
-          producerLookup,
-          crossStackPreview,
-          ...(stackInfo.account && { consumerAccount: stackInfo.account }),
-          previewOrphanAdoption,
-          attributeHealerFor,
-          liveDbInstanceZoneReaderFor,
-          isNestedChild: false,
-          refusalRecovery,
-          keptOldCopiesFor: keptFor(stackInfo.stackName, stackRegion),
-        })
-      );
-      treeEnvs.push(`${stackInfo.account ?? ''}/${stackRegion}`);
+    for (const stackInfo of treeReader.ordered) {
+      const { tree, env } = await treeReader.read(stackInfo);
+      trees.push(tree);
+      treeEnvs.push(env);
     }
 
     const hints = findRefactorHints(
@@ -691,7 +457,7 @@ async function runDiff(
       if (broadening > 0) throw new DiffDetectedError();
     }
   } finally {
-    for (const { clients } of stackRegionScopes.values()) clients.destroy();
+    treeReader?.destroy();
     awsClients.destroy();
   }
 }
