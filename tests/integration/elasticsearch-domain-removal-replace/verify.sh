@@ -25,9 +25,13 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 cd "$(dirname "$0")"
 
 STACK="CdkdEsRemovalReplace"
+CONSUMER="CdkdEsRemovalReplaceConsumer"
 LOGICAL_ID="Domain"
+P_FLAG="/cdkd-integ/es-removal-replace/flag"
+P_IMPORTED="/cdkd-integ/es-removal-replace/domain-arn"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+CONSUMER_STATE_KEY="cdkd/${CONSUMER}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_STARTED=""
 DEPLOY_LOG="$(mktemp -t esrr-deploy.XXXXXX)"
@@ -41,7 +45,13 @@ cleanup() {
   echo "==> Cleanup (errors tolerated)"
   set +e
   if [ -n "${DEPLOY_STARTED}" ] && [ -x "${LOCAL_DIST}" ]; then
-    node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
+    # The consumer first: it imports the domain's export.
+    for s in "${CONSUMER}" "${STACK}"; do
+      node "${LOCAL_DIST}" state destroy "${s}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
+    done
+    for p in "${P_IMPORTED}" "${P_FLAG}"; do
+      aws ssm delete-parameter --name "${p}" --region "${REGION}" >/dev/null 2>&1
+    done
   fi
   rm -f "${DEPLOY_LOG}" 2>/dev/null || true
   set -e
@@ -58,10 +68,15 @@ echo "==> Installing fixture deps"
 [ -d node_modules ] || pnpm install --ignore-workspace --prefer-offline
 
 echo "==> Pre-flight orphan scan"
-if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"; then
-  echo "FAIL: state exists at ${STATE_KEY}, or its absence could not be proven — check it first." >&2
-  exit 1
-fi
+for key in "${STATE_KEY}" "${CONSUMER_STATE_KEY}"; do
+  if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}"; then
+    echo "FAIL: state exists at ${key}, or its absence could not be proven — check it first." >&2
+    exit 1
+  fi
+done
+for p in "${P_FLAG}" "${P_IMPORTED}"; do
+  assert_gone "parameter ${p} exists before the run — check it first" aws ssm get-parameter --name "${p}" --region "${REGION}"
+done
 
 domain_name() { # the domain the state records
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
@@ -70,6 +85,13 @@ domain_name() { # the domain the state records
 enabled() { # usage: enabled <domain name> <property>
   aws es describe-elasticsearch-domain --domain-name "$1" --region "${REGION}" \
     --query "DomainStatus.$2.Enabled" --output text
+}
+created_at() { # usage: created_at <domain name> — epoch of the domain's creation
+  aws es describe-elasticsearch-domain-config --domain-name "$1" --region "${REGION}" \
+    --query 'DomainConfig.ElasticsearchVersion.Status.CreationDate' --output text
+}
+param() { # usage: param <name> <Value|Version>
+  aws ssm get-parameter --name "$1" --region "${REGION}" --query "Parameter.$2" --output text
 }
 run_deploy() { # usage: run_deploy <CDKD_TEST_UPDATE value> [extra flags...]; sets RC
   local phase="$1"
@@ -83,7 +105,7 @@ run_deploy() { # usage: run_deploy <CDKD_TEST_UPDATE value> [extra flags...]; se
 
 DEPLOY_STARTED=1
 echo "==> Step 1: deploy the domain with both encryption settings on (SLOW, ~15-20 min)"
-run_deploy ""
+CDKD_TEST_FLAG_VALUE=false run_deploy ""
 if [ "${RC}" -ne 0 ]; then
   echo "FAIL: step 1 deploy exited ${RC}" >&2
   tail -60 "${DEPLOY_LOG}" >&2
@@ -96,6 +118,76 @@ for property in NodeToNodeEncryptionOptions EncryptionAtRestOptions; do
   [ "$(enabled "${OLD_DOMAIN}" "${property}")" = "True" ] || { echo "FAIL: ${OLD_DOMAIN} has ${property} off" >&2; exit 1; }
 done
 echo "    OK: ${OLD_DOMAIN} created with both encryption settings on"
+
+echo "==> Step 1a (#8964): a second stack imports the domain's ARN"
+node "${LOCAL_DIST}" deploy "${CONSUMER}" --exclusively --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes > "${DEPLOY_LOG}" 2>&1 \
+  || { echo "FAIL: the consumer deploy failed" >&2; tail -40 "${DEPLOY_LOG}" >&2; exit 1; }
+CREATED="$(created_at "${OLD_DOMAIN}")"
+[ -n "${CREATED}" ] && [ "${CREATED}" != "None" ] || { echo "FAIL: no creation date for ${OLD_DOMAIN}" >&2; exit 1; }
+CREATED_AGAIN="$(created_at "${OLD_DOMAIN}")"
+[ "${CREATED_AGAIN}" = "${CREATED}" ] || { echo "FAIL: the creation date of ${OLD_DOMAIN} is not stable: ${CREATED}, then ${CREATED_AGAIN}" >&2; exit 1; }
+IMPORTED="$(param "${P_IMPORTED}" Value)"
+case "${IMPORTED}" in
+  arn:*":domain/${OLD_DOMAIN}") ;;
+  *) echo "FAIL: the consumer did not import the ARN of ${OLD_DOMAIN}" >&2; exit 1 ;;
+esac
+assert_domain_kept() { # usage: assert_domain_kept <what happened>
+  local created
+  [ "$(domain_name)" = "${OLD_DOMAIN}" ] || { echo "FAIL: $1 changed the recorded domain" >&2; exit 1; }
+  created="$(created_at "${OLD_DOMAIN}")"
+  if [ "${created}" != "${CREATED}" ]; then
+    echo "FAIL: $1 re-created ${OLD_DOMAIN}: creation date ${created}, was ${CREATED}" >&2
+    tail -40 "${DEPLOY_LOG}" >&2
+    exit 1
+  fi
+  [ "$(enabled "${OLD_DOMAIN}" EncryptionAtRestOptions)" = "True" ] || { echo "FAIL: $1 left ${OLD_DOMAIN} without encryption at rest" >&2; exit 1; }
+  [ "$(param "${P_IMPORTED}" Value)" = "${IMPORTED}" ] || { echo "FAIL: $1 changed the consumer's value" >&2; exit 1; }
+}
+
+echo "==> Step 1b (#8964): a flag that settles on off is refused during the deploy, before the domain is touched"
+FLAG_V0="$(param "${P_FLAG}" Version)"
+CDKD_TEST_FLAG_VALUE=false CDKD_TEST_FLAG_NOTE=touched CDKD_TEST_READ_FLAG=true run_deploy "" --force-stateful-recreation
+[ "${RC}" -eq 1 ] || { echo "FAIL: the switch-off of an imported domain exited ${RC}, expected 1" >&2; tail -40 "${DEPLOY_LOG}" >&2; exit 1; }
+if ! grep -q "  - ${CONSUMER} (${REGION}): imports export '.*', which this deploy would change" "${DEPLOY_LOG}"; then
+  echo "FAIL: the refusal does not name ${CONSUMER}" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+# Before the fix the plan refused it, so nothing was updated.
+if ! grep -qF "The change was known only while this deploy was updating its resources" "${DEPLOY_LOG}"; then
+  echo "FAIL: the refusal did not come from the deploy-time check" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+assert_domain_kept "the refused switch-off"
+# The refused deploy updated the parameter, and the rollback wrote it back: two versions.
+[ "$(param "${P_FLAG}" Version)" = "$((FLAG_V0 + 2))" ] || { echo "FAIL: the flag parameter was not updated and rolled back" >&2; exit 1; }
+[ "$(param "${P_FLAG}" Value)" = "false" ] || { echo "FAIL: the flag parameter changed" >&2; exit 1; }
+echo "    OK: refused for ${CONSUMER}; ${OLD_DOMAIN} untouched"
+
+echo "==> Step 1c (#8964): the flag goes from false to true in the deploy that starts reading it: no replacement, no refusal"
+CDKD_TEST_READ_FLAG=true run_deploy ""
+if [ "${RC}" -ne 0 ]; then
+  echo "FAIL: the deploy exited ${RC} although the domain stays (pre-fix: refused for the imported export)" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+[ "$(jq -c '.Resources.Domain.Properties.EncryptionAtRestOptions' "cdk.out/${STACK}.template.json")" = '{"Enabled":{"Fn::GetAtt":["Flag","Value"]}}' ] \
+  || { echo "FAIL: the template does not read the flag from the parameter" >&2; exit 1; }
+[ "$(param "${P_FLAG}" Value)" = "true" ] || { echo "FAIL: the flag parameter was not updated" >&2; exit 1; }
+if ! grep -qF "Skipping ${LOGICAL_ID}: no actual changes after intrinsic function resolution" "${DEPLOY_LOG}"; then
+  echo "FAIL: the domain was not left alone on the resolved value" >&2
+  tail -40 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+assert_domain_kept "the deploy that reads the flag"
+echo "    OK: deployed; ${OLD_DOMAIN} and the imported ARN unchanged"
+
+echo "==> Step 1d: destroy the consumer, so the steps below replace a domain nobody imports"
+node "${LOCAL_DIST}" destroy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force > "${DEPLOY_LOG}" 2>&1 \
+  || { echo "FAIL: the consumer destroy failed" >&2; tail -40 "${DEPLOY_LOG}" >&2; exit 1; }
+assert_gone "the consumer's state still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CONSUMER_STATE_KEY}"
+assert_gone "parameter ${P_IMPORTED} survived destroy" aws ssm get-parameter --name "${P_IMPORTED}" --region "${REGION}"
 
 assert_diff_replaces() { # usage: assert_diff_replaces <yes|no> <property> <CDKD_TEST_UPDATE value>
   local expected="$1" property="$2" phase="$3" out line actual=no
@@ -120,7 +212,7 @@ assert_synthesized() { # usage: assert_synthesized <CDKD_TEST_UPDATE value> <pro
   [ "${actual}" = "$3" ] || { echo "FAIL: '$1' synthesized $2 as ${actual}, expected $3" >&2; exit 1; }
 }
 
-echo "==> Step 1b (#8875, #8881): the diff shows each removal and each switch-off as a replacement (no AWS change)"
+echo "==> Step 1e (#8875, #8881): the diff shows each removal and each switch-off as a replacement (no AWS change)"
 for property in NodeToNodeEncryptionOptions EncryptionAtRestOptions; do
   assert_diff_replaces yes "${property}" "remove:${property}"
   assert_synthesized "remove:${property}" "${property}" null
@@ -190,6 +282,7 @@ echo "    OK: destroy exited 0"
 
 echo "==> Step 5: assert 0 orphans"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+assert_gone "parameter ${P_FLAG} survived destroy" aws ssm get-parameter --name "${P_FLAG}" --region "${REGION}"
 for name in ${DOMAINS_SEEN}; do
   LEFT=$(aws es describe-elasticsearch-domain --domain-name "${name}" --region "${REGION}" \
     --query 'DomainStatus.Deleted' --output text 2>&1 || true)
@@ -198,7 +291,7 @@ for name in ${DOMAINS_SEEN}; do
     *) echo "FAIL: Elasticsearch domain ${name} still exists after destroy (orphan): ${LEFT}" >&2; exit 1 ;;
   esac
 done
-echo "    OK: 0 orphans (state + every domain gone or deleting)"
+echo "    OK: 0 orphans (state, parameters and every domain gone or deleting)"
 
 echo ""
 echo "==> elasticsearch-domain-removal-replace test passed: the removal and the switch-off replaced the domain, clean destroy 0 orphans"

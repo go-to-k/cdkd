@@ -14346,6 +14346,7 @@
         "ec2-vpc-endpoint",
         "ec2-vpc-ipam",
         "elasticache-replicationgroup-getatt",
+        "elasticsearch-domain-removal-replace",
         "eventbridge",
         "export-nested-stack",
         "fallback-recreate-children",
@@ -14607,6 +14608,10 @@
         ],
         "elasticache-replicationgroup-getatt": [
           "l1"
+        ],
+        "elasticsearch-domain-removal-replace": [
+          "l1",
+          "l2"
         ],
         "eventbridge": [
           "l2"
