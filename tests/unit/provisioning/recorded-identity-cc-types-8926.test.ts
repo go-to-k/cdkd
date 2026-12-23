@@ -36,6 +36,7 @@ const ROWS: Array<[type: string, key: string, id: string, mine: string, other: s
   ['AWS::CloudFront::KeyValueStore', 'Id', 'kvs', '934fc20a-9c3d-4b18-9be1-14e6a6894ab2', '484b89e9-7019-46db-af01-19a88608cbdf'],
   ['AWS::CustomerProfiles::Domain', 'CreatedAt', 'dom', '2026-12-22T20:24:40.978Z', '2026-12-22T20:28:01.112Z'],
   ['AWS::CustomerProfiles::ObjectType', 'CreatedAt', 'dom|ot', '2026-12-22T20:25:04.644Z', '2026-12-22T20:27:24.711Z'],
+  ['AWS::ElastiCache::ServerlessCache', 'CreateTime', 'cache', '2026-12-23T03:36:44.403Z', '2026-12-23T04:03:36.283Z'],
   ['AWS::ElastiCache::ServerlessCacheSnapshot', 'CreateTime', arn('elasticache:us-east-1:ACCT:serverlesscachesnapshot:s'), '2026-12-23T03:49:45.520Z', '2026-12-23T03:57:37.921Z'],
   ['AWS::IoTTwinMaker::Entity', 'CreationDateTime', 'ws|en', '2026-12-22T20:20:04.476Z', '2026-12-22T20:23:10.001Z'],
   ['AWS::IoTTwinMaker::Workspace', 'CreationDateTime', 'ws', '2026-12-22T20:18:21.275Z', '2026-12-22T20:23:40.001Z'],
@@ -139,7 +140,7 @@ const NO_ROW: Record<string, string> = Object.fromEntries(
     [
       ['its ARN holds an id AWS assigned, so the delete is exact', ['AWS::CloudTrail::EventDataStore', 'AWS::Connect::DataTable', 'AWS::DocDBElastic::ClusterSnapshot', 'AWS::Kinesis::Channel', 'AWS::Kinesis::Queue', 'AWS::NeptuneGraph::GraphSnapshot', 'AWS::Omics::RunCache', 'AWS::SageMaker::MlflowApp']],
       ['its documented ARN holds an id AWS assigned (not measured)', ['AWS::CleanRoomsML::TrainingDataset', 'AWS::ElasticLoadBalancingV2::TrustStore', 'AWS::Rekognition::Dataset', 'AWS::ResourceExplorer2::Index', 'AWS::WorkSpacesWeb::TrustStore']],
-      ['not measured: cost of the resource or of what it needs', ['AWS::ElastiCache::ServerlessCache', 'AWS::RDS::DBShardGroup']],
+      ['not measured: cost of the resource or of what it needs', ['AWS::RDS::DBShardGroup']],
       ['not measured: needs a parent resource that is costly or slow to make', ['AWS::MediaPackage::Asset', 'AWS::SCN::Dataset', 'AWS::StorageGateway::Tape']],
       ['not measured: AWS takes no new customers for it', ['AWS::IoTAnalytics::Channel', 'AWS::IoTAnalytics::Dataset', 'AWS::IoTAnalytics::Datastore', 'AWS::Omics::AnnotationStore', 'AWS::Omics::VariantStore']],
       ['not measured: needs a paid subscription', ['AWS::QuickSight::DataSet', 'AWS::QuickSight::KnowledgeBase', 'AWS::QuickSight::Space']],

@@ -45,6 +45,7 @@ export const DELETE_IDENTITY_ATTRIBUTES: Readonly<Record<string, string>> = {
   'AWS::CloudFront::KeyValueStore': 'Id',
   'AWS::CustomerProfiles::Domain': 'CreatedAt',
   'AWS::CustomerProfiles::ObjectType': 'CreatedAt',
+  'AWS::ElastiCache::ServerlessCache': 'CreateTime',
   'AWS::ElastiCache::ServerlessCacheSnapshot': 'CreateTime',
   'AWS::IoTTwinMaker::Entity': 'CreationDateTime',
   'AWS::IoTTwinMaker::Workspace': 'CreationDateTime',
