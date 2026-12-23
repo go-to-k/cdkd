@@ -26,11 +26,11 @@ import {
   removeContainer,
 } from './docker-runner.js';
 import {
-  METADATA_ENDPOINT_IMAGE,
   createTaskNetwork,
   destroyTaskNetwork,
   newTaskNetworkName,
   taskSidecarName,
+  resolveMetadataEndpointImage,
 } from './ecs-network.js';
 import { resolveEcsSecrets } from './ecs-secrets-resolver.js';
 import type { ResolvedEcsContainer, ResolvedEcsTask } from './ecs-task-resolver.js';
@@ -239,7 +239,8 @@ export async function runEcsTask(
     state.network = { ...options.existingNetwork, ownedByCaller: true };
   } else {
     const networkName = newTaskNetworkName(options.cluster);
-    await pullImage(METADATA_ENDPOINT_IMAGE, options.skipPull);
+    const sidecar = await resolveMetadataEndpointImage();
+    await pullImage(sidecar.image, options.skipPull, sidecar.platform);
     const netCreateOpts: Parameters<typeof createTaskNetwork>[0] = {
       prefix: options.cluster,
       networkName,

@@ -68,34 +68,39 @@ export interface DockerRunOptions {
   extraHosts?: { host: string; ip: string }[];
 }
 
-export async function pullImage(image: string, skipPull: boolean): Promise<void> {
+export async function pullImage(
+  image: string,
+  skipPull: boolean,
+  platform?: string
+): Promise<void> {
   const logger = getLogger().child('docker');
   if (skipPull) {
     logger.debug(`Skipping docker pull for ${image} (--no-pull)`);
     return;
   }
+  const pullArgs = ['pull', ...(platform ? ['--platform', platform] : []), image];
   if (getLogger().getLevel() === 'debug') {
     logger.info(`Pulling ${image}...`);
     try {
-      await runDockerForeground(['pull', image]);
+      await runDockerForeground(pullArgs);
     } catch (err) {
       throw new DockerRunnerError(
-        `docker pull ${image} failed: ${describeDockerFailure(err, ['pull', image])}`
+        `docker pull ${image} failed: ${describeDockerFailure(err, pullArgs)}`
       );
     }
     return;
   }
   logger.debug(`Pulling ${image} (silent — pass --verbose to stream progress)`);
   try {
-    await runDockerStreaming(['pull', image], { streamLive: false });
+    await runDockerStreaming(pullArgs, { streamLive: false });
   } catch (err) {
     const e = err as { exitCode?: number | null };
     if (e.exitCode === undefined || e.exitCode === null) {
       throw new DockerRunnerError(
-        `docker pull ${image} failed: ${describeDockerFailure(err, ['pull', image])}`
+        `docker pull ${image} failed: ${describeDockerFailure(err, pullArgs)}`
       );
     }
-    const detail = describeDockerCapturedOutput(err, ['pull', image], '(no output)');
+    const detail = describeDockerCapturedOutput(err, pullArgs, '(no output)');
     throw new DockerRunnerError(`docker pull ${image} exited with code ${e.exitCode}: ${detail}`);
   }
 }

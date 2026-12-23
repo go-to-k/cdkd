@@ -7,7 +7,7 @@ export AWS_REGION="${REGION}"
 STACK="CdkdLocalRunTaskCdkdAssetsFixture"
 TASK_PATH="${STACK}/AssetTask"
 MARKER="CDKD_CUSTOM_QUALIFIER_ASSET_OK"
-SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-amd64"
+SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-$(docker version --format '{{.Server.Arch}}')"
 BUSYBOX_BASE="public.ecr.aws/docker/library/busybox:1.36"
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
