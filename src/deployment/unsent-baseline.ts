@@ -11,6 +11,7 @@ import type { PropertyDrift } from '../analyzer/drift-calculator.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import type { ResourceProvider } from '../types/resource.js';
+import { withOwnMoves } from './own-moves.js';
 import { maskedLeafCoordinatesOf } from './secret-redaction.js';
 import {
   type ExpectedBaseline,
@@ -163,9 +164,17 @@ type UnsentArgs = ExpectedBaselineArgs & { provider: ResourceProvider; unsent: B
 /** `record` carries the earlier baseline's markers, with the template's properties. */
 export async function keepUnsent(args: UnsentArgs): Promise<ExpectedBaseline> {
   const { read } = args;
-  const unsent = withMembersRevertKeeps(args.record.resourceType, args.unsent, read);
+  const declared = args.record.properties ?? {};
+  const revertible = withMembersRevertKeeps(args.record.resourceType, args.unsent, read);
+  const clear = [...(args.keys ?? [])].filter(
+    (key) =>
+      args.byTemplate?.(key) !== true &&
+      !secretBearingKey(args.record, read, key) &&
+      !secretBearingKey(args.record, revertible, key) &&
+      maskedLeafCoordinatesOf(revertible[key]).length === 0
+  );
+  const unsent = withOwnMoves(revertible, read, args.sentFrom ?? [], declared, clear);
   const record = { ...args.record, observedProperties: unsent };
-  const declared = record.properties ?? {};
   // A mask cannot be compared with AWS's value, so only the template decides there.
   const byTemplate = new Set(
     [...(args.keys ?? [])].filter(

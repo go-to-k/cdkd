@@ -89,6 +89,7 @@ export async function baselineAfterRevert(args: {
     keys: untouchedKeys(args, expected.baseline),
     // With nothing reverted in place, the resource is a new one.
     unsent: args.reverted.length > 0 ? earlier : undefined,
+    sentFrom: args.reverted.filter((bag) => bag !== undefined),
     byTemplate: () => args.otherRoute === true,
     settle: args.settle,
   });

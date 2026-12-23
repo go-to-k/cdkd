@@ -151,10 +151,10 @@ const failThenKillTwiceThenDeploy = (state: Records, properties: Bag, live: Bag,
 };
 
 /** The rollback of a deploy that had sent `forward`, after which AWS answers `live`. */
-async function rollBack(state: Records, forward: Bag, live: Bag, siblings: Records = {}, routedTo?: 'sdk' | 'cc-api'): Promise<Records> {
+async function rollBack(state: Records, forward: Bag, live: Bag, siblings: Records = {}, routedTo?: 'sdk' | 'cc-api', forwardSnapshot?: Bag): Promise<Records> {
   const restored = structuredClone(state[ID]!);
   const provider = providerOf(live);
-  const stateResources = { ...structuredClone(siblings), [ID]: { ...restored, properties: forward } };
+  const stateResources = { ...structuredClone(siblings), [ID]: { ...restored, properties: forward, ...(forwardSnapshot && { observedProperties: forwardSnapshot }) } };
   const next = await withRefreshedObservedBaseline(restored, {
     provider: provider as never,
     op: { logicalId: ID, resourceType: restored.resourceType, properties: forward },
@@ -317,6 +317,93 @@ describe.each(Object.entries(WRITERS))('a change made outside cdkd before a %s o
     // What was accepted, or restored, clears it.
     expect(await drift(once, { ...c.snapshot, ...after })).toEqual([]);
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * go-to-k/cdkd#9060: AWS reads a global table's table-level read setting back under `Replicas`, which
+ * the write did not send. What the write moved there is no drift; anything else still is.
+ *
+ * Property twin of `CdkdCaptureBaseline.tla` (NoOwnMoveReported).
+ */
+interface Moved {
+  before: Bag;
+  after: Bag;
+  /** The one replica as AWS reads it, beside its Region. */
+  was: Bag;
+  now: Bag;
+}
+const onDemand = (MaxReadRequestUnits: number): Bag => ({ ReadOnDemandThroughputSettings: { MaxReadRequestUnits } });
+const provisioned = (ReadCapacityUnits: number): Bag => ({ ReadProvisionedThroughputSettings: { ReadCapacityUnits } });
+const indexed = (IndexName: string, more: Bag = {}): Bag => ({ IndexName, ...more });
+const keyed = (IndexName: string, more: Bag = {}): Bag => ({
+  ...indexed(IndexName, more), KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }],
+});
+const indexes = (...list: Bag[]): Bag => ({ GlobalSecondaryIndexes: list });
+const MOVED: Record<string, Moved> = {
+  'an on-demand limit raised': { before: onDemand(50), after: onDemand(55), was: onDemand(50), now: onDemand(55) },
+  'a provisioned capacity raised': { before: provisioned(7), after: provisioned(8), was: provisioned(7), now: provisioned(8) },
+  'a limit added': { before: {}, after: onDemand(55), was: {}, now: onDemand(55) },
+  'a limit removed': { before: onDemand(50), after: {}, was: onDemand(50), now: {} },
+  'a billing mode change': {
+    before: { BillingMode: 'PAY_PER_REQUEST', ...onDemand(50) }, after: { BillingMode: 'PROVISIONED', ...provisioned(7) },
+    was: onDemand(50), now: provisioned(7),
+  },
+  "an index's limit raised": {
+    before: indexes(keyed('one', onDemand(50)), keyed('two')), after: indexes(keyed('one', onDemand(55)), keyed('two')),
+    was: indexes(indexed('one', onDemand(50)), indexed('two')), now: indexes(indexed('two'), indexed('one', onDemand(55))),
+  },
+  'an index added': {
+    before: indexes(keyed('one')), after: indexes(keyed('one'), keyed('two', onDemand(55))),
+    was: indexes(indexed('one')), now: indexes(indexed('one'), indexed('two', onDemand(55))),
+  },
+};
+const GLOBAL = 'AWS::DynamoDB::GlobalTable';
+// AWS does not return the mode, so the template alone never explains the read.
+const REPLICAS = { Replicas: [{ Region: 'us-east-1', GlobalTableSettingsReplicationMode: 'ENABLED' }] };
+const replicas = (one: Bag, ...others: Bag[]): Bag => ({ Replicas: [{ Region: 'us-east-1', TableClass: 'STANDARD', ...one }, ...others] });
+
+/** The write under test takes a table from `c.before` to `c.after`; `outside` is what AWS holds beside it. */
+async function move(writer: string, write: (typeof WRITERS)[keyof typeof WRITERS], c: Moved, live: Bag, snapshot = replicas(c.was)): Promise<string[]> {
+  const from = { ...REPLICAS, ...c.before };
+  const to = { ...REPLICAS, ...c.after };
+  const read = { ...c.after, ...live };
+  if (writer !== 'rollback') {
+    const start: Records = { [ID]: record(GLOBAL, from, { observedProperties: { ...c.before, ...snapshot } }) };
+    return drift(await write(start, to, read), read);
+  }
+  // It restores `after`; the snapshot of the deploy it undoes holds `before`.
+  const start: Records = { [ID]: record(GLOBAL, to, { observedProperties: { ...c.after, ...snapshot } }) };
+  return drift(await rollBack(start, from, read, {}, undefined, { ...c.before, ...snapshot }), read);
+}
+
+describe.each(Object.entries(WRITERS))("a value a %s moves under a property it did not send", (writer, write) => {
+  it.each(Object.entries(MOVED))('is no drift: %s', async (_name, c) => {
+    expect(await move(writer, write, c, replicas(c.now))).toEqual([]);
+  });
+
+  it.each(Object.entries(MOVED))('hides no outside change beside it: %s', async (_name, c) => {
+    expect(await move(writer, write, c, replicas({ ...c.now, TableClass: 'STANDARD_INFREQUENT_ACCESS' }))).toEqual(['Replicas']);
+  });
+
+  it('keeps reporting another value at that member', async () => {
+    expect(await move(writer, write, MOVED['an on-demand limit raised']!, replicas(onDemand(90)))).toEqual(['Replicas']);
+  });
+
+  it('keeps reporting a replica added outside with the value sent', async () => {
+    const added = { Region: 'us-west-2', ...onDemand(55) };
+    expect(await move(writer, write, MOVED['an on-demand limit raised']!, replicas(onDemand(55), added))).toEqual(['Replicas']);
+  });
+});
+
+describe('a grant that looks like what the write sent', () => {
+  it('stays reported', async () => {
+    const nested = (Principal: string): Bag => ({ ResourcePolicy: { PolicyDocument: document(Principal) } });
+    const stream = (Principal: string): Bag => ({ ReplicaStreamSpecification: nested(Principal) });
+    const c: Moved = { before: stream('own'), after: stream('*'), was: nested('own'), now: nested('*') };
+    for (const [writer, write] of [['deploy', deploy], ['rollback', rollBack]] as const) {
+      expect(await move(writer, write, c, replicas(c.now)), writer).toEqual(['Replicas']);
+    }
   });
 });
 
