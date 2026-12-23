@@ -18,7 +18,8 @@ import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure, verbosePointerTail } from '../../utils/aws-failure-text.js';
-import { getCurrentResourceSecrets } from '../../deployment/resource-secrets-scope.js';
+import { boundPrintingBags } from '../../deployment/resource-secrets-scope.js';
+import { hasMaskableValues } from '../../deployment/secret-redaction.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { clientDefaultsFor, type CredentialConfig } from '../../utils/ambient-client-defaults.js';
 import { withoutServerErrorRetries } from './ambiguous-create.js';
@@ -709,7 +710,7 @@ export class SSMDocumentProvider implements ResourceProvider {
         if (!isDefault && input.VersionName === undefined && mismatches.length > 0) {
           throw markNonRetryable(
             new ProvisioningError(
-              safeMsg`SSM document ${logicalId}: version ${latest.DocumentVersion}, which is not the default, already has this Content, but cdkd cannot confirm it is the version being deployed (${mismatches.join(', ')}). Change Content, or make that version the default.`,
+              safeMsg`SSM document ${logicalId}: version ${latest.DocumentVersion}, which is not the default, already has this Content, but cdkd cannot confirm it is the version being deployed (${mismatches.join(', ')}). Change Content.`,
               RESOURCE_TYPE,
               logicalId,
               input.Name,
@@ -744,7 +745,7 @@ export class SSMDocumentProvider implements ResourceProvider {
     // The masker matches a very short secret only as a whole value, so one inside a longer text
     // shows only here. AWS's own text quotes the name.
     const secretFed =
-      (getCurrentResourceSecrets()?.size ?? 0) > 0 ||
+      boundPrintingBags().some((bag) => hasMaskableValues(bag)) ||
       holdsSecret(
         NEW_VERSION_PROPERTIES.map((key) => properties[key]),
         mask
@@ -764,10 +765,14 @@ export class SSMDocumentProvider implements ResourceProvider {
       sameContent =
         holdsSentContent(named, input) === true ||
         (await this.versionReadsAs(input.Name, named.DocumentVersion, properties['Content']));
-    } catch {
+    } catch (readError) {
       if (!secretFed) throw refusal;
+      const absent = readError === refusal || isDocumentNotFound(readError);
+      const reason = absent
+        ? 'no version has its VersionName. Change Content as well.'
+        : 'cdkd could not read the version that has its VersionName. Allow ssm:DescribeDocument and ssm:GetDocument, or declare another VersionName and Content.';
       throw new ProvisioningError(
-        safeMsg`SSM document ${logicalId}: Systems Manager refused the update (${refusal instanceof Error ? refusal.name : 'unknown error'}), and cdkd could not read the version that has ${shownName}. Allow ssm:DescribeDocument and ssm:GetDocument, or declare another VersionName and Content.`,
+        safeMsg`SSM document ${logicalId}: Systems Manager refused the update (${refusal instanceof Error ? refusal.name : 'unknown error'}), and ${reason}`,
         RESOURCE_TYPE,
         logicalId,
         input.Name

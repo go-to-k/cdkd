@@ -6,7 +6,8 @@
   CloudFormation fails here (`UPDATE_ROLLBACK_FAILED`). When that version differs, or declares attachments (AWS does
   not return their source), cdkd refuses, names the version and what differs, and asks for another `VersionName`;
   `cdkd rollback` then names `cdkd deploy` and `--orphan` instead of a re-run. A rollback or `cdkd drift --revert` of
-  a document recorded without `UpdateMethod: NewVersion` now goes back in place instead of being refused. The extra read happens only after AWS's
-  refusal. Files: `src/provisioning/providers/ssm-document-provider.ts`,
+  a document recorded without `UpdateMethod: NewVersion` now goes back in place instead of being
+  refused; `--revert` still refuses one whose template declares `Attachments`, which would go out without them. The
+  extra read happens only after AWS's refusal. Files: `src/provisioning/providers/ssm-document-provider.ts`,
   `src/deployment/retryable-errors/marks.ts`,
   `src/deployment/rollback-executor/replay-completed-settle.ts`.

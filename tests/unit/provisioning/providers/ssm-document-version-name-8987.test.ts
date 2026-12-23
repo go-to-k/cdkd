@@ -42,7 +42,7 @@ import type { DriftOutcome } from '../../../../src/cli/commands/drift/outcome.js
 import { revertDriftedOutcome } from '../../../../src/cli/commands/drift/revert-outcome.js';
 import type { RevertDriftedOutcomeArgs } from '../../../../src/cli/commands/drift/revert.js';
 import { DriftSecretResolvers } from '../../../../src/cli/commands/drift/secret-resolution.js';
-import { withCurrentResourceSecrets } from '../../../../src/deployment/resource-secrets-scope.js';
+import { withCurrentResourceSecrets, withPrintingSecrets } from '../../../../src/deployment/resource-secrets-scope.js';
 import { createSecretMasker } from '../../../../src/deployment/secret-redaction.js';
 import type { ResourceState } from '../../../../src/types/state.js';
 
@@ -499,9 +499,9 @@ describe('a VersionName too short to mask inside a longer text', () => {
 
 describe('a secret under four characters inside a longer text', () => {
   const secrets = new Map([['zq', '{{resolve:ssm-secure:/part}}']]);
-  const scoped = (properties: Record<string, unknown>): Promise<Error> =>
+  const scoped = (properties: Record<string, unknown>, bind = withCurrentResourceSecrets): Promise<Error> =>
     failureOf(
-      withCurrentResourceSecrets(secrets, () =>
+      bind(secrets, () =>
         provider.update('Doc', DOC, TYPE, properties, REL_TWO, { maskSecrets: createSecretMasker(secrets) })
       )
     );
@@ -514,12 +514,22 @@ describe('a secret under four characters inside a longer text', () => {
     expect(isMarkedRefusedForGood(error)).toBe(false);
   });
 
-  it.each(['zq', 'release-zq'])('in the VersionName %s is not shown, whether the version reads or not', async (name) => {
+  it('in a VersionName no version has: no advice about permissions', async () => {
+    const error = await scoped({ ...REL_TWO, VersionName: 'release-zq' });
+    expect(error.message).toMatch(/no version has its VersionName\. Change Content as well\.$/);
+    expect(chain(error)).not.toContain('zq');
+  });
+
+  it.each([
+    ['zq', withCurrentResourceSecrets],
+    ['release-zq', withCurrentResourceSecrets],
+    ['release-zq', withPrintingSecrets],
+  ])('in the VersionName %s is not shown, whether the version reads or not (%o)', async (name, bind) => {
     aws.versions[0]!.name = name;
-    const refused = await scoped({ ...REL_ONE, VersionName: name, Content: content('v9') });
+    const refused = await scoped({ ...REL_ONE, VersionName: name, Content: content('v9') }, bind);
     expect(refused.message).toMatch(/its VersionName is already used by version 1/);
     aws.describeByNameFails = Object.assign(new Error('no'), { name: 'AccessDeniedException' });
-    const unread = await scoped({ ...REL_ONE, VersionName: name });
+    const unread = await scoped({ ...REL_ONE, VersionName: name }, bind);
     expect(unread.message).toMatch(/refused the update \(DuplicateDocumentVersionName\)/);
     const logged = ['debug', 'info', 'warn', 'error']
       .flatMap((level) => vi.mocked(logger[level as 'debug']).mock.calls.flat())
@@ -551,7 +561,7 @@ describe('a document with Attachments', () => {
     ];
     aws.defaultVersion = 1;
     const error = await failureOf(update(unnamed, two));
-    expect(error.message).toMatch(/version 2, which is not the default, already has this Content.*\(Attachments\)\. Change Content/);
+    expect(error.message).toMatch(/version 2, which is not the default, already has this Content.*\(Attachments\)\. Change Content\.$/);
   });
 });
 
