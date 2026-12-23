@@ -26,7 +26,7 @@ import type { ResourceProvider, ReadCurrentStateContext } from '../types/resourc
 import type { ResourceState } from '../types/state.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { keepUnsent } from './unsent-baseline.js';
-import { withoutUnexplainedMembers } from './unexplained-members.js';
+import { withoutOutsideMembers } from './outside-members.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -68,7 +68,7 @@ export async function baselineHoldingExpected(
 ): Promise<ExpectedBaseline> {
   const expected = await expectedBaselineOf(args);
   if (args.unsent !== undefined) {
-    expected.baseline = withoutUnexplainedMembers(
+    expected.baseline = withoutOutsideMembers(
       args.record,
       expected.baseline,
       args.unsent,

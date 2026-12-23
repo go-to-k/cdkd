@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { installExpectedBaseline } from '../../../src/deployment/deploy-engine/observed-capture-expected.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
@@ -31,6 +32,9 @@ interface Write {
   earlier: Bag | undefined;
   live: Bag;
   siblings?: Records;
+  /** What the rollback's own list of dropped records holds. */
+  dropped?: Bag;
+  recreated?: true;
 }
 
 async function deploy({ type, before, after, earlier, live, siblings = {} }: Write): Promise<Records> {
@@ -44,7 +48,7 @@ async function deploy({ type, before, after, earlier, live, siblings = {} }: Wri
 }
 
 /** Reverts a deploy that went from `after` to `before`, so both writers send the same change. */
-async function rollback({ type, before, after, earlier, live, siblings = {} }: Write): Promise<Records> {
+async function rollback({ type, before, after, earlier, live, siblings = {}, dropped, recreated }: Write): Promise<Records> {
   const restored = record(type, after, earlier);
   const state: Records = { ...structuredClone(siblings), R: { ...structuredClone(restored), properties: before } };
   const next = await withRefreshedObservedBaseline(restored, {
@@ -60,6 +64,8 @@ async function rollback({ type, before, after, earlier, live, siblings = {} }: W
     inScope: (fn) => fn(),
     capture: true,
     publicTokens: new Set(),
+    ...(recreated && { recreated }),
+    ...(dropped && { otherStacks: { droppedRecords: () => dropped, withoutOthersSecrets: async ({ readback }: Bag) => readback } as never }),
   });
   return { ...state, R: next };
 }
@@ -255,4 +261,163 @@ describe('the rules of a security group', () => {
     const gone = await deploy({ type, before: { SecurityGroupEgress: [rule(1)] }, after: {}, earlier: { SecurityGroupEgress: [rule(1)] }, live: { SecurityGroupEgress: [all] } });
     expect(await drift(gone, { SecurityGroupEgress: [all] })).toEqual([]);
   });
+});
+
+const upper = (arn: string): string => arn.replace(/[^/]+$/, (name) => name.toUpperCase());
+describe.each(Object.entries(WRITERS))('a %s of a policy ARN the template spells in another case', (_writer, write) => {
+  it.each(['Role', 'User', 'Group'])('%s', async (name) => {
+    for (const make of [aws, own]) {
+      const before = { ManagedPolicyArns: [upper(make('a'))] };
+      const after = { ManagedPolicyArns: [upper(make('a')), upper(make('b'))] };
+      const held = { ManagedPolicyArns: [make('a'), make('b')] };
+      const base = { type: typeOf(name), before, after, earlier: { ManagedPolicyArns: [make('a')] } };
+      const state = await write({ ...base, live: held });
+      expect(state['R']!.observedProperties).toEqual(held);
+      expect(await drift(state, held)).toEqual([]);
+      const live = { ManagedPolicyArns: [...held.ManagedPolicyArns, make('outside')] };
+      const more = await write({ ...base, live });
+      expect(more['R']!.observedProperties).toEqual(held);
+      expect(await drift(more, live)).toEqual(['ManagedPolicyArns']);
+    }
+  });
+});
+
+it('takes an inline policy AWS keeps in its first spelling for the declared one', async () => {
+  const live = { Policies: [inline('a'), inline('b')] };
+  const state = await deploy({ type: 'AWS::IAM::Role', before: { Policies: [inline('a')] }, after: { Policies: [inline('a'), inline('B')] }, earlier: { Policies: [inline('a')] }, live });
+  expect(state['R']!.observedProperties).toEqual(live);
+});
+
+describe.each(Object.entries(WRITERS))('a %s of a managed policy that lists its principals', (_writer, write) => {
+  const type = 'AWS::IAM::ManagedPolicy';
+  it.each(['Roles', 'Users', 'Groups'])('%s', async (key) => {
+    const PolicyDocument = { Version: '2012-10-17', Statement: [] };
+    const base = { type, before: { PolicyDocument, [key]: ['a'] }, after: { PolicyDocument, [key]: ['a', 'C'] }, earlier: { PolicyDocument, [key]: ['a'] } };
+    const held = { PolicyDocument, [key]: ['a', 'c'] };
+    const quiet = await write({ ...base, live: held });
+    expect(quiet['R']!.observedProperties).toEqual(held);
+    expect(await drift(quiet, held)).toEqual([]);
+
+    const live = { PolicyDocument, [key]: ['a', 'b', 'c'] };
+    const state = await write({ ...base, live });
+    expect(state['R']!.observedProperties).toEqual(held);
+    expect(await drift(state, live)).toEqual([key]);
+
+    // `b` attaches the policy itself, in this stack or another one.
+    const by = record(`AWS::IAM::${key.slice(0, -1)}`, { ManagedPolicyArns: [NAME.toUpperCase()] }, undefined, 'b');
+    const here = await write({ ...base, live, siblings: { S: by } });
+    expect(await drift(here, live)).toEqual([]);
+    expect(await drift({ ...(await write({ ...base, live })), S: by }, live)).toEqual([]);
+
+    const undeclared = await write({ ...base, before: { PolicyDocument }, after: { PolicyDocument }, earlier: { PolicyDocument, [key]: ['a'] }, live });
+    expect(undeclared['R']!.observedProperties).toEqual(live);
+  });
+});
+
+describe('the rules of a security group beside', () => {
+  const type = 'AWS::EC2::SecurityGroup';
+  const one = { SecurityGroupIngress: [rule(1)] };
+  const two = { SecurityGroupIngress: [rule(1), rule(2)] };
+  const byId = { IpProtocol: 'tcp', FromPort: 3, ToPort: 3, SourceSecurityGroupId: 'sg-1' };
+  it('a rule of the stack that names its peer', async () => {
+    const live = { SecurityGroupIngress: [rule(1), rule(2), byId] };
+    const { SourceSecurityGroupId: _id, ...rest } = byId;
+    const named = record('AWS::EC2::SecurityGroupIngress', { ...rest, SourceSecurityGroupName: 'n', GroupId: NAME }, undefined, 'recorded-without-a-rule-id');
+    for (const write of [deploy, rollback]) {
+      const state = await write({ type, before: one, after: two, earlier: one, live, siblings: { S: named } });
+      expect(state['R']!.observedProperties).toEqual(live);
+    }
+    const elsewhere = { ...named, properties: { ...named.properties, GroupId: 'sg-other' } };
+    const state = await deploy({ type, before: one, after: two, earlier: one, live, siblings: { S: elsewhere } });
+    expect(state['R']!.observedProperties).toEqual(two);
+  });
+  it('a rule of the stack that has its id, which the read after a write does not leave out', async () => {
+    const live = { SecurityGroupIngress: [rule(1), rule(2), rule(3)] };
+    const S = { ...ingress(3), physicalId: 'sgr-0123' };
+    const state = await deploy({ type, before: one, after: two, earlier: one, live, siblings: { S } });
+    expect(state['R']!.observedProperties).toEqual(live);
+  });
+  it('one for all traffic that has ports', async () => {
+    const all = { IpProtocol: '-1', CidrIp: '10.2.0.0/16' };
+    const held = { SecurityGroupIngress: [rule(1), all] };
+    const base = { type, before: one, after: { SecurityGroupIngress: [rule(1), { ...all, FromPort: 0, ToPort: 65535 }] }, earlier: one };
+    expect((await deploy({ ...base, live: held }))['R']!.observedProperties).toEqual(held);
+    const live = { SecurityGroupIngress: [...held.SecurityGroupIngress, rule(9)] };
+    expect((await deploy({ ...base, live }))['R']!.observedProperties).toEqual(held);
+  });
+});
+
+describe('another resource leaves the template as the list beside it changes', () => {
+  /** The drain of a whole deploy from `state`, whose siblings are then `siblings`. */
+  async function run(state: Records, properties: Bag, live: Bag, siblings: Records, replaced?: string): Promise<Records> {
+    const before = state['R']!;
+    const provider = providerOf(live);
+    const capture = new ObservedCapture({
+      logger,
+      options: { captureObservedState: true, dryRun: false },
+      resolver: {} as never,
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) } as never,
+      printingSecretsFor: () => undefined,
+      fingerprintNoEchoValues: () => undefined,
+      provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+    });
+    const next: Records = { ...structuredClone(siblings), R: record(before.resourceType, properties) };
+    capture.kickOffObservedCapture(
+      provider as never, 'R', NAME, before.resourceType, properties,
+      { afterOwnWrite: true }, undefined, undefined, { sent: [], inPlace: true }
+    );
+    const run = { retainedOldOnReplacement: new Set(replaced ? [replaced] : []), replacedOldMaySurvive: new Map() };
+    await capture.drainObservedCaptures(next, structuredClone(state), {}, run, { Resources: {} } as never);
+    return next;
+  }
+
+  it.each(Object.entries(WRITTEN))('%s', async (_name, { type, key, list, one, by }) => {
+    const [a, b] = list;
+    const start: Records = { S: by, R: record(type, { [key]: [a] }, { [key]: [a] }) };
+    const live = { [key]: [a, b, one] };
+    const kept = { ...start, S: { ...by, deletionPolicy: 'Retain' as const } };
+
+    const first = await run(kept, { [key]: [a, b] }, live, {});
+    expect(first['R']!.observedProperties).toEqual(live);
+    expect(await drift(first, live)).toEqual([]);
+    const fewer = { [key]: [a, one] };
+    const second = await run(first, { [key]: [a] }, fewer, {});
+    expect(await drift(second, fewer), 'the next deploy').toEqual([]);
+    // The deploy leaves the list alone.
+    const other = await run(kept, { [key]: [a], Description: 'x' }, { ...fewer, Description: 'x' }, {});
+    expect(await drift(other, { ...fewer, Description: 'x' })).toEqual([]);
+
+    const replacement = { S: { ...by, physicalId: `${by.physicalId}-new`, properties: {} } };
+    const replaced = await run(start, { [key]: [a, b] }, live, replacement, 'S');
+    expect(await drift(replaced, live), 'a replaced one whose old copy stays').toEqual([]);
+
+    // One the deploy deleted explains nothing.
+    const gone = await run(start, { [key]: [a, b] }, live, {});
+    expect(gone['R']!.observedProperties).toEqual({ [key]: [a, b] });
+  });
+
+  it.each(Object.entries(WRITTEN))('in a rollback that keeps it in AWS: %s', async (_name, { type, key, list, one, by }) => {
+    const [a, b] = list;
+    const live = { [key]: [a, one] };
+    const base = { type, before: { [key]: [a, b] }, after: { [key]: [a] }, earlier: { [key]: [a] }, live };
+    const state = await rollback({ ...base, dropped: { orphans: [{ logicalId: 'S', orphanedAt: 1, state: by }] } });
+    expect(state['R']!.observedProperties).toEqual(live);
+    expect(await drift(state, live)).toEqual([]);
+    expect(await drift(await rollback({ ...base, dropped: {} }), live)).toEqual([key]);
+  });
+});
+
+it('stores what a role the rollback created again holds', async () => {
+  const live = { ManagedPolicyArns: [aws('a'), aws('outside')] };
+  const list = { ManagedPolicyArns: [aws('a')] };
+  const state = await rollback({ type: 'AWS::IAM::Role', before: list, after: list, earlier: list, live, recreated: true });
+  expect(state['R']!.observedProperties).toEqual(live);
+});
+
+it('leaves a policy of the stack out of a role it does not list', async () => {
+  const list = [aws('a'), aws('b')];
+  const live = { ManagedPolicyArns: [...list, own('m')] };
+  const siblings = { S: managed(['another']) };
+  const state = await deploy({ type: 'AWS::IAM::Role', before: { ManagedPolicyArns: [aws('a')] }, after: { ManagedPolicyArns: list }, earlier: { ManagedPolicyArns: [aws('a')] }, live, siblings });
+  expect(state['R']!.observedProperties).toEqual({ ManagedPolicyArns: list });
 });

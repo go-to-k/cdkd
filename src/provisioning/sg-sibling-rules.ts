@@ -19,15 +19,17 @@ import {
   type WriterRecord,
 } from './iam-sibling-managed-policies.js';
 
-type SgDirection = 'ingress' | 'egress';
+export type SgDirection = 'ingress' | 'egress';
 type CfnSgRule = Record<string, unknown>;
 
-const RULE_TYPE: Readonly<Record<SgDirection, string>> = {
+export const SG_RULE_TYPE: Readonly<Record<SgDirection, string>> = {
   ingress: 'AWS::EC2::SecurityGroupIngress',
   egress: 'AWS::EC2::SecurityGroupEgress',
 };
 
-const LIST_KEY: Readonly<Record<SgDirection, 'SecurityGroupIngress' | 'SecurityGroupEgress'>> = {
+export const SG_LIST_KEY: Readonly<
+  Record<SgDirection, 'SecurityGroupIngress' | 'SecurityGroupEgress'>
+> = {
   ingress: 'SecurityGroupIngress',
   egress: 'SecurityGroupEgress',
 };
@@ -74,7 +76,7 @@ export function siblingOwnedSgRuleIdentities(
   const owned = new Set<string>();
   if (typeof groupId !== 'string' || groupId === '') return owned;
   for (const [lid, sibling] of Object.entries(context?.siblings ?? {})) {
-    if (sibling.resourceType !== RULE_TYPE[direction]) continue;
+    if (sibling.resourceType !== SG_RULE_TYPE[direction]) continue;
     if (skip?.(lid, sibling) === true) continue;
     const props = sibling.properties;
     if (!isPlainRecord(props) || props['GroupId'] !== groupId) continue;
@@ -82,7 +84,7 @@ export function siblingOwnedSgRuleIdentities(
     if (identity !== undefined) owned.add(identity);
   }
   if (owned.size === 0) return owned;
-  const inline = properties?.[LIST_KEY[direction]];
+  const inline = properties?.[SG_LIST_KEY[direction]];
   if (Array.isArray(inline)) {
     for (const entry of inline) {
       const identity = sgRuleOwnershipIdentity(entry, direction);
@@ -116,9 +118,9 @@ export function sgSiblingDecidedById(
 ): boolean {
   if (!isPlainRecord(self)) return false;
   const direction: SgDirection | undefined =
-    self.resourceType === RULE_TYPE.ingress
+    self.resourceType === SG_RULE_TYPE.ingress
       ? 'ingress'
-      : self.resourceType === RULE_TYPE.egress
+      : self.resourceType === SG_RULE_TYPE.egress
         ? 'egress'
         : undefined;
   const props = self.properties;
@@ -134,13 +136,13 @@ export function sgSiblingDecidedById(
   if (identity === undefined) return false;
   for (const [lid, other] of records) {
     if (lid === selfLogicalId || !isPlainRecord(other)) continue;
-    if (other.resourceType !== RULE_TYPE[direction]) continue;
+    if (other.resourceType !== SG_RULE_TYPE[direction]) continue;
     const otherProps = other.properties;
     if (!isPlainRecord(otherProps) || otherProps['GroupId'] !== groupId) continue;
     if (recordedRuleIdOf(other) === id) return false;
     if (sgRuleOwnershipIdentity(otherProps, direction) === identity) return false;
   }
-  const inline = groupProperties?.[LIST_KEY[direction]];
+  const inline = groupProperties?.[SG_LIST_KEY[direction]];
   if (
     Array.isArray(inline) &&
     inline.some((e) => sgRuleOwnershipIdentity(e, direction) === identity)
@@ -186,9 +188,9 @@ export function siblingRecordedSgRuleIds(
   for (const [, record] of records) {
     if (!isPlainRecord(record)) continue;
     const recordDirection: SgDirection | undefined =
-      record.resourceType === RULE_TYPE.ingress
+      record.resourceType === SG_RULE_TYPE.ingress
         ? 'ingress'
-        : record.resourceType === RULE_TYPE.egress
+        : record.resourceType === SG_RULE_TYPE.egress
           ? 'egress'
           : undefined;
     if (recordDirection === undefined) continue;
@@ -233,7 +235,7 @@ export function stripSiblingOwnedSgRules(
       context,
       skipSiblingsDecidedById(properties, context)
     );
-    const key = LIST_KEY[direction];
+    const key = SG_LIST_KEY[direction];
     const strip = (bag: Record<string, unknown>, drop: ReadonlySet<string>) => {
       const list = bag[key];
       if (!Array.isArray(list) || drop.size === 0) return bag;
@@ -254,9 +256,9 @@ function readableGroupIdOf(props: unknown): string | undefined {
 
 function ruleWriteOf(record: WriterRecord): [string, SgDirection, string] | undefined {
   const direction: SgDirection | undefined =
-    record.resourceType === RULE_TYPE.ingress
+    record.resourceType === SG_RULE_TYPE.ingress
       ? 'ingress'
-      : record.resourceType === RULE_TYPE.egress
+      : record.resourceType === SG_RULE_TYPE.egress
         ? 'egress'
         : undefined;
   const props = record.properties;
@@ -289,10 +291,13 @@ export function sgRulesSiblingsStoppedWriting(
   for (const record of Object.values(next)) {
     const w = ruleWriteOf(record);
     if (w !== undefined) stillWritten.add(key(w));
-    else if (record.resourceType === RULE_TYPE.ingress || record.resourceType === RULE_TYPE.egress)
+    else if (
+      record.resourceType === SG_RULE_TYPE.ingress ||
+      record.resourceType === SG_RULE_TYPE.egress
+    )
       unreadable.add(
         unreadableOn(
-          record.resourceType === RULE_TYPE.ingress ? 'ingress' : 'egress',
+          record.resourceType === SG_RULE_TYPE.ingress ? 'ingress' : 'egress',
           readableGroupIdOf(record.properties)
         )
       );
@@ -329,7 +334,7 @@ export function withoutStoppedSiblingSgRules(
   let out = bag;
   for (const direction of ['ingress', 'egress'] as const) {
     const drop = new Set(stopped[direction]);
-    const inline = properties?.[LIST_KEY[direction]];
+    const inline = properties?.[SG_LIST_KEY[direction]];
     if (Array.isArray(inline)) {
       for (const entry of inline) {
         const identity = sgRuleOwnershipIdentity(entry, direction);
@@ -337,7 +342,7 @@ export function withoutStoppedSiblingSgRules(
       }
     }
     if (drop.size === 0) continue;
-    const listKey = LIST_KEY[direction];
+    const listKey = SG_LIST_KEY[direction];
     const list = out[listKey];
     if (!Array.isArray(list)) continue;
     const kept = withoutSiblingOwnedSgRules(list as CfnSgRule[], drop, direction);
@@ -355,7 +360,7 @@ export function withoutLostUndeclaredSgRules(
   if (resourceType !== 'AWS::EC2::SecurityGroup') return baseline;
   let out = baseline;
   for (const direction of ['ingress', 'egress'] as const) {
-    const key = LIST_KEY[direction];
+    const key = SG_LIST_KEY[direction];
     const list = out[key];
     if (!Array.isArray(list)) continue;
     const keep = new Set<string>();

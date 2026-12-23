@@ -17,6 +17,7 @@ import type { OtherStackMembers } from '../other-stack-members.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
+import { listedAsKept, withKeptSiblings } from '../outside-members.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { baselineHoldingExpected } from '../expected-baseline.js';
 import { keptUndeclaredKeys, unsentKeys } from '../unsent-baseline.js';
@@ -181,7 +182,7 @@ export async function withRefreshedObservedBaseline(
       record.provisionedBy !== undefined &&
       refresh.routedTo !== record.provisionedBy,
     provider,
-    readContext,
+    readContext: withKeptSiblings(readContext, listedAsKept(refresh.otherStacks?.droppedRecords())),
     settle,
     logger: refresh.logger,
   });

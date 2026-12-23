@@ -116,7 +116,10 @@ groups or security group rules sends only its own changes, so a member added
 outside cdkd is still attached afterwards. Such a member stays out of the
 snapshot, whatever was sent: drift reports it, and `--revert` removes it. A
 member that your template, the earlier snapshot or another resource accounts for
-is not reported. A member a newer cdkd starts to read inside a block you declare
+is not reported, and neither is one in a list that holds a masked or unresolved
+name, which takes what AWS holds. The `Roles`, `Users` and `Groups` your
+template sets on a managed policy work the same way. IAM names and policy ARNs
+are compared ignoring case, as AWS does. A member a newer cdkd starts to read inside a block you declare
 looks the same as one added by hand, so it stays reported until `--accept` or
 `cdkd state refresh-observed`.
 

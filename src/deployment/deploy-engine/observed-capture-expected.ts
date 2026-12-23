@@ -5,6 +5,7 @@ import type { ResourceProvider } from '../../types/resource.js';
 import { type SettleBaseline, baselineHoldingExpected } from '../expected-baseline.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
+import { withKeptSiblings } from '../outside-members.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
@@ -20,7 +21,8 @@ export async function installExpectedBaseline(
   read: Record<string, unknown>,
   stateResources: Record<string, ResourceState>,
   prior?: ResourceState,
-  settle?: SettleBaseline
+  settle?: SettleBaseline,
+  keptInAws: readonly ResourceState[] = []
 ): Promise<void> {
   let provider: ResourceProvider | undefined;
   try {
@@ -52,7 +54,7 @@ export async function installExpectedBaseline(
     read,
     settle,
     provider,
-    readContext,
+    readContext: withKeptSiblings(readContext, keptInAws),
     ...(prior !== undefined && {
       against: 'template' as const,
       keys: keysReadDifferently(

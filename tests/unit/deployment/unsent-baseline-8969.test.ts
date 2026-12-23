@@ -387,6 +387,13 @@ const CLEAN: Record<string, Clean> = {
       step(3, { Tags: [ECS_TAG, ASG_TAG] }, {}, { Tags: [ASG_TAG] }),
     ],
   },
+  "a service's tag as the read changes from a map to a list": {
+    type: 'AWS::S3::Bucket',
+    steps: [
+      step(1, { Tags: { a: '1' } }, {}, { Tags: [{ Key: 'a', Value: '1' }] }),
+      step(2, { Tags: [{ Key: 'a', Value: '1' }, { Key: 'aws:x', Value: 'y' }] }, {}, { Tags: [{ Key: 'a', Value: '1' }] }),
+    ],
+  },
   'an attribute a load balancer starts to return': {
     type: 'AWS::ElasticLoadBalancingV2::LoadBalancer',
     steps: [
