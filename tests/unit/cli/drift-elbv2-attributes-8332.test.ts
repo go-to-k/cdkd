@@ -100,7 +100,7 @@ async function revert(resource: ResourceState, aws: Bag) {
   expect(tally.totalSucceeded).toBe(1);
   expect(update).toHaveBeenCalledTimes(1);
   const [, , , desired, previous] = update.mock.calls[0]!;
-  return { desired, previous };
+  return { desired, previous, reverted: tally.reverted[0]! };
 }
 
 describe.each([
@@ -133,7 +133,12 @@ describe.each([
     expect((await compare({ ...resource, observedProperties: properties }, live)).kind).toBe(
       'drifted'
     );
-    expect((await compare({ ...resource, provisionedBy: 'sdk' }, live)).kind).toBe('drifted');
+    expect((await compare({ ...resource, provisionedBy: 'sdk' }, live)).kind).toBe('clean');
+    expect((await compare({ ...resource, provisionedBy: 'sdk' }, aws)).kind).toBe('drifted');
+    expect(
+      (await compare({ ...resource, provisionedBy: 'sdk', observedProperties: properties }, live))
+        .kind
+    ).toBe('drifted');
   });
 
   it.each([true, false])(
@@ -242,4 +247,20 @@ describe('Cloud Control listener forwarding defaults (#8332)', () => {
   ])('keeps non-default forwarding drift %#', async (forward) => {
     expect((await compare(resource, read(forward))).kind).toBe('drifted');
   });
+});
+
+it('the check after a revert takes the ARN AWS returns for the key id it sent (#8994)', async () => {
+  const kms = (id: string) => `arn:aws:kms:us-east-1:000000000000:key/${id}`;
+  const { reverted } = await revert(
+    {
+      resourceType: 'AWS::CodeBuild::Project',
+      physicalId: 'p',
+      provisionedBy: 'sdk',
+      properties: { EncryptionKey: '1234' },
+      attributes: { Arn: 'arn:aws:codebuild:us-east-1:000000000000:project/p' },
+    },
+    { EncryptionKey: kms('9999') }
+  );
+  expect(reverted.differsFromSent?.({ EncryptionKey: kms('1234') })).toEqual([]);
+  expect(reverted.differsFromSent?.({ EncryptionKey: kms('9999') })).toEqual(['EncryptionKey']);
 });

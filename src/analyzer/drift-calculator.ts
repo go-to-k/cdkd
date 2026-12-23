@@ -16,6 +16,7 @@ import {
   type ScalarNode,
 } from './drift-scalar-text.js';
 import type { ScalarTypeTree } from '../provisioning/schema-scalar-coerce.js';
+import { alignAwsSpellings, withoutFilledOnRead } from './drift-aws-spellings.js';
 import { alignRespelledDocuments } from './drift-respelled-documents.js';
 import { canonicalPolicyDocument, isPolicyDocument } from './drift-unordered-policy-normalize.js';
 import {
@@ -52,10 +53,16 @@ export function calculateResourceDrift(
     resourceType?: string;
     declaredProperties?: Record<string, unknown>;
     sentScalarTypes?: ScalarTypeTree | undefined;
+    /** ARNs of the resource itself: they name the account and Region a bare name means. */
+    ownArns?: readonly string[];
   }
 ): PropertyDrift[] {
   const drifts: PropertyDrift[] = [];
-  const ignore = options?.ignorePaths ?? [];
+  const ignorePaths = options?.ignorePaths ?? [];
+  const ignore = [
+    ...ignorePaths,
+    ...unreadContainers(options?.resourceType, stateProperties, awsProperties, ignorePaths),
+  ];
   const union = options?.unionWalkObjects ?? false;
   const schemaUnordered =
     options?.resourceType === undefined ? [] : registryDriftUnorderedPaths(options.resourceType);
@@ -68,15 +75,21 @@ export function calculateResourceDrift(
   // Must run before the sorts below, so both sides of an unordered list sort on the same members.
   if (options?.resourceType !== undefined) {
     stateProperties = alignRespelledDocuments(options.resourceType, stateProperties, awsProperties);
+    awsProperties = alignAwsSpellings(
+      options.resourceType,
+      stateProperties,
+      awsProperties,
+      options.ownArns
+    );
     stateProperties = stripArrayElementMembers(
       stateProperties,
       options.resourceType,
       options.declaredProperties
     );
-    awsProperties = stripArrayElementMembers(
-      awsProperties,
+    awsProperties = withoutFilledOnRead(
       options.resourceType,
-      options.declaredProperties
+      stateProperties,
+      stripArrayElementMembers(awsProperties, options.resourceType, options.declaredProperties)
     );
   }
   stateProperties = canonicalizeUnorderedArraysAtPaths(
@@ -202,6 +215,31 @@ function diffAt(
       ? { path, keys: pathKeys, stateValue, awsValue }
       : { path, stateValue, awsValue }
   );
+}
+
+/**
+ * Containers a read omits when it can read none of their members. Elsewhere an omitted container
+ * was removed in AWS, such as a deleted `LoginProfile`.
+ */
+const OMITTED_WHEN_UNREADABLE: Readonly<Record<string, readonly string[]>> = {
+  'AWS::Lambda::Function': ['Code'],
+};
+
+function unreadContainers(
+  resourceType: string | undefined,
+  state: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  ignorePaths: readonly string[]
+): string[] {
+  return (OMITTED_WHEN_UNREADABLE[resourceType ?? ''] ?? []).filter((key) => {
+    const sent = state[key];
+    if (aws[key] !== undefined || !isPlainObject(sent) || Array.isArray(sent)) return false;
+    const members = definedKeys(sent);
+    return (
+      members.length > 0 &&
+      members.every((member) => isIgnoredPath(`${key}.${member}`, ignorePaths))
+    );
+  });
 }
 
 /**

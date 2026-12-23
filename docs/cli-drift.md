@@ -157,7 +157,38 @@ also write `Version: 2008-10-17` into a document that omits `Version`, which is
 what the omission means, so drift does not report that either. A live
 `2012-10-17` against a template without `Version` is reported. EFS adds the file
 system's own ARN as `Resource` to a statement without one, and drift does not
-report that. You can record a snapshot without redeploying:
+report that.
+
+For the types cdkd has measured, a value AWS only writes differently is not
+drift either, with or without a snapshot:
+
+- a member AWS fills in on a list element with its default, such as
+  `BucketKeyEnabled: false` on a bucket encryption rule or `Essential: true` on
+  an ECS container
+- a list AWS returns in its own order, such as the scopes of a Cognito app
+  client or the headers of a CloudFront cache policy
+- a value in another letter case, such as an SES event type
+- a member you set to an empty list or object that the read leaves out, such as
+  `DeadLetterConfig: {}` on a Lambda function
+- the attributes AWS adds to a Cognito user pool's `Schema`
+- a name where AWS returns the ARN, or the reverse, when both are the same
+  resource in the same account and Region: the cluster and task definition of an
+  ECS service, the function of a Lambda alias or function URL, the encryption
+  key of a CodeBuild project and the target of a KMS alias
+
+An ARN in another account or Region is reported, and so is a filled-in member
+that no longer holds the default. Without a snapshot, the attribute lists of a
+load balancer, listener and target group compare only the keys you set.
+
+Two more are reported because the read cannot show whether the value is yours.
+`cdkd state refresh-observed` clears them; an ordinary deploy does not:
+
+- an ECS service whose template names a task definition family without a
+  revision (naming the revision also clears it)
+- a KMS alias whose template names a multi-Region key by ARN: every Region's
+  replica has the same key id
+
+You can record a snapshot without redeploying:
 
 ```bash
 cdkd state refresh-observed MyStack

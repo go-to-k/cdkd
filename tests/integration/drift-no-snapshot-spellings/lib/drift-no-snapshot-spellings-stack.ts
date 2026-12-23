@@ -1,0 +1,282 @@
+import * as cdk from 'aws-cdk-lib';
+import * as backup from 'aws-cdk-lib/aws-backup';
+import * as batch from 'aws-cdk-lib/aws-batch';
+import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
+import * as codebuild from 'aws-cdk-lib/aws-codebuild';
+import * as cognito from 'aws-cdk-lib/aws-cognito';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as ecs from 'aws-cdk-lib/aws-ecs';
+import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as kms from 'aws-cdk-lib/aws-kms';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as scheduler from 'aws-cdk-lib/aws-scheduler';
+import * as ses from 'aws-cdk-lib/aws-ses';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
+import type { Construct } from 'constructs';
+
+const NAME = 'CdkdDriftNoSnapshotSpellings';
+
+/** Every value here is one AWS returns in another spelling, order or with members filled in. */
+export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+
+    const key = new kms.Key(this, 'Key', {
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      pendingWindow: cdk.Duration.days(7),
+    });
+    new kms.CfnAlias(this, 'KeyAlias', { aliasName: `alias/${NAME}`, targetKeyId: key.keyArn });
+    new kms.Key(this, 'OtherKey', {
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      pendingWindow: cdk.Duration.days(7),
+    });
+
+    const role = new iam.Role(this, 'Role', {
+      assumedBy: new iam.CompositePrincipal(
+        new iam.ServicePrincipal('codebuild.amazonaws.com'),
+        new iam.ServicePrincipal('lambda.amazonaws.com'),
+        new iam.ServicePrincipal('scheduler.amazonaws.com')
+      ),
+    });
+
+    const project = {
+      serviceRole: role.roleArn,
+      artifacts: { type: 'NO_ARTIFACTS' },
+      source: { type: 'NO_SOURCE', buildSpec: 'version: 0.2\nphases: {build: {commands: [echo]}}\n' },
+      environment: {
+        type: 'LINUX_CONTAINER',
+        computeType: 'BUILD_GENERAL1_SMALL',
+        image: 'aws/codebuild/standard:7.0',
+      },
+    };
+    new codebuild.CfnProject(this, 'Build', { ...project, encryptionKey: key.keyId });
+    new codebuild.CfnProject(this, 'AliasBuild', { ...project, encryptionKey: 'alias/aws/s3' });
+
+    const password = new secretsmanager.CfnSecret(this, 'Password', {
+      generateSecretString: { passwordLength: 32, requireEachIncludedType: true },
+    });
+
+    new s3.CfnBucket(this, 'Bucket', {
+      bucketEncryption: {
+        serverSideEncryptionConfiguration: [
+          { serverSideEncryptionByDefault: { sseAlgorithm: 'aws:kms', kmsMasterKeyId: key.keyArn } },
+        ],
+      },
+    });
+
+    new iam.CfnUser(this, 'User', {
+      loginProfile: { password: `{{resolve:secretsmanager:${password.ref}}}` },
+    });
+
+    this.addCompute(role);
+    this.addCognito();
+    this.addPolicies();
+  }
+
+  private addCompute(role: iam.Role): void {
+    const code = { zipFile: 'def h(e, c): return 1' };
+    const runtime = { runtime: 'python3.13', handler: 'index.h', role: role.roleArn };
+    const fn = new lambda.CfnFunction(this, 'Fn', { ...runtime, code, deadLetterConfig: {} });
+    const version = new lambda.CfnVersion(this, 'FnVersion', { functionName: fn.ref });
+    new lambda.CfnAlias(this, 'FnAlias', {
+      functionName: fn.ref,
+      functionVersion: version.attrVersion,
+      name: 'live',
+    });
+    new lambda.CfnUrl(this, 'FnUrl', { targetFunctionArn: fn.ref, authType: 'AWS_IAM' });
+
+    const queue = new sqs.Queue(this, 'Queue');
+    new scheduler.CfnSchedule(this, 'Schedule', {
+      flexibleTimeWindow: { mode: 'OFF' },
+      scheduleExpression: 'rate(1 day)',
+      state: 'DISABLED',
+      target: { arn: queue.queueArn, roleArn: role.roleArn, sqsParameters: {} },
+    });
+
+    const vpc = new ec2.Vpc(this, 'Vpc', {
+      maxAzs: 2,
+      natGateways: 0,
+      subnetConfiguration: [{ name: 'public', subnetType: ec2.SubnetType.PUBLIC }],
+    });
+    const group = new ec2.SecurityGroup(this, 'Group', { vpc });
+    const subnets = vpc.publicSubnets.map((s) => s.subnetId);
+
+    const cluster = new ecs.CfnCluster(this, 'Cluster');
+    const image = 'public.ecr.aws/nginx/nginx:latest';
+    const fargate = new ecs.CfnTaskDefinition(this, 'FargateTask', {
+      family: `${NAME}-fargate`,
+      cpu: '256',
+      memory: '512',
+      networkMode: 'awsvpc',
+      requiresCompatibilities: ['FARGATE'],
+      containerDefinitions: [{ name: 'web', image, portMappings: [{ containerPort: 80 }] }],
+    });
+    new ecs.CfnTaskDefinition(this, 'BridgeTask', {
+      family: `${NAME}-bridge`,
+      networkMode: 'bridge',
+      containerDefinitions: [
+        {
+          name: 'web',
+          image,
+          memory: 128,
+          portMappings: [{ containerPort: 80 }, { containerPort: 81, hostPort: 8081 }],
+          environment: [],
+          mountPoints: [],
+          dependsOn: [],
+          command: [],
+          entryPoint: [],
+          dockerLabels: {},
+        },
+      ],
+    });
+    new ecs.CfnService(this, 'Service', {
+      cluster: cluster.ref,
+      // `family:revision`, which AWS returns as an ARN.
+      taskDefinition: cdk.Fn.select(1, cdk.Fn.split('/', fargate.ref)),
+      desiredCount: 0,
+      launchType: 'FARGATE',
+      networkConfiguration: {
+        awsvpcConfiguration: {
+          subnets,
+          securityGroups: [group.securityGroupId],
+          assignPublicIp: 'ENABLED',
+        },
+      },
+    });
+
+    new elbv2.CfnLoadBalancer(this, 'Alb', {
+      scheme: 'internal',
+      subnets,
+      securityGroups: [group.securityGroupId],
+      loadBalancerAttributes: [{ key: 'idle_timeout.timeout_seconds', value: '30' }],
+    });
+    new elbv2.CfnTargetGroup(this, 'TargetGroup', {
+      vpcId: vpc.vpcId,
+      port: 80,
+      protocol: 'HTTP',
+      targetType: 'ip',
+      targetGroupAttributes: [{ key: 'deregistration_delay.timeout_seconds', value: '5' }],
+    });
+
+    new batch.CfnComputeEnvironment(this, 'BatchEnv', {
+      type: 'managed',
+      state: 'enabled',
+      computeResources: {
+        type: 'fargate',
+        maxvCpus: 1,
+        subnets,
+        securityGroupIds: [group.securityGroupId],
+      },
+    });
+  }
+
+  private addCognito(): void {
+    const pool = new cognito.UserPool(this, 'Pool', {
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      standardAttributes: { email: { required: true, mutable: true } },
+      customAttributes: {
+        plan: new cognito.StringAttribute({ minLen: 1, maxLen: 5, mutable: true }),
+        age: new cognito.NumberAttribute(),
+      },
+    });
+    const server = new cognito.CfnUserPoolResourceServer(this, 'ResourceServer', {
+      userPoolId: pool.userPoolId,
+      identifier: 'rs',
+      name: 'rs',
+      scopes: ['w', 'm', 'a'].map((name) => ({ scopeName: name, scopeDescription: name })),
+    });
+    const client = new cognito.CfnUserPoolClient(this, 'PoolClient', {
+      userPoolId: pool.userPoolId,
+      allowedOAuthFlowsUserPoolClient: true,
+      allowedOAuthFlows: ['implicit', 'code'],
+      allowedOAuthScopes: ['rs/w', 'profile', 'openid', 'email', 'rs/a'],
+      callbackUrLs: ['https://z.example.com', 'https://a.example.com', 'https://m.example.com'],
+      logoutUrLs: ['https://z.example.com', 'https://a.example.com', 'https://m.example.com'],
+      supportedIdentityProviders: ['COGNITO'],
+      explicitAuthFlows: [
+        'ALLOW_USER_SRP_AUTH',
+        'ALLOW_CUSTOM_AUTH',
+        'ALLOW_REFRESH_TOKEN_AUTH',
+      ],
+      readAttributes: ['profile', 'email', 'address'],
+      writeAttributes: ['profile', 'email', 'birthdate'],
+    });
+    client.addDependency(server);
+  }
+
+  private addPolicies(): void {
+    const names = ['session', 'lang', 'ab'];
+    const headers = ['X-Zeta', 'X-Alpha', 'Accept', 'Origin'];
+    const lists = {
+      cookiesConfig: { cookieBehavior: 'whitelist', cookies: names },
+      headersConfig: { headerBehavior: 'whitelist', headers },
+      queryStringsConfig: { queryStringBehavior: 'whitelist', queryStrings: names },
+    };
+    new cloudfront.CfnCachePolicy(this, 'CachePolicy', {
+      cachePolicyConfig: {
+        name: NAME,
+        defaultTtl: 1,
+        maxTtl: 9,
+        minTtl: 0,
+        parametersInCacheKeyAndForwardedToOrigin: {
+          enableAcceptEncodingGzip: false,
+          enableAcceptEncodingBrotli: false,
+          ...lists,
+        },
+      },
+    });
+    new cloudfront.CfnOriginRequestPolicy(this, 'OriginRequestPolicy', {
+      originRequestPolicyConfig: { name: NAME, ...lists },
+    });
+
+    const topic = new sns.Topic(this, 'Topic');
+    const configurationSet = new ses.CfnConfigurationSet(this, 'ConfigurationSet', { name: NAME });
+    new ses.CfnConfigurationSetEventDestination(this, 'EventDestination', {
+      configurationSetName: configurationSet.ref,
+      eventDestination: {
+        name: 'events',
+        enabled: true,
+        matchingEventTypes: ['send', 'renderingFailure', 'bounce', 'deliveryDelay'],
+        snsDestination: { topicArn: topic.topicArn },
+      },
+    });
+
+    new ssm.CfnPatchBaseline(this, 'PatchBaseline', {
+      name: NAME,
+      operatingSystem: 'AMAZON_LINUX_2023',
+      approvalRules: {
+        patchRules: [
+          {
+            approveAfterDays: 7,
+            patchFilterGroup: {
+              patchFilters: [{ key: 'SEVERITY', values: ['Important', 'Critical'] }],
+            },
+          },
+        ],
+      },
+    });
+
+    const vault = new backup.CfnBackupVault(this, 'Vault', { backupVaultName: NAME });
+    new backup.CfnBackupPlan(this, 'BackupPlan', {
+      backupPlan: {
+        backupPlanName: NAME,
+        backupPlanRule: [
+          { ruleName: 'defaults', targetBackupVault: vault.ref },
+          {
+            ruleName: 'daily',
+            targetBackupVault: vault.ref,
+            scheduleExpression: 'cron(0 6 * * ? *)',
+            startWindowMinutes: 60,
+            completionWindowMinutes: 120,
+            lifecycle: { deleteAfterDays: 7 },
+          },
+        ],
+      },
+    });
+  }
+}

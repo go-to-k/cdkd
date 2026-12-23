@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-drift-no-snapshot-spellings",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd drift without a snapshot: values AWS only spells or fills differently read as no drift on 20 types, a real change still drifts and reverts (#8993, #8994)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

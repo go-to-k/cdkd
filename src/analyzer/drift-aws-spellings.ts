@@ -1,0 +1,360 @@
+/**
+ * AWS returns some values in another spelling than the one it was sent. Rewrites only the AWS side,
+ * and only where it names the very value the baseline holds.
+ */
+import { hasPlainPrototype } from '../utils/own-keys.js';
+import { sameScalarText } from './drift-scalar-text.js';
+
+/**
+ * Enum members AWS returns in its own letter case. Add a row only from a measurement; a trailing
+ * `*` covers the elements of a list.
+ */
+export const ENUM_CASE_PATHS: Readonly<Record<string, readonly (readonly string[])[]>> = {
+  'AWS::Batch::ComputeEnvironment': [['Type'], ['State'], ['ComputeResources', 'Type']],
+  'AWS::SES::ConfigurationSetEventDestination': [['EventDestination', 'MatchingEventTypes', '*']],
+};
+
+const EMPTY_CONTAINER_MEMBERS: readonly (readonly string[])[] = [
+  ['Command'],
+  ['CredentialSpecs'],
+  ['DependsOn'],
+  ['DnsSearchDomains'],
+  ['DnsServers'],
+  ['DockerLabels'],
+  ['DockerSecurityOptions'],
+  ['EntryPoint'],
+  ['Environment'],
+  ['EnvironmentFiles'],
+  ['ExtraHosts'],
+  ['FirelensConfiguration', 'Options'],
+  ['Links'],
+  ['LinuxParameters'],
+  ['LinuxParameters', 'Capabilities'],
+  ['LinuxParameters', 'Capabilities', 'Add'],
+  ['LinuxParameters', 'Capabilities', 'Drop'],
+  ['LinuxParameters', 'Devices'],
+  ['LinuxParameters', 'Tmpfs'],
+  ['LogConfiguration', 'Options'],
+  ['LogConfiguration', 'SecretOptions'],
+  ['MountPoints'],
+  ['PortMappings'],
+  ['ResourceRequirements'],
+  ['Secrets'],
+  ['SystemControls'],
+  ['Ulimits'],
+  ['VolumesFrom'],
+];
+
+/**
+ * Members a read leaves out when they were sent as `{}` or `[]`. Add a row only from a measurement
+ * or from the provider's own read; `*` is each element of a list.
+ */
+export const EMPTY_OMITTED_PATHS: Readonly<Record<string, readonly (readonly string[])[]>> = {
+  'AWS::ECS::TaskDefinition': EMPTY_CONTAINER_MEMBERS.map((path) => [
+    'ContainerDefinitions',
+    '*',
+    ...path,
+  ]),
+  'AWS::Lambda::Function': [['DeadLetterConfig']],
+  'AWS::Scheduler::Schedule': [['Target', 'SqsParameters']],
+};
+
+/**
+ * Properties that name another resource, where AWS reads back the ARN for a name or the name for an
+ * ARN, with what precedes the name in the ARN's resource part. Add a row only from a measurement:
+ * in free-form data a name and an ARN are two values.
+ */
+export const RESOURCE_NAME_KEYS: Readonly<
+  Record<string, Readonly<Record<string, readonly string[]>>>
+> = {
+  'AWS::CodeBuild::Project': { EncryptionKey: ['key/', ''] },
+  'AWS::ECS::Service': { Cluster: ['cluster/'], TaskDefinition: ['task-definition/'] },
+  'AWS::KMS::Alias': { TargetKeyId: ['key/'] },
+  'AWS::Lambda::Alias': { FunctionName: ['function:'] },
+  'AWS::Lambda::Url': { TargetFunctionArn: ['function:'] },
+};
+
+/** AWS accepts only a same-account, same-Region ARN for these types' names. */
+const LOCAL_ONLY_TYPES: ReadonlySet<string> = new Set(['AWS::KMS::Alias']);
+
+/**
+ * List-element members AWS fills in whose loss is a change, so a baseline that holds one keeps it
+ * compared. Add a row only from a measurement.
+ */
+export const FILLED_ON_READ: Readonly<
+  Record<string, readonly { readonly path: readonly string[]; readonly value: unknown }[]>
+> = {
+  'AWS::S3::Bucket': [
+    {
+      path: [
+        'BucketEncryption',
+        'ServerSideEncryptionConfiguration',
+        '*',
+        'BlockedEncryptionTypes',
+      ],
+      value: { EncryptionType: ['SSE-C'] },
+    },
+  ],
+};
+
+const USER_POOL = 'AWS::Cognito::UserPool';
+
+export function alignAwsSpellings(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  ownArns: readonly string[] = []
+): Record<string, unknown> {
+  let out = aws;
+  for (const [key, prefixes] of Object.entries(RESOURCE_NAME_KEYS[resourceType] ?? {})) {
+    const sent = baseline[key];
+    const read = out[key];
+    if (typeof sent !== 'string' || typeof read !== 'string') continue;
+    const own = LOCAL_ONLY_TYPES.has(resourceType) ? undefined : ownArns;
+    if (sameResource(sent, read, prefixes, own)) out = { ...out, [key]: sent };
+  }
+  for (const path of ENUM_CASE_PATHS[resourceType] ?? []) {
+    out = alignEnumCase(baseline, out, path) as Record<string, unknown>;
+  }
+  for (const path of EMPTY_OMITTED_PATHS[resourceType] ?? []) {
+    out = withOmittedEmpty(baseline, out, path) as Record<string, unknown>;
+  }
+  return resourceType === USER_POOL ? alignUserPoolSchema(baseline, out) : out;
+}
+
+/**
+ * Drops a filled-in member only from an element that is otherwise the baseline's own: beside a real
+ * change it stays, so `--accept` records it. Run it after both sides lost their other defaults.
+ */
+export function withoutFilledOnRead(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Record<string, unknown> {
+  let out = aws;
+  for (const { path, value } of FILLED_ON_READ[resourceType] ?? []) {
+    out = withoutFilled(baseline, out, path, value) as Record<string, unknown>;
+  }
+  return out;
+}
+
+interface ArnParts {
+  readonly partition: string;
+  readonly region: string;
+  readonly account: string;
+  readonly resource: string;
+}
+
+function parseArn(value: string): ArnParts | undefined {
+  const parts = value.split(':');
+  if (parts.length < 6 || parts[0] !== 'arn') return undefined;
+  return {
+    partition: parts[1]!,
+    region: parts[3]!,
+    account: parts[4]!,
+    resource: parts.slice(5).join(':'),
+  };
+}
+
+function arnNames(arn: ArnParts, name: string, prefixes: readonly string[]): boolean {
+  return name !== '' && prefixes.some((prefix) => arn.resource === `${prefix}${name}`);
+}
+
+/**
+ * A bare name means the resource's own account and Region, so an ARN from anywhere else is another
+ * resource even when its name matches. `ownArns` undefined: no other ARN is possible.
+ */
+function sameResource(
+  sent: string,
+  read: string,
+  prefixes: readonly string[],
+  ownArns: readonly string[] | undefined
+): boolean {
+  const sentArn = parseArn(sent);
+  const readArn = parseArn(read);
+  const arn = sentArn ?? readArn;
+  if (arn === undefined || (sentArn !== undefined && readArn !== undefined)) return false;
+  // Every Region's replica of a multi-Region key has the same id.
+  if (ownArns === undefined && arn.resource.startsWith('key/mrk-')) return false;
+  if (!arnNames(arn, sentArn === undefined ? sent : read, prefixes)) return false;
+  return (
+    ownArns === undefined ||
+    ownArns.some((value) => {
+      const own = parseArn(value);
+      return (
+        own !== undefined &&
+        own.account !== '' &&
+        own.partition === arn.partition &&
+        own.account === arn.account &&
+        own.region === arn.region
+      );
+    })
+  );
+}
+
+/** The one baseline spelling of `item`, unless either list already holds the match on its own. */
+function matchingSpelling(
+  baseline: readonly unknown[],
+  aws: readonly unknown[],
+  item: string,
+  same: (sent: string) => boolean
+): string | undefined {
+  if (baseline.includes(item)) return undefined;
+  const matches = baseline.filter(
+    (sent): sent is string => typeof sent === 'string' && !aws.includes(sent) && same(sent)
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function foldEnum(value: string): string {
+  return value.replace(/[_-]/g, '').toUpperCase();
+}
+
+function alignEnumCase(baseline: unknown, aws: unknown, path: readonly string[]): unknown {
+  const [segment, ...rest] = path;
+  if (segment === undefined) {
+    return typeof baseline === 'string' &&
+      typeof aws === 'string' &&
+      foldEnum(baseline) === foldEnum(aws)
+      ? baseline
+      : aws;
+  }
+  if (segment === '*') {
+    if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
+    return mapChanged(aws, (item) =>
+      typeof item === 'string'
+        ? (matchingSpelling(baseline, aws, item, (sent) => foldEnum(sent) === foldEnum(item)) ??
+          item)
+        : item
+    );
+  }
+  if (!isPlainObject(baseline) || !isPlainObject(aws)) return aws;
+  if (!holds(baseline, segment) || !holds(aws, segment)) return aws;
+  const next = alignEnumCase(baseline[segment], aws[segment], rest);
+  return next === aws[segment] ? aws : { ...aws, [segment]: next };
+}
+
+function withOmittedEmpty(baseline: unknown, aws: unknown, path: readonly string[]): unknown {
+  const [segment, ...rest] = path;
+  if (segment === undefined) return aws;
+  if (segment === '*') {
+    if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
+    return mapChanged(aws, (item, i) => withOmittedEmpty(baseline[i], item, rest));
+  }
+  if (!isPlainObject(baseline) || !isPlainObject(aws) || !holds(baseline, segment)) return aws;
+  if (rest.length > 0) {
+    if (!holds(aws, segment)) return aws;
+    const next = withOmittedEmpty(baseline[segment], aws[segment], rest);
+    return next === aws[segment] ? aws : { ...aws, [segment]: next };
+  }
+  return isEmptyContainer(baseline[segment]) && !holds(aws, segment)
+    ? { ...aws, [segment]: baseline[segment] }
+    : aws;
+}
+
+function withoutFilled(
+  baseline: unknown,
+  aws: unknown,
+  path: readonly string[],
+  value: unknown
+): unknown {
+  const [segment, ...rest] = path;
+  if (segment === undefined) return aws;
+  if (segment === '*') {
+    if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
+    return mapChanged(aws, (item, i) => withoutFilled(baseline[i], item, rest, value));
+  }
+  if (!isPlainObject(baseline) || !isPlainObject(aws) || !holds(aws, segment)) return aws;
+  if (rest.length > 0) {
+    const next = withoutFilled(baseline[segment], aws[segment], rest, value);
+    return next === aws[segment] ? aws : { ...aws, [segment]: next };
+  }
+  if (holds(baseline, segment) || JSON.stringify(aws[segment]) !== JSON.stringify(value)) {
+    return aws;
+  }
+  const { [segment]: _filled, ...others } = aws;
+  return coversDeclared(baseline, others) && coversDeclared(others, baseline) ? others : aws;
+}
+
+/** Also an object holding only empty containers: a read drops that whole. */
+function isEmptyContainer(value: unknown): boolean {
+  return Array.isArray(value)
+    ? value.length === 0
+    : isPlainObject(value) && Object.values(value).every(isEmptyContainer);
+}
+
+/**
+ * A pool returns every standard attribute, not only the declared ones, and prefixes a custom one.
+ * AWS lets nobody change or remove an attribute, so only one added outside cdkd can differ.
+ */
+function alignUserPoolSchema(
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Record<string, unknown> {
+  const sent = baseline['Schema'];
+  const read = aws['Schema'];
+  if (!Array.isArray(sent) || !Array.isArray(read)) return aws;
+  if (!read.every(isPlainObject) || !sent.every(isPlainObject)) return aws;
+  // Only a read holds `sub`: such a baseline already uses AWS's spelling.
+  if (sent.some((a) => a['Name'] === 'sub')) return aws;
+  const unmatched = new Set(read);
+  const aligned: unknown[] = [];
+  for (const attribute of sent) {
+    const name = attribute['Name'];
+    const prefix = attribute['DeveloperOnlyAttribute'] === true ? 'dev:custom:' : 'custom:';
+    const live =
+      read.find((a) => a['Name'] === name) ??
+      read.find((a) => typeof name === 'string' && a['Name'] === `${prefix}${name}`);
+    if (live === undefined || !unmatched.delete(live)) return aws;
+    aligned.push(
+      coversDeclared({ ...ATTRIBUTE_DEFAULTS, ...attribute, Name: live['Name'] }, live)
+        ? attribute
+        : live
+    );
+  }
+  for (const attribute of unmatched) {
+    if (!isUntouchedStandardAttribute(attribute)) aligned.push(attribute);
+  }
+  return { ...aws, Schema: aligned };
+}
+
+const ATTRIBUTE_DEFAULTS = { Required: false, Mutable: true };
+
+function isUntouchedStandardAttribute(attribute: Record<string, unknown>): boolean {
+  const name = attribute['Name'];
+  if (name === 'sub') return true;
+  return (
+    typeof name === 'string' &&
+    !name.includes(':') &&
+    attribute['Required'] !== true &&
+    attribute['Mutable'] !== false
+  );
+}
+
+function coversDeclared(sent: unknown, read: unknown): boolean {
+  if (isPlainObject(sent)) {
+    return Object.entries(sent).every(
+      ([key, value]) =>
+        value === undefined || (isPlainObject(read) && coversDeclared(value, read[key]))
+    );
+  }
+  return sent === read || sameScalarText(sent, read);
+}
+
+function mapChanged(
+  list: readonly unknown[],
+  map: (item: unknown, index: number) => unknown
+): readonly unknown[] {
+  const next = list.map(map);
+  return next.some((item, i) => item !== list[i]) ? next : list;
+}
+
+function holds(value: Record<string, unknown>, key: string): boolean {
+  return Object.hasOwn(value, key) && value[key] !== undefined && value[key] !== null;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === 'object' && value !== null && !Array.isArray(value) && hasPlainPrototype(value)
+  );
+}

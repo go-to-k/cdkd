@@ -63,6 +63,7 @@ import {
   keepRecordedAttributesOverMask,
   sameRecordedJson,
 } from './revert-payload.js';
+import { ownArnsOf } from './compare-changes.js';
 import type { ApplyRevertUpdateArgs } from './revert-outcome.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import { sentDiffPaths } from './revert-verify.js';
@@ -438,7 +439,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           outcome.resourceType,
           stateResource.properties ?? {},
           sentScalarTypes,
-          stateResource.physicalId
+          stateResource.physicalId,
+          ownArnsOf(stateResource)
         ),
         ...keptForSiblings.map((kept) => kept.path),
       ],

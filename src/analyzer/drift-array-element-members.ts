@@ -7,7 +7,11 @@ import { canonicalizeListenerRuleConditions } from './drift-listener-rule-condit
 interface FilledElementDefault {
   readonly path: readonly string[];
   readonly values?: readonly unknown[];
-  readonly derived?: (value: unknown, parent: Record<string, unknown>) => boolean;
+  readonly derived?: (
+    value: unknown,
+    parent: Record<string, unknown>,
+    declared: unknown
+  ) => boolean;
   readonly holds?: (container: Record<string, unknown>) => boolean;
 }
 
@@ -41,6 +45,17 @@ function elbv2ActionFilledDefaults(list: string): FilledElementDefault[] {
   ];
 }
 
+const BACKUP_RULE_DEFAULTS: Readonly<Record<string, unknown>> = {
+  CompletionWindowMinutes: 10080,
+  StartWindowMinutes: 480,
+  ScheduleExpression: 'cron(0 5 ? * * *)',
+  ScheduleExpressionTimezone: 'Etc/UTC',
+  RecoveryPointTags: {},
+  CopyActions: [],
+};
+
+const CONTAINERS = ['ContainerDefinitions', '*'] as const;
+
 function isSingleTargetForwardExpansion(value: unknown, action: Record<string, unknown>): boolean {
   const target = action['TargetGroupArn'];
   if (action['Type'] !== 'forward' || typeof target !== 'string' || target === '') return false;
@@ -72,6 +87,33 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       values: ['INSPECT_REDIRECTION_DOMAIN'],
     },
   ],
+  'AWS::S3::Bucket': [
+    {
+      path: ['BucketEncryption', 'ServerSideEncryptionConfiguration', '*', 'BucketKeyEnabled'],
+      values: [false],
+    },
+  ],
+  'AWS::Backup::BackupPlan': Object.entries(BACKUP_RULE_DEFAULTS).map(([member, value]) => ({
+    path: ['BackupPlan', 'BackupPlanRule', '*', member],
+    values: [value],
+  })),
+  'AWS::SSM::PatchBaseline': [
+    { path: ['ApprovalRules', 'PatchRules', '*', 'EnableNonSecurity'], values: [false] },
+    { path: ['ApprovalRules', 'PatchRules', '*', 'ComplianceLevel'], values: ['UNSPECIFIED'] },
+  ],
+  'AWS::ECS::TaskDefinition': [
+    { path: [...CONTAINERS, 'Essential'], values: [true] },
+    { path: [...CONTAINERS, 'PortMappings', '*', 'Protocol'], values: ['tcp'] },
+    {
+      // Under bridge networking 0 means a port chosen at run time, and any other value a fixed one.
+      path: [...CONTAINERS, 'PortMappings', '*', 'HostPort'],
+      derived: (value, mapping, declared) => {
+        const mode = isPlainObject(declared) ? declared['NetworkMode'] : undefined;
+        const fixed = mode === 'awsvpc' || mode === 'host';
+        return sameJsonOrScalarText(value, fixed ? mapping['ContainerPort'] : 0);
+      },
+    },
+  ],
   'AWS::ElasticLoadBalancingV2::Listener': elbv2ActionFilledDefaults('DefaultActions'),
   'AWS::ElasticLoadBalancingV2::ListenerRule': elbv2ActionFilledDefaults('Actions'),
 };
@@ -100,7 +142,7 @@ export function stripArrayElementMembers(
       0,
       (value, parent) =>
         (values ?? []).some((d) => sameJsonOrScalarText(value, d)) ||
-        (derived !== undefined && derived(value, parent))
+        (derived !== undefined && derived(value, parent, declared))
     ) as Record<string, unknown>;
   }
   return out;
