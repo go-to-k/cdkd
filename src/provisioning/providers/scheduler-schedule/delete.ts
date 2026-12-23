@@ -8,6 +8,7 @@ import {
 } from '@aws-sdk/client-scheduler';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
+import { recordNamesAnother, stateOrphanRecordRemedy } from '../../state-orphan-remedy.js';
 import { markNotGone } from '../../not-gone.js';
 import type { ResourceDeleteResult } from '../../../types/resource.js';
 import { markNonRetryable, markRedactedCause } from '../../../deployment/retryable-errors.js';
@@ -49,7 +50,7 @@ export async function deleteByRecordedIdentity(
 ): Promise<void | ResourceDeleteResult> {
   if (!context?.expectedRegion) {
     this.logger.warn(
-      safeMsg`Schedule ${logicalId} is recorded with a secret-derived GroupName and no stack region, so cdkd cannot scope the search for it; skipping deletion and keeping its state record. Delete the schedule by hand, then drop the record with ${proseQuoted(cdkdRemedy('cdkd orphan'))}.`
+      safeMsg`Schedule ${logicalId} is recorded with a secret-derived GroupName and no stack region, so cdkd cannot scope the search for it; skipping deletion and keeping its state record. Delete the schedule by hand, then drop the record with ${recordNamesAnother(context) ? stateOrphanRecordRemedy(context, logicalId) : proseQuoted(cdkdRemedy('cdkd orphan'))}.`
     );
     return { outcome: 'skipped', reason: NO_REGION_FOR_SCHEDULE_SEARCH_SKIP_REASON };
   }
@@ -123,7 +124,7 @@ export async function deleteByRecordedIdentity(
   const { matches } = found;
   if (matches.length === 0 && found.datedOnly > 0) {
     this.logger.warn(
-      safeMsg`Schedule ${logicalId}: a schedule of its name carries the recorded creation date but not the recorded target or role (edited outside cdkd?), so cdkd cannot tell whether it is this one; skipping deletion and keeping its state record. Delete it by hand if it is, then drop the record with ${proseQuoted(cdkdRemedy('cdkd orphan'))}.`
+      safeMsg`Schedule ${logicalId}: a schedule of its name carries the recorded creation date but not the recorded target or role (edited outside cdkd?), so cdkd cannot tell whether it is this one; skipping deletion and keeping its state record. Delete it by hand if it is, then drop the record with ${recordNamesAnother(context) ? stateOrphanRecordRemedy(context, logicalId) : proseQuoted(cdkdRemedy('cdkd orphan'))}.`
     );
     return { outcome: 'skipped', reason: AMBIGUOUS_SCHEDULE_SKIP_REASON };
   }

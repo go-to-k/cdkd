@@ -42,6 +42,7 @@ import {
   supersededResourcesOf,
   withoutSuperseded,
 } from '../../../deployment/superseded-resources.js';
+import { untrackedOldCopyNote } from '../../../deployment/old-copy-mismatch.js';
 import { scheduleSupersededDeletes } from './superseded-schedule.js';
 import { supersededDestroyRemedy } from './protection-refusal-hint.js';
 import { runDeletesInDependencyOrder } from './delete-dag.js';
@@ -416,7 +417,7 @@ export async function destroyStackUnderLock({
             logger.info(safeMsg`  ✓ ${logicalId}'s superseded ${resourceType} is already gone`);
           } else {
             logger.warn(
-              safeMsg`  ⚠ ${logicalId}'s superseded ${resourceType} (${shownId}) was not deleted: ${outcome.cause}. The replaced resource is gone, and cdkd no longer tracks it in state.`
+              safeMsg`  ⚠ ${logicalId}'s superseded ${resourceType} (${shownId}) was not deleted: ${outcome.cause}. ${untrackedOldCopyNote(resourceType)}`
             );
           }
           return false;

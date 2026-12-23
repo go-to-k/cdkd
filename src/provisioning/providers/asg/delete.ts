@@ -6,6 +6,7 @@ import {
 } from '@aws-sdk/client-auto-scaling';
 import { DescribeInstancesCommand } from '@aws-sdk/client-ec2';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { markNameTaken } from '../../name-taken.js';
 import { markNotGone } from '../../not-gone.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
@@ -491,12 +492,14 @@ export function assertRecordedGroup(
   ) {
     return;
   }
-  throw new ScaleInRefusal(
-    `Cannot delete AutoScalingGroup ${logicalId}: the live group of that name is not the one cdkd created (its ARN differs from the recorded one), so cdkd leaves it alone. Check which group the stack owns before deleting anything by hand.`,
-    resourceType,
-    logicalId,
-    physicalId,
-    cause
+  throw markNameTaken(
+    new ScaleInRefusal(
+      `Cannot delete AutoScalingGroup ${logicalId}: the live group of that name is not the one cdkd created (its ARN differs from the recorded one), so cdkd leaves it alone. Check which group the stack owns before deleting anything by hand.`,
+      resourceType,
+      logicalId,
+      physicalId,
+      cause
+    )
   );
 }
 

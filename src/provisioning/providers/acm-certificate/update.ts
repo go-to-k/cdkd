@@ -117,7 +117,10 @@ export async function update(
         physicalId,
         resourceType,
         previousProperties,
-        context?.maskSecrets ? { maskSecrets: context.maskSecrets } : undefined
+        {
+          supersededCopy: true,
+          ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
+        }
       );
       // delete() can return 'skipped' without throwing, leaving the old certificate in place.
       if (deleteResult?.outcome === 'skipped') {

@@ -103,8 +103,8 @@ function crGiveUpOneRecord(logicalId: string): string {
 
 export const CR_SUPERSEDED_COPY_REMEDY =
   `This is an old copy a replacement left to delete, with no state record of its own: ` +
-  `cdkd stops tracking it once its delete is not confirmed (a destroy tries it once more ` +
-  `first), and keeps nothing for a retry. Tear down what the handler manages by hand.`;
+  `a later deploy or destroy sends its Delete at most once more, and then ` +
+  `cdkd stops tracking it. Tear down what the handler manages by hand.`;
 
 /**
  * On a stack destroy this is a retry even with no template held, since a later run may resolve the
@@ -201,6 +201,7 @@ export function unresolvedTokenDeleteRemedy(
   context: DeleteContext | undefined,
   logicalId: string
 ): string {
+  if (context?.supersededCopy === true) return CR_SUPERSEDED_COPY_REMEDY;
   return context?.stackDestroy === true
     ? `re-run ${proseQuoted(cdkdRemedy('cdkd import'))}, or drop the record with ${stateOrphanRecordRemedy(context, logicalId)}, to recover.`
     : `put the provider's Lambda function or SNS topic ARN back as ServiceToken in state.json and ` +

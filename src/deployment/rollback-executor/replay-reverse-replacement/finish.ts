@@ -1,4 +1,10 @@
 import { owedDeleteContext } from '../../../state/unsettled-properties.js';
+import {
+  oldCopyGoneCause,
+  unrecordedOldCopyRemedy,
+  untrackedOldCopyNote,
+} from '../../old-copy-mismatch.js';
+import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
 import { replayStackMask, withReplayDeletePrinting } from '../replay-scope.js';
@@ -311,6 +317,7 @@ export async function finishReverseReplacement(
                 ...(newCopyClaimed && { inlinePolicyClaimed: newCopyClaimed }),
                 ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
                 deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
+                supersededCopy: true,
                 recordedAttributes: newCopyDeleteAttributes(
                   op.resourceType,
                   current.attributes,
@@ -340,26 +347,38 @@ export async function finishReverseReplacement(
           newDeleteGuardScope(deleteNewAfterRecreateRoute.provisionedBy)
         );
       } catch (deleteError) {
-        logger.warn(
-          mask(
-            `  Rollback: old ${safe(op.logicalId)} re-created, but deleting the new resource ` +
-              `(${displaySafe(mask(String(displayPhysicalId(current.resourceType, current.physicalId))))}) failed: ` +
-              `${displaySafe(describeAwsFailure(deleteError).detail)}${protectionRefusalNote(deleteError, current.physicalId)}. ` +
-              (recordSuperseded
-                ? `${supersededKeptRemedy({ error: deleteError, resourceType: current.resourceType, physicalId: current.physicalId })}.`
-                : `Delete it manually — it is no longer tracked in state.`)
-          )
-        );
-        // This reason is persisted: name an AWS failure by its class, not its text.
-        const survivorFailure = embeddedFailureText(deleteError).text;
-        survivorReason =
-          `The replacement's new ${op.resourceType} (${displayPhysicalId(current.resourceType, current.physicalId)}) could not be ` +
-          `deleted after the old resource was re-created: ` +
-          `${survivorFailure}${survivorFailure.endsWith('.') ? '' : '.'} ` +
-          (recordSuperseded
-            ? `It is live and still billing; ${supersededKeptRemedy({ error: deleteError, resourceType: current.resourceType, physicalId: current.physicalId })}.`
-            : `It is live, still billing, and no longer tracked by cdkd — delete it yourself.`);
-        result.warnings++;
+        const goneCause = oldCopyGoneCause(deleteError, op.resourceType);
+        if (goneCause !== undefined) {
+          logger.warn(
+            mask(
+              safeMsg`  ⚠ Rollback: the new ${shownLogicalId(op.logicalId)} ` +
+                safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}) was not deleted: ` +
+                `${goneCause}. ${untrackedOldCopyNote(op.resourceType)}`
+            )
+          );
+          result.warnings++;
+        } else {
+          logger.warn(
+            mask(
+              `  Rollback: old ${safe(op.logicalId)} re-created, but deleting the new resource ` +
+                `(${displaySafe(mask(String(displayPhysicalId(current.resourceType, current.physicalId))))}) failed: ` +
+                `${displaySafe(describeAwsFailure(deleteError).detail)}${protectionRefusalNote(deleteError, current.physicalId)}. ` +
+                (recordSuperseded
+                  ? `${supersededKeptRemedy({ error: deleteError, resourceType: current.resourceType, physicalId: current.physicalId })}.`
+                  : `${unrecordedOldCopyRemedy(deleteError, 'Delete it manually — it is no longer tracked in state')}.`)
+            )
+          );
+          // This reason is persisted: name an AWS failure by its class, not its text.
+          const survivorFailure = embeddedFailureText(deleteError).text;
+          survivorReason =
+            `The replacement's new ${op.resourceType} (${displayPhysicalId(current.resourceType, current.physicalId)}) could not be ` +
+            `deleted after the old resource was re-created: ` +
+            `${survivorFailure}${survivorFailure.endsWith('.') ? '' : '.'} ` +
+            (recordSuperseded
+              ? `${isMarkedNameTaken(deleteError) ? '' : 'It is live and still billing; '}${supersededKeptRemedy({ error: deleteError, resourceType: current.resourceType, physicalId: current.physicalId })}.`
+              : `${unrecordedOldCopyRemedy(deleteError, 'It is live, still billing, and no longer tracked by cdkd — delete it yourself')}.`);
+          result.warnings++;
+        }
       }
     }
     const recreatedId = displaySafe(

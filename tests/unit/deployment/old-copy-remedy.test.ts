@@ -1,4 +1,7 @@
-/** The text a user reads when the delete of a replaced copy finds another resource under its name. */
+/**
+ * Another resource holds the name of a replaced copy: what cdkd prints and what it keeps in state,
+ * on every path that deletes an old copy, for every type compared before a delete.
+ */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 const printed = vi.hoisted(() => [] as string[]);
@@ -15,86 +18,223 @@ import { retryCarriedSupersededResources } from '../../../src/deployment/deploy-
 import { assertRecordedIdentity } from '../../../src/provisioning/recorded-identity.js';
 import { runMovedIdCleanups } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import { replayRollback } from '../../../src/deployment/rollback-executor.js';
+import { DELETE_IDENTITY_ATTRIBUTES } from '../../../src/deployment/recorded-identity-attributes.js';
+import { deniedIdentityReadRefusal } from '../../../src/provisioning/identity-read-denied.js';
+import { stateOrphanRecordRemedy, orphanRecordRemedy } from '../../../src/provisioning/state-orphan-remedy.js';
+import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
 import type { DeleteContext } from '../../../src/provisioning/region-check.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
-const TYPE = 'AWS::Athena::WorkGroup';
-const record = (physicalId: string, CreationTime: string): ResourceState =>
-  ({ physicalId, resourceType: TYPE, properties: { Name: physicalId }, attributes: { CreationTime }, dependencies: [], provisionedBy: 'cc-api' }) as unknown as ResourceState;
-const OLD = record('wg-old', '1797970666');
-const NEW = record('wg-new', '1797970700');
+await loadProviderClasses();
 
-let stranger: string;
-const provider = {
-  create: vi.fn(),
-  update: vi.fn(),
-  getAttribute: vi.fn(),
-  delete: async (logicalId: string, physicalId: string, resourceType: string, _p: unknown, context: DeleteContext) => {
-    await assertRecordedIdentity({ label: resourceType, resourceType, logicalId, physicalId, liveId: stranger, reread: async () => stranger, context });
-  },
-} as unknown as ResourceProvider;
+const RECORDED = '2026-01-02T03:04:05Z';
+const LIVE = '2026-05-06T07:08:09Z';
+/** AWS renames these, restores them under the same name, or they were not checked. */
+const KEPT = new Set([
+  'AWS::DocDB::DBCluster',
+  'AWS::DynamoDB::GlobalTable',
+  'AWS::DynamoDB::Table',
+  'AWS::GameLift::GameServerGroup',
+  'AWS::IAM::Group',
+  'AWS::IAM::User',
+  'AWS::IoTTwinMaker::Entity',
+  'AWS::IoTTwinMaker::Workspace',
+  'AWS::KinesisAnalyticsV2::Snapshot',
+  'AWS::Lambda::MicrovmImage',
+  'AWS::Lambda::WebFunctionEndpoint',
+  'AWS::Logs::LogGroup',
+  'AWS::Neptune::DBCluster',
+  'AWS::RDS::DBCluster',
+  'AWS::RDS::DBInstance',
+  'AWS::RDS::DBProxy',
+  'AWS::RDS::DBProxyEndpoint',
+  'AWS::RUM::AppMonitor',
+  'AWS::S3Tables::Table',
+  'AWS::SageMaker::FeatureGroup',
+  'AWS::SageMaker::ModelPackage',
+  'AWS::SageMaker::ModelPackageGroup',
+]);
+const TYPES = Object.keys(DELETE_IDENTITY_ATTRIBUTES).sort();
+const WG = 'AWS::Athena::WorkGroup';
 
-function engineFor(): DeployEngine {
-  return new DeployEngine({} as never, {} as never, {} as never, {} as never, { getProvider: () => provider, getProviderFor: () => ({ provider }) } as never, { concurrency: 1 } as never, 'us-east-1');
+type Refusal = 'mismatch' | 'restored' | 're-created' | 'denied';
+
+const record = (resourceType: string, physicalId: string, identity: string): ResourceState =>
+  ({
+    physicalId,
+    resourceType,
+    properties: { Name: physicalId },
+    attributes: { [DELETE_IDENTITY_ATTRIBUTES[resourceType]!]: identity },
+    dependencies: [],
+    provisionedBy: 'cc-api',
+  }) as unknown as ResourceState;
+
+function providerFor(refusal: Refusal): ResourceProvider {
+  return {
+    disableOuterRetry: true,
+    create: vi.fn(async () => ({ physicalId: 'x-re-created', attributes: {} })),
+    update: vi.fn(),
+    getAttribute: vi.fn(),
+    delete: async (logicalId: string, physicalId: string, resourceType: string, _p: unknown, context: DeleteContext) => {
+      const common = { label: resourceType, resourceType, logicalId, physicalId, context };
+      if (refusal === 'denied') {
+        throw deniedIdentityReadRefusal(Object.assign(new Error('no'), { name: 'AccessDeniedException' }), { ...common, permission: 'x:Get' });
+      }
+      await assertRecordedIdentity({
+        ...common,
+        liveId: LIVE,
+        reread: async () => LIVE,
+        ...(refusal === 'restored' && { replacedBy: 'a restore under the same name' }),
+        ...(refusal === 're-created' && { recreatedBy: 'a service writing to it' }),
+      });
+    },
+  } as unknown as ResourceProvider;
 }
-async function run(work: () => Promise<unknown>): Promise<string> {
+
+interface Outcome {
+  text: string;
+  rows: number | undefined;
+}
+type Path = (type: string, refusal: Refusal) => Promise<number | undefined>;
+
+const registry = (provider: ResourceProvider): never =>
+  ({ getProvider: () => provider, getProviderFor: () => ({ provider, provisionedBy: 'cc-api' }) }) as never;
+function engineFor(provider: ResourceProvider): DeployEngine {
+  return new DeployEngine({} as never, {} as never, {} as never, {} as never, registry(provider), { concurrency: 1 } as never, 'us-east-1');
+}
+const entry = (state: ResourceState) => ({ logicalId: 'X', supersededAt: 1, state });
+const logger = { warn: (m: string) => printed.push(m), info: vi.fn(), debug: vi.fn(), error: (m: string) => printed.push(m) };
+
+/** Reverses a replacement whose old copy is gone; `rows` is what the save keeps of the new one. */
+async function recreate(provider: ResourceProvider, current: ResourceState): Promise<number> {
+  let rows = 0;
+  await replayRollback(
+    [{ logicalId: 'X', changeType: 'UPDATE', resourceType: current.resourceType, physicalId: 'x-new', previousState: record(current.resourceType, 'x-old', 'before') }],
+    { X: current },
+    'S',
+    { region: 'us-east-1', logger, providerRegistry: registry(provider), recordEvent: () => undefined } as never,
+    {
+      onSuperseded: () => rows++,
+      onSupersededSettled: () => rows-- > 0,
+    } as never
+  );
+  return rows;
+}
+
+const PATHS: Record<string, Path> = {
+  'the end of the deploy that replaced it': async (type, refusal) => {
+    const provider = providerFor(refusal);
+    const engine = engineFor(provider);
+    const run = engine.replacementRun;
+    run.deferredReplacedDeletes = new Map();
+    run.supersededHost = {};
+    const old = record(type, 'x-old', RECORDED);
+    await deleteReplacedAfterCreate(run, engine.replacementDeps(), 'X', type, old, provider, old.properties, undefined, undefined, new Map(), 'cc-api');
+    await retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', { updated: 1, updatePartial: 0 });
+    return run.supersededHost.supersededResources?.length ?? 0;
+  },
+  'a later deploy': async (type, refusal) => {
+    const host: Pick<StackState, 'supersededResources'> = { supersededResources: [entry(record(type, 'x-old', RECORDED))] };
+    await retryCarriedSupersededResources(engineFor(providerFor(refusal)), host, host.supersededResources!, { X: record(type, 'x-new', LIVE) });
+    return host.supersededResources?.length ?? 0;
+  },
+  'a destroy': async (type, refusal) => {
+    const provider = providerFor(refusal);
+    const state = { version: 8, stackName: 'S', region: 'us-east-1', resources: {}, outputs: {}, lastModified: 1, supersededResources: [entry(record(type, 'x-old', RECORDED))] } as unknown as StackState;
+    const drop = vi.fn();
+    const result = await runDestroyForStack('S', state, {
+      stateBackend: { saveState: vi.fn(async () => '"e"'), loadCreateTokenLedger: async () => null, loadRollbackJournal: async () => null, deleteState: drop, ensureRetainedTombstone: async () => undefined, getState: async () => ({ state, etag: 'e' }), listStacks: async () => [] },
+      lockManager: { acquireLock: async () => true, releaseLock: vi.fn() },
+      providerRegistry: registry(provider),
+      baseAwsClients: {}, baseRegion: 'us-east-1', stateBucket: 'b', skipConfirmation: true, stackDestroy: true,
+    } as never);
+    expect(drop.mock.calls.length > 0).toBe(result.errorCount === 0);
+    return result.errorCount;
+  },
+  'a rollback that moved off its id': async (type, refusal) => {
+    const provider = providerFor(refusal);
+    let rows = 1;
+    const sent = record(type, 'x-old', RECORDED);
+    await runMovedIdCleanups(
+      { pending: [{ logicalId: 'X', sent, provider, provisionedBy: 'cc-api', superseded: entry(sent), secrets: new Map(), mask: (t: string) => t }], onSupersededSettled: () => rows-- } as never,
+      { stateResources: { X: record(type, 'x-new', LIVE) }, stackName: 'S', ctx: { region: 'us-east-1', logger } as never, result: { warnings: 0 } as never, afterOp: undefined, interrupted: false }
+    );
+    return rows;
+  },
+  'a rollback that re-created the old one': (type, refusal) => recreate(providerFor(refusal), record(type, 'x-new', RECORDED)),
+};
+
+async function run(path: Path, type: string, refusal: Refusal): Promise<Outcome> {
+  printed.length = 0;
   vi.useFakeTimers({ toFake: ['setTimeout'] });
   try {
     let done = false;
-    const all = work().finally(() => (done = true));
+    const all = path(type, refusal).finally(() => (done = true));
     all.catch(() => undefined);
     while (!done) await vi.advanceTimersByTimeAsync(1000);
-    await all;
+    return { rows: await all, text: printed.join('\n') };
   } finally {
     vi.useRealTimers();
   }
-  return printed.join('\n');
 }
-beforeEach(() => {
-  printed.length = 0;
-  stranger = '1797999999';
+
+/** The whole-stack form is right only after a destroy; `--resource` and `import` never are. */
+function namesNoHarmfulCommand(text: string): void {
+  expect(text).not.toContain('--resource');
+  expect(text).not.toContain('cdkd import');
+  expect(text).not.toContain('cdkd orphan');
+  expect(text).not.toContain(RECORDED);
+  expect(text).not.toContain(LIVE);
+}
+
+describe.each(Object.entries(PATHS))('another resource holds the name of a replaced copy: %s', (_name, path) => {
+  it('covers every type a delete compares', () => {
+    expect(TYPES.length).toBeGreaterThan(35);
+    expect([...KEPT].filter((t) => !TYPES.includes(t))).toEqual([]);
+  });
+
+  it.each(TYPES)('%s', async (type) => {
+    const { text, rows } = await run(path, type, 'mismatch');
+    const kept = KEPT.has(type);
+    namesNoHarmfulCommand(text);
+    expect(text).toContain(`its ${DELETE_IDENTITY_ATTRIBUTES[type]} differs from the recorded one`);
+    if (kept) {
+      expect(text).toMatch(/may still exist under another name|refused again while/);
+      expect(text).not.toContain('Nothing needs to be done');
+    } else {
+      expect(text).toContain('cdkd no longer tracks it in state');
+      expect(text).toContain(`Nothing needs to be done if that ${type} belongs to somebody else`);
+      expect(text).not.toContain('state orphan');
+    }
+    expect(text).not.toContain('`cdkd destroy` deletes it');
+    expect(text).not.toContain('Delete it manually');
+    if (rows !== undefined) expect(rows).toBe(kept ? 1 : 0);
+  });
+
+  it.each(['restored', 're-created', 'denied'] as const)('keeps the entry when the old copy may be there: %s', async (refusal) => {
+    const { text, rows } = await run(path, WG, refusal);
+    namesNoHarmfulCommand(text);
+    expect(text).not.toContain('no longer tracks it');
+    if (rows !== undefined) expect(rows).toBe(1);
+  });
 });
 
-const paths: Array<[string, () => Promise<unknown>]> = [
-  ['(a) the end of the deploy that replaced it', async () => {
-    const engine = engineFor();
-    const state = engine.replacementRun;
-    state.deferredReplacedDeletes = new Map();
-    state.supersededHost = {};
-    await deleteReplacedAfterCreate(state, engine.replacementDeps(), 'WG', TYPE, OLD, provider, OLD.properties, undefined, undefined, new Map(), 'cc-api');
-    await retryDeferredReplacedDeletes(state, engine.replacementDeps(), 'S', { updated: 1, updatePartial: 0 });
-    console.log('ROWS LEFT', state.supersededHost.supersededResources?.length);
-  }],
-  ['(b1) a later deploy', async () => {
-    const host: Pick<StackState, 'supersededResources'> = { supersededResources: [{ logicalId: 'WG', supersededAt: 1, state: OLD }] };
-    await retryCarriedSupersededResources(engineFor(), host, host.supersededResources!, { WG: NEW });
-    printed.push('ROWS LEFT ' + String(host.supersededResources?.length));
-  }],
-  ['(b2) a destroy', async () => {
-    const state = { version: 8, stackName: 'S', region: 'us-east-1', resources: {}, outputs: {}, lastModified: 1, supersededResources: [{ logicalId: 'WG', supersededAt: 1, state: OLD }] } as unknown as StackState;
-    const save = vi.fn(async () => '"e"');
-    const drop = vi.fn();
-    const result = await runDestroyForStack('S', state, {
-      stateBackend: { saveState: save, loadCreateTokenLedger: async () => null, deleteState: drop, getState: async () => ({ state, etag: 'e' }), listStacks: async () => [] },
-      lockManager: { acquireLock: async () => true, releaseLock: vi.fn() },
-      providerRegistry: { getProviderFor: () => ({ provider }), getProvider: () => provider },
-      baseAwsClients: {}, baseRegion: 'us-east-1', stateBucket: 'b', skipConfirmation: true, stackDestroy: true,
-    } as never);
-    console.log('ERRORS', result.errorCount, 'STATE DELETED', drop.mock.calls.length);
-  }],
-  ['(c) a rollback that moved off it', () =>
-    runMovedIdCleanups(
-      { pending: [{ logicalId: 'WG', sent: OLD, provider, provisionedBy: 'cc-api', superseded: { logicalId: 'WG', supersededAt: 1, state: OLD }, secrets: new Map(), mask: (t: string) => t }] } as never,
-      { stateResources: { WG: NEW }, stackName: 'S', ctx: { region: 'us-east-1', logger: { warn: (m: string) => printed.push(m), info: vi.fn(), debug: vi.fn(), error: vi.fn() } } as never, result: { warnings: 0 } as never, afterOp: undefined, interrupted: false }
-    )],
-];
+describe('the record-dropping advice', () => {
+  it.each([{ supersededCopy: true }, { recordNamesAnother: true }, { supersededCopy: true, stackDestroy: true }] as DeleteContext[])(
+    'never names one record while the logical id names another resource: %o',
+    (context) => {
+      for (const text of [stateOrphanRecordRemedy(context, 'X'), orphanRecordRemedy(context, 'X')]) {
+        expect(text).not.toContain('--resource');
+        expect(text).not.toContain('cdkd orphan');
+        expect(text).toContain("only once 'cdkd destroy' has deleted everything else");
+      }
+    }
+  );
 
-describe('another resource holds the name of a replaced copy', () => {
-  it.each(paths)('%s names no command that drops or re-points the live record', async (name, work) => {
-    const text = await run(work);
-    console.log(`==== ${name}\n${text}`);
-    expect(text).toContain('CreationTime differs from the recorded one');
-    expect(text).not.toMatch(/state orphan|cdkd import/);
+  it('names it for the live record', () => {
+    expect(stateOrphanRecordRemedy({}, 'X')).toContain('--resource X');
+    expect(orphanRecordRemedy({}, 'X')).toContain('cdkd orphan');
   });
 });

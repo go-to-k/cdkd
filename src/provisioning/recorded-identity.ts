@@ -7,7 +7,8 @@ import {
 import { ProvisioningError } from '../utils/error-handler.js';
 import { markNotGone } from './not-gone.js';
 import type { DeleteContext } from './region-check.js';
-import { stateOrphanRecordRemedy } from './state-orphan-remedy.js';
+import { markNameTaken } from './name-taken.js';
+import { recordNamesAnother, stateOrphanRecordRemedy } from './state-orphan-remedy.js';
 import { remedyLogicalId } from './import-helpers.js';
 import { commandHole, pasteableCommand } from '../utils/pasteable-command.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -49,6 +50,8 @@ export class RecordedIdentityError extends ProvisioningError {
  */
 export class RecordedIdentityMismatchError extends RecordedIdentityError {
   public readonly attribute: string;
+  /** The recorded resource may still exist, renamed or re-created by AWS. */
+  public readonly recordedMayLive: boolean;
 
   constructor(params: {
     label: string;
@@ -65,33 +68,46 @@ export class RecordedIdentityMismatchError extends RecordedIdentityError {
     const { label, resourceType, logicalId, physicalId, attribute, context, replacedBy } = params;
     const { recreatedBy } = params;
     super(
-      replacedBy === undefined && recreatedBy !== undefined
+      recordNamesAnother(context)
         ? `Cannot delete ${label} ${logicalId}: the ${label} now holding the name cdkd recorded ` +
+            `for this old copy is not the one cdkd created (its ${attribute} differs from the ` +
+            `recorded one), so cdkd sent no delete. ` +
+            (recreatedBy !== undefined
+              ? `If AWS re-created it for this stack (${recreatedBy}), delete it yourself and ` +
+                `re-run. Otherwise leave that ${label} alone.`
+              : `Leave that ${label} alone.` +
+                (replacedBy !== undefined
+                  ? ` The recorded one may still exist under another name (${replacedBy}).`
+                  : ''))
+        : replacedBy === undefined && recreatedBy !== undefined
+          ? `Cannot delete ${label} ${logicalId}: the ${label} now holding the name cdkd recorded ` +
             `is not the one cdkd created (its ${attribute} differs from the recorded one), so cdkd ` +
             `sent no delete and kept the record. If AWS re-created it for this stack's own ` +
             `resource (${recreatedBy}), adopt it with ${reAdoptRemedy(logicalId)} and re-run, or ` +
             `delete it yourself and re-run. Otherwise leave that ${label} alone and drop the ` +
             `record with ${stateOrphanRecordRemedy(context, logicalId)}.`
-        : replacedBy === undefined
-          ? `Cannot delete ${label} ${logicalId}: the ${label} holding the name cdkd recorded is not ` +
-            `the one cdkd created (its ${attribute} differs from the recorded one), so cdkd sent no ` +
-            `delete and kept the record. Leave that ${label} alone; if the one cdkd created is gone, ` +
-            `drop the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
-          : `Cannot delete ${label} ${logicalId}: the ${label} now holding the name cdkd recorded is ` +
-            `not the one cdkd recorded (its ${attribute} differs from the recorded one), so cdkd ` +
-            `sent no delete and kept the record; the recorded one may still exist under another ` +
-            `name. If you replaced it yourself (${replacedBy}), adopt the new one with ` +
-            `${reAdoptRemedy(logicalId)} and re-run. Otherwise leave that ${label} alone, and to ` +
-            `stop cdkd managing the recorded one, drop the record with ` +
-            `${stateOrphanRecordRemedy(context, logicalId)}.`,
+          : replacedBy === undefined
+            ? `Cannot delete ${label} ${logicalId}: the ${label} holding the name cdkd recorded is not ` +
+              `the one cdkd created (its ${attribute} differs from the recorded one), so cdkd sent no ` +
+              `delete and kept the record. Leave that ${label} alone; if the one cdkd created is gone, ` +
+              `drop the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
+            : `Cannot delete ${label} ${logicalId}: the ${label} now holding the name cdkd recorded is ` +
+              `not the one cdkd recorded (its ${attribute} differs from the recorded one), so cdkd ` +
+              `sent no delete and kept the record; the recorded one may still exist under another ` +
+              `name. If you replaced it yourself (${replacedBy}), adopt the new one with ` +
+              `${reAdoptRemedy(logicalId)} and re-run. Otherwise leave that ${label} alone, and to ` +
+              `stop cdkd managing the recorded one, drop the record with ` +
+              `${stateOrphanRecordRemedy(context, logicalId)}.`,
       resourceType,
       logicalId,
       physicalId
     );
     Object.setPrototypeOf(this, RecordedIdentityMismatchError.prototype);
     this.attribute = attribute;
+    this.recordedMayLive = replacedBy !== undefined || recreatedBy !== undefined;
     this.name = 'RecordedIdentityMismatchError';
     markNonRetryable(this);
+    markNameTaken(this);
   }
 }
 
