@@ -18,7 +18,9 @@ EMR clusters).
 - `SessionCluster` (issue #5824) — a second single-node cluster on
   `emr-spark-8.0.0` (Spark + AmazonCloudWatchAgent) carrying the create-only
   `SessionEnabled` and `MonitoringConfiguration`, which `emr-7.9.0` cannot
-  take; it is identical in every phase. Its configured log group
+  take; it is identical in every phase. It has no steps and leaves
+  `KeepJobFlowAliveWhenNoSteps` out (issue #9002): EMR's own default would end
+  it during the create. Its configured log group
   (`/cdkd-integ/emr-cluster/session`) is not a stack resource and the
   instance profile cannot create it: the fixture asserts the configuration,
   not log delivery.
@@ -36,7 +38,8 @@ EMR clusters).
    (`provisionedBy=sdk`). The same deploy creates `SessionCluster`; assert
    `SessionEnabled: true` and the CloudWatch log configuration (group,
    stream prefix, `STEP_LOGS: [STDERR]` only — every value differs from
-   AWS's default) reached AWS, with `provisionedBy=sdk` (issue #5824).
+   AWS's default) reached AWS, with `provisionedBy=sdk` (issue #5824), and
+   that it reads `AutoTerminate: false` (issue #9002).
 2. **Update** (`CDKD_TEST_UPDATE=true`): `StepConcurrencyLevel` `1 -> 5`
    (`ModifyCluster`), `AutoTerminationPolicy.IdleTimeout` `3600 -> 7200`
    (`PutAutoTerminationPolicy`), tag value change AND tag removal (`AddTags`

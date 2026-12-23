@@ -418,7 +418,7 @@ if [ -z "${SESSION_LID}" ] || [ "${SESSION_PROV}" != "sdk" ]; then
   exit 1
 fi
 SESSION_JSON="$(aws emr describe-cluster --cluster-id "${SESSION_CID}" --region "${REGION}" \
-  --query 'Cluster.{state: Status.State, session: SessionEnabled, cw: MonitoringConfiguration.CloudWatchLogConfiguration}' \
+  --query 'Cluster.{state: Status.State, session: SessionEnabled, autoTerminate: AutoTerminate, cw: MonitoringConfiguration.CloudWatchLogConfiguration}' \
   --output json)" || { echo "FAIL [5824]: describe-cluster ${SESSION_CID} failed" >&2; exit 1; }
 echo "    SessionCluster ${SESSION_CID}: ${SESSION_JSON}"
 SESSION_CHECK="$(node -e '
@@ -428,6 +428,7 @@ const lt = cw.LogTypes || {};
 const bad = [];
 if (c.state !== "WAITING" && c.state !== "RUNNING") bad.push(`state ${c.state}`);
 if (c.session !== true) bad.push(`SessionEnabled ${c.session}`);
+if (c.autoTerminate !== false) bad.push(`AutoTerminate ${c.autoTerminate} with KeepJobFlowAliveWhenNoSteps undeclared, expected false (#9002)`);
 if (cw.Enabled !== true) bad.push(`CloudWatchLogConfiguration.Enabled ${cw.Enabled}`);
 if (cw.LogGroupName !== process.argv[2]) bad.push(`LogGroupName ${cw.LogGroupName}`);
 if (cw.LogStreamNamePrefix !== "cdkd-integ") bad.push(`LogStreamNamePrefix ${cw.LogStreamNamePrefix}`);
@@ -437,10 +438,10 @@ if (types !== "STEP_LOGS" || step !== "STDERR") bad.push(`LogTypes ${JSON.string
 process.stdout.write(bad.join("; "));
 ' "${SESSION_JSON}" "${SESSION_LOG_GROUP}")" || { echo "FAIL [5824]: could not parse describe-cluster output" >&2; exit 1; }
 if [ -n "${SESSION_CHECK}" ]; then
-  echo "FAIL [5824]: SessionCluster's declared values did not reach AWS: ${SESSION_CHECK}" >&2
+  echo "FAIL [5824]: SessionCluster is not as the template asks: ${SESSION_CHECK}" >&2
   exit 1
 fi
-echo "    SessionEnabled=true and the CloudWatch log configuration reached AWS; provisionedBy=sdk"
+echo "    SessionEnabled=true, the CloudWatch log configuration and AutoTerminate=false (undeclared) reached AWS; provisionedBy=sdk"
 
 TOP_CFG="$(aws emr describe-cluster --cluster-id "${CID_P1}" --region "${REGION}" \
   --query "Cluster.Configurations[?Classification=='core-site'].Properties.\"cdkd.integ.marker\" | [0]" \
@@ -1415,4 +1416,4 @@ if ! grep -qiE '404|Not Found' <<<"${HEAD_ERR}"; then
 fi
 echo "    cdkd state removed (confirmed via a 404, not an ambiguous error)"
 
-echo "[verify] PASS — AWS::EMR::Cluster SDK provider: deploy + in-place update (incl. tag removal) + StepConcurrencyLevel removal warning + import round-trip (orphan -> import -> observedProperties from live AWS) + fix-forward of a failed CREATE (#4606) + Instances change replaces the cluster (#5418) + core resize / UnhealthyNodeReplacement in place (#5422) + UnhealthyNodeReplacement removal resets to true (#8006) + SessionEnabled / MonitoringConfiguration on RunJobFlow (#5824) + destroy (TERMINATED) all passed"
+echo "[verify] PASS — AWS::EMR::Cluster SDK provider: deploy + in-place update (incl. tag removal) + StepConcurrencyLevel removal warning + import round-trip (orphan -> import -> observedProperties from live AWS) + fix-forward of a failed CREATE (#4606) + Instances change replaces the cluster (#5418) + core resize / UnhealthyNodeReplacement in place (#5422) + UnhealthyNodeReplacement removal resets to true (#8006) + SessionEnabled / MonitoringConfiguration on RunJobFlow (#5824) + an undeclared KeepJobFlowAliveWhenNoSteps keeps the cluster (#9002) + destroy (TERMINATED) all passed"

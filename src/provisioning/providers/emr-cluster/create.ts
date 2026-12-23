@@ -352,7 +352,8 @@ export function toJobFlowInstancesConfig(
     Ec2SubnetIds: config['Ec2SubnetIds'] as string[] | undefined,
     HadoopVersion: config['HadoopVersion'] as string | undefined,
     Placement: config['Placement'] as import('@aws-sdk/client-emr').PlacementType | undefined,
-    KeepJobFlowAliveWhenNoSteps: toBoolean(config['KeepJobFlowAliveWhenNoSteps']),
+    // CloudFormation's default; RunJobFlow's own is false, which ends the cluster after its steps.
+    KeepJobFlowAliveWhenNoSteps: toBoolean(config['KeepJobFlowAliveWhenNoSteps']) ?? true,
     TerminationProtected: toBoolean(config['TerminationProtected']),
     UnhealthyNodeReplacement: toBoolean(config['UnhealthyNodeReplacement']),
     EmrManagedMasterSecurityGroup: config['EmrManagedMasterSecurityGroup'] as string | undefined,

@@ -301,6 +301,53 @@ describe('EMRClusterProvider create', () => {
     expect(input['SessionEnabled']).toBeUndefined();
   });
 
+  it.each([
+    ['a template create', undefined],
+    ['a state replay', { replayingState: true }],
+  ] as const)(
+    'keeps a cluster alive when %s omits KeepJobFlowAliveWhenNoSteps, and fills no other member (go-to-k/cdkd#9002)',
+    async (_label, context) => {
+      routeSend({
+        RunJobFlowCommand: { JobFlowId: CLUSTER_ID },
+        DescribeClusterCommand: [clusterOf('WAITING')],
+      });
+      await newProvider().create(
+        'MyCluster',
+        RESOURCE_TYPE,
+        {
+          Name: 'c',
+          Instances: { MasterInstanceGroup: { InstanceCount: 1, InstanceType: 'm5.xlarge' } },
+        },
+        context
+      );
+      expect(callsOf(RunJobFlowCommand)[0]!.input).toEqual({
+        Name: 'c',
+        Instances: {
+          KeepJobFlowAliveWhenNoSteps: true,
+          InstanceGroups: [{ InstanceRole: 'MASTER', InstanceCount: 1, InstanceType: 'm5.xlarge' }],
+        },
+      });
+    }
+  );
+
+  it.each([
+    [false, false],
+    ['false', false],
+    [true, true],
+    ['true', true],
+  ])('sends a declared KeepJobFlowAliveWhenNoSteps of %j as %j (go-to-k/cdkd#9002)', async (declared, sent) => {
+    routeSend({
+      RunJobFlowCommand: { JobFlowId: CLUSTER_ID },
+      DescribeClusterCommand: [clusterOf('RUNNING')],
+    });
+    await newProvider().create('MyCluster', RESOURCE_TYPE, {
+      ...BASE_PROPS,
+      Instances: { KeepJobFlowAliveWhenNoSteps: declared },
+    });
+    const instances = callsOf(RunJobFlowCommand)[0]!.input['Instances'] as Record<string, unknown>;
+    expect(instances['KeepJobFlowAliveWhenNoSteps']).toBe(sent);
+  });
+
   it('accepts RUNNING as a create-ready state', async () => {
     routeSend({
       RunJobFlowCommand: { JobFlowId: CLUSTER_ID },
