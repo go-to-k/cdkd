@@ -501,7 +501,8 @@ describe('config-loader', () => {
     });
 
     it.each([
-      ['a 200', () => Promise.resolve({ BucketRegion: 'us-east-1' }), 'us-east-1'],
+      // Not us-east-1, which a failed lookup would answer too.
+      ['a 200', () => Promise.resolve({ BucketRegion: 'eu-west-1' }), 'eu-west-1'],
       [
         'a cross-region 301',
         () =>
