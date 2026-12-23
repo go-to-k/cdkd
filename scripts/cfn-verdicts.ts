@@ -224,7 +224,7 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     measuredOn: '2026-12-22',
     evidence: '#8040',
     remeasure:
-      'remove InstructionsDocuments from a B2BI capability, Description from a DAX subnet group or ModelArn from a Comprehend entity recognizer endpoint. For types in earlier batch files, remove SetIdentifier from a weighted Route 53 record or Description from an EventBridge schema.',
+      'remove InstructionsDocuments from a B2BI capability, Description from a DAX subnet group or ModelArn from a Comprehend entity recognizer endpoint. For types in earlier batch files, remove SetIdentifier from a weighted Route 53 record, Description from an EventBridge schema or SourceIds from a Neptune event subscription that keeps SourceType.',
   },
   {
     id: 'cc-top-level-removal-refusals-batch-14b',

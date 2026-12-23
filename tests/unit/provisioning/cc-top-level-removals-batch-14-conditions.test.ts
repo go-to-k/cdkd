@@ -3,7 +3,9 @@
  * siblings are written out here, not read from the ledger: a lost condition must fail a test.
  */
 import { describe, expect, it } from 'vite-plus/test';
+import { ccRemovalsAwsKeeps } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import { findCcTopLevelRemovalRefusals } from '../../../src/provisioning/cc-top-level-removals.js';
+import { isStatefulRecreateTargetForReplace } from '../../../src/provisioning/stateful-types.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 type Props = Record<string, unknown>;
@@ -60,6 +62,7 @@ const REFUSED_WHILE_A_SIBLING_STAYS: ReadonlyArray<[string, string, readonly str
   ['AWS::Connect::SecurityProfile', 'AllowedAccessControlTags', ['TagRestrictedResources']],
   ['AWS::CustomerProfiles::ObjectType', 'Fields', ['Keys']],
   ['AWS::DynamoDB::GlobalTable', 'AttributeDefinitions', ['KeySchema', 'GlobalSecondaryIndexes', 'LocalSecondaryIndexes']],
+  ['AWS::Neptune::EventSubscription', 'SourceIds', ['SourceType']],
   ['AWS::NetworkFirewall::Firewall', 'AvailabilityZoneMappings', ['TransitGatewayId']],
   ['AWS::NetworkFirewall::Firewall', 'SubnetMappings', ['VpcId']],
   ['AWS::PCS::ComputeNodeGroup', 'PurchaseOption', ['SpotOptions']],
@@ -109,6 +112,48 @@ describe('batch 14 refusals that a sibling lifts (go-to-k/cdkd#8040)', () => {
 
   it('a template supplies the fields of a customer profile object type', () => {
     expect(refused('AWS::CustomerProfiles::ObjectType', 'Fields', { Keys: ['k'], TemplateId: 't' })).toBe(false);
+  });
+
+  it('a Neptune event subscription: only the whole removal, and not when a new name replaces it', () => {
+    const find = (sourceIds: unknown, renamed: boolean): number =>
+      findCcTopLevelRemovalRefusals({
+        changes: new Map([
+          ['R', {
+            logicalId: 'R',
+            resourceType: 'AWS::Neptune::EventSubscription',
+            changeType: 'UPDATE',
+            propertyChanges: [
+              { path: 'SourceIds', oldValue: ['a', 'b'], newValue: sourceIds, requiresReplacement: false },
+              ...(renamed ? [{ path: 'SubscriptionName', oldValue: 's', newValue: 't', requiresReplacement: true }] : []),
+            ],
+          } as ResourceChange],
+        ]),
+        stateResources: {
+          R: {
+            resourceType: 'AWS::Neptune::EventSubscription',
+            physicalId: 's',
+            provisionedBy: 'cc-api',
+            properties: { SubscriptionName: 's', SourceType: 'db-cluster', SourceIds: ['a', 'b'] },
+          } as unknown as ResourceState,
+        },
+        routesToCloudControl: () => true,
+      }).length;
+    expect(find(undefined, false)).toBe(1);
+    expect(find(undefined, true)).toBe(0);
+    // cdkd replaces it only with the flag the refusal names.
+    expect(isStatefulRecreateTargetForReplace('AWS::Neptune::EventSubscription', {}, undefined)).toBeTruthy();
+    // Not measured, so AWS decides.
+    expect(refused('AWS::Neptune::EventSubscription', 'SourceIds', {}, { SourceType: ['db-cluster', 'db-instance'] })).toBe(false);
+    expect(find([], false)).toBe(0);
+    expect(find(['a'], false)).toBe(0);
+  });
+
+  it('a rollback keeps the SourceIds of a Neptune event subscription only while SourceType stays the same', () => {
+    const kept = (restored: Props): string[] =>
+      ccRemovalsAwsKeeps('AWS::Neptune::EventSubscription', restored, { SourceType: 'db-cluster', SourceIds: ['a'] });
+    expect(kept({ SourceType: 'db-cluster' })).toEqual(['SourceIds']);
+    expect(kept({ SourceType: 'db-instance' })).toEqual([]);
+    expect(kept({})).toEqual([]);
   });
 
   it('leaves what was measured on one shape only to AWS', () => {
