@@ -26,7 +26,7 @@ const isEncrypted = (properties: Bag): boolean =>
   coerceCfnBoolean(asRecord(properties['SSESpecification'])?.['SSEEnabled']) === true;
 
 /**
- * What `Replicas` shows of a value declared elsewhere. AWS holds one read setting, which the table
+ * What `Replicas` shows of a value declared elsewhere, and what an index loses with the billing mode. AWS holds one read setting, which the table
  * level or its index declares and the deploy Region's replica shows. Another Region's replica is
  * sent only its own.
  */
@@ -54,25 +54,36 @@ export async function getMirroredMembers(
     null,
     ...new Set([indexes, ...before.map((from) => from.indexes)].flatMap((map) => [...map.keys()])),
   ];
-  const removed = (name: string | null, key: string): boolean =>
+  const removed = (name: string | null, key: string, region: string): boolean =>
     newMode ||
     (name !== null && !indexes.has(name)) ||
-    before.some(
-      (from) => (name === null ? from.table : from.indexes.get(name))?.[key] !== undefined
-    );
+    (region === localRegion &&
+      before.some(
+        (from) => (name === null ? from.table : from.indexes.get(name))?.[key] !== undefined
+      ));
+  // The other mode's write block of an index goes with the mode.
+  const dropped =
+    mode === 'PROVISIONED'
+      ? 'WriteOnDemandThroughputSettings'
+      : 'WriteProvisionedThroughputSettings';
+  const writes = (newMode ? [...indexes.keys()] : []).map((is): MirroredMember => ({
+    path: ['GlobalSecondaryIndexes', { by: 'IndexName', is }, dropped],
+    holdsDeclared: (live) => live === undefined,
+  }));
   const replicas = Array.isArray(properties['Replicas']) ? properties['Replicas'] : [];
-  return replicas.flatMap((entry) => {
+  const reads = replicas.flatMap((entry) => {
     const replica = asRecord(entry);
     const region = replica?.['Region'];
     if (replica === undefined || typeof region !== 'string') return [];
     const at = ['Replicas', { by: 'Region', is: region }] as const;
     const own = desiredIndexEntriesByName(replica['GlobalSecondaryIndexes']);
-    const reads = names.flatMap((name) =>
+    const blocks = names.flatMap((name) =>
       [TABLE_READ_ON_DEMAND_KEY, TABLE_READ_PROVISIONED_KEY].flatMap((key) => {
         const ownBlock = (name === null ? replica : own.get(name))?.[key];
-        if (ownBlock === undefined && region !== localRegion) return [];
-        const declared = ownBlock ?? (name === null ? properties : indexes.get(name))?.[key];
-        if (declared === undefined && !removed(name, key)) return [];
+        const shared =
+          region === localRegion ? (name === null ? properties : indexes.get(name)) : {};
+        const declared = ownBlock ?? shared?.[key];
+        if (declared === undefined && !removed(name, key, region)) return [];
         const index = { by: 'IndexName', is: name ?? '', leftOutEmpty: true as const };
         return [
           {
@@ -85,9 +96,13 @@ export async function getMirroredMembers(
     );
     return decrypted && replica['SSESpecification'] === undefined
       ? [
-          ...reads,
-          { path: [...at, 'SSESpecification'], holdsDeclared: (live) => live === undefined },
+          ...blocks,
+          {
+            path: [...at, 'SSESpecification'],
+            holdsDeclared: (live: unknown) => live === undefined,
+          },
         ]
-      : reads;
+      : blocks;
   });
+  return [...writes, ...reads];
 }

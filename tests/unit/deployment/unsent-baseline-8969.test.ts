@@ -493,6 +493,36 @@ describe.each(Object.entries(WRITERS))('a read setting a %s moves under Replicas
     expect(await go(replicas({}, { Region: 'us-west-2', ...provisioned(9) }))).toEqual(['Replicas']);
   });
 
+  it('is no drift: the write capacity of an index, gone with the billing mode', async () => {
+    const write5 = { WriteProvisionedThroughputSettings: { WriteCapacityUnits: 5 } };
+    const table = { ...REPLICAS, ...indexes(['one', {}]) };
+    const go = async (mode: Bag, now: Bag): Promise<string[]> => {
+      const from = { ...table, ...mode };
+      const to = { ...table, BillingMode: 'PAY_PER_REQUEST', TimeToLiveSpecification: { Enabled: false } };
+      const snapshot = { ...mode, ...replicas({}), ...indexes(['one', write5]) };
+      const live = { ...to, ...replicas({}), ...indexes(['one', now]) };
+      const rollback = writer === 'rollback';
+      const start: Records = { [ID]: record('AWS::DynamoDB::GlobalTable', rollback ? to : from, { observedProperties: snapshot }) };
+      const after = rollback ? await rollBack(start, from, live, {}, undefined, snapshot) : await write(start, to, live);
+      return drift(after, live);
+    };
+    expect((await go(PAID, {})).join()).not.toContain('GlobalSecondaryIndexes');
+    expect((await go({ BillingMode: 'PAY_PER_REQUEST' }, {})).join(), 'the mode stayed').toContain('GlobalSecondaryIndexes');
+  });
+
+  it('is no drift: what another Region showed, gone with the mode or the index', async () => {
+    const declared = { Replicas: [...REPLICAS.Replicas, { Region: 'us-west-2' }] };
+    const go = (c: Moved, west: Bag, now: Bag): Promise<string[]> =>
+      move(writer, write, c, replicas(c.now, { Region: 'us-west-2', ...now }), declared, [{ Region: 'us-west-2', ...west }]);
+    const mode: Moved = { before: { ...PAID, ...provisioned(7) }, after: {}, was: provisioned(7), now: {} };
+    expect(await go(mode, provisioned(5), {})).toEqual([]);
+    expect(await go(mode, provisioned(5), provisioned(6)), 'another value').toEqual(['Replicas']);
+    const index: Moved = { before: { ...PAID, ...indexes(['one', provisioned(7)]) }, after: PAID, was: reported(['one', provisioned(7)]), now: {} };
+    expect(await go(index, reported(['one', provisioned(5)]), {})).toEqual([]);
+    const limit: Moved = MOVED['a limit removed']!;
+    expect(await go(limit, onDemand(9), {}), 'removed outside').toEqual(['Replicas']);
+  });
+
   it('is no drift: a default capacity, dropped with the billing mode', async () => {
     const c: Moved = { before: PAID, after: {}, was: provisioned(5), now: {} };
     expect(await move(writer, write, c, replicas({}))).toEqual([]);
