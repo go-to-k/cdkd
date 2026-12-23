@@ -582,7 +582,7 @@ function withoutHeldBeforeLive(
     context?.unsettledItems,
     [{ ...desired }, ...classicElbPreviousSides(previous, context)],
     undefined,
-    true
+    new Set(context?.unsettledProperties ?? [])
   );
 }
 

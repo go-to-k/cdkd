@@ -98,18 +98,19 @@ export function withoutKeptHeldBefore(
   items: ReadonlyMap<string, ReadonlySet<string>> | undefined,
   bags: readonly Bag[],
   keys: ReadonlySet<string> = new Set(POLICY_LIST_KEYS),
-  confirming = false
+  confirmingWith?: ReadonlySet<string>
 ): Bag {
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || items === undefined) return live;
   const named = definedPolicyNames(bags);
   const kept = new Map(
     [...items].map(([path, set]) => [path, new Set([...set].filter((n) => !named.has(n)))])
   );
-  // Confirming Policies reads stickiness policies from their own keys, whose evidence may not be kept.
+  // Confirming Policies reads stickiness policies from their own keys; a settled key's copy was dropped.
   const policies = kept.get(CLASSIC_ELB_HELD_BEFORE_PATH);
-  if (confirming && policies !== undefined) {
+  if (confirmingWith !== undefined && policies !== undefined) {
     for (const key of Object.keys(STICKINESS_KEYS))
-      if (!kept.has(key + HELD_BEFORE_SUFFIX)) kept.set(key + HELD_BEFORE_SUFFIX, policies);
+      if (!confirmingWith.has(key) && !kept.has(key + HELD_BEFORE_SUFFIX))
+        kept.set(key + HELD_BEFORE_SUFFIX, policies);
   }
   return withoutHeldBefore(resourceType, live, keys, kept);
 }

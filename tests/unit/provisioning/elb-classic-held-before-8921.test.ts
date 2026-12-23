@@ -399,5 +399,8 @@ describe('each key keeps its own evidence; the confirmation agrees with the patc
     expect(classicElbPoliciesHeld(desired, live, previous, context)).toBe(true);
     const defined = { ...previous, LBCookieStickinessPolicy: [oob] };
     expect(classicElbPoliciesHeld(desired, live, defined, context)).toBe(false);
+    // An unsettled cookie key without its own evidence has none: it never borrows Policies'.
+    const unsettledKey = { ...context, unsettledProperties: new Set(['Policies', 'LBCookieStickinessPolicy']) };
+    expect(classicElbPoliciesHeld(desired, live, previous, unsettledKey)).toBe(false);
   });
 });
