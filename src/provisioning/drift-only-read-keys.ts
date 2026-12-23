@@ -71,7 +71,8 @@ export function withCarriedKeys(
   deps: { providerRegistry: Parameters<typeof stampProviderOf>[0] },
   target: ResourceState,
   observed: Record<string, unknown>,
-  prior: ResourceState | false | undefined
+  prior: ResourceState | false | undefined,
+  later?: readonly Record<string, unknown>[]
 ): Record<string, unknown> {
   if (prior === undefined || prior === false) return observed;
   const provider = stampProviderOf(deps.providerRegistry, target)?.provider;
@@ -80,6 +81,7 @@ export function withCarriedKeys(
     provider,
     target.resourceType,
     target.properties,
-    prior
+    prior,
+    later
   );
 }

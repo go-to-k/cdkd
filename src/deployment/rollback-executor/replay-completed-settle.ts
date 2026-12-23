@@ -7,6 +7,7 @@ import { recordRollbackSkip, safe, shownLogicalId } from './messages.js';
 import { classifyRollbackOp, deepEqual, isReplacementOp } from './plan.js';
 import {
   isAmbiguousOutcomeError,
+  isMarkedRefusedForGood,
   isThrottlingError,
   isTransientServerError,
 } from '../retryable-errors.js';
@@ -105,6 +106,7 @@ export function refusedForGood(error: unknown, lostIds: readonly string[] = []):
 }
 
 export function refusedAsInvalidRequest(error: unknown): boolean {
+  if (isMarkedRefusedForGood(error)) return true;
   const links = unretryableChain(error);
   return links !== undefined && refusedAsInvalid(links);
 }

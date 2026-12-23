@@ -2,7 +2,12 @@ import type { Logger } from '../../types/config.js';
 import type { ResourceState } from '../../types/state.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { ResourceProvider } from '../../types/resource.js';
-import { type SettleBaseline, baselineHoldingExpected } from '../expected-baseline.js';
+import type { JournaledBaseline } from './journaled-baseline.js';
+import {
+  type ExpectedBaseline,
+  type SettleBaseline,
+  baselineHoldingExpected,
+} from '../expected-baseline.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { withKeptSiblings } from '../outside-members.js';
@@ -22,7 +27,8 @@ export async function installExpectedBaseline(
   stateResources: Record<string, ResourceState>,
   prior?: ResourceState,
   settle?: SettleBaseline,
-  keptInAws: readonly ResourceState[] = []
+  keptInAws: readonly ResourceState[] = [],
+  journaled?: JournaledBaseline
 ): Promise<void> {
   let provider: ResourceProvider | undefined;
   try {
@@ -34,39 +40,67 @@ export async function installExpectedBaseline(
     // No route: the seeder answers the read itself.
   }
   const readContext = buildReadCurrentStateContext({ resources: stateResources }, logicalId);
-  const recorded = prior?.observedProperties;
-  // An older snapshot may hold a member with a sibling's secret.
-  const earlier =
-    recorded &&
-    withoutRedactedSiblingMembers(
-      target.resourceType,
-      target.physicalId,
-      recorded,
-      target.properties,
-      readContext.siblings,
-      { previous: recorded, context: { ...readContext, afterOwnWrite: true } }
+  const unsentSince = (since: ResourceState): Set<string> =>
+    unsentKeys(target.resourceType, since.properties, target.properties);
+  const install = (
+    held: Record<string, unknown>,
+    since: ResourceState | undefined,
+    keys: ReadonlySet<string> | undefined,
+    last: boolean
+  ): Promise<ExpectedBaseline> => {
+    const recorded = since?.observedProperties;
+    // An older snapshot may hold a member with a sibling's secret.
+    const earlier =
+      recorded &&
+      withoutRedactedSiblingMembers(
+        target.resourceType,
+        target.physicalId,
+        recorded,
+        target.properties,
+        readContext.siblings,
+        { previous: recorded, context: { ...readContext, afterOwnWrite: true } }
+      );
+    const resent = unsettledPropertiesOf(since);
+    const { unsettledProperties: _resent, ...settledSince } = since ?? {};
+    return baselineHoldingExpected({
+      logicalId,
+      record: earlier === undefined ? target : { ...settledSince, ...target },
+      read: held,
+      settle: last ? settle : undefined,
+      provider,
+      readContext: withKeptSiblings(readContext, keptInAws),
+      ...(keys !== undefined && {
+        against: 'template' as const,
+        keys: keysReadDifferently(keys, earlier, held),
+        unsent: earlier,
+        // The two routes spell a resource differently, and an unsettled key was sent again.
+        byTemplate: (key: string) =>
+          since?.provisionedBy !== target.provisionedBy || resent.has(key),
+      }),
+    });
+  };
+  const unsentNow = prior && unsentSince(prior);
+  let expected: ExpectedBaseline;
+  if (journaled === undefined || prior?.observedProperties !== undefined) {
+    expected = await install(read, prior, unsentNow, true);
+  } else {
+    const compared = unsentNow ?? new Set(Object.keys({ ...target.properties, ...read }));
+    const unsentByAll = new Set(
+      [...unsentSince(journaled.record)].filter(
+        (key) =>
+          unsentNow?.has(key) !== false &&
+          journaled.later.every((bag) =>
+            unsentKeys(target.resourceType, journaled.record.properties, bag).has(key)
+          )
+      )
     );
-  const resent = unsettledPropertiesOf(prior);
-  const { unsettledProperties: _resent, ...settledPrior } = prior ?? {};
-  const expected = await baselineHoldingExpected({
-    logicalId,
-    record: earlier === undefined ? target : { ...settledPrior, ...target },
-    read,
-    settle,
-    provider,
-    readContext: withKeptSiblings(readContext, keptInAws),
-    ...(prior !== undefined && {
-      against: 'template' as const,
-      keys: keysReadDifferently(
-        unsentKeys(target.resourceType, prior.properties, target.properties),
-        earlier,
-        read
-      ),
-      unsent: earlier,
-      // The two routes spell a resource differently, and an unsettled key was sent again.
-      byTemplate: (key: string) => prior.provisionedBy !== target.provisionedBy || resent.has(key),
-    }),
-  });
+    // An unfinished deploy sent the others, so only the template says what they should hold.
+    const sentBefore = new Set([...compared].filter((key) => !unsentByAll.has(key)));
+    const claimed = await install(read, prior, sentBefore, false);
+    expected = await install(claimed.baseline, journaled.record, unsentByAll, true);
+    expected.seeded = [...claimed.seeded, ...expected.seeded].sort();
+    expected.compared &&= claimed.compared;
+  }
   const baseline = expected.baseline;
   const seeded = expected.seeded.length > 0;
   if (seeded) {

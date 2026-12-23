@@ -83,8 +83,8 @@ export function maskUnpositionedRecord(record: ResourceState): {
     ) as Record<string, unknown>;
   }
   if (record.attributes !== undefined) {
-    // Keep the identity attribute: a delete checks it before acting by name, and it is never a
-    // NoEcho value.
+    // Keep the identity attribute: a delete checks it before acting by name. The most it can hold
+    // of a NoEcho value is the resource's name, which the record's physical id shows anyway.
     const identity = DELETE_IDENTITY_ATTRIBUTES[record.resourceType];
     const kept =
       identity !== undefined && Object.hasOwn(record.attributes, identity)

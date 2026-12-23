@@ -287,7 +287,8 @@ export async function doDeployWithPrefetch(
     stampReasonlessParameterRefusals(engine.logger, currentState.resources, template);
     engine.observedCapture.kickOffAutoRefreshObservedProperties(
       currentState.resources,
-      currentState
+      currentState,
+      engine.replacementRun.ccCreateSegments
     );
 
     engine.logger.debug(

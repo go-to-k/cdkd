@@ -13,6 +13,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import type { DeleteContext } from '../../../src/provisioning/region-check.js';
 
 const handlers = vi.hoisted(() => ({ current: undefined as undefined | ((service: string, name: string, input: Record<string, unknown>) => unknown) }));
 
@@ -427,6 +428,8 @@ function expectNoSnapshotDropped(finalSnapshotId: string | undefined): void {
   }
 }
 
+const NAMESPACE_ARN = 'arn:aws:redshift:us-east-1:123456789012:namespace:11111111-1111-1111-1111-111111111111';
+
 describe('population (go-to-k/cdkd#7933)', () => {
   it('every final-snapshot delete type has a driver here', () => {
     const directTypes = WRITE_ONLY_DELETE_PARAMETERS.filter(
@@ -726,7 +729,13 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
             return Promise.reject(awsError('ClusterNotFoundFault', 'not found'));
           }
           return Promise.resolve({
-            Clusters: [{ ClusterStatus: status, ClusterCreateTime: opts.createdAt }],
+            Clusters: [
+              {
+                ClusterStatus: status,
+                ClusterCreateTime: opts.createdAt,
+                ClusterNamespaceArn: NAMESPACE_ARN,
+              },
+            ],
           });
         }
         return Promise.resolve({});
@@ -816,8 +825,28 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
   const logger = { info: vi.fn(), debug: vi.fn() };
   const run = (
     c: PreDeleteSnapshotClients,
-    options?: { refuseUnsnapshottableState?: boolean; stop?: () => boolean }
-  ) => createPreDeleteFinalSnapshot(d.type, ID, 'Res', c, logger, options);
+    options?: {
+      refuseUnsnapshottableState?: boolean;
+      stop?: () => boolean;
+      recorded?: DeleteContext;
+    }
+  ) => createPreDeleteFinalSnapshot(d.type, ID, 'Res', c, logger, { recorded: undefined, ...options });
+
+  // AWS keeps answering the namespace while the cluster is deleted (measured, us-east-1).
+  it.runIf(isRedshift).each(['deleting', 'final-snapshot'])(
+    'joins the delete of the recorded cluster that reads %s (#8926)',
+    async (status) => {
+      const world = clients({
+        statuses: [status, ...joinReads(status)],
+        createdAt: CREATED,
+        snapshots: [{ id: EARLIER, status: 'available', createdAt: AFTER }],
+      });
+      await expect(
+        run(world.clients, { recorded: { recordedAttributes: { ClusterNamespaceArn: NAMESPACE_ARN } } })
+      ).resolves.toBe(EARLIER);
+      expect(world.creates()).toBe(1);
+    }
+  );
 
   it('joins a delete that follows cdkd\'s finished snapshot of this generation, and waits it out', async () => {
     const world = clients({

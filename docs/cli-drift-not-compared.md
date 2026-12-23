@@ -134,7 +134,13 @@ resource; a failed or interrupted deploy prints none beyond its own error.
 
 Deploy the stack again to record the baseline: for a property the template
 sets that AWS now holds differently, the baseline keeps the recorded value,
-so the next `cdkd drift` reports the change. `cdkd state refresh-observed`
+so the next `cdkd drift` reports the change. After a failed or interrupted
+deploy that updated the resource, the baseline also keeps what the one before
+it held at properties that grant or open access, such as a bucket's public
+access block. A property such a deploy added, changed or removed is compared
+with the template only. There is no such earlier
+baseline to keep when the deploy's process was killed, or when the deploy
+succeeded and the read failed twice. `cdkd state refresh-observed`
 records the baseline too, but takes what AWS holds now as correct.
 
 ### `baselineRefused`: an import recorded no snapshot
@@ -338,7 +344,9 @@ derive from the template's name is still reported.
 ### ELBv2 attributes AWS stops or starts reporting
 
 `LoadBalancerAttributes`, `TargetGroupAttributes` and `ListenerAttributes` are
-recorded in full, including keys your template never declared. AWS sometimes
+recorded in full in a snapshot, including keys your template never declared.
+Without a snapshot, drift compares just the keys you declared, and the table
+below does not apply. AWS sometimes
 stops or starts returning a key, such as `ddos_protection.syn_cookie.mode` on
 an ALB.
 

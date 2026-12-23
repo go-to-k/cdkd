@@ -142,6 +142,87 @@ export const UNMARKED_UNORDERED_LISTS: Readonly<
         'go-to-k/cdkd#8144 (us-east-1, 2026-12-12): created in us-east-1a, then EnableAvailabilityZonesForLoadBalancer sent us-east-1c, us-east-1b; both reads returned us-east-1a, us-east-1b, us-east-1c',
     },
   },
+  'AWS::CloudFront::CachePolicy': {
+    'CachePolicyConfig.ParametersInCacheKeyAndForwardedToOrigin.CookiesConfig.Cookies[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent session, lang, ab; three reads returned ab, session, lang',
+    },
+    'CachePolicyConfig.ParametersInCacheKeyAndForwardedToOrigin.HeadersConfig.Headers[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent X-Zeta, X-Alpha, Accept, Origin; three reads returned Origin, X-Zeta, Accept, X-Alpha',
+    },
+    'CachePolicyConfig.ParametersInCacheKeyAndForwardedToOrigin.QueryStringsConfig.QueryStrings[]':
+      {
+        verdict: 'measured-unordered',
+        evidence:
+          'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent session, lang, ab; three reads returned ab, session, lang',
+      },
+  },
+  'AWS::CloudFront::OriginRequestPolicy': {
+    'OriginRequestPolicyConfig.CookiesConfig.Cookies[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent session, lang, ab; three reads returned ab, session, lang',
+    },
+    'OriginRequestPolicyConfig.HeadersConfig.Headers[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent X-Zeta, X-Alpha, Accept, Origin; three reads returned Origin, X-Zeta, Accept, X-Alpha',
+    },
+    'OriginRequestPolicyConfig.QueryStringsConfig.QueryStrings[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent session, lang, ab; three reads returned ab, session, lang',
+    },
+  },
+  'AWS::Cognito::UserPoolClient': {
+    'AllowedOAuthFlows[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent implicit, code; read code, implicit',
+    },
+    'AllowedOAuthScopes[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent rs/w, profile, openid, email, rs/a; read email, openid, profile, rs/a, rs/w',
+    },
+    'CallbackURLs[]': {
+      verdict: 'measured-unordered',
+      evidence: 'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent the z, a, m hosts; read a, m, z',
+    },
+    'ExplicitAuthFlows[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent USER_SRP, CUSTOM, REFRESH_TOKEN; read CUSTOM, REFRESH_TOKEN, USER_SRP',
+    },
+    'LogoutURLs[]': {
+      verdict: 'measured-unordered',
+      evidence: 'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent the z, a, m hosts; read a, m, z',
+    },
+    'ReadAttributes[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent profile, email, address; read address, email, profile',
+    },
+    'SupportedIdentityProviders[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent Google, COGNITO, Facebook; three reads returned COGNITO, Facebook, Google',
+    },
+    'WriteAttributes[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent profile, email, birthdate; read birthdate, email, profile',
+    },
+  },
+  'AWS::Cognito::UserPoolResourceServer': {
+    'Scopes[]': {
+      verdict: 'measured-unordered',
+      evidence: 'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent w, m, a; read a, w, m',
+    },
+  },
 };
 
 export function measuredUnorderedPathsOf(resourceType: string): readonly string[] {

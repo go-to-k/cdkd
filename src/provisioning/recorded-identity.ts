@@ -1,6 +1,7 @@
 import { markNonRetryable } from '../deployment/retryable-errors.js';
 import {
   DELETE_IDENTITY_ATTRIBUTES,
+  identityText,
   isSameIdentityValue,
   isUsableIdentityValue,
 } from '../deployment/recorded-identity-attributes.js';
@@ -11,7 +12,7 @@ import { markNameTaken } from './name-taken.js';
 import { recordNamesAnother, stateOrphanRecordRemedy } from './state-orphan-remedy.js';
 import { remedyLogicalId } from './import-helpers.js';
 import { commandHole, pasteableCommand } from '../utils/pasteable-command.js';
-import { safeMsg } from '../utils/display-safe.js';
+import { asIsMessage, safeMsg } from '../utils/display-safe.js';
 import {
   deadlineSleep,
   enclosingDeadlineExpired,
@@ -24,7 +25,7 @@ export function recordedIdentityId(
 ): { key: string; value: string } | undefined {
   if (!Object.hasOwn(DELETE_IDENTITY_ATTRIBUTES, resourceType)) return undefined;
   const key = DELETE_IDENTITY_ATTRIBUTES[resourceType]!;
-  const value = context?.recordedAttributes?.[key];
+  const value = identityText(context?.recordedAttributes?.[key]);
   return isUsableIdentityValue(value) ? { key, value } : undefined;
 }
 
@@ -194,7 +195,7 @@ export function differingIdentityWarning(
   resourceType: string,
   attribute: string
 ): string {
-  return safeMsg`${logicalId} (${resourceType}): the update answered with another ${attribute} than the recorded one, so it may have reached another resource under the same name; cdkd keeps the recorded ${attribute}. Check the resource before deleting anything by hand.`;
+  return safeMsg`${logicalId} (${resourceType}): the update answered with another ${attribute} than the recorded one, so it may have reached another resource under the same name; cdkd keeps the recorded ${attribute}. Check the resource before deleting anything by hand. If you re-created it yourself in a stack that is not nested, adopt it with ${asIsMessage(reAdoptRemedy(logicalId))} and deploy again.`;
 }
 
 export function identityWarner(

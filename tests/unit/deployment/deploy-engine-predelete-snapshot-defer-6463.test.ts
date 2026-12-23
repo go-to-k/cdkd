@@ -27,6 +27,7 @@ import {
 import { secretNameBagFor } from '../../../src/deployment/deploy-engine/masking.js';
 import { recordLogOnlyValue } from '../../../src/deployment/secret-redaction/log-only.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import { RecordedIdentityMismatchError } from '../../../src/provisioning/recorded-identity.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 import type {
@@ -126,6 +127,15 @@ vi.mock('../../../src/deployment/deploy-engine/rollback.js', async (importOrigin
 });
 
 const VOLUME = 'AWS::EC2::Volume';
+const takenName = (): Error =>
+  new RecordedIdentityMismatchError({
+    label: 'AWS::Redshift::Cluster',
+    resourceType: 'AWS::Redshift::Cluster',
+    logicalId: 'Vol',
+    physicalId: 'vol-old',
+    attribute: 'ClusterNamespaceArn',
+    context: { supersededCopy: true },
+  });
 const PRE_DELETE_TYPES = [
   ['AWS::EC2::Volume'],
   ['AWS::Redshift::Cluster'],
@@ -571,6 +581,29 @@ describe('the deferred delete of a pre-delete-snapshot type (go-to-k/cdkd#6463)'
     expect(options.stop!()).toBe(true);
   });
 
+  it.each([true, false])('an old cluster whose name another one took: no advice to delete it (entry kept: %s, #8926)', async (kept) => {
+    const { engine, run, host } = inDeploy();
+    snapshot.mockImplementationOnce(async (...args: unknown[]) => {
+      expect((args[5] as { recorded: unknown }).recorded).toEqual({
+        supersededCopy: true,
+        recordedAttributes: { ClusterNamespaceArn: 'ns-1' },
+      });
+      throw takenName();
+    });
+    const old = oldOf('AWS::Redshift::Cluster');
+    old.attributes = { ClusterNamespaceArn: 'ns-1' };
+
+    await replaceDelete(engine, old);
+    if (!kept) run.supersededEntries.clear();
+    await retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', { updated: 1, updatePartial: 0 });
+
+    expect(provider.delete).not.toHaveBeenCalled();
+    expect(supersededResourcesOf(host)[0]).toHaveProperty('finalSnapshotIdentifier');
+    const line = printed.warn.find((l) => l.includes('Final snapshot for old Vol'))!;
+    expect(line).toContain('cannot tell whether');
+    expect(line).not.toMatch(/Delete it manually|retries the delete/);
+  });
+
   it("an in-memory deferral's cleanup snapshot reuses only one started by this attempt (go-to-k/cdkd#6712)", async () => {
     const { engine, run } = inDeploy();
     const old = oldOf(VOLUME);
@@ -766,6 +799,24 @@ describe('a later run deletes a recorded pre-delete-snapshot entry (go-to-k/cdkd
     expect(snapshot.mock.calls[0]!.slice(0, 4)).toEqual([type, 'vol-old', 'Vol', clients]);
     expect(deleteContexts('vol-old')[0]).not.toHaveProperty('finalSnapshotIdentifier');
     expect(deleteContexts('vol-old')[0]!['deletionPolicy']).toBe('Snapshot');
+  });
+
+  it("a cluster that is not the recorded one keeps the entry with its owed snapshot (#8926)", async () => {
+    snapshot.mockImplementationOnce(async (...args: unknown[]) => {
+      expect((args[5] as { recorded: unknown }).recorded).toEqual({
+        supersededCopy: true,
+        recordedAttributes: { ClusterNamespaceArn: 'ns-1' },
+      });
+      throw takenName();
+    });
+    const entry = entryOf('AWS::Redshift::Cluster');
+    entry.state.attributes = { ClusterNamespaceArn: 'ns-1' };
+
+    const outcome = await send(entry);
+
+    expect(outcome).toMatchObject({ kind: 'failed' });
+    expect(outcome).not.toHaveProperty('replacement');
+    expect(provider.delete).not.toHaveBeenCalled();
   });
 
   it('asks the snapshot to refuse an unsnapshottable copy', async () => {

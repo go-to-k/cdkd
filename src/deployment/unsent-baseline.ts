@@ -153,7 +153,7 @@ function withMembersRevertKeeps(resourceType: string, earlier: Bag, read: Bag): 
 }
 
 /** AWS upgrades the part of a version a template leaves open: `15` holds `15.5`, `6.x` `6.2`. */
-const isWithinVersion = (live: unknown, declared: unknown): boolean =>
+export const isWithinVersion = (live: unknown, declared: unknown): boolean =>
   typeof live === 'string' &&
   typeof declared === 'string' &&
   live.startsWith(`${declared.replace(/\.x$/, '')}.`);

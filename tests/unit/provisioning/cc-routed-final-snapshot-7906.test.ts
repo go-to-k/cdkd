@@ -376,7 +376,8 @@ describe('a cluster its record keeps on Cloud Control is refused BEFORE any dele
           'cc-api',
           ctx,
           (t) => t,
-          properties
+          properties,
+          undefined
         )
       ).rejects.toMatchObject({ code: 'FINAL_SNAPSHOT_UNSUPPORTED' });
       // The preview reads the same rule: it keeps the record and labels a refusal.

@@ -33,6 +33,13 @@ function bagAt(path: readonly string[], leaf: unknown): Record<string, unknown> 
   return build(0) as Record<string, unknown>;
 }
 
+/** The outermost list on `path`: its keys, and the list itself in a bag `bagAt` built. */
+const listKeys = (path: readonly string[]) => path.slice(0, path.indexOf('*'));
+const listIn = (path: readonly string[], bag: Record<string, unknown>) =>
+  listKeys(path).reduce<unknown>((node, key) => (node as Record<string, unknown>)[key], bag) as Array<
+    Record<string, unknown>
+  >;
+
 /** A value of the member that is not the measured default, in the default's type. */
 function otherThan(value: unknown): unknown {
   if (typeof value === 'string') return `${value}-changed`;
@@ -68,26 +75,33 @@ describe('the measured list-element filled defaults (go-to-k/cdkd#8430)', () => 
     // Declared at the default, the member is compared, never stripped: an
     // --accept records it and a revert's list pairing finds it.
     const movedSibling = bagAt(row.path, row.value);
-    (movedSibling[row.path[0]!] as Array<Record<string, unknown>>)[0]!['Keep'] = 'moved';
+    listIn(row.path, movedSibling)[0]!['Keep'] = 'moved';
     const kept = calculateResourceDrift(atDefault, movedSibling, {
       resourceType: row.type,
       declaredProperties: atDefault,
     });
-    expect(kept.map((c) => c.path)).toEqual([row.path[0]]);
+    expect(kept.map((c) => c.path)).toEqual([listKeys(row.path).join('.')]);
     expect(JSON.stringify(kept[0]!.awsValue)).toContain(JSON.stringify(row.value));
     expect(JSON.stringify(kept[0]!.stateValue)).toContain(JSON.stringify(row.value));
     // Declared in one element, omitted in another (#8077's mixed list): AWS
     // filling the other is still no drift.
-    const list = row.path[0]!;
-    const elementWith = (value: unknown, keep: string) => ({
-      ...(bagAt(row.path, value)[list] as Array<Record<string, unknown>>)[0]!,
-      Keep: keep,
-    });
+    const mixed = (...elements: Array<[value: unknown, keep: string]>) => {
+      const bag = bagAt(row.path, undefined);
+      listIn(row.path, bag).splice(
+        0,
+        1,
+        ...elements.map(([value, keep]) => ({
+          ...listIn(row.path, bagAt(row.path, value))[0]!,
+          Keep: keep,
+        }))
+      );
+      return bag;
+    };
     expect(
       drifted(
         row.type,
-        { [list]: [elementWith(row.value, 'a'), elementWith(undefined, 'b')] },
-        { [list]: [elementWith(row.value, 'a'), elementWith(row.value, 'b')] }
+        mixed([row.value, 'a'], [undefined, 'b']),
+        mixed([row.value, 'a'], [row.value, 'b'])
       )
     ).toBe(false);
     // A scalar default the template spells as a string: not drift, against
@@ -102,14 +116,16 @@ describe('the measured list-element filled defaults (go-to-k/cdkd#8430)', () => 
     expect(drifted(row.type, atOther, atDefault)).toBe(true);
     // A sibling changed beside the stripped default: still drift.
     const sibling = bagAt(row.path, row.value);
-    const element = (sibling[row.path[0]!] as Array<Record<string, unknown>>)[0]!;
+    const element = listIn(row.path, sibling)[0]!;
     element['Keep'] = 'changed';
     expect(drifted(row.type, omitted, sibling)).toBe(true);
   });
 
-  it('every derived row strips only the exact one-target forward expansion', () => {
+  it('every forward-action derived row strips only the exact one-target forward expansion', () => {
     const derivedRows = Object.entries(ARRAY_ELEMENT_FILLED_DEFAULTS).flatMap(([type, rows]) =>
-      rows.filter((row) => row.derived !== undefined).map((row) => ({ type, path: row.path }))
+      rows
+        .filter((row) => row.derived !== undefined && row.path.at(-1) === 'ForwardConfig')
+       .map((row) => ({ type, path: row.path }))
     );
     expect(derivedRows.map((r) => r.type).sort()).toEqual([
       'AWS::ElasticLoadBalancingV2::Listener',

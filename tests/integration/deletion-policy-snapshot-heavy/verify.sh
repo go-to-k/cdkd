@@ -38,6 +38,9 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 CDKD_TEST_RS_PASSWORD="Cdkd$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')a1"
 export CDKD_TEST_RS_PASSWORD
 
+# Holds copies of the state, which has the master password: cleanup removes it.
+STATE_TMP=""
+
 redshift_snapshot_id() {
   local id
   id=$(aws redshift describe-cluster-snapshots --region "${REGION}" \
@@ -54,6 +57,22 @@ redis_snapshot_id() {
     --output text) || return 1
   if [ "${id}" = "None" ]; then id=""; fi
   printf '%s' "${id}"
+}
+
+# Prints the recorded namespace ARN and replaces it with $1. Whole-file writes only: a failed read
+# must never truncate the state.
+swap_recorded_namespace() {
+  local before="${STATE_TMP}/before" after="${STATE_TMP}/after"
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${before}" --quiet || return 1
+  WANT="$1" node -e '
+    const fs = require("fs");
+    const s = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const a = s.resources.Warehouse.attributes;
+    if (typeof a.ClusterNamespaceArn !== "string") throw new Error("no ClusterNamespaceArn recorded");
+    process.stdout.write(a.ClusterNamespaceArn);
+    a.ClusterNamespaceArn = process.env.WANT;
+    fs.writeFileSync(process.argv[2], JSON.stringify(s));' "${before}" "${after}" || return 1
+  aws s3 cp "${after}" "s3://${STATE_BUCKET}/${STATE_KEY}" --quiet || return 1
 }
 
 tag_sweep_ids() {
@@ -118,6 +137,11 @@ cleanup() {
       sleep 20
     done
   fi
+  # Phase 2a failed half-way: `state destroy` would refuse the stack's own cluster.
+  if [ -n "${OWN_NAMESPACE:-}" ]; then
+    swap_recorded_namespace "${OWN_NAMESPACE}" >/dev/null 2>&1
+  fi
+  if [ -n "${STATE_TMP}" ]; then rm -rf "${STATE_TMP}"; fi
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --skip-final-snapshot --yes >/dev/null 2>&1
@@ -183,13 +207,22 @@ echo "==> Phase 1b: delete ${GROUP_ID} out of band with final snapshot ${INFLIGH
 aws elasticache delete-replication-group --replication-group-id "${GROUP_ID}" \
   --final-snapshot-identifier "${INFLIGHT_SNAP}" --region "${REGION}" >/dev/null
 
-echo "==> Phase 2: cdkd destroy (pre-delete final snapshots for both types)"
+# To cdkd, a record naming another namespace is the same as another cluster under the name.
+echo "==> Phase 2a: a cluster that is not the recorded one is neither snapshotted nor deleted (go-to-k/cdkd#8926)"
+STATE_TMP=$(mktemp -d)
+OWN_NAMESPACE=$(swap_recorded_namespace "arn:aws:redshift:${REGION}:000000000000:namespace:00000000-0000-0000-0000-000000000000")
 DESTROY_LOG=$(mktemp)
-if ! node "${LOCAL_DIST}" destroy "${STACK}" \
+DESTROY_RC=0
+node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --force 2>&1 | tee "${DESTROY_LOG}"; then
-  echo "FAIL: destroy did not wait for the replication group delete already under way with cdkd's final snapshot (go-to-k/cdkd#7933)" >&2
+  --force 2>&1 | tee "${DESTROY_LOG}" || DESTROY_RC=$?
+if [ "${DESTROY_RC}" -ne 2 ]; then
+  echo "FAIL: destroy exited ${DESTROY_RC}, not 2, with another cluster under the recorded name" >&2
+  exit 1
+fi
+if ! grep -qF "its ClusterNamespaceArn differs from the recorded one" "${DESTROY_LOG}"; then
+  echo "FAIL: destroy did not say that the cluster is not the recorded one" >&2
   exit 1
 fi
 if ! grep -qF "is already being deleted after cdkd's final snapshot ${INFLIGHT_SNAP}" "${DESTROY_LOG}"; then
@@ -197,6 +230,30 @@ if ! grep -qF "is already being deleted after cdkd's final snapshot ${INFLIGHT_S
   exit 1
 fi
 rm -f "${DESTROY_LOG}"
+OTHER_SNAP=$(redshift_snapshot_id "${CLUSTER_ID}")
+if [ -n "${OTHER_SNAP}" ]; then
+  echo "FAIL: destroy made the final snapshot ${OTHER_SNAP} of a cluster it does not own" >&2
+  exit 1
+fi
+CLUSTER_STATUS=$(aws redshift describe-clusters --cluster-identifier "${CLUSTER_ID}" \
+  --region "${REGION}" --query 'Clusters[0].ClusterStatus' --output text)
+if [ "${CLUSTER_STATUS}" != "available" ]; then
+  echo "FAIL: the cluster destroy refused to delete reads ${CLUSTER_STATUS}, not available" >&2
+  exit 1
+fi
+swap_recorded_namespace "${OWN_NAMESPACE}" >/dev/null
+OWN_NAMESPACE=""
+rm -rf "${STATE_TMP}"
+echo "    OK: no snapshot, no delete, record kept"
+
+echo "==> Phase 2b: cdkd destroy (pre-delete final snapshot of the stack's own cluster)"
+if ! node "${LOCAL_DIST}" destroy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --force; then
+  echo "FAIL: destroy of the stack's own cluster failed" >&2
+  exit 1
+fi
 
 assert_gone "Redshift cluster still exists after destroy" \
   aws redshift describe-clusters --cluster-identifier "${CLUSTER_ID}" --region "${REGION}"

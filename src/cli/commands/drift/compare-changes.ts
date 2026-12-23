@@ -307,7 +307,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     comparedBaseline = withoutUnreadWriteOnlyLeaves(comparedBaseline, {}, unreadListPaths);
     comparedAws = withoutUnreadWriteOnlyLeaves(comparedAws, {}, unreadListPaths);
   }
-  if (!useObserved && resource.provisionedBy === 'cc-api') {
+  if (!useObserved) {
     comparedAws = alignDeclaredElbv2Attributes(
       resource.resourceType,
       comparedBaseline,
@@ -328,7 +328,15 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     unionWalkPaths: verbatimEchoDriftKeys(resource.resourceType),
     resourceType: resource.resourceType,
     declaredProperties: resource.properties ?? {},
+    ownArns: ownArnsOf(resource),
   });
+}
+
+/** Never every recorded ARN: an attribute can name another account's resource. */
+export function ownArnsOf(resource: Pick<ResourceState, 'physicalId' | 'attributes'>): string[] {
+  return [resource.physicalId, resource.attributes?.['Arn']].filter(
+    (value): value is string => typeof value === 'string' && value.startsWith('arn:')
+  );
 }
 
 /**

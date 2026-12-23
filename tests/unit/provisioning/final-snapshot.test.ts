@@ -1219,7 +1219,7 @@ describe('createPreDeleteFinalSnapshot dispatcher', () => {
         elastiCache: { send: vi.fn().mockRejectedValue(new Error('probe')) },
       } as unknown as PreDeleteSnapshotClients;
       await expect(
-        createPreDeleteFinalSnapshot(type, 'src', 'Src', clients, logger)
+        createPreDeleteFinalSnapshot(type, 'src', 'Src', clients, logger, { recorded: undefined })
       ).rejects.toMatchObject({
         code: 'FINAL_SNAPSHOT_FAILED',
         // The dispatcher reached a real implementation (which then failed on
@@ -1242,7 +1242,7 @@ describe('createPreDeleteFinalSnapshot dispatcher', () => {
     } as unknown as PreDeleteSnapshotClients;
 
     await expect(
-      createPreDeleteFinalSnapshot('AWS::EC2::Volume', 'vol-1', 'Vol', clients, logger)
+      createPreDeleteFinalSnapshot('AWS::EC2::Volume', 'vol-1', 'Vol', clients, logger, { recorded: undefined })
     ).resolves.toBe('snap-d');
     expect(clients.redshift.send).not.toHaveBeenCalled();
     expect(clients.elastiCache.send).not.toHaveBeenCalled();
@@ -1273,11 +1273,12 @@ describe('createPreDeleteFinalSnapshot dispatcher', () => {
     await expect(
       createPreDeleteFinalSnapshot(type, 'src', 'Src', make(), logger, {
         refuseUnsnapshottableState: true,
+        recorded: undefined,
       })
     ).rejects.toThrow(/NOT deleted/);
     // Without the option an unproven state is refused too (go-to-k/cdkd#7933):
     // these mocks answer nothing to the in-flight reads.
-    await expect(createPreDeleteFinalSnapshot(type, 'src', 'Src', make(), logger)).rejects.toThrow(
+    await expect(createPreDeleteFinalSnapshot(type, 'src', 'Src', make(), logger, { recorded: undefined })).rejects.toThrow(
       /NOT deleted/
     );
   });
@@ -1301,6 +1302,7 @@ describe('createPreDeleteFinalSnapshot dispatcher', () => {
     await expect(
       createPreDeleteFinalSnapshot('AWS::EC2::Volume', 'vol-1', 'Vol', clients, logger, {
         reuseStartedAtOrAfter: Date.parse('2026-11-17T10:00:00Z'),
+        recorded: undefined,
       })
     ).resolves.toBe('snap-fresh');
   });
@@ -1312,7 +1314,7 @@ describe('createPreDeleteFinalSnapshot dispatcher', () => {
       elastiCache: { send: vi.fn() },
     } as unknown as PreDeleteSnapshotClients;
     await expect(
-      createPreDeleteFinalSnapshot('AWS::Future::Type', 'x', 'X', clients, logger)
+      createPreDeleteFinalSnapshot('AWS::Future::Type', 'x', 'X', clients, logger, { recorded: undefined })
     ).rejects.toMatchObject({ code: 'FINAL_SNAPSHOT_FAILED' });
   });
 });

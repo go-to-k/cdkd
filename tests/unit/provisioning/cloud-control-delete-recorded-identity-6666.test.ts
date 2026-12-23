@@ -378,7 +378,7 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
     ['a masked id', { RoleId: '***' }],
     ['a secret reference', { RoleId: '{{resolve:secretsmanager:s}}' }],
     ['an empty id', { RoleId: '' }],
-    ['a non-string id', { RoleId: 42 }],
+    ['an id that is not text or a number', { RoleId: { a: 1 } }],
   ])('%s: no read, the by-name delete as before', async (_label, recordedAttributes) => {
     wire(new Error('GetResource must not be sent'));
 

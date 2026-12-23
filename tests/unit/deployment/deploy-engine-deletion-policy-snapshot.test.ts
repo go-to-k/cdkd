@@ -283,7 +283,7 @@ describe('DeployEngine DELETE branch — DeletionPolicy: Snapshot (#1352)', () =
       'Target',
       expect.anything(),
       expect.anything(),
-      { attemptStartedAt: expect.any(Number) }
+      { attemptStartedAt: expect.any(Number), recorded: { recordedAttributes: {} } }
     );
     // go-to-k/cdkd#6473: the attempt start this delete began at.
     const attempt = (mockCreatePreDeleteFinalSnapshot.mock.calls[0]![5] as { attemptStartedAt: number })
@@ -294,14 +294,17 @@ describe('DeployEngine DELETE branch — DeletionPolicy: Snapshot (#1352)', () =
   });
 
   it('AWS::Redshift::Cluster: routed through the pre-delete snapshot dispatcher (#1353)', async () => {
-    await invokeDelete(makeEngine(), 'AWS::Redshift::Cluster', { deletionPolicy: 'Snapshot' });
+    await invokeDelete(makeEngine(), 'AWS::Redshift::Cluster', {
+      deletionPolicy: 'Snapshot',
+      attributes: { ClusterNamespaceArn: 'ns-1' },
+    });
     expect(mockCreatePreDeleteFinalSnapshot).toHaveBeenCalledWith(
       'AWS::Redshift::Cluster',
       'phys-target',
       'Target',
       expect.anything(),
       expect.anything(),
-      { attemptStartedAt: expect.any(Number) }
+      { attemptStartedAt: expect.any(Number), recorded: { recordedAttributes: { ClusterNamespaceArn: 'ns-1' } } }
     );
     expect(deleteContextArg()['finalSnapshotIdentifier']).toBeUndefined();
   });
@@ -391,7 +394,7 @@ describe('DeployEngine DELETE branch — DeletionPolicy: Snapshot (#1352)', () =
       'Target',
       pinned,
       expect.anything(),
-      { attemptStartedAt: expect.any(Number) }
+      { attemptStartedAt: expect.any(Number), recorded: { recordedAttributes: {} } }
     );
   });
 
