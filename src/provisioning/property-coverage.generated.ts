@@ -1430,7 +1430,7 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
         'Tags',
         'VpcId',
       ]),
-      sdkUnwired: new Map<string, string>(),
+      sdkUnwired: new Map<string, string>([['MaxRules', 'not yet implemented by cdkd']]),
       createOnlyDrops: new Set<string>(),
       readOnly: new Set<string>(['GroupId', 'Id']),
       primaryIdentifier: new Set<string>(['Id']),

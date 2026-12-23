@@ -138,7 +138,14 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     ],
   ],
   ['AWS::APIPortal::Portal', ['Tags[]']],
-  ['AWS::APIPortal::Product', ['Tags[]']],
+  [
+    'AWS::APIPortal::Product',
+    [
+      'ApiSelectionConfiguration.RuleFilters.Values[]',
+      'ApiSelectionConfiguration.RuleFilters[]',
+      'Tags[]',
+    ],
+  ],
   ['AWS::APIPortal::ProductApiPage', ['Tags[]']],
   ['AWS::APIPortal::ProductManagedApiAssociation', ['ManagedApiIds[]']],
   ['AWS::APIPortal::ProductPage', ['Tags[]']],
@@ -3824,6 +3831,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
       'Namespace.IamRoles[]',
       'Namespace.LogExports[]',
       'SnapshotCopyConfigurations[]',
+      'SystemTableIntegration.SystemTables[]',
       'Tags[]',
     ],
   ],
@@ -4401,7 +4409,16 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ['AWS::Textract::Adapter', ['FeatureTypes[]', 'Tags[]']],
   ['AWS::Timestream::Database', ['Tags[]']],
   ['AWS::Timestream::InfluxDBBackup', ['Tags[]', 'VpcSecurityGroupIds[]', 'VpcSubnetIds[]']],
-  ['AWS::Timestream::InfluxDBCluster', ['Tags[]', 'VpcSecurityGroupIds[]', 'VpcSubnetIds[]']],
+  [
+    'AWS::Timestream::InfluxDBCluster',
+    [
+      'DeploymentConfiguration.InfluxDBv3Enterprise.NodeGroups.InstanceModes[]',
+      'DeploymentConfiguration.InfluxDBv3Enterprise.NodeGroups[]',
+      'Tags[]',
+      'VpcSecurityGroupIds[]',
+      'VpcSubnetIds[]',
+    ],
+  ],
   ['AWS::Timestream::InfluxDBInstance', ['Tags[]', 'VpcSecurityGroupIds[]', 'VpcSubnetIds[]']],
   [
     'AWS::Timestream::ScheduledQuery',

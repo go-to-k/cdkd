@@ -16,11 +16,10 @@ what cdkd does; `update` and `baseline` rows keep the in-place update, and a `ha
 is decided by `src/analyzer/replacement-rules/rules.ts` or a provider-replacement planner.
 Evidence: `REPLACEMENT_EVIDENCE`.
 
-Candidates: 485 (replace 35, update 333, baseline 13, hand rule 104).
+Candidates: 484 (replace 35, update 333, baseline 12, hand rule 104).
 
 | Candidate | Spec | Verdict |
 | --- | --- | --- |
-| `AWS::APIPortal::Product#ApiSelectionConfiguration.ApiSelectionMode` | yes | baseline |
 | `AWS::AmplifyUIBuilder::Component#Tags` | yes | update |
 | `AWS::AmplifyUIBuilder::Form#Tags` | yes | update |
 | `AWS::AmplifyUIBuilder::Theme#Tags` | yes | update |

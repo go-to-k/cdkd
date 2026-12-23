@@ -573,11 +573,11 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ],
   [
     'AWS::APIPortal::Portal',
-    '{"Authorization":{"$":["AuthorizationConfig","FineGrainedAccessControl"],"AuthorizationConfig":{"$":["CognitoConfig","None"],"CognitoConfig":{"$":["AppClientId","UserPoolArn","UserPoolDomain"]}}},"EndpointConfiguration":{"$":["ACMManaged","CertificateArn","DomainName","None","PortalDefaultDomainName","PortalDomainHostedZoneId"],"ACMManaged":{"$":["CertificateArn","DomainName"]}},"PortalContent":{"$":["Description","DisplayName","Theme"],"Theme":{"$":["CustomColors","LogoUploadedAt"],"CustomColors":{"$":["AccentColor","BackgroundColor","ErrorValidationColor","HeaderColor","NavigationColor","TextColor"]}}},"StatusException":{"$":["Exception","Message"]},"Tags":{"$":["Key","Value"]}}',
+    '{"Authorization":{"$":["AuthorizationConfig","FineGrainedAccessControl"],"AuthorizationConfig":{"$":["CognitoConfig","None"],"CognitoConfig":{"$":["AppClientId","IdentityPoolId","UserPoolArn","UserPoolDomain"]}}},"EndpointConfiguration":{"$":["ACMManaged","CertificateArn","DomainName","None","PortalDefaultDomainName","PortalDomainHostedZoneId"],"ACMManaged":{"$":["CertificateArn","DomainName"]}},"PortalContent":{"$":["Description","DisplayName","Theme"],"Theme":{"$":["CustomColors","LogoUploadedAt"],"CustomColors":{"$":["AccentColor","BackgroundColor","ErrorValidationColor","HeaderColor","NavigationColor","TextColor"]}}},"StatusException":{"$":["Exception","Message"]},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::APIPortal::Product',
-    '{"ApiSelectionConfiguration":{"$":["ApiSelectionMode"]},"Tags":{"$":["Key","Value"]}}',
+    '{"ApiSelectionConfiguration":{"$":["ApiSelectionMode","RuleFilters"]},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::APIPortal::ProductApiPage',

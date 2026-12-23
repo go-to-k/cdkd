@@ -151,7 +151,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::APIPortal::OrganizationDiscoveryConfiguration', []],
   ['AWS::APIPortal::Portal', []],
   ['AWS::APIPortal::PortalPublication', [['PortalArn']]],
-  ['AWS::APIPortal::Product', []],
+  ['AWS::APIPortal::Product', [['ApiSelectionConfiguration', 'ApiSelectionMode']]],
   ['AWS::APIPortal::ProductApiPage', [['ManagedApiId'], ['ProductId']]],
   ['AWS::APIPortal::ProductDisplayOrder', [['ProductId']]],
   ['AWS::APIPortal::ProductManagedApiAssociation', [['ProductId']]],
