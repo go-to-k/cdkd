@@ -85,7 +85,7 @@ export const fraudDetectorEventTypeDelete: DirectDelete = {
           : '';
         logger.warn(
           safeMsg`Fraud Detector event type ${mask(name)}: left ${shownKeys(kept, mask)} in place: ` +
-            `another resource uses it, or cdkd cannot show that it created it. Delete it yourself if nothing needs it${blocks}`
+            safeMsg`another resource uses it, or cdkd cannot show that it created it. Delete it yourself if nothing needs it${blocks}`
         );
       }
     } finally {
