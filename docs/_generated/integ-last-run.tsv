@@ -266,14 +266,14 @@ ecr-replication-destroy	2026-12-17T17:32:44Z	PASS	60	verify.sh	rc ok, orph clean
 ecr-scanning	2026-12-09T03:23:13Z	PASS	176	verify.sh	rc ok, orph clean
 ecs-bluegreen	2026-12-08T18:05:51Z	PASS	491	verify.sh	rc ok, orph clean; #7878 JSON-string HookDetails object + no drift; rebased sha
 ecs-cluster-capacity-settings	2026-12-08T13:12:46Z	PASS	250	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean
-ecs-fargate	2026-12-23T14:13:27Z	PASS	596	verify.sh	rc ok, orph clean
+ecs-fargate	2026-12-23T14:57:53Z	PASS	611	verify.sh	rc ok, orph clean
 ecs-gateway-role-propagation	2026-12-23T13:58:46Z	PASS	100	verify.sh	#9025; rc 0, orph clean
 ecs-schedule-targets	2026-11-29T12:59:18Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 ecs-service-circuit-breaker-rollback	2026-11-29T10:48:51Z	PASS	160	verify.sh	rc ok, orph clean; own state bucket (cdkd rollback), #7278
-ecs-service-crash-loop	2026-12-23T14:27:51Z	PASS	962	verify.sh	eu-west-1; both services fail the deploy, redeploy waits out the drain; rc ok, orph clean
+ecs-service-crash-loop	2026-12-23T15:03:48Z	PASS	966	verify.sh	eu-west-1; both services fail the deploy, redeploy waits out the drain; rc ok, orph clean
 ecs-service-default-desired-count	2026-12-17T17:55:21Z	PASS	746	verify.sh	rc ok, orph clean, #8567 rerun after primary-deployment fix
 ecs-service-gateway-connectors	2026-12-17T18:18:00Z	PASS	927	verify.sh	rc ok, orph clean; rerun after refusal-message change
-ecs-service-update-props	2026-12-22T09:28:41Z	PASS	1302	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
+ecs-service-update-props	2026-12-23T15:08:34Z	PASS	1252	verify.sh	rc ok, orph clean
 ecs-taskdef-tags-launch-type	2026-12-03T10:42:06Z	PASS	171	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
 efs-immutable-replacement	2026-12-15T13:42:43Z	PASS	84	verify.sh	862a2ecf9 rc ok, orph clean
 efs-lambda	2026-11-29T01:27:38Z	PASS	467	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
