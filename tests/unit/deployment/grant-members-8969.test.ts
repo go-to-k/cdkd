@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
-import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
+import {
+  buildObservedCaptureSiblings,
+  ObservedCapture,
+  pruneMembersSiblingsStoppedWriting,
+} from '../../../src/deployment/deploy-engine/observed-capture.js';
+import { siblingOwnedRevertDesired } from '../../../src/provisioning/sibling-owned-members.js';
+import { customWriterRevertRefusal } from '../../../src/cli/commands/drift/revert-sibling.js';
 import { installExpectedBaseline } from '../../../src/deployment/deploy-engine/observed-capture-expected.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
@@ -13,7 +19,7 @@ import type { ResourceState } from '../../../src/types/state.js';
 
 type Bag = Record<string, any>;
 type Records = Record<string, ResourceState>;
-const NAME = 'r-1';
+const NAME = 'R-one';
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 beforeEach(() => void vi.clearAllMocks());
 afterEach(() => void vi.unstubAllEnvs());
@@ -187,6 +193,16 @@ const WRITTEN: Record<string, { type: string; key: string; list: unknown[]; one:
   'an inline policy': { type: 'AWS::IAM::Role', key: 'Policies', list: [inline('a'), inline('b')], one: inline('m'), by: policy('m') },
   'a managed policy': { type: 'AWS::IAM::Role', key: 'ManagedPolicyArns', list: [aws('a'), own('b')], one: own('m'), by: managed() },
   'a membership': { type: 'AWS::IAM::User', key: 'Groups', list: ['a', 'b'], one: 'M', by: membership('m') },
+  ...Object.fromEntries(
+    ['Role', 'User', 'Group'].flatMap((kind) => {
+      const inlined = { type: typeOf(kind), key: 'Policies', list: [inline('a'), inline('b')], one: inline('m') };
+      return [
+        [`an inline policy that names the ${kind} in another case`, { ...inlined, by: record('AWS::IAM::Policy', { ...inline('M'), [`${kind}s`]: [NAME.toUpperCase()] }, undefined, 'M') }],
+        [`a ${kind}Policy that names it in another case`, { ...inlined, by: record(`AWS::IAM::${kind}Policy`, { ...inline('M'), [`${kind}Name`]: NAME.toUpperCase() }, undefined, 'M') }],
+        [`a managed policy that names the ${kind} in another case`, { type: typeOf(kind), key: 'ManagedPolicyArns', list: [aws('a'), own('b')], one: own('m'), by: record('AWS::IAM::ManagedPolicy', { [`${kind}s`]: [NAME.toUpperCase()] }, undefined, own('m')) }],
+      ];
+    })
+  ),
   'a rule': { type: 'AWS::EC2::SecurityGroup', key: 'SecurityGroupIngress', list: [rule(1), rule(2)], one: rule(3), by: ingress(3) },
 };
 
@@ -420,4 +436,77 @@ it('leaves a policy of the stack out of a role it does not list', async () => {
   const siblings = { S: managed(['another']) };
   const state = await deploy({ type: 'AWS::IAM::Role', before: { ManagedPolicyArns: [aws('a')] }, after: { ManagedPolicyArns: list }, earlier: { ManagedPolicyArns: [aws('a')] }, live, siblings });
   expect(state['R']!.observedProperties).toEqual({ ManagedPolicyArns: list });
+});
+
+describe('a member the template and another resource both write, each in its own case', () => {
+  const KINDS = ['Role', 'User', 'Group'];
+  /** The resource, what it declares, what AWS holds, and the other writer. */
+  const BOTH: Array<[string, string, string, unknown, unknown, ResourceState]> = KINDS.flatMap((kind): Array<[string, string, string, unknown, unknown, ResourceState]> => [
+    [`ManagedPolicyArns of a ${kind}`, typeOf(kind), 'ManagedPolicyArns', own('reaD'), own('Read'), record('AWS::IAM::ManagedPolicy', { [`${kind}s`]: [NAME.toUpperCase()] }, undefined, own('Read'))],
+    [`Policies of a ${kind}`, typeOf(kind), 'Policies', inline('reaD'), inline('Read'), record('AWS::IAM::Policy', { ...inline('READ'), [`${kind}s`]: [NAME.toUpperCase()] }, undefined, 'READ')],
+    [`${kind}s of a managed policy`, 'AWS::IAM::ManagedPolicy', `${kind}s`, 'workeR', 'Worker', record(typeOf(kind), { ManagedPolicyArns: [NAME.toUpperCase()] }, undefined, 'Worker')],
+  ]);
+
+  it.each(BOTH)('%s: stays compared after a deploy and a rollback', async (_name, type, key, declared, held, S) => {
+    const more = key === 'ManagedPolicyArns' ? aws('z') : key === 'Policies' ? inline('z') : 'z';
+    const live = { [key]: [held, more] };
+    const base = { type, before: { [key]: [declared] }, after: { [key]: [declared, more] }, earlier: { [key]: [held] }, live, siblings: { S } };
+    for (const write of [deploy, rollback]) {
+      const state = await write(base);
+      expect(state['R']!.observedProperties).toEqual(live);
+      expect(await drift(state, live)).toEqual([]);
+      expect(await drift(state, { [key]: [more] }), 'detached outside').toEqual([key]);
+    }
+  });
+
+  it.each(BOTH)('%s: stays in the baseline when the other writer goes', (_name, type, key, declared, held, S) => {
+    const before: Records = { S, R: record(type, { [key]: [declared] }, { [key]: [held] }) };
+    const next: Records = { R: before['R']! };
+    pruneMembersSiblingsStoppedWriting(before, next);
+    expect(next['R']!.observedProperties).toEqual({ [key]: [held] });
+
+    // Without a declaration of its own, the member leaves with its writer, unless a third keeps it.
+    const plain = { ...before, R: record(type, {}, { [key]: [held] }) };
+    const pruned: Records = { R: plain.R };
+    pruneMembersSiblingsStoppedWriting(plain, pruned);
+    expect(pruned['R']!.observedProperties).toEqual({ [key]: [] });
+    const lower = JSON.parse(JSON.stringify(S).replaceAll(NAME.toUpperCase(), NAME).replace(/read|worker/gi, (name) => name.toLowerCase())) as ResourceState;
+    const kept: Records = { R: plain.R, T: lower };
+    pruneMembersSiblingsStoppedWriting(plain, kept);
+    expect(kept['R']!.observedProperties).toEqual({ [key]: [held] });
+  });
+
+  it.each(BOTH)('%s: a revert sends the one the other writer attaches once', (_name, type, key, declared, held, S) => {
+    const context = { siblings: { S } } as never;
+    const revert = (desired: unknown[], properties: Bag) =>
+      siblingOwnedRevertDesired(type, NAME, { [key]: desired }, { [key]: [held] }, properties, context)[key];
+    expect(revert([], {})).toEqual([held]);
+    expect(revert([held], {})).toEqual([held]);
+    expect(revert([declared], { [key]: [declared] })).toEqual([declared]);
+  });
+
+  it.each(KINDS)('finds the policies that name a captured %s', async (kind) => {
+    const template = {
+      Resources: {
+        P: { Type: 'AWS::IAM::Policy', Properties: { PolicyName: 'p', [`${kind}s`]: [NAME.toUpperCase()] } },
+        M: { Type: 'AWS::IAM::ManagedPolicy', Properties: { [`${kind}s`]: [NAME.toUpperCase()] } },
+      },
+    };
+    const attached = { [`${kind}s`]: [NAME.toUpperCase()] };
+    const state = { M: record('AWS::IAM::ManagedPolicy', {}, undefined, own('m')), Old: record('AWS::IAM::ManagedPolicy', attached, undefined, own('old')) };
+    const deps = { options: { captureObservedState: true } } as never;
+    const found = await buildObservedCaptureSiblings(deps, typeOf(kind), 'R', NAME, template as never, state, 'S');
+    expect(Object.keys(found?.siblings ?? {}).sort()).toEqual(['M', 'Old', 'P']);
+  });
+});
+
+it('finds the custom resource of another stack that names a role in another case, and no such bucket', () => {
+  const changes = [{ path: 'ManagedPolicyArns' }];
+  const refusal = (type: string) =>
+    customWriterRevertRefusal({ logicalId: 'R', changes } as never, {
+      state: { resources: { R: record(type, {}, {}) } },
+      crossStackWriters: { siblings: { C: record('Custom::Attach', { Target: NAME.toUpperCase() }) } },
+    } as never);
+  expect(refusal('AWS::IAM::Role')).toContain('Custom::Attach');
+  expect(refusal('AWS::S3::Bucket')).toBeUndefined();
 });

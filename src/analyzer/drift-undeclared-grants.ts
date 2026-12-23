@@ -34,7 +34,7 @@ export function isUndeclaredGrantScalarKey(key: string): boolean {
 export function grantMemberIdentity(key: string, member: unknown): string | undefined {
   if (key === 'Policies') {
     const name = isPlainRecord(member) ? member['PolicyName'] : undefined;
-    return typeof name === 'string' ? name : undefined;
+    return typeof name === 'string' ? name.toLowerCase() : undefined;
   }
   if (typeof member !== 'string') return undefined;
   return member.toLowerCase();
@@ -74,6 +74,13 @@ function isNoBoundary(value: unknown): boolean {
   return value === undefined || value === null || value === '';
 }
 
+/** An inline policy as recorded, under the name AWS holds it by. */
+function namedAs(recorded: unknown, live: unknown): unknown {
+  if (!isPlainRecord(recorded) || !isPlainRecord(live)) return recorded;
+  if (recorded['PolicyName'] === live['PolicyName']) return recorded;
+  return { ...recorded, PolicyName: live['PolicyName'] };
+}
+
 export function withUndeclaredGrantBaseline(
   baseline: Record<string, unknown>,
   aws: Record<string, unknown>,
@@ -108,7 +115,7 @@ export function withUndeclaredGrantBaseline(
       if (id === undefined || !byId.has(id)) continue;
       // Send names as AWS spells them: a case-differing group name makes the update add, then
       // remove, the same group.
-      projected.push(typeof member === 'string' ? member : byId.get(id));
+      projected.push(typeof member === 'string' ? member : namedAs(byId.get(id), member));
       byId.delete(id);
     }
     const same =

@@ -49,6 +49,7 @@ import {
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import {
   managedPolicyAttachmentField,
+  sameIamName,
   type TemplatePolicies,
   membersSiblingsStoppedWriting,
   withoutStoppedSiblingMembers,
@@ -672,7 +673,7 @@ export async function buildObservedCaptureSiblings(
         Array.isArray(attachments) &&
         typeof arn === 'string' &&
         arn !== '' &&
-        attachments.some((a) => isRefTo(a, capturedLogicalId) || a === capturedPhysicalId)
+        attachments.some((a) => isRefTo(a, capturedLogicalId) || sameIamName(a, capturedPhysicalId))
       ) {
         siblings[lid] = {
           resourceType: 'AWS::IAM::ManagedPolicy',
@@ -687,7 +688,7 @@ export async function buildObservedCaptureSiblings(
       res.Type === 'AWS::IAM::Policy' ? props[attachmentField] : [props[standaloneType.field]];
     if (!Array.isArray(attachments)) continue;
     const attachesToCaptured = attachments.some(
-      (a) => isRefTo(a, capturedLogicalId) || a === capturedPhysicalId
+      (a) => isRefTo(a, capturedLogicalId) || sameIamName(a, capturedPhysicalId)
     );
     if (!attachesToCaptured) continue;
     let policyName: unknown = props['PolicyName'];
@@ -719,7 +720,7 @@ export async function buildObservedCaptureSiblings(
     const recorded = rec.properties?.[attachmentField];
     const arn = rec.physicalId;
     if (typeof arn !== 'string' || arn === '' || !Array.isArray(recorded)) continue;
-    if (!recorded.some((a) => a === capturedPhysicalId)) continue;
+    if (!recorded.some((a) => sameIamName(a, capturedPhysicalId))) continue;
     siblings[lid] = {
       resourceType: 'AWS::IAM::ManagedPolicy',
       physicalId: arn,

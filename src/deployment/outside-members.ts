@@ -39,7 +39,7 @@ interface MemberList {
 /** AWS compares the names and ARNs of all of these ignoring case. */
 const grantList = (key: string): MemberList => ({
   key,
-  identityOf: (member) => grantMemberIdentity(key, member)?.toLowerCase(),
+  identityOf: (member) => grantMemberIdentity(key, member),
 });
 
 const ruleList = (direction: SgDirection): MemberList => ({

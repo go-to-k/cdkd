@@ -17,7 +17,6 @@ interface OwnedList {
   owned: ReadonlySet<string>;
 }
 
-const asString = (m: unknown): string | undefined => (typeof m === 'string' ? m : undefined);
 const folded = (m: unknown): string | undefined =>
   typeof m === 'string' ? m.toLowerCase() : undefined;
 
@@ -57,7 +56,7 @@ function helperOwnedLists(
     out.push(
       list(
         'ManagedPolicyArns',
-        asString,
+        folded,
         collectManagedPolicyArnsAttachedBySiblings(physicalId, context, field)
       )
     );
@@ -67,7 +66,7 @@ function helperOwnedLists(
   }
   if (resourceType === 'AWS::IAM::ManagedPolicy') {
     for (const key of ['Roles', 'Users', 'Groups'] as const) {
-      out.push(list(key, asString, collectPrincipalsAttachingPolicy(physicalId, context, key)));
+      out.push(list(key, folded, collectPrincipalsAttachingPolicy(physicalId, context, key)));
     }
   }
   if (resourceType === 'AWS::EC2::SecurityGroup') {
