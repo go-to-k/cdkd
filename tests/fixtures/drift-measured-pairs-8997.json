@@ -1,0 +1,2306 @@
+[
+ {
+  "type": "AWS::Batch::JobDefinition",
+  "region": "us-east-2",
+  "path": "EcsProperties.TaskProperties",
+  "template": [
+   {
+    "Containers": [
+     {
+      "Essential": true,
+      "Image": "public.ecr.aws/amazonlinux/amazonlinux:latest",
+      "Name": "main",
+      "ResourceRequirements": [
+       {
+        "Type": "MEMORY",
+        "Value": "2048"
+       },
+       {
+        "Type": "VCPU",
+        "Value": "1"
+       }
+      ]
+     }
+    ],
+    "ExecutionRoleArn": "arn:aws:iam::123456789012:role/CdkmCcReadBackEmptyLists-JdExecRole-d69acb296419"
+   }
+  ],
+  "aws": [
+   {
+    "Containers": [
+     {
+      "Command": [],
+      "DependsOn": [],
+      "Environment": [],
+      "Essential": true,
+      "Image": "public.ecr.aws/amazonlinux/amazonlinux:latest",
+      "MountPoints": [],
+      "Name": "main",
+      "ResourceRequirements": [
+       {
+        "Type": "MEMORY",
+        "Value": "2048"
+       },
+       {
+        "Type": "VCPU",
+        "Value": "1"
+       }
+      ],
+      "Secrets": [],
+      "Ulimits": []
+     }
+    ],
+    "ExecutionRoleArn": "arn:aws:iam::123456789012:role/CdkmCcReadBackEmptyLists-JdExecRole-d69acb296419",
+    "PlatformVersion": "LATEST",
+    "Volumes": []
+   }
+  ]
+ },
+ {
+  "type": "AWS::Bedrock::Flow",
+  "region": "us-west-2",
+  "path": "Definition.Nodes",
+  "template": [
+   {
+    "Configuration": {
+     "Input": {}
+    },
+    "Name": "In",
+    "Outputs": [
+     {
+      "Name": "document",
+      "Type": "String"
+     }
+    ],
+    "Type": "Input"
+   },
+   {
+    "Configuration": {
+     "Output": {}
+    },
+    "Inputs": [
+     {
+      "Expression": "$.data",
+      "Name": "document",
+      "Type": "String"
+     }
+    ],
+    "Name": "OutDefinition",
+    "Type": "Output"
+   }
+  ],
+  "aws": [
+   {
+    "Configuration": {
+     "Input": {}
+    },
+    "Inputs": [],
+    "Name": "In",
+    "Outputs": [
+     {
+      "Name": "document",
+      "Type": "String"
+     }
+    ],
+    "Type": "Input"
+   },
+   {
+    "Configuration": {
+     "Output": {}
+    },
+    "Inputs": [
+     {
+      "Expression": "$.data",
+      "Name": "document",
+      "Type": "String"
+     }
+    ],
+    "Name": "OutDefinition",
+    "Outputs": [],
+    "Type": "Output"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CertificateManager::AcmeEndpoint",
+  "region": "us-east-2",
+  "path": "CertificateAuthority",
+  "template": {
+   "PublicCertificateAuthority": {}
+  }
+ },
+ {
+  "type": "AWS::CloudFront::Distribution",
+  "region": "us-east-2",
+  "path": "DistributionConfig.CacheBehaviors",
+  "template": [
+   {
+    "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+    "Compress": true,
+    "PathPattern": "/private/*",
+    "TargetOriginId": "S3CloudFrontStackDistributionOriginGroup120539241",
+    "TrustedKeyGroups": [
+     "2d17b03a-ef08-415c-beaa-aaefeecb616c"
+    ],
+    "ViewerProtocolPolicy": "redirect-to-https"
+   }
+  ],
+  "aws": [
+   {
+    "AllowedMethods": [
+     "GET",
+     "HEAD"
+    ],
+    "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+    "CachedMethods": [
+     "GET",
+     "HEAD"
+    ],
+    "Compress": true,
+    "FieldLevelEncryptionId": "",
+    "FunctionAssociations": {
+     "Quantity": 0
+    },
+    "GrpcConfig": {
+     "Enabled": false
+    },
+    "LambdaFunctionAssociations": {
+     "Quantity": 0
+    },
+    "PathPattern": "/private/*",
+    "SmoothStreaming": false,
+    "TargetOriginId": "S3CloudFrontStackDistributionOriginGroup120539241",
+    "TrustedKeyGroups": [
+     "2d17b03a-ef08-415c-beaa-aaefeecb616c"
+    ],
+    "TrustedSigners": {
+     "Enabled": false,
+     "Quantity": 0
+    },
+    "ViewerProtocolPolicy": "redirect-to-https"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudFront::Distribution",
+  "region": "us-east-2",
+  "path": "DistributionConfig.CacheBehaviors",
+  "template": [
+   {
+    "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+    "Compress": true,
+    "PathPattern": "/private/*",
+    "TargetOriginId": "S3CloudFrontStackDistributionOriginGroup120539241",
+    "TrustedKeyGroups": [
+     "799880c4-e96a-4be1-ac7d-4ccd55593daa"
+    ],
+    "ViewerProtocolPolicy": "redirect-to-https"
+   }
+  ],
+  "aws": [
+   {
+    "AllowedMethods": [
+     "GET",
+     "HEAD"
+    ],
+    "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+    "CachedMethods": [
+     "GET",
+     "HEAD"
+    ],
+    "Compress": true,
+    "PathPattern": "/private/*",
+    "TargetOriginId": "S3CloudFrontStackDistributionOriginGroup120539241",
+    "TrustedKeyGroups": [
+     "799880c4-e96a-4be1-ac7d-4ccd55593daa"
+    ],
+    "ViewerProtocolPolicy": "redirect-to-https"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudFront::Distribution",
+  "region": "us-east-2",
+  "path": "DistributionConfig.CacheBehaviors",
+  "template": [
+   {
+    "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+    "PathPattern": "/t/*",
+    "TargetOriginId": "tenant-origin",
+    "ViewerProtocolPolicy": "allow-all"
+   }
+  ],
+  "aws": [
+   {
+    "AllowedMethods": [
+     "GET",
+     "HEAD"
+    ],
+    "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+    "CachedMethods": [
+     "GET",
+     "HEAD"
+    ],
+    "Compress": false,
+    "FieldLevelEncryptionId": "",
+    "FunctionAssociations": {
+     "Quantity": 0
+    },
+    "GrpcConfig": {
+     "Enabled": false
+    },
+    "LambdaFunctionAssociations": {
+     "Quantity": 0
+    },
+    "PathPattern": "/t/*",
+    "TargetOriginId": "tenant-origin",
+    "TrustedKeyGroups": {
+     "Enabled": false,
+     "Quantity": 0
+    },
+    "ViewerProtocolPolicy": "allow-all"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudFront::Distribution",
+  "region": "us-east-2",
+  "path": "DistributionConfig.CacheBehaviors",
+  "template": [
+   {
+    "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+    "PathPattern": "/t/*",
+    "TargetOriginId": "tenant-origin",
+    "ViewerProtocolPolicy": "allow-all"
+   }
+  ],
+  "aws": [
+   {
+    "AllowedMethods": [
+     "GET",
+     "HEAD"
+    ],
+    "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+    "CachedMethods": [
+     "GET",
+     "HEAD"
+    ],
+    "PathPattern": "/t/*",
+    "TargetOriginId": "tenant-origin",
+    "ViewerProtocolPolicy": "allow-all"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudFront::Distribution",
+  "region": "us-east-2",
+  "path": "DistributionConfig.CacheBehaviors",
+  "template": [
+   {
+    "DefaultTTL": 60,
+    "ForwardedValues": {
+     "Cookies": {
+      "Forward": "none"
+     },
+     "Headers": [
+      "Origin"
+     ],
+     "QueryString": true,
+     "QueryStringCacheKeys": [
+      "k"
+     ]
+    },
+    "MaxTTL": 600,
+    "MinTTL": 5,
+    "PathPattern": "/api/*",
+    "TargetOriginId": "legacy-custom",
+    "ViewerProtocolPolicy": "allow-all"
+   }
+  ],
+  "aws": [
+   {
+    "AllowedMethods": [
+     "GET",
+     "HEAD"
+    ],
+    "CachedMethods": [
+     "GET",
+     "HEAD"
+    ],
+    "Compress": false,
+    "DefaultTTL": 60,
+    "FieldLevelEncryptionId": "",
+    "ForwardedValues": {
+     "Cookies": {
+      "Forward": "none"
+     },
+     "Headers": [
+      "Origin"
+     ],
+     "QueryString": true,
+     "QueryStringCacheKeys": [
+      "k"
+     ]
+    },
+    "FunctionAssociations": {
+     "Quantity": 0
+    },
+    "GrpcConfig": {
+     "Enabled": false
+    },
+    "LambdaFunctionAssociations": {
+     "Quantity": 0
+    },
+    "MaxTTL": 600,
+    "MinTTL": 5,
+    "PathPattern": "/api/*",
+    "SmoothStreaming": false,
+    "TargetOriginId": "legacy-custom",
+    "TrustedKeyGroups": {
+     "Enabled": false,
+     "Quantity": 0
+    },
+    "TrustedSigners": {
+     "Enabled": false,
+     "Quantity": 0
+    },
+    "ViewerProtocolPolicy": "allow-all"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudFront::Distribution",
+  "region": "us-east-2",
+  "path": "DistributionConfig.CacheBehaviors",
+  "template": [
+   {
+    "DefaultTTL": 60,
+    "ForwardedValues": {
+     "Cookies": {
+      "Forward": "none"
+     },
+     "Headers": [
+      "Origin"
+     ],
+     "QueryString": true,
+     "QueryStringCacheKeys": [
+      "k"
+     ]
+    },
+    "MaxTTL": 600,
+    "MinTTL": 5,
+    "PathPattern": "/api/*",
+    "TargetOriginId": "legacy-custom",
+    "ViewerProtocolPolicy": "allow-all"
+   }
+  ],
+  "aws": [
+   {
+    "AllowedMethods": [
+     "GET",
+     "HEAD"
+    ],
+    "CachedMethods": [
+     "GET",
+     "HEAD"
+    ],
+    "DefaultTTL": 60,
+    "ForwardedValues": {
+     "Cookies": {
+      "Forward": "none"
+     },
+     "Headers": [
+      "Origin"
+     ],
+     "QueryString": true,
+     "QueryStringCacheKeys": [
+      "k"
+     ]
+    },
+    "MaxTTL": 600,
+    "MinTTL": 5,
+    "PathPattern": "/api/*",
+    "TargetOriginId": "legacy-custom",
+    "ViewerProtocolPolicy": "allow-all"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudFront::Distribution",
+  "region": "us-east-2",
+  "path": "DistributionConfig.CustomErrorResponses",
+  "template": [
+   {
+    "ErrorCode": 404,
+    "ResponseCode": 200,
+    "ResponsePagePath": "/e.html"
+   }
+  ],
+  "aws": [
+   {
+    "ErrorCachingMinTTL": 300,
+    "ErrorCode": 404,
+    "ResponseCode": "200",
+    "ResponsePagePath": "/e.html"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudFront::Distribution",
+  "region": "us-east-2",
+  "path": "DistributionConfig.OriginGroups.Items",
+  "template": [
+   {
+    "FailoverCriteria": {
+     "StatusCodes": {
+      "Items": [
+       500,
+       502,
+       503,
+       504
+      ],
+      "Quantity": 4
+     }
+    },
+    "Id": "S3CloudFrontStackDistributionOriginGroup120539241",
+    "Members": {
+     "Items": [
+      {
+       "OriginId": "S3CloudFrontStackDistributionOrigin109D0460A"
+      },
+      {
+       "OriginId": "S3CloudFrontStackDistributionOrigin23D42AFF5"
+      }
+     ],
+     "Quantity": 2
+    }
+   }
+  ],
+  "aws": [
+   {
+    "FailoverCriteria": {
+     "StatusCodes": {
+      "Items": [
+       500,
+       502,
+       503,
+       504
+      ],
+      "Quantity": 4
+     }
+    },
+    "Id": "S3CloudFrontStackDistributionOriginGroup120539241",
+    "Members": {
+     "Items": [
+      {
+       "OriginId": "S3CloudFrontStackDistributionOrigin109D0460A"
+      },
+      {
+       "OriginId": "S3CloudFrontStackDistributionOrigin23D42AFF5"
+      }
+     ],
+     "Quantity": 2
+    },
+    "SelectionCriteria": "default"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudFront::Distribution",
+  "region": "us-east-2",
+  "path": "DistributionConfig.Origins",
+  "template": [
+   {
+    "CustomOriginConfig": {
+     "OriginProtocolPolicy": "https-only",
+     "OriginSSLProtocols": [
+      "TLSv1.2"
+     ]
+    },
+    "DomainName": "fallback.example.com",
+    "Id": "S3CloudFrontStackDistributionOrigin23D42AFF5",
+    "OriginCustomHeaders": [
+     {
+      "HeaderName": "X-Cdkm-Alpha",
+      "HeaderValue": "a"
+     },
+     {
+      "HeaderName": "X-Cdkm-Test-Header",
+      "HeaderValue": "cdkm-integ"
+     },
+     {
+      "HeaderName": "X-Cdkm-Zed",
+      "HeaderValue": "z"
+     }
+    ]
+   },
+   {
+    "DomainName": "s3cloudfrontstack-contentbucket52d4b12c-6bdeefe884a4.s3.us-east-2.amazonaws.com",
+    "Id": "S3CloudFrontStackDistributionOrigin109D0460A",
+    "S3OriginConfig": {
+     "OriginAccessIdentity": "origin-access-identity/cloudfront/E14CRM5RWZ8XML"
+    }
+   }
+  ],
+  "aws": [
+   {
+    "ConnectionAttempts": 3,
+    "ConnectionTimeout": 10,
+    "CustomOriginConfig": {
+     "HTTPPort": 80,
+     "HTTPSPort": 443,
+     "OriginKeepaliveTimeout": 5,
+     "OriginProtocolPolicy": "https-only",
+     "OriginReadTimeout": 30,
+     "OriginSSLProtocols": [
+      "TLSv1.2"
+     ]
+    },
+    "DomainName": "fallback.example.com",
+    "Id": "S3CloudFrontStackDistributionOrigin23D42AFF5",
+    "OriginAccessControlId": "",
+    "OriginCustomHeaders": [
+     {
+      "HeaderName": "X-Cdkm-Alpha",
+      "HeaderValue": "a"
+     },
+     {
+      "HeaderName": "X-Cdkm-Test-Header",
+      "HeaderValue": "cdkm-integ"
+     },
+     {
+      "HeaderName": "X-Cdkm-Zed",
+      "HeaderValue": "z"
+     }
+    ],
+    "OriginPath": "",
+    "OriginShield": {
+     "Enabled": false
+    }
+   },
+   {
+    "ConnectionAttempts": 3,
+    "ConnectionTimeout": 10,
+    "DomainName": "s3cloudfrontstack-contentbucket52d4b12c-6bdeefe884a4.s3.us-east-2.amazonaws.com",
+    "Id": "S3CloudFrontStackDistributionOrigin109D0460A",
+    "OriginAccessControlId": "",
+    "OriginCustomHeaders": {
+     "Quantity": 0
+    },
+    "OriginPath": "",
+    "OriginShield": {
+     "Enabled": false
+    },
+    "S3OriginConfig": {
+     "OriginAccessIdentity": "origin-access-identity/cloudfront/E14CRM5RWZ8XML",
+     "OriginReadTimeout": 30
+    }
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudFront::Distribution",
+  "region": "us-east-2",
+  "path": "DistributionConfig.Origins",
+  "template": [
+   {
+    "CustomOriginConfig": {
+     "OriginProtocolPolicy": "https-only"
+    },
+    "DomainName": "legacy.example.com",
+    "Id": "legacy-custom",
+    "OriginCustomHeaders": [
+     {
+      "HeaderName": "X-A",
+      "HeaderValue": "a"
+     },
+     {
+      "HeaderName": "X-B",
+      "HeaderValue": "b"
+     },
+     {
+      "HeaderName": "X-M",
+      "HeaderValue": "m"
+     }
+    ]
+   },
+   {
+    "DomainName": "s3cloudfrontstack-contentbucket52d4b12c-6bdeefe884a4.s3.us-east-2.amazonaws.com",
+    "Id": "legacy-s3",
+    "S3OriginConfig": {}
+   }
+  ],
+  "aws": [
+   {
+    "ConnectionAttempts": 3,
+    "ConnectionTimeout": 10,
+    "CustomOriginConfig": {
+     "HTTPPort": 80,
+     "HTTPSPort": 443,
+     "OriginKeepaliveTimeout": 5,
+     "OriginProtocolPolicy": "https-only",
+     "OriginReadTimeout": 30,
+     "OriginSSLProtocols": [
+      "TLSv1",
+      "TLSv1.1",
+      "TLSv1.2"
+     ]
+    },
+    "DomainName": "legacy.example.com",
+    "Id": "legacy-custom",
+    "OriginAccessControlId": "",
+    "OriginCustomHeaders": [
+     {
+      "HeaderName": "X-A",
+      "HeaderValue": "a"
+     },
+     {
+      "HeaderName": "X-B",
+      "HeaderValue": "b"
+     },
+     {
+      "HeaderName": "X-M",
+      "HeaderValue": "m"
+     }
+    ],
+    "OriginPath": "",
+    "OriginShield": {
+     "Enabled": false
+    }
+   },
+   {
+    "ConnectionAttempts": 3,
+    "ConnectionTimeout": 10,
+    "DomainName": "s3cloudfrontstack-contentbucket52d4b12c-6bdeefe884a4.s3.us-east-2.amazonaws.com",
+    "Id": "legacy-s3",
+    "OriginAccessControlId": "",
+    "OriginCustomHeaders": {
+     "Quantity": 0
+    },
+    "OriginPath": "",
+    "OriginShield": {
+     "Enabled": false
+    },
+    "S3OriginConfig": {
+     "OriginAccessIdentity": "",
+     "OriginReadTimeout": 30
+    }
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudFront::Distribution",
+  "region": "us-east-2",
+  "path": "DistributionConfig.Origins",
+  "template": [
+   {
+    "CustomOriginConfig": {
+     "OriginProtocolPolicy": "https-only"
+    },
+    "DomainName": "tenant.example.com",
+    "Id": "tenant-origin"
+   }
+  ],
+  "aws": [
+   {
+    "ConnectionAttempts": 3,
+    "ConnectionTimeout": 10,
+    "CustomOriginConfig": {
+     "HTTPPort": 80,
+     "HTTPSPort": 443,
+     "OriginKeepaliveTimeout": 5,
+     "OriginProtocolPolicy": "https-only",
+     "OriginReadTimeout": 30,
+     "OriginSSLProtocols": [
+      "TLSv1",
+      "TLSv1.1",
+      "TLSv1.2"
+     ]
+    },
+    "DomainName": "tenant.example.com",
+    "Id": "tenant-origin",
+    "OriginAccessControlId": "",
+    "OriginCustomHeaders": {
+     "Quantity": 0
+    },
+    "OriginPath": "",
+    "OriginShield": {
+     "Enabled": false
+    }
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudFront::PublicKey",
+  "region": "us-east-2",
+  "path": "PublicKeyConfig.EncodedKey",
+  "template": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA24jtt2xWany+KUl83Itj\ndZiFPAvVbHlDxLlAUYIpj0SQi4QCBzkKb2EHj8uLeyJva/pmmiO6FJVqlyhOHZoT\nv+oWtDX2n4nRaW6P1UqgHH4qbzhaik6AMmVgw0P6qDbzZYhtD90/Sxjb+Pf7hP8S\n6LcmGuZW7N/lx9DFj9G1+a81SIrW1fXHzYH6UEkIN5r7lGgEeZSnSGIhwt6ZfyTV\nwhiDsODI1n++JVcpgfTkpWsRzorxSpzPMhjnBEK0hcjiOF6z43jPUNox1T3XTpu6\nICoNUU+fWM5PjKywLpC6XqYYX52b7JnQwQGx9e8NSDqnBNWPC45S5aW8AYeCaLHH\n3wIDAQAB\n-----END PUBLIC KEY-----",
+  "aws": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA24jtt2xWany+KUl83Itj\ndZiFPAvVbHlDxLlAUYIpj0SQi4QCBzkKb2EHj8uLeyJva/pmmiO6FJVqlyhOHZoT\nv+oWtDX2n4nRaW6P1UqgHH4qbzhaik6AMmVgw0P6qDbzZYhtD90/Sxjb+Pf7hP8S\n6LcmGuZW7N/lx9DFj9G1+a81SIrW1fXHzYH6UEkIN5r7lGgEeZSnSGIhwt6ZfyTV\nwhiDsODI1n++JVcpgfTkpWsRzorxSpzPMhjnBEK0hcjiOF6z43jPUNox1T3XTpu6\nICoNUU+fWM5PjKywLpC6XqYYX52b7JnQwQGx9e8NSDqnBNWPC45S5aW8AYeCaLHH\n3wIDAQAB\n-----END PUBLIC KEY-----\n"
+ },
+ {
+  "type": "AWS::CloudTrail::Trail",
+  "region": "us-east-2",
+  "path": "EventSelectors",
+  "template": [],
+  "aws": [
+   {
+    "DataResources": [],
+    "ExcludeManagementEventSources": [],
+    "IncludeManagementEvents": true,
+    "ReadWriteType": "All"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudWatch::MetricStream",
+  "region": "us-east-2",
+  "path": "IncludeFilters",
+  "template": [
+   {
+    "Namespace": "AWS/Lambda"
+   }
+  ],
+  "aws": [
+   {
+    "MetricNames": [],
+    "Namespace": "AWS/Lambda"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CodePipeline::CustomActionType",
+  "region": "us-east-2",
+  "path": "ConfigurationProperties",
+  "template": [
+   {
+    "Key": true,
+    "Name": "p",
+    "Required": true,
+    "Secret": false
+   }
+  ],
+  "aws": [
+   {
+    "Key": true,
+    "Name": "p",
+    "Queryable": false,
+    "Required": true,
+    "Secret": false
+   }
+  ]
+ },
+ {
+  "type": "AWS::CodePipeline::Pipeline",
+  "region": "us-east-2",
+  "path": "Stages",
+  "template": [
+   {
+    "Actions": [
+     {
+      "ActionTypeId": {
+       "Category": "Source",
+       "Owner": "AWS",
+       "Provider": "CodeStarSourceConnection",
+       "Version": "1"
+      },
+      "Configuration": {
+       "BranchName": "main",
+       "ConnectionArn": "arn:aws:codestar-connections:us-east-2:123456789012:connection/ebdc263e-10ae-4c74-94cb-27acabc3bf57",
+       "FullRepositoryId": "go-to-k/cdkm-integ-none"
+      },
+      "Name": "Src",
+      "OutputArtifacts": [
+       {
+        "Name": "SrcOut"
+       }
+      ]
+     }
+    ],
+    "Name": "Source"
+   },
+   {
+    "Actions": [
+     {
+      "ActionTypeId": {
+       "Category": "Approval",
+       "Owner": "AWS",
+       "Provider": "Manual",
+       "Version": "1"
+      },
+      "Name": "Gate"
+     }
+    ],
+    "Name": "Approve"
+   }
+  ],
+  "aws": [
+   {
+    "Actions": [
+     {
+      "ActionTypeId": {
+       "Category": "Source",
+       "Owner": "AWS",
+       "Provider": "CodeStarSourceConnection",
+       "Version": "1"
+      },
+      "Commands": [],
+      "Configuration": {
+       "BranchName": "main",
+       "ConnectionArn": "arn:aws:codestar-connections:us-east-2:123456789012:connection/ebdc263e-10ae-4c74-94cb-27acabc3bf57",
+       "FullRepositoryId": "go-to-k/cdkm-integ-none"
+      },
+      "InputArtifacts": [],
+      "Name": "Src",
+      "OutputArtifacts": [
+       {
+        "Files": [],
+        "Name": "SrcOut"
+       }
+      ],
+      "OutputVariables": [],
+      "RunOrder": 1
+     }
+    ],
+    "Blockers": [],
+    "Name": "Source"
+   },
+   {
+    "Actions": [
+     {
+      "ActionTypeId": {
+       "Category": "Approval",
+       "Owner": "AWS",
+       "Provider": "Manual",
+       "Version": "1"
+      },
+      "Commands": [],
+      "Configuration": {},
+      "InputArtifacts": [],
+      "Name": "Gate",
+      "OutputArtifacts": [],
+      "OutputVariables": [],
+      "RunOrder": 1
+     }
+    ],
+    "Blockers": [],
+    "Name": "Approve"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CodePipeline::Pipeline",
+  "region": "us-east-2",
+  "path": "Triggers",
+  "template": [
+   {
+    "GitConfiguration": {
+     "Push": [
+      {
+       "Branches": {
+        "Includes": [
+         "main"
+        ]
+       }
+      }
+     ],
+     "SourceActionName": "Src"
+    },
+    "ProviderType": "CodeStarSourceConnection"
+   }
+  ],
+  "aws": [
+   {
+    "GitConfiguration": {
+     "PullRequest": [],
+     "Push": [
+      {
+       "Branches": {
+        "Excludes": [],
+        "Includes": [
+         "main"
+        ]
+       }
+      }
+     ],
+     "SourceActionName": "Src"
+    },
+    "ProviderType": "CodeStarSourceConnection"
+   }
+  ]
+ },
+ {
+  "type": "AWS::Cognito::IdentityPool",
+  "region": "us-east-2",
+  "path": "CognitoIdentityProviders",
+  "template": [
+   {
+    "ClientId": "7q0itpprp5otci0nr9sov2vgj",
+    "ProviderName": "cognito-idp.us-east-2.amazonaws.com/us-east-2_9COjDTX8D"
+   }
+  ],
+  "aws": [
+   {
+    "ClientId": "7q0itpprp5otci0nr9sov2vgj",
+    "ProviderName": "cognito-idp.us-east-2.amazonaws.com/us-east-2_9COjDTX8D",
+    "ServerSideTokenCheck": false
+   }
+  ]
+ },
+ {
+  "type": "AWS::Connect::RoutingProfile",
+  "region": "us-west-2",
+  "path": "MediaConcurrencies",
+  "template": [
+   {
+    "Channel": "VOICE",
+    "Concurrency": 1
+   }
+  ],
+  "aws": [
+   {
+    "Channel": "VOICE",
+    "Concurrency": 1,
+    "CrossChannelBehavior": {
+     "BehaviorType": "ROUTE_CURRENT_CHANNEL_ONLY"
+    }
+   }
+  ]
+ },
+ {
+  "type": "AWS::CustomerProfiles::SegmentDefinition",
+  "region": "us-west-2",
+  "path": "SegmentGroups.Groups",
+  "template": [
+   {
+    "Type": "ALL",
+    "Dimensions": [
+     {
+      "ProfileAttributes": {
+       "AccountNumber": {
+        "DimensionType": "INCLUSIVE",
+        "Values": [
+         "auditseven"
+        ]
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "aws": [
+   {
+    "Type": "ALL",
+    "SourceType": "ALL",
+    "Dimensions": [
+     {
+      "CalculatedAttributes": {},
+      "ProfileAttributes": {
+       "Attributes": {},
+       "AccountNumber": {
+        "DimensionType": "INCLUSIVE",
+        "Values": [
+         "auditseven"
+        ]
+       }
+      }
+     }
+    ],
+    "SourceSegments": []
+   }
+  ]
+ },
+ {
+  "type": "AWS::DLM::LifecyclePolicy",
+  "region": "us-east-2",
+  "path": "PolicyDetails.Schedules",
+  "template": [
+   {
+    "CreateRule": {
+     "Interval": 24,
+     "IntervalUnit": "HOURS",
+     "Times": [
+      "09:00"
+     ]
+    },
+    "CrossRegionCopyRules": [
+     {
+      "Encrypted": false,
+      "RetainRule": {
+       "Interval": 1,
+       "IntervalUnit": "DAYS"
+      },
+      "TargetRegion": "us-east-2"
+     },
+     {
+      "Encrypted": false,
+      "RetainRule": {
+       "Interval": 1,
+       "IntervalUnit": "DAYS"
+      },
+      "TargetRegion": "us-west-2"
+     }
+    ],
+    "Name": "Daily",
+    "RetainRule": {
+     "Count": 1
+    }
+   }
+  ],
+  "aws": [
+   {
+    "CreateRule": {
+     "Interval": 24,
+     "IntervalUnit": "HOURS",
+     "Times": [
+      "09:00"
+     ]
+    },
+    "CrossRegionCopyRules": [
+     {
+      "CopyTags": true,
+      "Encrypted": false,
+      "RetainRule": {
+       "Interval": 1,
+       "IntervalUnit": "DAYS"
+      },
+      "TargetRegion": "us-east-2"
+     },
+     {
+      "CopyTags": true,
+      "Encrypted": false,
+      "RetainRule": {
+       "Interval": 1,
+       "IntervalUnit": "DAYS"
+      },
+      "TargetRegion": "us-west-2"
+     }
+    ],
+    "Name": "Daily",
+    "RetainRule": {
+     "Count": 1
+    }
+   }
+  ]
+ },
+ {
+  "type": "AWS::EC2::Instance",
+  "region": "us-west-2",
+  "path": "IamInstanceProfile",
+  "template": "CdkmSgwEncryptionRemoval-ApplianceInstanceProfile694FEDFB-d9a53727d6a1",
+  "aws": "arn:aws:iam::123456789012:instance-profile/CdkmSgwEncryptionRemoval-ApplianceInstanceProfile694FEDFB-d9a53727d6a1"
+ },
+ {
+  "type": "AWS::EC2::Instance",
+  "region": "us-west-2",
+  "path": "IamInstanceProfile",
+  "template": "CdkmWaitConditionEc2Signal-InstanceInstanceProfileAB5AEF02-a52488f16624",
+  "aws": "arn:aws:iam::123456789012:instance-profile/CdkmWaitConditionEc2Signal-InstanceInstanceProfileAB5AEF02-a52488f16624"
+ },
+ {
+  "type": "AWS::EMR::InstanceFleetConfig",
+  "region": "us-west-2",
+  "path": "InstanceTypeConfigs",
+  "template": [
+   {
+    "Configurations": [
+     {
+      "Classification": "core-site",
+      "ConfigurationProperties": {
+       "cdkm.integ.marker": "task-fleet"
+      }
+     }
+    ],
+    "InstanceType": "m5.xlarge",
+    "WeightedCapacity": 1
+   }
+  ],
+  "aws": [
+   {
+    "BidPriceAsPercentageOfOnDemandPrice": 100,
+    "Configurations": [
+     {
+      "Classification": "core-site",
+      "ConfigurationProperties": {
+       "cdkm.integ.marker": "task-fleet"
+      }
+     }
+    ],
+    "EbsConfiguration": {
+     "EbsBlockDeviceConfigs": [
+      {
+       "VolumeSpecification": {
+        "SizeInGB": 32,
+        "VolumeType": "gp2"
+       },
+       "VolumesPerInstance": 2
+      }
+     ]
+    },
+    "InstanceType": "m5.xlarge",
+    "WeightedCapacity": 1
+   }
+  ]
+ },
+ {
+  "type": "AWS::ElastiCache::CacheCluster",
+  "region": "us-west-2",
+  "path": "CacheSubnetGroupName",
+  "template": "CacheStreamingStack-memcached-subnet-group",
+  "aws": "cachestreamingstack-memcached-subnet-group"
+ },
+ {
+  "type": "AWS::ElastiCache::CacheCluster",
+  "region": "us-west-2",
+  "path": "CacheSubnetGroupName",
+  "template": "CacheStreamingStack-redis-subnet-group",
+  "aws": "cachestreamingstack-redis-subnet-group"
+ },
+ {
+  "type": "AWS::ElastiCache::CacheCluster",
+  "region": "us-west-2",
+  "path": "EngineVersion",
+  "template": "7.1",
+  "aws": "7.1.0"
+ },
+ {
+  "type": "AWS::ElastiCache::SubnetGroup",
+  "region": "us-west-2",
+  "path": "CacheSubnetGroupName",
+  "template": "CacheStreamingStack-memcached-subnet-group",
+  "aws": "cachestreamingstack-memcached-subnet-group"
+ },
+ {
+  "type": "AWS::ElastiCache::SubnetGroup",
+  "region": "us-west-2",
+  "path": "CacheSubnetGroupName",
+  "template": "CacheStreamingStack-redis-subnet-group",
+  "aws": "cachestreamingstack-redis-subnet-group"
+ },
+ {
+  "type": "AWS::ElasticLoadBalancing::LoadBalancer",
+  "region": "us-east-2",
+  "path": "Listeners",
+  "template": [
+   {
+    "InstancePort": "80",
+    "LoadBalancerPort": "80",
+    "Protocol": "HTTP"
+   }
+  ],
+  "aws": [
+   {
+    "InstancePort": "80",
+    "InstanceProtocol": "HTTP",
+    "LoadBalancerPort": "80",
+    "PolicyNames": [],
+    "Protocol": "HTTP"
+   }
+  ]
+ },
+ {
+  "type": "AWS::FSx::FileSystem",
+  "region": "us-west-2",
+  "path": "OntapConfiguration.AutomaticBackupRetentionDays",
+  "template": 0
+ },
+ {
+  "type": "AWS::Glue::Connection",
+  "region": "us-east-2",
+  "path": "Tags",
+  "template": {
+   "env": "integ",
+   "m8997": "1",
+   "team": "data-platform"
+  },
+  "aws": [
+   {
+    "Key": "env",
+    "Value": "integ"
+   },
+   {
+    "Key": "m8997",
+    "Value": "1"
+   },
+   {
+    "Key": "team",
+    "Value": "data-platform"
+   }
+  ]
+ },
+ {
+  "type": "AWS::Glue::Connection",
+  "region": "us-east-2",
+  "path": "Tags",
+  "template": {
+   "m8997": "1"
+  },
+  "aws": [
+   {
+    "Key": "m8997",
+    "Value": "1"
+   }
+  ]
+ },
+ {
+  "type": "AWS::Glue::Crawler",
+  "region": "us-east-2",
+  "path": "Role",
+  "template": "arn:aws:iam::123456789012:role/GlueUpdateHardeningStack-GlueRoleDEDFFD2C-afe0d93d5331",
+  "aws": "GlueUpdateHardeningStack-GlueRoleDEDFFD2C-afe0d93d5331"
+ },
+ {
+  "type": "AWS::Glue::Crawler",
+  "region": "us-east-2",
+  "path": "Tags",
+  "template": {
+   "m8997": "1"
+  },
+  "aws": [
+   {
+    "Key": "m8997",
+    "Value": "1"
+   }
+  ]
+ },
+ {
+  "type": "AWS::Glue::Crawler",
+  "region": "us-east-2",
+  "path": "Targets.S3Targets",
+  "template": [
+   {
+    "Path": "s3://glueupdatehardeningstack-scriptbucketaad020dd-04d01391643b/data/"
+   }
+  ],
+  "aws": [
+   {
+    "Exclusions": [],
+    "Path": "s3://glueupdatehardeningstack-scriptbucketaad020dd-04d01391643b/data/"
+   }
+  ]
+ },
+ {
+  "type": "AWS::Glue::Database",
+  "region": "us-east-2",
+  "path": "DatabaseInput.CreateTableDefaultPermissions",
+  "template": [
+   {
+    "Permissions": [
+     "SELECT"
+    ],
+    "Principal": {
+     "DataLakePrincipalIdentifier": "IAM_ALLOWED_PRINCIPALS"
+    }
+   }
+  ],
+  "aws": [
+   {
+    "Permissions": [
+     "SELECT"
+    ],
+    "Principal": {
+     "DataLakePrincipalIdentifier": "IAM_ALLOWED_PRINCIPALS"
+    },
+    "__type": "PrincipalPermissions"
+   }
+  ]
+ },
+ {
+  "type": "AWS::Glue::Job",
+  "region": "us-east-2",
+  "path": "Tags",
+  "template": {
+   "env": "integ",
+   "m8997": "1",
+   "team": "data-platform"
+  },
+  "aws": [
+   {
+    "Key": "env",
+    "Value": "integ"
+   },
+   {
+    "Key": "m8997",
+    "Value": "1"
+   },
+   {
+    "Key": "team",
+    "Value": "data-platform"
+   }
+  ]
+ },
+ {
+  "type": "AWS::Glue::Job",
+  "region": "us-east-2",
+  "path": "Tags",
+  "template": {
+   "m8997": "1"
+  },
+  "aws": [
+   {
+    "Key": "m8997",
+    "Value": "1"
+   }
+  ]
+ },
+ {
+  "type": "AWS::Glue::Trigger",
+  "region": "us-east-2",
+  "path": "Tags",
+  "template": {
+   "m8997": "1"
+  },
+  "aws": [
+   {
+    "Key": "m8997",
+    "Value": "1"
+   }
+  ]
+ },
+ {
+  "type": "AWS::Glue::Workflow",
+  "region": "us-east-2",
+  "path": "Tags",
+  "template": {
+   "env": "integ",
+   "m8997": "1",
+   "team": "data-platform"
+  },
+  "aws": [
+   {
+    "Key": "env",
+    "Value": "integ"
+   },
+   {
+    "Key": "m8997",
+    "Value": "1"
+   },
+   {
+    "Key": "team",
+    "Value": "data-platform"
+   }
+  ]
+ },
+ {
+  "type": "AWS::Glue::Workflow",
+  "region": "us-east-2",
+  "path": "Tags",
+  "template": {
+   "m8997": "1"
+  },
+  "aws": [
+   {
+    "Key": "m8997",
+    "Value": "1"
+   }
+  ]
+ },
+ {
+  "type": "AWS::GuardDuty::Detector",
+  "region": "us-east-2",
+  "path": "Features",
+  "template": [
+   {
+    "Name": "RDS_LOGIN_EVENTS",
+    "Status": "ENABLED"
+   }
+  ],
+  "aws": [
+   {
+    "AdditionalConfiguration": [
+     {
+      "Name": "EC2_AGENT_MANAGEMENT",
+      "Status": "DISABLED"
+     },
+     {
+      "Name": "ECS_FARGATE_AGENT_MANAGEMENT",
+      "Status": "DISABLED"
+     },
+     {
+      "Name": "EKS_ADDON_MANAGEMENT",
+      "Status": "DISABLED"
+     }
+    ],
+    "Name": "RUNTIME_MONITORING",
+    "Status": "DISABLED"
+   },
+   {
+    "AdditionalConfiguration": [
+     {
+      "Name": "EKS_ADDON_MANAGEMENT",
+      "Status": "DISABLED"
+     }
+    ],
+    "Name": "EKS_RUNTIME_MONITORING",
+    "Status": "DISABLED"
+   },
+   {
+    "AdditionalConfiguration": [
+     {
+      "Name": "RDS_DATA_RISK",
+      "Status": "ENABLED"
+     }
+    ],
+    "Name": "RDS_LOGIN_EVENTS",
+    "Status": "ENABLED"
+   },
+   {
+    "Name": "AI_ANALYST",
+    "Status": "DISABLED"
+   },
+   {
+    "Name": "AI_PROTECTION",
+    "Status": "DISABLED"
+   },
+   {
+    "Name": "EBS_MALWARE_PROTECTION",
+    "Status": "ENABLED"
+   },
+   {
+    "Name": "EKS_AUDIT_LOGS",
+    "Status": "ENABLED"
+   },
+   {
+    "Name": "LAMBDA_NETWORK_LOGS",
+    "Status": "ENABLED"
+   },
+   {
+    "Name": "S3_DATA_EVENTS",
+    "Status": "ENABLED"
+   }
+  ]
+ },
+ {
+  "type": "AWS::GuardDuty::Detector",
+  "region": "us-east-2",
+  "path": "Features",
+  "template": [
+   {
+    "Name": "RDS_LOGIN_EVENTS",
+    "Status": "ENABLED"
+   }
+  ],
+  "aws": [
+   {
+    "AdditionalConfiguration": [
+     {
+      "Name": "EC2_AGENT_MANAGEMENT",
+      "Status": "DISABLED"
+     },
+     {
+      "Name": "ECS_FARGATE_AGENT_MANAGEMENT",
+      "Status": "DISABLED"
+     },
+     {
+      "Name": "EKS_ADDON_MANAGEMENT",
+      "Status": "DISABLED"
+     }
+    ],
+    "Name": "RUNTIME_MONITORING",
+    "Status": "DISABLED"
+   },
+   {
+    "AdditionalConfiguration": [
+     {
+      "Name": "EKS_ADDON_MANAGEMENT",
+      "Status": "DISABLED"
+     }
+    ],
+    "Name": "EKS_RUNTIME_MONITORING",
+    "Status": "DISABLED"
+   },
+   {
+    "Name": "AI_ANALYST",
+    "Status": "DISABLED"
+   },
+   {
+    "Name": "AI_PROTECTION",
+    "Status": "DISABLED"
+   },
+   {
+    "Name": "EBS_MALWARE_PROTECTION",
+    "Status": "ENABLED"
+   },
+   {
+    "Name": "EKS_AUDIT_LOGS",
+    "Status": "ENABLED"
+   },
+   {
+    "Name": "LAMBDA_NETWORK_LOGS",
+    "Status": "ENABLED"
+   },
+   {
+    "Name": "RDS_LOGIN_EVENTS",
+    "Status": "ENABLED"
+   },
+   {
+    "Name": "S3_DATA_EVENTS",
+    "Status": "ENABLED"
+   }
+  ]
+ },
+ {
+  "type": "AWS::ImageBuilder::DistributionConfiguration",
+  "region": "us-east-2",
+  "path": "Distributions",
+  "template": [
+   {
+    "AmiDistributionConfiguration": {
+     "Name": "east-{{ imagebuilder:buildDate }}"
+    },
+    "Region": "us-east-1"
+   },
+   {
+    "AmiDistributionConfiguration": {
+     "AmiTags": {
+      "Project": "keep"
+     },
+     "Name": "west-{{ imagebuilder:buildDate }}"
+    },
+    "Region": "us-east-2"
+   }
+  ],
+  "aws": [
+   {
+    "AmiDistributionConfiguration": {
+     "AmiTags": {},
+     "Name": "east-{{ imagebuilder:buildDate }}",
+     "TargetAccountIds": []
+    },
+    "FastLaunchConfigurations": [],
+    "LaunchTemplateConfigurations": [],
+    "Region": "us-east-1"
+   },
+   {
+    "AmiDistributionConfiguration": {
+     "AmiTags": {
+      "Project": "keep"
+     },
+     "Name": "west-{{ imagebuilder:buildDate }}",
+     "TargetAccountIds": []
+    },
+    "FastLaunchConfigurations": [],
+    "LaunchTemplateConfigurations": [],
+    "Region": "us-east-2"
+   }
+  ]
+ },
+ {
+  "type": "AWS::ImageBuilder::ImageRecipe",
+  "region": "us-east-2",
+  "path": "Components",
+  "template": [
+   {
+    "ComponentArn": "arn:aws:imagebuilder:us-east-2:aws:component/update-linux/x.x.x"
+   }
+  ],
+  "aws": [
+   {
+    "ComponentArn": "arn:aws:imagebuilder:us-east-2:aws:component/update-linux/x.x.x",
+    "Parameters": []
+   }
+  ]
+ },
+ {
+  "type": "AWS::Lightsail::Instance",
+  "region": "us-east-2",
+  "path": "Hardware.Disks",
+  "template": [
+   {
+    "DiskName": "cdkm-integ-ccpatch-ls-d",
+    "Path": "/dev/xvdf"
+   }
+  ],
+  "aws": [
+   {
+    "AttachedTo": "cdkm-integ-ccpatch-ls-i",
+    "AttachmentState": "attached",
+    "DiskName": "cdkm-integ-ccpatch-ls-d",
+    "IOPS": 100,
+    "IsSystemDisk": false,
+    "Path": "/dev/xvdf",
+    "SizeInGb": "8"
+   }
+  ]
+ },
+ {
+  "type": "AWS::Lightsail::Instance",
+  "region": "us-east-2",
+  "path": "Networking.Ports",
+  "template": [
+   {
+    "FromPort": 22,
+    "Protocol": "tcp",
+    "ToPort": 22
+   }
+  ],
+  "aws": [
+   {
+    "AccessDirection": "inbound",
+    "AccessFrom": "Anywhere (0.0.0.0/0 and ::/0)",
+    "AccessType": "public",
+    "CidrListAliases": [],
+    "Cidrs": [
+     "0.0.0.0/0"
+    ],
+    "CommonName": "",
+    "FromPort": 22,
+    "Ipv6Cidrs": [
+     "::/0"
+    ],
+    "Protocol": "tcp",
+    "ToPort": 22
+   }
+  ]
+ },
+ {
+  "type": "AWS::Logs::ResourcePolicy",
+  "region": "us-east-2",
+  "path": "PolicyDocument",
+  "template": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"Route53QueryLogging\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":[\"route53.amazonaws.com\"]},\"Action\":[\"logs:CreateLogStream\",\"logs:PutLogEvents\"],\"Resource\":\"arn:aws:logs:us-east-2:123456789012:log-group:/aws/route53/*\"}]}",
+  "aws": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"Route53QueryLogging\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"route53.amazonaws.com\"},\"Action\":[\"logs:CreateLogStream\",\"logs:PutLogEvents\"],\"Resource\":\"arn:aws:logs:us-east-2:123456789012:log-group:/aws/route53/*\"}]}"
+ },
+ {
+  "type": "AWS::MediaPackage::PackagingConfiguration",
+  "region": "us-east-2",
+  "path": "HlsPackage.HlsManifests",
+  "template": [
+   {}
+  ],
+  "aws": [
+   {
+    "AdMarkers": "NONE",
+    "IncludeIframeOnlyStream": false,
+    "ManifestName": "index",
+    "ProgramDateTimeIntervalSeconds": 0,
+    "RepeatExtXKey": false
+   }
+  ]
+ },
+ {
+  "type": "AWS::MediaPackageV2::OriginEndpoint",
+  "region": "us-west-2",
+  "path": "DashManifests",
+  "template": [
+   {
+    "ManifestName": "dash"
+   }
+  ],
+  "aws": [
+   {
+    "AudioTimelinePattern": "NONE",
+    "BandwidthReportingMode": "AVERAGE",
+    "BaseUrls": [],
+    "Compactness": "STANDARD",
+    "ManifestName": "dash",
+    "ManifestWindowSeconds": 60,
+    "MinBufferTimeSeconds": 5,
+    "MinUpdatePeriodSeconds": 2,
+    "PeriodTriggers": [
+     "AVAILS",
+     "DRM_KEY_ROTATION",
+     "SOURCE_CHANGES",
+     "SOURCE_DISRUPTIONS"
+    ],
+    "Profiles": [],
+    "SegmentTemplateFormat": "NUMBER_WITH_TIMELINE",
+    "SuggestedPresentationDelaySeconds": 10,
+    "UriPathType": "LEAF"
+   }
+  ]
+ },
+ {
+  "type": "AWS::MediaPackageV2::OriginEndpoint",
+  "region": "us-west-2",
+  "path": "HlsManifests",
+  "template": [
+   {
+    "ManifestName": "hls"
+   }
+  ],
+  "aws": [
+   {
+    "ManifestName": "hls",
+    "ManifestWindowSeconds": 60,
+    "UriPathType": "LEAF",
+    "UrlEncodeChildManifest": false
+   }
+  ]
+ },
+ {
+  "type": "AWS::Neptune::DBClusterParameterGroup",
+  "region": "us-east-2",
+  "path": "Parameters.neptune_enable_audit_log",
+  "template": 1,
+  "aws": "1"
+ },
+ {
+  "type": "AWS::Neptune::DBParameterGroup",
+  "region": "us-east-2",
+  "path": "Parameters.neptune_query_timeout",
+  "template": 120001,
+  "aws": "120001"
+ },
+ {
+  "type": "AWS::NetworkFirewall::Firewall",
+  "region": "us-east-2",
+  "path": "VpcEndpoint.SubnetMappings",
+  "template": [
+   {
+    "SubnetId": "subnet-06a660cbb0ee79aca"
+   }
+  ],
+  "aws": [
+   {
+    "IPAddressType": "IPV4",
+    "SubnetId": "subnet-06a660cbb0ee79aca"
+   }
+  ]
+ },
+ {
+  "type": "AWS::RDS::DBCluster",
+  "region": "us-east-2",
+  "path": "EngineVersion",
+  "template": "15",
+  "aws": "15.17"
+ },
+ {
+  "type": "AWS::RDS::DBInstance",
+  "region": "us-east-2",
+  "path": "EngineVersion",
+  "template": "15",
+  "aws": "15.17"
+ },
+ {
+  "type": "AWS::RDS::DBProxy",
+  "region": "us-west-2",
+  "path": "Auth",
+  "template": [
+   {
+    "AuthScheme": "SECRETS",
+    "IAMAuth": "DISABLED",
+    "SecretArn": "arn:aws:secretsmanager:us-west-2:123456789012:secret:CdkmCcToSdkRerouteCommonTypes11Example-ProxySecretC4741913-55b147635c3d-xvdoHB"
+   }
+  ],
+  "aws": [
+   {
+    "AuthScheme": "SECRETS",
+    "ClientPasswordAuthType": "MYSQL_CACHING_SHA2_PASSWORD",
+    "IAMAuth": "DISABLED",
+    "SecretArn": "arn:aws:secretsmanager:us-west-2:123456789012:secret:CdkmCcToSdkRerouteCommonTypes11Example-ProxySecretC4741913-55b147635c3d-xvdoHB"
+   }
+  ]
+ },
+ {
+  "type": "AWS::RDS::DBProxy",
+  "region": "us-west-2",
+  "path": "Auth",
+  "template": [
+   {
+    "AuthScheme": "SECRETS",
+    "IAMAuth": "DISABLED",
+    "SecretArn": "arn:aws:secretsmanager:us-west-2:123456789012:secret:RdsAuroraStack-AuroraClusterSecret8E4F2BC8-fb3ded580b60-z0EPO6"
+   }
+  ],
+  "aws": [
+   {
+    "AuthScheme": "SECRETS",
+    "ClientPasswordAuthType": "MYSQL_CACHING_SHA2_PASSWORD",
+    "IAMAuth": "DISABLED",
+    "SecretArn": "arn:aws:secretsmanager:us-west-2:123456789012:secret:RdsAuroraStack-AuroraClusterSecret8E4F2BC8-fb3ded580b60-z0EPO6"
+   }
+  ]
+ },
+ {
+  "type": "AWS::RDS::DBProxy",
+  "region": "us-west-2",
+  "path": "DBProxyName",
+  "template": "AuroraProxy",
+  "aws": "auroraproxy"
+ },
+ {
+  "type": "AWS::RDS::DBProxyEndpoint",
+  "region": "us-west-2",
+  "path": "DBProxyName",
+  "template": "AuroraProxy",
+  "aws": "auroraproxy"
+ },
+ {
+  "type": "AWS::RDS::OptionGroup",
+  "region": "us-east-2",
+  "path": "OptionConfigurations",
+  "template": [
+   {
+    "OptionName": "MARIADB_AUDIT_PLUGIN",
+    "OptionSettings": [
+     {
+      "Name": "SERVER_AUDIT_EVENTS",
+      "Value": "CONNECT"
+     }
+    ]
+   }
+  ],
+  "aws": [
+   {
+    "DBSecurityGroupMemberships": [],
+    "OptionName": "MARIADB_AUDIT_PLUGIN",
+    "OptionSettings": [
+     {
+      "Name": "SERVER_AUDIT",
+      "Value": "FORCE_PLUS_PERMANENT"
+     },
+     {
+      "Name": "SERVER_AUDIT_EVENTS",
+      "Value": "CONNECT"
+     },
+     {
+      "Name": "SERVER_AUDIT_EXCL_USERS"
+     },
+     {
+      "Name": "SERVER_AUDIT_FILE_PATH",
+      "Value": "/rdsdbdata/log/audit/"
+     },
+     {
+      "Name": "SERVER_AUDIT_FILE_ROTATE_SIZE"
+     },
+     {
+      "Name": "SERVER_AUDIT_FILE_ROTATIONS"
+     },
+     {
+      "Name": "SERVER_AUDIT_INCL_USERS"
+     },
+     {
+      "Name": "SERVER_AUDIT_LOGGING",
+      "Value": "ON"
+     },
+     {
+      "Name": "SERVER_AUDIT_QUERY_LOG_LIMIT",
+      "Value": "1024"
+     }
+    ],
+    "VpcSecurityGroupMemberships": []
+   }
+  ]
+ },
+ {
+  "type": "AWS::RDS::OptionGroup",
+  "region": "us-east-2",
+  "path": "OptionConfigurations",
+  "template": [
+   {
+    "OptionName": "MARIADB_AUDIT_PLUGIN"
+   }
+  ],
+  "aws": [
+   {
+    "VpcSecurityGroupMemberships": [],
+    "OptionSettings": [
+     {
+      "Name": "SERVER_AUDIT_EXCL_USERS"
+     },
+     {
+      "Name": "SERVER_AUDIT_FILE_ROTATE_SIZE"
+     },
+     {
+      "Value": "CONNECT,QUERY",
+      "Name": "SERVER_AUDIT_EVENTS"
+     },
+     {
+      "Value": "/rdsdbdata/log/audit/",
+      "Name": "SERVER_AUDIT_FILE_PATH"
+     },
+     {
+      "Name": "SERVER_AUDIT_FILE_ROTATIONS"
+     },
+     {
+      "Value": "1024",
+      "Name": "SERVER_AUDIT_QUERY_LOG_LIMIT"
+     },
+     {
+      "Value": "FORCE_PLUS_PERMANENT",
+      "Name": "SERVER_AUDIT"
+     },
+     {
+      "Name": "SERVER_AUDIT_INCL_USERS"
+     },
+     {
+      "Value": "ON",
+      "Name": "SERVER_AUDIT_LOGGING"
+     }
+    ],
+    "OptionName": "MARIADB_AUDIT_PLUGIN",
+    "DBSecurityGroupMemberships": []
+   }
+  ]
+ },
+ {
+  "type": "AWS::ResilienceHub::App",
+  "region": "us-west-2",
+  "path": "AppTemplateBody",
+  "template": "{\"version\":\"2.0\",\"resources\":[],\"appComponents\":[],\"excludedResources\":{\"logicalResourceIds\":[]}}",
+  "aws": "{\"resources\":[],\"appComponents\":[{\"id\":\"appcommon\",\"name\":\"appcommon\",\"type\":\"AWS::ResilienceHub::AppCommonAppComponent\",\"resourceNames\":[]}],\"excludedResources\":{\"logicalResourceIds\":[]},\"version\":2.0}"
+ },
+ {
+  "type": "AWS::Route53::HostedZone",
+  "region": "us-east-2",
+  "path": "Name",
+  "template": "cdkm-drift-sibling-qlc-123456789012.internal",
+  "aws": "cdkm-drift-sibling-qlc-123456789012.internal."
+ },
+ {
+  "type": "AWS::Route53Resolver::ResolverRule",
+  "region": "us-east-2",
+  "path": "DomainName",
+  "template": "cdkm-integ-7070-a.example.internal",
+  "aws": "cdkm-integ-7070-a.example.internal."
+ },
+ {
+  "type": "AWS::SageMaker::ModelPackage",
+  "region": "us-west-2",
+  "path": "ModelPackageGroupName",
+  "template": "arn:aws:sagemaker:us-west-2:123456789012:model-package-group/cdkm-krm-m8997v-Card",
+  "aws": "cdkm-krm-m8997v-Card"
+ },
+ {
+  "type": "AWS::SecurityAgent::AgentSpace",
+  "region": "us-west-2",
+  "path": "AwsResources.LogGroups",
+  "template": [
+   "arn:aws:logs:us-west-2:123456789012:log-group:/aws/vendedlogs/CdkmCcReadBackResendsExample-standalone:*"
+  ],
+  "aws": [
+   "/aws/vendedlogs/CdkmCcReadBackResendsExample-standalone"
+  ]
+ },
+ {
+  "type": "AWS::SecurityAgent::AgentSpace",
+  "region": "us-west-2",
+  "path": "AwsResources.S3Buckets",
+  "template": [
+   "arn:aws:s3:::cdkmccreadbackresendsexample-agentbucket35e5c65f-4d0cc7cd615d"
+  ],
+  "aws": [
+   "cdkmccreadbackresendsexample-agentbucket35e5c65f-4d0cc7cd615d"
+  ]
+ },
+ {
+  "type": "AWS::ServiceCatalog::CloudFormationProduct",
+  "region": "us-east-2",
+  "path": "ProvisioningArtifactParameters",
+  "template": [
+   {
+    "Info": {
+     "LoadTemplateFromURL": "https://s3.us-east-2.amazonaws.com/cdkd-assets-123456789012-us-east-2/9a4b1b605e014f770c2c4c1c54444aa6121609cc51dcdfc8b45dbbe90a5460af.json"
+    },
+    "Name": "v1"
+   }
+  ],
+  "aws": [
+   {
+    "Info": {
+     "LoadTemplateFromURL": "https://s3.us-east-2.amazonaws.com/cdkd-assets-123456789012-us-east-2/9a4b1b605e014f770c2c4c1c54444aa6121609cc51dcdfc8b45dbbe90a5460af.json"
+    },
+    "Name": "v1",
+    "Type": "CLOUD_FORMATION_TEMPLATE"
+   }
+  ]
+ },
+ {
+  "type": "AWS::WAFv2::IPSet",
+  "region": "us-east-2",
+  "path": "Addresses",
+  "template": [
+   "192.0.2.0/24",
+   "198.51.100.0/24"
+  ],
+  "aws": [
+   "198.51.100.0/24",
+   "192.0.2.0/24"
+  ]
+ },
+ {
+  "type": "AWS::WAFv2::RuleGroup",
+  "region": "us-east-2",
+  "path": "Rules",
+  "template": [
+   {
+    "Action": {
+     "Block": {}
+    },
+    "Name": "geo",
+    "Priority": 1,
+    "Statement": {
+     "GeoMatchStatement": {
+      "CountryCodes": [
+       "KP"
+      ]
+     }
+    },
+    "VisibilityConfig": {
+     "CloudWatchMetricsEnabled": false,
+     "MetricName": "geo",
+     "SampledRequestsEnabled": false
+    }
+   }
+  ],
+  "aws": [
+   {
+    "Action": {
+     "Block": {}
+    },
+    "Name": "geo",
+    "Priority": 1,
+    "RuleLabels": [],
+    "Statement": {
+     "GeoMatchStatement": {
+      "CountryCodes": [
+       "KP"
+      ]
+     }
+    },
+    "VisibilityConfig": {
+     "CloudWatchMetricsEnabled": false,
+     "MetricName": "geo",
+     "SampledRequestsEnabled": false
+    }
+   }
+  ]
+ },
+ {
+  "type": "AWS::WAFv2::WebACL",
+  "region": "us-east-2",
+  "path": "Rules",
+  "template": [
+   {
+    "Action": {
+     "Block": {}
+    },
+    "Name": "RateLimitRule",
+    "Priority": 1,
+    "Statement": {
+     "RateBasedStatement": {
+      "AggregateKeyType": "IP",
+      "Limit": 2000,
+      "ScopeDownStatement": {
+       "ByteMatchStatement": {
+        "FieldToMatch": {
+         "UriPath": {}
+        },
+        "PositionalConstraint": "CONTAINS",
+        "SearchStringBase64": "Y2RrZC1zY29wZWQ=",
+        "TextTransformations": [
+         {
+          "Priority": 0,
+          "Type": "NONE"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "VisibilityConfig": {
+     "CloudWatchMetricsEnabled": true,
+     "MetricName": "RateLimitRule",
+     "SampledRequestsEnabled": true
+    }
+   },
+   {
+    "Action": {
+     "Block": {}
+    },
+    "Name": "Base64ByteMatchRule",
+    "Priority": 2,
+    "Statement": {
+     "NotStatement": {
+      "Statement": {
+       "ByteMatchStatement": {
+        "FieldToMatch": {
+         "SingleHeader": {
+          "Name": "user-agent"
+         }
+        },
+        "PositionalConstraint": "CONTAINS",
+        "SearchStringBase64": "Y2RrZC1ibG9ja2Vk",
+        "TextTransformations": [
+         {
+          "Priority": 0,
+          "Type": "LOWERCASE"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "VisibilityConfig": {
+     "CloudWatchMetricsEnabled": true,
+     "MetricName": "Base64ByteMatchRule",
+     "SampledRequestsEnabled": true
+    }
+   },
+   {
+    "Action": {
+     "Block": {}
+    },
+    "Name": "IPSetReferenceRule",
+    "Priority": 3,
+    "Statement": {
+     "AndStatement": {
+      "Statements": [
+       {
+        "IPSetReferenceStatement": {
+         "Arn": "arn:aws:wafv2:us-east-2:123456789012:regional/ipset/cdkm-test-blocked-ips-123456789012/8e46152e-2b43-476c-86e3-9f2773e8995a"
+        }
+       },
+       {
+        "ByteMatchStatement": {
+         "FieldToMatch": {
+          "UriPath": {}
+         },
+         "PositionalConstraint": "CONTAINS",
+         "SearchString": "cdkm-plain",
+         "TextTransformations": [
+          {
+           "Priority": 0,
+           "Type": "NONE"
+          }
+         ]
+        }
+       }
+      ]
+     }
+    },
+    "VisibilityConfig": {
+     "CloudWatchMetricsEnabled": true,
+     "MetricName": "IPSetReferenceRule",
+     "SampledRequestsEnabled": true
+    }
+   }
+  ],
+  "aws": [
+   {
+    "Action": {
+     "Block": {}
+    },
+    "Name": "RateLimitRule",
+    "Priority": 1,
+    "Statement": {
+     "RateBasedStatement": {
+      "AggregateKeyType": "IP",
+      "EvaluationWindowSec": 300,
+      "Limit": 2000,
+      "ScopeDownStatement": {
+       "ByteMatchStatement": {
+        "FieldToMatch": {
+         "UriPath": {}
+        },
+        "PositionalConstraint": "CONTAINS",
+        "SearchStringBase64": "Y2RrZC1zY29wZWQ=",
+        "TextTransformations": [
+         {
+          "Priority": 0,
+          "Type": "NONE"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "VisibilityConfig": {
+     "CloudWatchMetricsEnabled": true,
+     "MetricName": "RateLimitRule",
+     "SampledRequestsEnabled": true
+    }
+   },
+   {
+    "Action": {
+     "Block": {}
+    },
+    "Name": "Base64ByteMatchRule",
+    "Priority": 2,
+    "Statement": {
+     "NotStatement": {
+      "Statement": {
+       "ByteMatchStatement": {
+        "FieldToMatch": {
+         "SingleHeader": {
+          "Name": "user-agent"
+         }
+        },
+        "PositionalConstraint": "CONTAINS",
+        "SearchStringBase64": "Y2RrZC1ibG9ja2Vk",
+        "TextTransformations": [
+         {
+          "Priority": 0,
+          "Type": "LOWERCASE"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "VisibilityConfig": {
+     "CloudWatchMetricsEnabled": true,
+     "MetricName": "Base64ByteMatchRule",
+     "SampledRequestsEnabled": true
+    }
+   },
+   {
+    "Action": {
+     "Block": {}
+    },
+    "Name": "IPSetReferenceRule",
+    "Priority": 3,
+    "Statement": {
+     "AndStatement": {
+      "Statements": [
+       {
+        "IPSetReferenceStatement": {
+         "Arn": "arn:aws:wafv2:us-east-2:123456789012:regional/ipset/cdkm-test-blocked-ips-123456789012/8e46152e-2b43-476c-86e3-9f2773e8995a"
+        }
+       },
+       {
+        "ByteMatchStatement": {
+         "FieldToMatch": {
+          "UriPath": {}
+         },
+         "PositionalConstraint": "CONTAINS",
+         "SearchString": "cdkm-plain",
+         "TextTransformations": [
+          {
+           "Priority": 0,
+           "Type": "NONE"
+          }
+         ]
+        }
+       }
+      ]
+     }
+    },
+    "VisibilityConfig": {
+     "CloudWatchMetricsEnabled": true,
+     "MetricName": "IPSetReferenceRule",
+     "SampledRequestsEnabled": true
+    }
+   }
+  ]
+ },
+ {
+  "type": "AWS::Wisdom::AIGuardrail",
+  "region": "us-west-2",
+  "path": "TopicPolicyConfig.TopicsConfig",
+  "template": [
+   {
+    "Definition": "cdkm integ topic",
+    "Name": "t1",
+    "Type": "DENY"
+   }
+  ],
+  "aws": [
+   {
+    "Definition": "cdkm integ topic",
+    "Examples": [],
+    "Name": "t1",
+    "Type": "DENY"
+   }
+  ]
+ }
+]

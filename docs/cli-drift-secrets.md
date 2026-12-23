@@ -106,7 +106,7 @@ How drift reports it depends on where the mask came from:
 | Source of the mask | Effect on drift |
 | --- | --- |
 | A `NoEcho` custom-resource response value used in a property | Listed as `noEchoParameter` |
-| A value an intrinsic derives from a secret: an `Fn::Split` piece, a `Fn::Join` / `Fn::Sub` over one, the `Fn::Base64` encoding of a secret such as a `UserData` script | Listed as `derivedSecret` where the record names the position (`derivedSecretLeaves`), else drifted on every run |
+| A value an intrinsic derives from a secret: an `Fn::Split` piece, a `Fn::Join` / `Fn::Sub` over one, the `Fn::Base64` encoding of a secret such as a `UserData` script, a secret imported from another stack's output | Listed as `derivedSecret` where the record names the position (`derivedSecretLeaves`), else drifted on every run |
 | A `NoEcho` template parameter | Listed as `noEchoParameter` |
 | A secret AWS returns in a property the template does not set, including one the template removed and AWS kept | Listed as `maskedEcho` |
 
