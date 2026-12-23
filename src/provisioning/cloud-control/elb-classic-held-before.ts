@@ -115,6 +115,23 @@ export function withoutKeptHeldBefore(
   return withoutHeldBefore(resourceType, live, keys, kept);
 }
 
+/** An older record's held-before marks a rollback restores, less what a rolled-back update defined. */
+export function withoutDefinedHeldBefore(
+  resourceType: string,
+  items: ReadonlyMap<string, ReadonlySet<string>>,
+  forward: readonly (Bag | undefined)[]
+): ReadonlyMap<string, ReadonlySet<string>> {
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return items;
+  const defined = definedPolicyNames(forward.filter((bag): bag is Bag => bag !== undefined));
+  return new Map(
+    [...items].map(([path, names]) =>
+      isHeldBeforePath(path)
+        ? [path, new Set([...names].filter((n) => !defined.has(n)))]
+        : [path, names]
+    )
+  );
+}
+
 /**
  * A failed update's held-before marks, given the record it failed from. A read after an earlier
  * failure cannot tell that failure's policies from out-of-band ones, so it only narrows the old marks.

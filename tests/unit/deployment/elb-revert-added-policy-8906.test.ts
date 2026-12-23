@@ -27,6 +27,7 @@ import {
   takePreWriteAttachments,
 } from '../../../src/provisioning/cloud-control/elb-classic-pre-write.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { unsettledItemsOf } from '../../../src/state/unsettled-properties.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -356,6 +357,7 @@ describe('attachment ownership from what ELB attached just before the update wro
 });
 
 describe('the automatic rollback hands the failed update values to the revert (go-to-k/cdkd#8906)', () => {
+  let resources: Record<string, ResourceState> = {};
   async function replay(
     attemptedProperties: Record<string, unknown> | undefined,
     c: {
@@ -365,6 +367,7 @@ describe('the automatic rollback hands the failed update values to the revert (g
       observed?: Record<string, unknown> | null;
       manual?: boolean;
       preWrite?: ClassicElbAttachments | null;
+      heldBefore?: string[];
     } = {}
   ) {
     const update = vi.fn().mockResolvedValue({ physicalId: PID, attributes: {} });
@@ -393,6 +396,7 @@ describe('the automatic rollback hands the failed update values to the revert (g
       attributes: {},
       dependencies: [],
       ...(c.earlier !== undefined && { unsettledProperties: c.earlier }),
+      ...(c.heldBefore !== undefined && { unsettledItems: { 'Policies.heldBefore': c.heldBefore } }),
       ...(c.observed !== null && { observedProperties: c.observed ?? OBSERVED }),
     };
     const current: ResourceState = {
@@ -420,9 +424,10 @@ describe('the automatic rollback hands the failed update values to the revert (g
     ]);
     takePreWriteAttachments('us-east-1', PID);
     if (c.preWrite !== null) notePreWriteAttachments('us-east-1', PID, c.preWrite ?? PRE);
+    resources = { Lb: current };
     await replayFailedOperations(
       [op],
-      { Lb: current },
+      resources,
       'S',
       ctx,
       c.manual === true ? {} : { previousFromRecord: own }
@@ -431,6 +436,11 @@ describe('the automatic rollback hands the failed update values to the revert (g
     expect(update).toHaveBeenCalledTimes(1);
     return update.mock.calls[0]![5] as UpdateContext;
   }
+
+  it('restores an earlier record\'s held-before marks less what the rolled-back update defined (go-to-k/cdkd#8970)', async () => {
+    await replay(ATTEMPTED, { lateSuccess: true, earlier: ['Policies'], heldBefore: ['st9', 'zz'] });
+    expect(unsettledItemsOf(resources['Lb']).get('Policies.heldBefore')).toEqual(new Set(['zz']));
+  });
 
   it('passes what the failed update sent for its unsettled names', async () => {
     const context = await replay({ ...ATTEMPTED, Scheme: 'internet-facing' });
