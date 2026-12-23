@@ -65,17 +65,22 @@ export const SNAPSHOT_SOURCE_IDENTITY_READERS: Readonly<
   },
 };
 
-/** The provider's delete compares too, but only after the snapshot is made and billed. */
-async function assertSnapshotSourceIsRecorded(
+/**
+ * The provider's delete compares too, but only after the snapshot is made and billed. 'gone' ends
+ * the snapshot step: whatever takes the name next was never compared.
+ */
+async function confirmSnapshotSource(
   resourceType: string,
   physicalId: string,
   logicalId: string,
   clients: PreDeleteSnapshotClients,
   logger: InfoLogger,
-  { context }: { context: DeleteContext | undefined }
-): Promise<void> {
+  context: DeleteContext | undefined
+): Promise<'gone' | undefined> {
   const readIdentity = SNAPSHOT_SOURCE_IDENTITY_READERS[resourceType];
-  if (readIdentity === undefined || recordedIdentityId(resourceType, context) === undefined) return;
+  if (readIdentity === undefined || recordedIdentityId(resourceType, context) === undefined) {
+    return undefined;
+  }
   const read = async (): Promise<string | undefined | null> => {
     try {
       return await readIdentity(clients, physicalId);
@@ -88,7 +93,12 @@ async function assertSnapshotSourceIsRecorded(
     }
   };
   const liveId = await read();
-  if (liveId === null) return;
+  if (liveId === null) {
+    logger.debug(
+      `${resourceType} ${physicalId} no longer exists — skipping final snapshot for ${logicalId}`
+    );
+    return 'gone';
+  }
   await assertRecordedIdentity({
     label: resourceType,
     resourceType,
@@ -98,6 +108,7 @@ async function assertSnapshotSourceIsRecorded(
     reread: async () => (await read()) ?? undefined,
     context,
   });
+  return undefined;
 }
 
 export async function createPreDeleteFinalSnapshot(
@@ -111,9 +122,15 @@ export async function createPreDeleteFinalSnapshot(
     recorded: DeleteContext | undefined;
   }
 ): Promise<string | null> {
-  await assertSnapshotSourceIsRecorded(resourceType, physicalId, logicalId, clients, logger, {
-    context: options.recorded,
-  });
+  const source = await confirmSnapshotSource(
+    resourceType,
+    physicalId,
+    logicalId,
+    clients,
+    logger,
+    options.recorded
+  );
+  if (source === 'gone') return null;
   switch (resourceType) {
     case 'AWS::EC2::Volume':
       return createEbsFinalSnapshot(clients.ec2, physicalId, logicalId, logger, options);

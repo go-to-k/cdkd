@@ -38,6 +38,9 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 CDKD_TEST_RS_PASSWORD="Cdkd$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')a1"
 export CDKD_TEST_RS_PASSWORD
 
+# Holds copies of the state, which has the master password: cleanup empties it.
+STATE_TMP=$(mktemp -d)
+
 redshift_snapshot_id() {
   local id
   id=$(aws redshift describe-cluster-snapshots --region "${REGION}" \
@@ -59,8 +62,7 @@ redis_snapshot_id() {
 # Prints the recorded namespace ARN and replaces it with $1. Whole-file writes only: a failed read
 # must never truncate the state.
 swap_recorded_namespace() {
-  local before after
-  before=$(mktemp); after=$(mktemp)
+  local before="${STATE_TMP}/before" after="${STATE_TMP}/after"
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${before}" --quiet || return 1
   WANT="$1" node -e '
     const fs = require("fs");
@@ -71,7 +73,6 @@ swap_recorded_namespace() {
     a.ClusterNamespaceArn = process.env.WANT;
     fs.writeFileSync(process.argv[2], JSON.stringify(s));' "${before}" "${after}" || return 1
   aws s3 cp "${after}" "s3://${STATE_BUCKET}/${STATE_KEY}" --quiet || return 1
-  rm -f "${before}" "${after}"
 }
 
 tag_sweep_ids() {
@@ -140,6 +141,7 @@ cleanup() {
   if [ -n "${OWN_NAMESPACE:-}" ]; then
     swap_recorded_namespace "${OWN_NAMESPACE}" >/dev/null 2>&1
   fi
+  rm -f "${STATE_TMP}/before" "${STATE_TMP}/after"
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --skip-final-snapshot --yes >/dev/null 2>&1
@@ -240,6 +242,7 @@ if [ "${CLUSTER_STATUS}" != "available" ]; then
 fi
 swap_recorded_namespace "${OWN_NAMESPACE}" >/dev/null
 OWN_NAMESPACE=""
+rm -f "${STATE_TMP}/before" "${STATE_TMP}/after"
 echo "    OK: no snapshot, no delete, record kept"
 
 echo "==> Phase 2b: cdkd destroy (pre-delete final snapshot of the stack's own cluster)"

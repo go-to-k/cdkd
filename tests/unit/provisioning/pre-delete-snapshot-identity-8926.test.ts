@@ -101,15 +101,9 @@ describe('a pre-delete final snapshot of a resource whose name another one took 
     expect(sent).toEqual(['DescribeClustersCommand']);
   });
 
-  it('a cluster that is gone goes on to the snapshot step, which skips it', async () => {
+  it('a cluster that is gone is not snapshotted, whatever takes the name next', async () => {
     const gone = Object.assign(new Error('Cluster my-cluster not found.'), { name: 'ClusterNotFoundFault' });
-    const c = clients(gone);
-    const send = c.redshift.send as unknown as ReturnType<typeof vi.fn>;
-    const inner = send.getMockImplementation()!;
-    send.mockImplementation(async (command: { constructor: { name: string } }) => {
-      if (command.constructor.name === 'CreateClusterSnapshotCommand') throw gone;
-      return inner(command);
-    });
-    expect(await run(c, { ClusterNamespaceArn: MINE })).toBeNull();
+    expect(await run(clients(gone, OTHER), { ClusterNamespaceArn: MINE })).toBeNull();
+    expect(sent).toEqual(['DescribeClustersCommand']);
   });
 });

@@ -195,7 +195,7 @@ export function differingIdentityWarning(
   resourceType: string,
   attribute: string
 ): string {
-  return safeMsg`${logicalId} (${resourceType}): the update answered with another ${attribute} than the recorded one, so it may have reached another resource under the same name; cdkd keeps the recorded ${attribute}. Check the resource before deleting anything by hand. If you re-created it yourself, adopt it with ${asIsMessage(reAdoptRemedy(logicalId))} and deploy again.`;
+  return safeMsg`${logicalId} (${resourceType}): the update answered with another ${attribute} than the recorded one, so it may have reached another resource under the same name; cdkd keeps the recorded ${attribute}. Check the resource before deleting anything by hand. If you re-created it yourself in a stack that is not nested, adopt it with ${asIsMessage(reAdoptRemedy(logicalId))} and deploy again.`;
 }
 
 export function identityWarner(
