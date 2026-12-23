@@ -100,7 +100,7 @@ async function revert(resource: ResourceState, aws: Bag) {
   expect(tally.totalSucceeded).toBe(1);
   expect(update).toHaveBeenCalledTimes(1);
   const [, , , desired, previous] = update.mock.calls[0]!;
-  return { desired, previous };
+  return { desired, previous, reverted: tally.reverted[0]! };
 }
 
 describe.each([
@@ -130,15 +130,15 @@ describe.each([
     expect(mismatch.changes[0]?.awsValue).toEqual(expect.arrayContaining(aws[name]!));
     expect((await compare(resource, { [name]: [extra] })).kind).toBe('drifted');
     expect((await compare(resource, { [name]: [wanted, wanted] })).kind).toBe('drifted');
-    // #8994: a read returns every attribute, so a snapshot equal to the template's list is one a
-    // deploy seeded from the template; a read snapshot still reports an attribute it lacks.
     expect((await compare({ ...resource, observedProperties: properties }, live)).kind).toBe(
-      'clean'
+      'drifted'
     );
-    const read = { [name]: [wanted, { ...extra, Value: 'true' }] };
-    expect((await compare({ ...resource, observedProperties: read }, live)).kind).toBe('drifted');
     expect((await compare({ ...resource, provisionedBy: 'sdk' }, live)).kind).toBe('clean');
     expect((await compare({ ...resource, provisionedBy: 'sdk' }, aws)).kind).toBe('drifted');
+    expect(
+      (await compare({ ...resource, provisionedBy: 'sdk', observedProperties: properties }, live))
+        .kind
+    ).toBe('drifted');
   });
 
   it.each([true, false])(
@@ -247,4 +247,20 @@ describe('Cloud Control listener forwarding defaults (#8332)', () => {
   ])('keeps non-default forwarding drift %#', async (forward) => {
     expect((await compare(resource, read(forward))).kind).toBe('drifted');
   });
+});
+
+it('the check after a revert takes the ARN AWS returns for the key id it sent (#8994)', async () => {
+  const kms = (id: string) => `arn:aws:kms:us-east-1:000000000000:key/${id}`;
+  const { reverted } = await revert(
+    {
+      resourceType: 'AWS::CodeBuild::Project',
+      physicalId: 'p',
+      provisionedBy: 'sdk',
+      properties: { EncryptionKey: '1234' },
+      attributes: { Arn: 'arn:aws:codebuild:us-east-1:000000000000:project/p' },
+    },
+    { EncryptionKey: kms('9999') }
+  );
+  expect(reverted.differsFromSent?.({ EncryptionKey: kms('1234') })).toEqual([]);
+  expect(reverted.differsFromSent?.({ EncryptionKey: kms('9999') })).toEqual(['EncryptionKey']);
 });

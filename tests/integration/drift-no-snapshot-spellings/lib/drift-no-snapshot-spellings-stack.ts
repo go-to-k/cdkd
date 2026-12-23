@@ -13,6 +13,7 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as scheduler from 'aws-cdk-lib/aws-scheduler';
 import * as ses from 'aws-cdk-lib/aws-ses';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
@@ -43,7 +44,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       ),
     });
 
-    new codebuild.CfnProject(this, 'Build', {
+    const project = {
       serviceRole: role.roleArn,
       artifacts: { type: 'NO_ARTIFACTS' },
       source: { type: 'NO_SOURCE', buildSpec: 'version: 0.2\nphases: {build: {commands: [echo]}}\n' },
@@ -52,7 +53,12 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
         computeType: 'BUILD_GENERAL1_SMALL',
         image: 'aws/codebuild/standard:7.0',
       },
-      encryptionKey: key.keyId,
+    };
+    new codebuild.CfnProject(this, 'Build', { ...project, encryptionKey: key.keyId });
+    new codebuild.CfnProject(this, 'AliasBuild', { ...project, encryptionKey: 'alias/aws/s3' });
+
+    const password = new secretsmanager.CfnSecret(this, 'Password', {
+      generateSecretString: { passwordLength: 32, requireEachIncludedType: true },
     });
 
     new s3.CfnBucket(this, 'Bucket', {
@@ -61,6 +67,10 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
           { serverSideEncryptionByDefault: { sseAlgorithm: 'aws:kms', kmsMasterKeyId: key.keyArn } },
         ],
       },
+    });
+
+    new iam.CfnUser(this, 'User', {
+      loginProfile: { password: `{{resolve:secretsmanager:${password.ref}}}` },
     });
 
     this.addCompute(role);
@@ -118,12 +128,16 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
           environment: [],
           mountPoints: [],
           dependsOn: [],
+          command: [],
+          entryPoint: [],
+          dockerLabels: {},
         },
       ],
     });
-    const service = new ecs.CfnService(this, 'Service', {
+    new ecs.CfnService(this, 'Service', {
       cluster: cluster.ref,
-      taskDefinition: `${NAME}-fargate`,
+      // `family:revision`, which AWS returns as an ARN.
+      taskDefinition: cdk.Fn.select(1, cdk.Fn.split('/', fargate.ref)),
       desiredCount: 0,
       launchType: 'FARGATE',
       networkConfiguration: {
@@ -134,7 +148,6 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
         },
       },
     });
-    service.addDependency(fargate);
 
     new elbv2.CfnLoadBalancer(this, 'Alb', {
       scheme: 'internal',

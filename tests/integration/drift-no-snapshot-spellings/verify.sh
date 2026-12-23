@@ -32,7 +32,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK_DIR=""
 
 # Each is changed out of band in Phase 3, and nothing else may drift there.
-CHANGED="BackupPlan Bucket Build EventDestination KeyAlias PatchBaseline ResourceServer TargetGroup"
+CHANGED="BackupPlan Bucket Build EventDestination KeyAlias PatchBaseline ResourceServer TargetGroup User"
 
 run_drift() { # usage: run_drift <json file>
   local rc
@@ -110,7 +110,7 @@ fi
 echo "==> Phase 2: drift on an untouched stack reports nothing"
 assert_clean "Phase 2" "${WORK_DIR}/drift2.json"
 
-echo "==> Phase 3: change eight resources out of band; drift names exactly those"
+echo "==> Phase 3: change nine resources out of band; drift names exactly those"
 BUCKET="$(physical_id Bucket)"
 KEY_ARN="$(jq -er '.resources.Bucket.properties.BucketEncryption.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.KMSMasterKeyID' "${WORK_DIR}/state.json")"
 aws s3api put-bucket-encryption --region "${REGION}" --bucket "${BUCKET}" \
@@ -118,6 +118,8 @@ aws s3api put-bucket-encryption --region "${REGION}" --bucket "${BUCKET}" \
     '{Rules: [{ApplyServerSideEncryptionByDefault: {SSEAlgorithm: "aws:kms", KMSMasterKeyID: $k}, BucketKeyEnabled: true}]}')"
 aws codebuild update-project --region "${REGION}" --name "$(physical_id Build)" \
   --encryption-key alias/aws/s3 >/dev/null
+USER_NAME="$(physical_id User)"
+aws iam delete-login-profile --user-name "${USER_NAME}"
 OTHER_KEY="$(jq -er '.resources | to_entries[] | select(.key | startswith("OtherKey")) | .value.physicalId' "${WORK_DIR}/state.json")"
 aws kms update-alias --region "${REGION}" --alias-name "alias/${STACK}" --target-key-id "${OTHER_KEY}"
 aws elbv2 modify-target-group-attributes --region "${REGION}" \
@@ -154,15 +156,16 @@ if [ "${RC}" != "1" ] || [ "${DRIFTED}" != "${CHANGED}" ]; then
   cat "${WORK_DIR}/drift3.json.err" >&2
   exit 1
 fi
-echo "    drift exit 1, exactly the eight changed resources"
+echo "    drift exit 1, exactly the nine changed resources"
 
-echo "==> Phase 4: --revert puts all eight back"
+echo "==> Phase 4: --revert puts all nine back"
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 WINDOW="$(aws backup get-backup-plan --region "${REGION}" --backup-plan-id "${PLAN_ID}" \
   --query "BackupPlan.Rules[?RuleName=='defaults'].StartWindowMinutes | [0]" --output text)"
 DELAY="$(aws elbv2 describe-target-group-attributes --region "${REGION}" \
   --target-group-arn "$(physical_id TargetGroup)" \
   --query "Attributes[?Key=='deregistration_delay.timeout_seconds'].Value | [0]" --output text)"
+aws iam get-login-profile --user-name "${USER_NAME}" >/dev/null
 if [ "${WINDOW}" != "480" ] || [ "${DELAY}" != "5" ]; then
   echo "FAIL: Phase 4: AWS holds start window '${WINDOW}' (want 480) and delay '${DELAY}' (want 5)" >&2
   exit 1
@@ -180,6 +183,7 @@ assert_clean "Phase 5" "${WORK_DIR}/drift5.json"
 
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "load balancer still exists after destroy" aws elbv2 describe-load-balancers --region "${REGION}" --load-balancer-arns "$(physical_id Alb)"
 assert_gone "bucket ${BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${BUCKET}"
 assert_gone "configuration set still exists after destroy" aws sesv2 get-configuration-set --region "${REGION}" --configuration-set-name "${STACK}"
 assert_gone "user pool ${POOL_ID} still exists after destroy" aws cognito-idp describe-user-pool --region "${REGION}" --user-pool-id "${POOL_ID}"
@@ -189,4 +193,4 @@ echo "    resources and state gone"
 
 trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
-echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, eight real changes are named and reverted (issues #8993, #8994), all 6 phases passed"
+echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, nine real changes are named and reverted (issues #8993, #8994), all 6 phases passed"

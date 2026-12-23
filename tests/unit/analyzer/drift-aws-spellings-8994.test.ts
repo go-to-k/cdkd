@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import { ARRAY_ELEMENT_FILLED_DEFAULTS } from '../../../src/analyzer/drift-array-element-members.js';
-import { EMPTY_OMITTED_PATHS, ENUM_CASE_PATHS } from '../../../src/analyzer/drift-aws-spellings.js';
+import {
+  EMPTY_OMITTED_PATHS,
+  ENUM_CASE_PATHS,
+  RESOURCE_NAME_KEYS,
+} from '../../../src/analyzer/drift-aws-spellings.js';
+import type { ContainerDefinition } from '@aws-sdk/client-ecs';
+import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
+import { containerDefinitionsToCfn } from '../../../src/provisioning/providers/ecs/task-definition-to-cfn.js';
+import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
+import { LambdaFunctionProvider } from '../../../src/provisioning/providers/lambda-function-provider.js';
+import { computeDriftChanges, ownArnsOf } from '../../../src/cli/commands/drift/compare-changes.js';
+import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
 import {
   UNMARKED_UNORDERED_LISTS,
   measuredUnorderedPathsOf,
@@ -78,13 +90,21 @@ describe('members AWS fills in list elements', () => {
   });
 
   it.each([
-    [{ ContainerPort: 80 }, { ContainerPort: 80, HostPort: 80, Protocol: 'tcp' }, true],
-    [{ ContainerPort: 80 }, { ContainerPort: 80, HostPort: 0, Protocol: 'tcp' }, true],
-    [{ ContainerPort: 80 }, { ContainerPort: 80, HostPort: 8080, Protocol: 'tcp' }, false],
-    [{ ContainerPort: 80 }, { ContainerPort: 80, HostPort: 80, Protocol: 'udp' }, false],
-    [{ ContainerPort: 80, HostPort: 8080 }, { ContainerPort: 80, HostPort: 80 }, false],
-  ])('ECS port mapping %j read as %j: clean is %s', (sent, read, clean) => {
-    const wrap = (mapping: unknown) => ({ ContainerDefinitions: [{ PortMappings: [mapping] }] });
+    ['awsvpc', {}, { HostPort: 80, Protocol: 'tcp' }, true],
+    ['host', {}, { HostPort: 80, Protocol: 'tcp' }, true],
+    ['bridge', {}, { HostPort: 0, Protocol: 'tcp' }, true],
+    ['bridge', {}, { HostPort: 80, Protocol: 'tcp' }, false],
+    [undefined, {}, { HostPort: 0, Protocol: 'tcp' }, true],
+    [undefined, {}, { HostPort: 80, Protocol: 'tcp' }, false],
+    ['awsvpc', {}, { HostPort: 0, Protocol: 'tcp' }, false],
+    ['awsvpc', {}, { HostPort: 8080, Protocol: 'tcp' }, false],
+    ['awsvpc', {}, { HostPort: 80, Protocol: 'udp' }, false],
+    ['bridge', { HostPort: 8080 }, { HostPort: 0 }, false],
+  ])('ECS %s port mapping %j read as %j: clean is %s', (NetworkMode, sent, read, clean) => {
+    const wrap = (mapping: object) => ({
+      NetworkMode,
+      ContainerDefinitions: [{ PortMappings: [{ ContainerPort: 80, ...mapping }] }],
+    });
     expect(drift('AWS::ECS::TaskDefinition', wrap(sent), wrap(read)).length === 0).toBe(clean);
   });
 });
@@ -128,6 +148,25 @@ describe('members sent empty that the read omits', () => {
     expect(drift(type, bag(path, [], beside), bag(path, [held], beside))).not.toEqual([]);
   });
 
+  it('lists every container member the ECS read drops when empty, and only those', () => {
+    const listed = EMPTY_OMITTED_PATHS['AWS::ECS::TaskDefinition']!.map((path) => path.slice(2));
+    const camel = (key: string) => key[0]!.toLowerCase() + key.slice(1);
+    const read = (path: readonly string[], value: unknown) => {
+      const [first, second] = path.map(camel);
+      const member = second === undefined ? value : { logDriver: 'awslogs', [second]: value };
+      return containerDefinitionsToCfn.call(new ECSProvider(), [
+        { name: 'c', [first!]: member } as ContainerDefinition,
+      ])[0]!;
+    };
+    for (const path of listed) {
+      const map = ['DockerLabels', 'Options'].includes(path.at(-1)!);
+      const out = read(path, map ? {} : []);
+      expect(out, path.join('.')).toEqual(
+        path.length === 1 ? { Name: 'c' } : { Name: 'c', LogConfiguration: { LogDriver: 'awslogs' } }
+      );
+    }
+  });
+
   it('still reports an empty marker object swapped for another', () => {
     const action = (kind: string) => ({ DefaultAction: { [kind]: {} } });
     expect(drift('AWS::WAFv2::WebACL', action('Block'), action('Allow'))).not.toEqual([]);
@@ -156,70 +195,72 @@ describe('lists AWS returns in its own order', () => {
 describe('a name and the ARN of the same resource', () => {
   const arn = (resource: string, account = ACCOUNT, region = 'us-east-1', partition = 'aws') =>
     `arn:${partition}:svc:${region}:${account}:${resource}`;
-  const same: [string, string][] = [
-    ['fn', 'function:fn'],
-    ['cluster-1', 'cluster/cluster-1'],
-    ['alias/aws/s3', 'alias/aws/s3'],
-    ['1234-abcd', 'key/1234-abcd'],
-    ['family', 'task-definition/family:7'],
-    ['family:7', 'task-definition/family:7'],
-  ];
+  const rows = Object.entries(RESOURCE_NAME_KEYS).flatMap(([type, keys]) =>
+    Object.entries(keys).flatMap(([key, prefixes]) =>
+      prefixes.map((prefix) => ({ type, key, prefix, name: prefix === '' ? 'alias/x' : 'x-1' }))
+    )
+  );
+  const scoped = rows.filter((r) => r.type !== 'AWS::KMS::Alias');
 
-  it.each(same)('%s is %s, sent or read as either', (name, resource) => {
-    expect(drift('T', { P: name }, { P: arn(resource) })).toEqual([]);
-    expect(drift('T', { L: [name, 'x'] }, { L: [arn(resource), 'x'] })).toEqual([]);
-    if (resource.endsWith(name)) {
-      expect(drift('T', { P: arn(resource) }, { P: name })).toEqual([]);
-    }
+  it.each(rows)('$type $key ($prefix): either spelling, sent or read', (row) => {
+    const { type, key, prefix, name } = row;
+    const own = arn(`${prefix}${name}`);
+    expect(drift(type, { [key]: name }, { [key]: own })).toEqual([]);
+    expect(drift(type, { [key]: own }, { [key]: name })).toEqual([]);
+    expect(drift(type, { [key]: name }, { [key]: arn(`${prefix}${name}2`) })).not.toEqual([]);
+    expect(drift(type, { [key]: name }, { [key]: arn(`other/${name}`) })).not.toEqual([]);
+    expect(drift(type, { [key]: name }, { [key]: `${name}2` })).not.toEqual([]);
+    expect(drift(type, { [key]: '' }, { [key]: arn(prefix) })).not.toEqual([]);
   });
 
-  it.each(same)('%s is not %s of another account, Region or partition', (name, resource) => {
+  it.each(scoped)('$type $key ($prefix): not from elsewhere', ({ type, key, prefix, name }) => {
+    const resource = `${prefix}${name}`;
     for (const other of [
       arn(resource, '1'.repeat(12)),
       arn(resource, ACCOUNT, 'eu-west-1'),
       arn(resource, ACCOUNT, 'us-east-1', 'aws-cn'),
     ]) {
-      expect(drift('T', { P: name }, { P: other })).not.toEqual([]);
+      expect(drift(type, { [key]: name }, { [key]: other })).not.toEqual([]);
+      expect(drift(type, { [key]: other }, { [key]: name })).not.toEqual([]);
     }
-    expect(drift('T', { P: name }, { P: arn(resource) }, [])).not.toEqual([]);
-  });
-
-  it.each([
-    ['fn', 'function:fn:3'],
-    ['fn', 'function:other-fn'],
-    ['fn', 'function:fn2'],
-    ['family:7', 'task-definition/family:8'],
-    ['family', 'task-definition/family-2:7'],
-    ['name', 'role/path/name'],
-    ['', 'cluster/'],
-  ])('%s is not %s', (name, resource) => {
-    expect(drift('T', { P: name }, { P: arn(resource) })).not.toEqual([]);
-  });
-
-  it('keeps a policy document verbatim', () => {
-    const doc = (resource: string) => ({
-      D: {
-        Version: '2012-10-17',
-        Statement: [{ Effect: 'Allow', Action: 'a:b', Resource: resource }],
-      },
-    });
-    expect(drift('T', doc('fn'), doc(arn('function:fn')))).not.toEqual([]);
-  });
-
-  it('never pairs one ARN with two sent spellings', () => {
-    const found = drift(
-      'T',
-      { L: ['fn', arn('function:fn')] },
-      { L: [arn('function:fn'), 'other'] }
-    );
-    expect(found).not.toEqual([]);
+    expect(drift(type, { [key]: name }, { [key]: arn(resource) }, [])).not.toEqual([]);
   });
 
   it('reads a KMS alias target without an ARN of its own', () => {
-    const key = `arn:aws:kms:us-east-1:${ACCOUNT}:key/1234-abcd`;
     const target = (value: string) => ({ TargetKeyId: value });
+    const key = arn('key/1234-abcd');
     expect(drift('AWS::KMS::Alias', target(key), target('1234-abcd'), [])).toEqual([]);
     expect(drift('AWS::KMS::Alias', target(key), target('9999-abcd'), [])).not.toEqual([]);
+  });
+
+  it.each([
+    ['fam', 'fam:7', false],
+    ['fam:7', 'fam:7', true],
+    ['fam:7', 'fam:8', false],
+    ['fam', 'fam-2:7', false],
+  ])('task definition %s against %s: the same is %s', (sent, read, same) => {
+    const found = drift(
+      'AWS::ECS::Service',
+      { TaskDefinition: sent },
+      { TaskDefinition: arn(`task-definition/${read}`) }
+    );
+    expect(found.length === 0).toBe(same);
+  });
+
+  it('keeps a function version apart from the function', () => {
+    const state = { FunctionName: 'fn' };
+    const read = { FunctionName: arn('function:fn:3') };
+    expect(drift('AWS::Lambda::Alias', state, read)).not.toEqual([]);
+  });
+
+  it.each([
+    ['AWS::Lambda::Function', (v: string) => ({ Environment: { Variables: { T: v } } })],
+    ['AWS::Lambda::Alias', (v: string) => ({ Description: v })],
+    ['AWS::ECS::Service', (v: string) => ({ Tags: [{ Key: 'k', Value: v }] })],
+    ['AWS::Events::Rule', (v: string) => ({ EventPattern: { source: [v] } })],
+  ])('compares free-form data in %s verbatim', (type, wrap) => {
+    expect(drift(type, wrap('orders'), wrap(arn('table/orders')))).not.toEqual([]);
+    expect(drift(type, wrap('orders'), wrap(arn('function:orders')))).not.toEqual([]);
   });
 });
 
@@ -273,27 +314,201 @@ describe('a user pool schema', () => {
     ).not.toEqual([]);
   });
 
+  it('reports a standard attribute another pool requires or freezes', () => {
+    expect(compare(sent, [...read, standard('phone_number', { Required: true })])).not.toEqual([]);
+    expect(compare(sent, [...read, standard('nickname', { Mutable: false })])).not.toEqual([]);
+  });
+
+  it('matches a developer-only attribute by its own prefix', () => {
+    const dev = { Name: 'level', DeveloperOnlyAttribute: true };
+    const live = (name: string) => standard(name, { DeveloperOnlyAttribute: true });
+    expect(compare([dev], [read[0], live('dev:custom:level')])).toEqual([]);
+    expect(compare([dev], [read[0], live('custom:level')])).not.toEqual([]);
+  });
+
   it('leaves a baseline read from AWS as it is', () => {
+    expect(compare(read, read.filter((a) => a.Name !== 'name'))).not.toEqual([]);
     expect(compare(read, read)).toEqual([]);
     expect(compare(read, [...read, standard('custom:extra')])).not.toEqual([]);
   });
 });
 
 describe('a container the read omits (#8993)', () => {
-  const ignorePaths = ['Code.ZipFile', 'Code.S3Bucket', 'Deep.Inner.Secret'];
-  const found = (state: Record<string, unknown>, aws: Record<string, unknown>) =>
-    calculateResourceDrift(state, aws, { ignorePaths }).map((d) => d.path);
+  const ignorePaths = ['Code.ZipFile', 'Code.S3Bucket'];
+  const found = (type: string, state: Record<string, unknown>, aws: Record<string, unknown>) =>
+    calculateResourceDrift(state, aws, { resourceType: type, ignorePaths }).map((d) => d.path);
+  const FUNCTION = 'AWS::Lambda::Function';
 
-  it('is no drift when every member it was sent with is unreadable', () => {
-    expect(found({ Code: { ZipFile: 'x' } }, {})).toEqual([]);
-    expect(found({ Code: { ZipFile: 'x', S3Bucket: 'b' } }, {})).toEqual([]);
-    expect(found({ Deep: { Inner: { Secret: 's' } } }, {})).toEqual([]);
+  it('is no drift when every member of a function Code is unreadable', () => {
+    expect(found(FUNCTION, { Code: { ZipFile: 'x' } }, {})).toEqual([]);
+    expect(found(FUNCTION, { Code: { ZipFile: 'x', S3Bucket: 'b' } }, {})).toEqual([]);
   });
 
   it('is drift when a readable member went with it, or it was sent empty', () => {
-    expect(found({ Code: { ZipFile: 'x', ImageUri: 'i' } }, {})).toEqual(['Code']);
-    expect(found({ Code: { ImageUri: 'i' } }, {})).toEqual(['Code']);
-    expect(found({ Code: {} }, {})).toEqual(['Code']);
-    expect(found({ Deep: { Inner: { Secret: 's', Shown: 1 } } }, {})).toEqual(['Deep']);
+    expect(found(FUNCTION, { Code: { ZipFile: 'x', ImageUri: 'i' } }, {})).toEqual(['Code']);
+    expect(found(FUNCTION, { Code: { ImageUri: 'i' } }, {})).toEqual(['Code']);
+    expect(found(FUNCTION, { Code: {} }, {})).toEqual(['Code']);
+  });
+
+  it('is no drift under the paths the Lambda provider itself names', () => {
+    const paths = new LambdaFunctionProvider().getDriftUnknownPaths();
+    for (const Code of [{ ZipFile: 'x' }, { S3Bucket: 'b', S3Key: 'k' }]) {
+      expect(
+        calculateResourceDrift({ Code }, {}, { resourceType: FUNCTION, ignorePaths: paths })
+      ).toEqual([]);
+    }
+  });
+
+  it.each([
+    ['template', { LoginProfile: { Password: 'p' } }],
+    ['snapshot', { LoginProfile: { PasswordResetRequired: false } }],
+  ])('reports a console login deleted outside cdkd against the %s', (_baseline, state) => {
+    const declared = { LoginProfile: { Password: 'p' } };
+    const paths = new IAMUserGroupProvider().getDriftUnknownPaths('AWS::IAM::User', declared);
+    expect(paths).toContain('LoginProfile.PasswordResetRequired');
+    expect(
+      calculateResourceDrift(state, {}, { resourceType: 'AWS::IAM::User', ignorePaths: paths }).map(
+        (d) => d.path
+      )
+    ).toEqual(['LoginProfile']);
+  });
+});
+
+/** The pairs read on real AWS (us-east-1, 2026-12-23): they guard the rows themselves. */
+describe('the measured pairs', () => {
+  const rule = { RuleName: 'd', TargetBackupVault: 'v' };
+  const key = { ServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms' } };
+  const patch = { ApproveAfterDays: 7 };
+  const client = (list: string, values: string[]) => ({ [list]: values });
+  const policy = (Cookies: string[]) => ({
+    CachePolicyConfig: {
+      ParametersInCacheKeyAndForwardedToOrigin: { CookiesConfig: { Cookies } },
+    },
+  });
+  const scopes = (...names: string[]) => ({
+    Scopes: names.map((n) => ({ ScopeName: n, ScopeDescription: n })),
+  });
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    [
+      'AWS::Backup::BackupPlan',
+      { BackupPlan: { BackupPlanRule: [rule] } },
+      {
+        BackupPlan: {
+          BackupPlanRule: [
+            {
+              ...rule,
+              CompletionWindowMinutes: 10080,
+              StartWindowMinutes: 480,
+              ScheduleExpression: 'cron(0 5 ? * * *)',
+              ScheduleExpressionTimezone: 'Etc/UTC',
+              RecoveryPointTags: {},
+              CopyActions: [],
+            },
+          ],
+        },
+      },
+    ],
+    [
+      'AWS::S3::Bucket',
+      { BucketEncryption: { ServerSideEncryptionConfiguration: [key] } },
+      {
+        BucketEncryption: {
+          ServerSideEncryptionConfiguration: [
+            {
+              ...key,
+              BucketKeyEnabled: false,
+              BlockedEncryptionTypes: { EncryptionType: ['SSE-C'] },
+            },
+          ],
+        },
+      },
+    ],
+    [
+      'AWS::SSM::PatchBaseline',
+      { ApprovalRules: { PatchRules: [patch] } },
+      {
+        ApprovalRules: {
+          PatchRules: [{ ...patch, EnableNonSecurity: false, ComplianceLevel: 'UNSPECIFIED' }],
+        },
+      },
+    ],
+    [
+      'AWS::Batch::ComputeEnvironment',
+      { Type: 'managed', State: 'enabled', ComputeResources: { Type: 'fargate' } },
+      { Type: 'MANAGED', State: 'ENABLED', ComputeResources: { Type: 'FARGATE' } },
+    ],
+    [
+      'AWS::SES::ConfigurationSetEventDestination',
+      { EventDestination: { MatchingEventTypes: ['send', 'renderingFailure'] } },
+      { EventDestination: { MatchingEventTypes: ['RENDERING_FAILURE', 'SEND'] } },
+    ],
+    ['AWS::Lambda::Function', { DeadLetterConfig: {} }, {}],
+    ['AWS::Scheduler::Schedule', { Target: { Arn: 'a', SqsParameters: {} } }, { Target: { Arn: 'a' } }],
+    ['AWS::CloudFront::CachePolicy', policy(['session', 'lang', 'ab']), policy(['ab', 'session', 'lang'])],
+    ['AWS::Cognito::UserPoolResourceServer', scopes('w', 'm', 'a'), scopes('a', 'w', 'm')],
+    [
+      'AWS::Cognito::UserPoolClient',
+      client('SupportedIdentityProviders', ['Google', 'COGNITO', 'Facebook']),
+      client('SupportedIdentityProviders', ['COGNITO', 'Facebook', 'Google']),
+    ],
+    [
+      'AWS::Cognito::UserPoolClient',
+      client('CallbackURLs', ['z', 'a', 'm']),
+      client('CallbackURLs', ['a', 'm', 'z']),
+    ],
+  ])('%s', (type, sent, read) => {
+    expect(drift(type, sent, read)).toEqual([]);
+  });
+});
+
+describe('the ARNs that name the scope of a bare name', () => {
+  it('takes the resource itself, never another ARN it records', () => {
+    const own = 'arn:aws:ecs:us-east-1:000000000000:service/c/s';
+    const other = 'arn:aws:sns:us-east-1:222222222222:t';
+    expect(ownArnsOf({ physicalId: own, attributes: { SnsTopicArn: other } })).toEqual([own]);
+    expect(ownArnsOf({ physicalId: 'p', attributes: { Arn: own, Name: 'p' } })).toEqual([own]);
+    expect(ownArnsOf({ physicalId: 'p' })).toEqual([]);
+  });
+
+  const project = (EncryptionKey: string) => ({ EncryptionKey });
+  const keyArn = `arn:aws:kms:us-east-1:${ACCOUNT}:key/1234`;
+  const Arn = `arn:aws:codebuild:us-east-1:${ACCOUNT}:project/p`;
+
+  it.each([
+    [{ Arn }, []],
+    [{}, ['EncryptionKey']],
+  ])('reaches the comparator of cdkd drift (attributes %j)', async (attributes, expected) => {
+    const changes = await computeDriftChanges({
+      resource: {
+        physicalId: 'p',
+        resourceType: 'AWS::CodeBuild::Project',
+        properties: project('1234'),
+        attributes,
+      },
+      logicalId: 'Project',
+      provider: {} as ResourceProvider,
+      comparisonBaseline: project('1234'),
+      aws: project(keyArn),
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(changes.map((c) => c.path)).toEqual(expected);
+  });
+
+  it.each([
+    [[Arn], []],
+    [undefined, ['EncryptionKey']],
+  ])('reaches the check after a revert (own ARNs %j)', (ownArns, expected) => {
+    const paths = sentDiffPaths(
+      project('1234'),
+      project(keyArn),
+      ['EncryptionKey'],
+      {},
+      'AWS::CodeBuild::Project',
+      project('1234'),
+      undefined,
+      'p',
+      ownArns
+    );
+    expect(paths).toEqual(expected);
   });
 });

@@ -168,12 +168,20 @@ drift either, with or without a snapshot:
 - a list AWS returns in its own order, such as the scopes of a Cognito app
   client or the headers of a CloudFront cache policy
 - a value in another letter case, such as an SES event type
+- a member you set to an empty list or object that the read leaves out, such as
+  `DeadLetterConfig: {}` on a Lambda function
 - the attributes AWS adds to a Cognito user pool's `Schema`
+- a name where AWS returns the ARN, or the reverse, when both are the same
+  resource in the same account and Region: the cluster and task definition of an
+  ECS service, the function of a Lambda alias or function URL, the encryption
+  key of a CodeBuild project and the target of a KMS alias
 
-For every type, the name and the ARN of the same resource are one value when
-the ARN is in the resource's own account and Region. An ARN in another account
-or Region is reported, and so is a filled-in member that no longer holds the
-default.
+An ARN in another account or Region is reported, and so is a filled-in member
+that no longer holds the default. Without a snapshot, the attribute lists of a
+load balancer, listener and target group compare only the keys you set. An ECS service whose template names a
+task definition family without a revision is reported too: the read cannot show
+whether its revision is the one that was deployed. Take a snapshot, or name the
+revision.
 
 You can record a snapshot without redeploying:
 

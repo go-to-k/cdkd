@@ -7,7 +7,11 @@ import { canonicalizeListenerRuleConditions } from './drift-listener-rule-condit
 interface FilledElementDefault {
   readonly path: readonly string[];
   readonly values?: readonly unknown[];
-  readonly derived?: (value: unknown, parent: Record<string, unknown>) => boolean;
+  readonly derived?: (
+    value: unknown,
+    parent: Record<string, unknown>,
+    bag: Record<string, unknown>
+  ) => boolean;
   readonly holds?: (container: Record<string, unknown>) => boolean;
 }
 
@@ -110,10 +114,15 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
     { path: [...CONTAINERS, 'Essential'], values: [true] },
     { path: [...CONTAINERS, 'PortMappings', '*', 'Protocol'], values: ['tcp'] },
     {
-      // 0 under bridge networking, the container port under awsvpc and host.
+      // Under bridge networking 0 means a port chosen at run time, and any other value a fixed one.
       path: [...CONTAINERS, 'PortMappings', '*', 'HostPort'],
-      derived: (value, mapping) =>
-        sameJsonOrScalarText(value, 0) || sameJsonOrScalarText(value, mapping['ContainerPort']),
+      derived: (value, mapping, bag) =>
+        sameJsonOrScalarText(
+          value,
+          bag['NetworkMode'] === 'awsvpc' || bag['NetworkMode'] === 'host'
+            ? mapping['ContainerPort']
+            : 0
+        ),
     },
   ],
   'AWS::ElasticLoadBalancingV2::Listener': elbv2ActionFilledDefaults('DefaultActions'),
@@ -144,7 +153,7 @@ export function stripArrayElementMembers(
       0,
       (value, parent) =>
         (values ?? []).some((d) => sameJsonOrScalarText(value, d)) ||
-        (derived !== undefined && derived(value, parent))
+        (derived !== undefined && derived(value, parent, bag))
     ) as Record<string, unknown>;
   }
   return out;

@@ -344,7 +344,9 @@ derive from the template's name is still reported.
 ### ELBv2 attributes AWS stops or starts reporting
 
 `LoadBalancerAttributes`, `TargetGroupAttributes` and `ListenerAttributes` are
-recorded in full, including keys your template never declared. AWS sometimes
+recorded in full in a snapshot, including keys your template never declared.
+Without a snapshot, drift compares just the keys you declared, and the table
+below does not apply. AWS sometimes
 stops or starts returning a key, such as `ddos_protection.syn_cookie.mode` on
 an ALB.
 

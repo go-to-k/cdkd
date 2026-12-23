@@ -58,7 +58,11 @@ export function calculateResourceDrift(
   }
 ): PropertyDrift[] {
   const drifts: PropertyDrift[] = [];
-  const ignore = options?.ignorePaths ?? [];
+  const ignorePaths = options?.ignorePaths ?? [];
+  const ignore = [
+    ...ignorePaths,
+    ...unreadContainers(options?.resourceType, stateProperties, awsProperties, ignorePaths),
+  ];
   const union = options?.unionWalkObjects ?? false;
   const schemaUnordered =
     options?.resourceType === undefined ? [] : registryDriftUnorderedPaths(options.resourceType);
@@ -206,8 +210,6 @@ function diffAt(
     return;
   }
 
-  if (awsForm === undefined && holdsOnlyIgnored(path, stateForm, ignorePaths)) return;
-
   out.push(
     pathKeys.some((key) => key.includes('.'))
       ? { path, keys: pathKeys, stateValue, awsValue }
@@ -215,20 +217,29 @@ function diffAt(
   );
 }
 
-/** A read omits a container when it can read none of the members the container was sent with. */
-function holdsOnlyIgnored(path: string, value: unknown, ignorePaths: readonly string[]): boolean {
-  if (!isPlainObject(value) || Array.isArray(value)) return false;
-  const keys = definedKeys(value);
-  return (
-    keys.length > 0 &&
-    keys.every((key) => {
-      const childPath = `${path}.${key}`;
-      return (
-        isIgnoredPath(childPath, ignorePaths) ||
-        holdsOnlyIgnored(childPath, value[key], ignorePaths)
-      );
-    })
-  );
+/**
+ * Containers a read omits when it can read none of their members. Elsewhere an omitted container
+ * was removed in AWS, such as a deleted `LoginProfile`.
+ */
+const OMITTED_WHEN_UNREADABLE: Readonly<Record<string, readonly string[]>> = {
+  'AWS::Lambda::Function': ['Code'],
+};
+
+function unreadContainers(
+  resourceType: string | undefined,
+  state: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  ignorePaths: readonly string[]
+): string[] {
+  return (OMITTED_WHEN_UNREADABLE[resourceType ?? ''] ?? []).filter((key) => {
+    const sent = state[key];
+    if (aws[key] !== undefined || !isPlainObject(sent) || Array.isArray(sent)) return false;
+    const members = definedKeys(sent);
+    return (
+      members.length > 0 &&
+      members.every((member) => isIgnoredPath(`${key}.${member}`, ignorePaths))
+    );
+  });
 }
 
 /**
