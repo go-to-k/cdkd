@@ -249,6 +249,10 @@ const step = (n: number, live: Bag = {}, more: Partial<Step> = {}, declared: Bag
   ...more,
 });
 
+const ASG_TAG = { Key: 'a', Value: '1', PropagateAtLaunch: true };
+const ECS_TAG = { Key: 'AmazonECSManaged', Value: '', PropagateAtLaunch: true };
+const ATTRIBUTE = { Key: 'deletion_protection.enabled', Value: 'false' };
+
 const CLEAN: Record<string, Clean> = {
   'an inline policy of this stack added, changed and removed': {
     type: ROLE,
@@ -367,6 +371,29 @@ const CLEAN: Record<string, Clean> = {
       step(3, { EngineVersion: '15.6' }, {}, { EngineVersion: '15' }),
     ],
   },
+  'an engine version AWS upgraded within a declared 6.x': {
+    type: 'AWS::ElastiCache::CacheCluster',
+    steps: [
+      step(1, { EngineVersion: '6.2.5' }, {}, { EngineVersion: '6.x' }),
+      step(2, { EngineVersion: '6.2.6' }, {}, { EngineVersion: '6.x' }),
+      step(3, { EngineVersion: '6.2.6' }, {}, { EngineVersion: '6.x' }),
+    ],
+  },
+  'the tag a capacity provider puts on its group': {
+    type: 'AWS::AutoScaling::AutoScalingGroup',
+    steps: [
+      step(1, { Tags: [ASG_TAG] }, {}, { Tags: [ASG_TAG] }),
+      step(2, { Tags: [ASG_TAG, ECS_TAG] }, {}, { Tags: [ASG_TAG] }),
+      step(3, { Tags: [ECS_TAG, ASG_TAG] }, {}, { Tags: [ASG_TAG] }),
+    ],
+  },
+  'an attribute a load balancer starts to return': {
+    type: 'AWS::ElasticLoadBalancingV2::LoadBalancer',
+    steps: [
+      step(1, { LoadBalancerAttributes: [ATTRIBUTE] }, {}, { LoadBalancerAttributes: [ATTRIBUTE] }),
+      step(2, { LoadBalancerAttributes: [ATTRIBUTE, { Key: 'new', Value: 'x' }] }, {}, { LoadBalancerAttributes: [ATTRIBUTE] }),
+    ],
+  },
   "a tag AWS's own service adds": {
     type: 'AWS::S3::Bucket',
     steps: [
@@ -381,18 +408,43 @@ const CLEAN: Record<string, Clean> = {
   },
 };
 
-describe('consecutive deploys with no change made outside cdkd', () => {
+describe.each(['sdk', 'cc-api'] as const)('consecutive deploys with no change made outside cdkd, routed to %s', (provisionedBy) => {
   it.each(Object.entries(CLEAN))('report nothing, and store what AWS holds: %s', async (_name, c) => {
     unknownPaths = c.unknown ?? [];
     let state: Records = {
-      [ID]: record(c.type, { Description: '0' }, { observedProperties: { Description: '0' }, ...c.start }),
+      [ID]: record(c.type, { Description: '0' }, { provisionedBy, observedProperties: { Description: '0' }, ...c.start }),
     };
     for (const [n, { properties, live, siblings, elsewhere }] of c.steps.entries()) {
       state = await deploy(state, properties, live, siblings);
       expect(await drift({ ...state, ...elsewhere }, live), `step ${n + 1}`).toEqual([]);
     }
-    expect(logger.warn).not.toHaveBeenCalled();
+    // Cloud Control may keep a removed property, which the capture names.
+    if (provisionedBy === 'sdk') expect(logger.warn).not.toHaveBeenCalled();
   });
+});
+
+it.each(['the tag a capacity provider puts on its group', 'an engine version AWS upgraded within a declared 6.x', 'an attribute a load balancer starts to return'])(
+  'a rollback of another property reports nothing either: %s',
+  async (name) => {
+    const { type, steps } = CLEAN[name]!;
+    const [first, second] = steps as [Step, Step];
+    const from: Records = { [ID]: record(type, first.properties, { observedProperties: first.live }) };
+    const live = { ...second.live, Description: '1' };
+    const back = await rollBack(from, second.properties, live);
+    expect(await drift(back, live)).toEqual([]);
+  }
+);
+
+it('keeps a tag added outside beside the one a service adds', async () => {
+  const from: Records = {
+    [ID]: record('AWS::AutoScaling::AutoScalingGroup', { Tags: [ASG_TAG], Description: '1' }, { observedProperties: { Tags: [ASG_TAG], Description: '1' } }),
+  };
+  const outside = { Key: 'b', Value: 'outside', PropagateAtLaunch: true };
+  const live = { Tags: [ASG_TAG, ECS_TAG, outside], Description: '2' };
+  const next = await deploy(from, { Tags: [ASG_TAG], Description: '2' }, live);
+  expect(await drift(next, live)).toEqual(['Tags']);
+  // What `--revert` leaves.
+  expect(await drift(next, { ...live, Tags: [ASG_TAG, ECS_TAG] })).toEqual([]);
 });
 
 it('stores what AWS holds at an undeclared property AWS moves with another one', async () => {

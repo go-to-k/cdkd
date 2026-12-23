@@ -3,6 +3,8 @@
  * difference: the read right after the write may hold a change made outside cdkd.
  */
 import { undeclaredEmptyComparedDriftKeys } from '../cli/commands/drift/baseline-keys.js';
+import { isServiceManagedTagKey, isTagListKey } from '../cli/commands/drift/revert-merge.js';
+import { elbv2AttributeKeys } from '../provisioning/elbv2-attributes-patch.js';
 import { propertyScrutinies } from '../analyzer/security-changes/scrutiny.js';
 import { undeclaredGrantDriftKeys } from '../analyzer/drift-undeclared-grants.js';
 import type { PropertyDrift } from '../analyzer/drift-calculator.js';
@@ -117,23 +119,51 @@ function addsUndeclaredMember(change: PropertyDrift, declared: Bag): boolean {
   return addsMember(change.awsValue, change.stateValue, expected);
 }
 
-/** `Tags` compares as a map whatever its spelling. AWS's own tags are not a user's. */
+/** `Tags` compares as a map whatever its spelling. An AWS service's own tags are not a user's. */
 function addsUndeclaredTag(live: unknown, earlier: unknown, declared: unknown): boolean {
   const [now, was, own] = [tagMap(live), tagMap(earlier), tagMap(declared)];
   return [...(now ?? [])].some(
-    ([key, value]) => !key.startsWith('aws:') && own?.has(key) !== true && was?.get(key) !== value
+    ([key, value]) =>
+      !isServiceManagedTagKey(key) && own?.has(key) !== true && was?.get(key) !== value
   );
 }
 
-/** AWS upgrades the part of a version a template leaves open: `15` holds `15.5`. */
+const keyOf = (entry: unknown): unknown => (isBag(entry) ? entry['Key'] : undefined);
+
+/** The earlier baseline with the live members `--revert` keeps, whose report it could never clear. */
+function withMembersRevertKeeps(resourceType: string, earlier: Bag, read: Bag): Bag {
+  const out = { ...earlier };
+  const attributes = elbv2AttributeKeys(resourceType);
+  for (const [key, was] of Object.entries(earlier)) {
+    const live = hasOwnKey(read, key) ? read[key] : undefined;
+    const isTags = isTagListKey(key);
+    if (!isTags && !attributes.includes(key)) continue;
+    const keeps = (name: unknown): boolean =>
+      typeof name === 'string' && (!isTags || isServiceManagedTagKey(name));
+    if (Array.isArray(was) && Array.isArray(live)) {
+      const known = new Set(was.map(keyOf));
+      const added = live.filter((entry) => keeps(keyOf(entry)) && !known.has(keyOf(entry)));
+      if (added.length > 0) setOwn(out, key, [...(was as unknown[]), ...(added as unknown[])]);
+    } else if (isTags && isBag(was) && isBag(live)) {
+      const added = Object.entries(live).filter(([name]) => keeps(name) && !hasOwnKey(was, name));
+      if (added.length > 0) setOwn(out, key, { ...was, ...Object.fromEntries(added) });
+    }
+  }
+  return out;
+}
+
+/** AWS upgrades the part of a version a template leaves open: `15` holds `15.5`, `6.x` `6.2`. */
 const isWithinVersion = (live: unknown, declared: unknown): boolean =>
-  typeof live === 'string' && typeof declared === 'string' && live.startsWith(`${declared}.`);
+  typeof live === 'string' &&
+  typeof declared === 'string' &&
+  live.startsWith(`${declared.replace(/\.x$/, '')}.`);
 
 type UnsentArgs = ExpectedBaselineArgs & { provider: ResourceProvider; unsent: Bag };
 
 /** `record` carries the earlier baseline's markers, with the template's properties. */
 export async function keepUnsent(args: UnsentArgs): Promise<ExpectedBaseline> {
-  const { read, unsent } = args;
+  const { read } = args;
+  const unsent = withMembersRevertKeeps(args.record.resourceType, args.unsent, read);
   const record = { ...args.record, observedProperties: unsent };
   const declared = record.properties ?? {};
   // A mask cannot be compared with AWS's value, so only the template decides there.
@@ -169,7 +199,7 @@ export async function keepUnsent(args: UnsentArgs): Promise<ExpectedBaseline> {
       ) {
         return false;
       }
-      return key === 'Tags'
+      return isTagListKey(key) && tagMap(read[key]) !== undefined
         ? !addsUndeclaredTag(read[key], unsent[key], declared[key])
         : !changes.some((change) => addsUndeclaredMember(change, declared));
     };
