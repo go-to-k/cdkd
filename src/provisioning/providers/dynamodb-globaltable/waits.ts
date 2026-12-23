@@ -101,10 +101,8 @@ export async function waitForTableActiveAfterUpdate(
     const response = await this.dynamoDBClient.send(
       new DescribeTableCommand({ TableName: tableName })
     );
-    if (response.Table?.TableStatus === 'ACTIVE') {
-      tableReachedActive = true;
-      if (!hasTransitionalTableIndex(response.Table)) return;
-    }
+    tableReachedActive = response.Table?.TableStatus === 'ACTIVE';
+    if (tableReachedActive && !hasTransitionalTableIndex(response.Table)) return;
     await deadlineSleep(1000);
   }
   const budgetNote = wait.note();

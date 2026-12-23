@@ -11,6 +11,7 @@
      src/provisioning/providers/dynamodb-globaltable/read.ts
      src/provisioning/providers/dynamodb-globaltable/replica-index-capacity.ts
      src/provisioning/providers/dynamodb-globaltable/gsi-diff.ts
+     src/provisioning/providers/dynamodb-table/waits.ts
 
    Code map:
    - Register: update-table.ts#updatePhaseTable, autoscaling.ts#applyAutoScalingDiff. Successful
@@ -100,4 +101,31 @@ ReplicaSpec == /\ ReplicaInit /\ kind = "idle" /\ phase = "idle"
                /\ capacity = "idle" /\ observed = "idle" /\ failed = FALSE /\ busyPeer = FALSE
                /\ [][ReplicaNext /\ UNCHANGED vars]_<<replicaVars, vars>>
 ReplicaBaseline == captured = {"waiting"} \/ captured = {}
+
+(* #9051. A table class change moves the table and its indexes to UPDATING.
+   Measured: they settle in any order, and AWS refuses an UpdateTable while
+   an index is UPDATING although the table reads ACTIVE. replica-ops.ts
+   (waitForGlobalTableSettled) and dynamodb-table/waits.ts
+   (waitForTableActiveAfterUpdate) guard the next send. busyPeer is the
+   table's own UPDATING, pending the indexes still UPDATING.
+   Not modelled: an index that outlasts the wait (the send goes ahead), an
+   index being built, and auto scaling moving an index after the wait. *)
+IndexInit == /\ busyPeer = TRUE
+             /\ pending = {"gs1", "gs2"}
+             /\ captured = {"waiting"}
+SettleTable == /\ busyPeer
+               /\ busyPeer' = FALSE
+               /\ UNCHANGED replicaVars
+SettleIndex == Propagate /\ UNCHANGED busyPeer
+SendNext == /\ captured = {"waiting"}
+            /\ ~busyPeer
+            /\ (~WaitForCapacity \/ pending = {})
+            /\ captured' = pending
+            /\ UNCHANGED <<busyPeer, pending>>
+IndexNext == SettleTable \/ SettleIndex \/ SendNext
+             \/ (captured # {"waiting"} /\ UNCHANGED <<busyPeer, pending, captured>>)
+IndexSpec == /\ IndexInit /\ kind = "idle" /\ phase = "idle"
+             /\ capacity = "idle" /\ observed = "idle" /\ failed = FALSE
+             /\ [][IndexNext /\ UNCHANGED <<kind, phase, capacity, observed, failed>>]_<<replicaVars, vars>>
+NextSendAccepted == captured = {"waiting"} \/ captured = {}
 =============================================================================

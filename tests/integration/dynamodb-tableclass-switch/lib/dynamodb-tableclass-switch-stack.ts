@@ -35,5 +35,28 @@ export class DynamodbTableclassSwitchStack extends cdk.Stack {
     });
 
     new cdk.CfnOutput(this, 'CombinedTableName', { value: combined.tableName });
+
+    // go-to-k/cdkd#9051: after a class change the indexes lag the table in about half the runs, so
+    // several tables take the class and billing change together.
+    for (const n of [1, 2, 3, 4]) {
+      const indexed = new dynamodb.TableV2(this, `Indexed${n}`, {
+        partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
+        billing: toInfrequentAccess
+          ? dynamodb.Billing.onDemand()
+          : dynamodb.Billing.provisioned({
+              readCapacity: dynamodb.Capacity.fixed(1),
+              writeCapacity: dynamodb.Capacity.autoscaled({ maxCapacity: 2, seedCapacity: 1 }),
+            }),
+        tableClass: toInfrequentAccess
+          ? dynamodb.TableClass.STANDARD_INFREQUENT_ACCESS
+          : dynamodb.TableClass.STANDARD,
+        globalSecondaryIndexes: ['a1', 'a2', 'a3'].map((name) => ({
+          indexName: `by-${name}`,
+          partitionKey: { name, type: dynamodb.AttributeType.STRING },
+        })),
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      });
+      new cdk.CfnOutput(this, `Indexed${n}Name`, { value: indexed.tableName });
+    }
   }
 }

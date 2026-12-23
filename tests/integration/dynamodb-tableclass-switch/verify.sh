@@ -99,6 +99,23 @@ echo "    table: ${TABLE}"
 COMBINED="$(table_name CombinedTableName)"
 echo "    combined table: ${COMBINED}"
 
+INDEXED=()
+for n in 1 2 3 4; do
+  INDEXED+=("$(table_name "Indexed${n}Name")")
+done
+echo "    indexed tables: ${INDEXED[*]}"
+indexed_shape() { # usage: indexed_shape <table>: billing mode (None = provisioned) and index count
+  aws dynamodb describe-table --table-name "$1" --region "${REGION}" \
+    --query '[Table.BillingModeSummary.BillingMode, length(Table.GlobalSecondaryIndexes)]' --output text | tr '\t' ' '
+}
+for name in "${INDEXED[@]}"; do
+  PREMISE="$(table_class "${name}") $(indexed_shape "${name}")"
+  case "${PREMISE}" in
+    "STANDARD None 3" | "STANDARD PROVISIONED 3") ;;
+    *) echo "FAIL: ${name} starts as '${PREMISE}', expected a provisioned STANDARD table with 3 indexes" >&2; exit 1 ;;
+  esac
+done
+
 CLASS_P1="$(table_class "${TABLE}")"
 echo "    AWS table class (Phase 1): ${CLASS_P1}"
 if [ "${CLASS_P1}" != "STANDARD" ]; then
@@ -133,11 +150,22 @@ if [ "$(tr -s '[:space:]' ' ' <<<"${BILLING_C2}" | sed 's/ $//')" != "PROVISIONE
 fi
 echo "    class switch and billing flip in one deploy both reached AWS"
 
+for name in "${INDEXED[@]}"; do
+  CLASS_I="$(table_class "${name}")"
+  BILLING_I="$(aws dynamodb describe-table --table-name "${name}" --region "${REGION}" \
+    --query 'Table.BillingModeSummary.BillingMode' --output text)"
+  if [ "${CLASS_I} ${BILLING_I}" != "STANDARD_INFREQUENT_ACCESS PAY_PER_REQUEST" ]; then
+    echo "FAIL: expected ${name} at STANDARD_INFREQUENT_ACCESS / PAY_PER_REQUEST after Phase 2, got '${CLASS_I} ${BILLING_I}'" >&2
+    exit 1
+  fi
+done
+echo "    global tables with indexes took the class switch and the billing flip in one deploy (#9051)"
+
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 # Always enter the poll loop: a transient error on the first describe must not count as deleted.
-for TABLE in "${TABLE}" "${COMBINED}"; do
+for TABLE in "${TABLE}" "${COMBINED}" "${INDEXED[@]}"; do
 table_gone=""
 for attempt in $(seq 1 15); do
   STATUS="$(aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}" \

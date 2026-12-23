@@ -538,7 +538,7 @@ export async function convergeReplicaSettings(
           ReplicaUpdates: [{ Update: { RegionName: region, TableClassOverride: tableClass } }],
         })
       );
-      await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets);
+      await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, { region });
     } catch (convergeError) {
       if (isInterruptedWaitError(convergeError)) throw convergeError;
       this.logger.debug(
