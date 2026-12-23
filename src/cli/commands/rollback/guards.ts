@@ -14,7 +14,10 @@ import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { isLockInfoExpired } from '../../../state/lock-manager.js';
 import { STATE_REGION_DIVERGED } from '../../../state/malformed-resources-bag.js';
 import { backendErrorText, safe, safeStack } from './render.js';
-import { malformedJournalText, STATE_NOT_READ } from '../../../deployment/unsettled-key-holds.js';
+import {
+  malformedJournalText,
+  stateForJournalParseFailure,
+} from '../../../deployment/unsettled-key-holds.js';
 
 /**
  * Refuse all arms unless the record lists no resources and no proven orphan exists: NotFound in
@@ -104,7 +107,7 @@ export async function declineRefusedRewrite(
  */
 export async function judgeNestedPendingRecords(
   setup: {
-    stateBackend: Pick<S3StateBackend, 'loadRollbackJournal'>;
+    stateBackend: Pick<S3StateBackend, 'loadRollbackJournal' | 'getState'>;
     lockManager: { getLockInfo(stack: string, region: string): Promise<LockInfo | null> };
   },
   stackName: string,
@@ -129,9 +132,13 @@ export async function judgeNestedPendingRecords(
   try {
     parentJournal = await setup.stateBackend.loadRollbackJournal(parent, region);
   } catch (error) {
+    const parentState = await stateForJournalParseFailure(
+      error,
+      async () => (await setup.stateBackend.getState(parent, region))?.state
+    );
     return refuse(
       `cannot be judged: the journal of its parent ${safeStack(parent)} could not be read ` +
-        `(${malformedJournalText(error, STATE_NOT_READ, backendErrorText(error, parent, region))}), so the record may still be needed.`
+        `(${malformedJournalText(error, parentState, backendErrorText(error, parent, region))}), so the record may still be needed.`
     );
   }
   const parentRuns = new Set(

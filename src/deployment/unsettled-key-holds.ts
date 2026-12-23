@@ -87,23 +87,40 @@ export function refuseUnsettledKeyHolds(
 
 const UNREADABLE_JOURNAL_GUIDE = 'https://cdkd.dev/rollback/#an-unreadable-rollback-journal';
 
+/** Stands for a state that could not be read: it may name an access key. */
+export const STATE_NOT_READ = Symbol('state not read');
+
 /** A journal that may hold an access key's only record: its state or its own text names one. */
 function keyJournal(error: unknown, state: unknown): boolean {
   // Scoped like the storage primitives: a file whose text never names the type records no key.
   if (rollbackJournalParseFailure(error)?.namesAccessKey === true) return true;
+  if (state === STATE_NOT_READ) return true;
   return state !== null && state !== undefined && JSON.stringify(state).includes(ACCESS_KEY);
 }
 
-/** Stands for a state the caller did not read: it may name an access key. */
-export const STATE_NOT_READ = Symbol('state not read');
+/**
+ * The state a parse failure's text is judged against, read only on that error path and only when
+ * the journal's own text names no access key; an unreadable state reads as `STATE_NOT_READ`.
+ */
+export async function stateForJournalParseFailure(
+  error: unknown,
+  readState: () => Promise<unknown>
+): Promise<unknown> {
+  const failure = rollbackJournalParseFailure(error);
+  if (failure === undefined || failure.namesAccessKey) return undefined;
+  return readState().then(
+    (state) => state,
+    () => STATE_NOT_READ
+  );
+}
 
 /**
  * A malformed journal's failure text for a line that goes on: keeps the journal where it may hold
  * an access key's only record, else the parser's own remedy.
  */
 export function malformedJournalText(error: unknown, state: unknown, fallback: string): string {
-  if (rollbackJournalParseFailure(error) === undefined) return fallback;
-  if (state !== STATE_NOT_READ && !keyJournal(error, state)) return fallback;
+  if (rollbackJournalParseFailure(error) === undefined || !keyJournal(error, state))
+    return fallback;
   const reason =
     error instanceof MalformedRollbackJournalError
       ? error.reason

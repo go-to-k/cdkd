@@ -98,22 +98,64 @@ describe("cdkd rollback's other journal reads", () => {
     getState: vi.fn(async () => ({ state, etag: 'e' })),
   });
 
-  // The judge reads no child state, so it never advises removing the journal.
-  it.each([
-    ['a key-naming journal', keyed],
-    ['a keyless journal', keyless],
-    ['a truncated keyless journal', truncatedKeyless],
-  ])("the parent journal judge on %s", async (_l, error) => {
-    const stateBackend = backend(error);
-    const thrown = (await judgeNestedPendingRecords(
+  const failingState = () => ({
+    getState: vi.fn(async () => {
+      throw new Error('AccessDenied');
+    }),
+  });
+  const judge = async (stateBackend: object) =>
+    (await judgeNestedPendingRecords(
       { stateBackend: stateBackend as never, lockManager: { getLockInfo: async () => null } },
       'Parent~Child',
       'us-east-1',
       [{ reason: 'nested-pending-parent', runId: 'r1' }]
     ).catch((e: unknown) => e)) as Error;
-    expect(thrown.message).not.toContain(REMOVE);
+
+  it('the parent journal judge keeps a key-naming journal without reading the parent state', async () => {
+    const stateBackend = backend(keyed);
+    const thrown = await judge(stateBackend);
     expect(thrown.message).toContain('Keep the journal');
+    expect(thrown.message).not.toContain(REMOVE);
     expect(stateBackend.getState).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a parent state naming a key', () => backend(keyless, KEY_STATE)],
+    ['an unreadable parent state', () => ({ ...backend(keyless), ...failingState() })],
+  ])('the parent journal judge keeps a keyless journal over %s', async (_l, make) => {
+    const stateBackend = make();
+    const thrown = await judge(stateBackend);
+    expect(thrown.message).toContain('Keep the journal');
+    expect(thrown.message).not.toContain(REMOVE);
+    expect(stateBackend.getState).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['malformed', keyless],
+    ['truncated', truncatedKeyless],
+  ])("the parent journal judge keeps main's text for a %s keyless journal of a keyless parent", async (_l, error) => {
+    const thrown = await judge(backend(error));
+    expect(thrown.message).not.toContain('Keep the journal');
+    expect(thrown.message).toContain((error as Error).message);
+  });
+
+  it('the nested child preview keeps the journal when its state read fails after the journal read', async () => {
+    let failState!: () => void;
+    const stateBackend = {
+      loadRollbackJournal: async () => {
+        throw truncatedKeyless;
+      },
+      getState: () =>
+        new Promise((_resolve, reject) => {
+          failState = () => reject(new Error('AccessDenied'));
+        }),
+    };
+    const preview = previewNestedChildRevert(stateBackend as never, 'Parent~Child', 'us-east-1', 'r1', false);
+    await new Promise<void>((r) => setImmediate(r));
+    failState();
+    const text = (await preview).join('\n');
+    expect(text).toContain('Keep the journal');
+    expect(text).not.toContain(REMOVE);
   });
 
   it.each([

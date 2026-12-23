@@ -109,6 +109,13 @@ describe('cdkd rollback --drop-failed over an unparseable journal', () => {
     expect(releaseLock).toHaveBeenCalled();
   });
 
+  it('reads no state when the journal itself names an access key', async () => {
+    const getState = vi.fn(async () => ({ state: keylessState, etag: 'e' }));
+    const { result } = drop(getState, TRUNCATED_KEYED);
+    expect((await result)?.code).toBe('UNREADABLE_ACCESS_KEY_JOURNAL');
+    expect(getState).not.toHaveBeenCalled();
+  });
+
   it("keeps the parser's error for a keyless stack", async () => {
     const { result } = drop(async () => ({ state: keylessState, etag: 'e' }), TRUNCATED_KEYLESS);
     const error = await result;

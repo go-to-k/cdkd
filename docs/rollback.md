@@ -655,6 +655,7 @@ the stack's region: the same stack name in another region is another record.
 
    ```bash
    cdkd state resources MyStack --stack-region us-east-1   # the AWS::IAM::AccessKey rows
+   d=$(mktemp -d) && cd "$d"
    b=cdkd-state-123456789012 p=cdkd/MyStack/us-east-1 got=()
    for f in state.json retained.json rollback-journal.json; do
      if err=$(aws s3api get-object --bucket "$b" --key "$p/$f" "$f" 2>&1 >/dev/null); then
@@ -666,6 +667,7 @@ the stack's region: the same stack name in another region is another record.
      fi
    done
    grep -ohE 'AKIA[A-Z0-9]{16}|"UserName": *"[^"]*"' "${got[@]}" </dev/null | sort -u
+   cd - >/dev/null && rm -rf "$d"
    ```
 
    If any line starts with `STOP`, do not go on, and never run
@@ -674,8 +676,9 @@ the stack's region: the same stack name in another region is another record.
    key. Fix the access and run the step again. Only `retained.json` may be
    absent. The grep covers what `cdkd state resources` does not list:
    replaced copies and rollback orphans in `state.json`, keys kept in
-   `retained.json`, and the journal's own records. Delete the downloaded
-   files once you are done.
+   `retained.json`, and the journal's own records. The downloaded files hold
+   the stack's resolved properties, so the step works in a private temporary
+   directory and removes it at the end.
 
 2. Confirm each key with IAM
 
