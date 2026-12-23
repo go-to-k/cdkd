@@ -9976,6 +9976,7 @@
         "cc-readback-omitted-removal",
         "cc-to-sdk-reroute-common-types-2",
         "diff-prefix-migration",
+        "drift-no-snapshot-spellings",
         "drift-sdk-unset-keys",
         "drift-verbatim-readback",
         "held-key-rename",
@@ -10009,6 +10010,9 @@
         "diff-prefix-migration": [
           "l2",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-sdk-unset-keys": [
           "l1"
@@ -15181,6 +15185,7 @@
         "codebuild-project",
         "composite-stack",
         "cross-stack-secret-import",
+        "drift-no-snapshot-spellings",
         "drift-revert-events-connection-basic",
         "drift-revert-nested-write-only",
         "drift-rotation-schedule-revert",
@@ -15264,6 +15269,9 @@
         ],
         "cross-stack-secret-import": [
           "l2"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert-events-connection-basic": [
           "l2"

@@ -25,9 +25,12 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 
 cd "$(dirname "$0")"
 
+. ../s3-versions.sh
+
 STACK="CdkdDriftNoSnapshotSpellings"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK_DIR=""
 
@@ -74,6 +77,9 @@ cleanup() {
   set +eu
   if [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  fi
+  if [ -n "${STATE_BUCKET:-}" ]; then
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
   fi
   if [ -n "${WORK_DIR:-}" ]; then rm -rf "${WORK_DIR}"; fi
   set -eu
@@ -193,4 +199,6 @@ echo "    resources and state gone"
 
 trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "drift-no-snapshot-spellings state teardown"
 echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, nine real changes are named and reverted (issues #8993, #8994), all 6 phases passed"
