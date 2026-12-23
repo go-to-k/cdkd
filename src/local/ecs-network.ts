@@ -19,13 +19,47 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-export const METADATA_ENDPOINT_IMAGE = 'amazon/amazon-ecs-local-container-endpoints:latest-amd64';
+const METADATA_ENDPOINT_REPOSITORY = 'amazon/amazon-ecs-local-container-endpoints';
 
 export const METADATA_ENDPOINT_IP = '169.254.170.2';
 
 export const TASK_ROLE_CREDENTIALS_PATH = '/creds';
 
 const DEFAULT_METADATA_ENDPOINT_SUBNET = '169.254.170.0/24';
+
+export interface MetadataEndpointImage {
+  image: string;
+  /** Pass to every pull and run: the image is single-platform, and `DOCKER_DEFAULT_PLATFORM` may name another. */
+  platform: string;
+}
+
+let metadataEndpointImage: Promise<MetadataEndpointImage> | undefined;
+
+/** The sidecar image matching the container engine's architecture, probed once per process. */
+export function resolveMetadataEndpointImage(): Promise<MetadataEndpointImage> {
+  // The published `latest` tag is amd64-only, so the architecture must be in the tag.
+  metadataEndpointImage ??= detectEngineArch().then((arch) => ({
+    image: `${METADATA_ENDPOINT_REPOSITORY}:latest-${arch}`,
+    platform: `linux/${arch}`,
+  }));
+  return metadataEndpointImage;
+}
+
+async function detectEngineArch(): Promise<'amd64' | 'arm64'> {
+  const args = ['version', '--format', '{{.Server.Arch}}'];
+  let engineArch = '';
+  try {
+    engineArch = (await execFileAsync(getDockerCmd(), args)).stdout.trim();
+  } catch (err) {
+    // Docker-compatible CLIs may not have this template field.
+    getLogger()
+      .child('ecs-network')
+      .debug(`container engine architecture probe failed: ${describeDockerFailure(err, args)}`);
+  }
+  if (engineArch === 'arm64' || engineArch === 'aarch64') return 'arm64';
+  if (engineArch === 'amd64' || engineArch === 'x86_64') return 'amd64';
+  return process.arch === 'arm64' ? 'arm64' : 'amd64';
+}
 
 export function buildEndpointSubnet(subnetOctet: number): {
   cidr: string;
@@ -77,7 +111,8 @@ async function createNetworkAndSidecar(args: {
   const logger = getLogger().child('ecs-network');
   const { networkName, cidr, sidecarIp, credentials, cluster, skipPull } = args;
 
-  await pullImage(METADATA_ENDPOINT_IMAGE, skipPull);
+  const { image, platform } = await resolveMetadataEndpointImage();
+  await pullImage(image, skipPull, platform);
 
   logger.info(`Creating docker network ${networkName} (subnet ${cidr})...`);
   const createArgs = [
@@ -109,6 +144,8 @@ async function createNetworkAndSidecar(args: {
     'run',
     '-d',
     '--rm',
+    '--platform',
+    platform,
     ...taskLabels(args.taskId),
     '--name',
     taskSidecarName(networkName),
@@ -146,7 +183,7 @@ async function createNetworkAndSidecar(args: {
       `Sidecar env var(s) ${sidecarCollisions.map((k) => JSON.stringify(k)).join(', ')} share a name with a variable the container client reads (docker, or the CDK_DOCKER binary) and were NOT passed to the sidecar at all (they would hijack that client).`
     );
   }
-  sidecarArgs.push(METADATA_ENDPOINT_IMAGE);
+  sidecarArgs.push(image);
   warnFinchArgvExposure(Object.keys(sidecarSensitiveEnv));
 
   logger.info(`Starting ECS local-container-endpoints sidecar at ${sidecarIp}...`);

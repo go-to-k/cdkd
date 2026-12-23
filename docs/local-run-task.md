@@ -66,7 +66,11 @@ cdkd local run-task MyStack/Worker --keep-running
 ```
 
 Docker is required. The first run also pulls the ECS metadata sidecar image,
-`amazon/amazon-ecs-local-container-endpoints:latest-amd64`.
+`amazon/amazon-ecs-local-container-endpoints`: the `latest-arm64` tag when the
+Docker engine is arm64 (such as on Apple silicon), `latest-amd64` otherwise.
+`--platform` and the task's `RuntimePlatform` do not change it. Docker pulls
+the tag even with `--no-pull` if it is not cached, so cache it before working
+offline.
 
 ## Options
 

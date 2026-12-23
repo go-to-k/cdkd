@@ -92,9 +92,12 @@ export async function appendRollbackJournalSegment(
   this: S3StateBackend,
   stackName: string,
   region: string,
-  segment: RollbackJournalSegment
+  segment: RollbackJournalSegment,
+  settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean
 ): Promise<void> {
   const existing = await this.loadRollbackJournal(stackName, region);
+  const held = journalRetainedKeys(existing);
+  if (existing && settled) dropFailedOperations(existing, settled);
   const journal: RollbackJournal = existing ?? {
     journalVersion: ROLLBACK_JOURNAL_VERSION,
     stackName,
@@ -102,6 +105,7 @@ export async function appendRollbackJournalSegment(
     segments: [],
   };
   journal.segments.push(segment);
+  await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)
@@ -135,6 +139,21 @@ export async function setRollbackJournalFailedOperations(
   );
 }
 
+function dropFailedOperations(
+  journal: RollbackJournal,
+  drop: (op: FailedOperation, segment: RollbackJournalSegment) => boolean
+): number {
+  let removed = 0;
+  for (const segment of journal.segments) {
+    if (!segment.failedOperations) continue;
+    const kept = segment.failedOperations.filter((op) => !drop(op, segment));
+    removed += segment.failedOperations.length - kept.length;
+    if (kept.length === 0) delete segment.failedOperations;
+    else segment.failedOperations = kept;
+  }
+  return removed;
+}
+
 export async function dropRollbackJournalFailedOperations(
   this: S3StateBackend,
   stackName: string,
@@ -144,14 +163,7 @@ export async function dropRollbackJournalFailedOperations(
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return 0;
   const held = journalRetainedKeys(journal);
-  let removed = 0;
-  for (const segment of journal.segments) {
-    if (!segment.failedOperations) continue;
-    const kept = segment.failedOperations.filter((op) => !drop(op, segment));
-    removed += segment.failedOperations.length - kept.length;
-    if (kept.length === 0) delete segment.failedOperations;
-    else segment.failedOperations = kept;
-  }
+  const removed = dropFailedOperations(journal, drop);
   if (removed === 0) return 0;
   await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(

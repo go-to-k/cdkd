@@ -413,6 +413,7 @@ export async function deleteTable(
     this.logger.warn(
       tableIdDecodeFailure(logicalId, physicalId, [properties], {
         skipping: true,
+        context,
         mask: log.mask,
       })
     );
@@ -427,7 +428,8 @@ export async function deleteTable(
     this.logger,
     logicalId,
     resourceType,
-    redactedDeleteAddressFields({ CatalogId: properties?.['CatalogId'] })
+    redactedDeleteAddressFields({ CatalogId: properties?.['CatalogId'] }),
+    context
   );
   if (redactedSkip) return redactedSkip;
   const target = deleteCatalogId(properties);

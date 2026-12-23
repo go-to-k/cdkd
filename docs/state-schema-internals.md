@@ -304,7 +304,10 @@ automatic rollback** deletes such a resource too, then settles the journal to a 
 segment instead of
 deleting it (`operations: []` plus the remaining failed op records, `reason:
 auto-rollback-clean`) so `cdkd rollback --revert-failed` works in the
-default deploy flow too. An automatic rollback is clean only with no failed
+default deploy flow too. With no failed op left, the first deploy of a stack with
+cross-stack reads or nested stacks keeps an empty `auto-rollback-clean` segment:
+it proves that the stack uses none of the values its record says it reads. An
+automatic rollback is clean only with no failed
 AND no skipped op: one that left an op unreverted (a `ROLLBACK_RESOURCE_SKIPPED`
 event) keeps the full segment, and an attempt that wrote no segment of its
 own (nothing completed, and its only failures creates refused before

@@ -65,7 +65,11 @@ import {
 } from './not-compared-policies.js';
 import { withoutRecordedOidcSecrets } from '../../../provisioning/providers/elbv2/oidc-secret.js';
 import { withCfnShapedMethodBaselines } from '../../../provisioning/providers/apigateway/method-cfn-shape.js';
-import type { CrossStackWriterLoader } from './cross-stack-writers.js';
+import {
+  type CrossStackWriterLoader,
+  readableStateHint,
+  unreadableStacksFor,
+} from '../../../deployment/cross-stack-writers.js';
 
 export async function runDriftForStack(
   stackName: string,
@@ -155,7 +159,7 @@ export async function runDriftForStack(
       ...(crossStack.unreadableElsewhere ?? []),
     ];
     if (unreadable.length > 0) {
-      const line = safeMsg`Could not read the state of ${unreadable.length} other stack(s) (${unreadable.join(', ')}): a member one of them writes onto a resource of ${displayStackName(stackName)} is reported as drift here, and --revert refuses each resource it may write.`;
+      const line = safeMsg`Could not read the state of ${unreadable.length} other stack(s) (${unreadable.join(', ')}): a member one of them writes onto a resource of ${displayStackName(stackName)} is reported as drift here with its value withheld, --accept does not record it, and --revert refuses each resource it may write. ${readableStateHint()}, then run the command again.`;
       logger.warn(line);
       crossStackWarnings.push(line);
     }
@@ -383,6 +387,7 @@ export async function runDriftForStack(
             notComparedPolicyArns ??= notComparedManagedPolicyArns(state.resources, outcomes);
           }
           await compareDriftReadback({
+            unreadableWriterStacks: unreadableStacksFor(crossStack, resource.resourceType),
             region,
             resolvePrincipalUniqueId,
             outcomes,

@@ -18,6 +18,7 @@ import {
   recordedCcDeleteIdentity,
   CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES,
 } from './delete-guards.js';
+import { markNameTaken } from '../name-taken.js';
 import { assertRecordedIdentity } from '../recorded-identity.js';
 import { deniedIdentityReadRefusal } from '../identity-read-denied.js';
 
@@ -221,20 +222,22 @@ export async function confirmDeleteTargetIdentity(
   }
 
   throw markNonRetryable(
-    new ProvisioningError(
-      `Refusing to delete S3 bucket ${physicalId} for ${logicalId} (${resourceType}): the ` +
-        `bucket carrying that name lives in ${actualRegion}, while this destroy targets ` +
-        `${wantRegion}. S3 bucket names are globally unique, so a physical id recorded in ` +
-        `cdkd state can denote a bucket in a different region. S3 follows the region ` +
-        `redirect for a body-bearing operation, so issuing this delete risks destroying the ` +
-        `live bucket in ${actualRegion} instead, unrecoverably, rather than reporting the ` +
-        `bucket absent. Confirm the physical id recorded in cdkd state ` +
-        `(cdkd state show) and correct the record: --region does not change this comparison, ` +
-        `which reads the region stored in the state file, so re-running the destroy with a ` +
-        `different flag value will not resolve it.`,
-      resourceType,
-      logicalId,
-      physicalId
+    markNameTaken(
+      new ProvisioningError(
+        `Refusing to delete S3 bucket ${physicalId} for ${logicalId} (${resourceType}): the ` +
+          `bucket carrying that name lives in ${actualRegion}, while this destroy targets ` +
+          `${wantRegion}. S3 bucket names are globally unique, so a physical id recorded in ` +
+          `cdkd state can denote a bucket in a different region. S3 follows the region ` +
+          `redirect for a body-bearing operation, so issuing this delete risks destroying the ` +
+          `live bucket in ${actualRegion} instead, unrecoverably, rather than reporting the ` +
+          `bucket absent. Confirm the physical id recorded in cdkd state ` +
+          `(cdkd state show) and correct the record: --region does not change this comparison, ` +
+          `which reads the region stored in the state file, so re-running the destroy with a ` +
+          `different flag value will not resolve it.`,
+        resourceType,
+        logicalId,
+        physicalId
+      )
     )
   );
 }

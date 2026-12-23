@@ -310,6 +310,7 @@ export async function recreateFailedReplacedDeleted(
         logger,
         inScope: inOriginalPrefix,
         capture: ctx.captureObservedState,
+        otherStacks: ctx.otherStacks,
         publicTokens: new Set([ctx.region, s.stackName]),
         recreated: true,
       }

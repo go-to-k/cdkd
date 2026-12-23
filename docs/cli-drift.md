@@ -98,11 +98,36 @@ A snapshot taken after AWS was already changed out of band keeps that change
 visible. When cdkd records a snapshot for a property it did not just write
 (a deploy that updates other properties of the resource, the next deploy after
 a failed or interrupted one left a resource without a snapshot, `cdkd import`,
-a rollback whose update AWS reported done but did not apply), each property
-where AWS differs from what cdkd recorded keeps cdkd's value in the snapshot,
-so drift reports it and `--revert` restores it.
+a rollback, for the properties it did not send or that AWS reported done but
+did not apply), each property your app declares where AWS differs from what
+cdkd recorded keeps cdkd's value in the snapshot, so drift reports it and
+`--revert` restores it. That includes a member only AWS holds in a map or a list
+you declare, such as a Lambda environment variable. A deploy or a rollback also
+keeps what the snapshot had at an undeclared property that decides who has
+access: the policies, permissions boundary and groups of an IAM role, user or
+group, a security group's rules, a resource policy, and the public access
+settings of a bucket, subnet or database. For any other property your app does
+not declare, it takes what AWS holds then, because AWS moves some of them itself
+(an Auto Scaling group's `DesiredCapacity`). So does a rollback under
+`--no-wait` for a property it sent.
+
+A deploy or a rollback that changes a list of managed policies, inline policies,
+groups or security group rules sends only its own changes, so a member added
+outside cdkd is still attached afterwards. Such a member stays out of the
+snapshot, whatever was sent: drift reports it, and `--revert` removes it. A
+member that your template, the earlier snapshot or another resource accounts for
+is not reported, and neither is one in a list that holds a masked or unresolved
+name, which takes what AWS holds. The `Roles`, `Users` and `Groups` your
+template sets on a managed policy work the same way. IAM names and policy ARNs
+are compared ignoring case, as AWS does. A member a newer cdkd starts to read inside a block you declare
+looks the same as one added by hand, so it stays reported until `--accept` or
+`cdkd state refresh-observed`.
+
+If a comparison fails and cdkd has no earlier value to
+keep, it warns with the resource's name.
 [`cdkd state refresh-observed`](cli-state-writing.md#cdkd-state-refresh-observed)
-and `--accept` are the exceptions: they take what AWS holds.
+and `--accept` are the exceptions: they take what AWS holds. A value recorded
+that way after a failed deploy stays recorded when you then run `cdkd rollback`.
 
 Some resources have no snapshot, for example one deployed with
 `--no-capture-observed-state`. For those, drift compares against the
@@ -469,12 +494,40 @@ the region's other stacks, and for IAM and Route 53 resources those of every
 region, so they also recognize a redacted resource there.
 When another stack's state cannot be read, a resource holding a member that
 nothing explains gets no new snapshot (`refresh-observed` keeps the earlier
-one), and the command says so and how to go on. `cdkd deploy` does not read other
-stacks, so the snapshot it takes can still hold such a value of a resource in
-another stack; run
-`cdkd state refresh-observed` after the deploy to remove it. A redacted
-resource in another region (IAM and Route 53 excepted) or another state bucket
-is not recognized.
+one), and the command says so and how to go on.
+
+`cdkd deploy` and `cdkd rollback` read the other stacks only when a resource
+they updated holds a member that is new since its last snapshot and that
+nothing in the stack, and no AWS default, explains. An ordinary deploy reads
+none, and neither does an update or a rollback that leaves alone a list the
+resource declares itself, unless that list holds a secret of its own. If
+another stack's state cannot be read then, the snapshot leaves that member out,
+and cdkd names the stack: make its state readable (`cdkd state show <stack>`
+prints why it is not) and run `cdkd state refresh-observed`. A member another
+stack records as redacted is never stored, so each later update of a resource
+that declares no such list, or whose snapshot of it differs from the template (a
+difference recorded by `--accept`), reads the other stacks again. A stack whose deploy
+is still running may have written its member before its record, so nothing
+recognizes the member at that moment; `cdkd state refresh-observed` afterwards
+removes it. A redacted resource in another region (IAM and Route 53 excepted)
+or another state bucket is not recognized. For an EMR task group or fleet that
+this stack declares too, only a secret in its `Configurations` is, and a
+network interface attachment of an instance that declares it is not. A rule or policy with a secret that
+left the template under a `Retain` policy, or by `cdkd state orphan`, is no
+longer known to cdkd, so its member is recorded and reported as AWS holds it.
+
+Two records can name one member: a policy the role declares and a separate one
+with the same name, or a rule that moved from a separate resource into its
+group. Where cdkd cannot tell whose value AWS held, the snapshot leaves the
+member out. While both are there, drift does not compare it and `--revert` sends
+it back as AWS holds it. Once only one of the two is left, drift compares a member the
+template declares and the snapshot lacks with the template: it is no drift where
+AWS holds what is declared, or AWS's default for what is omitted. Any other
+value is reported, and `--revert` sends the declared one. A declared secret is
+reported without its value; if it cannot be resolved, `--revert` leaves that
+property as it is and says so. `cdkd state refresh-observed` records the member.
+A snapshot can lack such a member for another reason, such as a removal recorded
+by `--accept`; the same applies then.
 
 ### Writers in other stacks
 
@@ -487,7 +540,12 @@ into. When another stack's state cannot be read, holds a damaged resource
 entry, or is a legacy record that names no region (and so may be this
 region's), drift warns and names it, and `--revert` refuses each resource of
 such a type in the drifted stack (exit `2`). Any cdkd write to that stack
-migrates a legacy record.
+migrates a legacy record. Until then drift still reports a property that
+differs, but prints `<withheld: ...>`, in `--json` too, for a member that no
+readable stack, declaration or AWS default explains, because it may be a secret
+of the stack it could not read. `--accept` does not record such a property, and
+starts no snapshot for a resource that has none yet and holds such a member: the
+snapshot would hide what AWS lost beside it.
 
 IAM and Route 53 are global, so for a stack holding one of their resources that
 another resource can write into (a role, a hosted zone), this covers the stacks

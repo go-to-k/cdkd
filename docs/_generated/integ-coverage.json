@@ -9092,6 +9092,7 @@
         "cc-api-fallback",
         "cc-cleared-sibling-resend",
         "cc-cognito-removals",
+        "cc-datasync-object-storage-subdirectory",
         "cc-getatt-readback",
         "cc-protection-flip-eks",
         "cc-read-back-empty-lists",
@@ -9246,6 +9247,7 @@
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
         "rollback-lost-copy-settle",
+        "rollback-observed-baseline-refresh",
         "rollback-orphan-reader-keep",
         "rollback-replay-cc-generated-name",
         "rollback-type-change-same-id",
@@ -9319,6 +9321,9 @@
           "l1"
         ],
         "cc-cognito-removals": [
+          "literal"
+        ],
+        "cc-datasync-object-storage-subdirectory": [
           "literal"
         ],
         "cc-getatt-readback": [
@@ -9815,6 +9820,9 @@
         "rollback-lost-copy-settle": [
           "l1"
         ],
+        "rollback-observed-baseline-refresh": [
+          "l1"
+        ],
         "rollback-orphan-reader-keep": [
           "l1",
           "literal"
@@ -10082,6 +10090,7 @@
     {
       "resourceType": "AWS::KMS::Key",
       "integs": [
+        "cc-datasync-object-storage-subdirectory",
         "cc-rds-omissions",
         "cc-read-masked-members",
         "cc-removal-cfn-completes",
@@ -10122,6 +10131,9 @@
         "verified-access-endpoint-policy"
       ],
       "signals": {
+        "cc-datasync-object-storage-subdirectory": [
+          "literal"
+        ],
         "cc-rds-omissions": [
           "l2"
         ],
@@ -11604,6 +11616,7 @@
         "recreate-renamed-logs-delivery",
         "ref-shape-compound-cc-ids",
         "remove-protection",
+        "rollback-observed-baseline-refresh",
         "rollback-replacement-retain",
         "rollback-same-id-recreate",
         "route53",
@@ -11804,6 +11817,9 @@
           "literal"
         ],
         "remove-protection": [
+          "l1"
+        ],
+        "rollback-observed-baseline-refresh": [
           "l1"
         ],
         "rollback-replacement-retain": [
@@ -13567,6 +13583,7 @@
         "import-migrate-removed-resource",
         "import-pending-change",
         "import-retain-destroy",
+        "import-value-strong-ref",
         "inline-parent-move",
         "intrinsics-torture",
         "iot-topic-rule-role",
@@ -13916,6 +13933,9 @@
           "literal"
         ],
         "import-retain-destroy": [
+          "l1"
+        ],
+        "import-value-strong-ref": [
           "l1"
         ],
         "inline-parent-move": [
@@ -14372,6 +14392,7 @@
         "ec2-vpc-endpoint",
         "ec2-vpc-ipam",
         "elasticache-replicationgroup-getatt",
+        "elasticsearch-domain-removal-replace",
         "eventbridge",
         "export-nested-stack",
         "fallback-recreate-children",
@@ -14634,6 +14655,10 @@
         "elasticache-replicationgroup-getatt": [
           "l1"
         ],
+        "elasticsearch-domain-removal-replace": [
+          "l1",
+          "l2"
+        ],
         "eventbridge": [
           "l2"
         ],
@@ -14699,6 +14724,7 @@
           "literal"
         ],
         "import-value-strong-ref": [
+          "l1",
           "l2"
         ],
         "importvalue-chain": [
@@ -15067,6 +15093,7 @@
       "resourceType": "AWS::SecretsManager::Secret",
       "integs": [
         "apigw-stage-props",
+        "cc-datasync-object-storage-subdirectory",
         "cc-final-snapshot-handlers",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
@@ -15118,6 +15145,9 @@
       "signals": {
         "apigw-stage-props": [
           "l1",
+          "literal"
+        ],
+        "cc-datasync-object-storage-subdirectory": [
           "literal"
         ],
         "cc-final-snapshot-handlers": [
@@ -15569,6 +15599,7 @@
     "AWS::CredentialBroker::CredentialProvider",
     "AWS::CredentialBroker::CredentialProviderPool",
     "AWS::CustomerProfiles::Domain",
+    "AWS::CustomerProfiles::ObjectType",
     "AWS::CustomerProfiles::SegmentDefinition",
     "AWS::DAX::ParameterGroup",
     "AWS::DAX::SubnetGroup",
@@ -15733,6 +15764,7 @@
     "AWS::SSM::MaintenanceWindow",
     "AWS::SSM::MaintenanceWindowTarget",
     "AWS::SSM::MaintenanceWindowTask",
+    "AWS::SSM::ManagedInstance",
     "AWS::SSM::ParameterStrategy",
     "AWS::SSM::PatchBaseline",
     "AWS::SageMaker::Domain",

@@ -365,3 +365,45 @@ export function sdkPhysicalIdIsMinted(resourceType: string, physicalId: string):
     : undefined;
   return shape === undefined || shape.test(physicalId);
 }
+
+/** Whether a record of this type may name its resource by an alias or address. */
+export function typeHasHiddenIds(resourceType: string): boolean {
+  return Object.hasOwn(MINTED_ID_SHAPES, resourceType);
+}
+
+/** Whether the id is another form of a shaped type's id (a KMS alias), which hides the one it names. */
+export function idHidesMintedId(resourceType: string, physicalId: string): boolean {
+  return typeHasHiddenIds(resourceType) && !sdkPhysicalIdIsMinted(resourceType, physicalId);
+}
+
+/** The last part of these ARNs is unique only within the parent the ARN names. */
+const TAIL_NOT_UNIQUE: ReadonlySet<string> = new Set(['AWS::Kinesis::StreamConsumer']);
+
+/** The AWS-assigned part of an SDK id, so an ARN and its bare id compare equal; else the id itself. */
+export function mintedIdPart(resourceType: string, physicalId: string): string {
+  if (
+    physicalId.includes('|') ||
+    TAIL_NOT_UNIQUE.has(resourceType) ||
+    !sdkPhysicalIdIsMinted(resourceType, physicalId)
+  ) {
+    return physicalId;
+  }
+  return physicalId.slice(physicalId.lastIndexOf('/') + 1) || physicalId;
+}
+
+/**
+ * Two minted ids of one type that name two resources. False when the pair may be two spellings of
+ * one id (an ARN and its tail, a partial ARN).
+ */
+export function sdkMintedIdsDiffer(resourceType: string, a: string, b: string): boolean {
+  if (!sdkPhysicalIdIsMinted(resourceType, a) || !sdkPhysicalIdIsMinted(resourceType, b)) {
+    return false;
+  }
+  if (a.startsWith('arn:') !== b.startsWith('arn:')) return false;
+  const tail = (id: string): string =>
+    TAIL_NOT_UNIQUE.has(resourceType)
+      ? id
+      : id.slice(Math.max(id.lastIndexOf('/'), id.lastIndexOf('|')) + 1);
+  const [x, y] = [tail(a), tail(b)];
+  return x !== '' && y !== '' && !x.startsWith(y) && !y.startsWith(x);
+}

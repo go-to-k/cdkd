@@ -53,12 +53,14 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/kept-in-history.ts': 1,
   'src/deployment/recreate-target-readers.ts': 1,
   'src/deployment/replace-resource-targets.ts': 1,
+  'src/deployment/rollback-executor/journaled-orphans/success-rule.ts': 1,
   'src/deployment/rollback-executor/messages.ts': 2,
   'src/deployment/rollback-executor/orphan-identity.ts': 1,
   'src/deployment/rollback-executor/plan.ts': 1,
   'src/deployment/rollback-executor/plan/classify.ts': 4,
   'src/deployment/rollback-executor/plan/failed-ops.ts': 4,
   'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts': 1,
+  'src/deployment/rollback-executor/replay-failed-skips.ts': 1,
   'src/deployment/rollback-executor/replay-failed.ts': 1,
   'src/deployment/rollback-executor/replay-moved-id-cleanup.ts': 1,
   'src/deployment/rollback-executor/replay-reverse-replacement.ts': 7,
@@ -102,6 +104,8 @@ const REVIEWED: Record<string, string> = {
   'src/deployment/kept-in-history.ts': 'history license reads',
   'src/deployment/recreate-target-readers.ts': 'reader analysis only',
   'src/deployment/replace-resource-targets.ts': 'plan targets only',
+  'src/deployment/rollback-executor/journaled-orphans/success-rule.ts':
+    'gates an EIP / KMS alias warning; the Retain arm goes on to the journaled-orphan keep',
   'src/deployment/rollback-executor/messages.ts': 'predicates and messages',
   'src/deployment/rollback-executor/orphan-identity.ts': 'identity reads',
   'src/deployment/rollback-executor/plan.ts': 'planning only',
@@ -109,6 +113,8 @@ const REVIEWED: Record<string, string> = {
   'src/deployment/rollback-executor/plan/failed-ops.ts': 'planning only',
   'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts':
     'hands the policy to deleteMarkedRecreate, which keeps the made key',
+  'src/deployment/rollback-executor/replay-failed-skips.ts':
+    'message wording for an EIP / KMS alias record; decides no keep or drop',
   'src/deployment/rollback-executor/replay-reverse-replacement.ts':
     'refuses a Retain-pinned delete; recreate.ts keeps the key',
   'src/deployment/stack-records-scope.ts': 'survivor reads',

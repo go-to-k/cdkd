@@ -35,15 +35,15 @@ directory, and stage only its own test files (#4302). A lane REPORTS
 `mise exec -- markgate status integ-destroy --explain`'s line, never "integ not
 needed": comment- and display-only edits count (#3873). The PARENT names the
 fixture at DISPATCH when the plan touches a scoped file (#6762).
-The gate's `hash: diff` stales on a rebase only when main changed a scoped
-file THIS branch changes too, so a set marker on a MERGEABLE PR needs no
-rebase (after ANY rebase or main merge, re-read `mise exec -- markgate status
+The gate's `hash: diff` (`tla-sync`'s too) stales on a rebase or main merge only
+when main changed a scoped file THIS branch changes too, so a set marker on a
+MERGEABLE PR needs no rebase (after either, re-read `mise exec -- markgate status
 integ-destroy` before `gh pr merge`) — unless main changed a code path the
-fixture's run TAKES, not merely loads (#4683): re-run it rebased (#3726). With the marker still set, a commit
+fixture's run TAKES, not merely loads (#4683): re-run it rebased. With the marker set, a commit
 that only MOVES that code is no such change — proven by
 `git show -M --color=always --color-moved=dimmed-zebra <sha>` showing no
 non-dimmed `+`/`-` line beyond import/export plumbing: merge over it (#6019).
-A split of a file THIS branch changes stales the marker and re-runs (ship.md §9, #5873).
+A split of a file THIS branch changes stales the marker and re-runs (#5873).
 
 - **DECLARE the tree final to whoever still edits it.** Exception to §8-h's
   "nits included": a COMMENT-ONLY nit found after the integ may ride this run's

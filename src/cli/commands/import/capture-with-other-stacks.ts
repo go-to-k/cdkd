@@ -10,7 +10,7 @@ import {
   loadCrossStackWriters,
   unreadableStacksFor,
   unreadableStacksRemedy,
-} from '../drift/cross-stack-writers.js';
+} from '../../../deployment/cross-stack-writers.js';
 import type { StackState } from '../../../types/state.js';
 import {
   captureObservedForImportedResources,
@@ -66,7 +66,8 @@ export async function captureOptionsFor(
         record.physicalId,
         readback,
         record.properties,
-        buildReadCurrentStateContext(state, logicalId, others.siblings).siblings ?? {}
+        buildReadCurrentStateContext(state, logicalId, others.siblings).siblings ?? {},
+        { certain: true }
       );
       if (!open) return false;
       refused.add(logicalId);

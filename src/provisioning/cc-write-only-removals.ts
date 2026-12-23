@@ -58,6 +58,14 @@ const MEASURED = {
   evidence: '#8081',
 } as const satisfies CcWriteOnlyRemovalMeasurement;
 
+/** DataSync drops the secret it held once the location names a customer-managed one. */
+const MOVED_TO_CUSTOM_SECRET = {
+  verdict: 'no-op-cfn-parity',
+  measuredOn: '2026-12-23',
+  evidence: '#8907',
+  onlyWhileDeclared: ['CustomSecretConfig'],
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
 /** Reset rows for write-only keys live here, as those keys never send a remove. */
 const MEASURED_IN_8040 = {
   verdict: 'no-op-cfn-parity',
@@ -315,6 +323,12 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
       },
     },
   ],
+  ['AWS::DataSync::LocationAzureBlob', { AzureBlobSasConfiguration: MOVED_TO_CUSTOM_SECRET }],
+  [
+    'AWS::DataSync::LocationFSxWindows',
+    { Password: { ...MOVED_TO_CUSTOM_SECRET, evidence: '#8937' } },
+  ],
+  ['AWS::DataSync::LocationObjectStorage', { SecretKey: MOVED_TO_CUSTOM_SECRET }],
   [
     'AWS::DMS::Endpoint',
     { Password: { ...MEASURED, onlyWhileDeclared: ['PostgreSqlSettings.SecretsManagerSecretId'] } },
@@ -464,6 +478,22 @@ function nothingRecorded(value: unknown): boolean {
   return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
 }
 
+const MANAGED_PASSWORD_FLAGS: ReadonlySet<string> = new Set([
+  'ManageMasterUserPassword',
+  'ManageMasterPassword',
+  'ManageAdminPassword',
+]);
+
+function isObjectLiteral(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).length > 0 &&
+    !isIntrinsicShaped(value)
+  );
+}
+
 type SiblingKind = 'swap' | 'source' | 'present';
 
 function siblingDeclared(
@@ -475,6 +505,15 @@ function siblingDeclared(
   const desired = change.desiredProperties;
   const top = sibling.split('.')[0]!;
   const pc = change.propertyChanges?.find((row) => row.path === top);
+  // The template spells the object out, so only its members wait for the producer.
+  if (
+    kind === 'swap' &&
+    sibling === top &&
+    !MANAGED_PASSWORD_FLAGS.has(top) &&
+    isObjectLiteral(pc?.newValueTemplate)
+  ) {
+    return true;
+  }
   // A changing producer may still expose its old value, which proves neither presence nor absence.
   if (
     pc?.newValueKnownAfterDeploy ||
@@ -568,12 +607,7 @@ export function swapKeyDeclared(
   }
   if (kind === 'present') return !isNoValue(value);
   if (kind === 'source') return !mayVanish(value);
-  if (
-    path === 'ManageMasterUserPassword' ||
-    path === 'ManageMasterPassword' ||
-    path === 'ManageAdminPassword'
-  )
-    return coerceCfnBoolean(value) === true;
+  if (MANAGED_PASSWORD_FLAGS.has(path)) return coerceCfnBoolean(value) === true;
   return value !== undefined && value !== null && coerceCfnBoolean(value) !== false;
 }
 
@@ -718,10 +752,17 @@ export function ccWriteOnlyRemovalText(
       measured?.cause ??
       `${name} is write-only, so Cloud Control never reads it back and cdkd cannot send its ` +
         `removal: AWS would keep the value last sent while the record drops it, where ` +
-        `CloudFormation hands the handler the previous value to act on`,
+        `CloudFormation hands the handler the previous value to act on` +
+        (row === undefined
+          ? `, and cdkd has not measured what CloudFormation does with this removal`
+          : ''),
     nextStep:
       measured?.nextStep.replace('<LogicalId>', () => displayIdent(logicalId)) ??
-      `keep ${name} declared with the value AWS should hold, or replace the resource ` +
+      `keep ${name} declared with the value AWS should hold` +
+        (row?.verdict === 'no-op-cfn-parity' && row.onlyWhileDeclared !== undefined
+          ? `, declare ${row.onlyWhileDeclared.map((key) => displayIdent(key) + (MANAGED_PASSWORD_FLAGS.has(key) ? ': true' : '')).join(' or ')} in its place`
+          : '') +
+        `, or replace the resource ` +
         `(--replace-resource ${displayIdent(logicalId)}, with --force-stateful-recreation ` +
         `where cdkd refuses that as stateful) to create it without ${name}`,
   };

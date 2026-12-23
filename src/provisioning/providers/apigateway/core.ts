@@ -299,7 +299,8 @@ export async function deleteImpl(
       this.logger,
       logicalId,
       resourceType,
-      redactedDeleteAddressFields({ RestApiId: properties?.['RestApiId'] })
+      redactedDeleteAddressFields({ RestApiId: properties?.['RestApiId'] }),
+      context
     );
     if (skip) return skip;
   }

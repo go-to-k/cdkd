@@ -21,6 +21,7 @@ import {
   CREATE_VERBS_FILE,
   CREATE_ACTIONS_FILE,
   DELETE_ACTIONS_FILE,
+  UNMEASURED_REFUSALS_FILE,
   UNREVIEWED_BASELINE_FILE,
   OUT_MD,
   REGISTER_FILE,
@@ -114,6 +115,7 @@ function host(over: Record<string, string> = {}): SourceHost {
     [COVERAGE_FILE]: disk(COVERAGE_FILE),
     // No create-write population unless a test names one (`ccRouted`), so no baseline either.
     [UNREVIEWED_BASELINE_FILE]: '',
+    [UNMEASURED_REFUSALS_FILE]: disk(UNMEASURED_REFUSALS_FILE),
     ...over,
   };
   return (p) => {
@@ -274,7 +276,14 @@ describe('the Cloud Control parent-slot population (#8076, #8105)', () => {
     },
   });
   const SLOT_SRC = `export const PARENT_SLOT_TYPES: Readonly<Record<string, ParentSlotType>> = {\n  'AWS::X::SlotAssociation': x,\n};`;
-  const fixture = host({ [PRIMARY_IDENTIFIERS_FILE]: IDS, [CREATE_VERBS_FILE]: VERBS, [PARENT_SLOT_FILE]: SLOT_SRC });
+  const slotHost = (refusals = '', slotSrc = SLOT_SRC): SourceHost =>
+    host({
+      [PRIMARY_IDENTIFIERS_FILE]: IDS,
+      [CREATE_VERBS_FILE]: VERBS,
+      [PARENT_SLOT_FILE]: slotSrc,
+      [UNMEASURED_REFUSALS_FILE]: refusals,
+    });
+  const fixture = slotHost();
   const SLOTS = {
     'AWS::X::SlotAssociation': ['overwrites-slot', 'measured'],
     'AWS::X::Widget': ['member', 'inferred'],
@@ -331,14 +340,47 @@ describe('the Cloud Control parent-slot population (#8076, #8105)', () => {
   });
 
   it('fails on an overwrites-slot row PARENT_SLOT_TYPES does not check, and on an entry without one', () => {
-    const unchecked = host({
-      [PRIMARY_IDENTIFIERS_FILE]: IDS,
-      [CREATE_VERBS_FILE]: VERBS,
-      [PARENT_SLOT_FILE]: SLOT_SRC.replace('SlotAssociation', 'Widget'),
-    });
+    const unchecked = slotHost('', SLOT_SRC.replace('SlotAssociation', 'Widget'));
     expect(analyzeFx(unchecked, ROWS, FOREIGN, SLOTS).slots).toEqual([
       `AWS::X::SlotAssociation: overwrites a parent slot, and PARENT_SLOT_TYPES (${PARENT_SLOT_FILE}) has no entry checking it`,
       'AWS::X::Widget: in PARENT_SLOT_TYPES without an overwrites-slot row',
+    ]);
+  });
+
+  it('fails on a refuses row that names no measurement, unless the baseline lists it with a reason (#8924)', () => {
+    const widget = (evidence: string) => ({ ...SLOTS, 'AWS::X::Widget': ['refuses', evidence] as const });
+    const slots = (evidence: string, baseline = ''): string[] =>
+      analyzeFx(slotHost(baseline), ROWS, FOREIGN, widget(evidence)).slots;
+    const unmeasured =
+      'AWS::X::Widget: a refuses row rests on a measurement (the same key created twice through Cloud Control), and its evidence does not end in "(measured, #<n>)"';
+    const stale = `AWS::X::Widget: in ${UNMEASURED_REFUSALS_FILE} but no unmeasured refuses row — delete the line`;
+    for (const evidence of ['x (documented)', 'x (inferred)', 'x', 'x (not measurable: y)', 'x (not measured)', 'x (measured)', 'x (measured only via SDK) (inferred)', 'x (measured, #1) (inferred)']) {
+      expect(slots(evidence), evidence).toEqual([unmeasured]);
+    }
+    expect(slots('x (measured, #1)')).toEqual([]);
+    expect(slots('x (not measurable: y)', '# why\nAWS::X::Widget\n')).toEqual([]);
+    for (const evidence of ['x (documented)', 'x (not measurable: )', 'x (not measurable)']) {
+      expect(slots(evidence, 'AWS::X::Widget'), evidence).toEqual([
+        `AWS::X::Widget: in ${UNMEASURED_REFUSALS_FILE}, and its evidence does not end in "(not measurable: <reason>)"`,
+      ]);
+    }
+    expect(slots('x (not measurable: y)', 'AWS::X::Widget\nAWS::X::Widget')).toEqual([
+      `AWS::X::Widget: listed twice in ${UNMEASURED_REFUSALS_FILE}`,
+    ]);
+    expect(slots('x (measured, #1)', 'AWS::X::Widget')).toEqual([stale]);
+    // Another verdict takes no baseline line, and a CREATE_WRITE_SLOTS row is held to the same rule.
+    expect(analyzeFx(slotHost('AWS::X::Widget'), ROWS, FOREIGN, SLOTS).slots).toEqual([stale]);
+    expect(
+      analyzeFx(fixture, ROWS, FOREIGN, SLOTS, { writeRows: { 'AWS::X::Thing': ['refuses', 'x (inferred)', []] } }).slots
+    ).toEqual([unmeasured.replace('Widget', 'Thing')]);
+  });
+
+  it('holds the unmeasured refusals to the reviewed list, which only shrinks (#8924)', () => {
+    // Exact, so a type once removed cannot return: delete it here too.
+    expect(baselineTypes(disk(UNMEASURED_REFUSALS_FILE))).toEqual([
+      'AWS::CodeGuruReviewer::RepositoryAssociation',
+      'AWS::ControlTower::EnabledBaseline',
+      'AWS::GuardDuty::Master',
     ]);
   });
 
@@ -511,6 +553,7 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
       [DELETE_ACTIONS_FILE]: DELETES,
       [PARENT_SLOT_FILE]: SLOT_SRC,
       [UNREVIEWED_BASELINE_FILE]: `# comment\n\n${baseline}`,
+      [UNMEASURED_REFUSALS_FILE]: '',
       ...over,
     });
   // Every fixture type is Cloud Control-routed but the SDK one; Regional has no capture.

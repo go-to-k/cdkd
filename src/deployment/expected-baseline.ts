@@ -24,6 +24,9 @@ import { acceptedCreateOnlyDropsOf } from '../types/state/helpers.js';
 import type { PropertyDrift } from '../analyzer/drift-calculator.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
+import { keyOrderFreeJson } from './deploy-value-equality.js';
+import { keepUnsent } from './unsent-baseline.js';
+import { withoutOutsideMembers } from './outside-members.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -38,7 +41,7 @@ export interface ExpectedBaseline {
   unseeded: { key: string; reason: UnseededReason }[];
 }
 
-interface ExpectedBaselineArgs {
+export interface ExpectedBaselineArgs {
   logicalId: string;
   record: ResourceState;
   read: Record<string, unknown>;
@@ -48,27 +51,68 @@ interface ExpectedBaselineArgs {
   against?: 'drift-baseline' | 'template';
   keys?: ReadonlySet<string>;
   proof?: Record<string, unknown>;
+  /** The earlier baseline, for `keys` nothing was sent at (`unsent-baseline.ts`). */
+  unsent?: Record<string, unknown> | undefined;
+  /** Of those, the ones to compare with the template only. */
+  byTemplate?: ((key: string) => boolean) | undefined;
+  /** Asked last, about what is really stored: a seeded key no longer holds what AWS added. */
+  settle?: SettleBaseline | undefined;
 }
+
+export type SettleBaseline = (
+  baseline: Record<string, unknown>
+) => Promise<Record<string, unknown>>;
 
 export async function baselineHoldingExpected(
   args: ExpectedBaselineArgs
 ): Promise<ExpectedBaseline> {
-  const none = (compared: boolean): ExpectedBaseline => ({
-    baseline: args.read,
-    seeded: [],
-    unseeded: [],
-    compared,
-  });
-  if (args.keys !== undefined && args.keys.size === 0) return none(true);
-  if (args.provider === undefined) return none(false);
+  const expected = await expectedBaselineOf(args);
+  if (args.unsent !== undefined) {
+    expected.baseline = withoutOutsideMembers(
+      args.record,
+      expected.baseline,
+      args.unsent,
+      args.readContext
+    );
+  }
+  if (args.settle === undefined) return expected;
+  return { ...expected, baseline: await args.settle(expected.baseline) };
+}
+
+async function expectedBaselineOf(args: ExpectedBaselineArgs): Promise<ExpectedBaseline> {
+  if (args.keys !== undefined && args.keys.size === 0) {
+    return { baseline: args.read, seeded: [], unseeded: [], compared: true };
+  }
+  if (args.provider === undefined) return uncompared(args);
   try {
-    return await seedExpected({ ...args, provider: args.provider });
+    const { provider, unsent } = args;
+    return unsent === undefined
+      ? await seedExpected({ ...args, provider })
+      : await keepUnsent({ ...args, provider, unsent });
   } catch {
-    return none(false);
+    return uncompared(args);
   }
 }
 
-async function seedExpected(
+function uncompared({ read, unsent, keys }: ExpectedBaselineArgs): ExpectedBaseline {
+  const baseline = { ...read };
+  const seeded: string[] = [];
+  for (const key of (unsent && keys) ?? []) {
+    const [was, now] = [unsent!, read].map((bag) => (hasOwnKey(bag, key) ? bag[key] : undefined));
+    if (keyOrderFreeJson(was) === keyOrderFreeJson(now)) continue;
+    if (was === undefined) delete baseline[key];
+    else setOwn(baseline, key, structuredClone(was));
+    seeded.push(key);
+  }
+  return {
+    baseline: seeded.length > 0 ? baseline : read,
+    seeded: seeded.sort(),
+    unseeded: [],
+    compared: false,
+  };
+}
+
+export async function seedExpected(
   args: ExpectedBaselineArgs & { provider: ResourceProvider }
 ): Promise<ExpectedBaseline> {
   const { record, read } = args;
@@ -558,7 +602,7 @@ function readsKeyWhenSet(
   return readbackKeysOf(provider, record.resourceType, read)?.includes(key) === true;
 }
 
-function groupByKey(
+export function groupByKey(
   changes: readonly PropertyDrift[],
   keys: ReadonlySet<string> | undefined,
   ...bags: Record<string, unknown>[]
@@ -572,7 +616,7 @@ function groupByKey(
   return out;
 }
 
-function seedKey(
+export function seedKey(
   baseline: Record<string, unknown>,
   live: Record<string, unknown>,
   declared: Record<string, unknown>,
@@ -602,7 +646,7 @@ function seedKey(
   return wrote ? 'wrote' : 'same';
 }
 
-function compare(
+export function compare(
   args: ExpectedBaselineArgs & { provider: ResourceProvider },
   baseline: Record<string, unknown>,
   againstTemplate: boolean,
@@ -628,7 +672,7 @@ function compare(
   );
 }
 
-function keysNeverSeeded(record: ResourceState, read: Record<string, unknown>): Set<string> {
+export function keysNeverSeeded(record: ResourceState, read: Record<string, unknown>): Set<string> {
   const out = new Set<string>([
     ...unsettledPropertiesOf(record),
     ...acceptedCreateOnlyDropsOf(record),
@@ -865,7 +909,7 @@ function isContainerFor(node: unknown, seg: string | number): boolean {
   return Array.isArray(node) === (typeof seg === 'number');
 }
 
-function setOwn(
+export function setOwn(
   target: Record<string | number, unknown>,
   key: string | number,
   value: unknown

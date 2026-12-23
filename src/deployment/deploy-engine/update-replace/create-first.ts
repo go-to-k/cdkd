@@ -555,6 +555,7 @@ async function retireCreatedAnother(
     const result = await withPrintingSecrets(input.updateSecrets, () =>
       input.replaceProvider.delete(logicalId, createResult.physicalId, resourceType, sentProps, {
         expectedRegion: engine.stackRegion,
+        recordNamesAnother: true,
         recordedAttributes: createdAttributes,
         recordedCustomResourceStackId: input.customResourceStackId,
         maskSecrets: createUnionSecretMasker([

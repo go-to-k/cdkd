@@ -108,6 +108,32 @@ superseded_ids() {
     });'
 }
 
+# Deletes a role outside cdkd and makes another one under its name.
+take_role_name() { # usage: take_role_name <role name>
+  aws iam delete-role --role-name "$1"
+  aws iam create-role --role-name "$1" --description "somebody else's" \
+    --assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}' \
+    >/dev/null
+}
+
+expect_strangers_role_left() { # usage: expect_strangers_role_left <role name>
+  expect_log "was not deleted: the AWS::IAM::Role now holding that name is not the one cdkd created"
+  expect_log "Nothing needs to be done if that AWS::IAM::Role belongs to somebody else"
+  expect_no_log "--resource"
+  expect_no_log "cdkd import"
+  [ "$(role_description "$1")" = "somebody else's" ] || { echo "FAIL: cdkd changed or deleted somebody else's $1" >&2; exit 1; }
+}
+
+fail_a_rename() { # usage: fail_a_rename <modes> <old role name>
+  CDKD_TEST_UPDATE="$1,fail" run_cdkd deploy "${STACK}" --no-rollback --yes
+  if [ "${RC}" = "0" ]; then
+    echo "FAIL: the deploy with the refused queue succeeded ($1)" >&2
+    cat "${LOG}" >&2
+    exit 1
+  fi
+  [ "$(superseded_ids)" = "$2" ] || { echo "FAIL: state does not keep $2 as superseded" >&2; exit 1; }
+}
+
 echo "==> Phase 1: baseline deploy"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -203,14 +229,33 @@ assert_gone "new copy ${ROLE_A} survived the rollback" \
 CDKD_TEST_UPDATE=rename,desc run_cdkd diff "${STACK}" --fail
 expect_rc 0 "diff --fail after the rollback"
 
-echo "==> Phase 5: destroy"
-CDKD_TEST_UPDATE=rename,desc node "${LOCAL_DIST}" destroy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+echo "==> Phase 4c: somebody else's role holds the old copy's name; the deploy stops tracking the old copy (#8977)"
+fail_a_rename desc "${ROLE_B}"
+take_role_name "${ROLE_B}"
+CDKD_TEST_UPDATE=desc run_cdkd deploy "${STACK}" --yes
+expect_rc 0 "deploy over an old copy whose name somebody else holds"
+expect_strangers_role_left "${ROLE_B}"
+[ -z "$(superseded_ids)" ] || { echo "FAIL: state still keeps the old copy whose name is taken" >&2; exit 1; }
+[ "$(role_description "${ROLE_A}")" = "old copy probe v2" ] || { echo "FAIL: the live ${ROLE_A} changed" >&2; exit 1; }
+aws iam delete-role --role-name "${ROLE_B}"
+
+echo "==> Phase 5: destroy, with the old copy's name held by somebody else (#8977)"
+fail_a_rename rename,desc "${ROLE_A}"
+take_role_name "${ROLE_A}"
+export CDKD_TEST_UPDATE=rename,desc
+RC=0
+node "${LOCAL_DIST}" destroy "${STACK}" --force --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  </dev/null >"${LOG}" 2>&1 || RC=$?
+expect_rc 0 "destroy over an old copy whose name somebody else holds"
+expect_strangers_role_left "${ROLE_A}"
 assert_gone "role ${ROLE_B} still exists after destroy" \
   aws iam get-role --role-name "${ROLE_B}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+aws iam delete-role --role-name "${ROLE_A}"
+assert_gone "role ${ROLE_A} still exists after the test deleted it" \
+  aws iam get-role --role-name "${ROLE_A}"
 
 trap - EXIT INT TERM
 rm -f "${LOG}"
-echo "[verify] PASS — diff and --require-approval count a superseded old copy"
+echo "[verify] PASS — diff and --require-approval count a superseded old copy; a taken name is left alone"

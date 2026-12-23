@@ -13,6 +13,8 @@ export class Ec2VpcEndpointStack extends cdk.Stack {
     super(scope, id, props);
 
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
+    // Private DNS from the first create: only one endpoint of a service in a VPC may hold it.
+    const isPrivateDns = process.env.CDKD_TEST_PRIVATE_DNS === 'true';
     const isRemoval = isUpdate && process.env.CDKD_TEST_REMOVAL === 'true';
 
     const vpc = new ec2.Vpc(this, 'Vpc', {
@@ -38,7 +40,7 @@ export class Ec2VpcEndpointStack extends cdk.Stack {
       serviceName: `com.amazonaws.${this.region}.sts`,
       subnetIds: isUpdate ? subnets : [subnets[0]],
       securityGroupIds: [sg.securityGroupId],
-      privateDnsEnabled: isRemoval ? undefined : isUpdate,
+      privateDnsEnabled: isRemoval ? undefined : isUpdate || isPrivateDns,
       policyDocument: {
         Version: '2012-10-17',
         Statement: [

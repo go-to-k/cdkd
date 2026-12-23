@@ -14,6 +14,7 @@ import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js
 import {
   undeclaredGrantDriftKeys,
   undeclaredGrantIgnorePaths,
+  withGrantNamesAsAwsSpells,
   withUndeclaredGrantBaseline,
 } from '../../../analyzer/drift-undeclared-grants.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/resource.js';
@@ -44,7 +45,7 @@ import {
   stripSiblingOwnedParentMembers,
   withoutLostUndeclaredMembers,
 } from '../../../provisioning/sibling-owned-members.js';
-import { writerLabel } from './cross-stack-writers.js';
+import { writerLabel } from '../../../deployment/cross-stack-writers.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { hasOwnKey, ownValue, nullPrototypeRecord } from '../../../utils/own-keys.js';
 import { unknownListPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
@@ -256,7 +257,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     : nameBaseline;
   // Must run after the sibling strip, so a sibling's member is on neither side.
   const grantBaseline = withUndeclaredGrantBaseline(
-    absentDefaultBaseline,
+    withGrantNamesAsAwsSpells(resource.resourceType, absentDefaultBaseline, paired.aws),
     paired.aws,
     grantKeys,
     undeclaredGrantSiblingMembers(

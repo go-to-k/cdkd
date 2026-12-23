@@ -1,3 +1,4 @@
+import { hasOwnKey } from '../../utils/own-keys.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { scalarText } from '../comparable-scalars.js';
 
@@ -85,8 +86,59 @@ export function canonicalJson(value: unknown): string | undefined {
   return JSON.stringify(sort(doc));
 }
 
+/**
+ * Unlike `canonicalJson`, tells two redacted values and two plain strings apart. A number and its
+ * string are one value; `document`: so are a JSON document and its text.
+ */
+export function textOf(value: unknown, document = false): string {
+  let doc = value;
+  if (typeof doc === 'number' || typeof doc === 'boolean') doc = String(doc);
+  if (document && typeof doc === 'string') {
+    try {
+      doc = JSON.parse(doc) as unknown;
+    } catch {
+      // Not a document: compared as it is.
+    }
+  }
+  return JSON.stringify(doc, (_key, v: unknown) =>
+    isPlainRecord(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v
+  );
+}
+
+export function getAt(bag: unknown, path: readonly string[]): unknown {
+  let node: unknown = bag;
+  for (const segment of path) {
+    if (!isPlainRecord(node) || !hasOwnKey(node, segment)) return undefined;
+    node = node[segment];
+  }
+  return node;
+}
+
+export function withAt(
+  bag: Record<string, unknown>,
+  path: readonly string[],
+  value: unknown
+): Record<string, unknown> {
+  const [head, ...rest] = path;
+  if (head === undefined) return bag;
+  if (rest.length > 0) {
+    const child = bag[head];
+    if (isPlainRecord(child)) return { ...bag, [head]: withAt(child, rest, value) };
+    if (value === undefined) return bag;
+    if (child !== undefined)
+      throw new Error(`${head} is not an object, so its members cannot be kept`);
+    return { ...bag, [head]: withAt({}, rest, value) };
+  }
+  if (value !== undefined) return { ...bag, [head]: value };
+  const { [head]: _removed, ...kept } = bag;
+  return kept;
+}
+
+/** Lower case, like the principal of the IAM rows: IAM compares names ignoring case. */
 function inlinePolicyName(element: unknown): string | undefined {
-  return isPlainRecord(element) ? plainString(element['PolicyName']) : undefined;
+  return isPlainRecord(element) ? plainString(element['PolicyName'])?.toLowerCase() : undefined;
 }
 
 function inlinePolicyMemberName(member: string): string | undefined {
@@ -110,7 +162,7 @@ function inlinePolicyMemberValue(member: string): unknown {
 
 function inlinePolicyIdentity(element: unknown): string | undefined {
   if (!isPlainRecord(element)) return undefined;
-  const name = plainString(element['PolicyName']);
+  const name = inlinePolicyName(element);
   const doc = canonicalJson(element['PolicyDocument']);
   return name === undefined || doc === undefined ? undefined : JSON.stringify([name, doc]);
 }
@@ -121,7 +173,7 @@ function iamPolicyWrites(field: 'Roles' | 'Users' | 'Groups') {
     const names = properties[field];
     if (member === undefined || !Array.isArray(names)) return [];
     return names.flatMap((n) => {
-      const parent = plainString(n);
+      const parent = plainString(n)?.toLowerCase();
       return parent === undefined ? [] : [{ parent, member }];
     });
   };
@@ -130,7 +182,7 @@ function iamPolicyWrites(field: 'Roles' | 'Users' | 'Groups') {
 function standalonePolicyWrites(field: 'RoleName' | 'UserName' | 'GroupName') {
   return (properties: Record<string, unknown>): SiblingWrite[] => {
     const member = inlinePolicyIdentity(properties);
-    const parent = plainString(properties[field]);
+    const parent = plainString(properties[field])?.toLowerCase();
     return member === undefined || parent === undefined ? [] : [{ parent, member }];
   };
 }
@@ -218,6 +270,8 @@ function archiveRuleWrites(properties: Record<string, unknown>): SiblingWrite[] 
     ? []
     : [{ parent: analyzerName(analyzer), member }];
 }
+
+const iamParentIds = (physicalId: string): string[] => [physicalId.toLowerCase()];
 
 const PRINCIPALS = [
   ['AWS::IAM::Role', 'Roles', 'AWS::IAM::RolePolicy', 'RoleName'],
@@ -312,6 +366,7 @@ export const SIBLING_OWNED_ROWS: readonly SiblingOwnedRow[] = [
       key: 'Policies',
       writes: iamPolicyWrites(field),
       identity: inlinePolicyIdentity,
+      parentIds: iamParentIds,
       nameOf: inlinePolicyName,
       memberName: inlinePolicyMemberName,
       memberValue: inlinePolicyMemberValue,
@@ -322,6 +377,7 @@ export const SIBLING_OWNED_ROWS: readonly SiblingOwnedRow[] = [
       key: 'Policies',
       writes: standalonePolicyWrites(nameField),
       identity: inlinePolicyIdentity,
+      parentIds: iamParentIds,
       nameOf: inlinePolicyName,
       memberName: inlinePolicyMemberName,
       memberValue: inlinePolicyMemberValue,

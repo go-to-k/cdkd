@@ -324,7 +324,7 @@ describe('PipesPipeProvider.resourceIdentity (#4606)', () => {
   });
 
   it('is required before the settle deletes a pipe orphan', () => {
-    expect(orphanDeleteNeedsIdentity(TYPE)).toBe(true);
+    expect(orphanDeleteNeedsIdentity(TYPE, 'some-name')).toBe(true);
   });
 });
 

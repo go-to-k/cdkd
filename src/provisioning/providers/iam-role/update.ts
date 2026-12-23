@@ -1,3 +1,4 @@
+import { diffPrincipalNames } from '../../iam-policy-targets.js';
 import {
   prepareRespell,
   putRespelledInlinePolicy,
@@ -219,6 +220,7 @@ export async function update(
         maskSecrets: log.mask,
         maskStackSecretNames: context?.maskStackSecretNames,
         stackHoldersStillAttached: true,
+        supersededCopy: true,
         ...(context?.recordedAttributes && {
           recordedAttributes: context.recordedAttributes,
         }),
@@ -425,34 +427,29 @@ export async function updateManagedPolicies(
   log: MaskedLogSinks
 ): Promise<void> {
   const { value: v } = log;
-  const newSet = new Set(newPolicies || []);
-  const oldSet = new Set(oldPolicies || []);
+  const { added, removed } = diffPrincipalNames(newPolicies, oldPolicies);
 
-  for (const policyArn of newSet) {
-    if (!oldSet.has(policyArn)) {
-      throwIfDeadlineExpired();
-      await this.iamClient.send(
-        new AttachRolePolicyCommand({
-          RoleName: roleName,
-          PolicyArn: policyArn,
-        })
-      );
-      log.debug(`Attached managed policy ${v(policyArn)}`);
-    }
+  for (const policyArn of added) {
+    throwIfDeadlineExpired();
+    await this.iamClient.send(
+      new AttachRolePolicyCommand({
+        RoleName: roleName,
+        PolicyArn: policyArn,
+      })
+    );
+    log.debug(`Attached managed policy ${v(policyArn)}`);
   }
 
-  for (const policyArn of oldSet) {
-    if (!newSet.has(policyArn)) {
-      throwIfDeadlineExpired();
-      await this.iamClient.send(
-        new DetachRolePolicyCommand({
-          RoleName: roleName,
-          PolicyArn: policyArn,
-        })
-      );
-      recordOwnWriteRemoval(ROLE_TYPE, roleName, 'ManagedPolicyArns', policyArn);
-      log.debug(`Detached managed policy ${v(policyArn)}`);
-    }
+  for (const policyArn of removed) {
+    throwIfDeadlineExpired();
+    await this.iamClient.send(
+      new DetachRolePolicyCommand({
+        RoleName: roleName,
+        PolicyArn: policyArn,
+      })
+    );
+    recordOwnWriteRemoval(ROLE_TYPE, roleName, 'ManagedPolicyArns', policyArn);
+    log.debug(`Detached managed policy ${v(policyArn)}`);
   }
 }
 

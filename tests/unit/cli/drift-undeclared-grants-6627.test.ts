@@ -1080,6 +1080,23 @@ describe('a route whose readback is not filtered (Cloud Control, go-to-k/cdkd#66
     expect(byName(sent[0]!.desired['Policies'])).toEqual(byName(SIB_POLICIES));
   });
 
+  it("restores a sibling's edited inline policy under the name AWS holds it by, when the sibling spells it in another case", async () => {
+    routeCc();
+    const edited = { PolicyName: 'SibInline', PolicyDocument: DOC('*') };
+    ccRead = { ...withSiblings(), Policies: [edited, SIB_POLICIES[1]] };
+    const others = siblings('Role');
+    others['SibPolicy']!.properties!['PolicyName'] = 'sibinline';
+    others['SibPolicy']!.properties!['Roles'] = [NAME.Role.toUpperCase()];
+    resources = { Subject: principalRecord('Role'), ...others };
+    expect(await runDrift(['--revert', '--yes'])).toBe(0);
+    expect(stdout).not.toContain('- deletes inline policy');
+    expect(stdout).toContain('~ restores inline policy SibInline to its recorded document');
+    expect(sent).toHaveLength(1);
+    const sentPolicies = sent[0]!.desired['Policies'] as unknown[];
+    expect(sentPolicies).toHaveLength(SIB_POLICIES.length);
+    expect(sentPolicies).toEqual(expect.arrayContaining([...SIB_POLICIES]));
+  });
+
   it("--accept on the principal does not silence a sibling's edited inline policy: drift compares it against the sibling's template", async () => {
     routeCc();
     const edited = { PolicyName: 'SibInline', PolicyDocument: DOC('*') };
@@ -1110,3 +1127,97 @@ describe('a route whose readback is not filtered (Cloud Control, go-to-k/cdkd#66
     expect(sent[0]!.desired['Policies']).toEqual(SIB_POLICIES);
   });
 });
+
+describe.each(['Role', 'User', 'Group'] as const)(
+  'a policy ARN an AWS::IAM::%s declares in another case than AWS answers (go-to-k/cdkd#8969)',
+  (k) => {
+    beforeEach(setUp);
+    afterEach(() => exitSpy.mockRestore());
+
+    const HELD = [ACCEPTED_ARN, 'arn:aws:iam::aws:policy/ReadOnlyAccess'];
+    const DECLARED = HELD.map((arn) => arn.replace(/[^/]+$/, (name) => name.toLowerCase()));
+    const arrange = async (baseline: string[] | undefined): Promise<void> => {
+      live.managed = [...HELD];
+      const record = principalRecord(k, baseline && { ...(await captureObserved(k)), ManagedPolicyArns: baseline });
+      record.properties!['ManagedPolicyArns'] = DECLARED;
+      resources = { Subject: record };
+    };
+
+    it.each([
+      ['no snapshot', undefined],
+      ["a snapshot in AWS's spelling", HELD],
+      ["a snapshot in the template's spelling", DECLARED],
+    ])('%s: no drift, and --revert sends nothing for it', async (_label, baseline) => {
+      await arrange(baseline);
+      expect(await runDrift([])).toBe(0);
+      live.managed.push(OOB_ARN);
+      expect(await runDrift(['--revert', '--yes'])).toBe(0);
+      expect(writes).toEqual([`Detach${k}Policy ${OOB_ARN}`]);
+      expect(live.managed).toEqual(HELD);
+    });
+
+    it('an update that only changes the case sends nothing, and the read after it holds one of each', async () => {
+      live.managed = [...HELD];
+      const provider = (k === 'Role' ? new IAMRoleProvider() : new IAMUserGroupProvider()) as never as {
+        update: (...args: unknown[]) => Promise<unknown>;
+        readCurrentState: (...args: unknown[]) => Promise<Record<string, unknown>>;
+      };
+      const bag = (arns: string[]) => ({ ...principalRecord(k).properties, [`${k}Name`]: NAME[k], ManagedPolicyArns: arns });
+      await provider.update('Subject', NAME[k], TYPE(k), bag(DECLARED), bag(HELD));
+      expect(writes).toEqual([]);
+      const read = await provider.readCurrentState(NAME[k], 'Subject', TYPE(k), bag(DECLARED), { afterOwnWrite: true });
+      expect(read['ManagedPolicyArns']).toEqual(HELD);
+    });
+  }
+);
+
+describe.each(['Role', 'User', 'Group'] as const)(
+  'an AWS::IAM::%s that another record of the stack names in another case (go-to-k/cdkd#8969)',
+  (k) => {
+    beforeEach(setUp);
+    afterEach(() => exitSpy.mockRestore());
+
+    const named = NAME[k].toUpperCase();
+    const inlineOf = (standalone: boolean, PolicyName: string): ResourceState => ({
+      physicalId: PolicyName,
+      resourceType: standalone ? `AWS::IAM::${k}Policy` : 'AWS::IAM::Policy',
+      properties: { PolicyName, PolicyDocument: DOC('sqs:*'), ...(standalone ? { [`${k}Name`]: named } : { [`${k}s`]: [named] }) },
+    });
+
+    it.each(['no snapshot', 'a snapshot'])(
+      '%s: an outside detach of a policy both declare is drift, and --revert attaches it again',
+      async (label) => {
+        live.managed = [ACCEPTED_ARN];
+        const record = principalRecord(k, label === 'a snapshot' ? { ...(await captureObserved(k)), ManagedPolicyArns: [ACCEPTED_ARN] } : undefined);
+        const declared = ACCEPTED_ARN.toLowerCase();
+        record.properties!['ManagedPolicyArns'] = [declared];
+        resources = {
+          Subject: record,
+          Read: { physicalId: ACCEPTED_ARN, resourceType: 'AWS::IAM::ManagedPolicy', properties: { PolicyDocument: DOC('s3:GetObject'), [`${k}s`]: [named] } },
+        };
+        expect(await runDrift([])).toBe(0);
+        live.managed = [];
+        expect(await runDrift(['--json'])).toBe(1);
+        expect(changes()).toContainEqual({ logicalId: 'Subject', path: 'ManagedPolicyArns' });
+        expect(await runDrift(['--revert', '--yes'])).toBe(0);
+        expect(writes.map((w) => w.toLowerCase())).toEqual([`attach${k}policy ${declared}`.toLowerCase()]);
+      }
+    );
+
+    it.each([
+      ['AWS::IAM::Policy', false],
+      ['a standalone policy', true],
+    ])('%s: no drift, and --revert leaves its inline policy', async (_label, standalone) => {
+      live.inline.set('SibInline', DOC('sqs:*'));
+      const Policies = [{ PolicyName: 'SibInline', PolicyDocument: DOC('sqs:*') }];
+      for (const observed of [undefined, await captureObserved(k), { ...(await captureObserved(k)), Policies }]) {
+        resources = { Subject: principalRecord(k, observed), Sib: inlineOf(standalone, 'sibinline') };
+        writes.length = 0;
+        expect(await runDrift([])).toBe(0);
+        live.managed = [OOB_ARN];
+        expect(await runDrift(['--revert', '--yes'])).toBe(0);
+        expect(writes).toEqual([`Detach${k}Policy ${OOB_ARN}`]);
+      }
+    });
+  }
+);

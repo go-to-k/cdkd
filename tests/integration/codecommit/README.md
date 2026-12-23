@@ -47,7 +47,8 @@ One stack:
 9. **Recorded identity** (issue #4157): a repository recreated out of band
    under the recorded name is refused by an in-place update and by destroy
    (nothing written, nothing deleted, record kept); `cdkd orphan` plus a free
-   `RepositoryName` recovers.
+   `RepositoryName` recovers. Destroy refuses too when its role may delete the
+   repository but not read it (issue #8981).
 
 ## Run
 

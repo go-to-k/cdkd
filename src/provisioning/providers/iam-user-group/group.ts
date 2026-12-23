@@ -1,3 +1,5 @@
+import { markNameTaken } from '../../name-taken.js';
+import { diffPrincipalNames } from '../../iam-policy-targets.js';
 import { putRespelledInlinePolicy, type PreparedRespell } from '../iam-policy/respell.js';
 import type { IAMUserGroupProvider } from '../iam-user-group-provider.js';
 import {
@@ -350,17 +352,19 @@ export async function deleteGroup(
     const sameGroup = (read: GetGroupCommandOutput): void => {
       if (stepZeroGroupId !== undefined && read.Group?.GroupId !== stepZeroGroupId) {
         const refusal = markNonRetryable(
-          new RecordedIdentityError(
-            log.mask(
-              `Failed to delete IAM group ${logicalId}: DeleteGroup on ${physicalId} was refused ` +
-                `(DeleteConflict), and the group now holding that name is not the one this ` +
-                `delete read before it (its GroupId differs). cdkd sends it no delete and keeps ` +
-                `the record. Leave that group alone; if the group cdkd created is gone, drop ` +
-                `the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
-            ),
-            resourceType,
-            logicalId,
-            physicalId
+          markNameTaken(
+            new RecordedIdentityError(
+              log.mask(
+                `Failed to delete IAM group ${logicalId}: DeleteGroup on ${physicalId} was refused ` +
+                  `(DeleteConflict), and the group now holding that name is not the one this ` +
+                  `delete read before it (its GroupId differs). cdkd sends it no delete and keeps ` +
+                  `the record. Leave that group alone; if the group cdkd created is gone, drop ` +
+                  `the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
+              ),
+              resourceType,
+              logicalId,
+              physicalId
+            )
           )
         );
         throw progress.stripped ? markDeleteStarted(refusal) : refusal;
@@ -671,34 +675,29 @@ export async function updateGroupManagedPolicies(
   log: MaskedLogSinks
 ): Promise<void> {
   const { value: v } = log;
-  const newSet = new Set(newPolicies || []);
-  const oldSet = new Set(oldPolicies || []);
+  const { added, removed } = diffPrincipalNames(newPolicies, oldPolicies);
 
-  for (const policyArn of newSet) {
-    if (!oldSet.has(policyArn)) {
-      throwIfDeadlineExpired();
-      await this.iamClient.send(
-        new AttachGroupPolicyCommand({
-          GroupName: groupName,
-          PolicyArn: policyArn,
-        })
-      );
-      log.debug(`Attached managed policy ${v(policyArn)} to group ${v(groupName)}`);
-    }
+  for (const policyArn of added) {
+    throwIfDeadlineExpired();
+    await this.iamClient.send(
+      new AttachGroupPolicyCommand({
+        GroupName: groupName,
+        PolicyArn: policyArn,
+      })
+    );
+    log.debug(`Attached managed policy ${v(policyArn)} to group ${v(groupName)}`);
   }
 
-  for (const policyArn of oldSet) {
-    if (!newSet.has(policyArn)) {
-      throwIfDeadlineExpired();
-      await this.iamClient.send(
-        new DetachGroupPolicyCommand({
-          GroupName: groupName,
-          PolicyArn: policyArn,
-        })
-      );
-      recordOwnWriteRemoval(GROUP_TYPE, groupName, 'ManagedPolicyArns', policyArn);
-      log.debug(`Detached managed policy ${v(policyArn)} from group ${v(groupName)}`);
-    }
+  for (const policyArn of removed) {
+    throwIfDeadlineExpired();
+    await this.iamClient.send(
+      new DetachGroupPolicyCommand({
+        GroupName: groupName,
+        PolicyArn: policyArn,
+      })
+    );
+    recordOwnWriteRemoval(GROUP_TYPE, groupName, 'ManagedPolicyArns', policyArn);
+    log.debug(`Detached managed policy ${v(policyArn)} from group ${v(groupName)}`);
   }
 }
 

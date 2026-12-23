@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 . ../local-task-cleanup.sh
 
-SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-amd64"
+SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-$(docker version --format '{{.Server.Arch}}')"
 BUSYBOX_IMAGE="public.ecr.aws/docker/library/busybox:stable"
 STACK="CdkdLocalRunTaskWaitFixture"
 RUN_HOME=$(mktemp -d -t cdkd-8403-home-XXXX)

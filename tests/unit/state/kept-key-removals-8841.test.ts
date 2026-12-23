@@ -285,6 +285,20 @@ describe('deleteState keeps the kept keys of the record and journal it removes',
     expect(w.retained()).toEqual([expect.objectContaining({ physicalId: 'AKIARACEEXAMPLE' })]);
   });
 
+  it('an append that drops settled failed ops keeps a Retain key it drops', async () => {
+    const w = world();
+    w.seed(JOURNAL, journal(['K', 'AKIASETTLEDEXAMPLE']));
+    await w.backend.appendRollbackJournalSegment(STACK, REGION, journal().segments[0] as never, () => true);
+    expect(w.retained()).toEqual([expect.objectContaining({ logicalId: 'K', physicalId: 'AKIASETTLEDEXAMPLE' })]);
+    expect(w.s3.body(JOURNAL)).not.toContain('AKIASETTLEDEXAMPLE');
+    const f = world('retained.json');
+    f.seed(JOURNAL, journal(['K', 'AKIASETTLEDEXAMPLE']));
+    await expect(
+      f.backend.appendRollbackJournalSegment(STACK, REGION, journal().segments[0] as never, () => true)
+    ).rejects.toThrow();
+    expect(f.s3.body(JOURNAL)).toContain('AKIASETTLEDEXAMPLE');
+  });
+
   it('a delete after this process wrote a key-less journal reads nothing more', async () => {
     const w = world();
     await w.backend.appendRollbackJournalSegment(STACK, REGION, journal().segments[0] as never);

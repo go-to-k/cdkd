@@ -225,6 +225,66 @@ rm -f "${BAD_LOG}"
 expect_attachments "pp|st|pp|st=60" "Phase 1c (after the automatic rollback; st9 must be gone)"
 expect_settled Lb "Phase 1c"
 
+# A failed update leaves Policies unsettled (--no-rollback), and the fix-forward deploy takes the
+# previous Policies from AWS's read. oobpp, created out of band (unattached: a backend port takes
+# one ProxyProtocol policy), must stay: only extra, which the failed update added, may go.
+echo "==> Phase 1d: an out-of-band policy through a failed update and the converging deploy (go-to-k/cdkd#8921)"
+aws elb create-load-balancer-policy --region "${REGION}" --load-balancer-name "${LB}" \
+  --policy-name oobpp --policy-type-name ProxyProtocolPolicyType \
+  --policy-attributes AttributeName=ProxyProtocol,AttributeValue=true
+expect_attachments "pp|st|oobpp,pp|st=60" "Phase 1d (premise: oobpp created out of band)"
+BAD_LOG="$(mktemp)"
+if CDKD_TEST_PHASE=badref node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes --no-rollback >"${BAD_LOG}" 2>&1; then
+  sed 's/^/    | /' "${BAD_LOG}"
+  echo "FAIL: Phase 1d: deploy of CDKD_TEST_PHASE=badref succeeded; it must fail attaching nopolicy" >&2
+  exit 1
+fi
+sed 's/^/    | /' "${BAD_LOG}"
+rm -f "${BAD_LOG}"
+case "$(attachments)" in
+  *"|extra,oobpp,pp|"*) echo "    ok: Phase 1d: the failed update created extra" ;;
+  *) echo "FAIL: Phase 1d: premise: the failed update did not create extra ($(attachments))" >&2; exit 1 ;;
+esac
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
+MARKS="$(jq -r '(.resources.Lb.unsettledProperties // [] | join(",")) + "|" +
+  (.resources.Lb.unsettledItems["Policies.heldBefore"] // [] | join(","))' <<<"${STATE_JSON}")"
+case "${MARKS}" in
+  *Policies*"|oobpp") echo "    ok: Phase 1d: the failed update left ${MARKS}" ;;
+  *) echo "FAIL: Phase 1d: state marks are '${MARKS}', want Policies unsettled and oobpp held before" >&2; exit 1 ;;
+esac
+deploy_phase v1
+expect_attachments "pp|st|oobpp,pp|st=60" "Phase 1d (after the converging deploy; oobpp kept, extra gone)"
+expect_settled Lb "Phase 1d"
+aws elb delete-load-balancer-policy --region "${REGION}" --load-balancer-name "${LB}" --policy-name oobpp
+expect_attachments "pp|st|pp|st=60" "Phase 1d (oobpp removed by the fixture)"
+
+# Cloud Control reads a stickiness policy only under its own key, never under Policies; the
+# converging deploy must still remove the one the failed update created.
+echo "==> Phase 1e: a failed update's stickiness policy removed by the converging deploy (go-to-k/cdkd#8972)"
+BAD_LOG="$(mktemp)"
+if CDKD_TEST_PHASE=badadd node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes --no-rollback >"${BAD_LOG}" 2>&1; then
+  sed 's/^/    | /' "${BAD_LOG}"
+  echo "FAIL: Phase 1e: deploy of CDKD_TEST_PHASE=badadd succeeded; it must fail attaching nopolicy" >&2
+  exit 1
+fi
+sed 's/^/    | /' "${BAD_LOG}"
+rm -f "${BAD_LOG}"
+case "$(attachments)" in
+  *"|st9=120,st=60"|*"|st=60,st9=120") echo "    ok: Phase 1e: the failed update created st9" ;;
+  *) echo "FAIL: Phase 1e: premise: the failed update did not create st9 ($(attachments))" >&2; exit 1 ;;
+esac
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
+MARKS="$(jq -r '.resources.Lb.unsettledProperties // [] | join(",")' <<<"${STATE_JSON}")"
+case ",${MARKS}," in
+  *,Policies,*) echo "    ok: Phase 1e: the failed update left ${MARKS} unsettled" ;;
+  *) echo "FAIL: Phase 1e: state marks are '${MARKS}', want Policies unsettled" >&2; exit 1 ;;
+esac
+deploy_phase v1
+expect_attachments "pp|st|pp|st=60" "Phase 1e (after the converging deploy; st9 must be gone)"
+expect_settled Lb "Phase 1e"
+
 echo "==> Phase 2: an unattached policy added"
 deploy_phase add
 expect_attachments "pp|st|extra,pp|st=60" "Phase 2"
@@ -383,6 +443,36 @@ revert_phase "Phase 8d" "sending Classic ELB SSL policy ssl as its Reference-Sec
 expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 8d"
 expect_reference ssl "${TLS12}" "Phase 8d"
 drift_clean "Phase 8d"
+
+echo "==> Phase 8e: out-of-band SSL and cookie policies the template only attaches survive a converging deploy (go-to-k/cdkd#8970)"
+aws elb create-load-balancer-policy --region "${REGION}" --load-balancer-name "${HLB}" --policy-name oobssl \
+  --policy-type-name SSLNegotiationPolicyType \
+  --policy-attributes "AttributeName=Reference-Security-Policy,AttributeValue=${TLS12}"
+aws elb create-lb-cookie-stickiness-policy --region "${REGION}" --load-balancer-name "${HLB}" \
+  --policy-name oobck --cookie-expiration-period 30
+deploy_phase hoob
+expect_https "oobck|oobssl|DEFAULT,oobssl,ssl|oobck=30,stl=60" "Phase 8e (oobck and oobssl attached)"
+BAD_LOG="$(mktemp)"
+if CDKD_TEST_PHASE=hoobbad node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes --no-rollback >"${BAD_LOG}" 2>&1; then
+  sed 's/^/    | /' "${BAD_LOG}"
+  echo "FAIL: Phase 8e: deploy of CDKD_TEST_PHASE=hoobbad succeeded; it must fail on NoSuchPolicyType" >&2
+  exit 1
+fi
+sed 's/^/    | /' "${BAD_LOG}"
+rm -f "${BAD_LOG}"
+MARKS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.LbHttps.unsettledProperties // [] | join(",")')"
+case ",${MARKS}," in
+  *,Policies,*) echo "    ok: Phase 8e: the failed update left ${MARKS} unsettled" ;;
+  *) echo "FAIL: Phase 8e: state marks are '${MARKS}', want Policies unsettled" >&2; exit 1 ;;
+esac
+deploy_phase h1
+expect_https "stl|ssl|DEFAULT,oobssl,ssl|oobck=30,stl=60" "Phase 8e (after the converging deploy; oobck and oobssl must survive)"
+expect_settled LbHttps "Phase 8e"
+for oob in oobssl oobck; do
+  aws elb delete-load-balancer-policy --region "${REGION}" --load-balancer-name "${HLB}" --policy-name "${oob}"
+done
+expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 8e (oobck and oobssl removed out of band)"
 
 echo "==> Phase 9: ssl's reference policy changed"
 deploy_phase hssl

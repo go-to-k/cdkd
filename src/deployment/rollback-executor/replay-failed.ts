@@ -1,3 +1,4 @@
+import { createMayReturnTokenHolder } from './orphan-identity.js';
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -15,7 +16,11 @@ import {
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
 import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
-import { takePreWriteAttachments } from '../../provisioning/cloud-control/elb-classic-pre-write.js';
+import {
+  takePreWriteAttachments,
+  type ClassicElbAttachments,
+} from '../../provisioning/cloud-control/elb-classic-pre-write.js';
+import { withoutCreatedHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import {
   attachedOnlyPorts,
   ownedForwardSide,
@@ -318,6 +323,19 @@ export async function replayFailedOperationsUnbound(
             pending.add(op);
             break;
           }
+          if (ctx.foreignHolder === undefined && createMayReturnTokenHolder(op)) {
+            logger.warn(
+              safeMsg`  Rollback: Keeping created resource ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) ` +
+                safeMsg`\u2014 the template declares a ClientToken, so AWS may have returned ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}, which existed before this deploy. If this deploy created it and it is not in use, delete it by hand; the rollback journal keeps it.`
+            );
+            recordRollbackSkip(
+              skipScope,
+              op,
+              'The template declares a ClientToken, so AWS may have returned an existing resource, and the rollback did not delete it.'
+            );
+            pending.add(op);
+            break;
+          }
           // Must precede the final snapshot and `deleting` line: a kept resource is neither
           // snapshotted nor announced.
           const orphanDeleteChecked =
@@ -330,6 +348,12 @@ export async function replayFailedOperationsUnbound(
               ctx.foreignHolder!,
               ctx
             );
+            // The checks above can take a while; a stop asked for meanwhile must not start a delete.
+            if (options.isInterrupted?.()) {
+              result.interrupted = true;
+              pending.add(op);
+              break;
+            }
             if (verdict === 'gone') {
               logger.info(
                 safeMsg`  Rollback: partially-created ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) is already gone — nothing to delete`
@@ -433,6 +457,8 @@ export async function replayFailedOperationsUnbound(
                   ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
                   ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
                   deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
+                  ...(failedCreateRecord === undefined &&
+                    stateResources[op.logicalId] !== undefined && { recordNamesAnother: true }),
                   recordedAttributes: failedCreateRecord?.attributes,
                   recordedCreateOnlyDrops: failedCreateRecord?.acceptedCreateOnlyDrops,
                   recordedNoEchoLeaves: nonEmptyOrUndefined([
@@ -537,13 +563,20 @@ export async function replayFailedOperationsUnbound(
           const own = options.previousFromRecord?.get(op.logicalId);
           const fromRecord = own !== undefined;
           const attemptedBag = fromRecord ? undefined : op.attemptedProperties;
+          // Ownership needs ELB's read just before the update wrote: a saved observation can be stale.
+          const preWrite =
+            fromRecord &&
+            op.resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
+            op.physicalId !== undefined
+              ? takePreWriteAttachments(ctx.region, op.physicalId)
+              : undefined;
           const revertUnsettled = fromRecord
             ? own.names.size === 0
               ? {}
               : {
                   unsettledProperties: own.names,
                   ...(own.items.size > 0 && { unsettledItems: own.items }),
-                  ...classicElbForwardValues(op, own, ctx.region),
+                  ...classicElbForwardValues(op, own, preWrite),
                 }
             : unsettledContextOf(current, prev);
           logger.info(
@@ -713,6 +746,7 @@ export async function replayFailedOperationsUnbound(
                     provider,
                     routedTo: revertVia,
                     op,
+                    sent: own && { from: current.properties, names: own.names },
                     desiredProps,
                     restored: prev,
                     stateResources,
@@ -722,6 +756,7 @@ export async function replayFailedOperationsUnbound(
                     logger,
                     inScope: inOriginalPrefix,
                     capture: ctx.captureObservedState,
+                    otherStacks: ctx.otherStacks,
                     publicTokens: new Set([ctx.region, stackName]),
                   }
                 ),
@@ -759,7 +794,12 @@ export async function replayFailedOperationsUnbound(
           if (fromRecord) {
             stateResources[op.logicalId] = withUnsettledItems(
               withUnsettledProperties(stateResources[op.logicalId]!, unsettledPropertiesOf(prev)),
-              unsettledItemsOf(prev)
+              withoutCreatedHeldBefore(
+                op.resourceType,
+                unsettledItemsOf(prev),
+                op.attemptedProperties,
+                preWrite
+              )
             );
           }
           getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
@@ -857,7 +897,7 @@ export async function replayFailedOperationsUnbound(
 function classicElbForwardValues(
   op: FailedOperation,
   own: OwnUnsettled,
-  region: string
+  preWrite: ClassicElbAttachments | undefined
 ): {
   unsettledForwardValues?: Record<string, unknown>;
   classicElbAttachedPorts?: Map<string, Set<string>>;
@@ -871,9 +911,6 @@ function classicElbForwardValues(
   ).unsettledForwardValues;
   if (sent === undefined) return {};
   const recorded = op.previousState?.properties ?? {};
-  // Ownership needs ELB's read just before the update wrote: a saved observation can be stale.
-  const preWrite =
-    op.physicalId === undefined ? undefined : takePreWriteAttachments(region, op.physicalId);
   const ports = attachedOnlyPorts(sent, recorded, preWrite);
   return {
     unsettledForwardValues: ownedForwardSide(sent, recorded, preWrite),

@@ -143,7 +143,7 @@ export async function createFirstThenDeleteOld(
             `${displaySafe(logicalId)} (${displaySafe(resourceType)}) requires replacement ` +
               `(${input.trigger}), and cdkd created the new resource first because its name ` +
               `differs, but the create collided: ${createMsg}. If the collision is on the ` +
-              `requested name: ${renderReplacementNameChange(input.change, input.createProps, input.oldResourceType)}. Nothing was deleted` +
+              `requested name: ${renderReplacementNameChange(input.change, input.createProps, input.oldResourceType)}. The old resource was not deleted` +
               (retainOld ? ` (UpdateReplacePolicy: Retain keeps the old resource in place)` : '') +
               `. ` +
               (ownNameHolderAdvice(

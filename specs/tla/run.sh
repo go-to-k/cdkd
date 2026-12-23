@@ -46,9 +46,9 @@ BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL observed-restore/RX"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
-# capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661).
+# capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661, #8963, #8969).
 CI_CONFIGS="$CI_CONFIGS capture-baseline/B"
-BUG_CONFIGS="$BUG_CONFIGS capture-baseline/B-prefix:NoSilentClean capture-baseline/B-confirm-only-prefix:NoSilentClean capture-baseline/B-mark-only-prefix:StaleHeadBaselined capture-baseline/B-8575-prefix:NoSilentClean capture-baseline/B-8661-prefix:NoLaunderedDeclared"
+BUG_CONFIGS="$BUG_CONFIGS capture-baseline/B-prefix:NoSilentClean capture-baseline/B-confirm-only-prefix:NoSilentClean capture-baseline/B-mark-only-prefix:StaleHeadBaselined capture-baseline/B-8575-prefix:NoSilentClean capture-baseline/B-8661-prefix:NoLaunderedDeclared capture-baseline/B-8963-prefix:NoLaunderedDeclared capture-baseline/B-8969-prefix:NoSilentClean"
 CI_CONFIGS="$CI_CONFIGS cc-create-budget/E"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/E-prefix:ObserveBoundedCreate"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/T-prefix:KeepRequest"
@@ -57,11 +57,11 @@ BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/R-prefix:ObserveBoundedCreate"
 CI_CONFIGS="$CI_CONFIGS cc-create-budget/X"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/RJ-prefix:KeepRequest"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/X-prefix:ObserveWithinExplicit cc-create-budget/G-prefix:KeepRequest cc-create-budget/B-prefix:RollbackFollowsCreate"
-CI_CONFIGS="$CI_CONFIGS delete-in-flight/A delete-in-flight/P"
+CI_CONFIGS="$CI_CONFIGS delete-in-flight/A delete-in-flight/P delete-in-flight/N"
 CI_CONFIGS="$CI_CONFIGS segments/S-7746"
 BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges segments/S-7746-persist-prefix:ReplayConverges"
 BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced"
-BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk"
+BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk delete-in-flight/N-prefix:OwnRetryJoins delete-in-flight/N-message:WaitsOnADelete"
 CI_CONFIGS="$CI_CONFIGS esm-residue/E esm-residue/E-cc"
 BUG_CONFIGS="$BUG_CONFIGS esm-residue/E-prefix:NoSgFailure esm-residue/E-wait-prefix:NoSgFailure esm-residue/E-clean-prefix:NoStrandedEni esm-residue/E-late-foreign-prefix:NoStrandedEniAnywhere esm-residue/E-cc-prefix:NoStrandedEniAnywhere"
 CI_CONFIGS="$CI_CONFIGS global-table-capacity/C global-table-capacity/R"
@@ -80,7 +80,7 @@ CI_CONFIGS="$CI_CONFIGS cc-delete-settle/D"
 # cc-update-settle/CdkdCcUpdateSettle.tla (#8748).
 CI_CONFIGS="$CI_CONFIGS cc-update-settle/U"
 BUG_CONFIGS="$BUG_CONFIGS cc-update-settle/U-prefix:NoFailedAppliedUpdate"
-BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete cc-delete-settle/D-notfound-prefix:OkMeansGone"
+BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete cc-delete-settle/D-notfound-prefix:OkMeansGone cc-delete-settle/D-builtin-prefix:NoFailedAcceptedDelete"
 CI_CONFIGS="$CI_CONFIGS topic-recreate/T"
 BUG_CONFIGS="$BUG_CONFIGS topic-recreate/T-prefix:NoUntrackedSubscription"
 # lost-child-readers/CdkdLostChildReaders.tla.
@@ -124,6 +124,9 @@ BUG_CONFIGS="$BUG_CONFIGS sg-default-egress/E-prefix:OnlyDeclaredEgress sg-defau
 # secret-attachment/CdkdSecretAttachment.tla (#8349).
 CI_CONFIGS="$CI_CONFIGS secret-attachment/A"
 BUG_CONFIGS="$BUG_CONFIGS secret-attachment/A-prefix:SecretMatchesSurvivor secret-attachment/A-unread-prefix:SecretMatchesSurvivor"
+# datasync-secret-move/CdkdDataSyncSecretMove.tla (#8907).
+CI_CONFIGS="$CI_CONFIGS datasync-secret-move/M"
+BUG_CONFIGS="$BUG_CONFIGS datasync-secret-move/M-hold-prefix:RevertCompletes datasync-secret-move/M-key-prefix:KeyRestored datasync-secret-move/M-deadkey-prefix:RevertCompletes"
 # secret-slot/CdkdSecretSlot.tla (#8351).
 CI_CONFIGS="$CI_CONFIGS secret-slot/S"
 BUG_CONFIGS="$BUG_CONFIGS secret-slot/S-prefix:SlotMatchesSurvivor"
@@ -167,9 +170,15 @@ BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-unshared-final:NoGuardLeftStripped"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-loops-prefix:NoPollAfterTimeout"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-cleanup-stopped:NoCleanupAbandoned"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-restore-stopped:NoChangeStranded"
-# superseded-entries/CdkdSupersededEntries.tla (#8842).
+# superseded-entries/CdkdSupersededEntries.tla (#8842, #8977).
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E superseded-entries/E-minted"
+CI_CONFIGS="$CI_CONFIGS superseded-entries/E-taken superseded-entries/E-renamed"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-prefix:NoForeignDelete superseded-entries/E-unrecorded:EveryCopyTracked"
+BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-taken-prefix:NoEntryStuck"
+BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-renamed-drop:NoRenamedCopyDropped"
+# create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
+CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
+BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete"
 
 module_for() {
   case "$1" in
@@ -205,6 +214,7 @@ module_for() {
     gc-scan) echo CdkdGcScan.tla ;;
     failed-update-revert) echo CdkdFailedUpdateRevert.tla ;;
     secret-attachment) echo CdkdSecretAttachment.tla ;;
+    datasync-secret-move) echo CdkdDataSyncSecretMove.tla ;;
     sg-default-egress) echo CdkdSgDefaultEgress.tla ;;
     secret-slot) echo CdkdSecretSlot.tla ;;
     inline-parent) echo CdkdInlineParent.tla ;;
@@ -219,6 +229,7 @@ module_for() {
     deadline-retry) echo CdkdDeadlineRetry.tla ;;
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
+    create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

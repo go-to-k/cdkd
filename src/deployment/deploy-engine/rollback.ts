@@ -5,6 +5,7 @@ export type { UnsettledRevertHooks } from './rollback/unsettled-revert.js';
 export { revertUnsettledFailedUpdates } from './rollback/unsettled-revert.js';
 export {
   deleteRollbackJournalBestEffort,
+  proveRolledBackFirstDeploy,
   settleJournalAfterCleanRollback,
   settleJournalAfterSuccess,
   settleNestedChildrenAfterCleanRollback,

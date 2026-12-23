@@ -118,7 +118,8 @@ export async function deployWithoutChanges(
     const observedRefresh =
       (await engine.observedCapture.drainObservedCaptures(
         currentState.resources,
-        currentState.resources
+        currentState.resources,
+        { now: currentState }
       )) > 0;
 
     const resolutionFailed = Object.values(resolvedOutputs).some((v) => v === undefined);

@@ -21,7 +21,7 @@ function mockBackend(
         version: 4,
         stackName: found.stackName,
         region: found.region,
-        resources: {},
+        resources: { Held: { physicalId: 'held', resourceType: 'AWS::SQS::Queue', properties: {} } },
         outputs: {},
         ...(found.imports && { imports: found.imports }),
         lastModified: 1,
@@ -212,7 +212,7 @@ describe('scanActiveConsumers (strong-reference check)', () => {
               version: 4,
               stackName: 'Good',
               region: 'us-east-1',
-              resources: {},
+              resources: { Held: { physicalId: 'held', resourceType: 'AWS::SQS::Queue', properties: {} } },
               outputs: {},
               imports: [
                 {
@@ -256,7 +256,7 @@ describe('scanActiveConsumers (strong-reference check)', () => {
             state: {
               version: 1,
               stackName: 'LegacyC',
-              resources: {},
+              resources: { Held: { physicalId: 'held', resourceType: 'AWS::SQS::Queue', properties: {} } },
               outputs: {},
               imports: [
                 {

@@ -1,3 +1,4 @@
+import type { OtherStackMembers } from '../other-stack-members.js';
 import type { CcCreateHistory } from '../cc-create-keys.js';
 import type { RolledBackCreate } from '../../state/name-generation.js';
 import type { ForeignHolding } from './journaled-orphans.js';
@@ -127,6 +128,7 @@ export interface RollbackExecutorContext {
   finalSnapshotClients?: PreDeleteSnapshotClients | undefined;
   skipFinalSnapshot?: boolean | undefined;
   captureObservedState?: boolean | undefined;
+  otherStacks?: OtherStackMembers | undefined;
   liveRecordsInMemory?: true | undefined;
   /** Set ONLY on an explicit --remove-protection flag, never by a deploy's automatic rollback. */
   removeProtection?: boolean | undefined;

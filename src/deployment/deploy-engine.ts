@@ -45,6 +45,7 @@ import {
 } from './deploy-engine/options.js';
 import { OutputsRunState, type OutputsDeps } from './deploy-engine/outputs.js';
 import type { RollbackDeps } from './deploy-engine/rollback.js';
+import { LeftoverRun } from './deploy-engine/create-over-leftover.js';
 import type { RollbackJournalSegment } from '../types/rollback-journal.js';
 import { ObservedCapture } from './deploy-engine/observed-capture.js';
 import {
@@ -294,6 +295,8 @@ export class DeployEngine {
   /** @internal */
   stackRecordsView: StackRecordsView | undefined = undefined;
   /** @internal */
+  leftoverRun = new LeftoverRun();
+  /** @internal */
   inlinePolicyWriters = new Map<string, InlinePolicyWrite>();
   /** @internal */
   freshPrincipalWrites = new FreshPrincipalWrites((value) =>
@@ -357,8 +360,8 @@ export class DeployEngine {
   }
 
   /** @internal */
-  freshObservedCapture(): ObservedCapture {
-    return freshObservedCapture.call(this);
+  freshObservedCapture(stackName?: string): ObservedCapture {
+    return freshObservedCapture.call(this, stackName);
   }
 
   /** @internal */

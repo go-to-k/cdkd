@@ -44,6 +44,7 @@ import {
   earlyDeleteWhen,
   earlyDeletedOld,
 } from '../../../deployment/rollback-executor/early-deleted-old.js';
+import { typeHasHiddenIds } from '../../../deployment/physical-id-classes.js';
 import { recreatesDeletedOld } from '../../../deployment/rollback-executor/plan.js';
 import { plannedNewCopy } from '../../../deployment/rollback-executor/plan/new-copy.js';
 import {
@@ -456,7 +457,10 @@ export function failedActionLabel(
       return (
         `  - skip     ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}) ` +
         `— failed ${safe(op.changeType)} recorded ${displacedPhysicalIdShown(op, getLogger()) ?? 'a physical id'}, ` +
-        `which is not the resource state tracks under this id; not reverted, needs manual attention`
+        (op.changeType === 'CREATE' && typeHasHiddenIds(op.resourceType)
+          ? `which is not the resource state tracks under this id, or state names one of this type by an alias or address`
+          : `which is not the resource state tracks under this id`) +
+        `; not reverted, needs manual attention`
       );
     case 'skip-failed-absent':
       return `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — no previous state available`;

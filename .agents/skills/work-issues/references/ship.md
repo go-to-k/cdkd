@@ -47,22 +47,21 @@ step 4** — its isolation rules are not per-lane:
 The PARENT checks all six before granting each further lane's integ. For ANY
 wait the user can see (CI, integ, a lane), tell its ETA and queue unasked, at its start and every ~30 min (#6762).
 A subagent running a turn's
-integs, marker and ledger has no interim report: a handback ENDS it until a `SendMessage` resumes
-it (#5245); the `.live` Monitor below is the only progress signal. Its brief
-(runners never read this file) makes marker and ledger due once the last PID
+integs, marker and ledger has no interim report: a handback ENDS it until a `SendMessage`
+(#5245); only the `.live` Monitor below shows progress. Its brief
+makes marker and ledger due once the last PID
 exits — a no-edit brief still names the ledger row it owes (#6332); while the
 lane's branch holds UNPUSHED commits the runner commits nothing and writes the
 rows to `<scratch>/integ-<PR>.rows` by step 11's `printf` alone (TAB-joined,
 the MEASURED `duration_s`: a space-joined name or `0` fails the merge-time
 normalize, #6852); the parent appends them per `/run-integ` step 11 (normalize,
-commit) after its own push (#6610) —
+commit) after its own push (#6610), or in the last PR of several queued —
 names only fixtures `ls tests/integration/` lists in the PR's OWN repo, PASTES `/run-integ` step 5's block
-with its `<region>` / `<bucket>` filled — PASTES, never names
-(#5150) —
+with its `<region>` / `<bucket>` filled (#5150) —
 for the runner to run AS WRITTEN and UNWRAPPED in ONE launch call per fixture (its `wait` works only in the
 shell that ran the `&`), never step 5's SET loop (zsh leaves `set -- $p` unsplit;
-the brief QUOTES this ban, #6438) under the budget the PARENT computed with that block, named per
-fixture in the brief (never the runner's own, #5657), take each
+the brief QUOTES this ban, #6438) under the PARENT's budget from that block, named per
+fixture (never the runner's own, #5657), take each
 verdict from that fixture's stdout file's `verify.sh rc=` line
 (#5519), wait on ONE command exiting with that PID — hand back only after
 every wait it started (integ, rx, CI) exits (#7506) — and stop every
@@ -158,20 +157,20 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
   is no `gen:all-matrices` output, so re-running gen will not restore it: merge
   it by hand (#5829).
 - **A peer SPLIT a file you changed** (#5879): take `main`'s copy whole, re-apply your hunk where it moved, and
-  add the new path to your claim (an addendum comment, #5946); on an
-  `integ-destroy`-scoped file that stales the marker, so the integ re-runs —
-  budget it (#5873).
-- **The integ ledger is the exception**: its rows record real-AWS RUNS, so
-  upstream-whole drops this lane's row. GitHub ignores its `merge=union`, so
-  a `main` row for the SAME or a name-ADJACENT fixture re-CONFLICTS the PR,
+  add the new path to your claim (addendum, #5946); on an
+  `integ-destroy`-scoped file that stales the marker, so the integ re-runs (#5873).
+- **The integ ledger is the exception**: its rows record AWS RUNS, so
+  upstream-whole drops this lane's row. GitHub ignores `merge=union`: a `main` row for the SAME or a name-ADJACENT fixture re-CONFLICTS the PR,
   as does a peer's `docs/cli-flag-coverage.md` regen (#7328): rebase
   locally, normalize (Merge).
-  Once every other pre-merge step (Merge's up-to-date suite too) is done
+  Once every other pre-merge step is done
   and the post-rebase push leaves `git status --porcelain` empty, arm
   `gh pr merge <n> --squash --delete-branch --auto --match-head-commit <sha>`
-  (`<sha>` = the pushed `HEAD`) AT ONCE to land before the next peer merge
-  (#4966); with several PRs queued, prep and arm only the NEXT one, as each
-  merge re-conflicts the rest (#8040). The pin binds only at ARMING: a later push lands on green CI, integ
+  (`<sha>` = the pushed `HEAD`) AT ONCE
+  (#4966). With several PRs queued, each merge re-conflicts the rest (#8040):
+  save ledger rows in the scratchpad for one last PR (a row a test or
+  changelog entry reads stays in its PR), and prep and arm only the NEXT one,
+  `main` test-merged and regenerated (a clean merge stales counts). The pin binds only at ARMING: a later push lands on green CI, integ
   unrun (#5424). Before any push or body edit, while `autoMergeRequest` is
   non-null, disarm in its OWN call:
   `gh api graphql -f query='mutation{disablePullRequestAutoMerge(input:{pullRequestId:"<id>"}){clientMutationId}}'`, `<id>` from `--json id`

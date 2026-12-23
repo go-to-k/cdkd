@@ -8,6 +8,7 @@ import {
   withStackAccessKeys,
   withReplaySegmentStart,
 } from './stack-access-keys.js';
+import { OtherStackMembers } from './other-stack-members.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { withPrintingSecrets } from './resource-secrets-scope.js';
 import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
@@ -652,6 +653,13 @@ async function revertNestedChildScoped(args: {
       importedProducerRegions: producerRegions.regions,
       producerRegionsIncomplete: !producerRegions.complete,
       nestedChildRevert: true,
+      otherStacks: new OtherStackMembers({
+        stateBackend: ctx.stateBackend,
+        logger,
+        stackName: childStackName,
+        region,
+        dropped: [base, supersededHost, { orphans: mintedOrphans }],
+      }),
       maskStackSecretNames: stackSecretNamesMasker(stateResources, undefined),
     };
     const childCtx: NestedStackProviderContext = {

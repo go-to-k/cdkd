@@ -18,7 +18,11 @@ import {
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { markDeleteStarted } from '../delete-started.js';
 import { membersHeldBySurvivors } from '../surviving-holders.js';
-import { stateOrphanRecordRemedy } from '../state-orphan-remedy.js';
+import {
+  recordNamesAnother,
+  SKIPPED_OTHER_COPY_REMEDY,
+  stateOrphanRecordRemedy,
+} from '../state-orphan-remedy.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -310,7 +314,12 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     const certificates = readCertificateArns(properties?.['Certificates']);
     if (typeof listenerArn !== 'string' || listenerArn === '' || certificates === undefined) {
       this.logger.warn(
-        safeMsg`The state record for ListenerCertificate ${logicalId} holds no usable ListenerArn / Certificates, so no certificate was removed from the listener; the record is kept. Remove the certificates by hand (aws elbv2 remove-listener-certificates), then drop the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
+        safeMsg`The state record for ListenerCertificate ${logicalId} holds no usable ListenerArn / Certificates, so no certificate was removed from the listener. ` +
+          safeMsg`${
+            recordNamesAnother(context)
+              ? SKIPPED_OTHER_COPY_REMEDY
+              : safeMsg`The record is kept. Remove the certificates by hand (aws elbv2 remove-listener-certificates), then drop the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
+          }`
       );
       return { outcome: 'skipped', reason: LISTENER_CERTIFICATE_UNADDRESSABLE_SKIP_REASON };
     }

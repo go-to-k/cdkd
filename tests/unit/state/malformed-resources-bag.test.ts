@@ -2541,8 +2541,11 @@ describe('the orphans container guard DOMINATES each reader (go-to-k/cdkd#3379)'
       if (file === 'src/deployment/deploy-engine.ts') return false;
       if (file === 'src/deployment/deploy-engine/state-persist.ts') return false;
       if (file === 'src/deployment/deploy-engine/execute.ts') return false;
+      if (file === 'src/deployment/deploy-engine/create-over-leftover.ts') return false;
       if (file === 'src/deployment/deploy-engine/execute/rollback-after-failure.ts') return false;
       if (file === 'src/state/logical-id-rename.ts') return false;
+      // Asks only whether the container is empty; a malformed one counts as not empty.
+      if (file === 'src/state/empty-consumer-record.ts') return false;
       return /[A-Za-z]*[Ss]tate\??\.orphans\b|orphansCarriedFrom\(|orphansAfterRollback\(/.test(code(file));
     });
     const importFamily = new Set(importSourceFiles());

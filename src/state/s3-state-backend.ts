@@ -70,6 +70,7 @@ import {
   deleteLegacyState,
 } from './s3-state-backend/state-record.js';
 import {
+  listNestedStackNames,
   listStacks,
   listTopLevelPrefixes,
   putRawObject,
@@ -417,6 +418,10 @@ export class S3StateBackend {
     return listStacks.call(this, namePrefix);
   }
 
+  listNestedStackNames(stackName: string, region: string): Promise<string[]> {
+    return listNestedStackNames.call(this, stackName, region);
+  }
+
   listTopLevelPrefixes(): Promise<string[]> {
     return listTopLevelPrefixes.call(this);
   }
@@ -733,9 +738,10 @@ export class S3StateBackend {
   appendRollbackJournalSegment(
     stackName: string,
     region: string,
-    segment: RollbackJournalSegment
+    segment: RollbackJournalSegment,
+    settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean
   ): Promise<void> {
-    return appendRollbackJournalSegment.call(this, stackName, region, segment);
+    return appendRollbackJournalSegment.call(this, stackName, region, segment, settled);
   }
 
   setRollbackJournalFailedOperations(

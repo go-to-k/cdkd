@@ -21,6 +21,7 @@ import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { deleteSkipReason, deleteSkippedMessage } from '../../delete-outcome.js';
 import { reportDeleteGuards } from '../../delete-guard-scope.js';
 import { withCurrentResourceSecrets, withPrintingSecrets } from '../../resource-secrets-scope.js';
+import { throwIfDeadlineExpired } from '../../resource-deadline.js';
 import { withRetry } from '../../retry.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
 import { verifyRestoreSourceIdentity } from '../../restore-source-identity.js';
@@ -103,6 +104,11 @@ export async function replaceDeleteFirstAndRecreate(
     secrets,
     secretNameBagFor(deps.secretsRun(), logicalId),
   ]);
+  const stopIfAsked = (): void => {
+    if (deps.userInterrupted()) throw new InterruptedError('user');
+    throwIfDeadlineExpired();
+  };
+  stopIfAsked();
   // Outside the delete's try, so FINAL_SNAPSHOT_* errors are not rewrapped as a failed delete.
   const finalSnapshotIdentifier = await prepareFinalSnapshotForDelete(
     deps,
@@ -116,6 +122,8 @@ export async function replaceDeleteFirstAndRecreate(
     secrets,
     secretNameBagFor(deps.secretsRun(), logicalId),
   ]);
+  // The final snapshot can take minutes.
+  stopIfAsked();
   let deleteResult: void | ResourceDeleteResult;
   try {
     deleteResult = await withPrintingSecrets(secrets, () =>

@@ -44,12 +44,22 @@ export function resourcesWithoutRedactedSiblingMembers<
   return (out ?? resources) as R;
 }
 
+/** The records a deploy deleted or replaced: `next` has no such physical resource. */
+export function goneRecords(
+  previous: Readonly<Record<string, ResourceState>>,
+  next: Readonly<Record<string, ResourceState>>
+): Record<string, ResourceState> {
+  return Object.fromEntries(
+    Object.entries(previous).filter(([id, old]) => next[id]?.physicalId !== old?.physicalId)
+  );
+}
+
 const DROPPED_LISTS = ['orphans', 'supersededResources'] as const;
-type StateRecords = Pick<StackState, 'resources'> &
-  Partial<Pick<StackState, (typeof DROPPED_LISTS)[number]>>;
+type DroppedRecords = Partial<Pick<StackState, (typeof DROPPED_LISTS)[number]>>;
+type StateRecords = Pick<StackState, 'resources'> & DroppedRecords;
 
 function listed(
-  state: StateRecords,
+  state: DroppedRecords,
   key: (typeof DROPPED_LISTS)[number]
 ): Array<{ logicalId?: string; state?: ResourceState }> {
   const list: unknown = state[key];
@@ -57,7 +67,7 @@ function listed(
 }
 
 /** Redacted records the stack no longer manages, whose AWS side may still be live. */
-export function droppedRedactedSiblings(state: StateRecords): Siblings {
+export function droppedRedactedSiblings(state: DroppedRecords = {}): Siblings {
   return redactedSiblingsAmong(
     DROPPED_LISTS.flatMap((key) =>
       listed(state, key).map((entry, i): [string, unknown] => [

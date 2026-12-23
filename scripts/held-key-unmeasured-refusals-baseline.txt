@@ -1,0 +1,7 @@
+# go-to-k/cdkd#8924: Cloud Control types whose `refuses` verdict in
+# scripts/parent-slot-classification.ts rests on no measurement, because AWS alone cannot supply
+# what one needs; the row says what. Shrink-only: measure a type (create the same key twice through
+# Cloud Control), then delete its line.
+AWS::CodeGuruReviewer::RepositoryAssociation
+AWS::ControlTower::EnabledBaseline
+AWS::GuardDuty::Master

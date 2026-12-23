@@ -46,7 +46,7 @@ import {
 import { deletedOutsideReadDeps } from './deleted-outside-read.js';
 import { noteChildProgress } from '../../prior-attempt-scope.js';
 
-function foreignHolderResolver(
+export function foreignHolderResolver(
   deps: RollbackDeps
 ): (self: {
   stackName: string;
@@ -139,6 +139,7 @@ export async function settleJournalAfterSuccess(
         rollbackOrphans: previousState.orphans,
         retiredNameGenerations: previousState.retiredNameGenerations,
         newerOperations: completedOperations,
+        alreadyDeleted: deps.clearedLeftovers?.() ?? [],
         ...(deployRunId !== undefined && { deployRunId }),
         foreignHolder: foreignHolderFor({
           stackName,
@@ -256,6 +257,18 @@ export async function deleteRollbackJournalBestEffort(
     );
   }
   return false;
+}
+
+/**
+ * An empty segment that says the first deploy was rolled back. Only for a stack that may
+ * have cross-stack reads: without it `consumerHoldsNothing` keeps counting the stack as a consumer.
+ */
+export async function proveRolledBackFirstDeploy(
+  deps: RollbackDeps,
+  stackName: string
+): Promise<void> {
+  if (deps.options.parentStackInfo !== undefined) return;
+  await writeRollbackJournalSegment(deps, stackName, [], [], 'auto-rollback-clean', true);
 }
 
 /** Pop only this attempt's segment: older segments' completed ops are still live. */

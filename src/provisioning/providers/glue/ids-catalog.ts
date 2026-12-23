@@ -1,3 +1,4 @@
+import type { DeleteContext } from '../../region-check.js';
 import {
   compositeIdFormatMessage,
   segmentAfterAnchor,
@@ -20,11 +21,19 @@ export function tableIdDecodeFailure(
   logicalId: string,
   physicalId: string,
   bags: readonly (Record<string, unknown> | undefined)[],
-  options?: { readonly skipping?: boolean; readonly mask?: MaskerFn }
+  options: { readonly mask?: MaskerFn } & (
+    | { readonly skipping?: undefined }
+    | { readonly skipping: true; readonly context: DeleteContext | undefined }
+  )
 ): string {
   // Mask the id RAW, before it joins the sentence.
-  const shownId = options?.mask ? options.mask(physicalId) : physicalId;
-  const head = compositeIdFormatMessage(GLUE_TABLE_ID_FORMAT, logicalId, shownId, options);
+  const shownId = options.mask ? options.mask(physicalId) : physicalId;
+  const head = compositeIdFormatMessage(
+    GLUE_TABLE_ID_FORMAT,
+    logicalId,
+    shownId,
+    options.skipping ? options : undefined
+  );
   const longId = physicalId.indexOf('|') !== physicalId.lastIndexOf('|');
   const anchorless = bags.every((bag) => {
     const databaseName = bag?.['DatabaseName'];

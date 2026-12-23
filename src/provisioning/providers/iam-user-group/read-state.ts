@@ -452,8 +452,7 @@ function userMemberReads(
         names,
         collectGroupsAddedBySiblings(physicalId, context),
         properties,
-        'Groups',
-        true
+        'Groups'
       );
     },
     policies: () =>

@@ -134,12 +134,12 @@ describe('isRedactedRecordedValue / redactedDeleteAddressFields', () => {
 
 describe('redactedDeleteAddressSkip', () => {
   it('returns undefined and warns nothing for an empty list', () => {
-    expect(redactedDeleteAddressSkip({ warn: warnSpy }, 'X', 'Thing', [])).toBeUndefined();
+    expect(redactedDeleteAddressSkip({ warn: warnSpy }, 'X', 'Thing', [], undefined)).toBeUndefined();
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
   it('warns naming the fields but never a value, and returns the fixed skip', () => {
-    const result = redactedDeleteAddressSkip({ warn: warnSpy }, 'MyStage', 'Stage', ['RestApiId']);
+    const result = redactedDeleteAddressSkip({ warn: warnSpy }, 'MyStage', 'Stage', ['RestApiId'], undefined);
     expect(result).toEqual({ outcome: 'skipped', reason: REDACTED_DELETE_ADDRESS_SKIP_REASON });
     const text = warnText();
     expect(text).toContain('Stage MyStage is recorded in state with RestApiId redacted');

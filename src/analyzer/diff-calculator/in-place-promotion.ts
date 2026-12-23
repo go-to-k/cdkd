@@ -1,3 +1,4 @@
+import { visitComputedGetAtts } from '../getatt-attribute-names.js';
 import { subTarget } from '../../utils/sub-target.js';
 import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.generated.js';
 import { takenFnIfArms } from '../../deployment/recreate-target-readers.js';
@@ -142,6 +143,21 @@ export function promoteInPlaceAttributeDependents(
   return added;
 }
 
+/** Stands for a `Fn::GetAtt` whose attribute name the plan does not know: it may read any. */
+export const COMPUTED_READ = '<computed attribute name>';
+
+/** `extractGetAttRefs` plus the computed reads, by the name `nameOf` finds or as `COMPUTED_READ`. */
+export function getAttRefsForPromotion(
+  value: unknown,
+  nameOf?: (name: unknown) => string | undefined
+): Map<string, Set<string>> {
+  const refs = extractGetAttRefs(value);
+  visitComputedGetAtts(value, (ownerId, name) => {
+    refs.set(ownerId, new Set([...(refs.get(ownerId) ?? []), nameOf?.(name) ?? COMPUTED_READ]));
+  });
+  return refs;
+}
+
 function readsMovingAttribute(
   upstreamType: string | undefined,
   attrs: ReadonlySet<string>,
@@ -149,6 +165,9 @@ function readsMovingAttribute(
   valuesOf: (prop: string) => { oldValue: unknown; newValue: unknown } | undefined,
   attributesOf?: () => Readonly<Record<string, unknown>> | undefined
 ): boolean {
+  if (attrs.has(COMPUTED_READ) && (upstreamType !== undefined || changedProps !== undefined)) {
+    return true;
+  }
   if (upstreamType === undefined) {
     return changedProps !== undefined && [...attrs].some((attr) => changedProps.has(attr));
   }

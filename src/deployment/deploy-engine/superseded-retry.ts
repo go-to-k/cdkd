@@ -10,6 +10,7 @@ import { deleteSkippedMessage } from '../delete-outcome.js';
 import { withPrintingSecrets } from '../resource-secrets-scope.js';
 import { createSecretMasker, maskSecretsInText, unionOfSecretBags } from '../secret-redaction.js';
 import { orphanRecordsPrintingBag } from '../secret-name-needles.js';
+import { untrackedOldCopyNote } from '../old-copy-mismatch.js';
 import { withStackRecords } from '../stack-records-scope.js';
 import {
   supersededKeptRemedy,
@@ -153,7 +154,7 @@ export function carriedSupersededRetrier(
         }
         if (outcome.kind === 'notOurs') {
           engine.logger.warn(
-            safeMsg`  ⚠ Old ${logicalId} (${displayPhysicalId(resourceType, physicalId)}) was not deleted: ${outcome.cause}. The replaced resource is gone, and cdkd no longer tracks it in state.`
+            safeMsg`  ⚠ Old ${logicalId} (${displayPhysicalId(resourceType, physicalId)}) was not deleted: ${outcome.cause}. ${untrackedOldCopyNote(resourceType)}`
           );
           return;
         }

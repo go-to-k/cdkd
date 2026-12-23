@@ -334,7 +334,8 @@ export async function deleteDatabase(
     this.logger,
     logicalId,
     resourceType,
-    redactedDeleteAddressFields({ CatalogId: properties?.['CatalogId'] })
+    redactedDeleteAddressFields({ CatalogId: properties?.['CatalogId'] }),
+    context
   );
   if (redactedSkip) return redactedSkip;
   const target = deleteCatalogId(properties);

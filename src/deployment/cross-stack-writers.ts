@@ -1,13 +1,13 @@
-import { isGlobalType } from '../../../deployment/sibling-redacted-baselines.js';
-import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
-import { SIBLING_WRITE_PAIRS } from '../../../provisioning/sibling-owned-members.js';
-import { UNREVIEWED_SIBLING_WRITERS } from '../../../provisioning/unreviewed-sibling-writers.generated.js';
-import { isReadableResourceEntry } from '../../../state/malformed-resources-bag.js';
-import { injectiveKey, producerRecordKey } from '../../../state/record-keys.js';
-import type { S3StateBackend, StackStateRef } from '../../../state/s3-state-backend.js';
-import type { ReadCurrentStateContext } from '../../../types/resource.js';
-import type { ResourceState, StackState } from '../../../types/state.js';
-import { droppedRedactedSiblings } from '../../../deployment/sibling-redacted-baselines.js';
+import { isGlobalType } from './sibling-redacted-baselines.js';
+import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
+import { SIBLING_WRITE_PAIRS } from '../provisioning/sibling-owned-members.js';
+import { UNREVIEWED_SIBLING_WRITERS } from '../provisioning/unreviewed-sibling-writers.generated.js';
+import { isReadableResourceEntry } from '../state/malformed-resources-bag.js';
+import { injectiveKey, producerRecordKey } from '../state/record-keys.js';
+import type { S3StateBackend, StackStateRef } from '../state/s3-state-backend.js';
+import type { ReadCurrentStateContext } from '../types/resource.js';
+import type { ResourceState, StackState } from '../types/state.js';
+import { droppedRedactedSiblings } from './sibling-redacted-baselines.js';
 
 export type WriterRecord = NonNullable<ReadCurrentStateContext['siblings']>[string];
 
@@ -30,8 +30,11 @@ export function unreadableStacksFor(writers: CrossStackWriters, resourceType: st
   ];
 }
 
+export const readableStateHint = (): string =>
+  "Make that state readable ('cdkd state show <stack>' prints why it is not)";
+
 export const unreadableStacksRemedy = (stackName: string): string =>
-  `Make that state readable ('cdkd state show <stack>' prints why it is not), then run ` +
+  `${readableStateHint()}, then run ` +
   `${proseQuoted(cdkdRemedy('cdkd state refresh-observed', stackName))}.`;
 
 export const NO_CROSS_STACK_WRITERS: CrossStackWriters = Object.freeze({

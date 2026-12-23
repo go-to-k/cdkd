@@ -1265,6 +1265,7 @@ describe('ACMCertificateProvider', () => {
       );
 
       expect(del.mock.calls[0]![4]?.maskSecrets).toBe(maskSecrets);
+      expect(del.mock.calls[0]![4]?.supersededCopy).toBe(true);
     });
 
     it('replaces on SubjectAlternativeNames change', async () => {

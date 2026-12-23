@@ -1,5 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-11 (dated in scripts/cfn-verdicts.ts) */
-import { keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
+import { KEPT_CMK_UNLESS_CUSTOM, keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
 import { KEPT_14, RESET_14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13, RESET_13, refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -149,7 +149,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   [
     'AWS::DataSync::LocationAzureBlob',
     {
-      CmkSecretConfig: keptWithReadOnly8874('CmkSecretConfig.SecretArn'),
+      CmkSecretConfig: KEPT_CMK_UNLESS_CUSTOM,
       AzureBlobType: KEPT_13,
       CustomSecretConfig: KEPT_13,
       AgentArns: KEPT_11,
@@ -158,10 +158,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
       Tags: RESET_11,
     },
   ],
-  [
-    'AWS::DataSync::LocationFSxWindows',
-    { CmkSecretConfig: keptWithReadOnly8874('CmkSecretConfig.SecretArn') },
-  ],
+  ['AWS::DataSync::LocationFSxWindows', { CmkSecretConfig: KEPT_CMK_UNLESS_CUSTOM }],
   [
     'AWS::DataSync::LocationHDFS',
     {
@@ -180,7 +177,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   [
     'AWS::DataSync::LocationObjectStorage',
     {
-      CmkSecretConfig: keptWithReadOnly8874('CmkSecretConfig.SecretArn'),
+      CmkSecretConfig: KEPT_CMK_UNLESS_CUSTOM,
       CustomSecretConfig: KEPT_13,
       ServerCertificate: KEPT_13,
       AccessKey: KEPT_11,

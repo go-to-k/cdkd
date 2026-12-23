@@ -6,6 +6,7 @@ import { createdBeforeFailure } from '../../../provisioning/auxiliary-failure.js
 import { deleteSkipReason } from '../../delete-outcome.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure, VERBOSE_POINTER } from '../../../utils/aws-failure-text.js';
+import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { markRedactedCause } from '../../retryable-errors.js';
 import { refusalResourceType, shownLogicalId } from '../messages.js';
@@ -115,6 +116,7 @@ export async function deleteMarkedRecreate(
   );
   let failure: string | undefined;
   let protectionNote = '';
+  let nameTaken = false;
   try {
     const madeDeleteProps = await convertDeleteBag(s.oldType, s.properties, [
       s.secrets,
@@ -129,6 +131,7 @@ export async function deleteMarkedRecreate(
             maskStackSecretNames: replayStackMask(s),
             stackHoldersStillAttached: true,
             deletionPolicy: 'Delete',
+            ...(s.stateResources[s.op.logicalId] !== undefined && { recordNamesAnother: true }),
             maskSecrets: s.mask,
           })
         ),
@@ -139,11 +142,15 @@ export async function deleteMarkedRecreate(
   } catch (deleteError) {
     failure = describeAwsFailure(deleteError).detail;
     protectionNote = protectionRefusalNote(deleteError, madeId);
+    nameTaken = isMarkedNameTaken(deleteError);
   }
   if (failure === undefined) return true;
   s.logger.warn(
     safeMsg`  Rollback: could not delete ${id}, which the failed re-create of ${shown} made before ` +
-      safeMsg`failing (${s.mask(failure)})${protectionNote}; no record holds it — delete it yourself`
+      safeMsg`failing (${s.mask(failure)})${protectionNote}; no record holds it` +
+      (nameTaken
+        ? '. Leave the resource holding that name alone unless it is yours'
+        : ' — delete it yourself')
   );
   return false;
 }

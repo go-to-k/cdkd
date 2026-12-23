@@ -228,7 +228,10 @@ vi.mock('../../../src/local/ecs-network.js', () => ({
   createTaskNetwork: networkStubs.createTaskNetwork,
   destroyTaskNetwork: networkStubs.destroyTaskNetwork,
   buildMetadataEnv: networkStubs.buildMetadataEnv,
-  METADATA_ENDPOINT_IMAGE: 'amazon/amazon-ecs-local-container-endpoints:latest-amd64',
+  resolveMetadataEndpointImage: async () => ({
+    image: 'amazon/amazon-ecs-local-container-endpoints:latest-arm64',
+    platform: 'linux/arm64',
+  }),
   newTaskNetworkName: (prefix = 'cdkd-local') => `${prefix}-task-test`,
   taskSidecarName: (networkName: string) => `${networkName}-metadata`,
 }));
@@ -2444,8 +2447,9 @@ describe('cleanupEcsRun while a docker step is in flight (issue #4495)', () => {
       };
       await runEcsTask(makeTask(), baseOptions({ skipPull }), createEcsRunState());
       expect(dockerRunnerStubs.pullImage).toHaveBeenCalledWith(
-        'amazon/amazon-ecs-local-container-endpoints:latest-amd64',
-        skipPull
+        'amazon/amazon-ecs-local-container-endpoints:latest-arm64',
+        skipPull,
+        'linux/arm64'
       );
       expect(networkStubs.createTaskNetwork).toHaveBeenCalledWith(
         expect.objectContaining({ skipPull: true })

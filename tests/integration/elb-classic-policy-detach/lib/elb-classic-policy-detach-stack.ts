@@ -28,6 +28,7 @@ export class ElbClassicPolicyDetachStack extends cdk.Stack {
         { policyName: 'bogus', policyType: 'NoSuchPolicyType', attributes: [], instancePorts: [] },
       ],
       badadd: [proxy('pp', 'true'), sticky('st'), { ...sticky('st9', '120'), loadBalancerPorts: [] }],
+      badref: [proxy('pp', 'true'), sticky('st'), extra],
       add: [proxy('pp', 'true'), sticky('st'), extra],
       attr: [proxy('pp', 'false'), sticky('st')],
       attrst: [proxy('pp', 'false'), sticky('st', '90')],
@@ -47,7 +48,7 @@ export class ElbClassicPolicyDetachStack extends cdk.Stack {
           instancePort: '80',
           protocol: 'HTTP',
           // A policy no entry names: the handler fails attaching it, after it created the policies.
-          ...(phase === 'badadd' ? { policyNames: ['nopolicy'] } : {}),
+          ...(phase === 'badadd' || phase === 'badref' ? { policyNames: ['nopolicy'] } : {}),
         },
         ...(phase === 'listen' || phase === 'ckadd' || phase === 'tcpcheck'
           ? [{ loadBalancerPort: '81', instancePort: '81', protocol: 'HTTP' }]
@@ -90,6 +91,8 @@ export class ElbClassicPolicyDetachStack extends cdk.Stack {
     const phases: Record<string, Shape> = {
       h1: { policies: [ssl('ssl', TLS12), sticky('stl', '60')], l80: ['stl'], l443: ['ssl'] },
       hbad: { policies: [ssl('ssl', TLS11), sticky('stl', '90'), bogus], l80: ['stl'], l443: ['ssl'] },
+      hoob: { policies: [ssl('ssl', TLS12), sticky('stl', '60')], l80: ['oobck'], l443: ['oobssl'] },
+      hoobbad: { policies: [ssl('ssl', TLS12), sticky('stl', '60'), bogus], l80: ['oobck'], l443: ['oobssl'] },
       hssl: { policies: [ssl('ssl', TLS11), sticky('stl', '60')], l80: ['stl'], l443: ['ssl'] },
       hst: { policies: [ssl('ssl', TLS11), sticky('stl', '90')], l80: ['stl'], l443: ['ssl'] },
       hrename: { policies: [ssl('ssl2', TLS11), sticky('stl2', '90')], l80: ['stl2'], l443: ['ssl2'] },

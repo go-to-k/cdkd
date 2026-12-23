@@ -149,6 +149,7 @@ export async function deleteDataSource(
     this.logger.warn(
       compositeIdFormatMessage(APPSYNC_DATASOURCE_ID_FORMAT, logicalId, physicalId, {
         skipping: true,
+        context,
       })
     );
     return compositeIdSkipResult();
@@ -284,6 +285,7 @@ export async function deleteResolver(
     this.logger.warn(
       compositeIdFormatMessage(APPSYNC_RESOLVER_ID_FORMAT, logicalId, physicalId, {
         skipping: true,
+        context,
       })
     );
     return compositeIdSkipResult();

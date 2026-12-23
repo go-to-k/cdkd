@@ -232,10 +232,9 @@ export class RdsAuroraStack extends cdk.Stack {
       // BacktrackWindow and LocalWriteForwarding are aurora-mysql only, so not declared in the
       // Engine-swap phase. Disabling proves Modify ran.
       clusterScalabilityType: 'standard',
-      // ModifyDBCluster has no AvailabilityZones member, so dropping it in phase 2 must leave the
-      // cluster in place.
+      // Kept in phase 2: CloudFormation replaces a DB cluster whose AvailabilityZones is removed.
       engineMode: 'provisioned',
-      ...(isUpdate ? {} : { availabilityZones: vpc.availabilityZones }),
+      availabilityZones: vpc.availabilityZones,
       ...(isUpdate
         ? {}
         : {
@@ -296,7 +295,8 @@ export class RdsAuroraStack extends cdk.Stack {
     });
     const upgradeCluster = new rds.CfnDBCluster(this, 'UpgradeCluster', {
       engine: 'aurora-postgresql',
-      engineVersion: isUpdate ? '17.9' : '16.13',
+      // RDS rolls back 16.13 -> 17.9 itself: pg_upgrade fails on `pg_attver`, under CloudFormation too.
+      engineVersion: isUpdate ? '17.12' : '16.13',
       dbClusterParameterGroupName: isUpdate
         ? 'default.aurora-postgresql17'
         : 'default.aurora-postgresql16',

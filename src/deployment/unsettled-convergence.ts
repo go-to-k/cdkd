@@ -19,6 +19,10 @@ import {
 } from '../state/unsettled-properties.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { withGuardReadRetry } from './guard-read-retry.js';
+import {
+  withoutKeptHeldBefore,
+  withStickinessReadUnderPolicies,
+} from '../provisioning/cloud-control/elb-classic-held-before.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
 import { deadlineSleep } from './resource-deadline.js';
 
@@ -138,11 +142,27 @@ export async function settleUnsettledPrevious(
     if (substituted.size === 0) return previous;
     throw refusal(args, substituted, 'the resource could not be read to converge it');
   }
-  const out = { ...previous };
+  let out = { ...previous };
   for (const name of substituted) {
     if (Object.hasOwn(live, name) && live[name] !== undefined) out[name] = live[name];
     else delete out[name];
   }
+  // A policy the record or the template defines is cdkd's, whatever an older read held.
+  out = withoutKeptHeldBefore(
+    args.resourceType,
+    out,
+    args.attemptedItems,
+    [previous, ...(args.desired !== undefined ? [args.desired] : [])],
+    substituted
+  );
+  out = withStickinessReadUnderPolicies(
+    args.resourceType,
+    out,
+    live,
+    args.attemptedItems,
+    args.desired,
+    substituted
+  );
   if (mergeNeedsLive) {
     const withAttempted = withAttemptedTags(
       out['Tags'],
@@ -420,9 +440,13 @@ async function keptAfterUpdate(
               ),
             args.logicalId
           );
-    const live = await readLive(args, names);
-    if (live === undefined) return [...moving].sort();
-    if (live === 'unreadable') return [...names].sort();
+    const read = await readLive(args, names);
+    if (read === undefined) return [...moving].sort();
+    if (read === 'unreadable') return [...names].sort();
+    const live = withoutKeptHeldBefore(args.resourceType, read, args.attemptedItems, [
+      desired,
+      args.recordedProperties,
+    ]);
     const cmp = await sentValueComparator(provider, args.resourceType);
     const { ignorePaths, unorderedPaths, canonical } = cmp;
     const sentDesired = sentFold(provider, args.resourceType, desired);

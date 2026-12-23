@@ -55,6 +55,9 @@ export async function journaledOrphanKeepReason(
       finish: 'it now belongs to that stack: leave it to that stack',
     };
   }
+  if (holding?.kind === 'unreadable' && holding.byAlias === true) {
+    return { keep: `${holding.what}, so whether another stack holds it is unknown` };
+  }
   if (holding?.kind === 'unreadable') {
     return {
       retry: `${holding.what} leaves open whether another stack holds it now; once that record can be read (re-deploy or inspect it with ${proseQuoted(cdkdRemedy('cdkd state show'), '`')}, or retry when the bucket is reachable), re-run`,

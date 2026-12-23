@@ -44,7 +44,7 @@ export function deploy(
   this.outputsRun = new OutputsRunState();
   this.provenanceBaseline = undefined;
   this.provenanceCapture = this.freshProvenanceCapture();
-  this.observedCapture = this.freshObservedCapture();
+  this.observedCapture = this.freshObservedCapture(stackName);
   this.rebaseline({});
   this.runProducerRegionEvidence = undefined;
   this.runStackIdTail = undefined;

@@ -101,6 +101,8 @@ describe('check-observed-properties-redaction (go-to-k/cdkd#6765)', () => {
       'src/provisioning/readback-key-aliases.ts#withSnapshotUnderDeclaredKeys',
       'src/deployment/deploy-engine/observed-capture.ts#drainObservedCaptures',
       'src/deployment/deploy-engine/observed-capture-expected.ts#installExpectedBaseline',
+      'src/deployment/unsent-baseline.ts#keepUnsent',
+      'src/deployment/rollback-executor/replay-observed-refresh.ts#withRefreshedObservedBaseline',
       'src/cli/commands/scrub/twin-references.ts#withObservedTwinsPositioned',
     ]);
     // go-to-k/cdkd#8690: the drift load's Method rename is saved only by

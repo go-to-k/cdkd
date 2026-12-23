@@ -4,6 +4,7 @@ import { getCurrentSkipPrefix } from '../../../provisioning/resource-name.js';
 import { getCdkdVersion } from '../../../state/deployment-events-store.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
+import { isSettledWithOrphan } from '../../rollback-executor/journaled-orphans.js';
 import type { CompletedOperation, FailedOperation } from '../../rollback-executor.js';
 import { maskOutputsByPosition } from '../noecho.js';
 import type { RollbackDeps } from './deps.js';
@@ -31,7 +32,9 @@ export async function writeRollbackJournalSegment(
     'previousOutputs' | 'previousCrossStackReads' | 'previousDependencies' | 'templateDependencies'
   >
 ): Promise<boolean> {
-  if (!nestedPending && completedOperations.length === 0 && failedOperations.length === 0) {
+  // An empty clean segment is written for a first deploy only: see `proveRolledBackFirstDeploy`.
+  const proof = reason === 'auto-rollback-clean' && initialDeploy;
+  if (!nestedPending && !proof && completedOperations.length + failedOperations.length === 0) {
     return false;
   }
   noteChildProgress(stackName, 'written');
@@ -70,8 +73,18 @@ export async function writeRollbackJournalSegment(
         templateDependencies: nestedPending.templateDependencies,
       }),
     };
+    const cleared = deps.clearedLeftovers?.() ?? [];
+    const append =
+      cleared.length === 0
+        ? deps.stateBackend.appendRollbackJournalSegment(stackName, deps.stackRegion, segment)
+        : deps.stateBackend.appendRollbackJournalSegment(
+            stackName,
+            deps.stackRegion,
+            segment,
+            (op, of) => isSettledWithOrphan(cleared, of, op)
+          );
     await trackJournalWrite(
-      deps.stateBackend.appendRollbackJournalSegment(stackName, deps.stackRegion, segment),
+      append,
       deps.options.parentStackInfo === undefined ? stackName : undefined
     );
     deps.logger.debug(safeMsg`Rollback journal segment written (${reason})`);

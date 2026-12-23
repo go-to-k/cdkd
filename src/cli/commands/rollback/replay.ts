@@ -54,6 +54,7 @@ import {
 import { resolveSkipPrefix } from '../../config-loader.js';
 import { startRunRecorder } from '../deployment-events-run.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
+import { OtherStackMembers } from '../../../deployment/other-stack-members.js';
 import {
   completedReplayEntries,
   journaledOrphanPrintingBag,
@@ -450,6 +451,13 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       skipFinalSnapshot: options.skipFinalSnapshot === true,
       ...(options.removeProtection === true && { removeProtection: true }),
       removeProtectionCommand: 'rollback',
+      otherStacks: new OtherStackMembers({
+        stateBackend: setup.stateBackend,
+        logger: logger.child('rollback'),
+        stackName,
+        region,
+        dropped: [baseState, supersededHost, { orphans: mintedOrphans }],
+      }),
       foreignHolder: makeForeignHolderScan(setup.stateBackend)({ stackName, region }),
       importedProducerRegions: producerRegionsFromState(baseState),
       // `~` marks a nested child (whatever `parentStack` says); rolled back alone it lacks the
@@ -773,7 +781,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         oldestInitialDeploy &&
         Object.keys(stateResources).length === 0 &&
         survivingOrphans.length === 0 &&
-        ![baseState, supersededHost].some(holdsSupersededResources)
+        ![baseState, supersededHost].some(holdsSupersededResources),
+      baseState
     );
 
     if (declinedRewrite) {

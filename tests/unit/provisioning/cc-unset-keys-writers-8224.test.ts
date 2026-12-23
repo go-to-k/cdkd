@@ -53,6 +53,7 @@ const LEAVES: Readonly<Record<string, string>> = {
   'src/provisioning/readback-key-aliases.ts': 'respells a key of an earlier record, never saved',
   'src/deployment/deploy-engine/observed-capture-expected.ts':
     "the deploy-start refresh's install, called from the drain, which stamps the list right after it (go-to-k/cdkd#8661)",
+  'src/deployment/unsent-baseline.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#8969)',
   'src/deployment/rollback-executor/revision-readers.ts':
     'restores an older revision whole, its own list with it',
   'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts':

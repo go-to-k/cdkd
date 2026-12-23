@@ -50,6 +50,8 @@ const NONE = { AvailabilityZones: ['us-east-1a'], Listeners: LISTENERS };
 
 /** Every call in order, Cloud Control's and Elastic Load Balancing's alike. */
 let order: string[];
+/** Extra properties Cloud Control's read of the load balancer reports. */
+let readExtra: Record<string, unknown>;
 
 function serve(): void {
   mockCcSend.mockImplementation(async (command: { constructor: { name: string } }) => {
@@ -57,7 +59,7 @@ function serve(): void {
     if (name !== 'GetResourceRequestStatusCommand') order.push(`cc:${name}`);
     switch (name) {
       case 'GetResourceCommand':
-        return { ResourceDescription: { Properties: JSON.stringify({ ...NONE, LoadBalancerName: LB }) } };
+        return { ResourceDescription: { Properties: JSON.stringify({ ...NONE, ...readExtra, LoadBalancerName: LB }) } };
       case 'UpdateResourceCommand':
         return { ProgressEvent: { RequestToken: 'upd', OperationStatus: 'IN_PROGRESS' } };
       case 'GetResourceRequestStatusCommand':
@@ -107,6 +109,7 @@ const provider = (): CloudControlProvider => {
 describe('CloudControlProvider.update on a Classic ELB (go-to-k/cdkd#8080)', () => {
   beforeEach(() => {
     order = [];
+    readExtra = {};
     mockCcSend.mockReset();
     mockCfnSend.mockReset();
     clearCreateOnlyPropertiesCache();
@@ -147,5 +150,41 @@ describe('CloudControlProvider.update on a Classic ELB (go-to-k/cdkd#8080)', () 
     await provider().update('Lb', LB, T, { ...V1, CrossZone: true }, V1);
     expect(order.filter((c) => c.startsWith('elb:'))).toEqual([]);
     expect(order).toContain('cc:UpdateResourceCommand');
+  });
+
+  it('a forward update records the policies the load balancer held that its record does not own (go-to-k/cdkd#8921)', async () => {
+    const oob = { PolicyName: 'oob', PolicyType: 'ProxyProtocolPolicyType', Attributes: [] };
+    readExtra = { Policies: [PP, oob] };
+    const markAttempted = vi.fn();
+    await provider().update('Lb', LB, T, { ...V1, CrossZone: true }, V1, { markAttempted });
+    expect(markAttempted).toHaveBeenCalledWith('Policies.heldBefore', ['oob']);
+    markAttempted.mockClear();
+    await provider().update('Lb', LB, T, { ...V1, CrossZone: true }, V1, {
+      markAttempted,
+      replayingState: true,
+    });
+    expect(markAttempted).not.toHaveBeenCalledWith('Policies.heldBefore', expect.anything());
+  });
+
+  it('a forward update records the stickiness policies it sends under Policies (go-to-k/cdkd#8972)', async () => {
+    const st9 = {
+      PolicyName: 'st9',
+      PolicyType: 'LBCookieStickinessPolicyType',
+      Attributes: [{ Name: 'CookieExpirationPeriod', Value: '120' }],
+    };
+    readExtra = { Policies: [PP] };
+    const markAttempted = vi.fn();
+    await provider().update('Lb', LB, T, { ...V1, Policies: [PP, st9] }, V1, { markAttempted });
+    expect(markAttempted).toHaveBeenCalledWith('Policies.stickinessSent', ['st9|CookieExpirationPeriod=120']);
+  });
+
+  it('carries an earlier sent stickiness policy the read still shows (go-to-k/cdkd#8972)', async () => {
+    readExtra = { Policies: [PP], LBCookieStickinessPolicy: [{ PolicyName: 'st9', CookieExpirationPeriod: '120' }] };
+    const markAttempted = vi.fn();
+    await provider().update('Lb', LB, T, { ...V1, CrossZone: true }, V1, {
+      markAttempted,
+      unsettledItems: new Map([['Policies.stickinessSent', new Set(['st9|CookieExpirationPeriod=120'])]]),
+    });
+    expect(markAttempted).toHaveBeenCalledWith('Policies.stickinessSent', ['st9|CookieExpirationPeriod=120']);
   });
 });

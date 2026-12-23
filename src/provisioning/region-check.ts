@@ -89,6 +89,9 @@ export interface DeleteContext extends SecretMaskingContext {
    */
   supersededCopy?: boolean | undefined;
 
+  /** The record under this logical id names another, live resource: never advise dropping it. */
+  recordNamesAnother?: boolean | undefined;
+
   /**
    * Set only where the stack's own holders move to a replacement or belong to the rolled-back run.
    * Absent (refuse holders) is safe.

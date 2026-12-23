@@ -5,7 +5,10 @@ import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
 import { reportHeading, reportResource } from './report.js';
-import { isWritableParentType, unreadableStacksFor } from './cross-stack-writers.js';
+import {
+  isWritableParentType,
+  unreadableStacksFor,
+} from '../../../deployment/cross-stack-writers.js';
 import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,
@@ -19,11 +22,23 @@ function holdsRedaction(value: unknown): boolean {
   return holdsMaskLeaf(value) || valueMentionsDynamicReference(value);
 }
 
-function namesValue(value: unknown, needle: string): boolean {
-  if (typeof value === 'string') return value.includes(needle);
-  if (Array.isArray(value)) return value.some((v) => namesValue(v, needle));
+/** IAM compares names and ARNs ignoring case; every other type compares them as written. */
+function namesRecord(
+  properties: unknown,
+  ids: readonly string[],
+  resourceType: string | undefined
+): boolean {
+  if (resourceType?.startsWith('AWS::IAM::') !== true) {
+    return ids.some((id) => namesValue(properties, id));
+  }
+  return ids.some((id) => namesValue(properties, id.toLowerCase(), true));
+}
+
+function namesValue(value: unknown, needle: string, foldCase = false): boolean {
+  if (typeof value === 'string') return (foldCase ? value.toLowerCase() : value).includes(needle);
+  if (Array.isArray(value)) return value.some((v) => namesValue(v, needle, foldCase));
   if (typeof value === 'object' && value !== null) {
-    return Object.values(value).some((v) => namesValue(v, needle));
+    return Object.values(value).some((v) => namesValue(v, needle, foldCase));
   }
   return false;
 }
@@ -80,7 +95,9 @@ export function otherStackTypesNaming(
   if (ids.length === 0) return new Set();
   return new Set(
     Object.values(report.crossStackWriters?.siblings ?? {})
-      .filter((r) => holdsRedaction(r.properties) || ids.some((id) => namesValue(r.properties, id)))
+      .filter(
+        (r) => holdsRedaction(r.properties) || namesRecord(r.properties, ids, record?.resourceType)
+      )
       .map((r) => r.resourceType)
   );
 }
@@ -96,7 +113,8 @@ export function unreadableWriterRevertRefusal(
     `the state of ${unreadable.length} other stack(s) could not be read, ` +
     'and a resource there may manage a member of this resource. ' +
     'Re-run when every stack can be read (any cdkd write to a legacy record with no region ' +
-    'migrates it), or use --accept to keep the live value.'
+    'migrates it), or use --accept to keep the live value: it records everything but a member that ' +
+    'may be a secret of such a stack.'
   );
 }
 
@@ -187,7 +205,7 @@ export function customWriterRevertRefusal(
       ? Object.values(report.crossStackWriters?.siblings ?? {}).find(
           (r) =>
             isWriterType(r.resourceType) &&
-            (holdsRedaction(r.properties) || ids.some((id) => namesValue(r.properties, id)))
+            (holdsRedaction(r.properties) || namesRecord(r.properties, ids, record?.resourceType))
         )
       : undefined;
   if (writer === undefined && crossWriter === undefined) return undefined;

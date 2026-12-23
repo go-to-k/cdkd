@@ -19,7 +19,11 @@ import {
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { markDeleteStarted } from '../delete-started.js';
 import { membersHeldBySurvivors } from '../surviving-holders.js';
-import { stateOrphanRecordRemedy } from '../state-orphan-remedy.js';
+import {
+  recordNamesAnother,
+  SKIPPED_OTHER_COPY_REMEDY,
+  stateOrphanRecordRemedy,
+} from '../state-orphan-remedy.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
@@ -343,7 +347,12 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
     const routeTableIds = readRouteTableIds(properties?.['RouteTableIds']);
     if (typeof gatewayId !== 'string' || gatewayId === '' || routeTableIds === undefined) {
       this.logger.warn(
-        safeMsg`The state record for VPNGatewayRoutePropagation ${logicalId} holds no usable VpnGatewayId / RouteTableIds, so no route propagation was disabled; the record is kept. Disable it by hand (aws ec2 disable-vgw-route-propagation), then drop the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
+        safeMsg`The state record for VPNGatewayRoutePropagation ${logicalId} holds no usable VpnGatewayId / RouteTableIds, so no route propagation was disabled. ` +
+          safeMsg`${
+            recordNamesAnother(context)
+              ? SKIPPED_OTHER_COPY_REMEDY
+              : safeMsg`The record is kept. Disable it by hand (aws ec2 disable-vgw-route-propagation), then drop the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
+          }`
       );
       return { outcome: 'skipped', reason: VGW_ROUTE_PROPAGATION_UNADDRESSABLE_SKIP_REASON };
     }

@@ -2,7 +2,6 @@
  * A sibling record whose value is redacted cannot be matched to the member it wrote, so a live
  * member that may be its own is never compared, printed, reverted or stored as the parent's.
  */
-import { hasOwnKey } from '../../utils/own-keys.js';
 import { scalarText } from '../comparable-scalars.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import {
@@ -17,9 +16,11 @@ import {
   SIBLING_OWNED_ROWS,
   analyzerName,
   bareZoneId,
-  canonicalJson,
   ecsClusterNameOf,
+  getAt,
   isPlainRecord,
+  textOf,
+  withAt,
 } from './rows.js';
 
 export interface RedactedSiblingRecord {
@@ -27,7 +28,7 @@ export interface RedactedSiblingRecord {
   physicalId?: string | undefined;
   properties?: Record<string, unknown> | undefined;
   attributes?: Readonly<Record<string, unknown>> | undefined;
-  /** Not a record any more, so a member the parent now declares is the parent's. */
+  /** An earlier copy of a record that is still there, so a member the parent declares is its own. */
   past?: true;
 }
 
@@ -62,6 +63,8 @@ export interface RedactedSiblingSpec {
   emptyMeansAbsent?: boolean;
   /** A whole key the parent may declare too, told apart by statement id. */
   statementId?: string;
+  /** Properties of the parent that make AWS choose the value itself. */
+  chosenByAws?: readonly string[];
 }
 
 type RowKey = `${string}|${string}|${string}`;
@@ -182,6 +185,7 @@ export const REDACTED_SIBLING_SPECS: readonly RedactedSiblingSpec[] = [
     parent: 'AWS::EC2::Subnet',
     key: 'Ipv6CidrBlock',
     parentFields: ['SubnetId'],
+    chosenByAws: ['Ipv6IpamPoolId', 'Ipv6NetmaskLength'],
   },
   {
     child: 'AWS::EC2::VPCEncryptionControl',
@@ -232,31 +236,6 @@ const isSg = (spec: RedactedSiblingSpec): boolean => spec.parent === SG_PARENT;
 const directionOf = (spec: RedactedSiblingSpec): 'ingress' | 'egress' =>
   (spec.key as SgKey) === 'SecurityGroupIngress' ? 'ingress' : 'egress';
 
-export function getAt(bag: unknown, path: readonly string[]): unknown {
-  let node: unknown = bag;
-  for (const segment of path) {
-    if (!isPlainRecord(node) || !hasOwnKey(node, segment)) return undefined;
-    node = node[segment];
-  }
-  return node;
-}
-
-function withAt(bag: Bag, path: readonly string[], value: unknown): Bag {
-  const [head, ...rest] = path;
-  if (head === undefined) return bag;
-  if (rest.length > 0) {
-    const child = bag[head];
-    if (isPlainRecord(child)) return { ...bag, [head]: withAt(child, rest, value) };
-    if (value === undefined) return bag;
-    if (child !== undefined)
-      throw new Error(`${head} is not an object, so its members cannot be kept`);
-    return { ...bag, [head]: withAt({}, rest, value) };
-  }
-  if (value !== undefined) return { ...bag, [head]: value };
-  const { [head]: _removed, ...kept } = bag;
-  return kept;
-}
-
 const foldedText = (value: unknown, fold: true | undefined): unknown => {
   const text = scalarText(value);
   return fold && typeof text === 'string' ? text.toLowerCase() : text;
@@ -296,6 +275,13 @@ export function namesParent(
   return readable.length === refs.length ? false : undefined;
 }
 
+export const identityKeys = (spec: RedactedSiblingSpec): ReadonlySet<string> =>
+  new Set(
+    isSg(spec)
+      ? ['IpProtocol', 'FromPort', 'ToPort', ...SG_PEER_KEYS[directionOf(spec)]]
+      : (spec.fields ?? []).map((f) => f.name)
+  );
+
 function secretFieldsOf(
   spec: RedactedSiblingSpec,
   properties: Bag,
@@ -308,9 +294,7 @@ function secretFieldsOf(
       )
       .map((f) => f.name);
   }
-  const out = ['IpProtocol', 'FromPort', 'ToPort', ...SG_PEER_KEYS[directionOf(spec)]].filter(
-    (key) => isRedactedRecordedValue(properties[key])
-  );
+  const out = [...identityKeys(spec)].filter((key) => isRedactedRecordedValue(properties[key]));
   // AWS reports the named group by id.
   return out.includes('SourceSecurityGroupName') ? [...out, 'SourceSecurityGroupId'] : out;
 }
@@ -498,12 +482,55 @@ function answerFor(
   }));
   if (matches.every((m) => m.match === 'no')) return 'other';
   const own = declaredMatches(claimed, properties, bag);
+  const matched = (match: Match): Claim[] => claims.filter((_c, i) => matches[i]!.match === match);
+  const possible = matched('maybe').filter((c) => c.record.past !== true);
+  if (own.includes('yes')) {
+    if (!showsOnlyDeclared(claimed, properties, bag, possible, true)) return 'shared';
+    if (showsOnlyDeclared(claimed, properties, bag, matched('yes'))) return 'parent';
+  }
   // A certain match with the sibling too means its secret sits elsewhere in this very member.
   const siblingCertain = matches.some(
     (m) => m.match === 'yes' && m.claim.secretInMember && m.claim.record.past !== true
   );
   if (own.includes('yes') && !siblingCertain) return 'parent';
   return own.length > 0 ? 'shared' : 'sibling';
+}
+
+const declaredEntries = (claimed: ClaimedKey, properties: Bag | undefined): unknown[] => {
+  const own = getAt(properties, claimed.path);
+  return Array.isArray(own) ? own : [];
+};
+
+/** The member holds what the parent declares wherever a certain, or only `possible`, sibling hides it. */
+function showsOnlyDeclared(
+  claimed: ClaimedKey,
+  properties: Bag | undefined,
+  member: Bag,
+  siblings: readonly Claim[],
+  possible = false
+): boolean {
+  const { spec } = claimed;
+  const identity = identityKeys(spec);
+  const naming = PARENT_FIELDS.get(spec.child)!;
+  return declaredEntries(claimed, properties).some((entry) => {
+    const declared = memberBag(spec, entry);
+    if (declared === undefined || matchMember(spec, declared, undefined, member) !== 'yes') {
+      return false;
+    }
+    const same = (key: string): boolean =>
+      textOf(member[key] ?? '', key === 'PolicyDocument') ===
+      textOf(declared[key] ?? '', key === 'PolicyDocument');
+    if (Object.keys({ ...member, ...declared }).every(same)) return true;
+    return siblings.every((c) =>
+      Object.entries(c.properties)
+        .filter(([key, value]) => !naming.has(key) && isRedactedRecordedValue(value))
+        .every(([key]) =>
+          possible
+            ? identity.has(key) || same(key)
+            : (key in member || key in declared || key === 'Description') && same(key)
+        )
+    );
+  });
 }
 
 const mayBeSiblings = (answer: Answer): boolean => answer === 'sibling' || answer === 'shared';
@@ -537,8 +564,12 @@ export function statementsOf(value: unknown): { policy: Bag; statements: unknown
       return undefined;
     }
   }
-  if (!isPlainRecord(policy) || !Array.isArray(policy['Statement'])) return undefined;
-  return { policy, statements: policy['Statement'] };
+  if (!isPlainRecord(policy)) return undefined;
+  const statement = policy['Statement'];
+  // A policy may hold its only statement without a list.
+  const statements = isPlainRecord(statement) ? [statement] : statement;
+  if (!Array.isArray(statements)) return undefined;
+  return { policy: { ...policy, Statement: statements }, statements };
 }
 
 /** A key the sibling owns whole: what of `value` is certainly not the sibling's. */
@@ -549,8 +580,13 @@ function splitWhole(
 ): { kept: unknown; siblings: unknown[] } {
   const declared = getAt(properties, path);
   if (value === undefined || declared === undefined) return { kept: undefined, siblings: [] };
-  const text = canonicalJson(declared);
-  if (text !== undefined && text === canonicalJson(value)) return { kept: value, siblings: [] };
+  const isDocument = spec.statementId !== undefined;
+  if (
+    !isRedactedRecordedValue(declared) &&
+    textOf(declared, isDocument) === textOf(value, isDocument)
+  ) {
+    return { kept: value, siblings: [] };
+  }
   const ids = claims.map((c) => (spec.statementId ? c.properties[spec.statementId] : undefined));
   const split = statementsOf(value);
   if (
@@ -560,13 +596,25 @@ function splitWhole(
   ) {
     return { kept: undefined, siblings: [] };
   }
-  const isSibling = (s: unknown): boolean => ids.includes((s as Bag)['Sid']);
-  if (!split.statements.some(isSibling)) return { kept: value, siblings: [] };
-  const kept = { ...split.policy, Statement: split.statements.filter((s) => !isSibling(s)) };
-  return {
-    kept: typeof value === 'string' ? JSON.stringify(kept) : kept,
-    siblings: split.statements.filter(isSibling),
-  };
+  const own = new Set((statementsOf(declared)?.statements ?? []).map((s) => textOf(s)));
+  const isSibling = (s: unknown): boolean => ids.includes(sidOf(s)) && !own.has(textOf(s));
+  const siblings = split.statements.filter(isSibling);
+  if (siblings.length === 0) return { kept: value, siblings };
+  return { kept: withStatements(value, (s) => !isSibling(s)), siblings };
+}
+
+export const sidOf = (statement: unknown): unknown => (statement as Bag | null)?.['Sid'];
+
+/** A policy with only the statements `keep` takes and `added`, as text where it was text. */
+export function withStatements(
+  value: unknown,
+  keep: (statement: unknown) => boolean,
+  added: readonly unknown[] = []
+): unknown {
+  const split = statementsOf(value);
+  if (split === undefined) return value;
+  const policy = { ...split.policy, Statement: [...split.statements.filter(keep), ...added] };
+  return typeof value === 'string' ? JSON.stringify(policy) : policy;
 }
 
 function withMembers(
@@ -613,7 +661,9 @@ export function withoutRedactedSiblingMembers(
       ? storable(claimed, properties, read.previous)
       : (m: unknown): boolean => !mayBeSiblings(answerFor(claimed, properties, m));
     const kept = value.filter((m) => keep(m) || showsNoSecret(claimed, m));
-    if (kept.length !== value.length) out = withMembers(out, claimed, properties, kept);
+    if (kept.length !== value.length) {
+      out = withMembers(out, claimed, properties, kept);
+    }
   }
   return out;
 }
@@ -691,6 +741,9 @@ export function stripRedactedSiblingMembers(
     if (spec.fields === undefined) {
       const l = splitWhole(claimed, properties, live);
       const r = splitWhole(claimed, properties, recorded);
+      // A statement AWS holds with another value under the same id is no longer the recorded one.
+      const taken = l.siblings.map(sidOf);
+      if (taken.length > 0) r.kept = withStatements(r.kept, (s) => !taken.includes(sidOf(s)));
       const undecided =
         (live !== undefined && l.kept === undefined) ||
         (recorded !== undefined && r.kept === undefined);
@@ -734,7 +787,11 @@ export function stripRedactedSiblingMembers(
       reported.push(spec.key);
     }
     if (!Array.isArray(recorded)) continue;
+    const leftIds = idsIn(left);
+    leftIds.delete(undefined);
     const keptRecorded = (recorded as unknown[]).filter((m) => {
+      // One name or rule is one object in AWS, so the live one left out is this one too.
+      if (leftIds.has(identityOf(spec, m))) return false;
       const answer = settled(m);
       if (answer === 'parent' || isLive(m)) return true;
       if (answer !== 'other') return false;
@@ -748,7 +805,10 @@ export function stripRedactedSiblingMembers(
   return { ...out, hidden, held, reported };
 }
 
-/** A revert that rewrites a list sends back each live member that may be a redacted sibling's. */
+/**
+ * A revert that rewrites a list sends back each live member that may be a redacted sibling's, in
+ * place of a recorded one with the same identity.
+ */
 export function redactedSiblingRevertDesired(
   resourceType: string,
   physicalId: string | undefined,
@@ -773,9 +833,19 @@ export function redactedSiblingRevertDesired(
     const list = getAt(out, path) ?? [];
     if (!Array.isArray(list))
       throw new Error(`${key} is not a list, so its members cannot be kept`);
-    const present = new Set(list.map((m) => JSON.stringify(m)));
+    const spec = SPECS_BY_PARENT.get(resourceType)?.find((s) => s.key === key);
+    const idOf = (m: unknown): unknown => (spec === undefined ? sidOf(m) : identityOf(spec, m));
+    const heldIds = new Set(members.map(idOf));
+    heldIds.delete(undefined);
+    const texts = new Set(members.map((m) => JSON.stringify(m)));
+    const others = (list as unknown[]).filter(
+      (m) => texts.has(JSON.stringify(m)) || !heldIds.has(idOf(m))
+    );
+    const present = new Set(others.map((m) => JSON.stringify(m)));
     const missing = members.filter((m) => !present.has(JSON.stringify(m)));
-    if (missing.length > 0) out = withAt(out, path, [...(list as unknown[]), ...missing]);
+    if (missing.length > 0 || others.length < list.length) {
+      out = withAt(out, path, [...others, ...missing]);
+    }
   }
   return out;
 }

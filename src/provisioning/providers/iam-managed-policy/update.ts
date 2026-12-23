@@ -180,6 +180,7 @@ export async function update(
         {
           maskSecrets: log.mask,
           detachUndeclaredPrincipals: true,
+          supersededCopy: true,
           ...(context?.recordedAttributes && { recordedAttributes: context.recordedAttributes }),
         }
       );

@@ -7,6 +7,7 @@ export class SsmDocumentReplaceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const marker = process.env.CDKD_TEST_UPDATE === 'true' ? 'v2' : 'v1';
+    const kept = process.env.CDKD_TEST_VERSION_REMOVAL === 'true';
     const content = (label: string) => ({
       schemaVersion: '2.2',
       description: `cdkd integ ${label} document`,
@@ -32,6 +33,8 @@ export class SsmDocumentReplaceStack extends cdk.Stack {
       name: `${this.stackName}-named`,
       updateMethod: 'NewVersion',
       content: content('named'),
+      versionName: kept ? undefined : `release-${marker}`,
+      targetType: kept ? undefined : '/AWS::SSM::ManagedInstance',
       tags,
     });
 

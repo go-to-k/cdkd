@@ -405,8 +405,10 @@ describe.each(SITES)('$name: the failed pre-flip readback line is masked (#5180)
     const readFailure = new Error(`Rate exceeded reading ${secret}`);
     readFailure.name = 'ThrottlingException';
     script(site, { observe: readFailure, del: terminalRefusal() });
+    const provider = site.make();
+    vi.spyOn(provider as unknown as { sleep: () => Promise<void> }, 'sleep').mockResolvedValue();
     await expect(
-      site.make().delete('Res', secret, site.resourceType, undefined, {
+      provider.delete('Res', secret, site.resourceType, undefined, {
         ...CTX,
         maskSecrets: (text: string) => text.split(secret).join('***'),
       })

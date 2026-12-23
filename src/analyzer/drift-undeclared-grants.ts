@@ -34,14 +34,51 @@ export function isUndeclaredGrantScalarKey(key: string): boolean {
 export function grantMemberIdentity(key: string, member: unknown): string | undefined {
   if (key === 'Policies') {
     const name = isPlainRecord(member) ? member['PolicyName'] : undefined;
-    return typeof name === 'string' ? name : undefined;
+    return typeof name === 'string' ? name.toLowerCase() : undefined;
   }
   if (typeof member !== 'string') return undefined;
-  return key === 'Groups' ? member.toLowerCase() : member;
+  return member.toLowerCase();
+}
+
+const NAME_LIST_KEYS: Readonly<Record<string, readonly string[]>> = {
+  'AWS::IAM::Role': ['ManagedPolicyArns'],
+  'AWS::IAM::User': ['Groups', 'ManagedPolicyArns'],
+  'AWS::IAM::Group': ['ManagedPolicyArns'],
+  'AWS::IAM::ManagedPolicy': ['Groups', 'Roles', 'Users'],
+};
+
+/** IAM takes a name or an ARN in any case and answers in its own, which is what to compare. */
+export function withGrantNamesAsAwsSpells(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Record<string, unknown> {
+  if (!hasOwnKey(NAME_LIST_KEYS, resourceType)) return baseline;
+  let out = baseline;
+  for (const key of NAME_LIST_KEYS[resourceType]!) {
+    const [names, live] = [baseline, aws].map((bag) => (hasOwnKey(bag, key) ? bag[key] : []));
+    if (!Array.isArray(names) || !Array.isArray(live)) continue;
+    const spelled = new Map(live.map((name: unknown) => [grantMemberIdentity(key, name), name]));
+    const respelled = names.map((name: unknown) => {
+      const id = grantMemberIdentity(key, name);
+      return id !== undefined && spelled.has(id) && !live.includes(name) ? spelled.get(id) : name;
+    });
+    if (respelled.every((name, i) => name === names[i])) continue;
+    if (out === baseline) out = { ...baseline };
+    defineOwnKey(out, key, respelled);
+  }
+  return out;
 }
 
 function isNoBoundary(value: unknown): boolean {
   return value === undefined || value === null || value === '';
+}
+
+/** An inline policy as recorded, under the name AWS holds it by. */
+function namedAs(recorded: unknown, live: unknown): unknown {
+  if (!isPlainRecord(recorded) || !isPlainRecord(live)) return recorded;
+  if (recorded['PolicyName'] === live['PolicyName']) return recorded;
+  return { ...recorded, PolicyName: live['PolicyName'] };
 }
 
 export function withUndeclaredGrantBaseline(
@@ -78,7 +115,7 @@ export function withUndeclaredGrantBaseline(
       if (id === undefined || !byId.has(id)) continue;
       // Send names as AWS spells them: a case-differing group name makes the update add, then
       // remove, the same group.
-      projected.push(typeof member === 'string' ? member : byId.get(id));
+      projected.push(typeof member === 'string' ? member : namedAs(byId.get(id), member));
       byId.delete(id);
     }
     const same =

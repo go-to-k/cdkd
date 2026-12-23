@@ -474,10 +474,13 @@ async function refuseInUseExportChanges(
     if (change === undefined || record === undefined) return false;
     return (
       (change.changeType === 'UPDATE' &&
-        // An in-place propagation's `requiresReplacement` is only a ceiling the engine may lower,
-        // not a verdict.
+        // On these rows `requiresReplacement` is only a ceiling the engine may lower, not a
+        // verdict: the late check judges them.
         ((change.propertyChanges ?? []).some(
-          (pc) => pc.requiresReplacement && pc.inPlacePropagated !== true
+          (pc) =>
+            pc.requiresReplacement &&
+            pc.inPlacePropagated !== true &&
+            pc.provisionalReplacement !== true
         ) ||
           record.resourceType !== change.resourceType ||
           change.providerReplacement !== undefined)) ||

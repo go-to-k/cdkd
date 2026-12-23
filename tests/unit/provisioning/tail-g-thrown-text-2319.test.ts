@@ -873,19 +873,18 @@ describe('the CodeCommit identity-read wraps', () => {
     expect(failure.message).not.toContain('s3cr3t');
   });
 
-  it('delete: the unconfirmed-identity warn masks a secret spelled in the class (SECRET-IN-CLASS)', async () => {
+  it('delete: a failed read masks a secret spelled in the class (SECRET-IN-CLASS)', async () => {
     failOn({ GetRepositoryCommand: secretClass });
-    const result = await del();
-    expect(lines(warn).join('\n')).toContain(SECRET_CLASS_SHOWN);
-    expect(lines(warn).join('\n')).not.toContain('s3cr3t');
-    expect(JSON.stringify(result ?? {})).not.toContain('s3cr3t');
+    const failure = await caught(del());
+    expect(failure.message).toContain(SECRET_CLASS_SHOWN);
+    expect([failure.message, ...lines(warn), ...lines(debug)].join('\n')).not.toContain('s3cr3t');
   });
 
-  it("delete: the unconfirmed-identity warn names the class, AWS's text at debug, masked", async () => {
+  it("delete: a denied read names the class, AWS's text at debug, masked", async () => {
     failOn({ GetRepositoryCommand: denied });
-    await del();
-    expect(lines(warn).join('\n')).toContain(`AccessDenied. ${VERBOSE_POINTER}`.replace(/\.$/, ''));
-    expect(lines(warn).join('\n')).not.toContain(ACCOUNT);
+    const failure = await caught(del());
+    expect(failure.message).toContain('(AccessDenied)');
+    expect(failure.message).not.toContain(ACCOUNT);
     expect(
       lines(debug).some(
         (l) => l.includes('GetRepository failed while confirming CodeCommit Repository Res') && l.includes(MASKED_DENIED)

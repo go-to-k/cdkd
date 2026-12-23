@@ -192,6 +192,23 @@ export const EXEMPTIONS: readonly Exemption[] = [
       '(bound (5))',
   },
   {
+    file: 'src/deployment/unsent-baseline.ts',
+    fn: 'keepUnsent',
+    count: 1,
+    reason:
+      'the comparator\'s in-memory copy of a record with its earlier baseline (go-to-k/cdkd#8969), read from ' +
+      'state and never saved; the kept values leave through the two callers, `installExpectedBaseline` and ' +
+      '`withRefreshedObservedBaseline`',
+  },
+  {
+    file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
+    fn: 'withRefreshedObservedBaseline',
+    count: 1,
+    reason:
+      'a rollback\'s re-read (go-to-k/cdkd#8963) as `scrubResourceRecord` redacted it, and over it only the ' +
+      '`kept` keys, whose values `keepUnsent` copied from the stored bag',
+  },
+  {
     file: 'src/cli/commands/scrub/twin-references.ts',
     fn: 'withObservedTwinsPositioned',
     count: 1,
@@ -254,9 +271,16 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
   {
     file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
     fn: 'withRefreshedObservedBaseline',
-    count: 1,
+    count: 2,
     kind: 'expected-seeded',
-    reason: 'a rollback in-place revert: each key it sent that AWS did not take (`replay-revert-unapplied.ts`); a re-created record reads its own new resource',
+    reason: 'a rollback in-place revert: each key it sent that AWS did not take (`replay-revert-unapplied.ts`); over the read, the earlier values it kept; a re-created record reads its own new resource',
+  },
+  {
+    file: 'src/deployment/unsent-baseline.ts',
+    fn: 'keepUnsent',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'the earlier baseline on an in-memory copy for the comparator, never saved (#8969)',
   },
   {
     file: 'src/deployment/deploy-engine/observed-capture.ts',

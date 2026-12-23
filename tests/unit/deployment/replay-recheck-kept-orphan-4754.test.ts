@@ -118,6 +118,75 @@ describe('replay of a kept fix-forward orphan (go-to-k/cdkd#4754)', () => {
     expect(warned(ctx)).not.toContain(MANUAL);
   });
 
+  it('deletes a leftover whose AWS-assigned id differs from the record’s, with no provider verdict (go-to-k/cdkd#8968)', async () => {
+    const p = provider({ verdict: 'absent' });
+    const type = 'AWS::EC2::VPCEndpoint';
+    const left = orphan({
+      resourceType: type,
+      physicalId: 'vpce-0aaaaaaaaaaaaaaaa',
+      createdResourceIdentity: undefined,
+    });
+    const state = {
+      Orphan: { ...fixForwardRecord(), resourceType: type, physicalId: 'vpce-0bbbbbbbbbbbbbbbb' },
+    };
+    const result = await replayFailedOperations([left], state, 'S', ctxFor(p), {});
+    expect(p.delete.mock.calls.map((c) => c[1])).toEqual(['vpce-0aaaaaaaaaaaaaaaa']);
+    expect(result.skipped).toBe(0);
+    expect(Object.keys(state)).toEqual(['Orphan']);
+  });
+
+  it.each([
+    ['Delete', 'delete it by hand', 'retains it'],
+    ['Retain', 'retains it', 'delete it by hand'],
+  ])('says why it keeps a %s key when the stack records one by an alias', async (deletionPolicy, says, not) => {
+    const p = provider({ verdict: 'absent' });
+    const type = 'AWS::KMS::Key';
+    const left = orphan({
+      resourceType: type,
+      physicalId: '1234abcd-12ab-34cd-56ef-1234567890ab',
+      createdResourceIdentity: undefined,
+      deletionPolicy,
+    } as never);
+    const ctx = ctxFor(p);
+    const state = { Orphan: { ...fixForwardRecord(), resourceType: type, physicalId: 'alias/app' } };
+    const result = await replayFailedOperations([left], state, 'S', ctx, {});
+    expect(p.delete).not.toHaveBeenCalled();
+    expect(result.skipped).toBe(1);
+    expect(warned(ctx)).toContain('names one of that type by an alias or address');
+    expect(warned(ctx)).toContain(says);
+    expect(warned(ctx)).not.toContain(not);
+    expect(warned(ctx)).not.toContain(MANUAL);
+  });
+
+  it.each([
+    ['AWS::KMS::Key', '1234abcd-12ab-34cd-56ef-1234567890ab', 'arn:aws:kms:us-east-1:123456789012:key/'],
+    ['AWS::BedrockAgentCore::Runtime', 'rt-AbCdEf1234', 'arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/'],
+  ])('keeps a %s another logical id of the stack records under its ARN', async (type, id, arn) => {
+    const p = provider({ verdict: 'absent' });
+    const left = orphan({ resourceType: type, physicalId: id, createdResourceIdentity: undefined, attemptedProperties: {} });
+    const state = { Renamed: { ...fixForwardRecord(), resourceType: type, physicalId: arn + id } };
+    await replayFailedOperations([left], state, 'S', ctxFor(p), {});
+    expect(p.delete).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['keeps', { ClientToken: 'token-of-a-shared-runtime-0123456789' }, 0],
+    ['deletes', {}, 1],
+  ])('%s a runtime the automatic rollback meets, by whether a token was declared', async (_w, attemptedProperties, deletes) => {
+    const p = provider({ verdict: 'absent' });
+    const left = orphan({
+      resourceType: 'AWS::BedrockAgentCore::Runtime',
+      physicalId: 'rt-AbCdEf1234',
+      createdResourceIdentity: undefined,
+      attemptedProperties,
+    });
+    const ctx = ctxFor(p, { earlierRun: false });
+    const result = await replayFailedOperations([left], {}, 'S', ctx, {});
+    expect(p.delete).toHaveBeenCalledTimes(deletes);
+    expect(warned(ctx).includes('declares a ClientToken')).toBe(deletes === 0);
+    expect(result.remainingFailedOps.length).toBe(deletes === 0 ? 1 : 0);
+  });
+
   it('settles a GONE orphan with no delete, no skip and no "manual attention"', async () => {
     const p = provider({ identity: RESOURCE_NOT_FOUND });
     const state: Record<string, ResourceState> = { Orphan: fixForwardRecord() };

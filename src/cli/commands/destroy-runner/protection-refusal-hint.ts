@@ -3,6 +3,9 @@ import {
   protectionRefusalWayOut,
 } from '../../../provisioning/protection-refusal.js';
 
+import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
+import { takenNameDestroyRemedy } from '../../../deployment/old-copy-mismatch.js';
+
 export { isProtectionRefusal };
 
 /** Never render `physicalId` here: `scripts/check-secret-physical-id-log.ts` relies on that. */
@@ -27,6 +30,7 @@ export function supersededDestroyRemedy(
   removeProtection: boolean | undefined,
   physicalId: string
 ): string {
+  if (isMarkedNameTaken(error)) return takenNameDestroyRemedy();
   const way = protectionRefusalWayOut(error, resourceType, physicalId, removeProtection);
   if (way === 'flag') {
     return `State preserved: it stays recorded. ${protectionRefusalHint(error, resourceType, removeProtection, physicalId)!}`;

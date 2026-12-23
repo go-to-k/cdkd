@@ -161,7 +161,7 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       '(go-to-k/cdkd#6958), as the reverse replacement does.',
   },
   'src/deployment/rollback-executor/replay-observed-refresh.ts': {
-    sites: 3,
+    sites: 4,
     why:
       '`withRefreshedObservedBaseline` (go-to-k/cdkd#6526), two `:`-form sites: the ' +
       "rollback revert's readback handed to `scrubResourceRecord` as its input, and " +
@@ -169,7 +169,9 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'unscrubbed; the redaction is `tests/unit/deployment/' +
       "rollback-revert-observed-refresh-6526.test.ts`'s to pin. The third is NOT a " +
       'write: `withoutReplacedBaseline` (go-to-k/cdkd#8255) STRIPS the old ' +
-      "resource's bag off a record a replacing revert left unread.",
+      "resource's bag off a record a replacing revert left unread. The fourth " +
+      '(go-to-k/cdkd#8963) copies values the current record ' +
+      'already holds in state form, none of them masked.',
   },
   'src/deployment/rollback-executor/revision-readers.ts': {
     sites: 2,
@@ -208,6 +210,12 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'A `:`-form WRITE that re-spells only the `Name` key of a stored, already ' +
       'redacted bag to the cdkd-generated parameter name (go-to-k/cdkd#6274); the ' +
       "record then persists through the deploy's redacting choke point.",
+  },
+  'src/deployment/unsent-baseline.ts': {
+    sites: 1,
+    why:
+      'NOT a write: `keepUnsent` (go-to-k/cdkd#8969) hands the comparator an in-memory copy of ' +
+      'the record with its earlier baseline, which was redacted when it was written.',
   },
   'src/provisioning/stateful-types.ts': {
     sites: 3,
@@ -286,8 +294,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(36);
-    expect(Object.keys(EXPECTED)).toHaveLength(26);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(38);
+    expect(Object.keys(EXPECTED)).toHaveLength(27);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {

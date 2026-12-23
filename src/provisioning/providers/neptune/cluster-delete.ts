@@ -32,6 +32,7 @@ import {
   PROTECTION_FLIP_RETRY_WAIT_MS,
 } from '../deletion-protection-compensation.js';
 import {
+  isDbClusterGone,
   joinsInFlightDelete,
   rdsFamilyClusterInFlightSite,
 } from '../../final-snapshot/in-flight-delete.js';
@@ -198,7 +199,7 @@ export async function deleteDBClusterOnce(
             physicalId,
             resourceType,
             describe: () => this.describeDBCluster(physicalId),
-            isNotFound: (error) => this.isNotFoundError(error, 'DBClusterNotFoundFault'),
+            isNotFound: isDbClusterGone,
             describeSnapshots: (marker) =>
               this.getClient().send(
                 new DescribeDBClusterSnapshotsCommand({
@@ -235,7 +236,7 @@ export async function deleteDBClusterOnce(
       keepFlippedProtectionOff(flip, this.logger, 'Neptune DBCluster', logicalId);
       throw error;
     }
-    if (this.isNotFoundError(error, 'DBClusterNotFoundFault')) {
+    if (isDbClusterGone(error)) {
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {

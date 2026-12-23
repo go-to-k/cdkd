@@ -64,7 +64,10 @@ vi.mock('../../../src/local/ecs-network.js', () => ({
   createTaskNetwork: net.createTaskNetwork,
   destroyTaskNetwork: vi.fn(async () => undefined),
   buildMetadataEnv: vi.fn(() => ({})),
-  METADATA_ENDPOINT_IMAGE: 'amazon/amazon-ecs-local-container-endpoints:latest-amd64',
+  resolveMetadataEndpointImage: async () => ({
+    image: 'amazon/amazon-ecs-local-container-endpoints:latest-arm64',
+    platform: 'linux/arm64',
+  }),
   newTaskNetworkName: (prefix = 'cdkd-local') => `${prefix}-task-test`,
   taskSidecarName: (networkName: string) => `${networkName}-metadata`,
 }));

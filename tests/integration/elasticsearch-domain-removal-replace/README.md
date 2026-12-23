@@ -16,7 +16,14 @@ only). It asserts the changes are refused as a stateful replacement without
 removing one setting and switching the other off. It checks that switching it
 back on previews in place, destroys, and checks 0 orphans.
 
-About 50 minutes: it creates two domains and deletes two, one after the other.
+Before that, a second stack imports the domain's ARN, and encryption at rest is
+read from an SSM parameter instead of a literal
+([#8964](https://github.com/go-to-k/cdkd/issues/8964)). With the parameter on
+`false` the deploy is refused before the domain is touched. When the parameter
+goes from `false` to `true` in the same deploy, it goes through and the domain
+and the imported ARN stay the same. The second stack is then destroyed.
+
+About 55 minutes: it creates two domains and deletes two, one after the other.
 
 ## Run
 

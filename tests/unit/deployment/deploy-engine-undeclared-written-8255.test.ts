@@ -60,7 +60,7 @@ const V2 = { ClusterName: 'c', ClusterSettings: [{ Name: 'containerInsights', Va
 const READ = { ...V2, CapacityProviders: ['cp-managed-instances'] };
 
 type Provider = Record<string, ReturnType<typeof vi.fn>>;
-type Backend = { getState: ReturnType<typeof vi.fn>; saveState: ReturnType<typeof vi.fn> };
+type Backend = Record<'getState' | 'saveState' | 'listStacks', ReturnType<typeof vi.fn>>;
 
 function provider(): Provider {
   return {
@@ -114,6 +114,7 @@ function backend(resources: Record<string, ResourceState>): Backend {
   return {
     getState: vi.fn().mockResolvedValue({ state: structuredClone(state), etag: 'e' }),
     saveState: vi.fn().mockResolvedValue('e2'),
+    listStacks: vi.fn().mockResolvedValue([]),
   };
 }
 

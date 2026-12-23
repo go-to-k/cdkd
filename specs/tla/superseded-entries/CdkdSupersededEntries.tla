@@ -18,8 +18,15 @@
    purpose (`UpdateReplacePolicy: Retain`, a type `canRecordSuperseded` refuses,
    an S3 bucket `keptCopyIdentity` could not identify) and a first deploy's CREATE (the property twin has it) are left out.
 
+   go-to-k/cdkd#8977 (recurrence of #8636): after the rollback an old copy is
+   deleted or renamed outside cdkd, and another owner takes its name. The delete
+   compares the recorded identity and is refused. An entry kept then is refused
+   for ever, by a destroy too; an entry dropped for a type AWS can rename loses a
+   copy that lives under another name.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/superseded-resources.ts
+     src/deployment/old-copy-mismatch.ts
      src/deployment/rollback-executor/replay-reverse-replacement.ts
      src/deployment/rollback-executor/replay-reverse-replacement/finish.ts
      src/deployment/rollback-executor/replay-moved-id-cleanup.ts
@@ -38,16 +45,23 @@
                  then its delete lands (`settle`) or fails.
      Rerun       the run stopped; the next one loads what was saved.
      Take        another owner creates a resource under a free name.
-     Deploy      the next deploy deletes every entry it loads.
+     Outside     an old copy is deleted or renamed outside cdkd after the rollback.
+     Deploy      the next deploy deletes every entry it loads; `oldCopyGoneCause`
+                 decides the entry of a name another owner took.
    Fix = FALSE is main before #8842. RecordFailed = FALSE is a first cut: the
-   entries are dropped, and a failed delete of the newer copy records nothing. *)
+   entries are dropped, and a failed delete of the newer copy records nothing.
+   OnTaken = "delete" is a type with no recorded identity, "keep" is every type
+   before #8977 and a renameable one after it, "drop" the other types after it. *)
 EXTENDS Naturals, Sequences
 
-CONSTANTS Fix, RecordFailed, Minted, Deploys
+CONSTANTS Fix, RecordFailed, Minted, Deploys, OutsideChange, OnTaken
 
-VARIABLES phase, k, olds, rec, base, live, other, foreignDeleted
+ASSUME OutsideChange \in {"none", "deleted", "renamed"}
+ASSUME OnTaken \in {"delete", "keep", "drop"}
 
-vars == <<phase, k, olds, rec, base, live, other, foreignDeleted>>
+VARIABLES phase, k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped
+
+vars == <<phase, k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped>>
 
 Names == 1..(Deploys + 1)
 \* The id AWS mints when segment i's old copy is re-created.
@@ -66,6 +80,8 @@ TypeOK ==
   /\ live \subseteq Ids
   /\ other \subseteq Names
   /\ foreignDeleted \in BOOLEAN
+  /\ renamed \subseteq Ids
+  /\ renamedDropped \in BOOLEAN
 
 Init ==
   /\ phase = "forward"
@@ -76,6 +92,8 @@ Init ==
   /\ live = {1}
   /\ other = {}
   /\ foreignDeleted = FALSE
+  /\ renamed = {}
+  /\ renamedDropped = FALSE
 
 Fail ==
   /\ phase = "forward"
@@ -86,18 +104,18 @@ Fail ==
        /\ rec' = new
        /\ live' = live \cup {new}
   /\ base' = Saved \cup {rec}
-  /\ UNCHANGED <<phase, other, foreignDeleted>>
+  /\ UNCHANGED <<phase, other, foreignDeleted, renamed, renamedDropped>>
 
 HandDelete ==
   /\ phase = "forward"
   /\ \E i \in live \ {rec} : live' = live \ {i}
-  /\ UNCHANGED <<phase, k, olds, rec, base, other, foreignDeleted>>
+  /\ UNCHANGED <<phase, k, olds, rec, base, other, foreignDeleted, renamed, renamedDropped>>
 
 Start ==
   /\ phase = "forward"
   /\ k > 0
   /\ phase' = "rollback"
-  /\ UNCHANGED <<k, olds, rec, base, live, other, foreignDeleted>>
+  /\ UNCHANGED <<k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped>>
 
 \* The old copy segment k's replacement recorded.
 Old == olds[k]
@@ -112,7 +130,7 @@ Readopt ==
   /\ base' = IF Fix THEN base \ {Old} ELSE base
   /\ k' = k - 1
   /\ phase' = Popped
-  /\ UNCHANGED <<olds, other, foreignDeleted>>
+  /\ UNCHANGED <<olds, other, foreignDeleted, renamed, renamedDropped>>
 
 Recreate ==
   /\ phase = "rollback"
@@ -126,27 +144,39 @@ Recreate ==
               /\ base' = IF Fix /\ RecordFailed THEN kept \cup {rec} ELSE kept
   /\ k' = k - 1
   /\ phase' = Popped
-  /\ UNCHANGED <<olds, other, foreignDeleted>>
+  /\ UNCHANGED <<olds, other, foreignDeleted, renamed, renamedDropped>>
 
 Rerun ==
   /\ phase = "rollback"
   /\ base' = Saved
-  /\ UNCHANGED <<phase, k, olds, rec, live, other, foreignDeleted>>
+  /\ UNCHANGED <<phase, k, olds, rec, live, other, foreignDeleted, renamed, renamedDropped>>
 
 Take ==
   /\ phase = "undone"
   /\ \E i \in Names \ live : other' = other \cup {i}
-  /\ UNCHANGED <<phase, k, olds, rec, base, live, foreignDeleted>>
+  /\ UNCHANGED <<phase, k, olds, rec, base, live, foreignDeleted, renamed, renamedDropped>>
+
+Outside ==
+  /\ phase = "undone"
+  /\ OutsideChange # "none"
+  /\ \E i \in Saved \cap live :
+       /\ live' = live \ {i}
+       /\ renamed' = IF OutsideChange = "renamed" THEN renamed \cup {i} ELSE renamed
+  /\ UNCHANGED <<phase, k, olds, rec, base, other, foreignDeleted, renamedDropped>>
+
+\* The entries whose name another owner holds.
+TakenEntries == Saved \cap other
 
 Deploy ==
   /\ phase = "undone"
-  /\ foreignDeleted' = (Saved \cap other # {})
+  /\ foreignDeleted' = (OnTaken = "delete" /\ TakenEntries # {})
   /\ live' = live \ Saved
-  /\ base' = {}
+  /\ base' = IF OnTaken = "keep" THEN TakenEntries ELSE {}
+  /\ renamedDropped' = ((TakenEntries \cap renamed) \ base' # {})
   /\ phase' = "deployed"
-  /\ UNCHANGED <<k, olds, rec, other>>
+  /\ UNCHANGED <<k, olds, rec, other, renamed>>
 
-Next == Fail \/ HandDelete \/ Start \/ Readopt \/ Recreate \/ Rerun \/ Take \/ Deploy
+Next == Fail \/ HandDelete \/ Start \/ Readopt \/ Recreate \/ Rerun \/ Take \/ Outside \/ Deploy
 
 Spec == Init /\ [][Next]_vars
 
@@ -158,4 +188,10 @@ NoForeignDelete == ~foreignDeleted
 
 \* No copy the stack made is left in AWS without a record or an entry.
 EveryCopyTracked == phase \in {"rollback", "undone", "deployed"} => live \subseteq (Saved \cup {rec})
+
+\* No entry stays that every deploy and destroy is refused on.
+NoEntryStuck == phase = "deployed" => base = {}
+
+\* An entry goes on a taken name only when its copy is gone.
+NoRenamedCopyDropped == ~renamedDropped
 ==============================================================================

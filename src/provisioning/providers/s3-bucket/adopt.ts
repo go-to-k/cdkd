@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return */
+import { markNameTaken } from '../../name-taken.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
 import {
   type Bucket,
@@ -450,15 +451,17 @@ export async function assertStateBucketRegion(
         `bucket's) with ${stateOrphanRecordRemedy(context, logicalId)}.`;
 
   throw markNonRetryable(
-    new ProvisioningError(
-      `Refusing to ${operation} S3 bucket ${this.shown(physicalId)} for ${displaySafe(logicalId)} (${resourceType}): ` +
-        `the bucket lives in ${probe.region}, while this stack's state is for ${wantRegion}. ` +
-        `S3 bucket names are globally unique, so a state record can name a bucket in another ` +
-        `region — records written before the create-path region guard can carry one. ` +
-        `${consequence} ${remedy}`,
-      resourceType,
-      logicalId,
-      physicalId
+    markNameTaken(
+      new ProvisioningError(
+        `Refusing to ${operation} S3 bucket ${this.shown(physicalId)} for ${displaySafe(logicalId)} (${resourceType}): ` +
+          `the bucket lives in ${probe.region}, while this stack's state is for ${wantRegion}. ` +
+          `S3 bucket names are globally unique, so a state record can name a bucket in another ` +
+          `region — records written before the create-path region guard can carry one. ` +
+          `${consequence} ${remedy}`,
+        resourceType,
+        logicalId,
+        physicalId
+      )
     )
   );
 }

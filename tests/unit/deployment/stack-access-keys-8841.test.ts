@@ -733,7 +733,7 @@ describe('the IAM user delete (SDK)', () => {
     expect(calls).toEqual(['GetUserCommand', 'ListAccessKeysCommand', 'ListAccessKeysCommand']);
     const msg = describeAwsFailure(error).detail;
     expect(msg).toMatch(/NoSuchEntity/);
-    expect(isAlreadyDeletedFailure(error, msg)).toBe(false);
+    expect(isAlreadyDeletedFailure(error, msg, ['Owner'])).toBe(false);
   });
 
   it('a user IAM reports gone between the reads ends the delete as gone, sending nothing more', async () => {

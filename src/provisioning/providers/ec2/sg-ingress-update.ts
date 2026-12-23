@@ -6,7 +6,7 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { CdkdError, ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
-import { stateOrphanRecordRemedy } from '../../state-orphan-remedy.js';
+import { stateOrphanRecordRemedy, recordNamesAnother } from '../../state-orphan-remedy.js';
 import { compositeIdFormatMessage } from '../../composite-id.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import type {
@@ -72,7 +72,7 @@ export async function revokeMatchingLiveRule(
           .join(' ; ')}`;
   const keep = (why: string, candidates: string[] = []): ResourceDeleteResult => {
     this.logger.warn(
-      safeMsg`SecurityGroupIngress ${logicalId}: its recorded rule id is stale and ${why}, so nothing was revoked and the record is kept.` +
+      safeMsg`SecurityGroupIngress ${logicalId}: its recorded rule id is stale and ${why}, so nothing was revoked${recordNamesAnother(context) ? '' : ' and the record is kept'}.` +
         commandsFor(candidates)
     );
     return { outcome: 'skipped', reason: SG_INGRESS_UNPROVEN_RULE_SKIP_REASON };

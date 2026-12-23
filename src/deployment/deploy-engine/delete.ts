@@ -203,7 +203,7 @@ Drop the record with: ${dropCommand}`
     const msg = describeAwsFailure(deleteError).detail;
     // Typed guards first: error messages contain user-chosen names that can match `NotFound`
     // substrings.
-    if (isAlreadyDeletedFailure(deleteError, msg)) {
+    if (isAlreadyDeletedFailure(deleteError, msg, [logicalId, currentResource.physicalId])) {
       deps.logger.debug(
         safeMsg`Resource ${logicalId} already deleted (${asIsMessage(msg)}), removing from state`
       );

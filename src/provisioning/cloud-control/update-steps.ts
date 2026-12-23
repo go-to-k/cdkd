@@ -42,6 +42,8 @@ export async function runUpdateSteps(
     previousPoliciesReadBack?: readonly Record<string, unknown>[] | undefined;
     classicElbAttachedPorts?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
     replaying?: boolean | undefined;
+    markAttempted?: ((path: string, items: readonly string[]) => void) | undefined;
+    stickinessSentBefore?: ReadonlySet<string> | undefined;
     patch?: PatchOp[] | undefined;
     live?: UpdateLiveModel | undefined;
     /**

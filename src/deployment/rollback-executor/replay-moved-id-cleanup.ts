@@ -1,6 +1,11 @@
 import { owedDeleteContext } from '../../state/unsettled-properties.js';
 import type { ResourceProvider, ResourceUpdateResult } from '../../types/resource.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../types/state.js';
+import {
+  oldCopyGoneCause,
+  unrecordedOldCopyRemedy,
+  untrackedOldCopyNote,
+} from '../old-copy-mismatch.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { protectionRefusalNote } from '../../provisioning/protection-refusal.js';
 import { replacementDeletePolicy } from '../../provisioning/final-snapshot.js';
@@ -263,6 +268,7 @@ export async function runMovedIdCleanups(
                 secrets: entry.secrets,
               }),
               deletionPolicy: replacementDeletePolicy(sent.updateReplacePolicy),
+              supersededCopy: true,
               recordedAttributes: sent.attributes,
               recordedCreateOnlyDrops: sent.acceptedCreateOnlyDrops,
               recordedNoEchoLeaves: sent.noEchoLeaves,
@@ -292,13 +298,25 @@ export async function runMovedIdCleanups(
       );
       deleted = true;
     } catch (deleteError) {
+      const goneCause = oldCopyGoneCause(deleteError, sent.resourceType);
+      if (goneCause !== undefined) {
+        logger.warn(
+          mask(
+            `  ⚠ Rollback: the ${sent.resourceType} ${shownLogicalId(logicalId)} moved off (${shown}) ` +
+              `was not deleted: ${goneCause}. ${untrackedOldCopyNote(sent.resourceType)}`
+          )
+        );
+        result.warnings++;
+        await settle();
+        continue;
+      }
       logger.warn(
         mask(
           `  Rollback: ${shownLogicalId(logicalId)} was restored, but deleting the physical id ` +
             `it moved off (${shown}) failed: ${displaySafe(describeAwsFailure(deleteError).detail)}${protectionRefusalNote(deleteError, sent.physicalId)}. ` +
             (superseded !== undefined
               ? `${supersededKeptRemedy({ error: deleteError, resourceType: sent.resourceType, physicalId: sent.physicalId })}.`
-              : `It is no longer tracked by cdkd; delete what the handler made under it manually.`)
+              : `${unrecordedOldCopyRemedy(deleteError, 'It is no longer tracked by cdkd; delete what the handler made under it manually')}.`)
         )
       );
       result.warnings++;

@@ -34,6 +34,12 @@ import {
 } from '../../journaled-holder.js';
 import { reportDeleteGuards } from '../../delete-guard-scope.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
+import {
+  oldCopyGoneCause,
+  unrecordedOldCopyRemedy,
+  untrackedOldCopyNote,
+} from '../../old-copy-mismatch.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { isStandaloneInlinePolicyType } from '../../inline-policy-claims.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
@@ -170,6 +176,7 @@ export async function deleteReplacedAfterCreate(
             finalSnapshotIdentifier: sentSnapshotIdentifier,
           }),
           ...replacementDeleteContext(deps, updateReplacePolicy),
+          supersededCopy: true,
           recordedAttributes: currentResource.attributes,
           recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
           recordedNoEchoLeaves: currentResource.noEchoLeaves,
@@ -246,11 +253,24 @@ export async function deleteReplacedAfterCreate(
     }
     // Warn even on not-found: a message-based "not found" may mean a KMS key or role while the old
     // resource lives.
+    const goneCause = oldCopyGoneCause(deleteError, oldResourceType);
+    if (goneCause !== undefined) {
+      const entry = isRetry ? run.supersededEntries.get(logicalId) : undefined;
+      if (entry !== undefined && run.supersededHost !== undefined) {
+        removeSuperseded(run.supersededHost, entry);
+        run.supersededEntries.delete(logicalId);
+      }
+      run.replacedOldMaySurvive.delete(logicalId);
+      deps.logger.warn(
+        safeMsg`  ⚠ Old ${logicalId} (${displayPhysicalId(oldResourceType, currentResource.physicalId)}) was not deleted: ${goneCause}. ${untrackedOldCopyNote(oldResourceType)}`
+      );
+      return;
+    }
     const kept = isRetry && run.supersededEntries.has(logicalId);
     deps.logger.warn(
       kept
         ? safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(oldResourceType, currentResource.physicalId)}): ${deleteMsg}. ${supersededKeptRemedy({ error: deleteError, resourceType: oldResourceType, physicalId: currentResource.physicalId })}.`
-        : safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(oldResourceType, currentResource.physicalId)}): ${deleteMsg}`
+        : safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(oldResourceType, currentResource.physicalId)}): ${deleteMsg}${isMarkedNameTaken(deleteError) ? `. ${unrecordedOldCopyRemedy(deleteError, '')}.` : ''}`
     );
   }
   const recorded = isRetry ? run.supersededEntries.get(logicalId) : undefined;
@@ -373,7 +393,7 @@ async function journaledHolderIsOurs(
     return false;
   }
   deps.logger.warn(
-    safeMsg`  ⚠ Old ${logicalId} (${shown}) was not deleted: ${notOursHolderCause(oldResourceType, judged.notOurs)}. The replaced resource is gone, and cdkd no longer tracks it in state.`
+    safeMsg`  ⚠ Old ${logicalId} (${shown}) was not deleted: ${notOursHolderCause(oldResourceType, judged.notOurs)}. ${untrackedOldCopyNote(oldResourceType)}`
   );
   return false;
 }

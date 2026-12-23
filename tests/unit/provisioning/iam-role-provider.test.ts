@@ -485,6 +485,7 @@ describe('IAMRoleProvider', () => {
       expect(del).toHaveBeenCalledTimes(1);
       expect(del.mock.calls[0]![1]).toBe('old-role');
       expect(del.mock.calls[0]![4]).toHaveProperty('stackHoldersStillAttached', true);
+      expect(del.mock.calls[0]![4]).toHaveProperty('supersededCopy', true);
     });
 
     it("forwards the deploy's stack-wide printing masker to the old role's delete (go-to-k/cdkd#6772)", async () => {

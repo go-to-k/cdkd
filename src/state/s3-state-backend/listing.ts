@@ -36,14 +36,15 @@ import {
 
 export const EVENT_HISTORY_DELIMITER = '/deployments/';
 
-export async function listStacks(this: S3StateBackend, namePrefix = ''): Promise<StackStateRef[]> {
+/** Every key below a stack-name prefix, `deployments/` event history left out. */
+async function visitStackKeys(
+  this: S3StateBackend,
+  namePrefix: string,
+  visit: (segments: string[], key: string) => void | Promise<void>
+): Promise<void> {
   await this.ensureClientForBucket();
   try {
-    this.logger.debug(namePrefix === '' ? 'Listing all stacks' : 'Listing stacks by name prefix');
-
     const prefix = `${this.config.prefix}/`;
-    const refs: StackStateRef[] = [];
-    const seen = new Set<string>();
     let continuationToken: string | undefined;
 
     do {
@@ -63,41 +64,11 @@ export async function listStacks(this: S3StateBackend, namePrefix = ''): Promise
 
       for (const obj of response.Contents ?? []) {
         const key = decodeListingKey(obj.Key);
-        if (!key) continue;
-        if (!key.endsWith('/state.json')) continue;
-
-        const rest = key.slice(prefix.length);
-        const segments = rest.split('/');
-
-        if (segments.length === NEW_KEY_DEPTH) {
-          const [stackName, region] = segments;
-          if (!stackName || !region) continue;
-          const dedupeKey = producerRecordKey(stackName, region);
-          if (!seen.has(dedupeKey)) {
-            seen.add(dedupeKey);
-            refs.push({ stackName, region });
-          }
-          continue;
-        }
-
-        if (segments.length === LEGACY_KEY_DEPTH) {
-          const [stackName] = segments;
-          if (!stackName) continue;
-          const region = await this.readLegacyRegion(stackName);
-          // Don't join with a separator: this region comes from the JSON body and may carry a NUL.
-          const dedupeKey = producerRecordKey(stackName, region ?? '');
-          if (!seen.has(dedupeKey)) {
-            seen.add(dedupeKey);
-            refs.push({ stackName, ...(region ? { region } : {}) });
-          }
-        }
+        if (key) await visit(key.slice(prefix.length).split('/'), key);
       }
 
       continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
     } while (continuationToken);
-
-    this.logger.debug(`Found ${refs.length} stack(s) across regions`);
-    return refs;
   } catch (error) {
     const normalized = normalizeAwsError(error, {
       bucket: this.config.bucket,
@@ -108,6 +79,58 @@ export async function listStacks(this: S3StateBackend, namePrefix = ''): Promise
       (text) => new StateError(`Failed to list stacks: ${text}`, normalized)
     );
   }
+}
+
+export async function listStacks(this: S3StateBackend, namePrefix = ''): Promise<StackStateRef[]> {
+  this.logger.debug(namePrefix === '' ? 'Listing all stacks' : 'Listing stacks by name prefix');
+  const refs: StackStateRef[] = [];
+  const seen = new Set<string>();
+  await visitStackKeys.call(this, namePrefix, async (segments, key) => {
+    if (!key.endsWith('/state.json')) return;
+
+    if (segments.length === NEW_KEY_DEPTH) {
+      const [stackName, region] = segments;
+      if (!stackName || !region) return;
+      const dedupeKey = producerRecordKey(stackName, region);
+      if (!seen.has(dedupeKey)) {
+        seen.add(dedupeKey);
+        refs.push({ stackName, region });
+      }
+      return;
+    }
+
+    if (segments.length === LEGACY_KEY_DEPTH) {
+      const [stackName] = segments;
+      if (!stackName) return;
+      const region = await this.readLegacyRegion(stackName);
+      // Don't join with a separator: this region comes from the JSON body and may carry a NUL.
+      const dedupeKey = producerRecordKey(stackName, region ?? '');
+      if (!seen.has(dedupeKey)) {
+        seen.add(dedupeKey);
+        refs.push({ stackName, ...(region ? { region } : {}) });
+      }
+    }
+  });
+
+  this.logger.debug(`Found ${refs.length} stack(s) across regions`);
+  return refs;
+}
+
+/**
+ * Every nested stack below `stackName`, at any depth, with any object in `region`: one whose
+ * record was never saved can still have a journal or a create-token ledger.
+ */
+export async function listNestedStackNames(
+  this: S3StateBackend,
+  stackName: string,
+  region: string
+): Promise<string[]> {
+  const names = new Set<string>();
+  await visitStackKeys.call(this, `${stackName}~`, ([name, keyRegion, ...rest]) => {
+    // A legacy key has no region segment.
+    if (name && (rest.length === 0 || keyRegion === region)) names.add(name);
+  });
+  return [...names];
 }
 
 export async function listTopLevelPrefixes(this: S3StateBackend): Promise<string[]> {

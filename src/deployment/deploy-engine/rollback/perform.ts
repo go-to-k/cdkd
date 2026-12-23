@@ -108,8 +108,12 @@ async function performRollbackBody(
   const crossPrefixHolder = deps.options.crossPrefixHolder;
   let crossPrefixAnswer: Promise<ForeignHolding> | undefined;
   const supersededHost: Pick<StackState, 'supersededResources'> = {};
+  const mintedOrphans: StackOrphanRecord[] = [];
   const ctx = {
-    ...rollbackExecutorContext(deps, previousState, stackName),
+    ...rollbackExecutorContext(deps, previousState, stackName, [
+      supersededHost,
+      { orphans: mintedOrphans },
+    ]),
     liveRecordsInMemory: true as const,
     ccCreateHistory: {
       state: previousState,
@@ -259,6 +263,8 @@ async function performRollbackBody(
         replayRollback(completedOperations, stateResources, stackName, ctx, {
           inlinePolicyWriters,
           failedOperations,
+          // A failed UPDATE deferred past this replay is restored after it.
+          onOrphan: (record) => mintedOrphans.push(record),
           // Only the user's Ctrl-C: the engine's other interrupt flag is held by the failure that
           // started this rollback.
           isInterrupted: () => deps.userInterrupted(),

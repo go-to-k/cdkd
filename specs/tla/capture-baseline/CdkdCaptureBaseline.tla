@@ -3,7 +3,7 @@
    `cdkd drift` may claim about a record that has none (go-to-k/cdkd#8569,
    #8575), and every later writer that installs a fresh read as the baseline
    while AWS may already disagree with the record's claim (go-to-k/cdkd#8654,
-   #8661).
+   #8661, #8963, #8969).
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/s3-bucket/read-state.ts
@@ -12,6 +12,8 @@
      src/deployment/rollback-executor/replay-observed-refresh.ts
      src/deployment/deploy-engine/create.ts
      src/deployment/expected-baseline.ts
+     src/deployment/unsent-baseline.ts
+     src/deployment/outside-members.ts
      src/deployment/deploy-engine/observed-capture-expected.ts
      src/deployment/rollback-executor/replay-revert-unapplied.ts
      src/cli/commands/import/observed-capture.ts
@@ -42,13 +44,21 @@
                with no baseline (observed-capture-expected.ts), a NO_CHANGE
                deploy after a missed or failed capture
      Update    the same install for the read after an in-place update, at
-               the keys it left unchanged (UpdateOther)
+               the keys it left unchanged (UpdateOther).
+     Kept      unsent-baseline.ts#keepUnsent, for the Update and the Revert: a
+               key not sent keeps the earlier baseline where drift reports a
+               difference, a declared key and an undeclared one that grants
+               access alike (UndeclaredKept).  A list of grants the write did
+               send drops a member nothing accounts for
+               (outside-members.ts), which has the same effect on `absorbed`
      Import    import/observed-capture.ts#captureObservedForImportedResources a migrated row's deployed
                properties (and a plain row's kept keys, a kept record's
                earlier baseline) against the import's read
      Revert    replay-observed-refresh.ts#withRefreshedObservedBaseline a rollback in-place revert's
-               re-read; replay-revert-unapplied.ts#withUnappliedRevertKeys the keys it sent; a
-               key AWS is still changing is no evidence
+               re-read; replay-revert-unapplied.ts#baselineAfterRevert the keys it sent; a
+               key AWS is still changing is no evidence (RevertNotTaken).  A
+               declared key the revert did not send keeps the earlier baseline's
+               value where AWS holds another (RevertOther, RevertKeepsUntouched)
 
    AWS traits (per run):
      staleHead  the read client's kept-alive connection answers HEAD with 404
@@ -61,8 +71,9 @@
      readFails  any provider's read right after its own write throws or
                 answers not-found for another reason (the class): no GET
                 helps.
-   An out-of-band change to a key the template does not set (`oob`) is
-   visible only against a captured baseline.  A change to a key the record
+   An out-of-band change to a key the template does not set (`oob`: a grant,
+   not a value AWS moves with another one) is visible only against a captured
+   baseline, and only until a writer stores a read that holds it (`absorbed`).  A change to a key the record
    DECLARES (`declOob`: AWS no longer holds the record's claim) is visible
    against the template, and against a baseline only while that baseline
    holds the claim (`baseClaim`). *)
@@ -70,16 +81,21 @@ EXTENDS Naturals
 
 \* CanFail: whether a deploy may fail before its drain (FALSE keeps a #8569
 \* witness on its own read-miss counterexample).
+\* RevertKeepsUntouched: a rollback's re-read keeps the earlier baseline at the
+\* declared keys the revert did not send (#8963; FALSE is main before it).
+\* UndeclaredKept: a re-read after a write of ANOTHER key keeps the earlier
+\* baseline at an undeclared key that grants access (#8969; FALSE is main before).
 \* SeedExpected: a writer installing a fresh read keeps the claim at each
 \* difference (#8661; FALSE is main before it).  Rewriters: whether the later
 \* writers run at all (FALSE keeps the #8569 / #8575 witnesses as they were).
-CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail, SeedExpected, Rewriters
+CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail, SeedExpected, Rewriters,
+  RevertKeepsUntouched, UndeclaredKept
 
 VARIABLES staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
-  declOob, baseClaim, rewritten
+  declOob, baseClaim, rewritten, absorbed
 
 vars == <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
-  declOob, baseClaim, rewritten>>
+  declOob, baseClaim, rewritten, absorbed>>
 
 \* What a writer installing a fresh read leaves at the declared key: the
 \* claim when it seeds, else whatever AWS holds then.
@@ -91,8 +107,9 @@ Init ==
   /\ baseline = FALSE /\ marker = FALSE /\ oob = FALSE /\ report = "none"
   /\ failed = FALSE
   /\ declOob = FALSE /\ baseClaim = TRUE /\ rewritten = FALSE
+  /\ absorbed = FALSE
 
-Fresh == UNCHANGED <<declOob, baseClaim, rewritten>>
+Fresh == UNCHANGED <<declOob, baseClaim, rewritten, absorbed>>
 
 \* The write, and the record built with the pending marker (#8575).
 Create ==
@@ -113,7 +130,7 @@ Head ==
   /\ marker' = IF baseline' THEN FALSE ELSE marker
   /\ UNCHANGED <<readFails, oob, report, failed>>
   \* The read right after the write: AWS holds what was just written.
-  /\ baseClaim' = TRUE /\ UNCHANGED <<declOob, rewritten>>
+  /\ baseClaim' = TRUE /\ UNCHANGED <<declOob, rewritten, absorbed>>
 
 \* Every attempt answered 404 / threw: the read is RESOURCE_NOT_FOUND.
 GiveUp ==
@@ -139,7 +156,7 @@ DeclaredOutOfBand ==
   /\ Rewriters /\ phase \in {"create", "saved"} /\ ~declOob
   /\ declOob' = TRUE
   /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
-                 baseClaim, rewritten>>
+                 baseClaim, rewritten, absorbed>>
 
 \* `cdkd import --migrate-from-cloudformation` of the resource, instead of the
 \* create: the record claims the deployed properties, the read is AWS's.
@@ -147,7 +164,7 @@ Import ==
   /\ Rewriters /\ phase = "create"
   /\ phase' = "saved" /\ baseline' = TRUE /\ marker' = FALSE
   /\ baseClaim' = Installed(declOob) /\ rewritten' = TRUE
-  /\ UNCHANGED <<staleHead, readFails, tries, oob, report, failed, declOob>>
+  /\ UNCHANGED <<staleHead, readFails, tries, oob, report, failed, declOob, absorbed>>
 
 \* A later NO_CHANGE deploy's start-up refresh of a record with no baseline.
 Refresh ==
@@ -156,13 +173,14 @@ Refresh ==
   /\ baseClaim' = Installed(declOob) /\ rewritten' = TRUE
   \* An undeclared change before the read is in it: never seen again.
   /\ oob' = FALSE
-  /\ UNCHANGED <<staleHead, readFails, phase, tries, report, failed, declOob>>
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, report, failed, declOob, absorbed>>
 
 \* A later deploy updates ANOTHER key of the resource in place: the read right
 \* after it is the baseline, the declared key untouched by the update.
 UpdateOther ==
   /\ Rewriters /\ phase = "saved" /\ baseline /\ ~rewritten
   /\ baseClaim' = Installed(declOob) /\ rewritten' = TRUE
+  /\ absorbed' = (oob /\ ~UndeclaredKept)
   /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, declOob>>
 
 \* A failed later deploy's rollback reverts the resource in place; the update
@@ -170,11 +188,20 @@ UpdateOther ==
 RevertNotTaken ==
   /\ Rewriters /\ phase = "saved" /\ baseline /\ ~rewritten
   /\ declOob' = TRUE /\ baseClaim' = Installed(TRUE) /\ rewritten' = TRUE
-  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed>>
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, absorbed>>
+
+\* A failed later deploy's rollback reverts ANOTHER key in place, and the replay
+\* re-reads: neither key was sent, so a change made outside cdkd is in the read.
+RevertOther ==
+  /\ Rewriters /\ phase = "saved" /\ baseline /\ ~rewritten
+  /\ baseClaim' = (RevertKeepsUntouched \/ ~declOob)
+  /\ absorbed' = (oob /\ ~UndeclaredKept)
+  /\ rewritten' = TRUE
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, declOob>>
 
 Drift ==
   /\ phase = "saved"
-  /\ report' = IF baseline THEN (IF oob \/ (declOob /\ baseClaim) THEN "drifted" ELSE "clean")
+  /\ report' = IF baseline THEN (IF (oob /\ ~absorbed) \/ (declOob /\ baseClaim) THEN "drifted" ELSE "clean")
                ELSE IF marker THEN "partial"
                \* template-only: an undeclared change is unseen, a declared one compared
                ELSE IF declOob THEN "drifted" ELSE "clean"
@@ -183,6 +210,7 @@ Drift ==
 
 Next == Create \/ Head \/ GiveUp \/ FailBeforeDrain \/ OutOfBand \/ Drift
   \/ DeclaredOutOfBand \/ Import \/ Refresh \/ UpdateOther \/ RevertNotTaken
+  \/ RevertOther
 
 Spec == Init /\ [][Next]_vars
 

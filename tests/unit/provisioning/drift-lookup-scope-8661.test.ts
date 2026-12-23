@@ -6,6 +6,8 @@
  */
 import { describe, expect, it, vi } from 'vite-plus/test';
 
+import { KMSClient } from '@aws-sdk/client-kms';
+import { completeLegacyReadbackBaseline } from '../../../src/provisioning/providers/lambda-function/legacy-baseline.js';
 import { withoutDriftLookups } from '../../../src/provisioning/drift-lookup-scope.js';
 import { projectInstanceEbsRead } from '../../../src/provisioning/providers/ec2/instance-drift-ebs.js';
 import { withDeclaredReplicationKey } from '../../../src/provisioning/providers/rds/replication-kms-key.js';
@@ -95,6 +97,25 @@ describe('withoutDriftLookups bars every canonicalizer lookup (#8661)', () => {
       return fetchS3LocationBody.mock.calls.length;
     };
     expect(await run(), 'control: the declared object is fetched').toBeGreaterThan(0);
+    expect(await withoutDriftLookups(run)).toBe(0);
+  });
+
+  it('Lambda DurableConfig key alias: no kms:DescribeKey', async () => {
+    const run = async () => {
+      const send = vi.spyOn(KMSClient.prototype, 'send').mockResolvedValue({} as never);
+      const DurableConfig = { KMSKeyArn: 'arn:aws:kms:us-east-1:123456789012:alias/a' };
+      await completeLegacyReadbackBaseline.call(
+        {},
+        'AWS::Lambda::Function',
+        { DurableConfig: {} },
+        { DurableConfig: { KMSKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/k' } },
+        { DurableConfig }
+      );
+      const calls = send.mock.calls.length;
+      send.mockRestore();
+      return calls;
+    };
+    expect(await run(), 'control: the alias is looked up').toBe(1);
     expect(await withoutDriftLookups(run)).toBe(0);
   });
 });

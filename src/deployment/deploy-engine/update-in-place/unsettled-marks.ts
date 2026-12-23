@@ -1,3 +1,7 @@
+import {
+  heldBeforeAfterFailure,
+  isReplacedEvidencePath,
+} from '../../../provisioning/cloud-control/elb-classic-held-before.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -71,8 +75,14 @@ export function unsettledMarkSinks(
         byPath = new Map();
         engine.unsettledItemMarks.set(logicalId, byPath);
       }
-      const names = byPath.get(path) ?? new Set<string>();
-      for (const item of items) if (typeof item === 'string' && item !== '') names.add(item);
+      // Each pre-write read replaces the last; other marks accumulate across attempts.
+      const names = isReplacedEvidencePath(path)
+        ? new Set<string>()
+        : (byPath.get(path) ?? new Set<string>());
+      // Narrowed here, so the record and this deploy's rollback read the same evidence.
+      const sent = heldBeforeAfterFailure(currentResource, new Map([[path, new Set(items)]]));
+      for (const item of sent?.get(path) ?? [])
+        if (typeof item === 'string' && item !== '') names.add(item);
       byPath.set(path, names);
     },
   };

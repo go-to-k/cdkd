@@ -1,6 +1,6 @@
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { DeleteContext } from '../../region-check.js';
-import { stateOrphanRecordRemedy } from '../../state-orphan-remedy.js';
+import { stateOrphanRecordRemedy, recordNamesAnother } from '../../state-orphan-remedy.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 
 /**
@@ -42,7 +42,7 @@ export function noEchoPropertiesRemedy(
   context: DeleteContext | undefined,
   logicalId: string
 ): string {
-  if (context?.supersededCopy === true) return CR_SUPERSEDED_COPY_REMEDY;
+  if (recordNamesAnother(context)) return CR_SUPERSEDED_COPY_REMEDY;
   if (noEchoSkipIsRetry(context)) {
     return (
       `cdkd is KEEPING the state record and the run exits non-zero, and the destroy KEPT every ` +
@@ -102,9 +102,8 @@ function crGiveUpOneRecord(logicalId: string): string {
 }
 
 export const CR_SUPERSEDED_COPY_REMEDY =
-  `This is an old copy a replacement left to delete, with no state record of its own: ` +
-  `cdkd stops tracking it once its delete is not confirmed (a destroy tries it once more ` +
-  `first), and keeps nothing for a retry. Tear down what the handler manages by hand.`;
+  `This copy is not the one the state record names (a replacement made or replaced it). ` +
+  `Unless a later deploy or destroy reports it deleted, tear down by hand what the handler manages.`;
 
 /**
  * On a stack destroy this is a retry even with no template held, since a later run may resolve the
@@ -171,7 +170,7 @@ export function crDestroyUnaddressableRemedy(
 }
 
 export function handlerSkipRemedy(context: DeleteContext | undefined, logicalId: string): string {
-  if (context?.supersededCopy === true) return `. ${CR_SUPERSEDED_COPY_REMEDY}`;
+  if (recordNamesAnother(context)) return `. ${CR_SUPERSEDED_COPY_REMEDY}`;
   return context?.stackDestroy === true
     ? ` — cdkd is KEEPING the state record and the run exits non-zero. ${crDestroyHandlerSkipRetry(logicalId)}`
     : `. ${CR_DEPLOY_HANDLER_SKIP_HEAD}${crDeploySkipTail(logicalId)}`;
@@ -201,6 +200,13 @@ export function unresolvedTokenDeleteRemedy(
   context: DeleteContext | undefined,
   logicalId: string
 ): string {
+  if (recordNamesAnother(context)) {
+    return (
+      `if state.json lists this copy under supersededResources, put the provider's Lambda ` +
+      `function or SNS topic ARN back as ServiceToken there and re-run; otherwise tear down by hand ` +
+      `what the handler manages.`
+    );
+  }
   return context?.stackDestroy === true
     ? `re-run ${proseQuoted(cdkdRemedy('cdkd import'))}, or drop the record with ${stateOrphanRecordRemedy(context, logicalId)}, to recover.`
     : `put the provider's Lambda function or SNS topic ARN back as ServiceToken in state.json and ` +
@@ -211,7 +217,7 @@ export function unaddressableServiceTokenRemedy(
   context: DeleteContext | undefined,
   logicalId: string
 ): string {
-  if (context?.supersededCopy === true) return CR_SUPERSEDED_COPY_REMEDY;
+  if (recordNamesAnother(context)) return CR_SUPERSEDED_COPY_REMEDY;
   return context?.stackDestroy === true
     ? crDestroyUnaddressableRemedy(context, logicalId)
     : `${CR_DEPLOY_UNADDRESSABLE_HEAD}${crDeploySkipTail(logicalId)}`;

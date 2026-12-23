@@ -984,6 +984,7 @@ describe('site 5 via provisionResource: a delete-first replacement whose delete 
 describe('site 10: create-first made another resource whose delete AWS refuses (provisionResource)', () => {
   const TYPE = 'AWS::EC2::SecurityGroupIngress';
   const OLD_ID = 'sg-1|tcp|80|80';
+  const del = vi.fn();
   const run = (failure: Error) =>
     provision({
       type: TYPE,
@@ -996,7 +997,7 @@ describe('site 10: create-first made another resource whose delete AWS refuses (
         create: vi
           .fn()
           .mockResolvedValue({ physicalId: OLD_ID, attributes: { Id: 'sgr-0fedcba987654321a' } }),
-        delete: vi.fn().mockRejectedValue(failure),
+        delete: del.mockRejectedValue(failure),
       },
     });
 
@@ -1004,6 +1005,7 @@ describe('site 10: create-first made another resource whose delete AWS refuses (
     const text = await run(wrapped(TYPE, 'R', LOG_GROUP()));
     expect(text).toContain('was left in place: its delete failed (');
     expect(text).toContain(NOTE_FRAGMENT);
+    expect(del.mock.calls[0]![4]).toMatchObject({ recordNamesAnother: true });
   });
 
   it('adds nothing for another refusal', async () => {

@@ -408,6 +408,8 @@ describe('IAMManagedPolicyProvider', () => {
       // DeletePolicy.
       mockSend.mockResolvedValueOnce({});
 
+      const del = vi.spyOn(provider, 'delete');
+
       const result = await provider.update(
         'MyManagedPolicy',
         ARN,
@@ -419,6 +421,7 @@ describe('IAMManagedPolicyProvider', () => {
       expect(result.wasReplaced).toBe(true);
       expect(result.physicalId).toBe(newArn);
       expect(callsOfType(DeletePolicyCommand)).toHaveLength(1);
+      expect(del.mock.calls[0]![4]?.supersededCopy).toBe(true);
     });
 
     // Issue #4023: `cdkd drift --revert` (`desiredFromAwsReadback`) derives the

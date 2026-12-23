@@ -3,7 +3,7 @@ import { isAccessDeniedError } from './name-lookup.js';
 import { markNotGone } from './not-gone.js';
 import type { DeleteContext } from './region-check.js';
 import { RecordedIdentityError } from './recorded-identity.js';
-import { stateOrphanRecordRemedy } from './state-orphan-remedy.js';
+import { recordNamesAnother, stateOrphanRecordRemedy } from './state-orphan-remedy.js';
 
 /**
  * A denied identity read must never fall back to the by-name delete. No `cause` (AWS text); marked
@@ -28,8 +28,8 @@ export function deniedIdentityReadRefusal(
     markNonRetryable(
       new RecordedIdentityError(
         `Cannot delete ${label} ${logicalId}: AWS refused the ${permission} read cdkd makes to ` +
-          `confirm it is the one cdkd created (${errorClass}), so cdkd sent no delete and kept ` +
-          `the record. Allow ${permission} for the identity running cdkd (an IAM policy, ` +
+          `confirm it is the one cdkd created (${errorClass}), so cdkd sent no delete` +
+          `${recordNamesAnother(context) ? '' : ' and kept the record'}. Allow ${permission} for the identity running cdkd (an IAM policy, ` +
           `permission boundary, SCP or VPC endpoint policy may deny it) and re-run, or, to stop ` +
           `managing it without deleting it, drop the record with ` +
           `${stateOrphanRecordRemedy(context, logicalId)}.`,

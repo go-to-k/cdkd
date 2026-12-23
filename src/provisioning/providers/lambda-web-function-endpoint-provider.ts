@@ -1,4 +1,4 @@
-import { confirmRecordedIdentity } from '../recorded-identity-read.js';
+import { confirmRecordedIdentity, isRecordedIdentity } from '../recorded-identity-read.js';
 import {
   LambdaWebClient,
   CreateWebFunctionEndpointCommand,
@@ -49,6 +49,8 @@ import {
   READ_AFTER_CREATE_GRACE_POLLS,
 } from './lambda-web-function-arns.js';
 import { deadlineRetrySleep } from '../../deployment/resource-deadline.js';
+import { readsStatusAgain } from '../status-read-again.js';
+import { sendDeleteOrJoin } from '../final-snapshot/in-flight-delete.js';
 
 const ENDPOINT_READBACK_KEYS = [
   'AuthType',
@@ -358,11 +360,31 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
             ),
           identityOf: (live) => live.createdAt?.toISOString(),
         });
-        await this.client.send(
-          new DeleteWebFunctionEndpointCommand({
-            functionName: parts.functionArn,
-            endpointName: parts.childId,
-          })
+        const target = { functionName: parts.functionArn, endpointName: parts.childId };
+        await sendDeleteOrJoin(
+          () => this.client.send(new DeleteWebFunctionEndpointCommand(target)),
+          {
+            faults: 'any',
+            isNotFound: (error) => error instanceof ResourceNotFoundException,
+            deletingStatuses: ['Deleting'],
+            readStatus: async () => {
+              const live = await this.client.send(new GetWebFunctionEndpointCommand(target));
+              const id = live.createdAt?.toISOString();
+              if (!isRecordedIdentity(resourceType, context, id)) return 'unknown';
+              return live.state ?? 'unknown';
+            },
+            assertRegion: async () =>
+              assertRegionMatch(
+                await this.client.config.region(),
+                context?.expectedRegion,
+                resourceType,
+                logicalId,
+                physicalId
+              ),
+            sleep,
+            logger: this.logger,
+            what: `Lambda web function endpoint ${logicalId}`,
+          }
         );
       } catch (error) {
         if (error instanceof ResourceNotFoundException) {
@@ -652,7 +674,8 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
         await this.client.send(new GetWebFunctionEndpointCommand({ functionName, endpointName }));
       } catch (error) {
         if (error instanceof ResourceNotFoundException) return;
-        throw error;
+        if (!readsStatusAgain(error, this.logger, `Lambda web function endpoint ${logicalId}`))
+          throw error;
       }
       await sleep(LAMBDA_WEB_POLL_INTERVAL_MS);
     }
