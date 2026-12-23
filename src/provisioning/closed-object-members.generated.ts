@@ -573,11 +573,11 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ],
   [
     'AWS::APIPortal::Portal',
-    '{"Authorization":{"$":["AuthorizationConfig","FineGrainedAccessControl"],"AuthorizationConfig":{"$":["CognitoConfig","None"],"CognitoConfig":{"$":["AppClientId","UserPoolArn","UserPoolDomain"]}}},"EndpointConfiguration":{"$":["ACMManaged","CertificateArn","DomainName","None","PortalDefaultDomainName","PortalDomainHostedZoneId"],"ACMManaged":{"$":["CertificateArn","DomainName"]}},"PortalContent":{"$":["Description","DisplayName","Theme"],"Theme":{"$":["CustomColors","LogoUploadedAt"],"CustomColors":{"$":["AccentColor","BackgroundColor","ErrorValidationColor","HeaderColor","NavigationColor","TextColor"]}}},"StatusException":{"$":["Exception","Message"]},"Tags":{"$":["Key","Value"]}}',
+    '{"Authorization":{"$":["AuthorizationConfig","FineGrainedAccessControl"],"AuthorizationConfig":{"$":["CognitoConfig","None"],"CognitoConfig":{"$":["AppClientId","IdentityPoolId","UserPoolArn","UserPoolDomain"]}}},"EndpointConfiguration":{"$":["ACMManaged","CertificateArn","DomainName","None","PortalDefaultDomainName","PortalDomainHostedZoneId"],"ACMManaged":{"$":["CertificateArn","DomainName"]}},"PortalContent":{"$":["Description","DisplayName","Theme"],"Theme":{"$":["CustomColors","LogoUploadedAt"],"CustomColors":{"$":["AccentColor","BackgroundColor","ErrorValidationColor","HeaderColor","NavigationColor","TextColor"]}}},"StatusException":{"$":["Exception","Message"]},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::APIPortal::Product',
-    '{"ApiSelectionConfiguration":{"$":["ApiSelectionMode"]},"Tags":{"$":["Key","Value"]}}',
+    '{"ApiSelectionConfiguration":{"$":["ApiSelectionMode","RuleFilters"],"RuleFilters":{"$":["Key","Values"]}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::APIPortal::ProductApiPage',
@@ -3878,7 +3878,7 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ],
   [
     'AWS::RedshiftServerless::Namespace',
-    '{"Namespace":{"$":["AdminPasswordSecretArn","AdminPasswordSecretKmsKeyId","AdminUsername","CreationDate","DbName","DefaultIamRoleArn","IamRoles","KmsKeyId","LogExports","NamespaceArn","NamespaceId","NamespaceName","Status"]},"SnapshotCopyConfigurations":{"$":["DestinationKmsKeyId","DestinationRegion","SnapshotRetentionPeriod"]},"Tags":{"$":["Key","Value"]}}',
+    '{"Namespace":{"$":["AdminPasswordSecretArn","AdminPasswordSecretKmsKeyId","AdminUsername","CreationDate","DbName","DefaultIamRoleArn","IamRoles","KmsKeyId","LogExports","NamespaceArn","NamespaceId","NamespaceName","Status"]},"SnapshotCopyConfigurations":{"$":["DestinationKmsKeyId","DestinationRegion","SnapshotRetentionPeriod"]},"SystemTableIntegration":{"$":["Granularity","KmsKeyId","S3TableNamespace","SystemTables"]},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::RedshiftServerless::Snapshot',
@@ -4577,7 +4577,7 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ],
   [
     'AWS::Timestream::InfluxDBCluster',
-    '{"LogDeliveryConfiguration":{"$":["S3Configuration"],"S3Configuration":{"$":["BucketName","Enabled"]}},"MaintenanceSchedule":{"$":["PreferredMaintenanceWindow","Timezone"]},"MemberModeCounts":{"$":["Count","Mode"]},"Tags":{"$":["Key","Value"]}}',
+    '{"DeploymentConfiguration":{"$":["InfluxDBv3Enterprise"],"InfluxDBv3Enterprise":{"$":["NodeGroups"],"NodeGroups":{"$":["Count","InstanceModes","InstanceType"]}}},"LogDeliveryConfiguration":{"$":["S3Configuration"],"S3Configuration":{"$":["BucketName","Enabled"]}},"MaintenanceSchedule":{"$":["PreferredMaintenanceWindow","Timezone"]},"MemberModeCounts":{"$":["Count","Mode"]},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::Timestream::InfluxDBInstance',

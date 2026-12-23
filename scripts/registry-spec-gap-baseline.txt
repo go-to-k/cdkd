@@ -5,8 +5,7 @@
 # The prune never raises the ceiling. A line is added by hand only for such an entry,
 # raising the ceiling in a reviewed PR; any other gap is fixed at its cause or given
 # a SPEC_ONLY reason.
-# Ceiling: 6
-member AWS::APIPortal::Product ApiSelectionConfiguration.RuleFilters
+# Ceiling: 5
 member AWS::SageMaker::Space SpaceSettings.CodeEditorAppSettings.DefaultResourceSpec.TrainingPlanArn
 member AWS::SageMaker::Space SpaceSettings.JupyterLabAppSettings.DefaultResourceSpec.TrainingPlanArn
 member AWS::SageMaker::Space SpaceSettings.JupyterServerAppSettings.DefaultResourceSpec.TrainingPlanArn

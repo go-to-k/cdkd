@@ -2945,6 +2945,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
       ['FinalSnapshotRetentionPeriod'],
       ['ManageAdminPassword'],
       ['RedshiftIdcApplicationArn'],
+      ['SystemTableIntegration', 'KmsKeyId'],
     ],
   ],
   ['AWS::RedshiftServerless::Snapshot', []],
