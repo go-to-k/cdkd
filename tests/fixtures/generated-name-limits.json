@@ -321,6 +321,16 @@
       "apiMaxLength": 255,
       "apiSource": "CreateConnection ConnectionInput.Name"
     },
+    "AWS::Glue::Database": {
+      "nameProperty": "DatabaseInput.Name",
+      "apiMaxLength": 255,
+      "apiSource": "CreateDatabase DatabaseInput.Name"
+    },
+    "AWS::Glue::Table": {
+      "nameProperty": "TableInput.Name",
+      "apiMaxLength": 255,
+      "apiSource": "CreateTable TableInput.Name"
+    },
     "AWS::Glue::Trigger": {
       "nameProperty": "Name",
       "apiMaxLength": 255,

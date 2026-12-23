@@ -152,6 +152,7 @@ export const CREATE_SENDS: Readonly<Record<string, readonly string[]>> = {
   'AWS::SNS::Topic': ['CreateTopicCommand', 'DeleteTopicCommand', 'SetTopicAttributesCommand', 'SubscribeCommand', 'UnsubscribeCommand'],
   'AWS::SNS::TopicPolicy': ['SetTopicAttributesCommand'],
   'AWS::SQS::Queue': ['CreateQueueCommand'],
+  'AWS::LakeFormation::DataLakeSettings': ['PutDataLakeSettingsCommand'],
   'AWS::SQS::QueuePolicy': ['SetQueueAttributesCommand'],
   'AWS::SSM::Document': ['CreateDocumentCommand', 'DeleteDocumentCommand'],
   'AWS::SSM::Parameter': ['PutParameterCommand'],

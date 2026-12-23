@@ -4,6 +4,7 @@
  */
 
 import { ProvisioningError } from '../../utils/error-handler.js';
+import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { IdLogSink } from './id-log.js';
@@ -11,8 +12,13 @@ import type { JsonPatchOp } from '../json-patch-generator.js';
 import type { UpdateContext } from '../../types/resource.js';
 import {
   CC_READ_MODEL_OFF_FEATURE_SETTINGS,
+  isFixedOnceOn,
   measuredFeatureKeysNeedingModel,
 } from '../cc-read-model-omitted-enablers.js';
+import {
+  getTopLevelWriteOnlyProperties,
+  WriteOnlyLookupUnresolvedError,
+} from '../write-only-properties.js';
 import { readCcResourceModelOutcome, type CcModelReadOutcome } from './read.js';
 
 const refusedBeforeSendErrors = new WeakSet<object>();
@@ -34,6 +40,8 @@ export interface UpdateLiveModel {
     purpose: string,
     requireModel?: boolean
   ): Promise<Record<string, unknown> | undefined>;
+  /** Whether the read failed for good, with this text in the error. */
+  failedWith?(text: string): Promise<boolean>;
   invalidate(): void;
   /** Never use a read still in flight: it may land after a write. */
   peek?(): Record<string, unknown> | undefined;
@@ -79,6 +87,10 @@ export function updateLiveModel(
         ids.logicalId,
         ids.physicalId
       );
+    },
+    failedWith: async (text) => {
+      const result = await outcome();
+      return !('model' in result) && !result.transient && result.mentions?.(text) === true;
     },
     invalidate: () => {
       pending = undefined;
@@ -146,7 +158,9 @@ export async function requireFeatureKeysModel(
     .join(' and ');
   let model: Record<string, unknown> | undefined;
   try {
-    model = await live.readRequired(purpose);
+    // Sent without this setting, the feature turns on for good without it.
+    const mustRead = keys.some((k) => isFixedOnceOn(resourceType, k));
+    model = await live.readRequired(purpose, mustRead);
   } catch (error) {
     if (typeof error === 'object' && error !== null) refusedBeforeSendErrors.add(error);
     throw error;
@@ -160,6 +174,33 @@ export async function requireFeatureKeysModel(
       off(k)
         ? safeMsg`${logicalId}: ${k} sent without its removal: the read model could not be read, so the feature the template turned off may resume (for LoggingProperties, audit logging). Check the resource and the cloudformation:GetResource permission, then redeploy (go-to-k/cdkd#8814).`
         : safeMsg`${logicalId}: ${k} sent as the read model holds it: the read model could not be read, so the feature the template declares may stay off. Check the resource and the cloudformation:GetResource permission, then redeploy (go-to-k/cdkd#8814).`
+    );
+  }
+}
+
+/**
+ * Refuse even under replayingState: a patch built without write-only names loses those values or
+ * gets handler defaults.
+ */
+export async function writeOnlyPropertiesOrRefuse(
+  resourceType: string,
+  logicalId: string,
+  physicalId: string
+): Promise<ReadonlySet<string>> {
+  try {
+    return await getTopLevelWriteOnlyProperties(resourceType);
+  } catch (error) {
+    if (!(error instanceof WriteOnlyLookupUnresolvedError)) throw error;
+    throw markNonRetryable(
+      new ProvisioningError(
+        `Refusing to update ${logicalId} (${resourceType}): ${error.message}. An update ` +
+          `without them would drop their values, or apply the type's defaults there. ` +
+          `Grant cloudformation:DescribeType, or re-run once its throttling subsides.`,
+        resourceType,
+        logicalId,
+        physicalId,
+        error
+      )
     );
   }
 }

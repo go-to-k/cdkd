@@ -99,6 +99,7 @@ async function runDelete(type: string, c: DeleteCase, until?: string): Promise<O
           .getProvider(type)
           .delete('Probe', c.physicalId ?? 'probe-id', type, c.properties ?? {}, {
             expectedRegion: REGION,
+            ...(c.recordedAttributes && { recordedAttributes: c.recordedAttributes }),
           })
       )
       .then(

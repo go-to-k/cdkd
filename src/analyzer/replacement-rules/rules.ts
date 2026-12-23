@@ -13,6 +13,7 @@ import {
   attributeTypeChangedForSharedAttribute,
   dynamoDbLocalSecondaryIndexesRemoved,
   logGroupClassChanged,
+  nameCleared,
   budgetNameChanged,
   iamRolePathChanged,
   glueTableNameChanged,
@@ -316,6 +317,12 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
   this.rules.set('AWS::IoT::ThingType', {
     replacementProperties: new Set<string>(),
     conditionalReplacements: new Map([['ThingTypeProperties', thingTypeReplacingMemberChanged]]),
+  });
+
+  this.rules.set('AWS::IVS::AdConfiguration', {
+    replacementProperties: new Set<string>(),
+    conditionalReplacements: new Map([['Name', nameCleared]]),
+    replacedWhenEmptied: new Set(['Name']),
   });
 
   this.rules.set('AWS::NetworkFirewall::Firewall', {

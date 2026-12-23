@@ -374,6 +374,9 @@ export const MEMBER_RENAMES: Record<string, TypeRenames> = {
     },
   },
   // go-to-k/cdkd#8878: an update diffs the list into the Add* and Remove* members.
+  'AWS::LakeFormation::DataLakeSettings': {
+    containers: { Admins: ['DataLakeAdmins'] },
+  },
   'AWS::EC2::TransitGatewayMeteringPolicy': {
     members: { MiddleboxAttachmentIds: ['AddMiddleboxAttachmentIds'] },
   },

@@ -2539,6 +2539,29 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
     },
   ],
   [
+    'AWS::LakeFormation::DataLakeSettings',
+    {
+      handled: new Set<string>([
+        'Admins',
+        'AllowExternalDataFiltering',
+        'AllowFullTableExternalDataAccess',
+        'AuthorizedSessionTagValueList',
+        'CreateDatabaseDefaultPermissions',
+        'CreateTableDefaultPermissions',
+        'ExternalDataFilteringAllowList',
+        'MutationType',
+        'Parameters',
+        'ReadOnlyAdmins',
+        'TrustedResourceOwners',
+      ]),
+      sdkUnwired: new Map<string, string>(),
+      createOnlyDrops: new Set<string>(),
+      readOnly: new Set<string>(['CatalogId', 'UniqueId']),
+      primaryIdentifier: new Set<string>(['CatalogId', 'UniqueId']),
+      ccRouteUnavailable: false,
+    },
+  ],
+  [
     'AWS::Lambda::EventInvokeConfig',
     {
       handled: new Set<string>([

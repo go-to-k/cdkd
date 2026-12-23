@@ -290,6 +290,33 @@ export function speaksOfPermission(error: unknown): boolean {
 const PERMISSION_WORDS =
   /\b(?:roles?|permissions?|(?:un)?authori[sz](?:ed|ation)|assum(?:e|ed|ing)|access ?denied|credentials?)\b/i;
 
+// "Member must" is the request model's own wording. A service can answer "failed to satisfy
+// constraint: 'Principal not found'" for a role that has not propagated.
+const REQUEST_SHAPE_HEADER = /\b\d+ validation errors? detected: /;
+const REQUEST_SHAPE_CONSTRAINT =
+  /\bfailed to satisfy constraint: (?:Map (?:keys|value) must satisfy constraint: )?\[?Member must\b/;
+
+/** AWS refused the request's own shape, which no propagation changes. */
+export function isRequestShapeRefusal(error: unknown): boolean {
+  let current: unknown = error;
+  for (
+    let depth = 0;
+    depth < MAX_CAUSE_CHAIN_DEPTH && current !== null && typeof current === 'object';
+    depth++
+  ) {
+    const message = (current as { message?: unknown }).message;
+    if (
+      typeof message === 'string' &&
+      REQUEST_SHAPE_HEADER.test(message) &&
+      REQUEST_SHAPE_CONSTRAINT.test(message)
+    ) {
+      return true;
+    }
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 const REFUSED_BEFORE_CREATE_CODES: ReadonlySet<string> = new Set([
   'InvalidRequest',
   'AccessDenied',

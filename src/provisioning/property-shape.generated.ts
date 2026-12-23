@@ -299,6 +299,10 @@ export const PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<string, stri
   ],
   ['AWS::KMS::Key', '{"Tags":"array","Tags[]":"object"}'],
   [
+    'AWS::LakeFormation::DataLakeSettings',
+    '{"Admins":"array","Admins[]":"object","AuthorizedSessionTagValueList":"array","CreateDatabaseDefaultPermissions":"array","CreateDatabaseDefaultPermissions[]":"object","CreateDatabaseDefaultPermissions[].Permissions":"array","CreateDatabaseDefaultPermissions[].Principal":"object","CreateTableDefaultPermissions":"array","CreateTableDefaultPermissions[]":"object","CreateTableDefaultPermissions[].Permissions":"array","CreateTableDefaultPermissions[].Principal":"object","ExternalDataFilteringAllowList":"array","ExternalDataFilteringAllowList[]":"object","Parameters":"object","ReadOnlyAdmins":"array","ReadOnlyAdmins[]":"object","TrustedResourceOwners":"array"}',
+  ],
+  [
     'AWS::Lambda::EventInvokeConfig',
     '{"DestinationConfig":"object","DestinationConfig.OnFailure":"object","DestinationConfig.OnSuccess":"object"}',
   ],
@@ -3035,10 +3039,6 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   [
     'AWS::LakeFormation::DataCellsFilter',
     '{"ColumnNames":{"$":"array"},"ColumnWildcard":{"$":"object","ExcludedColumnNames":{"$":"array"}},"RowFilter":{"$":"object","AllRowsWildcard":{"$":"object"}}}',
-  ],
-  [
-    'AWS::LakeFormation::DataLakeSettings',
-    '{"Admins":{"$":"array","[]":{"$":"object"}},"AuthorizedSessionTagValueList":{"$":"array"},"CreateDatabaseDefaultPermissions":{"$":"array","[]":{"$":"object","Permissions":{"$":"array"},"Principal":{"$":"object"}}},"CreateTableDefaultPermissions":{"$":"array","[]":{"$":"object","Permissions":{"$":"array"},"Principal":{"$":"object"}}},"ExternalDataFilteringAllowList":{"$":"array","[]":{"$":"object"}},"Parameters":{"$":"object"},"ReadOnlyAdmins":{"$":"array","[]":{"$":"object"}},"TrustedResourceOwners":{"$":"array"}}',
   ],
   [
     'AWS::LakeFormation::Permissions',

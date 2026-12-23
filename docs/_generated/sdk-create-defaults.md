@@ -18,10 +18,10 @@ showed the same result), or `unmeasured` (the provider sends nothing and only a 
 can say what CloudFormation sends).
 `vp run audit:sdk-create-defaults:check` fails on an unmapped one.
 
-- Types: 154 (5 without an SDK create call)
-- Create operations audited: 165
+- Types: 155 (5 without an SDK create call)
+- Create operations audited: 166
 - Required members CloudFormation also requires: 179
-- Sites: 139 (constant 14, derived 87, cfn-required 22, cfn-refuses 15, cfn-same 1, unmeasured 0, unmapped 0)
+- Sites: 140 (constant 14, derived 88, cfn-required 22, cfn-refuses 15, cfn-same 1, unmeasured 0, unmapped 0)
 - Measured-half candidates: 250
 
 ## Sites
@@ -106,6 +106,7 @@ can say what CloudFormation sends).
 | AWS::IAM::UserToGroupAddition | `AddUserToGroup.UserName` | (none) | cfn-required | one call per entry of the CFn-required Users |
 | AWS::Kinesis::Stream | `CreateStream.StreamName` | (none) | derived | a generated physical name when the template names none (CFn Name) |
 | AWS::KinesisFirehose::DeliveryStream | `CreateDeliveryStream.DeliveryStreamName` | DeliveryStreamName | derived | a generated physical name when the template names none |
+| AWS::LakeFormation::DataLakeSettings | `PutDataLakeSettings.DataLakeSettings` | (none) | derived | the live settings with the declared ones merged in (#8998) |
 | AWS::Lambda::Function | `CreateFunction.FunctionName` | FunctionName | derived | a generated physical name when the template names none |
 | AWS::Lambda::LayerVersion | `PublishLayerVersion.LayerName` | LayerName | derived | a generated physical name when the template names none |
 | AWS::Lambda::NetworkConnector | `CreateNetworkConnector.Name` | Name | derived | a generated physical name when the template names none |
@@ -539,6 +540,7 @@ reading is listed unreviewed: an empty `Settled` cell is no evidence it was read
 | AWS::KinesisFirehose::DeliveryStream | auto | firehose:CreateDeliveryStream |  |
 | AWS::KMS::Alias | auto | kms:CreateAlias |  |
 | AWS::KMS::Key | auto | kms:CreateKey |  |
+| AWS::LakeFormation::DataLakeSettings | auto | lakeformation:PutDataLakeSettings |  |
 | AWS::Lambda::EventInvokeConfig | override | lambda:PutFunctionEventInvokeConfig | SDK prefixes Function |
 | AWS::Lambda::EventSourceMapping | auto | lambda:CreateEventSourceMapping |  |
 | AWS::Lambda::Function | auto | lambda:CreateFunction |  |

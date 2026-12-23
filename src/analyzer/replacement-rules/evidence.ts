@@ -35,6 +35,7 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   ['AWS::DynamoDB::Table#LocalSecondaryIndexes', conditional('cfn-measured', 8635, 5354)],
   ['AWS::IAM::Role#Path', conditional('cfn-measured', 4739)],
   ['AWS::IoT::ThingType#ThingTypeProperties', conditional('cfn-measured', 7083)],
+  ['AWS::IVS::AdConfiguration#Name', conditional('cfn-measured', 9004)],
   ['AWS::SSM::Document#Content', conditional('cfn-measured', 6568)],
   ['AWS::SSM::Document#Attachments', conditional('cfn-measured', 6568)],
   ['AWS::SSM::Document#DocumentFormat', conditional('cfn-measured', 6568)],

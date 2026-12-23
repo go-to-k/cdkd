@@ -286,6 +286,10 @@ export const CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = new Map<string
   ],
   ['AWS::KMS::Key', '{"Tags":["Key","Value"]}'],
   [
+    'AWS::LakeFormation::DataLakeSettings',
+    '{"Admins":["DataLakePrincipalIdentifier"],"CreateDatabaseDefaultPermissions":["Permissions","Principal"],"CreateDatabaseDefaultPermissions.Principal":["DataLakePrincipalIdentifier"],"CreateTableDefaultPermissions":["Permissions","Principal"],"CreateTableDefaultPermissions.Principal":["DataLakePrincipalIdentifier"],"ExternalDataFilteringAllowList":["DataLakePrincipalIdentifier"],"ReadOnlyAdmins":["DataLakePrincipalIdentifier"]}',
+  ],
+  [
     'AWS::Lambda::EventInvokeConfig',
     '{"DestinationConfig":["OnFailure","OnSuccess"],"DestinationConfig.OnFailure":["Destination"],"DestinationConfig.OnSuccess":["Destination"]}',
   ],

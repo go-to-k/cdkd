@@ -12,8 +12,8 @@ For every SDK provider class declaring `update()`, walks from `update()` through
 
 ## Summary
 
-- Provider classes with `update()`: **112**
-- Wrapped: **104**
+- Provider classes with `update()`: **113**
+- Wrapped: **105**
 - No AWS call in update(): **8**
 - **Unwrapped-send gaps (blocks CI): 0**
 - **Unguarded wraps (blocks CI): 0**
@@ -91,6 +91,7 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `KinesisStreamProvider` | `kinesis-provider.ts` | wrapped |
 | `KinesisStreamConsumerProvider` | `kinesis-streamconsumer-provider.ts` | wrapped |
 | `KMSProvider` | `kms-provider.ts` | wrapped |
+| `LakeFormationDataLakeSettingsProvider` | `lakeformation-data-lake-settings-provider.ts` | wrapped |
 | `EmulatorLambdaAliasProvider` | `lambda-alias-provider.ts` | wrapped |
 | `LambdaEventInvokeConfigProvider` | `lambda-event-invoke-config-provider.ts` | wrapped |
 | `LambdaEventSourceMappingProvider` | `lambda-eventsource-provider.ts` | wrapped |

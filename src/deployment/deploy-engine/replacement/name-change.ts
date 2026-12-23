@@ -88,6 +88,7 @@ async function checkReplacementNameChange(
   const adopts = replacementCreateAdoptsName(resourceType, input.createdVia);
   const typeChanged = input.oldResourceType !== resourceType;
   const generatedMove = replacementGeneratedNameMoves({
+    oldVia: currentResource.provisionedBy,
     oldResourceType: input.oldResourceType,
     newResourceType: resourceType,
     createdVia: input.createdVia,
@@ -111,7 +112,11 @@ async function checkReplacementNameChange(
     }) ??
     (adopts && typeChanged ? typeChangeNameQuestion(resourceType, input) : undefined) ??
     (input.recreate === true && !typeChanged
-      ? replacementNameKeyMoves({ ...question, resourceType })
+      ? replacementNameKeyMoves({
+          ...question,
+          resourceType,
+          oldVia: currentResource.provisionedBy,
+        })
       : undefined) ??
     generatedMove;
   if (change === undefined) return undefined;

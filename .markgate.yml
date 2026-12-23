@@ -379,6 +379,7 @@ gates:
       - "src/provisioning/cloud-control/unapplied-update.ts"
       - "src/provisioning/cloud-control/late-apply-settle.ts"
       - "src/provisioning/cloud-control/create.ts"
+      - "src/provisioning/cloud-control/create-slot.ts"
       - "src/provisioning/cloud-control/delete.ts"
       - "src/provisioning/providers/sns-topic/delete.ts"
       - "src/provisioning/providers/sns-topic/unsubscribe-before-delete.ts"
@@ -435,6 +436,10 @@ gates:
       - "src/provisioning/providers/lambda-microvm-image-provider.ts"
       - "src/provisioning/providers/lambda-web-function-endpoint-provider.ts"
       - "src/provisioning/status-read-again.ts"
+      # generated-name-order/CdkdGeneratedNameOrder.tla (#9017).
+      - "src/deployment/replacement-name-holder/rewritten.ts"
+      - "src/deployment/replacement-name-holder/holder-probe.ts"
+      - "src/deployment/replacement-name-holder/holder.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"
       - "src/deployment/rollback-executor/journaled-orphans/success-rule.ts"

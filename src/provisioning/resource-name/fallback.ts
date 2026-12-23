@@ -80,6 +80,15 @@ export function generatedNameFor(
   return name;
 }
 
+/** The name `generatedNameFor` gives in the current stack scope; undefined outside one. */
+export function generatedNameInScope(resourceType: string, logicalId: string): string | undefined {
+  const scope = stackScopeStore.getStore();
+  if (scope === undefined || scope.beforeStateRead === true) return undefined;
+  const rule = FALLBACK_NAME_RULES[resourceType];
+  if (rule === undefined || rule.zoneSuffix === true) return undefined;
+  return generatedNameFor(resourceType, logicalId);
+}
+
 function nameContainer(
   rule: GeneratedNameRule,
   properties: Record<string, unknown>
@@ -89,6 +98,18 @@ function nameContainer(
   return typeof nested === 'object' && nested !== null && !Array.isArray(nested)
     ? (nested as Record<string, unknown>)
     : undefined;
+}
+
+/** Whether the name sits in a block that is present and names nothing, at any spelling. */
+export function lacksNestedName(
+  resourceType: string,
+  properties: Record<string, unknown>
+): boolean {
+  const rule = FALLBACK_NAME_RULES[resourceType];
+  if (rule?.nestedIn === undefined) return false;
+  const container = nameContainer(rule, properties);
+  if (container === undefined || container[rule.nameProperty]) return false;
+  return rule.topLevelName === undefined || !properties[rule.topLevelName];
 }
 
 function directoryBucketZoneId(properties: Record<string, unknown>): string | undefined {
@@ -111,6 +132,7 @@ export function applyDefaultNameForFallback(
   if (container === undefined) return properties;
 
   if (container[rule.nameProperty]) return properties;
+  if (rule.topLevelName !== undefined && properties[rule.topLevelName]) return properties;
 
   let generatedName: string | undefined;
   const legacy = scopeHasStackInstanceId() ? undefined : rule.legacy?.cloudControl;
@@ -174,7 +196,7 @@ export function withoutGeneratedFallbackName(
   const rule = FALLBACK_NAME_RULES[resourceType];
   if (rule?.nestedIn !== undefined) {
     const outer = rule.nestedIn;
-    const resolvedInner = nameContainer(rule, resolvedProps);
+    const resolvedInner = nameContainer(rule, withoutEmptyNestedName(resourceType, resolvedProps));
     const preparedInner = nameContainer(rule, prepared);
     if (resolvedInner === undefined || preparedInner === undefined) return prepared;
     const inner = withoutGeneratedFallbackNameAt(rule.nameProperty, resolvedInner, preparedInner);
@@ -183,6 +205,29 @@ export function withoutGeneratedFallbackName(
   const nameProperty = fallbackNamePropertyFor(resourceType);
   if (nameProperty === undefined) return prepared;
   return withoutGeneratedFallbackNameAt(nameProperty, resolvedProps, prepared);
+}
+
+/**
+ * CloudFormation generates a nested name for `''` as for an omitted one (measured for Glue
+ * databases and tables), so compare and update both as omitted.
+ */
+export function withoutEmptyNestedName(
+  resourceType: string,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  const rule = FALLBACK_NAME_RULES[resourceType];
+  if (rule?.nestedIn === undefined) return properties;
+  let out = properties;
+  const container = nameContainer(rule, properties);
+  if (container?.[rule.nameProperty] === '') {
+    const { [rule.nameProperty]: _empty, ...rest } = container;
+    out = { ...out, [rule.nestedIn]: rest };
+  }
+  if (rule.topLevelName !== undefined && out[rule.topLevelName] === '') {
+    const { [rule.topLevelName]: _empty, ...rest } = out;
+    out = rest;
+  }
+  return out;
 }
 
 function withoutGeneratedFallbackNameAt(

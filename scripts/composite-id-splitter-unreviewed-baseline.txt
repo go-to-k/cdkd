@@ -195,7 +195,6 @@ AWS::IoTTwinMaker::SyncJob
 AWS::Kendra::DataSource
 AWS::Kendra::Faq
 AWS::LakeFormation::DataCellsFilter
-AWS::LakeFormation::DataLakeSettings
 AWS::LakeFormation::PrincipalPermissions
 AWS::LakeFormation::TagAssociation
 AWS::Lex::BotAlias

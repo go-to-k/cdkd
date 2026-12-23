@@ -75,6 +75,10 @@ const SAMPLES: Readonly<Record<string, readonly Bag[]>> = {
       GatewayId: 'igw-1',
     },
   ],
+  // An empty name counts as none, so it is not sent as declared (go-to-k/cdkd#9017).
+  'AWS::Glue::Connection': [{ ConnectionInput: { Name: '', ConnectionType: 'NETWORK' } }],
+  'AWS::Glue::Database': [{ DatabaseInput: { Name: '', Description: 'd' } }],
+  'AWS::Glue::Table': [{ DatabaseName: 'db', TableInput: { Name: '', Description: 'd' } }],
   // Adds an undeclared `StreamSpecification` only: no declared value changes.
   'AWS::DynamoDB::GlobalTable': [],
   // The EC2 provider's other types: its fold returns them unchanged.
@@ -138,8 +142,8 @@ function folded(type: string, bag: Bag): { names: string[]; dropped: string[]; s
 
 describe('settle proof over the sent-value fold (go-to-k/cdkd#8445)', () => {
   it('covers every registered type whose provider folds the desired bag', () => {
-    // Floor: the five providers with the hook today (S3, GlobalTable, EC2, Cognito, Kinesis).
-    expect(FOLDING_TYPES.length).toBeGreaterThanOrEqual(5);
+    // Floor: the six providers with the hook today (S3, GlobalTable, EC2, Cognito, Kinesis, Glue).
+    expect(FOLDING_TYPES.length).toBeGreaterThanOrEqual(6);
     expect(FOLDING_TYPES).toEqual(Object.keys(SAMPLES).sort());
   });
 

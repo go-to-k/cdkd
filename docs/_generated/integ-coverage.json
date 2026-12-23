@@ -104,6 +104,7 @@
     "AWS::Kinesis::Stream",
     "AWS::Kinesis::StreamConsumer",
     "AWS::KinesisFirehose::DeliveryStream",
+    "AWS::LakeFormation::DataLakeSettings",
     "AWS::Lambda::EventInvokeConfig",
     "AWS::Lambda::EventSourceMapping",
     "AWS::Lambda::Function",
@@ -2456,6 +2457,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -2790,6 +2792,9 @@
         "no-wait-cr-nat-egress": [
           "l2"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -3000,6 +3005,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -3313,6 +3319,9 @@
           "l2",
           "literal"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -3583,6 +3592,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -3902,6 +3912,9 @@
         "no-wait-cr-nat-egress": [
           "l2"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -4108,6 +4121,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -4429,6 +4443,9 @@
           "l2"
         ],
         "no-wait-cr-nat-egress": [
+          "l2"
+        ],
+        "pcs-cluster-serial-create": [
           "l2"
         ],
         "propagation-races-2": [
@@ -5106,6 +5123,7 @@
         "no-wait-getatt-rds-endpoint",
         "orphan-getatt-takeover",
         "partial-create-handback",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -5519,6 +5537,9 @@
           "l1",
           "literal"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -5767,6 +5788,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -6078,6 +6100,9 @@
         "no-wait-cr-nat-egress": [
           "l2"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -6330,6 +6355,7 @@
         "no-wait-getatt-rds-endpoint",
         "orphan-getatt-takeover",
         "partial-create-handback",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -6799,6 +6825,9 @@
           "l1",
           "literal"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -7068,6 +7097,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -7401,6 +7431,9 @@
           "l2"
         ],
         "no-wait-cr-nat-egress": [
+          "l2"
+        ],
+        "pcs-cluster-serial-create": [
           "l2"
         ],
         "propagation-races-2": [
@@ -9381,6 +9414,7 @@
         "firehose-msk-source",
         "force-delete-options",
         "gamelift-game-server-group",
+        "gamelift-realtime-fleet-ports",
         "gc-custom-asset-names",
         "generated-name-lifecycle",
         "getatt-cache-kinesis-lambda-ec2",
@@ -9411,6 +9445,7 @@
         "infra-security",
         "intrinsic-functions",
         "iot-topic-rule-role",
+        "lakeformation-data-lake-settings",
         "lakeformation-role-switch",
         "lambda-esm-self-managed-kafka",
         "lambda-esm-vpc-destroy",
@@ -9759,6 +9794,9 @@
         "gamelift-game-server-group": [
           "l2"
         ],
+        "gamelift-realtime-fleet-ports": [
+          "l2"
+        ],
         "gc-custom-asset-names": [
           "l2",
           "literal"
@@ -9855,6 +9893,9 @@
           "l2"
         ],
         "iot-topic-rule-role": [
+          "l2"
+        ],
+        "lakeformation-data-lake-settings": [
           "l2"
         ],
         "lakeformation-role-switch": [
@@ -14694,6 +14735,8 @@
         "inplace-attr-propagation",
         "intrinsics-torture",
         "intrinsics-torture-2",
+        "ivs-ad-configuration-name-replace",
+        "lakeformation-data-lake-settings",
         "lambda-web-function-revision-replace",
         "legacy-bucket-name-fallback",
         "legacy-state-migration",
@@ -14720,6 +14763,7 @@
         "orphan-getatt-takeover",
         "output-never-resolved-diff",
         "outputs-only-export",
+        "pcs-cluster-serial-create",
         "perf-cross-backend-check",
         "profile-region-default",
         "rds-dbinstance-getatt-attributes",
@@ -15021,6 +15065,12 @@
         "intrinsics-torture-2": [
           "l1"
         ],
+        "ivs-ad-configuration-name-replace": [
+          "l1"
+        ],
+        "lakeformation-data-lake-settings": [
+          "l1"
+        ],
         "lambda-web-function-revision-replace": [
           "l1",
           "literal"
@@ -15111,6 +15161,9 @@
         ],
         "outputs-only-export": [
           "l2"
+        ],
+        "pcs-cluster-serial-create": [
+          "l1"
         ],
         "perf-cross-backend-check": [
           "l2",
@@ -15793,7 +15846,8 @@
     }
   ],
   "orphans": [
-    "AWS::CloudFormation::WaitCondition"
+    "AWS::CloudFormation::WaitCondition",
+    "AWS::LakeFormation::DataLakeSettings"
   ],
   "allowListed": [
     {
@@ -15894,6 +15948,7 @@
     "AWS::DataSync::LocationObjectStorage",
     "AWS::DataSync::LocationS3",
     "AWS::DataSync::Task",
+    "AWS::Detective::Graph",
     "AWS::DocDB::DBClusterParameterGroup",
     "AWS::DocDB::EventSubscription",
     "AWS::DocDB::GlobalCluster",
@@ -15952,6 +16007,8 @@
     "AWS::Events::ApiDestination",
     "AWS::Events::Connection",
     "AWS::Events::EventBusPolicy",
+    "AWS::GameLift::Fleet",
+    "AWS::GameLift::Script",
     "AWS::GlobalAccelerator::CrossAccountAttachment",
     "AWS::Glue::DataCatalogEncryptionSettings",
     "AWS::Glue::DataQualityRuleset",
@@ -15964,6 +16021,8 @@
     "AWS::IAM::RolePolicy",
     "AWS::IAM::UserPolicy",
     "AWS::IAM::VirtualMFADevice",
+    "AWS::IVS::AdConfiguration",
+    "AWS::IVS::Channel",
     "AWS::IVSChat::LoggingConfiguration",
     "AWS::IVSChat::Room",
     "AWS::ImageBuilder::DistributionConfiguration",

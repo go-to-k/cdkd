@@ -1,16 +1,16 @@
 {
   "specVersion": "0.1.242",
   "summary": {
-    "sdkTypes": 135,
-    "sdkPairs": 401,
+    "sdkTypes": 136,
+    "sdkPairs": 403,
     "sdkMoving": 90,
-    "ccTypes": 1630,
-    "ccPairs": 5872,
+    "ccTypes": 1629,
+    "ccPairs": 5870,
     "ccByRule": {
       "no-in-place-update": 1005,
       "creation-timestamp": 401,
       "own-identity": 657,
-      "primary-identifier": 586,
+      "primary-identifier": 584,
       "arn-template": 125,
       "update-timestamp": 390,
       "creator": 26,
@@ -1569,6 +1569,18 @@
       "attribute": "Arn",
       "verdict": "never",
       "reason": "the ARN is built from create-only inputs"
+    },
+    {
+      "type": "AWS::LakeFormation::DataLakeSettings",
+      "attribute": "CatalogId",
+      "verdict": "never",
+      "reason": "the account id"
+    },
+    {
+      "type": "AWS::LakeFormation::DataLakeSettings",
+      "attribute": "UniqueId",
+      "verdict": "never",
+      "reason": "an id AWS mints at create, fixed for the resource life"
     },
     {
       "type": "AWS::Lambda::EventSourceMapping",

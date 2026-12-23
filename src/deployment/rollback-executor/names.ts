@@ -9,9 +9,11 @@ import {
 } from '../replacement-name-holder.js';
 import {
   explicitNamePropertyFor,
+  fallbackNamePathFor,
   withNameGeneration,
   withSkipPrefix,
 } from '../../provisioning/resource-name.js';
+import { valueAtPath } from '../../provisioning/create-only-properties.js';
 import {
   createMaskedLogSinks,
   withDerivedNameMasks,
@@ -29,7 +31,7 @@ import {
 import type { DeleteContext } from '../../provisioning/region-check.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { CdkdError } from '../../utils/error-handler.js';
-import { displayIdent } from '../../utils/display-safe.js';
+import { displayIdent, displaySafe } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import {
   createUnionSecretMasker,
@@ -254,6 +256,8 @@ export function secretDerivedNamePairs(record: {
     ...(id.toLowerCase() === id || id.length < 4 ? [] : [id.toLowerCase()]),
     finalSnapshotNamePrefix(id, resourceType),
     ...idNameSegments(id),
+    // A line may escape the id before it is masked.
+    ...[displaySafe(id), displayIdent(id)].filter((shown) => shown !== id),
   ]);
   const pairs: Array<readonly [unknown, string | undefined]> = [];
   for (const key of named) {
@@ -266,6 +270,12 @@ export function secretDerivedNamePairs(record: {
         ? rewrittenNameSpellings(resourceType, value, logicalId)
         : [];
     for (const spelling of [...idSpellings, ...derived]) pairs.push([value, spelling]);
+  }
+  const nestedPath = fallbackNamePathFor(resourceType) ?? [];
+  if (nestedPath.length > 1) {
+    const { value } = valueAtPath(properties, nestedPath);
+    if (typeof value === 'string' && value !== '')
+      for (const spelling of idSpellings) pairs.push([value, spelling]);
   }
   return pairs;
 }
