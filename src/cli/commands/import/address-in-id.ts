@@ -10,11 +10,12 @@ import { lambdaFunctionNameForMask } from '../../../utils/lambda-function-name.j
 
 interface AddressPart {
   property: string;
-  /** The type whose physical id is this part, so a `Ref` / `Fn::GetAtt` to one can be compared. */
-  parentType?: string;
+  /** The types whose physical id is this part, so a `Ref` / `Fn::GetAtt` to one can be compared. */
+  parentTypes?: readonly string[];
   /** `undefined`: an id in this form does not name the part. */
   inId: (physicalId: string) => string | readonly (string | undefined)[] | undefined;
   nameOf?: (declared: string) => string | undefined;
+  same?: (inId: string, declared: string) => boolean;
   /** What AWS uses when the template leaves the property out. */
   whenAbsent?: string;
 }
@@ -45,7 +46,7 @@ const queueOfUrl = (url: string): string | undefined => {
   const region =
     host === 'queue.amazonaws.com'
       ? 'us-east-1'
-      : host?.match(/(?:^|\.)([a-z]{2}(?:-[a-z]+)+-\d)\./)?.[1];
+      : host?.match(/(?:^|\.)([a-z]{2,}(?:-[a-z]+)+-\d)\./)?.[1];
   return region === undefined ? undefined : `${region}/${parts![2]!}`;
 };
 
@@ -57,7 +58,7 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
   'AWS::Events::Rule': [
     {
       property: 'EventBusName',
-      parentType: 'AWS::Events::EventBus',
+      parentTypes: ['AWS::Events::EventBus'],
       inId: (id) => {
         const path = rulePath(id);
         return path && (path.slice(0, -1).join('/') || 'default');
@@ -70,7 +71,7 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
   'AWS::ECS::Service': [
     {
       property: 'Cluster',
-      parentType: 'AWS::ECS::Cluster',
+      parentTypes: ['AWS::ECS::Cluster'],
       inId: (id) => recordedServiceNames(id).cluster,
       nameOf: clusterNameOfRef,
       whenAbsent: 'default',
@@ -79,13 +80,13 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
   'AWS::Lambda::EventInvokeConfig': [
     {
       property: 'FunctionName',
-      parentType: 'AWS::Lambda::Function',
+      parentTypes: ['AWS::Lambda::Function'],
       inId: (id) => lambdaFunctionNameForMask(invokeConfigParts(id)[0]),
       nameOf: lambdaFunctionNameForMask,
     },
     {
       property: 'Qualifier',
-      parentType: 'AWS::Lambda::Version',
+      parentTypes: ['AWS::Lambda::Version'],
       inId: (id) => invokeConfigParts(id)[1],
       nameOf: (qualifier) => qualifier.split(':').at(-1),
     },
@@ -93,18 +94,21 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
   'AWS::Lambda::Permission': [
     {
       property: 'FunctionName',
-      parentType: 'AWS::Lambda::Function',
+      parentTypes: ['AWS::Lambda::Function', 'AWS::Lambda::Alias', 'AWS::Lambda::Version'],
       inId: (id) => {
         const name = beforePipe(id);
         return name === undefined ? undefined : qualifiedFunction(name);
       },
       nameOf: qualifiedFunction,
+      // The delete takes the qualifier from the template, so an id may leave it out.
+      same: (inId, declared) =>
+        inId === declared || (!inId.includes(':') && declared.startsWith(`${inId}:`)),
     },
   ],
   'AWS::AppSync::GraphQLSchema': [
     {
       property: 'ApiId',
-      parentType: 'AWS::AppSync::GraphQLApi',
+      parentTypes: ['AWS::AppSync::GraphQLApi'],
       inId: graphQLSchemaApiId,
       nameOf: (api) => api.split('/').at(-1),
     },
@@ -112,10 +116,11 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
   'AWS::Route53::RecordSet': [
     {
       property: 'HostedZoneId',
-      parentType: 'AWS::Route53::HostedZone',
+      parentTypes: ['AWS::Route53::HostedZone'],
       inId: (id) => {
         const zone = parseRecordSetCompositeId(id)?.hostedZoneId;
-        return zone === undefined ? undefined : zoneId(zone);
+        // A record name holding `|` also parses as this composite.
+        return zone !== undefined && /^Z[A-Z0-9]+$/.test(zoneId(zone)) ? zoneId(zone) : undefined;
       },
       nameOf: zoneId,
     },
@@ -123,7 +128,7 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
   'AWS::S3::BucketPolicy': [
     {
       property: 'Bucket',
-      parentType: 'AWS::S3::Bucket',
+      parentTypes: ['AWS::S3::Bucket'],
       inId: (id) => (isS3BucketName(id) ? id : undefined),
       nameOf: (bucket) => bucket.split(':').at(-1),
     },
@@ -131,7 +136,7 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
   'AWS::SQS::QueuePolicy': [
     {
       property: 'Queues',
-      parentType: 'AWS::SQS::Queue',
+      parentTypes: ['AWS::SQS::Queue'],
       inId: (id) => id.split(',').map(queueOfUrl),
       nameOf: queueOfUrl,
     },
@@ -139,7 +144,7 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
   'AWS::SNS::TopicPolicy': [
     {
       property: 'Topics',
-      parentType: 'AWS::SNS::Topic',
+      parentTypes: ['AWS::SNS::Topic'],
       inId: (id) => (id.startsWith('arn:') ? id.split(',') : undefined),
       nameOf: (topic) => (topic.startsWith('arn:') ? topic : undefined),
     },
@@ -147,7 +152,7 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
   'AWS::EC2::SecurityGroupIngress': [
     {
       property: 'GroupId',
-      parentType: 'AWS::EC2::SecurityGroup',
+      parentTypes: ['AWS::EC2::SecurityGroup'],
       inId: beforePipe,
       nameOf: (group) => (group.startsWith('sg-') ? group : undefined),
     },
@@ -179,11 +184,26 @@ function takeBranches(
   return takeBranches(conditions[branches[0]] ? branches[1] : branches[2], conditions);
 }
 
+interface Address {
+  name: string;
+  region: string | undefined;
+  account: string | undefined;
+}
+
+function addressOf(text: string, name: string | undefined): Address | undefined {
+  if (name === undefined || isRedactedRecordedValue(name)) return undefined;
+  const [, region, account] = /^arn:[^:]+:[^:]+:([^:]*):([^:]*):/.exec(text) ?? [];
+  return { name, region: region || undefined, account: account || undefined };
+}
+
+const agree = (a: string | undefined, b: string | undefined): boolean =>
+  a === undefined || b === undefined || a === b;
+
 function declaredPart(
   value: unknown,
   part: AddressPart,
   sibling: SiblingLookup
-): string | undefined {
+): Address | undefined {
   let text: unknown = value;
   if (typeof value === 'object' && value !== null) {
     const { Ref: ref, 'Fn::GetAtt': getAtt } = value as Record<string, unknown>;
@@ -191,10 +211,13 @@ function declaredPart(
       ref ??
       (Array.isArray(getAtt) ? getAtt[0] : typeof getAtt === 'string' && getAtt.split('.')[0]);
     const found = typeof target === 'string' ? sibling(target) : undefined;
-    text = found?.resourceType === part.parentType ? found?.physicalId : undefined;
+    text =
+      found !== undefined && part.parentTypes?.includes(found.resourceType)
+        ? found.physicalId
+        : undefined;
   }
   if (typeof text !== 'string' || isRedactedRecordedValue(text)) return undefined;
-  return part.nameOf ? part.nameOf(text) : text;
+  return addressOf(text, part.nameOf ? part.nameOf(text) : text);
 }
 
 /**
@@ -218,9 +241,17 @@ export function refuseIdOfAnotherAddress(input: {
     if (raw === undefined || raw === null || raw === '') continue;
     const declared = [raw].flat().map((value) => declaredPart(value, part, sibling));
     for (const id of new Set([givenId, physicalId])) {
-      const inId = [part.inId(id)].flat();
-      if (inId.some((name) => name === undefined || isRedactedRecordedValue(name))) continue;
-      if (inId.some((name) => declared.includes(name))) continue;
+      const inId = [part.inId(id)]
+        .flat()
+        .map((name) => addressOf(name?.startsWith('arn:') ? name : id, name));
+      if (inId.includes(undefined)) continue;
+      const matches = (a: Address | undefined, b: Address | undefined): boolean =>
+        a !== undefined &&
+        b !== undefined &&
+        (part.same ? part.same(a.name, b.name) : a.name === b.name) &&
+        agree(a.region, b.region) &&
+        agree(a.account, b.account);
+      if (inId.some((a) => declared.some((b) => matches(a, b)))) continue;
       if (!declared.includes(undefined)) {
         throw new Error(
           `the ID names a resource with another ${part.property} than the template declares. A ` +
@@ -231,7 +262,7 @@ export function refuseIdOfAnotherAddress(input: {
       }
       // A bare rule name is looked up on the default bus, whatever the template's bus turns out to
       // be.
-      if (resourceType === 'AWS::Events::Rule' && !givenId.startsWith('arn:')) {
+      if (part.property === 'EventBusName' && !givenId.startsWith('arn:')) {
         throw new Error(
           `the ID does not say which ${part.property} the resource has, and the one the template ` +
             `declares is not known yet. Pass the resource's ARN.`

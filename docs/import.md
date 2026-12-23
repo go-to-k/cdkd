@@ -409,7 +409,8 @@ AppSync schemas, Route 53 record sets, S3 bucket policies, SQS queue policies,
 SNS topic policies and security group ingress rules. cdkd does not
 compare a property that the import cannot resolve yet, a record set that
 names its zone with `HostedZoneName`, or a resource that Cloud Control
-manages.
+manages. A rule given by its bare name needs its ARN instead when the import
+cannot resolve `EventBusName`.
 
 ### Several resources, or a mapping file
 

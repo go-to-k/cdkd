@@ -168,7 +168,7 @@ describe('an imported id against the address the template declares', () => {
 
   for (const [type, parts] of Object.entries(SAMPLES)) {
     for (const [property, sample] of Object.entries(parts)) {
-      const parentType = ADDRESS_IN_ID[type]!.find((p) => p.property === property)!.parentType;
+      const parentType = ADDRESS_IN_ID[type]!.find((p) => p.property === property)!.parentTypes?.[0];
       describe(`${type} ${property}`, () => {
         for (const actual of sample.names) {
           for (const declared of sample.names) {
@@ -252,6 +252,36 @@ describe('an imported id against the address the template declares', () => {
     expect(run(`${RULE}/mine/r`, false)).toThrow('another EventBusName');
   });
 
+  it('compares the Region and account when both sides name them', () => {
+    const other = 'eu-west-1:123456789012';
+    const refused: [string, string, string, string][] = [
+      ['AWS::Events::Rule', `${RULE}/mine/r`, 'EventBusName', `arn:aws:events:${other}:event-bus/mine`],
+      ['AWS::ECS::Service', `arn:aws:ecs:${AWS}:service/c/s`, 'Cluster', `arn:aws:ecs:${other}:cluster/c`],
+      ['AWS::Lambda::Permission', `arn:aws:lambda:${AWS}:function:f|s`, 'FunctionName', `arn:aws:lambda:${other}:function:f`],
+      ['AWS::Lambda::EventInvokeConfig', `arn:aws:lambda:${AWS}:function:f|v`, 'FunctionName', 'arn:aws:lambda:us-east-1:111111111111:function:f'],
+    ];
+    for (const args of refused) expect(check(...args)).toThrow(`another ${args[2]}`);
+  });
+
+  it('reads the Region of each topic of a list', () => {
+    const [east, west] = ['us-east-1', 'us-west-2'].map((r) => `arn:aws:sns:${r}:123456789012:t`);
+    expect(check('AWS::SNS::TopicPolicy', `${east},${west}`, 'Topics', [west])).not.toThrow();
+    expect(check('AWS::SNS::TopicPolicy', `${east}`, 'Topics', [west])).toThrow('another Topics');
+  });
+
+  it('accepts a bare rule name while the template name is not known', () => {
+    for (const name of [{ 'Fn::Sub': '${AWS::StackName}-r' }, '{{resolve:ssm:/n:1}}']) {
+      expect(check('AWS::Events::Rule', `${RULE}/r`, 'Name', name, {}, 'r')).not.toThrow();
+    }
+  });
+
+  it('does not read a record name that holds pipes as a zone', () => {
+    const run = (given: string) =>
+      check('AWS::Route53::RecordSet', 'Z1|a|b|c.example.com|A', 'HostedZoneId', 'Z1', {}, given);
+    expect(run('a|b|c.example.com')).not.toThrow();
+    expect(run('a.example.com|Z1|A|blue')).not.toThrow();
+  });
+
   it('reads a bare function name as $LATEST', () => {
     const type = 'AWS::Lambda::EventInvokeConfig';
     expect(check(type, 'f', 'Qualifier', '$LATEST')).not.toThrow();
@@ -263,11 +293,19 @@ describe('an imported id against the address the template declares', () => {
     const type = 'AWS::Lambda::Permission';
     expect(check(type, 'f:blue|sid', 'FunctionName', 'f:green')).toThrow('another FunctionName');
     expect(check(type, 'f:blue|sid', 'FunctionName', 'f')).toThrow('another FunctionName');
+    expect(check(type, 'f|sid', 'FunctionName', 'f:green')).not.toThrow();
+    const alias = (name: string) => ({
+      Al: { resourceType: 'AWS::Lambda::Alias', physicalId: `arn:aws:lambda:${AWS}:function:f:${name}` },
+    });
+    expect(check(type, 'f:blue|sid', 'FunctionName', { Ref: 'Al' }, alias('green'))).toThrow('another FunctionName');
+    expect(check(type, 'f:blue|sid', 'FunctionName', { Ref: 'Al' }, alias('blue'))).not.toThrow();
     expect(check(type, 'f:blue|sid', 'FunctionName', `arn:aws:lambda:${AWS}:function:f:blue`)).not.toThrow();
     const queue = (region: string) => `https://sqs.${region}.amazonaws.com/123456789012/q`;
     expect(
       check('AWS::SQS::QueuePolicy', queue('us-east-1'), 'Queues', [queue('us-west-2')])
     ).toThrow('another Queues');
+    const eusc = (q: string) => `https://sqs.eusc-de-east-1.amazonaws.eu/123456789012/${q}`;
+    expect(check('AWS::SQS::QueuePolicy', eusc('a'), 'Queues', [eusc('b')])).toThrow('another Queues');
   });
 
   it('ignores a type outside the table', () => {

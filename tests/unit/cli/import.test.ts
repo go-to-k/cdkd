@@ -3853,6 +3853,46 @@ describe('cdkd import', () => {
     );
   });
 
+  it.each([
+    ['a sibling already in state', 'sdk' as const, [], true],
+    ['a resource Cloud Control manages', 'cc-api' as const, [], false],
+    ['a sibling this run still looks up', 'sdk' as const, ['--auto', '--force'], false],
+  ])('compares the parent with the recorded one: %s', async (_label, provisionedBy, args, refused) => {
+    const tmpl = template({
+      Pol: {
+        Type: 'AWS::S3::BucketPolicy',
+        Properties: { Bucket: { 'Fn::GetAtt': ['B', 'Name'] }, PolicyDocument: { Statement: [] } },
+      },
+      B: { Type: 'AWS::S3::Bucket', Properties: {} },
+    });
+    mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+    mockHasProvider.mockReturnValue(true);
+    const provider = {
+      import: vi.fn(async (input: { knownPhysicalId?: string }) => ({
+        physicalId: input.knownPhysicalId ?? 'mine',
+        attributes: {},
+      })),
+    };
+    mockGetProvider.mockReturnValue(provider);
+    mockGetProviderFor.mockReturnValue({ provider, provisionedBy });
+    mockGetState.mockResolvedValue({
+      state: {
+        version: 1,
+        stackName: 'S',
+        region: 'us-east-1',
+        resources: {
+          B: { physicalId: 'recorded', resourceType: 'AWS::S3::Bucket', properties: {}, attributes: {}, dependencies: [] },
+        },
+        outputs: {},
+        lastModified: 0,
+      },
+      etag: '"e"',
+    });
+    const argv = ['import', '--app', 'x', '--yes', '--resource', 'Pol=mine', ...args];
+    await (refused ? runPartialImport(argv) : runImport(argv));
+    expect(errorSpy.mock.calls.map((c) => String(c[0])).join('\n').includes('another Bucket')).toBe(refused);
+  });
+
   it('lock is released even when the import fails mid-flight', async () => {
     const tmpl = template({
       MyBucket: {
