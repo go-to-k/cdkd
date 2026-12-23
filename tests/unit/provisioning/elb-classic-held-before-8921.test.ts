@@ -233,6 +233,26 @@ describe('the converge leaves an out-of-band policy alone (go-to-k/cdkd#8921)', 
     expect(await after()).toEqual(['LBCookieStickinessPolicy']);
   });
 
+  it('keeps in the previous side a policy the record names, whatever an older read held', async () => {
+    const p = { PolicyName: 'p', CookieExpirationPeriod: '9' };
+    const ck = { PolicyName: 'ck', CookieExpirationPeriod: '30' };
+    const record = { Listeners: [LISTENER], LBCookieStickinessPolicy: [ck, p] };
+    const previous = await settleUnsettledPrevious({
+      provider: {
+        readCurrentState: vi.fn(async () => ({ ...record })),
+      } as unknown as ResourceProvider,
+      logicalId: 'Lb',
+      physicalId: PID,
+      resourceType: TYPE,
+      recordedProperties: record,
+      names: new Set(['LBCookieStickinessPolicy']),
+      previous: record,
+      desired: { Listeners: [LISTENER], LBCookieStickinessPolicy: [ck] },
+      attemptedItems: new Map([['LBCookieStickinessPolicy.heldBefore', new Set(['p'])]]),
+    });
+    expect(previous['LBCookieStickinessPolicy']).toEqual([ck, p]);
+  });
+
   it('takes the policy out of the read-back previous side', async () => {
     expect((await settle(held))['Policies']).toEqual([]);
     // Without the forward update's evidence, the read-back is kept as AWS returned it.

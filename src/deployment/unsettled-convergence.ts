@@ -19,10 +19,7 @@ import {
 } from '../state/unsettled-properties.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { withGuardReadRetry } from './guard-read-retry.js';
-import {
-  withoutHeldBefore,
-  withoutKeptHeldBefore,
-} from '../provisioning/cloud-control/elb-classic-held-before.js';
+import { withoutKeptHeldBefore } from '../provisioning/cloud-control/elb-classic-held-before.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
 import { deadlineSleep } from './resource-deadline.js';
 
@@ -147,7 +144,14 @@ export async function settleUnsettledPrevious(
     if (Object.hasOwn(live, name) && live[name] !== undefined) out[name] = live[name];
     else delete out[name];
   }
-  out = withoutHeldBefore(args.resourceType, out, substituted, args.attemptedItems);
+  // A policy the record or the template names is cdkd's, whatever an older read held.
+  out = withoutKeptHeldBefore(
+    args.resourceType,
+    out,
+    args.attemptedItems,
+    [previous, ...(args.desired !== undefined ? [args.desired] : [])],
+    substituted
+  );
   if (mergeNeedsLive) {
     const withAttempted = withAttemptedTags(
       out['Tags'],

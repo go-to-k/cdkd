@@ -94,14 +94,19 @@ export function withoutKeptHeldBefore(
   resourceType: string,
   live: Bag,
   items: ReadonlyMap<string, ReadonlySet<string>> | undefined,
-  bags: readonly Bag[]
+  bags: readonly Bag[],
+  keys: ReadonlySet<string> = new Set(POLICY_LIST_KEYS)
 ): Bag {
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || items === undefined) return live;
   const named = namedPolicyNames(bags);
   const kept = new Map(
     [...items].map(([path, set]) => [path, new Set([...set].filter((n) => !named.has(n)))])
   );
-  return withoutHeldBefore(resourceType, live, new Set(POLICY_LIST_KEYS), kept);
+  return withoutHeldBefore(resourceType, live, keys, kept);
+}
+
+export function isHeldBeforePath(path: string): boolean {
+  return CLASSIC_ELB_HELD_BEFORE_PATHS.includes(path);
 }
 
 /** `drift --revert` restores the baseline, not the template, so a held-before policy is drift to it. */

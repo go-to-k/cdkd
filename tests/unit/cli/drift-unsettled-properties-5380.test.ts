@@ -549,6 +549,24 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
     for (const items of attempted) expect(items).toEqual({ DeliveryStreamType: ['x'] });
   });
 
+  it('--revert keeps the held-before evidence of a key its proof leaves unsettled (go-to-k/cdkd#8921)', async () => {
+    let calls = 0;
+    const { saved } = await runDrift(
+      stateWith({
+        drifted: {
+          unsettledProperties: ['DeliveryStreamType', 'Policies'],
+          unsettledItems: { 'Policies.heldBefore': ['a'], DeliveryStreamType: ['x'] },
+        },
+      }),
+      ['--revert', '--yes'],
+      undefined,
+      // Policies settles for the revert, then reads as still changing in its proof.
+      async (names) =>
+        ++calls > 1 ? new Set([...names].filter((n) => n === 'Policies')) : new Set<string>()
+    );
+    expect(saved?.resources['Drifted']?.unsettledItems?.['Policies.heldBefore']).toEqual(['a']);
+  });
+
   it('--revert with two names, one unproven: the kept name keeps its items, the settled one\'s go', async () => {
     const { saved, attempted } = await runDrift(
       stateWith({

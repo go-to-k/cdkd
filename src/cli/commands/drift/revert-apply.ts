@@ -1,5 +1,8 @@
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
-import { withoutHeldBeforeItems } from '../../../provisioning/cloud-control/elb-classic-held-before.js';
+import {
+  isHeldBeforePath,
+  withoutHeldBeforeItems,
+} from '../../../provisioning/cloud-control/elb-classic-held-before.js';
 import { redactedSiblingsWithheld } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { convertReplayedScalars } from '../../../deployment/scalar-coerce.js';
 import { differingIdentityWarning } from '../../../provisioning/recorded-identity.js';
@@ -300,8 +303,12 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       // The revert was not told these, and its read cannot show them.
       const owed = owedItemsOf(stateResource);
       const owedNames = [...owed.keys()].map(unsettledItemsTopKey);
-      const keptItems = [...unsettledItemsOf(stateResource)].filter(([path]) =>
-        keptMarks.includes(unsettledItemsTopKey(path))
+      // The proof read without the held-before evidence; a key it left unsettled keeps it.
+      const stillUnsettled = unsettledPropertiesOf(converged);
+      const keptItems = [...unsettledItemsOf(stateResource)].filter(
+        ([path]) =>
+          keptMarks.includes(unsettledItemsTopKey(path)) ||
+          (isHeldBeforePath(path) && stillUnsettled.has(unsettledItemsTopKey(path)))
       );
       const settled = withUnsettledItems(
         withUnsettledProperties(withUnappliedMarksKept(converged, keptMarks), owedNames),
