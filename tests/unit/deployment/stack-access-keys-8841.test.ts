@@ -534,6 +534,45 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
     expect(racing.listed).toEqual(['', 'cdkd/A/']);
   });
 
+  /** The vanished file's stack keeps its key in retained.json beside it, after the first listing. */
+  const moveToRetained = (from: string, to: string) => (prefix: string, n: number, files: Map<string, unknown>) => {
+    if (prefix !== '' || n !== 1) return;
+    files.set(to, RETAINED_BODY);
+    files.delete(from);
+  };
+  const OTHER_KEY_STATE = { resources: { K: key('AKIAOTHEREXAMPLE0') } };
+  const ids = new Set(['AKIAMOVEDEXAMPLE', 'AKIAOTHEREXAMPLE0']);
+  const found = (scan: KeyRecordsScan) =>
+    scan.records.map((r) => `${r.keyId} ${r.ref.key}`).sort();
+
+  it.each([
+    ['an empty state prefix', '/A/us-east-1/state.json', '/A/us-east-1/retained.json', '/A/'],
+    ['a deeper state prefix', 'org/team/cdkd/A/us-east-1/state.json', 'org/team/cdkd/A/us-east-1/retained.json', 'org/team/cdkd/A/'],
+    ['a nested child beside its parent', 'cdkd/A~X/us-east-1/state.json', 'cdkd/A~X/us-east-1/retained.json', 'cdkd/A~X/'],
+  ])('re-lists the directory of the raw key under %s and finds the moved key', async (_l, from, to, dir) => {
+    const bucket = churningBucket(
+      { [from]: RECORDING_STATE, 'cdkd/A/us-east-1/state.json': OTHER_KEY_STATE },
+      moveToRetained(from, to)
+    );
+    const scan = await bucket.reader(ids);
+    expect(scan.unreadable).toBeUndefined();
+    expect(found(scan)).toEqual([`AKIAMOVEDEXAMPLE ${to}`, 'AKIAOTHEREXAMPLE0 cdkd/A/us-east-1/state.json'].sort());
+    expect(bucket.listed).toEqual(['', dir]);
+  });
+
+  it('a legacy stack named like a region re-lists its parent, reading each file there once', async () => {
+    const bucket = churningBucket(
+      { 'team/us-east-1/state.json': RECORDING_STATE, 'team/B/us-east-1/state.json': OTHER_KEY_STATE },
+      moveToRetained('team/us-east-1/state.json', 'team/us-east-1/us-east-1/retained.json')
+    );
+    const scan = await bucket.reader(ids);
+    expect(scan.unreadable).toBeUndefined();
+    expect(found(scan)).toEqual(
+      ['AKIAMOVEDEXAMPLE team/us-east-1/us-east-1/retained.json', 'AKIAOTHEREXAMPLE0 team/B/us-east-1/state.json'].sort()
+    );
+    expect(bucket.listed).toEqual(['', 'team/']);
+  });
+
   it('a listing whose files all read lists once', async () => {
     const racing = churningBucket({ 'cdkd/A/us-east-1/state.json': RECORDING_STATE }, () => {});
     expect((await racing.reader(new Set(['AKIAMOVEDEXAMPLE']))).records).toHaveLength(1);

@@ -91,24 +91,25 @@ export async function loadBucketStates(
     return { states: [], listingFailure: error };
   }
   const states = await readStackFiles(backend, refs);
-  const vanished = new Map<string, StateRef>();
-  for (const entry of states) {
-    if (entry.failure instanceof VanishedFileError) {
-      vanished.set(stackDirOf(entry.ref), entry.ref);
-    }
-  }
-  if (vanished.size === 0) return { states };
-  const settled = states.filter((entry) => !vanished.has(stackDirOf(entry.ref)));
-  for (const [dir, ref] of vanished) {
-    const again = await reloadStackDir(backend, dir, ref, skip);
-    if (again.listingFailure !== undefined)
+  const dirs = new Set(
+    states
+      .filter((entry) => entry.failure instanceof VanishedFileError)
+      .map((e) => stackDirOf(e.ref.key))
+  );
+  if (dirs.size === 0) return { states };
+  const byKey = new Map(states.map((entry) => [entry.ref.key, entry]));
+  for (const dir of dirs) {
+    const again = await reloadStackDir(backend, dir, skip);
+    if (again.listingFailure !== undefined) {
       return { states: [], listingFailure: again.listingFailure };
-    settled.push(...again.states);
+    }
+    for (const key of [...byKey.keys()]) if (key.startsWith(dir)) byKey.delete(key);
+    for (const entry of again.states) byKey.set(entry.ref.key, entry);
   }
-  return { states: settled };
+  return { states: [...byKey.values()] };
 }
 
-// Per stack, so other stacks' churn in a shared bucket cannot exhaust it.
+// Per directory, so other stacks' churn in a shared bucket cannot exhaust it.
 const STACK_LISTING_ATTEMPTS = 5;
 
 class VanishedFileError extends Error {
@@ -117,9 +118,16 @@ class VanishedFileError extends Error {
   }
 }
 
-/** The directory a stack's files share: `<prefix>/<stack>/`, both layouts. */
-function stackDirOf(ref: StateRef): string {
-  return `${ref.prefix === '' ? '' : `${ref.prefix}/`}${ref.stackName}/`;
+const REGION_SEGMENT = /^[a-z]{2}(-[a-z]+)+-\d+$/;
+
+/**
+ * The directory a stack's files share, from the raw key: both layouts, an empty state prefix's
+ * leading `/` kept. A legacy stack named like a region widens it to its parent, which only over-reads.
+ */
+function stackDirOf(key: string): string {
+  const segments = key.split('/').slice(0, -1);
+  if (segments.length > 1 && REGION_SEGMENT.test(segments.at(-1)!)) segments.pop();
+  return segments.length === 0 ? '' : `${segments.join('/')}/`;
 }
 
 function stackFileRefs(
@@ -136,24 +144,19 @@ function stackFileRefs(
 }
 
 /**
- * Lists one stack's directory again after a file in it vanished. Every removal of a key record
+ * Lists a vanished file's directory again and reads every file under it. Every removal of a key record
  * moves the kept keys to the stack's `retained.json` before the file goes, so a listing taken after
  * the vanish sees them; never read the gap as no record.
  */
 async function reloadStackDir(
   backend: KeyRecordsBackend,
   dir: string,
-  owner: StateRef,
   skip?: (ref: StateRef) => boolean
 ): Promise<BucketStates> {
   for (let attempt = 1; ; attempt++) {
     let refs: StateRef[];
     try {
-      refs = stackFileRefs(
-        await backend.listRawKeys(dir, true),
-        backend.config.prefix,
-        skip
-      ).filter((ref) => ref.prefix === owner.prefix && ref.stackName === owner.stackName);
+      refs = stackFileRefs(await backend.listRawKeys(dir, true), backend.config.prefix, skip);
     } catch (error) {
       return { states: [], listingFailure: error };
     }
