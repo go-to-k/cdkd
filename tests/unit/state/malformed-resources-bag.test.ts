@@ -152,6 +152,7 @@ const DIFF_RECURSIVE_ORDER = [
   'preflight-refusals.ts',
   'node-refusals.ts',
   'build-tree.ts',
+  'stack-trees.ts',
   'routes.ts',
   'tree.ts',
   'json.ts',
@@ -2536,7 +2537,7 @@ describe('the orphans container guard DOMINATES each reader (go-to-k/cdkd#3379)'
       ) {
         return false;
       }
-      if (file === 'src/cli/commands/diff.ts') return false;
+      if (file === 'src/cli/commands/diff-recursive/stack-trees.ts') return false;
       if (file === 'src/deployment/deploy-engine/rollback/adopt-orphans.ts') return false;
       if (file === 'src/deployment/deploy-engine/rollback/settle.ts') return false;
       if (file === 'src/deployment/deploy-engine.ts') return false;
@@ -2656,8 +2657,8 @@ describe('the orphans container guard DOMINATES each reader (go-to-k/cdkd#3379)'
       finishBody.indexOf('insertMovedRecords(')
     );
     expect(
-      code('src/cli/commands/diff.ts'),
-      'diff.ts now loads state itself, so it owes its own guard rather than inheriting ' +
+      code('src/cli/commands/diff.ts') + code('src/cli/commands/diff-recursive/stack-trees.ts'),
+      'diff.ts or stack-trees.ts now loads state itself, so it owes its own guard rather than inheriting ' +
         "diff-recursive's repair."
     ).not.toContain('getState(');
     const reads = (text: string): number =>
@@ -3195,8 +3196,11 @@ describe('write-capable commands refuse; read-only ones repair', () => {
     });
   }
 
-  it('src/cli/commands/diff.ts consumes a repaired record and must not write either', () => {
-    const src = code('src/cli/commands/diff.ts');
+  it('cdkd diff and validate consume a repaired record and must not write either', () => {
+    const src =
+      code('src/cli/commands/diff.ts') +
+      code('src/cli/commands/diff-recursive/stack-trees.ts') +
+      code('src/cli/commands/validate.ts');
     for (const writer of ['ExportIndexStore', 'LockManager', 'DeploymentEventsStore']) {
       expect(
         src.includes(writer),

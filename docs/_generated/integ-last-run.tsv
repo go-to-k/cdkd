@@ -143,7 +143,7 @@ cognito-schema-rollback	2026-11-29T12:57:18Z	PASS	63	verify.sh	rc ok, orph clean
 cognito-userpool-user-ref	2026-11-29T12:53:06Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 composite-stack	2026-12-03T13:10:28Z	PASS	50	standard	rc ok, orph clean (#7640 b3)
 conditions	2026-11-29T13:02:23Z	PASS	33	verify.sh	rc ok, orph clean; #7208 full sweep
-conditions-and-if	2026-11-29T12:47:00Z	PASS	68	verify.sh	rc ok, orph clean; #7208 full sweep
+conditions-and-if	2026-12-23T18:18:11Z	PASS	85	verify.sh	#9050 shared diff walk, orph clean
 conditions-update-2	2026-11-29T12:56:15Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 connect-campaigns	2026-12-14T14:10:48Z	PASS	591	verify.sh	Initialized journey and Lambda removed before offboarding, 0 errors, 0 orphans
 connect-instance	2026-12-22T18:23:57Z	PASS	285	verify.sh	PR 8928 at d237a4247, us-east-1; rc ok, orph clean
@@ -190,7 +190,7 @@ destroy-nested-cross-region	2026-11-29T14:29:31Z	PASS	206	verify.sh	rc ok, orph 
 destroy-network-gaps	2026-12-22T09:58:26Z	PASS	531	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 destroy-targeted-region	2026-11-30T17:32:59Z	PASS	110	verify.sh	rc ok, orph clean
 diagnose-failed-deploy	2026-12-23T13:43:38Z	PASS	800	verify.sh	us-east-1, PR 9028 ba4d55a328; rc ok, orph clean
-diff-fail-on-destructive	2026-12-23T15:25:56Z	PASS	281	verify.sh	rc ok, orph clean, #9031
+diff-fail-on-destructive	2026-12-23T18:21:15Z	PASS	267	verify.sh	#9050 shared diff walk, orph clean
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-11-29T12:56:04Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
@@ -502,10 +502,10 @@ nested-required-preflight	2026-12-15T05:43:09Z	PASS	55	verify.sh	us-east-1; fres
 nested-stack	2026-12-04T19:47:19Z	PASS	85	verify.sh	rc ok, orph clean (PR #7696)
 nested-stack-3level	2026-12-23T15:55:36Z	PASS	516	verify.sh	rc ok, orph clean, #9031
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
-nested-stack-replace-guard	2026-12-22T05:46:07Z	PASS	56	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
+nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
 nested-stack-rollback	2026-12-23T03:38:10Z	PASS	95	verify.sh	PR #8973 (#8963, #8969) 230b763d9 us-east-1; rc ok, orph clean
-nested-stack-secret	2026-12-23T15:27:30Z	PASS	376	verify.sh	rc ok, orph clean, #9031
-nested-stack-transform	2026-11-29T14:51:17Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
+nested-stack-secret	2026-12-23T18:22:41Z	PASS	351	verify.sh	#9050 shared diff walk, orph clean
+nested-stack-transform	2026-12-23T18:19:29Z	PASS	160	verify.sh	#9050 shared diff walk, orph clean
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
 networkmanager-nat-gateway-removal	2026-12-23T19:01:50Z	PASS	1754	verify.sh	#9041 PR #9044, us-west-2; rc ok, orph clean; RED at the merge base (refused at plan)
 nlb-quic-server-id	2026-11-29T14:39:59Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -724,6 +724,7 @@ unrecognized-key-autoroute	2026-12-09T20:42:38Z	PASS	203	verify.sh	sha b4a9121a3
 update-deleted-outside	2026-12-19T17:25:13Z	PASS	136	verify.sh	rc ok, orph clean (e191238fe, fixture-only delta after)
 update-policy-mutations	2026-11-29T12:57:27Z	PASS	73	verify.sh	rc ok, orph clean; #7208 full sweep
 update-replace	2026-11-29T12:56:11Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
+validate-command	2026-12-23T18:18:36Z	PASS	116	verify.sh	new fixture (#9050), orph clean
 verified-access-endpoint-policy	2026-12-20T17:57:03Z	PASS	3301	verify.sh	rc ok, orph clean; sse-dropped + policy-dropped in place (#8729)
 vpc-lambda	2026-12-20T14:45:39Z	PASS	341	standard	PR #8744 8071a934e us-east-1 rc ok, orph clean
 vpc-lambda-cr-race	2026-11-29T05:09:30Z	PASS	1455	standard	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean

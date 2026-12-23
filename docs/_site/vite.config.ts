@@ -231,6 +231,7 @@ const navigation: ScopedNavigationGroup[] = [
       { title: 'Malformed records', path: '/cli-state-malformed', under: '/cli-state' },
       { title: 'cdkd events', path: '/cli-events' },
       { title: 'cdkd diagnose', path: '/cli-diagnose' },
+      { title: 'cdkd validate', path: '/cli-validate' },
       { title: 'cdkd export', path: '/cli-export' },
       { title: 'What blocks an export', path: '/cli-export-blocks', under: '/cli-export' },
       {

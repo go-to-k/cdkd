@@ -94,6 +94,13 @@ interface Source {
   hedge?: string;
 }
 
+const TABLE = 'AWS::DynamoDB::Table';
+const table = (key: string) => ({
+  TableName: 'tbl',
+  BillingMode: 'PAY_PER_REQUEST',
+  AttributeDefinitions: [{ AttributeName: key, AttributeType: 'S' }],
+  KeySchema: [{ AttributeName: key, KeyType: 'HASH' }],
+});
 const PARAM = { Name: 'p', Type: 'String', Value: 'v' };
 
 const SOURCES: Source[] = [
@@ -162,6 +169,15 @@ const SOURCES: Source[] = [
     options: { preflight: { registry: preflightRegistry() } },
     needle: 'ircular',
     hedge: 'Depending on a condition this diff could not settle:',
+  },
+  {
+    site: 'flagged',
+    // Refused at the plan unless a flag lifts it, judged as `cdkd validate` does.
+    resource: { Type: TABLE, Properties: table('b') },
+    record: rec(TABLE, table('a')),
+    options: { preflight: { registry: preflightRegistry(), withoutFlags: true } },
+    needle: '--force-stateful-recreation',
+    hedge: 'cdkd deploy refuses this stateful replacement',
   },
 ];
 

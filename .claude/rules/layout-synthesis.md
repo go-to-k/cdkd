@@ -97,6 +97,8 @@ parses `manifest.json`; **context-providers/** resolves missing context.
   (deterministic once a template-NAMED resource exists, #6077) still serves the
   Processed template, so it is read from the failed changeset; the #1151 retry
   runs only when that changeset serves none.
+- **validation-report.ts** - `cdkd validate` only: reads the plugins' findings
+  from `validation-report.json`; annotations come from the manifest instead.
 - **stack-messages.ts** — `collectStackMessages` gathers `aws:cdk:error` /
   `warning` / `info` from the artifact's inline `metadata` AND its
   `additionalMetadataFile` side file; an unreadable or wrong-shape side file
