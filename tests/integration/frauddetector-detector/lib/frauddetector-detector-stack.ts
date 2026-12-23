@@ -8,7 +8,7 @@ const P = process.env.CDKD_TEST_PREFIX ?? 'cdkdfraud_local';
 /**
  * CDKD_TEST_PHASE: `initial`, `update` (more entries, another rule), `broken` (the
  * update plus a label and a rule AWS refuses), `removal` (the update template without the
- * detector's optional properties, and more entries on the second event type) or `activate` (that,
+ * detector's optional properties, and more entries on the third event type) or `activate` (that,
  * with the draft activated beside a detector whose create is refused).
  *
  * verify.sh makes `<prefix>_ext_*` before the first deploy: this stack uses them and must leave
@@ -85,13 +85,24 @@ export class FraudDetectorStack extends cdk.Stack {
       name: `${P}_refs`,
       eventVariables: [
         { arn: arn('variable', `${P}_ext_var`), inline: false },
-        ...(removed ? [variable('refs_var')] : []),
       ],
       entityTypes: [{ arn: arn('entity-type', `${P}_ext_entity`), inline: false }],
       labels: [
         { arn: arn('label', `${P}_ext_label`), inline: false },
         inline('refs_label'),
-        ...(removed ? [inline('refs_label2')] : []),
+        
+      ],
+    });
+
+    // A later update lists another variable and another label.
+    new frauddetector.CfnEventType(this, 'GrowingEventType', {
+      name: `${P}_grow`,
+      eventVariables: [variable('grow_var'), ...(removed ? [variable('grow_var2')] : [])],
+      entityTypes: [inline('grow_entity')],
+      labels: [
+        inline('grow_label'),
+        inline('grow_label1'),
+        ...(removed ? [inline('grow_label2')] : []),
       ],
     });
 

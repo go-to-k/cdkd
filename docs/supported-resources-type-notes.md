@@ -96,7 +96,7 @@ Some changes are refused before anything is written:
   Fraud Detector removes no entry from one
 
 A failed update can leave an entry it added in the event type. That entry is
-not refused: cdkd warns about it on each later deploy, and the destroy deletes
+not refused: cdkd warns about it and goes on, and the destroy deletes
 the entity when this detector created it.
 
 Another `DetectorId` replaces the detector. Its inline variables, labels and
@@ -115,9 +115,10 @@ a detector to import it.
 An `AWS::FraudDetector::EventType` takes over an inline label or entity type that
 already exists, and CloudFormation then deletes it with the event type. cdkd
 deletes one only when its creation time shows that it was made in the create of
-the event type, and leaves the others, with a warning. An inline variable that a
-later update added is deleted too, because Fraud Detector refuses to take over a
-variable that exists. A destroy that is run again after the event type is gone
+the event type, and leaves the others, with a warning. An inline variable that
+the last update of the event type added is deleted too. One that an earlier
+update added stays: delete it yourself before you deploy the event type again,
+because Fraud Detector refuses to create a variable that exists. A destroy that is run again after the event type is gone
 leaves the rest. Creation times cannot tell an entity that somebody else made
 within the same few seconds.
 

@@ -672,6 +672,7 @@ describe('AWS::FraudDetector::Detector read and import (#9003)', () => {
       importInput({ knownPhysicalId: ID, knownPhysicalIdFromCloudFormation: true })
     );
     expect(Object.keys(ownedOf(migrated?.attributes).entities)).toEqual(ALL);
+    expect(ownedOf(migrated?.attributes).versions).toEqual({});
   });
 
   it('imports nothing for a missing detector or an ARN of another account', async () => {
@@ -1497,6 +1498,21 @@ describe('versions beside each other (#9003)', () => {
     expect(marks).toContain('0:version/1|none');
   });
 
+  it('leaves a rule made by hand to the destroy when it replaces a version that uses it', async () => {
+    const draft = template({ DetectorVersionStatus: 'DRAFT' });
+    const { attributes } = await create(draft);
+    fake.send('CreateRuleCommand', {
+      ...{ detectorId: 'd', ruleId: 'manual', language: 'DETECTORPL', expression: '$v == "m"', outcomes: ['o'] },
+    });
+    const version = fake.versions.get('detector-version/d/1') as Bag;
+    version['rules'] = [...version['rules'], { detectorId: 'd', ruleId: 'manual', ruleVersion: '1' }];
+    const { attributes: after } = await update({ ...draft, Description: 'x' }, draft, attributes);
+    expect(statuses()).toEqual({ 2: 'DRAFT' });
+    expect([...fake.rules.values()].map((rule) => rule['ruleId'])).toContain('manual');
+    await destroy(draft, after);
+    expect(fake.rules.size).toBe(0);
+  });
+
   it('leaves a rule whose delete failed to the destroy', async () => {
     const { attributes } = await create(template());
     const next = template({ Rules: [rule('r', '$v == "b"', [inline('o')])] });
@@ -1570,26 +1586,44 @@ describe('names the record holds only as a secret reference (#9003)', () => {
     expect(entities()).toEqual(ALL);
   });
 
-  it('writes to no label that such a name may stand for, listed or not, and says so', async () => {
-    const { attributes } = await create(template());
+  it('writes to no label that such a name may stand for, and refuses one that is no secret', async () => {
+    const maskSecrets = (text: string) => (text === 'la' ? '***' : text);
+    const { attributes } = await provider.create('L', TYPE, template(), { maskSecrets });
+    state.warnings.length = 0;
     const recorded = template();
     recorded['EventType'].Labels[0].Name = TOKEN;
-    fake.send('PutLabelCommand', { name: 'theirs' });
     const next = template();
     next['EventType'].Labels[0].Description = 'd';
+    const { attributes: after } = await update(next, recorded, attributes, { maskSecrets });
+    expect(fake.entities.get('label/la')?.['description']).toBeUndefined();
+    expect(state.warnings.join()).toContain('1 inline variable(s), entity type(s) or label(s) stay');
+
+    fake.send('PutLabelCommand', { name: 'theirs' });
     next['EventType'].Labels.push(inline('theirs', { Description: 'd' }));
-    const owned = ownedOf(attributes);
-    delete owned.entities['label/la'];
-    const { attributes: after } = await update(next, recorded, {
-      ...attributes,
-      [OWNED]: JSON.stringify(owned),
-    });
-    for (const name of ['la', 'theirs']) {
-      expect(fake.entities.get(`label/${name}`)?.['description']).toBeUndefined();
-    }
-    expect(state.warnings.join()).toContain('2 inline variable(s), entity type(s) or label(s) stay');
-    await destroy(next, after);
+    await expect(update(next, recorded, after, { maskSecrets })).rejects.toThrow('label/theirs');
+    expect(fake.entities.get('label/theirs')?.['description']).toBeUndefined();
+    await destroy(template(), after);
     expect(entities()).toEqual(['label/la', 'label/theirs']);
+  });
+
+  it.each(['EventVariables', 'EntityTypes'])('leaves an own entry of %s with such a name unwritten', async (list) => {
+    const kind = list === 'EntityTypes' ? 'entity-type' : 'variable';
+    const name = template()['EventType'][list][0].Name as string;
+    const maskSecrets = (text: string) => (text === name ? '***' : text);
+    const { attributes } = await provider.create('L', TYPE, template(), { maskSecrets });
+    const recorded = template();
+    recorded['EventType'][list][0].Name = TOKEN;
+    const next = template();
+    next['EventType'][list][0].Description = 'd';
+    // Another kind has no masked name, so an existing label is still refused.
+    await update(next, recorded, attributes, { maskSecrets });
+    expect(fake.entities.get(`${kind}/${name}`)?.['description']).toBeUndefined();
+    fake.send('PutLabelCommand', { name: 'theirs' });
+    next['EventType'].Labels.push(inline('theirs'));
+    const all = (text: string) => (text === 'theirs' ? '***' : maskSecrets(text));
+    await expect(
+      update(next, recorded, attributes, { maskSecrets: all })
+    ).rejects.toThrow('with a secret name');
   });
 
   it('refuses to take over a listed label it only referenced beside such a name', async () => {

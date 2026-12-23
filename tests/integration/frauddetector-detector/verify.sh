@@ -142,9 +142,7 @@ expect_theirs_present() {
 
 echo "==> Phase 0: entities the stack does not own"
 fd put-outcome --name "${P}_ext_outcome"
-# With a type: Cloud Control refuses every update of an event type that lists one without (#9032).
-fd create-variable --name "${P}_ext_var" --data-source EVENT --data-type STRING --default-value none \
-  --variable-type FREE_FORM_TEXT
+fd create-variable --name "${P}_ext_var" --data-source EVENT --data-type STRING --default-value none
 fd put-entity-type --name "${P}_ext_entity"
 fd put-label --name "${P}_ext_label"
 
@@ -214,8 +212,9 @@ expect "the new version's execution mode" "$(fd get-detector-version --detector-
 expect "the new version's status" "$(fd get-detector-version --detector-id "${DETECTOR}" \
   --detector-version-id "${NEW_VERSION}" --query status --output text)" DRAFT
 expect "the count of versions still serving" "$(versions | tr ',' '\n' | grep -c ':ACTIVE$')" 1
-expect "the second event type's variables" "$(event_type "${P}_refs" eventVariables)" "${P}_ext_var,${P}_refs_var"
-expect "the second event type's labels" "$(event_type "${P}_refs" labels)" "${P}_ext_label,${P}_refs_label,${P}_refs_label2"
+expect "the third event type's variables" "$(event_type "${P}_grow" eventVariables)" "${P}_grow_var,${P}_grow_var2"
+expect "the third event type's labels" "$(event_type "${P}_grow" labels)" \
+  "${P}_grow_label,${P}_grow_label1,${P}_grow_label2"
 expect_theirs_present "after the updates"
 
 echo "==> Phase 3b: the draft is activated, another resource fails, and the rollback puts back what served"
@@ -239,15 +238,15 @@ assert_gone "the detector still exists after destroy" \
 # AWS answers with an empty list also when the detector is gone.
 expect "the count of rules after destroy" \
   "$(fd get-rules --detector-id "${DETECTOR}" --output json | jq '.ruleDetails | length')" 0
-for n in event refs refused; do
+for n in event refs grow refused; do
   assert_gone "event type ${P}_${n} still exists after destroy" \
     aws frauddetector get-event-types --region "${REGION}" --name "${P}_${n}"
 done
-for n in var1 var2 refs_var; do
+for n in var1 var2 grow_var grow_var2; do
   assert_gone "variable ${P}_${n} still exists after destroy" \
     aws frauddetector get-variables --region "${REGION}" --name "${P}_${n}"
 done
-for n in label1 label2 label3 label4 refs_label; do
+for n in label1 label2 label3 label4 refs_label grow_label grow_label1; do
   assert_gone "label ${P}_${n} still exists after destroy" \
     aws frauddetector get-labels --region "${REGION}" --name "${P}_${n}"
 done
@@ -255,11 +254,13 @@ for n in outcome1 outcome2; do
   assert_gone "outcome ${P}_${n} still exists after destroy" \
     aws frauddetector get-outcomes --region "${REGION}" --name "${P}_${n}"
 done
-assert_gone "entity type ${P}_entity still exists after destroy" \
-  aws frauddetector get-entity-types --region "${REGION}" --name "${P}_entity"
+for n in entity grow_entity; do
+  assert_gone "entity type ${P}_${n} still exists after destroy" \
+    aws frauddetector get-entity-types --region "${REGION}" --name "${P}_${n}"
+done
 expect_theirs_present "after the destroy"
 # An event type takes over a label that exists, so the destroy leaves one that an update listed.
-expect_present get-labels "${P}_refs_label2" "after the destroy, which cannot tell who made it"
+expect_present get-labels "${P}_grow_label2" "after the destroy, which cannot tell who made it"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 echo "[verify] PASS — detector created, updated from a Cloud Control record, cleared and destroyed; shared entities left in place"

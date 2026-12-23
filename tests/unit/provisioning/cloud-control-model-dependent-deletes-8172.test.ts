@@ -561,15 +561,19 @@ describe('CloudControlProvider.delete: types whose delete handler needs the mode
       expect(warn.mock.calls.join()).toContain('event-type/ev');
     });
 
-    it('deletes a variable that a later update made, and leaves a label it may have taken over', async () => {
+    it.each([
+      ['deletes a variable the last update made', '2027-01-01T00:00:01.000Z', false],
+      ['leaves a variable no update shows to be its own', '2027-01-01T00:00:09.000Z', true],
+    ])('%s, and leaves a label it may have taken over', async (_name, updated, stays) => {
       for (const key of ['label/mine', 'variable/mine']) {
         fake.entities.get(key)!['createdTime'] = '2027-01-01T00:00:00.000Z';
       }
+      fake.entities.get('event-type/ev')!['lastUpdatedTime'] = updated;
       const warn = vi.fn();
       await run(warn);
       expect(left()).toContain('label/mine');
-      expect(left()).not.toContain('variable/mine');
-      expect(warn.mock.calls.join()).toContain('left 1 entity(s) with a secret name');
+      expect(left().includes('variable/mine')).toBe(stays);
+      expect(warn.mock.calls.join()).toContain(`left ${stays ? 2 : 1} entity(s) with a secret name`);
     });
 
     it('counts back from each entity of the create to the one before it, 3 s at most', async () => {

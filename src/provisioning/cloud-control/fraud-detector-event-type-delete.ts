@@ -9,24 +9,36 @@ const seenBeforeDelete = new Map<string, { eventType?: string; members: Map<stri
 /** The handler creates one after another, about 1 s apart as measured, and the event type last. */
 const CREATE_GAP_MS = 3_000;
 
-/**
- * No record tells who made an inline entity: AWS takes over a label or an entity type that exists, so
- * one of those counts only when made in this resource's own create. An update refuses a variable that
- * exists, so a newer variable is its own too.
- */
-function madeWith(createdTime: string, members: ReadonlyMap<string, string>): Map<string, string> {
-  const made = Date.parse(createdTime);
-  let floor = made;
+/** Those made one right after another up to `end`. */
+function madeUpTo(
+  end: string | undefined,
+  members: ReadonlyMap<string, string>
+): Map<string, string> {
+  let floor = Date.parse(end ?? '');
+  const last = floor;
   const own = new Map<string, string>();
   for (const [key, time] of [...members].sort(([, a], [, b]) => Date.parse(b) - Date.parse(a))) {
     const at = Date.parse(time);
-    if (at > made && key.startsWith('variable/')) own.set(key, time);
-    if (!(at <= made && at >= floor - CREATE_GAP_MS)) continue;
+    if (!(at <= last && at >= floor - CREATE_GAP_MS)) continue;
     floor = at;
     own.set(key, time);
   }
   return own;
 }
+
+/**
+ * No record tells who made an inline entity: AWS takes over a label or an entity type that exists, and
+ * a variable whose entry changes to `Inline: true`. So one counts only when made in the create or, for
+ * a variable, in the last update: left behind, it would make the next create fail.
+ */
+const ownMembers = (
+  live: { createdTime?: string | undefined; lastUpdatedTime?: string | undefined } | undefined,
+  members: ReadonlyMap<string, string>
+): Map<string, string> =>
+  new Map([
+    ...madeUpTo(live?.createdTime, members),
+    ...[...madeUpTo(live?.lastUpdatedTime, members)].filter(([key]) => key.startsWith('variable/')),
+  ]);
 
 /**
  * From the identifier alone, the handler takes every variable, label and entity type of the event
@@ -57,7 +69,7 @@ export const fraudDetectorEventTypeDelete: DirectDelete = {
           const { createdTime } = (await readByKey(api, key)) ?? {};
           if (createdTime !== undefined) seen.members.set(key, createdTime);
         }
-        seen.members = madeWith(live?.createdTime ?? '', seen.members);
+        seen.members = ownMembers(live, seen.members);
         seenBeforeDelete.set(physicalId, seen);
       }
       const replaced = live !== undefined && live.createdTime !== seen.eventType;

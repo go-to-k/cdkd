@@ -12,8 +12,8 @@ For every SDK-backed resource type (whose CFn schema is cached under `tests/fixt
 
 ## Summary
 
-- SDK-backed types classified: **155**
-- Covered (every Arn/ARN/Url/URL readOnly resolvable): **79**
+- SDK-backed types classified: **156**
+- Covered (every Arn/ARN/Url/URL readOnly resolvable): **80**
 - No Arn/ARN/Url/URL readOnly attribute: **76**
 - **Latent gaps (blocks CI): 0**
 - Allow-listed KNOWN GAPs (real debt, tracked, does not block CI): **0**
@@ -71,6 +71,7 @@ None. Every `Arn`/`ARN`/`Url`/`URL` read-only attribute on a cached SDK-backed t
 | `AWS::Events::Archive` | covered | `Arn` (cached) |
 | `AWS::Events::EventBus` | covered | `Arn` (cached) |
 | `AWS::Events::Rule` | covered | `Arn` (cached) |
+| `AWS::FraudDetector::Detector` | covered | `Arn` (cached) |
 | `AWS::FSx::FileSystem` | covered | `ResourceARN` (cached) |
 | `AWS::GameLift::GameServerGroup` | covered | `AutoScalingGroupArn` (cached), `GameServerGroupArn` (cached) |
 | `AWS::IAM::Group` | covered | `Arn` (cached) |

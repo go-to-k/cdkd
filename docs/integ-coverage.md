@@ -9,7 +9,7 @@ unlisted: true
 
 Run `vp run integ-coverage` to regenerate.
 
-**152 / 155 registered SDK Providers** have at least one integ fixture exercising them. 1 are explicitly allow-listed (registered without an integ, with a rationale comment on the register line). 2 are orphans — registered with neither an integ nor an allow-list rationale.
+**152 / 156 registered SDK Providers** have at least one integ fixture exercising them. 1 are explicitly allow-listed (registered without an integ, with a rationale comment on the register line). 3 are orphans — registered with neither an integ nor an allow-list rationale.
 
 ## How this is computed
 
@@ -21,13 +21,14 @@ For each fixture under `tests/integration/<name>/`, the script scans `lib/*.ts` 
 
 L2 detection is a hand-curated lower bound — a missed L2 wrapper produces a false-negative ("type appears uncovered"). When you add a fixture that uses an L2 the matrix does not see, extend `CDK_L2_TO_L1` in [scripts/build-integ-coverage-matrix.ts](https://github.com/go-to-k/cdkd/blob/main/scripts/build-integ-coverage-matrix.ts).
 
-## Orphan providers (2)
+## Orphan providers (3)
 
 These SDK Providers are registered but have NO integ fixture exercising them and NO `// allow-no-integ:` rationale. Each is a real-AWS verification gap — a refactor that breaks one will not surface in any existing integ run. Either back the type with a fixture (literal type id, `Cfn<Type>(` L1, or extend the L2 lookup table) or add a rationale comment on the register line.
 
 | Resource Type |
 |---|
 | `AWS::CloudFormation::WaitCondition` |
+| `AWS::FraudDetector::Detector` |
 | `AWS::LakeFormation::DataLakeSettings` |
 
 ## Allow-listed providers (1)

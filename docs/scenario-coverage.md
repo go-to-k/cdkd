@@ -367,6 +367,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`firehose-msk-source`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-msk-source/)
 - [`force-delete-options`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/force-delete-options/)
 - [`foreign-holder-creates`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/foreign-holder-creates/)
+- [`frauddetector-detector`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/frauddetector-detector/)
 - [`gamelift-game-server-group`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/gamelift-game-server-group/)
 - [`gamelift-realtime-fleet-ports`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/gamelift-realtime-fleet-ports/)
 - [`generated-name-security-group`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/generated-name-security-group/)

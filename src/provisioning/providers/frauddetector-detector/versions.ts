@@ -237,6 +237,8 @@ export async function retireVersions(
   api: FraudApi,
   detectorId: string,
   superseded: readonly string[],
+  /** Rule ids a template names or named: a version may also use one made by hand. */
+  ruleIds: ReadonlySet<string | undefined>,
   recorded: Owned['versions']
 ): Promise<void> {
   const live = superseded.length === 0 ? [] : await listVersions(api, detectorId);
@@ -246,7 +248,9 @@ export async function retireVersions(
     const { rules } = status === undefined ? {} : await readVersion(api, detectorId, id);
     if (status !== undefined) await deleteVersion(api, detectorId, id);
     recorded.delete(id);
-    for (const rule of rules ?? []) await deleteRuleVersion(api, rule);
+    for (const rule of rules ?? []) {
+      if (ruleIds.has(rule.ruleId)) await deleteRuleVersion(api, rule);
+    }
   }
 }
 

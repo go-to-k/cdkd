@@ -152,7 +152,7 @@ export async function updateDetector(
   if (versionId !== currentId || isOwn(versionId)) owned.versions.set(versionId, tookOver);
   // A rollback to a draft needs the version that served beside the draft.
   const kept = steps.settledStatus === 'DRAFT' ? tookOver : null;
-  await retire(api, model, [versionId, kept], dropped, owned, steps);
+  await retire(api, model, previous, [versionId, kept], dropped, owned, steps);
   return versionId;
 }
 
@@ -160,6 +160,7 @@ export async function updateDetector(
 async function retire(
   api: FraudApi,
   model: DetectorModel,
+  previous: DetectorModel,
   keptVersions: ReadonlyArray<string | null>,
   dropped: readonly string[],
   owned: Owned,
@@ -174,8 +175,9 @@ async function retire(
     );
   }
   try {
+    const ruleIds = new Set([...model.rules, ...previous.rules].map((rule) => rule.id));
     const superseded = [...owned.versions.keys()].filter((id) => !keptVersions.includes(id));
-    await retireVersions(api, model.detectorId, superseded, owned.versions);
+    await retireVersions(api, model.detectorId, superseded, ruleIds, owned.versions);
     const unused = [...owned.entities].filter(
       ([key]) => !named.has(key) && !key.startsWith('event-type/') && !dropped.includes(key)
     );

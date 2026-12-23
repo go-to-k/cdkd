@@ -28,7 +28,7 @@ import {
   type DetectorModel,
   type EventTypeModel,
 } from './model.js';
-import { confirmAttempts, shownKeys, type Attempts } from './ownership.js';
+import { confirmAttempts, nameIsSecret, shownKeys, type Attempts } from './ownership.js';
 
 export interface EntityChange {
   api: FraudApi;
@@ -53,7 +53,8 @@ export async function settleInlineEntities(
   change: EntityChange
 ): Promise<void> {
   const earlier = change.previous === undefined ? undefined : namedEntities(change.previous);
-  // Which entity a masked name stands for cannot be told, so it lets nothing be written.
+  // Which entity a masked name stands for cannot be told, so it lets nothing be written. A name that
+  // is no secret now is another's: skipped, it would be recorded readable and written by the next update.
   const masked = new Set(
     [...(earlier?.values() ?? [])]
       .filter((e) => e.inline && isRedactedRecordedValue(e.name))
@@ -74,7 +75,7 @@ export async function settleInlineEntities(
     if (live === undefined) await createEntity(entity, change);
     else {
       if (before?.inline !== true && refusesExisting(entity.kind) && !change.isOwned(key, live)) {
-        if (before === undefined && masked.has(entity.kind)) {
+        if (before === undefined && masked.has(entity.kind) && nameIsSecret(key, change.mask)) {
           untold += 1;
           continue;
         }
