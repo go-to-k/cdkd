@@ -383,7 +383,7 @@ function drainingNameWait(
         try {
           stillHeld = await held();
         } catch (error) {
-          if (!readAgain(error)) return false;
+          if (!watch.isInterrupted() && !readAgain(error)) return false;
         }
         if (watch.isInterrupted()) throw watch.onInterrupted();
         if (!stillHeld) return !enclosingDeadlineExpired();
@@ -538,23 +538,19 @@ export async function settleService(
     const rolloutEnds =
       Date.now() + withinEnclosingDeadlineMs(Math.max(waitEnds - Date.now(), ROLLOUT_GRACE_MS));
     let settledDeployment: Deployment | undefined;
+    let baking = false;
     for (;;) {
       throwIfReadinessAborted(signal);
-      let settled: DescribeServicesCommandOutput;
+      let settled: DescribeServicesCommandOutput | undefined;
+      let readError: unknown;
       try {
         settled = await this.getClient().send(
           new DescribeServicesCommand({ cluster, services: [serviceRef] })
         );
       } catch (error) {
         // Failing here deletes a new service that may be healthy.
-        if (
-          Date.now() >= rolloutEnds ||
-          !readsStatusAgain(error, log, `ECS service ${logicalId}`)
-        ) {
-          throw error;
-        }
-        await abortableSleep(settleRolloutDelays.sleep, 3_000, signal);
-        continue;
+        if (!readsStatusAgain(error, log, `ECS service ${logicalId}`)) throw error;
+        readError = error;
       }
       const service = settled?.services?.[0];
       const deployments = service?.deployments;
@@ -565,7 +561,9 @@ export async function settleService(
       if (settledDeployment !== undefined && rolloutState === 'FAILED') {
         throw wrapBreakerFailedError(settledDeployment);
       }
+      if (service !== undefined) baking = rolloutBakes(service);
       const unsettled =
+        readError !== undefined ||
         (settled?.failures?.length ?? 0) > 0 ||
         settled?.services?.length === 0 ||
         (deployments !== undefined && deployments.length !== 1);
@@ -573,13 +571,13 @@ export async function settleService(
       // The waiter compares task counts only, so tasks that keep exiting or failing health checks
       // can pass it. Only COMPLETED proves the rollout.
       const now = Date.now();
-      if (now >= Math.min(graceEnds, rolloutEnds) && rolloutBakes(service)) {
+      if (now >= Math.min(graceEnds, rolloutEnds) && baking) {
         log.warn(
           `ECS service ${logicalId} is steady but its rollout is still baking (${rolloutState ?? 'IN_PROGRESS'}); continuing without its verdict`
         );
         break;
       }
-      if (now >= rolloutEnds) throw new EcsRolloutIncompleteError();
+      if (now >= rolloutEnds) throw readError ?? new EcsRolloutIncompleteError();
       await abortableSleep(settleRolloutDelays.sleep, 3_000, signal);
     }
     const supersededBy = rolloutSupersededBy(requested, settledDeployment);

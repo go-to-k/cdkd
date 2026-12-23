@@ -376,6 +376,30 @@ describe('ECS Service wait semantics (go-to-k/cdkd#5571)', () => {
         expect(deleted()).toBe(false);
       });
 
+      it('keeps a baking service when the read at the end of the grace is throttled', async () => {
+        const answer = {
+          services: [
+            {
+              ...rollout('IN_PROGRESS').services[0],
+              deploymentConfiguration: { bakeTimeInMinutes: 5 },
+            },
+          ],
+        };
+        waitUntilServicesStableMock.mockImplementation(async () => {
+          vi.setSystemTime(Date.now() + 590_000);
+          return { state: 'SUCCESS' };
+        });
+        let read = 0;
+        mockSend.mockImplementation(async () => {
+          if (read++ < 4) return answer;
+          throw Object.assign(new Error('slow'), { name: 'ThrottlingException' });
+        });
+        await create();
+        expect(read).toBe(5);
+        expect(deleted()).toBe(false);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('still baking'));
+      });
+
       it('stops at the limit when every read is throttled', async () => {
         const start = Date.now();
         mockSend.mockImplementation(async (cmd: unknown) => {
@@ -464,12 +488,19 @@ describe('ECS Service wait semantics (go-to-k/cdkd#5571)', () => {
         expect(creates()).toBe(2);
       });
 
-      it('sends no create after Ctrl-C, even when the name was just released', async () => {
+      it.each([
+        ['the name was just released', undefined],
+        [
+          'the last read was refused',
+          Object.assign(new Error('no'), { name: 'AccessDeniedException' }),
+        ],
+      ])('sends no create after Ctrl-C, even when %s', async (_, refused) => {
         interruptWatchTestSeam.commandOwnsInterrupts = () => true;
         try {
           answerCreates(draining());
           serviceNameHeldSpy.mockImplementation(async () => {
             process.emit('SIGINT');
+            if (refused) throw refused;
             return false;
           });
           const error = await create().catch((e: unknown) => e);
