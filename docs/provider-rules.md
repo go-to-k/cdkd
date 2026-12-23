@@ -1983,6 +1983,17 @@ update read; `CC_READ_MODEL_OMITTED_LEFT_OUT` lists the harmless ones. A
 removal refused as proven omitted is re-checked against the live model first
 (`src/provisioning/cc-live-held-removals.ts`).
 
+**A list the service adds entries to keeps them (#9006).** Cloud Control
+applies a patch to the live list, so writing or removing it by the template
+alone also drops what the service added, where CloudFormation keeps it.
+`CC_SERVICE_ADDED_ENTRIES` (`src/provisioning/cc-service-added-entries.ts`)
+names the exact entries measured on AWS and the resources that get them. Never
+infer one from a record that lacks it: it can be one a failed deploy sent, and
+keeping it can leave a port open. `cdkd drift` compares one of these entries
+only when its baseline holds it: the recorded snapshot, or without one the
+template. So opening one again after `drift --accept` recorded it closed, or
+closing one the baseline lacks, is not reported.
+
 **A required write-only nested member is re-sent on every Cloud Control
 update (#8111, #8140).** Where the read model returns the member's object
 without it, a patch leaving the object out fails model validation, so the

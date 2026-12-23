@@ -9269,6 +9269,7 @@
         "firehose-msk-source",
         "force-delete-options",
         "gamelift-game-server-group",
+        "gamelift-realtime-fleet-ports",
         "gc-custom-asset-names",
         "generated-name-lifecycle",
         "getatt-cache-kinesis-lambda-ec2",
@@ -9643,6 +9644,9 @@
           "literal"
         ],
         "gamelift-game-server-group": [
+          "l2"
+        ],
+        "gamelift-realtime-fleet-ports": [
           "l2"
         ],
         "gc-custom-asset-names": [
@@ -15770,6 +15774,7 @@
     "AWS::DataSync::LocationObjectStorage",
     "AWS::DataSync::LocationS3",
     "AWS::DataSync::Task",
+    "AWS::Detective::Graph",
     "AWS::DocDB::DBClusterParameterGroup",
     "AWS::DocDB::EventSubscription",
     "AWS::DocDB::GlobalCluster",
@@ -15827,6 +15832,8 @@
     "AWS::Events::ApiDestination",
     "AWS::Events::Connection",
     "AWS::Events::EventBusPolicy",
+    "AWS::GameLift::Fleet",
+    "AWS::GameLift::Script",
     "AWS::GlobalAccelerator::CrossAccountAttachment",
     "AWS::Glue::DataCatalogEncryptionSettings",
     "AWS::Glue::DataQualityRuleset",

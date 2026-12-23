@@ -2437,7 +2437,7 @@
     {
       "resourceType": "AWS::LakeFormation::DataLakeSettings",
       "bucket": "enriched",
-      "sdkBacked": false,
+      "sdkBacked": true,
       "readOnlyProperties": [
         "CatalogId",
         "UniqueId"
