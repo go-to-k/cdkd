@@ -11,7 +11,12 @@ import {
   isUsableIdentityValue,
   physicalIdIsIdentity,
 } from '../recorded-identity-attributes.js';
-import { SecretPositions, keysNotTaken, withKeysNotKnown } from './earlier-secrets.js';
+import {
+  SecretPositions,
+  keysNotTaken,
+  withKeysNotKnown,
+  withMovedSecretsSent,
+} from './earlier-secrets.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 import type { JournaledBaseline, JournalVerdicts } from './journaled-baseline.js';
 
@@ -146,7 +151,11 @@ export async function versionedBaselines(
     for await (const body of versions()) {
       if (!isBag(body) || !isBag(body['resources'])) break;
       const secretsThen = secrets.in(body);
-      if (body['stackInstanceId'] !== stackInstanceId || secretsThen === 'plain') break;
+      if (body['stackInstanceId'] !== stackInstanceId) break;
+      if (secretsThen === 'plain') {
+        // What was sent after a journaled baseline is only compared, never stored.
+        for (const id of [...pending.keys()]) if (!journal.found.has(id)) pending.delete(id);
+      }
       const resources = body['resources'];
       for (const [logicalId, { now, proof, later }] of [...pending]) {
         const raw = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
@@ -158,7 +167,11 @@ export async function versionedBaselines(
           // Even if the walk ends early: what is known to be sent counts.
           const journaled = journal.found.get(logicalId);
           if (journaled !== undefined) {
-            found.set(logicalId, { ...journaled, later: [...journaled.later, ...later] });
+            // `later` names no secret at a key left unsettled.
+            later.push(before.properties);
+            const { record } = journaled;
+            const sent = withMovedSecretsSent(record, now, [...journaled.later, ...later]);
+            found.set(logicalId, { record, later: sent });
           }
         } else {
           pending.delete(logicalId);

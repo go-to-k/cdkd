@@ -5,8 +5,11 @@ import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
 } from '../../types/state/superseded-journal-segments.js';
-import { SecretPositions, keysNotTaken, withKeysNotKnown } from './earlier-secrets.js';
+import { withMovedSecretsSent } from './earlier-secrets.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
+
+/** A failed deploy saves the state again right after its journal; a deploy after it saves later. */
+const SAME_DEPLOY_SAVES_WITHIN_MS = 10_000;
 
 export interface JournaledBaseline {
   record: ResourceState;
@@ -38,7 +41,6 @@ export function journaledBaselines(
   const settled = new Set<string>();
   const laterOf = new Map<string, Record<string, unknown>[]>();
   const overtaken = new Set<string>();
-  /** A deploy saves the state before its journal, so a later save is another one's. */
   const newest = new Map<string, { sent: Record<string, unknown> | undefined; at: number }>();
   const verdicts = { found, settled, later: laterOf, overtaken };
   // `undefined`: there is no journal. `null`: it could not be read.
@@ -105,17 +107,18 @@ export function journaledBaselines(
         settled.add(logicalId);
         noteLater(logicalId, op.properties);
         const { sent, at } = newest.get(logicalId)!;
-        if (!deepEqualJsonValue(record.properties, sent) || (state.lastModified ?? 0) > at) {
+        if (
+          !deepEqualJsonValue(record.properties, sent) ||
+          segment.timestamp !== at ||
+          (state.lastModified ?? 0) > at + SAME_DEPLOY_SAVES_WITHIN_MS
+        ) {
           overtaken.add(logicalId);
         }
         const later = [record.properties ?? {}, ...(laterOf.get(logicalId) ?? [])];
-        const secrets = new SecretPositions();
-        for (const bag of later) secrets.note(bag);
-        if (secrets.in(before.properties) !== 'secret') {
-          const hidden = keysNotTaken(before, record, before.observedProperties, true);
-          later.push(withKeysNotKnown(record.properties ?? {}, hidden));
-        }
-        found.set(logicalId, { record: before, later });
+        found.set(logicalId, {
+          record: before,
+          later: withMovedSecretsSent(before, record, later),
+        });
       } else {
         noteLater(logicalId, op.properties);
         noteLater(logicalId, before.properties ?? {});

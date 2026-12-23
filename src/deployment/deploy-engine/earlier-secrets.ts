@@ -76,17 +76,35 @@ export function keysNotTaken(
   const keys = Object.keys(observed);
   if (
     !secretMoved &&
-    ![...keys, ...Object.keys(before.properties), ...Object.keys(now.properties)].some(bears)
+    ![...keys, ...Object.keys(before.properties ?? {}), ...Object.keys(now.properties ?? {})].some(
+      bears
+    )
   ) {
     return [];
   }
   // Not one declared then only: it can have become a secret since.
   const declared = scalarsOf(
-    Object.entries(before.properties)
-      .filter(([key, value]) => !bears(key) && deepEqualJsonValue(value, now.properties[key]))
+    Object.entries(before.properties ?? {})
+      .filter(([key, value]) => !bears(key) && deepEqualJsonValue(value, now.properties?.[key]))
       .map(([, value]) => value)
   );
   return keys.filter(
     (key) => bears(key) || [...scalarsOf(observed[key])].some((text) => !declared.has(text))
   );
+}
+
+/**
+ * `later`, and one more bag when a place of the record that holds a secret since `before` held none
+ * then: it counts the snapshot's keys that may repeat the plaintext as sent.
+ */
+export function withMovedSecretsSent(
+  before: ResourceState,
+  now: ResourceState,
+  later: readonly Bag[]
+): readonly Bag[] {
+  const secrets = new SecretPositions();
+  for (const bag of later) secrets.note(bag);
+  if (secrets.in(before.properties) === 'secret') return later;
+  const hidden = keysNotTaken(before, now, before.observedProperties ?? {}, true);
+  return [...later, withKeysNotKnown(now.properties ?? {}, hidden)];
 }

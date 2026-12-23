@@ -110,6 +110,12 @@ describe('the versions of the state before the loaded one', () => {
     expect((error as Error).cause).toBeUndefined();
   });
 
+  it('give the newer ones before an unreadable one', async () => {
+    const { got, error } = await walk([now, { id: 'c' }, { id: 'b', body: '' }, { id: 'a' }]);
+    expect(got).toEqual(['c']);
+    expect(error).toBeInstanceOf(Error);
+  });
+
   it('reject once the time is up, and let go of a body that stalls', async () => {
     const [deadline, stalls] = [new AbortController(), new Readable({ read() {} })];
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);

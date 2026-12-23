@@ -135,15 +135,18 @@ export async function* stateVersionsBefore(
     versions.push(v.VersionId!);
   }
   for (let at = 0; at < versions.length; at += STATE_VERSION_WALK_BATCH) {
-    yield* await Promise.all(
-      versions.slice(at, at + STATE_VERSION_WALK_BATCH).map(async (VersionId): Promise<unknown> => {
+    const batch = versions
+      .slice(at, at + STATE_VERSION_WALK_BATCH)
+      .map(async (VersionId): Promise<unknown> => {
         const got = await s3.send(
           new GetObjectCommand({ Bucket: bucket, ...owner, Key: key, VersionId }),
           { abortSignal }
         );
         return parseVersion(await textOf(got.Body, abortSignal));
-      })
-    );
+      });
+    // One that fails must not take the newer ones with it, and may do so before its turn.
+    for (const read of batch) read.catch(() => undefined);
+    for (const read of batch) yield await read;
   }
 }
 

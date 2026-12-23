@@ -234,9 +234,18 @@ describe('no earlier baseline is taken', () => {
       segments: [operation('UPDATE', held(), { Description: 'x' })],
     }],
     ['a killed deploy set after a failed one, then another took back', {
-      savedAt: 2,
+      savedAt: 60_000,
       versions: [at(missed({ properties: { [KEY]: blocked(false) } })), at(missed()), at(held())],
       segments: [operation('UPDATE', held())],
+    }],
+    ['a killed deploy set between two failed ones, and another took back', {
+      versions: [at(missed()), at(missed({ properties: { [KEY]: blocked(false) } })), at(missed()), at(held())],
+      segments: [operation('UPDATE', held()), { ...operation('UPDATE', missed()), timestamp: 2, runId: 'two' }],
+    }],
+    ['a killed deploy set after a failed one, in a version that holds the plaintext of a later secret', {
+      now: missed({ properties: { Description: 'two', P: '***' } }),
+      versions: [at(missed({ properties: { P: 'x', [KEY]: blocked(false) } })), at(held())],
+      segments: [operation('UPDATE', held(), { Description: 'x' })],
     }],
     ['a killed deploy set after a failed one, with no version left before it', {
       versions: [at(missed({ properties: { [KEY]: blocked(false) } }))],
@@ -338,6 +347,16 @@ describe('a secret an earlier version holds', () => {
     await run({ now: now(), versions: [], segments: [failed] });
   });
 
+  it.each([[[]], [['Q']]])('does not come back from the journal when only a killed deploy held the mask (unsettled: %j)', async (unsettledProperties) => {
+    const failed = operation('UPDATE', older({ P: SECRET }), { Description: 'x' });
+    await run({ now: now(), versions: [at(now({ Q: '***' }, { unsettledProperties }))], segments: [failed] });
+  });
+
+  it('is looked for in a journaled record without properties too', async () => {
+    const failed = operation('UPDATE', older({}, { properties: undefined as never }), { Description: 'x' });
+    await run({ now: now({ P: '***' }), versions: [], segments: [failed] });
+  });
+
   it('leaves a journaled baseline as it was when the secret was one then too', async () => {
     const segments = [operation('UPDATE', older({ P: '***' }), now({ P: '***' }).properties)];
     const { record } = await nextDeploy({ live, now: now({ P: '***' }), versions: [], segments });
@@ -400,8 +419,8 @@ describe('the versions are read', () => {
     }
   });
 
-  it('not when the journal answers', async () => {
-    const setup = { now: missed(), versions: [at(held())], segments: [operation('UPDATE', held())] };
+  it('not when the journal answers, though its deploy saved the state once more', async () => {
+    const setup = { now: missed(), versions: [at(held())], segments: [operation('UPDATE', held())], savedAt: 900 };
     expect((await nextDeploy(setup)).asked).toBe(0);
   });
 
