@@ -91,6 +91,19 @@ export const LOCAL_ONLY_TYPES: ReadonlySet<string> = new Set([
   'AWS::KMS::Alias',
 ]);
 
+/**
+ * Lists sent as ARNs whose read keeps only the names, so the account and Region cannot be compared.
+ * Add a row only from a measurement; `prefix` precedes the name in the ARN's resource part.
+ */
+export const ARN_LIST_READ_AS_NAMES: Readonly<
+  Record<string, readonly { readonly path: readonly string[]; readonly prefix: string }[]>
+> = {
+  'AWS::SecurityAgent::AgentSpace': [
+    { path: ['AwsResources', 'LogGroups', '*'], prefix: 'log-group:' },
+    { path: ['AwsResources', 'S3Buckets', '*'], prefix: '' },
+  ],
+};
+
 export type TextSpelling =
   | 'lower-case'
   | 'trailing-dot'
@@ -254,7 +267,13 @@ export function alignAwsSpellings(
     if (sameResource(sent, read, prefixes, own)) out = { ...out, [key]: sent };
   }
   for (const path of ENUM_CASE_PATHS[resourceType] ?? []) {
-    out = alignEnumCase(baseline, out, path) as Record<string, unknown>;
+    out = alignSpelling(baseline, out, path, sameEnum) as Record<string, unknown>;
+  }
+  for (const { path, prefix } of ARN_LIST_READ_AS_NAMES[resourceType] ?? []) {
+    out = alignSpelling(baseline, out, path, (sent, read) => {
+      const arn = parseArn(sent.replace(/:\*$/, ''));
+      return arn !== undefined && arnNames(arn, read, [prefix]);
+    }) as Record<string, unknown>;
   }
   for (const path of EMPTY_OMITTED_PATHS[resourceType] ?? []) {
     out = withOmitted(baseline, out, path, isEmptyContainer) as Record<string, unknown>;
@@ -446,12 +465,17 @@ function foldEnum(value: string): string {
   return value.replace(/[_-]/g, '').toUpperCase();
 }
 
-function alignEnumCase(baseline: unknown, aws: unknown, path: readonly string[]): unknown {
+const sameEnum = (sent: string, read: string): boolean => foldEnum(sent) === foldEnum(read);
+
+function alignSpelling(
+  baseline: unknown,
+  aws: unknown,
+  path: readonly string[],
+  same: (sent: string, read: string) => boolean
+): unknown {
   const [segment, ...rest] = path;
   if (segment === undefined) {
-    return typeof baseline === 'string' &&
-      typeof aws === 'string' &&
-      foldEnum(baseline) === foldEnum(aws)
+    return typeof baseline === 'string' && typeof aws === 'string' && same(baseline, aws)
       ? baseline
       : aws;
   }
@@ -459,14 +483,13 @@ function alignEnumCase(baseline: unknown, aws: unknown, path: readonly string[])
     if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
     return mapChanged(aws, (item) =>
       typeof item === 'string'
-        ? (matchingSpelling(baseline, aws, item, (sent) => foldEnum(sent) === foldEnum(item)) ??
-          item)
+        ? (matchingSpelling(baseline, aws, item, (sent) => same(sent, item)) ?? item)
         : item
     );
   }
   if (!isPlainObject(baseline) || !isPlainObject(aws)) return aws;
   if (!holds(baseline, segment) || !holds(aws, segment)) return aws;
-  const next = alignEnumCase(baseline[segment], aws[segment], rest);
+  const next = alignSpelling(baseline[segment], aws[segment], rest, same);
   return next === aws[segment] ? aws : { ...aws, [segment]: next };
 }
 

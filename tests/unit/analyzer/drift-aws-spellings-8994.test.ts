@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import { ARRAY_ELEMENT_FILLED_DEFAULTS } from '../../../src/analyzer/drift-array-element-members.js';
 import {
+  ARN_LIST_READ_AS_NAMES,
   EMPTY_OMITTED_PATHS,
   ZERO_OMITTED_PATHS,
   ENUM_CASE_PATHS,
@@ -273,6 +274,20 @@ describe('a name and the ARN of the same resource', () => {
       expect(drift(type, { [key]: other }, { [key]: name })).not.toEqual([]);
     }
     expect(drift(type, { [key]: name }, { [key]: arn(resource) }, [])).not.toEqual([]);
+  });
+
+  const lists = Object.entries(ARN_LIST_READ_AS_NAMES).flatMap(([type, paths]) =>
+    paths.map(({ path, prefix }) => ({ type, path: path.slice(0, -1), prefix }))
+  );
+  it.each(lists)('$type $path: ARNs read back as names', ({ type, path, prefix }) => {
+    const list = (...values: string[]) => bag(path, values, { Marker: 'kept' });
+    const [a, b] = [arn(`${prefix}/a`), arn(`${prefix}/b`)];
+    expect(drift(type, list(a, `${b}:*`), list('/a', '/b'), [])).toEqual([]);
+    expect(drift(type, list(a), list('/b'), [])).not.toEqual([]);
+    expect(drift(type, list(a), list('/a', '/b'), [])).not.toEqual([]);
+    expect(drift(type, list(a, b), list('/a'), [])).not.toEqual([]);
+    expect(drift(type, list(a), list(arn(`${prefix}/a`, '1'.repeat(12))), [])).not.toEqual([]);
+    expect(drift(type, list('/a'), list(a), [])).not.toEqual([]);
   });
 
   it('reads a KMS alias target without an ARN of its own', () => {

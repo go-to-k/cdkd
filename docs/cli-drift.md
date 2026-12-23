@@ -169,7 +169,8 @@ drift either, with or without a snapshot:
   client or the headers of a CloudFront cache policy
 - a value in another letter case, such as an SES event type
 - a member you set to an empty list or object that the read leaves out, such as
-  `DeadLetterConfig: {}` on a Lambda function
+  `DeadLetterConfig: {}` on a Lambda function, or a 0 it leaves
+  out, such as the backup retention of an FSx for ONTAP file system
 - the attributes AWS adds to a Cognito user pool's `Schema`, the features it
   adds to a GuardDuty detector and the settings it adds to the MariaDB audit
   option of an RDS option group, while each holds its default
@@ -187,6 +188,10 @@ drift either, with or without a snapshot:
 An ARN in another account or Region is reported, and so is a filled-in member
 that no longer holds the default. Without a snapshot, the attribute lists of a
 load balancer, listener and target group compare only the keys you set.
+
+Without a snapshot, a property you set that AWS never returns is not compared
+either, such as the `Comment` of a record set or the `Tags` of a virtual MFA
+device. If AWS does return a value there, it is compared.
 
 Three more are reported because the read cannot show whether the value is yours.
 `cdkd state refresh-observed` clears them; an ordinary deploy does not:
