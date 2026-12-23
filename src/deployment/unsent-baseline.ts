@@ -159,8 +159,6 @@ export async function keepUnsent(args: UnsentArgs): Promise<ExpectedBaseline> {
       read
     );
     const holdsDeclared = (key: string, changes: readonly PropertyDrift[]): boolean => {
-      // A reference proves nothing.
-      if (!hasOwnKey(declared, key)) return false;
       if (secretBearingKey(record, read, key) || secretBearingKey(record, unsent, key))
         return false;
       if (key === 'EngineVersion' && isWithinVersion(read[key], declared[key])) return true;

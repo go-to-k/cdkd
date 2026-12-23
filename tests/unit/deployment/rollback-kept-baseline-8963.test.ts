@@ -321,6 +321,17 @@ const CELLS: Record<string, Cell> = {
     stored: { Description: 'old' },
     drift: ['ManagedPolicyArns'],
   },
+  'a grant accepted after the failed deploy at an undeclared property': {
+    type: 'AWS::IAM::Role',
+    declared: { Description: 'old' },
+    forward: { Description: 'new' },
+    forwardExtra: {
+      observedProperties: { Description: 'new', ManagedPolicyArns: ['arn:aws:iam::aws:policy/ReadOnlyAccess'] },
+    },
+    live: { Description: 'old', ManagedPolicyArns: ['arn:aws:iam::aws:policy/ReadOnlyAccess'] },
+    stored: { Description: 'old', ManagedPolicyArns: ['arn:aws:iam::aws:policy/ReadOnlyAccess'] },
+    drift: [],
+  },
   'a capacity a scaler in the stack moves': {
     type: 'AWS::ECS::Service',
     declared: { Tags: tags('old'), DesiredCount: 1 },

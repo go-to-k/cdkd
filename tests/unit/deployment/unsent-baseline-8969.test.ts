@@ -39,7 +39,7 @@ const providerOf = (live: Bag) => ({
 });
 
 /** An in-place update to `properties`, after which AWS answers `live`. */
-async function deploy(state: Records, properties: Bag, live: Bag, siblings: Records = {}): Promise<Records> {
+async function deploy(state: Records, properties: Bag, live: Bag, siblings: Records = {}, extra: Partial<ResourceState> = {}): Promise<Records> {
   const before = state[ID]!;
   const provider = providerOf(live);
   const capture = new ObservedCapture({
@@ -52,7 +52,7 @@ async function deploy(state: Records, properties: Bag, live: Bag, siblings: Reco
     provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
   });
   const { observedProperties: _was, ...rest } = before;
-  const now: Records = { ...structuredClone(siblings), [ID]: { ...structuredClone(rest), properties } };
+  const now: Records = { ...structuredClone(siblings), [ID]: { ...structuredClone(rest), properties, ...extra } };
   capture.kickOffObservedCapture(
     provider as never, ID, before.physicalId, before.resourceType, properties,
     { afterOwnWrite: true }, undefined, undefined, { sent: [], inPlace: true }
@@ -63,7 +63,7 @@ async function deploy(state: Records, properties: Bag, live: Bag, siblings: Reco
 }
 
 /** The rollback of a deploy that had sent `forward`, after which AWS answers `live`. */
-async function rollBack(state: Records, forward: Bag, live: Bag, siblings: Records = {}): Promise<Records> {
+async function rollBack(state: Records, forward: Bag, live: Bag, siblings: Records = {}, routedTo?: 'sdk' | 'cc-api'): Promise<Records> {
   const restored = structuredClone(state[ID]!);
   const provider = providerOf(live);
   const stateResources = { ...structuredClone(siblings), [ID]: { ...restored, properties: forward } };
@@ -80,6 +80,7 @@ async function rollBack(state: Records, forward: Bag, live: Bag, siblings: Recor
     inScope: (fn) => fn(),
     capture: true,
     publicTokens: new Set(),
+    ...(routedTo && { routedTo }),
   });
   expect(provider.readCurrentState).toHaveBeenCalledTimes(1);
   return { ...stateResources, [ID]: next };
@@ -444,4 +445,39 @@ it('keeps the undeclared properties that grant or open access, by type', () => {
     expect.arrayContaining(['SecurityGroupIngress', 'SecurityGroupEgress'])
   );
   expect(keptUndeclaredKeys('AWS::AutoScaling::AutoScalingGroup', {})).not.toContain('DesiredCapacity');
+});
+
+describe('an earlier baseline that cannot be compared with what AWS holds now', () => {
+  const from = { Description: 'one' };
+  const to = { Description: 'two' };
+  const start = (declared: Bag, snapshot: Bag, extra: Partial<ResourceState> = {}): Records => ({
+    [ID]: record('AWS::Logs::LogGroup', { ...declared, ...from }, { observedProperties: { ...snapshot, ...from }, ...extra }),
+  });
+
+  it('gives way to the read where the previous deploy left the property unsettled, so this one sent it', async () => {
+    const state = start({ RetentionInDays: 7 }, { RetentionInDays: 3 }, { unsettledProperties: ['RetentionInDays'] });
+    const next = await deploy(state, { RetentionInDays: 7, ...to }, { RetentionInDays: 5, ...to }, {}, { unsettledProperties: undefined as never });
+    expect(next[ID]!.observedProperties).toEqual({ RetentionInDays: 5, ...to });
+  });
+
+  it('gives way to the read where it is masked', async () => {
+    const next = await deploy(start({ Env: 'e' }, { Env: '***' }), { Env: 'e', ...to }, { Env: 'e', ...to });
+    expect(next[ID]!.observedProperties).toEqual({ Env: 'e', ...to });
+  });
+
+  it('gives way to the read at a property whose dropped value was accepted', async () => {
+    const extra = { acceptedCreateOnlyDrops: ['RetentionInDays'] } as Partial<ResourceState>;
+    const next = await deploy(start({ RetentionInDays: 7 }, { RetentionInDays: 30 }, extra), { RetentionInDays: 7, ...to }, { RetentionInDays: 90, ...to });
+    expect(next[ID]!.observedProperties).toEqual({ RetentionInDays: 90, ...to });
+  });
+
+  const Config = { A: 1 };
+  const other = { Config: { A: 1, Spelled: 'here' } };
+  it('gives way to the read of another route', async () => {
+    const state = start({ Config }, { Config }, { provisionedBy: 'sdk' });
+    const next = await deploy(state, { Config, ...to }, { ...other, ...to }, {}, { provisionedBy: 'cc-api' });
+    expect(next[ID]!.observedProperties).toEqual({ ...other, ...to });
+    const back = await rollBack(state, { Config, ...to }, { ...other, ...from }, {}, 'cc-api');
+    expect(back[ID]!.observedProperties).toEqual({ ...other, ...from });
+  });
 });
