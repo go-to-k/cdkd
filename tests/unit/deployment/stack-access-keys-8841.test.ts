@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
+  CreateAccessKeyCommand,
   DeleteAccessKeyCommand,
   GetAccessKeyLastUsedCommand,
   GetUserCommand,
@@ -34,7 +35,6 @@ import {
   userAccessKeysRefusal,
   stackRecordsAccessKey,
   withStackAccessKeys,
-  accessKeysDeletedHere,
 } from '../../../src/deployment/stack-access-keys.js';
 import { isAlreadyDeletedFailure } from '../../../src/deployment/already-deleted.js';
 import {
@@ -782,6 +782,8 @@ describe('the IAM user delete on the Cloud Control route', () => {
     );
     expect(calls).toContain('DeleteAccessKeyCommand:AKIAOOBEXAMPLE');
     expect(calls.at(-1)).toBe('DeleteUserCommand');
+    // The route's listing is the delete's first: only the strip lists again.
+    expect(calls.filter((c) => c === 'ListAccessKeysCommand')).toHaveLength(2);
     expect(sends.cc).not.toHaveBeenCalled();
   });
 
@@ -818,15 +820,11 @@ describe('the access key delete', () => {
 
   it("the explicit destroy deletes it; any operation deletes a key it does not hold", async () => {
     let calls = iam([]);
-    await withStackAccessKeys(true, async () => {
+    await withStackAccessKeys(true, () => {
       recordStackAccessKeys(STATE);
-      // A nested stack's delete counts for the whole operation's record removals.
-      await withStackAccessKeys(true, () =>
-        new IAMAccessKeyProvider().delete('Key', 'AKIAHELDEXAMPLE', 'AWS::IAM::AccessKey', {
-          UserName: 'Owner',
-        })
-      );
-      expect([...accessKeysDeletedHere()]).toEqual(['AKIAHELDEXAMPLE']);
+      return new IAMAccessKeyProvider().delete('Key', 'AKIAHELDEXAMPLE', 'AWS::IAM::AccessKey', {
+        UserName: 'Owner',
+      });
     });
     expect(calls).toContain('DeleteAccessKeyCommand:AKIAHELDEXAMPLE');
     calls = iam([]);
@@ -837,18 +835,6 @@ describe('the access key delete', () => {
       });
     });
     expect(calls).toContain('DeleteAccessKeyCommand:AKIAOWNEXAMPLE');
-  });
-
-  it('a key IAM reports already gone counts as deleted for the record removals', async () => {
-    iam([]);
-    sends.iam.mockImplementation(async (command: object) => {
-      if (command instanceof DeleteAccessKeyCommand) throw new NoSuchEntityException({ message: 'gone', $metadata: {} });
-      return {};
-    });
-    await withStackAccessKeys(false, async () => {
-      await new IAMAccessKeyProvider().delete('Key', 'AKIAOWNEXAMPLE', 'AWS::IAM::AccessKey', { UserName: 'Owner' });
-      expect([...accessKeysDeletedHere()]).toEqual(['AKIAOWNEXAMPLE']);
-    });
   });
 
   it("the explicit destroy deletes a kept key under its current owner; an unproven not-found keeps the record", async () => {
@@ -953,5 +939,92 @@ describe('the access key delete', () => {
     ).toEqual(REFUSED);
     expect(calls.some((c) => c.startsWith('DeleteAccessKey'))).toBe(false);
     expect(sends.cc).not.toHaveBeenCalled();
+  });
+});
+
+describe('one process, two stacks: a user delete and a key create for the same IAM user (Codex M111)', () => {
+  const answer = (order: string[], listed: () => string[]) =>
+    sends.iam.mockImplementation(async (command: object) => {
+      order.push(command.constructor.name);
+      if (command instanceof GetUserCommand) return { User: { UserName: 'Owner', UserId: 'AIDA1' } };
+      if (command instanceof ListAccessKeysCommand) {
+        return { AccessKeyMetadata: listed().map((id) => ({ AccessKeyId: id })), IsTruncated: false };
+      }
+      if (command instanceof CreateAccessKeyCommand) {
+        return { AccessKey: { AccessKeyId: 'AKIARACEEXAMPLE', SecretAccessKey: 'not-a-real-secret' } };
+      }
+      return {};
+    });
+
+  it("a key create waits until the Cloud Control user delete that listed the user keyless is done", async () => {
+    const order: string[] = [];
+    answer(order, () => []);
+    let finish!: () => void;
+    const handler = new Promise<void>((resolve) => (finish = resolve));
+    sends.cc.mockImplementation(async () => {
+      order.push('cc');
+      await handler;
+      throw new Error('cloud control reached');
+    });
+    const userStack = withStackAccessKeys(false, () =>
+      new CloudControlProvider().delete('User', 'Owner', 'AWS::IAM::User', {})
+    ).catch(() => undefined);
+    await vi.waitFor(() => expect(order).toContain('cc'));
+    const keyStack = withStackAccessKeys(false, () =>
+      new IAMAccessKeyProvider().create('Key', 'AWS::IAM::AccessKey', { UserName: 'Owner' })
+    ).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(order).not.toContain('CreateAccessKeyCommand');
+    finish();
+    await Promise.all([userStack, keyStack]);
+    expect(order.lastIndexOf('cc')).toBeLessThan(order.indexOf('CreateAccessKeyCommand'));
+  });
+
+  it('a key create waits until the SDK user delete, from its listing to its end, is done', async () => {
+    const order: string[] = [];
+    answer(order, () => []);
+    const respond = sends.iam.getMockImplementation()!;
+    let finish!: () => void;
+    const listing = new Promise<void>((resolve) => (finish = resolve));
+    sends.iam.mockImplementation(async (command: object) => {
+      if (command instanceof ListAccessKeysCommand && !order.includes('ListAccessKeysCommand')) {
+        order.push('ListAccessKeysCommand');
+        await listing;
+        return { AccessKeyMetadata: [], IsTruncated: false };
+      }
+      return respond(command);
+    });
+    const userStack = withStackAccessKeys(
+      false,
+      () => new IAMUserGroupProvider().delete('User', 'Owner', 'AWS::IAM::User', {}),
+      bucket()
+    ).catch(() => undefined);
+    await vi.waitFor(() => expect(order).toContain('ListAccessKeysCommand'));
+    const keyStack = withStackAccessKeys(false, () =>
+      new IAMAccessKeyProvider().create('Key', 'AWS::IAM::AccessKey', { UserName: 'Owner' })
+    ).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(order).not.toContain('CreateAccessKeyCommand');
+    finish();
+    await Promise.all([userStack, keyStack]);
+    expect(order.indexOf('DeleteUserCommand')).toBeLessThan(order.indexOf('CreateAccessKeyCommand'));
+  });
+
+  it("a user delete never strips a key this run created before its stack saved it", async () => {
+    const order: string[] = [];
+    let created = false;
+    answer(order, () => (created ? ['AKIARACEEXAMPLE'] : []));
+    await withStackAccessKeys(false, async () => {
+      await new IAMAccessKeyProvider().create('Key', 'AWS::IAM::AccessKey', { UserName: 'Owner' });
+      created = true;
+    });
+    const result = await withStackAccessKeys(
+      false,
+      () => new IAMUserGroupProvider().delete('User', 'Owner', 'AWS::IAM::User', {}),
+      bucket()
+    );
+    expect(result).toEqual(expect.objectContaining({ outcome: 'skipped' }));
+    expect(order).not.toContain('DeleteAccessKeyCommand');
+    expect(order).not.toContain('DeleteUserCommand');
   });
 });

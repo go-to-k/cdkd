@@ -75,6 +75,7 @@ describe('a destroy over a superseded user owning a kept key', () => {
     const deleteState = vi.fn().mockResolvedValue(undefined);
     const ctx = {
       stateBackend: {
+        loadRollbackJournal: vi.fn(async () => null),
         saveState,
         loadCreateTokenLedger: vi.fn(async () => null),
         deleteState,
@@ -157,6 +158,7 @@ describe('a destroy over a superseded user owning a kept key', () => {
     });
     await runDestroyForStack('Owner', s, {
       stateBackend: {
+        loadRollbackJournal: vi.fn(async () => null),
         saveState: vi.fn().mockResolvedValue('"etag"'),
         loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: vi.fn().mockResolvedValue(undefined),
@@ -209,6 +211,7 @@ describe('a destroy over a superseded user owning a kept key', () => {
       : vi.fn(async () => undefined);
     const result = await runDestroyForStack('Owner', s, {
       stateBackend: {
+        loadRollbackJournal: vi.fn(async () => null),
         saveState,
         loadCreateTokenLedger: vi.fn(async () => null),
         deleteState,
@@ -265,6 +268,7 @@ describe('a destroy over a superseded user owning a kept key', () => {
       });
       const result = await runDestroyForStack('Owner', s, {
         stateBackend: {
+          loadRollbackJournal: vi.fn(async () => null),
           saveState: vi.fn().mockResolvedValue('"etag"'),
           loadCreateTokenLedger: vi.fn(async () => null),
           deleteState,

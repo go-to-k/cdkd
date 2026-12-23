@@ -242,12 +242,18 @@ things are outside its reach:
   bucket, so credentials scoped to one `--state-prefix` make such a delete
   refuse.
 
+  Within one cdkd run (`cdkd deploy --all` included), a key create waits
+  while another stack deletes the same user, and a key the run created counts
+  as recorded even before its stack saves it.
+
   > [!NOTE]
-  > One window stays open: a key another cdkd operation, on another stack,
-  > created on the same user before cdkd's first key listing but records in
-  > its state only after cdkd's last bucket read is deleted with the user. A
-  > key created after the first listing is never deleted: the user delete
-  > fails instead.
+  > One window stays open between separate cdkd processes: a key another
+  > process creates on the same user before cdkd's first key listing but
+  > records in its state only after cdkd's last bucket read is deleted with
+  > the user. On the SDK route a key created after the first listing is never
+  > deleted: the user delete fails instead. On the Cloud Control route, a key
+  > another process creates between the empty listing and Cloud Control's
+  > delete is deleted with the user, as before.
 
   When a stack deletes its own key and a same-stack user in one
   operation, the key goes first whenever its recorded `UserName` is that
@@ -266,12 +272,12 @@ things are outside its reach:
   re-create writes it before it creates the successor. The operation itself
   never deletes the key once it decides to keep it, even if that write fails;
   the step then fails and the record (or journal entry) stays. A rollback
-  journal's failed CREATE of a key under `DeletionPolicy: Retain`, or its
-  rotation whose reader started, keeps the key from every delete of the next
-  deploy but the stack's explicit destroy, and any change that drops that
-  journal entry writes the key to `retained.json` first, unless the stack's
-  state already records it or the operation deleted it; when that write
-  fails, the journal is left as it was. `--dry-run` writes nothing. A
+  journal's failed CREATE of a key under `DeletionPolicy: Retain` keeps the
+  key from every delete of the next deploy but the stack's explicit destroy.
+  Any change that drops such a journal entry, or a rotation whose reader
+  started, writes the key to `retained.json` first, unless the stack's state
+  already keeps it for readers; when that write fails, the journal is left as
+  it was. `--dry-run` writes nothing. A
   destroy, export or rollback that removes a stack's state record or journal
   first moves the keys they keep (rollback orphans, keys kept for readers,
   the journal's `Retain` failed creates and started rotations) to `retained.json`, a key kept for
@@ -285,6 +291,15 @@ things are outside its reach:
   orphan moves its record instead. A delete of an access key that another
   record of the same stack also holds is refused (exit 2) with the
   `cdkd state orphan` command for the record.
+
+  When a rollback keeps such a key but cannot save the state that records
+  it, the journal alone still records the rotation. Until `cdkd rollback`
+  saves the kept key into the state, `cdkd deploy`, `cdkd destroy`,
+  `cdkd export` and a parent's removal of the nested stack refuse at their
+  start, naming the key and the `cdkd rollback` command, and change nothing.
+  A journal that cannot be read refuses them the same way while the stack's
+  state records an access key. Importing the key into the stack is refused
+  too.
 
   `cdkd rollback --orphan <Key>` refuses, before it changes anything, when
   `<Key>` is such a rotation (or the journal cannot tell): orphaning would

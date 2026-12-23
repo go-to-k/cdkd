@@ -1,7 +1,6 @@
 import type { S3StateBackend } from '../s3-state-backend.js';
 import { ACCESS_KEY, keptKeysInBody, keyRecordsInFile, type KeyFile } from '../kept-access-keys.js';
 import { StateError } from '../../utils/error-handler.js';
-import { accessKeysDeletedHere } from '../../deployment/stack-access-keys.js';
 import { displayStackName, safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy } from '../../utils/pasteable-command.js';
 
@@ -81,10 +80,7 @@ export async function keptKeysOfFiles(
   return out.filter((e) => !(journalOnly.includes(e.physicalId) && settled.has(e.physicalId)));
 }
 
-/**
- * Drops the held rotations `entries` names that already have a record: the stack's state records
- * the key (not as a replaced copy, which a deploy deletes), or this operation deleted it.
- */
+/** Drops the held rotations `entries` names that the stack's state already records as held. */
 export async function withoutSettledHolds(
   backend: S3StateBackend,
   stackName: string,
@@ -102,7 +98,7 @@ async function settledKeys(
   region: string,
   stateBody: string | null | undefined
 ): Promise<Set<string>> {
-  const settled = new Set(accessKeysDeletedHere());
+  const settled = new Set<string>();
   const body =
     stateBody !== undefined
       ? stateBody
@@ -114,8 +110,9 @@ async function settledKeys(
   } catch {
     return settled;
   }
+  // Only the rollback's held row settles it: a current record is what a deploy may delete.
   for (const r of keyRecordsInFile(file, 'state') ?? []) {
-    if (r.kind !== 'replaced') settled.add(r.keyId);
+    if (r.kind === 'kept') settled.add(r.keyId);
   }
   return settled;
 }

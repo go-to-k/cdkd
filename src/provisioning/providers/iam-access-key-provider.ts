@@ -1,3 +1,4 @@
+import { noteCreatedAccessKey, withIamUserKeyLock } from '../iam-user-key-lock.js';
 import {
   IAMClient,
   CreateAccessKeyCommand,
@@ -59,7 +60,6 @@ import {
   keptKeyOwnerCheckCommands,
   bucketRecordedKeys,
   stackRecordsAccessKey,
-  noteAccessKeyDeleted,
 } from '../../deployment/stack-access-keys.js';
 import { pasteableCommand } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -288,7 +288,13 @@ export class IAMAccessKeyProvider implements ResourceProvider {
       });
     try {
       const createClient = await this.createClient.get();
-      const response = await createClient.send(new CreateAccessKeyCommand({ UserName: userName }));
+      // A user delete of this run lists and strips under the same lock, so it sees this key.
+      const response = await withIamUserKeyLock(userName, async () => {
+        const created = await createClient.send(new CreateAccessKeyCommand({ UserName: userName }));
+        const id = created.AccessKey?.AccessKeyId;
+        if (id) noteCreatedAccessKey(id);
+        return created;
+      });
 
       const accessKeyId = response.AccessKey?.AccessKeyId;
       const secretAccessKey = response.AccessKey?.SecretAccessKey;
@@ -664,7 +670,6 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         const current = await this.keptKeyCurrentOwner(physicalId, properties, kept.ownerUserId);
         if (current === RESOURCE_NOT_FOUND) {
           this.logger.debug(safeMsg`Kept access key ${physicalId} is gone, skipping deletion`);
-          noteAccessKeyDeleted(physicalId);
           return;
         }
         if (current !== undefined) userName = current;
@@ -695,7 +700,6 @@ export class IAMAccessKeyProvider implements ResourceProvider {
           const current = await this.keptKeyCurrentOwner(physicalId, properties, kept.ownerUserId);
           if (current === RESOURCE_NOT_FOUND) {
             this.logger.debug(safeMsg`Kept access key ${physicalId} is gone, skipping deletion`);
-            noteAccessKeyDeleted(physicalId);
             return;
           }
           if (current === undefined || current === userName || attempt >= 2) {
@@ -706,7 +710,6 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         }
       }
 
-      noteAccessKeyDeleted(physicalId);
       this.logger.debug(`Successfully deleted IAM access key ${logicalId}`);
     } catch (error) {
       if (error instanceof NoSuchEntityException && ownerUnproven) {
@@ -731,7 +734,6 @@ export class IAMAccessKeyProvider implements ResourceProvider {
           physicalId
         );
         this.logger.debug(`Access key ${physicalId} does not exist, skipping deletion`);
-        noteAccessKeyDeleted(physicalId);
         return;
       }
       const cause = error instanceof Error ? error : undefined;

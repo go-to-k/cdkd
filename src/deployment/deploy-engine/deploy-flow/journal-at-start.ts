@@ -14,6 +14,7 @@ import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
 } from '../../../types/state/superseded-journal-segments.js';
+import { refuseUnreadableKeyJournal, refuseUnsettledKeyHolds } from '../../unsettled-key-holds.js';
 import { noteJournalKeptAccessKeys } from '../../stack-access-keys.js';
 
 export async function settleJournalAtStart(
@@ -44,6 +45,13 @@ export async function settleJournalAtStart(
     journalAtStart = await journalRead;
   } catch (error) {
     journalReadError = error ?? new Error('unreadable rollback journal');
+  }
+  // An unsettled key hold stops the deploy before any write, the journal's own included.
+  const parentStack = engine.options.parentStackInfo?.parentStack;
+  if (journalReadError !== undefined) {
+    refuseUnreadableKeyJournal(stackName, journalReadError, currentState, 'cdkd deploy');
+  } else {
+    refuseUnsettledKeyHolds(stackName, journalAtStart, currentState, 'cdkd deploy', parentStack);
   }
   engine.replacementRun.ccCreateSegments =
     journalReadError === undefined ? journalAtStart?.segments : null;

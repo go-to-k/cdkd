@@ -62,5 +62,5 @@ export function heldRotationKey(op: unknown): string | undefined {
   const o = op as CompletedOperation | null;
   if (o === null || typeof o !== 'object' || o.resourceType !== 'AWS::IAM::AccessKey')
     return undefined;
-  return startedCredentialReaders(o, false).length > 0 ? (o.physicalId as string) : undefined;
+  return startedCredentialReaders(o, true).length > 0 ? (o.physicalId as string) : undefined;
 }

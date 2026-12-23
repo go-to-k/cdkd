@@ -1,3 +1,4 @@
+import { withIamUserKeyLock } from '../iam-user-key-lock.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { assertNoUnmeasuredProtection } from '../unmeasured-protection.js';
 import { DeleteResourceCommand } from '@aws-sdk/client-cloudcontrol';
@@ -95,9 +96,14 @@ export async function deleteImpl(
   const mask = maskerOrIdentity(context?.maskSecrets);
   const idLog = new IdScrubLog(this.logger, mask, holdsSecretDerivedLeaf(properties, mask));
   idLog.addId(physicalId);
-  const result = await inIdLogScope(idLog, () =>
-    this.deleteInIdLogScope(logicalId, physicalId, resourceType, properties, context)
-  );
+  const deleteInScope = () =>
+    inIdLogScope(idLog, () =>
+      this.deleteInIdLogScope(logicalId, physicalId, resourceType, properties, context)
+    );
+  // From the key listing to the handler's delete, no stack of this run may create a key.
+  const result = await (resourceType === 'AWS::IAM::User'
+    ? withIamUserKeyLock(physicalId, deleteInScope)
+    : deleteInScope());
   // A guard or skip reason can name the id, and it is both printed and persisted.
   if (!idLog.withheld || !result) return result;
   return {
@@ -266,11 +272,15 @@ export async function deleteInIdLogScope(
   if (ccDeleteHandsOff('iam-user', resourceType, context)) {
     const { IAMUserGroupProvider } = await import('../providers/iam-user-group-provider.js');
     const users = new IAMUserGroupProvider();
-    if (await users.mayHoldAccessKeys(physicalId)) {
-      return withIndeterminateGuard(
-        await users.delete(logicalId, physicalId, resourceType, properties, context),
-        indeterminateGuard
-      );
+    try {
+      if (await users.mayHoldAccessKeys(physicalId)) {
+        return withIndeterminateGuard(
+          await users.delete(logicalId, physicalId, resourceType, properties, context),
+          indeterminateGuard
+        );
+      }
+    } finally {
+      users.forgetKeyListing(physicalId);
     }
   }
 

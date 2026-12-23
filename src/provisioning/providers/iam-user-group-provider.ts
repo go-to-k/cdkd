@@ -44,6 +44,7 @@ import {
 import {
   deleteUser,
   mayHoldAccessKeys,
+  forgetKeyListing,
   readLiveGroups,
   removeUserFromAllGroups,
   detachAllUserPolicies,
@@ -237,6 +238,10 @@ export class IAMUserGroupProvider implements ResourceProvider {
 
   mayHoldAccessKeys(userName: string): Promise<boolean> {
     return mayHoldAccessKeys.call(this, userName);
+  }
+
+  forgetKeyListing(userName: string): void {
+    return forgetKeyListing.call(this, userName);
   }
 
   readLiveGroups(userName: string): Promise<string[]> {

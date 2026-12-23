@@ -1,3 +1,4 @@
+import { createdAccessKeyHere } from '../provisioning/iam-user-key-lock.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { safeMsg } from '../utils/display-safe.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../utils/pasteable-command.js';
@@ -59,10 +60,6 @@ interface StackAccessKeys {
   /** Writes a kept key to the stack's `retained.json`; throws when it cannot. */
   readonly keep: KeptKeyWriter | undefined;
   readonly kept: Set<string>;
-  /** Keys the journal at the operation's start holds for readers: its rollback would keep them. */
-  readonly journalHeld: Set<string>;
-  /** Keys this operation, nested stacks included, deleted or found gone. */
-  readonly deleted: Set<string>;
 }
 
 export type KeptKeyWriter = (entry: {
@@ -110,8 +107,6 @@ export function withStackAccessKeys<T>(
       records: inherited,
       keep,
       kept: new Set(),
-      journalHeld: new Set(),
-      deleted: parent?.deleted ?? new Set<string>(),
     },
     fn
   );
@@ -155,27 +150,17 @@ export function keptKeyWriterBound(): boolean {
   return scope.getStore()?.keep !== undefined;
 }
 
+/** Journal-only Retain keys: protected before the operation's first delete. */
+export function noteJournalKeptAccessKeys(journal: unknown): void {
+  const keys = scope.getStore();
+  if (keys === undefined) return;
+  for (const row of journalKeyRows(journal)) if (!row.held) keys.retained.add(row.keyId);
+}
+
 /** Notes kept keys in memory only; the caller has made their durable record. */
 export function noteKeptAccessKeys(ids: readonly string[]): void {
   const keys = scope.getStore();
   for (const id of ids) keys?.retained.add(id);
-}
-
-/** The journal's kept keys: protected before the operation's first delete. */
-export function noteJournalKeptAccessKeys(journal: unknown): void {
-  const keys = scope.getStore();
-  if (keys === undefined) return;
-  for (const row of journalKeyRows(journal))
-    (row.held ? keys.journalHeld : keys.retained).add(row.keyId);
-}
-
-/** An access key this operation deleted, or found already gone. */
-export function noteAccessKeyDeleted(keyId: string): void {
-  scope.getStore()?.deleted.add(keyId);
-}
-
-export function accessKeysDeletedHere(): ReadonlySet<string> {
-  return scope.getStore()?.deleted ?? new Set();
 }
 
 function keyIdOf(record: unknown): string | undefined {
@@ -227,7 +212,7 @@ function standingOf(keys: StackAccessKeys, keyId: string): { recorded: boolean; 
       if (row?.heldForCredentialReaders !== undefined) held = true;
     }
   }
-  return { recorded: recorded || held || keys.journalHeld.has(keyId), held };
+  return { recorded: recorded || held, held };
 }
 
 /** The owner bound to a key the operating stack keeps for readers; `undefined` when not kept. */
@@ -272,15 +257,6 @@ export function accessKeyDeleteRefusal(
   }
   const standing = standingOf(keys, keyId);
   if (!keys.explicitDestroy && standing.held) return heldRefusal(keyId, command);
-  if (!keys.explicitDestroy && keys.journalHeld.has(keyId)) {
-    return {
-      reason: ACCESS_KEY_HELD_SKIP_REASON,
-      message:
-        safeMsg`Not deleting the access key ${keyId}: this stack's rollback journal records that ` +
-        safeMsg`resources may still read it. Run ${proseQuoted(cdkdRemedy('cdkd rollback'), '`')}, which ` +
-        safeMsg`keeps it for them; delete it with ${command} only once nothing uses it.`,
-    };
-  }
   if (logicalId !== undefined && otherRowKeeps(keys, keyId, logicalId)) {
     return {
       reason: ACCESS_KEY_REFUSED_SKIP_REASON,
@@ -360,6 +336,8 @@ export async function userAccessKeysRefusal(
   const why = new Map<string, string>();
   const selfHeld = new Set<string>();
   for (const id of keyIds) {
+    // Its stack may not have saved it yet.
+    if (createdAccessKeyHere(id)) why.set(id, 'this cdkd run created it');
     const standing = standingOf(keys, id);
     if (standing.held) selfHeld.add(id);
     if (standing.recorded) {

@@ -33,6 +33,11 @@
      src/deployment/stack-access-keys.ts
      src/provisioning/held-key-delete-guard.ts
      src/provisioning/providers/iam-user-group/user-delete.ts
+     src/deployment/credential-rotation-marks.ts
+     src/state/kept-access-keys.ts
+     src/deployment/unsettled-key-holds.ts
+     src/deployment/deploy-engine/deploy-flow/journal-at-start.ts
+     src/deployment/access-key-records.ts
 
    Code map:
      Revert(r)   a reader's step (replay-single.ts arms).  Not orphaned: its
@@ -98,6 +103,16 @@
                  (user-delete.ts, access-key-records.ts).  The owning stack's explicit destroy
                  deletes the copy as a key first, then the user
                  (`destroyed`; stack-access-keys.ts).
+     FailStop    (go-to-k/cdkd#8841) the rollback's state save carrying the
+                 hold can fail with its retries (`HoldSaveFails`), leaving the
+                 hold only in the journal's rotation op (`readerStarted`,
+                 `heldRotationKey`, credential-rotation-marks.ts).  The stack is
+                 then unsettled: its deploy, destroy, export and a parent's
+                 removal of it refuse at their start (`refuseUnsettledKeyHolds`,
+                 unsettled-key-holds.ts), so no owner action runs until
+                 `cdkd rollback` saves the hold into state (`Rollback`).  Another
+                 stack's user delete counts the journal's op as a record
+                 (`journalKeyRows`, kept-access-keys.ts; access-key-records.ts).
 
    `OrphanHolds = FALSE` is main before #8469 (the `O-prefix` witness);
    `OrphanFromStart = FALSE` counts an orphan only after its step ran (the
@@ -119,18 +134,20 @@
    unrecorded newer key first, another process's included (the
    `O-unattributed-prefix` witness).  `BoundCapture = FALSE` records the UserId of
    whatever user holds the key's name, its listing unseen, so a later listing miss
-   on that user drops a live key (the `O-unbound-prefix` witness). *)
+   on that user drops a live key (the `O-unbound-prefix` witness).  `FailStop =
+   FALSE` lets the owner's next deploy run over a hold only the journal records, and
+   it deletes the copy (the `O-journalhold-prefix` witness). *)
 EXTENDS FiniteSets, Naturals
 
 CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable,
           StartedKeeps, HoldCheck, StripRule, IdentityCheck, LeftoverCheck, DeleteLeftover,
-          BoundCapture
+          BoundCapture, FailStop
 
 Readers == {"R1", "R2"}
 
 VARIABLES orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
           rotation, fwdFailed, landed, held,
-          reused, iamDeleted, made, madeRecorded, foreign, recreate, boundTo
+          reused, iamDeleted, made, madeRecorded, foreign, recreate, boundTo, holdIn
 
 \* The kept key's identity (`reused`: its recorded user name now names a newer user)
 \* and the rollback's re-create of an old key (`made`: keys it created in IAM).
@@ -138,7 +155,12 @@ VARIABLES orphaned, revertFails, credential, newer, keepable, ran, failed, on, c
 keyVars == <<reused, iamDeleted, made, madeRecorded, foreign, recreate, boundTo>>
 
 vars == <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
-          rotation, fwdFailed, landed, held, keyVars>>
+          rotation, fwdFailed, landed, held, keyVars, holdIn>>
+
+\* Where a kept rotated copy's hold is recorded: `saving` until the rollback's save
+\* lands (`state`) or fails (`journal`).  An owner action over a `journal` hold reads
+\* the state, which lacks it; under FailStop none starts.
+OwnerMayAct == holdIn # "saving" /\ ~(FailStop /\ holdIn = "journal")
 
 Init ==
   \* The copy is a rotated access key: every reader reads its secret.
@@ -168,6 +190,7 @@ Init ==
   /\ foreign \in {"none", "live"}
   /\ recreate = "ready"
   /\ boundTo = "none"
+  /\ holdIn = "none"
 
 \* A reader's step.  An orphaned reader stays on the copy; a reverted one
 \* moves to its old configuration unless its revert fails, or it holds the
@@ -183,7 +206,7 @@ Revert(r) ==
                 THEN failed \cup {r} ELSE failed
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, copy,
                  rotation, fwdFailed, landed, held>>
-  /\ UNCHANGED keyVars
+  /\ UNCHANGED <<keyVars, holdIn>>
 
 \* Each reader whose op of the failed deploy started after the rotation.
 Started == IF rotation THEN Readers ELSE {}
@@ -207,8 +230,32 @@ Remove ==
              \* reader: outside #8469 (the PR body's "Not changed").
              ELSE "deleted"
   /\ held' = IF copy' = "kept" /\ rotation THEN Holders ELSE held
+  /\ holdIn' = IF copy' = "kept" /\ rotation THEN "saving" ELSE holdIn
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
                  rotation, fwdFailed, landed>>
+  /\ UNCHANGED keyVars
+
+\* The rollback's state save carrying the hold lands, or fails with its retries.
+SaveHold ==
+  /\ holdIn = "saving"
+  /\ holdIn' = "state"
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
+                 rotation, fwdFailed, landed, held>>
+  /\ UNCHANGED keyVars
+
+HoldSaveFails ==
+  /\ holdIn = "saving"
+  /\ holdIn' = "journal"
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
+                 rotation, fwdFailed, landed, held>>
+  /\ UNCHANGED keyVars
+
+\* `cdkd rollback` replays the journal: it keeps the copy again and saves the hold.
+Rollback ==
+  /\ holdIn = "journal"
+  /\ holdIn' = "state"
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
+                 rotation, fwdFailed, landed, held>>
   /\ UNCHANGED keyVars
 
 \* A later deploy's cleanup of a kept rotated copy, a superseded entry.  A
@@ -217,15 +264,16 @@ NextDeploy ==
   /\ rotation
   /\ copy \in {"kept", "gone"}
   /\ ran = Readers
+  /\ OwnerMayAct
   \* A listing miss on a newer user holding the name proves nothing: unknown, kept.
   /\ copy' = IF copy = "gone" THEN (IF IdentityCheck /\ reused THEN "gone" ELSE "dropped")
              ELSE IF ~IdentityCheck /\ reused THEN "dropped"
              \* The bound user's listing lacks a key it never held.
              ELSE IF boundTo = "reuser" THEN "dropped"
-             ELSE IF HoldCheck /\ held # {} THEN "kept" ELSE "deleted"
+             ELSE IF HoldCheck /\ held # {} /\ holdIn # "journal" THEN "kept" ELSE "deleted"
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
                  rotation, fwdFailed, landed, held>>
-  /\ UNCHANGED keyVars
+  /\ UNCHANGED <<keyVars, holdIn>>
 
 \* A later deploy, or an edit outside cdkd, moves the reader off the copy.
 MoveOff(r) ==
@@ -236,7 +284,7 @@ MoveOff(r) ==
   /\ on' = [on EXCEPT ![r] = "moved"]
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, copy,
                  rotation, fwdFailed, landed, held>>
-  /\ UNCHANGED keyVars
+  /\ UNCHANGED <<keyVars, holdIn>>
 
 \* The reader is deleted from AWS.
 RemoveReader(r) ==
@@ -247,7 +295,7 @@ RemoveReader(r) ==
   /\ on' = [on EXCEPT ![r] = "gone"]
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, copy,
                  rotation, fwdFailed, landed, held>>
-  /\ UNCHANGED keyVars
+  /\ UNCHANGED <<keyVars, holdIn>>
 
 \* An operation deletes the IAM user owning the kept copy.  `owner`: the owning
 \* stack's deploy or rollback; `other`: another stack's; `none`: no stack scope.
@@ -256,12 +304,14 @@ UserCascade(op) ==
   /\ rotation
   /\ copy = "kept"
   /\ ran = Readers
+  /\ holdIn # "saving"
+  /\ op \in {"owner", "ownerDestroy"} => OwnerMayAct
   /\ copy' = IF op = "ownerDestroy" THEN "destroyed"
              ELSE IF StripRule THEN "kept"
              ELSE IF op = "owner" THEN "deleted" ELSE "foreign"
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
                  rotation, fwdFailed, landed, held>>
-  /\ UNCHANGED keyVars
+  /\ UNCHANGED <<keyVars, holdIn>>
 
 \* The user deletes the kept key in IAM; no reader is moved.
 DeleteInIam ==
@@ -272,7 +322,7 @@ DeleteInIam ==
   /\ iamDeleted' = TRUE
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
                  rotation, fwdFailed, landed, held>>
-  /\ UNCHANGED <<reused, made, madeRecorded, foreign, recreate, boundTo>>
+  /\ UNCHANGED <<reused, made, madeRecorded, foreign, recreate, boundTo, holdIn>>
 
 \* The owning user is renamed (the key lives on) and a new user takes the old name.
 ReuseName ==
@@ -282,7 +332,7 @@ ReuseName ==
   /\ reused' = TRUE
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
                  rotation, fwdFailed, landed, held>>
-  /\ UNCHANGED <<iamDeleted, made, madeRecorded, foreign, recreate, boundTo>>
+  /\ UNCHANGED <<iamDeleted, made, madeRecorded, foreign, recreate, boundTo, holdIn>>
 
 \* A deploy's start read records the owner's UserId once; bound, only a user whose
 \* listing holds the key.
@@ -294,10 +344,10 @@ Capture ==
   /\ boundTo' # "none"
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
                  rotation, fwdFailed, landed, held>>
-  /\ UNCHANGED <<reused, iamDeleted, made, madeRecorded, foreign, recreate>>
+  /\ UNCHANGED <<reused, iamDeleted, made, madeRecorded, foreign, recreate, holdIn>>
 
 ReplayVars == <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
-                rotation, fwdFailed, landed, held, reused, iamDeleted>>
+                rotation, fwdFailed, landed, held, reused, iamDeleted, holdIn>>
 
 \* A rollback attempt re-creates the old key.  An unrecorded key newer than the
 \* reverted deploy (a failed save's, or another process's) refuses it under the rule.
@@ -325,7 +375,7 @@ SaveRecreate ==
 Done == ran = Readers /\ copy # "live" /\ UNCHANGED vars
 
 Next == (\E r \in Readers : Revert(r) \/ MoveOff(r) \/ RemoveReader(r))
-          \/ Remove \/ NextDeploy \/ DeleteInIam \/ ReuseName \/ Capture \/ ReCreate \/ SaveRecreate \/ Done
+          \/ Remove \/ SaveHold \/ HoldSaveFails \/ Rollback \/ NextDeploy \/ DeleteInIam \/ ReuseName \/ Capture \/ ReCreate \/ SaveRecreate \/ Done
           \/ (\E op \in {"owner", "other", "none", "ownerDestroy"} : UserCascade(op))
 
 Spec == Init /\ [][Next]_vars
@@ -342,6 +392,7 @@ TypeOK ==
   /\ madeRecorded \in BOOLEAN /\ foreign \in {"none", "live", "deleted"}
   /\ recreate \in {"ready", "created", "done", "refused"}
   /\ boundTo \in {"none", "owner", "reuser"}
+  /\ holdIn \in {"none", "saving", "state", "journal"}
 
 \* No reader `--orphan` left in AWS is on a copy the rollback deleted.
 NoReaderOnDeletedCopy == copy = "deleted" => \A r \in orphaned : on[r] # "copy"

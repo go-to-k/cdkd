@@ -230,6 +230,32 @@ describe('cdkd import of an access key another stack records', () => {
     expect(await run(b)).toBeUndefined();
   });
 
+  it("reads the importing stack's own journal: a rotation a reader started keeps its key until the rollback records it", async () => {
+    const op = (readerStarted: boolean) => ({
+      logicalId: 'Key',
+      changeType: 'UPDATE',
+      resourceType: KEY,
+      physicalId: 'AKIAHELDEXAMPLE',
+      readersPresent: true,
+      readerStarted,
+      ...(readerStarted && { startedReaders: ['Fn'] }),
+      previousState: { physicalId: 'AKIAPRIOREXAMPLE', resourceType: KEY, properties: {} },
+    });
+    const journal = (readerStarted: boolean) => ({
+      journalVersion: 1,
+      stackName: 'B',
+      region: 'us-east-1',
+      segments: [{ timestamp: 1, reason: 'auto-rollback-started', initialDeploy: false, operations: [op(readerStarted)] }],
+    });
+    const files: Record<string, unknown> = { 'cdkd/B/us-east-1/rollback-journal.json': journal(true) };
+    const b = backend({});
+    b.listRawKeys.mockImplementation(async () => Object.keys(files));
+    b.getRawObject.mockImplementation(async (k: string) => JSON.stringify(files[k]));
+    expect(String(await run(b))).toContain('for resources that may still read it');
+    files['cdkd/B/us-east-1/rollback-journal.json'] = journal(false);
+    expect(await run(b)).toBeUndefined();
+  });
+
   it("imports a key a destroy kept in retained.json, but refuses one kept for readers, another journal's Retain op, and another state's rollback orphan", async () => {
     const files: Record<string, unknown> = {
       'cdkd/A/us-east-1/state.json': { ...currentIn('A'), resources: {} },

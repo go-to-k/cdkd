@@ -71,7 +71,8 @@ export function keptKeysInBody(body: string | null, kind: KeyFile): FileKeyRecor
 
 /**
  * The access keys a journal records, leniently, for its writers and the operation's memory: each
- * `Retain` failed create, and each rotation whose reader started (`held`). Malformed ops are skipped.
+ * `Retain` failed create, and each rotation whose reader started (`held`). Malformed ops are
+ * skipped.
  */
 export function journalKeyRows(
   journal: unknown
@@ -89,9 +90,11 @@ export function journalKeyRows(
     }
     const failed = segment?.['failedOperations'];
     for (const op of Array.isArray(failed) ? (failed as unknown[]) : []) {
-      if (!isObject(op) || op['deletionPolicy'] !== 'Retain') continue;
+      if (!isObject(op)) continue;
       const id = keyIdIn(op);
-      if (typeof id === 'string') rows.push({ keyId: id, logicalId: logicalIdOf(op), held: false });
+      if (typeof id === 'string' && op['deletionPolicy'] === 'Retain') {
+        rows.push({ keyId: id, logicalId: logicalIdOf(op), held: false });
+      }
     }
   }
   return rows;

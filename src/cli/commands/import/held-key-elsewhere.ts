@@ -36,10 +36,12 @@ export async function refuseImportOfKeysHeldElsewhere(
   const read = await readAccessKeyRecords(
     backend,
     ids,
-    // The stack's own retained.json is read like any other: an export moves its kept keys there.
+    // The stack's own retained.json and journal are read like any other's: an export moves its
+    // kept keys there, and its journal keeps a rotated key until the rollback records it.
     (ref) =>
       ref.ownPrefix &&
       ref.retained !== true &&
+      ref.journal !== true &&
       ref.stackName === self.stackName &&
       ref.region === self.region
   );

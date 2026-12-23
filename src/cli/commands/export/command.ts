@@ -1,3 +1,4 @@
+import { refuseUnsettledKeyHolds } from '../../../deployment/unsettled-key-holds.js';
 import { resolveStackTagsOverride } from '../../options/stack-tags.js';
 import {
   deleteSignalReceiver,
@@ -271,6 +272,7 @@ export async function exportCommand(
     );
 
     const exportJournal = await stateBackend.loadRollbackJournal(resolvedStackName, targetRegion);
+    refuseUnsettledKeyHolds(resolvedStackName, exportJournal, state, 'cdkd export');
     if (exportJournal && exportJournal.segments.length > 0) {
       logger.warn(
         `Stack ${quotedOrNotShown(resolvedStackName)} has a rollback journal — a previous deploy ` +

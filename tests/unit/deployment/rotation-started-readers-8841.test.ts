@@ -27,6 +27,7 @@ import {
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
+import { unsettledKeyHolds } from '../../../src/deployment/unsettled-key-holds.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 
 /**
@@ -947,7 +948,10 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(seen.every((r) => r === true)).toBe(true);
     });
 
-    it('a key a journaled rotation holds for a started reader is not deleted by a later deploy removing it', async () => {
+    it.each([
+      ['a deploy removing the key, and its re-run', 'DELETE'],
+      ['a deploy leaving the key, and its re-run', 'UPDATE'],
+    ])('a journal-only rotation hold for a started reader stops %s before any write', async (_l, change) => {
       keyDeleteAsksScope();
       const rotated = {
         logicalId: 'Key',
@@ -959,15 +963,45 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         startedReaders: ['Fn'],
         previousState: { physicalId: 'AKIAPRIOREXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
       };
-      await deploy([], {
-        keyChange: 'DELETE',
-        journal: { segments: [{ runId: 'r0', operations: [rotated], failedOperations: [] }] },
+      const journal = { segments: [{ runId: 'r0', operations: [rotated], failedOperations: [] }] };
+      const before = saves.length;
+      for (let run = 0; run < 2; run++) {
+        expect(
+          await deploy([], { ...(change === 'DELETE' && { keyChange: 'DELETE' }), journal })
+        ).toMatchObject({ code: 'UNSETTLED_ACCESS_KEY_HOLD' });
+      }
+      expect(provider.delete).not.toHaveBeenCalled();
+      expect(provider.create).not.toHaveBeenCalled();
+      expect(saves.length).toBe(before);
+      expect(backend['deleteRollbackJournal']?.mock.calls ?? []).toEqual([]);
+    });
+
+    it('a journal it cannot read stops a deploy of a stack recording an access key', async () => {
+      keyDeleteAsksScope();
+      backend['loadRollbackJournal']!.mockRejectedValue(new Error('SlowDown'));
+      expect(await deploy([], { keyChange: 'DELETE' })).toMatchObject({
+        code: 'UNREADABLE_ACCESS_KEY_JOURNAL',
       });
-      const sent = provider.delete.mock.calls.findIndex((c) => c[1] === 'AKIAOLDEXAMPLE');
-      expect(sent).toBeGreaterThanOrEqual(0);
-      await expect(provider.delete.mock.results[sent]?.value).resolves.toEqual(
-        expect.objectContaining({ outcome: 'skipped' })
-      );
+      expect(provider.delete).not.toHaveBeenCalled();
+    });
+
+    it('a journal hold the state records as held is settled: the deploy goes ahead', async () => {
+      const rotated = {
+        logicalId: 'Key',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::IAM::AccessKey',
+        physicalId: 'AKIAHELDEXAMPLE',
+        readersPresent: true,
+        readerStarted: true,
+        startedReaders: ['Fn'],
+        previousState: { physicalId: 'AKIAPRIOREXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+      };
+      expect(
+        await deploy([], {
+          held: true,
+          journal: { segments: [{ runId: 'r0', operations: [rotated], failedOperations: [] }] },
+        })
+      ).toBeUndefined();
     });
 
     it.each([
@@ -1075,6 +1109,19 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
     it('a failed reader keeps the new key, with and without --revert-failed', async () => {
       const { ops, failed, state } = await journaled(['Param']);
       expectKept((await replay(ops, state, failed)).supersededResources, ['Param']);
+    });
+
+    it('re-run after a rollback whose hold save was lost, it keeps the key held again and settles the journal', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      const journal = { segments: [{ timestamp: 1, operations: ops, failedOperations: failed }] };
+      expect(unsettledKeyHolds(journal, { resources: state } as never)).toEqual([
+        { keyId: 'AKIANEWEXAMPLE', logicalId: 'Key' },
+      ]);
+      // The automatic rollback's replay, whose save is lost: state.json still holds the forward record.
+      expectKept((await replay(ops, structuredClone(state), failed)).supersededResources, ['Param']);
+      const host = await replay(ops, structuredClone(state), failed);
+      expectKept(host.supersededResources, ['Param']);
+      expect(unsettledKeyHolds(journal, { resources: {}, ...host } as never)).toEqual([]);
     });
 
     it('a delete-first rotation re-creates the old key beside the new one and keeps the new one held', async () => {

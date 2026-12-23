@@ -13,12 +13,12 @@ import {
 } from '../../../src/deployment/retained-readoption.js';
 import { removeExportedStackRecord } from '../../../src/cli/commands/export/per-stack-plan.js';
 import {
-  accessKeyDeleteRefusal,
   bucketKeyRecords,
-  noteAccessKeyDeleted,
-  noteJournalKeptAccessKeys,
-  withStackAccessKeys,
 } from '../../../src/deployment/stack-access-keys.js';
+import {
+  refuseUnsettledKeyHolds,
+  unsettledKeyHolds,
+} from '../../../src/deployment/unsettled-key-holds.js';
 import { JournalS3, type Proc } from './_journal-s3.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -441,24 +441,31 @@ describe('a journaled rotation whose reader started holds its new key', () => {
     ]);
   });
 
+  // A current record is what a later deploy may delete: only the rollback's held row settles it.
   it.each([
-    ['the state records it as current', state({ resources: { Key: keyState('AKIANEWEXAMPLE') } })],
+    ['moves it when the state records it only as current', state({ resources: { Key: keyState('AKIANEWEXAMPLE') } }), 1],
     [
-      'the state holds it for readers',
+      'adds nothing when the state holds it for readers',
       state({ supersededResources: [{ state: keyState('AKIANEWEXAMPLE'), heldForCredentialReaders: {} }] }),
+      0,
     ],
-  ])('adds nothing when %s', async (_l, body) => {
+  ])('a journal delete %s', async (_l, body, moved) => {
     const w = world();
     w.seed(STATE, body);
     w.seed(JOURNAL, rotationJournal(STARTED));
     await w.backend.deleteRollbackJournal(STACK, REGION);
     expect(w.s3.body(JOURNAL)).toBeUndefined();
-    expect(w.retained()).toBeUndefined();
+    expect(w.retained() ?? []).toHaveLength(moved);
   });
 
   it.each([
     ['moves it when the state lacks it', state(), 1],
-    ['adds nothing when the state holds it', state({ resources: { Key: keyState('AKIANEWEXAMPLE') } }), 0],
+    ['moves it when the state records it only as current', state({ resources: { Key: keyState('AKIANEWEXAMPLE') } }), 1],
+    [
+      'adds nothing when the state holds it for readers',
+      state({ supersededResources: [{ state: keyState('AKIANEWEXAMPLE'), heldForCredentialReaders: {} }] }),
+      0,
+    ],
   ])('a journal write dropping its segment %s', async (_l, body, moved) => {
     const w = world();
     w.seed(STATE, body);
@@ -470,15 +477,14 @@ describe('a journaled rotation whose reader started holds its new key', () => {
     expect(w.retained() ?? []).toHaveLength(moved);
   });
 
-  it('adds nothing for a key this operation deleted', async () => {
+  it('a state delete moves it even when the deleted state records it as current', async () => {
     const w = world();
-    w.seed(STATE, state());
+    w.seed(STATE, state({ resources: { Key: keyState('AKIANEWEXAMPLE') } }));
     w.seed(JOURNAL, rotationJournal(STARTED));
-    await withStackAccessKeys(true, async () => {
-      noteAccessKeyDeleted('AKIANEWEXAMPLE');
-      await w.backend.deleteState(STACK, REGION);
-    });
-    expect(w.retained()).toBeUndefined();
+    await w.backend.deleteState(STACK, REGION);
+    expect(w.retained()).toEqual([
+      expect.objectContaining({ physicalId: 'AKIANEWEXAMPLE', heldForCredentialReaders: true }),
+    ]);
   });
 
   it('holds nothing for a rotation no reader started', async () => {
@@ -499,21 +505,38 @@ describe('a journaled rotation whose reader started holds its new key', () => {
     expect(scan.records).toEqual([expect.objectContaining({ keyId: 'AKIANEWEXAMPLE', kind: 'kept' })]);
   });
 
-  it('refuses a later deploy\'s delete of it while the journal holds it; the explicit destroy goes ahead', async () => {
-    const loaded = rotationJournal(STARTED);
-    const refusal = (explicitDestroy: boolean) =>
-      withStackAccessKeys(explicitDestroy, () => {
-        noteJournalKeptAccessKeys(loaded);
-        return accessKeyDeleteRefusal('AKIANEWEXAMPLE', 'u', 'Key');
-      });
-    expect(refusal(false)?.message).toMatch(/rollback journal records that resources may still read it/);
-    expect(refusal(true)).toBeUndefined();
-    expect(
-      withStackAccessKeys(false, () => {
-        noteJournalKeptAccessKeys(rotationJournal(NOT_STARTED));
-        return accessKeyDeleteRefusal('AKIANEWEXAMPLE', 'u', 'Key');
-      })
-    ).toBeUndefined();
+  it('is an unsettled hold until the state records it as held', () => {
+    const current = state({ resources: { Key: keyState('AKIANEWEXAMPLE') } });
+    expect(unsettledKeyHolds(rotationJournal(STARTED), current)).toEqual([
+      { keyId: 'AKIANEWEXAMPLE', logicalId: 'Key' },
+    ]);
+    expect(unsettledKeyHolds(rotationJournal(NOT_STARTED), current)).toEqual([]);
+    const held = state({
+      supersededResources: [{ state: keyState('AKIANEWEXAMPLE'), heldForCredentialReaders: {} }],
+    });
+    expect(unsettledKeyHolds(rotationJournal(STARTED), held)).toEqual([]);
+    expect(() => refuseUnsettledKeyHolds(STACK, rotationJournal(STARTED), current, 'cdkd destroy')).toThrow(
+      /Not running cdkd destroy .*AKIANEWEXAMPLE \(Key\).*cdkd rollback/s
+    );
+  });
+
+  it('is no hold in a segment a later successful deploy superseded', () => {
+    const journal = rotationJournal(STARTED);
+    const stamped = { ...state(), supersededJournalSegments: [{ timestamp: 1 }] };
+    expect(unsettledKeyHolds(journal, stamped)).toEqual([]);
+    expect(unsettledKeyHolds(journal, { ...state(), supersededJournalSegments: [{ timestamp: 2 }] })).toHaveLength(1);
+  });
+
+  it('holds a key only a published nested Output of it read', () => {
+    const outputOnly = rotationJournal({ readersPresent: true, readerStarted: false, newCredentialOutputReads: ['Secret'] });
+    expect(unsettledKeyHolds(outputOnly, state())).toEqual([{ keyId: 'AKIANEWEXAMPLE', logicalId: 'Key' }]);
+  });
+
+  it('a nested child names its top-level stack in the remedy', () => {
+    const child = { ...state(), parentStack: 'Root~Mid' };
+    expect(() => refuseUnsettledKeyHolds(STACK, rotationJournal(STARTED), child, 'cdkd deploy')).toThrow(
+      /cdkd rollback Root\b/
+    );
   });
 });
 

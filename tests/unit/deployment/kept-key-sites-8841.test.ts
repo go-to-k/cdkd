@@ -68,10 +68,10 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts': 2,
   'src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts': 2,
   'src/deployment/rollback-executor/replay-revert.ts': 5,
-  'src/deployment/stack-access-keys.ts': 1,
   'src/deployment/stack-records-scope.ts': 5,
   'src/provisioning/providers/ecs/service-removal-keep.ts': 1,
   'src/provisioning/providers/pipes/key-referent-detach.ts': 1,
+  'src/state/kept-access-keys.ts': 1,
   'src/types/state/helpers.ts': 2,
 };
 const CHOKE_POINT = /keepRetainedAccessKeys\(|noteRetainedResource\(/;
@@ -121,6 +121,8 @@ const REVIEWED: Record<string, string> = {
   'src/provisioning/providers/ecs/service-removal-keep.ts': 'ECS only',
   'src/provisioning/providers/pipes/key-referent-detach.ts': 'Pipes only',
   'src/types/state/helpers.ts': 'record shape helpers',
+  'src/state/kept-access-keys.ts':
+    "reads a journal's Retain failed create as an access key record; keeps or drops nothing itself",
 };
 
 // Choke-point calls per file: a new Retain arm or a removed keep changes a count. Review it.

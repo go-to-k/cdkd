@@ -25,8 +25,25 @@ import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js
 import { userAccessKeysDeleteSkip } from '../../held-key-delete-guard.js';
 import { accessKeyPageGap } from '../iam-access-key/held-read.js';
 import type { ResourceDeleteResult } from '../../../types/resource.js';
+import { withIamUserKeyLock } from '../../iam-user-key-lock.js';
 
-export async function deleteUser(
+// A full listing the Cloud Control route took under the user's key lock, for its hand-off.
+const listedUnderLock = new Map<string, string[]>();
+
+/** Deletes the user under its key lock: no key this run creates can land between list and strip. */
+export function deleteUser(
+  this: IAMUserGroupProvider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  context?: DeleteContext
+): Promise<void | ResourceDeleteResult> {
+  return withIamUserKeyLock(physicalId, () =>
+    deleteLockedUser.call(this, logicalId, physicalId, resourceType, context)
+  );
+}
+
+async function deleteLockedUser(
   this: IAMUserGroupProvider,
   logicalId: string,
   physicalId: string,
@@ -84,7 +101,9 @@ export async function deleteUser(
     }
 
     // Before any strip: a key a cdkd state records, or an unreadable state, refuses the delete.
-    const keyIds = await listAllAccessKeyIds.call(this, physicalId);
+    const prior = listedUnderLock.get(physicalId);
+    listedUnderLock.delete(physicalId);
+    const keyIds = prior ?? (await listAllAccessKeyIds.call(this, physicalId));
     if (keyIds === undefined) {
       log.debug(`User ${v(physicalId)} is gone before its keys were listed, skipping deletion`);
       return;
@@ -310,17 +329,27 @@ export async function listAllAccessKeyIds(
   return ids;
 }
 
-/** Whether a full listing fails to show `userName` has no access keys; a gone user has none. */
+/**
+ * Whether a full listing fails to show `userName` has no access keys (a gone user has none); a
+ * listing with keys is kept for the hand-off's delete.
+ */
 export async function mayHoldAccessKeys(
   this: IAMUserGroupProvider,
   userName: string
 ): Promise<boolean> {
   try {
     const ids = await listAllAccessKeyIds.call(this, userName);
-    return ids !== undefined && ids.length > 0;
+    if (ids === undefined || ids.length === 0) return false;
+    listedUnderLock.set(userName, ids);
+    return true;
   } catch {
     return true;
   }
+}
+
+/** Drops the listing `mayHoldAccessKeys` kept, once its hand-off is over. */
+export function forgetKeyListing(this: IAMUserGroupProvider, userName: string): void {
+  listedUnderLock.delete(userName);
 }
 
 export async function detachAllUserPolicies(
