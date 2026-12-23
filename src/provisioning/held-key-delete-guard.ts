@@ -27,9 +27,10 @@ export function heldAccessKeyDeleteSkip(
 export async function userAccessKeysDeleteSkip(
   userName: string,
   keyIds: readonly string[],
-  logger: { warn: (message: string) => void }
+  logger: { warn: (message: string) => void },
+  fresh = false
 ): Promise<ResourceDeleteResult | undefined> {
-  const refusal = await userAccessKeysRefusal(userName, keyIds);
+  const refusal = await userAccessKeysRefusal(userName, keyIds, fresh);
   if (refusal === undefined) return undefined;
   logger.warn(refusal.message);
   return refusal.reason === ACCESS_KEY_HELD_SKIP_REASON

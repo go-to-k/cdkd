@@ -28,7 +28,8 @@ export function recordedOwner(properties: Record<string, unknown> | undefined): 
 export function accessKeyPageGap(
   page: Pick<ListAccessKeysCommandOutput, 'AccessKeyMetadata' | 'IsTruncated' | 'Marker'>
 ): string | undefined {
-  if ((page.AccessKeyMetadata ?? []).some((key) => !key.AccessKeyId)) {
+  if (!Array.isArray(page.AccessKeyMetadata)) return 'the page carries no key list';
+  if (page.AccessKeyMetadata.some((key) => !key.AccessKeyId)) {
     return 'an entry names no access key id';
   }
   return page.IsTruncated === true && !page.Marker
@@ -132,7 +133,8 @@ async function userNameById(iam: Iam, userId: string): Promise<string | null | u
   try {
     do {
       const page = await iam.send(new ListUsersCommand({ ...(marker && { Marker: marker }) }));
-      for (const user of page.Users ?? []) {
+      if (!Array.isArray(page.Users)) return undefined;
+      for (const user of page.Users) {
         if (user.UserId === userId) return user.UserName ? user.UserName : undefined;
         // An entry without an id may be the owner.
         if (!user.UserId) return undefined;
@@ -157,7 +159,12 @@ export async function readHeldKey(
   recordedUserName: string | undefined,
   ownerUserId: string | undefined
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-  if (recordedUserName === undefined) return heldReadOf(await findAccessKey(iam, accessKeyId));
+  if (recordedUserName === undefined) {
+    // The owner by the key's id, then read as if recorded: a miss there proves only what it would.
+    const owner = await ownerById(iam, accessKeyId);
+    if (owner === RESOURCE_NOT_FOUND || owner === undefined) return owner;
+    return readHeldKey(iam, accessKeyId, owner, ownerUserId);
+  }
   if (ownerUserId === undefined) {
     const listed = await listUserForKey(iam, recordedUserName, accessKeyId);
     if (listed === RESOURCE_NOT_FOUND || listed === USER_GONE || listed === undefined) {
@@ -186,10 +193,4 @@ export async function readHeldKey(
     return (await readUserId(iam, ownerName)) === ownerUserId ? RESOURCE_NOT_FOUND : undefined;
   }
   return moved === undefined || moved === USER_GONE ? undefined : { UserName: moved.userName };
-}
-
-function heldReadOf(
-  found: { userName: string } | ResourceNotFound | undefined
-): Record<string, unknown> | ResourceNotFound | undefined {
-  return found === undefined || found === RESOURCE_NOT_FOUND ? found : { UserName: found.userName };
 }

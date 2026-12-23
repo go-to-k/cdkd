@@ -588,6 +588,32 @@ describe('IAMAccessKeyProvider', () => {
         await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBeUndefined();
       });
 
+      it('a listing response with no list at all is unknown, never gone: keys and users alike', async () => {
+        mockSend.mockImplementation(async (command: unknown) => {
+          if (command instanceof GetUserCommand) return { User: { UserName: 'ci-user', UserId: 'AIDAOWNER' } };
+          return { IsTruncated: false };
+        });
+        await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBeUndefined();
+        mockSend.mockReset();
+        mockSend.mockImplementation(async (command: unknown) => {
+          if (command instanceof GetUserCommand) return { User: { UserName: 'ci-user', UserId: 'AIDAREUSED' } };
+          if (command instanceof ListUsersCommand) return { IsTruncated: false };
+          return { AccessKeyMetadata: [], IsTruncated: false };
+        });
+        await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBeUndefined();
+      });
+
+      it('an unreadable recorded name reads through the owner IAM names, bound or not', async () => {
+        const unnamed = (owner: { ownerUserId?: string }) =>
+          provider.readHeldKey(KEY_ID, { UserName: '***' }, owner);
+        iam({ idOwner: 'ci-user', users: { 'ci-user': 'AIDAOWNER' }, listed: { 'ci-user': [] } });
+        await expect(unnamed({})).resolves.toBeUndefined();
+        await expect(unnamed({ ownerUserId: 'AIDAOWNER' })).resolves.toBe(RESOURCE_NOT_FOUND);
+        mockSend.mockReset();
+        iam({ idOwner: notFound() });
+        await expect(unnamed({})).resolves.toBe(RESOURCE_NOT_FOUND);
+      });
+
       it('a bound UserId whose user is deleted: gone only on a complete ListUsers naming no such id', async () => {
         iam({ allUsers: [{ UserName: 'other', UserId: 'AIDAOTHER' }] });
         await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBe(RESOURCE_NOT_FOUND);

@@ -85,3 +85,10 @@ describe('listRawObjects page options (go-to-k/cdkd#8870)', () => {
     expect(send.mock.calls.every((c) => c.length === 1)).toBe(true);
   });
 });
+
+describe('listRawKeys on a truncated page without a token', () => {
+  it('refuses rather than answering with the keys of the pages read so far', async () => {
+    const send = vi.fn(async () => ({ Contents: [{ Key: 'cdkd/A/us-east-1/state.json' }], IsTruncated: true }));
+    await expect(backendWith(send).listRawKeys('')).rejects.toThrow(/truncated listing/);
+  });
+});

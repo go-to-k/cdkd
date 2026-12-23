@@ -208,8 +208,10 @@ things are outside its reach:
   holding the key (its nested stacks included) deletes it, as CloudFormation
   deletes every resource of a deleted stack. It deletes the key under the user
   that holds it now, a renamed owner included; when it cannot find that user
-  and IAM answers that the key is not on the recorded one, it keeps the record
-  and prints the commands to check. A stack holding such a key writes
+  and IAM answers that the key is not on the user it addressed, it keeps the
+  record and prints the commands to check. Once the key is deleted, drop the
+  stack's remaining state with `cdkd state orphan <stack> --stack-region <region>`,
+  never with `--resource`, which drops the current record, not the kept copy. A stack holding such a key writes
   state schema version 19, which an older cdkd refuses (`Upgrade cdkd`) until
   the key is gone.
 
@@ -221,7 +223,23 @@ things are outside its reach:
   makes cdkd keep the user: it warns with each such key's
   `aws iam delete-access-key` command, keeps the record and exits 2. So does a
   state it cannot read, naming the `cdkd state show` command. A key no state
-  records (one made outside cdkd) is deleted with the user. When a stack deletes its own key and a same-stack user in one
+  records (one made outside cdkd) is deleted with the user, after its
+  groups, policies and login profile are removed: just before, cdkd reads the
+  user, its keys and the bucket again and refuses if the user name now names
+  another user or a state now records the key. A state that disappears after
+  the listing, holds invalid JSON or a record cdkd cannot read refuses the
+  same way. The scan needs `s3:ListBucket` and `s3:GetObject` on the whole
+  bucket, so credentials scoped to one `--state-prefix` make such a delete
+  refuse.
+
+  > [!NOTE]
+  > One window stays open: a key another cdkd operation, on another stack,
+  > created on the same user before cdkd's first key listing but records in
+  > its state only after cdkd's last bucket read is deleted with the user. A
+  > key created after the first listing is never deleted: the user delete
+  > fails instead.
+
+  When a stack deletes its own key and a same-stack user in one
   operation, the key goes first whenever its recorded `UserName` is that
   user's name: a `Ref`, a literal, or any expression (`Ref` to a parameter,
   `Fn::Sub`, `Fn::Join`) that resolved to it. A create is ordered after the

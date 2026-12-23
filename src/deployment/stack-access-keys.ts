@@ -4,18 +4,31 @@ import { cdkdRemedy, pasteableCommand, proseQuoted } from '../utils/pasteable-co
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import {
   describeStateRef,
-  readAccessKeyRecords,
+  keyRecordsIn,
+  loadBucketStates,
   unreadableStatesText,
+  type BucketStates,
   type KeyRecordsBackend,
   type KeyRecordsScan,
 } from './access-key-records.js';
 
-/** Reads which states in the operation's bucket record any of `keyIds`. */
-export type KeyRecordsReader = (keyIds: ReadonlySet<string>) => Promise<KeyRecordsScan>;
+/**
+ * Reads which states in the operation's bucket record any of `keyIds`; `fresh` re-reads the
+ * bucket instead of the operation's first read.
+ */
+export type KeyRecordsReader = (
+  keyIds: ReadonlySet<string>,
+  options?: { fresh?: boolean }
+) => Promise<KeyRecordsScan>;
 
-/** The reader over every stack of `backend`'s bucket, every prefix. */
+/** The reader over every stack of `backend`'s bucket, every prefix, read once per operation. */
 export function bucketKeyRecords(backend: KeyRecordsBackend): KeyRecordsReader {
-  return (keyIds) => readAccessKeyRecords(backend, keyIds);
+  let first: Promise<BucketStates> | undefined;
+  return async (keyIds, options) => {
+    const loaded =
+      options?.fresh === true ? loadBucketStates(backend) : (first ??= loadBucketStates(backend));
+    return keyRecordsIn(await loaded, keyIds);
+  };
 }
 
 /** A state of the operating stack, read only when a key or user delete asks. */
@@ -155,7 +168,8 @@ export function accessKeyDeleteRefusal(
  */
 export async function userAccessKeysRefusal(
   userName: string,
-  keyIds: readonly string[]
+  keyIds: readonly string[],
+  fresh = false
 ): Promise<{ reason: string; message: string } | undefined> {
   if (keyIds.length === 0) return undefined;
   const keys = scope.getStore();
@@ -191,7 +205,7 @@ export async function userAccessKeysRefusal(
   }
   let scan: KeyRecordsScan;
   try {
-    scan = await keys.records(new Set(keyIds));
+    scan = await keys.records(new Set(keyIds), { fresh });
   } catch (error) {
     scan = { records: [], unreadable: { stacks: [], detail: describeAwsFailure(error).detail } };
   }

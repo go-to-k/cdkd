@@ -38,6 +38,7 @@ export async function deleteUser(
   log.debug(`Deleting IAM user ${logicalId}: ${v(physicalId)}`);
   const progress: DeleteProgress = { stripped: false };
   let hadBoundary = false;
+  let userId: string | undefined;
 
   try {
     try {
@@ -47,12 +48,13 @@ export async function deleteUser(
         // IAM user names are case-insensitive and `GetUser` returns the stored spelling.
         return user?.UserName?.toLowerCase() === physicalId.toLowerCase() ? user.UserId : undefined;
       };
+      userId = await readUser();
       await assertRecordedIdentity({
         label: 'IAM user',
         resourceType,
         logicalId,
         physicalId,
-        liveId: await readUser(),
+        liveId: userId,
         reread: readUser,
         context,
       });
@@ -86,21 +88,6 @@ export async function deleteUser(
     }
     const skip = await userAccessKeysDeleteSkip(physicalId, keyIds, log);
     if (skip !== undefined) return skip;
-    // Only keys of the checked listing: one created since makes DeleteUser fail instead.
-    for (const keyId of keyIds) {
-      throwIfDeadlineExpired();
-      try {
-        await this.iamClient.send(
-          new DeleteAccessKeyCommand({ UserName: physicalId, AccessKeyId: keyId })
-        );
-        progress.stripped = true;
-        log.debug(
-          `Deleted access key ${keyId} of user ${v(physicalId)}, which no cdkd state records`
-        );
-      } catch (error) {
-        if (!(error instanceof NoSuchEntityException)) throw error;
-      }
-    }
 
     await this.removeUserFromAllGroups(physicalId, log, progress);
 
@@ -116,6 +103,12 @@ export async function deleteUser(
       if (!(error instanceof NoSuchEntityException)) {
         throw error;
       }
+    }
+
+    if (keyIds.length > 0) {
+      const late = await stripUnrecordedKeys.call(this, physicalId, userId, keyIds, log, progress);
+      if (late === 'gone') return;
+      if (late !== undefined) return late;
     }
 
     try {
@@ -147,6 +140,71 @@ export async function deleteUser(
     );
     throw progress.stripped ? markDeleteStarted(failure) : failure;
   }
+}
+
+/** `userName`'s IAM UserId now; `undefined` when gone. */
+async function currentUserId(
+  this: IAMUserGroupProvider,
+  userName: string
+): Promise<string | undefined> {
+  try {
+    const user = (await this.iamClient.send(new GetUserCommand({ UserName: userName }))).User;
+    return user?.UserId ?? '';
+  } catch (error) {
+    if (error instanceof NoSuchEntityException) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Deletes the keys of the checked listing that no state records, as late as possible: the user
+ * and its keys are read again and the bucket re-read first, so a key recorded or a user renamed
+ * since the first check is never taken. A key created since makes DeleteUser fail instead.
+ */
+async function stripUnrecordedKeys(
+  this: IAMUserGroupProvider,
+  userName: string,
+  userId: string | undefined,
+  checked: readonly string[],
+  log: MaskedLogSinks,
+  progress: DeleteProgress
+): Promise<'gone' | ResourceDeleteResult | undefined> {
+  const sameUser = async (): Promise<boolean> => {
+    const now = await currentUserId.call(this, userName);
+    if (now === undefined) return false;
+    if (userId !== undefined && now !== userId) {
+      throw markNotGone(
+        new Error(
+          safeMsg`the IAM user name ${userName} now names another user (its UserId changed during the delete)`
+        )
+      );
+    }
+    return true;
+  };
+  if (!(await sameUser())) return 'gone';
+  const listed = await listAllAccessKeyIds.call(this, userName);
+  if (listed === undefined) return 'gone';
+  const keyIds = listed.filter((id) => checked.includes(id));
+  if (keyIds.length === 0) return undefined;
+  const skip = await userAccessKeysDeleteSkip(userName, keyIds, log, true);
+  if (skip !== undefined) return skip;
+  for (const keyId of keyIds) {
+    throwIfDeadlineExpired();
+    try {
+      await this.iamClient.send(
+        new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: keyId })
+      );
+      progress.stripped = true;
+      log.debug(
+        `Deleted access key ${keyId} of user ${log.value(userName)}, which no cdkd state records`
+      );
+    } catch (error) {
+      if (!(error instanceof NoSuchEntityException)) throw error;
+      // The key or the user went: never go on under a name another user now holds.
+      if (!(await sameUser())) return 'gone';
+    }
+  }
+  return undefined;
 }
 
 export async function readLiveGroups(

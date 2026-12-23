@@ -10,6 +10,7 @@ import {
   GetAccessKeyLastUsedCommand,
   GetUserCommand,
   ListAccessKeysCommand,
+  ListGroupsForUserCommand,
   NoSuchEntityException,
 } from '@aws-sdk/client-iam';
 
@@ -62,7 +63,8 @@ function iam(pages: Array<{ ids: string[]; truncated?: boolean; marker?: string 
     if (command instanceof GetUserCommand) return { User: { UserName: 'Owner', UserId: 'AIDA1' } };
     if (command instanceof ListAccessKeysCommand) {
       if (pages instanceof Error) throw pages;
-      const p = pages[page++]!;
+      // The delete lists the keys again just before stripping them: the pages repeat.
+      const p = pages[page++ % pages.length]!;
       return {
         AccessKeyMetadata: p.ids.map((id) => ({ AccessKeyId: id })),
         IsTruncated: p.truncated === true,
@@ -82,8 +84,8 @@ function bucket(
   unreadable?: KeyRecordsScan['unreadable']
 ): KeyRecordsReader & { asked: string[][] } {
   const asked: string[][] = [];
-  const read = async (ids: ReadonlySet<string>): Promise<KeyRecordsScan> => {
-    asked.push([...ids]);
+  const read = async (ids: ReadonlySet<string>, options?: { fresh?: boolean }): Promise<KeyRecordsScan> => {
+    asked.push(options?.fresh === true ? [...ids, 'fresh'] : [...ids]);
     return {
       records: hits
         .filter((h) => ids.has(h.keyId))
@@ -233,6 +235,38 @@ describe('the stack scope', () => {
     expect(reader.asked).toEqual([['AKIAFOREIGNEXAMPLE']]);
   });
 
+  it('the bucket reader counts a state it cannot fully read as unreadable, never as recording nothing', async () => {
+    const SECRET_BYTES = '{"resources": {"K": {"secret": "s3cr3tv4lue"';
+    const bodies: Record<string, string | null> = {
+      'cdkd/Torn/us-east-1/state.json': SECRET_BYTES,
+      'cdkd/Gone/us-east-1/state.json': null,
+      'cdkd/Odd/us-east-1/state.json': JSON.stringify({ resources: { K: { physicalId: 'AKIAX' } } }),
+      'cdkd/Row/us-east-1/state.json': JSON.stringify({ supersededResources: ['junk'] }),
+      'cdkd/Fine/us-east-1/state.json': JSON.stringify({ resources: { Q: { resourceType: 'AWS::SQS::Queue', physicalId: 'q' } } }),
+    };
+    const backend = { config: { prefix: 'cdkd' }, listRawKeys: async () => Object.keys(bodies), getRawObject: async (k: string) => bodies[k]! };
+    const scan = await bucketKeyRecords(backend)(new Set(['AKIAHELDEXAMPLE']));
+    expect(scan.unreadable?.stacks.map((r) => r.stackName).sort()).toEqual(['Gone', 'Odd', 'Row', 'Torn']);
+    expect(scan.unreadable?.detail).toContain('not valid JSON');
+    expect(JSON.stringify(scan)).not.toContain('s3cr3tv4lue');
+  });
+
+  it('the bucket reader matches a kept row by type and id alone, and reads the bucket once per operation', async () => {
+    let reads = 0;
+    const bare = { supersededResources: [{ state: { resourceType: 'AWS::IAM::AccessKey', physicalId: 'AKIAHELDEXAMPLE' }, heldForCredentialReaders: {} }] };
+    const backend = {
+      config: { prefix: 'cdkd' },
+      listRawKeys: async () => (reads++, ['cdkd/Other/us-east-1/state.json']),
+      getRawObject: async () => JSON.stringify(bare),
+    };
+    const reader = bucketKeyRecords(backend);
+    expect((await reader(new Set(['AKIAHELDEXAMPLE']))).records.map((r) => r.kind)).toEqual(['kept']);
+    await reader(new Set(['AKIAOTHER']));
+    expect(reads).toBe(1);
+    await reader(new Set(['AKIAOTHER']), { fresh: true });
+    expect(reads).toBe(2);
+  });
+
   it("the bucket reader reads every state at any prefix depth, the operating stack's own included", async () => {
     const backend = {
       config: { prefix: 'cdkd' },
@@ -265,14 +299,81 @@ describe('the IAM user delete (SDK)', () => {
     const calls = iam([{ ids: ['AKIAOOBEXAMPLE', 'AKIAOOB2EXAMPLE'] }]);
     const reader = bucket();
     expect(await deleteUser(false, STATE, reader)).toBeUndefined();
-    expect(reader.asked).toEqual([['AKIAOOBEXAMPLE', 'AKIAOOB2EXAMPLE']]);
-    expect(calls.slice(0, 4)).toEqual([
-      'GetUserCommand',
-      'ListAccessKeysCommand',
+    // Checked before anything is stripped, then again from a fresh bucket read just before the keys go.
+    expect(reader.asked).toEqual([
+      ['AKIAOOBEXAMPLE', 'AKIAOOB2EXAMPLE'],
+      ['AKIAOOBEXAMPLE', 'AKIAOOB2EXAMPLE', 'fresh'],
+    ]);
+    expect(calls.slice(0, 2)).toEqual(['GetUserCommand', 'ListAccessKeysCommand']);
+    const firstKey = calls.indexOf('DeleteAccessKeyCommand:AKIAOOBEXAMPLE');
+    // As before #8902: the keys go after the strips that can fail, right before the boundary and the user.
+    for (const earlier of ['ListGroupsForUserCommand', 'ListAttachedUserPoliciesCommand', 'ListUserPoliciesCommand', 'DeleteLoginProfileCommand']) {
+      expect(calls.indexOf(earlier)).toBeLessThan(firstKey);
+    }
+    expect(calls.slice(firstKey - 2, firstKey)).toEqual(['GetUserCommand', 'ListAccessKeysCommand']);
+    expect(calls.slice(firstKey)).toEqual([
       'DeleteAccessKeyCommand:AKIAOOBEXAMPLE',
       'DeleteAccessKeyCommand:AKIAOOB2EXAMPLE',
+      'DeleteUserPermissionsBoundaryCommand',
+      'DeleteUserCommand',
     ]);
-    expect(calls.at(-1)).toBe('DeleteUserCommand');
+  });
+
+  it('only keys in both listings go: one created or gone since the first listing is left alone', async () => {
+    const calls = iam([{ ids: ['AKIAOOBEXAMPLE', 'AKIAOOB2EXAMPLE'] }, { ids: ['AKIAOOBEXAMPLE', 'AKIANEWEXAMPLE'] }]);
+    expect(await deleteUser()).toBeUndefined();
+    expect(calls.filter((c) => c.startsWith('DeleteAccessKey'))).toEqual(['DeleteAccessKeyCommand:AKIAOOBEXAMPLE']);
+  });
+
+  it('a failing strip before the keys leaves every key in place', async () => {
+    const calls = iam([{ ids: ['AKIAOOBEXAMPLE'] }]);
+    const answer = sends.iam.getMockImplementation()!;
+    sends.iam.mockImplementation(async (command: object) => {
+      if (command instanceof ListGroupsForUserCommand) {
+        calls.push('ListGroupsForUserCommand');
+        throw new Error('AccessDenied');
+      }
+      return answer(command);
+    });
+    await expect(deleteUser()).rejects.toThrow(/AccessDenied/);
+    expect(calls.some((c) => c.startsWith('DeleteAccessKey'))).toBe(false);
+  });
+
+  it('a key a state records by the time the keys go is kept: the bucket is read again first', async () => {
+    const calls = iam([{ ids: ['AKIAOOBEXAMPLE'] }]);
+    let reads = 0;
+    const late: KeyRecordsReader = async (ids) => ({
+      records:
+        reads++ === 0
+          ? []
+          : [...ids].map((keyId) => ({ keyId, kind: 'current' as const, ref: OTHER, logicalId: 'TheirKey', record: key(keyId) })),
+    });
+    expect(await deleteUser(false, STATE, late)).toEqual(REFUSED);
+    expect(calls.some((c) => c.startsWith('DeleteAccessKey'))).toBe(false);
+    expect(calls).not.toContain('DeleteUserCommand');
+  });
+
+  it('the user name taken by another user during the delete stops it before any key or the user goes', async () => {
+    for (const at of ['before the keys', 'at a key delete'] as const) {
+      const calls = iam([{ ids: ['AKIAOOBEXAMPLE'] }]);
+      const answer = sends.iam.getMockImplementation()!;
+      let getUsers = 0;
+      sends.iam.mockImplementation(async (command: object) => {
+        if (command instanceof GetUserCommand) {
+          calls.push('GetUserCommand');
+          const swapped = at === 'before the keys' ? getUsers++ >= 1 : getUsers++ >= 2;
+          return { User: { UserName: 'Owner', UserId: swapped ? 'AIDA2' : 'AIDA1' } };
+        }
+        if (command instanceof DeleteAccessKeyCommand) {
+          calls.push('DeleteAccessKeyCommand');
+          throw new NoSuchEntityException({ message: 'gone', $metadata: {} });
+        }
+        return answer(command);
+      });
+      await expect(deleteUser(), at).rejects.toThrow(/now names another user/);
+      expect(calls, at).not.toContain('DeleteUserCommand');
+      if (at === 'before the keys') expect(calls).not.toContain('DeleteAccessKeyCommand');
+    }
   });
 
   it('a listed key IAM reports gone at its delete is skipped; any other failure stops the delete', async () => {
@@ -451,6 +552,37 @@ describe('the access key delete', () => {
     out = await run(denied, notFound);
     expect(out.result).toEqual(HELD);
     expect(out.calls).toContain('DeleteAccessKeyCommand:Owner');
+    // Renamed between the owner read and the delete: the not-found re-reads the owner.
+    let reads = 0;
+    const calls: string[] = [];
+    sends.iam.mockImplementation(async (command: { input?: Record<string, unknown> }) => {
+      calls.push(`${command.constructor.name}:${String(command.input?.['UserName'] ?? '')}`);
+      if (command instanceof GetAccessKeyLastUsedCommand) return { UserName: reads++ === 0 ? 'Owner' : 'renamed' };
+      if (command instanceof DeleteAccessKeyCommand && command.input?.['UserName'] === 'Owner') throw notFound;
+      return {};
+    });
+    const del = () =>
+      withStackAccessKeys(true, () => {
+        recordStackAccessKeys(STATE);
+        return new IAMAccessKeyProvider().delete('Key', 'AKIAHELDEXAMPLE', 'AWS::IAM::AccessKey', { UserName: 'Owner' });
+      });
+    expect(await del()).toBeUndefined();
+    expect(calls).toContain('DeleteAccessKeyCommand:renamed');
+    // The owner read names the same user whose delete answered not-found: nothing proves it gone.
+    sends.iam.mockImplementation(async (command: object) => {
+      if (command instanceof GetAccessKeyLastUsedCommand) return { UserName: 'Owner' };
+      if (command instanceof DeleteAccessKeyCommand) throw notFound;
+      return {};
+    });
+    calls.length = 0;
+    sends.iam.mockImplementation(async (command: { input?: Record<string, unknown> }) => {
+      calls.push(command.constructor.name);
+      if (command instanceof GetAccessKeyLastUsedCommand) return { UserName: 'Owner' };
+      if (command instanceof DeleteAccessKeyCommand) throw notFound;
+      return {};
+    });
+    expect(await del()).toEqual(HELD);
+    expect(calls.filter((c) => c === 'DeleteAccessKeyCommand')).toHaveLength(1);
     // A key the stack does not keep keeps main's reading of its not-found.
     sends.iam.mockImplementation(async (command: object) => {
       if (command instanceof DeleteAccessKeyCommand) throw notFound;

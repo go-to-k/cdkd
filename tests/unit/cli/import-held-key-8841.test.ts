@@ -69,6 +69,26 @@ describe('cdkd import of a kept access key', () => {
     expect(() => build(state, id, outcome)).not.toThrow();
   });
 
+  it('imports another type whose physical id equals a held key id', () => {
+    expect(() =>
+      buildStackState(
+        'S',
+        'us-east-1',
+        [{ logicalId: 'Key', resourceType: 'AWS::SSM::Parameter', outcome: 'imported' as never, physicalId: 'AKIAHELDEXAMPLE' }],
+        new TemplateParser(),
+        { Resources: { Key: { Type: 'AWS::SSM::Parameter', Properties: {} } } } as unknown as CloudFormationTemplate,
+        existing(true),
+        true
+      )
+    ).not.toThrow();
+  });
+
+  it('refuses a held row however incomplete the rest of its record is', () => {
+    const state = existing(true);
+    (state.supersededResources![0]!.state as { properties: unknown }).properties = null;
+    expect(() => build(state)).toThrow(/Not importing Key/);
+  });
+
   it('every writer dropping same-id rows keeps a held one: only IAM or a destroy drops it', () => {
     for (const held of [true, false]) {
       const state = existing(held);

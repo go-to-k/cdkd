@@ -174,7 +174,8 @@ export function supersededHolderOf(
   entry: SupersededResourceRecord,
   resources: Record<string, ResourceState>
 ): ResourceState | undefined {
-  // A row kept for credential readers is never another record's copy: only IAM or a destroy drops it.
+  // A row kept for credential readers is never another record's copy:
+  // only IAM or a destroy drops it.
   if (entry.heldForCredentialReaders !== undefined) return undefined;
   const holders = Object.entries(resources)
     .filter(

@@ -37,10 +37,7 @@ import {
   type StackState,
 } from '../../../types/state.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
-import {
-  dropHeldSuperseded,
-  supersededResourcesOf,
-} from '../../../deployment/superseded-resources.js';
+import { dropHeldSuperseded } from '../../../deployment/superseded-resources.js';
 import { deleteKeptKeyCommand } from '../../../deployment/stack-access-keys.js';
 import { stackShown } from './overrides.js';
 import type { ImportRow } from './types.js';
@@ -346,24 +343,33 @@ export function withPriorSecretPositions(
   return known ? withOffTemplateEchoesMasked(resource, {}, undefined, [known], true) : resource;
 }
 
+const ACCESS_KEY_TYPE = 'AWS::IAM::AccessKey';
+
 /** A key kept for readers stays a held old copy: importing it would make it deletable. */
 function refuseImportOfHeldKeys(
   rows: readonly ImportRow[],
   existingState: StackState | null
 ): void {
   if (existingState === null) return;
+  // Every held row of an access key, as leniently as a delete matches one: by type and id alone.
   const held = new Map<string, SupersededResourceRecord>();
-  for (const entry of supersededResourcesOf(existingState)) {
+  const rowsOf = existingState.supersededResources;
+  for (const entry of (Array.isArray(rowsOf) ? rowsOf : []) as unknown[]) {
+    const row = entry as SupersededResourceRecord | null;
     if (
-      entry.heldForCredentialReaders !== undefined &&
-      typeof entry.state?.physicalId === 'string'
+      row?.heldForCredentialReaders !== undefined &&
+      row.state?.resourceType === ACCESS_KEY_TYPE &&
+      typeof row.state.physicalId === 'string'
     ) {
-      held.set(entry.state.physicalId, entry);
+      held.set(row.state.physicalId, row);
     }
   }
   if (held.size === 0) return;
   for (const row of rows) {
-    const entry = row.physicalId === undefined ? undefined : held.get(row.physicalId);
+    const entry =
+      row.physicalId === undefined || row.resourceType !== ACCESS_KEY_TYPE
+        ? undefined
+        : held.get(row.physicalId);
     if (row.outcome !== 'imported' || entry === undefined) continue;
     throw markNonRetryable(
       new CdkdError(

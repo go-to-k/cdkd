@@ -659,19 +659,39 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         throw new Error(`cannot resolve the owning user for access key ${physicalId}`);
       }
 
-      await this.iamClient.send(
-        new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: physicalId })
-      );
+      // A kept key's not-found under a name proves nothing: its owner may be renamed meanwhile.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await this.iamClient.send(
+            new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: physicalId })
+          );
+          break;
+        } catch (error) {
+          if (!(error instanceof NoSuchEntityException) || kept === undefined) throw error;
+          const current = await this.keptKeyCurrentOwner(physicalId, properties, kept.ownerUserId);
+          if (current === RESOURCE_NOT_FOUND) {
+            this.logger.debug(`Kept access key ${physicalId} is gone, skipping deletion`);
+            return;
+          }
+          if (current === undefined || current === userName || attempt >= 2) {
+            ownerUnproven = true;
+            throw error;
+          }
+          userName = current;
+        }
+      }
 
       this.logger.debug(`Successfully deleted IAM access key ${logicalId}`);
     } catch (error) {
       if (error instanceof NoSuchEntityException && ownerUnproven) {
         this.logger.warn(
           safeMsg`Not dropping the kept access key ${physicalId} of ${logicalId}: IAM has no such ` +
-            `key under its recorded user, and cdkd could not find its current owner, so it may ` +
-            `live on under a renamed user. Check with ${keptKeyOwnerCheckCommands({ properties }).join(' and ')}; ` +
-            `once it is deleted, remove the record with ` +
-            `${pasteableCommand('cdkd state orphan', [{ hole: 'stack' }, { flag: '--resource', hole: 'logical-id' }]).command}.`
+            `key under the user cdkd addressed, and cdkd could not prove it gone, so it may live ` +
+            `on under a renamed user. Check with ${keptKeyOwnerCheckCommands({ properties }).join(' and ')}. ` +
+            `Once it is deleted and this destroy left nothing else 'not deleted', drop the stack's ` +
+            `remaining state with ` +
+            `${pasteableCommand('cdkd state orphan', [{ hole: 'stack' }, { flag: '--stack-region', hole: 'region' }]).command} ` +
+            `(never with --resource: that drops the stack's current record of ${logicalId}, not this kept copy).`
         );
         return { outcome: 'skipped', reason: ACCESS_KEY_HELD_SKIP_REASON };
       }

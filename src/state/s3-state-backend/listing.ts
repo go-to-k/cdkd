@@ -278,6 +278,12 @@ export async function listRawKeys(this: S3StateBackend, keyPrefix: string): Prom
       const decoded = decodeListingKey(obj.Key);
       if (decoded) keys.push(decoded);
     }
+    if (response.IsTruncated === true && !response.NextContinuationToken) {
+      // A partial listing read as whole hides keys from every caller that sweeps or checks it.
+      throw new Error(
+        `S3 returned a truncated listing of the state bucket with no continuation token`
+      );
+    }
     continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
   } while (continuationToken);
   return keys;

@@ -144,7 +144,7 @@ export interface RollbackReplayContext {
   skipConfirmation: boolean;
 }
 
-/** A user delete strips only the keys this stack's state records; a kept one never. */
+/** A user delete strips only keys no cdkd state in the bucket records; a kept one never. */
 export function runRollbackReplay(ctx: RollbackReplayContext): Promise<void> {
   return withStackAccessKeys(
     false,
