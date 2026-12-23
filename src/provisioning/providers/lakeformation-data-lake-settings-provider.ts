@@ -602,16 +602,18 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     const recorded = readOwnership(context?.recordedAttributes);
     const replay = context?.replayingState === true;
     const rollback = replay && context.desiredFromAwsReadback !== true;
+    // A failed update recorded nothing: the recorded write is an older deploy's.
+    const writtenBy = context?.previousIsAttempted ? {} : (recorded?.last.changed ?? {});
     let dead: AddedSettings = {};
     let claim:
       | {
-          desired: Readonly<Record<string, unknown>>;
           owned: AddedSettings;
           takeBack: AddedSettings;
           mine: AddedSettings;
           shares: HolderShare[];
         }
       | undefined;
+    let desired: Readonly<Record<string, unknown>> = rollback ? {} : properties;
     const claimAt = (live: DataLakeSettings): NonNullable<typeof claim> => {
       if (claim !== undefined) return claim;
       // An entry gone from the settings by now is no longer cdkd's, whoever adds it next.
@@ -619,21 +621,25 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       const takeBack = rollback
         ? withoutDeclared(commonAdded(recorded?.last.added ?? {}, owned), properties)
         : {};
-      // APPEND removed no entry, so one a rollback misses was taken out by somebody else.
-      const desired = rollback
-        ? scalarsToRestore(live, properties, previousProperties, recorded?.last.changed ?? {})
-        : properties;
-      claim = { desired, owned, takeBack, ...splitByHolder(takeBack, logicalId, physicalId) };
+      const split = splitByHolder(takeBack, logicalId, physicalId);
+      claim = { owned, takeBack, ...split };
       return claim;
     };
     try {
       const { first, last, added, changed } = await this.converge(
         catalogOf(physicalId),
         (live) => {
-          const { desired, owned, mine } = claimAt(live);
+          const { owned, mine, shares } = claimAt(live);
+          let wanted = desired;
+          if (rollback) {
+            // APPEND removed no entry, so one a rollback misses was taken out by somebody else.
+            // Planned anew from every read: a value somebody changed during a retry is theirs.
+            wanted = scalarsToRestore(live, properties, previousProperties, writtenBy, shares);
+            desired = { ...desired, ...wanted };
+          }
           // Filtering the template still declares outlives the last allowed account.
           const mayTurnOff = withoutDeclaredBooleans(owned, properties, true);
-          return planSettings(live, desired, removalOf(unionAdded(mine, dead)), mayTurnOff);
+          return planSettings(live, wanted, removalOf(unionAdded(mine, dead)), mayTurnOff);
         },
         (arn) => {
           if (declares(properties, arn)) return false;
@@ -645,16 +651,16 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
           dead = unionAdded(dead, deadEntry(owned, arn));
           return true;
         },
-        () => claim?.desired ?? {}
+        () => desired
       );
       const { owned, takeBack, shares } = claimAt(first);
-      handOver(shares, logicalId);
+      handOver(stillIn(last, shares), logicalId);
       // A boolean this resource holds off belongs to whoever turns it on next, and one a rollback
       // turned on again belongs to whoever had it on before.
       const all = withoutDeclaredBooleans(
         unionAdded(
           withoutRemoved(owned, removalOf(unionAdded(takeBack, dead))),
-          rollback ? withoutForeign(added, recorded?.last.changed ?? {}) : added
+          rollback ? withoutForeign(added, writtenBy) : added
         ),
         properties,
         false
@@ -783,15 +789,18 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     let dead: AddedSettings = {};
     let keptAllowList = false;
     let live: DataLakeSettings;
+    // Fixed at the first read: what somebody adds during a retry is theirs.
+    let atStart: AddedSettings | undefined;
     try {
       ({ last: live } = await this.converge(
         catalogOf(physicalId),
         (current) => {
+          atStart ??= presentIn(current, owned);
           const plan = planSettings(
             current,
             undefined,
-            removalOf(unionAdded(mine, dead)),
-            withoutRemoved(owned, removalOf(passedOn))
+            removalOf(unionAdded(commonAdded(mine, atStart), dead)),
+            withoutRemoved(atStart, removalOf(passedOn))
           );
           keptAllowList = plan.keptAllowList;
           return plan;
@@ -809,12 +818,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       if (error instanceof ProvisioningError) throw error;
       throw this.wrapSettingsError(mask, error, 'delete', logicalId, physicalId);
     }
-    // An entry gone from the settings is nobody's, so its next holder must not get it.
-    const present = [...shares, ...dropped].map(({ holder, share }) => ({
-      holder,
-      share: presentIn(live, share),
-    }));
-    handOver(present, logicalId);
+    handOver(stillIn(live, [...shares, ...dropped]), logicalId);
     const left = this.warnLeft(logicalId, properties, owned, recorded, passedOn, live, mask);
     if (!left && !keptAllowList) return;
     return { outcome: 'deleted', leftInPlace: DATA_LAKE_SETTINGS_KEPT_REASON };
@@ -1028,6 +1032,11 @@ function splitByHolder(
   return { mine, shares };
 }
 
+/** An entry gone from the settings is nobody's, so its next holder must not get it. */
+function stillIn(live: DataLakeSettings, shares: readonly HolderShare[]): HolderShare[] {
+  return shares.map(({ holder, share }) => ({ holder, share: presentIn(live, share) }));
+}
+
 function handOver(shares: readonly HolderShare[], logicalId: string): void {
   for (const { holder, share } of shares) {
     // Read now: another delete of this run may have handed over since the shares were split.
@@ -1056,18 +1065,21 @@ function changedBy(names: ReadonlySet<string>, owned: AddedSettings): Record<str
 
 /**
  * The booleans and Parameters a reverted update changed, at their values before it. One that now
- * holds another value than that update wrote was changed since, and stays.
+ * holds another value than that update wrote was changed since, and stays, as does a boolean that
+ * another resource of the stack declares.
  */
 function scalarsToRestore(
   live: DataLakeSettings,
   properties: Readonly<Record<string, unknown>>,
   reverted: Readonly<Record<string, unknown>>,
-  changed: Readonly<Record<string, boolean>>
+  changed: Readonly<Record<string, boolean>>,
+  shares: readonly HolderShare[]
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of BOOLEAN_KEYS) {
     const wrote = declaredBoolean(reverted, key);
     if (!Object.hasOwn(changed, key) || wrote === undefined) continue;
+    if (shares.some(({ share }) => share.Booleans?.includes(key))) continue;
     // The restored template says the same: the update being reverted is not the recorded one.
     if (declaredBoolean(properties, key) === wrote || (live[key] ?? false) !== wrote) continue;
     out[key] = !wrote;

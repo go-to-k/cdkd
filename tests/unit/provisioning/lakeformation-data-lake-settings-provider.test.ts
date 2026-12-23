@@ -705,6 +705,112 @@ describe('who owns an entry over several writes', () => {
     expect(live).toMatchObject(bag('444455556666'));
   });
 
+  it('a rollback of a write whose answer was lost restores the parameter', async () => {
+    const one = await created({ Parameters: { SET_CONTEXT: 'FALSE' } });
+    const respond = mockSend.getMockImplementation()!;
+    let lost = false;
+    mockSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+      const out = await respond(command);
+      if (command.constructor.name === 'PutDataLakeSettingsCommand' && !lost) {
+        lost = true;
+        throw awsError('InternalServiceException', 'x', 500);
+      }
+      return out;
+    });
+    const two = await updated(one, { Parameters: { SET_CONTEXT: 'TRUE' } });
+    await rolledBack(two, one);
+    expect(live['Parameters']).toMatchObject({ SET_CONTEXT: 'FALSE' });
+  });
+  it('a rollback leaves a parameter somebody changed after the update', async () => {
+    const one = await created({ Parameters: { SET_CONTEXT: 'FALSE' } });
+    const two = await updated(one, { Parameters: { SET_CONTEXT: 'TRUE' } });
+    live = { ...live, Parameters: { ...(live['Parameters'] as object), SET_CONTEXT: 'OTHER' } };
+    mockWarn.mockReset();
+    await rolledBack(two, one);
+    expect(live['Parameters']).toMatchObject({ SET_CONTEXT: 'OTHER' });
+    expect(warned()).toContain('Parameters.SET_CONTEXT');
+  });
+  it('a rollback leaves on a boolean a sibling declares and the restored template does not', async () => {
+    const OTHER = 'AllowExternalDataFiltering';
+    const one = await created({ [OTHER]: false });
+    const two = await updated(one, { [OTHER]: false, [FULL]: true });
+    const records = { S: two, New: await created({ [FULL]: true }, 'New') };
+    await withStackRecords(
+      deployStackRecordsView(records, records, new Set(), () => false, undefined, () => true),
+      () => updated(two, one.properties, { replayingState: true })
+    );
+    expect(live[FULL]).toBe(true);
+  });
+  it('a failed update puts the boolean and parameter back', async () => {
+    const one = await created({ [FULL]: false, Parameters: { SET_CONTEXT: 'FALSE' } });
+    denyReadAfterPut();
+    await expect(updated(one, { [FULL]: true, Parameters: { SET_CONTEXT: 'TRUE' } })).rejects.toThrow(/AccessDenied/);
+    expect(live).toMatchObject({ [FULL]: false, Parameters: { SET_CONTEXT: 'FALSE' } });
+  });
+
+  it('reverting a failed update leaves a boolean an operator had turned off', async () => {
+    const one = await created({ [FULL]: false });
+    const two = await updated(one, { [FULL]: true });
+    setFull(false);
+    mockWarn.mockReset();
+    await provider().update(
+      'S',
+      two.physicalId,
+      TYPE,
+      two.properties,
+      { [FULL]: false },
+      { recordedAttributes: two.attributes, replayingState: true, previousIsAttempted: true } as never
+    );
+    expect(live[FULL]).toBe(false);
+    expect(warned()).toContain(`${FULL} (another value)`);
+  });
+
+  /** Refuses the next put as a conflict with a writer that makes `change`. */
+  const conflictWith = (change: () => void) => {
+    const respond = mockSend.getMockImplementation()!;
+    let done = false;
+    mockSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+      if (command.constructor.name === 'PutDataLakeSettingsCommand' && !done) {
+        done = true;
+        change();
+        throw conflict();
+      }
+      return respond(command);
+    });
+  };
+
+  it('a retried rollback leaves a Parameter somebody changed during the conflict', async () => {
+    const one = await created({ Parameters: { SET_CONTEXT: 'FALSE' } });
+    const two = await updated(one, { Parameters: { SET_CONTEXT: 'TRUE' } });
+    conflictWith(() => {
+      live = { ...live, Parameters: { ...(live['Parameters'] as object), SET_CONTEXT: 'OTHER' } };
+    });
+    await rolledBack(two, one);
+    expect(live['Parameters']).toMatchObject({ SET_CONTEXT: 'OTHER' });
+  });
+
+  it('a retried delete keeps an entry somebody added during the conflict', async () => {
+    const one = await created({ Admins: who('a', 'b') });
+    console_.remove('a');
+    conflictWith(() => console_.add('a'));
+    await destroyed(one);
+    expect(admins()).toEqual(['human', 'a']);
+  });
+
+  it('a retried rollback hands over only what is still in the settings', async () => {
+    const one = await created({ Admins: who('a') });
+    const two = await updated(one, { Admins: who('a', 'b', 'c') });
+    const records = { S: two, New: await created({ Admins: who('b') }, 'New') };
+    conflictWith(() => console_.remove('b'));
+    await withStackRecords(
+      deployStackRecordsView(records, records, new Set(), () => false, undefined, () => true),
+      () => updated(two, one.properties, { replayingState: true })
+    );
+    console_.add('b');
+    await destroyed(records.New, 'New');
+    expect(admins()).toEqual(['human', 'a', 'b']);
+  });
+
   it('says that an update adds again what somebody removed', async () => {
     const one = await created({ Admins: who('a') });
     console_.remove('a');
