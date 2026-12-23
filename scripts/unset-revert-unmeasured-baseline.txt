@@ -1532,7 +1532,7 @@ cc-api AWS::Redshift::SnapshotCopyGrant SnapshotCopyGrantName
 cc-api AWS::Redshift::SnapshotSchedule ScheduleDefinitions ScheduleDescription ScheduleIdentifier
 cc-api AWS::Redshift::UsageLimit Amount BreachAction ClusterIdentifier FeatureType LimitType Period
 cc-api AWS::RedshiftServerless::ExpressConfiguration ConfigParameters LoggingConfiguration MaxCapacity
-cc-api AWS::RedshiftServerless::Namespace AdminUsername DbName DefaultIamRoleArn IamRoles KmsKeyId LogExports NamespaceName NamespaceResourcePolicy
+cc-api AWS::RedshiftServerless::Namespace AdminUsername DbName DefaultIamRoleArn IamRoles KmsKeyId LogExports NamespaceName NamespaceResourcePolicy SystemTableIntegration
 cc-api AWS::RedshiftServerless::Snapshot NamespaceName RetentionPeriod SnapshotName Tags
 cc-api AWS::RedshiftServerless::Workgroup BaseCapacity EnhancedVpcRouting MaxCapacity NamespaceName Port PricePerformanceTarget PubliclyAccessible TrackName Workgroup WorkgroupName
 cc-api AWS::RefactorSpaces::Application EnvironmentIdentifier Name ProxyType Tags VpcId
@@ -1860,7 +1860,7 @@ cc-api AWS::SystemsManagerSAP::Application ApplicationId ApplicationType Tags
 cc-api AWS::Textract::Adapter AdapterName AutoUpdate Description FeatureTypes
 cc-api AWS::Timestream::Database DatabaseName KmsKeyId Tags
 cc-api AWS::Timestream::InfluxDBBackup DbResourceId Name
-cc-api AWS::Timestream::InfluxDBCluster AllocatedStorage DbInstanceType DbParameterGroupIdentifier DbStorageType DeploymentType FailoverMode KmsKeyId LogDeliveryConfiguration MaintenanceSchedule Name NetworkType Port PubliclyAccessible VpcSecurityGroupIds VpcSubnetIds
+cc-api AWS::Timestream::InfluxDBCluster AllocatedStorage DbInstanceType DbParameterGroupIdentifier DbStorageType DeploymentConfiguration DeploymentType FailoverMode KmsKeyId LogDeliveryConfiguration MaintenanceSchedule Name NetworkType Port PubliclyAccessible VpcSecurityGroupIds VpcSubnetIds
 cc-api AWS::Timestream::InfluxDBInstance AllocatedStorage DbInstanceType DbParameterGroupIdentifier DbStorageType DeploymentType KmsKeyId LogDeliveryConfiguration MaintenanceSchedule Name NetworkType Port PubliclyAccessible VpcSecurityGroupIds VpcSubnetIds
 cc-api AWS::Timestream::ScheduledQuery ErrorReportConfiguration KmsKeyId NotificationConfiguration QueryString ScheduleConfiguration ScheduledQueryExecutionRoleArn ScheduledQueryName Tags TargetConfiguration
 cc-api AWS::Timestream::Table DatabaseName MagneticStoreWriteProperties RetentionProperties Schema TableName Tags

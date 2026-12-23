@@ -2,8 +2,9 @@
   "_comment": ["Additional CREATE change sets, never executed. Recheck with scripts/measure-preflight-paths.ts.","shapes binds all other sorted [path,kind] pairs to one observed refusal verdict.","sites binds the remaining sorted [path,required members,closed] triples to zero validation events.","Each digest is SHA-256 over the JSON array. A combinator probe emptied just that path."],
   "region": "us-east-1",
   "measuredOn": "2026-12-16",
-  "evidence": "#8310, #8330, #8389, #8460, #8747, #8820, #8891",
+  "evidence": "#8310, #8330, #8389, #8460, #8747, #8820, #8891, #9015",
   "types": {
+    "AWS::APIPortal::Product": {"shapes":{"count":5,"digest":"82e655fd542b0a4e6b13b03aaff7e4a7a106d0172e6a5497a8f0cea1b5e112db","refused":true}},
     "AWS::ApiGateway::ApiKey": {"shapes":{"count":3,"digest":"ef85d257411ef154dbd2da867a354137a6e3cdf252fb0b00ca5c0fb44634d576","refused":true}},
     "AWS::ApiGateway::Authorizer": {"shapes":{"count":8,"digest":"5cdcd413c46d5879dd6f36bbca6cec26b1f0fccacca6454eae1cd6349681ef84","refused":true}},
     "AWS::ApiGateway::DomainName": {"shapes":{"count":4,"digest":"346ce410b9583bdbb99f60cf6829b10df2d3b656c4ce6c81b5109b8f9de07165","refused":true}},
@@ -222,6 +223,7 @@
     "AWS::RDS::DBProxyTargetGroup": {"shapes":{"count":5,"digest":"a0a36e0385559d779aad87b28606816744963e97f3b74c67a6878f006044cac2","refused":false}},
     "AWS::RDS::DBSubnetGroup": {"shapes":{"count":2,"digest":"706b7fbcabfadb554d38a90209245f3de2f932cf8ddbf8eb623fae86110ef0d0","refused":true}},
     "AWS::RDS::OptionGroup": {"shapes":{"count":7,"digest":"14940ef80589c634a1529fbff7041486480e39e0fff9ef5c02f91ce4c6708118","refused":true}},
+    "AWS::RedshiftServerless::Namespace": {"shapes":{"count":11,"digest":"40e3d0d3ecc9d386e28b0e0d031232b61d9b9cad06c25d7de624db20dff828f0","refused":true}},
     "AWS::ResilienceHubV2::ScoringConfiguration": {"shapes":{"count":8,"digest":"94d78741e50b3ce1acb05936f60cfce2f54cbb6a47ee7c226227158e0723d0ed","refused":true}},
     "AWS::Route53::HealthCheck": {"shapes":{"count":5,"digest":"64681246217b32f173ed28e8b841159905771445b04d4ec922ecfd17c68e6bc2","refused":false},"sites":{"count":1,"digest":"2d35558437acdd12b4f9f8fb336d16e7195d512deab8fc7b9ea9904721e643a8","errors":0}},
     "AWS::Route53::HostedZone": {"shapes":{"count":10,"digest":"31b5ebcd20d5874141144bc85e8bf2183936e490f5f48f3057754ca355bc8950","refused":false},"sites":{"count":2,"digest":"543b01364e20d1edb05a7f9965ac37755e01dace602b9a3f7ce34fde7d55c690","errors":0}},
@@ -255,6 +257,7 @@
     "AWS::StepFunctions::Activity": {"shapes":{"count":2,"digest":"706b7fbcabfadb554d38a90209245f3de2f932cf8ddbf8eb623fae86110ef0d0","refused":true}},
     "AWS::StepFunctions::StateMachine": {"shapes":{"count":10,"digest":"119221b1478c5d95f5e8ff79a38747c0cd45f9eec0ee4d3b9d28580d172b8548","refused":false},"sites":{"count":2,"digest":"e7e7ea86bf8fa3ab8d2a6ec3abc492d104df8ec3196fd7084c94926b07e2148b","errors":0}},
     "AWS::Synthetics::Canary": {"shapes":{"count":35,"digest":"3239e45d91424ac0e878c74edbeee6bd4832200d53bc0dee74b6b75d0bb73980","refused":false},"sites":{"count":8,"digest":"c706a623bf78fca77db3e8a82461a4814a928f292b511005747f0f2132fd7d6b","errors":0}},
-    "AWS::Synthetics::Group": {"shapes":{"count":2,"digest":"706b7fbcabfadb554d38a90209245f3de2f932cf8ddbf8eb623fae86110ef0d0","refused":true}}
+    "AWS::Synthetics::Group": {"shapes":{"count":2,"digest":"706b7fbcabfadb554d38a90209245f3de2f932cf8ddbf8eb623fae86110ef0d0","refused":true}},
+    "AWS::Timestream::InfluxDBCluster": {"shapes":{"count":13,"digest":"d9b74975d2a07595bc6109f546d692b37d76e2e385024b42e91afd9ca5cad4bc","refused":true}}
   }
 }

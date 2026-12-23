@@ -7,8 +7,8 @@ cc-api AWS::AIOps::InvestigationGroup 7 e19f1d0c7b540dab
 cc-api AWS::APIPortal::DiscoveryConfiguration 2 071d413b8856d3e8
 cc-api AWS::APIPortal::ManagedApi 7 6a5540d9a48134e4
 cc-api AWS::APIPortal::OrganizationDiscoveryConfiguration 9 ae667308e8db1ae5
-cc-api AWS::APIPortal::Portal 18 9d68246c94cde7a7
-cc-api AWS::APIPortal::Product 3 cd266f2d067a1673
+cc-api AWS::APIPortal::Portal 19 802b9603361eda07
+cc-api AWS::APIPortal::Product 6 4c73d5f13e95d5c9
 cc-api AWS::APIPortal::ProductApiPage 2 071d413b8856d3e8
 cc-api AWS::APIPortal::ProductDisplayOrder 2 8f83bbe8c785ef04
 cc-api AWS::APIPortal::ProductPage 4 bcb60e88192f7b97
@@ -1191,7 +1191,7 @@ cc-api AWS::Redshift::SnapshotCopyGrant 2 071d413b8856d3e8
 cc-api AWS::Redshift::SnapshotSchedule 2 071d413b8856d3e8
 cc-api AWS::Redshift::UsageLimit 2 071d413b8856d3e8
 cc-api AWS::RedshiftServerless::ExpressConfiguration 3 4a66de8efae5a6ee
-cc-api AWS::RedshiftServerless::Namespace 5 26320088f05bc5dc
+cc-api AWS::RedshiftServerless::Namespace 7 2410c8a0be89e503
 cc-api AWS::RedshiftServerless::Snapshot 2 071d413b8856d3e8
 cc-api AWS::RedshiftServerless::Workgroup 10 c19fb1d2bd3cc5e1
 cc-api AWS::RefactorSpaces::Application 2 071d413b8856d3e8
@@ -1420,7 +1420,7 @@ cc-api AWS::SystemsManagerSAP::Application 2 071d413b8856d3e8
 cc-api AWS::Textract::Adapter 2 071d413b8856d3e8
 cc-api AWS::Timestream::Database 2 071d413b8856d3e8
 cc-api AWS::Timestream::InfluxDBBackup 2 071d413b8856d3e8
-cc-api AWS::Timestream::InfluxDBCluster 7 b1450f6755dcc82a
+cc-api AWS::Timestream::InfluxDBCluster 12 9ef1fe1580a585d8
 cc-api AWS::Timestream::InfluxDBInstance 7 b1450f6755dcc82a
 cc-api AWS::Timestream::ScheduledQuery 32 0d02da852f904d81
 cc-api AWS::Timestream::Table 15 4f30a807ba07e8d5

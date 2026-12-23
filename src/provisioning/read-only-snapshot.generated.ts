@@ -233,7 +233,7 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     ],
   ],
   ['AWS::APIPortal::PortalPublication', []],
-  ['AWS::APIPortal::Product', [['ProductArn'], ['ProductId'], ['UpdatedAt']]],
+  ['AWS::APIPortal::Product', [['ProductArn'], ['ProductId'], ['Status'], ['UpdatedAt']]],
   [
     'AWS::APIPortal::ProductApiPage',
     [
@@ -5953,6 +5953,7 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
       ['Namespace', 'NamespaceId'],
       ['Namespace', 'NamespaceName'],
       ['Namespace', 'Status'],
+      ['SystemTableIntegration', 'S3TableNamespace'],
     ],
   ],
   [

@@ -2,7 +2,7 @@
   "_comment": ["Per type of tests/fixtures/cfn-registry-property-shapes.json with a fixed-kind path: the path a","CREATE change set (never executed) declared with the opposite JSON kind, and whether","CloudFormation refused it (`expected type: JSONArray` / `JSONObject`). Written by","scripts/measure-property-shape.ts (go-to-k/cdkd#8099); read by scripts/gen-property-shape.ts."],
   "region": "us-east-1",
   "measuredOn": "2026-12-15",
-  "evidence": "#8099, #8891",
+  "evidence": "#8099, #8891, #9015",
   "types": {
     "AWS::AccessAnalyzer::Analyzer": {"path":"AnalyzerConfiguration","expected":"object","refused":true},
     "AWS::AccessAnalyzer::ArchiveRule": {"path":"Filter","expected":"object","refused":true},
@@ -1564,7 +1564,7 @@
     "AWS::Textract::Adapter": {"path":"FeatureTypes","expected":"array","refused":true},
     "AWS::Timestream::Database": {"path":"Tags","expected":"array","refused":false},
     "AWS::Timestream::InfluxDBBackup": {"path":"ClusterConfiguration","expected":"object","refused":true},
-    "AWS::Timestream::InfluxDBCluster": {"path":"LogDeliveryConfiguration","expected":"object","refused":true},
+    "AWS::Timestream::InfluxDBCluster": {"path":"DeploymentConfiguration","expected":"object","refused":true},
     "AWS::Timestream::InfluxDBInstance": {"path":"LogDeliveryConfiguration","expected":"object","refused":true},
     "AWS::Timestream::ScheduledQuery": {"path":"ErrorReportConfiguration","expected":"object","refused":true},
     "AWS::Timestream::Table": {"path":"MagneticStoreWriteProperties","expected":"object","refused":false},
