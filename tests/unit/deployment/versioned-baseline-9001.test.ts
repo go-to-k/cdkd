@@ -38,6 +38,10 @@ interface Setup {
   /** The template of a deploy that updates the resource too. */
   updated?: Bag;
   superseded?: boolean;
+  /** When the loaded state was saved; `operation` journals at 1. */
+  savedAt?: number;
+  /** The refresh at the start of the deploy never answers. */
+  stalls?: boolean;
   /** How many reads of the resource AWS refuses first. */
   failing?: number;
 }
@@ -67,6 +71,7 @@ async function nextDeploy(setup: Setup): Promise<{ record: ResourceState; reads:
   let failing = setup.failing ?? 0;
   const provider = {
     readCurrentState: vi.fn(async () => {
+      if (setup.stalls && provider.readCurrentState.mock.calls.length === 1) return new Promise<Bag>(() => {});
       if (failing-- > 0) throw new Error('AccessDenied');
       return structuredClone(live);
     }),
@@ -88,6 +93,7 @@ async function nextDeploy(setup: Setup): Promise<{ record: ResourceState; reads:
     resources,
     {
       stackInstanceId: 'instance' in setup ? setup.instance : 'i',
+      lastModified: setup.savedAt ?? 1,
       ...(setup.superseded && { supersededJournalSegments: [{ runId: 'one', timestamp: 1 }] }),
     } as never,
     'segments' in setup ? setup.segments : undefined,
@@ -219,12 +225,30 @@ describe('no earlier baseline is taken', () => {
       now: missed({ unsettledProperties: [KEY] }), versions: [at(held())], updated: { Description: 'three' },
     }],
     ['the last deploy left unsettled', { now: missed({ unsettledProperties: [KEY] }), versions: [at(held())] }],
-    // The journal holds the baseline in the next four.
+    // The journal holds the baseline in the next ones.
     ['a failed deploy set, then a killed one withdrew', {
       versions: [], segments: [operation('UPDATE', held(), { Description: 'x', [KEY]: blocked(false) })],
     }],
     ['a killed deploy set after a failed one, then another withdrew', {
       versions: [at(missed({ properties: { [KEY]: blocked(false) } })), at(missed({ properties: { Description: 'x' } })), at(held())],
+      segments: [operation('UPDATE', held(), { Description: 'x' })],
+    }],
+    ['a killed deploy set after a failed one, then another took back', {
+      savedAt: 2,
+      versions: [at(missed({ properties: { [KEY]: blocked(false) } })), at(missed()), at(held())],
+      segments: [operation('UPDATE', held())],
+    }],
+    ['a killed deploy set after a failed one, with no version left before it', {
+      versions: [at(missed({ properties: { [KEY]: blocked(false) } }))],
+      segments: [operation('UPDATE', held(), { Description: 'x' })],
+    }],
+    ['a killed deploy set after a failed one, with an unreadable version before it', {
+      versions: [at(missed({ properties: { [KEY]: blocked(false) } })), new Error('no')],
+      segments: [operation('UPDATE', held(), { Description: 'x' })],
+    }],
+    ['a killed deploy set after a failed one, when only the second read answers', {
+      failing: 1,
+      versions: [at(missed({ properties: { [KEY]: blocked(false) } })), at(held())],
       segments: [operation('UPDATE', held(), { Description: 'x' })],
     }],
     ['the same, of a resource without evidence that it is the same', {
@@ -303,6 +327,23 @@ describe('a secret an earlier version holds', () => {
     await run({ now: now(), versions: [at(now(is)), at(older(was))] });
   });
 
+  it.each<[string, Bag, Bag]>([
+    ['scrubbed', { P: SECRET }, { P: '***' }],
+    ['moved to another key and masked', { P: SECRET }, { Q: '***' }],
+  ])('does not come back from the journal once %s', async (_name, was, is) => {
+    const failed = { ...operation('UPDATE', older(was), now(is).properties) };
+    await run({ now: now(is), versions: [], segments: [failed] });
+    const killed = now({ Description: 'x', ...is });
+    await run({ now: killed, versions: [at(now(is)), at(older(was))], segments: [failed] });
+    await run({ now: now(), versions: [], segments: [failed] });
+  });
+
+  it('leaves a journaled baseline as it was when the secret was one then too', async () => {
+    const segments = [operation('UPDATE', older({ P: '***' }), now({ P: '***' }).properties)];
+    const { record } = await nextDeploy({ live, now: now({ P: '***' }), versions: [], segments });
+    expect(record.observedProperties?.['KeyPolicy']).toEqual(document(SECRET));
+  });
+
   it('does not come back once moved to another resource and masked', async () => {
     const others = { S: base({ physicalId: 's', properties: { P: '***' }, observedProperties: {} }) };
     await run({ now: now(), others, versions: [at(older({ P: SECRET }))] });
@@ -348,7 +389,7 @@ describe('a secret an earlier version holds', () => {
       versions: [at(held({ ...group, observedProperties: { LifecycleHookSpecificationList: [own, theirs], Cooldown: '1' } }), {}, hook)],
       live: { LifecycleHookSpecificationList: [{ ...own, HeartbeatTimeout: 60 }], Cooldown: '1' },
     });
-    expect(record.observedProperties).toEqual({ LifecycleHookSpecificationList: [own], Cooldown: '1' });
+    expect(record.observedProperties).toEqual({ LifecycleHookSpecificationList: [{ ...own, HeartbeatTimeout: 60 }], Cooldown: '1' });
   });
 });
 
@@ -380,6 +421,11 @@ describe('the versions are read', () => {
       expect(asked).toBe(0);
       expect(record).not.toHaveProperty('observedProperties');
     }
+  });
+
+  it('without waiting for a refresh that stalls, once an update read the resource', async () => {
+    const { record } = await nextDeploy({ now: missed(), versions: [at(held())], stalls: true, updated: { Description: 'three' } });
+    expect(record.observedProperties?.[KEY]).toEqual(blocked(true));
   });
 
   it('when only the read after an update answers', async () => {

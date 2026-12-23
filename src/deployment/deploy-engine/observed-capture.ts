@@ -244,8 +244,12 @@ export class ObservedCapture {
     const refreshes = new Map(this.refreshTasks);
     this.refreshTasks.clear();
     const resolved = await Promise.all(entries.map(([, p]) => p));
+    // One the journal holds is read again below when this read missed.
+    const answers = (id: string, task: Promise<unknown>, read: unknown): boolean =>
+      read !== undefined ||
+      (this.journaled.has(id) && this.rereads.get(task)?.missed.value === true);
     this.noteDrained(
-      new Set(entries.flatMap(([id], i) => (resolved[i] === undefined ? [] : [id])))
+      new Set(entries.flatMap(([id, task], i) => (answers(id, task, resolved[i]) ? [id] : [])))
     );
     const versioned = await this.versioned;
     /** The record or journal entry whose baseline the read stored for `logicalId` is held to. */
@@ -379,7 +383,8 @@ export class ObservedCapture {
     recorded: Pick<
       StackState,
       'imports' | 'outputReads' | 'supersededJournalSegments' | 'stackInstanceId'
-    >,
+    > &
+      Partial<Pick<StackState, 'lastModified'>>,
     journalSegments?: readonly RollbackJournalSegment[] | null,
     earlierVersions?: () => AsyncIterable<unknown>
   ): void {
@@ -475,10 +480,15 @@ export class ObservedCapture {
         state,
         journal,
         earlierVersions,
-        async (ids) =>
-          (await Promise.all(ids.map(async (id) => refreshes.get(id)))).some(
-            (r) => r !== undefined
-          ) || drained.then((read) => ids.some((id) => read.has(id))),
+        // The drain does not wait for a refresh the deploy's own read replaced, so neither may this.
+        (ids) =>
+          new Promise((resolve) => {
+            const ifRead = (read: unknown): void => {
+              if (read !== undefined) resolve(true);
+            };
+            for (const id of ids) refreshes.get(id)?.then(ifRead, () => undefined);
+            void drained.then((read) => resolve(ids.some((id) => read.has(id))));
+          }),
         (error) =>
           this.deps.logger.debug(
             safeMsg`The earlier versions of the state could not all be read (${describeAwsFailure(error).summary}): a drift baseline only they hold is read from AWS instead.`

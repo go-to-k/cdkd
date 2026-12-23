@@ -156,7 +156,8 @@ template only, when:
 For a resource that has a secret, and for every resource when a deploy since
 then added one to the stack, properties whose earlier value might repeat it are
 compared with the template only too. A value that a killed deploy sent
-and did not save is not known to cdkd. `cdkd state refresh-observed`
+and did not save is not known to cdkd. Nor, when the earlier versions cannot be
+read, is one that a deploy killed after a failed one sent. `cdkd state refresh-observed`
 records the baseline too, but takes what AWS holds now as correct.
 
 ### `baselineRefused`: an import recorded no snapshot

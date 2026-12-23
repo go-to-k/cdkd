@@ -2,7 +2,6 @@ import type { ResourceState, StackState } from '../../types/state.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { childStoredInParentTypes } from '../child-of-recreated-parent.js';
-import { secretBearingKey } from '../expected-baseline.js';
 import { captureMissedOf } from '../observed-capture-missed.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import {
@@ -12,8 +11,8 @@ import {
   isUsableIdentityValue,
   physicalIdIsIdentity,
 } from '../recorded-identity-attributes.js';
+import { SecretPositions, keysNotTaken, withKeysNotKnown } from './earlier-secrets.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
-import { mentionsDynamicReference, mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import type { JournaledBaseline, JournalVerdicts } from './journaled-baseline.js';
 
 type Bag = Record<string, unknown>;
@@ -27,14 +26,6 @@ export const REPLACED_BY_PROVIDER_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::SecurityGroupIngress',
   'AWS::Route53::RecordSet',
 ]);
-
-/** Equal to no value of a template or of AWS, so the key counts as sent. */
-const NOT_KNOWN = { 'cdkd:not-known': true };
-
-const withKeysNotKnown = (bag: Bag, keys: Iterable<string>): Bag => ({
-  ...bag,
-  ...Object.fromEntries([...keys].map((key) => [key, NOT_KNOWN])),
-});
 
 const identityOf = (record: ResourceState): string | undefined => {
   const key = Object.hasOwn(DELETE_IDENTITY_ATTRIBUTES, record.resourceType)
@@ -87,79 +78,6 @@ const lostItsBaseline = (record: ResourceState): boolean =>
   record.observedBaselineRefused !== true &&
   record.awsReadRecordedKeys === undefined;
 
-const isSecretText = (value: string): boolean =>
-  mentionsMask(value) || mentionsDynamicReference(value);
-
-/** Where the newer bodies hold a mask or a secret reference. */
-class SecretPositions {
-  private readonly at = new Map<string, readonly (string | number)[]>();
-
-  note(body: unknown): void {
-    const walk = (node: unknown, path: readonly (string | number)[]): void => {
-      if (typeof node === 'string') {
-        if (isSecretText(node)) this.at.set(JSON.stringify(path), path);
-      } else if (Array.isArray(node)) node.forEach((item, i) => walk(item, [...path, i]));
-      else if (isBag(node)) for (const [k, v] of Object.entries(node)) walk(v, [...path, k]);
-    };
-    walk(body, []);
-  }
-
-  /**
-   * What an older body holds there. `plain`: the plaintext, so a readback can echo it anywhere.
-   * `moved`: nothing at one of them, so it can be the plaintext of another place.
-   */
-  in(body: unknown): 'secret' | 'moved' | 'plain' {
-    let found: 'secret' | 'moved' = 'secret';
-    for (const path of this.at.values()) {
-      let node = body;
-      for (const segment of path) {
-        node =
-          typeof node === 'object' && node !== null && Object.hasOwn(node, segment)
-            ? (node as Record<string | number, unknown>)[segment]
-            : undefined;
-      }
-      if (node === undefined || node === null) found = 'moved';
-      else if (typeof node !== 'string' || !isSecretText(node)) return 'plain';
-    }
-    return found;
-  }
-}
-
-function scalarsOf(value: unknown, out = new Set<string>()): Set<string> {
-  if (typeof value === 'string' || typeof value === 'number') out.add(String(value));
-  else if (typeof value === 'object' && value !== null) {
-    for (const member of Object.values(value)) scalarsOf(member, out);
-  }
-  return out;
-}
-
-/** The snapshot's keys that may hold a secret, if there can be one: AWS can echo it anywhere. */
-function keysNotTaken(
-  before: ResourceState,
-  now: ResourceState,
-  observed: Bag,
-  secretMoved: boolean
-): string[] {
-  const bears = (key: string): boolean =>
-    secretBearingKey(before, observed, key) || secretBearingKey(now, observed, key);
-  const keys = Object.keys(observed);
-  if (
-    !secretMoved &&
-    ![...keys, ...Object.keys(before.properties), ...Object.keys(now.properties)].some(bears)
-  ) {
-    return [];
-  }
-  // Not one declared then only: it can have become a secret since.
-  const declared = scalarsOf(
-    Object.entries(before.properties)
-      .filter(([key, value]) => !bears(key) && deepEqualJsonValue(value, now.properties[key]))
-      .map(([, value]) => value)
-  );
-  return keys.filter(
-    (key) => bears(key) || [...scalarsOf(observed[key])].some((text) => !declared.has(text))
-  );
-}
-
 function takenFrom(
   before: ResourceState,
   now: ResourceState,
@@ -169,17 +87,22 @@ function takenFrom(
   secretMoved: boolean
 ): JournaledBaseline {
   const context = buildReadCurrentStateContext(body as unknown as StackState, logicalId);
-  const observed = withoutRedactedSiblingMembers(
+  const observed = before.observedProperties!;
+  const stripped = withoutRedactedSiblingMembers(
     before.resourceType,
     before.physicalId,
-    before.observedProperties!,
+    observed,
     before.properties,
     context.siblings,
-    { previous: before.observedProperties, context: { ...context, afterOwnWrite: true } }
+    { previous: observed, context: { ...context, afterOwnWrite: true } }
   );
-  const hidden = keysNotTaken(before, now, observed, secretMoved);
+  const hidden = [
+    ...keysNotTaken(before, now, observed, secretMoved),
+    // It held the secret of a sibling, which may have gone since.
+    ...Object.keys(observed).filter((key) => !deepEqualJsonValue(observed[key], stripped[key])),
+  ];
   return {
-    record: { ...before, observedProperties: observed },
+    record: before,
     later: hidden.length > 0 ? [...later, withKeysNotKnown(now.properties, hidden)] : later,
   };
 }
@@ -232,12 +155,18 @@ export async function versionedBaselines(
           pending.delete(logicalId);
         } else if (lostItsBaseline(before)) {
           later.push(withKeysNotKnown(before.properties, unsettledPropertiesOf(before)));
-        } else {
-          pending.delete(logicalId);
+          // Even if the walk ends early: what is known to be sent counts.
           const journaled = journal.found.get(logicalId);
           if (journaled !== undefined) {
             found.set(logicalId, { ...journaled, later: [...journaled.later, ...later] });
-          } else if (isBag(before.observedProperties) && before.observedBaselineRefused !== true) {
+          }
+        } else {
+          pending.delete(logicalId);
+          if (
+            !journal.found.has(logicalId) &&
+            isBag(before.observedProperties) &&
+            before.observedBaselineRefused !== true
+          ) {
             found.set(
               logicalId,
               takenFrom(before, now, logicalId, body, later, secretsThen === 'moved')

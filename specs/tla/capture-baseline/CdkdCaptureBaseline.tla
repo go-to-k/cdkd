@@ -10,6 +10,7 @@
      src/deployment/deploy-engine/observed-capture.ts
      src/deployment/deploy-engine/journaled-baseline.ts
      src/deployment/deploy-engine/versioned-baseline.ts
+     src/deployment/deploy-engine/earlier-secrets.ts
      src/state/earlier-state-versions.ts
      src/deployment/observed-capture-missed.ts
      src/deployment/rollback-executor/replay-observed-refresh.ts

@@ -18,7 +18,7 @@ import type { ResourceState } from '../../../src/types/state.js';
  * keeps the earlier baseline from the versions of the state. `versioned-baseline-9001.test.ts` holds
  * the cases that must take none.
  *
- * Property twin of `CdkdCaptureBaseline.tla:269` (NoLaunderedDeclared).
+ * Property twin of `CdkdCaptureBaseline.tla:270` (NoLaunderedDeclared).
  */
 
 type Bag = Record<string, unknown>;

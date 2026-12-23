@@ -5,6 +5,7 @@ import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
 } from '../../types/state/superseded-journal-segments.js';
+import { SecretPositions, keysNotTaken, withKeysNotKnown } from './earlier-secrets.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
 export interface JournaledBaseline {
@@ -18,7 +19,7 @@ export interface JournalVerdicts {
   /** Ids the journal decided, `found` or not: no other source may answer for them. */
   settled: ReadonlySet<string>;
   later: ReadonlyMap<string, readonly Record<string, unknown>[]>;
-  /** Ids of `found` a killed deploy updated afterwards: the journal lacks what that one sent. */
+  /** Ids of `found` a killed deploy can have updated since: the journal lacks what it sent. */
   overtaken: ReadonlySet<string>;
   /** Whether every segment could be read. If not, an id outside `settled` is undecided too. */
   complete: boolean;
@@ -29,14 +30,16 @@ export interface JournalVerdicts {
  * only in its journal. A fresh read cannot stand in for it, as it holds what changed outside cdkd.
  */
 export function journaledBaselines(
-  state: Pick<StackState, 'resources' | 'supersededJournalSegments'>,
+  state: Pick<StackState, 'resources' | 'supersededJournalSegments'> &
+    Partial<Pick<StackState, 'lastModified'>>,
   segments: readonly RollbackJournalSegment[] | null | undefined
 ): JournalVerdicts {
   const found = new Map<string, JournaledBaseline>();
   const settled = new Set<string>();
   const laterOf = new Map<string, Record<string, unknown>[]>();
   const overtaken = new Set<string>();
-  const newestSent = new Map<string, Record<string, unknown> | undefined>();
+  /** A deploy saves the state before its journal, so a later save is another one's. */
+  const newest = new Map<string, { sent: Record<string, unknown> | undefined; at: number }>();
   const verdicts = { found, settled, later: laterOf, overtaken };
   // `undefined`: there is no journal. `null`: it could not be read.
   if (!Array.isArray(segments)) return { ...verdicts, complete: segments === undefined };
@@ -83,7 +86,9 @@ export function journaledBaselines(
       const { logicalId, previousState: before } = op;
       if (settled.has(logicalId) || !Object.hasOwn(state.resources, logicalId)) continue;
       const record = state.resources[logicalId]!;
-      if (!newestSent.has(logicalId)) newestSent.set(logicalId, op.properties);
+      if (!newest.has(logicalId)) {
+        newest.set(logicalId, { sent: op.properties, at: segment.timestamp });
+      }
       if (
         op.changeType !== 'UPDATE' ||
         op.wasReplaced === true ||
@@ -99,13 +104,18 @@ export function journaledBaselines(
       } else if (before.observedProperties !== undefined) {
         settled.add(logicalId);
         noteLater(logicalId, op.properties);
-        if (!deepEqualJsonValue(record.properties, newestSent.get(logicalId))) {
+        const { sent, at } = newest.get(logicalId)!;
+        if (!deepEqualJsonValue(record.properties, sent) || (state.lastModified ?? 0) > at) {
           overtaken.add(logicalId);
         }
-        found.set(logicalId, {
-          record: before,
-          later: [record.properties ?? {}, ...(laterOf.get(logicalId) ?? [])],
-        });
+        const later = [record.properties ?? {}, ...(laterOf.get(logicalId) ?? [])];
+        const secrets = new SecretPositions();
+        for (const bag of later) secrets.note(bag);
+        if (secrets.in(before.properties) !== 'secret') {
+          const hidden = keysNotTaken(before, record, before.observedProperties, true);
+          later.push(withKeysNotKnown(record.properties ?? {}, hidden));
+        }
+        found.set(logicalId, { record: before, later });
       } else {
         noteLater(logicalId, op.properties);
         noteLater(logicalId, before.properties ?? {});
