@@ -366,6 +366,8 @@ These resource types appear in integ fixtures but no SDK Provider is registered 
 - `AWS::ImageBuilder::ImagePipeline`
 - `AWS::ImageBuilder::ImageRecipe`
 - `AWS::ImageBuilder::InfrastructureConfiguration`
+- `AWS::IoT::AccountAuditConfiguration`
+- `AWS::IoT::ScheduledAudit`
 - `AWS::IoT::ThingType`
 - `AWS::IoT::TopicRule`
 - `AWS::IoTTwinMaker::ComponentType`

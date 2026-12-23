@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-14 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_15, RESET_15, refusedViaCc15 } from './cc-top-level-removals-batch-15.js';
 import { keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -51,10 +52,19 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
     },
   ],
   ['AWS::APS::RuleGroupsNamespace', { Tags: RESET_14 }],
-  ['AWS::APS::Scraper', { Alias: KEPT_14, ScraperLoggingConfiguration: RESET_14, Tags: RESET_14 }],
+  [
+    'AWS::APS::Scraper',
+    {
+      RoleConfiguration: KEPT_15,
+      Alias: KEPT_14,
+      ScraperLoggingConfiguration: RESET_14,
+      Tags: RESET_14,
+    },
+  ],
   [
     'AWS::ARCRegionSwitch::Plan',
     {
+      ServiceQuotaChecksEnabled: KEPT_15,
       AssociatedAlarms: RESET_14,
       Description: RESET_14,
       ExecutionRole: refused14(
@@ -96,6 +106,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   [
     'AWS::AmazonMQ::Broker',
     {
+      DataReplicationMode: KEPT_15,
+      ResourceShareArns: KEPT_15,
+      StorageSize: KEPT_15,
       Logs: RESET_14,
       MaintenanceWindowStartTime: KEPT_14,
       SecurityGroups: KEPT_14,
@@ -148,7 +161,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       Tags: RESET_14,
     },
   ],
-  ['AWS::B2BI::Partnership', { CapabilityOptions: KEPT_14 }],
+  ['AWS::B2BI::Partnership', { Tags: RESET_15, CapabilityOptions: KEPT_14 }],
   ['AWS::B2BI::Profile', { Email: KEPT_14, Tags: RESET_14 }],
   [
     'AWS::BCM::ScheduledReport',
@@ -172,7 +185,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
     },
   ],
   ['AWS::Batch::QuotaShare', { State: KEPT_14, Tags: RESET_14 }],
-  ['AWS::Batch::ServiceEnvironment', { Tags: RESET_14 }],
+  ['AWS::Batch::ServiceEnvironment', { State: KEPT_15, Tags: RESET_14 }],
   [
     'AWS::BcmPricingCalculator::BillScenario',
     {
@@ -257,6 +270,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   [
     'AWS::ConnectCampaignsV2::Campaign',
     {
+      EntryLimitsConfig: RESET_15,
       CommunicationLimitsOverride: RESET_14,
       CommunicationTimeConfig: RESET_8876,
       Schedule: refused14(
@@ -309,6 +323,14 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   [
     'AWS::DLM::LifecyclePolicy',
     {
+      CopyTags: KEPT_15,
+      CreateInterval: KEPT_15,
+      CrossRegionCopyConfiguration: KEPT_15,
+      CrossRegionCopyTargets: KEPT_15,
+      DefaultPolicy: KEPT_15,
+      Exclusions: KEPT_15,
+      ExtendDeletion: KEPT_15,
+      RetainInterval: KEPT_15,
       Description: KEPT_14,
       ExecutionRoleArn: KEPT_14,
       PolicyDetails: keptWithReadOnly8874('PolicyDetails.CrossRegionCopyConfiguration'),
@@ -420,6 +442,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   [
     'AWS::DynamoDB::GlobalTable',
     {
+      GlobalTableWitnesses: refusedViaCc15(
+        'DynamoDB cannot change the witnesses of an existing global table',
+        'keep GlobalTableWitnesses in the template'
+      ),
+      VectorIndexes: RESET_15,
       AttributeDefinitions: refusedViaCc14(
         'DynamoDB requires the attribute definitions of the declared key schema',
         'keep AttributeDefinitions in the template',
@@ -487,7 +514,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   ],
   ['AWS::ElastiCache::ServerlessCacheSnapshot', { Tags: RESET_14 }],
   ['AWS::ElastiCache::Snapshot', { Tags: RESET_14 }],
-  ['AWS::ElasticLoadBalancingProxy::Proxy', { CustomerKmsKeyArn: RESET_14, Tags: RESET_14 }],
+  [
+    'AWS::ElasticLoadBalancingProxy::Proxy',
+    { Attributes: RESET_15, CustomerKmsKeyArn: RESET_14, Tags: RESET_14 },
+  ],
   [
     'AWS::Elasticsearch::Domain',
     {
@@ -560,7 +590,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   ['AWS::FSx::ClusterPeer', { PeerClusterName: KEPT_14, Tags: RESET_14 }],
   [
     'AWS::FSx::SnapmirrorRelationship',
-    { PolicyId: KEPT_14, ThrottleInKbps: RESET_14, TransferSchedule: KEPT_14 },
+    { Tags: RESET_15, PolicyId: KEPT_14, ThrottleInKbps: RESET_14, TransferSchedule: KEPT_14 },
   ],
   [
     'AWS::GlobalAccelerator::CrossAccountAttachment',

@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-3 (dated in scripts/cfn-verdicts.ts, #8006) */
+import { KEPT_15, RESET_15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { IN_BATCH_3 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_11 } from './cc-top-level-removals-batch-11.js';
@@ -215,6 +216,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::BedrockAgentCore::GatewayTarget',
     {
+      CertificateConfigurations: RESET_15,
       Description: RESET,
       MetadataConfiguration: RESET,
       TargetConfiguration: requiredProperty('TargetConfiguration'),
@@ -543,6 +545,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::EKS::Nodegroup',
     {
+      Version: RESET_15,
       Labels: RESET_14,
       Tags: RESET_14,
       LaunchTemplate: refused(
@@ -561,7 +564,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   ],
   [
     'AWS::EKS::PodIdentityAssociation',
-    { DisableSessionTags: KEPT, Policy: RESET, Tags: RESET, TargetRoleArn: RESET },
+    {
+      WorkloadIdentityConfig: KEPT_15,
+      DisableSessionTags: KEPT,
+      Policy: RESET,
+      Tags: RESET,
+      TargetRoleArn: RESET,
+    },
   ],
   ['AWS::ElasticBeanstalk::Application', { Description: KEPT, ResourceLifecycleConfig: RESET }],
   ['AWS::ElasticBeanstalk::ApplicationVersion', { Description: KEPT }],
@@ -905,6 +914,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::SSM::PatchBaseline',
     {
+      DefaultBaseline: KEPT_15,
       ApprovalRules: RESET,
       ApprovedPatches: RESET,
       ApprovedPatchesComplianceLevel: RESET,

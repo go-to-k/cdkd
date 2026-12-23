@@ -27,13 +27,17 @@ cd "$(dirname "$0")"
 . ../revert-identity.sh
 
 STACK="CdkdCloudTrailTrailExample"
-REGION="${AWS_REGION:-us-east-1}"
+# bin/app.ts pins this Region, so an ambient AWS_REGION must not move the assertions elsewhere.
+REGION="us-east-1"
+export AWS_REGION="${REGION}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 P2_LOG=""
 REVERT_WORK=""
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 TRAIL_NAME="cdkd-integ-ct-${ACCOUNT_ID}"
+SILENT_TRAIL_NAME="cdkd-integ-ct-silent-${ACCOUNT_ID}"
+DROPPED_TRAIL_NAME="cdkd-integ-ct-dropped-${ACCOUNT_ID}"
 BUCKET_NAME="cdkd-integ-ct-${ACCOUNT_ID}"
 TOPIC_NAME="cdkd-integ-ct-${ACCOUNT_ID}"
 LOG_GROUP="/aws/cloudtrail/cdkd-integ-${ACCOUNT_ID}"
@@ -59,6 +63,8 @@ cleanup() {
     state_destroy_rc=$?
   fi
   aws cloudtrail delete-trail --name "${TRAIL_NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws cloudtrail delete-trail --name "${SILENT_TRAIL_NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws cloudtrail delete-trail --name "${DROPPED_TRAIL_NAME}" --region "${REGION}" >/dev/null 2>&1
   aws s3 rm "s3://${BUCKET_NAME}" --recursive >/dev/null 2>&1
   aws s3api delete-bucket --bucket "${BUCKET_NAME}" --region "${REGION}" >/dev/null 2>&1
   aws sns delete-topic --topic-arn "arn:aws:sns:${REGION}:${ACCOUNT_ID}:${TOPIC_NAME}" >/dev/null 2>&1
@@ -113,6 +119,21 @@ assert_field() { # usage: assert_field <description> <jq-path> <expected>
   echo "    ok: ${desc} = ${got}"
 }
 
+global_events_of() { # usage: global_events_of <trail-name>
+  aws cloudtrail get-trail --name "$1" --region "${REGION}" --output json \
+    | jq -r '.Trail | "\(.IsMultiRegionTrail) \(.IncludeGlobalServiceEvents)"'
+}
+
+assert_global_events() { # usage: assert_global_events <phase> <logical-id> <trail-name> <multi-region> <global-events>
+  local got
+  got="$(global_events_of "$3")"
+  if [ "${got}" != "$4 $5" ]; then
+    echo "FAIL [phase $1 / #9010]: $2 IsMultiRegionTrail / IncludeGlobalServiceEvents: expected '$4 $5', got '${got}'" >&2
+    exit 1
+  fi
+  echo "    ok: phase $1 $2 IsMultiRegionTrail / IncludeGlobalServiceEvents = ${got}"
+}
+
 echo "==> Phase 1: deploy with the local binary"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -125,6 +146,8 @@ assert_field "SnsTopicName"               '.SnsTopicName'               "${TOPIC
 assert_field "IsMultiRegionTrail"         '.IsMultiRegionTrail'         'true'
 assert_field "LogFileValidationEnabled"   '.LogFileValidationEnabled'   'true'
 assert_field "IncludeGlobalServiceEvents" '.IncludeGlobalServiceEvents' 'true'
+assert_global_events 1 SilentTrail "${SILENT_TRAIL_NAME}" false false
+assert_global_events 1 DroppedTrail "${DROPPED_TRAIL_NAME}" false true
 
 event_selector_field() { # usage: event_selector_field <jq-path>
   aws cloudtrail get-event-selectors --trail-name "${TRAIL_NAME}" --region "${REGION}" \
@@ -227,6 +250,8 @@ assert_field "IsMultiRegionTrail reset"         '.IsMultiRegionTrail'         'f
 assert_field "LogFileValidationEnabled reset"   '.LogFileValidationEnabled'   'false'
 assert_field "IncludeGlobalServiceEvents reset" '.IncludeGlobalServiceEvents' 'false'
 assert_field "RecursiveLogging kept" '.RecursiveLogging' 'false'
+assert_global_events 2 SilentTrail "${SILENT_TRAIL_NAME}" true true
+assert_global_events 2 DroppedTrail "${DROPPED_TRAIL_NAME}" false false
 
 KEY_STATE_P2="$(aws kms describe-key --key-id "${KMS_KEY_P1}" --region "${REGION}" \
   --query 'KeyMetadata.KeyState' --output text)"
@@ -346,6 +371,9 @@ assert_event_config "AggregationConfigurations count" '(.AggregationConfiguratio
 assert_event_config "AggregationConfigurations category" '.AggregationConfigurations[0].EventCategory' 'Data'
 assert_event_config "AggregationConfigurations templates" '(.AggregationConfigurations[0].Templates | sort | join(" "))' 'API_ACTIVITY'
 
+# Turning multi-region off leaves the undeclared member alone: the trail may predate #9010.
+assert_global_events 2c SilentTrail "${SILENT_TRAIL_NAME}" false true
+
 echo "==> Phase 2c: drift against the TEMPLATE baseline must be clean"
 # Drop `observedProperties` so drift compares templated properties with the read-back; otherwise
 # it cannot fail.
@@ -443,6 +471,10 @@ node "${LOCAL_DIST}" destroy "${STACK}" \
   --force
 
 echo "==> Phase 3: assert every resource is gone"
+assert_gone "CloudTrail trail ${SILENT_TRAIL_NAME} survived destroy" \
+  aws cloudtrail get-trail --name "${SILENT_TRAIL_NAME}" --region "${REGION}"
+assert_gone "CloudTrail trail ${DROPPED_TRAIL_NAME} survived destroy" \
+  aws cloudtrail get-trail --name "${DROPPED_TRAIL_NAME}" --region "${REGION}"
 assert_gone "CloudTrail trail ${TRAIL_NAME} survived destroy" \
   aws cloudtrail get-trail --name "${TRAIL_NAME}" --region "${REGION}"
 assert_gone "trail bucket ${BUCKET_NAME} survived destroy" \

@@ -44,6 +44,11 @@ export interface CcRemovalMeasurement {
   readonly omitRemoval?: string;
   readonly removeReadBack?: readonly string[];
   readonly onlyWhileValue?: MeasuredValueShape;
+  /** Refused only while this sibling ends the update with one of these values. */
+  readonly onlyWhileSiblingValue?: {
+    readonly property: string;
+    readonly values: readonly string[];
+  };
   readonly onlyWhileMemberDeclared?: { readonly property: string; readonly member: string };
   /** Refused only while the recorded value of this property holds this member value. */
   readonly onlyWhileRecordedMember?: {
@@ -52,6 +57,8 @@ export interface CcRemovalMeasurement {
     readonly value: string;
   };
   readonly refusedWhenEmptied?: true;
+  /** A refused row: AWS keeps the value where its conditions let the removal through. */
+  readonly keptWhenAllowed?: true;
 }
 
 const BATCH_1 = { measuredOn: '2026-12-11', evidence: '#8040' } as const;
@@ -656,6 +663,11 @@ function nothingRecorded(value: unknown): boolean {
   return !declaresCcProperty(value) || (Array.isArray(value) && value.length === 0);
 }
 
+/** AWS still holds the value after a removal cdkd completes, as after CloudFormation's. */
+export function keepsRemovedValue(row: CcRemovalMeasurement): boolean {
+  return row.verdict === 'kept-cfn-parity' || row.keptWhenAllowed === true;
+}
+
 export function refusalAppliesBeside(
   measurement: CcRemovalMeasurement,
   declared: (sibling: string) => boolean,
@@ -668,6 +680,11 @@ export function refusalAppliesBeside(
     return false;
   }
   if (measurement.onlyWhileUndeclared?.some(declared)) return false;
+  const sibling = measurement.onlyWhileSiblingValue;
+  if (sibling !== undefined) {
+    const value = values(sibling.property)[1];
+    if (typeof value !== 'string' || !sibling.values.includes(value)) return false;
+  }
   const recorded = measurement.onlyWhileRecordedMember;
   if (recorded !== undefined) {
     const holder = values(recorded.property)[0];

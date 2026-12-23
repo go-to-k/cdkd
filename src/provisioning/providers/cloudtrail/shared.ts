@@ -238,8 +238,7 @@ export function trailBoolean(value: unknown): boolean | undefined {
 export function removalsLeftInPlace(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
-  context: UpdateContext | undefined,
-  globalEventsResetSkipped: boolean
+  context: UpdateContext | undefined
 ): string[] {
   if (context?.desiredFromAwsReadback) return [];
   const removed = context?.removedProperties;
@@ -248,7 +247,6 @@ export function removalsLeftInPlace(
     properties[key] == null &&
     (removed === undefined || removed.has(key));
   const org = previousProperties['IsOrganizationTrail'];
-  const globalEvents = previousProperties['IncludeGlobalServiceEvents'];
   const recursive = previousProperties['RecursiveLogging'];
   return [
     ...(wasRemoved('IsOrganizationTrail') && trailBoolean(org) !== false
@@ -256,11 +254,6 @@ export function removalsLeftInPlace(
       : []),
     ...(wasRemoved('RecursiveLogging') && trailBoolean(recursive) !== true
       ? ['RecursiveLogging']
-      : []),
-    ...(globalEventsResetSkipped &&
-    wasRemoved('IncludeGlobalServiceEvents') &&
-    trailBoolean(globalEvents) !== false
-      ? ['IncludeGlobalServiceEvents']
       : []),
   ];
 }

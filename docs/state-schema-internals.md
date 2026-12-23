@@ -411,7 +411,9 @@ your CLI's profile region or the regions you deploy stacks into. cdkd
 auto-detects the bucket's region via `GetBucketLocation` (a GET, not a
 HEAD — has a body and avoids the AWS SDK v3 region-redirect parsing
 glitch on empty-body 301 HEAD responses) and rebuilds its state-bucket
-S3 client to that region before any state operation.
+S3 client to that region before any state operation. When the default
+bucket's existence check succeeds, S3 has already named the region in that
+answer, and cdkd uses it instead of sending `GetBucketLocation`.
 
 All four S3 consumers of the state bucket do this: the state backend
 (`state.json` reads/writes), the lock manager
