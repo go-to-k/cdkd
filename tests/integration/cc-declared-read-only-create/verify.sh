@@ -74,7 +74,7 @@ cleanup() {
     aws route53resolver delete-firewall-rule-group --firewall-rule-group-id "${id}" --region "${REGION}" >/dev/null 2>&1
   done
   for id in $(aws route53resolver list-firewall-domain-lists --region "${REGION}" \
-    --query "FirewallDomainLists[?starts_with(Name, 'cdkd-roc-domains-')].Id" --output text 2>/dev/null); do
+    --query "FirewallDomainLists[?Name=='cdkd-roc-domains-a' || Name=='cdkd-roc-domains-b'].Id" --output text 2>/dev/null); do
     aws route53resolver delete-firewall-domain-list --firewall-domain-list-id "${id}" --region "${REGION}" >/dev/null 2>&1
   done
   aws s3 rm "s3://${STATE_BUCKET:-}/${STATE_KEY}" >/dev/null 2>&1

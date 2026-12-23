@@ -8,10 +8,19 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 const mockCcSend = vi.fn();
 const warn = vi.fn();
 
+/** DescribeType answers with the snapshot's read-only paths, as the live registry does. */
+async function describeType(command: { input?: { TypeName?: string } }) {
+  const { READ_ONLY_PATHS_SNAPSHOT: known } =
+    await import('../../../src/provisioning/read-only-snapshot.generated.js');
+  const paths = known.get(command.input?.TypeName ?? '') ?? [];
+  const readOnlyProperties = paths.map((path) => `/properties/${path.join('/')}`);
+  return { Schema: JSON.stringify({ readOnlyProperties }) };
+}
+
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     cloudControl: { send: mockCcSend, config: { region: () => Promise.resolve('eu-west-3') } },
-    cloudFormation: { send: vi.fn(async () => ({})) },
+    cloudFormation: { send: describeType },
   }),
 }));
 
@@ -365,7 +374,7 @@ describe('a later deploy that changes only the read-only value', () => {
         put(before, path, 'old');
         put(after, path, 'new');
         dropDeclaredReadOnlyPaths([before, after], paths);
-        if (path.includes('*') && DOCUMENTED_INPUT_PATHS.get(type)?.includes(path.join('.'))) {
+        if (DOCUMENTED_INPUT_PATHS.get(type)?.includes(path.join('.'))) {
           expect(after, `${type} ${path.join('.')}`).not.toEqual(before);
           continue;
         }
@@ -429,6 +438,44 @@ describe('a later deploy that changes only the read-only value', () => {
       }
     }
     expect(checked).toBeGreaterThanOrEqual(100);
+  });
+
+  it('CloudControlProvider.update still sends a changed reference to an existing event type', async () => {
+    clearReadOnlyPropertiesCache();
+    let patch = '';
+    mockCcSend.mockImplementation(async (command: { input: { PatchDocument?: string } }) => {
+      if (command.input.PatchDocument === undefined) {
+        return {
+          ResourceDescription: { Properties: '{"EventType":{"Arn":"e1","Inline":false}}' },
+        };
+      }
+      patch = command.input.PatchDocument;
+      throw new Error('stop after UpdateResource');
+    });
+    const type = 'AWS::FraudDetector::Detector';
+    const event = (Arn: string) => ({ EventType: { Arn, Inline: false } });
+    await expect(
+      new CloudControlProvider().update('R', 'd-1', type, event('e2'), event('e1'))
+    ).rejects.toThrow('stop after UpdateResource');
+    expect(patch).toContain('e2');
+  });
+
+  it('ignores no documented input, listed or not, in an update or in the comparison', async () => {
+    const seen = { element: 0, plain: 0 };
+    for (const [type, inputs] of DOCUMENTED_INPUT_PATHS) {
+      const plain = (READ_ONLY_PATHS_SNAPSHOT.get(type) ?? [])
+        .filter((path) => !path.includes('*'))
+        .map((path) => path.join('.'));
+      const dropped = [
+        ...(withReadOnlyElementPaths(type, plain) ?? []),
+        ...(await ignoredReadOnlyPaths(type)),
+      ];
+      for (const path of inputs) {
+        expect(dropped, `${type} ${path}`).not.toContain(path);
+        seen[path.includes('*') ? 'element' : 'plain']++;
+      }
+    }
+    expect(seen).toEqual({ element: 8, plain: 1 });
   });
 
   it('names only read-only paths of the schema as documented inputs', () => {

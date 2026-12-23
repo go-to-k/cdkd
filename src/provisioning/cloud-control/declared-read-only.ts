@@ -54,10 +54,9 @@ export function withReadOnlyElementPaths(
   resourceType: string,
   paths: readonly string[] | undefined
 ): readonly string[] | undefined {
-  const elements = (READ_ONLY_ELEMENT_PATHS.get(resourceType) ?? [])
-    .map((path) => path.join('.'))
-    .filter((path) => !isDocumentedInput(resourceType, path));
-  return elements.length === 0 ? paths : [...(paths ?? []), ...elements];
+  const elements = (READ_ONLY_ELEMENT_PATHS.get(resourceType) ?? []).map((path) => path.join('.'));
+  if (elements.length === 0) return paths;
+  return [...(paths ?? []), ...elements].filter((path) => !isDocumentedInput(resourceType, path));
 }
 
 export async function ignoredReadOnlyPaths(resourceType: string): Promise<string[]> {
@@ -66,9 +65,7 @@ export async function ignoredReadOnlyPaths(resourceType: string): Promise<string
       resourceType,
       await getReadOnlyPropertyPathsWithoutLookup(resourceType)
     ) ?? [];
-  return paths.filter(
-    (path) => !readOnlyPathCfnApplies(resourceType, path) && !isDocumentedInput(resourceType, path)
-  );
+  return paths.filter((path) => !readOnlyPathCfnApplies(resourceType, path));
 }
 
 /** Only the synchronous refusal: a failed progress event may have made a resource. */

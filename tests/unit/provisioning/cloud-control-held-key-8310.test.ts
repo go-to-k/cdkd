@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { declaredCreateKey } from '../../../src/provisioning/cloud-control/create-held-key.js';
+import { readOnlyIdentifierPaths } from '../../../src/provisioning/cloud-control/declared-read-only.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { UNREVIEWED_HELD_KEY_TYPES } from '../../../src/provisioning/unreviewed-safety.generated.js';
 import {
@@ -69,6 +70,7 @@ describe('Cloud Control creates on held keys (#8310)', () => {
   });
 
   it('checks every unreviewed type on either outcome and every complete key before sending', async () => {
+    let assigned = 0;
     for (const [resourceType, fields] of UNREVIEWED_HELD_KEY_TYPES) {
       // Use a real zone/type boundary so the canonical DNS name can be
       // recovered from a returned ID as well as the declared fields.
@@ -81,8 +83,19 @@ describe('Cloud Control creates on held keys (#8310)', () => {
       await withStackRecords(view, async () => {
         if (fields.length) {
           const properties = Object.fromEntries(fields.map((name, i) => [name, parts[i]]));
-          await expect(provider.create('New', resourceType, properties), resourceType)
-            .rejects.toThrow('The create was not sent.');
+          const byAws = readOnlyIdentifierPaths(resourceType);
+          if (resourceType !== 'AWS::ApiGateway::Account' && fields.some((name) => byAws.includes(name))) {
+            // The create leaves the declared value out, so it is no key; the returned one is.
+            assigned++;
+            expect(declaredCreateKey(resourceType, properties), resourceType).toBeUndefined();
+            expect(() => provider.refuseCreate('New', resourceType, properties)).not.toThrow();
+            reply('SUCCESS', id);
+            await expect(provider.create('New', resourceType, properties), resourceType)
+              .rejects.toThrow('Cloud Control reported success');
+          } else {
+            await expect(provider.create('New', resourceType, properties), resourceType)
+              .rejects.toThrow('The create was not sent.');
+          }
         }
         // Even an empty template identifies the regional singleton.
         if (resourceType === 'AWS::ApiGateway::Account') {
@@ -96,10 +109,22 @@ describe('Cloud Control creates on held keys (#8310)', () => {
         }
       });
     }
-    expect(send).toHaveBeenCalledTimes(4 * (UNREVIEWED_HELD_KEY_TYPES.size - 1));
+    expect(assigned).toBeGreaterThanOrEqual(50);
+    expect(send).toHaveBeenCalledTimes(4 * (UNREVIEWED_HELD_KEY_TYPES.size - 1) + 2 * assigned);
     expect(provider.delete).not.toHaveBeenCalled();
     expect(provider.mergeSparseModelReadback).not.toHaveBeenCalled();
     expect(log.mock.calls.flat().join(' ')).not.toContain(key);
+  });
+
+  it('creates two workspaces that declare the same placeholder Arn', async () => {
+    const workspace = 'AWS::APS::Workspace';
+    await withStackRecords(deployStackRecordsView({}, {}, new Set()), async () => {
+      for (const id of ['One', 'Two']) {
+        reply('SUCCESS', 'arn:' + id);
+        await expect(provider.create(id, workspace, { Arn: 'placeholder', Alias: id }))
+          .resolves.toMatchObject({ physicalId: 'arn:' + id });
+      }
+    });
   });
 
   it('refuses a simple record by its resolved zone with no SetIdentifier, even before delete', async () => {
