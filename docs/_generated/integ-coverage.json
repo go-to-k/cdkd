@@ -10618,6 +10618,7 @@
     {
       "resourceType": "AWS::Lambda::Function",
       "integs": [
+        "agentcore-gateway-role-propagation",
         "agentcore-tools",
         "api-cognito",
         "apigateway",
@@ -10795,6 +10796,9 @@
         "vpc-lambda-cr-race"
       ],
       "signals": {
+        "agentcore-gateway-role-propagation": [
+          "l2"
+        ],
         "agentcore-tools": [
           "l2"
         ],
@@ -15700,6 +15704,7 @@
     "AWS::Bedrock::DataAutomationProject",
     "AWS::Bedrock::Flow",
     "AWS::BedrockAgentCore::Gateway",
+    "AWS::BedrockAgentCore::GatewayTarget",
     "AWS::BedrockAgentCore::Harness",
     "AWS::BedrockAgentCore::RuntimeEndpoint",
     "AWS::Budgets::BudgetsAction",

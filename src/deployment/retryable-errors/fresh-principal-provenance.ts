@@ -1,4 +1,25 @@
+import { isAwsAuthoredFailure } from '../../utils/aws-failure-text.js';
 import { MAX_CAUSE_CHAIN_DEPTH } from './marks.js';
+
+const UNNAMED_REPLAY_COLLIDES_MARKER = Symbol.for('cdkd.unnamedReplayCollides');
+
+/**
+ * Set only when a second create of the same properties cannot make a second resource, so a CREATE
+ * that failed without naming its remnant may still be replayed.
+ */
+export function markUnnamedReplayCollides<E extends Error>(error: E): E {
+  if (!Object.isExtensible(error)) return error;
+  Object.defineProperty(error, UNNAMED_REPLAY_COLLIDES_MARKER, {
+    value: true,
+    enumerable: false,
+    configurable: true,
+  });
+  return error;
+}
+
+function replayCollides(link: object): boolean {
+  return (link as Record<symbol, unknown>)[UNNAMED_REPLAY_COLLIDES_MARKER] === true;
+}
 
 /**
  * A policy-shaped write also refreshes the roles it attaches to, via PRINCIPAL_ATTACHMENT_KEYS
@@ -86,10 +107,14 @@ export class FreshPrincipalWrites {
     }
   }
 
+  /**
+   * `indirect` also follows references through other resources: a gateway target is refused over
+   * the role only its gateway names.
+   */
   writtenAtReferencedBy(
     changes: ReadonlyMap<string, ProvenanceChange>,
     logicalId: string,
-    createdOnly = false
+    { createdOnly = false, indirect = false }: { createdOnly?: boolean; indirect?: boolean } = {}
   ): number | undefined {
     this.bind(changes);
     const times = createdOnly ? this.created : this.writes;
@@ -104,10 +129,25 @@ export class FreshPrincipalWrites {
       return undefined;
     }
     let newest: number | undefined;
-    for (const ref of this.references(change.desiredProperties)) {
-      if (ref === logicalId) continue;
-      const at = times.get(ref);
-      if (at !== undefined && (newest === undefined || at > newest)) newest = at;
+    const seen = new Set([logicalId]);
+    const pending: Record<string, unknown>[] = [change.desiredProperties];
+    for (let props = pending.pop(); props !== undefined; props = pending.pop()) {
+      for (const ref of this.references(props)) {
+        if (seen.has(ref)) continue;
+        seen.add(ref);
+        const at = times.get(ref);
+        if (at !== undefined && (newest === undefined || at > newest)) newest = at;
+        const via = indirect ? changes.get(ref) : undefined;
+        // Never through a role or policy: its document names resources that act as other roles.
+        if (
+          via?.desiredProperties !== undefined &&
+          (via.resourceType === 'AWS::IAM::InstanceProfile' ||
+            !FRESH_PRINCIPAL_TYPES.has(via.resourceType)) &&
+          !isExcludedConsumerType(via.resourceType)
+        ) {
+          pending.push(via.desiredProperties);
+        }
+      }
     }
     return newest;
   }
@@ -158,6 +198,10 @@ const OPAQUE_WORDS: ReadonlySet<string> = new Set([
   'null',
 ]);
 
+function namesRemnant(link: Record<string, unknown>): boolean {
+  return typeof link['physicalId'] === 'string' && link['physicalId'] !== '';
+}
+
 function opaqueCandidateText(link: Record<string, unknown>): string | undefined {
   const op = link['ccOperation'];
   if (op !== 'CREATE' && op !== 'UPDATE') return undefined;
@@ -168,12 +212,9 @@ function opaqueCandidateText(link: Record<string, unknown>): string | undefined 
   if (code !== undefined && !(typeof code === 'string' && OPAQUE_HANDLER_ERROR_CODES.has(code))) {
     return undefined;
   }
-  // Except for InvalidRequest, require the remnant's physicalId: without it each replay could
-  // orphan a resource.
-  if (
-    code !== 'InvalidRequest' &&
-    !(typeof link['physicalId'] === 'string' && link['physicalId'] !== '')
-  ) {
+  // Except for InvalidRequest, require the remnant's physicalId or a replay that collides: without
+  // either, each replay could orphan a resource.
+  if (code !== 'InvalidRequest' && !namesRemnant(link) && !replayCollides(link)) {
     return undefined;
   }
   const message = link['message'];
@@ -205,6 +246,50 @@ export function isOpaqueHandlerFailure(error: unknown): boolean {
   return false;
 }
 
+/** An unnamed remnant may exist, so a later "already exists" may be this create's own. */
+export function mayHaveMadeUnnamed(error: unknown): boolean {
+  let current: unknown = error;
+  for (
+    let depth = 0;
+    depth < MAX_CAUSE_CHAIN_DEPTH && current !== null && typeof current === 'object';
+    depth++
+  ) {
+    if (replayCollides(current) && !namesRemnant(current as Record<string, unknown>)) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/**
+ * An indirect reference is weaker evidence than a direct one, so the refusal must also speak of
+ * permission: otherwise a plain validation error would wait out the whole propagation budget. Read
+ * from AWS's own text only: cdkd's wrapper names the type ("Failed to create Lambda permission").
+ */
+export function speaksOfPermission(error: unknown): boolean {
+  let current: unknown = error;
+  for (
+    let depth = 0;
+    depth < MAX_CAUSE_CHAIN_DEPTH && current !== null && typeof current === 'object';
+    depth++
+  ) {
+    const link = current as Record<string, unknown>;
+    const message = typeof link['message'] === 'string' ? link['message'] : '';
+    // cdkd opens a Cloud Control failure with "CREATE failed for <id>: " and may close it with a hint.
+    const text =
+      link['ccOperation'] !== undefined
+        ? message.slice(message.indexOf(': ') + 1).split(' [hint: ')[0]!
+        : current instanceof Error && isAwsAuthoredFailure(current)
+          ? message
+          : '';
+    if (PERMISSION_WORDS.test(text)) return true;
+    current = link['cause'];
+  }
+  return false;
+}
+
+const PERMISSION_WORDS =
+  /\b(?:roles?|permissions?|(?:un)?authori[sz](?:ed|ation)|assum(?:e|ed|ing)|access ?denied|credentials?)\b/i;
+
 const REFUSED_BEFORE_CREATE_CODES: ReadonlySet<string> = new Set([
   'InvalidRequest',
   'AccessDenied',
@@ -234,7 +319,7 @@ export function isFreshPrincipalRefusal(error: unknown): boolean {
       const code = link['ccErrorCode'];
       if (typeof code === 'string' && REFUSED_BEFORE_CREATE_CODES.has(code)) return true;
       if (code === 'AlreadyExists' || code === 'ResourceConflict') return false;
-      return typeof link['physicalId'] === 'string' && link['physicalId'] !== '';
+      return namesRemnant(link);
     }
     const status = (link['$metadata'] as { httpStatusCode?: unknown } | undefined)?.httpStatusCode;
     if (typeof status === 'number' && status >= 400 && status < 500) sdkClientFault = true;

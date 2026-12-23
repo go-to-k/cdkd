@@ -7,6 +7,7 @@
 # file byte-for-byte instead of appending a duplicate row (issue #1112).
 access-key-cloudmap-fix-forward-orphan	2026-11-29T11:30:20Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 acm-certificate	2026-12-17T07:12:10Z	PASS	195	verify.sh	rc ok, orph clean, us-east-1, phase 6 (#8510) incl.
+agentcore-gateway-role-propagation	2026-12-23T13:58:46Z	PASS	110	verify.sh	#9025; rc 0, orph clean
 agentcore-tools	2026-12-03T17:24:13Z	PASS	113	verify.sh	rc ok, orph clean; #7653 probe RED pre-fix (ConflictException line)
 alb	2026-12-22T15:34:49Z	PASS	731	verify.sh	PR 8895 at 5ce1993a9, us-east-1; rc ok, orph clean
 alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 full sweep
@@ -267,7 +268,7 @@ ecr-scanning	2026-12-09T03:23:13Z	PASS	176	verify.sh	rc ok, orph clean
 ecs-bluegreen	2026-12-08T18:05:51Z	PASS	491	verify.sh	rc ok, orph clean; #7878 JSON-string HookDetails object + no drift; rebased sha
 ecs-cluster-capacity-settings	2026-12-08T13:12:46Z	PASS	250	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean
 ecs-fargate	2026-12-23T01:10:12Z	PASS	520	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean
-ecs-gateway-role-propagation	2026-12-12T04:43:24Z	PASS	95	verify.sh	rc ok, orph clean
+ecs-gateway-role-propagation	2026-12-23T13:58:46Z	PASS	100	verify.sh	#9025; rc 0, orph clean
 ecs-schedule-targets	2026-11-29T12:59:18Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 ecs-service-circuit-breaker-rollback	2026-11-29T10:48:51Z	PASS	160	verify.sh	rc ok, orph clean; own state bucket (cdkd rollback), #7278
 ecs-service-default-desired-count	2026-12-17T17:55:21Z	PASS	746	verify.sh	rc ok, orph clean, #8567 rerun after primary-deployment fix
@@ -514,7 +515,7 @@ noecho-named-producer	2026-11-29T12:42:58Z	PASS	102	verify.sh	rc ok, orph clean;
 noecho-parameter-masking	2026-12-20T15:52:23Z	PASS	1302	verify.sh	0 state versions, snapshot gone, orph clean
 noecho-restapi-body-mac	2026-12-11T01:01:50Z	PASS	124	verify.sh	rc ok, orph clean; #8019 07f4601d5
 omics-workflow-update	2026-12-21T13:44:04Z	PASS	91	verify.sh	rc ok, orph clean; #8821 rebased on #8823, Omics updates in place (integ VM)
-opaque-fresh-role	2026-12-21T09:16:15Z	PASS	105	verify.sh	rc ok, orph clean; #8803 provenance retry (§8-d: RED with retry + row reverted, GREEN with row only removed)
+opaque-fresh-role	2026-12-23T13:58:46Z	PASS	105	verify.sh	#9025; rc 0, orph clean
 opensearch-application-tags	2026-12-20T06:37:59Z	PASS	360	verify.sh	rc ok, orph clean
 opensearch-domain-aiml	2026-12-20T07:01:31Z	PASS	1999	verify.sh	rc ok, orph clean
 opensearch-domain-getatt	2026-12-20T17:34:53Z	PASS	4399	verify.sh	rc ok incl. Step 2d (#8724) at deef2f295, orph clean

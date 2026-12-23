@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-agentcore-gateway-role-propagation",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd AgentCore gateway targets created while their gateway role policy propagates (#9025)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.279.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}
