@@ -144,6 +144,9 @@
     "AWS::Deadline::StorageProfile": [
       "FileSystemLocations"
     ],
+    "AWS::DevOpsAgent::Association": [
+      "ServiceId"
+    ],
     "AWS::DevOpsAgent::Service": [
       "Name",
       "ServiceDetails"
@@ -152,7 +155,10 @@
       "DirectConnectGatewayName"
     ],
     "AWS::DocDB::DBCluster": [
-      "EnableCloudwatchLogsExports"
+      "EnableCloudwatchLogsExports",
+      "RestoreToTime",
+      "RestoreType",
+      "UseLatestRestorableTime"
     ],
     "AWS::DocDB::EventSubscription": [
       "SourceIds"
@@ -230,6 +236,7 @@
       "KmsKeyId",
       "OutpostArn",
       "SnapshotId",
+      "SourceVolumeId",
       "VolumeInitializationRate"
     ],
     "AWS::ECS::TaskDefinition": [
@@ -327,6 +334,9 @@
     ],
     "AWS::IAM::Role": [
       "AssumeRolePolicyDocument"
+    ],
+    "AWS::IAM::ServerCertificate": [
+      "Path"
     ],
     "AWS::IAM::User": [
       "Path"
@@ -785,6 +795,9 @@
       "CertifyForMarketplace",
       "ModelPackageName",
       "SkipModelValidation"
+    ],
+    "AWS::SecurityHub::Hub": [
+      "EnableDefaultStandards"
     ],
     "AWS::SecurityLake::Subscriber": [
       "AccessTypes"

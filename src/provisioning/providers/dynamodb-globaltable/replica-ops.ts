@@ -502,6 +502,7 @@ export async function waitForGlobalTableSettled(
     budget?: ElapsedBudget | undefined;
     maxPolls?: number;
     interruptible?: boolean;
+    ignoreIndexes?: boolean;
   } = {}
 ): Promise<TableDescription> {
   const wait = beginDeleteWait(
@@ -548,6 +549,7 @@ export async function waitForGlobalTableSettled(
           // The delete path passes a budget and waits for the indexes itself.
           if (
             opts.budget !== undefined ||
+            opts.ignoreIndexes === true ||
             !(hasUpdatingTableIndex(table) || hasUpdatingTableIndex(replica?.Table))
           ) {
             return table;
@@ -559,7 +561,15 @@ export async function waitForGlobalTableSettled(
   } finally {
     watch.dispose();
   }
-  if (settledTable !== undefined) return settledTable;
+  if (settledTable !== undefined) {
+    this.logger.warn(
+      maskSecrets(
+        `Indexes on ${tableName} (${logicalId}) were still being updated after ${wait.pollsRun}s. ` +
+          'Proceeding; AWS may refuse the next change to the table.'
+      )
+    );
+    return settledTable;
+  }
   throw new ProvisioningError(
     maskSecrets(
       opts.writeBounds
@@ -615,6 +625,8 @@ export async function restoreReplicaDeletionProtection(
           region,
           maxPolls: REPLICA_PROTECTION_SETTLE_POLLS,
           interruptible: false,
+          // The replica is unprotected until the write below.
+          ignoreIndexes: true,
         }).catch(() => undefined);
       }
       await this.writeReplicaDeletionProtection(tableName, region, true);

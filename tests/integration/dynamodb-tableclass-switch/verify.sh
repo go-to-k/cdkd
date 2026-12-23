@@ -104,6 +104,17 @@ for n in 1 2 3 4; do
   INDEXED+=("$(table_name "Indexed${n}Name")")
 done
 echo "    indexed tables: ${INDEXED[*]}"
+indexed_shape() { # usage: indexed_shape <table>: billing mode (None = provisioned) and index count
+  aws dynamodb describe-table --table-name "$1" --region "${REGION}" \
+    --query '[Table.BillingModeSummary.BillingMode, length(Table.GlobalSecondaryIndexes)]' --output text | tr '\t' ' '
+}
+for name in "${INDEXED[@]}"; do
+  PREMISE="$(table_class "${name}") $(indexed_shape "${name}")"
+  case "${PREMISE}" in
+    "STANDARD None 3" | "STANDARD PROVISIONED 3") ;;
+    *) echo "FAIL: ${name} starts as '${PREMISE}', expected a provisioned STANDARD table with 3 indexes" >&2; exit 1 ;;
+  esac
+done
 
 CLASS_P1="$(table_class "${TABLE}")"
 echo "    AWS table class (Phase 1): ${CLASS_P1}"

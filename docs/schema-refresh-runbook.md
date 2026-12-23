@@ -116,7 +116,8 @@ Nothing that encodes a judgement is touched: no `unhandledByDesign`, no
 either: it needs botocore's API models. After a type enters the schema fixtures,
 or an API gains an update call, run
 `node scripts/refresh-api-create-only-candidates.ts <botocore data directory>`
-by hand.
+by hand. A type whose create or update calls are not in those models, such as
+most of API Gateway, is not covered.
 
 The **standing backfill campaign is not written by this job**. A separate
 workflow, `backfill-issues-sync.yml`, reconciles it — one generated issue per

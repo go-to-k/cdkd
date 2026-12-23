@@ -56,10 +56,14 @@ AWS::Deadline::Budget#Actions
 AWS::Deadline::Queue#AllowedStorageProfileIds
 AWS::Deadline::Queue#RequiredFileSystemLocationNames
 AWS::Deadline::StorageProfile#FileSystemLocations
+AWS::DevOpsAgent::Association#ServiceId
 AWS::DevOpsAgent::Service#Name
 AWS::DevOpsAgent::Service#ServiceDetails
 AWS::DirectConnect::DirectConnectGateway#DirectConnectGatewayName
 AWS::DocDB::DBCluster#EnableCloudwatchLogsExports
+AWS::DocDB::DBCluster#RestoreToTime
+AWS::DocDB::DBCluster#RestoreType
+AWS::DocDB::DBCluster#UseLatestRestorableTime
 AWS::DocDB::EventSubscription#SourceIds
 AWS::DynamoDB::GlobalTable#VectorIndexes
 AWS::DynamoDB::Table#ResourcePolicy
@@ -88,6 +92,7 @@ AWS::EC2::VPCEndpointService#NetworkLoadBalancerArns
 AWS::EC2::VPCEndpointService#SupportedIpAddressTypes
 AWS::EC2::VPCEndpointService#SupportedRegions
 AWS::EC2::VerifiedAccessInstance#FipsEnabled
+AWS::EC2::Volume#SourceVolumeId
 AWS::EC2::Volume#VolumeInitializationRate
 AWS::ECS::TaskDefinition#TrustedExecutionConfiguration
 AWS::EMR::Studio#IdpAuthUrl
@@ -117,6 +122,7 @@ AWS::Glue::Trigger#StartOnCreation
 AWS::Grafana::Workspace#Description
 AWS::GuardDuty::PublishingDestination#DestinationType
 AWS::IAM::OIDCProvider#ClientIdList
+AWS::IAM::ServerCertificate#Path
 AWS::IAM::User#Path
 AWS::IdentityStore::Group#Description
 AWS::IdentityStore::Group#DisplayName
@@ -324,6 +330,7 @@ AWS::SageMaker::ModelPackage#AdditionalInferenceSpecifications
 AWS::SageMaker::ModelPackage#CertifyForMarketplace
 AWS::SageMaker::ModelPackage#ModelPackageName
 AWS::SageMaker::ModelPackage#SkipModelValidation
+AWS::SecurityHub::Hub#EnableDefaultStandards
 AWS::SecurityLake::Subscriber#AccessTypes
 AWS::ServiceCatalog::CloudFormationProduct#ProductType
 AWS::ServiceCatalog::CloudFormationProduct#ProvisioningArtifactParameters

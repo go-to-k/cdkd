@@ -281,6 +281,65 @@ describe('a table class change beside another table change (go-to-k/cdkd#9051)',
     expect(updates).toEqual([{ TableName: TABLE, TableClass: IA }]);
   });
 
+  it('a retry that finds the class already changed still waits for the indexes', async () => {
+    fakeDynamoDB(ON_DEMAND);
+    const provider = new DynamoDBTableProvider();
+    const next = { ...tableBase(ON_DEMAND), TableClass: IA };
+    // The class change of an attempt that failed right after it.
+    await mockSend({ constructor: { name: 'UpdateTableCommand' }, input: { TableClass: IA } });
+    await settle(
+      provider.update(
+        'T',
+        TABLE,
+        'AWS::DynamoDB::Table',
+        { ...next, DeletionProtectionEnabled: true },
+        next
+      )
+    );
+    expect(updates).toContainEqual({ TableName: TABLE, DeletionProtectionEnabled: true });
+  });
+
+  describe('the waits themselves', () => {
+    const table = (over: Bag = {}): Bag => ({
+      Table: { TableName: TABLE, TableStatus: 'ACTIVE', Replicas: [], ...over },
+    });
+    const busy = { GlobalSecondaryIndexes: [index({ IndexStatus: 'UPDATING' })] };
+    const mask = (text: string): string => text;
+
+    it('a table that goes back to UPDATING until the end is a timeout, not a success', async () => {
+      let polls = 0;
+      mockSend.mockImplementation(async () =>
+        polls++ === 0 ? table(busy) : table({ ...busy, TableStatus: 'UPDATING' })
+      );
+      await expect(
+        settle(new DynamoDBTableProvider().waitForTableActiveAfterUpdate(TABLE))
+      ).rejects.toThrow('did not reach ACTIVE');
+    });
+
+    it.each([
+      ['a global secondary index', busy],
+      ['a vector index', { VectorIndexes: [{ IndexName: 'v', IndexStatus: 'UPDATING' }] }],
+    ])("waits for %s of the replica's own table", async (_label, state) => {
+      const provider = new DynamoDBGlobalTableProvider();
+      let regionalPolls = 0;
+      vi.spyOn(provider, 'getRegionalClient').mockReturnValue({
+        send: async () => table(regionalPolls++ < 3 ? state : {}),
+      } as never);
+      mockSend.mockImplementation(async () => table());
+      await settle(
+        provider.waitForGlobalTableSettled(TABLE, 'T', mask, { region: 'eu-west-1' })
+      );
+      expect(regionalPolls).toBe(4);
+    });
+
+    it('a protection restore does not wait for indexes', async () => {
+      const provider = new DynamoDBGlobalTableProvider();
+      mockSend.mockImplementation(async () => table(busy));
+      await settle(provider.waitForGlobalTableSettled(TABLE, 'T', mask, { ignoreIndexes: true }));
+      expect(mockSend).toHaveBeenCalledTimes(1);
+    });
+  });
+
   /**
    * Property twin of `CdkdGlobalTableCapacity.tla`'s `NextSendAccepted`: whatever order the table
    * and its indexes settle in, no `UpdateTable` goes out while one of them is still UPDATING.

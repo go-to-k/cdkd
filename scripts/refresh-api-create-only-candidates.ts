@@ -29,7 +29,6 @@ export interface CandidateSources {
   readonly inputs: OperationInputs;
 }
 
-const CREATES = /:(create|put|register|start|run|allocate|request|import)/;
 const READS = /:(get|list|describe|batchget|search|lookup|head|select|query|test|validate|passrole)/;
 
 export function deriveApiCreateOnly(s: CandidateSources): Record<string, string[]> {
@@ -37,7 +36,7 @@ export function deriveApiCreateOnly(s: CandidateSources): Record<string, string[
   const known = (actions: readonly string[] | undefined): string[] =>
     (actions ?? []).map((a) => a.toLowerCase()).filter((a) => s.inputs.has(a));
   for (const type of Object.keys(s.properties).sort()) {
-    const creates = known(s.createActions[type]).filter((a) => CREATES.test(a));
+    const creates = known(s.createActions[type]).filter((a) => !READS.test(a));
     // A create the update handler may also call is its replace or its child create, not an update.
     const updates = known(s.updateActions[type]).filter(
       (a) => !READS.test(a) && !(a.includes(':create') && creates.includes(a))

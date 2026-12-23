@@ -4,6 +4,7 @@ import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import { requireConfigString } from '../../config-shape.js';
 import type { ResourceUpdateResult, UpdateContext, SecretMasker } from '../../../types/resource.js';
 import { clearTagWrites, isDynamoDBTableArnIn } from '../../tags-own-write-baseline.js';
+import { hasUpdatingTableIndex } from '../../dynamodb-index-busy-delete.js';
 import { guardIndexReplacements } from '../../dynamodb-index-names.js';
 import { planVectorIndexUpdates, vectorIndexesShapeDetail } from '../../dynamodb-vector-indexes.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
@@ -244,6 +245,10 @@ export async function update(
       billingOrThroughputChanged,
       effectiveBillingMode
     );
+    // A retry or an earlier deploy can leave an index mid-update, which refuses the next change.
+    if (table?.TableStatus === 'ACTIVE' && hasUpdatingTableIndex(table)) {
+      await this.waitForTableActiveAfterUpdate(physicalId);
+    }
     // Tag diff is the first mutating call: keep it after every refusal.
     if (table?.TableArn) {
       await this.applyTagDiff(

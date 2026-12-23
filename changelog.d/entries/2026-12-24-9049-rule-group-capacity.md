@@ -1,2 +1,2 @@
 - **A change to `Capacity` on an `AWS::WAFv2::RuleGroup` replaces the rule group, as CloudFormation does (#9049).** `cdkd diff` showed the change as an in-place update, and the deploy failed with `NotUpdatable` and rolled back. Now `cdkd diff` marks the replacement, and the deploy creates the new group, points the web ACL at it, and deletes the old group last.
-  - Replacing a WAFv2 rule group or web ACL association no longer asks for `--force-stateful-recreation`: the template declares everything they hold.
+  - Replacing a WAFv2 rule group no longer asks for `--force-stateful-recreation`: the template declares everything it holds.

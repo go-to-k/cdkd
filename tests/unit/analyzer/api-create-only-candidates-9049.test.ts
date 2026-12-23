@@ -14,6 +14,7 @@ import {
 import {
   API_CREATE_ONLY_BASELINE,
   API_CREATE_ONLY_MEASURED,
+  MAX_API_CREATE_ONLY_BASELINE,
   apiCreateOnlyCandidates,
   readApiCreateOnlyBaseline,
 } from '../../../scripts/api-create-only-candidates.ts';
@@ -64,6 +65,7 @@ describe('properties AWS sets only at create (go-to-k/cdkd#9049)', () => {
       readApiCreateOnlyBaseline(),
       `measure CloudFormation's outcome, or list it in ${API_CREATE_ONLY_BASELINE}`
     ).toEqual(candidates.filter((key) => !decided(key)).sort());
+    expect(readApiCreateOnlyBaseline().length).toBeLessThanOrEqual(MAX_API_CREATE_ONLY_BASELINE);
   });
 
   it('a property measured in place, or failing on CloudFormation too, has no replacement rule', () => {

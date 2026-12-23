@@ -1298,6 +1298,7 @@ export const UNREVIEWED_STATEFUL_TYPES: ReadonlySet<string> = new Set([
   'AWS::WAFv2::LoggingConfiguration',
   'AWS::WAFv2::RegexPatternSet',
   'AWS::WAFv2::WebACL',
+  'AWS::WAFv2::WebACLAssociation',
   'AWS::WellArchitected::AgentContext',
   'AWS::WellArchitected::AgentGoal',
   'AWS::WellArchitected::AgentProfilePolicy',

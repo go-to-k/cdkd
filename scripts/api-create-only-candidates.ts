@@ -5,6 +5,9 @@
 import { readFileSync } from 'node:fs';
 import { API_CREATE_ONLY_FIXTURE } from './refresh-api-create-only-candidates.ts';
 
+/** Ratchet ceiling: lower it when a baseline line leaves. A refresh that adds a candidate raises it. */
+export const MAX_API_CREATE_ONLY_BASELINE = 343;
+
 export const API_CREATE_ONLY_BASELINE = 'scripts/api-create-only-unmeasured-baseline.txt';
 
 /**

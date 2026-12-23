@@ -165,7 +165,7 @@ expect_live IpSet "${IP_SET}" "192.0.2.0/24,198.51.100.0/24" "IP set after the d
 echo "    OK: the removed description is gone and drift is clean"
 
 echo "==> Raise the rule group's capacity: it is replaced and the web ACL follows (#9049)"
-ACL=$(record_field Acl physicalId) || exit 1
+ACL=$(record_field Acl physicalId) || exit 1 # an ARN: .../webacl/<name>/<id>
 OLD_RULE_GROUP="${RULE_GROUP}"
 RULE_GROUP_ID=$(record_field RuleGroup key) || exit 1
 # The preview must mark the replacement, so the destructive gate sees it.
@@ -184,7 +184,7 @@ expect_live RuleGroup "${RULE_GROUP}" "IR,KP" "rule group after the replacement"
 assert_gone "replaced rule group still exists" aws wafv2 get-rule-group --scope REGIONAL --region "${REGION}" \
   --name "$(name_of "${OLD_RULE_GROUP}")" --id "$(id_of "${OLD_RULE_GROUP}")"
 [ "$(record_field Acl physicalId)" = "${ACL}" ] || { echo "FAIL: the web ACL was replaced" >&2; exit 1; }
-ACL_GROUP=$(aws wafv2 get-web-acl --scope REGIONAL --region "${REGION}" --name "$(name_of "${ACL}")" --id "$(id_of "${ACL}")" \
+ACL_GROUP=$(aws wafv2 get-web-acl --scope REGIONAL --region "${REGION}" --name "$(cut -d/ -f3 <<<"${ACL}")" --id "${ACL##*/}" \
   --query 'WebACL.Rules[0].Statement.RuleGroupReferenceStatement.ARN' --output text)
 case "${ACL_GROUP}" in */"$(id_of "${RULE_GROUP}")") ;; *) echo "FAIL: the web ACL reads '${ACL_GROUP}'" >&2; exit 1 ;; esac
 [ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after the replacement: $(drifted_ids)" >&2; exit 1; }
@@ -200,7 +200,7 @@ assert_gone "regex pattern set still exists" aws wafv2 get-regex-pattern-set --s
 assert_gone "rule group still exists" aws wafv2 get-rule-group --scope REGIONAL --region "${REGION}" \
   --name "$(name_of "${RULE_GROUP}")" --id "$(id_of "${RULE_GROUP}")"
 assert_gone "web ACL still exists" aws wafv2 get-web-acl --scope REGIONAL --region "${REGION}" \
-  --name "$(name_of "${ACL}")" --id "$(id_of "${ACL}")"
+  --name "$(cut -d/ -f3 <<<"${ACL}")" --id "${ACL##*/}"
 assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 CLEANED_UP=1
 trap - EXIT INT TERM
