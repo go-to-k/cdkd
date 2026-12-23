@@ -124,6 +124,9 @@ BUG_CONFIGS="$BUG_CONFIGS sg-default-egress/E-prefix:OnlyDeclaredEgress sg-defau
 # secret-attachment/CdkdSecretAttachment.tla (#8349).
 CI_CONFIGS="$CI_CONFIGS secret-attachment/A"
 BUG_CONFIGS="$BUG_CONFIGS secret-attachment/A-prefix:SecretMatchesSurvivor secret-attachment/A-unread-prefix:SecretMatchesSurvivor"
+# datasync-secret-move/CdkdDataSyncSecretMove.tla (#8907).
+CI_CONFIGS="$CI_CONFIGS datasync-secret-move/M"
+BUG_CONFIGS="$BUG_CONFIGS datasync-secret-move/M-hold-prefix:RevertCompletes datasync-secret-move/M-key-prefix:KeyRestored datasync-secret-move/M-deadkey-prefix:RevertCompletes"
 # secret-slot/CdkdSecretSlot.tla (#8351).
 CI_CONFIGS="$CI_CONFIGS secret-slot/S"
 BUG_CONFIGS="$BUG_CONFIGS secret-slot/S-prefix:SlotMatchesSurvivor"
@@ -205,6 +208,7 @@ module_for() {
     gc-scan) echo CdkdGcScan.tla ;;
     failed-update-revert) echo CdkdFailedUpdateRevert.tla ;;
     secret-attachment) echo CdkdSecretAttachment.tla ;;
+    datasync-secret-move) echo CdkdDataSyncSecretMove.tla ;;
     sg-default-egress) echo CdkdSgDefaultEgress.tla ;;
     secret-slot) echo CdkdSecretSlot.tla ;;
     inline-parent) echo CdkdInlineParent.tla ;;

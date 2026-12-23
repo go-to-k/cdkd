@@ -13,6 +13,12 @@ export function keptWithReadOnly8874(member: string): CcRemovalMeasurement {
   };
 }
 
+/** Moving to a customer-managed secret drops the block instead (datasync-secret-move.ts, #8907). */
+export const KEPT_CMK_UNLESS_CUSTOM: CcRemovalMeasurement = {
+  ...keptWithReadOnly8874('CmkSecretConfig.SecretArn'),
+  onlyWhileUndeclared: ['CustomSecretConfig'],
+};
+
 /** The API refuses only a request with nothing to modify, which a change of `sibling` avoids. */
 export function unlessChanged8874(
   row: CcRemovalMeasurement,
