@@ -240,6 +240,34 @@ describe('a rollback undoing a user replacement and a key create, no dependencie
     expect(warn).not.toHaveBeenCalled();
   });
 
+  // Codex r22: only the key-before-user implicit edge joins the replay order; a composite alarm's
+  // implicit edge keeps main's order.
+  it('adds no other implicit delete edge to the replay order', () => {
+    const ALARM = 'AWS::CloudWatch::Alarm';
+    const state: Record<string, ResourceState> = {
+      Alarm: record('alarm-new', ALARM, { AlarmName: 'alarm-new', Threshold: 2 }),
+      Composite: record('composite', 'AWS::CloudWatch::CompositeAlarm', {
+        AlarmName: 'composite',
+        AlarmRule: 'ALARM("alarm-new")',
+      }),
+    };
+    const alarmOp: CompletedOperation = {
+      logicalId: 'Alarm',
+      changeType: 'UPDATE',
+      resourceType: ALARM,
+      physicalId: 'alarm-new',
+      previousState: record('alarm-old', ALARM, { AlarmName: 'alarm-old', Threshold: 1 }),
+    };
+    const compositeOp: CompletedOperation = {
+      logicalId: 'Composite',
+      changeType: 'CREATE',
+      resourceType: 'AWS::CloudWatch::CompositeAlarm',
+      physicalId: 'composite',
+    };
+    const steps = orderReplaySteps([alarmOp, compositeOp], state, new Set(), () => false);
+    expect(steps.map((s) => s.op.logicalId)).toEqual(['Alarm', 'Composite']);
+  });
+
   it('orders a rotated key and a delete-first user reversal without a cycle', () => {
     const state: Record<string, ResourceState> = {
       User: record('alice', USER, { UserName: 'alice', Path: '/new/' }),
