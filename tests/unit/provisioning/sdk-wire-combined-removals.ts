@@ -374,9 +374,7 @@ export function unrecordedCombinedRemovalMessage(
 }
 
 // go-to-k/cdkd#9003, as CloudFormation leaves them.
-const ACTIVE_STAYS =
-  '#9003: without DetectorVersionStatus the new version is a DRAFT, and CloudFormation leaves the active version serving beside it; ' +
-  'a superseded version is deleted only when it serves no traffic';
+const ACTIVE_STAYS: CombinedEvidence = `${BY_DESIGN}without DetectorVersionStatus the new version is a DRAFT, and CloudFormation leaves the active version serving beside it, so only a superseded version that serves no traffic is deleted (#9003)`;
 const ACTIVE_VERSION = [
   'DeleteDetectorVersionCommand ["detectorId"] "d"',
   'DeleteDetectorVersionCommand ["detectorVersionId"] "1"',
