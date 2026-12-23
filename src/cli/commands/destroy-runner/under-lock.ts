@@ -7,12 +7,11 @@ import { AwsClients } from '../../../utils/aws-clients.js';
 import { deleteStateAndReceiver } from './state-and-receiver.js';
 import {
   isAccessKeySkipReason,
-  type KeptKeyWriter,
+  keepRetainedAccessKeys,
 } from '../../../deployment/stack-access-keys.js';
 import { ledgerKeepsDestroyedRecord } from './ledger-only-creates.js';
 import type { RetainedResource } from '../../../state/s3-state-backend.js';
 import {
-  keptAccessKeyWriter,
   recordRetainedForReadoption,
   startEarlierRetainedRead,
   type EarlierRead,
@@ -529,8 +528,7 @@ export async function destroyStackUnderLock({
       (await ledgerKeepsDestroyedRecord(resourceFrame, regionForState, journaledUnderLock)) ||
       // A kept access key must reach retained.json before the state that records it goes.
       !(await recordKeptAccessKeys(
-        keptAccessKeyWriter(ctx.stateBackend, stackName, regionForState),
-        retainedForReadoption,
+        [...retainedForReadoption, ...orphanRowsOf(state)],
         result,
         logger
       ));
@@ -663,15 +661,13 @@ export async function destroyStackUnderLock({
 }
 
 async function recordKeptAccessKeys(
-  write: KeptKeyWriter,
-  kept: readonly RetainedResource[],
+  kept: ReadonlyArray<{ logicalId: string; resourceType: unknown; physicalId: unknown }>,
   result: { errorCount: number },
   logger: { error(message: string): void }
 ): Promise<boolean> {
   for (const entry of kept) {
-    if (entry.resourceType !== 'AWS::IAM::AccessKey') continue;
     try {
-      await write(entry);
+      await keepRetainedAccessKeys(entry.resourceType, entry.logicalId, entry.physicalId);
     } catch (error) {
       logger.error(safeMsg`  ✗ ${error instanceof Error ? error.message : String(error)}`);
       result.errorCount++;
@@ -679,4 +675,26 @@ async function recordKeptAccessKeys(
     }
   }
   return true;
+}
+
+/** Rollback orphans the state carries: they stay in AWS once the state goes. */
+function orphanRowsOf(state: StackState): Array<{
+  logicalId: string;
+  resourceType: unknown;
+  physicalId: unknown;
+}> {
+  const rows: unknown = state.orphans;
+  if (!Array.isArray(rows)) return [];
+  return (
+    rows as Array<{
+      logicalId?: unknown;
+      state?: { resourceType?: unknown; physicalId?: unknown };
+    } | null>
+  )
+    .filter((row) => typeof row?.logicalId === 'string')
+    .map((row) => ({
+      logicalId: row!.logicalId as string,
+      resourceType: row!.state?.resourceType,
+      physicalId: row!.state?.physicalId,
+    }));
 }

@@ -28,7 +28,7 @@ import {
   accessKeyDeleteRefusal,
   bucketKeyRecords,
   noteHeldAccessKey,
-  noteRetainedAccessKey,
+  keepRetainedAccessKeys,
   type KeyRecordsReader,
   recordStackAccessKeys,
   userAccessKeysRefusal,
@@ -366,7 +366,7 @@ describe('a key the operation itself keeps', () => {
       false,
       async () => {
         recordStackAccessKeys(STATE);
-        noteRetainedAccessKey('AWS::IAM::AccessKey', 'AKIAKEPTEXAMPLE');
+        void keepRetainedAccessKeys('AWS::IAM::AccessKey', 'Key', 'AKIAKEPTEXAMPLE');
         return {
           user: await new IAMUserGroupProvider().delete('User', 'Owner', 'AWS::IAM::User'),
           key: accessKeyDeleteRefusal('AKIAKEPTEXAMPLE', 'Owner', 'Key'),
@@ -379,7 +379,7 @@ describe('a key the operation itself keeps', () => {
     expect(calls.some((c) => c.startsWith('DeleteAccessKey'))).toBe(false);
     // A nested stack's Retain counts for its parent's later steps too.
     await withStackAccessKeys(false, async () => {
-      await withStackAccessKeys(false, () => noteRetainedAccessKey('AWS::IAM::AccessKey', 'AKIANESTEDEXAMPLE'));
+      await withStackAccessKeys(false, () => void keepRetainedAccessKeys('AWS::IAM::AccessKey', 'Key', 'AKIANESTEDEXAMPLE'));
       expect(accessKeyDeleteRefusal('AKIANESTEDEXAMPLE', 'Owner', 'Key')).toBeDefined();
     });
   });

@@ -1,0 +1,109 @@
+import { describe, it, expect } from 'vite-plus/test';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join, relative, sep } from 'node:path';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = join(here, '..', '..', '..');
+
+function sourceFiles(): string[] {
+  const out: string[] = [];
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else if (name.endsWith('.ts') && !name.endsWith('.d.ts')) out.push(path);
+    }
+  };
+  walk(join(repoRoot, 'src'));
+  return out.sort();
+}
+
+const rel = (path: string): string => relative(repoRoot, path).split(sep).join('/');
+const RETAIN_DECISION =
+  /=== 'Retain'|shouldRetainResource\(|rollbackRetainsNewResource\(|effectiveDeletionPolicy\(|retainOld|retainedOldOnReplacement/;
+const CHOKE_POINT = /keepRetainedAccessKeys\(|noteRetainedResource\(/;
+
+// Every src file deciding to keep a resource either keeps access keys through the choke point,
+// or is reviewed here: it drops or overwrites no AccessKey record on that decision.
+const REVIEWED: Record<string, string> = {
+  'src/analyzer/destructive-changes.ts': 'plan warnings only',
+  'src/cli/commands/destroy-runner/child-records.ts': 'nested stack rows only',
+  'src/cli/commands/destroy-runner/delete-resource.ts':
+    'collects the kept record; under-lock.ts keeps its key before the state goes',
+  'src/cli/commands/destroy-runner/helpers.ts': 'counts and journal reads only',
+  'src/cli/commands/destroy-runner/ledger-only-creates.ts': 'create-token ledger types only',
+  'src/cli/commands/destroy-runner/run.ts': 'binds the writer for the destroy scope',
+  'src/cli/commands/import/deployed-only.ts': 'import planning; records nothing it drops',
+  'src/deployment/cc-create-keys.ts': 'Cloud Control create index; no record dropped',
+  'src/deployment/deploy-engine/deploy-flow/change-summary.ts': 'display only',
+  'src/deployment/deploy-engine/deploy-flow/plan-checks.ts': 'plan refusals only',
+  'src/deployment/deploy-engine/execute/force-quit-flush.ts':
+    'flushes a replacement the Retain arm already kept',
+  'src/deployment/deploy-engine/execute/helpers.ts': 'journal classification only',
+  'src/deployment/deploy-engine/execute/provision-node.ts': 'journals the Retain verdict',
+  'src/deployment/deploy-engine/observed-capture.ts': 'observed baseline only',
+  'src/deployment/deploy-engine/replacement/create-first.ts':
+    'callers keep the old key before calling it',
+  'src/deployment/deploy-engine/replacement/delete-replaced.ts':
+    'a handed-over delete, not a Retain decision',
+  'src/deployment/deploy-engine/replacement/run-state.ts': 'per-deploy sets',
+  'src/deployment/deploy-engine/update-in-place.ts': 'names the set in a comment only',
+  'src/deployment/kept-in-history.ts': 'history license reads',
+  'src/deployment/recreate-target-readers.ts': 'reader analysis only',
+  'src/deployment/replace-resource-targets.ts': 'plan targets only',
+  'src/deployment/rollback-executor/messages.ts': 'predicates and messages',
+  'src/deployment/rollback-executor/orphan-identity.ts': 'identity reads',
+  'src/deployment/rollback-executor/plan.ts': 'planning only',
+  'src/deployment/rollback-executor/plan/classify.ts': 'planning only',
+  'src/deployment/rollback-executor/plan/failed-ops.ts': 'planning only',
+  'src/deployment/rollback-executor/replay-reverse-replacement.ts':
+    'refuses a Retain-pinned delete; recreate.ts keeps the key',
+  'src/deployment/stack-records-scope.ts': 'survivor reads',
+  'src/provisioning/providers/ecs/service-removal-keep.ts': 'ECS only',
+  'src/provisioning/providers/pipes/key-referent-detach.ts': 'Pipes only',
+  'src/types/state/helpers.ts': 'record shape helpers',
+};
+
+// The only writers of a stack's `retained.json`.
+const RETAINED_WRITERS = new Set([
+  'src/state/s3-state-backend.ts',
+  'src/state/s3-state-backend/markers.ts',
+  'src/deployment/retained-readoption.ts',
+  // `cdkd state orphan` lets the whole stack go, its kept list included.
+  'src/cli/commands/state/orphan.ts',
+]);
+
+describe('kept access key sites (#8841)', () => {
+  const files = sourceFiles().map((path) => ({ path: rel(path), text: readFileSync(path, 'utf8') }));
+
+  it('every Retain decision keeps keys through the choke point or is reviewed', () => {
+    const deciding = files.filter((f) => RETAIN_DECISION.test(f.text));
+    expect(deciding.length).toBeGreaterThan(40);
+    const unreviewed = deciding
+      .filter((f) => !CHOKE_POINT.test(f.text) && REVIEWED[f.path] === undefined)
+      .map((f) => f.path);
+    expect(unreviewed).toEqual([]);
+    const stale = Object.keys(REVIEWED).filter((path) => {
+      const f = files.find((x) => x.path === path);
+      return f === undefined || !RETAIN_DECISION.test(f.text) || CHOKE_POINT.test(f.text);
+    });
+    expect(stale).toEqual([]);
+  });
+
+  it('only the reviewed modules write retained.json', () => {
+    const writers = files.filter((f) => /saveRetainedResources\(/.test(f.text)).map((f) => f.path);
+    expect(writers.length).toBeGreaterThan(0);
+    expect(writers.filter((path) => !RETAINED_WRITERS.has(path))).toEqual([]);
+  });
+
+  it('the in-memory note and the raw write are reachable only through the choke point', () => {
+    const scope = files.find((f) => f.path === 'src/deployment/stack-access-keys.ts')!.text;
+    expect(scope).toContain('export async function keepRetainedAccessKeys(');
+    expect(scope).not.toMatch(/export (async )?function (persistRetainedAccessKey|noteRetainedAccessKey)/);
+    const others = files.filter(
+      (f) => f.path !== 'src/deployment/stack-access-keys.ts' && /\.retained\.add\(|\.kept\.add\(/.test(f.text)
+    );
+    expect(others.map((f) => f.path)).toEqual([]);
+  });
+});

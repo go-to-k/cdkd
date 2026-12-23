@@ -28,7 +28,7 @@ type RetainedBackend = Pick<
 const retainedQueues = new WeakMap<object, Map<string, { tail: Promise<unknown>; done: number }>>();
 
 function retainedQueue(
-  backend: RetainedBackend,
+  backend: object,
   stackName: string,
   region: string
 ): { tail: Promise<unknown>; done: number } {
@@ -42,7 +42,7 @@ function retainedQueue(
 
 /** One read-modify-write of `retained.json` at a time per stack: overlapping ones lose entries. */
 function serialRetained<T>(
-  backend: RetainedBackend,
+  backend: object,
   stackName: string,
   region: string,
   fn: () => Promise<T>
@@ -105,6 +105,28 @@ export function keptAccessKeyWriter(
         );
       }
     });
+}
+
+/** Drops the entries a deploy re-adopted, by logical id AND type, in the stack's write queue. */
+export function clearReadoptedRetained(
+  backend: Pick<S3StateBackend, 'loadRetainedResources' | 'saveRetainedResources'>,
+  stackName: string,
+  region: string,
+  readopted: ReadonlyArray<{ logicalId: string; resourceType: string }>
+): Promise<void> {
+  return serialRetained(backend, stackName, region, async () => {
+    const kept = await backend.loadRetainedResources(stackName, region);
+    await backend.saveRetainedResources(
+      stackName,
+      region,
+      kept.filter(
+        (entry) =>
+          !readopted.some(
+            (r) => r.logicalId === entry.logicalId && r.resourceType === entry.resourceType
+          )
+      )
+    );
+  });
 }
 
 function keptUnderGeneratedName(resource: ResourceState): resource is ResourceState & {

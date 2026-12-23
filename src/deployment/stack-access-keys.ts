@@ -119,37 +119,40 @@ export function noteHeldAccessKey(keyId: string): void {
   scope.getStore()?.held.add(keyId);
 }
 
-/** A key a Retain arm left in AWS: no later step of the operation deletes it. */
-export function noteRetainedAccessKey(resourceType: unknown, physicalId: unknown): void {
-  const id = keyIdOf({ resourceType, physicalId });
-  if (id !== undefined) scope.getStore()?.retained.add(id);
-}
-
 /**
- * Records a Retain-kept key in the stack's `retained.json` once per operation; throws if it
- * cannot, so the caller keeps the key's record.
+ * The one way to keep an access key: noted first, so no later step of the operation deletes it
+ * even if the write fails, then written to `retained.json`; throws on a failed write. Other types
+ * are untouched.
  */
-export async function persistRetainedAccessKey(
-  logicalId: string,
-  resourceType: unknown,
-  physicalId: unknown
-): Promise<void> {
-  const keys = scope.getStore();
-  const id = keyIdOf({ resourceType, physicalId });
-  if (keys?.keep === undefined || id === undefined || keys.kept.has(id)) return;
-  await keys.keep({ logicalId, resourceType: ACCESS_KEY, physicalId: id });
-  keys.kept.add(id);
-}
-
-/** Records and notes the access keys a Retain arm keeps; other types are untouched. */
 export async function keepRetainedAccessKeys(
-  resourceType: string,
+  resourceType: unknown,
   logicalId: string,
   ...ids: unknown[]
 ): Promise<void> {
-  for (const id of ids) {
-    await persistRetainedAccessKey(logicalId, resourceType, id);
-    noteRetainedAccessKey(resourceType, id);
+  const keys = scope.getStore();
+  const found = ids.flatMap((physicalId) => keyIdOf({ resourceType, physicalId }) ?? []);
+  if (keys === undefined || found.length === 0) return;
+  for (const id of found) keys.retained.add(id);
+  if (keys.keep === undefined) return;
+  for (const id of found) {
+    if (keys.kept.has(id)) continue;
+    await keys.keep({ logicalId, resourceType: ACCESS_KEY, physicalId: id });
+    keys.kept.add(id);
+  }
+}
+
+/** Journal-only Retain keys: protected before the operation's first delete. */
+export function noteJournalKeptAccessKeys(segments: unknown): void {
+  const keys = scope.getStore();
+  if (keys === undefined || !Array.isArray(segments)) return;
+  for (const segment of segments as Array<{ failedOperations?: unknown } | null>) {
+    const ops = segment?.failedOperations;
+    if (!Array.isArray(ops)) continue;
+    for (const op of ops) {
+      const o = op as { deletionPolicy?: unknown } | null;
+      const id = keyIdOf(op);
+      if (id !== undefined && o?.deletionPolicy === 'Retain') keys.retained.add(id);
+    }
   }
 }
 

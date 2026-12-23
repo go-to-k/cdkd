@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vite-plus/test';
 import {
+  clearReadoptedRetained,
   displacedKeyRecorder,
   keptAccessKeyWriter,
   KeptForReadoption,
@@ -14,6 +15,8 @@ import type { RetainedResource } from '../../../src/state/s3-state-backend.js';
 import { RetainedTimeUnconfirmedError } from '../../../src/state/retained-time.js';
 import {
   accessKeyDeleteRefusal,
+  keepRetainedAccessKeys,
+  stackRecordsAccessKey,
   withStackAccessKeys,
 } from '../../../src/deployment/stack-access-keys.js';
 import { noteRetainedResource } from '../../../src/provisioning/providers/create-token-ledger.js';
@@ -199,5 +202,71 @@ describe('a Retain arm records the access key it keeps before its record is let 
       }
     );
     expect(written).toEqual([entry]);
+  });
+});
+
+describe('the kept-key choke point', () => {
+  it('protects the key for the rest of the operation even when its write fails', async () => {
+    await withStackAccessKeys(
+      false,
+      async () => {
+        await expect(keepRetainedAccessKeys(KEY, 'Key', 'AKIAK1EXAMPLE')).rejects.toThrow('down');
+        expect(stackRecordsAccessKey('AKIAK1EXAMPLE')).toBe(true);
+        expect(accessKeyDeleteRefusal('AKIAK1EXAMPLE', 'u', 'Key')).toBeDefined();
+      },
+      undefined,
+      async () => {
+        throw new Error('down');
+      }
+    );
+  });
+
+  it('touches nothing for another type', async () => {
+    const write = async (): Promise<void> => {
+      throw new Error('must not be called');
+    };
+    await withStackAccessKeys(
+      false,
+      () => keepRetainedAccessKeys('AWS::EFS::FileSystem', 'Fs', 'fs-1'),
+      undefined,
+      write
+    );
+  });
+});
+
+describe('a re-adopt clears only its own entry, in the stack write queue', () => {
+  const kept = (entries: RetainedResource[]) => {
+    const b = backend(entries);
+    return Object.assign(b, { loadRetainedResources: async () => b.entries ?? [] });
+  };
+
+  it('keeps a kept key that shares the logical id of a re-adopted queue', async () => {
+    const b = kept([
+      { logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' },
+      { logicalId: 'Key', resourceType: 'AWS::SQS::Queue', physicalId: 'q' },
+    ]);
+    await clearReadoptedRetained(b, 'S', 'us-east-1', [
+      { logicalId: 'Key', resourceType: 'AWS::SQS::Queue' },
+    ]);
+    expect(b.entries!.map((e) => e.physicalId)).toEqual(['AKIAK1EXAMPLE']);
+  });
+
+  it('never saves over a key written while it read', async () => {
+    const b = kept([{ logicalId: 'Q', resourceType: 'AWS::SQS::Queue', physicalId: 'q' }]);
+    const load = b.loadRetainedResources;
+    b.loadRetainedResources = async () => {
+      const read = await load();
+      await new Promise((r) => setTimeout(r, 5));
+      return read;
+    };
+    await Promise.all([
+      clearReadoptedRetained(b, 'S', 'us-east-1', [{ logicalId: 'Q', resourceType: 'AWS::SQS::Queue' }]),
+      keptAccessKeyWriter(b, 'S', 'us-east-1')({
+        logicalId: 'Key',
+        resourceType: KEY,
+        physicalId: 'AKIAK2EXAMPLE',
+      }),
+    ]);
+    expect(b.entries!.map((e) => e.physicalId)).toEqual(['AKIAK2EXAMPLE']);
   });
 });

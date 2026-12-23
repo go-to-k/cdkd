@@ -14,6 +14,7 @@ import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
 } from '../../../types/state/superseded-journal-segments.js';
+import { noteJournalKeptAccessKeys } from '../../stack-access-keys.js';
 
 export async function settleJournalAtStart(
   engine: DeployEngine,
@@ -100,6 +101,7 @@ export async function settleJournalAtStart(
   try {
     if (journalReadError !== undefined) throw journalReadError;
     const loaded = journalAtStart;
+    noteJournalKeptAccessKeys(loaded?.segments);
     engine.replacementRun.ccCreateSegments = loaded?.segments;
     engine.journalSegmentsAtStart =
       engine.options.parentStackInfo !== undefined

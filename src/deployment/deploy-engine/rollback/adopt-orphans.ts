@@ -2,7 +2,7 @@ import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { explicitNamePropertyFor } from '../../../provisioning/resource-name.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceState, StackOrphanRecord, StackState } from '../../../types/state.js';
-import { persistRetainedAccessKey } from '../../stack-access-keys.js';
+import { keepRetainedAccessKeys } from '../../stack-access-keys.js';
 import { displayIdent, displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
   type OrphanAdoptionOutcome,
@@ -129,7 +129,6 @@ export async function adoptRollbackOrphans(
   effectiveTemplate: CloudFormationTemplate
 ): Promise<OrphanAdoptionOutcome> {
   const records = currentState.orphans ?? [];
-  const managedBefore = { ...currentState.resources };
   const named = orphanRecordsPrintingBag(records);
   const plan = await withPrintingSecrets(named, () =>
     planOrphanAdoption({
@@ -184,7 +183,7 @@ export async function adoptRollbackOrphans(
     );
   }
   if (records.length > 0) {
-    await keepDroppedOrphanKeys(records, plan.remaining, { ...managedBefore, ...plan.adopted });
+    await keepDroppedOrphanKeys(records, plan.remaining, currentState.resources);
     currentState.orphans = plan.remaining;
   }
 
@@ -197,11 +196,12 @@ async function keepDroppedOrphanKeys(
   remaining: readonly StackOrphanRecord[],
   managed: Readonly<Record<string, ResourceState | undefined>>
 ): Promise<void> {
+  const left = new Set(remaining);
   for (const record of records) {
-    if (remaining.includes(record)) continue;
+    if (left.has(record)) continue;
     const current = managed[record.logicalId];
     const { resourceType, physicalId } = record.state ?? {};
     if (current?.resourceType === resourceType && current?.physicalId === physicalId) continue;
-    await persistRetainedAccessKey(record.logicalId, resourceType, physicalId);
+    await keepRetainedAccessKeys(resourceType, record.logicalId, physicalId);
   }
 }

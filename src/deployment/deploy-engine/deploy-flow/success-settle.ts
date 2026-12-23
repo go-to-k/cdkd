@@ -12,6 +12,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
 import type { DeployResult } from '../options.js';
 import type { executeDeployment } from '../execute.js';
+import { clearReadoptedRetained } from '../../retained-readoption.js';
 
 type ExecutedDeployment = Awaited<ReturnType<typeof executeDeployment>>;
 
@@ -48,11 +49,14 @@ export async function settleSuccessfulDeploy(
     const readopted = (await engine.generatedNameGuard?.readoptedFromRetained()) ?? [];
     if (readopted.length > 0) {
       try {
-        const kept = await engine.stateBackend.loadRetainedResources(stackName, engine.stackRegion);
-        await engine.stateBackend.saveRetainedResources(
+        await clearReadoptedRetained(
+          engine.stateBackend,
           stackName,
           engine.stackRegion,
-          kept.filter((entry) => !readopted.includes(entry.logicalId))
+          readopted.flatMap((logicalId) => {
+            const record = newState.resources[logicalId];
+            return record === undefined ? [] : [{ logicalId, resourceType: record.resourceType }];
+          })
         );
       } catch (error) {
         engine.logger.debug(

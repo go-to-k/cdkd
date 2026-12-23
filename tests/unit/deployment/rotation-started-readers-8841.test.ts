@@ -278,6 +278,8 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       /** The Key row changes Type to a name-adopting type, named. */
       keyTypeTo?: string;
       orphans?: StackState['orphans'];
+      dryRun?: boolean;
+      journal?: unknown;
     } = {}
   ): Promise<Error | undefined> {
     const rotate = opts.rotate !== false;
@@ -311,6 +313,7 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         }),
       } as StackState;
     backend['getState']!.mockResolvedValue({ state: loaded, etag: 'etag-old' });
+    if (opts.journal !== undefined) backend['loadRollbackJournal']!.mockResolvedValue(opts.journal);
     const keyChange: ResourceChange =
       opts.keyChange === 'DELETE'
         ? {
@@ -412,7 +415,7 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         validateResourceProperties: vi.fn(),
       } as never,
       {
-        dryRun: false,
+        dryRun: opts.dryRun === true,
         ...(opts.noRollback === true && { noRollback: true }),
         ...(opts.recreate === true && {
           recreateTargets: { stackName: STACK, viaSdkProvider: new Set(['Key']), viaCcApi: new Set() },
@@ -908,6 +911,40 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(await deploy([], { keyRetainOnReplace: true })).toBeDefined();
       expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIAOLDEXAMPLE')).toBe(false);
       expect(saves.at(-1)?.resources['Key']?.physicalId).toBe('AKIAOLDEXAMPLE');
+      // Recorded before its successor exists: no new key is left untracked.
+      expect(provider.create.mock.calls.some((c) => c[0] === 'Key')).toBe(false);
+    });
+
+    it('a dry run writes no retained.json for an orphan row it would drop', async () => {
+      const earlier = {
+        logicalId: 'Key',
+        orphanedAt: 1,
+        state: { physicalId: 'AKIAEARLIEREXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+      };
+      await deploy([], { dryRun: true, orphans: [earlier] });
+      expect(backend['saveRetainedResources']).not.toHaveBeenCalled();
+      expect(saves).toHaveLength(0);
+    });
+
+    it("a journal-only failed CREATE's key under DeletionPolicy: Retain is protected from the deploy's first delete", async () => {
+      const seen: unknown[] = [];
+      provider.delete.mockImplementation(() => {
+        seen.push(stackRecordsAccessKey('AKIAJOURNALEXAMPLE'));
+        return Promise.resolve(undefined);
+      });
+      const failed = {
+        logicalId: 'Other',
+        changeType: 'CREATE',
+        resourceType: 'AWS::IAM::AccessKey',
+        physicalId: 'AKIAJOURNALEXAMPLE',
+        deletionPolicy: 'Retain',
+      };
+      await deploy([], {
+        keyChange: 'DELETE',
+        journal: { segments: [{ runId: 'r0', completedOperations: [], failedOperations: [failed] }] },
+      });
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.every((r) => r === true)).toBe(true);
     });
 
     it.each([
@@ -994,6 +1031,22 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       });
       expect(orphaned['Key']!.physicalId).toBe('AKIAOLDEXAMPLE');
       expectKept(host.supersededResources, ['Ok', 'Param']);
+    });
+
+    it('a re-create of the old key under a Retain-kept new copy records the new copy first; a failed write re-creates nothing', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      await oldKeyGone(ops);
+      state['Key']!.updateReplacePolicy = 'Retain';
+      provider.create.mockClear();
+      const failing = vi.fn(async () => {
+        throw new Error('SlowDown');
+      });
+      await withStackAccessKeys(false, () => replay(ops, state, failed), undefined, failing).catch(
+        () => undefined
+      );
+      expect(failing).toHaveBeenCalled();
+      expect(provider.create).not.toHaveBeenCalled();
+      expect(state['Key']!.physicalId).toBe('AKIANEWEXAMPLE');
     });
 
     it('a failed reader keeps the new key, with and without --revert-failed', async () => {

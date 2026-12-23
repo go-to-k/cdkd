@@ -239,6 +239,118 @@ describe('a destroy over a superseded user owning a kept key', () => {
     }
   });
 
+  it.each([false, true])(
+    "a destroy records a rollback orphan's key before the state goes (write fails: %s)",
+    async (writeFails) => {
+      const s: StackState = {
+        version: 8,
+        stackName: 'Owner',
+        region: REGION,
+        resources: {},
+        orphans: [
+          {
+            logicalId: 'Key',
+            orphanedAt: 1,
+            state: { physicalId: 'AKIAORPHANEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+          },
+        ],
+        outputs: {},
+        lastModified: 1,
+      };
+      const order: string[] = [];
+      const deleteState = vi.fn(async () => void order.push('deleteState'));
+      const saveRetained = vi.fn(async (_s: string, _r: string, entries: Array<{ physicalId: string }>) => {
+        order.push(`retained:${entries.map((e) => e.physicalId).join(',')}`);
+        if (writeFails) throw new Error('SlowDown');
+      });
+      const result = await runDestroyForStack('Owner', s, {
+        stateBackend: {
+          saveState: vi.fn().mockResolvedValue('"etag"'),
+          loadCreateTokenLedger: vi.fn(async () => null),
+          deleteState,
+          getState: vi.fn(async () => ({ state: s, etag: 'e' })),
+          listStacks: vi.fn().mockResolvedValue([]),
+          loadRetainedRecord: vi.fn(async () => null),
+          saveRetainedResources: saveRetained,
+          ensureRetainedTombstone: vi.fn(async () => undefined),
+        } as unknown as S3StateBackend,
+        lockManager: { acquireLock: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as unknown as LockManager,
+        providerRegistry: {
+          getProviderFor: () => ({ provider: { delete: providerDelete, disableOuterRetry: true } }),
+          getProvider: () => ({ delete: providerDelete }),
+        } as unknown as ProviderRegistry,
+        baseAwsClients: {} as AwsClients,
+        baseRegion: REGION,
+        stateBucket: 'test-bucket',
+        skipConfirmation: true,
+        stackDestroy: true,
+      });
+      expect(order[0]).toBe('retained:AKIAORPHANEXAMPLE');
+      expect(deleteState).toHaveBeenCalledTimes(writeFails ? 0 : 1);
+      expect(result.errorCount > 0).toBe(writeFails);
+    }
+  );
+
+  it("a destroy records a journal-only failed CREATE's Retain key before its journal entry goes", async () => {
+    const s: StackState = {
+      version: 8,
+      stackName: 'Owner',
+      region: REGION,
+      resources: {},
+      outputs: {},
+      lastModified: 1,
+    };
+    const journal = {
+      segments: [
+        {
+          runId: 'r0',
+          startedAt: 1,
+          operations: [],
+          failedOperations: [
+            {
+              logicalId: 'Key',
+              changeType: 'CREATE',
+              resourceType: 'AWS::IAM::AccessKey',
+              physicalId: 'AKIAJOURNALEXAMPLE',
+              deletionPolicy: 'Retain',
+              physicalIdRecoveredFromError: false,
+            },
+          ],
+        },
+      ],
+    };
+    const saveRetained = vi.fn(async () => undefined);
+    const result = await runDestroyForStack('Owner', s, {
+      stateBackend: {
+        saveState: vi.fn().mockResolvedValue('"etag"'),
+        loadCreateTokenLedger: vi.fn(async () => null),
+        deleteState: vi.fn(async () => undefined),
+        getState: vi.fn(async () => ({ state: s, etag: 'e' })),
+        listStacks: vi.fn().mockResolvedValue([]),
+        loadRollbackJournal: vi.fn(async () => structuredClone(journal)),
+        saveRollbackJournal: vi.fn(async () => undefined),
+        deleteRollbackJournal: vi.fn(async () => undefined),
+        loadRetainedRecord: vi.fn(async () => null),
+        saveRetainedResources: saveRetained,
+        ensureRetainedTombstone: vi.fn(async () => undefined),
+      } as unknown as S3StateBackend,
+      lockManager: { acquireLock: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as unknown as LockManager,
+      providerRegistry: {
+        getProviderFor: () => ({ provider: { delete: providerDelete, disableOuterRetry: true } }),
+        getProvider: () => ({ delete: providerDelete }),
+      } as unknown as ProviderRegistry,
+      baseAwsClients: {} as AwsClients,
+      baseRegion: REGION,
+      stateBucket: 'test-bucket',
+      skipConfirmation: true,
+      stackDestroy: true,
+    });
+    expect(providerDelete).not.toHaveBeenCalled();
+    const written = saveRetained.mock.calls.flatMap((c) => (c as unknown[])[2] as Array<{ physicalId: string }>);
+    expect(written.map((e) => e.physicalId)).toContain('AKIAJOURNALEXAMPLE');
+    expect(result.errorCount).toBe(0);
+  });
+
   it('another skip still drops the record (the control)', async () => {
     providerDelete.mockResolvedValue({ outcome: 'skipped', reason: 'some other reason' });
     const { result, deleteState } = run('Other', true);

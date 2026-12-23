@@ -257,8 +257,12 @@ things are outside its reach:
 
   A key a deploy or rollback leaves in AWS under a `Retain` policy is written
   to the stack's `retained.json` before its record goes, so no later step or
-  operation deletes it with its user or as another record. If that write
-  fails, the step fails and the record stays. A rollback orphan or a deploy
+  operation deletes it with its user or as another record; a replacement or
+  re-create writes it before it creates the successor. The operation itself
+  never deletes the key once it decides to keep it, even if that write fails;
+  the step then fails and the record (or journal entry) stays. A rollback
+  journal's failed CREATE of a key under `DeletionPolicy: Retain` keeps the
+  key from every delete of the next deploy. `--dry-run` writes nothing. A rollback orphan or a deploy
   that would drop an earlier kept key's orphan row writes the key there first,
   and saves no state over the row when it cannot; importing a stack's own
   orphan moves its record instead. A delete of an access key that another

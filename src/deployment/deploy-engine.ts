@@ -411,7 +411,9 @@ export class DeployEngine {
       false,
       () => deploy.call(this, stackName, template),
       bucketKeyRecords(this.stateBackend),
-      keptAccessKeyWriter(this.stateBackend, stackName, this.stackRegion)
+      this.options.dryRun
+        ? undefined
+        : keptAccessKeyWriter(this.stateBackend, stackName, this.stackRegion)
     );
   }
 

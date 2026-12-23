@@ -225,8 +225,9 @@ carried a suffix, its absence sends the next deploy to the stack's earlier
 [One stack name per account and region, internals](state-store-internals.md)
 has the full rules.
 
-A destroy that keeps an access key under `DeletionPolicy: Retain` writes it
-to `retained.json` before it deletes the stack's record, so a later delete of
+A destroy that keeps an access key under `DeletionPolicy: Retain`, as a
+rollback orphan in the state, or as a failed create in the rollback journal,
+writes it to `retained.json` before it deletes that record, so a later delete of
 its IAM user keeps the key. If that write fails, the destroy keeps the state,
 names the key and exits non-zero: run it again once the state bucket is
 writable. A deploy or rollback that keeps an access key writes it there too,

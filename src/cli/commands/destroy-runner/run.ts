@@ -42,6 +42,7 @@ import {
   recordStackAccessKeys,
   withStackAccessKeys,
 } from '../../../deployment/stack-access-keys.js';
+import { keptAccessKeyWriter } from '../../../deployment/retained-readoption.js';
 
 /**
  * A key delete takes a key the stack keeps for readers only on an explicit destroy
@@ -58,7 +59,8 @@ export function runDestroyForStack(
       recordStackAccessKeys(state);
       return destroyRegionScoped(stackName, state, ctx);
     },
-    bucketKeyRecords(ctx.stateBackend)
+    bucketKeyRecords(ctx.stateBackend),
+    keptAccessKeyWriter(ctx.stateBackend, stackName, state.region ?? ctx.baseRegion)
   );
 }
 
