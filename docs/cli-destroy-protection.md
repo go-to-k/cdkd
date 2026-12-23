@@ -178,7 +178,10 @@ cdkd changes nothing on the group, and the delete fails, in these cases:
 
 With `--remove-protection`, `cdkd destroy` and `cdkd state destroy` delete the
 group with `ForceDelete=true` instead, which terminates every instance,
-protected or not, and skips termination lifecycle hooks.
+protected or not, and skips termination lifecycle hooks. AWS refuses that while
+the group's `InstanceLifecyclePolicy` sets `TerminateHookAbandon` to `retain`.
+cdkd then sets the trigger to `terminate` and deletes again, and puts `retain`
+back if that delete fails.
 
 ### When the delete fails after the scale-in
 

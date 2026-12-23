@@ -4709,6 +4709,7 @@
     "--instance-groups",
     "--instance-id",
     "--instance-ids",
+    "--instance-lifecycle-policy",
     "--instance-name",
     "--instance-profile-name",
     "--instance-requirements",
