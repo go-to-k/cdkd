@@ -30,7 +30,6 @@ import { captureRemnantCompanions, sweepRemnantCompanions } from './remnant-comp
 import { unmeasuredProtectionPath } from '../unmeasured-protection.js';
 import { markUnnamedReplayCollides } from '../../deployment/retryable-errors/fresh-principal-provenance.js';
 import { markNonRetryable } from '../../deployment/retryable-errors/marks.js';
-import { isNameCollisionError } from '../../deployment/retryable-errors/name-collision.js';
 import {
   isSettlingDeleteRefusal,
   isUnsettledDeleteFailure,
@@ -323,14 +322,6 @@ export async function cleanupFailedCreateRemnant(
   const unconfirmed =
     'cdkd could not confirm removal of the failed CREATE remnant. ' +
     'Verify ownership and reconcile it in AWS before retrying.';
-  // Some handlers report a taken name under another code (AWS::SSM::ResourcePolicy:
-  // GeneralServiceException), so the identifier may be a resource that was there before.
-  if (isNameCollisionError(describeAwsFailure(error).detail)) {
-    return stopRetry(
-      'The resource may have existed before this deploy, so cdkd did not delete it. ' +
-        'Verify ownership and reconcile it in AWS before retrying.'
-    );
-  }
 
   const protection = unmeasuredProtectionPath(resourceType, properties);
   if (protection) {

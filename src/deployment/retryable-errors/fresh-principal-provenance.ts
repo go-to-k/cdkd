@@ -274,10 +274,10 @@ export function speaksOfPermission(error: unknown): boolean {
   ) {
     const link = current as Record<string, unknown>;
     const message = typeof link['message'] === 'string' ? link['message'] : '';
-    // cdkd opens a Cloud Control failure with "CREATE failed for <id>: ".
+    // cdkd opens a Cloud Control failure with "CREATE failed for <id>: " and may close it with a hint.
     const text =
       link['ccOperation'] !== undefined
-        ? message.slice(message.indexOf(': ') + 1)
+        ? message.slice(message.indexOf(': ') + 1).split(' [hint: ')[0]!
         : current instanceof Error && isAwsAuthoredFailure(current)
           ? message
           : '';

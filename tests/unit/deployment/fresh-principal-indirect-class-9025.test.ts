@@ -25,6 +25,7 @@ import {
 } from '../../../src/deployment/retryable-errors/fresh-principal-provenance.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { isNameCollisionErrorFrom } from '../../../src/deployment/retryable-errors/name-collision.js';
+import { handlerAuthFailureHint } from '../../../src/provisioning/cloud-control/caller-identity.js';
 import { unnamedReplayCollides } from '../../../src/provisioning/cloud-control/create-held-key.js';
 
 const NOW = 10_000_000;
@@ -179,6 +180,10 @@ describe("cdkd's own words are no evidence (#9025)", () => {
         ccErrorCode: 'InvalidRequest',
       });
     expect((await run([cc('batchSize must be at least 10')], indirect)).calls).toBe(1);
+    const forbidden = 'Refused (Service: Sqs, Status Code: 403, Request ID: r)';
+    const hint = handlerAuthFailureHint(forbidden);
+    expect(hint).toContain('credentials');
+    expect((await run([cc(forbidden + hint)], indirect)).calls).toBe(1);
     expect((await run([cc('the queue refused this role')], indirect)).calls).toBe(2);
   });
 });

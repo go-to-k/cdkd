@@ -371,18 +371,3 @@ describe('a failed CREATE that names no remnant (#9025)', () => {
     expect(await creates('AWS::EC2::VPC', { CidrBlock: '10.0.0.0/16' })).toBe(1);
   });
 });
-
-describe('a taken name reported under another code, with an identifier (#9025)', () => {
-  it.each(['GeneralServiceException', 'InternalFailure', undefined])('never deletes it (%s)', async (code) => {
-    const provider = new CloudControlProvider();
-    vi.spyOn(provider, 'sleep').mockResolvedValue();
-    const remove = vi.spyOn(provider, 'delete').mockResolvedValue(undefined);
-    const type = 'AWS::Logs::LogGroup';
-    const count = script('taken', code as string, 'FAILED', type, 'Log group taken already exists');
-    const error = await provider.create('Target', type, { LogGroupName: 'taken' }).catch((e: unknown) => e);
-    expect(count()).toBe(1);
-    expect(remove).not.toHaveBeenCalled();
-    expect(createdBeforeFailure(error, 'Target', type)).toBeUndefined();
-    expect((error as Error).message).toContain('cdkd did not delete it');
-  });
-});
