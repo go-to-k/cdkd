@@ -1292,6 +1292,7 @@
         "custom-resource-resolved-secret",
         "depends-on-flip",
         "destroy-nested-cross-region",
+        "diff-fail-on-destructive",
         "export-nested-stack",
         "generated-name-lifecycle",
         "import-migrate-cfn-drift",
@@ -1330,6 +1331,9 @@
           "literal"
         ],
         "destroy-nested-cross-region": [
+          "literal"
+        ],
+        "diff-fail-on-destructive": [
           "literal"
         ],
         "export-nested-stack": [
@@ -9081,6 +9085,7 @@
         "codebuild-webhook",
         "cross-stack-replace-consumer-rollback",
         "custom-resource-provider",
+        "diff-fail-on-destructive",
         "drift-cross-stack-writers",
         "drift-verbatim-readback",
         "export",
@@ -9122,6 +9127,9 @@
         ],
         "custom-resource-provider": [
           "l2"
+        ],
+        "diff-fail-on-destructive": [
+          "literal"
         ],
         "drift-cross-stack-writers": [
           "literal"
@@ -9234,6 +9242,7 @@
         "datasync-location-role",
         "deep-getatt-chains",
         "destroy-interrupt",
+        "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
         "diff-prefix-migration",
         "diff-superseded-old-copy",
@@ -9532,6 +9541,9 @@
           "l1"
         ],
         "destroy-interrupt": [
+          "l2"
+        ],
+        "diff-fail-on-destructive": [
           "l2"
         ],
         "diff-intrinsic-target-change": [
@@ -13932,6 +13944,7 @@
           "l2"
         ],
         "diff-fail-on-destructive": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -14773,6 +14786,7 @@
           "l2"
         ],
         "diff-fail-on-destructive": [
+          "l1",
           "l2",
           "literal"
         ],
