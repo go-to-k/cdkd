@@ -125,7 +125,7 @@ its SDK providers. Each has a one-hour timeout per resource.
 
 | Type | Updates in place | Delete |
 | --- | --- | --- |
-| `AWS::EMR::Cluster` | Termination protection, visibility, step concurrency, managed scaling, auto-termination, tags; in `Instances`: a core or task group's `InstanceCount` and `AutoScalingPolicy`, a core or task fleet's target capacities, `UnhealthyNodeReplacement` | Terminates the cluster and waits for `TERMINATED` |
+| `AWS::EMR::Cluster` | Termination protection, visibility, step concurrency, managed scaling, auto-termination, tags; in `Instances`: a core or task group's `InstanceCount` and `AutoScalingPolicy`, a core or task fleet's target capacities, `UnhealthyNodeReplacement`, `KeepJobFlowAliveWhenNoSteps` added or removed as `true` | Terminates the cluster and waits for `TERMINATED` |
 | `AWS::EMR::InstanceGroupConfig` | `InstanceCount`, `AutoScalingPolicy` | Removes the cdkd state record only |
 | `AWS::EMR::InstanceFleetConfig` | `TargetOnDemandCapacity`, `TargetSpotCapacity`, `ResizeSpecifications`, `InstanceTypeConfigs` | Removes the cdkd state record only |
 
@@ -148,9 +148,13 @@ waits until a cluster is `WAITING` or `RUNNING`, and until a group or fleet is
 `RUNNING`.
 
 A cluster that omits `Instances.KeepJobFlowAliveWhenNoSteps` stays alive after
-its last step, as under CloudFormation. Declare `false` to end it then. Adding
+its last step, as under CloudFormation. Declare `false` to end it then. A
+cluster an older cdkd created without the member still ends after its last step
+until you declare `true`. Adding
 or removing `true` updates in place; adding or removing `false` replaces the
-cluster.
+cluster. Adding `true` needs the `elasticmapreduce:SetKeepJobFlowAliveWhenNoSteps`
+permission. It is refused, naming the replacement command, when the cluster has
+already ended.
 
 Deleting an instance group or fleet does not remove it from AWS, because EMR
 releases a group or fleet only when its cluster terminates. cdkd removes the

@@ -38,6 +38,7 @@ import {
   MUTABLE_TOP_LEVEL_PROPS,
   LEFT_IN_PLACE_ON_REMOVAL,
   leftInPlaceWarning,
+  observedKeepAlive,
   keptVisibleToAllUsersWarning,
   toNumber,
   toBoolean,
@@ -54,6 +55,7 @@ import {
   EMPTY_INSTANCES_PLAN,
   FLEET_IN_PLACE_MEMBERS,
   planInstancesInPlace,
+  ENDING_STATES,
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
@@ -434,6 +436,44 @@ export async function update(
     fleets: keepNumeric(instancesPlan.fleets, FLEET_IN_PLACE_MEMBERS, true),
   };
 
+  // Undo an added `true` on a cluster an older cdkd left ending after its last step.
+  const restoreAutoTerminate =
+    nextInstances['KeepJobFlowAliveWhenNoSteps'] == null &&
+    toBoolean(prevInstances['KeepJobFlowAliveWhenNoSteps']) === true &&
+    observedKeepAlive(context) === false;
+
+  if (instancesPlan.keepAliveDeclared && !context?.replayingState) {
+    // EMR accepts the call on an ended cluster and changes nothing, so the deploy would report
+    // success with no cluster running.
+    let cluster: Cluster | undefined;
+    try {
+      cluster = await this.describeClusterOrUndefined(physicalId);
+    } catch (error) {
+      const cause = error instanceof Error ? error : undefined;
+      throw this.wrapCaughtError(
+        context?.maskSecrets,
+        error,
+        (text) =>
+          new ProvisioningError(
+            `Failed to update EMR Cluster ${logicalId}: ${text}`,
+            resourceType,
+            logicalId,
+            physicalId,
+            cause
+          )
+      );
+    }
+    const state = cluster?.Status?.State;
+    if (cluster === undefined || (state !== undefined && ENDING_STATES.has(state))) {
+      throw new ResourceUpdateNotSupportedError(
+        resourceType,
+        logicalId,
+        safeMsg`EMR cluster ${physicalId} has already ended, so Instances.KeepJobFlowAliveWhenNoSteps: true cannot keep it running. ` +
+          replaceRemedy()
+      );
+    }
+  }
+
   let instancesTargets = NO_INSTANCES_TARGETS;
   if (instancesPlan.groups.length > 0 || instancesPlan.fleets.length > 0) {
     try {
@@ -501,6 +541,7 @@ export async function update(
     !terminationProtectedChanged &&
     !instancesPlan.unhealthyNodeReplacement &&
     !instancesPlan.keepAliveDeclared &&
+    !restoreAutoTerminate &&
     instancesPlan.groups.length === 0 &&
     instancesPlan.fleets.length === 0 &&
     !visibleChanged &&
@@ -539,16 +580,17 @@ export async function update(
       );
     }
 
-    if (instancesPlan.keepAliveDeclared) {
-      // An older cdkd created a cluster without the member as auto-terminating.
+    const setKeepAlive = async (keep: boolean): Promise<void> => {
       throwIfDeadlineExpired();
       await this.getClient().send(
         new SetKeepJobFlowAliveWhenNoStepsCommand({
           JobFlowIds: [physicalId],
-          KeepJobFlowAliveWhenNoSteps: true,
+          KeepJobFlowAliveWhenNoSteps: keep,
         })
       );
-    }
+    };
+    // An older cdkd created a cluster without the member as auto-terminating.
+    if (instancesPlan.keepAliveDeclared) await setKeepAlive(true);
 
     await this.applyInstancesResizes(
       logicalId,
@@ -628,6 +670,9 @@ export async function update(
         properties['Tags']
       );
     }
+
+    // Last: an idle cluster starts terminating at once.
+    if (restoreAutoTerminate) await setKeepAlive(false);
 
     let cluster: Cluster | undefined;
     try {

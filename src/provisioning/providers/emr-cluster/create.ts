@@ -44,6 +44,7 @@ import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import {
   toNumber,
   toBoolean,
+  observedKeepAlive,
   toSdkMonitoringConfiguration,
   LIVE_CLUSTER_STATES,
   runJobFlowLatch,
@@ -169,7 +170,8 @@ export function createPreflight(
       SessionEnabled: toBoolean(properties['SessionEnabled']),
       Tags: tags?.map((t) => ({ Key: t.Key, Value: t.Value })),
       Instances: this.toJobFlowInstancesConfig(
-        properties['Instances'] as Record<string, unknown> | undefined
+        properties['Instances'] as Record<string, unknown> | undefined,
+        observedKeepAlive(context)
       ),
     };
   } catch (error) {
@@ -318,7 +320,8 @@ export async function create(
 
 export function toJobFlowInstancesConfig(
   this: EMRClusterProvider,
-  config: Record<string, unknown> | undefined
+  config: Record<string, unknown> | undefined,
+  omittedKeepAlive = true
 ): JobFlowInstancesConfig | undefined {
   if (!config) return undefined;
 
@@ -353,7 +356,9 @@ export function toJobFlowInstancesConfig(
     HadoopVersion: config['HadoopVersion'] as string | undefined,
     Placement: config['Placement'] as import('@aws-sdk/client-emr').PlacementType | undefined,
     // CloudFormation's default; RunJobFlow's own is false, which ends the cluster after its steps.
-    KeepJobFlowAliveWhenNoSteps: toBoolean(config['KeepJobFlowAliveWhenNoSteps']) ?? true,
+    KeepJobFlowAliveWhenNoSteps: toBoolean(
+      config['KeepJobFlowAliveWhenNoSteps'] ?? omittedKeepAlive
+    ),
     TerminationProtected: toBoolean(config['TerminationProtected']),
     UnhealthyNodeReplacement: toBoolean(config['UnhealthyNodeReplacement']),
     EmrManagedMasterSecurityGroup: config['EmrManagedMasterSecurityGroup'] as string | undefined,

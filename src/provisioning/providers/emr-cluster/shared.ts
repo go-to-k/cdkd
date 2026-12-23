@@ -23,6 +23,11 @@ export const TERMINAL_STATES: ReadonlySet<ClusterState> = new Set<ClusterState>(
   'TERMINATED_WITH_ERRORS',
 ]);
 
+export const ENDING_STATES: ReadonlySet<ClusterState> = new Set<ClusterState>([
+  'TERMINATING',
+  ...TERMINAL_STATES,
+]);
+
 export const MUTABLE_TOP_LEVEL_PROPS = new Set<string>([
   'Tags',
   'VisibleToAllUsers',
@@ -281,4 +286,20 @@ export function emrClusterProtectionSite(
       };
     },
   };
+}
+
+/** The reading the restored record holds, when a replay restores a template without the member. */
+export function observedKeepAlive(
+  context:
+    | {
+        replayingState?: boolean | undefined;
+        restoredObservedProperties?: Readonly<Record<string, unknown>> | undefined;
+      }
+    | undefined
+): boolean | undefined {
+  const observed = context?.replayingState
+    ? context.restoredObservedProperties?.['Instances']
+    : undefined;
+  const value = isPlainObject(observed) ? observed['KeepJobFlowAliveWhenNoSteps'] : undefined;
+  return typeof value === 'boolean' ? value : undefined;
 }

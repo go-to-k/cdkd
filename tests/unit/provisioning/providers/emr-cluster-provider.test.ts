@@ -608,6 +608,97 @@ describe('EMRClusterProvider update', () => {
       ]);
     });
 
+    // Measured: SetKeepJobFlowAliveWhenNoSteps succeeds on a TERMINATED cluster and changes nothing.
+    it.each(['TERMINATING', 'TERMINATED', 'TERMINATED_WITH_ERRORS'])(
+      'a newly declared true is refused, naming the replacement, once the cluster is %s',
+      async (state) => {
+        routeSend({
+          SetKeepJobFlowAliveWhenNoStepsCommand: {},
+          DescribeClusterCommand: clusterOf(state),
+        });
+        const err = await run(true, undefined).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(ResourceUpdateNotSupportedError);
+        expect((err as Error).message).toContain('has already ended');
+        expect((err as Error).message).toContain('--replace');
+        expect(callsOf(SetKeepJobFlowAliveWhenNoStepsCommand)).toEqual([]);
+      }
+    );
+
+    const replaying = (observed?: boolean) => ({
+      replayingState: true,
+      restoredObservedProperties: { Instances: { KeepJobFlowAliveWhenNoSteps: observed } },
+    });
+
+    it.each([
+      [false, [false]],
+      [true, []],
+      [undefined, []],
+    ])('a rollback of an added true, observed %s before, sends %j', async (observed, sent) => {
+      routeSend({
+        SetKeepJobFlowAliveWhenNoStepsCommand: {},
+        DescribeClusterCommand: clusterOf('RUNNING'),
+      });
+      const result = await newProvider().update(
+        'MyCluster',
+        CLUSTER_ID,
+        RESOURCE_TYPE,
+        withKeepAlive(),
+        withKeepAlive(true),
+        replaying(observed)
+      );
+      expect(result.wasReplaced).toBe(false);
+      expect(
+        callsOf(SetKeepJobFlowAliveWhenNoStepsCommand).map(
+          (c) => c.input['KeepJobFlowAliveWhenNoSteps']
+        )
+      ).toEqual(sent);
+    });
+
+    it('turns auto-termination back on after every other rollback call', async () => {
+      routeSend({
+        SetKeepJobFlowAliveWhenNoStepsCommand: {},
+        AddTagsCommand: {},
+        DescribeClusterCommand: clusterOf('RUNNING'),
+      });
+      await newProvider().update(
+        'MyCluster',
+        CLUSTER_ID,
+        RESOURCE_TYPE,
+        { ...withKeepAlive(), Tags: [{ Key: 'env', Value: 'old' }] },
+        withKeepAlive(true),
+        replaying(false)
+      );
+      const names = mockSend.mock.calls.map((c) => (c[0] as object).constructor.name);
+      expect(names.indexOf('SetKeepJobFlowAliveWhenNoStepsCommand')).toBeGreaterThan(
+        names.indexOf('AddTagsCommand')
+      );
+      expect(names).toContain('AddTagsCommand');
+    });
+
+    it.each([
+      [false, false],
+      [true, true],
+      [undefined, true],
+    ])('a rollback re-create, observed %s before, sends %s', async (observed, sent) => {
+      routeSend({
+        RunJobFlowCommand: { JobFlowId: CLUSTER_ID },
+        DescribeClusterCommand: clusterOf('RUNNING'),
+      });
+      await newProvider().create('MyCluster', RESOURCE_TYPE, withKeepAlive(), replaying(observed));
+      const instances = callsOf(RunJobFlowCommand)[0]!.input['Instances'] as Record<string, unknown>;
+      expect(instances['KeepJobFlowAliveWhenNoSteps']).toBe(sent);
+    });
+
+    it('a null member is created as omitted', async () => {
+      routeSend({
+        RunJobFlowCommand: { JobFlowId: CLUSTER_ID },
+        DescribeClusterCommand: clusterOf('WAITING'),
+      });
+      await newProvider().create('MyCluster', RESOURCE_TYPE, withKeepAlive(null));
+      const sent = callsOf(RunJobFlowCommand)[0]!.input['Instances'] as Record<string, unknown>;
+      expect(sent['KeepJobFlowAliveWhenNoSteps']).toBe(true);
+    });
+
     it('a removed true is a no-op', async () => {
       expect(await run(undefined, true)).toEqual({ physicalId: CLUSTER_ID, wasReplaced: false });
       expect(mockSend).not.toHaveBeenCalled();
