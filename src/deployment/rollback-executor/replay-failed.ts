@@ -1,3 +1,4 @@
+import { createMayReturnTokenHolder } from './orphan-identity.js';
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -296,6 +297,19 @@ export async function replayFailedOperationsUnbound(
             pending.add(op);
             break;
           }
+          if (ctx.foreignHolder === undefined && createMayReturnTokenHolder(op)) {
+            logger.warn(
+              safeMsg`  Rollback: Keeping created resource ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) ` +
+                safeMsg`\u2014 the template declares a ClientToken, so AWS may have returned ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}, which existed before this deploy. If this deploy created it and it is not in use, delete it by hand; the rollback journal keeps it.`
+            );
+            recordRollbackSkip(
+              skipScope,
+              op,
+              'The template declares a ClientToken, so AWS may have returned an existing resource, and the rollback did not delete it.'
+            );
+            pending.add(op);
+            break;
+          }
           // Must precede the final snapshot and `deleting` line: a kept resource is neither
           // snapshotted nor announced.
           const orphanDeleteChecked =
@@ -308,6 +322,12 @@ export async function replayFailedOperationsUnbound(
               ctx.foreignHolder!,
               ctx
             );
+            // The checks above can take a while; a stop asked for meanwhile must not start a delete.
+            if (options.isInterrupted?.()) {
+              result.interrupted = true;
+              pending.add(op);
+              break;
+            }
             if (verdict === 'gone') {
               logger.info(
                 safeMsg`  Rollback: partially-created ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) is already gone — nothing to delete`

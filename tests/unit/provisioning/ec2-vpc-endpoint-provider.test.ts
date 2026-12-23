@@ -523,6 +523,56 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
       expect(sent(DescribeVpcEndpointsCommand)).toHaveLength(2);
     });
 
+    describe('a failed create’s leftover (go-to-k/cdkd#8968)', () => {
+      const run = async (reads: unknown[], failedCreateOrphan = true): Promise<string[]> => {
+        const order: string[] = [];
+        mockSend.mockImplementation((cmd: unknown) => {
+          if (cmd instanceof DeleteVpcEndpointsCommand) {
+            order.push('delete');
+            return Promise.resolve({ Unsuccessful: [] });
+          }
+          order.push('read');
+          return order.includes('delete') ? Promise.reject(notFound()) : reads.shift();
+        });
+        await provider().delete('Endpoint', ID, TYPE, undefined, { failedCreateOrphan });
+        return order;
+      };
+      const pending = (PrivateDnsEnabled: boolean): Promise<unknown> =>
+        Promise.resolve(described({ State: 'pending', PrivateDnsEnabled }));
+
+      it('is deleted only once it left pending, so AWS releases its private DNS name', async () => {
+        const settled = Promise.resolve(described({ State: 'available', PrivateDnsEnabled: true }));
+        expect(await run([pending(true), pending(true), settled])).toEqual([
+          'read',
+          'read',
+          'read',
+          'delete',
+          'read',
+        ]);
+      });
+
+      it('is deleted at once without private DNS, or when it cannot be read', async () => {
+        expect(await run([pending(false)])).toEqual(['read', 'delete', 'read']);
+        expect(await run([Promise.reject(new Error('denied'))])).toEqual(['read', 'delete', 'read']);
+      });
+
+      it('is deleted anyway when it is still pending at the cap', async () => {
+        const p = provider();
+        p.endpointWait.pendingBeforeDeleteMs = 0;
+        mockSend.mockImplementation((cmd: unknown) =>
+          cmd instanceof DeleteVpcEndpointsCommand
+            ? Promise.resolve({ Unsuccessful: [] })
+            : Promise.reject(notFound())
+        );
+        await p.delete('Endpoint', ID, TYPE, undefined, { failedCreateOrphan: true });
+        expect(sent(DeleteVpcEndpointsCommand)).toHaveLength(1);
+      });
+
+      it('does not delay any other delete', async () => {
+        expect(await run([], false)).toEqual(['delete', 'read']);
+      });
+    });
+
     it('treats an Unsuccessful not-found item as already deleted, after the region check', async () => {
       mockSend.mockResolvedValueOnce({
         Unsuccessful: [
@@ -860,6 +910,53 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
       afterEach(() => {
         disarmInterruptWatchForTests();
         delete interruptWatchTestSeam.commandOwnsInterrupts;
+      });
+
+      it('sends no delete when Ctrl-C comes with a read that then fails', async () => {
+        mockSend.mockImplementation(() => {
+          process.emit('SIGINT');
+          return Promise.reject(new Error('reset'));
+        });
+        const error = await provider()
+          .delete('Endpoint', ID, TYPE, undefined, { failedCreateOrphan: true })
+          .catch((e: unknown) => e);
+        expect(isInterruptedWaitError(error)).toBe(true);
+        expect(sent(DeleteVpcEndpointsCommand)).toHaveLength(0);
+      });
+
+      it('sends no delete when Ctrl-C comes in the sleep that ends the wait', async () => {
+        mockSend.mockImplementation(() =>
+          Promise.resolve(described({ State: 'pending', PrivateDnsEnabled: true }))
+        );
+        const p = provider();
+        p.endpointWait.pendingBeforeDeleteMs = 20;
+        p.endpointWait.sleep = () => {
+          process.emit('SIGINT');
+          return new Promise((resolve) => setTimeout(resolve, 40));
+        };
+        const error = await p
+          .delete('Endpoint', ID, TYPE, undefined, { failedCreateOrphan: true })
+          .catch((e: unknown) => e);
+        expect(isInterruptedWaitError(error)).toBe(true);
+        expect(sent(DescribeVpcEndpointsCommand)).toHaveLength(1);
+        expect(sent(DeleteVpcEndpointsCommand)).toHaveLength(0);
+      });
+
+      it('sends no delete when Ctrl-C ends a leftover’s wait to leave pending', async () => {
+        mockSend.mockImplementation(() =>
+          Promise.resolve(described({ State: 'pending', PrivateDnsEnabled: true }))
+        );
+        const p = provider();
+        p.endpointWait.pendingBeforeDeleteMs = 1_000;
+        p.endpointWait.sleep = () => {
+          process.emit('SIGINT');
+          return Promise.resolve();
+        };
+        const error = await p
+          .delete('Endpoint', ID, TYPE, undefined, { failedCreateOrphan: true })
+          .catch((e: unknown) => e);
+        expect(isInterruptedWaitError(error)).toBe(true);
+        expect(sent(DeleteVpcEndpointsCommand)).toHaveLength(0);
       });
 
       it('stops the available wait on Ctrl-C, the endpoint marked as created', async () => {

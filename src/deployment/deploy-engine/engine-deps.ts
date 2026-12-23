@@ -296,6 +296,7 @@ export function rollbackDeps(this: DeployEngine): RollbackDeps {
     recordedImports: () => this.recordedImports,
     recordedOutputReads: () => this.recordedOutputReads,
     ccCreateSegments: () => this.replacementRun.ccCreateSegments,
+    clearedLeftovers: () => this.leftoverRun.cleared,
     resumedCreates: () => this.resumedCreates,
     resetResumedCreates: () => {
       this.resumedCreates = new Map();

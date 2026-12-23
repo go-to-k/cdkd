@@ -49,9 +49,11 @@ export async function appendRollbackJournalSegment(
   this: S3StateBackend,
   stackName: string,
   region: string,
-  segment: RollbackJournalSegment
+  segment: RollbackJournalSegment,
+  settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean
 ): Promise<void> {
   const existing = await this.loadRollbackJournal(stackName, region);
+  if (existing && settled) dropFailedOperations(existing, settled);
   const journal: RollbackJournal = existing ?? {
     journalVersion: ROLLBACK_JOURNAL_VERSION,
     stackName,
@@ -90,14 +92,10 @@ export async function setRollbackJournalFailedOperations(
   );
 }
 
-export async function dropRollbackJournalFailedOperations(
-  this: S3StateBackend,
-  stackName: string,
-  region: string,
+function dropFailedOperations(
+  journal: RollbackJournal,
   drop: (op: FailedOperation, segment: RollbackJournalSegment) => boolean
-): Promise<number> {
-  const journal = await this.loadRollbackJournal(stackName, region);
-  if (!journal) return 0;
+): number {
   let removed = 0;
   for (const segment of journal.segments) {
     if (!segment.failedOperations) continue;
@@ -106,6 +104,18 @@ export async function dropRollbackJournalFailedOperations(
     if (kept.length === 0) delete segment.failedOperations;
     else segment.failedOperations = kept;
   }
+  return removed;
+}
+
+export async function dropRollbackJournalFailedOperations(
+  this: S3StateBackend,
+  stackName: string,
+  region: string,
+  drop: (op: FailedOperation, segment: RollbackJournalSegment) => boolean
+): Promise<number> {
+  const journal = await this.loadRollbackJournal(stackName, region);
+  if (!journal) return 0;
+  const removed = dropFailedOperations(journal, drop);
   if (removed === 0) return 0;
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),

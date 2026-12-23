@@ -79,6 +79,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'cc-delete-settle/CdkdCcDeleteSettle.tla',
       'cc-update-settle/CdkdCcUpdateSettle.tla',
       'cognito-removals/CdkdCognitoRemovals.tla',
+      'create-over-leftover/CdkdCreateOverLeftover.tla',
       'create-settle/CdkdCreateSettle.tla',
       'dag/CdkdDag.tla',
       'datasync-secret-move/CdkdDataSyncSecretMove.tla',

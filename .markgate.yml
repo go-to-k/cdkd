@@ -427,6 +427,9 @@ gates:
       - "src/provisioning/providers/lambda-microvm-image-provider.ts"
       - "src/provisioning/providers/lambda-web-function-endpoint-provider.ts"
       - "src/provisioning/status-read-again.ts"
+      # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
+      - "src/deployment/deploy-engine/create-over-leftover.ts"
+      - "src/deployment/rollback-executor/journaled-orphans/success-rule.ts"
       # replica-scaling/CdkdReplicaScaling.tla (#8889).
       - "src/provisioning/providers/dynamodb-globaltable/scaling-leftovers.ts"
       - "src/provisioning/providers/ec2-vpc-endpoint-provider.ts"

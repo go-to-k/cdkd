@@ -1,3 +1,4 @@
+import { idHidesMintedId } from '../../physical-id-classes.js';
 import type { ResourceState } from '../../../types/state.js';
 import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
 import {
@@ -8,9 +9,14 @@ import {
   type FailedOpPlanItem,
 } from '../types.js';
 import { effectiveProvisionedBy, shownLogicalId } from '../messages.js';
-import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { RESOURCE_IDENTITY_TIMEOUT_MS } from '../orphan-identity.js';
+import {
+  mintedRecordDiffers,
+  recordHidesItsId,
+  recordHoldsId,
+  RESOURCE_IDENTITY_TIMEOUT_MS,
+  sameResourceId,
+} from '../orphan-identity.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
 import { deepEqual, isReplacementOp, isTypeChangeOp } from './classify.js';
 import { withMovedDependencyValues, type RevisionMoves } from '../revision-readers.js';
@@ -60,7 +66,7 @@ export function classifyFailedOp(
           current.physicalId === op.physicalId ||
           (current.resourceType === op.resourceType &&
             typeof current.physicalId === 'string' &&
-            samePhysicalId(op.resourceType, current.physicalId, op.physicalId))
+            sameResourceId(op.resourceType, current.physicalId, op.physicalId))
         ) {
           return 'skip-failed-noop';
         }
@@ -77,6 +83,9 @@ export function classifyFailedOp(
         op.attemptedProperties
       );
       if (orphanPolicy === 'Retain') return 'orphan-failed-create-retain';
+      if (Object.values(stateResources).some((r) => recordHidesItsId(r, op.resourceType))) {
+        return 'skip-failed-mismatch';
+      }
       if (orphanPolicy === 'Snapshot') return 'delete-failed-create-with-final-snapshot';
       return 'delete-failed-create';
     }
@@ -267,12 +276,7 @@ function stateHoldsPhysicalId(
   resourceType: string,
   physicalId: string
 ): boolean {
-  return Object.values(stateResources).some(
-    (r) =>
-      r?.resourceType === resourceType &&
-      typeof r.physicalId === 'string' &&
-      samePhysicalId(resourceType, r.physicalId, physicalId)
-  );
+  return Object.values(stateResources).some((r) => recordHoldsId(r, resourceType, physicalId));
 }
 
 /** A newer segment merely existing must not demote: a retry that collides on the name owns nothing. */
@@ -300,7 +304,7 @@ export function demoteSupersededOrphans(
           (o) =>
             o?.logicalId === op.logicalId ||
             (o?.state?.resourceType === op.resourceType &&
-              holdsSameId(op.resourceType, o.state?.physicalId, op.physicalId))
+              mayHoldSameId(op.resourceType, o.state?.physicalId, op.physicalId))
         );
       if (superseded) {
         op.physicalIdRecoveredFromError = false;
@@ -324,13 +328,14 @@ type SupersedeCandidate = {
 function mayOwn(o: SupersedeCandidate, orphan: FailedOperation, completed: boolean): boolean {
   if (o?.resourceType !== orphan.resourceType) return false;
   if (completed && o.changeType === 'CREATE') return true;
-  if (holdsSameId(orphan.resourceType, o.physicalId, orphan.physicalId)) return true;
-  return holdsSameId(orphan.resourceType, o.previousState?.physicalId, orphan.physicalId);
+  if (mayHoldSameId(orphan.resourceType, o.physicalId, orphan.physicalId)) return true;
+  return mayHoldSameId(orphan.resourceType, o.previousState?.physicalId, orphan.physicalId);
 }
 
-function holdsSameId(resourceType: string, held: unknown, orphanId: string | undefined): boolean {
+/** Only for a demotion: an id hiding which resource it names (a KMS alias) counts as the same. */
+function mayHoldSameId(resourceType: string, held: unknown, orphanId: string | undefined): boolean {
   if (typeof held !== 'string' || typeof orphanId !== 'string') return held === orphanId;
-  return samePhysicalId(resourceType, held, orphanId);
+  return idHidesMintedId(resourceType, held) || sameResourceId(resourceType, held, orphanId);
 }
 
 /**
@@ -410,7 +415,9 @@ export async function recheckMismatchedFailedCreate(
         resourceType: op.resourceType,
         provisionedBy: op.provisionedBy,
       });
-      if (typeof provider.isSameResource !== 'function') return 'unknown';
+      if (typeof provider.isSameResource !== 'function') {
+        return mintedRecordDiffers(op, record) ? 'different' : 'unknown';
+      }
       const same = provider.isSameResource.bind(provider);
       return await withGuardReadRetry(
         () =>
