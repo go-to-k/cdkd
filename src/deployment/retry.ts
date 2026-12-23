@@ -33,6 +33,7 @@ import {
   FRESH_PRINCIPAL_OPAQUE_WINDOW_MS,
   isOpaqueHandlerFailure,
   isFreshPrincipalRefusal,
+  isRequestShapeRefusal,
   mayHaveMadeUnnamed,
   speaksOfPermission,
 } from './retryable-errors/fresh-principal-provenance.js';
@@ -214,6 +215,7 @@ export async function withRetry<T>(
         // Opaque handler failures are excluded so they keep their own schedule.
         !isOpaqueHandlerFailure(error) &&
         isFreshPrincipalRefusal(error) &&
+        !isRequestShapeRefusal(error) &&
         (isFresh({ createdOnly: true }) ||
           (speaksOfPermission(error) && isFresh({ createdOnly: true, indirect: true })));
       const retryable = wordingRetryable || freshPrincipalRefused;

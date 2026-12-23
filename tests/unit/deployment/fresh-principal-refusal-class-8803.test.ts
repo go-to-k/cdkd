@@ -14,7 +14,7 @@
  *  2. Without that provenance (none, only an UPDATE of the principal, or a
  *     principal past the window) the retry is exactly what it was before.
  *  3. Never retried by provenance: an explicit deny / `ExternalId` refusal, a
- *     name collision, a failure that may have made a resource (a Cloud
+ *     name collision, a refusal of the request's own shape (#9056), a failure that may have made a resource (a Cloud
  *     Control CREATE with no remnant id and no refuse-first code, the
  *     created-before-failure and auxiliary marks), a Cloud Control DELETE,
  *     and any error that is no AWS client fault (cdkd's own refusal, a 5xx).
@@ -210,9 +210,35 @@ describe('fresh-principal refusal class (#8803): retried on provenance, whatever
     'User is not authorized to perform: iam:PassRole with an explicit deny in an identity-based policy',
     'Access denied: the trust policy requires an ExternalId',
     'Resource g already exists',
+    // The request's own shape (#9056).
+    "1 validation error detected: Value at 'environment.variables' failed to satisfy constraint: Map keys must satisfy constraint: [Member must satisfy regular expression pattern: [a-zA-Z]([a-zA-Z0-9_])+]",
+    "2 validation errors detected: Value '' at 'description' failed to satisfy constraint: Member must have length greater than or equal to 1; Value 'x' at 'mode' failed to satisfy constraint: Member must satisfy enum value set: [A, B]",
+    "1 validation error detected: Value null at 'roleArn' failed to satisfy constraint: Member must not be null",
   ])('3: provenance adds no retry to "%s"', async (message) => {
     const make = (): Error => sdk(message, 400);
     expect(await run(make, 3, 0)).toEqual(await run(make, 3, undefined));
+  });
+
+  it.each(['wrapped4xx', 'ccCreateRefused', 'ccUpdate'] as const)(
+    '3: a request-shape refusal in a %s failure ends on the first answer (#9056)',
+    async (shape) => {
+      const make = (): Error =>
+        SHAPES[shape].make(
+          "1 validation error detected: Value 'q' at 'name' failed to satisfy constraint: Member must have length greater than or equal to 2",
+          0
+        );
+      expect(await run(make, 3, 0)).toMatchObject({ ok: false, calls: 1 });
+    }
+  );
+
+  it.each([
+    "1 validation error detected: Value 'arn' at 'grantee' failed to satisfy constraint: 'Grantee not known yet'",
+    '1 validation error detected: the target cannot be used',
+    'Invalid request provided: Member must be in the account',
+  ])('1: a validation refusal that is not the request shape is still retried: "%s"', async (message) => {
+    const make = (): Error => sdk(message, 400);
+    expect(unmatched(make())).toBe(true);
+    expect(await run(make, 2, 0)).toMatchObject({ ok: true, calls: 3 });
   });
 
   it('4: a refusal that never clears ends within the IAM-propagation budget', async () => {
