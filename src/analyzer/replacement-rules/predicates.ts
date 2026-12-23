@@ -1,5 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
-import { isMaskLeaf } from '../../deployment/secret-redaction/recorded-secrecy.js';
+import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
+import {
+  isMaskLeaf,
+  mentionsDynamicReference,
+  mentionsMask,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { sameLambdaFunctionAddress } from '../../utils/lambda-function-name.js';
 import { coerceCfnBoolean } from '../../provisioning/config-shape.js';
 import type { ReplacementSiblings } from './types.js';
@@ -183,7 +188,8 @@ export function budgetNameChanged(oldValue: unknown, newValue: unknown): boolean
   const nameOf = (value: unknown): string | undefined => {
     if (value === null || typeof value !== 'object') return undefined;
     const name = (value as Record<string, unknown>)['BudgetName'];
-    return typeof name === 'string' ? name : undefined;
+    // The provider generates a name for an empty one.
+    return typeof name === 'string' && name !== '' ? name : undefined;
   };
   const oldName = nameOf(oldValue);
   const newName = nameOf(newValue);
@@ -201,19 +207,52 @@ export function iamRolePathChanged(oldValue: unknown, newValue: unknown): boolea
 }
 
 /**
- * Glue lowercases table names. Any doubt must answer false: a wrong true plans a DELETE of a table
- * nobody renamed.
+ * The recorded id is `<database>|<table>`, after `<catalog>|` on the Cloud Control route. Without
+ * the recorded database in front (an import may name another), only the last part is known.
  */
-export function glueTableNameChanged(oldValue: unknown, newValue: unknown): boolean {
-  const nameOf = (value: unknown): string | undefined => {
+function glueTableIsNamed(name: string, siblings: ReplacementSiblings | undefined): boolean {
+  const id = siblings?.physicalId?.toLowerCase() ?? '';
+  const database = siblings?.oldProperties['DatabaseName'];
+  if (typeof database === 'string') {
+    // Lower-casing can change the length (`İ`), so measure the folded prefix.
+    const prefix = `${database.toLowerCase()}|`;
+    if (id.startsWith(prefix)) return id.slice(prefix.length) === name;
+  }
+  return id.endsWith(`|${name}`);
+}
+
+/**
+ * Glue lowercases table names. CloudFormation also replaces the table when the name is added or
+ * removed. Any doubt must answer false: a wrong true plans a DELETE of a table nobody renamed.
+ */
+export function glueTableNameChanged(
+  oldValue: unknown,
+  newValue: unknown,
+  siblings?: ReplacementSiblings
+): boolean {
+  // `null`: no name declared. `undefined`: cannot tell.
+  const nameOf = (value: unknown, topLevel: unknown): string | null | undefined => {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
-    const name = (value as Record<string, unknown>)['Name'];
-    return typeof name === 'string' ? name : undefined;
+    // The whole block stays an intrinsic when any part of it cannot resolve yet.
+    if (isIntrinsicShaped(value)) return undefined;
+    // CloudFormation generates a name for an empty one too.
+    const name = [(value as Record<string, unknown>)['Name'], topLevel].find(
+      (n) => n !== undefined && n !== null && n !== ''
+    );
+    if (name === undefined) return null;
+    return typeof name === 'string' ? name.toLowerCase() : undefined;
   };
-  const oldName = nameOf(oldValue);
-  const newName = nameOf(newValue);
+  const oldName = nameOf(oldValue, siblings?.oldProperties['Name']);
+  const newName = nameOf(newValue, siblings?.newProperties['Name']);
   if (oldName === undefined || newName === undefined) return false;
-  return oldName.toLowerCase() !== newName.toLowerCase();
+  if (oldName === null && newName !== null) {
+    // A hidden name may be the current one. The provider refuses a real rename before any write.
+    if (mentionsMask(newName) || mentionsDynamicReference(newName)) return false;
+    return !glueTableIsNamed(newName, siblings);
+  }
+  // A removed name that cdkd would generate again: the table already has it.
+  if (newName === null && oldName !== null) return siblings?.generatedName?.() !== oldName;
+  return oldName !== newName;
 }
 
 export function natZoneAddressesAddedToAutomaticGateway(

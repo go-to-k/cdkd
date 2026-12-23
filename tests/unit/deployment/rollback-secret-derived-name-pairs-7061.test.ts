@@ -5,6 +5,7 @@
  * needle, which then masks every mention of the stack in the op's text.
  */
 import { describe, expect, it } from 'vite-plus/test';
+import { displayIdent } from '../../../src/utils/display-safe.js';
 import { secretDerivedNamePairs } from '../../../src/deployment/rollback-executor/names.js';
 
 const ROLE = 'AWS::IAM::Role';
@@ -32,5 +33,28 @@ describe('secretDerivedNamePairs (go-to-k/cdkd#7061)', () => {
       physicalIds: [],
     });
     expect(pairs).toEqual([]);
+  });
+
+  it.each([
+    ['AWS::Glue::Connection', 'ConnectionInput', 'Name'],
+    ['AWS::Glue::Database', 'DatabaseInput', 'Name'],
+    ['AWS::Glue::Table', 'TableInput', 'Name'],
+    ['AWS::Budgets::Budget', 'Budget', 'BudgetName'],
+  ])('pairs the nested name of %s with its physical id (#9017)', (resourceType, block, key) => {
+    const physicalId = 'cat|My-Secret-Name';
+    const pairsOf = (properties: Record<string, unknown>) =>
+      secretDerivedNamePairs({ resourceType, properties, logicalId: 'Thing', physicalIds: [physicalId] });
+    expect(pairsOf({ [block]: { [key]: 'My-Secret-Name' } })).toContainEqual([
+      'My-Secret-Name',
+      physicalId,
+    ]);
+    const spellings = secretDerivedNamePairs({
+      resourceType,
+      properties: { [block]: { [key]: 'demo"value' } },
+      logicalId: 'Thing',
+      physicalIds: ['demo"value'],
+    }).map(([, spelling]) => spelling);
+    expect(spellings).toEqual(expect.arrayContaining(['demo"value', displayIdent('demo"value')]));
+    for (const block_ of [{}, { [key]: '' }, 'x']) expect(pairsOf({ [block]: block_ })).toEqual([]);
   });
 });

@@ -97,16 +97,21 @@ describe('the hint table covers every stateful type the schema names', () => {
 
 describe('the hint table never decides a refusal, proof or deletion', () => {
   it('is imported by the two refusals alone', () => {
+    const hintTable = join(
+      repoRoot,
+      'src/deployment/deploy-engine/update-replace/declared-name.js'
+    );
     const importers: string[] = [];
     const walk = (dir: string): void => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const path = join(dir, entry.name);
         if (entry.isDirectory()) walk(path);
-        else if (
-          entry.name.endsWith('.ts') &&
-          /from '[^']*declared-name\.js'/.test(readFileSync(path, 'utf8'))
-        ) {
-          importers.push(relative(repoRoot, path));
+        else if (entry.name.endsWith('.ts')) {
+          // Resolved, because another module may share the file name.
+          const imports = readFileSync(path, 'utf8').matchAll(/from '([^']*declared-name\.js)'/g);
+          if ([...imports].some(([, from]) => join(dir, from!) === hintTable)) {
+            importers.push(relative(repoRoot, path));
+          }
         }
       }
     };

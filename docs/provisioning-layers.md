@@ -242,6 +242,7 @@ each layer gave before:
 | `AWS::Logs::LogGroup` | `/cdkd/<StackName>-<LogicalId>` | `<StackName>-<LogicalId>` |
 | `AWS::CodeBuild::Project` | `<LogicalId>` | `<StackName>-<LogicalId>` |
 | Auto Scaling group, DynamoDB global table, ECS task definition family, Lambda network connector, EventBridge pipe, EventBridge Scheduler schedule | `<StackName>-<LogicalId>` | Named by AWS |
+| Glue database and table | `<StackName>-<LogicalId>` in lower case | Named by AWS |
 | EC2 security group, CloudTrail trail, Glue job, crawler, connection and trigger, Firehose delivery stream | `<LogicalId>` | Named by AWS |
 
 An un-named `AWS::SSM::Parameter` is named `<StackName>-<LogicalId>[-<suffix>]`

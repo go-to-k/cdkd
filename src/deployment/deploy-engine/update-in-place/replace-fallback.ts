@@ -378,6 +378,8 @@ export async function replaceFallbackFor(
               physicalId: currentResource.physicalId,
               oldProperties: currentResource.properties,
               newProperties: resolvedProps,
+              oldLayer: currentResource.provisionedBy,
+              newLayer: replDecision.provisionedBy,
             }),
             snapshotPolicy:
               template?.Resources?.[logicalId]?.UpdateReplacePolicy ??
@@ -503,6 +505,8 @@ export async function replaceFallbackFor(
       physicalId: currentResource.physicalId,
       oldProperties: currentResource.properties,
       newProperties: resolvedProps,
+      oldLayer: currentResource.provisionedBy,
+      newLayer: replDecision.provisionedBy,
     })
   ) {
     engine.replacementRun.recreatedUnderSameId.add(logicalId);
@@ -517,6 +521,8 @@ export async function replaceFallbackFor(
         physicalId: currentResource.physicalId,
         oldProperties: currentResource.properties,
         newProperties: resolvedProps,
+        oldLayer: currentResource.provisionedBy,
+        newLayer: replDecision.provisionedBy,
       })
     ) {
       const idempotentNameOrigin = replacementNameOrigin(

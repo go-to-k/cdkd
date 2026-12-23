@@ -4,6 +4,7 @@ import {
   createOnlyChangeRequiresReplacement,
   createOnlyLookupFellBack,
 } from '../../../provisioning/create-only-properties.js';
+import { generatedNameInScope } from '../../../provisioning/resource-name.js';
 import { refusedPatchTouchedKeys } from '../../../provisioning/cloud-control/failed-update-marks.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../provisioning/write-only-snapshot.generated.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
@@ -131,6 +132,7 @@ let rules: ReplacementRulesRegistry | undefined;
 
 function inPlaceByRule(
   input: {
+    logicalId: string;
     resourceType: string;
     record: ResourceState;
     desiredProperties?: Record<string, unknown> | undefined;
@@ -142,6 +144,8 @@ function inPlaceByRule(
   const siblings = {
     oldProperties: input.record.properties,
     newProperties: input.desiredProperties,
+    physicalId: input.record.physicalId,
+    generatedName: () => generatedNameInScope(input.resourceType, input.logicalId),
   };
   return properties.every(
     (p) =>

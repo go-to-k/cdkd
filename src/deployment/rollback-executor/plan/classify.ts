@@ -160,6 +160,8 @@ export function isReplacementOp(op: CompletedOperation): boolean {
         physicalId: op.physicalId,
         oldProperties: op.previousState.properties,
         newProperties: op.properties,
+        oldLayer: op.previousState.provisionedBy,
+        newLayer: op.provisionedBy,
       }))
   );
 }
@@ -185,6 +187,8 @@ export function recordNamesOldCopy(op: CompletedOperation, current: ResourceStat
       physicalId: current.physicalId,
       oldProperties: op.previousState?.properties,
       newProperties: current.properties,
+      oldLayer: op.previousState?.provisionedBy,
+      newLayer: current.provisionedBy,
     })
   );
 }

@@ -26,7 +26,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 cd "$(dirname "$0")"
 # A caller's exported CDKD_TEST_REMOVAL would drop the removed properties from every earlier
 # synth.
-unset CDKD_TEST_REMOVAL
+unset CDKD_TEST_REMOVAL CDKD_TEST_DROP_TABLE_NAME
 
 STACK="GlueUpdateHardeningStack"
 REGION="${AWS_REGION:-us-east-1}"
@@ -229,6 +229,38 @@ if [ "${UNNAMED_WF_LIVE}" != "${UNNAMED_WORKFLOW_NAME}" ]; then
   exit 1
 fi
 echo "    OK: the unnamed workflow exists as ${UNNAMED_WORKFLOW_NAME} (issue #7366)"
+
+UNNAMED_DB_NAME=$(echo "${STATE}" | jq -r '.outputs.UnnamedDatabaseName // empty')
+UNNAMED_TABLE_NAME=$(echo "${STATE}" | jq -r '.outputs.UnnamedTableName // empty')
+case "${UNNAMED_DB_NAME} ${UNNAMED_TABLE_NAME}" in
+  "${LOWER}-unnameddatabase"?*" ${LOWER}-unnamedtable"?*) ;;
+  *)
+    echo "FAIL: issue #9017 — the unnamed database and table are '${UNNAMED_DB_NAME}' and '${UNNAMED_TABLE_NAME}', not names generated from ${LOWER}" >&2
+    exit 1
+    ;;
+esac
+unnamed_glue_descriptions() {
+  aws glue get-database --name "${UNNAMED_DB_NAME}" --region "${REGION}" --query 'Database.Description' --output text
+  aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${UNNAMED_TABLE_NAME}" --region "${REGION}" \
+    --query 'Table.Description' --output text
+}
+assert_unnamed_glue() { # usage: assert_unnamed_glue <phase> <state-json> <description>
+  local described recorded
+  described="$(unnamed_glue_descriptions)"
+  if [ "${described}" != "$3"$'\n'"$3" ]; then
+    echo "FAIL: $1: the unnamed database and table are described '${described}', expected '$3' for both (#9017)" >&2
+    exit 1
+  fi
+  recorded=$(echo "$2" | jq -r '[.resources.UnnamedDatabase.physicalId, .resources.UnnamedTable.physicalId,
+    (.resources.UnnamedDatabase.properties | has("DatabaseName") or (.DatabaseInput | has("Name")) | tostring),
+    (.resources.UnnamedTable.properties | has("Name") or (.TableInput | has("Name")) | tostring)] | join(" ")') || { echo "FAIL: $1: state is unreadable (#9017)" >&2; exit 1; }
+  if [ "${recorded}" != "${UNNAMED_DB_NAME} ${UNNAMED_DB_NAME}|${UNNAMED_TABLE_NAME} false false" ]; then
+    echo "FAIL: $1: state records the unnamed database and table as '${recorded}' (#9017)" >&2
+    exit 1
+  fi
+  echo "    OK: $1: unnamed database ${UNNAMED_DB_NAME} and table ${UNNAMED_TABLE_NAME} (issue #9017)"
+}
+assert_unnamed_glue 'create' "${STATE}" 'no name initial'
 
 JOB_JSON=$(aws glue get-job --job-name "${JOB_NAME}" --region "${REGION}" 2>/dev/null)
 if [ -z "${JOB_JSON}" ]; then
@@ -651,6 +683,7 @@ UPDATED_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet)"
 UPDATED_CREATION="$(check_ruleset "${UPDATED_STATE}" false)" || { echo "FAIL: updated Glue ruleset (#8310)" >&2; exit 1; }
 [ "${UPDATED_CREATION}" = "${CREATED_ON}" ] || { echo "FAIL: Glue ruleset replaced (#8310)" >&2; exit 1; }
 echo "    OK: removed ClientToken without replacing the Cloud Control ruleset (#8310)"
+assert_unnamed_glue 'update' "${UPDATED_STATE}" 'no name updated'
 NEW_TIMEOUT=$(aws glue get-job --job-name "${JOB_NAME}" --region "${REGION}" \
   --query 'Job.Timeout' --output text)
 if [ "${NEW_TIMEOUT}" != "90" ]; then
@@ -980,6 +1013,87 @@ fi
 assert_all_tag_sets "${UPDATED_TAGS}" 'removal' '{}'
 echo "    OK: removed Workflow / Trigger properties cleared in place, tags and actions kept, removed crawler properties kept and named (issue #1160)"
 
+echo "==> Phase 2h: TableInput.Name removed (issue #9017)"
+NAME_DROP_FROM="${LOWER}-name-drop"
+name_drop_deploy() { # usage: name_drop_deploy <empty|omit> [deploy flags...]
+  local how="$1"
+  shift
+  CDKD_TEST_UPDATE=true CDKD_TEST_RENAME=true CDKD_TEST_TOPLEVEL_NAME=true CDKD_TEST_REMOVAL=true \
+    CDKD_TEST_DROP_TABLE_NAME="${how}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@" 2>&1
+}
+name_drop_id() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet | jq -r '.resources.NameDropTable.physicalId // empty'
+}
+name_drop_recorded() { # the recorded TableInput.Name as JSON, or "omitted"
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet \
+    | jq -r '.resources.NameDropTable.properties.TableInput | if has("Name") then (.Name | tojson) else "omitted" end'
+}
+if NAME_DROP_OUT="$(name_drop_deploy empty)"; then
+  echo "FAIL: removing TableInput.Name replaced a stateful table without consent (issue #9017)" >&2
+  printf '%s\n' "${NAME_DROP_OUT}" >&2
+  exit 1
+fi
+if ! printf '%s' "${NAME_DROP_OUT}" | grep -F 'NameDropTable' | grep -F -- '--force-stateful-recreation' >/dev/null; then
+  echo "FAIL: removing TableInput.Name failed, but not on the stateful guard (issue #9017)" >&2
+  printf '%s\n' "${NAME_DROP_OUT}" >&2
+  exit 1
+fi
+NAME_DROP_LIVE=$(aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${NAME_DROP_FROM}" --region "${REGION}" \
+  --query 'Table.Name' --output text) || { echo "FAIL: the refused deploy lost table ${NAME_DROP_FROM} (issue #9017)" >&2; exit 1; }
+NAME_DROP_ID="$(name_drop_id)"
+if [ "${NAME_DROP_LIVE}" != "${NAME_DROP_FROM}" ] || [ "${NAME_DROP_ID}" != "${UNNAMED_DB_NAME}|${NAME_DROP_FROM}" ]; then
+  echo "FAIL: the refused deploy left table '${NAME_DROP_LIVE}' and record '${NAME_DROP_ID}' (issue #9017)" >&2
+  exit 1
+fi
+
+NAME_DROP_OUT="$(name_drop_deploy empty --force-stateful-recreation)" || {
+  printf '%s\n' "${NAME_DROP_OUT}"
+  echo "FAIL: the consented replacement of the table without a name failed (issue #9017)" >&2
+  exit 1
+}
+NAME_DROP_ID="$(name_drop_id)"
+NAME_DROP_TO="${NAME_DROP_ID#"${UNNAMED_DB_NAME}|"}"
+case "${NAME_DROP_ID}" in
+  "${UNNAMED_DB_NAME}|${LOWER}-namedroptable"?*) ;;
+  *)
+    echo "FAIL: the replacement is recorded as '${NAME_DROP_ID}', not under a generated name (issue #9017)" >&2
+    exit 1
+    ;;
+esac
+NAME_DROP_CREATED=$(aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${NAME_DROP_TO}" --region "${REGION}" \
+  --query 'Table.CreateTime' --output text) || { echo "FAIL: the generated table ${NAME_DROP_TO} is not live (issue #9017)" >&2; exit 1; }
+if [ -z "${NAME_DROP_CREATED}" ] || [ "${NAME_DROP_CREATED}" = "None" ]; then
+  echo "FAIL: the generated table ${NAME_DROP_TO} has no CreateTime (issue #9017)" >&2
+  exit 1
+fi
+NAME_DROP_RECORDED="$(name_drop_recorded)"
+if [ "${NAME_DROP_RECORDED}" != '""' ]; then
+  echo "FAIL: the record holds the table name ${NAME_DROP_RECORDED}, not the empty one it was sent (issue #9017)" >&2
+  exit 1
+fi
+assert_gone "table ${NAME_DROP_FROM} survived its replacement (issue #9017)" \
+  aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${NAME_DROP_FROM}" --region "${REGION}"
+
+# An empty name and an omitted one are the same: no replacement, so no consent is needed.
+NAME_DROP_OUT="$(name_drop_deploy omit)" || {
+  printf '%s\n' "${NAME_DROP_OUT}"
+  echo "FAIL: moving from an empty name to an omitted one failed (issue #9017)" >&2
+  exit 1
+}
+NAME_DROP_AFTER=$(aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${NAME_DROP_TO}" --region "${REGION}" \
+  --query 'Table.CreateTime' --output text) || { echo "FAIL: table ${NAME_DROP_TO} is gone after an omitted name (issue #9017)" >&2; exit 1; }
+if [ "${NAME_DROP_AFTER}" != "${NAME_DROP_CREATED}" ] || [ "$(name_drop_id)" != "${NAME_DROP_ID}" ]; then
+  echo "FAIL: an empty name moving to an omitted one replaced ${NAME_DROP_TO} (issue #9017)" >&2
+  exit 1
+fi
+# The two spellings compare equal, so the record keeps the empty one; the template shows the move.
+if [ "$(jq -r '.Resources.NameDropTable.Properties.TableInput | has("Name")' "cdk.out/${STACK}.template.json")" != "false" ]; then
+  echo "FAIL: the omit phase did not synthesize NameDropTable without a TableInput.Name (issue #9017)" >&2
+  exit 1
+fi
+echo "    OK: the removed name was refused, then replaced '${NAME_DROP_FROM}' with '${NAME_DROP_TO}' (issue #9017)"
+
 # Read the crawl RUNNING before destroy; stop restarting at the delete line. Parent and budget
 # checks end an orphaned driver.
 crawl_keepalive_driver() { # $1=destroy log  $2=delete line  $3=event log  $4=stop file  $5=pre-destroy RUNNING time (empty: none)  [$6=budget s]
@@ -1157,6 +1271,9 @@ for chk in \
   "get-database --name ${PERM_DB_NAME}" \
   "get-table --database-name ${PIPE_DB_NAME} --name ${PIPE_DB_TABLE_NAME}" \
   "get-database --name ${PIPE_DB_NAME}" \
+  "get-table --database-name ${UNNAMED_DB_NAME} --name ${UNNAMED_TABLE_NAME}" \
+  "get-table --database-name ${UNNAMED_DB_NAME} --name ${NAME_DROP_TO}" \
+  "get-database --name ${UNNAMED_DB_NAME}" \
   "get-table --database-name ${TABLE_DB_NAME} --name ${VIEW_TABLE_NAME}" \
   "get-table --database-name ${TABLE_DB_NAME} --name ${SCHEMA_TABLE_NAME}" \
   "get-data-quality-ruleset --name ${RULESET_NAME}" \
@@ -1194,4 +1311,4 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after des
 echo "    OK: state file is gone"
 
 echo ""
-echo "==> glue-update-hardening test passed (numeric coercion + MAP tags + DynamoDB scan tuning + Table SkewedInfo + Database TargetDatabase/CreateTableDefaultPermissions + TableInput.Name rename refusal + Database CatalogId move refusal + DatabaseInput template-path refusal + '|'-named Table deploy/Ref/update + Table in a '|'-named Database deploy/Ref/update + Workflow/Job/log group Tags update + Workflow/Trigger property removal + unnamed Workflow (#7366) + Crawler property keep-on-removal + view/schema-registry Table update (#7871) + running-Crawler destroy + clean destroy)"
+echo "==> glue-update-hardening test passed (numeric coercion + MAP tags + DynamoDB scan tuning + Table SkewedInfo + Database TargetDatabase/CreateTableDefaultPermissions + TableInput.Name rename refusal + Database CatalogId move refusal + DatabaseInput template-path refusal + '|'-named Table deploy/Ref/update + Table in a '|'-named Database deploy/Ref/update + Workflow/Job/log group Tags update + Workflow/Trigger property removal + unnamed Workflow (#7366) + removed TableInput.Name replacement (#9017) + Crawler property keep-on-removal + view/schema-registry Table update (#7871) + running-Crawler destroy + clean destroy)"

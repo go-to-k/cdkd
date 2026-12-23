@@ -92,6 +92,7 @@ export async function finishReverseReplacement(
     oldType,
     newType: op.resourceType,
     createLayer: createProvisionedBy,
+    oldLayer: current.provisionedBy ?? op.provisionedBy,
     oldProperties: prev.properties,
     newProperties: current.properties,
     physicalId: current.physicalId,

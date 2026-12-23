@@ -80,8 +80,12 @@ export async function createFirstThenDeleteOld(
       ? safeMsg`  ${logicalId}'s new name differs from the one the old resource holds — creating the new resource (the old one is retained)...`
       : safeMsg`  ${logicalId}'s new name differs from the one the old resource holds — creating the new resource before deleting the old one...`
   );
+  // One pass over old and new secrets: masking the new ones first would cut an old value.
   const maskName = maskRewrittenSentName(resourceType, input.createProps, logicalId, (text) =>
-    maskSecretsInText(text, secrets)
+    maskSecretsInText(
+      text,
+      unionOfSecretBags([secrets, printingSecretsFor(deps.secretsRun(), logicalId)])
+    )
   );
   let createResult: ResourceCreateResult;
   try {
@@ -161,13 +165,7 @@ export async function createFirstThenDeleteOld(
                 change: input.change,
                 oldPhysicalId: currentResource.physicalId,
                 oldResourceType: currentResource.resourceType,
-                mask: (text: string) =>
-                  maskName(
-                    maskSecretsInText(
-                      text,
-                      unionOfSecretBags([secrets, printingSecretsFor(deps.secretsRun(), logicalId)])
-                    )
-                  ),
+                mask: maskName,
               })
           ),
           'NAMED_REPLACEMENT_COLLISION',

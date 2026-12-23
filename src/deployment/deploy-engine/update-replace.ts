@@ -199,6 +199,7 @@ export async function updateByReplacement(
     oldType: oldResourceType,
     newType: resourceType,
     createLayer: replaceDecision.provisionedBy,
+    oldLayer: currentResource.provisionedBy,
     oldProperties: currentResource.properties,
     newProperties: resolvedProps,
     physicalId: currentResource.physicalId,
@@ -343,6 +344,7 @@ export async function updateByReplacement(
       newPhysicalId: createResult.physicalId,
       oldRecord: currentResource,
       resolvedProperties: resolvedProps,
+      newLayer: replaceDecision.provisionedBy,
     });
   }
 

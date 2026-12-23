@@ -1304,4 +1304,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure:
       'a trail with `IsMultiRegionTrail: true` alone; expect CREATE_FAILED "Multi-Region trail must include global service events"',
   },
+  {
+    id: 'glue-database-no-name-update',
+    file: 'src/provisioning/providers/glue/database.ts',
+    subject:
+      '`AWS::Glue::Database` without `DatabaseInput.Name`: any update, and removing a declared one (cdkd keeps the recorded name and applies the rest)',
+    kind: 'runtime',
+    measuredOn: '2026-12-23',
+    evidence: '#9017 (us-west-2)',
+    remeasure:
+      'a database with `DatabaseInput: { Description }` alone, then an UPDATE of the description; and a named one with an UPDATE removing the name; expect UPDATE_FAILED with `"databaseName" is null` for both',
+  },
 ];

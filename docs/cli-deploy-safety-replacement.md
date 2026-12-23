@@ -332,9 +332,9 @@ rename through that block follows CloudFormation:
 
 | Change | Plan | Flags needed |
 | --- | --- | --- |
-| `TableInput.Name` (`AWS::Glue::Table`) | Replacement | `--force-stateful-recreation` |
+| `TableInput.Name` changed, added or removed (`AWS::Glue::Table`) | Replacement | `--force-stateful-recreation` |
 | `ConnectionInput.Name` (`AWS::Glue::Connection`) | Replacement | None |
-| `DatabaseInput.Name` (`AWS::Glue::Database`) | Update, which the provider refuses | `--replace --force-stateful-recreation` |
+| `DatabaseInput.Name` changed, or added with another name (`AWS::Glue::Database`) | Update, which the provider refuses | `--replace --force-stateful-recreation` |
 
 A table rename needs the data-loss flag because a Glue table is stateful.
 
@@ -342,10 +342,22 @@ Renaming a database through `DatabaseInput.Name` fails in CloudFormation too.
 cdkd's provider refuses the update before any AWS call, because the update
 would leave state naming the old database.
 
+A database or table that declares no name gets one generated from the stack name
+and logical id, in lower case. An empty name counts as no name, as in
+CloudFormation. The database keeps that name on every update,
+and keeps its current name when you remove a declared one. CloudFormation
+creates such a database but fails every later update of it, and fails that
+removal.
+
 ### Edge cases
 
 - **A table name that differs only in letter case** is the same table, because
   Glue lowercases table names. It updates in place.
+- **Declaring in `TableInput.Name` the name a table already has**, on a table
+  whose recorded template declared none, updates it in place. CloudFormation tries to replace the table
+  and fails.
+- **Removing a `TableInput.Name` that equals the table's current generated
+  name** updates it in place: the table already has the name cdkd gives it.
 - **Another table holds the new name.** The replacement creates the renamed
   table first, so the create fails and nothing is deleted, with or without
   `--replace`. Pick a free name.
