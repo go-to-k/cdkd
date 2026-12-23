@@ -10,7 +10,6 @@ export const NEVER_READ_PROPERTIES: Readonly<Record<string, readonly string[]>> 
   'AWS::EFS::FileSystem': ['BypassPolicyLockoutSafetyCheck'],
   'AWS::Events::EventBus': ['EventSourceName'],
   'AWS::Glue::Trigger': ['StartOnCreation'],
-  'AWS::Lambda::Url': ['Qualifier'],
   'AWS::Route53::RecordSet': ['Comment', 'HostedZoneName'],
   'AWS::Route53::RecordSetGroup': ['Comment'],
   'AWS::S3Express::DirectoryBucket': ['LocationName'],

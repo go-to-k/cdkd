@@ -309,7 +309,8 @@ function withQualifierApart(
   if (typeof sent !== 'string' || typeof read !== 'string') return aws;
   if (typeof qualifier !== 'string' || qualifier === '' || holds(aws, 'Qualifier')) return aws;
   const suffix = `:${qualifier}`;
-  if (!read.endsWith(suffix)) return aws;
+  // `arn:aws:lambda:<region>:<account>:function:<name>`: a function may be named as the qualifier.
+  if (!read.endsWith(suffix) || read.split(':').length !== 8) return aws;
   const qualified = read === sent || read.endsWith(`:function:${sent}`);
   const target = qualified ? read : read.slice(0, -suffix.length);
   return { ...aws, TargetFunctionArn: target, Qualifier: qualifier };
@@ -686,7 +687,7 @@ function coversDeclared(sent: unknown, read: unknown): boolean {
     return (
       Array.isArray(read) &&
       sent.length === read.length &&
-      sent.every((item, i) => coversDeclared(item, read[i]))
+      (sameScalars(sent, read) || sent.every((item, i) => coversDeclared(item, read[i])))
     );
   }
   if (isPlainObject(sent)) {
@@ -696,6 +697,11 @@ function coversDeclared(sent: unknown, read: unknown): boolean {
     );
   }
   return sent === read || sameScalarText(sent, read);
+}
+
+/** AWS returns some lists in its own order; where order matters, the comparison still reports it. */
+function sameScalars(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return [...a, ...b].every((item) => typeof item !== 'object') && sameFilledValue(a, b);
 }
 
 function sameContent(a: unknown, b: unknown): boolean {

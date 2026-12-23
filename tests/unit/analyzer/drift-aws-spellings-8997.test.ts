@@ -334,6 +334,9 @@ describe('the qualifier of a function URL', () => {
       calculateResourceDrift(named, read(target), { resourceType: type, ownArns: [arn] });
     expect(nameOf(`${arn.replace(/fn$/, 'live')}:live`)).toEqual([]);
     expect(nameOf(`${arn}:live`)).toHaveLength(1);
+    // A URL on the function itself, not on its alias.
+    expect(nameOf(arn.replace(/fn$/, 'live')).map((d) => d.path)).toContain('Qualifier');
+    expect(drifted(type, sent, read(arn))).toBe(true);
     const same = { ...sent, TargetFunctionArn: arn.replace(/fn$/, 'live') };
     expect(drifted(type, same, read(`${same.TargetFunctionArn}:live`))).toBe(false);
     const both = { ...sent, TargetFunctionArn: `${arn}:live` };
@@ -404,6 +407,21 @@ describe('the order AWS returns', () => {
     const removed = { OptionConfigurations: (read('ON')['OptionConfigurations'] as Bag[]).slice(1) };
     const [change] = calculateResourceDrift(sent, removed, { resourceType: type });
     expect(JSON.stringify(change!.awsValue)).toContain('SERVER_AUDIT_LOGGING');
+  });
+
+  it('does not keep the added settings beside a sibling option in another order', () => {
+    const type = 'AWS::RDS::OptionGroup';
+    const own = [{ Name: 'SERVER_AUDIT_EVENTS', Value: 'CONNECT' }];
+    const groups = ['sg-aaaaaaaa', 'sg-bbbbbbbb'];
+    const bag = (settings: Bag[], members: string[]): Bag => ({
+      OptionConfigurations: [
+        { OptionName: 'MARIADB_AUDIT_PLUGIN', OptionSettings: settings },
+        { OptionName: 'MEMCACHED', VpcSecurityGroupMemberships: members },
+      ],
+    });
+    const filled = [{ Name: 'SERVER_AUDIT_LOGGING', Value: 'ON' }, ...own];
+    expect(drifted(type, bag(own, groups), bag(filled, groups.toReversed()))).toBe(false);
+    expect(drifted(type, bag(own, groups), bag(filled, ['sg-aaaaaaaa', 'sg-c']))).toBe(true);
   });
 
   it('does not decide whether the methods of a cache behavior are the default', () => {
