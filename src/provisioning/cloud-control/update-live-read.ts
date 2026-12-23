@@ -4,6 +4,7 @@
  */
 
 import { ProvisioningError } from '../../utils/error-handler.js';
+import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { IdLogSink } from './id-log.js';
@@ -13,6 +14,10 @@ import {
   CC_READ_MODEL_OFF_FEATURE_SETTINGS,
   measuredFeatureKeysNeedingModel,
 } from '../cc-read-model-omitted-enablers.js';
+import {
+  getTopLevelWriteOnlyProperties,
+  WriteOnlyLookupUnresolvedError,
+} from '../write-only-properties.js';
 import { readCcResourceModelOutcome, type CcModelReadOutcome } from './read.js';
 
 const refusedBeforeSendErrors = new WeakSet<object>();
@@ -160,6 +165,33 @@ export async function requireFeatureKeysModel(
       off(k)
         ? safeMsg`${logicalId}: ${k} sent without its removal: the read model could not be read, so the feature the template turned off may resume (for LoggingProperties, audit logging). Check the resource and the cloudformation:GetResource permission, then redeploy (go-to-k/cdkd#8814).`
         : safeMsg`${logicalId}: ${k} sent as the read model holds it: the read model could not be read, so the feature the template declares may stay off. Check the resource and the cloudformation:GetResource permission, then redeploy (go-to-k/cdkd#8814).`
+    );
+  }
+}
+
+/**
+ * Refuse even under replayingState: a patch built without write-only names loses those values or
+ * gets handler defaults.
+ */
+export async function writeOnlyPropertiesOrRefuse(
+  resourceType: string,
+  logicalId: string,
+  physicalId: string
+): Promise<ReadonlySet<string>> {
+  try {
+    return await getTopLevelWriteOnlyProperties(resourceType);
+  } catch (error) {
+    if (!(error instanceof WriteOnlyLookupUnresolvedError)) throw error;
+    throw markNonRetryable(
+      new ProvisioningError(
+        `Refusing to update ${logicalId} (${resourceType}): ${error.message}. An update ` +
+          `without them would drop their values, or apply the type's defaults there. ` +
+          `Grant cloudformation:DescribeType, or re-run once its throttling subsides.`,
+        resourceType,
+        logicalId,
+        physicalId,
+        error
+      )
     );
   }
 }

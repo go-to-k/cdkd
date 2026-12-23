@@ -1,5 +1,8 @@
 import { appendSettingsUpdater } from './shared-data-lake-settings.js';
-import { CLASSIC_ELB_STICKINESS_SENT_PATH } from './elb-classic-held-before.js';
+import {
+  CLASSIC_ELB_STICKINESS_SENT_PATH,
+  classicElbRecordedPolicySides,
+} from './elb-classic-held-before.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { UpdateResourceCommand } from '@aws-sdk/client-cloudcontrol';
 import { isDeepStrictEqual } from 'node:util';
@@ -58,10 +61,8 @@ import { maskDeep, maskerOrIdentity } from '../masked-retry-logger.js';
 import {
   getTopLevelKeysHoldingUnreadableCreateOnly,
   getSettledWriteOnlyPropertyPaths,
-  getTopLevelWriteOnlyProperties,
   getWriteOnlyKeysKeptWhenOmitted,
   isWriteOnlyKeyRefusedOnUpdate,
-  WriteOnlyLookupUnresolvedError,
 } from '../write-only-properties.js';
 import {
   getReadOnlyPropertyPaths,
@@ -109,6 +110,7 @@ import {
   requireFeatureKeysModel,
   requireModelBeforeSend,
   updateLiveModelOf,
+  writeOnlyPropertiesOrRefuse,
 } from './update-live-read.js';
 import { withInstanceDeleteOnTerminationOps } from './ec2-instance-block-devices.js';
 import { keysCarryingNoWriteOnlyValue, writeOnlyKeysSent } from './nested-write-only-keys.js';
@@ -962,43 +964,4 @@ export async function applyUpdateInIdLogScope(
       throw wrapped instanceof Error ? markNonRetryable(wrapped) : wrapped; // Non-retryable: a retry would target the old identifier.
     }
   }
-}
-
-/**
- * Refuse even under replayingState: a patch built without write-only names loses those values or
- * gets handler defaults.
- */
-async function writeOnlyPropertiesOrRefuse(
-  resourceType: string,
-  logicalId: string,
-  physicalId: string
-): Promise<ReadonlySet<string>> {
-  try {
-    return await getTopLevelWriteOnlyProperties(resourceType);
-  } catch (error) {
-    if (!(error instanceof WriteOnlyLookupUnresolvedError)) throw error;
-    throw markNonRetryable(
-      new ProvisioningError(
-        `Refusing to update ${logicalId} (${resourceType}): ${error.message}. An update ` +
-          `without them would drop their values, or apply the type's defaults there. ` +
-          `Grant cloudformation:DescribeType, or re-run once its throttling subsides.`,
-        resourceType,
-        logicalId,
-        physicalId,
-        error
-      )
-    );
-  }
-}
-
-/** Set when the previous `Policies` is AWS's read-back: the template-sourced sides naming what cdkd sent. */
-function classicElbRecordedPolicySides(
-  context: UpdateContext | undefined
-): Record<string, unknown>[] | undefined {
-  if (context?.unsettledProperties?.has('Policies') === true) {
-    return [context.unsettledRecordedValues, context.unsettledForwardValues]
-      .filter((side) => side !== undefined)
-      .map((side) => ({ ...side }));
-  }
-  return context?.desiredFromAwsReadback === true ? [] : undefined;
 }
