@@ -36,6 +36,8 @@ export class EcsServiceCrashLoopStack extends cdk.Stack {
         vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
         minHealthyPercent: 100,
         maxHealthyPercent: 200,
+        // Without a breaker ECS itself completes the rollout of a container that exits at start.
+        circuitBreaker: id === 'Exiting' ? { rollback: false } : undefined,
       });
     };
     addService('Exiting', { command: ['sh', '-c', broken ? 'exit 3' : 'sleep 3600'] });

@@ -347,13 +347,14 @@ describe('ECS Service wait semantics (go-to-k/cdkd#5571)', () => {
         await expect(create()).rejects.toThrow('ECS never completed its rollout');
       });
 
-      it('keeps polling while a second deployment is there', async () => {
+      it.each([
+        ['a second deployment', { services: [{ deployments: [{ status: 'PRIMARY' }, {}] }] }],
+        ['no deployment', { services: [{ deployments: [] }] }],
+        ['no service', { services: [] }],
+        ['only a failure', { failures: [{ reason: 'MISSING' }] }],
+      ])('keeps polling on an answer with %s', async (_, answer) => {
         let read = 0;
-        mockSend.mockImplementation(async () =>
-          read++ < 3
-            ? { services: [{ deployments: [{ status: 'PRIMARY' }, { status: 'ACTIVE' }] }] }
-            : rollout('COMPLETED')
-        );
+        mockSend.mockImplementation(async () => (read++ < 3 ? answer : rollout('COMPLETED')));
         await create();
         expect(read).toBe(4);
       });

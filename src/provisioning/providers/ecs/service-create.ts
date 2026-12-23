@@ -542,11 +542,14 @@ export async function settleService(
       if (settledDeployment !== undefined && rolloutState === 'FAILED') {
         throw wrapBreakerFailedError(settledDeployment);
       }
-      const unsettled = settled?.services?.length === 0 || (deployments?.length ?? 0) > 1;
+      const unsettled =
+        (settled?.failures?.length ?? 0) > 0 ||
+        settled?.services?.length === 0 ||
+        (deployments !== undefined && deployments.length !== 1);
       if (!unsettled && (rolloutState === undefined || rolloutState === 'COMPLETED')) break;
       // The waiter compares task counts only, so tasks that keep exiting or failing health checks
       // can pass it. Only COMPLETED proves the rollout.
-      if (Date.now() >= graceEnds && rolloutBakes(service)) {
+      if (Date.now() >= Math.min(graceEnds, rolloutEnds) && rolloutBakes(service)) {
         log.warn(
           `ECS service ${logicalId} is steady but its rollout is still baking (${rolloutState ?? 'IN_PROGRESS'}); continuing without its verdict`
         );

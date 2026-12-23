@@ -445,8 +445,11 @@ the wait ends as soon as ECS gives a verdict. The breaker marks a failing
 deployment `FAILED`, and with `Rollback: true` it returns the service to its
 last completed deployment. Either way the deploy fails with a message naming
 the circuit breaker. Without a breaker, a service that never stabilizes, or
-whose tasks keep exiting or failing their health checks, fails at the wait
-limit.
+whose tasks keep failing their health checks, fails at the wait limit.
+
+Add a circuit breaker to catch a container that exits as soon as it starts.
+Without one, ECS counts the moment the task ran and marks the rollout
+`COMPLETED`, so the deploy succeeds, as it does through CloudFormation.
 
 A service can need longer than 600 seconds because of a large task count, a
 slow image pull or a long health-check grace period. Raise the limit for that
@@ -459,7 +462,8 @@ cdkd deploy MyStack --resource-timeout AWS::ECS::Service=20m
 ECS also holds a healthy rollout in progress while it bakes: with deployment
 alarms, a `BakeTimeInMinutes`, or a blue/green, linear or canary strategy. For
 such a service cdkd stops two minutes after it is stable, warns that ECS has
-given no verdict yet, and continues.
+given no verdict yet, and continues. A rollout that fails later does not fail
+the deploy.
 
 [`--resource-timeout`](cli-deploy-tuning.md#per-resource-timeout) can only
 raise this limit. It never lowers it.
