@@ -62,6 +62,8 @@ const QUEUE = 'AWS::SQS::Queue';
 const PARAM = 'AWS::SSM::Parameter';
 const SUB = 'AWS::SNS::Subscription';
 const TOPIC_ARN = 'arn:aws:sns:us-east-1:123456789012:t';
+const DOMAINS = ['AWS::OpenSearchService::Domain', 'AWS::Elasticsearch::Domain'];
+const DOMAIN_ARN = 'arn:aws:es:us-east-1:123456789012:domain/d';
 const arnOf = (name: unknown): string => `arn:aws:sqs:us-east-1:123456789012:${String(name)}`;
 
 type Props = Record<string, unknown>;
@@ -87,11 +89,13 @@ interface Case {
 function attributesOf(type: string, props: Props): Record<string, unknown> {
   if (type === QUEUE) return { Arn: arnOf(props['QueueName']), QueueName: props['QueueName'] };
   if (type === PARAM) return { Value: props['Value'], Type: props['Type'] };
+  if (DOMAINS.includes(type)) return { Arn: DOMAIN_ARN };
   return {};
 }
 function physicalIdOf(type: string, props: Props, tag: string): string {
   if (type === QUEUE) return `https://sqs.us-east-1.amazonaws.com/123456789012/${String(props['QueueName'])}`;
   if (type === PARAM) return String(props['Name']);
+  if (DOMAINS.includes(type)) return `domain-${tag}`;
   if (type === 'AWS::Lambda::Function') return String(props['FunctionName']);
   return `${TOPIC_ARN}:${tag}`;
 }
@@ -257,6 +261,25 @@ const inPlaceQueue = (extra: Partial<Case>): Case => ({
   published: arnOf('q1'),
   levels: [['Q']],
   ...extra,
+});
+/** An encrypted domain that now reads its flag from a parameter recorded as `false`. */
+const domain = (type: string, settled: string): Case => ({
+  resources: {
+    P: {
+      type: PARAM,
+      old: { Name: '/p', Type: 'String', Value: 'false', Description: 'a' },
+      next: { Name: '/p', Type: 'String', Value: settled, Description: 'b' },
+    },
+    D: {
+      type,
+      old: { EncryptionAtRestOptions: { Enabled: true } },
+      next: { EncryptionAtRestOptions: { Enabled: VALUE } },
+    },
+  },
+  exportValue: { 'Fn::GetAtt': ['D', 'Arn'] },
+  published: DOMAIN_ARN,
+  levels: [['P'], ['D']],
+  options: { forceStatefulRecreation: true },
 });
 /** SNS cannot change the policy and its scope together, so the provider replaces. */
 const subscription = (scope: unknown): Case => ({
@@ -627,5 +650,43 @@ describe('providers that replace inside update()', () => {
 
   it.each(replacing.filter(([file]) => !exempt.has(file)))('%s awaits beforeReplace', (_f, text) => {
     expect(text).toMatch(/await (context\?\.)?beforeReplace\?\.\(\)/);
+  });
+});
+
+describe.each(DOMAINS)('a possible encryption switch-off of an exported %s (#8964)', (type) => {
+  it('deploys when the flag settles on, as without a consumer', async () => {
+    const run = await deploy(domain(type, 'true'));
+    expect(run.thrown).toBeUndefined();
+    expect(run.calls).toEqual(['update P']);
+  });
+
+  it('refuses before the domain is touched when the flag settles off', async () => {
+    const run = await deploy(domain(type, 'false'));
+    refusedNaming(run.thrown);
+    expect(run.calls).toEqual(['update P', 'update P']);
+  });
+
+  // Judged later, the refusal would come after a new domain was created, and with `--replace` on a
+  // named domain possibly after the old one was deleted.
+  it('refuses at the plan for an exported resource that is named after the domain', async () => {
+    const base = domain(type, 'false');
+    const run = await deploy({
+      ...base,
+      resources: {
+        ...base.resources,
+        Q: { type: QUEUE, old: { QueueName: 'domain-old' }, next: { QueueName: { Ref: 'D' } } },
+      },
+      exportValue: { 'Fn::GetAtt': ['Q', 'Arn'] },
+      published: arnOf('domain-old'),
+      levels: [['P'], ['D'], ['Q']],
+    });
+    refusedNaming(run.thrown);
+    expect(run.calls).toEqual([]);
+  });
+
+  it('replaces the domain when the flag settles off and no stack imports the export', async () => {
+    const run = await deploy({ ...domain(type, 'false'), imported: false });
+    expect(run.thrown).toBeUndefined();
+    expect(run.calls.filter((call) => call.endsWith(' D')).sort()).toEqual(['create D', 'delete D']);
   });
 });

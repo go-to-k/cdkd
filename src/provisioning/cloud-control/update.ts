@@ -95,6 +95,7 @@ import { classicElbPoliciesHeld, confirmedUpdate } from './late-apply-settle.js'
 import { CLASSIC_ELB_RESOURCE_TYPE } from './elb-classic-policy-detach.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
+import { resendWhileSecretNameHeld, withDataSyncSecretMove } from './datasync-secret-move.js';
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
 import { dropUnsentReadds } from '../cc-kept-removal-revert.js';
 import { restoreCognitoVerification, withCognitoRemovals } from '../cc-cognito-removals.js';
@@ -545,6 +546,14 @@ export async function applyUpdateInIdLogScope(
     // Write removal defaults before the gap check: a nested removal needs them even with no
     // read-only gap.
     patch = withMeasuredRemovedObjects(patch, cleanPreviousProperties, resourceType, context);
+    patch = await withDataSyncSecretMove(
+      resourceType,
+      patch,
+      cleanProperties,
+      (purpose) => live.readRequired(purpose),
+      site,
+      context
+    );
     if (writesTopLevelObject(patch)) {
       const [createOnlyPaths, readOnlyPaths] = await Promise.all([
         getCreateOnlyPropertyPaths(resourceType),
@@ -719,8 +728,18 @@ export async function applyUpdateInIdLogScope(
               if (!preSendTaken) [preSendTaken, preSendLive] = [true, live.peek?.()];
               updateSent = true;
               live.invalidate();
-              sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(ops));
-              return submit(ops);
+              const submitRecorded = (patch: readonly JsonPatchOp[]) => {
+                sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(patch));
+                return submit(patch);
+              };
+              return resendWhileSecretNameHeld(resourceType, ops, submitRecorded, {
+                owner: idLog,
+                logicalId,
+                sleep: (ms) => this.sleep(ms),
+                info: (message) => idLog.info(message),
+                warn: (message) => idLog.warn(message),
+                declaresKmsKey: cleanProperties['CmkSecretConfig'] !== undefined,
+              });
             },
           }),
           ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog)),
