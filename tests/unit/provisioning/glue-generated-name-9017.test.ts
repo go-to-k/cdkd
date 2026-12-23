@@ -119,3 +119,28 @@ describe('update addresses the recorded name', () => {
     expect(inputs('UpdateDatabaseCommand')).toEqual([]);
   });
 });
+
+describe('import of a template without a name', () => {
+  const imported = (type: string, properties: Bag, knownPhysicalId?: string) =>
+    new GlueProvider().import({
+      logicalId: 'MyThing',
+      resourceType: type,
+      stackName: 'MyStack',
+      region: 'us-east-1',
+      properties,
+      ...(knownPhysicalId !== undefined && { knownPhysicalId }),
+    });
+
+  it('keeps the id it is given', async () => {
+    expect(await imported(DB, { DatabaseInput: {} }, 'db-abc')).toMatchObject({ physicalId: 'db-abc' });
+    expect(
+      await imported(TABLE, { DatabaseName: 'db', TableInput: {} }, 'x-abc')
+    ).toMatchObject({ physicalId: 'db|x-abc' });
+  });
+
+  it('never looks one up by a name cdkd would generate', async () => {
+    expect(await imported(DB, { DatabaseInput: {} })).toBeNull();
+    expect(await imported(TABLE, { DatabaseName: 'db', TableInput: {} })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+});

@@ -239,14 +239,16 @@ case "${UNNAMED_DB_NAME} ${UNNAMED_TABLE_NAME}" in
     exit 1
     ;;
 esac
+unnamed_glue_descriptions() {
+  aws glue get-database --name "${UNNAMED_DB_NAME}" --region "${REGION}" --query 'Database.Description' --output text
+  aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${UNNAMED_TABLE_NAME}" --region "${REGION}" \
+    --query 'Table.Description' --output text
+}
 assert_unnamed_glue() { # usage: assert_unnamed_glue <phase> <state-json> <description>
-  local db_desc table_desc recorded
-  db_desc=$(aws glue get-database --name "${UNNAMED_DB_NAME}" --region "${REGION}" \
-    --query 'Database.Description' --output text) || { echo "FAIL: $1: get-database ${UNNAMED_DB_NAME} failed (#9017)" >&2; exit 1; }
-  table_desc=$(aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${UNNAMED_TABLE_NAME}" --region "${REGION}" \
-    --query 'Table.Description' --output text) || { echo "FAIL: $1: get-table ${UNNAMED_TABLE_NAME} failed (#9017)" >&2; exit 1; }
-  if [ "${db_desc}" != "$3" ] || [ "${table_desc}" != "$3" ]; then
-    echo "FAIL: $1: the unnamed database and table are described '${db_desc}' and '${table_desc}', expected '$3' (#9017)" >&2
+  local described recorded
+  described="$(unnamed_glue_descriptions)"
+  if [ "${described}" != "$3"$'\n'"$3" ]; then
+    echo "FAIL: $1: the unnamed database and table are described '${described}', expected '$3' for both (#9017)" >&2
     exit 1
   fi
   recorded=$(echo "$2" | jq -r '[.resources.UnnamedDatabase.physicalId, .resources.UnnamedTable.physicalId,
