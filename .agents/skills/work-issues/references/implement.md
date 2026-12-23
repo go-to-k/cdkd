@@ -236,17 +236,18 @@ reply (#6512).
   reviewer it dispatches — the lane copies the ban verbatim into each reviewer
   prompt; run it yourself, serially, and start ANY vitest of yours only while
   no lane's is running** — concurrent suites trip the 600s watchdog (#6871).
-  Over 20 files never runs locally; rx takes only the full suite before a push,
+  rx takes only the full suite before a push,
   once per SHA (#8176), and once it refuses, push and read the PR's CI (`gh pr checks <N> --watch`). **ONE rx per lane at a
   time**: stop the previous sha's run before starting the next; never pass
   `--allow-local` (#7006). **Stop a hung test by its process GROUP**, then check
   `ps -eo pid,ppid,command | grep vitest` for PPID-1 workers in the lane's
   tree.
   Each runs `vp test run <its own suite>` in gotchas.md's guarded form: quote
-  that EMPTY-or-UNSPLIT bullet VERBATIM into the prompt, and have the lane
-  quote it into each reviewer's prompt (#7683 run). `--changed` misses fences that READ files
-  (#7538): run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations}.test.ts`
-  locally before the first rx (#8568); the rest are rx's and CI's. Before
+  that EMPTY-or-UNSPLIT bullet VERBATIM into the prompt and
+  each reviewer's (#7683). `--changed` misses fences that READ files
+  (#7538): run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061}.test.ts`
+  and `tests/unit/deployment/deadline-loop-population.test.ts`
+  before the first rx (#8568). Before
   EVERY push the lane runs `vp run gen:all-matrices` plus
   `vp run integ-ledger-normalize`, committing until `git status --porcelain`
   is empty, then `gates-and-pr.md` §6's `:check` one-liner — fix rounds and
