@@ -725,13 +725,14 @@ if [[ "${REFUSE_OUT}" != *"${CONSUMER}"* ]]; then
   printf '%s\n' "${REFUSE_OUT}" >&2
   fail "Phase 7b: the output never names ${CONSUMER} — the capture is empty or the run never reached it"
 fi
-for needle in "Cannot resolve" "must deploy in ONE run"; do
+for needle in "Cannot create or update a resource that reads a value another stack's state holds only as ***" \
+  "deploy both stacks together"; do
   if [[ "${REFUSE_OUT}" != *"${needle}"* ]]; then
     printf '%s\n' "${REFUSE_OUT}" >&2
     fail "Phase 7b: the refusal does not say '${needle}' — the deploy failed for another reason, or the wording drifted"
   fi
 done
-REFUSE_LINE="$(printf '%s\n' "${REFUSE_OUT}" | grep -F "Cannot resolve Fn::ImportValue '${NOECHO_PARAM_EXPORT_NAME}'" | grep -F " for ImportedParamValue" || true)"
+REFUSE_LINE="$(printf '%s\n' "${REFUSE_OUT}" | grep -F " reads Fn::ImportValue '${NOECHO_PARAM_EXPORT_NAME}'" | grep -F -- "- ImportedParamValue" || true)"
 if [ -z "${REFUSE_LINE}" ]; then
   printf '%s\n' "${REFUSE_OUT}" >&2
   fail "Phase 7b: no refusal line names Fn::ImportValue '${NOECHO_PARAM_EXPORT_NAME}' for ImportedParamValue — another resource was refused, or the wording drifted"

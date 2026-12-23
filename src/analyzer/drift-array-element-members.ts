@@ -1,5 +1,6 @@
 import { READ_ONLY_ELEMENT_PATHS } from '../provisioning/read-only-element-paths.generated.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
+import { sameFilledValue } from './drift-filled-value.js';
 import { sameScalarText } from './drift-scalar-text.js';
 import { stripZoneIdSiblings } from './drift-zone-id-siblings.js';
 import { canonicalizeListenerRuleConditions } from './drift-listener-rule-condition-echo.js';
@@ -56,6 +57,26 @@ const BACKUP_RULE_DEFAULTS: Readonly<Record<string, unknown>> = {
 
 const CONTAINERS = ['ContainerDefinitions', '*'] as const;
 
+const BEHAVIORS = ['DistributionConfig', 'CacheBehaviors', '*'] as const;
+const ORIGINS = ['DistributionConfig', 'Origins', '*'] as const;
+const BATCH_TASKS = ['EcsProperties', 'TaskProperties', '*'] as const;
+const PIPELINE_ACTIONS = ['Stages', '*', 'Actions', '*'] as const;
+const PIPELINE_TRIGGERS = ['Triggers', '*', 'GitConfiguration'] as const;
+const DISTRIBUTIONS = ['Distributions', '*'] as const;
+const LIGHTSAIL_DISKS = ['Hardware', 'Disks', '*'] as const;
+const LIGHTSAIL_PORTS = ['Networking', 'Ports', '*'] as const;
+const HLS_MANIFESTS = ['HlsPackage', 'HlsManifests', '*'] as const;
+
+function filled(
+  container: readonly string[],
+  members: Readonly<Record<string, unknown>>
+): FilledElementDefault[] {
+  return Object.entries(members).map(([member, value]) => ({
+    path: [...container, member],
+    values: [value],
+  }));
+}
+
 function isSingleTargetForwardExpansion(value: unknown, action: Record<string, unknown>): boolean {
   const target = action['TargetGroupArn'];
   if (action['Type'] !== 'forward' || typeof target !== 'string' || target === '') return false;
@@ -72,6 +93,35 @@ function isSingleTargetForwardExpansion(value: unknown, action: Record<string, u
     definedKeyCount(stickiness) === 1 &&
     sameJsonOrScalarText(stickiness['Enabled'], false)
   );
+}
+
+const OPEN_PORT: Readonly<Record<string, unknown>> = {
+  AccessFrom: 'Anywhere (0.0.0.0/0 and ::/0)',
+  CidrListAliases: [],
+  Cidrs: ['0.0.0.0/0'],
+  Ipv6Cidrs: ['::/0'],
+};
+const RESTRICTED_PORT: Readonly<Record<string, unknown>> = {
+  AccessFrom: 'Custom',
+  CidrListAliases: [],
+  Cidrs: [],
+  Ipv6Cidrs: [],
+};
+
+/** Lightsail opens a port to everyone only when the template names no source for it. */
+function filledPortSource(
+  member: string,
+  port: Record<string, unknown>,
+  declared: unknown
+): unknown {
+  const matches = valuesAt(declared, LIGHTSAIL_PORTS).filter(
+    (item): item is Record<string, unknown> =>
+      isPlainObject(item) &&
+      ['FromPort', 'ToPort', 'Protocol'].every((key) => sameJsonOrScalarText(item[key], port[key]))
+  );
+  if (matches.length !== 1 || matches[0]![member] !== undefined) return undefined;
+  const open = Object.keys(OPEN_PORT).every((key) => matches[0]![key] === undefined);
+  return (open ? OPEN_PORT : RESTRICTED_PORT)[member];
 }
 
 /**
@@ -114,6 +164,182 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       },
     },
   ],
+  'AWS::Batch::JobDefinition': [
+    ...filled(BATCH_TASKS, { PlatformVersion: 'LATEST', Volumes: [] }),
+    ...filled([...BATCH_TASKS, 'Containers', '*'], {
+      MountPoints: [],
+      DependsOn: [],
+      Secrets: [],
+      Command: [],
+      Environment: [],
+      Ulimits: [],
+    }),
+  ],
+  'AWS::CloudFront::Distribution': [
+    ...filled(BEHAVIORS, {
+      TrustedSigners: { Enabled: false, Quantity: 0 },
+      TrustedKeyGroups: { Enabled: false, Quantity: 0 },
+      AllowedMethods: ['GET', 'HEAD'],
+      CachedMethods: ['GET', 'HEAD'],
+      SmoothStreaming: false,
+      Compress: false,
+      LambdaFunctionAssociations: { Quantity: 0 },
+      FunctionAssociations: { Quantity: 0 },
+      FieldLevelEncryptionId: '',
+      GrpcConfig: { Enabled: false },
+    }),
+    ...filled(['DistributionConfig', 'CustomErrorResponses', '*'], { ErrorCachingMinTTL: 300 }),
+    ...filled(['DistributionConfig', 'OriginGroups', 'Items', '*'], {
+      SelectionCriteria: 'default',
+    }),
+    ...filled(ORIGINS, {
+      OriginPath: '',
+      ConnectionAttempts: 3,
+      ConnectionTimeout: 10,
+      OriginShield: { Enabled: false },
+      OriginAccessControlId: '',
+      OriginCustomHeaders: { Quantity: 0 },
+    }),
+    ...filled([...ORIGINS, 'CustomOriginConfig'], {
+      HTTPPort: 80,
+      HTTPSPort: 443,
+      OriginReadTimeout: 30,
+      OriginKeepaliveTimeout: 5,
+      OriginSSLProtocols: ['TLSv1', 'TLSv1.1', 'TLSv1.2'],
+    }),
+    ...filled([...ORIGINS, 'S3OriginConfig'], { OriginReadTimeout: 30, OriginAccessIdentity: '' }),
+  ],
+  'AWS::CloudWatch::MetricStream': filled(['IncludeFilters', '*'], { MetricNames: [] }),
+  'AWS::CodePipeline::CustomActionType': filled(['ConfigurationProperties', '*'], {
+    Queryable: false,
+  }),
+  'AWS::CodePipeline::Pipeline': [
+    ...filled(['Stages', '*'], { Blockers: [] }),
+    ...filled(PIPELINE_ACTIONS, {
+      InputArtifacts: [],
+      OutputArtifacts: [],
+      OutputVariables: [],
+      Commands: [],
+      Configuration: {},
+      RunOrder: 1,
+    }),
+    ...filled([...PIPELINE_ACTIONS, 'OutputArtifacts', '*'], { Files: [] }),
+    ...filled(PIPELINE_TRIGGERS, { PullRequest: [] }),
+    ...filled([...PIPELINE_TRIGGERS, 'Push', '*', 'Branches'], { Excludes: [] }),
+  ],
+  'AWS::Cognito::IdentityPool': filled(['CognitoIdentityProviders', '*'], {
+    ServerSideTokenCheck: false,
+  }),
+  'AWS::DLM::LifecyclePolicy': filled(
+    ['PolicyDetails', 'Schedules', '*', 'CrossRegionCopyRules', '*'],
+    { CopyTags: true }
+  ),
+  'AWS::EMR::InstanceFleetConfig': filled(['InstanceTypeConfigs', '*'], {
+    BidPriceAsPercentageOfOnDemandPrice: 100,
+    EbsConfiguration: {
+      EbsBlockDeviceConfigs: [
+        { VolumeSpecification: { VolumeType: 'gp2', SizeInGB: 32 }, VolumesPerInstance: 2 },
+      ],
+    },
+  }),
+  'AWS::ElasticLoadBalancing::LoadBalancer': [
+    ...filled(['Listeners', '*'], { PolicyNames: [] }),
+    {
+      path: ['Listeners', '*', 'InstanceProtocol'],
+      derived: (value, listener) =>
+        typeof listener['Protocol'] === 'string' && value === listener['Protocol'].toUpperCase(),
+    },
+  ],
+  'AWS::Glue::Crawler': filled(['Targets', 'S3Targets', '*'], { Exclusions: [] }),
+  'AWS::Glue::Database': filled(['DatabaseInput', 'CreateTableDefaultPermissions', '*'], {
+    __type: 'PrincipalPermissions',
+  }),
+  'AWS::GuardDuty::Detector': filled(['Features', '*'], {
+    AdditionalConfiguration: [{ Status: 'ENABLED', Name: 'RDS_DATA_RISK' }],
+  }),
+  'AWS::ImageBuilder::DistributionConfiguration': [
+    ...filled(DISTRIBUTIONS, { FastLaunchConfigurations: [], LaunchTemplateConfigurations: [] }),
+    ...filled([...DISTRIBUTIONS, 'AmiDistributionConfiguration'], {
+      AmiTags: {},
+      TargetAccountIds: [],
+    }),
+  ],
+  'AWS::ImageBuilder::ImageRecipe': filled(['Components', '*'], { Parameters: [] }),
+  'AWS::Lightsail::Instance': [
+    ...filled(LIGHTSAIL_DISKS, { AttachmentState: 'attached', IsSystemDisk: false }),
+    {
+      path: [...LIGHTSAIL_DISKS, 'AttachedTo'],
+      derived: (value, _disk, declared) =>
+        isPlainObject(declared) && value !== undefined && value === declared['InstanceName'],
+    },
+    ...filled(LIGHTSAIL_PORTS, {
+      AccessDirection: 'inbound',
+      AccessType: 'public',
+      CommonName: '',
+    }),
+    ...Object.keys(OPEN_PORT).map((member) => ({
+      path: [...LIGHTSAIL_PORTS, member],
+      derived: (value: unknown, port: Record<string, unknown>, declared: unknown) =>
+        sameFilledValue(value, filledPortSource(member, port, declared)),
+    })),
+  ],
+  'AWS::Bedrock::Flow': filled(['Definition', 'Nodes', '*'], { Inputs: [], Outputs: [] }),
+  'AWS::Wisdom::AIGuardrail': filled(['TopicPolicyConfig', 'TopicsConfig', '*'], { Examples: [] }),
+  'AWS::MediaPackageV2::OriginEndpoint': [
+    ...filled(['DashManifests', '*'], {
+      ManifestWindowSeconds: 60,
+      Compactness: 'STANDARD',
+      AudioTimelinePattern: 'NONE',
+      UriPathType: 'LEAF',
+      SegmentTemplateFormat: 'NUMBER_WITH_TIMELINE',
+      BaseUrls: [],
+      BandwidthReportingMode: 'AVERAGE',
+      PeriodTriggers: ['AVAILS', 'DRM_KEY_ROTATION', 'SOURCE_CHANGES', 'SOURCE_DISRUPTIONS'],
+      SuggestedPresentationDelaySeconds: 10,
+      MinBufferTimeSeconds: 5,
+      Profiles: [],
+      MinUpdatePeriodSeconds: 2,
+    }),
+    ...filled(['HlsManifests', '*'], {
+      ManifestWindowSeconds: 60,
+      UriPathType: 'LEAF',
+      UrlEncodeChildManifest: false,
+    }),
+  ],
+  'AWS::CustomerProfiles::SegmentDefinition': [
+    ...filled(['SegmentGroups', 'Groups', '*'], { SourceType: 'ALL', SourceSegments: [] }),
+    ...filled(['SegmentGroups', 'Groups', '*', 'Dimensions', '*'], { CalculatedAttributes: {} }),
+    ...filled(['SegmentGroups', 'Groups', '*', 'Dimensions', '*', 'ProfileAttributes'], {
+      Attributes: {},
+    }),
+  ],
+  'AWS::Connect::RoutingProfile': filled(['MediaConcurrencies', '*'], {
+    CrossChannelBehavior: { BehaviorType: 'ROUTE_CURRENT_CHANNEL_ONLY' },
+  }),
+  'AWS::NetworkFirewall::Firewall': filled(['VpcEndpoint', 'SubnetMappings', '*'], {
+    IPAddressType: 'IPV4',
+  }),
+  'AWS::MediaPackage::PackagingConfiguration': filled(HLS_MANIFESTS, {
+    AdMarkers: 'NONE',
+    ManifestName: 'index',
+    ProgramDateTimeIntervalSeconds: 0,
+    RepeatExtXKey: false,
+    IncludeIframeOnlyStream: false,
+  }),
+  'AWS::RDS::DBProxy': filled(['Auth', '*'], {
+    ClientPasswordAuthType: 'MYSQL_CACHING_SHA2_PASSWORD',
+  }),
+  'AWS::RDS::OptionGroup': filled(['OptionConfigurations', '*'], {
+    VpcSecurityGroupMemberships: [],
+    DBSecurityGroupMemberships: [],
+  }),
+  'AWS::ServiceCatalog::CloudFormationProduct': filled(['ProvisioningArtifactParameters', '*'], {
+    Type: 'CLOUD_FORMATION_TEMPLATE',
+  }),
+  'AWS::WAFv2::RuleGroup': filled(['Rules', '*'], { RuleLabels: [] }),
+  'AWS::WAFv2::WebACL': filled(['Rules', '*', 'Statement', 'RateBasedStatement'], {
+    EvaluationWindowSec: 300,
+  }),
   'AWS::ElasticLoadBalancingV2::Listener': elbv2ActionFilledDefaults('DefaultActions'),
   'AWS::ElasticLoadBalancingV2::ListenerRule': elbv2ActionFilledDefaults('Actions'),
 };
@@ -224,7 +450,7 @@ function definedKeyCount(value: Record<string, unknown>): number {
 }
 
 function sameJsonOrScalarText(a: unknown, b: unknown): boolean {
-  return sameScalarText(a, b) || JSON.stringify(a) === JSON.stringify(b);
+  return sameScalarText(a, b) || sameFilledValue(a, b);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

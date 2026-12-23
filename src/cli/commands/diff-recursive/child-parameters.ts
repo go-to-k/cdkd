@@ -1,6 +1,6 @@
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import type { CloudFormationTemplate, TemplateResource } from '../../../types/resource.js';
-import type { ResourceState, StackState } from '../../../types/state.js';
+import type { ResourceChange, ResourceState, StackState } from '../../../types/state.js';
 import {
   AWS_NO_VALUE,
   IntrinsicFunctionResolver,
@@ -17,6 +17,7 @@ import {
   secretNamePrintingBags,
   stateSecretNameNeedles,
 } from '../../../deployment/secret-name-needles.js';
+import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { StaleAttributeHealer } from '../../../deployment/stale-attribute-heal.js';
@@ -55,6 +56,38 @@ export function noEchoFedChildParameters(
   return fed;
 }
 
+export function childParametersReading(
+  parentStackRow: TemplateResource,
+  reads: (value: unknown) => boolean
+): Set<string> {
+  const rawParams = parentStackRow.Properties?.['Parameters'];
+  if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) return new Set();
+  return new Set(
+    Object.entries(rawParams as Record<string, unknown>)
+      .filter(([, value]) => reads(value))
+      .map(([name]) => name)
+  );
+}
+
+/** Compared by the parent's own diff, whose values are masked: a masked side counts as changed. */
+export function changedChildParameters(change: ResourceChange | undefined): Set<string> {
+  const changed = new Set<string>();
+  for (const { path, oldValue, newValue } of change?.propertyChanges ?? []) {
+    if (path !== 'Parameters') continue;
+    const before = (oldValue ?? {}) as Record<string, unknown>;
+    const after = (newValue ?? {}) as Record<string, unknown>;
+    for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      if (
+        holdsMaskLeaf(after[name]) ||
+        JSON.stringify(before[name]) !== JSON.stringify(after[name])
+      ) {
+        changed.add(name);
+      }
+    }
+  }
+  return changed;
+}
+
 /** List values are joined on `,`; must stay in sync with NestedStackProvider.extractParameters. */
 export async function resolveChildStackParameters(
   parentStackRow: TemplateResource,
@@ -77,7 +110,8 @@ export async function resolveChildStackParameters(
     inherited: SecretTokensByParameter | undefined;
     child: Map<string, ReadonlySet<string>>;
   },
-  crossStackPreview?: CrossStackPreview
+  crossStackPreview?: CrossStackPreview,
+  movedKeys?: Set<string>
 ): Promise<Record<string, unknown>> {
   const rawParams = parentStackRow.Properties?.['Parameters'];
   if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) {
@@ -143,6 +177,7 @@ export async function resolveChildStackParameters(
       }
     } catch {
       unresolvedKeys?.add(name);
+      movedKeys?.add(name);
     }
   }
   return resolved;

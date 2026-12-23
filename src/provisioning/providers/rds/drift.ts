@@ -12,7 +12,7 @@ import {
   retentionPeriodValue,
 } from './cluster-members.js';
 import { type ClusterRestore, readClusterRestore, unusedRestoreKeys } from './cluster-restore.js';
-import { withDeclaredReplicationKey } from './replication-kms-key.js';
+import { withDeclaredMasterSecretKey, withDeclaredReplicationKey } from './replication-kms-key.js';
 import { coerceCfnBoolean } from '../../config-shape.js';
 
 export function getDriftUnorderedPaths(this: RDSProvider, resourceType: string): string[] {
@@ -196,6 +196,7 @@ export async function canonicalizeDriftPair(
 ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
   if (resourceType === 'AWS::RDS::DBCluster' || resourceType === 'AWS::RDS::DBInstance') {
     baseline = withDeclaredManagedPassword(baseline, properties);
+    aws = await withDeclaredMasterSecretKey.call(this, baseline, aws);
   }
   if (resourceType === 'AWS::RDS::DBCluster') return clusterDriftPair.call(this, baseline, aws);
   if (resourceType === 'AWS::RDS::DBInstance') {

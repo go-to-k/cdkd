@@ -1,15 +1,23 @@
 import * as cdk from 'aws-cdk-lib';
+import * as appsync from 'aws-cdk-lib/aws-appsync';
 import * as backup from 'aws-cdk-lib/aws-backup';
 import * as batch from 'aws-cdk-lib/aws-batch';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
+import * as elb from 'aws-cdk-lib/aws-elasticloadbalancing';
 import * as codebuild from 'aws-cdk-lib/aws-codebuild';
+import * as codecommit from 'aws-cdk-lib/aws-codecommit';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
+import * as elasticache from 'aws-cdk-lib/aws-elasticache';
+import * as glue from 'aws-cdk-lib/aws-glue';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as logs from 'aws-cdk-lib/aws-logs';
+import * as rds from 'aws-cdk-lib/aws-rds';
+import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as scheduler from 'aws-cdk-lib/aws-scheduler';
 import * as ses from 'aws-cdk-lib/aws-ses';
@@ -17,9 +25,11 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
+import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import type { Construct } from 'constructs';
 
 const NAME = 'CdkdDriftNoSnapshotSpellings';
+const ZONE = 'cdkd-drift-no-snapshot.example.internal';
 
 /** Every value here is one AWS returns in another spelling, order or with members filled in. */
 export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
@@ -39,6 +49,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     const role = new iam.Role(this, 'Role', {
       assumedBy: new iam.CompositePrincipal(
         new iam.ServicePrincipal('codebuild.amazonaws.com'),
+        new iam.ServicePrincipal('glue.amazonaws.com'),
         new iam.ServicePrincipal('lambda.amazonaws.com'),
         new iam.ServicePrincipal('scheduler.amazonaws.com')
       ),
@@ -61,7 +72,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       generateSecretString: { passwordLength: 32, requireEachIncludedType: true },
     });
 
-    new s3.CfnBucket(this, 'Bucket', {
+    const bucket = new s3.CfnBucket(this, 'Bucket', {
       bucketEncryption: {
         serverSideEncryptionConfiguration: [
           { serverSideEncryptionByDefault: { sseAlgorithm: 'aws:kms', kmsMasterKeyId: key.keyArn } },
@@ -76,6 +87,8 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     this.addCompute(role);
     this.addCognito();
     this.addPolicies();
+    this.addData(role, bucket);
+    this.addApi();
   }
 
   private addCompute(role: iam.Role): void {
@@ -163,6 +176,25 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       targetGroupAttributes: [{ key: 'deregistration_delay.timeout_seconds', value: '5' }],
     });
 
+    const zone = new route53.CfnHostedZone(this, 'Zone', {
+      name: ZONE,
+      vpcs: [{ vpcId: vpc.vpcId, vpcRegion: this.region }],
+    });
+    new route53.CfnRecordSetGroup(this, 'Records', {
+      hostedZoneId: zone.ref,
+      comment: 'c',
+      recordSets: [
+        { name: `a.${ZONE}`, type: 'A', ttl: '60', resourceRecords: ['192.0.2.1'] },
+        { name: `t.${ZONE}.`, type: 'TXT', ttl: '60', resourceRecords: ['"v"'] },
+      ],
+    });
+    this.addNetwork(vpc, group);
+    new elasticache.CfnSubnetGroup(this, 'CacheSubnets', {
+      cacheSubnetGroupName: `${NAME}-Cache`,
+      description: 'd',
+      subnetIds: subnets,
+    });
+
     new batch.CfnComputeEnvironment(this, 'BatchEnv', {
       type: 'managed',
       state: 'enabled',
@@ -172,6 +204,173 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
         subnets,
         securityGroupIds: [group.securityGroupId],
       },
+    });
+  }
+
+  private addNetwork(vpc: ec2.Vpc, group: ec2.SecurityGroup): void {
+    const subnetId = vpc.publicSubnets[0]!.subnetId;
+    const acl = new ec2.CfnNetworkAcl(this, 'Acl', { vpcId: vpc.vpcId });
+    for (const egress of [false, true]) {
+      new ec2.CfnNetworkAclEntry(this, egress ? 'AclOut' : 'AclIn', {
+        networkAclId: acl.ref,
+        ruleNumber: 100,
+        protocol: egress ? -1 : 6,
+        ruleAction: 'allow',
+        egress,
+        cidrBlock: '0.0.0.0/0',
+        ...(egress ? {} : { portRange: { from: 1024, to: 65535 } }),
+      });
+    }
+    new ec2.CfnSubnetNetworkAclAssociation(this, 'AclSubnet', { networkAclId: acl.ref, subnetId });
+    new ec2.CfnNetworkInterface(this, 'Interface', {
+      subnetId,
+      groupSet: [group.securityGroupId],
+      secondaryPrivateIpAddressCount: 1,
+    });
+    new elb.CfnLoadBalancer(this, 'ClassicBalancer', {
+      scheme: 'internal',
+      subnets: [subnetId],
+      securityGroups: [group.securityGroupId],
+      listeners: [
+        { protocol: 'HTTP', loadBalancerPort: '80', instancePort: '80' },
+        { protocol: 'TCP', loadBalancerPort: '81', instancePort: '81' },
+      ],
+    });
+    new ec2.CfnSubnetCidrReservation(this, 'Reservation', {
+      subnetId,
+      cidr: '10.0.64.0/28',
+      reservationType: 'prefix',
+    });
+    new ec2.CfnInstanceEventWindow(this, 'Window', {
+      name: NAME,
+      timeRanges: [{ startWeekDay: 'sunday', startHour: 2, endWeekDay: 'sunday', endHour: 6 }],
+    });
+    const closed = new ec2.CfnSecurityGroup(this, 'EgressGroup', {
+      groupDescription: 'd',
+      vpcId: vpc.vpcId,
+    });
+    new ec2.CfnSecurityGroupEgress(this, 'Egress', {
+      groupId: closed.attrGroupId,
+      ipProtocol: 'tcp',
+      fromPort: 443,
+      toPort: 443,
+      cidrIp: '192.0.2.0/24',
+    });
+    // The role may write nothing, so no log stream appears after the group's deletion.
+    const flowRole = new iam.Role(this, 'FlowRole', {
+      assumedBy: new iam.ServicePrincipal('vpc-flow-logs.amazonaws.com'),
+    });
+    new ec2.CfnFlowLog(this, 'FlowLog', {
+      resourceId: vpc.vpcId,
+      resourceType: 'VPC',
+      trafficType: 'ALL',
+      logGroupName: new logs.CfnLogGroup(this, 'FlowLogs', { retentionInDays: 1 }).ref,
+      deliverLogsPermissionArn: flowRole.roleArn,
+    });
+  }
+
+  private addApi(): void {
+    const api = new appsync.CfnGraphQLApi(this, 'Api', { name: NAME, authenticationType: 'API_KEY' });
+    const schema = new appsync.CfnGraphQLSchema(this, 'ApiSchema', {
+      apiId: api.attrApiId,
+      definition: 'type Query { a: String }',
+    });
+    const source = new appsync.CfnDataSource(this, 'ApiSource', {
+      apiId: api.attrApiId,
+      name: 'none',
+      type: 'NONE',
+    });
+    const resolver = new appsync.CfnResolver(this, 'ApiResolver', {
+      apiId: api.attrApiId,
+      typeName: 'Query',
+      fieldName: 'a',
+      dataSourceName: source.attrName,
+      requestMappingTemplate: '{"version": "2018-05-29", "payload": "a"}',
+      responseMappingTemplate: '$util.toJson($context.result)',
+    });
+    resolver.addDependency(schema);
+    const group = new logs.CfnLogGroup(this, 'Logs', { retentionInDays: 1 });
+    new logs.CfnMetricFilter(this, 'Filter', {
+      logGroupName: group.ref,
+      filterPattern: 'ERROR',
+      metricTransformations: [{ metricName: 'm', metricNamespace: NAME, metricValue: '1' }],
+    });
+    new scheduler.CfnScheduleGroup(this, 'ScheduleGroup', { name: NAME });
+    new codecommit.CfnRepository(this, 'Repository', { repositoryName: NAME });
+  }
+
+  private addData(role: iam.Role, bucket: s3.CfnBucket): void {
+    new rds.CfnDBParameterGroup(this, 'Parameters', {
+      family: 'postgres16',
+      description: 'd',
+      // The engine default of postgres16, which the read leaves out.
+      parameters: { 'rds.force_ssl': '1', log_statement: 'ddl' },
+    });
+    new rds.CfnOptionGroup(this, 'Options', {
+      engineName: 'mariadb',
+      majorEngineVersion: '10.11',
+      optionGroupDescription: 'd',
+      optionConfigurations: [
+        {
+          optionName: 'MARIADB_AUDIT_PLUGIN',
+          optionSettings: [{ name: 'SERVER_AUDIT_EVENTS', value: 'CONNECT' }],
+        },
+      ],
+    });
+    new rds.CfnOptionGroup(this, 'BareOptions', {
+      engineName: 'mariadb',
+      majorEngineVersion: '10.11',
+      optionGroupDescription: 'd',
+      optionConfigurations: [{ optionName: 'MARIADB_AUDIT_PLUGIN' }],
+    });
+    new glue.CfnJob(this, 'Job', {
+      role: role.roleArn,
+      command: { name: 'pythonshell', scriptLocation: 's3://none/none.py', pythonVersion: '3.9' },
+      tags: { team: 'a', stage: 'b' },
+    });
+    new glue.CfnCrawler(this, 'Crawler', {
+      role: role.roleName,
+      databaseName: 'none',
+      targets: { s3Targets: [{ path: `s3://${bucket.ref}/none/` }] },
+      tags: { team: 'a' },
+    });
+    new wafv2.CfnIPSet(this, 'Addresses', {
+      scope: 'REGIONAL',
+      ipAddressVersion: 'IPV4',
+      addresses: ['203.0.113.0/24', '192.0.2.0/24', '198.51.100.0/24'],
+    });
+    new batch.CfnJobDefinition(this, 'BatchJob', {
+      type: 'container',
+      ecsProperties: {
+        taskProperties: [
+          {
+            containers: [
+              {
+                name: 'main',
+                image: 'public.ecr.aws/docker/library/busybox:latest',
+                resourceRequirements: [
+                  { type: 'VCPU', value: '1' },
+                  { type: 'MEMORY', value: '128' },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    new logs.CfnResourcePolicy(this, 'LogsPolicy', {
+      policyName: NAME,
+      policyDocument: JSON.stringify({
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { Service: ['route53.amazonaws.com'] },
+            Action: ['logs:PutLogEvents', 'logs:CreateLogStream'],
+            Resource: `arn:aws:logs:${this.region}:${this.account}:log-group:/${NAME}/*`,
+          },
+        ],
+      }),
     });
   }
 

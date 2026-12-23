@@ -17,8 +17,8 @@ cdkd diff ParentStack
 cdkd diff ParentStack --recursive
 ```
 
-`--fail-on=destructive` always looks inside nested stacks, with or without
-`--recursive`.
+`--fail-on=destructive`, `--fail-on=broadening` and `--security-only` always
+look inside nested stacks, with or without `--recursive`.
 
 ## What `--recursive` shows
 
@@ -55,12 +55,30 @@ resolves them the way `cdkd deploy` does before it compares. A `Ref` to one of
 the parent's parameters, or an `Fn::If`, is therefore compared as the value
 the deploy would send.
 
+A parameter can read a value the same deploy changes, such as the `Value` of
+an SSM parameter the parent updates, the ARN of a topic it replaces, or an
+output that changes in another nested stack. The nested stack's readers of such
+a parameter are then listed as changes, with a reference to the parameter,
+`{"Ref":"<parameter>"}`, in place of the value only the deploy knows.
+`--fail-on=broadening` and `--fail-on=destructive` count them.
+
 ### A change the preview cannot list
 
-One change is invisible to the diff. A resource in a nested stack can read the
-value of a `NoEcho` custom resource through a stack parameter. The diff sees
-`***` on both sides, so it reports nothing. The deploy updates that resource
-when the parent's custom resource returns a new value.
+A `Condition` of a nested stack can compare a parameter whose value the same
+deploy changes. The diff then does not know which way the condition will go:
+
+- A property that uses the condition in an `Fn::If` is listed as a change, with
+  the `Fn::If` itself as its new value. In a property that grants access, such
+  as a security group's rules or a policy document, `--fail-on=broadening`
+  counts it, because the diff cannot tell which branch the deploy takes.
+- A resource or an output with that `Condition` is compared as if the condition
+  kept its current result. The diff prints a warning that names them, because
+  the deploy may create or delete them. A nested stack not deployed yet gets no
+  warning.
+
+The diff still compares the `Tags` of an `AWS::CloudFormation::Stack` resource
+with the values recorded for the parent, so a tag the same deploy changes is
+listed on that resource, not on the nested stack's own resources.
 
 ## Cyclic nested templates are refused
 
