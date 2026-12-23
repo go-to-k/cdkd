@@ -463,6 +463,9 @@ describe('a replacement found during the deploy, of a resource an imported expor
     [FUNCTION, `${ARN}:f:live`, true],
     [FUNCTION, 'g', false],
     [FUNCTION, `${ARN}:g:f`, false],
+    [['AWS::Lambda::Function', 'arn'], 'arn', true],
+    [['AWS::Lambda::Function', 'arn'], 'arn:live', true],
+    [['AWS::Lambda::Alias', `${ARN}:arn:live`], 'arn:live', true],
   ])('%s: a permission of the literal %s goes with it: %s', ([type, physicalId], FunctionName, found) => {
     const lost = childrenLostWith('Parent', {
       templateResources: {

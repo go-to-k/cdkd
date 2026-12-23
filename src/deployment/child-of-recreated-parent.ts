@@ -492,11 +492,12 @@ export function withRecreatedAttachmentsDropped(input: {
   return parents.length > 0 ? { previous: out, parents } : undefined;
 }
 
-/** The forms Lambda accepts: `fn[:q]`, `<account>:function:fn[:q]` and the function's ARN. */
+/** Reads `fn[:q]`, `<account>:function:fn[:q]` and the function's ARN. */
 function lambdaFunctionParts(value: string): { name: string; qualifier?: string } | undefined {
   const parts = value.split(':');
   let rest = parts;
-  if (parts[0] === 'arn') {
+  // One or two parts are always a name, even for a function called `arn`.
+  if (parts.length > 2 && parts[0] === 'arn') {
     if (parts[2] !== 'lambda' || parts[5] !== 'function') return undefined;
     rest = parts.slice(6);
   } else if (parts.length > 2) {
