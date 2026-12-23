@@ -60,7 +60,7 @@ cc-api-fallback-transitions	2026-12-22T13:37:12Z	PASS	90	verify.sh	sha 0606e1969
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-capacity-reservation-end-date	2026-12-20T14:59:54Z	PASS	85	verify.sh	rc ok, orph clean (batch11 #8741)
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
-cc-cognito-removals	2026-12-23T16:29:07Z	PASS	902	verify.sh	#9041 PR #9044, us-east-1; rc ok, orph clean
+cc-cognito-removals	2026-12-23T19:13:32Z	PASS	1094	verify.sh	#9041 PR #9044, us-east-1; rc ok, orph clean
 cc-datasync-object-storage-subdirectory	2026-12-23T03:59:54Z	PASS	807	verify.sh	PR 8974 at ece43d6a; rc ok, orph clean; own bucket
 cc-docdb-rotation	2026-12-20T19:42:50Z	PASS	325	verify.sh	PR #8774 dd83cda8d us-east-1 rc ok, orph clean
 cc-ec2-dedicated-host-destroy	2026-12-20T09:57:31Z	PASS	220	verify.sh	rc ok, orph clean, host released (#8714 844be5463)
@@ -506,7 +506,7 @@ nested-stack-rollback	2026-12-23T03:38:10Z	PASS	95	verify.sh	PR #8973 (#8963, #8
 nested-stack-secret	2026-12-23T15:27:30Z	PASS	376	verify.sh	rc ok, orph clean, #9031
 nested-stack-transform	2026-11-29T14:51:17Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
-networkmanager-nat-gateway-removal	2026-12-23T18:00:34Z	PASS	1888	verify.sh	#9041 PR #9044, us-west-2; rc ok, orph clean; RED at the merge base (refused at plan)
+networkmanager-nat-gateway-removal	2026-12-23T19:01:50Z	PASS	1754	verify.sh	#9041 PR #9044, us-west-2; rc ok, orph clean; RED at the merge base (refused at plan)
 nlb-quic-server-id	2026-11-29T14:39:59Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 nlb-source-nat	2026-11-28T19:04:50Z	PASS	331	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 no-wait-agentcore-runtime-endpoint	2026-11-29T10:21:30Z	PASS	546	verify.sh	rc ok, orph clean; #7208 full sweep
