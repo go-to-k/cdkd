@@ -47,7 +47,7 @@ export function journalRetainedKeys(journal: unknown): Map<string, KeptKeyEntry>
 /**
  * Before a journal write that drops a key it keeps, records the key in this stack's
  * `retained.json`; throws when it cannot, so the journal keeps its record. A held rotation the
- * stack's state records, or that this operation deleted, has its record already.
+ * stack's state records has its record already.
  */
 async function keepLeavingKeys(
   backend: S3StateBackend,

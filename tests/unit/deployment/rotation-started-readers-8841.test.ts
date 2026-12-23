@@ -780,6 +780,10 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(text).toContain('Not letting go of the new Key');
       expect(JSON.stringify(state['Key'])).toBe(before);
       expect(deletedNewKey()).toBe(false);
+      // Nothing is held, so nothing is marked: the `cdkd deploy` the refusal names is not stopped.
+      const segment = { timestamp: 1, reason: 'auto-rollback-started', operations: ops, failedOperations: failed };
+      expect(unsettledKeyHolds({ segments: [segment] }, { resources: state } as never)).toEqual([]);
+      expect(await deploy([], { journal: { segments: [structuredClone(segment)] } })).toBeUndefined();
     });
 
     it.each([

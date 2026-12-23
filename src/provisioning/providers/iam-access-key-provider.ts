@@ -1,6 +1,7 @@
 import {
   forgetCreatedAccessKey,
   noteCreatedAccessKey,
+  userDeleteUnsettled,
   withIamUserKeyLock,
 } from '../iam-user-key-lock.js';
 import {
@@ -87,6 +88,9 @@ const ACCESS_KEY_ID_PATTERN = /^AKIA[A-Z0-9]{16}$/;
  * foreign keys become deletable.
  */
 const CREATE_DATE_SKEW_MARGIN_MS = 5_000;
+
+// Refusals sent no CreateAccessKey, so there is no attempt to reconcile.
+const refusedBeforeCreate = new WeakSet<Error>();
 
 export class IAMAccessKeyProvider implements ResourceProvider {
   private iamClient: IAMClient;
@@ -295,9 +299,20 @@ export class IAMAccessKeyProvider implements ResourceProvider {
       const createClient = await this.createClient.get();
       // A user delete of this run lists and strips under the same lock, so it sees this key.
       const response = await withIamUserKeyLock(userName, async () => {
+        if (userDeleteUnsettled(userName)) {
+          const refusal = markNonRetryable(
+            new ProvisioningError(
+              `Not creating IAM access key ${logicalId}: this cdkd run deleted user ${v(userName)} through Cloud Control API and stopped waiting before the delete ended, so it may still delete a key created now. Check the user, then re-run.`,
+              resourceType,
+              logicalId
+            )
+          );
+          refusedBeforeCreate.add(refusal);
+          throw refusal;
+        }
         const created = await createClient.send(new CreateAccessKeyCommand({ UserName: userName }));
         const id = created.AccessKey?.AccessKeyId;
-        if (id) noteCreatedAccessKey(id);
+        if (id) noteCreatedAccessKey(id, userName);
         return created;
       });
 
@@ -380,6 +395,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         noEchoAttributeNames: createOnlyCredentialAttributesOf('AWS::IAM::AccessKey'),
       };
     } catch (error) {
+      if (error instanceof Error && refusedBeforeCreate.has(error)) throw error;
       const reconciled = await continueAfterDeadline(() =>
         this.deleteOrphanFromFailedAttempt(
           userName,

@@ -244,7 +244,10 @@ things are outside its reach:
 
   Within one cdkd run (`cdkd deploy --all` included), a key create waits
   while another stack deletes the same user, and a key the run created counts
-  as recorded even before its stack saves it.
+  as recorded, even before its stack saves it or IAM lists it, until the run
+  deletes it. When Cloud Control accepted such a user delete but cdkd stopped
+  waiting for it, a later key create on that user in the same run refuses,
+  since the delete may still remove it.
 
   > [!NOTE]
   > One window stays open between separate cdkd processes: a key another
@@ -274,8 +277,8 @@ things are outside its reach:
   the step then fails and the record (or journal entry) stays. A rollback
   journal's failed CREATE of a key under `DeletionPolicy: Retain` keeps the
   key from every delete of the next deploy but the stack's explicit destroy.
-  Any change that drops such a journal entry, or a rotation whose reader
-  started, writes the key to `retained.json` first, unless the stack's state
+  Any change that drops such a journal entry, or a rotation a rollback
+  decided to keep, writes the key to `retained.json` first, unless the stack's state
   already keeps it for readers; when that write fails, the journal is left as
   it was. `--dry-run` writes nothing. A
   destroy, export or rollback that removes a stack's state record or journal

@@ -2,7 +2,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 const tails = new Map<string, Promise<void>>();
 const holding = new AsyncLocalStorage<ReadonlySet<string>>();
-const created = new Set<string>();
+// Key id -> lower-cased user name.
+const created = new Map<string, string>();
+const unsettledUserDeletes = new Set<string>();
 
 /**
  * Runs `fn` alone among this process's access key creates and user deletes for `userName`: a user
@@ -28,9 +30,24 @@ export async function withIamUserKeyLock<T>(userName: string, fn: () => Promise<
   }
 }
 
-/** An access key this process created: a user delete treats it as recorded. */
-export function noteCreatedAccessKey(keyId: string): void {
-  created.add(keyId);
+/** An access key this process created: a user delete treats it as recorded, listed or not. */
+export function noteCreatedAccessKey(keyId: string, userName: string): void {
+  created.set(keyId, userName.toLowerCase());
+}
+
+/** Keys this process created for `userName` and has not seen deleted: IAM's listing may lag them. */
+export function createdAccessKeysOf(userName: string): string[] {
+  const name = userName.toLowerCase();
+  return [...created].filter(([, user]) => user === name).map(([id]) => id);
+}
+
+/** A user delete Cloud Control accepted but cdkd stopped waiting for: it may still strip keys. */
+export function noteUnsettledUserDelete(userName: string): void {
+  unsettledUserDeletes.add(userName.toLowerCase());
+}
+
+export function userDeleteUnsettled(userName: string): boolean {
+  return unsettledUserDeletes.has(userName.toLowerCase());
 }
 
 /** Called once a key is deleted or proven gone: a lagging listing of it must not refuse a user delete. */

@@ -1,4 +1,5 @@
 import type { IAMUserGroupProvider } from '../iam-user-group-provider.js';
+import { createdAccessKeysOf } from '../../iam-user-key-lock.js';
 import {
   DeleteUserCommand,
   GetUserCommand,
@@ -103,7 +104,9 @@ async function deleteLockedUser(
     // Before any strip: a key a cdkd state records, or an unreadable state, refuses the delete.
     const prior = listedUnderLock.get(physicalId);
     listedUnderLock.delete(physicalId);
-    const keyIds = prior ?? (await listAllAccessKeyIds.call(this, physicalId));
+    const listed = prior ?? (await listAllAccessKeyIds.call(this, physicalId));
+    // IAM's listing can lag a key this run just created: it counts, listed or not.
+    const keyIds = listed && [...new Set([...listed, ...createdAccessKeysOf(physicalId)])];
     if (keyIds === undefined) {
       log.debug(`User ${v(physicalId)} is gone before its keys were listed, skipping deletion`);
       return;
@@ -338,8 +341,10 @@ export async function mayHoldAccessKeys(
   userName: string
 ): Promise<boolean> {
   try {
-    const ids = await listAllAccessKeyIds.call(this, userName);
-    if (ids === undefined || ids.length === 0) return false;
+    const listed = await listAllAccessKeyIds.call(this, userName);
+    if (listed === undefined) return false;
+    const ids = [...new Set([...listed, ...createdAccessKeysOf(userName)])];
+    if (ids.length === 0) return false;
     listedUnderLock.set(userName, ids);
     return true;
   } catch {
