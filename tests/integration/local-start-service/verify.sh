@@ -25,7 +25,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 cd "$(dirname "$0")"
 
 CDKD="node ../../../dist/cli.js"
-SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-amd64"
+SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-$(docker version --format '{{.Server.Arch}}')"
 BUSYBOX_IMAGE="public.ecr.aws/docker/library/busybox:1.36"
 
 REGION="${AWS_REGION:-us-east-1}"
