@@ -6,72 +6,94 @@
    cdkd also sends an empty W.  After a failed update the engine takes the
    previous side from a read of AWS, which shows S and never W.
 
+   cdkd turns the feature off only on evidence that this stack owns it: a
+   successful write recorded W, or a failed update sent W AND AWS showed S off
+   when the record was last written (the "seen off" condition).  Any other live
+   feature stays on, with one warning.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/unsettled-convergence.ts
      src/provisioning/cc-unread-previous.ts
-     src/provisioning/cc-nat-gateway-removals.ts
+     src/provisioning/cc-switch-removals.ts
      src/provisioning/cc-cognito-removals.ts
      src/provisioning/cloud-control/failed-update-marks.ts
      src/provisioning/cloud-control/late-apply-settle.ts
 
    Code map:
-     Previous   the record, or, with a key unsettled, what AWS answers: W is
+     PreviousS, PreviousW
+                the record, or, with a key unsettled, what AWS answers: W is
                 dropped (unsettled-convergence.ts#settleUnsettledPrevious).
-     SendsEmpty the update step's choice (cc-nat-gateway-removals.ts#withNatGatewayRulesRemoved,
-                cc-cognito-removals.ts#withCognitoMfaOff).  UseMarks = TRUE:
-                an unsettled W counts too
-                (cc-unread-previous.ts#mayBeHeld).
-     Update     one deploy, or a rollback's revert, to template t.  It lands
-                and succeeds, lands and fails, or fails before landing; a
-                failure marks both keys and keeps the record
+     SendsEmpty the update step's choice (cc-switch-removals.ts#switchOwner).
+                Evidence = "owned" is the code; "marks" counts every unsettled
+                W; "previous" asks the previous side alone.
+     Update     one deploy, or a rollback's revert, to template t: applied and
+                reported so, reported but never applied, or failed before or
+                after landing.  A failure marks both keys and keeps the record
                 (failed-update-marks.ts#markTouchedKeysOnFailure).
-     A success over marked keys is confirmed by a read; with S still on it is
-     sent again through the same step, and at the bound the keys stay marked
-     (late-apply-settle.ts#confirmLateApplyRevert).
+     Ignored    a removal still unapplied at the confirmation's bound keeps
+                the record and the marks, so the evidence survives
+                (cc-switch-removals.ts#withSwitchStillRecorded).
+     ByHand     someone turns the feature on out of band.
+     seen       observedProperties, refreshed by each success.
 
    Abstraction: S and W are always declared or removed together (the plan
-   refuses the other removals), "on" stands for a live value, and nothing
-   changes AWS out of band. *)
+   refuses the other removals, also when only a failed update sent W), and "on"
+   stands for a live value.  A deploy never takes MFA off on a failed attempt
+   alone, which is stricter than AttemptTurnsOff; a rollback does.  A change by
+   hand between the last record and the failed update is not visible to cdkd. *)
 EXTENDS Naturals
 
-CONSTANTS UseMarks, MaxUpdates
+CONSTANTS Evidence, MaxSteps
 
-VARIABLES aws, rec, marked, n
+VARIABLES aws, rec, marked, seen, n
 
-vars == <<aws, rec, marked, n>>
+vars == <<aws, rec, marked, seen, n>>
 
 Templates == {"on", "off"}
 
-Init == aws = "off" /\ rec = "off" /\ marked = FALSE /\ n = 0
+Init == aws \in Templates /\ rec = "off" /\ marked = FALSE /\ seen = aws /\ n = 0
 
 PreviousS == IF marked THEN aws ELSE rec
 PreviousW == IF marked THEN "unread" ELSE rec
 
-SendsEmpty == PreviousW = "on" \/ (UseMarks /\ marked)
+SendsEmpty ==
+  CASE Evidence = "previous" -> PreviousW = "on"
+    [] Evidence = "marks"    -> PreviousW = "on" \/ marked
+    [] Evidence = "owned"    -> rec = "on" \/ (marked /\ seen = "off")
 
 \* What AWS holds once an update to t landed.
 Landed(t) ==
   IF t = "on" THEN "on"
   ELSE IF PreviousS = "on" /\ SendsEmpty THEN "off" ELSE aws
 
-Update(t) ==
-  /\ n < MaxUpdates
-  /\ t # rec \/ marked
-  /\ n' = n + 1
-  /\ \/ /\ aws' = Landed(t) /\ rec' = t
-        /\ marked' = (marked /\ Landed(t) # t)
-     \/ /\ aws' \in {aws, Landed(t)}
-        /\ marked' = TRUE /\ UNCHANGED rec
+Applied(t) == aws' = Landed(t) /\ rec' = t /\ marked' = FALSE /\ seen' = Landed(t)
 
-Next == \E t \in Templates : Update(t)
+Ignored(t) == t = "off" /\ rec = "on" /\ aws = "on" /\ marked
+              /\ UNCHANGED <<aws, rec, marked, seen>>
+
+Failed(t) == aws' \in {aws, Landed(t)} /\ marked' = TRUE /\ UNCHANGED <<rec, seen>>
+
+Update(t) == /\ t # rec \/ marked
+             /\ Applied(t) \/ Ignored(t) \/ Failed(t)
+
+ByHand == aws' = "on" /\ UNCHANGED <<rec, marked, seen>>
+
+Next == n < MaxSteps /\ n' = n + 1 /\ (ByHand \/ \E t \in Templates : Update(t))
 
 Spec == Init /\ [][Next]_vars
 
-TypeOK == aws \in Templates /\ rec \in Templates /\ marked \in BOOLEAN /\ n \in 0..MaxUpdates
+TypeOK == /\ aws \in Templates /\ rec \in Templates /\ seen \in Templates
+          /\ marked \in BOOLEAN /\ n \in 0..MaxSteps
 
-(* A record naming nothing unsettled holds what AWS holds. *)
-SettledIsApplied == ~marked => aws = rec
+(* A feature a successful write recorded is on, unless an update is unsettled. *)
+RecordedIsApplied == ~marked /\ rec = "on" => aws = "on"
 
-(* Whatever failed before, an update that removes both lands turned off. *)
-RemovalTurnsOff == Landed("off") = "off"
+(* Whatever failed before, removing a recorded feature turns it off. *)
+RecordedTurnsOff == rec = "on" => Landed("off") = "off"
+
+(* So does removing one that only a failed update sent, if it was seen off. *)
+AttemptTurnsOff == rec = "off" /\ marked /\ seen = "off" => Landed("off") = "off"
+
+(* A feature that was on before this stack sent anything stays on. *)
+LeavesUnowned == rec = "off" /\ aws = "on" /\ seen = "on" => Landed("off") = "on"
 =============================================================================

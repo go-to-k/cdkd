@@ -185,7 +185,7 @@ CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
 BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete"
 # unread-removal/CdkdUnreadRemoval.tla (#9041).
 CI_CONFIGS="$CI_CONFIGS unread-removal/U"
-BUG_CONFIGS="$BUG_CONFIGS unread-removal/U-prefix:RemovalTurnsOff"
+BUG_CONFIGS="$BUG_CONFIGS unread-removal/U-prefix:RecordedTurnsOff unread-removal/U-prefix-marks:LeavesUnowned"
 
 module_for() {
   case "$1" in

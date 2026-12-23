@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { READ_ONLY_PATHS_SNAPSHOT } from './read-only-snapshot.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { removedObjectEntries } from './cc-nested-create-only-patch.js';
-import { NAT_GATEWAY_ATTACHMENT_TYPES } from './cc-nat-gateway-removals.js';
+import { CC_SWITCHES } from './cc-switch-removals.js';
 import { dropDeclaredReadOnlyPaths } from './cc-declared-read-only-paths.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 import type { ResourceState } from '../types/state.js';
@@ -111,10 +111,9 @@ export function readOnlyRemovalRefusalOn(
 /** What AWS shows for a removed property that has a default its schema does not name. */
 const REMOVED_VALUES: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map([
   ['AWS::Assurance::Environment', { EnvironmentScope: 'SINGLE_ACCOUNT' }],
-  ['AWS::Cognito::UserPool', { MfaConfiguration: 'OFF' }],
-  ...NAT_GATEWAY_ATTACHMENT_TYPES.map((type): [string, Record<string, string>] => [
+  ...[...CC_SWITCHES].map(([type, row]): [string, Record<string, string>] => [
     type,
-    { NatGatewaySupport: 'DISABLE' },
+    { [row.property]: row.off },
   ]),
 ]);
 

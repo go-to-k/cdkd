@@ -293,9 +293,19 @@ describe('previewProducerValues', () => {
     expect(preview.exports.get('p-res')).toEqual({ kind: 'unknown', producerStack: 'Producer' });
   });
 
-  it('skips an output stored as the mask, which the producer diff cannot compare either', () => {
-    const preview = previewProducerValues(input({ storedOutputs: { Res: '***' } }));
-    expect(preview.exports.has('p-res')).toBe(false);
+  it('previews an output stored as the mask only once no secret serves it', () => {
+    const stored = { storedOutputs: { Res: '***' } };
+    const masked = (over: Partial<ProducerPreviewInput>) =>
+      previewProducerValues(input({ ...stored, ...over })).exports.get('p-res');
+    expect(masked({ noEchoOutputs: new Set(['Res']) })).toBeUndefined();
+    const template = {
+      ...TEMPLATE,
+      Outputs: { Res: { Value: { Ref: 'P' }, Export: { Name: 'p-res' } } },
+    } as ProducerPreviewInput['template'];
+    expect(masked({ template, holdsSecret: () => true })).toBeUndefined();
+    expect(masked({ holdsSecret: () => true })?.kind).toBe('unknown');
+    expect(masked({ desiredOutputs: { Res: 'x-***' } })).toBeUndefined();
+    expect(masked({})).toEqual({ kind: 'unknown', producerStack: 'Producer' });
   });
 });
 

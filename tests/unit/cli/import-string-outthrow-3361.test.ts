@@ -310,7 +310,8 @@ describe('cdkd import command handlers (#3361)', () => {
       }),
     });
 
-    await runImport(['--app', 'x', '--yes']);
+    await expect(runImport(['--app', 'x', '--yes'])).rejects.toThrow('process.exit-mock');
+    expect(exitSpy).toHaveBeenLastCalledWith(2);
 
     expect(Object.keys(saved('S')?.resources ?? {})).toEqual(['Good']);
     expect(lines(errorSpy)).toContain(`Failed to import Bad (AWS::S3::Bucket): ${PLACEHOLDER}`);

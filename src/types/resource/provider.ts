@@ -264,7 +264,8 @@ export interface ResourceProvider {
     resourceType: string,
     baseline: Record<string, unknown>,
     aws: Record<string, unknown>,
-    properties?: Record<string, unknown>
+    properties?: Record<string, unknown>,
+    provenance?: RecordedProvenanceFields
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }>;
 
   /**

@@ -78,7 +78,7 @@ export const UNCOMPARED_REASONS: Record<
     kind: 'unknown',
     phrase:
       'only PARTIALLY compared: their state holds a value derived from a secret (an ' +
-      'Fn::Split piece, an Fn::Base64 encoding) only as the redaction mask, which no re-run can clear',
+      'Fn::Split piece, an Fn::Base64 encoding, an import from another stack) only as the redaction mask, which no re-run can clear',
   },
   skipped: {
     kind: 'byDesign',

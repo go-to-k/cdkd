@@ -56,7 +56,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `superseded-entries/CdkdSupersededEntries.tla` | The old copies `supersededResources` lists for a later delete, over one `cdkd rollback` of several kept `--no-rollback` renames: an entry goes for good once a record holds its copy again or AWS reports the copy gone, and a newer copy whose delete fails is listed. An entry whose name another owner took goes only for a type AWS cannot rename. | #8842 (recurrence of #6374; NoStaleSuperseded, NoForeignDelete, EveryCopyTracked), #8977 (NoEntryStuck, NoRenamedCopyDropped) |
 | `sg-default-egress/CdkdSgDefaultEgress.tla` | A security group's allow-all egress slot, filled by AWS at create: two separate egress rules created side by side, one of them equal to that default, then the rule moved inline while its separate record is deleted | #8915 (fixed: the create revokes the default, modelled as `Revoke` and `Shared`), #8916 (fixed: the delete leaves a rule the group declares, modelled as `Holder`) |
 | `create-over-leftover/CdkdCreateOverLeftover.tla` | A deploy after a Ctrl-C during a create, over the resource that create left in AWS: AWS refuses the new one while the leftover holds what only one may hold (a VPC endpoint's private DNS name), and the successful deploy then settles the journal | #8968 (fixed: a refused create deletes its own logical id's leftover and sends again until AWS lets go of what it held; two AWS-assigned ids are two resources to the settle) |
-| `unread-removal/CdkdUnreadRemoval.tla` | Removing a readable switch together with its write-only settings on Cloud Control (a Cloud WAN attachment's NAT gateway, a Cognito pool's MFA) across failed updates and their retries or reverts | #9041 (fixed: a write-only key a failed update left unsettled counts as one to remove) |
+| `unread-removal/CdkdUnreadRemoval.tla` | Removing a readable switch together with its write-only settings on Cloud Control (a Cloud WAN attachment's NAT gateway, a Cognito pool's MFA) across failed updates and their retries or reverts | #9041 (fixed: the removal turns off what this stack recorded, or sent while AWS showed it off, and nothing else) |
 
 ## Running
 
@@ -327,8 +327,9 @@ the model changed so that an invariant that held on main no longer does.
 | `create-over-leftover/C-prefix` | `Clears = FALSE` (main before #8968: a leftover was deleted only after a success) | ResumeCompletes | **violated: #8968**, pre-fix witness |
 | `create-over-leftover/C-settle-prefix` | `Distinct = FALSE` (main before #8968: the settle could not tell a leftover from the new resource and kept it) | NoLeftoverAfterSuccess | **violated: #8968**, pre-fix witness |
 | `create-over-leftover/C-holder-prefix` | `HolderCheck = FALSE` (no look at other stacks' records) | NoForeignDelete | **violated**, design witness — the endpoint another stack imported is deleted |
-| `unread-removal/U` | `UseMarks = TRUE` (main), 5 updates, each landing and succeeding, landing and failing, or failing before it lands | TypeOK, SettledIsApplied, RemovalTurnsOff | holds (CI) — #9041 fixed |
-| `unread-removal/U-prefix` | `UseMarks = FALSE`: the step asks the previous side alone, which after a failed update is AWS's read-back | RemovalTurnsOff | **violated: #9041**, pre-fix witness |
+| `unread-removal/U` | `Evidence = "owned"` (main), 6 steps, each an update that applies, is reported but not applied, or fails before or after it lands, or a change by hand | TypeOK, RecordedIsApplied, RecordedTurnsOff, AttemptTurnsOff, LeavesUnowned | holds (CI) — #9041 fixed |
+| `unread-removal/U-prefix` | `Evidence = "previous"`: the step asks the previous side alone, which after a failed update is AWS's read-back | RecordedTurnsOff | **violated: #9041**, pre-fix witness |
+| `unread-removal/U-prefix-marks` | `Evidence = "marks"`: any key a failed update left unsettled counts as this stack's | LeavesUnowned | **violated**: turns off a feature that was on before the update |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to

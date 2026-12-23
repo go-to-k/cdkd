@@ -211,6 +211,40 @@ assert_factor_only
 state | jq -e '.properties | (has("MfaConfiguration") or has("EnabledMfas")) | not' >/dev/null ||
   fail "removed MFA settings still declared"
 
+hand_mfa() { # usage: hand_mfa <OPTIONAL|OFF>
+  aws cognito-idp set-user-pool-mfa-config --user-pool-id "${POOL}" --region "${REGION}" \
+    --mfa-configuration "$1" --software-token-mfa-configuration Enabled=true >/dev/null
+}
+pool_mfa() {
+  aws cognito-idp get-user-pool-mfa-config --user-pool-id "${POOL}" --region "${REGION}" \
+    --query MfaConfiguration --output text
+}
+fail_mfa_update() {
+  local out
+  if out="$(update_pool mfa-invalid --no-rollback 2>&1)"; then fail "SMS MFA without an SMS role deployed: ${out}"; fi
+  state | jq -e '(.unsettledProperties // []) | contains(["EnabledMfas", "MfaConfiguration"])' >/dev/null ||
+    fail "the failed update did not mark the MFA settings: ${out}"
+}
+assert_mfa_left_on() { # usage: assert_mfa_left_on <output>
+  [ "$(pool_mfa)" = OPTIONAL ] || fail "#9041: MFA that cdkd never turned on is $(pool_mfa): $1"
+  [ "$(grep -cF 'AWS still holds MfaConfiguration OPTIONAL' <<<"$1")" = 1 ] || fail "#9041: expected one warning: $1"
+  state | jq -e '(.unsettledProperties // []) | length == 0' >/dev/null || fail "#9041: the pool stayed unsettled"
+}
+echo "==> #9041: MFA turned on by hand after a failed update stays on"
+[ "$(pool_mfa)" = OFF ] || fail "MFA is on before the failed update"
+fail_mfa_update
+hand_mfa OPTIONAL
+out="$(update_pool factor 2>&1)" || fail "removing the failed MFA settings failed: ${out}"
+assert_mfa_left_on "${out}"
+
+echo "==> #9041: rolling back a failed update keeps MFA that was on before it"
+fail_mfa_update
+out="$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force --revert-failed 2>&1)" || fail "rollback failed: ${out}"
+assert_mfa_left_on "${out}"
+hand_mfa OFF
+assert_pool
+
 echo "==> Revert an out-of-band subject to the captured unset baseline"
 aws cognito-idp update-user-pool --user-pool-id "${POOL}" --region "${REGION}" --user-pool-tier ESSENTIALS \
   --admin-create-user-config AllowAdminCreateUserOnly=true --email-verification-subject 'Drift subject'

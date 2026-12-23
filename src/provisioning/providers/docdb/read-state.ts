@@ -25,6 +25,7 @@ export function getDriftUnknownPaths(
 ): string[] {
   if (resourceType === 'AWS::DocDB::DBCluster') {
     return [
+      'MasterUserPassword',
       'RestoreToTime',
       'RestoreType',
       'RotateMasterUserPassword',

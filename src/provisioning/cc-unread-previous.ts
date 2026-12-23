@@ -1,18 +1,23 @@
 import type { UpdateContext } from '../types/resource.js';
 
 type Bag = Readonly<Record<string, unknown>>;
-type Unsettled = Pick<UpdateContext, 'unsettledProperties' | 'unsettledRecordedValues'> | undefined;
+type Unsettled =
+  | Pick<UpdateContext, 'unsettledProperties' | 'unsettledRecordedValues' | 'previousIsAttempted'>
+  | undefined;
 
-function has(bag: Bag | undefined, key: string): boolean {
+export function has(bag: Bag | undefined, key: string): boolean {
   return bag !== undefined && Object.hasOwn(bag, key) && bag[key] != null;
 }
 
 /**
- * After a failed update the previous side is AWS's read-back, which never holds a write-only key:
- * ask these, never `previous` alone, whether an update step has such a key to remove.
+ * Whether a successful write declared the key. After a failed update `previous` holds AWS's
+ * read-back of an unsettled key; a failed update's revert has the attempted values on both sides.
  */
 export function wasRecorded(key: string, previous: Bag, context: Unsettled): boolean {
-  return has(previous, key) || has(context?.unsettledRecordedValues, key);
+  if (context?.previousIsAttempted !== undefined) return false;
+  return context?.unsettledProperties?.has(key) === true
+    ? has(context.unsettledRecordedValues, key)
+    : has(previous, key);
 }
 
 /** Also true when only a failed update sent the key, so AWS may hold it. */

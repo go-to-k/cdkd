@@ -1,16 +1,19 @@
 /**
  * go-to-k/cdkd#9041: Cloud Control turns a feature off only when the removal of its readable
  * switch comes with an empty write-only setting. After a failed update the previous side is AWS's
- * read-back, which never holds a write-only key, so a step asking `previous` alone sent the lone
- * removal and the feature stayed on.
+ * read-back, which never holds a write-only key.
  *
- * The histories are the TLC state space of CdkdUnreadRemoval.tla, driven through the engine's
- * convergence step and CloudControlProvider.update:
- * RemovalTurnsOff and SettledIsApplied.
+ * cdkd turns the feature off only on evidence that this stack owns it, and otherwise leaves it and
+ * warns. The histories are the state space of CdkdUnreadRemoval.tla: RecordedTurnsOff,
+ * AttemptTurnsOff and LeavesUnowned.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
-const { ccSend, cfnSend } = vi.hoisted(() => ({ ccSend: vi.fn(), cfnSend: vi.fn() }));
+const { ccSend, cfnSend, warned } = vi.hoisted(() => ({
+  ccSend: vi.fn(),
+  cfnSend: vi.fn(),
+  warned: vi.fn(),
+}));
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
@@ -23,7 +26,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   const child = {
     debug: vi.fn(),
     info: vi.fn(),
-    warn: vi.fn(),
+    warn: warned,
     error: vi.fn(),
     child: () => child,
   };
@@ -31,7 +34,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
-import { NAT_GATEWAY_ATTACHMENT_TYPES } from '../../../src/provisioning/cc-nat-gateway-removals.js';
+import { NAT_GATEWAY_ATTACHMENT_TYPES } from '../../../src/provisioning/cc-switch-removals.js';
 import { mayBeHeld, wasRecorded } from '../../../src/provisioning/cc-unread-previous.js';
 import {
   restoreCognitoVerification,
@@ -41,11 +44,12 @@ import {
 import { showsRemoved } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
 import { withPendingRemovalReadds } from '../../../src/deployment/deploy-engine/update-in-place/pending-removal-readds.js';
-import { updateWithRollbackRetry } from '../../../src/deployment/rollback-executor/replay-retry.js';
 import {
-  forwardUnsettledValuesFor,
-  recordedUnsettledValues,
-  unsettledContextOf,
+  replayFailedOperations,
+  type FailedOperation,
+  type RollbackExecutorContext,
+} from '../../../src/deployment/rollback-executor.js';
+import {
   unsettledPropertiesOf,
   withLeftUnsettled,
   withUnsettledProperties,
@@ -122,7 +126,8 @@ const FEATURES: Feature[] = [
   },
 ];
 
-type Outcome = 'ok' | 'failed-landed' | 'failed-before';
+/** `ignored`: reported as a success, never applied. */
+type Outcome = 'ok' | 'failed-landed' | 'failed-before' | 'ignored';
 
 class World {
   live: boolean;
@@ -173,13 +178,13 @@ class World {
       case 'UpdateResourceCommand': {
         const ops = JSON.parse(String(command.input['PatchDocument'])) as Op[];
         this.patches.push(ops);
-        if (this.outcome !== 'failed-before') this.live = this.f.effect(ops) ?? this.live;
+        if (this.outcome !== 'failed-before' && this.outcome !== 'ignored') this.live = this.f.effect(ops) ?? this.live;
         return { ProgressEvent: { RequestToken: 'tok' } };
       }
       case 'GetResourceRequestStatusCommand':
         return {
           ProgressEvent:
-            this.outcome === 'ok'
+            this.outcome === 'ok' || this.outcome === 'ignored'
               ? { OperationStatus: 'SUCCESS', Identifier: ID }
               : {
                   OperationStatus: 'FAILED',
@@ -237,7 +242,7 @@ class World {
         }),
       });
       this.record = withUnsettledProperties(
-        this.recorded(desired),
+        this.recorded(result.effectiveProperties ?? desired),
         withLeftUnsettled([], result)
       );
     } catch (error) {
@@ -247,66 +252,96 @@ class World {
     this.outcome = 'ok';
   }
 
-  /** `cdkd rollback` of the failed update that sent `attempted`, over the saved record. */
+  /** `cdkd rollback --revert-failed` in a new process, through the rollback executor. */
   async rollback(attempted: Bag, restored: ResourceState): Promise<void> {
-    const converge = unsettledContextOf(this.record, restored);
-    await updateWithRollbackRetry(
-      this.provider(),
+    const state = { R: this.record };
+    await replayFailedOperations(
       [
-        'R',
-        ID,
-        this.f.type,
-        restored.properties as Bag,
-        this.record.properties as Bag,
         {
-          replayingState: true,
-          ...converge,
-          unsettledRecordedValues: recordedUnsettledValues(
-            this.record.properties,
-            converge.unsettledProperties,
-            undefined
-          ),
-          ...forwardUnsettledValuesFor(attempted, converge.unsettledProperties ?? []),
-          restoredObservedProperties: restored.observedProperties,
-        },
+          logicalId: 'R',
+          changeType: 'UPDATE',
+          resourceType: this.f.type,
+          physicalId: ID,
+          provisionedBy: 'cc-api',
+          previousState: restored,
+          attemptedProperties: attempted,
+        } as unknown as FailedOperation,
       ],
-      'R',
-      { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
-      undefined,
-      new Map(),
-      (text) => text
+      state,
+      'stack',
+      {
+        region: 'us-west-2',
+        logger: { ...quiet, child: () => quiet },
+        providerRegistry: {
+          getProviderFor: () => ({ provider: this.provider(), provisionedBy: 'cc-api' }),
+        },
+        recordEvent: vi.fn(),
+      } as unknown as RollbackExecutorContext
     );
-    this.record = restored;
+    this.record = state.R;
+  }
+
+  /** The rule: a successful write declared it, or a failed one sent it and AWS was off before. */
+  owned(replay = false): boolean {
+    const w = this.f.writeOnly;
+    if (Object.hasOwn(this.record.properties as Bag, w)) return true;
+    if (!unsettledPropertiesOf(this.record).has(w)) return false;
+    const switched = Object.keys(this.f.model(true))[0]!;
+    const wasOff = this.record.observedProperties?.[switched] === this.f.model(false)[switched];
+    return wasOff && (this.f.type !== COGNITO || replay);
   }
 }
 
+const quiet = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn() };
+const warnings = (): string[] =>
+  warned.mock.calls.map(([m]) => String(m)).filter((m) => m.startsWith(`R (${ID})`));
+
 beforeEach(() => {
+  warned.mockClear();
   vi.useFakeTimers({ toFake: ['Date'] });
 });
 afterEach(() => {
   vi.useRealTimers();
 });
 
-const STEPS = [true, false].flatMap((on) =>
-  (['ok', 'failed-landed', 'failed-before'] as const).map((outcome) => ({ on, outcome }))
-);
+type Step = { on: boolean; outcome: Outcome } | 'by hand';
+const STEPS: Step[] = [
+  'by hand',
+  ...[true, false].flatMap((on) =>
+    (['ok', 'failed-landed', 'failed-before'] as const).map((outcome) => ({ on, outcome }))
+  ),
+];
 const HISTORIES = STEPS.flatMap((a) => STEPS.flatMap((b) => STEPS.map((c) => [a, b, c])));
+const REMOVE: Step = { on: false, outcome: 'ok' };
 
 describe.each(FEATURES.map((f) => [f.type, f] as const))('%s', (_type, f) => {
-  it('RemovalTurnsOff: whatever failed before, removing both turns the feature off', async () => {
+  it('every history: an owned feature goes off, any other stays on with one warning', async () => {
     const wrong: string[] = [];
-    let turnedOff = 0;
+    const seen = { off: 0, left: 0 };
     for (const history of HISTORIES) {
       const world = new World(f);
-      for (const { on, outcome } of history) await world.deploy(on, outcome);
-      const before = world.live;
-      await world.deploy(false);
-      if (before && !world.live) turnedOff++;
-      if (world.live || unsettledPropertiesOf(world.record).size > 0)
-        wrong.push(history.map((s) => `${s.on ? 'on' : 'off'}:${s.outcome}`).join(' '));
+      for (const step of [...history, REMOVE]) {
+        if (step === 'by hand') {
+          world.live = true;
+          continue;
+        }
+        const [before, owned, sent] = [world.live, world.owned(), world.patches.length];
+        warned.mockClear();
+        await world.deploy(step.on, step.outcome);
+        if (step.on || world.patches.length === sent) continue;
+        const name = JSON.stringify(history);
+        if (before && !world.live && !owned) wrong.push(`turned off: ${name}`);
+        if (step.outcome !== 'ok') continue;
+        if (unsettledPropertiesOf(world.record).size > 0) wrong.push(`unsettled: ${name}`);
+        if (owned ? world.live : world.live !== before) wrong.push(`live ${world.live}: ${name}`);
+        if (!owned && warnings().length !== (before ? 1 : 0)) wrong.push(`warnings: ${name}`);
+        if (before) seen[owned ? 'off' : 'left']++;
+      }
     }
     expect(wrong).toEqual([]);
-    expect(turnedOff).toBeGreaterThan(50);
+    expect(seen.off).toBeGreaterThan(50);
+    // A deploy never takes MFA off on a failed attempt alone; the snapshot decides for a NAT gateway.
+    expect(seen.left > 5).toBe(f.type === COGNITO);
   });
 
   it('a first removal sends the empty setting with the switch', async () => {
@@ -335,6 +370,46 @@ describe.each(FEATURES.map((f) => [f.type, f] as const))('%s', (_type, f) => {
     await world.rollback({ ...f.base, ...f.on }, restored);
     expect(world.patches).toEqual([f.off]);
     expect(world.live).toBe(false);
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]).toContain('AWS showed it off before that update');
+  });
+
+  it('a rollback leaves on what was on before the failed update, and warns', async () => {
+    const world = new World(f, true);
+    const restored = world.record;
+    await world.deploy(true, 'failed-landed');
+    await world.rollback({ ...f.base, ...f.on }, restored);
+    expect(world.live).toBe(true);
+    expect(warnings()).toHaveLength(1);
+    const [name, value] = Object.entries(f.model(true))[0]!;
+    expect(warnings()[0]).toContain(`AWS still holds ${name} ${String(value)}`);
+    expect(unsettledPropertiesOf(world.record).size).toBe(0);
+  });
+
+  it('a removal AWS never applies stays owned until a later deploy turns it off', async () => {
+    const world = new World(f, true, { ...f.base, ...f.on });
+    await world.deploy(false, 'failed-before');
+    await world.deploy(false, 'ignored');
+    expect(world.live).toBe(true);
+    expect([...unsettledPropertiesOf(world.record)].sort()).toEqual(Object.keys(f.on).sort());
+    expect(world.record.properties).toEqual({ ...f.base, ...f.on });
+    await world.deploy(false);
+    expect(world.live).toBe(false);
+    expect(world.record.properties).toEqual(f.base);
+    expect(warnings()).toEqual([]);
+  });
+
+  it('a failed update that sent only the switch does not clear settings nobody sent', async () => {
+    const [name, off] = Object.entries(f.model(false))[0]!;
+    const world = new World(f, true);
+    world.record = withUnsettledProperties(world.record, [name]);
+    await world.deploy(false);
+    expect(world.live).toBe(true);
+    expect(warnings()).toHaveLength(1);
+    for (const patch of world.patches) {
+      expect(isEmptyWrite(patch, `/${f.writeOnly}`)).toBe(false);
+      expect(sends(patch, `/${name}`, off)).toBe(false);
+    }
   });
 
   it('the confirmation of a re-sent removal carries the empty setting again', async () => {
@@ -356,47 +431,26 @@ describe.each(FEATURES.map((f) => [f.type, f] as const))('%s', (_type, f) => {
   });
 });
 
-describe('Cognito keeps MFA on without a factor cdkd sent', () => {
+describe('Cognito MFA evidence', () => {
   const removal = { op: 'remove', path: '/MfaConfiguration' } as const;
-  const previous = { MfaConfiguration: 'OPTIONAL' };
-  const observed = (level: string) => ({ UserPoolId: ID, MfaConfiguration: level });
-  const marked = new Set(['MfaConfiguration', 'EnabledMfas']);
+  const observed = { UserPoolId: ID, MfaConfiguration: 'OFF' };
+  const unsettledProperties = new Set(['MfaConfiguration', 'EnabledMfas']);
   const send = (context: Parameters<typeof withCognitoMfaOff>[4]) =>
-    withCognitoMfaOff([removal], previous, {}, ID, context);
+    withCognitoMfaOff([removal], { MfaConfiguration: 'OPTIONAL' }, {}, ID, context);
 
   it.each([
-    ['the pool had MFA on before the failed update', observed('OPTIONAL')],
-    ['another pool was off', { UserPoolId: 'other', MfaConfiguration: 'OFF' }],
+    ['another pool was off', { ...observed, UserPoolId: 'other' }],
     ['nothing was observed', undefined],
-  ])('a factor only a failed update sent, and %s', (_label, baseline) => {
-    for (const context of [
-      { unsettledProperties: marked, currentRecordObservedProperties: baseline },
-      {
-        replayingState: true as const,
-        unsettledProperties: marked,
-        restoredObservedProperties: baseline,
-      },
-    ])
-      expect(send(context)).toEqual([removal]);
-  });
-
-  it('a deploy with no attempted factor does not take OFF from the snapshot', () => {
+  ])('a rollback keeps MFA on when %s', (_label, restoredObservedProperties) => {
     expect(
-      send({
-        unsettledProperties: new Set(['MfaConfiguration']),
-        currentRecordObservedProperties: observed('OFF'),
-      })
+      send({ replayingState: true, unsettledProperties, restoredObservedProperties })
     ).toEqual([removal]);
   });
 
-  it('a recorded factor turns MFA off whatever was observed', () => {
-    expect(
-      send({
-        unsettledProperties: marked,
-        unsettledRecordedValues: { EnabledMfas: ['SMS_MFA'] },
-        currentRecordObservedProperties: observed('ON'),
-      })
-    ).toEqual(FEATURES.at(-1)!.off);
+  it('a deploy never takes OFF from the snapshot', () => {
+    expect(send({ unsettledProperties, currentRecordObservedProperties: observed })).toEqual([
+      removal,
+    ]);
   });
 });
 
@@ -444,13 +498,14 @@ describe('the other steps that read a key AWS never returns', () => {
       true,
       true,
     ]);
+    const attempted = { ...recorded, previousIsAttempted: true as const };
+    expect(wasRecorded('K', { K: 1 }, attempted)).toBe(false);
     expect([wasRecorded('K', { K: null }, undefined), mayBeHeld('K', {}, {})]).toEqual([
       false,
       false,
     ]);
   });
 
-  const ASG = 'AWS::AutoScaling::AutoScalingGroup';
   const DATASYNC = 'AWS::DataSync::LocationObjectStorage';
 
   function serve(model: Bag, writeOnly: string[]): Op[][] {
@@ -486,6 +541,9 @@ describe('the other steps that read a key AWS never returns', () => {
     await provider
       .update('R', ID, type, desired, previous, {
         unsettledProperties: unsettled,
+        unsettledRecordedValues: Object.fromEntries(
+          names.filter((n) => Object.hasOwn(recorded, n)).map((n) => [n, recorded[n]])
+        ),
         ...(replay && { replayingState: true }),
       })
       .catch(() => undefined);
@@ -496,19 +554,6 @@ describe('the other steps that read a key AWS never returns', () => {
     const recorded = { NatGatewaySupport: 'DISABLE', NatGatewayRules: RULES };
     await resend('AWS::NetworkManager::VpcAttachment', recorded, {}, Object.keys(recorded));
     expect(patches[0]).toEqual(FEATURES[0]!.off);
-  });
-
-  it('AutoScalingGroup: the retried removal of the unread singular still reaches the plural', async () => {
-    const one = { TopicARN: 'arn:aws:sns:us-east-1:123456789012:one' };
-    const base = { MinSize: '0', MaxSize: '1' };
-    const patches = serve({ ...base, NotificationConfigurations: [one] }, []);
-    await resend(ASG, { ...base, NotificationConfiguration: one }, base, [
-      'NotificationConfiguration',
-    ]);
-    expect(patches[0]).toEqual([
-      { op: 'remove', path: '/NotificationConfiguration' },
-      { op: 'remove', path: '/NotificationConfigurations' },
-    ]);
   });
 
   it('DataSync: a rollback re-sends the Subdirectory a failed update changed', async () => {

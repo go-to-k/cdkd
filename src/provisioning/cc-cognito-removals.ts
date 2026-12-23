@@ -1,5 +1,6 @@
 import type { JsonPatchOp } from './json-patch-generator.js';
 import type { UpdateContext } from '../types/resource.js';
+import { switchOwner } from './cc-switch-removals.js';
 import { mayBeHeld, wasRecorded } from './cc-unread-previous.js';
 import { VERIFICATION_COMPANIONS } from './cc-top-level-removals-batch-8.js';
 
@@ -97,7 +98,7 @@ export async function withCognitoRemovals(
     !has(previous, verification) &&
     validSetting(observed) &&
     VERIFICATION_COMPANIONS.some(
-      (key) => has(desired, key) && !wasRecorded(key, previous, context)
+      (key) => has(desired, key) && !has(previous, key) && !wasRecorded(key, previous, context)
     );
   const textPaths = new Set(['/' + template, ...aliases.map(([legacy]) => '/' + legacy)]);
   const needsRead =
@@ -148,25 +149,14 @@ export function withCognitoMfaOff(
   context?: UpdateContext
 ): JsonPatchOp[] {
   const removed = patch.some((op) => op.op === 'remove' && op.path === '/MfaConfiguration');
-  if (!removed || has(desired, 'MfaConfiguration') || has(desired, 'EnabledMfas')) return patch;
-  if (!wasRecorded('EnabledMfas', previous, context)) {
-    const replaying = context?.replayingState === true;
-    const baseline = replaying
-      ? context.restoredObservedProperties
-      : context?.currentRecordObservedProperties;
-    const wasOff = observedSetting(baseline, physicalId, 'MfaConfiguration') === 'OFF';
-    const attempted = mayBeHeld('EnabledMfas', previous, context);
-    // CloudFormation keeps MFA on when the template never declared a factor.
-    if (!wasOff || (!replaying && !attempted)) return patch;
-    return [
-      ...patch.filter((op) => op.path !== '/MfaConfiguration'),
-      { op: 'add', path: '/MfaConfiguration', value: 'OFF' },
-      ...(attempted ? [{ op: 'add' as const, path: '/EnabledMfas', value: [] }] : []),
-    ];
-  }
+  const owner = switchOwner('AWS::Cognito::UserPool', physicalId, previous, desired, context);
+  // CloudFormation too keeps MFA on when the template never declared a factor.
+  if (!removed || owner === undefined || owner === 'unknown') return patch;
   return [
     ...patch.filter((op) => op.path !== '/MfaConfiguration' && op.path !== '/EnabledMfas'),
     { op: 'add', path: '/MfaConfiguration', value: 'OFF' },
-    { op: 'add', path: '/EnabledMfas', value: [] },
+    ...(owner === 'record' || mayBeHeld('EnabledMfas', previous, context)
+      ? [{ op: 'add' as const, path: '/EnabledMfas', value: [] }]
+      : []),
   ];
 }

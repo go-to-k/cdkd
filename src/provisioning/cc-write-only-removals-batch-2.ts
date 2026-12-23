@@ -1,6 +1,6 @@
 /** cfn-verdict: cc-write-only-removal-rows-2 (#8310) */
 import type { CcWriteOnlyRemovalMeasurement } from './cc-write-only-removals.js';
-import { NAT_GATEWAY_ATTACHMENT_TYPES } from './cc-nat-gateway-removals.js';
+import { NAT_GATEWAY_ATTACHMENT_TYPES } from './cc-switch-removals.js';
 
 const measurement = { measuredOn: '2026-12-15', evidence: '#8310' } as const;
 const NO_OP = { ...measurement, verdict: 'no-op-cfn-parity' } as const;

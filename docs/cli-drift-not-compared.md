@@ -200,7 +200,8 @@ nothing you run can clear them.
   `***` until the template sets the property again. CloudFormation does not
   compare a property the template does not set either.
 - **`derivedSecret`**: state holds `***` for a value an intrinsic derived from
-  a secret (an `Fn::Split` piece, an `Fn::Base64` encoding), which no
+  a secret (an `Fn::Split` piece, an `Fn::Base64` encoding) or imported from
+  another stack's secret output, which no
   `{{resolve:...}}` string can stand for. See
   [Redacted (`NoEcho`) baselines](cli-drift-secrets.md#redacted-noecho-baselines).
 

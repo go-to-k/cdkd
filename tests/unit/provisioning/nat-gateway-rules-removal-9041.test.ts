@@ -8,7 +8,7 @@ import { classifyCcRemovals } from '../../../src/deployment/rollback-executor/re
 import {
   NAT_GATEWAY_ATTACHMENT_TYPES,
   withNatGatewayRulesRemoved,
-} from '../../../src/provisioning/cc-nat-gateway-removals.js';
+} from '../../../src/provisioning/cc-switch-removals.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
@@ -24,15 +24,19 @@ const RECORDED = {
   NatGatewayRules: [{ RuleNumber: 100, MatchSourceCidr: '10.0.0.0/16', NatCidr: '100.64.0.0/24' }],
 };
 
-function refused(type: string, desired: Record<string, unknown>): string[] {
-  const recorded: Record<string, unknown> = RECORDED;
+function refused(
+  type: string,
+  desired: Record<string, unknown>,
+  recorded: Record<string, unknown> = RECORDED,
+  unsettled: string[] = []
+): string[] {
   const change: ResourceChange = {
     logicalId: 'R',
     changeType: 'UPDATE',
     resourceType: type,
     desiredProperties: desired,
-    propertyChanges: Object.keys(recorded)
-      .filter((path) => desired[path] !== recorded[path])
+    propertyChanges: [...new Set([...Object.keys(recorded), ...unsettled])]
+      .filter((path) => unsettled.includes(path) || desired[path] !== recorded[path])
       .map((path) => ({
         path,
         oldValue: recorded[path],
@@ -50,6 +54,7 @@ function refused(type: string, desired: Record<string, unknown>): string[] {
         dependencies: [],
         provisionedBy: 'cc-api',
         properties: recorded,
+        ...(unsettled.length > 0 && { unsettledProperties: unsettled }),
       } as ResourceState,
     },
     routesToCloudControl: () => true,
@@ -72,11 +77,34 @@ describe.each(TYPES)('%s NatGatewayRules removal (go-to-k/cdkd#9041)', (type) =>
     expect(refused(type, { ...base, NatGatewayRules: RECORDED.NatGatewayRules })).toEqual([]);
   });
 
+  it('reads what only a failed update sent like a record', () => {
+    const both = ['NatGatewayRules', 'NatGatewaySupport'];
+    const after = (desired: Record<string, unknown>, unsettled = both) =>
+      refused(type, { ...base, ...desired }, base, unsettled);
+    expect(after({ NatGatewaySupport: 'ENABLE' })).toEqual(['NatGatewayRules']);
+    expect(after({ NatGatewaySupport: 'DISABLE' })).toEqual(['NatGatewayRules']);
+    expect(after({})).toEqual([]);
+    expect(after({}, ['NatGatewaySupport'])).toEqual([]);
+  });
+
   it('decides the rollback revert of an addition alike', () => {
     const keptBack = (restored: Record<string, unknown>) =>
       classifyCcRemovals(type, restored, RECORDED, undefined, [], true).keep;
     expect(keptBack(base)).not.toContain('NatGatewayRules');
     expect(keptBack({ ...base, NatGatewaySupport: 'ENABLE' })).toContain('NatGatewayRules');
+  });
+});
+
+describe('Cognito EnabledMfas beside a declared MfaConfiguration (go-to-k/cdkd#9041)', () => {
+  it('is refused too when only a failed update sent it', () => {
+    const pool = (desired: Record<string, unknown>) =>
+      refused('AWS::Cognito::UserPool', desired, {}, ['EnabledMfas', 'MfaConfiguration']);
+    expect(pool({ MfaConfiguration: 'OPTIONAL' })).toEqual(['EnabledMfas']);
+    expect(pool({})).toEqual([]);
+  });
+
+  it('leaves a write-only key of another type to the retry', () => {
+    expect(refused('AWS::Backup::BackupVault', {}, {}, ['LockConfiguration'])).toEqual([]);
   });
 });
 
@@ -87,7 +115,7 @@ describe('withNatGatewayRulesRemoved (go-to-k/cdkd#9041)', () => {
     previous: Record<string, unknown>,
     desired: Record<string, unknown>,
     resourceType = type
-  ) => withNatGatewayRulesRemoved(resourceType, patch, previous, desired);
+  ) => withNatGatewayRulesRemoved(resourceType, 'p', patch, previous, desired);
 
   it('covers exactly the types whose row allows the removal', () => {
     expect([...NAT_GATEWAY_ATTACHMENT_TYPES].sort()).toEqual([...TYPES].sort());
@@ -104,6 +132,7 @@ describe('withNatGatewayRulesRemoved (go-to-k/cdkd#9041)', () => {
     ['the rules stay', RECORDED, { NatGatewayRules: RECORDED.NatGatewayRules }],
     ['the support stays', RECORDED, { NatGatewaySupport: 'DISABLE' }],
     ['the support was off with no rules', { NatGatewaySupport: 'DISABLE' }, {}],
+    ['the support is on with no rules in the record', { NatGatewaySupport: 'ENABLE' }, {}],
     ['no support was recorded', { NatGatewayRules: RECORDED.NatGatewayRules }, {}],
   ])('adds nothing when %s', (_label, previous, desired) => {
     expect(send(previous, desired)).toBe(patch);
@@ -112,7 +141,6 @@ describe('withNatGatewayRulesRemoved (go-to-k/cdkd#9041)', () => {
   it.each<[string, Record<string, unknown>]>([
     ['rules the plan guard accepts in any shape', { NatGatewaySupport: 'ENABLE', NatGatewayRules: '***' }],
     ['rules kept while the support is off', { ...RECORDED, NatGatewaySupport: 'DISABLE' }],
-    ['a support that is on with no rules in the record', { NatGatewaySupport: 'ENABLE' }],
   ])('sends the empty rule list for %s', (_label, previous) => {
     expect(send(previous, {})).toEqual([
       ...patch,
