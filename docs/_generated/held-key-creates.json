@@ -1892,7 +1892,7 @@
     {
       "type": "AWS::ApiGatewayV2::ApiMapping",
       "verdict": "refuses",
-      "evidence": "ApiMappingKey is unique per domain (empty key = root slot); a second mapping on the key is ConflictException (inferred)"
+      "evidence": "a second mapping on the key (the empty root key too) answers AlreadyExists, for the same API or another (measured, #8924)"
     },
     {
       "type": "AWS::ApiGatewayV2::Deployment",
@@ -1912,7 +1912,7 @@
     {
       "type": "AWS::ApiGatewayV2::RouteResponse",
       "verdict": "refuses",
-      "evidence": "A WebSocket route has one route response ($default); a second create is refused (inferred)"
+      "evidence": "a second create on the route and key answers AlreadyExists (measured, #8924)"
     },
     {
       "type": "AWS::APIPortal::DiscoveryConfiguration",
@@ -1967,7 +1967,7 @@
     {
       "type": "AWS::AppConfig::ExperimentRun",
       "verdict": "refuses",
-      "evidence": "One active run per experiment definition; a second StartExperimentRun is refused; delete re-deploys (inferred)"
+      "evidence": "a second run of a definition with one running answers AlreadyExists (measured, #8924)"
     },
     {
       "type": "AWS::AppConfig::HostedConfigurationVersion",
@@ -2082,7 +2082,7 @@
     {
       "type": "AWS::AutoScalingPlans::ScalingPlan",
       "verdict": "refuses",
-      "evidence": "A scalable resource can belong to only one scaling plan; a second plan on the same resources is refused (documented)"
+      "evidence": "the same application source answers AlreadyExists; the same resource through another source ends NotStabilized, leaving that second plan in CreationFailed under its own id (measured, #8924)"
     },
     {
       "type": "AWS::Backup::RestoreTestingSelection",
@@ -2157,7 +2157,7 @@
     {
       "type": "AWS::BedrockAgentCore::GatewayRateLimit",
       "verdict": "refuses",
-      "evidence": "RateLimitId minted if absent, but DimensionKeys unique per gateway: a second limit on them is refused (documented)"
+      "evidence": "a second limit on the DimensionKeys, or on the RateLimitId, answers AlreadyExists (measured, #8924)"
     },
     {
       "type": "AWS::BedrockAgentCore::GatewayRule",
@@ -2362,7 +2362,7 @@
     {
       "type": "AWS::CodeGuruReviewer::RepositoryAssociation",
       "verdict": "refuses",
-      "evidence": "a repository is associated once; a second AssociateRepository on it is a ConflictException (inferred)"
+      "evidence": "a repository is associated once (not measurable: AWS closed AssociateRepository, so every create is refused)"
     },
     {
       "type": "AWS::CodePipeline::CustomActionType",
@@ -2402,12 +2402,12 @@
     {
       "type": "AWS::Cognito::ManagedLoginBranding",
       "verdict": "refuses",
-      "evidence": "One branding style per app client; create on a styled client fails ManagedLoginBrandingExistsException (documented)"
+      "evidence": "a second style on the app client answers AlreadyExists (measured, #8924)"
     },
     {
       "type": "AWS::Cognito::Terms",
       "verdict": "refuses",
-      "evidence": "Terms are one per app client; a second create on the client is refused (TermsExists) (inferred)"
+      "evidence": "a second create of the TermsName on the client answers AlreadyExists; the other TermsName coexists under its own id (measured, #8924)"
     },
     {
       "type": "AWS::Cognito::UserPoolClient",
@@ -2422,7 +2422,7 @@
     {
       "type": "AWS::Cognito::UserPoolDomain",
       "verdict": "refuses",
-      "evidence": "A pool holds one prefix domain; CreateUserPoolDomain on a pool with a domain is refused (inferred)"
+      "evidence": "the same domain answers AlreadyExists; a second prefix domain on the pool answers InvalidRequest (measured, #8924)"
     },
     {
       "type": "AWS::Cognito::UserPoolGroup",
@@ -2492,7 +2492,7 @@
     {
       "type": "AWS::Config::ConfigurationRecorder",
       "verdict": "refuses",
-      "evidence": "one customer recorder per region: a second under another name answers MaxNumberOfConfigurationRecordersExceeded (documented)"
+      "evidence": "the same name answers AlreadyExists; a second name answers ServiceLimitExceeded (one customer recorder per region) (measured, #8924)"
     },
     {
       "type": "AWS::Config::ConformancePack",
@@ -2602,7 +2602,7 @@
     {
       "type": "AWS::ControlTower::EnabledBaseline",
       "verdict": "refuses",
-      "evidence": "one enabled baseline per (baseline, target); a second enable on the target is refused (inferred)"
+      "evidence": "one enabled baseline per (baseline, target) (not measurable: needs an AWS organization with a Control Tower landing zone)"
     },
     {
       "type": "AWS::ControlTower::EnabledControl",
@@ -2817,7 +2817,7 @@
     {
       "type": "AWS::EC2::ClientVpnAuthorizationRule",
       "verdict": "refuses",
-      "evidence": "an identical (endpoint, cidr, group) rule is refused as a duplicate; distinct rules coexist (inferred)"
+      "evidence": "a second all-groups rule on the endpoint and CIDR answers AlreadyExists, under another description too (measured, #8924)"
     },
     {
       "type": "AWS::EC2::ClientVpnTargetNetworkAssociation",
@@ -2882,7 +2882,7 @@
     {
       "type": "AWS::EC2::NetworkInterfaceAttachment",
       "verdict": "refuses",
-      "evidence": "an ENI attaches once and a device index holds one ENI; a second attach is refused (documented)"
+      "evidence": "an attached ENI, or a taken device index, answers AlreadyExists (measured, #8924)"
     },
     {
       "type": "AWS::EC2::NetworkPerformanceMetricSubscription",
@@ -2922,7 +2922,7 @@
     {
       "type": "AWS::EC2::SubnetCidrBlock",
       "verdict": "refuses",
-      "evidence": "a subnet holds one IPv6 CIDR; a second AssociateSubnetCidrBlock is refused (documented)"
+      "evidence": "the same CIDR answers AlreadyExists; a second CIDR on the subnet answers the limit of associated IPv6 CIDRs (measured, #8924)"
     },
     {
       "type": "AWS::EC2::SubnetCidrReservation",
@@ -2957,7 +2957,7 @@
     {
       "type": "AWS::EC2::TransitGatewayPolicyTableAssociation",
       "verdict": "refuses",
-      "evidence": "Analogue of the RT association: attachment holds one policy table; id includes both (not read from API doc) (inferred)"
+      "evidence": "the same table answers AlreadyExists; another table for an associated attachment answers InvalidRequest (measured, #8924)"
     },
     {
       "type": "AWS::EC2::TransitGatewayPolicyTableEntry",
@@ -2967,12 +2967,12 @@
     {
       "type": "AWS::EC2::TransitGatewayRoute",
       "verdict": "member",
-      "evidence": "Id is (route table, CIDR); many routes per table, a taken CIDR refuses (inferred)"
+      "evidence": "Id is (route table, CIDR); many routes per table, a taken CIDR answers AlreadyExists, for the same target or a blackhole (measured, #8924)"
     },
     {
       "type": "AWS::EC2::TransitGatewayRouteTableAssociation",
       "verdict": "refuses",
-      "evidence": "API doc: \"You can associate only one route table with an attachment\"; id is (RT, attachment) so second create is refused, error code not documented (documented)"
+      "evidence": "an associated attachment answers AlreadyExists, for the same route table or another (measured, #8924)"
     },
     {
       "type": "AWS::EC2::TransitGatewayRouteTablePropagation",
@@ -2982,7 +2982,7 @@
     {
       "type": "AWS::EC2::VolumeAttachment",
       "verdict": "refuses",
-      "evidence": "Id is (volume, instance); non-multi-attach volume in use is refused (VolumeInUse); instance holds many volumes (inferred)"
+      "evidence": "an attached volume without multi-attach answers AlreadyExists, for the same instance or another; a taken device is refused (measured, #8924)"
     },
     {
       "type": "AWS::EC2::VPCBlockPublicAccessOptions",
@@ -3077,7 +3077,7 @@
     {
       "type": "AWS::EKS::IdentityProviderConfig",
       "verdict": "refuses",
-      "evidence": "One OIDC identity provider per cluster; a second AssociateIdentityProviderConfig is refused (documented)"
+      "evidence": "the same name answers AlreadyExists; another name on the same issuer answers InvalidRequest (measured, #8924)"
     },
     {
       "type": "AWS::ElasticBeanstalk::ApplicationVersion",
@@ -3192,7 +3192,7 @@
     {
       "type": "AWS::Glue::IntegrationResourceProperty",
       "verdict": "refuses",
-      "evidence": "One property record per ResourceArn; a second create on the same resource is refused (inferred)"
+      "evidence": "an identical second create answers AlreadyExists, naming the ResourceArn (measured, #8924)"
     },
     {
       "type": "AWS::Glue::Partition",
@@ -3232,12 +3232,12 @@
     {
       "type": "AWS::GuardDuty::IPSet",
       "verdict": "refuses",
-      "evidence": "Trusted IP sets quota is 1 per detector; a second CreateIPSet is refused (inferred)"
+      "evidence": "the same name answers AlreadyExists; another name on the detector is refused at an account limit (measured, #8924)"
     },
     {
       "type": "AWS::GuardDuty::Master",
       "verdict": "refuses",
-      "evidence": "A member account has one administrator; accepting a second while associated is refused (inferred)"
+      "evidence": "a member account has one administrator (not measurable: needs a second AWS account to invite this one)"
     },
     {
       "type": "AWS::GuardDuty::Member",
@@ -3247,7 +3247,7 @@
     {
       "type": "AWS::GuardDuty::PublishingDestination",
       "verdict": "refuses",
-      "evidence": "Detector exports findings to one destination; a second CreatePublishingDestination is refused (inferred)"
+      "evidence": "an identical second create answers AlreadyExists, naming the DestinationType (measured, #8924)"
     },
     {
       "type": "AWS::GuardDuty::ThreatEntitySet",
@@ -3262,7 +3262,7 @@
     {
       "type": "AWS::GuardDuty::TrustedEntitySet",
       "verdict": "refuses",
-      "evidence": "Trusted entity sets are 1 per detector like trusted IP sets; a second create is refused (inferred)"
+      "evidence": "a second set on the detector, under the same name or another, answers InvalidRequest (maximum reached) (measured, #8924)"
     },
     {
       "type": "AWS::IAM::GroupPolicy",
@@ -3302,7 +3302,7 @@
     {
       "type": "AWS::IoT::CACertificate",
       "verdict": "refuses",
-      "evidence": "registering the same CA PEM twice is refused ResourceAlreadyExists (inferred)"
+      "evidence": "registering the same CA PEM twice answers AlreadyExists (measured, #8924)"
     },
     {
       "type": "AWS::IoT::EncryptionConfiguration",
@@ -3447,7 +3447,7 @@
     {
       "type": "AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint",
       "verdict": "refuses",
-      "evidence": "One license server endpoint per identity provider; a second create is refused (inferred)"
+      "evidence": "a second RDS_SAL endpoint on the identity provider answers AlreadyExists (measured, #8924)"
     },
     {
       "type": "AWS::Lightsail::LoadBalancerTlsCertificate",
@@ -3767,7 +3767,7 @@
     {
       "type": "AWS::QBusiness::Index",
       "verdict": "refuses",
-      "evidence": "One index per Q Business application (quota 1); a second CreateIndex is refused (inferred)"
+      "evidence": "an identical second create answers AlreadyExists; another name answers ServiceLimitExceeded (one index per application) (measured, #8924)"
     },
     {
       "type": "AWS::QBusiness::Permission",
@@ -3782,7 +3782,7 @@
     {
       "type": "AWS::QBusiness::Retriever",
       "verdict": "refuses",
-      "evidence": "One retriever per Q Business application; a second CreateRetriever is refused (inferred)"
+      "evidence": "an identical second create answers AlreadyExists; another name answers ServiceLimitExceeded (one retriever per application) (measured, #8924)"
     },
     {
       "type": "AWS::QBusiness::WebExperience",
@@ -3982,7 +3982,7 @@
     {
       "type": "AWS::Route53Profiles::ProfileAssociation",
       "verdict": "refuses",
-      "evidence": "a VPC can be associated with only one Profile; a second AssociateProfile is refused (documented)"
+      "evidence": "the same Profile on the VPC answers AlreadyExists; another Profile is refused without a Priority of its own, and coexists under its own id with one (measured, #8924)"
     },
     {
       "type": "AWS::Route53Profiles::ProfileResourceAssociation",
@@ -3997,7 +3997,7 @@
     {
       "type": "AWS::Route53Resolver::FirewallRuleGroupAssociation",
       "verdict": "refuses",
-      "evidence": "same group on a VPC, or same Priority on a VPC, is refused (inferred)"
+      "evidence": "the same group on the VPC answers AlreadyExists; another group on a taken Priority answers InvalidRequest (measured, #8924)"
     },
     {
       "type": "AWS::Route53Resolver::ResolverConfig",
@@ -4017,7 +4017,7 @@
     {
       "type": "AWS::Route53Resolver::ResolverRuleAssociation",
       "verdict": "refuses",
-      "evidence": "the same rule on a VPC, or a second rule for one domain, is refused (inferred)"
+      "evidence": "the same rule on the VPC answers AlreadyExists; another rule for the domain answers InvalidRequest (measured, #8924)"
     },
     {
       "type": "AWS::S3::MultiRegionAccessPointPolicy",
@@ -4287,7 +4287,7 @@
     {
       "type": "AWS::SSM::ResourcePolicy",
       "verdict": "refuses",
-      "evidence": "Only one policy can be attached to an OpsItemGroup (ResourcePolicyLimitExceededException); PolicyId minted (documented)"
+      "evidence": "a second policy on a parameter is refused (\"already exists\", which the handler reports as GeneralServiceException) (measured, #8924)"
     },
     {
       "type": "AWS::SSM::ServiceSetting",
@@ -4372,7 +4372,7 @@
     {
       "type": "AWS::VerifiedPermissions::IdentitySource",
       "verdict": "refuses",
-      "evidence": "A policy store holds one identity source (quota 1); a second create is refused (inferred)"
+      "evidence": "the same source answers AlreadyExists; another answers ServiceLimitExceeded (one per policy store) (measured, #8924)"
     },
     {
       "type": "AWS::VerifiedPermissions::Policy",
@@ -4467,7 +4467,7 @@
     {
       "type": "AWS::WorkSpaces::Directory",
       "verdict": "refuses",
-      "evidence": "RegisterWorkspaceDirectory refuses a directory already registered (inferred)"
+      "evidence": "a second POOLS directory of the WorkspaceDirectoryName answers AlreadyExists; DirectoryId is read-only, so a create cannot name a registered one (measured, #8924)"
     },
     {
       "type": "AWS::WorkspacesInstances::VolumeAssociation",
