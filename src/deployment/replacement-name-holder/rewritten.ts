@@ -204,6 +204,8 @@ function generatedReplacementName(
 export function replacementGeneratedNameMoves(input: {
   oldResourceType: string;
   newResourceType: string;
+  /** The route that made the old resource: it decides how its id is spelled. */
+  oldVia?: ProvisionedBy | undefined;
   createdVia: ProvisionedBy | undefined;
   desiredProperties: Record<string, unknown> | undefined;
   physicalId: string;
@@ -222,7 +224,9 @@ export function replacementGeneratedNameMoves(input: {
   if (generated === undefined || generated.name === '') return undefined;
   const fold = CASE_INSENSITIVE_NAME_TYPES.has(input.newResourceType)
     ? (value: string): string => value.toLowerCase()
-    : ASCII_CASE_INSENSITIVE_NAME_TYPES.has(input.newResourceType)
+    : // Glue folds a database name too.
+      ASCII_CASE_INSENSITIVE_NAME_TYPES.has(input.newResourceType) ||
+        input.newResourceType === 'AWS::Glue::Database'
       ? (value: string): string => value.replace(/[A-Z]/g, (c) => c.toLowerCase())
       : (value: string): string => value;
   if (
@@ -232,6 +236,7 @@ export function replacementGeneratedNameMoves(input: {
       input.physicalId,
       generated.name,
       input.desiredProperties,
+      input.oldVia,
       fold
     ) ??
       holderIdNames(fold(input.physicalId), fold(generated.name)))

@@ -18,7 +18,6 @@ import {
 } from '../replacement.js';
 import { applyDefaultNameForFallback } from '../../../provisioning/resource-name.js';
 import { generatedReplacementHolderAdvice, replacementNameOrigin } from '../name-collision.js';
-import { maskForResource } from '../masking.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
   asIsMessage,
@@ -254,6 +253,13 @@ export async function replaceCreateFirst(
         )
       );
     }
+    // The old id can spell a secret only the old record names. One pass over both: masking the new
+    // ones first would cut the old value and leave its rest.
+    const maskOldAndNew = (value: string): string =>
+      maskSecretsInText(
+        value,
+        unionOfSecretBags([updateSecrets, printingSecretsFor(engine.secretsRun, logicalId)])
+      );
     // Prove the old resource holds the name the create SENT (in the create's async scope), else
     // --replace could delete a resource that never held it.
     const holder = replacementOldHoldsSentName({
@@ -267,9 +273,7 @@ export async function replaceCreateFirst(
       logicalId,
       createdVia: replaceDecision.provisionedBy,
       holderVia: currentResource.provisionedBy,
-      // The old id can spell a secret only the old record names; mask it before it is escaped.
-      mask: (value) =>
-        maskForResource(engine.secretsRun, logicalId, maskSecretsInText(value, updateSecrets)),
+      mask: maskOldAndNew,
     });
     if (!holder.holds) {
       const flagClause =
@@ -306,14 +310,7 @@ export async function replaceCreateFirst(
                 change: nameChange,
                 oldPhysicalId: currentResource.physicalId,
                 oldResourceType: currentResource.resourceType,
-                mask: (value) =>
-                  maskSecretsInText(
-                    value,
-                    unionOfSecretBags([
-                      updateSecrets,
-                      printingSecretsFor(engine.secretsRun, logicalId),
-                    ])
-                  ),
+                mask: maskOldAndNew,
               }) +
               ` Underlying collision: ${createMsg}`,
             updateSecrets

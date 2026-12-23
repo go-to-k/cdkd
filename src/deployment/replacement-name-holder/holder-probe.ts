@@ -3,6 +3,7 @@ import {
   fallbackNamePathFor,
   generatedNameFor,
 } from '../../provisioning/resource-name.js';
+import type { ProvisionedBy } from '../../provisioning/provider-registry.js';
 import { displayIdent } from '../../utils/display-safe.js';
 import {
   NOT_NAME_KEYED_TYPES,
@@ -70,7 +71,15 @@ export function replacementNameKeyMoves(input: {
     if (fold(held.value) === desired) return undefined;
     if (
       input.physicalId === '' ||
-      (nestedNameIdNames(input.resourceType, input.physicalId, desired, input.recorded, fold) ??
+      // The record names it, so only the bare id can say otherwise.
+      (nestedNameIdNames(
+        input.resourceType,
+        input.physicalId,
+        desired,
+        input.recorded,
+        'sdk',
+        fold
+      ) ??
         physicalIdNames(fold(input.physicalId), desired))
     ) {
       return undefined;
@@ -155,18 +164,20 @@ export function holderIdNames(physicalId: string, name: string): boolean {
 }
 
 /**
- * A name in a block may hold `|`, so an id ending in `|<name>` can be another resource's: match the
- * whole id, alone or under exactly the catalog and database in `scope`. `undefined`: not such a type.
+ * A name in a block may hold `|`, so an id ending in `|<name>` can be another resource's. The SDK
+ * route records the name itself (a table: `<database>|<name>`); only a Cloud Control id (`via`) may
+ * carry the catalog in `scope` in front. `undefined`: not such a type.
  */
 export function nestedNameIdNames(
   resourceType: string,
   physicalId: string,
   name: string,
   scope: Record<string, unknown> | undefined,
+  via: ProvisionedBy | undefined,
   fold: (value: string) => string
 ): boolean | undefined {
   if ((fallbackNamePathFor(resourceType)?.length ?? 0) <= 1) return undefined;
-  const catalog = valueAt(scope, ['CatalogId']);
+  const catalog = via === 'cc-api' ? valueAt(scope, ['CatalogId']) : undefined;
   const database =
     resourceType === 'AWS::Glue::Table' ? valueAt(scope, ['DatabaseName']) : undefined;
   const ids = [name, ...(database === undefined ? [] : [`${database}|${name}`])];

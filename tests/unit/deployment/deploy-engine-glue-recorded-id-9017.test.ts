@@ -17,7 +17,12 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
   IntrinsicFunctionResolver: vi.fn(() => ({
     getPhysicalIdFallbackCount: vi.fn().mockReturnValue(0),
     resetPhysicalIdFallbackCount: vi.fn(),
-    resolve: vi.fn(async (value: unknown) => late(value)),
+    resolve: vi.fn(async (value: unknown, context?: { recordedSecretValues?: Map<string, string> }) => {
+      if (lateSecret !== undefined) {
+        context?.recordedSecretValues?.set(lateSecret, '{{resolve:secretsmanager:new:SecretString:c}}');
+      }
+      return late(value);
+    }),
     resolveParameters: vi.fn().mockReturnValue({}),
     evaluateConditions: vi.fn().mockResolvedValue({}),
   })),
@@ -34,6 +39,8 @@ import type { ResourceChange } from '../../../src/types/state.js';
 type Bag = Record<string, unknown>;
 const TYPE = 'AWS::Glue::Table';
 let lateName: string | undefined;
+/** A secret the new template resolves. */
+let lateSecret: string | undefined;
 /** `{ Ref: 'Late' }` resolves only during the deploy. */
 function late(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(late);
@@ -56,7 +63,8 @@ async function deploy(
   id: string,
   ceiling: boolean | 'certain',
   type = TYPE,
-  desired: Bag = { DatabaseName: 'db', TableInput: { Name: { Ref: 'Late' }, Description: 'new' } }
+  desired: Bag = { DatabaseName: 'db', TableInput: { Name: { Ref: 'Late' }, Description: 'new' } },
+  replace = false
 ): Promise<void> {
   const block = Object.keys(desired).find((key) => key.endsWith('Input'))!;
   const engine = new DeployEngine(
@@ -72,7 +80,7 @@ async function deploy(
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
     } as never,
-    { forceStatefulRecreation: true },
+    { forceStatefulRecreation: true, replace },
     'us-east-1'
   );
   const change: ResourceChange = {
@@ -103,6 +111,7 @@ async function deploy(
 }
 
 beforeEach(() => {
+  lateSecret = undefined;
   vi.clearAllMocks();
   provider.create.mockResolvedValue({ physicalId: 'db|new', attributes: {} });
   provider.update.mockImplementation(async (_l: string, id: string) => ({ physicalId: id, wasReplaced: false, attributes: {} }));
@@ -126,9 +135,18 @@ describe.each([false, true])('a table name that resolves during the deploy (plan
 });
 
 describe('a collision that names the old physical id', () => {
-  it.each(['test-value', 'demo"value', 'demo\\value', 'test-é-value'])(
-    'masks one derived from a secret nested name: %s',
-    async (id) => {
+  it.each([
+    ['test-value', undefined],
+    ['demo"value', undefined],
+    ['demo\\value', undefined],
+    ['test-é-value', undefined],
+    // The new template's secret is part of the old one.
+    ['newsecret-test-value', 'newsecret'],
+    ['newsecret"demo', 'newsecret'],
+  ])(
+    'masks one derived from a secret nested name: %s (a new secret: %s)',
+    async (id, secret) => {
+      lateSecret = secret;
       provider.create.mockRejectedValue(ccAlreadyExistsError("CREATE failed for R: Resource of type 'AWS::Glue::Connection' with identifier 'next' already exists."));
       const recorded = { ConnectionInput: { Name: '{{resolve:secretsmanager:n:SecretString:c}}' } };
       lateName = 'next';
@@ -152,6 +170,39 @@ describe('a collision that names the old physical id', () => {
       expect(provider.delete).not.toHaveBeenCalled();
     }
   );
+});
+
+describe('--replace after a refused create', () => {
+  const CONN = 'AWS::Glue::Connection';
+  const desired = { CatalogId: '1', ConnectionInput: { Name: { Ref: 'Late' }, Description: 'new' } };
+  const collide = async (id: string, name?: string): Promise<void> => {
+    lateName = 'orders';
+    provider.create.mockRejectedValueOnce(
+      ccAlreadyExistsError(
+        `CREATE failed for R: Resource of type '${CONN}' with identifier 'orders' already exists.`
+      )
+    );
+    const recorded = {
+      CatalogId: '1',
+      ConnectionInput: { ...(name && { Name: name }), Description: 'old' },
+    };
+    await deploy(recorded, id, 'certain', CONN, desired, true);
+  };
+
+  it.each([
+    ['named', '1|orders', '1|orders'],
+    ['un-named', '1|orders', undefined],
+    ['un-named', 'archive|orders', undefined],
+  ])('keeps an old %s connection %s that only ends in the taken name', async (_label, id, name) => {
+    await expect(collide(id, name)).rejects.toThrow();
+    expect(provider.create).toHaveBeenCalled();
+    expect(provider.delete).not.toHaveBeenCalled();
+  });
+
+  it('deletes the old connection that holds the name itself (control)', async () => {
+    await collide('orders');
+    expect(provider.delete).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('the remedy of a refused in-place update', () => {

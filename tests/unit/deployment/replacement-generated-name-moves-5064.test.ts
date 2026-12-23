@@ -189,8 +189,9 @@ describe('replacementGeneratedNameMoves for a name inside a block (#9017)', () =
       const next = withStackScope(v13, () =>
         withNameGeneration({ logicalId: 'Thing', generation: 1 }, () => generatedNameFor(type, 'Thing'))
       );
-      const at = (physicalId: string) =>
+      const at = (physicalId: string, oldVia: 'sdk' | 'cc-api' = 'sdk') =>
         atNext({
+          oldVia,
           logicalId: 'Thing',
           oldResourceType: type,
           newResourceType: type,
@@ -204,7 +205,15 @@ describe('replacementGeneratedNameMoves for a name inside a block (#9017)', () =
         });
       expect(at(`archive|${next}`)?.desiredName, type).toBe(next);
       expect(at(`1|archive|${next}`)?.desiredName, type).toBe(next);
-      expect(at(type === 'AWS::Glue::Table' ? `1|db|${next}` : `1|${next}`), type).toBeUndefined();
+      const [whole, withCatalog] = (
+        type === 'AWS::Glue::Table' ? [`db|${next}`, `1|db|${next}`] : [next, `1|${next}`]
+      ) as [string, string];
+      expect(at(whole), type).toBeUndefined();
+      expect(at(withCatalog, 'cc-api'), type).toBeUndefined();
+      expect(at(withCatalog, 'sdk')?.desiredName, type).toBe(next);
+      // Glue folds database and table names.
+      const folds = type === 'AWS::Glue::Table' || type === 'AWS::Glue::Database';
+      expect(at(whole.toUpperCase()) === undefined, type).toBe(folds);
     }
   });
 
@@ -219,7 +228,7 @@ describe('replacementGeneratedNameMoves for a name inside a block (#9017)', () =
         physicalId,
       });
     expect(ask('archive|orders')?.desiredName).toBe('orders');
-    expect(ask('1|orders')).toBeUndefined();
+    expect(ask('orders')).toBeUndefined();
   });
 
   it('on a stack without an instance id, only a resource imported under another name moves', () => {

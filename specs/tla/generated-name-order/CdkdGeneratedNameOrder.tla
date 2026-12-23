@@ -8,21 +8,31 @@
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/replacement-name-holder/rewritten.ts
+     src/deployment/replacement-name-holder/holder-probe.ts
+     src/deployment/replacement-name-holder/holder.ts
      src/deployment/deploy-engine/update-replace.ts
      src/deployment/deploy-engine/update-in-place/replace-fallback.ts
      src/deployment/deploy-engine/replacement/create-first.ts
+     src/deployment/deploy-engine/update-replace/create-first.ts
 
    Moves is replacementGeneratedNameMoves. The old name is the current
    generated one, the one the create asks for (a stack without an instance
    id), an imported one, or one that ends in `|<Next>`: such a name may hold
-   `|`, so the end of an id does not prove it. *)
+   `|`, so the end of an id does not prove it. In "catalogThenNext" the part
+   before `|` is the catalog id, which only a Cloud Control id carries.
 
-CONSTANTS SeesNested, WholeId
+   With --replace, a refused create-first deletes the old resource and tries
+   again when replacementOldHoldsSentName says it holds the name.
+
+   Not modelled: a Glue type created through Cloud Control on a stack without
+   an instance id. AWS picks the name there, and cdkd deletes first. *)
+
+CONSTANTS SeesNested, OrderReadsWholeName, HolderReadsWholeName
 VARIABLES held, taken, phase, old, new
 vars == <<held, taken, phase, old, new>>
 
 Next_ == "next"
-Names == {"current", Next_, "endsInNext", "imported"}
+Names == {"current", Next_, "endsInNext", "catalogThenNext", "imported"}
 
 Init ==
   /\ held \in Names
@@ -33,8 +43,9 @@ Init ==
   /\ old = TRUE
   /\ new = FALSE
 
-LooksHeld == held = Next_ \/ (~WholeId /\ held = "endsInNext")
-Moves == SeesNested /\ ~LooksHeld
+LooksHeld(whole) ==
+  held = Next_ \/ (~whole /\ held \in {"endsInNext", "catalogThenNext"})
+Moves == SeesNested /\ ~LooksHeld(OrderReadsWholeName)
 
 Plan ==
   /\ phase = "plan"
@@ -52,7 +63,9 @@ Refused == taken \/ (old /\ held = Next_)
 Create ==
   /\ phase \in {"createFirst", "createAfterDelete"}
   /\ new' = ~Refused
-  /\ phase' = IF Refused THEN "failed" ELSE IF old THEN "cleanup" ELSE "done"
+  /\ phase' = IF ~Refused THEN IF old THEN "cleanup" ELSE "done"
+              ELSE IF old /\ LooksHeld(HolderReadsWholeName) THEN "deleteFirst"
+              ELSE "failed"
   /\ UNCHANGED <<held, taken, old>>
 
 DeleteOldLast ==

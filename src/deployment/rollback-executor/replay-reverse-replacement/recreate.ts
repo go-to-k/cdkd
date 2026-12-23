@@ -345,6 +345,7 @@ export async function recreateOldResource(
               : undefined,
           logicalId: op.logicalId,
           createdVia: createProvisionedBy,
+          holderVia: current.provisionedBy,
           mask,
           recorded: current.properties,
           observed: current.observedProperties,

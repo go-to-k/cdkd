@@ -434,6 +434,8 @@ gates:
       - "src/provisioning/status-read-again.ts"
       # generated-name-order/CdkdGeneratedNameOrder.tla (#9017).
       - "src/deployment/replacement-name-holder/rewritten.ts"
+      - "src/deployment/replacement-name-holder/holder-probe.ts"
+      - "src/deployment/replacement-name-holder/holder.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"
       - "src/deployment/rollback-executor/journaled-orphans/success-rule.ts"

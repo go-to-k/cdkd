@@ -20,11 +20,11 @@ it('a refused create leaves the old un-named resource in place', () => {
       fc.constantFrom(...nested),
       fc.boolean(),
       fc.nat({ max: 5 }),
-      fc.constantFrom('current', 'next', 'endsInNext', 'imported'),
+      fc.constantFrom('current', 'next', 'endsInNext', 'catalogThenNext', 'imported'),
       fc.boolean(),
       fc.boolean(),
       fc.stringMatching(/^[A-Z][A-Za-z0-9]{0,40}$/),
-      (type, suffixed, generation, heldKind, catalogInId, holderExists, logicalId) => {
+      (type, suffixed, generation, heldKind, ccMade, holderExists, logicalId) => {
         const scope = {
           stackName: 'App',
           stackInstanceId: suffixed ? '3f2c1d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f' : undefined,
@@ -38,6 +38,7 @@ it('a refused create leaves the old un-named resource in place', () => {
           current: name(generation),
           next,
           endsInNext: `archive|${next}`,
+          catalogThenNext: `1|${next}`,
           imported: 'imported',
         }[heldKind];
         const table = type === 'AWS::Glue::Table';
@@ -46,12 +47,13 @@ it('a refused create leaves the old un-named resource in place', () => {
             oldResourceType: type,
             newResourceType: type,
             createdVia: 'sdk',
+            oldVia: ccMade ? 'cc-api' : 'sdk',
             desiredProperties: {
               CatalogId: '1',
               ...(table && { DatabaseName: 'db' }),
               [fallbackNamePathFor(type)![0]!]: {},
             },
-            physicalId: `${catalogInId ? '1|' : ''}${table ? 'db|' : ''}${held}`,
+            physicalId: `${ccMade ? '1|' : ''}${table ? 'db|' : ''}${held}`,
             logicalId,
           })
         );

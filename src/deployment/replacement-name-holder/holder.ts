@@ -344,7 +344,16 @@ function holderVerdict(
     (haveName !== undefined && same(haveName, wantName)) ||
     (physicalId !== '' &&
       !NO_PHYSICAL_ID_NAME_PROOF.has(newResourceType) &&
-      (nestedNameIdNames(newResourceType, physicalId, wantName, recorded, inCase) ??
+      // In a block, a readable name decides over the id.
+      !(nestedName && haveName !== undefined) &&
+      (nestedNameIdNames(
+        newResourceType,
+        physicalId,
+        wantName,
+        recorded,
+        input.holderVia,
+        inCase
+      ) ??
         holderIdNames(inCase(physicalId), inCase(wantName))));
   if (!nameHeld) {
     return haveName !== undefined && !generatedName

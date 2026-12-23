@@ -656,7 +656,13 @@ describe('replacementOldHoldsSentName', () => {
       for (const createdVia of ['sdk', 'cc-api']) {
         const filled = { createdVia, requested: { CatalogId: '1', [block]: { Name: name } } };
         expect(ask(type, { ...filled, physicalId: `1|archive|${name}` }), type).toBe(false);
-        expect(ask(type, { ...filled, physicalId: `1|${name}` }), type).toBe(true);
+        // `1|<name>` is a whole name on the SDK route, the catalog and the name on the other.
+        for (const holderVia of ['sdk', 'cc-api', undefined]) {
+          const held = { ...filled, holderVia, physicalId: `1|${name}` };
+          expect(ask(type, held), type).toBe(holderVia === 'cc-api');
+          const named = { CatalogId: '1', [block]: { Name: `1|${name}` } };
+          expect(ask(type, { ...held, recorded: named }), type).toBe(false);
+        }
       }
     }
   });
