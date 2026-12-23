@@ -59,6 +59,7 @@ import {
   stripSiblingOwnedParentMembers,
   withoutLostUndeclaredMembers,
 } from '../../../provisioning/sibling-owned-members.js';
+import { withUnrecordedMembers } from '../../../provisioning/sibling-owned-members/unrecorded-members.js';
 import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js';
 import {
   undeclaredGrantDriftKeys,
@@ -365,6 +366,13 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       stateResource.properties,
       siblingContext
     );
+    const unrecorded = withUnrecordedMembers(
+      outcome.resourceType,
+      desiredProperties,
+      outcome.awsProperties,
+      resolvedDeclared
+    );
+    desiredProperties = unrecorded.desired;
     desiredProperties = withoutLostUndeclaredMembers(
       outcome.resourceType,
       desiredProperties,
@@ -414,6 +422,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       desiredProperties = nested.desired;
       nestedWithheld = nested.withheld;
     }
+    nestedWithheld = [...nestedWithheld, ...unrecorded.withheld];
     // Strip only undeclared-only echoes here: the overlay can hold a restored member beside a live
     // one, which a pair rule would drop.
     let overlaid = stripDerivedEchoMembers(

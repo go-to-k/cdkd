@@ -9,6 +9,7 @@ import { REDACTED_SIBLING_SPECS } from '../../../src/provisioning/sibling-owned-
 import { SIBLING_WRITE_PAIRS } from '../../../src/provisioning/sibling-owned-members.js';
 import { isSameGenerationBag, markSameGenerationBag } from '../../../src/deployment/secret-redaction.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
+import { DECLARED_MEMBERS } from '../provisioning/_declared-member-cases.js';
 import { CASES, PARENT, put, withHiddenParent } from '../provisioning/_redacted-sibling-cases.js';
 
 /**
@@ -504,4 +505,48 @@ describe('wiring', () => {
     const context = rollbackExecutorContext(deps as never, stack('Mine', {}), 'Mine');
     expect(context.otherStacks).toBeInstanceOf(OtherStackMembers);
   });
+});
+
+describe.each(Object.entries(DECLARED_MEMBERS))('a member the resource declares: %s', (_name, x) => {
+  const specs = REDACTED_SIBLING_SPECS.filter((s) => s.parent === x.type && x.key.startsWith(s.key));
+  const recordOf = (declared: unknown) => record(x.type, 'parent-1', put(x.key, [declared]));
+  const ask = (declared: unknown, live: unknown, previous: unknown[] = []) =>
+    lookup().withoutOthersSecrets({
+      logicalId: 'Parent',
+      record: recordOf(declared),
+      readback: put(x.key, [live, x.beside]),
+      previous: put(x.key, [x.beside, ...previous]),
+      siblings: () => ({}),
+      mask: (text) => text,
+    });
+
+  it('reads no other stack for the value AWS returns for it', async () => {
+    others = { Other: stack('Other', {}) };
+    for (const live of [x.declared, x.aws]) await ask(x.declared, live);
+    if (x.secret) await ask(x.secret('***'), x.secret(SECRET));
+    if (x.changed) await ask(x.declared, x.changed, [x.changed]);
+    expect(listStacks).not.toHaveBeenCalled();
+  });
+
+  // The endpoint of a subscription is its identity: another one is not the declared member.
+  it.runIf(x.secret && x.key !== 'Subscription').each([true, false])(
+    'does not take the secret another stack wrote to it for its own (stack readable: %s)',
+    async (readable) => {
+      const member = x.secret!('***') as Bag;
+      for (const spec of specs) {
+        const child = spec.statementId
+          ? { [spec.statementId]: member['Sid'], Statement: '***' }
+          : { ...member, InstanceRole: 'TASK', InstanceFleetType: 'TASK' };
+        const parents = spec.parentFields.map((field) => [field, /s$/.test(field) ? ['parent-1'] : 'parent-1']);
+        others = {
+          Other: stack('Other', { Child: record(spec.child, 'child-1', { ...child, ...Object.fromEntries(parents) }) }),
+        };
+        unreadable = !readable;
+        const kept = await ask(x.declared, x.secret!(SECRET));
+        expect(kept).toEqual(put(x.key, [x.beside]));
+        expect(listStacks).toHaveBeenCalled();
+        listStacks.mockClear();
+      }
+    }
+  );
 });

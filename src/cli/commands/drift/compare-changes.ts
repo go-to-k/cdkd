@@ -134,7 +134,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     readContext
   );
   const siblingStripped = {
-    aws: siblingOwnedStripped.aws,
+    ...siblingOwnedStripped,
     baseline: withoutLostUndeclaredMembers(
       resource.resourceType,
       siblingOwnedStripped.baseline,
@@ -158,11 +158,6 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     );
   }
   if (logger !== undefined) {
-    for (const key of siblingOwnedStripped.unrecorded) {
-      logger.info(
-        safeMsg`${logicalId} (${resource.resourceType}): ${key} is compared only in part — its drift snapshot does not hold a member the template declares, so that member is neither reported nor reverted here. 'cdkd state refresh-observed' records it as AWS holds it.`
-      );
-    }
     for (const { key, siblings } of redactedSiblingLimits(
       resource.resourceType,
       resource.physicalId,

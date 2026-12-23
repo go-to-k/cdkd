@@ -31,11 +31,7 @@ import {
   scalingOwnedPaths,
   withLiveScalingOwnedValues,
 } from './sibling-owned-members/scaling-owned.js';
-
-import {
-  withUnrecordedMembers,
-  withoutUnrecordedMembers,
-} from './sibling-owned-members/unrecorded-members.js';
+import { withoutUnrecordedMembers } from './sibling-owned-members/unrecorded-members.js';
 export { redactedSiblingLimits } from './sibling-owned-members/redacted-siblings.js';
 export { SIBLING_OWNED_ROWS } from './sibling-owned-members/rows.js';
 export { SIBLING_WRITE_PAIRS, type SiblingWritePair } from './sibling-owned-members/pairs.js';
@@ -217,7 +213,7 @@ export function stripSiblingOwnedParentMembers(
   aws: Record<string, unknown>,
   properties: Record<string, unknown> | undefined,
   context: ReadCurrentStateContext | undefined
-): { baseline: Record<string, unknown>; aws: Record<string, unknown>; unrecorded: string[] } {
+): { baseline: Record<string, unknown>; aws: Record<string, unknown> } {
   const members = stripSiblingOwnedMembers(
     resourceType,
     physicalId,
@@ -267,10 +263,9 @@ export function stripSiblingOwnedParentMembers(
     context
   );
   const known = withoutUnrecordedMembers(resourceType, compared.baseline, compared.aws, properties);
-  const rest = { aws: known.aws, unrecorded: known.keys };
   const scaled = scalingOwnedPaths(resourceType, physicalId, properties, context);
-  if (scaled.length === 0) return { baseline: compared.baseline, ...rest };
-  return { baseline: withLiveScalingOwnedValues(compared.baseline, known.aws, scaled), ...rest };
+  if (scaled.length === 0) return { baseline: compared.baseline, aws: known };
+  return { baseline: withLiveScalingOwnedValues(compared.baseline, known, scaled), aws: known };
 }
 
 export function siblingRecordedMembers(
@@ -394,7 +389,6 @@ export function siblingOwnedRevertDesired(
         : setAt(stripped, path, result);
   }
   out = redactedSiblingRevertDesired(resourceType, physicalId, out, aws, properties, context);
-  out = withUnrecordedMembers(resourceType, out, aws, properties);
   const scaled = scalingOwnedPaths(resourceType, physicalId, properties, context);
   return scaled.length === 0 ? out : withLiveScalingOwnedValues(out, aws, scaled);
 }

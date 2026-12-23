@@ -1,5 +1,6 @@
 import { isAwsDefaultEgress, leavesIpv6EgressToAws } from '../sg-egress-holders.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
+import { bagsOf, declaresTheValues, namedBy, statementVerdict } from './declared-values.js';
 import { getAt, isPlainRecord, textOf, withAt } from './rows.js';
 import {
   SPECS_BY_PARENT,
@@ -11,6 +12,7 @@ import {
   matchMember,
   memberBag,
   namesParent,
+  sidOf,
   statementsOf,
 } from './redacted-siblings.js';
 
@@ -72,7 +74,15 @@ function unexplainedListMember(
   writers: readonly Writers[],
   certain: boolean
 ): (member: unknown) => boolean {
-  const declared = (bag: Bag): string[] => declaredMatches({ spec, path }, properties, bag);
+  const entries = bagsOf(spec, getAt(properties, path));
+  // One that names the member and declares another value does not account for what AWS holds.
+  const declared = (bag: Bag): string[] => {
+    const matches = declaredMatches({ spec, path }, properties, bag);
+    if (!matches.includes('yes')) return matches;
+    return namedBy(spec, entries, bag).some((entry) => declaresTheValues(spec, entry, bag))
+      ? ['yes']
+      : [];
+  };
   // A declaration with a secret matches any member it might be, but accounts for only one.
   const unsure = live.flatMap((member) => {
     const bag = memberBag(spec, member);
@@ -101,14 +111,18 @@ function unexplainedStatement(
   writers: readonly Writers[]
 ): (statement: unknown) => boolean {
   const statements = statementsOf(declared)?.statements ?? [];
-  const own = new Set(statements.map((s) => textOf(s)));
-  const sids = new Set([
-    ...statements.map((s) => (s as Bag | null)?.['Sid']),
-    ...writers.flatMap(({ known }) => known.map((s) => s.properties![statementId])),
-  ]);
+  const sids = new Set(
+    writers.flatMap(({ known }) => known.map((s) => s.properties![statementId]))
+  );
   return (statement) => {
-    const sid = (statement as Bag | null)?.['Sid'];
-    return !own.has(textOf(statement)) && (sid === undefined || !sids.has(sid));
+    const sid = sidOf(statement);
+    if (sid !== undefined && sids.has(sid)) return false;
+    return !statements.some((own) => {
+      const verdict = statementVerdict(own, statement);
+      return (
+        verdict === 'equal' || (verdict === 'redacted' && sid !== undefined && sidOf(own) === sid)
+      );
+    });
   };
 }
 

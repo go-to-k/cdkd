@@ -485,16 +485,23 @@ difference recorded by `--accept`), reads the other stacks again. A stack whose 
 is still running may have written its member before its record, so nothing
 recognizes the member at that moment; `cdkd state refresh-observed` afterwards
 removes it. A redacted resource in another region (IAM and Route 53 excepted)
-or another state bucket is not recognized. A rule or policy with a secret that
+or another state bucket is not recognized. For an EMR task group or fleet that
+this stack declares too, only a secret in its `Configurations` is. A rule or policy with a secret that
 left the template under a `Retain` policy, or by `cdkd state orphan`, is no
 longer known to cdkd, so its member is recorded and reported as AWS holds it.
 
 Two records can name one member: a policy the role declares and a separate one
 with the same name, or a rule that moved from a separate resource into its
 group. Where cdkd cannot tell whose value AWS held, the snapshot leaves the
-member out. Drift then does not compare it, `--revert` sends it back as AWS
-holds it, and the run names the property. `cdkd state refresh-observed` records
-it once only one of the two is left.
+member out. While both are there, drift does not compare it and `--revert` sends
+it back as AWS holds it. Once only one of the two is left, drift compares a member the
+template declares and the snapshot lacks with the template: it is no drift where
+AWS holds what is declared, or AWS's default for what is omitted. Any other
+value is reported, and `--revert` sends the declared one. A declared secret is
+reported without its value; if it cannot be resolved, `--revert` leaves that
+property as it is and says so. `cdkd state refresh-observed` records the member.
+A snapshot can lack such a member for another reason, such as a removal recorded
+by `--accept`; the same applies then.
 
 ### Writers in other stacks
 

@@ -549,8 +549,12 @@ export function statementsOf(value: unknown): { policy: Bag; statements: unknown
       return undefined;
     }
   }
-  if (!isPlainRecord(policy) || !Array.isArray(policy['Statement'])) return undefined;
-  return { policy, statements: policy['Statement'] };
+  if (!isPlainRecord(policy)) return undefined;
+  const statement = policy['Statement'];
+  // A policy may hold its only statement without a list.
+  const statements = isPlainRecord(statement) ? [statement] : statement;
+  if (!Array.isArray(statements)) return undefined;
+  return { policy: { ...policy, Statement: statements }, statements };
 }
 
 /** A key the sibling owns whole: what of `value` is certainly not the sibling's. */
@@ -586,11 +590,15 @@ function splitWhole(
 
 export const sidOf = (statement: unknown): unknown => (statement as Bag | null)?.['Sid'];
 
-/** A policy with only the statements `keep` takes, as text where it was text. */
-export function withStatements(value: unknown, keep: (statement: unknown) => boolean): unknown {
+/** A policy with only the statements `keep` takes and `added`, as text where it was text. */
+export function withStatements(
+  value: unknown,
+  keep: (statement: unknown) => boolean,
+  added: readonly unknown[] = []
+): unknown {
   const split = statementsOf(value);
   if (split === undefined) return value;
-  const policy = { ...split.policy, Statement: split.statements.filter(keep) };
+  const policy = { ...split.policy, Statement: [...split.statements.filter(keep), ...added] };
   return typeof value === 'string' ? JSON.stringify(policy) : policy;
 }
 

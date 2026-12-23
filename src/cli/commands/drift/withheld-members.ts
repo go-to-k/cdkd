@@ -10,9 +10,12 @@ import {
   withoutRedactedSiblingMembers,
 } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { unrecordedSecretKeys } from '../../../provisioning/sibling-owned-members/unrecorded-members.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { readableStateHint } from '../../../deployment/cross-stack-writers.js';
 
 const WITHHELD = '<withheld: may be a secret of a stack whose state cannot be read>';
+const WITHHELD_DECLARED = '<withheld: the template declares a secret for it>';
 
 export interface WithheldMembers {
   /** The changes whose live value holds one, so is not the real value. */
@@ -20,25 +23,35 @@ export interface WithheldMembers {
   /** No baseline is recorded: one started now would hide what AWS lost beside the member. */
   startsBaseline: boolean;
   stacks: readonly string[];
+  /** The changes that hold a member the template gives a secret and the snapshot lacks. */
+  declaredPaths: ReadonlySet<string>;
 }
 
 const isUnder = (path: string, key: string): boolean =>
   path.startsWith(key) && /^[.[]/.test(path.slice(key.length));
 
-function withhold(path: string, value: unknown, keys: readonly UnexplainedKey[]): unknown {
+function withhold(
+  path: string,
+  value: unknown,
+  keys: readonly UnexplainedKey[],
+  text = WITHHELD
+): unknown {
   if (value === undefined) return value;
   let out = value;
   for (const { key, isUnexplained, statements } of keys) {
     if (path === key && isUnexplained && statements !== true && Array.isArray(out)) {
-      out = out.map((member: unknown) => (isUnexplained(member) ? WITHHELD : member));
+      out = out.map((member: unknown) => (isUnexplained(member) ? text : member));
     } else if (path === key || isUnder(path, key) || isUnder(key, path)) {
-      return WITHHELD;
+      return text;
     }
   }
   return out;
 }
 
-/** While a possible writer's stack is unreadable, a member no record explains is not shown. */
+/**
+ * Not shown: a member no record explains, while a possible writer's stack is unreadable, and one
+ * the template gives a secret that the snapshot lacks.
+ */
 export function withholdUnexplained(
   resource: ResourceState,
   bags: { baseline: Record<string, unknown>; aws: Record<string, unknown> },
@@ -46,8 +59,18 @@ export function withholdUnexplained(
   context: ReadCurrentStateContext | undefined,
   stacks: readonly string[]
 ): { changes: PropertyDrift[]; withheld?: WithheldMembers } {
-  if (stacks.length === 0) return { changes };
   const { resourceType, physicalId, properties } = resource;
+  const own = unrecordedSecretKeys(resourceType, bags.baseline, bags.aws, properties);
+  const declaredPaths = new Set<string>();
+  const known = changes.map((change) => {
+    const awsValue = withhold(change.path, change.awsValue, own, WITHHELD_DECLARED);
+    if (awsValue === change.awsValue) return change;
+    declaredPaths.add(change.path);
+    return { ...change, awsValue };
+  });
+  const rest: WithheldMembers = { paths: new Set(), stacks, startsBaseline: false, declaredPaths };
+  const settled = { changes: known, ...(declaredPaths.size > 0 && { withheld: rest }) };
+  if (stacks.length === 0) return settled;
   const open = (bag: Record<string, unknown>): UnexplainedKey[] =>
     unexplainedKeys(resourceType, physicalId, bag, properties, context?.siblings ?? {}, {
       certain: true,
@@ -73,14 +96,14 @@ export function withholdUnexplained(
     context?.siblings
   );
   const startsBaseline = resource.observedProperties === undefined && open(storable).length > 0;
-  if (live.length === 0 && recorded.length === 0 && !startsBaseline) return { changes };
+  if (live.length === 0 && recorded.length === 0 && !startsBaseline) return settled;
   const paths = new Set<string>();
-  const shown = changes.map((change) => {
+  const shown = known.map((change) => {
     const awsValue = withhold(change.path, change.awsValue, live);
     if (awsValue !== change.awsValue) paths.add(change.path);
     return { ...change, awsValue, stateValue: withhold(change.path, change.stateValue, recorded) };
   });
-  return { changes: shown, withheld: { paths, stacks, startsBaseline } };
+  return { changes: shown, withheld: { ...rest, paths, startsBaseline } };
 }
 
 export function withheldAcceptRefusal(
@@ -88,6 +111,9 @@ export function withheldAcceptRefusal(
   withheld: WithheldMembers | undefined
 ): string | undefined {
   if (withheld === undefined) return undefined;
+  if (withheld.declaredPaths.has(change.path)) {
+    return safeMsg`it holds a member the template gives a secret value, and the drift snapshot does not hold that member. Run ${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))} for this stack to record it without the secret`;
+  }
   const holds = withheld.paths.has(change.path);
   if (!holds && !withheld.startsBaseline) return undefined;
   return safeMsg`${holds ? 'it' : 'this resource has no drift baseline yet and'} holds a member that may be a secret of another stack, and the state of ${withheld.stacks.join(', ')} could not be read. ${readableStateHint()}, then run the command again`;

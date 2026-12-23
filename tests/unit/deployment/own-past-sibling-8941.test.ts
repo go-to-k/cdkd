@@ -7,7 +7,9 @@ import {
 import { OtherStackMembers } from '../../../src/deployment/other-stack-members.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
+import { withholdUnexplained } from '../../../src/cli/commands/drift/withheld-members.js';
 import { siblingOwnedRevertDesired } from '../../../src/provisioning/sibling-owned-members.js';
+import { withUnrecordedMembers } from '../../../src/provisioning/sibling-owned-members/unrecorded-members.js';
 import { stateWithoutRedactedSiblingMembers } from '../../../src/deployment/sibling-redacted-baselines.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { CASES, PARENT, put } from '../provisioning/_redacted-sibling-cases.js';
@@ -65,8 +67,10 @@ async function deploy(before: StackState, after: StackState, live: Bag, atCaptur
   return stateWithoutRedactedSiblingMembers(after).resources['Parent']!;
 }
 
-const drift = (after: StackState, parent: ResourceState, live: Bag) =>
-  computeDriftChanges({
+const contextOf = (after: StackState, parent: ResourceState) =>
+  buildReadCurrentStateContext({ ...after, resources: { ...after.resources, Parent: parent } }, 'Parent');
+const drift = async (after: StackState, parent: ResourceState, live: Bag) => {
+  const changes = await computeDriftChanges({
     resource: parent,
     logicalId: 'Parent',
     provider: {} as never,
@@ -74,18 +78,26 @@ const drift = (after: StackState, parent: ResourceState, live: Bag) =>
     comparisonBaseline: parent.observedProperties!,
     aws: live,
     resolvePrincipalUniqueId: async () => undefined,
-    readContext: buildReadCurrentStateContext({ ...after, resources: { ...after.resources, Parent: parent } }, 'Parent'),
+    readContext: contextOf(after, parent),
   });
+  const bags = { baseline: parent.observedProperties!, aws: live };
+  return withholdUnexplained(parent, bags, changes, contextOf(after, parent), []).changes;
+};
 
 const revert = (after: StackState, parent: ResourceState, desired: Bag, live: Bag): Bag =>
-  siblingOwnedRevertDesired(
+  withUnrecordedMembers(
     parent.resourceType,
-    parent.physicalId,
-    desired,
+    siblingOwnedRevertDesired(
+      parent.resourceType,
+      parent.physicalId,
+      desired,
+      live,
+      parent.properties,
+      contextOf(after, parent)
+    ),
     live,
-    parent.properties,
-    buildReadCurrentStateContext({ ...after, resources: { ...after.resources, Parent: parent } }, 'Parent')
-  );
+    parent.properties
+  ).desired;
 
 const PLAIN = '198.51.100.20/32';
 const SECRET = '198.51.100.7/32';
@@ -306,7 +318,7 @@ describe.each(Object.entries(MOVES))('a member of a %s moved inline beside a new
     expect(listStacks).not.toHaveBeenCalled();
   });
 
-  it('is left out, not reported and not removed when the read still held the secret one', async () => {
+  it('is left out when the read still held the secret one, and not removed once AWS holds its own', async () => {
     const secret = move.key === 'Policies' ? policy('P', SECRET) : rule(PLAIN, DESCRIBED);
     const before = stateOf({
       Parent: record(move.type, PARENT, {}, { observedProperties: { [move.key]: [] } }),
@@ -318,16 +330,14 @@ describe.each(Object.entries(MOVES))('a member of a %s moved inline beside a new
       const parent = await drained(before, after, live);
       expect(parent.observedProperties![move.key]).toEqual([move.second, move.other]);
       const now = { [move.key]: [move.first, move.second, move.extra] };
-      logger.info.mockClear();
       const changes = await drift(after, parent, now);
       expect(changes.length).toBeGreaterThan(0);
       expect(JSON.stringify(changes)).not.toContain(PLAIN);
-      expect(logger.info.mock.calls.flat().join()).toContain(`${move.key} is compared only in part`);
-      expect(revert(after, parent, parent.observedProperties!, now)[move.key]).toEqual([
-        move.second,
-        move.other,
-        move.first,
-      ]);
+      expect(JSON.stringify(changes).includes('withheld')).toBe(declared === move.hidden);
+      expect(revert(after, parent, parent.observedProperties!, now)[move.key]).toEqual(
+        // A declared value cdkd does not know: the whole list goes back as AWS holds it.
+        declared === move.hidden ? now[move.key] : [move.second, move.other, move.first]
+      );
     }
   });
 });

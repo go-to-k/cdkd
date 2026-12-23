@@ -8,6 +8,7 @@ import { maskSecretsInText } from '../../../deployment/secret-redaction.js';
 import { type StackDriftReport, matchOutcome, type DriftedOutcome } from './outcome.js';
 import { acceptRefusalReason } from './redaction.js';
 import { withheldAcceptRefusal } from './withheld-members.js';
+import { unrecordedChangedKeys } from '../../../provisioning/sibling-owned-members/unrecorded-members.js';
 import {
   findRevertPreservedTagKeys,
   findRevertUnbaselinedAwsKeys,
@@ -319,6 +320,19 @@ export function printRevertPlan(
         );
       }
       const stateResource = report.state.resources[o.logicalId];
+      if (stateResource?.observedProperties) {
+        const { observedProperties, properties } = stateResource;
+        for (const key of unrecordedChangedKeys(
+          o.resourceType,
+          observedProperties,
+          o.awsProperties,
+          properties
+        )) {
+          out.write(
+            safeMsg`    + sends as declared the ${key} members the template declares and the drift snapshot does not hold\n`
+          );
+        }
+      }
       if (stateResource) {
         const tagBaseline: Record<string, unknown> = {
           ...(stateResource.observedProperties ?? stateResource.properties ?? {}),
