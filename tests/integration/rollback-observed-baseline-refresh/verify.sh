@@ -44,6 +44,9 @@ BUCKET="cdkd-rb-baseline-${ACCOUNT}-${REGION}"
 ZONE_NAME="cdkd-rb-baseline-${ACCOUNT}-${REGION}.internal"
 RECORD_ID="CnameCA570E29"
 LOG_GROUP="/cdkd/${STACK}"
+ROLE_NAME="cdkd-rb-baseline-${REGION}"
+# Harmless while attached: it denies everything.
+GRANT_ARN="arn:aws:iam::aws:policy/AWSDenyAll"
 
 expect_eq() { # expect_eq <description> <actual> <expected>
   if [ "$2" != "$3" ]; then echo "FAIL: $1: expected '$3', got '$2'" >&2; exit 1; fi
@@ -74,6 +77,10 @@ live_group_tag() { # the log group's `phase` tag
 group_field() { # group_field <js expression over r, the log group's record>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const st=JSON.parse(s);const r=st.resources["Group"];const v=('"$1"');process.stdout.write(v===undefined||v===null?"":String(v))})'
+}
+live_grants() { # the managed policies attached to the role
+  aws iam list-attached-role-policies --role-name "${ROLE_NAME}" \
+    --query 'AttachedPolicies[].PolicyArn' --output text
 }
 zone_ids() { # every hosted zone named ZONE_NAME (a leftover may repeat it)
   aws route53 list-hosted-zones-by-name --dns-name "${ZONE_NAME}." --max-items 100 \
@@ -124,6 +131,8 @@ cleanup() {
   url="$(aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null)"
   [ -n "${url}" ] && aws sqs delete-queue --queue-url "${url}" --region "${REGION}" >/dev/null 2>&1
   aws logs delete-log-group --log-group-name "${LOG_GROUP}" --region "${REGION}" >/dev/null 2>&1
+  aws iam detach-role-policy --role-name "${ROLE_NAME}" --policy-arn "${GRANT_ARN}" >/dev/null 2>&1
+  aws iam delete-role --role-name "${ROLE_NAME}" >/dev/null 2>&1
   delete_zone_leftovers
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -300,6 +309,30 @@ expect_eq "Phase 4: drift --revert restored the retention" "$(live_retention)" "
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    OK: no drift after drift --revert"
 
+echo "==> Phase 5: a policy attached outside cdkd, then a successful deploy of the role's description"
+expect_eq "Phase 5: the role has no managed policy" "$(live_grants)" ""
+aws iam attach-role-policy --role-name "${ROLE_NAME}" --policy-arn "${GRANT_ARN}"
+expect_eq "Phase 5: the policy is attached" "$(live_grants)" "${GRANT_ARN}"
+ROLLBACK_BASELINE_ROLE_V2=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+expect_eq "Phase 5: the deploy updated the description" \
+  "$(aws iam get-role --role-name "${ROLE_NAME}" --query Role.Description --output text)" "v2"
+expect_eq "Phase 5: the deploy left the policy attached" "$(live_grants)" "${GRANT_ARN}"
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  >"${LOG_DIR}/drift-grant.log" 2>&1
+DRIFT_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/drift-grant.log" || true
+expect_eq "Phase 5: exit code of drift after the deploy (go-to-k/cdkd#8969)" "${DRIFT_RC}" "1"
+if ! grep -q "ManagedPolicyArns" "${LOG_DIR}/drift-grant.log" || ! grep -q "AWSDenyAll" "${LOG_DIR}/drift-grant.log"; then
+  echo "FAIL: Phase 5: drift does not name the attached policy" >&2; exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+expect_eq "Phase 5: drift --revert detached the policy" "$(live_grants)" ""
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    OK: no drift after drift --revert"
+
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "bucket ${BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}"
@@ -310,6 +343,7 @@ expect_eq "hosted zone ${ZONE_NAME} gone after destroy" "$(tr '\n' ' ' <<<"${ZON
 GROUPS_LEFT="$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" --region "${REGION}" \
   --query "logGroups[?logGroupName=='${LOG_GROUP}'].logGroupName" --output text)"
 expect_eq "log group ${LOG_GROUP} gone after destroy" "${GROUPS_LEFT}" ""
+assert_gone "role ${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 echo "==> Final teardown + state-version sweep"

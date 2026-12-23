@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as s3 from 'aws-cdk-lib/aws-s3';
@@ -36,6 +37,23 @@ export class RollbackObservedBaselineStack extends cdk.Stack {
       tags: [{ key: 'phase', value: fail ? 'v2' : 'v1' }],
     });
     logGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    // Declares no managed policy; ROLLBACK_BASELINE_ROLE_V2 deploys only another description.
+    const role = new iam.CfnRole(this, 'Role', {
+      roleName: `cdkd-rb-baseline-${this.region}`,
+      description: process.env.ROLLBACK_BASELINE_ROLE_V2 === 'true' ? 'v2' : 'v1',
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { Service: 'lambda.amazonaws.com' },
+            Action: 'sts:AssumeRole',
+          },
+        ],
+      },
+    });
+    role.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
     if (fail) {
       // L1, so CDK does not reject the out-of-range value at synth.

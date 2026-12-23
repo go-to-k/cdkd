@@ -101,9 +101,14 @@ a failed or interrupted one left a resource without a snapshot, `cdkd import`,
 a rollback, for the properties it did not send or that AWS reported done but
 did not apply), each property your app declares where AWS differs from what
 cdkd recorded keeps cdkd's value in the snapshot, so drift reports it and
-`--revert` restores it. For a property your app does not declare, a deploy or a
-rollback that updates the resource takes what AWS holds then. So does a
-rollback under `--no-wait` for a property it sent, including a member added to
+`--revert` restores it. That includes a member only AWS holds in a map or a list
+you declare, such as a Lambda environment variable. A deploy or a rollback also
+keeps what the snapshot had at an undeclared property that decides who has
+access: the policies, permissions boundary and groups of an IAM role, user or
+group, a security group's rules, a resource policy, and the public access
+settings of a bucket, subnet or database. For any other property your app does
+not declare, it takes what AWS holds then, because AWS moves some of them itself
+(an Auto Scaling group's `DesiredCapacity`). So does a rollback under `--no-wait` for a property it sent, including a member added to
 that list outside cdkd. If a comparison fails and cdkd has no earlier value to
 keep, it warns with the resource's name.
 [`cdkd state refresh-observed`](cli-state-writing.md#cdkd-state-refresh-observed)
