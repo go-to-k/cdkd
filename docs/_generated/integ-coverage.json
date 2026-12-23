@@ -15627,6 +15627,7 @@
     "AWS::Backup::BackupVault",
     "AWS::Backup::ReportPlan",
     "AWS::Batch::ComputeEnvironment",
+    "AWS::Batch::ConsumableResource",
     "AWS::Batch::JobDefinition",
     "AWS::Bedrock::AutomatedReasoningPolicy",
     "AWS::Bedrock::DataAutomationLibrary",

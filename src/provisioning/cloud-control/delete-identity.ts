@@ -20,6 +20,7 @@ import {
 } from './delete-guards.js';
 import { markNameTaken } from '../name-taken.js';
 import { assertRecordedIdentity } from '../recorded-identity.js';
+import { identityText } from '../../deployment/recorded-identity-attributes.js';
 import { deniedIdentityReadRefusal } from '../identity-read-denied.js';
 
 /**
@@ -105,7 +106,7 @@ export async function assertRecordedIdentityBeforeCcDelete(
         model !== null && typeof model === 'object' && !Array.isArray(model)
           ? (model as Record<string, unknown>)[key]
           : undefined;
-      return typeof live === 'string' ? live : undefined;
+      return identityText(live);
     } catch {
       return undefined;
     }

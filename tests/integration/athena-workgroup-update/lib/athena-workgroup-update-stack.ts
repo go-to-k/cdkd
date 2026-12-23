@@ -1,11 +1,13 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as athena from 'aws-cdk-lib/aws-athena';
+import * as batch from 'aws-cdk-lib/aws-batch';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 
 /**
  * covers: AWS::Athena::WorkGroup
  * covers: AWS::S3::Bucket
+ * covers: AWS::Batch::ConsumableResource
  */
 export class AthenaWorkgroupUpdateStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -45,6 +47,13 @@ export class AthenaWorkgroupUpdateStack extends cdk.Stack {
             { key: 'added', value: 'yes' },
           ]
         : [{ key: 'phase', value: 'base' }],
+    });
+
+    // Its creation time is a number in the recorded attributes (verify.sh Phase 4c).
+    new batch.CfnConsumableResource(this, 'Consumable', {
+      consumableResourceName: `${this.stackName}-cr`,
+      resourceType: 'REPLENISHABLE',
+      totalQuantity: 1,
     });
 
     new cdk.CfnOutput(this, 'WorkGroupName', { value: workGroup.ref });
