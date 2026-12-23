@@ -703,6 +703,21 @@ describe('the baseline an unfinished deploy leaves in its journal', () => {
     expect(await heldAfter(failed, segments)).toBe(true);
   });
 
+  it.each([
+    [false, true],
+    [true, false],
+  ])('a failed replacement journaled as an update and an unmarked create is judged by the update (old deleted: %s)', async (deleted, kept) => {
+    const common = { logicalId: ID, resourceType: TYPE, attemptedProperties: { ...v2, PublicAccessBlockConfiguration: blocked(false) } };
+    const update = { ...common, changeType: 'UPDATE', physicalId: NAME, ...(deleted && { oldDeletedBeforeCreate: true }) };
+    for (const failedOperations of [
+      [update, { ...common, changeType: 'CREATE' }],
+      [{ ...common, changeType: 'CREATE' }, update],
+    ]) {
+      const second = segment(failed[ID]!, v2, { timestamp: 2, runId: 'two', operations: [], failedOperations: failedOperations as never });
+      expect(await heldAfter(failed, [segment(before, v2), second])).toBe(kept);
+    }
+  });
+
   it.each([true, false])('carries a key only drift reads unless a deploy in between set it (set: %s)', async (set) => {
     const accepted = { ...before, observedProperties: { ...v1, Monitoring: 'on' } };
     const middle = set ? { ...v2, Monitoring: 'on' } : v2;

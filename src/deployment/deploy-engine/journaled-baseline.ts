@@ -32,7 +32,12 @@ export function journaledBaselines(
     if (isSegmentSupersededBySuccess(stamp, segment) || !Array.isArray(segment.operations)) {
       continue;
     }
-    for (const op of Array.isArray(segment.failedOperations) ? segment.failedOperations : []) {
+    const failedOps = Array.isArray(segment.failedOperations) ? segment.failedOperations : [];
+    // A failed replacement journals both; settling its create can drop the marks below.
+    const failedAs = (changeType: 'CREATE' | 'UPDATE'): Set<string> =>
+      new Set(failedOps.filter((op) => op.changeType === changeType).map((op) => op.logicalId));
+    const [created, updated] = [failedAs('CREATE'), failedAs('UPDATE')];
+    for (const op of failedOps) {
       const oldDeleted =
         op.oldDeletedBeforeCreate === true ||
         op.replacedResourceDeleted === true ||
@@ -40,6 +45,7 @@ export function journaledBaselines(
         op.replacementOrphaned === 'delete-first';
       // The old resource is still there and unchanged: the bag went to the copy beside it.
       const besideOld =
+        (created.has(op.logicalId) && updated.has(op.logicalId)) ||
         op.replacedPhysicalId !== undefined ||
         op.pendingReplacementOf !== undefined ||
         op.replacementOrphaned === 'create-first';
