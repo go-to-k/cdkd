@@ -491,6 +491,13 @@ describe('the other steps that read a key AWS never returns', () => {
       .catch(() => undefined);
   }
 
+  it('a NAT gateway switched off with its rules kept loses them on the retried removal', async () => {
+    const patches = serve({ NatGatewaySupport: 'DISABLED' }, ['/properties/NatGatewayRules']);
+    const recorded = { NatGatewaySupport: 'DISABLE', NatGatewayRules: RULES };
+    await resend('AWS::NetworkManager::VpcAttachment', recorded, {}, Object.keys(recorded));
+    expect(patches[0]).toEqual(FEATURES[0]!.off);
+  });
+
   it('AutoScalingGroup: the retried removal of the unread singular still reaches the plural', async () => {
     const one = { TopicARN: 'arn:aws:sns:us-east-1:123456789012:one' };
     const base = { MinSize: '0', MaxSize: '1' };
