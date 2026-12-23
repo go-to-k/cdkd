@@ -142,6 +142,7 @@ import {
   nestedRowsRefusedForGood,
   noteRevertFailure,
 } from '../../../src/deployment/rollback-executor/invalid-refusals.js';
+import { noteRetainedResource } from '../../../src/provisioning/providers/create-token-ledger.js';
 
 replay.readNested = getCurrentNestedStackContext;
 replay.readRun = getNestedRevertRun;
@@ -847,6 +848,25 @@ describe('revertNestedChildFromJournal — review round (#3754)', () => {
       .filter((st) => !(st.orphans ?? []).some((o) => o.state.physicalId === 'AKIAEARLIEREXAMPLE'));
     expect(dropping.length > 0).toBe(!writeFails);
     expect(retained.saveRetainedResources).toHaveBeenCalled();
+  });
+
+  it("a key a Retain arm keeps in the child's replay is written to the CHILD's retained.json", async () => {
+    const h = harness({ segments: [seg('r', ['Kept'])] });
+    const saveRetained = vi.fn().mockResolvedValue(undefined);
+    Object.assign(h.stateBackend, {
+      loadRetainedRecord: vi.fn().mockResolvedValue(null),
+      saveRetainedResources: saveRetained,
+      ensureRetainedTombstone: vi.fn().mockResolvedValue(undefined),
+    });
+    let noted: Promise<void> | undefined;
+    replay.duringReplay = () => {
+      noted = noteRetainedResource('AWS::IAM::AccessKey', 'Kept', 'AKIAKEPTEXAMPLE');
+    };
+    await h.run('r');
+    await noted;
+    expect(saveRetained.mock.calls.map((c) => [c[0], (c[2] as Array<{ physicalId: string }>).map((e) => e.physicalId)])).toEqual([
+      [CHILD, ['AKIAKEPTEXAMPLE']],
+    ]);
   });
 
   // go-to-k/cdkd#5064 phase 2: on a child with an instance id the orphan's

@@ -268,8 +268,8 @@ export async function rollbackFailedDeploy(
     engine.logger.warn(
       'State was not saved after the rollback; it still records the deploy before the rollback. ' +
         (autoRollbackJournaled
-          ? `The rollback journal is kept: run ${proseQuoted(cdkdRemedy('cdkd rollback'))} to record the rollback.`
-          : `Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to converge the stack.`)
+          ? safeMsg`The rollback journal is kept: run ${proseQuoted(cdkdRemedy('cdkd rollback'))} to record the rollback.`
+          : safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to converge the stack.`)
     );
     return;
   }
