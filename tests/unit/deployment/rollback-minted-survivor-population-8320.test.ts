@@ -202,6 +202,9 @@ describe('reverse replacement of a survivor, every SDK type (go-to-k/cdkd#8320)'
       previousState: rec(type, oldId, route),
       oldResourceRetained: false,
       oldResourceMaySurvive: 'deferred',
+      // What every deploy journals for a credential rotation no resource reads.
+      readersPresent: false,
+      readerStarted: false,
     };
     const result = await replayRollback([op], s, 'S', ctx);
     return {

@@ -78,7 +78,8 @@ async function clearRetainedQuietly(
   logger: { warn(message: string): void }
 ): Promise<boolean> {
   try {
-    await backend.saveRetainedResources(stackName, region, []);
+    // Whole-stack `state orphan` forgets the stack's kept resources, its kept keys included.
+    await backend.saveRetainedResources(stackName, region, [], { forgetKeptKeys: true });
     return true;
   } catch (error) {
     logger.warn(
@@ -265,7 +266,9 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
           // unremovable; warn first.
           await warnOnLiveForeignLock(setup.lockManager, stackName, target.region, logger);
           await noteOrphanedSignalReceiver(setup.stateBackend, stackName, target.region, logger);
-          await setup.stateBackend.deleteState(stackName, target.region);
+          await setup.stateBackend.deleteState(stackName, target.region, {
+            forgetKeptKeys: true,
+          });
           await setup.lockManager.forceReleaseLock(stackName, target.region);
           // Order: delete record, write tombstone, then release the registry marker.
           await clearRetainedQuietly(setup.stateBackend, stackName, target.region, logger);

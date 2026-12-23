@@ -1,4 +1,5 @@
 import { getLogger } from '../utils/logger.js';
+import { bucketKeyRecords, withStackAccessKeys } from './stack-access-keys.js';
 import type { GeneratedNameGuard } from './generated-name-guard.js';
 import type { SignalReceiver } from './deploy-engine/signal-receiver.js';
 import { IntrinsicFunctionResolver } from './intrinsic-function-resolver.js';
@@ -96,6 +97,7 @@ export {
 import { enclosingDeadlineExpired } from './resource-deadline.js';
 import { markNotGone } from '../provisioning/not-gone.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { keptAccessKeyWriter } from './retained-readoption.js';
 
 export const EMPTY_SECRETS: RecordedSecretValues = new Map();
 
@@ -408,7 +410,14 @@ export class DeployEngine {
   }
 
   deploy(stackName: string, template: CloudFormationTemplate): Promise<DeployResult> {
-    return deploy.call(this, stackName, template);
+    return withStackAccessKeys(
+      false,
+      () => deploy.call(this, stackName, template),
+      bucketKeyRecords(this.stateBackend),
+      this.options.dryRun
+        ? undefined
+        : keptAccessKeyWriter(this.stateBackend, stackName, this.stackRegion)
+    );
   }
 
   /** @internal Body in `deploy-engine/masking.ts` (#4200). */

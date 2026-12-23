@@ -11,6 +11,12 @@
  * failed revert, never a silent "restored"), and the LOCK (held for the replay,
  * released on every path).
  */
+import {
+  recordStackAccessKeys,
+  stackRecordsAccessKey,
+  accessKeyDeleteRefusal,
+  withStackAccessKeys,
+} from '../../../src/deployment/stack-access-keys.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
@@ -136,6 +142,7 @@ import {
   nestedRowsRefusedForGood,
   noteRevertFailure,
 } from '../../../src/deployment/rollback-executor/invalid-refusals.js';
+import { noteRetainedResource } from '../../../src/provisioning/providers/create-token-ledger.js';
 
 replay.readNested = getCurrentNestedStackContext;
 replay.readRun = getNestedRevertRun;
@@ -202,6 +209,7 @@ function harness(opts: {
     stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
+    markRollbackJournalRotationHolds: vi.fn(async () => undefined),
   };
   const lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(true),
@@ -372,6 +380,102 @@ describe('revertNestedChildFromJournal (#3754)', () => {
       REGION,
       expect.objectContaining({ sent: expect.objectContaining({ Q: expect.any(Object) }) })
     );
+  });
+
+  it("replays in a scope owning the child's access keys, never the enclosing one's", async () => {
+    const h = harness({
+      segments: [seg('run-1', ['Q'])],
+      state: childState({ Key: { physicalId: 'AKIACHILDEXAMPLE', resourceType: 'AWS::IAM::AccessKey' } }),
+    });
+    const seen: boolean[] = [];
+    replay.duringReplay = () => {
+      seen.push(stackRecordsAccessKey('AKIACHILDEXAMPLE'), stackRecordsAccessKey('AKIAPARENTEXAMPLE'));
+    };
+    try {
+      await withStackAccessKeys(false, () => {
+        recordStackAccessKeys({
+          resources: { Key: { physicalId: 'AKIAPARENTEXAMPLE', resourceType: 'AWS::IAM::AccessKey' } },
+        });
+        return h.run('run-1');
+      });
+    } finally {
+      replay.duringReplay = undefined;
+    }
+    expect(seen).toEqual([true, false]);
+  });
+
+  it("holds a started rotation's new key before the newest segment replays", async () => {
+    const rotation = {
+      logicalId: 'Key',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::IAM::AccessKey',
+      physicalId: 'AKIANEWEXAMPLE',
+      wasReplaced: true,
+      readersPresent: true,
+      readerStarted: true,
+      startedReaders: ['Fn'],
+    };
+    const h = harness({
+      // The newer segment (replayed first) reaches the key's user before the rotation's.
+      segments: [seg('run-1', [], { operations: [rotation] as never }), seg('run-1', ['User'])],
+      state: childState({
+        Key: { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: { UserName: 'u' } },
+      }),
+    });
+    const seen: boolean[] = [];
+    replay.duringReplay = () => {
+      seen.push(accessKeyDeleteRefusal('AKIANEWEXAMPLE', 'u') === undefined);
+    };
+    try {
+      await h.run('run-1');
+    } finally {
+      replay.duringReplay = undefined;
+    }
+    expect(seen).toEqual([false, false]);
+  });
+
+  it("marks the child's journal before the save holding a started rotation's new key", async () => {
+    const rotation = {
+      logicalId: 'Key',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::IAM::AccessKey',
+      physicalId: 'AKIANEWEXAMPLE',
+      wasReplaced: true,
+      readersPresent: true,
+      readerStarted: true,
+      startedReaders: ['Fn'],
+    };
+    const run = async (marked: boolean) => {
+      const h = harness({
+        segments: [seg('run-1', [], { operations: [{ ...rotation, ...(marked && { rotationHoldDecided: true }) }] as never })],
+      });
+      replay.duringReplay = (_inner, ctx) => {
+        const host = (ctx['ccCreateHistory'] as { supersededHost: { supersededResources?: unknown[] } }).supersededHost;
+        host.supersededResources = [
+          ...(host.supersededResources ?? []),
+          {
+            logicalId: 'Key',
+            supersededAt: 1,
+            state: { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+            heldForCredentialReaders: { holders: [] },
+          },
+        ];
+      };
+      try {
+        await h.run('run-1');
+      } finally {
+        replay.duringReplay = undefined;
+      }
+      return h;
+    };
+    const h = await run(false);
+    const mark = h.stateBackend.markRollbackJournalRotationHolds;
+    expect(mark.mock.calls).toEqual([[CHILD, REGION, ['AKIANEWEXAMPLE']]]);
+    expect(h.stateBackend.saveState).toHaveBeenCalled();
+    for (const at of h.stateBackend.saveState.mock.invocationCallOrder) {
+      expect(at).toBeGreaterThan(mark.mock.invocationCallOrder[0]!);
+    }
+    expect((await run(true)).stateBackend.markRollbackJournalRotationHolds).not.toHaveBeenCalled();
   });
 
   it('runs each replay as the child: its name, no templates, the same run', async () => {
@@ -756,6 +860,58 @@ describe('revertNestedChildFromJournal — review round (#3754)', () => {
 
     const saved = h.stateBackend.saveState.mock.calls.at(-1)![2] as StackState;
     expect(saved.orphans?.map((o) => o.logicalId)).toEqual(['Kept']);
+  });
+
+  it.each([
+    ['records it first, then saves', false],
+    ['saves nothing over its row and refuses, keeping the journal', true],
+  ])("an orphan displacing an earlier kept key's orphan: %s", async (_l, writeFails) => {
+    replay.orphanFor.add('Kept');
+    const earlier = {
+      logicalId: 'Kept',
+      orphanedAt: 1,
+      state: { physicalId: 'AKIAEARLIEREXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+    };
+    const h = harness({
+      segments: [seg('r', ['Kept'])],
+      state: { ...childState(), orphans: [earlier] } as StackState,
+    });
+    const retained = Object.assign(h.stateBackend, {
+      loadRetainedRecord: vi.fn().mockResolvedValue(null),
+      saveRetainedResources: writeFails
+        ? vi.fn().mockRejectedValue(new Error('SlowDown'))
+        : vi.fn().mockResolvedValue(undefined),
+      ensureRetainedTombstone: vi.fn().mockResolvedValue(undefined),
+    });
+    const outcome = await h.run('r').then(
+      () => 'ok',
+      () => 'refused'
+    );
+    expect(outcome).toBe(writeFails ? 'refused' : 'ok');
+    const dropping = h.stateBackend.saveState.mock.calls
+      .map((c) => c[2] as StackState)
+      .filter((st) => !(st.orphans ?? []).some((o) => o.state.physicalId === 'AKIAEARLIEREXAMPLE'));
+    expect(dropping.length > 0).toBe(!writeFails);
+    expect(retained.saveRetainedResources).toHaveBeenCalled();
+  });
+
+  it("a key a Retain arm keeps in the child's replay is written to the CHILD's retained.json", async () => {
+    const h = harness({ segments: [seg('r', ['Kept'])] });
+    const saveRetained = vi.fn().mockResolvedValue(undefined);
+    Object.assign(h.stateBackend, {
+      loadRetainedRecord: vi.fn().mockResolvedValue(null),
+      saveRetainedResources: saveRetained,
+      ensureRetainedTombstone: vi.fn().mockResolvedValue(undefined),
+    });
+    let noted: Promise<void> | undefined;
+    replay.duringReplay = () => {
+      noted = noteRetainedResource('AWS::IAM::AccessKey', 'Kept', 'AKIAKEPTEXAMPLE');
+    };
+    await h.run('r');
+    await noted;
+    expect(saveRetained.mock.calls.map((c) => [c[0], (c[2] as Array<{ physicalId: string }>).map((e) => e.physicalId)])).toEqual([
+      [CHILD, ['AKIAKEPTEXAMPLE']],
+    ]);
   });
 
   // go-to-k/cdkd#5064 phase 2: on a child with an instance id the orphan's

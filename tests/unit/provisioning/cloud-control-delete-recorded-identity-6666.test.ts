@@ -395,8 +395,7 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
     ['AWS::SQS::Queue', { QueueUrl: 'u', Arn: 'a' }],
     // CC's model has no TableId, so a recorded one (an SDK-shaped key) is not read.
     ['AWS::DynamoDB::Table', { TableId: 'abc', Arn: 'a' }],
-    // Nor UserId / GroupId / InstanceProfileId (go-to-k/cdkd#6655's SDK ids).
-    ['AWS::IAM::User', { UserId: 'AIDA0', Arn: 'a' }],
+    // Nor GroupId / InstanceProfileId (go-to-k/cdkd#6655's SDK ids); a user goes to its SDK delete.
     ['AWS::IAM::Group', { GroupId: 'AGPA0', Arn: 'a' }],
     ['AWS::IAM::InstanceProfile', { InstanceProfileId: 'AIPA0', Arn: 'a' }],
   ])('%s: a type with no listed id gets no extra call', async (type, recordedAttributes) => {

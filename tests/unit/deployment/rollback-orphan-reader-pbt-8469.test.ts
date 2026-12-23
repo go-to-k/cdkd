@@ -28,7 +28,7 @@ const NEW = 'App-Target-gen2-0a1b2c3d4e5f';
 const DOC = { Version: '2012-10-17', Statement: [] };
 
 type Target = 'created' | 'reversal' | 'readopt' | 'unrecordable' | 'delete-first';
-type Fate = 'reverts' | 'fails' | 'orphan' | 'credential';
+type Fate = 'reverts' | 'fails' | 'orphan' | 'credential' | 'started';
 interface Reader {
   readonly kind: 'update' | 'create';
   readonly fate: Fate;
@@ -57,9 +57,12 @@ function scenario(target: Target, readers: readonly Reader[]) {
         } as CompletedOperation),
   ];
   const state: Record<string, ResourceState> = { Target: rec(NEW, ROLE, { AssumeRolePolicyDocument: DOC }) };
+  // A rotated access key: a reader journaled reading its secret keeps the copy, its revert aside.
+  const rotation = readers.some((r) => r.fate === 'started');
+  if (rotation) Object.assign(ops[0]!, { resourceType: 'AWS::IAM::AccessKey', readersPresent: true });
   // Only a create-only credential producer (an access key) counts, so the copy must take that
   // type.
-  if (readers.some((r) => r.fate === 'credential')) {
+  if (rotation || readers.some((r) => r.fate === 'credential')) {
     state['Target'] = {
       ...state['Target']!,
       resourceType: 'AWS::IAM::AccessKey',
@@ -87,6 +90,9 @@ function scenario(target: Target, readers: readonly Reader[]) {
                 : rec(arn, MANAGED, { PolicyDocument: DOC, Roles: [OLD] }, ['Target']),
           } as CompletedOperation)
     );
+    if (r.fate === 'started') {
+      Object.assign(ops[0]!, { readerStarted: true, startedReaders: [...(ops[0]!.startedReaders ?? []), `R${i}`] });
+    }
     state[`R${i}`] = rec(arn, MANAGED, { PolicyDocument: DOC, Roles: [NEW] }, ['Target']);
   });
   return { ops, state };
@@ -146,7 +152,7 @@ async function run(target: Target, readers: readonly Reader[]) {
 
 const readerArb = fc.record({
   kind: fc.constantFrom<'update' | 'create'>('update', 'create'),
-  fate: fc.constantFrom<Fate>('reverts', 'fails', 'orphan', 'credential'),
+  fate: fc.constantFrom<Fate>('reverts', 'fails', 'orphan', 'credential', 'started'),
 });
 const caseArb = fc
   .record({
@@ -157,7 +163,13 @@ const caseArb = fc
   // is read by updates.
   .map(({ target, readers }) =>
     target === 'created'
-      ? { target, readers: readers.map((r) => (r.kind === 'create' && r.fate === 'credential' ? { ...r, fate: 'reverts' as const } : r)) }
+      ? {
+          target,
+          // A created key is no rotation: its CREATE readers follow CloudFormation's delete.
+          readers: readers.map((r) =>
+            (r.kind === 'create' && r.fate === 'credential') || r.fate === 'started' ? { ...r, fate: 'reverts' as const } : r
+          ),
+        }
       : {
           target,
           readers: readers.map((r) => ({
@@ -166,7 +178,9 @@ const caseArb = fc
             // NoReaderOnDeletedCopy, so it is not generated.
             fate:
               (target === 'unrecordable' || target === 'delete-first') &&
-              (r.fate === 'fails' || r.fate === 'credential')
+              (r.fate === 'fails' ||
+                r.fate === 'credential' ||
+                (r.fate === 'started' && target === 'delete-first'))
                 ? 'reverts'
                 : r.fate,
           })),

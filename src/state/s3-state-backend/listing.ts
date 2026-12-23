@@ -178,6 +178,8 @@ export async function putRawObject(
 ): Promise<void> {
   body = maskCreateOnlyCredentialText(body);
   await this.ensureClientForBucket();
+  // Forgotten before the send: a write whose outcome is unknown leaves no verdict behind.
+  this.noteBody(key, undefined);
   await this.s3Client.send(
     new PutObjectCommand({
       Bucket: this.config.bucket,
@@ -188,6 +190,7 @@ export async function putRawObject(
       ContentType: contentType,
     })
   );
+  if (key.endsWith('/rollback-journal.json')) this.noteBody(key, body);
 }
 
 export async function rewriteRawObjectIfUnchanged(
@@ -212,6 +215,7 @@ export async function rewriteRawObjectIfUnchanged(
   const rewritten = rewrite(body);
   if (rewritten === undefined) return 'unchanged';
   const next = maskCreateOnlyCredentialText(rewritten);
+  this.noteBody(key, undefined);
   try {
     await this.s3Client.send(
       new PutObjectCommand({
@@ -302,7 +306,11 @@ export async function getRawObject(this: S3StateBackend, key: string): Promise<s
   }
 }
 
-export async function listRawKeys(this: S3StateBackend, keyPrefix: string): Promise<string[]> {
+export async function listRawKeys(
+  this: S3StateBackend,
+  keyPrefix: string,
+  complete = false
+): Promise<string[]> {
   await this.ensureClientForBucket();
   const keys: string[] = [];
   let continuationToken: string | undefined;
@@ -317,9 +325,29 @@ export async function listRawKeys(this: S3StateBackend, keyPrefix: string): Prom
         ...(continuationToken && { ContinuationToken: continuationToken }),
       })
     );
-    for (const obj of response.Contents ?? []) {
+    const contents = response.Contents ?? [];
+    // `complete`: a partial listing read as whole would hide a record a refusal depends on.
+    if (
+      complete &&
+      typeof response.KeyCount === 'number' &&
+      response.KeyCount !== contents.length
+    ) {
+      throw new Error(
+        `S3 returned a listing page of the state bucket whose KeyCount does not match its entries`
+      );
+    }
+    for (const obj of contents) {
       const decoded = decodeListingKey(obj.Key);
-      if (decoded) keys.push(decoded);
+      if (!decoded) {
+        if (!complete) continue;
+        throw new Error(`S3 returned a listing entry of the state bucket with no key`);
+      }
+      keys.push(decoded);
+    }
+    if (complete && response.IsTruncated === true && !response.NextContinuationToken) {
+      throw new Error(
+        `S3 returned a truncated listing of the state bucket with no continuation token`
+      );
     }
     continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
   } while (continuationToken);

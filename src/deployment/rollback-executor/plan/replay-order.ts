@@ -4,6 +4,7 @@ import { type CompletedOperation } from '../types.js';
 import { classifyRollbackOp } from './classify.js';
 import { isStandaloneInlinePolicyType } from '../../inline-policy-claims.js';
 import { nearestMemberDependencies } from '../../deploy-engine/dependencies.js';
+import { computeImplicitDeleteEdges } from '../../../analyzer/implicit-delete-deps.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { shownLogicalId } from '../messages.js';
 import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
@@ -228,12 +229,50 @@ export function orderReplaySteps(
     }
   }
   nodes.forEach((node, at) => {
-    if (!node.deletesNew || !nodesOf(node.op.logicalId).includes(node)) return;
+    // IAM refuses a user delete while it has keys: a delete-first reversal of a user waits for
+    // the pure delete of a dependent access key; nothing else waits on a delete-first reversal.
+    const userFirst =
+      node.op.oldDeletedBeforeCreate === true &&
+      !node.deletesNew &&
+      node.op.resourceType === 'AWS::IAM::User';
+    if ((!node.deletesNew && !userFirst) || !nodesOf(node.op.logicalId).includes(node)) return;
     for (const dependent of dependents.get(node.op.logicalId) ?? []) {
       const from = leaveNewOf(dependent);
-      if (from !== undefined && from !== at) edge(from, at, true);
+      if (from === undefined || from === at) continue;
+      const by = nodes[from]!;
+      if (
+        userFirst &&
+        (by.op.resourceType !== 'AWS::IAM::AccessKey' || !by.deletesNew || by.write)
+      ) {
+        continue;
+      }
+      edge(from, at, !userFirst);
     }
   });
+
+  flush();
+
+  // The implicit delete edges (an access key before its user) over the copies these steps delete.
+  const scoped: Record<string, ResourceState> = {};
+  for (const id of firstNode.keys()) {
+    if (Object.hasOwn(stateResources, id)) scoped[id] = stateResources[id]!;
+  }
+  for (const { before: first, after: then } of computeImplicitDeleteEdges(scoped, stateResources)) {
+    // Only the key-before-user edge: every other implicit edge keeps main's replay order.
+    if (
+      stateResources[first]?.resourceType !== 'AWS::IAM::AccessKey' ||
+      stateResources[then]?.resourceType !== 'AWS::IAM::User'
+    ) {
+      continue;
+    }
+    const from = leaveNewOf(first);
+    for (const node of nodesOf(then)) {
+      const at = indexOf.get(node)!;
+      if (from === undefined || from === at) continue;
+      // A delete-first reversal deletes the new user too.
+      if (node.deletesNew || node.op.oldDeletedBeforeCreate === true) edge(from, at, false);
+    }
+  }
 
   flush();
 

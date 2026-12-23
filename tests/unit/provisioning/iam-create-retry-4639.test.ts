@@ -378,7 +378,8 @@ describe('IAM tokenless create retry safety (issue #4639)', () => {
     }
   );
 
-  it('a lost CreateAccessKey response: the attempt deletes the key it minted, and the retry leaves exactly one', async () => {
+  // No response names the lost key, so another process may own it: reported, never deleted.
+  it('a lost CreateAccessKey response: the retry creates one key and leaves the unprovable one', async () => {
     aws.loseNextResponse.set('CreateAccessKeyCommand', transient500());
     const provider = new IAMAccessKeyProvider();
 
@@ -388,8 +389,8 @@ describe('IAM tokenless create retry safety (issue #4639)', () => {
       { sleep: advancingSleep }
     );
 
-    expect(aws.accessKeys.map((k) => k.AccessKeyId)).toEqual([result.physicalId]);
+    expect(aws.accessKeys.map((k) => k.AccessKeyId).sort()).toEqual(['AKIAKEY1', 'AKIAKEY2']);
     expect(result.physicalId).toBe('AKIAKEY2');
-    expect(aws.calls.filter((c) => c === 'DeleteAccessKeyCommand')).toHaveLength(1);
+    expect(aws.calls.filter((c) => c === 'DeleteAccessKeyCommand')).toHaveLength(0);
   });
 });

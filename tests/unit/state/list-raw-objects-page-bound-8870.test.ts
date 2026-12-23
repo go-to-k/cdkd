@@ -85,3 +85,28 @@ describe('listRawObjects page options (go-to-k/cdkd#8870)', () => {
     expect(send.mock.calls.every((c) => c.length === 1)).toBe(true);
   });
 });
+
+describe('listRawKeys on an incomplete page', () => {
+  const pages: Array<[string, Record<string, unknown>, RegExp]> = [
+    ['a truncated page without a token', { Contents: [{ Key: 'cdkd/A/us-east-1/state.json' }], IsTruncated: true }, /truncated listing/],
+    ['a KeyCount above its entries', { Contents: [{ Key: 'cdkd/A/us-east-1/state.json' }], KeyCount: 2 }, /KeyCount/],
+    ['an entry with no key', { Contents: [{ Key: 'cdkd/A/us-east-1/state.json' }, {}], KeyCount: 2 }, /no key/],
+  ];
+
+  it.each(pages)('refuses %s when the caller needs the whole listing', async (_l, page, why) => {
+    const send = vi.fn(async () => ({ IsTruncated: false, ...page }));
+    await expect(backendWith(send).listRawKeys('', true)).rejects.toThrow(why);
+  });
+
+  it.each(pages)('reads %s as main does for every other caller', async (_l, page) => {
+    const send = vi.fn(async () => ({ IsTruncated: false, ...page }));
+    expect(await backendWith(send).listRawKeys('')).toEqual(['cdkd/A/us-east-1/state.json']);
+  });
+
+  it('accepts a complete page whose KeyCount matches, or that carries none', async () => {
+    for (const KeyCount of [1, undefined]) {
+      const send = vi.fn(async () => ({ Contents: [{ Key: 'cdkd/A/us-east-1/state.json' }], KeyCount, IsTruncated: false }));
+      expect(await backendWith(send).listRawKeys('', true)).toEqual(['cdkd/A/us-east-1/state.json']);
+    }
+  });
+});

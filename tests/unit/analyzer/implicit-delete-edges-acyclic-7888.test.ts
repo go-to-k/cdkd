@@ -280,6 +280,14 @@ const policyArn =
  * added to `IMPLICIT_DELETE_EDGE_KINDS` without a fixture here fails below.
  */
 const KIND_FIXTURES: Record<string, { records: Records; before: string; after: string }> = {
+  'access-key-literal-user': {
+    records: {
+      Key: { resourceType: 'AWS::IAM::AccessKey', properties: { UserName: 'alice' } },
+      User: { resourceType: 'AWS::IAM::User', physicalId: 'alice' },
+    },
+    before: 'Key',
+    after: 'User',
+  },
   'composite-alarm-rule': {
     records: {
       Composite: {

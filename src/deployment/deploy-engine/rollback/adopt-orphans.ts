@@ -1,7 +1,8 @@
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { explicitNamePropertyFor } from '../../../provisioning/resource-name.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import type { ResourceState, StackState } from '../../../types/state.js';
+import type { ResourceState, StackOrphanRecord, StackState } from '../../../types/state.js';
+import { keepRetainedAccessKeys } from '../../stack-access-keys.js';
 import { displayIdent, displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
   type OrphanAdoptionOutcome,
@@ -181,7 +182,26 @@ export async function adoptRollbackOrphans(
         safeMsg`by an earlier rollback as ${displaySafe(maskSecretsInText(String(displayPhysicalId(record.resourceType, record.physicalId)), named))}`
     );
   }
-  if (records.length > 0) currentState.orphans = plan.remaining;
+  if (records.length > 0) {
+    await keepDroppedOrphanKeys(records, plan.remaining, currentState.resources);
+    currentState.orphans = plan.remaining;
+  }
 
   return plan;
+}
+
+/** A dropped orphan row naming a key its logical id's record does not hold goes to `retained.json`. */
+async function keepDroppedOrphanKeys(
+  records: readonly StackOrphanRecord[],
+  remaining: readonly StackOrphanRecord[],
+  managed: Readonly<Record<string, ResourceState | undefined>>
+): Promise<void> {
+  const left = new Set(remaining);
+  for (const record of records) {
+    if (left.has(record)) continue;
+    const current = managed[record.logicalId];
+    const { resourceType, physicalId } = record.state ?? {};
+    if (current?.resourceType === resourceType && current?.physicalId === physicalId) continue;
+    await keepRetainedAccessKeys(resourceType, record.logicalId, physicalId);
+  }
 }

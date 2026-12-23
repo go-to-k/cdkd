@@ -165,6 +165,11 @@ export const CC_DELETE_HAND_OFFS = {
     types: new Set(['AWS::DynamoDB::GlobalTable']),
     when: (c: DeleteContext | undefined) => c?.deletionPolicy !== 'Retain',
   },
+  'iam-user': {
+    types: new Set(['AWS::IAM::User']),
+    // Unconditional: the Cloud Control handler would strip every access key the user has.
+    when: () => true,
+  },
   'remove-protection': {
     types: new Set(REMOVE_PROTECTION_SDK_DELETE_FAMILIES.keys()),
     when: (c: DeleteContext | undefined) => c?.removeProtection === true,

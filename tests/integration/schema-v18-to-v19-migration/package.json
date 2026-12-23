@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-schema-v18-to-v19-migration",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd state schema v18 -> v19 migration integ probe (conditional bump for a rotated access key copy held for its readers, issue #8841)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

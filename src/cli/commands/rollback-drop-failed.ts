@@ -4,6 +4,10 @@ import type { Logger } from '../../types/config.js';
 import { isReadableBag, type ResourceState } from '../../types/state.js';
 import { type RollbackJournalSegment, splitImportedOps } from '../../types/rollback-journal.js';
 import {
+  refuseKeyJournalParseFailure,
+  stateForJournalParseFailure,
+} from '../../deployment/unsettled-key-holds.js';
+import {
   demoteSupersededOrphans,
   isJournaledOrphan,
   replacementNeverSwapped,
@@ -220,7 +224,16 @@ export async function dropFailedJournalEntry(args: {
     throw error;
   }
   try {
-    const journal = await stateBackend.loadRollbackJournal(stackName, region);
+    const journal = await stateBackend
+      .loadRollbackJournal(stackName, region)
+      .catch(async (error: unknown) => {
+        const state = await stateForJournalParseFailure(
+          error,
+          async () => (await stateBackend.getState(stackName, region))?.state
+        );
+        refuseKeyJournalParseFailure(stackName, error, state, 'the --drop-failed rollback');
+        throw error;
+      });
     if (!journal || journal.segments.length === 0) {
       throw new CdkdError(
         `${stackShown.charAt(0).toUpperCase()}${stackShown.slice(1)} has no rollback journal; ` +

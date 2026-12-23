@@ -38,8 +38,13 @@ import {
 } from '../../../types/state.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { dropHeldSuperseded } from '../../../deployment/superseded-resources.js';
+import { deleteKeptKeyCommand } from '../../../deployment/stack-access-keys.js';
 import { stackShown } from './overrides.js';
 import type { ImportRow } from './types.js';
+import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import type { SupersededResourceRecord } from '../../../types/state.js';
+import { CdkdError } from '../../../utils/error-handler.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import {
   customResourceStackIdField,
@@ -338,6 +343,113 @@ export function withPriorSecretPositions(
   return known ? withOffTemplateEchoesMasked(resource, {}, undefined, [known], true) : resource;
 }
 
+const ACCESS_KEY_TYPE = 'AWS::IAM::AccessKey';
+
+/** A key kept for readers stays a held old copy: importing it would make it deletable. */
+function refuseImportOfHeldKeys(
+  rows: readonly ImportRow[],
+  existingState: StackState | null
+): void {
+  if (existingState === null) return;
+  // Every held row of an access key, as leniently as a delete matches one: by type and id alone.
+  const held = new Map<string, SupersededResourceRecord>();
+  const rowsOf = existingState.supersededResources;
+  for (const entry of (Array.isArray(rowsOf) ? rowsOf : []) as unknown[]) {
+    const row = entry as SupersededResourceRecord | null;
+    if (
+      row?.heldForCredentialReaders !== undefined &&
+      row.state?.resourceType === ACCESS_KEY_TYPE &&
+      typeof row.state.physicalId === 'string'
+    ) {
+      held.set(row.state.physicalId, row);
+    }
+  }
+  if (held.size === 0) return;
+  for (const row of rows) {
+    const entry =
+      row.physicalId === undefined || row.resourceType !== ACCESS_KEY_TYPE
+        ? undefined
+        : held.get(row.physicalId);
+    if (row.outcome !== 'imported' || entry === undefined) continue;
+    throw markNonRetryable(
+      new CdkdError(
+        safeMsg`Not importing ${row.logicalId}: its access key ${displayPhysicalId(row.resourceType, row.physicalId)} is the old key cdkd ` +
+          safeMsg`keeps for resources that may still read it (the replaced copy of ${entry.logicalId}). ` +
+          `Nothing was imported. Leave it kept, or change those resources and delete it with ` +
+          `${deleteKeptKeyCommand(entry.state)}; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} then drops its record.`,
+        'IMPORT_HELD_ACCESS_KEY'
+      )
+    );
+  }
+}
+
+/** An orphan row the import took back under its own logical id is now the resource record. */
+function withoutReimportedOrphans(
+  existingState: StackState,
+  rows: readonly ImportRow[]
+): Pick<StackState, 'orphans'> {
+  const orphans = existingState.orphans;
+  if (!Array.isArray(orphans)) return existingState;
+  const taken = (entry: unknown): boolean => {
+    const row = entry as { logicalId?: unknown; state?: ResourceState } | null;
+    // Access keys only: a duplicate record of any other type stays as on main.
+    return rows.some(
+      (r) =>
+        r.outcome === 'imported' &&
+        r.resourceType === 'AWS::IAM::AccessKey' &&
+        r.logicalId === row?.logicalId &&
+        r.resourceType === row?.state?.resourceType &&
+        typeof r.physicalId === 'string' &&
+        r.physicalId === row?.state?.physicalId
+    );
+  };
+  return orphans.some(taken) ? { orphans: orphans.filter((o) => !taken(o)) } : { orphans };
+}
+
+/**
+ * Refuses an imported access key another record of the merged state holds: deleting either record
+ * would delete the key the other still names.
+ */
+function refuseKeyRecordedTwice(
+  rows: readonly ImportRow[],
+  resources: Record<string, ResourceState>,
+  existingState: StackState | null
+): void {
+  const holders: Array<{ logicalId: string; physicalId: unknown; anyId: boolean }> = [];
+  for (const [logicalId, record] of Object.entries(resources)) {
+    if (record?.resourceType === ACCESS_KEY_TYPE) {
+      holders.push({ logicalId, physicalId: record.physicalId, anyId: false });
+    }
+  }
+  for (const [rowsOf, anyId] of [
+    [existingState?.supersededResources, true],
+    [existingState?.orphans, false],
+  ] as const) {
+    for (const entry of (Array.isArray(rowsOf) ? rowsOf : []) as unknown[]) {
+      const row = entry as { logicalId?: unknown; state?: ResourceState } | null;
+      if (row?.state?.resourceType !== ACCESS_KEY_TYPE) continue;
+      holders.push({ logicalId: String(row.logicalId), physicalId: row.state.physicalId, anyId });
+    }
+  }
+  for (const row of rows) {
+    if (row.outcome !== 'imported' || row.resourceType !== ACCESS_KEY_TYPE || !row.physicalId) {
+      continue;
+    }
+    const other = holders.find(
+      (h) => h.physicalId === row.physicalId && (h.anyId || h.logicalId !== row.logicalId)
+    );
+    if (other === undefined) continue;
+    throw markNonRetryable(
+      new CdkdError(
+        safeMsg`Not importing ${row.logicalId}: its access key ${displayPhysicalId(row.resourceType, row.physicalId)} is ` +
+          safeMsg`already recorded by ${other.logicalId} of this stack, and deleting either record would ` +
+          `delete the key the other still names. Nothing was imported.`,
+        'IMPORT_HELD_ACCESS_KEY'
+      )
+    );
+  }
+}
+
 export function buildStackState(
   stackName: string,
   region: string,
@@ -347,6 +459,7 @@ export function buildStackState(
   existingState: StackState | null,
   selectiveMode: boolean
 ): StackState {
+  refuseImportOfHeldKeys(rows, existingState);
   const resources: Record<string, ResourceState> =
     selectiveMode && existingState ? { ...existingState.resources } : {};
   let namesParameter: ParameterNamingVerdict | undefined;
@@ -441,6 +554,7 @@ export function buildStackState(
       resources[row.logicalId]!
     );
   }
+  refuseKeyRecordedTwice(rows, resources, existingState);
   if (namesParameter?.failedClosed !== undefined) {
     // Log the cause class only: never a template value or error text.
     getLogger().debug(
@@ -458,7 +572,7 @@ export function buildStackState(
       outputReferenceProvenance: existingState.outputReferenceProvenance,
     }),
     // `orphans` must be carried: it may be the only record of a live, billing `Retain` resource.
-    ...(existingState ? orphansCarriedFrom(existingState) : {}),
+    ...(existingState ? orphansCarriedFrom(withoutReimportedOrphans(existingState, rows)) : {}),
     ...(existingState ? stackInstanceIdCarriedFrom(withoutHeld(existingState)) : {}),
     // `imports` drives the destroy-time strong-reference refusal, so it must be carried.
     ...(existingState?.imports !== undefined && { imports: existingState.imports }),

@@ -32,6 +32,7 @@ import { describeAwsFailure, verboseAwareText } from '../../utils/aws-failure-te
 import { UNRENDERABLE } from '../lock-contention-message.js';
 import { keyMayHaveVersions, listVersionedSubdirectories } from '../earlier-state-versions.js';
 import { StateError, normalizeAwsError } from '../../utils/error-handler.js';
+import { keepKeyEntries, keptKeysOfFiles } from './kept-keys.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
 import { missingStateBucketRemedy } from '../../utils/missing-state-bucket-remedy.js';
 import { bodyMayCarryReferences, markTokenFreeState } from '../token-free-state.js';
@@ -151,6 +152,7 @@ export async function getState(
 } | null> {
   await this.ensureClientForBucket();
   const newKey = this.getStateKey(stackName, region);
+  const readAt = this.bodyGeneration(newKey);
 
   const shownStackName = this.displayName(stackName);
   const shownRegionName = displayIdent(region);
@@ -178,6 +180,7 @@ export async function getState(
     }
 
     const bodyString = await response.Body.transformToString();
+    this.noteBody(newKey, bodyString, readAt);
     const parsed = this.parseStateBody(bodyString, stackName, options);
     const { state, divergentBodyRegion } = this.adoptKeyRegion(
       parsed,
@@ -209,6 +212,7 @@ export async function getState(
           )
       );
     }
+    this.noteBody(newKey, null, readAt);
     this.logger.debug(`No state at new key for stack: ${shownStackName} (${shownRegionName})`);
   }
 
@@ -358,6 +362,7 @@ export async function saveState(
       );
     }
     ownStateWrites.set(ownWriteSlot, { landed: bodyString, mayHaveLanded: [] });
+    this.noteBody(newKey, bodyString);
     this.logger.debug(
       `State saved: ${this.stackRef(stackName, region)}, new ETag: ${response.ETag}`
     );
@@ -402,6 +407,7 @@ export async function saveState(
     if (options.deferCleanup === undefined) await siblingCleanup;
     return response.ETag;
   } catch (error) {
+    this.noteBody(newKey, undefined);
     const sent = ownStateWrites.get(ownWriteSlot) ?? { mayHaveLanded: [] };
     if (
       bodySent !== undefined &&
@@ -439,9 +445,23 @@ export async function saveState(
 export async function deleteState(
   this: S3StateBackend,
   stackName: string,
-  region: string
+  region: string,
+  /** `forgetKeptKeys`: drop the stack's kept access keys with it (whole-stack `state orphan`). */
+  options: { forgetKeptKeys?: boolean } = {}
 ): Promise<void> {
   await this.ensureClientForBucket();
+  // First, fail-closed: the record and journal may be the last record of a key cdkd kept.
+  if (options.forgetKeptKeys !== true) {
+    await keepKeyEntries(
+      this,
+      stackName,
+      region,
+      await keptKeysOfFiles(this, stackName, region, [
+        { key: this.getStateKey(stackName, region), kind: 'state' },
+        { key: this.rollbackJournalKey(stackName, region), kind: 'journal' },
+      ])
+    );
+  }
   // Ledger first, fail-closed: one outliving its record would hand kept resources' create tokens
   // to the next deploy.
   await this.deleteCreateTokenLedger(stackName, region);
@@ -497,9 +517,10 @@ export async function deleteState(
     );
   } finally {
     // finally: the journal (may hold secrets) is swept even if a state delete throws. Not earlier,
-    // or state could outlive its journal.
+    // or state could outlive its journal. Its kept keys were kept (or forgotten) above.
+    this.noteBody(this.getStateKey(stackName, region), undefined);
     await Promise.all([
-      this.deleteRollbackJournal(stackName, region),
+      this.deleteRollbackJournal(stackName, region, { keysKept: true }),
       this.purgeNoncurrentVersions([this.getStackInstanceKey(stackName, region)], {
         objectDescription: STACK_INSTANCE_OBJECT_DESCRIPTION,
       }),

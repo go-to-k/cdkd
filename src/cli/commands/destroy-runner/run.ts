@@ -37,8 +37,34 @@ import {
 } from './preflight.js';
 import { destroyStackUnderLock } from './under-lock.js';
 import { withCustomResourceStack } from '../../../local/custom-resource-runtime-gate.js';
+import {
+  bucketKeyRecords,
+  recordStackAccessKeys,
+  withStackAccessKeys,
+} from '../../../deployment/stack-access-keys.js';
+import { keptAccessKeyWriter } from '../../../deployment/retained-readoption.js';
 
-export async function runDestroyForStack(
+/**
+ * A key delete takes a key the stack keeps for readers only on an explicit destroy
+ * (`stackDestroy`, nested children included), never when a parent deploy removes this child.
+ */
+export function runDestroyForStack(
+  stackName: string,
+  state: StackState,
+  ctx: DestroyRunnerContext
+): Promise<DestroyRunnerResult> {
+  return withStackAccessKeys(
+    ctx.stackDestroy === true,
+    () => {
+      recordStackAccessKeys(state);
+      return destroyRegionScoped(stackName, state, ctx);
+    },
+    bucketKeyRecords(ctx.stateBackend),
+    keptAccessKeyWriter(ctx.stateBackend, stackName, state.region ?? ctx.baseRegion)
+  );
+}
+
+async function destroyRegionScoped(
   stackName: string,
   state: StackState,
   ctx: DestroyRunnerContext
