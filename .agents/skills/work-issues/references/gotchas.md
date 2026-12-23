@@ -42,12 +42,15 @@
   until-loop on the probe below. Expiry (or a session over ~12 h) may refuse
   only Cloud Control, CloudFormation (describe answers), SSM instance
   associations and calls a service forwards (an ELB listener's ACM certificate:
-  bare `AccessDenied`, CloudTrail shows ACM's KMS `CreateGrant`; a denied
-  `iam:CreateServiceLinkedRole` the policy simulator allows), not
-  STS/EC2/S3/Logs. On a token or caller-credential refusal, or any of these, run
+  bare `AccessDenied`; DataSync writing a secret or reaching FSx; ElastiCache
+  reading S3; a denied `iam:CreateServiceLinkedRole` the policy simulator
+  allows), not STS/EC2/S3/Logs. On a token or caller-credential refusal, or any
+  of these, run
   `aws cloudcontrol list-resources --type-name AWS::EC2::PlacementGroup
-  --region us-east-1` first (#7132); the PARENT before DISPATCHING any AWS lane
-  and its OWN first CC measurement — `sts get-caller-identity` passes on expiry
+  --region us-east-1` first (#7132). Its pass does not clear
+  a FORWARDED call: re-run that after `aws-relogin` before calling it a cdkd bug
+  (#8938). The PARENT runs it before DISPATCHING any AWS lane and its OWN first
+  CC measurement — `sts get-caller-identity` passes on expiry
   (#8105); a lane brief before EACH phase, with a stop on "security token
   invalid" (#7538).
 - **A usage-limit interruption need not end the run: leave a one-shot checkpoint

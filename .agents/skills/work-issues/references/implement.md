@@ -245,8 +245,9 @@ reply (#6512).
   Each runs `vp test run <its own suite>` in gotchas.md's guarded form: quote
   that EMPTY-or-UNSPLIT bullet VERBATIM into the prompt, and have the lane
   quote it into each reviewer's prompt (#7683 run). `--changed` misses fences that READ files
-  (#7538): run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations}.test.ts`
-  locally before the first rx (#8568); the rest are rx's and CI's. Before
+  (#7538): run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061}.test.ts`
+  and `tests/unit/deployment/deadline-loop-population.test.ts` locally
+  before the first rx (#8568); the rest are rx's and CI's. Before
   EVERY push the lane runs `vp run gen:all-matrices` plus
   `vp run integ-ledger-normalize`, committing until `git status --porcelain`
   is empty, then `gates-and-pr.md` §6's `:check` one-liner — fix rounds and
