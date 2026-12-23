@@ -134,7 +134,10 @@ A destroy that exits `0` can still leave these behind:
 - **Resources an earlier rollback kept.** A rollback leaves a
   `DeletionPolicy: Retain` resource in AWS and notes it in the state record.
   The destroy lists these resources before the prompt and then stops tracking
-  them. Delete them in AWS.
+  them. Delete them in AWS. An access key among them stays recorded in the
+  stack's `retained.json`, so no IAM user delete removes it; when that file
+  cannot be written, or the state or journal cannot be read, the destroy keeps
+  the state and fails ([what a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
 - **Stacks inside a CDK Stage, when you passed `--all`.** `--all` selects
   top-level stacks only. Use `cdkd destroy 'MyStage/*'` or `'**'`.
 

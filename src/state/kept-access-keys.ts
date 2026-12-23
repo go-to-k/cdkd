@@ -1,0 +1,155 @@
+import { parseRollbackJournal } from '../types/rollback-journal.js';
+import { isReadableBag } from '../types/state.js';
+
+export const ACCESS_KEY = 'AWS::IAM::AccessKey';
+
+/** An access key record in one file; `raw` is the entry as stored. */
+export interface FileKeyRecord {
+  keyId: string;
+  kind: 'current' | 'replaced' | 'kept' | 'retained';
+  logicalId: string;
+  record: { physicalId: unknown; properties?: unknown };
+  raw?: unknown;
+}
+
+export type KeyFile = 'state' | 'retained' | 'journal';
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** No type, and no access key id, holds whitespace: one that does was edited and names nothing. */
+const wellFormed = (value: unknown): value is string =>
+  typeof value === 'string' && value !== '' && !/\s/.test(value);
+
+/** The key id a record names, `null` for another type; `undefined` when it cannot be told. */
+function keyIdIn(record: unknown): string | null | undefined {
+  if (!isObject(record)) return undefined;
+  const type = record['resourceType'];
+  if (!wellFormed(type)) return undefined;
+  if (type !== ACCESS_KEY) return null;
+  return wellFormed(record['physicalId']) ? record['physicalId'] : undefined;
+}
+
+const logicalIdOf = (entry: Record<string, unknown>): string =>
+  typeof entry['logicalId'] === 'string' ? entry['logicalId'] : '(unnamed)';
+
+/**
+ * Every access key record a parsed file holds; `undefined` when any of it is unreadable. The
+ * user-delete scan, `cdkd import` and every writer removing a file read records through here.
+ */
+export function keyRecordsInFile(file: unknown, kind: KeyFile): FileKeyRecord[] | undefined {
+  if (!isObject(file)) return undefined;
+  if (kind === 'journal') return journalRecords(file);
+  return kind === 'retained' ? retainedRecords(file) : stateRecords(file);
+}
+
+/** The records a removal must carry over: a state's kept rows, every other file's records. */
+export function keptKeysInFile(file: unknown, kind: KeyFile): FileKeyRecord[] | undefined {
+  const records = keyRecordsInFile(file, kind);
+  if (kind !== 'state' || records === undefined) return records;
+  return records.filter((r) => r.kind === 'kept' || r.kind === 'retained');
+}
+
+/** A body as stored; `null` is an absent file. */
+export function keptKeysInBody(body: string | null, kind: KeyFile): FileKeyRecord[] | undefined {
+  if (body === null) return [];
+  let file: unknown;
+  try {
+    file = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  return keptKeysInFile(file, kind);
+}
+
+function journalRecords(file: Record<string, unknown>): FileKeyRecord[] | undefined {
+  try {
+    // What the replay cannot parse is unreadable here too.
+    parseRollbackJournal(JSON.stringify(file), 'rollback journal');
+  } catch {
+    return undefined;
+  }
+  const found: FileKeyRecord[] = [];
+  for (const segment of file['segments'] as Array<Record<string, unknown>>) {
+    const ops = segment['failedOperations'];
+    if (ops === undefined) continue;
+    for (const op of ops as unknown[]) {
+      // A failed create AWS gave no id to made no key.
+      if (isObject(op) && op['physicalId'] === undefined) continue;
+      const id = keyIdIn(op);
+      if (id === undefined) return undefined;
+      const o = op as Record<string, unknown>;
+      if (id === null || o['deletionPolicy'] !== 'Retain') continue;
+      found.push({
+        keyId: id,
+        kind: 'retained',
+        logicalId: logicalIdOf(o),
+        record: { physicalId: id },
+        raw: op,
+      });
+    }
+  }
+  return found;
+}
+
+function retainedRecords(file: Record<string, unknown>): FileKeyRecord[] | undefined {
+  if (file['retainedVersion'] !== 1 || !Array.isArray(file['resources'])) return undefined;
+  const found: FileKeyRecord[] = [];
+  for (const entry of file['resources'] as unknown[]) {
+    const id = keyIdIn(entry);
+    if (id === undefined) return undefined;
+    if (id === null) continue;
+    const e = entry as Record<string, unknown>;
+    found.push({
+      keyId: id,
+      kind: e['heldForCredentialReaders'] === true ? 'kept' : 'retained',
+      logicalId: logicalIdOf(e),
+      record: { physicalId: id },
+      raw: entry,
+    });
+  }
+  return found;
+}
+
+function stateRecords(state: Record<string, unknown>): FileKeyRecord[] | undefined {
+  const { resources, supersededResources, orphans } = state;
+  if (!isReadableBag(resources)) return undefined;
+  const found: FileKeyRecord[] = [];
+  for (const [logicalId, record] of Object.entries(resources as Record<string, unknown>)) {
+    const id = keyIdIn(record);
+    if (id === undefined) return undefined;
+    if (id === null) continue;
+    found.push({
+      keyId: id,
+      kind: 'current',
+      logicalId,
+      record: record as FileKeyRecord['record'],
+      raw: record,
+    });
+  }
+  for (const [list, kindOf] of [
+    [
+      supersededResources,
+      (e: Record<string, unknown>) =>
+        e['heldForCredentialReaders'] !== undefined ? 'kept' : 'replaced',
+    ],
+    [orphans, () => 'retained'],
+  ] as const) {
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) return undefined;
+    for (const entry of list as unknown[]) {
+      if (!isObject(entry)) return undefined;
+      const id = keyIdIn(entry['state']);
+      if (id === undefined) return undefined;
+      if (id === null) continue;
+      found.push({
+        keyId: id,
+        kind: kindOf(entry) as FileKeyRecord['kind'],
+        logicalId: logicalIdOf(entry),
+        record: entry['state'] as FileKeyRecord['record'],
+        raw: entry,
+      });
+    }
+  }
+  return found;
+}

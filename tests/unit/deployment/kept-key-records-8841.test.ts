@@ -45,7 +45,9 @@ const orphan = (logicalId: string, physicalId: string, resourceType = KEY): Stac
 });
 
 describe("a later keep of the same logical id never erases an earlier kept key's record", () => {
-  it('retained.json keeps every kept key of a logical id, and the latest entry of any other type', async () => {
+  // The writer replaces an id's entries as main did; the storage write carries the earlier key over
+  // (tests/unit/state/kept-key-removals-8841.test.ts).
+  it('a bulk save replaces the logical ids it writes and keeps every other entry', async () => {
     const b = backend([
       { logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' },
       { logicalId: 'Bucket', resourceType: 'AWS::S3::Bucket', physicalId: 'old-bucket' },
@@ -54,7 +56,11 @@ describe("a later keep of the same logical id never erases an earlier kept key's
       { logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK2EXAMPLE' },
       { logicalId: 'Bucket', resourceType: 'AWS::S3::Bucket', physicalId: 'new-bucket' },
     ], logger());
-    expect(b.entries!.map((e) => e.physicalId).sort()).toEqual(['AKIAK1EXAMPLE', 'AKIAK2EXAMPLE', 'new-bucket']);
+    expect(b.entries!.map((e) => e.physicalId).sort()).toEqual(['AKIAK2EXAMPLE', 'new-bucket']);
+    await recordRetainedForReadoption(b, 'S', 'us-east-1', [
+      { logicalId: 'Queue', resourceType: 'AWS::SQS::Queue', physicalId: 'q' },
+    ], logger());
+    expect(b.entries!.map((e) => e.physicalId).sort()).toEqual(['AKIAK2EXAMPLE', 'new-bucket', 'q']);
     // The same key kept again is one entry.
     await recordRetainedForReadoption(b, 'S', 'us-east-1', [
       { logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK2EXAMPLE' },

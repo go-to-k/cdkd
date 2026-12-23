@@ -101,6 +101,6 @@ describe("a failed re-create's made access key", () => {
     const result = await done.catch((e: unknown) => e);
     expect(del).not.toHaveBeenCalled();
     expect(result).toMatchObject({ failures: 1, remainingFailedOps: [{ logicalId: 'K' }] });
-    expect(warns.join('\n')).toMatch(/made AKIAMADEEXAMPLE before failing.*could not be recorded/);
+    expect(warns.join('\n')).toMatch(/made AKIAMADEEXAMPLE before failing \(.+\).*could not be recorded/);
   });
 });

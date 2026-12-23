@@ -33,16 +33,15 @@ export async function refuseImportOfKeysHeldElsewhere(
   if (imported.length === 0) return;
   const ids = new Set(imported.map((row) => row.physicalId!));
   const nothing = 'Nothing was imported and cdkd state was not written for it.';
-  const scan = await readAccessKeyRecords(
+  const read = await readAccessKeyRecords(
     backend,
     ids,
-    // A key a destroy's `retained.json` or a journal's Retain op kept is no stack's any more:
-    // importing it is how it is taken back.
-    (ref) =>
-      ref.retained === true ||
-      ref.journal === true ||
-      (ref.ownPrefix && ref.stackName === self.stackName && ref.region === self.region)
+    (ref) => ref.ownPrefix && ref.stackName === self.stackName && ref.region === self.region
   );
+  // A key a destroy's `retained.json` kept is no stack's any more: importing it is how it is
+  // taken back. One kept there for readers, or in a journal (its rollback orphans it), is held.
+  const records = read.records.filter((r) => !(r.ref.retained === true && r.kind === 'retained'));
+  const scan = { ...read, records };
   const hit = scan.records[0];
   if (hit !== undefined) {
     const where = describeStateRef(hit.ref);
@@ -54,9 +53,11 @@ export async function refuseImportOfKeysHeldElsewhere(
         : hit.kind === 'kept'
           ? safeMsg`is kept by ${where} for resources that may still read it. ` +
             `Leave it there, or move those readers off it and delete it with ${deleteKeptKeyCommand(hit.record)}.`
-          : hit.kind === 'retained'
-            ? safeMsg`is ${hit.logicalId}, which a rollback of ${where} left in AWS under a Retain policy and a later deploy of that stack may adopt again. Leave it there.`
-            : safeMsg`is a replaced copy ${where} deletes at its next deploy. Leave it there.`
+          : hit.ref.journal === true
+            ? safeMsg`is ${hit.logicalId}, a failed create in the rollback journal of ${where} that its rollback leaves in AWS under a Retain policy and records again. Leave it there.`
+            : hit.kind === 'retained'
+              ? safeMsg`is ${hit.logicalId}, which a rollback of ${where} left in AWS under a Retain policy and a later deploy of that stack may adopt again. Leave it there.`
+              : safeMsg`is a replaced copy ${where} deletes at its next deploy. Leave it there.`
     );
   }
   if (scan.unreadable !== undefined) {

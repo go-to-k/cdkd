@@ -1,0 +1,224 @@
+/**
+ * go-to-k/cdkd#8841: every primitive that removes a record of a kept access key (deleteState,
+ * deleteRollbackJournal, saveRetainedResources) carries the key to retained.json first, refuses
+ * when it cannot read or write, and skips that only for an explicit forget.
+ */
+import { GetObjectCommand, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import {
+  keptAccessKeyWriter,
+  recordRetainedForReadoption,
+} from '../../../src/deployment/retained-readoption.js';
+import { removeExportedStackRecord } from '../../../src/cli/commands/export/per-stack-plan.js';
+import { bucketKeyRecords } from '../../../src/deployment/stack-access-keys.js';
+import { JournalS3, type Proc } from './_journal-s3.js';
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const l: Record<string, unknown> = {};
+  Object.assign(l, {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    setLevel: vi.fn(),
+    child: () => l,
+  });
+  return { getLogger: () => l };
+});
+
+vi.mock('../../../src/utils/aws-region-resolver.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/utils/aws-region-resolver.js')>()),
+  resolveBucketRegion: vi.fn(async () => 'us-east-1'),
+}));
+
+const KEY = 'AWS::IAM::AccessKey';
+const STACK = 'S';
+const REGION = 'us-east-1';
+const STATE = `cdkd/${STACK}/${REGION}/state.json`;
+const JOURNAL = `cdkd/${STACK}/${REGION}/rollback-journal.json`;
+const RETAINED = `cdkd/${STACK}/${REGION}/retained.json`;
+const quiet = { warn: vi.fn(), debug: vi.fn() };
+
+function world(failPutOf?: string) {
+  const s3 = new JournalS3(() => undefined);
+  const proc: Proc = { id: 'p', dead: false, deletesFailed: 0 };
+  const client = s3.clientFor(proc);
+  const sent: string[] = [];
+  const send = client.send.bind(client) as (c: unknown) => Promise<unknown>;
+  (client as unknown as { send: (c: unknown) => Promise<unknown> }).send = (command) => {
+    const c = command as { constructor: { name: string }; input: { Key?: string } };
+    sent.push(`${c.constructor.name}:${String(c.input.Key ?? '')}`);
+    if (command instanceof PutObjectCommand && failPutOf && String(c.input.Key).endsWith(failPutOf)) {
+      return Promise.reject(Object.assign(new Error('AccessDenied'), { name: 'AccessDenied' }));
+    }
+    return send(command);
+  };
+  const backend = new S3StateBackend(client as S3Client, {
+    bucket: `kept-${Math.random().toString(36).slice(2)}`,
+    prefix: 'cdkd',
+  });
+  const seed = (key: string, body: unknown) =>
+    s3.objects.set(key, { body: typeof body === 'string' ? body : JSON.stringify(body), etag: 900, lastModified: 1 });
+  const retained = () => {
+    const body = s3.body(RETAINED);
+    return body === undefined ? undefined : (JSON.parse(body) as { resources: Array<Record<string, unknown>> }).resources;
+  };
+  return { s3, backend, sent, seed, retained };
+}
+
+const state = (extra: Record<string, unknown> = {}) => ({
+  version: 19,
+  stackName: STACK,
+  region: REGION,
+  resources: {},
+  outputs: {},
+  lastModified: 1,
+  ...extra,
+});
+const keyState = (physicalId: string) => ({ physicalId, resourceType: KEY, properties: {} });
+const journal = (...failed: Array<[string, string, string?]>) => ({
+  journalVersion: 1,
+  segments: [
+    {
+      timestamp: 1,
+      reason: 'no-rollback-failure',
+      initialDeploy: false,
+      operations: [],
+      failedOperations: failed.map(([logicalId, physicalId, deletionPolicy = 'Retain']) => ({
+        logicalId,
+        changeType: 'CREATE',
+        resourceType: KEY,
+        physicalId,
+        deletionPolicy,
+        physicalIdRecoveredFromError: false,
+      })),
+    },
+  ],
+});
+
+describe('deleteState keeps the kept keys of the record and journal it removes', () => {
+  it('moves orphan, held and journal keys to retained.json, then removes both files', async () => {
+    const w = world();
+    w.seed(
+      STATE,
+      state({
+        orphans: [{ logicalId: 'Old', orphanedAt: 1, state: keyState('AKIAORPHANEXAMPLE') }],
+        supersededResources: [{ state: keyState('AKIAHELDEXAMPLE'), heldForCredentialReaders: {} }],
+      })
+    );
+    // A journal Retain op of a logical id a later import displaced still counts.
+    w.seed(JOURNAL, journal(['Displaced', 'AKIAJOURNALEXAMPLE']));
+    await w.backend.deleteState(STACK, REGION);
+    expect(w.s3.body(STATE)).toBeUndefined();
+    expect(w.s3.body(JOURNAL)).toBeUndefined();
+    expect(w.retained()).toHaveLength(3);
+    expect(w.retained()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ logicalId: 'Old', physicalId: 'AKIAORPHANEXAMPLE' }),
+        expect.objectContaining({ physicalId: 'AKIAHELDEXAMPLE', heldForCredentialReaders: true }),
+        expect.objectContaining({ logicalId: 'Displaced', physicalId: 'AKIAJOURNALEXAMPLE' }),
+      ])
+    );
+  });
+
+  it.each([
+    ['an unreadable journal', () => '{not json'],
+    ['a journal the parser refuses', () => journal(['K', 'AKIAJOURNALEXAMPLE', 'Retain '])],
+  ])('refuses with %s and removes nothing', async (_l, body) => {
+    const w = world();
+    w.seed(STATE, state());
+    w.seed(JOURNAL, body());
+    await expect(w.backend.deleteState(STACK, REGION)).rejects.toThrow(/nothing was removed/);
+    expect(w.s3.body(STATE)).toBeDefined();
+    expect(w.s3.body(JOURNAL)).toBeDefined();
+  });
+
+  it('refuses when the key cannot be written, and removes nothing', async () => {
+    const w = world('retained.json');
+    w.seed(STATE, state());
+    w.seed(JOURNAL, journal(['K', 'AKIAJOURNALEXAMPLE']));
+    await expect(w.backend.deleteState(STACK, REGION)).rejects.toThrow(/AKIAJOURNALEXAMPLE|kept access key/);
+    expect(w.s3.body(STATE)).toBeDefined();
+    expect(w.s3.body(JOURNAL)).toBeDefined();
+  });
+
+  it('forgets them only when asked', async () => {
+    const w = world();
+    w.seed(STATE, state({ orphans: [{ logicalId: 'Old', orphanedAt: 1, state: keyState('AKIAORPHANEXAMPLE') }] }));
+    w.seed(JOURNAL, journal(['K', 'AKIAJOURNALEXAMPLE']));
+    await w.backend.deleteState(STACK, REGION, { forgetKeptKeys: true });
+    expect(w.s3.body(STATE)).toBeUndefined();
+    expect(w.retained()).toBeUndefined();
+  });
+
+  it('reads the record and journal afresh, in parallel: an earlier read may predate the lock', async () => {
+    const w = world();
+    w.seed(STATE, state());
+    await w.backend.getState(STACK, REGION);
+    await w.backend.loadRollbackJournal(STACK, REGION);
+    // Another process journals a kept key after those reads.
+    w.seed(JOURNAL, journal(['K', 'AKIALATEEXAMPLE']));
+    w.sent.length = 0;
+    await w.backend.deleteState(STACK, REGION);
+    expect(w.sent.filter((c) => c.startsWith(GetObjectCommand.name)).slice(0, 2).sort()).toEqual([
+      `${GetObjectCommand.name}:${JOURNAL}`,
+      `${GetObjectCommand.name}:${STATE}`,
+    ]);
+    expect(w.retained()).toEqual([expect.objectContaining({ physicalId: 'AKIALATEEXAMPLE' })]);
+  });
+
+  it('an export keeps a held key held: the scan still reads it as kept for readers', async () => {
+    const w = world();
+    w.seed(STATE, state({ supersededResources: [{ state: keyState('AKIAHELDEXAMPLE'), heldForCredentialReaders: {} }] }));
+    await removeExportedStackRecord(w.backend, STACK, REGION, quiet);
+    const scan = await bucketKeyRecords(w.backend)(new Set(['AKIAHELDEXAMPLE']));
+    expect(scan.records.map((r) => [r.kind, r.ref.retained])).toEqual([['kept', true]]);
+  });
+});
+
+describe('saveRetainedResources never drops an access key entry it was not told to forget', () => {
+  it('a bulk save after a key append keeps the other type of that id and the key', async () => {
+    const w = world();
+    w.seed(RETAINED, { retainedVersion: 1, resources: [{ logicalId: 'X', resourceType: 'AWS::SQS::Queue', physicalId: 'q' }] });
+    await keptAccessKeyWriter(w.backend, STACK, REGION)({ logicalId: 'X', resourceType: KEY, physicalId: 'AKIAKEPTEXAMPLE' });
+    await recordRetainedForReadoption(w.backend, STACK, REGION, [{ logicalId: 'Y', resourceType: 'AWS::SQS::Queue', physicalId: 'r' }], quiet);
+    expect(w.retained()!.map((e) => e['physicalId'])).toEqual(['q', 'AKIAKEPTEXAMPLE', 'r']);
+  });
+
+  it('a bulk save replacing a logical id keeps its access key, as main kept other types', async () => {
+    const w = world();
+    w.seed(RETAINED, { retainedVersion: 1, resources: [{ logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' }, { logicalId: 'B', resourceType: 'AWS::S3::Bucket', physicalId: 'old' }] });
+    await recordRetainedForReadoption(w.backend, STACK, REGION, [
+      { logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK2EXAMPLE' },
+      { logicalId: 'B', resourceType: 'AWS::S3::Bucket', physicalId: 'new' },
+    ], quiet);
+    expect(w.retained()!.map((e) => e['physicalId']).sort()).toEqual(['AKIAK1EXAMPLE', 'AKIAK2EXAMPLE', 'new']);
+  });
+
+  it('carries a key entry the parser cannot name verbatim', async () => {
+    const w = world();
+    const nameless = { resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' };
+    w.seed(RETAINED, { retainedVersion: 1, resources: [nameless] });
+    await keptAccessKeyWriter(w.backend, STACK, REGION)({ logicalId: 'K2', resourceType: KEY, physicalId: 'AKIAK2EXAMPLE' });
+    expect(w.retained()).toEqual([expect.objectContaining({ physicalId: 'AKIAK2EXAMPLE' }), nameless]);
+    const scan = await bucketKeyRecords(w.backend)(new Set(['AKIAK1EXAMPLE']));
+    expect(scan.records).toHaveLength(1);
+  });
+
+  it('refuses to overwrite a record whose access key rows it cannot read', async () => {
+    const w = world();
+    w.seed(RETAINED, { retainedVersion: 1, resources: [{ logicalId: 'K', resourceType: KEY, physicalId: ' ' }] });
+    await expect(w.backend.saveRetainedResources(STACK, REGION, [])).rejects.toThrow();
+    expect(w.retained()).toHaveLength(1);
+  });
+
+  it('empties the record only on an explicit forget', async () => {
+    const w = world();
+    w.seed(RETAINED, { retainedVersion: 1, resources: [{ logicalId: 'K', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' }] });
+    await w.backend.saveRetainedResources(STACK, REGION, []);
+    expect(w.retained()).toHaveLength(1);
+    await w.backend.saveRetainedResources(STACK, REGION, [], { forgetKeptKeys: true });
+    expect(w.retained()).toEqual([]);
+  });
+});

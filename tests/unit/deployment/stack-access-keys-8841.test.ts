@@ -362,9 +362,10 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
     });
     const scan = await reader({
       'cdkd/C/us-east-1/rollback-journal.json': {
+        journalVersion: 1,
         segments: [
-          { operations: [], failedOperations: [op('AKIAJOURNALEXAMPLE'), op(undefined)] },
-          { operations: [], failedOperations: [op('AKIAOTHER', 'Delete')] },
+          { timestamp: 1, reason: 'no-rollback-failure', initialDeploy: false, operations: [], failedOperations: [op('AKIAJOURNALEXAMPLE'), op(undefined)] },
+          { timestamp: 2, reason: 'no-rollback-failure', initialDeploy: false, operations: [], failedOperations: [op('AKIAOTHER', 'Delete')] },
         ],
       },
     })(new Set(['AKIAJOURNALEXAMPLE', 'AKIAOTHER']));
@@ -380,6 +381,23 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
     ['a failed-op list that is no list', { segments: [{ failedOperations: {} }] }],
     ['an op with a blank key id', { segments: [{ failedOperations: [{ resourceType: 'AWS::IAM::AccessKey', physicalId: ' ' }] }] }],
     ['not JSON', '{oops'],
+    ['an unknown version', { journalVersion: 99, segments: [] }],
+    ['a segment with no operations', { journalVersion: 1, segments: [{ timestamp: 1, reason: 'no-rollback-failure', initialDeploy: false }] }],
+    [
+      'a Retain policy the parser refuses',
+      {
+        journalVersion: 1,
+        segments: [
+          {
+            timestamp: 1,
+            reason: 'no-rollback-failure',
+            initialDeploy: false,
+            operations: [],
+            failedOperations: [{ logicalId: 'K', changeType: 'CREATE', resourceType: 'AWS::IAM::AccessKey', physicalId: 'AKIAOTHER', deletionPolicy: 'Retain ' }],
+          },
+        ],
+      },
+    ],
   ])('a journal with %s is unreadable', async (_l, body) => {
     const scan = await reader({ 'cdkd/A/us-east-1/rollback-journal.json': body })(new Set(['AKIAOTHER']));
     expect(scan.unreadable?.stacks.map((r) => [r.stackName, r.journal])).toEqual([['A', true]]);

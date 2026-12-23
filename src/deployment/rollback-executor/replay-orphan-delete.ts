@@ -43,9 +43,9 @@ async function keepLetGo(
     await noteRetainedResource(op.resourceType, op.logicalId, record.physicalId, op.physicalId);
     return;
   }
-  // Each id keeps under its own type: a same-id record of another type is another resource.
-  await noteRetainedResource(record.resourceType, op.logicalId, record.physicalId);
-  await keepRetainedAccessKeys(op.resourceType, op.logicalId, op.physicalId);
+  // Each id keeps under its own type; the ledger rotates for the op's type, as before.
+  await noteRetainedResource(op.resourceType, op.logicalId, op.physicalId);
+  await keepRetainedAccessKeys(record.resourceType, op.logicalId, record.physicalId);
 }
 
 export async function replayOrphanFlag(s: ReplayOpScope): Promise<void> {

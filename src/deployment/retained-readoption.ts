@@ -3,7 +3,6 @@ import type { RetainedResource, S3StateBackend } from '../state/s3-state-backend
 import { RetainedTimeUnconfirmedError } from '../state/retained-time.js';
 import {
   displacedOrphanKeys,
-  latestPerLogicalId,
   type ResourceState,
   type StackOrphanRecord,
   type StackState,
@@ -91,11 +90,15 @@ export function keptAccessKeyWriter(
     serialRetained(backend, stackName, region, async () => {
       try {
         const before = (await backend.loadRetainedRecord(stackName, region)) ?? [];
-        const listed = before.some(
+        const at = before.findIndex(
           (e) => e.resourceType === entry.resourceType && e.physicalId === entry.physicalId
         );
         // Appends: every other entry, of any type or logical id, stays.
-        if (!listed) await backend.saveRetainedResources(stackName, region, [...before, entry]);
+        if (at === -1) await backend.saveRetainedResources(stackName, region, [...before, entry]);
+        else if (entry.heldForCredentialReaders === true && !before[at]!.heldForCredentialReaders) {
+          const marked = { ...before[at]!, heldForCredentialReaders: true as const };
+          await backend.saveRetainedResources(stackName, region, before.with(at, marked));
+        }
       } catch (error) {
         if (error instanceof RetainedTimeUnconfirmedError) return;
         throw markNonRetryable(
@@ -199,11 +202,12 @@ export async function recordRetainedForReadoption(
       if (fresh) earlier?.read.catch(() => undefined);
       const before =
         (await (fresh ? backend.loadRetainedRecord(stackName, region) : earlier.read)) ?? [];
-      await backend.saveRetainedResources(
-        stackName,
-        region,
-        latestPerLogicalId([...before, ...kept], (e) => e)
-      );
+      const keptIds = new Set(kept.map((k) => k.logicalId));
+      // As before keys were kept: only the ids written now are replaced (keys carry over below).
+      await backend.saveRetainedResources(stackName, region, [
+        ...before.filter((e) => !keptIds.has(e.logicalId)),
+        ...kept,
+      ]);
     });
   } catch (error) {
     if (error instanceof RetainedTimeUnconfirmedError) {

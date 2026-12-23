@@ -98,7 +98,7 @@ describe('Retain arms record the access key they keep', () => {
       () =>
         expect(deleteMarkedRecreate(error, scope)).rejects.toMatchObject({
           code: 'KEPT_ACCESS_KEY_UNRECORDED',
-          message: expect.stringMatching(/AKIAKEPTEXAMPLE[\s\S]*SlowDown/),
+          message: expect.stringMatching(/AKIAKEPTEXAMPLE before failing \(boom\)[\s\S]*SlowDown/),
         }),
       undefined,
       async () => {

@@ -212,18 +212,38 @@ describe('cdkd import of an access key another stack records', () => {
     expect(isMarkedNonRetryable(err)).toBe(true);
   });
 
-  it("imports a key a destroy kept in retained.json, never reading that file, but refuses another state's rollback orphan", async () => {
-    const b = backend({ A: currentIn('A') });
-    b.getRawObject.mockImplementation(async () => JSON.stringify({ ...currentIn('A'), resources: {} }));
-    b.listRawKeys.mockResolvedValue([
-      'cdkd/A/us-east-1/state.json',
-      'cdkd/C/us-east-1/retained.json',
-      'cdkd/D/us-east-1/rollback-journal.json',
-    ]);
+  it("imports a key a destroy kept in retained.json, but refuses one kept for readers, another journal's Retain op, and another state's rollback orphan", async () => {
+    const files: Record<string, unknown> = {
+      'cdkd/A/us-east-1/state.json': { ...currentIn('A'), resources: {} },
+      'cdkd/C/us-east-1/retained.json': { retainedVersion: 1, resources: [{ logicalId: 'K', resourceType: KEY, physicalId: 'AKIAHELDEXAMPLE' }] },
+    };
+    const b = backend({});
+    b.listRawKeys.mockImplementation(async () => Object.keys(files));
+    b.getRawObject.mockImplementation(async (k: string) => JSON.stringify(files[k]));
     expect(await run(b)).toBeUndefined();
-    expect(b.getRawObject.mock.calls.map(([k]) => k)).not.toContain('cdkd/C/us-east-1/retained.json');
-    // A journal's Retain key, like a destroy's kept one, is taken back by an import: never read.
-    expect(b.getRawObject.mock.calls.map(([k]) => k)).not.toContain('cdkd/D/us-east-1/rollback-journal.json');
+
+    files['cdkd/C/us-east-1/retained.json'] = {
+      retainedVersion: 1,
+      resources: [{ logicalId: 'K', resourceType: KEY, physicalId: 'AKIAHELDEXAMPLE', heldForCredentialReaders: true }],
+    };
+    expect(String(await run(b))).toContain('for resources that may still read it');
+
+    delete files['cdkd/C/us-east-1/retained.json'];
+    files['cdkd/D/us-east-1/rollback-journal.json'] = {
+      journalVersion: 1,
+      segments: [
+        {
+          timestamp: 1,
+          reason: 'no-rollback-failure',
+          initialDeploy: false,
+          operations: [],
+          failedOperations: [{ logicalId: 'K', changeType: 'CREATE', resourceType: KEY, physicalId: 'AKIAHELDEXAMPLE', deletionPolicy: 'Retain', physicalIdRecoveredFromError: false }],
+        },
+      ],
+    };
+    const fromJournal = await run(b);
+    expect(String(fromJournal)).toContain('a failed create in the rollback journal of stack D');
+    expect((fromJournal as { code?: string }).code).toBe('IMPORT_HELD_ACCESS_KEY');
 
     const orphaned = { ...currentIn('A'), resources: {}, orphans: [{ logicalId: 'OldKey', state: { physicalId: 'AKIAHELDEXAMPLE', resourceType: KEY, properties: {} } }] };
     const err = await run(backend({ A: orphaned as unknown as StackState }));

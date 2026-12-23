@@ -117,6 +117,36 @@ const REVIEWED: Record<string, string> = {
   'src/types/state/helpers.ts': 'record shape helpers',
 };
 
+// Choke-point calls per file: a new Retain arm or a removed keep changes a count. Review it.
+const CHOKE_CALLS: Record<string, number> = {
+  'src/cli/commands/destroy-runner/under-lock.ts': 1,
+  'src/deployment/deploy-engine/delete.ts': 1,
+  'src/deployment/deploy-engine/replacement/cleanup-old-id.ts': 1,
+  'src/deployment/deploy-engine/rollback/adopt-orphans.ts': 1,
+  'src/deployment/deploy-engine/update-in-place/replace-fallback.ts': 1,
+  'src/deployment/deploy-engine/update-replace.ts': 1,
+  'src/deployment/deploy-engine/update-replace/create-first.ts': 2,
+  'src/deployment/deploy-engine/update-replace/recreate.ts': 1,
+  'src/deployment/retained-readoption.ts': 1,
+  'src/deployment/rollback-executor/replay-failed.ts': 2,
+  'src/deployment/rollback-executor/replay-moved-id-cleanup.ts': 1,
+  'src/deployment/rollback-executor/replay-orphan-delete.ts': 4,
+  'src/deployment/rollback-executor/replay-reverse-replacement/failures.ts': 1,
+  'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts': 1,
+  'src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts': 1,
+  'src/deployment/rollback-executor/replay-revert.ts': 1,
+  'src/deployment/stack-access-keys.ts': 1,
+  'src/provisioning/providers/create-token-ledger.ts': 2,
+};
+
+// The only removals that skip the kept-key carry-over: a whole-stack `state orphan` (forgets) and
+// the journal's own writers after they kept the keys.
+const FORGETS: Record<string, number> = {
+  'src/cli/commands/state/orphan.ts': 2,
+  'src/state/s3-state-backend/rollback-journal.ts': 4,
+  'src/state/s3-state-backend/state-record.ts': 1,
+};
+
 // The only writers of a stack's `retained.json`.
 const RETAINED_WRITERS = new Set([
   'src/state/s3-state-backend.ts',
@@ -151,6 +181,15 @@ describe('kept access key sites (#8841)', () => {
       return f === undefined || !decides(f.text) || CHOKE_POINT.test(f.text);
     });
     expect(stale).toEqual([]);
+  });
+
+  it('pins the choke-point calls and the kept-key forgets per file', () => {
+    const count = (re: RegExp) =>
+      Object.fromEntries(
+        files.map((f) => [f.path, f.text.match(re)?.length ?? 0] as const).filter(([, n]) => n > 0)
+      );
+    expect(count(/keepRetainedAccessKeys\(|noteRetainedResource\(/g)).toEqual(CHOKE_CALLS);
+    expect(count(/forgetKeptKeys: true|keysKept: (?:true|journal !== null)/g)).toEqual(FORGETS);
   });
 
   it('only the reviewed modules write retained.json', () => {

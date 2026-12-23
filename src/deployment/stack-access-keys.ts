@@ -64,6 +64,7 @@ export type KeptKeyWriter = (entry: {
   logicalId: string;
   resourceType: string;
   physicalId: string;
+  heldForCredentialReaders?: true;
 }) => Promise<void>;
 
 const scope = new AsyncLocalStorage<StackAccessKeys>();

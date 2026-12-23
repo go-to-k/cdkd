@@ -1804,6 +1804,15 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
   });
 
   describe('deleteState', () => {
+    // Its kept-key read of the record and journal (kept-key-removals-8841.test.ts) answers absent
+    // here, so each test scripts only the deletes and the legacy probe.
+    beforeEach(() => {
+      const read = backend.getRawObject.bind(backend);
+      vi.spyOn(backend, 'getRawObject').mockImplementation(async (key: string) =>
+        /\/(state|rollback-journal)\.json$/.test(key) && key.split('/').length === 4 ? null : read(key)
+      );
+    });
+
     it('deletes the region-scoped key and sweeps the matching legacy key', async () => {
       // 1st: DeleteObject (the create-token ledger, #4438 -- first, fail-closed)
       s3Client.send.mockResolvedValueOnce({});

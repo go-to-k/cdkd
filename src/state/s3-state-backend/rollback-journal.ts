@@ -20,6 +20,7 @@ import {
   carrySupersededIds,
   addSupersededIds,
 } from './shared.js';
+import { keepKeyEntries, keptKeysOfFiles } from './kept-keys.js';
 
 const ACCESS_KEY = 'AWS::IAM::AccessKey';
 
@@ -55,16 +56,12 @@ async function keepLeavingKeys(
   const now = journalRetainedKeys(after);
   const leaving = [...held].filter(([id]) => !now.has(id));
   if (leaving.length === 0) return;
-  // Loaded here: the deployment layer imports this backend.
-  const [{ keptAccessKeyWriter }, { noteKeptAccessKeys }] = await Promise.all([
-    import('../../deployment/retained-readoption.js'),
-    import('../../deployment/stack-access-keys.js'),
-  ]);
-  noteKeptAccessKeys(leaving.map(([id]) => id));
-  const write = keptAccessKeyWriter(backend, stackName, region);
-  for (const [physicalId, logicalId] of leaving) {
-    await write({ logicalId, resourceType: ACCESS_KEY, physicalId });
-  }
+  await keepKeyEntries(
+    backend,
+    stackName,
+    region,
+    leaving.map(([physicalId, logicalId]) => ({ logicalId, physicalId }))
+  );
 }
 
 export async function loadRollbackJournal(
@@ -243,7 +240,7 @@ export async function reduceRollbackJournalToFailedOperations(
   journal.segments = kept;
   await keepLeavingKeys(this, stackName, region, held, journal);
   if (kept.length === 0) {
-    await this.deleteRollbackJournal(stackName, region, true);
+    await this.deleteRollbackJournal(stackName, region, { keysKept: true });
     return 0;
   }
   await this.putRawObject(
@@ -262,7 +259,7 @@ export async function popRollbackJournalSegment(
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
-    await this.deleteRollbackJournal(stackName, region, journal !== null);
+    await this.deleteRollbackJournal(stackName, region, { keysKept: journal !== null });
     return 0;
   }
   const held = journalRetainedKeys(journal);
@@ -290,7 +287,7 @@ export async function popRollbackJournalSegment(
   }
   await keepLeavingKeys(this, stackName, region, held, journal);
   if (journal.segments.length === 0) {
-    await this.deleteRollbackJournal(stackName, region, true);
+    await this.deleteRollbackJournal(stackName, region, { keysKept: true });
     return 0;
   }
   await this.putRawObject(
@@ -371,7 +368,7 @@ export async function dropRollbackJournalSegments(
   journal.segments = kept;
   await keepLeavingKeys(this, stackName, region, held, journal);
   if (kept.length === 0) {
-    await this.deleteRollbackJournal(stackName, region, true);
+    await this.deleteRollbackJournal(stackName, region, { keysKept: true });
     return removed;
   }
   await this.putRawObject(
@@ -389,18 +386,18 @@ export async function deleteRollbackJournal(
   this: S3StateBackend,
   stackName: string,
   region: string,
-  /** The caller already kept the journal's Retain keys. */
-  keysKept = false
+  /** `keysKept`: the caller already kept the journal's Retain keys. */
+  options: { keysKept?: boolean } = {}
 ): Promise<boolean> {
-  if (!keysKept && !this.rollbackJournalReadAbsent(stackName, region)) {
-    const body = await this.getRawObject(this.rollbackJournalKey(stackName, region));
-    let journal: unknown = null;
-    try {
-      journal = body === null ? null : JSON.parse(body);
-    } catch {
-      // Not JSON: it records nothing a reader could find.
-    }
-    await keepLeavingKeys(this, stackName, region, journalRetainedKeys(journal), null);
+  if (options.keysKept !== true) {
+    const key = this.rollbackJournalKey(stackName, region);
+    const absent = this.rollbackJournalReadAbsent(stackName, region);
+    await keepKeyEntries(
+      this,
+      stackName,
+      region,
+      await keptKeysOfFiles(this, stackName, region, [{ key, kind: 'journal', absent }])
+    );
   }
   await this.ensureClientForBucket();
   const key = this.getRollbackJournalKey(stackName, region);
@@ -417,11 +414,13 @@ export async function deleteRollbackJournal(
     // No early return: noncurrent versions can survive even when the current object is not found.
     if (!isNoSuchKey(error) && (error as { name?: string }).name !== 'NotFound') {
       gone = false;
+      this.knownBodies.delete(key);
       this.logger.warn(
         `Failed to delete rollback journal for ${this.stackRef(stackName, region)}: ${errorDetail(error)}`
       );
     }
   }
+  if (gone) this.knownBodies.set(key, null);
   await this.purgeNoncurrentVersions([key], {
     objectDescription: ROLLBACK_JOURNAL_OBJECT_DESCRIPTION,
   });

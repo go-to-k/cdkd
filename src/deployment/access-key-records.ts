@@ -3,9 +3,8 @@ import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { pasteableCommand } from '../utils/pasteable-command.js';
 import { STATE_FILE_SUFFIX, parseStateKey } from '../cli/commands/state-file-keys.js';
-import { isReadableBag } from '../types/state.js';
+import { keyRecordsInFile } from '../state/kept-access-keys.js';
 
-const ACCESS_KEY = 'AWS::IAM::AccessKey';
 const READ_CONCURRENCY = 8;
 const RETAINED_FILE_SUFFIX = '/retained.json';
 const JOURNAL_FILE_SUFFIX = '/rollback-journal.json';
@@ -154,138 +153,17 @@ export async function readAccessKeyRecords(
   return keyRecordsIn(await loadBucketStates(backend, skip), keyIds);
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
-
-/** No type, and no access key id, holds whitespace: one that does was edited and names nothing. */
-const wellFormed = (value: unknown): value is string =>
-  typeof value === 'string' && value !== '' && !/\s/.test(value);
-
-/**
- * The key id a record names, `null` for another type; `undefined` when it cannot be told, which
- * an empty or whitespace-bearing type or key id is.
- */
-function keyIdOf(resourceType: unknown, physicalId: unknown): string | null | undefined {
-  if (!wellFormed(resourceType)) return undefined;
-  if (resourceType !== ACCESS_KEY) return null;
-  return wellFormed(physicalId) ? physicalId : undefined;
-}
-
-function keyIdIn(record: unknown): string | null | undefined {
-  return isObject(record) ? keyIdOf(record['resourceType'], record['physicalId']) : undefined;
-}
-
 /** A file's records of `keyIds`, by type and id alone; `undefined` when any is unreadable. */
 function recordsIn(
   file: unknown,
   ref: StateRef,
   keyIds: ReadonlySet<string>
 ): KeyRecord[] | undefined {
-  if (!isObject(file)) return undefined;
-  if (ref.journal === true) return journalIn(file, ref, keyIds);
-  return ref.retained === true ? retainedIn(file, ref, keyIds) : stateRecordsIn(file, ref, keyIds);
-}
-
-/** A journal's failed ops kept under a Retain policy; a malformed segment or op is unreadable. */
-function journalIn(
-  file: Record<string, unknown>,
-  ref: StateRef,
-  keyIds: ReadonlySet<string>
-): KeyRecord[] | undefined {
-  if (!Array.isArray(file['segments'])) return undefined;
-  const found: KeyRecord[] = [];
-  for (const segment of file['segments'] as unknown[]) {
-    if (!isObject(segment)) return undefined;
-    const ops = segment['failedOperations'];
-    if (ops === undefined) continue;
-    if (!Array.isArray(ops)) return undefined;
-    for (const op of ops as unknown[]) {
-      // A failed create AWS gave no id to made no key.
-      if (isObject(op) && op['physicalId'] === undefined) continue;
-      const id = keyIdIn(op);
-      if (id === undefined) return undefined;
-      const o = op as Record<string, unknown>;
-      if (id === null || !keyIds.has(id) || o['deletionPolicy'] !== 'Retain') continue;
-      found.push({
-        keyId: id,
-        ref,
-        kind: 'retained',
-        logicalId: typeof o['logicalId'] === 'string' ? o['logicalId'] : '(unnamed)',
-        record: { physicalId: id },
-      });
-    }
-  }
-  return found;
-}
-
-function retainedIn(
-  file: Record<string, unknown>,
-  ref: StateRef,
-  keyIds: ReadonlySet<string>
-): KeyRecord[] | undefined {
-  if (file['retainedVersion'] !== 1 || !Array.isArray(file['resources'])) return undefined;
-  const found: KeyRecord[] = [];
-  for (const entry of file['resources'] as unknown[]) {
-    const id = keyIdIn(entry);
-    if (id === undefined) return undefined;
-    if (id === null || !keyIds.has(id)) continue;
-    const e = entry as Record<string, unknown>;
-    found.push({
-      keyId: id,
-      ref,
-      kind: 'retained',
-      logicalId: typeof e['logicalId'] === 'string' ? e['logicalId'] : '(unnamed)',
-      record: { physicalId: id },
-    });
-  }
-  return found;
-}
-
-function stateRecordsIn(
-  state: Record<string, unknown>,
-  ref: StateRef,
-  keyIds: ReadonlySet<string>
-): KeyRecord[] | undefined {
-  const { resources, supersededResources, orphans } = state;
-  if (!isReadableBag(resources)) return undefined;
-  const found: KeyRecord[] = [];
-  for (const [logicalId, record] of Object.entries(resources as Record<string, unknown>)) {
-    const id = keyIdIn(record);
-    if (id === undefined) return undefined;
-    if (id === null || !keyIds.has(id)) continue;
-    found.push({
-      keyId: id,
-      ref,
-      kind: 'current',
-      logicalId,
-      record: record as KeyRecord['record'],
-    });
-  }
-  for (const [list, kindOf] of [
-    [
-      supersededResources,
-      (e: Record<string, unknown>) =>
-        e['heldForCredentialReaders'] !== undefined ? 'kept' : 'replaced',
-    ],
-    [orphans, () => 'retained'],
-  ] as const) {
-    if (list === undefined) continue;
-    if (!Array.isArray(list)) return undefined;
-    for (const entry of list as unknown[]) {
-      if (!isObject(entry)) return undefined;
-      const id = keyIdIn(entry['state']);
-      if (id === undefined) return undefined;
-      if (id === null || !keyIds.has(id)) continue;
-      found.push({
-        keyId: id,
-        ref,
-        kind: kindOf(entry) as KeyRecord['kind'],
-        logicalId: typeof entry['logicalId'] === 'string' ? entry['logicalId'] : '(unnamed)',
-        record: entry['state'] as KeyRecord['record'],
-      });
-    }
-  }
-  return found;
+  const kind = ref.journal === true ? 'journal' : ref.retained === true ? 'retained' : 'state';
+  const records = keyRecordsInFile(file, kind);
+  return records
+    ?.filter((r) => keyIds.has(r.keyId))
+    .map(({ keyId, kind: k, logicalId, record }) => ({ keyId, ref, kind: k, logicalId, record }));
 }
 
 /** Where a record lives, for a message. */

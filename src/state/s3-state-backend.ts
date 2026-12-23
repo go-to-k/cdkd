@@ -163,6 +163,19 @@ export class S3StateBackend {
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   readonly journalTouches = new Map<string, number>();
   /**
+   * The last body this process read or wrote per key (`null`: absent), so a removal checks the
+   * kept keys it would drop without a second GET. A write whose outcome is unknown forgets it.
+   *
+   * @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835).
+   */
+  readonly knownBodies = new Map<string, string | null>();
+
+  /** @internal The body last read or written at `key` by this process, else one GET. */
+  async currentBody(key: string): Promise<string | null> {
+    const known = this.knownBodies.get(key);
+    return known !== undefined ? known : this.getRawObject(key);
+  }
+  /**
    * go-to-k/cdkd#5064: by sibling key, the id a `stack-instance.json` this
    * process read or wrote holds, until a state save carrying it deletes it.
    *
@@ -338,8 +351,12 @@ export class S3StateBackend {
     return readOwnStateWrite.call(this, stackName, region);
   }
 
-  deleteState(stackName: string, region: string): Promise<void> {
-    return deleteState.call(this, stackName, region);
+  deleteState(
+    stackName: string,
+    region: string,
+    options?: { forgetKeptKeys?: boolean }
+  ): Promise<void> {
+    return deleteState.call(this, stackName, region, options);
   }
 
   purgeDeletedStateHistory(stackName: string, region: string): Promise<void> {
@@ -480,9 +497,10 @@ export class S3StateBackend {
   saveRetainedResources(
     stackName: string,
     region: string,
-    entries: readonly RetainedResource[]
+    entries: readonly RetainedResource[],
+    options?: { forgetKeptKeys?: boolean }
   ): Promise<void> {
-    return saveRetainedResources.call(this, stackName, region, entries);
+    return saveRetainedResources.call(this, stackName, region, entries, options);
   }
 
   /**
@@ -753,8 +771,12 @@ export class S3StateBackend {
     return dropRollbackJournalSegments.call(this, stackName, region, drop);
   }
 
-  deleteRollbackJournal(stackName: string, region: string, keysKept?: boolean): Promise<boolean> {
-    return deleteRollbackJournal.call(this, stackName, region, keysKept);
+  deleteRollbackJournal(
+    stackName: string,
+    region: string,
+    options?: { keysKept?: boolean }
+  ): Promise<boolean> {
+    return deleteRollbackJournal.call(this, stackName, region, options);
   }
 
   /** @internal Body in `./s3-state-backend/`; formerly `private` (go-to-k/cdkd#5835). */

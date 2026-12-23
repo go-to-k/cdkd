@@ -161,6 +161,7 @@ export async function putRawObject(
       ContentType: contentType,
     })
   );
+  this.knownBodies.set(key, body);
 }
 
 export async function rewriteRawObjectIfUnchanged(
@@ -185,6 +186,7 @@ export async function rewriteRawObjectIfUnchanged(
   const rewritten = rewrite(body);
   if (rewritten === undefined) return 'unchanged';
   const next = maskCreateOnlyCredentialText(rewritten);
+  this.knownBodies.delete(key);
   try {
     await this.s3Client.send(
       new PutObjectCommand({
@@ -250,9 +252,12 @@ export async function getRawObject(this: S3StateBackend, key: string): Promise<s
         Key: key,
       })
     );
-    return (await response.Body?.transformToString()) ?? null;
+    const body = (await response.Body?.transformToString()) ?? null;
+    this.knownBodies.set(key, body);
+    return body;
   } catch (error) {
     if (isNoSuchKey(error) || (error as { name?: string }).name === 'NotFound') {
+      this.knownBodies.set(key, null);
       return null;
     }
     throw error;

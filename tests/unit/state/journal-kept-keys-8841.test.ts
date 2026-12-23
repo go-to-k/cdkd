@@ -43,6 +43,7 @@ function fakeBackend(journal: unknown, retained: RetainedResource[] = [], failRe
     config: { bucket: 'b', prefix: 'cdkd' },
     journalTouches: new Map(),
     journalsReadAbsent: new Set(),
+    knownBodies: new Map(),
     logger: { warn: vi.fn(), debug: vi.fn() },
     getRawObject: vi.fn(async (key: string) => {
       calls.push(`get:${key.split('/').pop()}`);
@@ -159,10 +160,14 @@ describe('a journal write keeps a Retain key it drops', () => {
     expect(calls).toEqual(['delete:rollback-journal.json']);
   });
 
-  it('a journal that is not JSON is deleted as before', async () => {
+  it.each([
+    ['not JSON', '{not json'],
+    ['an unknown version', JSON.stringify({ journalVersion: 99, segments: [] })],
+    ['a policy the parser refuses', JSON.stringify(journalOf(seg([keyOp('K', 'AKIAKEPTEXAMPLE', 'Retain ')])))],
+  ])('a journal holding %s is not deleted: its keys cannot be told', async (_l, body) => {
     const { b, store, calls } = fakeBackend(null);
-    store.journal = '{not json';
-    await b.deleteRollbackJournal('S', 'us-east-1');
-    expect(calls).toEqual(['get:rollback-journal.json', 'delete:rollback-journal.json']);
+    store.journal = body;
+    await expect(b.deleteRollbackJournal('S', 'us-east-1')).rejects.toThrow(/nothing was removed/);
+    expect(calls).toEqual(['get:rollback-journal.json']);
   });
 });

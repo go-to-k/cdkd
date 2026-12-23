@@ -103,6 +103,9 @@ type Reply = (input: Record<string, unknown>) => unknown;
  * body and answers an ETag, an unqueued GET returns the stored body, and an
  * unqueued listing is empty -- so a case scripts only the call it is about.
  */
+/** deleteState's reads of the record and journal, both absent, before its legacy probe. */
+const keptKeyReads = (): Reply[] => [0, 1].map(() => fail(new NoSuchKey({ message: 'gone', $metadata: {} })));
+
 function makeClient(): {
   client: S3Client;
   queue: (command: string, ...replies: Reply[]) => void;
@@ -511,7 +514,7 @@ describe('S3StateBackend renders a hostile stack name, region and error flattene
     const c = makeClient();
     // The legacy probe reads the region-less legacy key: a body naming no
     // region belongs to every region, so the sweep runs.
-    c.queue('GetObjectCommand', lockBody({ version: 1, stackName: STACK, resources: {} }));
+    c.queue('GetObjectCommand', ...keptKeyReads(), lockBody({ version: 1, stackName: STACK, resources: {} }));
     // Deletes: the create-token ledger (#4438, first), the stack-instance
     // sibling (#5064), state.json, the legacy key, then the rollback journal.
     c.queue(
@@ -564,7 +567,7 @@ describe('S3StateBackend renders a hostile stack name, region and error flattene
   it('deleteState over a legacy record it cannot read', async () => {
     const hostileClass = Object.assign(new Error(ERROR_TEXT), { name: 'Bad\u200b\n[ok] FORGED-CLASS' });
     const c = makeClient();
-    c.queue('GetObjectCommand', fail(hostileClass));
+    c.queue('GetObjectCommand', ...keptKeyReads(), fail(hostileClass));
     await backend(c).deleteState(STACK, REGION);
     let texts = logged();
     expectFlattened(texts, 'Could not read legacy state region for', SHOWN_STACK, SHOWN_ERROR);
@@ -572,7 +575,7 @@ describe('S3StateBackend renders a hostile stack name, region and error flattene
 
     logs.debug.mockClear();
     const c2 = makeClient();
-    c2.queue('GetObjectCommand', () => ({ ETag: '"e"' }), lockBody({ region: 7 }));
+    c2.queue('GetObjectCommand', ...keptKeyReads(), () => ({ ETag: '"e"' }), ...keptKeyReads(), lockBody({ region: 7 }));
     await backend(c2).deleteState(STACK, REGION);
     await backend(c2).deleteState(STACK, REGION);
     texts = logged();

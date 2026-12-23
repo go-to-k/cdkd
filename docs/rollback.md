@@ -266,6 +266,11 @@ things are outside its reach:
   key from every delete of the next deploy, and any change that drops that
   journal entry writes the key to `retained.json` first; when that write
   fails, the journal is left as it was. `--dry-run` writes nothing. A
+  destroy, export or rollback that removes a stack's state record or journal
+  first moves the keys they keep (rollback orphans, keys kept for readers,
+  the journal's `Retain` failed creates) to `retained.json`, a key kept for
+  readers staying marked so. When it cannot read those files or write the
+  keys, it removes nothing and fails, naming `cdkd state show`. A
   whole-stack `cdkd state orphan` forgets the stack's kept keys along with
   its record and `retained.json`. A rollback orphan or a deploy
   that would drop an earlier kept key's orphan row writes the key there first,
@@ -303,8 +308,10 @@ things are outside its reach:
   when an access key is imported, and refuses when one of them cannot be read,
   naming it and the `cdkd state show` command to inspect it. A key a
   stack's rollback left in AWS under a `Retain` policy refuses too, since
-  that stack may adopt it again; one a destroy kept (its `retained.json`)
-  can be imported: that is how it is taken back. A key the importing stack
+  that stack may adopt it again, and so does another stack's journaled
+  `Retain` failed create or a `retained.json` key kept for readers; one a
+  destroy kept (its `retained.json`) can be imported: that is how it is
+  taken back. A key the importing stack
   already records under another logical id, as a replaced copy, or as
   another logical id's rollback orphan refuses as well, in the same import or
   across imports. Stacks recorded in another state bucket are not checked.

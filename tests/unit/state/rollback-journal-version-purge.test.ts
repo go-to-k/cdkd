@@ -62,6 +62,7 @@ interface Sent {
 describe('deleteRollbackJournal purges noncurrent versions (issue #2346 site 4)', () => {
   let sent: Sent[];
   let deleteBehaviour: () => Promise<unknown>;
+  let journalBody: string | undefined;
 
   const client = (): S3Client =>
     ({
@@ -69,6 +70,9 @@ describe('deleteRollbackJournal purges noncurrent versions (issue #2346 site 4)'
         const c = cmd as { constructor: { name: string }; input: Sent['input'] };
         sent.push({ name: c.constructor.name, input: c.input });
         if (c.constructor.name === 'DeleteObjectCommand') return deleteBehaviour();
+        if (c.constructor.name === 'GetObjectCommand' && journalBody !== undefined) {
+          return Promise.resolve({ Body: { transformToString: async () => journalBody } });
+        }
         if (c.constructor.name === 'ListObjectVersionsCommand') {
           return Promise.resolve({
             Versions: SURVIVING_VERSIONS,
@@ -91,6 +95,7 @@ describe('deleteRollbackJournal purges noncurrent versions (issue #2346 site 4)'
     sent = [];
     warnSpy.mockReset();
     deleteBehaviour = (): Promise<unknown> => Promise.resolve({});
+    journalBody = undefined;
   });
 
   it('emits the version listing + version delete the bare DeleteObject never did', async () => {
@@ -104,6 +109,16 @@ describe('deleteRollbackJournal purges noncurrent versions (issue #2346 site 4)'
       'DeleteObjectsCommand',
       'GetBucketReplicationCommand',
     ]);
+  });
+
+  it('a delete after this process read the journal reads it from memory, with no second GET', async () => {
+    journalBody = JSON.stringify({ journalVersion: 1, segments: [{ timestamp: 1, reason: 'nested-pending-parent', initialDeploy: false, operations: [] }] });
+    const b = backend();
+    expect(await b.loadRollbackJournal(STACK, REGION)).not.toBeNull();
+    sent = [];
+    await b.deleteRollbackJournal(STACK, REGION);
+    expect(names()).not.toContain('GetObjectCommand');
+    expect(names()[0]).toBe('DeleteObjectCommand');
   });
 
   it('removes every noncurrent body and LEAVES the current delete marker', async () => {

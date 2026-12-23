@@ -86,14 +86,15 @@ export async function deleteMarkedRecreate(
     const key = s.oldType === 'AWS::IAM::AccessKey' && keptKeyWriterBound();
     try {
       await keepRetainedAccessKeys(s.oldType, s.op.logicalId, madeId);
-    } catch (error) {
+    } catch (keepError) {
       // Nothing else names the key: failing the op keeps the rollback from reporting it settled.
       throw markNonRetryable(
         new CdkdError(
           s.mask(
-            safeMsg`Rollback: the failed re-create of ${shown} made ${id} before failing and it is ` +
-              safeMsg`left in AWS (DeletionPolicy: ${s.deletionPolicy}), but it could not be recorded ` +
-              safeMsg`(${displaySafe(describeAwsFailure(error).detail)}). No record holds it: delete it yourself if ` +
+            safeMsg`Rollback: the failed re-create of ${shown} made ${id} before failing ` +
+              safeMsg`(${displaySafe(describeAwsFailure(error).detail)}) and it is left in AWS ` +
+              safeMsg`(DeletionPolicy: ${s.deletionPolicy}), but it could not be recorded ` +
+              safeMsg`(${displaySafe(describeAwsFailure(keepError).detail)}). No record holds it: delete it yourself if ` +
               `it is not needed.`
           ),
           'KEPT_ACCESS_KEY_UNRECORDED'
