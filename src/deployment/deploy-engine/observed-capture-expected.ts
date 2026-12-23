@@ -2,7 +2,7 @@ import type { Logger } from '../../types/config.js';
 import type { ResourceState } from '../../types/state.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { ResourceProvider } from '../../types/resource.js';
-import { baselineHoldingExpected } from '../expected-baseline.js';
+import { type SettleBaseline, baselineHoldingExpected } from '../expected-baseline.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
@@ -14,7 +14,8 @@ export async function installExpectedBaseline(
   target: ResourceState,
   read: Record<string, unknown>,
   stateResources: Record<string, ResourceState>,
-  prior?: ResourceState
+  prior?: ResourceState,
+  settle?: SettleBaseline
 ): Promise<void> {
   let provider: ResourceProvider | undefined;
   try {
@@ -29,6 +30,7 @@ export async function installExpectedBaseline(
     logicalId,
     record: target,
     read,
+    settle,
     provider,
     readContext: buildReadCurrentStateContext({ resources: stateResources }, logicalId),
     ...(prior !== undefined && {

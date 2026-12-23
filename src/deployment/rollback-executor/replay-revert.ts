@@ -612,6 +612,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         logger,
         inScope: inOriginalPrefix,
         capture: ctx.captureObservedState,
+        otherStacks: ctx.otherStacks,
         publicTokens: new Set([ctx.region, stackName]),
       }),
       secrets,

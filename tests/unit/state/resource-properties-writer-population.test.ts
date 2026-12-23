@@ -134,6 +134,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'mask',
     why: 'Re-masks the restored record at its NoEcho positions.',
   },
+  'src/deployment/rollback-executor/replay-observed-refresh.ts#withRefreshedObservedBaseline': {
+    sites: 1,
+    kind: 'transient',
+    why: 'A view with the resolved values the revert sent, to look up a readback member; never saved.',
+  },
   'src/deployment/rollback-executor/replay-retry.ts#recordAfterRollbackUpdateUnsettled': {
     sites: 1,
     kind: 'sent',

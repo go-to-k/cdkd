@@ -10,7 +10,9 @@ import type { Construct } from 'constructs';
  * `CDKD_TEST_UPDATE` tokens (monotonic): `prod` changes the producer's own
  * role and group, so its deploy re-captures their drift baselines with the
  * consumer's members in them; `cons` makes the consumer change its grant's
- * document and drop its CIDR ingress rule.
+ * document and drop its CIDR ingress rule. go-to-k/cdkd#8941: `secret` adds a
+ * consumer rule whose address is the secret `CDKD_TEST_RULE_SECRET` names, and
+ * `prod2` then changes the producer's group so its deploy captures it again.
  */
 const modes = (): string[] => (process.env.CDKD_TEST_UPDATE ?? '').split(',');
 
@@ -32,8 +34,9 @@ export class DriftCrossStackWritersProdStack extends cdk.Stack {
       natGateways: 0,
       subnetConfiguration: [{ name: 'pub', subnetType: ec2.SubnetType.PUBLIC }],
     });
+    const ownPort = modes().includes('prod2') ? 8081 : v2 ? 8080 : 80;
     this.appSg = new ec2.SecurityGroup(this, 'AppSg', { vpc: this.vpc, description: 'producer group' });
-    this.appSg.addIngressRule(ec2.Peer.ipv4('10.0.0.0/16'), ec2.Port.tcp(v2 ? 8080 : 80), 'producer own');
+    this.appSg.addIngressRule(ec2.Peer.ipv4('10.0.0.0/16'), ec2.Port.tcp(ownPort), 'producer own');
   }
 }
 
@@ -65,6 +68,15 @@ export class DriftCrossStackWritersConsStack extends cdk.Stack {
       sourceSecurityGroupId: clientSg.securityGroupId,
       description: 'from consumer',
     });
+    if (modes().includes('secret')) {
+      new ec2.CfnSecurityGroupIngress(this, 'SecretIngress', {
+        groupId: props.appSg.securityGroupId,
+        ipProtocol: 'tcp',
+        fromPort: 8443,
+        toPort: 8443,
+        cidrIp: `{{resolve:secretsmanager:${process.env.CDKD_TEST_RULE_SECRET ?? 'unset'}:SecretString}}`,
+      });
+    }
     if (!v2) {
       new ec2.CfnSecurityGroupIngress(this, 'CidrIngress', {
         groupId: props.appSg.securityGroupId,

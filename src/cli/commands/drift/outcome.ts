@@ -1,4 +1,5 @@
-import type { CrossStackWriters } from './cross-stack-writers.js';
+import type { WithheldMembers } from './withheld-members.js';
+import type { CrossStackWriters } from '../../../deployment/cross-stack-writers.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
@@ -43,6 +44,7 @@ export type DriftOutcome =
       changes: PropertyDrift[];
       /** Deliberately unredacted for `provider.update`; never print or persist it raw. */
       awsProperties: Record<string, unknown>;
+      withheld?: WithheldMembers;
       secrets: RecordedSecretValues;
       /** Display-only masking: `changes` stays raw because --accept writes `awsValue` into state. */
       printingNeedles?: RecordedSecretValues;

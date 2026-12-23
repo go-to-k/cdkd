@@ -5,7 +5,10 @@ import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
 import { reportHeading, reportResource } from './report.js';
-import { isWritableParentType, unreadableStacksFor } from './cross-stack-writers.js';
+import {
+  isWritableParentType,
+  unreadableStacksFor,
+} from '../../../deployment/cross-stack-writers.js';
 import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,
@@ -96,7 +99,8 @@ export function unreadableWriterRevertRefusal(
     `the state of ${unreadable.length} other stack(s) could not be read, ` +
     'and a resource there may manage a member of this resource. ' +
     'Re-run when every stack can be read (any cdkd write to a legacy record with no region ' +
-    'migrates it), or use --accept to keep the live value.'
+    'migrates it), or use --accept to keep the live value: it records everything but a member that ' +
+    'may be a secret of such a stack.'
   );
 }
 

@@ -7,6 +7,10 @@ import { refusedBaselineRemedy } from '../refused-baseline-remedy.js';
 import { maskSecretsInText } from '../../../deployment/secret-redaction.js';
 import { type StackDriftReport, matchOutcome, type DriftedOutcome } from './outcome.js';
 import { acceptRefusalReason } from './redaction.js';
+import { withheldAcceptRefusal } from './withheld-members.js';
+import { unrecordedChangedKeys } from '../../../provisioning/sibling-owned-members/unrecorded-members.js';
+import { siblingOwnedRevertDesired } from '../../../provisioning/sibling-owned-members.js';
+import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
 import {
   findRevertPreservedTagKeys,
   findRevertUnbaselinedAwsKeys,
@@ -175,7 +179,8 @@ export function printAcceptPlan(reports: StackDriftReport[], out: HumanTextSink)
       }
       lines.push(`  ~ ${reportResource(o)}\n`);
       for (const change of o.changes) {
-        const refusal = acceptRefusalReason(change, o.maskedPaths);
+        const refusal =
+          withheldAcceptRefusal(change, o.withheld) ?? acceptRefusalReason(change, o.maskedPaths);
         if (refusal !== undefined) {
           lines.push(`    ${reportPath(displayDriftPath(o, change.path))}: SKIPPED — ${refusal}\n`);
           continue;
@@ -317,6 +322,28 @@ export function printRevertPlan(
         );
       }
       const stateResource = report.state.resources[o.logicalId];
+      if (stateResource?.observedProperties) {
+        const { observedProperties, properties, physicalId } = stateResource;
+        const siblings = report.crossStackWriters?.siblings;
+        const desired = siblingOwnedRevertDesired(
+          o.resourceType,
+          physicalId,
+          observedProperties,
+          o.awsProperties,
+          properties,
+          buildReadCurrentStateContext(report.state, o.logicalId, siblings)
+        );
+        for (const key of unrecordedChangedKeys(
+          o.resourceType,
+          desired,
+          o.awsProperties,
+          properties
+        )) {
+          out.write(
+            safeMsg`    + sends as declared the ${key} members the template declares and the drift snapshot does not hold\n`
+          );
+        }
+      }
       if (stateResource) {
         const tagBaseline: Record<string, unknown> = {
           ...(stateResource.observedProperties ?? stateResource.properties ?? {}),

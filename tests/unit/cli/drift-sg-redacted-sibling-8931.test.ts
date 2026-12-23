@@ -517,6 +517,83 @@ describe('a rule the state keeps only as an orphan', () => {
   });
 });
 
+describe('a separate rule of a stack drift cannot read (go-to-k/cdkd#8941)', () => {
+  const setUp = (observed: 'recorded' | 'none'): void => {
+    listStacks.mockResolvedValue(
+      ['TestStack', 'Theirs'].map((stackName) => ({ stackName, region: 'us-east-1' }))
+    );
+    mockGetState.mockImplementation(async (name: string) => {
+      if (name === 'Theirs') throw new Error('denied');
+      const state = record([INLINE], HIDDEN, RULE_ID);
+      const { observedProperties, ...group } = state.resources['Group']!;
+      const kept = observed === 'recorded' ? { ...group, observedProperties } : group;
+      return { state: { ...state, resources: { Group: kept } }, etag: '"e"' };
+    });
+    live = [INLINE, SIBLING];
+  };
+  const REMEDY = "Make that state readable ('cdkd state show <stack>' prints why it is not)";
+
+  it.each([[[]], [['--json']], [['--accept', '--dry-run']], [['--revert', '--dry-run']]])(
+    'is reported without its address: %j',
+    async (flags) => {
+      setUp('recorded');
+      const { code, text } = await drift(...flags);
+      expect(code).toBe(flags.length === 2 ? 0 : 1);
+      expect(text).not.toContain(SECRET);
+      expect(text).toMatch(/10\.0\.0\.0\/8[^<]*<withheld/);
+      expect(text).toContain('withheld: may be a secret of a stack whose state cannot be read');
+      expect(text).toContain('(Theirs)');
+      expect(text).toContain(REMEDY);
+    }
+  );
+
+  it('is reported by --json with the stack and the remedy in its warnings', async () => {
+    setUp('recorded');
+    const { text } = await drift('--json');
+    const start = text.indexOf('[');
+    const [report] = JSON.parse(text.slice(start, text.lastIndexOf(']') + 1)) as [{ warnings: string[] }];
+    expect(report.warnings.join()).toContain('(Theirs)');
+    expect(report.warnings.join()).toContain(REMEDY);
+  });
+
+  it('is skipped in the plan of --accept, as in its run', async () => {
+    setUp('recorded');
+    const { text } = await drift('--accept', '--dry-run');
+    expect(text).toMatch(/SecurityGroupIngress: SKIPPED — it holds a member that may be a secret of another stack/);
+  });
+
+  it.each(['recorded', 'none'] as const)('is not stored by --accept (baseline: %s)', async (observed) => {
+    setUp(observed);
+    const { text } = await drift('--accept', '--yes');
+    expect(text).toContain("not accepting 'SecurityGroupIngress'");
+    expect(text).toContain('the state of Theirs could not be read');
+    expect(text).not.toContain(SECRET);
+    expect(JSON.stringify(saveState.mock.calls)).not.toContain(SECRET);
+  });
+});
+
+describe('two stacks with a rule on one port, one of them unreadable (go-to-k/cdkd#8941)', () => {
+  it('does not take the secret of the unreadable one for the redacted rule of the other', async () => {
+    listStacks.mockResolvedValue(
+      ['TestStack', 'Readable', 'Theirs'].map((stackName) => ({ stackName, region: 'us-east-1' }))
+    );
+    mockGetState.mockImplementation(async (name: string) => {
+      if (name === 'Theirs') throw new Error('denied');
+      const { Group, Rule } = record([INLINE], HIDDEN, RULE_ID).resources;
+      const resources = name === 'TestStack' ? { Group } : { Rule };
+      return { state: { ...record([], HIDDEN, RULE_ID), stackName: name, resources }, etag: '"e"' };
+    });
+    live = [INLINE, { ...SIBLING, cidr: OLD_SECRET }, { ...SIBLING, id: 'sgr-0c' }];
+    for (const flags of [[], ['--json'], ['--accept', '--dry-run'], ['--revert', '--dry-run']]) {
+      const { text } = await drift(...flags);
+      expect(text, flags.join(' ')).not.toMatch(/198\.51\.100\./);
+      expect(text, flags.join(' ')).toContain('<withheld');
+    }
+    await drift('--accept', '--yes');
+    expect(JSON.stringify(saveState.mock.calls)).not.toMatch(/198\.51\.100\./);
+  });
+});
+
 describe('a property an earlier deploy left unsettled', () => {
   it('is compared without the member of the redacted sibling', async () => {
     const topic = 'arn:aws:sns:us-east-1:123456789012:t';
