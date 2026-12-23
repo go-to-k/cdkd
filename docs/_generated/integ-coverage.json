@@ -14609,6 +14609,7 @@
         "inplace-attr-propagation",
         "intrinsics-torture",
         "intrinsics-torture-2",
+        "ivs-ad-configuration-name-replace",
         "lambda-web-function-revision-replace",
         "legacy-bucket-name-fallback",
         "legacy-state-migration",
@@ -14933,6 +14934,9 @@
           "l1"
         ],
         "intrinsics-torture-2": [
+          "l1"
+        ],
+        "ivs-ad-configuration-name-replace": [
           "l1"
         ],
         "lambda-web-function-revision-replace": [
@@ -15873,6 +15877,8 @@
     "AWS::IAM::RolePolicy",
     "AWS::IAM::UserPolicy",
     "AWS::IAM::VirtualMFADevice",
+    "AWS::IVS::AdConfiguration",
+    "AWS::IVS::Channel",
     "AWS::IVSChat::LoggingConfiguration",
     "AWS::IVSChat::Room",
     "AWS::ImageBuilder::DistributionConfiguration",

@@ -407,6 +407,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`inline-parent-move`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/inline-parent-move/)
 - [`inplace-attr-propagation`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/inplace-attr-propagation/)
 - [`iot-topic-rule-role`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/iot-topic-rule-role/)
+- [`ivs-ad-configuration-name-replace`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ivs-ad-configuration-name-replace/)
 - [`kinesis-esm-filter`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/kinesis-esm-filter/)
 - [`kinesis-stream-mode-switch`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/kinesis-stream-mode-switch/)
 - [`kinesisvideo-empty-tags-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/kinesisvideo-empty-tags-update/)

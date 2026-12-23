@@ -308,6 +308,21 @@ const subscription = (scope: unknown): Case => ({
   levels: [['P'], ['S']],
 });
 
+/** An ad configuration named by a parameter recorded as empty, which this deploy may fill in. */
+const ad = (settled: string, name: unknown = VALUE): Case => ({
+  resources: {
+    P: {
+      type: PARAM,
+      old: { Name: '/p', Type: 'String', Value: '', Description: 'a' },
+      next: { Name: '/p', Type: 'String', Value: settled, Description: 'b' },
+    },
+    A: { type: 'AWS::IVS::AdConfiguration', old: { Name: 'alpha' }, next: { Name: name } },
+  },
+  exportValue: { Ref: 'A' },
+  published: `${TOPIC_ARN}:old`,
+  levels: [['P'], ['A']],
+});
+
 const refusedNaming = (thrown: unknown): void => {
   let cause = thrown;
   while (cause instanceof Error && !(cause instanceof ExportInUseError)) cause = cause.cause;
@@ -323,6 +338,25 @@ describe('a replacement found during the deploy, of a resource an imported expor
     const saved = run.saved.at(-1)!;
     expect(saved.resources['Q']?.properties).toEqual({ QueueName: 'q1' });
     expect(saved.resources['P']?.properties?.['Value']).toBe('q1');
+  });
+
+  it('lets a name through that reads empty only before the deploy', async () => {
+    const run = await deploy(ad('beta'));
+    expect(run.thrown).toBeUndefined();
+    expect(run.calls).toEqual(['update P', 'update A']);
+  });
+
+  it('refuses a name that still resolves to empty before the resource is touched', async () => {
+    const run = await deploy(ad(''));
+    refusedNaming(run.thrown);
+    expect(run.calls).not.toContain('create A');
+    expect(run.calls).not.toContain('delete A');
+  });
+
+  it('refuses a name the template empties before anything is sent', async () => {
+    const run = await deploy(ad('beta', ''));
+    refusedNaming(run.thrown);
+    expect(run.calls).toEqual([]);
   });
 
   it('replaces the queue when no stack imports the export', async () => {

@@ -13,4 +13,6 @@ export interface ReplacementRule {
   replacementProperties: Set<string>;
   updateableProperties?: Set<string>;
   conditionalReplacements?: Map<string, ConditionalReplacement>;
+  /** Measured: AWS replaces when the value becomes an empty string. */
+  replacedWhenEmptied?: ReadonlySet<string>;
 }

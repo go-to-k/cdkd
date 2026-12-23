@@ -2481,6 +2481,11 @@
       "scenarios": []
     },
     {
+      "name": "ivs-ad-configuration-name-replace",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "kinesis-esm-filter",
       "annotated": false,
       "scenarios": []
@@ -5482,6 +5487,7 @@
     "inline-parent-move",
     "inplace-attr-propagation",
     "iot-topic-rule-role",
+    "ivs-ad-configuration-name-replace",
     "kinesis-esm-filter",
     "kinesis-stream-mode-switch",
     "kinesisvideo-empty-tags-update",

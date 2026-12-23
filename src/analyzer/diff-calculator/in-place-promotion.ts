@@ -100,7 +100,7 @@ export function promoteInPlaceAttributeDependents(
       }
       const noEchoPromoted = !matched && matchedNoEcho;
       if (ownChange) {
-        if (matched) markNewValueKnownAfterDeploy(change, propKey);
+        if (matched) markNewValueKnownAfterDeploy(change, propKey, this.replacementRules);
         continue;
       }
       if (noEchoPromoted) matched = true;

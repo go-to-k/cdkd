@@ -45,6 +45,7 @@ import { finishUpdate } from './finish.js';
 import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
 import { lateReplacementApproval } from './late-approval.js';
 import {
+  emptiedKeys,
   nestedCeilingMoved,
   raiseResolvedCreateOnlyReplacements,
   readersReplacedWith,
@@ -265,11 +266,32 @@ export async function provisionUpdate(
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
   );
+  // The plan read an empty string that this deploy filled in: a rule that replaces on emptying
+  // judges the resolved value, NoEcho or not.
+  const emptyOnlyBeforeDeploy = (pc: PropertyChange): boolean => {
+    const value = resolvedProps[pc.path];
+    return (
+      pc.newValue === '' &&
+      typeof value === 'string' &&
+      value !== '' &&
+      engine.diffCalculator.conditionalReplacementVerdict?.(
+        resourceType,
+        pc.path,
+        currentPropsAsWritten[pc.path],
+        value,
+        { oldProperties: currentPropsAsWritten, newProperties: resolvedProps }
+      ) === false
+    );
+  };
   if (change.propertyChanges?.some((pc) => pc.requiresReplacement) === true) {
     const lowered: PropertyChange[] = [];
     for (const pc of change.propertyChanges) {
       if (!pc.requiresReplacement || parameterCreateOnlyPaths.has(pc.path)) {
         lowered.push(pc);
+        continue;
+      }
+      if (!typeChanged && emptyOnlyBeforeDeploy(pc)) {
+        lowered.push({ ...pc, requiresReplacement: false });
         continue;
       }
       const freshLeaves = [
@@ -585,15 +607,16 @@ export async function provisionUpdate(
     lostWithParent === undefined &&
     recreateDirectionFor(engine.options, stackName, logicalId) === undefined
   ) {
+    const emptied = emptiedKeys(createOnlyInputs, resolvedProps);
     await raiseResolvedCreateOnlyReplacements({
       ...createOnlyInputs,
+      emptied,
       change,
       templateProperties: desiredProps,
       judged: (key) =>
         ceilingKeys.has(key) ||
         confirmedPaths.has(key) ||
-        pendingParameterLeaves.has(key) ||
-        otherFreshAt(key).length > 0 ||
+        (!emptied.has(key) && (pendingParameterLeaves.has(key) || otherFreshAt(key).length > 0)) ||
         unsettledNames.has(key),
       approve: approveReplacementOf,
       declinedWhy: late.declinedWhy,
