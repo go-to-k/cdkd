@@ -40,6 +40,7 @@ export function changeChecks(
       changes: changes.values(),
       records,
       template,
+      undecidedValue,
     });
   const shownName = (text: string): string => mask(displaySafe(mask(text)));
   return {

@@ -135,6 +135,8 @@ export interface ProducerPreviewInput {
   movedInputs?: MovedInputs;
   nestedOutputs?: MovedNestedOutputs;
   settledConditions?: Readonly<Record<string, boolean>>;
+  /** Outputs a `NoEcho` source still serves: state holds their mask, not a value to compare. */
+  noEchoOutputs?: ReadonlySet<string>;
 }
 
 export interface MovedInputs {
@@ -261,8 +263,17 @@ export function previewProducerValues(input: ProducerPreviewInput): ProducerPrev
       previewed = { kind: 'unknown', producerStack };
     } else if (Object.hasOwn(input.desiredOutputs, outputName)) {
       const desired = input.desiredOutputs[outputName];
-      if (isMaskLeaf(stored[outputName]) || desired === undefined) continue;
-      if (JSON.stringify(desired) !== JSON.stringify(stored[outputName])) {
+      if (desired === undefined) continue;
+      if (isMaskLeaf(stored[outputName])) {
+        if (
+          isMaskLeaf(desired) ||
+          input.noEchoOutputs?.has(outputName) === true ||
+          input.holdsSecret(typeof desired === 'string' ? desired : JSON.stringify(desired))
+        ) {
+          continue;
+        }
+        previewed = { kind: 'unknown', producerStack };
+      } else if (JSON.stringify(desired) !== JSON.stringify(stored[outputName])) {
         previewed = verdict(desired);
       } else if (exportName !== undefined && !Object.hasOwn(stored, exportName)) {
         exports.set(exportName, verdict(desired));

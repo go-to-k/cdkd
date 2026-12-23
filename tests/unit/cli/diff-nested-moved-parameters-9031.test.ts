@@ -18,7 +18,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
+const { warn, listStacks } = vi.hoisted(() => ({ warn: vi.fn(), listStacks: vi.fn() }));
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
     setLevel: vi.fn(),
@@ -76,6 +76,7 @@ vi.mock('@aws-sdk/client-ec2', async (importOriginal) => {
 import { buildDiffTree } from '../../../src/cli/commands/diff-recursive.js';
 import type { DiffTreeNode } from '../../../src/cli/commands/diff-recursive.js';
 import { CrossStackPreview } from '../../../src/analyzer/cross-stack-preview.js';
+import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import {
   IN_PLACE_UPDATE_ATTRS_MOVED_BY,
@@ -130,8 +131,10 @@ async function walk(
   crossStackPreview = new CrossStackPreview()
 ): Promise<DiffTreeNode> {
   const backend = {
-    listStacks: async () =>
-      Object.values(states).map((s) => ({ stackName: s.stackName, region: REGION })),
+    listStacks: async () => {
+      listStacks();
+      return Object.values(states).map((s) => ({ stackName: s.stackName, region: REGION }));
+    },
     getState: async (name: string) =>
       Object.hasOwn(states, name)
         ? { state: structuredClone(states[name]), etag: 'e' }
@@ -650,6 +653,24 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
     ).toBe(false);
   });
 
+  it('follows a masked nested output that becomes public, or whose settled branch changes', async () => {
+    const aDeclares = {
+      In: { Type: 'String', NoEcho: true },
+      Other: { Type: 'String', Default: 'o' },
+    };
+    const same = { aDeclares, aStored: '***', aParameters: { In: 'v1' } };
+    expect(await intoSibling({ ...same, output: 'public' })).toBe(true);
+    expect(await intoSibling({ ...same, output: { Ref: 'In' } })).toBe(false);
+    const other = {
+      ...same,
+      aConditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+      aParameters: { In: 'v1', Other: 'p' },
+      aRecordedParameters: { In: 'v1', Other: 'o' },
+    };
+    const either = (a: string, b: string) => ({ 'Fn::If': ['Yes', { Ref: a }, { Ref: b }] });
+    expect(await intoSibling({ ...other, output: either('In', 'Other') })).toBe(false);
+  });
+
   it("follows a nested output a killed deploy left ahead of the parent's record", async () => {
     const args = { output: 'fixed2', aStored: 'fixed2', aParameters: { In: 'v1' } };
     expect(await intoSibling({ ...args, parentStored: 'fixed' })).toBe(true);
@@ -695,28 +716,52 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
         sg([NARROW]),
       ],
     };
+    const targetNode = async (desired: unknown, recorded: { Type: string; Properties: Bag }, up: string) =>
+      childOf(
+        await oneChild({
+          child: {
+            Parameters: { In: { Type: 'String' } },
+            Conditions: { C: { 'Fn::Equals': [{ Ref: 'In' }, 'v1'] } },
+            Resources: { Target: desired },
+          },
+          parameters: { In: val },
+          recordedParameters: { In: 'v1' },
+          childRecords: { Target: record(recorded.Type, recorded.Properties) },
+          parent: { Up: ssm(up) },
+          parentRecords: { Up: ssmRecord },
+        }),
+        'P~Kid'
+      );
+
+    it('does not count a description only the deploy decides', async () => {
+      const Description = either('a', 'b');
+      const ingress = (extra: Bag) => ({
+        Type: 'AWS::EC2::SecurityGroupIngress',
+        Properties: { GroupId: 'sg-1', ...NARROW, ...extra },
+      });
+      for (const [desired, recorded] of [
+        [ingress({ Description }), ingress({ Description: 'a' })],
+        [sg([{ ...NARROW, Description }]), sg([{ ...NARROW, Description: 'a' }])],
+      ] as const) {
+        const node = await targetNode(desired, recorded, 'v2');
+        expect(moves(node, 'Target')).toBe(true);
+        expect((await node.securityDiff!()).broadening).toBe(false);
+      }
+    });
+
+    it('lists an undecided rule --allow-change lets through', async () => {
+      const node = await targetNode(sg([NARROW, either(none, OPEN)]), sg([NARROW]), 'v2');
+      const allowance = new ChangeAllowance(['AWS::EC2::SecurityGroup#SecurityGroupIngress']);
+      expect((await node.securityDiff!(allowance)).broadening).toBe(false);
+      expect(node.checkChanges!(allowance, 'broadening').allowed).toMatchObject([
+        { logicalId: 'Target', property: 'SecurityGroupIngress' },
+      ]);
+    });
+
     for (const [name, [desired, recorded]] of Object.entries(SHAPES)) {
       it(`counts ${name}, and only when the value moves`, async () => {
-        const run = async (up: string) => {
-          const node = await oneChild({
-            child: {
-              Parameters: { In: { Type: 'String' } },
-              Conditions: { C: { 'Fn::Equals': [{ Ref: 'In' }, 'v1'] } },
-              Resources: { Target: desired },
-            },
-            parameters: { In: val },
-            recordedParameters: { In: 'v1' },
-            childRecords: {
-              Target: record(
-                (recorded as { Type: string }).Type,
-                (recorded as { Properties: Bag }).Properties
-              ),
-            },
-            parent: { Up: ssm(up) },
-            parentRecords: { Up: ssmRecord },
-          });
-          return (await childOf(node, 'P~Kid').securityDiff!()).broadening;
-        };
+        const run = async (up: string) =>
+          (await (await targetNode(desired, recorded, up)).securityDiff!()).broadening;
         expect(await run('v2')).toBe(true);
         expect(await run('v1')).toBe(false);
       });
@@ -751,8 +796,35 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
     const SECRET = 'q7Zk2mVx9Lw4-Tn8Rb3Yc6Hd1';
     const b64 = (text: string) => Buffer.from(text).toString('base64');
     const joined = { 'Fn::Join': ['', [{ Ref: 'Q' }, '|', { Ref: 'P' }]] };
+    const NEW = { Ref: 'New' };
     const SHAPES: Record<string, [unknown, string]> = {
       'Base64 of a Join': [{ 'Fn::Base64': joined }, b64(`v1|${SECRET}`)],
+      'Base64 of a Join whose text is edited too': [
+        { 'Fn::Base64': { 'Fn::Join': ['', [{ Ref: 'Q' }, '|t2|', { Ref: 'P' }]] } },
+        b64(`v1|t1|${SECRET}`),
+      ],
+      'Base64 of a Sub whose text is edited too': [
+        { 'Fn::Base64': { 'Fn::Sub': ['${Q}|t2|${X}', { X: { Ref: 'P' } }] } },
+        b64(`v1|t1|${SECRET}`),
+      ],
+      'Base64 of an If whose text is edited too': [
+        {
+          'Fn::Base64': { 'Fn::If': ['C', { 'Fn::Join': ['', ['t2', { Ref: 'P' }]] }, 'n'] },
+        },
+        b64(`t1${SECRET}`),
+      ],
+      "Base64 of the nested stack's own credential, edited too": [
+        {
+          'Fn::Base64': {
+            'Fn::Sub': '${Q}|t2|${Own.ClientSecret}',
+          },
+        },
+        b64(`v1|t1|${SECRET}x`),
+      ],
+      'Base64 beside a resource being created': [
+        { 'Fn::Base64': { 'Fn::Join': ['', [NEW, 't2', { Ref: 'P' }]] } },
+        b64(`t1${SECRET}`),
+      ],
       'Base64 of a Sub': [{ 'Fn::Base64': { 'Fn::Sub': '${Q}|${P}' } }, b64(`v1|${SECRET}`)],
       'Base64 of an If': [{ 'Fn::Base64': { 'Fn::If': ['C', { Ref: 'P' }, 'n'] } }, b64(SECRET)],
       'a Join': [joined, `v1|${SECRET}`],
@@ -774,12 +846,15 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
             Conditions: { C: { 'Fn::Equals': [{ Ref: 'Q' }, 'v1'] } },
             Resources: {
               Host: { Type: 'AWS::EC2::Instance', Properties: { ImageId: 'ami-1', UserData: value } },
+              Own: { Type: 'AWS::Cognito::UserPoolClient', Properties: { UserPoolId: 'u' } },
+              New: ssm('n'),
             },
           },
           parameters: { P: { 'Fn::GetAtt': ['Client', 'ClientSecret'] }, Q: val },
           recordedParameters: { P: SECRET, Q: 'v1' },
           childRecords: {
             Host: record('AWS::EC2::Instance', { ImageId: 'ami-1', UserData: recorded }),
+            Own: client({ ClientSecret: `${SECRET}x` }),
           },
           parent: {
             Up: ssm('v2'),
@@ -795,6 +870,24 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
         expect(shown.includes(recorded)).toBe(false);
       });
     }
+
+    it('reads the producer once however many values import from it', async () => {
+      const preview = new CrossStackPreview();
+      preview.record(REGION, 'Prod', {
+        exports: new Map([['x', { kind: 'unknown', producerStack: 'Prod' }]]),
+        outputs: new Map(),
+      });
+      const ids = Array.from({ length: 12 }, (_, i) => `R${i}`);
+      listStacks.mockClear();
+      const node = await walk(
+        { Resources: Object.fromEntries(ids.map((id) => [id, reader({ 'Fn::ImportValue': 'x' })])) } as never,
+        { P: stateOf('P', Object.fromEntries(ids.map((id) => [id, readerRecord]))) },
+        {},
+        preview
+      );
+      expect(ids.every((id) => moves(node, id))).toBe(true);
+      expect(listStacks.mock.calls.length).toBeLessThanOrEqual(1);
+    });
 
     it('keeps the Base64 of a passed credential masked when only the text beside it changes', async () => {
       const node = await oneChild({
@@ -827,14 +920,29 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
 
     for (const [name, value, recorded] of [
       ['Base64', { 'Fn::Base64': { 'Fn::ImportValue': 'x' } }, b64(SECRET)],
+      [
+        'Base64, with its text edited too,',
+        { 'Fn::Base64': { 'Fn::Join': ['', ['t2', { 'Fn::ImportValue': 'x' }]] } },
+        b64(`t1${SECRET}`),
+      ],
       ['a Join', { 'Fn::Join': ['', ['p|', { 'Fn::ImportValue': 'x' }]] }, `p|${SECRET}`],
       ['the value itself', { 'Fn::ImportValue': 'x' }, SECRET],
+      ['a stack output', { 'Fn::GetStackOutput': { StackName: 'Prod', OutputName: 'O' } }, SECRET],
+      [
+        'Base64 of a stack output, with its text edited too,',
+        {
+          'Fn::Base64': {
+            'Fn::Join': ['', ['t2', { 'Fn::GetStackOutput': { StackName: 'Prod', OutputName: 'O' } }]],
+          },
+        },
+        b64(`t1${SECRET}`),
+      ],
     ] as const) {
       it(`keeps ${name} of an export another stack moves masked`, async () => {
         const preview = new CrossStackPreview();
         preview.record(REGION, 'Prod', {
           exports: new Map([['x', { kind: 'unknown', producerStack: 'Prod' }]]),
-          outputs: new Map(),
+          outputs: new Map([['O', { kind: 'unknown', producerStack: 'Prod' }]]),
         });
         const producer = {
           ...stateOf('Prod', { Client: client({ ClientSecret: SECRET }) }, { O: SECRET, x: SECRET }),
@@ -857,7 +965,7 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
         );
         const shown = JSON.stringify(node.changes.get('Host')!.propertyChanges);
         expect(node.changes.get('Host')!.changeType).toBe('UPDATE');
-        expect(shown.includes(SECRET) || shown.includes(b64(SECRET))).toBe(false);
+        expect([SECRET, b64(SECRET), recorded].filter((text) => shown.includes(text))).toEqual([]);
       });
     }
   });

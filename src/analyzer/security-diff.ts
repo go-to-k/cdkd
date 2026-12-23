@@ -141,17 +141,32 @@ export function securityDiffTemplates(
 export const PERMISSIONS_NO_LONGER_CANCEL =
   'After applying --allow-change, the remaining permission changes no longer cancel out.';
 
-type UndecidedValue = (value: unknown) => boolean;
+export type UndecidedValue = (value: unknown) => boolean;
+
+const GRANTS_NOTHING: ReadonlySet<string> = new Set(['Description', 'Tags']);
+
+function withoutDescriptions(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutDescriptions);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.entries(value)
+    .filter(([key]) => !GRANTS_NOTHING.has(key))
+    .map(([key, item]) => ({ [key]: withoutDescriptions(item) }));
+}
 
 /** A rule or statement inside an undecided `Fn::If` parses as no permission at all. */
-function undecidedChanges(
+export function undecidedChanges(
   newTemplate: SecurityDiffTemplates['newTemplate'],
   undecided: UndecidedValue | undefined
 ): MaskedChange[] {
   if (undecided === undefined) return [];
   return Object.entries(newTemplate.Resources).flatMap(([logicalId, resource]) =>
     Object.entries(resource.Properties)
-      .filter(([path, value]) => isScrutinizedProperty(resource.Type, path) && undecided(value))
+      .filter(
+        ([path, value]) =>
+          isScrutinizedProperty(resource.Type, path) &&
+          !GRANTS_NOTHING.has(path) &&
+          undecided(withoutDescriptions(value))
+      )
       .map(([path]) => ({ logicalId, resourceType: resource.Type, path }))
   );
 }

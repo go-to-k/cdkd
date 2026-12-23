@@ -162,7 +162,8 @@ function maskedOldSide(oldValue: unknown, newCarriesNeedle: boolean, mask: Maske
 
 export function maskResourceChangeForDisplay(
   change: ResourceChange,
-  mask: MaskerFn
+  mask: MaskerFn,
+  readsSecret?: (unresolved: unknown) => boolean
 ): ResourceChange {
   if (!change.propertyChanges || change.propertyChanges.length === 0) return change;
   let changed = false;
@@ -175,6 +176,7 @@ export function maskResourceChangeForDisplay(
     const oldValue = maskedOldSide(
       propertyChange.oldValue,
       newValue !== propertyChange.newValue ||
+        readsSecret?.(propertyChange.newValue) === true ||
         (hasTemplate && newValueTemplate !== propertyChange.newValueTemplate),
       mask
     );

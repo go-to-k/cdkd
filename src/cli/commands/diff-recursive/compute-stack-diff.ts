@@ -81,6 +81,7 @@ import {
 import { previewOrphanSplice } from './orphan-splice.js';
 import { outputChangesAfterResolutionFailure } from './outputs-failure.js';
 import { trustedResourceNames } from './trust.js';
+import { createSecretReaders } from './secret-readers.js';
 import { healerUnderRecordPrintingBag } from './child-parameters.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { previewNoEchoMacChanges } from './noecho-macs.js';
@@ -156,11 +157,6 @@ export async function computeStackDiff(
   const secretStandInTokens = standInTokensOf(inheritedSecretTokens);
   const intrinsicResolver = new IntrinsicFunctionResolver(region, {
     cfnFallback: cfnFallback ?? true,
-    ...(producerLookup && { producerLookup }),
-    ...(consumerAccount && { consumerAccount }),
-  });
-  const recordedValueResolver = new IntrinsicFunctionResolver(region, {
-    cfnFallback: false,
     ...(producerLookup && { producerLookup }),
     ...(consumerAccount && { consumerAccount }),
   });
@@ -313,6 +309,16 @@ export async function computeStackDiff(
     ]
   );
   const maskForLog: MaskerFn = printing.mask;
+  const readsMovedInput =
+    movedInputs && movedValueReader({ changes: new Map(), template, movedInputs });
+  const secretReaders = createSecretReaders(
+    new IntrinsicFunctionResolver(region, {
+      cfnFallback: false,
+      ...(producerLookup && { producerLookup }),
+      ...(consumerAccount && { consumerAccount }),
+    }),
+    printing.mask
+  );
 
   const resolveRecordingInto =
     (
@@ -357,35 +363,22 @@ export async function computeStackDiff(
       try {
         return await intrinsicResolver.resolve(value, context);
       } catch (error) {
-        if (movedInputs !== undefined || crossStackPreview?.holdsAnyUnknown() === true) {
-          await recordRecordedValueNeedles(value, context);
-        }
+        const {
+          movedInputs: _moved,
+          crossStackPreview: _preview,
+          crossStackReads: _reads,
+          redactedAttributeReads: _redacted,
+          attributeHealer: _healer,
+          ...recorded
+        } = context;
+        await secretReaders.note(
+          value,
+          { ...recorded, ...(crossStackPreview && { crossStackTaint: crossStackPreview }) },
+          readsMovedInput?.(value) === true || crossStackPreview?.holdsAnyUnknown() === true
+        );
         throw error;
       }
     };
-  /**
-   * An unknown value stops the resolve before `Fn::Base64` / `Fn::Split` record their form of a
-   * secret beside it, and the recorded side still prints that form.
-   */
-  const recordRecordedValueNeedles = async (
-    value: unknown,
-    {
-      movedInputs: _moved,
-      crossStackPreview: _preview,
-      crossStackReads: _reads,
-      redactedAttributeReads: _redacted,
-      ...recorded
-    }: ResolverContext
-  ): Promise<void> => {
-    try {
-      await recordedValueResolver.resolve(value, {
-        ...recorded,
-        ...(crossStackPreview && { crossStackTaint: crossStackPreview }),
-      });
-    } catch {
-      // Unresolvable from the record too: it holds no form of this value to mask.
-    }
-  };
   const crossStackReads = new Map<string, CrossStackRead>();
   const resolveFn = resolveRecordingInto(diffSecrets, undefined, crossStackReads);
   const conditionScope: ConditionScope = { template: effectiveTemplate, conditions, stillUnknown };
@@ -725,6 +718,11 @@ export async function computeStackDiff(
     ...(settledConditions !== undefined && { settledConditions }),
     ...(movedInputs && { movedInputs }),
   };
+  const holdsSecret = (text: string): boolean => printing.mask(text) !== text;
+  const { desired: comparedOutputs } = compareNoEchoOutputs(currentState.outputs, resolved.outputs);
+  const noEchoOutputs = new Set(
+    Object.keys(comparedOutputs).filter((name) => isMaskLeaf(comparedOutputs[name]))
+  );
   const movedOutputs: StackDiffResult['movedOutputs'] = (nestedOutputs, parentRow) => {
     const moved = new Set(
       previewProducerValues({
@@ -734,7 +732,8 @@ export async function computeStackDiff(
         desiredOutputs: resolved.outputs,
         storedOutputs: currentState.outputs,
         exportNameOf: new Map(),
-        holdsSecret: () => false,
+        holdsSecret,
+        noEchoOutputs,
         ...(crossStackPreview && {
           readsUnknownPreview: (value: unknown) =>
             readsUnknownPreviewValue(crossStackPreview, region, value),
@@ -744,6 +743,7 @@ export async function computeStackDiff(
     const readsChangedParameter = movedValueReader({
       changes: new Map(),
       template: effectiveTemplate,
+      ...(settledConditions !== undefined && { settledConditions }),
       movedInputs: {
         parameters: parentRow.changedParameters,
         conditions: unknownConditionNames(template, parentRow.changedParameters),
@@ -783,7 +783,8 @@ export async function computeStackDiff(
       state: stateForDiff,
       ...(knownConditions !== undefined && { conditions: knownConditions }),
       ...(settledConditions !== undefined && { settledConditions }),
-      holdsSecret: (text) => printing.mask(text) !== text,
+      holdsSecret,
+      noEchoOutputs,
     });
   } else if (crossStackPreview && readsSecretFed) {
     await markProducerTaint(crossStackPreview, resolveFn, producer);
@@ -805,7 +806,7 @@ export async function computeStackDiff(
     shownChanges = new Map(
       [...changes].map(([logicalId, change]) => [
         logicalId,
-        maskResourceChangeForDisplay(change, mask),
+        maskResourceChangeForDisplay(change, mask, secretReaders.holds),
       ])
     );
     const nameCorpus = printingCorpusOf(printing.maskCorpus());
