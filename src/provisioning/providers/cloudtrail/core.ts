@@ -35,7 +35,11 @@ import {
   trailBoolean,
   trailAttributes,
 } from './shared.js';
-import { globalEventsForCreate } from './global-events.js';
+import {
+  createRestoresOff,
+  globalEventsForCreate,
+  globalEventsTurnedOffWarning,
+} from './global-events.js';
 
 /**
  * Thrown messages are persisted: withhold AWS text (it can name role ARNs). `build` runs twice, so
@@ -207,6 +211,9 @@ export async function create(
     }
 
     this.logger.debug(`Successfully created CloudTrail Trail ${logicalId}: ${trailArn}`);
+    if (createRestoresOff(properties, context)) {
+      this.logger.warn(globalEventsTurnedOffWarning(logicalId));
+    }
 
     return {
       physicalId: trailArn,

@@ -27,7 +27,9 @@ cd "$(dirname "$0")"
 . ../revert-identity.sh
 
 STACK="CdkdCloudTrailTrailExample"
-REGION="${AWS_REGION:-us-east-1}"
+# bin/app.ts pins this Region, so an ambient AWS_REGION must not move the assertions elsewhere.
+REGION="us-east-1"
+export AWS_REGION="${REGION}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 P2_LOG=""
 REVERT_WORK=""

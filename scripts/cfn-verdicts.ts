@@ -1288,7 +1288,7 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     file: 'src/provisioning/providers/cloudtrail/global-events.ts',
     subject:
       '`AWS::CloudTrail::Trail` with `IsMultiRegionTrail: true` and no `IncludeGlobalServiceEvents` (create or update; cdkd deploys it with the member on)',
-    kind: 'plan-time',
+    kind: 'runtime',
     measuredOn: '2026-12-23',
     evidence: '#9010 (us-west-2)',
     remeasure:

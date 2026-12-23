@@ -27,8 +27,10 @@ const ARN = 'arn:aws:cloudtrail:us-east-1:0:trail/my-trail';
 const TYPE = 'AWS::CloudTrail::Trail';
 const BASE = { S3BucketName: 'b', IsLogging: false };
 type Bag = Record<string, unknown>;
+const TURNED_OFF = 'recording (IAM, STS, CloudFront) to off';
 
 let liveMultiRegion: boolean | 'unreadable';
+let liveRecording: boolean;
 
 function inputOf(command: unknown): Bag {
   const calls = mockSend.mock.calls.filter((c) => c[0] instanceof (command as never));
@@ -63,13 +65,14 @@ const replay = (observed?: boolean): Partial<UpdateContext> => ({
 beforeEach(() => {
   vi.clearAllMocks();
   liveMultiRegion = false;
+  liveRecording = true;
   mockSend.mockImplementation(async (command: unknown) => {
     if (command instanceof CreateTrailCommand || command instanceof UpdateTrailCommand) {
       return { TrailARN: ARN };
     }
     if (command instanceof GetTrailCommand) {
       if (liveMultiRegion === 'unreadable') throw new Error('denied');
-      return { Trail: { TrailARN: ARN, IsMultiRegionTrail: liveMultiRegion } };
+      return { Trail: { TrailARN: ARN, IsMultiRegionTrail: liveMultiRegion, IncludeGlobalServiceEvents: liveRecording } };
     }
     return {};
   });
@@ -104,6 +107,19 @@ describe('create', () => {
         }
       )
     ).toBe(value);
+    expect(warnings().map((l) => l.includes(TURNED_OFF))).toEqual(value ? [] : [true]);
+  });
+
+  it.each<[string, Bag, CreateContext | undefined]>([
+    ['a deploy', {}, undefined],
+    [
+      'a rollback re-create of a declared false',
+      { IncludeGlobalServiceEvents: false },
+      { replayingState: true, restoredObservedProperties: { IncludeGlobalServiceEvents: false } },
+    ],
+  ])('%s creates with false and says nothing', async (_label, properties, context) => {
+    expect(await created(properties, context)).toBe(false);
+    expect(warnings()).toEqual([]);
   });
 
   it('a rollback re-create without a reading keeps the API default the trail was made with', async () => {
@@ -214,19 +230,22 @@ describe('rollback restores what was live before the deploy', () => {
   ])('%s', async (_label, restored, forward, observed, expected) => {
     const input = await updated(restored, forward, replay(observed));
     expect(input['IncludeGlobalServiceEvents']).toBe(expected);
-    const turnedOff = expected === false && forward['IncludeGlobalServiceEvents'] !== false;
-    expect(warnings().map((l) => l.includes('recording (IAM, STS, CloudFront) to off'))).toEqual(
-      turnedOff ? [true] : []
-    );
+    expect(warnings().map((l) => l.includes(TURNED_OFF))).toEqual(expected === false ? [true] : []);
   });
 
-  it('warns when the failed deploy may never have applied its false', async () => {
-    const input = await updated({}, { IncludeGlobalServiceEvents: false }, {
-      ...replay(false),
-      previousIsAttempted: true,
-    });
+  it.each<[string, Bag, boolean, number]>([
+    ['the live trail records', {}, true, 1],
+    ['the live trail already does not', {}, false, 0],
+    ['nothing read the live trail', SINGLE, false, 1],
+  ])('a restored false: %s', async (_label, restored, recording, count) => {
+    liveRecording = recording;
+    const input = await updated(
+      restored,
+      { ...restored, IncludeGlobalServiceEvents: false },
+      replay(false)
+    );
     expect(input['IncludeGlobalServiceEvents']).toBe(false);
-    expect(warnings()).toHaveLength(1);
+    expect(warnings()).toHaveLength(count);
   });
 
   it.each([true, 'unreadable'] as const)(

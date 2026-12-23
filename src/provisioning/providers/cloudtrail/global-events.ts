@@ -1,7 +1,10 @@
 import { GetTrailCommand } from '@aws-sdk/client-cloudtrail';
 import type { CloudTrailProvider } from '../cloudtrail-provider.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { ResourceUpdateNotSupportedError } from '../../../utils/error-handler.js';
+import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import type { CreateContext, UpdateContext } from '../../../types/resource.js';
+import { markRevertOwnedRefusal } from '../../revert-no-replace.js';
 import { trailBoolean } from './shared.js';
 
 const KEY = 'IncludeGlobalServiceEvents';
@@ -29,16 +32,62 @@ export function globalEventsForCreate(
   return context?.replayingState ? observedValue(context) : false;
 }
 
+/** Whether a replay create turns recording off for a member its template omits. */
+export function createRestoresOff(
+  properties: Record<string, unknown>,
+  context: CreateContext | undefined
+): boolean {
+  return (
+    context?.replayingState === true &&
+    trailBoolean(properties[KEY]) === undefined &&
+    globalEventsForCreate(properties, context) === false
+  );
+}
+
+/**
+ * AWS refuses false on a multi-region trail. A drift revert can still ask for it: the template
+ * declares false, and both flags were turned on outside cdkd with no recorded reading.
+ */
+export function refuseGlobalEventsRevert(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  context: UpdateContext | undefined
+): void {
+  if (
+    context?.desiredFromAwsReadback !== true ||
+    trailBoolean(properties[KEY]) !== false ||
+    trailBoolean(properties['IsMultiRegionTrail']) !== true ||
+    trailBoolean(previousProperties[KEY]) !== true
+  ) {
+    return;
+  }
+  throw markRevertOwnedRefusal(
+    new ResourceUpdateNotSupportedError(
+      resourceType,
+      logicalId,
+      `the template declares ${KEY}: false, but the live trail is multi-region, where AWS allows only true. The template does not declare IsMultiRegionTrail, and cdkd has no recorded value to restore it to, so nothing was changed. Declare IsMultiRegionTrail: false and deploy, or run ${cdkdRemedy('cdkd drift', '--accept')} to keep the live value`
+    )
+  );
+}
+
 /** AWS refuses `IncludeGlobalServiceEvents: false` on a multi-region trail. */
-async function isLiveSingleRegion(this: CloudTrailProvider, physicalId: string): Promise<boolean> {
+async function readLive(
+  this: CloudTrailProvider,
+  physicalId: string
+): Promise<{ singleRegion: boolean; recording?: boolean | undefined }> {
   try {
     const live = await this.getClient().send(new GetTrailCommand({ Name: physicalId }));
-    return live?.Trail?.IsMultiRegionTrail === false;
+    return {
+      singleRegion: live?.Trail?.IsMultiRegionTrail === false,
+      recording: live?.Trail?.IncludeGlobalServiceEvents,
+    };
   } catch (error) {
     this.logger.debug(
       safeMsg`CloudTrail GetTrail before resetting ${KEY} failed (${error instanceof Error ? error.name : 'Error'})`
     );
-    return false;
+    return { singleRegion: false };
   }
 }
 
@@ -66,14 +115,12 @@ export async function globalEventsForUpdate(
     const observed = observedValue(context);
     if (observed === undefined) return { kept: true };
     if (observed) return { send: true };
-    return multiRegion === false || (await isLiveSingleRegion.call(this, physicalId))
-      ? {
-          send: false,
-          ...((previous !== false || context.previousIsAttempted) && {
-            turnedOff: true as const,
-          }),
-        }
-      : { kept: true };
+    // The failed deploy's record does not prove the live value, so only a live reading of false
+    // keeps this silent.
+    if (multiRegion === false) return { send: false, turnedOff: true };
+    const live = await readLive.call(this, physicalId);
+    if (!live.singleRegion) return { kept: true };
+    return { send: false, ...(live.recording !== false && { turnedOff: true as const }) };
   }
 
   // Never declared: an older cdkd created the trail with true, so do not stop its recording.
@@ -81,7 +128,7 @@ export async function globalEventsForUpdate(
   if (typeof previous !== 'boolean') return { kept: true };
   if (multiRegion === false) return { send: false };
   if (previous === false) return {};
-  return (await isLiveSingleRegion.call(this, physicalId)) ? { send: false } : { kept: true };
+  return (await readLive.call(this, physicalId)).singleRegion ? { send: false } : { kept: true };
 }
 
 export function globalEventsTurnedOffWarning(logicalId: string): string {

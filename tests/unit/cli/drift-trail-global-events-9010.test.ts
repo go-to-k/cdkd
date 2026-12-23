@@ -135,7 +135,7 @@ beforeEach(() => {
     throw new Error('exit');
   }) as never);
   registry.provider = new CloudTrailProvider();
-  trailSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+  trailSend.mockImplementation(async (command: { constructor: { name: string }; input: Record<string, unknown> }) => {
     switch (command.constructor.name) {
       case 'GetTrailCommand':
         return {
@@ -151,6 +151,14 @@ beforeEach(() => {
         return { IsLogging: true };
       case 'GetEventSelectorsCommand':
         return { EventSelectors: [{ ReadWriteType: 'All', IncludeManagementEvents: true }] };
+      case 'UpdateTrailCommand': {
+        const sent = command.input;
+        live = {
+          multiRegion: (sent['IsMultiRegionTrail'] as boolean | undefined) ?? live.multiRegion,
+          globalEvents: (sent['IncludeGlobalServiceEvents'] as boolean | undefined) ?? live.globalEvents,
+        };
+        return { TrailARN: ARN };
+      }
       default:
         return {};
     }
@@ -162,7 +170,8 @@ afterEach(() => {
 
 async function report(
   properties: Record<string, unknown>,
-  observed: 'captured' | 'none'
+  observed: 'captured' | 'none',
+  args: string[] = []
 ): Promise<string> {
   const provider = new CloudTrailProvider();
   const observedProperties =
@@ -193,7 +202,7 @@ async function report(
     } as StackState,
     etag: 'e',
   });
-  const out = await runDrift([]);
+  const out = await runDrift(args);
   return out + logged.lines.join('\n');
 }
 
@@ -220,5 +229,39 @@ describe('cdkd drift on a trail whose template omits IncludeGlobalServiceEvents'
     expect(await report({ IncludeGlobalServiceEvents: true }, 'none')).toContain(
       'IncludeGlobalServiceEvents'
     );
+  });
+});
+
+describe('cdkd drift --revert on a trail that declares IncludeGlobalServiceEvents: false', () => {
+  const updates = (): unknown[] =>
+    trailSend.mock.calls.filter((c) => c[0].constructor.name === 'UpdateTrailCommand');
+
+  // A revert that AWS did not apply is read again after a wait.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const reverted = async (properties: Record<string, unknown>): Promise<string> => {
+    const run = report(properties, 'none', ['--revert', '--yes']);
+    for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(5_000);
+    return run;
+  };
+
+  it('refuses when multi-region was also turned on by hand and nothing recorded it', async () => {
+    live = { multiRegion: true, globalEvents: true };
+    const text = await reverted({ IncludeGlobalServiceEvents: false });
+    expect(text).toContain('could not revert');
+    expect(text).toContain('the live trail is multi-region');
+    expect(text).toContain('IsMultiRegionTrail: false');
+    expect(updates()).toEqual([]);
+  });
+
+  it('still reverts a declared single-region trail', async () => {
+    live = { multiRegion: true, globalEvents: true };
+    await reverted({ IsMultiRegionTrail: false, IncludeGlobalServiceEvents: false });
+    expect(updates()).toHaveLength(1);
+    expect(live).toEqual({ multiRegion: false, globalEvents: false });
   });
 });
