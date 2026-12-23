@@ -50,8 +50,8 @@ const record = (resourceType: string, properties: Bag, extra: Partial<ResourceSt
 const providerOf = (live: Bag) => ({
   readCurrentState: vi.fn(async () => structuredClone(live)),
   getDriftUnknownPaths: () => unknownPaths,
-  getMirroredMembers: (type: string, declared: Bag, earlier: Bag, read: Bag) =>
-    getMirroredMembers.call(IN_US_EAST_1, type, declared, earlier, read),
+  getMirroredMembers: (type: string, declared: Bag, sentFrom: readonly Bag[], read: Bag) =>
+    getMirroredMembers.call(IN_US_EAST_1, type, declared, sentFrom, read),
 });
 
 const captureOf = (provider: ReturnType<typeof providerOf>): ObservedCapture =>
@@ -462,11 +462,11 @@ describe.each(Object.entries(WRITERS))('a read setting a %s moves under Replicas
     expect(await move(writer, write, c, live(onDemand(55))), 'limit removed outside').toEqual(['Replicas']);
   });
 
-  it('is no drift: an accepted limit, back at what the template says', async () => {
+  it('keeps reporting an accepted limit the template never had, removed outside', async () => {
     const one = MOVED['an on-demand limit raised']!;
     const index = { ...one, ...{ before: { ...one.before, ...indexes(['one', {}]) }, after: { ...one.after, ...indexes(['one', {}]) } } };
     const accepted = { ...index, was: { ...one.was, ...reported(['one', onDemand(20)]) } };
-    expect(await move(writer, write, accepted, replicas(one.now))).toEqual([]);
+    expect(await move(writer, write, accepted, replicas(one.now))).toEqual(['Replicas']);
   });
 
   it('keeps reporting an index setting the replica declares, changed to the one of the index', async () => {
@@ -588,6 +588,8 @@ describe.each(Object.entries(WRITERS))('a list a %s did not send', (writer, writ
     expect(await off(sse(true), sse(false), both(false))).toEqual([]);
     expect(await off(sse(true), {}, both(false))).toEqual([]);
     expect(await off(sse(true), sse(false), both(false, { TableClass: 'OTHER' })), 'outside').toEqual(['Replicas']);
+    expect(await off({ ...sse(true), Name: 'a' }, { ...sse(true), Name: 'b' }, both(false)), 'still on').toEqual(['Replicas']);
+    expect(await off({ Name: 'a' }, { Name: 'b' }, both(false)), 'never on').toEqual(['Replicas']);
   });
 
   /** `list` declared by the template, then as AWS held it and holds it, through a write of `Name`. */
@@ -648,7 +650,7 @@ describe('a member that only looks mirrored', () => {
   it('makes no replica entry of its own', async () => {
     const declared = { ...REPLICAS, BillingMode: 'PAY_PER_REQUEST', ...onDemand(55) };
     const read = { ...declared, ...replicas(onDemand(55)) };
-    const mirrored = await getMirroredMembers.call(IN_US_EAST_1, GLOBAL, declared, { Replicas: [] }, read);
+    const mirrored = await getMirroredMembers.call(IN_US_EAST_1, GLOBAL, declared, [{ ...declared, ...onDemand(50) }], read);
     expect(mirrored.length).toBeGreaterThan(0);
     expect(withMirroredMembers({ Replicas: [] }, read, mirrored, new Set(['Replicas']))).toEqual({ Replicas: [] });
   });

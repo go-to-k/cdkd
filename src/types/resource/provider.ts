@@ -235,13 +235,13 @@ export interface ResourceProvider {
   parentSlotMoved?(physicalId: string, logicalId: string, resourceType: string): Promise<boolean>;
 
   /**
-   * The members AWS reads back for a value the template declares under another property, for
-   * `properties` and the names an earlier `baseline` holds.
+   * The members AWS reads back for a value `properties` declares under another property, and those
+   * whose value the write removed: one of `sentFrom`, what each write started from, still had it.
    */
   getMirroredMembers?(
     resourceType: string,
     properties: Record<string, unknown>,
-    baseline: Record<string, unknown>,
+    sentFrom: readonly Record<string, unknown>[],
     read: Record<string, unknown>
   ): Promise<MirroredMember[]>;
 

@@ -137,7 +137,7 @@ export async function canonicalizeDriftPair(
 ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
   if (resourceType !== 'AWS::DynamoDB::GlobalTable') return { baseline: rawBaseline, aws: rawAws };
   const baseline = canonicalizeIndexWarmThroughput(
-    withoutResetSentinelCeilings(rawBaseline, rawAws),
+    withoutResetSentinelCeilings(withoutEncryptionOff(rawBaseline, rawAws), rawAws),
     properties
   );
   const aws = canonicalizeIndexWarmThroughput(rawAws, properties);
@@ -155,6 +155,18 @@ export async function canonicalizeDriftPair(
   );
   const capacity = completeCapacityBaseline(keyed, aws, properties);
   return capacity === baseline ? { baseline, aws } : { baseline: capacity, aws };
+}
+
+/** AWS returns nothing for a table without encryption; a baseline taken from the template says so. */
+function withoutEncryptionOff(
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Record<string, unknown> {
+  const { SSESpecification: sse, ...rest } = baseline;
+  return aws['SSESpecification'] === undefined &&
+    coerceCfnBoolean(asRecord(sse)?.['SSEEnabled']) === false
+    ? rest
+    : baseline;
 }
 
 /**

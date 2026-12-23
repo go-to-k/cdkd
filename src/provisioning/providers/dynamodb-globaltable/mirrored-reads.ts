@@ -3,11 +3,7 @@ import { coerceCfnBoolean, coerceCfnInteger } from '../../config-shape.js';
 import { desiredIndexEntriesByName } from '../dynamodb-table/indexes.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { asRecord } from './capacity.js';
-import {
-  TABLE_READ_ON_DEMAND_KEY,
-  TABLE_READ_PROVISIONED_KEY,
-  localReplicaEntry,
-} from './replica-shape.js';
+import { TABLE_READ_ON_DEMAND_KEY, TABLE_READ_PROVISIONED_KEY } from './replica-shape.js';
 
 type Bag = Record<string, unknown>;
 
@@ -26,15 +22,19 @@ function holdsBlock(key: string, declared: unknown, provisioned: boolean, live: 
   return now !== undefined && Object.keys(now).length === 1 && now[unit] === value;
 }
 
+const isEncrypted = (properties: Bag): boolean =>
+  coerceCfnBoolean(asRecord(properties['SSESpecification'])?.['SSEEnabled']) === true;
+
 /**
- * What `Replicas` shows of a value declared elsewhere. AWS holds one read setting, which the table level or its index declares and the deploy Region's
- * replica shows. Another Region's replica is sent only its own.
+ * What `Replicas` shows of a value declared elsewhere. AWS holds one read setting, which the table
+ * level or its index declares and the deploy Region's replica shows. Another Region's replica is
+ * sent only its own.
  */
 export async function getMirroredMembers(
   this: DynamoDBGlobalTableProvider,
   resourceType: string,
   properties: Bag,
-  baseline: Bag,
+  sentFrom: readonly Bag[],
   read: Bag
 ): Promise<MirroredMember[]> {
   if (resourceType !== 'AWS::DynamoDB::GlobalTable') return [];
@@ -42,47 +42,52 @@ export async function getMirroredMembers(
   const mode = properties['BillingMode'] ?? read['BillingMode'];
   if (mode !== 'PROVISIONED' && mode !== 'PAY_PER_REQUEST') return [];
   const localRegion = await this.dynamoDBClient.config.region();
+  const newMode = sentFrom.some((from) => from['BillingMode'] !== properties['BillingMode']);
+  // `canonicalizeDriftPair` answers for a table with encryption on.
+  const decrypted = !isEncrypted(properties) && sentFrom.some(isEncrypted);
   const indexes = desiredIndexEntriesByName(properties['GlobalSecondaryIndexes']);
+  const before = sentFrom.map((from) => ({
+    table: from,
+    indexes: desiredIndexEntriesByName(from['GlobalSecondaryIndexes']),
+  }));
+  const names = [
+    null,
+    ...new Set([indexes, ...before.map((from) => from.indexes)].flatMap((map) => [...map.keys()])),
+  ];
+  const removed = (name: string | null, key: string): boolean =>
+    newMode ||
+    (name !== null && !indexes.has(name)) ||
+    before.some(
+      (from) => (name === null ? from.table : from.indexes.get(name))?.[key] !== undefined
+    );
   const replicas = Array.isArray(properties['Replicas']) ? properties['Replicas'] : [];
   return replicas.flatMap((entry) => {
     const replica = asRecord(entry);
     const region = replica?.['Region'];
     if (replica === undefined || typeof region !== 'string') return [];
+    const at = ['Replicas', { by: 'Region', is: region }] as const;
     const own = desiredIndexEntriesByName(replica['GlobalSecondaryIndexes']);
-    // The baseline may name an index the template no longer has.
-    const recorded = localReplicaEntry(baseline, region)?.['GlobalSecondaryIndexes'];
-    const names = new Set([...indexes.keys(), ...desiredIndexEntriesByName(recorded).keys()]);
-    // Encryption is on or off for the whole table; `canonicalizeDriftPair` answers for "on".
-    const encrypted = coerceCfnBoolean(asRecord(properties['SSESpecification'])?.['SSEEnabled']);
-    const unencrypted =
-      replica['SSESpecification'] === undefined && encrypted !== true
-        ? [
-            {
-              path: ['Replicas', { by: 'Region', is: region }, 'SSESpecification'],
-              holdsDeclared: (live: unknown) => live === undefined,
-            },
-          ]
-        : [];
-    const reads = [null, ...names].flatMap((name) =>
+    const reads = names.flatMap((name) =>
       [TABLE_READ_ON_DEMAND_KEY, TABLE_READ_PROVISIONED_KEY].flatMap((key) => {
         const ownBlock = (name === null ? replica : own.get(name))?.[key];
         if (ownBlock === undefined && region !== localRegion) return [];
         const declared = ownBlock ?? (name === null ? properties : indexes.get(name))?.[key];
+        if (declared === undefined && !removed(name, key)) return [];
         const index = { by: 'IndexName', is: name ?? '', leftOutEmpty: true as const };
         return [
           {
-            path: [
-              'Replicas',
-              { by: 'Region', is: region },
-              ...(name === null ? [] : ['GlobalSecondaryIndexes', index]),
-              key,
-            ],
+            path: [...at, ...(name === null ? [] : ['GlobalSecondaryIndexes', index]), key],
             holdsDeclared: (live: unknown) =>
               holdsBlock(key, declared, mode === 'PROVISIONED', live),
           },
         ];
       })
     );
-    return [...unencrypted, ...reads];
+    return decrypted && replica['SSESpecification'] === undefined
+      ? [
+          ...reads,
+          { path: [...at, 'SSESpecification'], holdsDeclared: (live) => live === undefined },
+        ]
+      : reads;
   });
 }
