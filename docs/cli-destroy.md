@@ -174,10 +174,12 @@ included) or a DocumentDB or Neptune cluster's `ClusterResourceId`, with the liv
 one before the delete. Where AWS assigns no id (a pipe, a schedule or a schedule
 group, an S3 vector bucket or index, an RDS or Redshift snapshot, a serverless
 cache, an Athena workgroup, a Lightsail domain, a SageMaker experiment and
-others) it compares the creation time. When
-they differ, the resource holding the name is not the one cdkd created. cdkd
-sends no delete, keeps the record, and prints the `cdkd state orphan` command
-that drops it.
+others) it compares the creation time. Where the only value AWS assigns is part
+of an ARN or an endpoint (a Lightsail database, disk or bucket, an EventBridge
+connection, a classic load balancer and others) it compares that. When they
+differ, the resource holding the name is not the one cdkd created. cdkd sends no
+delete, keeps the record, and prints the `cdkd state orphan` command that drops
+it.
 
 For the old copy of a replaced resource there is no such command, because the
 logical id names its replacement. cdkd leaves the other resource alone and stops
