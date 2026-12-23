@@ -368,6 +368,29 @@ describe('a secret an earlier version holds', () => {
     await run({ now: now(), others, versions: [at(older({ P: SECRET }))] });
   });
 
+  it('does not come back when only a failed update attempted it as a secret', async () => {
+    const failed = {
+      ...operation('UPDATE', now()),
+      operations: [],
+      failedOperations: [{ logicalId: ID, changeType: 'UPDATE', resourceType: type, physicalId: 'r-1', attemptedProperties: { Tag: '{{resolve:secretsmanager:s}}' } }],
+    } as never;
+    await run({ now: now(), versions: [at(older({ P: SECRET }))], segments: [failed] });
+  });
+
+  it('does not come back from the journal once a killed deploy gave it to another resource', async () => {
+    const others = { S: base({ physicalId: 's', properties: { P: '***' }, observedProperties: {} }) };
+    const failed = operation('UPDATE', older({ P: SECRET }), { Description: 'x' });
+    await run({ now: now(), others, versions: [at(now({ Description: 'x' }))], segments: [failed] });
+    await run({ now: now(), versions: [at(now({ Description: 'x' }), {}, others)], segments: [failed] });
+  });
+
+  it('does not come back when a reference that was there names another secret now', async () => {
+    const other = (P: string): Records => ({ S: base({ physicalId: 's', properties: { P }, observedProperties: {} }) });
+    await run({ now: now(), others: other('{{resolve:ssm:b}}'), versions: [at(older({ P: SECRET }), {}, other('{{resolve:ssm:a}}'))] });
+    const failed = operation('UPDATE', older({ P: SECRET, Q: '{{resolve:ssm:a}}' }), now({ Q: '{{resolve:ssm:b}}' }).properties);
+    await run({ now: now({ Q: '{{resolve:ssm:b}}' }), versions: [], segments: [failed] });
+  });
+
   it('may have been elsewhere, so only what cannot repeat it is kept', async () => {
     const others = { S: base({ physicalId: 's', properties: { P: '***' }, observedProperties: {} }) };
     expect(await isKept({ now: missed(), others, versions: [at(held())] })).toBe(true);

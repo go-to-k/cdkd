@@ -5,7 +5,7 @@ import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
 } from '../../types/state/superseded-journal-segments.js';
-import { withMovedSecretsSent } from './earlier-secrets.js';
+import { withNewSecretsSent } from './earlier-secrets.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
 /** A failed deploy saves the state again right after its journal; a deploy after it saves later. */
@@ -117,7 +117,7 @@ export function journaledBaselines(
         const later = [record.properties ?? {}, ...(laterOf.get(logicalId) ?? [])];
         found.set(logicalId, {
           record: before,
-          later: withMovedSecretsSent(before, record, later),
+          later: withNewSecretsSent(before, record, later),
         });
       } else {
         noteLater(logicalId, op.properties);

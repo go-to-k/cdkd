@@ -7,9 +7,6 @@ import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equalit
 
 type Bag = Record<string, unknown>;
 
-const isBag = (value: unknown): value is Bag =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 /** Equal to no value of a template or of AWS, so the key counts as sent. */
 const NOT_KNOWN = { 'cdkd:not-known': true };
 
@@ -18,42 +15,24 @@ export const withKeysNotKnown = (bag: Bag, keys: Iterable<string>): Bag => ({
   ...Object.fromEntries([...keys].map((key) => [key, NOT_KNOWN])),
 });
 
-const isSecretText = (value: string): boolean =>
-  mentionsMask(value) || mentionsDynamicReference(value);
+const isSecretText = (text: string): boolean =>
+  mentionsMask(text) || mentionsDynamicReference(text);
 
-/** Where the newer bodies hold a mask or a secret reference. */
-export class SecretPositions {
-  private readonly at = new Map<string, readonly (string | number)[]>();
-
-  note(body: unknown): void {
-    const walk = (node: unknown, path: readonly (string | number)[]): void => {
-      if (typeof node === 'string') {
-        if (isSecretText(node)) this.at.set(JSON.stringify(path), path);
-      } else if (Array.isArray(node)) node.forEach((item, i) => walk(item, [...path, i]));
-      else if (isBag(node)) for (const [k, v] of Object.entries(node)) walk(v, [...path, k]);
-    };
-    walk(body, []);
-  }
-
-  /**
-   * What an older body holds there. `plain`: the plaintext, so a readback can echo it anywhere.
-   * `moved`: nothing at one of them, so it can be the plaintext of another place.
-   */
-  in(body: unknown): 'secret' | 'moved' | 'plain' {
-    let found: 'secret' | 'moved' = 'secret';
-    for (const path of this.at.values()) {
-      let node = body;
-      for (const segment of path) {
-        node =
-          typeof node === 'object' && node !== null && Object.hasOwn(node, segment)
-            ? (node as Record<string | number, unknown>)[segment]
-            : undefined;
-      }
-      if (node === undefined || node === null) found = 'moved';
-      else if (typeof node !== 'string' || !isSecretText(node)) return 'plain';
+/** Each mask and secret reference in `node`, with its place. */
+function secretsIn(node: unknown, path = '', out = new Set<string>()): Set<string> {
+  if (typeof node === 'string') {
+    if (isSecretText(node)) out.add(`${path}=${node}`);
+  } else if (typeof node === 'object' && node !== null) {
+    for (const [key, member] of Object.entries(node)) {
+      secretsIn(member, `${path}/${JSON.stringify(key)}`, out);
     }
-    return found;
   }
+  return out;
+}
+
+export function holdsSecret(node: unknown): boolean {
+  if (typeof node === 'string') return isSecretText(node);
+  return typeof node === 'object' && node !== null && Object.values(node).some(holdsSecret);
 }
 
 function scalarsOf(value: unknown, out = new Set<string>()): Set<string> {
@@ -64,28 +43,25 @@ function scalarsOf(value: unknown, out = new Set<string>()): Set<string> {
   return out;
 }
 
-/** The snapshot's keys that may hold a secret, if there can be one: AWS can echo it anywhere. */
+/**
+ * The snapshot's keys that may repeat a secret, if there can be one (`secretSeen`, or the record's
+ * own): what is plain text in it can have become a secret anywhere since, and AWS can echo it
+ * anywhere. Only a value both records declare in the open is known to be none.
+ */
 export function keysNotTaken(
   before: ResourceState,
   now: ResourceState,
-  observed: Bag,
-  secretMoved: boolean
+  secretSeen: boolean
 ): string[] {
+  const observed = before.observedProperties ?? {};
+  const [then, today] = [before.properties ?? {}, now.properties ?? {}];
   const bears = (key: string): boolean =>
     secretBearingKey(before, observed, key) || secretBearingKey(now, observed, key);
   const keys = Object.keys(observed);
-  if (
-    !secretMoved &&
-    ![...keys, ...Object.keys(before.properties ?? {}), ...Object.keys(now.properties ?? {})].some(
-      bears
-    )
-  ) {
-    return [];
-  }
-  // Not one declared then only: it can have become a secret since.
+  if (!secretSeen && ![...keys, ...Object.keys(then), ...Object.keys(today)].some(bears)) return [];
   const declared = scalarsOf(
-    Object.entries(before.properties ?? {})
-      .filter(([key, value]) => !bears(key) && deepEqualJsonValue(value, now.properties?.[key]))
+    Object.entries(then)
+      .filter(([key, value]) => !bears(key) && deepEqualJsonValue(value, today[key]))
       .map(([, value]) => value)
   );
   return keys.filter(
@@ -94,17 +70,18 @@ export function keysNotTaken(
 }
 
 /**
- * `later`, and one more bag when a place of the record that holds a secret since `before` held none
- * then: it counts the snapshot's keys that may repeat the plaintext as sent.
+ * `later` of a journaled baseline, and one more bag that counts the keys above as sent, unless each
+ * secret the record held since `before` was the same one at the same place then.
  */
-export function withMovedSecretsSent(
+export function withNewSecretsSent(
   before: ResourceState,
   now: ResourceState,
-  later: readonly Bag[]
+  later: readonly Bag[],
+  secretSeen = false
 ): readonly Bag[] {
-  const secrets = new SecretPositions();
-  for (const bag of later) secrets.note(bag);
-  if (secrets.in(before.properties) === 'secret') return later;
-  const hidden = keysNotTaken(before, now, before.observedProperties ?? {}, true);
-  return [...later, withKeysNotKnown(now.properties ?? {}, hidden)];
+  const then = secretsIn(before.properties);
+  if (!secretSeen && later.every((bag) => [...secretsIn(bag)].every((s) => then.has(s)))) {
+    return later;
+  }
+  return [...later, withKeysNotKnown(now.properties ?? {}, keysNotTaken(before, now, true))];
 }

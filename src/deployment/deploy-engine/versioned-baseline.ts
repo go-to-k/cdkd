@@ -12,10 +12,10 @@ import {
   physicalIdIsIdentity,
 } from '../recorded-identity-attributes.js';
 import {
-  SecretPositions,
+  holdsSecret,
   keysNotTaken,
   withKeysNotKnown,
-  withMovedSecretsSent,
+  withNewSecretsSent,
 } from './earlier-secrets.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 import type { JournaledBaseline, JournalVerdicts } from './journaled-baseline.js';
@@ -89,7 +89,7 @@ function takenFrom(
   logicalId: string,
   body: Bag,
   later: readonly Bag[],
-  secretMoved: boolean
+  secretSeen: boolean
 ): JournaledBaseline {
   const context = buildReadCurrentStateContext(body as unknown as StackState, logicalId);
   const observed = before.observedProperties!;
@@ -102,7 +102,7 @@ function takenFrom(
     { previous: observed, context: { ...context, afterOwnWrite: true } }
   );
   const hidden = [
-    ...keysNotTaken(before, now, observed, secretMoved),
+    ...keysNotTaken(before, now, secretSeen),
     // It held the secret of a sibling, which may have gone since.
     ...Object.keys(observed).filter((key) => !deepEqualJsonValue(observed[key], stripped[key])),
   ];
@@ -129,6 +129,10 @@ export async function versionedBaselines(
   if (!journal.complete) return found;
   const { stackInstanceId } = state;
   const pending = new Map<string, { now: ResourceState; proof: Proof | undefined; later: Bag[] }>();
+  /** In the loaded state, or in a version read so far. */
+  let secretSeen = false;
+  /** Of a journaled baseline: `later` once the walk found more. */
+  const overtook = new Map<string, { now: ResourceState; later: Bag[] }>();
   try {
     for (const [logicalId, record] of Object.entries(state.resources)) {
       const overtaken = journal.overtaken.has(logicalId);
@@ -145,18 +149,13 @@ export async function versionedBaselines(
       });
     }
     if (pending.size === 0) return found;
-    const secrets = new SecretPositions();
-    secrets.note({ resources: state.resources });
+    secretSeen = holdsSecret(state.resources) || [...journal.later.values()].some(holdsSecret);
     if (!(await anyRead([...pending.keys()]))) return found;
     for await (const body of versions()) {
       if (!isBag(body) || !isBag(body['resources'])) break;
-      const secretsThen = secrets.in(body);
       if (body['stackInstanceId'] !== stackInstanceId) break;
-      if (secretsThen === 'plain') {
-        // What was sent after a journaled baseline is only compared, never stored.
-        for (const id of [...pending.keys()]) if (!journal.found.has(id)) pending.delete(id);
-      }
       const resources = body['resources'];
+      secretSeen ||= holdsSecret(resources);
       for (const [logicalId, { now, proof, later }] of [...pending]) {
         const raw = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
         const before = raw as ResourceState;
@@ -164,14 +163,8 @@ export async function versionedBaselines(
           pending.delete(logicalId);
         } else if (lostItsBaseline(before)) {
           later.push(withKeysNotKnown(before.properties, unsettledPropertiesOf(before)));
-          // Even if the walk ends early: what is known to be sent counts.
-          const journaled = journal.found.get(logicalId);
-          if (journaled !== undefined) {
-            // `later` names no secret at a key left unsettled.
-            later.push(before.properties);
-            const { record } = journaled;
-            const sent = withMovedSecretsSent(record, now, [...journaled.later, ...later]);
-            found.set(logicalId, { record, later: sent });
+          if (journal.found.has(logicalId)) {
+            overtook.set(logicalId, { now, later });
           }
         } else {
           pending.delete(logicalId);
@@ -180,18 +173,22 @@ export async function versionedBaselines(
             isBag(before.observedProperties) &&
             before.observedBaselineRefused !== true
           ) {
-            found.set(
-              logicalId,
-              takenFrom(before, now, logicalId, body, later, secretsThen === 'moved')
-            );
+            found.set(logicalId, takenFrom(before, now, logicalId, body, later, secretSeen));
           }
         }
       }
       if (pending.size === 0) break;
-      secrets.note({ resources });
     }
   } catch (error) {
     onUnreadable(error);
+  }
+  // Even if the walk ended early: what is known to be sent counts.
+  for (const [logicalId, { now, later }] of overtook) {
+    const { record, later: journaled } = journal.found.get(logicalId)!;
+    found.set(logicalId, {
+      record,
+      later: withNewSecretsSent(record, now, [...journaled, ...later], secretSeen),
+    });
   }
   return found;
 }
