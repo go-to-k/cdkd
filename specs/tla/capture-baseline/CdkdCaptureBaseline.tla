@@ -17,7 +17,7 @@
      src/deployment/deploy-engine/create.ts
      src/deployment/expected-baseline.ts
      src/deployment/unsent-baseline.ts
-     src/deployment/own-moves.ts
+     src/deployment/mirrored-members.ts
      src/deployment/outside-members.ts
      src/deployment/deploy-engine/observed-capture-expected.ts
      src/deployment/rollback-executor/replay-revert-unapplied.ts
@@ -69,10 +69,13 @@
                access alike (UndeclaredKept).  A list of grants the write did
                send drops a member nothing accounts for
                (outside-members.ts), which has the same effect on `absorbed`
-     Moved     own-moves.ts#withOwnMoves, inside Kept: AWS may read one value back under
-               a second property, so the write that moved it moves the read at a
-               key it did not send too (`mirrored`).  The baseline follows such a
-               member (MovesFollowed), else drift reports cdkd's own write
+     Moved     mirrored-members.ts#withMirroredMembers, inside Kept: AWS may read one
+               value back under a second property, so the write that moved it moves
+               the read at a key it did not send too (`mirrored`).  At the members
+               the provider names, the baseline takes AWS's value where that is
+               what the template makes it (MovesFollowed), else drift reports
+               cdkd's own write.  An outside change there differs from the template,
+               so it stays `oob`; which members mirror is outside the model
      Import    import/observed-capture.ts#captureObservedForImportedResources a migrated row's deployed
                properties (and a plain row's kept keys, a kept record's
                earlier baseline) against the import's read

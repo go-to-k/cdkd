@@ -4,6 +4,7 @@ import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
 import { keptUndeclaredKeys } from '../../../src/deployment/unsent-baseline.js';
+import { getMirroredMembers } from '../../../src/provisioning/providers/dynamodb-globaltable/mirrored-reads.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -44,6 +45,7 @@ const record = (resourceType: string, properties: Bag, extra: Partial<ResourceSt
 const providerOf = (live: Bag) => ({
   readCurrentState: vi.fn(async () => structuredClone(live)),
   getDriftUnknownPaths: () => unknownPaths,
+  getMirroredMembers: (type: string, declared: Bag, earlier: Bag) => getMirroredMembers.call({} as never, type, declared, earlier),
 });
 
 const captureOf = (provider: ReturnType<typeof providerOf>): ObservedCapture =>
@@ -322,62 +324,108 @@ describe.each(Object.entries(WRITERS))('a change made outside cdkd before a %s o
 
 /**
  * go-to-k/cdkd#9060: AWS reads a global table's table-level read setting back under `Replicas`, which
- * the write did not send. What the write moved there is no drift; anything else still is.
+ * the write did not send. Where that is what the template says, it is no drift; anything else is.
  *
  * Property twin of `CdkdCaptureBaseline.tla` (NoOwnMoveReported).
  */
 interface Moved {
   before: Bag;
   after: Bag;
-  /** The one replica as AWS reads it, beside its Region. */
+  /** The replica's settings as `readCurrentState` reports them. */
   was: Bag;
   now: Bag;
 }
-const onDemand = (MaxReadRequestUnits: number): Bag => ({ ReadOnDemandThroughputSettings: { MaxReadRequestUnits } });
-const provisioned = (ReadCapacityUnits: number): Bag => ({ ReadProvisionedThroughputSettings: { ReadCapacityUnits } });
-const indexed = (IndexName: string, more: Bag = {}): Bag => ({ IndexName, ...more });
-const keyed = (IndexName: string, more: Bag = {}): Bag => ({
-  ...indexed(IndexName, more), KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }],
+const onDemand = (MaxReadRequestUnits: unknown): Bag => ({ ReadOnDemandThroughputSettings: { MaxReadRequestUnits } });
+const provisioned = (ReadCapacityUnits: unknown): Bag => ({ ReadProvisionedThroughputSettings: { ReadCapacityUnits } });
+const scaling = (MaxCapacity: unknown, more: Bag = {}, tracking: Bag = {}): Bag => ({
+  ReadProvisionedThroughputSettings: {
+    ReadCapacityAutoScalingSettings: {
+      MinCapacity: 1, MaxCapacity, TargetTrackingScalingPolicyConfiguration: { TargetValue: 70, ...tracking }, ...more,
+    },
+  },
 });
-const indexes = (...list: Bag[]): Bag => ({ GlobalSecondaryIndexes: list });
+const PAID = { BillingMode: 'PROVISIONED' };
+/** The reader leaves out a replica's index that holds no read setting. */
+const reported = (...list: [string, Bag][]): Bag => ({
+  GlobalSecondaryIndexes: list.map(([IndexName, more]) => ({ IndexName, ...more })),
+});
+const indexes = (...list: [string, Bag][]): Bag => ({
+  GlobalSecondaryIndexes: list.map(([IndexName, more]) => ({
+    IndexName, KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }], ...more,
+  })),
+});
 const MOVED: Record<string, Moved> = {
   'an on-demand limit raised': { before: onDemand(50), after: onDemand(55), was: onDemand(50), now: onDemand(55) },
-  'a provisioned capacity raised': { before: provisioned(7), after: provisioned(8), was: provisioned(7), now: provisioned(8) },
+  'a limit written as a string': { before: onDemand('050'), after: onDemand('055'), was: onDemand(50), now: onDemand(55) },
   'a limit added': { before: {}, after: onDemand(55), was: {}, now: onDemand(55) },
   'a limit removed': { before: onDemand(50), after: {}, was: onDemand(50), now: {} },
+  'a limit reset': { before: onDemand(50), after: onDemand(-1), was: onDemand(50), now: {} },
+  'a provisioned capacity raised': {
+    before: { ...PAID, ...provisioned(7) }, after: { ...PAID, ...provisioned(8) }, was: provisioned(7), now: provisioned(8),
+  },
+  'a capacity handed to auto scaling': {
+    before: { ...PAID, ...provisioned(7) }, after: { ...PAID, ...scaling('9', { SeedCapacity: 3 }) },
+    was: provisioned(7), now: scaling(9, {}, { DisableScaleIn: false }),
+  },
   'a billing mode change': {
-    before: { BillingMode: 'PAY_PER_REQUEST', ...onDemand(50) }, after: { BillingMode: 'PROVISIONED', ...provisioned(7) },
-    was: onDemand(50), now: provisioned(7),
+    before: onDemand(50), after: { ...PAID, ...provisioned(7) }, was: onDemand(50), now: provisioned(7),
+  },
+  'the billing mode change back, an index beside it': {
+    before: { ...PAID, ...provisioned(7), ...indexes(['one', provisioned(7)]) }, after: indexes(['one', {}]),
+    was: { ...provisioned(7), ...reported(['one', provisioned(7)]) }, now: {},
   },
   "an index's limit raised": {
-    before: indexes(keyed('one', onDemand(50)), keyed('two')), after: indexes(keyed('one', onDemand(55)), keyed('two')),
-    was: indexes(indexed('one', onDemand(50)), indexed('two')), now: indexes(indexed('two'), indexed('one', onDemand(55))),
+    before: indexes(['one', onDemand(50)], ['two', onDemand(20)]), after: indexes(['one', onDemand(55)], ['two', onDemand(20)]),
+    was: reported(['one', onDemand(50)], ['two', onDemand(20)]), now: reported(['two', onDemand(20)], ['one', onDemand(55)]),
+  },
+  "an index's limit added": {
+    before: indexes(['one', {}]), after: indexes(['one', onDemand(55)]), was: {}, now: reported(['one', onDemand(55)]),
+  },
+  "a second index's limit added": {
+    before: indexes(['one', onDemand(50)], ['two', {}]), after: indexes(['one', onDemand(50)], ['two', onDemand(55)]),
+    was: reported(['one', onDemand(50)]), now: reported(['one', onDemand(50)], ['two', onDemand(55)]),
+  },
+  "an index's limit removed": {
+    before: indexes(['one', onDemand(55)]), after: indexes(['one', {}]), was: reported(['one', onDemand(55)]), now: {},
   },
   'an index added': {
-    before: indexes(keyed('one')), after: indexes(keyed('one'), keyed('two', onDemand(55))),
-    was: indexes(indexed('one')), now: indexes(indexed('one'), indexed('two', onDemand(55))),
+    before: {}, after: indexes(['one', onDemand(55)]), was: {}, now: reported(['one', onDemand(55)]),
   },
+  'an index removed': {
+    before: indexes(['one', onDemand(50)], ['two', onDemand(20)]), after: indexes(['two', onDemand(20)]),
+    was: reported(['one', onDemand(50)], ['two', onDemand(20)]), now: reported(['two', onDemand(20)]),
+  },
+  'a billing mode change that keeps the capacity block': {
+    before: { ...PAID, ...provisioned(7) }, after: provisioned(7), was: provisioned(7), now: {},
+  },
+  // Left by a cdkd without this rule: the baseline is older than the template before the write.
+  'a table whose baseline was already behind': { before: onDemand(55), after: onDemand(60), was: onDemand(50), now: onDemand(60) },
 };
 const GLOBAL = 'AWS::DynamoDB::GlobalTable';
 // AWS does not return the mode, so the template alone never explains the read.
 const REPLICAS = { Replicas: [{ Region: 'us-east-1', GlobalTableSettingsReplicationMode: 'ENABLED' }] };
 const replicas = (one: Bag, ...others: Bag[]): Bag => ({ Replicas: [{ Region: 'us-east-1', TableClass: 'STANDARD', ...one }, ...others] });
 
-/** The write under test takes a table from `c.before` to `c.after`; `outside` is what AWS holds beside it. */
-async function move(writer: string, write: (typeof WRITERS)[keyof typeof WRITERS], c: Moved, live: Bag, snapshot = replicas(c.was)): Promise<string[]> {
-  const from = { ...REPLICAS, ...c.before };
-  const to = { ...REPLICAS, ...c.after };
-  const read = { ...c.after, ...live };
-  if (writer !== 'rollback') {
-    const start: Records = { [ID]: record(GLOBAL, from, { observedProperties: { ...c.before, ...snapshot } }) };
-    return drift(await write(start, to, read), read);
-  }
-  // It restores `after`; the snapshot of the deploy it undoes holds `before`.
-  const start: Records = { [ID]: record(GLOBAL, to, { observedProperties: { ...c.after, ...snapshot } }) };
-  return drift(await rollBack(start, from, read, {}, undefined, { ...c.before, ...snapshot }), read);
+/** The write under test takes a table from `c.before` to `c.after`; AWS then holds `live`. */
+async function move(writer: string, write: (typeof WRITERS)[keyof typeof WRITERS], c: Moved, live: Bag, declared: Bag = REPLICAS): Promise<string[]> {
+  const mode = { BillingMode: 'PAY_PER_REQUEST' };
+  const from: Bag = { ...declared, ...mode, ...c.before };
+  const to: Bag = { ...declared, ...mode, ...c.after };
+  // The top level is what the write sent; only `Replicas` is under test.
+  const { Replicas: _r, ...rest } = to;
+  const read = { ...rest, ...live };
+  const { Replicas: _s, ...earlier } = from;
+  const snapshot = { ...earlier, ...replicas(c.was) };
+  // A rollback restores `after`; the snapshot of the deploy it undoes holds `before`.
+  const rollback = writer === 'rollback';
+  const start: Records = {
+    [ID]: record(GLOBAL, rollback ? to : from, { observedProperties: rollback ? { ...snapshot, ...rest } : snapshot }),
+  };
+  const next = rollback ? await rollBack(start, from, read, {}, undefined, snapshot) : await write(start, to, read);
+  return drift(next, read);
 }
 
-describe.each(Object.entries(WRITERS))("a value a %s moves under a property it did not send", (writer, write) => {
+describe.each(Object.entries(WRITERS))('a read setting a %s moves under Replicas', (writer, write) => {
   it.each(Object.entries(MOVED))('is no drift: %s', async (_name, c) => {
     expect(await move(writer, write, c, replicas(c.now))).toEqual([]);
   });
@@ -386,24 +434,48 @@ describe.each(Object.entries(WRITERS))("a value a %s moves under a property it d
     expect(await move(writer, write, c, replicas({ ...c.now, TableClass: 'STANDARD_INFREQUENT_ACCESS' }))).toEqual(['Replicas']);
   });
 
-  it('keeps reporting another value at that member', async () => {
-    expect(await move(writer, write, MOVED['an on-demand limit raised']!, replicas(onDemand(90)))).toEqual(['Replicas']);
+  const raised = MOVED['an on-demand limit raised']!;
+  const two = MOVED["an index's limit raised"]!;
+  const auto = MOVED['a capacity handed to auto scaling']!;
+  it.each<[string, Moved, Bag]>([
+    ['another value there', raised, onDemand(90)],
+    ['the setting removed outside', raised, {}],
+    ["another index raised to the value sent", two, reported(['one', onDemand(55)], ['two', onDemand(55)])],
+    ['an index raised to what the table level was', raised, { ...onDemand(55), ...reported(['one', onDemand(55)]) }],
+    ['another scaling limit', auto, scaling(90, {}, { DisableScaleIn: false })],
+    ['scaling in turned off', auto, scaling(9, {}, { DisableScaleIn: true })],
+    ['a member beside it', raised, { ReadOnDemandThroughputSettings: { MaxReadRequestUnits: 55, Outside: 1 } }],
+  ])('keeps reporting %s', async (_name, c, live) => {
+    expect(await move(writer, write, c, replicas(live))).toEqual(['Replicas']);
+  });
+
+  it('keeps reporting a setting the replica itself declares, removed outside', async () => {
+    const own = { ...onDemand(50), ...reported(['one', onDemand(20)]) };
+    const declared = { Replicas: [{ ...REPLICAS.Replicas[0], ...own }] };
+    const c: Moved = { before: indexes(['one', {}]), after: { ...indexes(['one', {}]), TableClass: 'x' }, was: own, now: own };
+    expect(await move(writer, write, c, replicas(own), declared)).toEqual([]);
+    expect(await move(writer, write, c, replicas(onDemand(50)), declared), 'index').toEqual(['Replicas']);
+    expect(await move(writer, write, c, replicas(reported(['one', onDemand(20)])), declared), 'table').toEqual(['Replicas']);
   });
 
   it('keeps reporting a replica added outside with the value sent', async () => {
-    const added = { Region: 'us-west-2', ...onDemand(55) };
-    expect(await move(writer, write, MOVED['an on-demand limit raised']!, replicas(onDemand(55), added))).toEqual(['Replicas']);
+    const live = replicas(onDemand(55), { Region: 'us-west-2', ...onDemand(55) });
+    expect(await move(writer, write, raised, live)).toEqual(['Replicas']);
   });
 });
 
-describe('a grant that looks like what the write sent', () => {
-  it('stays reported', async () => {
-    const nested = (Principal: string): Bag => ({ ResourcePolicy: { PolicyDocument: document(Principal) } });
-    const stream = (Principal: string): Bag => ({ ReplicaStreamSpecification: nested(Principal) });
-    const c: Moved = { before: stream('own'), after: stream('*'), was: nested('own'), now: nested('*') };
-    for (const [writer, write] of [['deploy', deploy], ['rollback', rollBack]] as const) {
-      expect(await move(writer, write, c, replicas(c.now)), writer).toEqual(['Replicas']);
-    }
+describe('a member that only looks mirrored', () => {
+  const outside = 'BrokerNodeGroupInfo';
+  const auth = (Enabled: boolean): Bag => ({ ClientAuthentication: { Sasl: { Iam: { Enabled } } } });
+  it.each([['deploy', deploy], ['rollback', rollBack]] as const)('stays reported after a %s: another setting that took the value sent', async (writer, write) => {
+    const [from, to] = [{ [outside]: { BrokerAZDistribution: 'DEFAULT', Unread: 1 }, ...auth(false) }, { [outside]: { BrokerAZDistribution: 'DEFAULT', Unread: 1 }, ...auth(true) }];
+    const info = (on: boolean): Bag => ({ [outside]: { BrokerAZDistribution: 'DEFAULT', ConnectivityInfo: { VpcConnectivity: auth(on) } } });
+    const [start, sent, live] = writer === 'deploy' ? [from, to, auth(true)] : [to, from, auth(true)];
+    const state: Records = { [ID]: record('AWS::MSK::Cluster', start, { observedProperties: { ...info(false), ...live } }) };
+    const read = { ...info(true), ...live };
+    const next = await write(state, sent, read);
+    expect((await drift(next, read)).every((path) => path.startsWith(outside))).toBe(true);
+    expect(await drift(next, read)).not.toEqual([]);
   });
 });
 

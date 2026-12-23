@@ -74,7 +74,6 @@ export async function installExpectedBaseline(
         against: 'template' as const,
         keys: keysReadDifferently(keys, earlier, held),
         unsent: earlier,
-        sentFrom: since?.properties === undefined ? [] : [since.properties],
         // The two routes spell a resource differently, and an unsettled key was sent again.
         byTemplate: (key: string) =>
           since?.provisionedBy !== target.provisionedBy || resent.has(key),
