@@ -32,6 +32,13 @@ import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-ac
 import { withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { DeleteResourceCommand, GetResourceRequestStatusCommand } from '@aws-sdk/client-cloudcontrol';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import {
+  loadProviderClasses,
+  registerAllProviders,
+} from '../../../src/provisioning/register-providers.js';
+
+const providerClasses = await loadProviderClasses();
 
 const deleteKey = (id: string) =>
   withStackAccessKeys(false, () =>
@@ -329,6 +336,97 @@ describe('a Cloud Control user delete through its real polling path', () => {
         new IAMUserGroupProvider().delete('User', 'sdk-nosuch-user', 'AWS::IAM::User', {})
       )
     ).toBeUndefined();
+  });
+});
+
+describe('a user delete whose first GetUser answers NoSuchEntity over a run-created key', () => {
+  const gone = () => Promise.reject(new NoSuchEntityException({ message: 'gone', $metadata: {} }));
+  beforeEach(() => {
+    mockSend.mockReset();
+    mockSend.mockImplementation((cmd: unknown) =>
+      cmd instanceof GetUserCommand || cmd instanceof ListAccessKeysCommand ? gone() : Promise.resolve({})
+    );
+  });
+
+  it('the SDK user delete keeps the record, and reads as gone with no run-created key', async () => {
+    const del = () =>
+      withStackAccessKeys(false, () =>
+        new IAMUserGroupProvider().delete('User', 'getuser-gone', 'AWS::IAM::User', {})
+      );
+    noteCreatedAccessKey(keyId(21), 'getuser-gone');
+    expect(await del()).toMatchObject({ outcome: 'skipped' });
+    expect(mockSend.mock.calls.some(([c]) => c instanceof DeleteUserCommand)).toBe(false);
+    forgetCreatedAccessKey(keyId(21));
+    expect(await del()).toBeUndefined();
+  });
+
+  it('the Cloud Control route keeps the record too', async () => {
+    const ccSend = vi.fn((..._args: unknown[]) => Promise.resolve({ ProgressEvent: { RequestToken: 't', OperationStatus: 'SUCCESS' } }));
+    const cc = new CloudControlProvider();
+    cc.cloudControlClient = {
+      send: ccSend,
+      config: { region: () => Promise.resolve('us-east-1') },
+    } as unknown as CloudControlProvider['cloudControlClient'];
+    noteCreatedAccessKey(keyId(22), 'cc-getuser-gone');
+    expect(
+      await withStackAccessKeys(false, () => cc.delete('User', 'cc-getuser-gone', 'AWS::IAM::User', {}))
+    ).toMatchObject({ outcome: 'skipped' });
+    expect(ccSend.mock.calls.some(([c]) => c instanceof DeleteResourceCommand)).toBe(false);
+    forgetCreatedAccessKey(keyId(22));
+  });
+});
+
+describe('a Cloud Control user delete routed through the provider registry', () => {
+  it('runs under the lock and request tracking, so a timed-out delete refuses a later key create', async () => {
+    const registry = new ProviderRegistry();
+    registerAllProviders(registry, providerClasses);
+    const { provider } = registry.getProviderFor({
+      resourceType: 'AWS::IAM::User',
+      provisionedBy: 'cc-api',
+      previousProperties: {},
+      quiet: true,
+    });
+    expect(provider).toBe(registry.getCloudControlProvider());
+    const ccSend = vi.fn((cmd: unknown) =>
+      cmd instanceof DeleteResourceCommand
+        ? Promise.resolve({ ProgressEvent: { RequestToken: 'tok' } })
+        : Promise.resolve({ ProgressEvent: { OperationStatus: 'IN_PROGRESS' } })
+    );
+    registry.getCloudControlProvider().cloudControlClient = {
+      send: ccSend,
+      config: { region: () => Promise.resolve('us-east-1') },
+    } as unknown as CloudControlProvider['cloudControlClient'];
+    mockSend.mockReset();
+    mockSend.mockImplementation((cmd: unknown) =>
+      cmd instanceof ListAccessKeysCommand
+        ? Promise.resolve({ AccessKeyMetadata: [], IsTruncated: false })
+        : Promise.resolve({})
+    );
+    await expect(
+      withResourceDeadline(() => provider.delete('User', 'registry-user', 'AWS::IAM::User', {}), {
+        warnAfterMs: 49,
+        timeoutMs: 50,
+        onTimeout: () => new Error('resource timeout'),
+      })
+    ).rejects.toThrow();
+    await vi.waitFor(() => expect(userDeleteUnsettled('registry-user')).toBe(true));
+    expect(ccSend.mock.calls.some(([c]) => c instanceof DeleteResourceCommand)).toBe(true);
+  });
+
+  it('refuses to send a Cloud Control user delete outside the lock', async () => {
+    const ccSend = vi.fn((..._args: unknown[]) => Promise.resolve({ ProgressEvent: { RequestToken: 'tok', OperationStatus: 'SUCCESS' } }));
+    const cc = new CloudControlProvider();
+    cc.cloudControlClient = {
+      send: ccSend,
+      config: { region: () => Promise.resolve('us-east-1') },
+    } as unknown as CloudControlProvider['cloudControlClient'];
+    await expect(
+      cc.deleteThroughCloudControl('User', 'untracked-user', 'AWS::IAM::User', undefined, undefined, undefined, undefined, {})
+    ).rejects.toThrow(/outside the lock/);
+    expect(ccSend).not.toHaveBeenCalled();
+    // Other types never needed the lock.
+    await cc.deleteThroughCloudControl('Q', 'q', 'AWS::SQS::Queue', undefined, undefined, undefined, undefined, {});
+    expect(ccSend.mock.calls.some(([c]) => c instanceof DeleteResourceCommand)).toBe(true);
   });
 });
 

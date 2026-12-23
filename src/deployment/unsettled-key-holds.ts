@@ -4,7 +4,10 @@ import {
   supersededJournalSegmentsOf,
 } from '../types/state/superseded-journal-segments.js';
 import type { StackState } from '../types/state.js';
-import { MalformedRollbackJournalError } from '../types/rollback-journal.js';
+import {
+  MalformedRollbackJournalError,
+  rollbackJournalParseFailure,
+} from '../types/rollback-journal.js';
 import { CdkdError } from '../utils/error-handler.js';
 import { displayStackName, safeMsg } from '../utils/display-safe.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
@@ -87,19 +90,37 @@ const UNREADABLE_JOURNAL_GUIDE = 'https://cdkd.dev/rollback/#an-unreadable-rollb
 /** A journal that may hold an access key's only record: its state or its own text names one. */
 function keyJournal(error: unknown, state: unknown): boolean {
   // Scoped like the storage primitives: a file whose text never names the type records no key.
-  if (error instanceof MalformedRollbackJournalError && error.namesAccessKey) return true;
+  if (rollbackJournalParseFailure(error)?.namesAccessKey === true) return true;
   return state !== null && state !== undefined && JSON.stringify(state).includes(ACCESS_KEY);
 }
+
+/** Stands for a state the caller did not read: it may name an access key. */
+export const STATE_NOT_READ = Symbol('state not read');
 
 /**
  * A malformed journal's failure text for a line that goes on: keeps the journal where it may hold
  * an access key's only record, else the parser's own remedy.
  */
 export function malformedJournalText(error: unknown, state: unknown, fallback: string): string {
-  if (!(error instanceof MalformedRollbackJournalError) || !keyJournal(error, state)) {
-    return fallback;
+  if (rollbackJournalParseFailure(error) === undefined) return fallback;
+  if (state !== STATE_NOT_READ && !keyJournal(error, state)) return fallback;
+  const reason =
+    error instanceof MalformedRollbackJournalError
+      ? error.reason
+      : describeAwsFailure(error).summary;
+  return `${reason} Keep the journal: it may hold the only record of an access key (${UNREADABLE_JOURNAL_GUIDE}).`;
+}
+
+/** `refuseUnreadableKeyJournal` for a journal its parser refused; any other error is left alone. */
+export function refuseKeyJournalParseFailure(
+  stackName: string,
+  error: unknown,
+  state: unknown,
+  command: string
+): void {
+  if (rollbackJournalParseFailure(error) !== undefined) {
+    refuseUnreadableKeyJournal(stackName, error, state, command);
   }
-  return `${error.reason} Keep the journal: it may hold the only record of an access key (${UNREADABLE_JOURNAL_GUIDE}).`;
 }
 
 /**

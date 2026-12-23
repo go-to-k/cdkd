@@ -164,9 +164,10 @@ export async function previewNestedChildRevert(
         `and the segment is kept)`,
     ]);
   }
+  const childStateRead = backend.getState(childStackName, region, { readOnly: true });
   try {
     const [childState, journal] = await Promise.all([
-      backend.getState(childStackName, region, { readOnly: true }),
+      childStateRead,
       backend.loadRollbackJournal(childStackName, region),
     ]);
     const segments = (journal?.segments ?? []).filter((s) => s.runId === runId);
@@ -191,9 +192,13 @@ export async function previewNestedChildRevert(
     if (lines.length === 1) lines.push('        (nothing to undo)');
     return withPointer(lines);
   } catch (error) {
+    const childState = await childStateRead.then(
+      (read) => read?.state,
+      () => undefined
+    );
     return withPointer([
       `      (${shown}: could not preview its revert: ` +
-        `${malformedJournalText(error, undefined, backendErrorText(error, childStackName, region))})`,
+        `${malformedJournalText(error, childState, backendErrorText(error, childStackName, region))})`,
     ]);
   }
 }

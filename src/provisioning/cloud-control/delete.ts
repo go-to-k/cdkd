@@ -1,4 +1,5 @@
 import {
+  userDeleteTracked,
   trackCloudControlUserDelete,
   userDeleteRequestMayRun,
   withIamUserKeyLock,
@@ -600,6 +601,14 @@ export async function deleteThroughCloudControl(
 
       if (flip !== undefined) priorMayBeDeleting ||= flip.deleteAccepted;
       throwIfDeadlineExpired();
+      if (resourceType === 'AWS::IAM::User' && !userDeleteTracked(physicalId)) {
+        // Untracked, a key create of this run could race the delete unnoted.
+        throw markNonRetryable(
+          new Error(
+            safeMsg`cdkd refused to send the Cloud Control delete of IAM user ${logicalId}: it ran outside the lock that keeps this run's access key creates of the user off it. Nothing was deleted.`
+          )
+        );
+      }
       const mayRunBefore = userDeleteRequestMayRun();
       const deleteResponse = await this.cloudControlClient
         .send(

@@ -418,8 +418,6 @@ function kind(v: unknown): string {
 /** `reason` is the message without its remedy, for a caller whose remedy must differ. */
 export class MalformedRollbackJournalError extends Error {
   readonly reason: string;
-  /** Whether the journal's text names an access key, whose only record it may hold. */
-  namesAccessKey = false;
   constructor(reason: string) {
     super(
       `${reason} Remove the stack's rollback-journal.json (next to its state.json) to discard it.`
@@ -436,12 +434,23 @@ function refuseMalformed(shownStack: string, detail: string): never {
   );
 }
 
+// Every error the parser threw, mapped to whether the refused text names an access key.
+const parseFailures = new WeakMap<object, { namesAccessKey: boolean }>();
+
+/** The parser's verdict on an error it threw (`undefined` for any other error). */
+export function rollbackJournalParseFailure(
+  error: unknown
+): { namesAccessKey: boolean } | undefined {
+  return typeof error === 'object' && error !== null ? parseFailures.get(error) : undefined;
+}
+
 export function parseRollbackJournal(bodyString: string, stackName: string): RollbackJournal {
   try {
     return parseRollbackJournalBody(bodyString, stackName);
   } catch (error) {
-    if (error instanceof MalformedRollbackJournalError) {
-      error.namesAccessKey = bodyString.includes('AWS::IAM::AccessKey');
+    // A newer cdkd's journal is readable once upgraded; its error already says so.
+    if (error instanceof Error && !(error instanceof UnknownRollbackJournalVersionError)) {
+      parseFailures.set(error, { namesAccessKey: bodyString.includes('AWS::IAM::AccessKey') });
     }
     throw error;
   }

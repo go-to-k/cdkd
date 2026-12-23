@@ -89,6 +89,9 @@ async function deleteLockedUser(
           logicalId,
           physicalId
         );
+        // A key this run created on the user contradicts the read: the user may still exist.
+        const created = createdAccessKeysOf(physicalId);
+        if (created.length > 0) return userAccessKeysDeleteSkip(physicalId, created, log);
         if (context?.failedCreateOrphan === true) {
           this.logger.info(
             safeMsg`  IAM user ${physicalId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`

@@ -655,14 +655,27 @@ the stack's region: the same stack name in another region is another record.
 
    ```bash
    cdkd state resources MyStack --stack-region us-east-1   # the AWS::IAM::AccessKey rows
+   b=cdkd-state-123456789012 p=cdkd/MyStack/us-east-1 got=()
    for f in state.json retained.json rollback-journal.json; do
-     aws s3 cp "s3://cdkd-state-123456789012/cdkd/MyStack/us-east-1/$f" - 2>/dev/null
-   done | grep -oE 'AKIA[A-Z0-9]{16}|"UserName": *"[^"]*"' | sort -u
+     if err=$(aws s3api get-object --bucket "$b" --key "$p/$f" "$f" 2>&1 >/dev/null); then
+       got+=("$f")
+     elif [ "$f" = retained.json ] && grep -q NoSuchKey <<<"$err"; then
+       echo "retained.json: none"
+     else
+       echo "STOP: $f could not be read: $err"
+     fi
+   done
+   grep -ohE 'AKIA[A-Z0-9]{16}|"UserName": *"[^"]*"' "${got[@]}" </dev/null | sort -u
    ```
 
-   The grep covers what `cdkd state resources` does not list: replaced copies
-   and rollback orphans in `state.json`, keys kept in `retained.json`, and the
-   journal's own records.
+   If any line starts with `STOP`, do not go on, and never run
+   `cdkd state orphan`: a file you could not read (access denied, a network
+   failure, a missing `state.json` or journal) may hold the only record of a
+   key. Fix the access and run the step again. Only `retained.json` may be
+   absent. The grep covers what `cdkd state resources` does not list:
+   replaced copies and rollback orphans in `state.json`, keys kept in
+   `retained.json`, and the journal's own records. Delete the downloaded
+   files once you are done.
 
 2. Confirm each key with IAM
 

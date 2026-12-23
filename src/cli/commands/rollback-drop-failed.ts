@@ -2,7 +2,12 @@ import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import type { LockManager } from '../../state/lock-manager.js';
 import type { Logger } from '../../types/config.js';
 import { isReadableBag, type ResourceState } from '../../types/state.js';
-import { type RollbackJournalSegment, splitImportedOps } from '../../types/rollback-journal.js';
+import {
+  type RollbackJournalSegment,
+  rollbackJournalParseFailure,
+  splitImportedOps,
+} from '../../types/rollback-journal.js';
+import { refuseKeyJournalParseFailure } from '../../deployment/unsettled-key-holds.js';
 import {
   demoteSupersededOrphans,
   isJournaledOrphan,
@@ -220,7 +225,19 @@ export async function dropFailedJournalEntry(args: {
     throw error;
   }
   try {
-    const journal = await stateBackend.loadRollbackJournal(stackName, region);
+    const journal = await stateBackend
+      .loadRollbackJournal(stackName, region)
+      .catch(async (error: unknown) => {
+        if (rollbackJournalParseFailure(error) !== undefined) {
+          // A state naming an access key keeps the journal too; an unreadable one counts as naming.
+          const state = await stateBackend.getState(stackName, region).then(
+            (read) => read?.state,
+            () => ({ unreadable: 'AWS::IAM::AccessKey' })
+          );
+          refuseKeyJournalParseFailure(stackName, error, state, 'the --drop-failed rollback');
+        }
+        throw error;
+      });
     if (!journal || journal.segments.length === 0) {
       throw new CdkdError(
         `${stackShown.charAt(0).toUpperCase()}${stackShown.slice(1)} has no rollback journal; ` +

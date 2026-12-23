@@ -95,6 +95,7 @@ import {
   withCreateTokenLedger,
 } from '../provisioning/providers/create-token-ledger.js';
 import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
+import { refuseKeyJournalParseFailure } from './unsettled-key-holds.js';
 
 export const NESTED_PENDING_PARENT_REASON = 'nested-pending-parent' as const;
 
@@ -548,7 +549,12 @@ async function revertNestedChildScoped(args: {
       base
     );
 
-    const journal = await ctx.stateBackend.loadRollbackJournal(childStackName, region);
+    const journal = await ctx.stateBackend
+      .loadRollbackJournal(childStackName, region)
+      .catch((error: unknown) => {
+        refuseKeyJournalParseFailure(childStackName, error, base, 'the nested stack revert');
+        throw error;
+      });
     const segments = (journal?.segments ?? []).filter((segment) => segment.runId === runId);
     if (segments.length === 0) {
       refuse(

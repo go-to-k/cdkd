@@ -14,7 +14,7 @@ import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { isLockInfoExpired } from '../../../state/lock-manager.js';
 import { STATE_REGION_DIVERGED } from '../../../state/malformed-resources-bag.js';
 import { backendErrorText, safe, safeStack } from './render.js';
-import { malformedJournalText } from '../../../deployment/unsettled-key-holds.js';
+import { malformedJournalText, STATE_NOT_READ } from '../../../deployment/unsettled-key-holds.js';
 
 /**
  * Refuse all arms unless the record lists no resources and no proven orphan exists: NotFound in
@@ -131,7 +131,7 @@ export async function judgeNestedPendingRecords(
   } catch (error) {
     return refuse(
       `cannot be judged: the journal of its parent ${safeStack(parent)} could not be read ` +
-        `(${malformedJournalText(error, undefined, backendErrorText(error, parent, region))}), so the record may still be needed.`
+        `(${malformedJournalText(error, STATE_NOT_READ, backendErrorText(error, parent, region))}), so the record may still be needed.`
     );
   }
   const parentRuns = new Set(

@@ -64,6 +64,14 @@ export async function trackCloudControlUserDelete<T>(
   }
 }
 
+/** Whether a Cloud Control user delete runs under its user's lock and request tracking. */
+export function userDeleteTracked(userName: string): boolean {
+  return (
+    userDeleteRequest.getStore() !== undefined &&
+    holding.getStore()?.has(userName.toLowerCase()) === true
+  );
+}
+
 /** Before a DeleteResource send: from here until a terminal answer, the handler may be running. */
 export function userDeleteRequestMayRun(mayRun = true): boolean {
   const request = userDeleteRequest.getStore();

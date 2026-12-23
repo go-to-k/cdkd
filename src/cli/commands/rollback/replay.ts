@@ -1,6 +1,6 @@
 import { holdStartedRotations } from '../../../deployment/rollback-executor/started-credential-readers.js';
 import { heldKeyIdsOf, rotationHoldMarker } from '../../../deployment/rotation-hold-marks.js';
-import { refuseUnreadableKeyJournal } from '../../../deployment/unsettled-key-holds.js';
+import { refuseKeyJournalParseFailure } from '../../../deployment/unsettled-key-holds.js';
 import { refuseOrphanedHeldRotations } from '../../../deployment/rollback-executor/orphan-targets.js';
 import {
   recordsToReplay,
@@ -87,10 +87,7 @@ import {
   type StackOrphanRecord,
   type SupersededResourceRecord,
 } from '../../../types/state.js';
-import {
-  MalformedRollbackJournalError,
-  splitImportedOps,
-} from '../../../types/rollback-journal.js';
+import { splitImportedOps } from '../../../types/rollback-journal.js';
 import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import {
   refuseMalformedOrphanRecords,
@@ -214,9 +211,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const stackInstanceId = stackInstanceIdOf(stateData?.state, displayStackName(stackName));
     const loadJournal = () =>
       setup.stateBackend.loadRollbackJournal(stackName, region).catch((error: unknown) => {
-        if (error instanceof MalformedRollbackJournalError) {
-          refuseUnreadableKeyJournal(stackName, error, stateData?.state, 'cdkd rollback');
-        }
+        refuseKeyJournalParseFailure(stackName, error, stateData?.state, 'cdkd rollback');
         throw error;
       });
     let journal = await loadJournal();
