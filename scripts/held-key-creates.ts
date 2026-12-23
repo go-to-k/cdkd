@@ -325,7 +325,7 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
   'AWS::LakeFormation::DataLakeSettings': holder(
     'upserts-other-id',
     'PutDataLakeSettings merges into the one settings object of the Region (#8998)',
-    'lakeformation-data-lake-settings-provider.ts'
+    'lakeformation-data-lake-settings/ownership.ts'
   ),
   'AWS::SQS::QueuePolicy': holder(
     'upserts-other-id',

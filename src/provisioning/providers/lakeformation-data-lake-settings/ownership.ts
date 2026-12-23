@@ -17,6 +17,7 @@ import {
   type AddedSettings,
   type BooleanKey,
   type ListKey,
+  type Plan,
 } from './settings-merge.js';
 
 export function catalogOf(physicalId: string): string {
@@ -77,25 +78,36 @@ export function parametersOf(
   return typeof parameters === 'object' ? parameters : {};
 }
 
-/** The booleans and Parameters a write set, at the values they had before it. */
+/** The booleans and `Parameters.<name>` cdkd's own writes changed, with the value they wrote. */
+export type WrittenScalars = ReadonlyMap<string, unknown>;
+
+const PARAMETER = 'Parameters.';
+
+function scalarIn(settings: DataLakeSettings, name: string): unknown {
+  return name.startsWith(PARAMETER)
+    ? settings.Parameters?.[name.slice(PARAMETER.length)]
+    : (settings[name as BooleanKey] ?? false);
+}
+
+export function recordScalars(into: Map<string, unknown>, { next, scalars }: Plan): void {
+  for (const name of scalars) into.set(name, scalarIn(next, name));
+}
+
+/** What `written` replaced, where the settings still hold the value it wrote. */
 export function priorScalars(
   first: DataLakeSettings,
   live: DataLakeSettings,
-  declared: Readonly<Record<string, unknown>>
+  written: WrittenScalars
 ): Record<string, unknown> {
   const prior: Record<string, unknown> = {};
-  for (const key of BOOLEAN_KEYS) {
-    const want = declaredBoolean(declared, key);
-    const before = first[key] ?? false;
-    if (want !== undefined && want !== before && (live[key] ?? false) === want) prior[key] = before;
+  const parameters: Record<string, unknown> = {};
+  for (const [name, value] of written) {
+    const before = scalarIn(first, name);
+    if (before === undefined || before === value || scalarIn(live, name) !== value) continue;
+    if (name.startsWith(PARAMETER)) parameters[name.slice(PARAMETER.length)] = before;
+    else prior[name] = before;
   }
-  const parameters = Object.entries(parametersOf(declared)).flatMap(([name, value]) => {
-    const before = first.Parameters?.[name];
-    return before !== undefined && before !== value && live.Parameters?.[name] === value
-      ? [[name, before] as const]
-      : [];
-  });
-  if (parameters.length > 0) prior['Parameters'] = Object.fromEntries(parameters);
+  if (Object.keys(parameters).length > 0) prior['Parameters'] = parameters;
   return prior;
 }
 
@@ -147,12 +159,9 @@ export function handOver(shares: readonly HolderShare[], logicalId: string): voi
 }
 
 /** What a write changed, by name; `true` for a boolean cdkd had turned on before it. */
-export function changedBy(
-  names: ReadonlySet<string>,
-  owned: AddedSettings
-): Record<string, boolean> {
+export function changedBy(written: WrittenScalars, owned: AddedSettings): Record<string, boolean> {
   return Object.fromEntries(
-    [...names].map((name) => [name, owned.Booleans?.includes(name) === true])
+    [...written.keys()].map((name) => [name, owned.Booleans?.includes(name) === true])
   );
 }
 
@@ -187,6 +196,26 @@ export function scalarsToRestore(
   );
   if (parameters.length > 0) out['Parameters'] = Object.fromEntries(parameters);
   return out;
+}
+
+export function stillRestorable(
+  names: Readonly<Record<string, boolean>>,
+  wanted: Readonly<Record<string, unknown>>,
+  sent: WrittenScalars
+): Record<string, boolean> {
+  const parameters = parametersOf(wanted);
+  return Object.fromEntries(
+    Object.entries(names).filter(
+      ([name]) =>
+        sent.has(name) ||
+        Object.hasOwn(wanted, name) ||
+        (name.startsWith(PARAMETER) && Object.hasOwn(parameters, name.slice(PARAMETER.length)))
+    )
+  );
+}
+
+export function allShares(shares: readonly HolderShare[]): AddedSettings {
+  return shares.map(({ share }) => share).reduce(unionAdded, {});
 }
 
 /** Without the booleans that `properties` declares as `value`. */

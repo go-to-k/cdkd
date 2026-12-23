@@ -1206,7 +1206,7 @@
       "type": "AWS::LakeFormation::DataLakeSettings",
       "verdict": "upserts-other-id",
       "create": "PutDataLakeSettings merges into the one settings object of the Region (#8998)",
-      "guard": "delete asks the surviving records (src/provisioning/providers/lakeformation-data-lake-settings-provider.ts)",
+      "guard": "delete asks the surviving records (src/provisioning/providers/lakeformation-data-lake-settings/ownership.ts)",
       "outside": "cfn-adopts: two stacks that name one administrator both create, and either delete removes it (measured, #8998)",
       "sends": [
         "PutDataLakeSettingsCommand"

@@ -789,6 +789,75 @@ describe('who owns an entry over several writes', () => {
     expect(live['Parameters']).toMatchObject({ SET_CONTEXT: 'OTHER' });
   });
 
+  it('a retried rollback leaves off what somebody turned on and off again', async () => {
+    const one = await created({ [FULL]: true, Admins: who('a') });
+    const two = await updated(one, { [FULL]: false, Admins: who('a', 'b') });
+    setFull(true);
+    conflictWith(() => setFull(false));
+    await rolledBack(two, one);
+    expect(live[FULL]).toBe(false);
+  });
+
+  it('a rollback that fails undoes only the scalars it wrote', async () => {
+    const one = await created({ Admins: who('a'), Parameters: { SET_CONTEXT: 'FALSE' } });
+    const two = await updated(one, { Admins: who('a', 'b'), Parameters: { SET_CONTEXT: 'TRUE' } });
+    conflictWith(() => {
+      live = { ...live, Parameters: { ...(live['Parameters'] as object), SET_CONTEXT: 'FALSE' } };
+    });
+    puts = [];
+    denyReadAfterPut();
+    await expect(rolledBack(two, one)).rejects.toThrow(/AccessDenied/);
+    expect(live['Parameters']).toMatchObject({ SET_CONTEXT: 'FALSE' });
+  });
+
+  it('a rollback leaves the filtering on that a sibling declares', async () => {
+    const accounts = [{ DataLakePrincipalIdentifier: '123456789012' }];
+    const one = await created({ AllowExternalDataFiltering: false });
+    const two = await updated(one, {
+      AllowExternalDataFiltering: true,
+      ExternalDataFilteringAllowList: accounts,
+    });
+    const records = { S: two, New: await created({ AllowExternalDataFiltering: true }, 'New') };
+    await withStackRecords(
+      deployStackRecordsView(records, records, new Set(), () => false, undefined, () => true),
+      () => updated(two, one.properties, { replayingState: true })
+    );
+    expect(live['AllowExternalDataFiltering']).toBe(true);
+  });
+
+  it('reverting a failed update takes back nothing an older deploy added', async () => {
+    const one = await created({ Admins: who('a', 'x') });
+    await provider().update('S', one.physicalId, TYPE, { Admins: who('a') }, { Admins: who('b') }, {
+      recordedAttributes: one.attributes,
+      replayingState: true,
+      previousIsAttempted: true,
+    } as never);
+    expect(admins()).toEqual(['human', 'a', 'x']);
+  });
+
+  it('a retried delete hands over nothing somebody added during the conflict', async () => {
+    const x = await created({ Admins: who('a', 'b') }, 'X');
+    const records = { X: x, New: await created({ Admins: who('a') }, 'New') };
+    console_.remove('a');
+    conflictWith(() => console_.add('a'));
+    await withStackRecords(
+      deployStackRecordsView(records, records, new Set(['X']), () => false, undefined, () => true),
+      () => destroyed(x, 'X')
+    );
+    await destroyed(records.New, 'New');
+    expect(admins()).toEqual(['human', 'a']);
+  });
+
+  it('a retried delete stops at a deleted role somebody added during the conflict', async () => {
+    const one = await created({ Admins: who('a', 'b') });
+    console_.remove('a');
+    conflictWith(() => {
+      console_.add('a');
+      missing.add(role('a'));
+    });
+    await expect(destroyed(one)).rejects.toThrow(/did not add that entry/);
+  });
+
   it('a retried delete keeps an entry somebody added during the conflict', async () => {
     const one = await created({ Admins: who('a', 'b') });
     console_.remove('a');
