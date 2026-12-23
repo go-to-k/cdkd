@@ -30,18 +30,71 @@ export async function withDeclaredReplicationKey(
   if (declaredRegion !== undefined && declaredRegion !== region) return aws;
   if (sameKmsKey(declared, live)) return { ...aws, [KEY]: declared };
   if (!kmsKeyText(declared).startsWith('alias/') || driftLookupsBarred()) return aws;
+  return (await aliasNamesKey.call(
+    this,
+    declared,
+    live,
+    region,
+    `a DB instance's automated backup replication in ${region}`,
+    KEY
+  ))
+    ? { ...aws, [KEY]: declared }
+    : aws;
+}
+
+async function aliasNamesKey(
+  this: RDSProvider,
+  alias: string,
+  live: string,
+  region: string,
+  owner: string,
+  property: string
+): Promise<boolean> {
   const client = new KMSClient({ ...ambientClientDefaults(), region });
   try {
-    const { KeyMetadata: meta } = await client.send(new DescribeKeyCommand({ KeyId: declared }));
-    return meta?.Arn !== undefined && sameKmsKey(meta.Arn, live)
-      ? { ...aws, [KEY]: declared }
-      : aws;
+    const { KeyMetadata: meta } = await client.send(new DescribeKeyCommand({ KeyId: alias }));
+    return meta?.Arn !== undefined && sameKmsKey(meta.Arn, live);
   } catch (error) {
     this.logger.warn(
-      safeMsg`Could not resolve the declared KMS alias ${declared} of a DB instance's automated backup replication in ${region} (kms:DescribeKey: ${describeAwsFailure(error).summary}), so cdkd drift cannot match it to the live key and reports ${KEY} as drifted.`
+      safeMsg`Could not resolve the declared KMS alias ${alias} of ${owner} (kms:DescribeKey: ${describeAwsFailure(error).summary}), so cdkd drift cannot match it to the live key and reports ${property} as drifted.`
     );
-    return aws;
+    return false;
   } finally {
     client.destroy();
   }
+}
+
+/** RDS reports the key ARN of a managed master secret; a template may use a bare id or alias. */
+export async function withDeclaredMasterSecretKey(
+  this: RDSProvider,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const secret = asRecord(aws['MasterUserSecret']);
+  const declared = asRecord(baseline['MasterUserSecret'])?.['KmsKeyId'];
+  const live = secret?.['KmsKeyId'];
+  if (typeof declared !== 'string' || typeof live !== 'string' || declared === live) return aws;
+  const region = kmsKeyArnRegion(live);
+  if (region === undefined) return aws;
+  const declaredRegion = kmsKeyArnRegion(declared);
+  if (declaredRegion !== undefined && declaredRegion !== region) return aws;
+  const same =
+    sameKmsKey(declared, live) ||
+    (kmsKeyText(declared).startsWith('alias/') &&
+      !driftLookupsBarred() &&
+      (await aliasNamesKey.call(
+        this,
+        declared,
+        live,
+        region,
+        'a managed master user secret',
+        'MasterUserSecret.KmsKeyId'
+      )));
+  return same ? { ...aws, MasterUserSecret: { ...secret, KmsKeyId: declared } } : aws;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 }

@@ -387,7 +387,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
           outcome.resourceType,
           desiredProperties,
           outcome.awsProperties,
-          stateResource.properties ?? {}
+          stateResource.properties ?? {},
+          stateResource
         )
       ).baseline;
       pairRewritten = pairRewrittenKeys(

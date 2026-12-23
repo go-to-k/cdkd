@@ -16,6 +16,7 @@ import {
   type ScalarNode,
 } from './drift-scalar-text.js';
 import type { ScalarTypeTree } from '../provisioning/schema-scalar-coerce.js';
+import { parseJsonDocument } from './drift-json-document.js';
 import { alignAwsSpellings, withoutFilledOnRead } from './drift-aws-spellings.js';
 import { alignRespelledDocuments } from './drift-respelled-documents.js';
 import { canonicalPolicyDocument, isPolicyDocument } from './drift-unordered-policy-normalize.js';
@@ -304,26 +305,11 @@ function deepEqual(
   return true;
 }
 
-/**
- * A document with a 16+ digit run or a 3-digit exponent keeps the exact string comparison:
- * JSON.parse rounding would make different values equal.
- */
 function jsonDocumentStringsEqual(a: string, b: string): boolean {
   const aDoc = parseJsonDocument(a);
   if (aDoc === undefined) return false;
   const bDoc = parseJsonDocument(b);
   return bDoc !== undefined && deepEqual(aDoc, bDoc);
-}
-
-function parseJsonDocument(text: string): unknown {
-  const first = text.trimStart()[0];
-  if (first !== '{' && first !== '[') return undefined;
-  if (/\d{16}|\d[eE][+-]?\d{3}/.test(text)) return undefined;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return undefined;
-  }
 }
 
 /**

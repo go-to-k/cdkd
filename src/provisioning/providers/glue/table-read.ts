@@ -1,3 +1,4 @@
+import type { RecordedProvenanceFields } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
   GetTableCommand,
@@ -40,7 +41,11 @@ import { resolveTableIdentity } from './names.js';
 import { glueDatabaseTableReadbackKeys } from './readback-keys.js';
 import { withoutEmptyNestedName } from '../../resource-name.js';
 import { declaredName } from './declared-name.js';
-import { canonicalizeViewDefinitionForDrift, viewDefinitionAsCfn } from './view-definition.js';
+import {
+  canonicalizeViewDefinitionForDrift,
+  viewDefinitionAsCfn,
+  withUnreadViewText,
+} from './view-definition.js';
 
 /**
  * UpdateTable replaces TableInput: read errors other than not-found are fatal, and VersionId is
@@ -412,6 +417,18 @@ export const tableReadMethods = {
     const named = withoutEmptyNestedName(resourceType, properties);
     return resourceType === 'AWS::Glue::Table' ? canonicalizeViewDefinitionForDrift(named) : named;
   },
+  canonicalizeDriftPair: (
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>,
+    properties?: Record<string, unknown>,
+    provenance?: RecordedProvenanceFields
+  ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> =>
+    Promise.resolve(
+      resourceType === 'AWS::Glue::Table'
+        ? withUnreadViewText(baseline, aws, properties, provenance)
+        : { baseline, aws }
+    ),
   getDriftLateReadPaths: (resourceType: string): readonly string[] =>
     resourceType === 'AWS::Glue::Table' ? TABLE_LATE_READ_PATHS : [],
   readLiveTableState,

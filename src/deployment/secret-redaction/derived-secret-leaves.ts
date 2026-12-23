@@ -239,13 +239,49 @@ function isPlainRecord(value: object): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+const CROSS_STACK_INTRINSICS: ReadonlySet<string> = new Set([
+  'Fn::ImportValue',
+  'Fn::GetStackOutput',
+]);
+
+function readsAnotherStack(node: unknown): boolean {
+  if (node === null || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some(readsAnotherStack);
+  const key = intrinsicKeyOf(node);
+  if (key !== undefined && CROSS_STACK_INTRINSICS.has(key)) return true;
+  return Object.values(node).some(readsAnotherStack);
+}
+
+/** An imported secret has no expression to store, so its position holds only the mask. */
+function importedSecretCoordinates(
+  node: object,
+  value: unknown,
+  secrets: RecordedSecretValues,
+  path: (string | number)[]
+): (string | number)[][] {
+  const masked = [...secrets].flatMap(([text, to]) => (to === SECRET_MASK ? [text] : []));
+  if (masked.length === 0 || !readsAnotherStack(node)) return [];
+  const out: (string | number)[][] = [];
+  const walk = (at: unknown, here: (string | number)[]): void => {
+    if (typeof at === 'string') {
+      if (masked.some((plaintext) => at.includes(plaintext))) out.push(here);
+    } else if (Array.isArray(at)) {
+      at.forEach((item, i) => walk(item, [...here, i]));
+    } else if (at !== null && typeof at === 'object') {
+      for (const [key, child] of Object.entries(at)) walk(child, [...here, key]);
+    }
+  };
+  walk(value, path);
+  return out;
+}
+
 export function derivedSecretCoordinatesOf(
   template: unknown,
   resolved: unknown,
   secrets: RecordedSecretValues
 ): (string | number)[][] {
   const out: (string | number)[][] = [];
-  if (!hasSecretStamps(secrets)) return out;
+  if (secrets.size === 0 && !hasSecretStamps(secrets)) return out;
   const walk = (node: unknown, bag: unknown, path: (string | number)[]): void => {
     if (node === null || typeof node !== 'object' || bag === undefined) return;
     if (Array.isArray(node)) {
@@ -253,11 +289,14 @@ export function derivedSecretCoordinatesOf(
         node.forEach((element, i) => walk(element, bag[i], [...path, i]));
       } else if (node.some((element) => derivesTransformedSecret(element, secrets))) {
         out.push(path);
+      } else {
+        out.push(...importedSecretCoordinates(node, bag, secrets, path));
       }
       return;
     }
     if (intrinsicKeyOf(node) !== undefined) {
       if (derivesTransformedSecret(node, secrets)) out.push(path);
+      else out.push(...importedSecretCoordinates(node, bag, secrets, path));
       return;
     }
     if (bag === null || typeof bag !== 'object' || Array.isArray(bag)) return;

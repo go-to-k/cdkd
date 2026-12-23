@@ -227,6 +227,16 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
   ]),
   ...rows('AWS::DocDB::DBCluster', [
     [
+      'MasterUserPassword',
+      {
+        kind: 'SECRET_NOT_READ',
+        read: 'DescribeDBClusters',
+        evidence: ev(8997, 'no Describe member returns the current password'),
+        hits: ['DescribeDBInstancesCommand: PendingModifiedValues.MasterUserPassword'],
+        hitsAre: 'a pending modification, not the current password',
+      },
+    ],
+    [
       'GlobalClusterIdentifier',
       forValue(
         { ...POINT_IN_TIME_RESTORE_DROPPED, SnapshotIdentifier: undefined },

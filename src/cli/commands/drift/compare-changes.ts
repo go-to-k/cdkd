@@ -32,6 +32,7 @@ import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-
 import { withoutServiceAddedEntries } from '../../../provisioning/cc-service-added-entries.js';
 import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
 import { isCapturedEmpty, unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
+import { neverReadKeysMissingFrom } from '../../../provisioning/never-read-properties.js';
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
 import { withoutClearedNestedMembers } from './revert-nested-unset.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
@@ -190,7 +191,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
         resource.resourceType,
         canonicalized.baseline,
         canonicalized.aws,
-        resource.properties ?? {}
+        resource.properties ?? {},
+        resource
       )
     : canonicalized;
   const spelled = provider.spellUnsetAsBaseline
@@ -290,7 +292,11 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     readOnlyPathsLookup ? await readOnlyPathsLookup : undefined,
     resource.properties
   );
+  const neverReadPaths = useObserved
+    ? []
+    : neverReadKeysMissingFrom(resource.resourceType, paired.aws);
   const extraIgnorePaths = [
+    ...neverReadPaths,
     ...observedIgnorePaths.filter((key) => !unsetKeys.includes(key) && !pairRewritten.has(key)),
     ...ownedIgnorePaths,
     ...preFixIgnorePaths,

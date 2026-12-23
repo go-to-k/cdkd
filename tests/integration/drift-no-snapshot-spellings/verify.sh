@@ -35,7 +35,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK_DIR=""
 
 # Each is changed out of band in Phase 3, and nothing else may drift there.
-CHANGED="BackupPlan Bucket Build EventDestination KeyAlias PatchBaseline ResourceServer TargetGroup User"
+CHANGED="Addresses BackupPlan Bucket Build EventDestination Job KeyAlias Parameters PatchBaseline ResourceServer TargetGroup User"
 
 run_drift() { # usage: run_drift <json file>
   local rc
@@ -61,7 +61,7 @@ assert_clean() { # usage: assert_clean "<phase>" <json file>
     exit 1
   fi
   compared="$(jq '[.[] | .clean[]?] | length' "$2")"
-  if [ "${compared}" -lt 40 ]; then
+  if [ "${compared}" -lt 74 ]; then
     echo "FAIL: $1: only ${compared} resources were compared" >&2
     exit 1
   fi
@@ -116,7 +116,7 @@ fi
 echo "==> Phase 2: drift on an untouched stack reports nothing"
 assert_clean "Phase 2" "${WORK_DIR}/drift2.json"
 
-echo "==> Phase 3: change nine resources out of band; drift names exactly those"
+echo "==> Phase 3: change twelve resources out of band; drift names exactly those"
 BUCKET="$(physical_id Bucket)"
 KEY_ARN="$(jq -er '.resources.Bucket.properties.BucketEncryption.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.KMSMasterKeyID' "${WORK_DIR}/state.json")"
 aws s3api put-bucket-encryption --region "${REGION}" --bucket "${BUCKET}" \
@@ -155,6 +155,19 @@ jq '(.Rules[] | select(.RuleName == "defaults") | .StartWindowMinutes) = 600 | d
 aws backup update-backup-plan --region "${REGION}" --backup-plan-id "${PLAN_ID}" \
   --backup-plan "file://${WORK_DIR}/plan-new.json" >/dev/null
 
+PARAMETERS="$(physical_id Parameters)"
+aws rds modify-db-parameter-group --region "${REGION}" --db-parameter-group-name "${PARAMETERS}" \
+  --parameters ParameterName=rds.force_ssl,ParameterValue=0,ApplyMethod=immediate >/dev/null
+IP_SET="$(physical_id Addresses)" # Name|Id|Scope
+IFS='|' read -r IP_SET_NAME IP_SET_ID _ <<<"${IP_SET}"
+IP_SET_LOCK="$(aws wafv2 get-ip-set --region "${REGION}" --scope REGIONAL --name "${IP_SET_NAME}" \
+  --id "${IP_SET_ID}" --query LockToken --output text)"
+aws wafv2 update-ip-set --region "${REGION}" --scope REGIONAL --name "${IP_SET_NAME}" --id "${IP_SET_ID}" \
+  --lock-token "${IP_SET_LOCK}" --addresses 192.0.2.0/24 198.51.100.0/24 203.0.113.0/24 10.0.0.0/8 >/dev/null
+ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+JOB_ARN="arn:aws:glue:${REGION}:${ACCOUNT_ID}:job/$(physical_id Job)"
+aws glue tag-resource --region "${REGION}" --resource-arn "${JOB_ARN}" --tags-to-add team=changed
+
 RC="$(run_drift "${WORK_DIR}/drift3.json")"
 DRIFTED="$(jq -r '[.[] | .drifted[]? | .logicalId] | sort | join(" ")' "${WORK_DIR}/drift3.json")"
 if [ "${RC}" != "1" ] || [ "${DRIFTED}" != "${CHANGED}" ]; then
@@ -162,9 +175,9 @@ if [ "${RC}" != "1" ] || [ "${DRIFTED}" != "${CHANGED}" ]; then
   cat "${WORK_DIR}/drift3.json.err" >&2
   exit 1
 fi
-echo "    drift exit 1, exactly the nine changed resources"
+echo "    drift exit 1, exactly the twelve changed resources"
 
-echo "==> Phase 4: --revert puts all nine back"
+echo "==> Phase 4: --revert puts all twelve back"
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 WINDOW="$(aws backup get-backup-plan --region "${REGION}" --backup-plan-id "${PLAN_ID}" \
   --query "BackupPlan.Rules[?RuleName=='defaults'].StartWindowMinutes | [0]" --output text)"
@@ -172,6 +185,15 @@ DELAY="$(aws elbv2 describe-target-group-attributes --region "${REGION}" \
   --target-group-arn "$(physical_id TargetGroup)" \
   --query "Attributes[?Key=='deregistration_delay.timeout_seconds'].Value | [0]" --output text)"
 aws iam get-login-profile --user-name "${USER_NAME}" >/dev/null
+FORCE_SSL="$(aws rds describe-db-parameters --region "${REGION}" --db-parameter-group-name "${PARAMETERS}" \
+  --output json | jq -r '.Parameters[] | select(.ParameterName == "rds.force_ssl") | .ParameterValue')"
+TEAM="$(aws glue get-tags --region "${REGION}" --resource-arn "${JOB_ARN}" --query Tags.team --output text)"
+ADDRESSES="$(aws wafv2 get-ip-set --region "${REGION}" --scope REGIONAL --name "${IP_SET_NAME}" \
+  --id "${IP_SET_ID}" --query 'length(IPSet.Addresses)' --output text)"
+if [ "${FORCE_SSL}" != "1" ] || [ "${TEAM}" != "a" ] || [ "${ADDRESSES}" != "3" ]; then
+  echo "FAIL: Phase 4: AWS holds rds.force_ssl '${FORCE_SSL}' (want 1), tag team '${TEAM}' (want a) and ${ADDRESSES} addresses (want 3)" >&2
+  exit 1
+fi
 if [ "${WINDOW}" != "480" ] || [ "${DELAY}" != "5" ]; then
   echo "FAIL: Phase 4: AWS holds start window '${WINDOW}' (want 480) and delay '${DELAY}' (want 5)" >&2
   exit 1
@@ -181,11 +203,22 @@ assert_clean "Phase 4" "${WORK_DIR}/drift4.json"
 echo "==> Phase 5: an ordinary deploy records snapshots that hold no false drift"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 SNAPSHOTS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq '[.resources[] | select(has("observedProperties"))] | length')"
-if [ "${SNAPSHOTS}" -lt 40 ]; then
+if [ "${SNAPSHOTS}" -lt 74 ]; then
   echo "FAIL: Phase 5 premise: only ${SNAPSHOTS} records hold a snapshot" >&2
   exit 1
 fi
 assert_clean "Phase 5" "${WORK_DIR}/drift5.json"
+
+# The same rows must not hide a change from a snapshot.
+aws glue tag-resource --region "${REGION}" --resource-arn "${JOB_ARN}" --tags-to-add team=changed
+SNAPSHOT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json > "${WORK_DIR}/drift5b.json" || SNAPSHOT_RC=$?
+SNAPSHOT_DRIFT="$(jq -r '[.[].drifted[] | .logicalId as $id | .changes[] | "\($id).\(.path)"] | join(" ")' "${WORK_DIR}/drift5b.json")"
+if [ "${SNAPSHOT_RC}" != "1" ] || [ "${SNAPSHOT_DRIFT}" != "Job.Tags" ]; then
+  echo "FAIL: Phase 5: drift exited ${SNAPSHOT_RC} naming [${SNAPSHOT_DRIFT}] (want 1 and [Job.Tags]) against a snapshot" >&2
+  exit 1
+fi
+echo "    a tag changed outside cdkd is reported against a snapshot"
 
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -193,6 +226,8 @@ assert_gone "load balancer still exists after destroy" aws elbv2 describe-load-b
 assert_gone "bucket ${BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${BUCKET}"
 assert_gone "configuration set still exists after destroy" aws sesv2 get-configuration-set --region "${REGION}" --configuration-set-name "${STACK}"
 assert_gone "user pool ${POOL_ID} still exists after destroy" aws cognito-idp describe-user-pool --region "${REGION}" --user-pool-id "${POOL_ID}"
+assert_gone "parameter group ${PARAMETERS} still exists after destroy" aws rds describe-db-parameter-groups --region "${REGION}" --db-parameter-group-name "${PARAMETERS}"
+assert_gone "IP set ${IP_SET_NAME} still exists after destroy" aws wafv2 get-ip-set --region "${REGION}" --scope REGIONAL --name "${IP_SET_NAME}" --id "${IP_SET_ID}"
 assert_gone "patch baseline ${BASELINE_ID} still exists after destroy" aws ssm get-patch-baseline --region "${REGION}" --baseline-id "${BASELINE_ID}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    resources and state gone"
@@ -201,4 +236,4 @@ trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "drift-no-snapshot-spellings state teardown"
-echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, nine real changes are named and reverted (issues #8993, #8994), all 6 phases passed"
+echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, twelve real changes are named and reverted (issues #8993, #8994, #8997), all 6 phases passed"
