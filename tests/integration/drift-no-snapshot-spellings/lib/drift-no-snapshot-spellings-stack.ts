@@ -1,8 +1,10 @@
 import * as cdk from 'aws-cdk-lib';
+import * as appsync from 'aws-cdk-lib/aws-appsync';
 import * as backup from 'aws-cdk-lib/aws-backup';
 import * as batch from 'aws-cdk-lib/aws-batch';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as codebuild from 'aws-cdk-lib/aws-codebuild';
+import * as codecommit from 'aws-cdk-lib/aws-codecommit';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
@@ -26,6 +28,7 @@ import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import type { Construct } from 'constructs';
 
 const NAME = 'CdkdDriftNoSnapshotSpellings';
+const ZONE = 'cdkd-drift-no-snapshot.example.internal';
 
 /** Every value here is one AWS returns in another spelling, order or with members filled in. */
 export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
@@ -84,6 +87,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     this.addCognito();
     this.addPolicies();
     this.addData(role, bucket);
+    this.addApi();
   }
 
   private addCompute(role: iam.Role): void {
@@ -171,10 +175,19 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       targetGroupAttributes: [{ key: 'deregistration_delay.timeout_seconds', value: '5' }],
     });
 
-    new route53.CfnHostedZone(this, 'Zone', {
-      name: 'cdkd-drift-no-snapshot.example.internal',
+    const zone = new route53.CfnHostedZone(this, 'Zone', {
+      name: ZONE,
       vpcs: [{ vpcId: vpc.vpcId, vpcRegion: this.region }],
     });
+    new route53.CfnRecordSetGroup(this, 'Records', {
+      hostedZoneId: zone.ref,
+      comment: 'c',
+      recordSets: [
+        { name: `a.${ZONE}`, type: 'A', ttl: '60', resourceRecords: ['192.0.2.1'] },
+        { name: `t.${ZONE}.`, type: 'TXT', ttl: '60', resourceRecords: ['"v"'] },
+      ],
+    });
+    this.addNetwork(vpc, group);
     new elasticache.CfnSubnetGroup(this, 'CacheSubnets', {
       cacheSubnetGroupName: `${NAME}-Cache`,
       description: 'd',
@@ -191,6 +204,86 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
         securityGroupIds: [group.securityGroupId],
       },
     });
+  }
+
+  private addNetwork(vpc: ec2.Vpc, group: ec2.SecurityGroup): void {
+    const subnetId = vpc.publicSubnets[0]!.subnetId;
+    const acl = new ec2.CfnNetworkAcl(this, 'Acl', { vpcId: vpc.vpcId });
+    for (const egress of [false, true]) {
+      new ec2.CfnNetworkAclEntry(this, egress ? 'AclOut' : 'AclIn', {
+        networkAclId: acl.ref,
+        ruleNumber: 100,
+        protocol: egress ? -1 : 6,
+        ruleAction: 'allow',
+        egress,
+        cidrBlock: '0.0.0.0/0',
+        ...(egress ? {} : { portRange: { from: 1024, to: 65535 } }),
+      });
+    }
+    new ec2.CfnSubnetNetworkAclAssociation(this, 'AclSubnet', { networkAclId: acl.ref, subnetId });
+    new ec2.CfnNetworkInterface(this, 'Interface', {
+      subnetId,
+      groupSet: [group.securityGroupId],
+      secondaryPrivateIpAddressCount: 1,
+    });
+    new ec2.CfnSubnetCidrReservation(this, 'Reservation', {
+      subnetId,
+      cidr: '10.0.64.0/28',
+      reservationType: 'prefix',
+    });
+    new ec2.CfnInstanceEventWindow(this, 'Window', {
+      name: NAME,
+      timeRanges: [{ startWeekDay: 'sunday', startHour: 2, endWeekDay: 'sunday', endHour: 6 }],
+    });
+    const closed = new ec2.CfnSecurityGroup(this, 'EgressGroup', {
+      groupDescription: 'd',
+      vpcId: vpc.vpcId,
+    });
+    new ec2.CfnSecurityGroupEgress(this, 'Egress', {
+      groupId: closed.attrGroupId,
+      ipProtocol: 'tcp',
+      fromPort: 443,
+      toPort: 443,
+      cidrIp: '192.0.2.0/24',
+    });
+    const flowLogs = new s3.CfnBucket(this, 'FlowLogs');
+    new ec2.CfnFlowLog(this, 'FlowLog', {
+      resourceId: vpc.vpcId,
+      resourceType: 'VPC',
+      trafficType: 'ALL',
+      logDestinationType: 's3',
+      logDestination: flowLogs.attrArn,
+    });
+  }
+
+  private addApi(): void {
+    const api = new appsync.CfnGraphQLApi(this, 'Api', { name: NAME, authenticationType: 'API_KEY' });
+    const schema = new appsync.CfnGraphQLSchema(this, 'ApiSchema', {
+      apiId: api.attrApiId,
+      definition: 'type Query { a: String }',
+    });
+    const source = new appsync.CfnDataSource(this, 'ApiSource', {
+      apiId: api.attrApiId,
+      name: 'none',
+      type: 'NONE',
+    });
+    const resolver = new appsync.CfnResolver(this, 'ApiResolver', {
+      apiId: api.attrApiId,
+      typeName: 'Query',
+      fieldName: 'a',
+      dataSourceName: source.attrName,
+      requestMappingTemplate: '{"version": "2018-05-29", "payload": "a"}',
+      responseMappingTemplate: '$util.toJson($context.result)',
+    });
+    resolver.addDependency(schema);
+    const group = new logs.CfnLogGroup(this, 'Logs', { retentionInDays: 1 });
+    new logs.CfnMetricFilter(this, 'Filter', {
+      logGroupName: group.ref,
+      filterPattern: 'ERROR',
+      metricTransformations: [{ metricName: 'm', metricNamespace: NAME, metricValue: '1' }],
+    });
+    new scheduler.CfnScheduleGroup(this, 'ScheduleGroup', { name: NAME });
+    new codecommit.CfnRepository(this, 'Repository', { repositoryName: NAME });
   }
 
   private addData(role: iam.Role, bucket: s3.CfnBucket): void {

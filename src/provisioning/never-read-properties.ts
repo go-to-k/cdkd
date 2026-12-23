@@ -5,6 +5,7 @@
  */
 export const NEVER_READ_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
   'AWS::AutoScaling::AutoScalingGroup': ['SkipZonalShiftValidation'],
+  'AWS::CloudFormation::WaitCondition': ['Count', 'Handle', 'Timeout'],
   'AWS::Connect::Instance': ['DirectoryId'],
   'AWS::EFS::FileSystem': ['BypassPolicyLockoutSafetyCheck'],
   'AWS::Events::EventBus': ['EventSourceName'],
