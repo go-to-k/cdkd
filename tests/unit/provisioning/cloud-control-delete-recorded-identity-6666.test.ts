@@ -11,9 +11,14 @@ import { join } from 'node:path';
 const mockCloudControlSend = vi.hoisted(() => vi.fn());
 const mockCloudControlConfigRegion = vi.hoisted(() => vi.fn());
 const mockRdsDelete = vi.hoisted(() => vi.fn());
+const mockGlobalTableDelete = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../src/provisioning/providers/rds-provider.js', () => ({
   RDSProvider: vi.fn(() => ({ delete: mockRdsDelete })),
+}));
+
+vi.mock('../../../src/provisioning/providers/dynamodb-globaltable-provider.js', () => ({
+  DynamoDBGlobalTableProvider: vi.fn(() => ({ delete: mockGlobalTableDelete })),
 }));
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
@@ -52,7 +57,7 @@ import {
   RECORDED_IDENTITY_REREAD_DELAY_MS,
   RecordedIdentityError,
 } from '../../../src/provisioning/recorded-identity.js';
-import { SURVIVOR_IDENTITY_ATTRIBUTES } from '../../../src/deployment/recorded-identity-attributes.js';
+import { DELETE_IDENTITY_ATTRIBUTES } from '../../../src/deployment/recorded-identity-attributes.js';
 
 const REGION = 'us-east-1';
 const ROLE = 'AWS::IAM::Role';
@@ -275,6 +280,71 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
     expect(mockRdsDelete).not.toHaveBeenCalled();
   });
 
+  it('a global table goes to the SDK provider with --remove-protection, which compares the id', async () => {
+    mockGlobalTableDelete.mockReset().mockResolvedValue(undefined);
+    wire({ TableName: 'orders', TableId: 'id-of-another' });
+    const recordedAttributes = { TableId: 'id-recorded' };
+    await del('AWS::DynamoDB::GlobalTable', 'orders', { removeProtection: true, recordedAttributes });
+    expect(mockGlobalTableDelete).toHaveBeenCalledTimes(1);
+    expect(mockGlobalTableDelete.mock.calls[0]![4]).toMatchObject({ recordedAttributes });
+    expect(sent()).toEqual([]);
+  });
+
+  it.each([
+    ['AWS::Neptune::DBCluster', 'ClusterResourceId', { GlobalClusterIdentifier: 'g' }, 'Delete'],
+    ['AWS::DocDB::DBCluster', 'ClusterResourceId', { GlobalClusterIdentifier: { x: 1 } }, 'Delete'],
+    ['AWS::RDS::DBCluster', 'DBClusterResourceId', { GlobalClusterIdentifier: { x: 1 } }, 'Delete'],
+    ['AWS::RDS::DBInstance', 'DbiResourceId', {}, 'Snapshot'],
+  ] as const)(
+    '%s with --remove-protection that no SDK provider takes is compared by Cloud Control',
+    async (type, key, properties, deletionPolicy) => {
+      mockRdsDelete.mockReset().mockResolvedValue(undefined);
+      wire({ [key]: 'other' });
+      let done = false;
+      const outcome = provider
+        .delete('MyRes', 'my-db', type, properties, {
+          expectedRegion: REGION,
+          removeProtection: true,
+          recordedAttributes: { [key]: 'mine' },
+          deletionPolicy,
+        })
+        .catch((e: unknown) => e)
+        .finally(() => {
+          done = true;
+        });
+      while (!done) await vi.advanceTimersByTimeAsync(1000);
+      expect(await outcome).toBeInstanceOf(RecordedIdentityError);
+      expect(sent()).toEqual(['GetResourceCommand', 'GetResourceCommand']);
+      expect(mockRdsDelete).not.toHaveBeenCalled();
+    }
+  );
+
+  it('an RDS instance goes to the SDK provider with --remove-protection, which compares the id', async () => {
+    mockRdsDelete.mockReset().mockResolvedValue(undefined);
+    const recordedAttributes = { DbiResourceId: 'db-RECORDED' };
+    await del('AWS::RDS::DBInstance', 'my-db', {
+      removeProtection: true,
+      recordedAttributes,
+      deletionPolicy: 'Delete',
+    });
+    expect(mockRdsDelete).toHaveBeenCalledTimes(1);
+    expect(sent()).not.toContain('DeleteResourceCommand');
+  });
+
+  it(
+    'a global table with another holder is refused before the hand-off to the SDK provider',
+    async () => {
+      mockGlobalTableDelete.mockReset().mockResolvedValue(undefined);
+      wire({ TableName: 'orders', TableId: 'id-of-another' });
+      const outcome = await del('AWS::DynamoDB::GlobalTable', 'orders', {
+        recordedAttributes: { TableId: 'id-recorded' },
+      });
+      expect(outcome).toBeInstanceOf(RecordedIdentityError);
+      expect(sent()).toEqual(['GetResourceCommand', 'GetResourceCommand']);
+      expect(mockGlobalTableDelete).not.toHaveBeenCalled();
+    }
+  );
+
   it('a failed read whose text holds a not-found phrase is marked not gone and stays retryable', async () => {
     wire(awsError('ThrottlingException', 'Rate exceeded while the handler said resource not found'));
 
@@ -473,12 +543,44 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
     expect(sent()).toEqual(['GetResourceCommand']);
   });
 
+  it.each([
+    ['AWS::RDS::DBProxy', 'DBProxyArn', 'arn:aws:rds:x:y:db-proxy:prx-1', 'arn:aws:rds:x:y:db-proxy:prx-1', 'arn:aws:rds:x:y:db-proxy:prx-2'],
+    ['AWS::RDS::DBProxyEndpoint', 'DBProxyEndpointArn', 'arn:prx-endpoint-1', 'arn:prx-endpoint-1', 'arn:prx-endpoint-2'],
+    ['AWS::S3Vectors::VectorBucket', 'CreationTime', '2026-12-22T18:15:15Z', '2026-12-22T18:15:15Z', '2026-12-22T18:19:15Z'],
+    ['AWS::Pipes::Pipe', 'CreationTime', '2026-12-22T18:15:17.000Z', '2026-12-22T18:15:17Z', '2026-12-22T18:19:17Z'],
+    ['AWS::Lambda::MicrovmImage', 'CreatedAt', '2026-12-22T18:18:07.413Z', '2026-12-22T18:18:07.413Z', '2026-12-22T18:28:07.413Z'],
+    ['AWS::Lambda::WebFunctionEndpoint', 'CreatedAt', '2026-12-22T18:18:19.721Z', '2026-12-22T18:18:19.721808Z', '2026-12-22T18:28:19.721808Z'],
+  ])('%s: the recorded one is deleted, another %s is refused', async (type, key, mine, live, other) => {
+    wire({ [key]: live });
+    expect(await del(type, 'res', { recordedAttributes: { [key]: mine } })).toEqual({
+      resolved: undefined,
+    });
+    expect(sent()).toContain('DeleteResourceCommand');
+
+    mockCloudControlSend.mockClear();
+    wire({ [key]: other });
+    expect(await del(type, 'res', { recordedAttributes: { [key]: mine } })).toBeInstanceOf(
+      RecordedIdentityError
+    );
+    expect(sent()).toEqual(['GetResourceCommand', 'GetResourceCommand']);
+  });
+
   it('the identity table names only ids the Cloud Control schemas return', () => {
     expect([...CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES]).toEqual([
       ['AWS::IAM::Role', 'RoleId'],
       ['AWS::IAM::ManagedPolicy', 'PolicyId'],
+      ['AWS::DynamoDB::GlobalTable', 'TableId'],
       ['AWS::RDS::DBInstance', 'DbiResourceId'],
       ['AWS::RDS::DBCluster', 'DBClusterResourceId'],
+      ['AWS::DocDB::DBCluster', 'ClusterResourceId'],
+      ['AWS::Neptune::DBCluster', 'ClusterResourceId'],
+      ['AWS::S3Vectors::VectorBucket', 'CreationTime'],
+      ['AWS::RDS::DBProxy', 'DBProxyArn'],
+      ['AWS::RDS::DBProxyEndpoint', 'DBProxyEndpointArn'],
+      ['AWS::GameLift::GameServerGroup', 'AutoScalingGroupArn'],
+      ['AWS::Pipes::Pipe', 'CreationTime'],
+      ['AWS::Lambda::MicrovmImage', 'CreatedAt'],
+      ['AWS::Lambda::WebFunctionEndpoint', 'CreatedAt'],
     ]);
     const readOnly = (type: string): string[] =>
       (
@@ -500,8 +602,9 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
     expect(readOnly('AWS::Logs::LogGroup')).not.toContain('LogGroupIdentity');
     expect(readOnly('AWS::StepFunctions::StateMachine')).not.toContain('CreationDate');
     expect(readOnly('AWS::ECR::Repository')).not.toContain('CreatedAt');
+    expect(readOnly('AWS::Scheduler::Schedule')).toEqual(['Arn']);
     // Derived from the shared table: every entry but the types CC omits.
-    expect(SURVIVOR_IDENTITY_ATTRIBUTES['AWS::DynamoDB::Table']).toBe('TableId');
+    expect(DELETE_IDENTITY_ATTRIBUTES['AWS::DynamoDB::Table']).toBe('TableId');
     for (const omitted of [
       'AWS::DynamoDB::Table',
       'AWS::IAM::User',
@@ -510,8 +613,10 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
       'AWS::Logs::LogGroup',
       'AWS::StepFunctions::StateMachine',
       'AWS::ECR::Repository',
+      'AWS::Scheduler::Schedule',
+      'AWS::S3Tables::Table',
     ]) {
-      expect(SURVIVOR_IDENTITY_ATTRIBUTES[omitted]).toBeDefined();
+      expect(DELETE_IDENTITY_ATTRIBUTES[omitted]).toBeDefined();
       expect(CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES.has(omitted)).toBe(false);
     }
     expect(

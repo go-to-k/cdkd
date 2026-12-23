@@ -1,3 +1,4 @@
+import { noteRedactedSiblings, withoutSeenRedactedSiblings } from './redacted-siblings-seen.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import {
   noteAndMaskCreateOnlyCredentials,
@@ -186,6 +187,7 @@ export async function getState(
     );
     if (!bodyMayCarryReferences(bodyString)) markTokenFreeState(state);
     noteCreateOnlyCredentials(state);
+    noteRedactedSiblings(this.redactedSiblingsSeen, stackName, region, state);
     this.logger.debug(
       `Retrieved state: ${shownStackName} (${shownRegionName}), ETag: ${response.ETag}`
     );
@@ -222,6 +224,7 @@ export async function getState(
         `It will be migrated to the region-scoped layout on next save.`
     );
     noteCreateOnlyCredentials(legacy.state);
+    noteRedactedSiblings(this.redactedSiblingsSeen, stackName, region, legacy.state);
     return { ...legacy, migrationPending: true };
   }
 
@@ -319,7 +322,9 @@ export async function saveState(
     stackName,
     region,
   };
-  const body = noteAndMaskCreateOnlyCredentials(unmasked);
+  const body = noteAndMaskCreateOnlyCredentials(
+    withoutSeenRedactedSiblings(this.redactedSiblingsSeen, stackName, region, unmasked)
+  );
   const ownWriteSlot = ownStateWriteSlot(this.config.bucket, newKey);
   let bodySent: string | undefined;
 

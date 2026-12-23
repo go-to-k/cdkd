@@ -9,7 +9,8 @@ export function isCertainReplacement(pc: PropertyChange): boolean {
     pc.requiresReplacement &&
     pc.noEchoPromoted !== true &&
     pc.inPlacePropagated !== true &&
-    pc.replacementPropagated !== true
+    pc.replacementPropagated !== true &&
+    pc.provisionalReplacement !== true
   );
 }
 
@@ -34,6 +35,7 @@ export function isPlainTemplateDiffRow(pc: PropertyChange): boolean {
   return (
     pc.replacementPropagated !== true &&
     pc.inPlacePropagated !== true &&
+    pc.provisionalReplacement !== true &&
     pc.noEchoPromoted !== true &&
     pc.maskedExpressionChanged !== true &&
     pc.unsettled !== true &&

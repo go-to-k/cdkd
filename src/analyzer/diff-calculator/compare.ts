@@ -7,6 +7,7 @@ import {
   handVerdictReplacesOnRemoval,
   isRemoval,
   removalMeasuredToReplace,
+  switchedOffReplacingMember,
 } from '../replacement-rules/removal-arm.js';
 import { AWS_NO_VALUE } from '../../deployment/intrinsic-function-resolver.js';
 import { maskerOrIdentity, type MaskerFn } from '../../provisioning/masked-retry-logger.js';
@@ -114,6 +115,17 @@ export async function compareProperties(
         }
       }
 
+      let switchedOff: string | undefined;
+      if (!requiresReplacement && !classified) {
+        switchedOff = switchedOffReplacingMember(resourceType, key, oldValue, newValue);
+        if (switchedOff !== undefined) {
+          requiresReplacement = true;
+          this.logger.debug(
+            safeMsg`${switchedOff} of ${resourceType} is switched off — requires replacement`
+          );
+        }
+      }
+
       if (isRemoval(oldValue, newValue)) {
         if (requiresReplacement && classified) {
           if (createOnlyPaths === undefined) {
@@ -143,6 +155,7 @@ export async function compareProperties(
         oldValue,
         newValue,
         requiresReplacement,
+        ...(switchedOff !== undefined && { switchedOffReplacement: true as const }),
       });
 
       if (requiresReplacement) {

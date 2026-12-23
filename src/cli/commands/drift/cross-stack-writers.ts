@@ -1,3 +1,5 @@
+import { isGlobalType } from '../../../deployment/sibling-redacted-baselines.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { SIBLING_WRITE_PAIRS } from '../../../provisioning/sibling-owned-members.js';
 import { UNREVIEWED_SIBLING_WRITERS } from '../../../provisioning/unreviewed-sibling-writers.generated.js';
 import { isReadableResourceEntry } from '../../../state/malformed-resources-bag.js';
@@ -5,6 +7,7 @@ import { injectiveKey, producerRecordKey } from '../../../state/record-keys.js';
 import type { S3StateBackend, StackStateRef } from '../../../state/s3-state-backend.js';
 import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
+import { droppedRedactedSiblings } from '../../../deployment/sibling-redacted-baselines.js';
 
 export type WriterRecord = NonNullable<ReadCurrentStateContext['siblings']>[string];
 
@@ -15,7 +18,21 @@ export interface CrossStackWriters {
    */
   siblings: Record<string, WriterRecord>;
   unreadableWriterStacks: string[];
+  /** Unreadable stacks of other regions: only a global service's record there matters here. */
+  unreadableElsewhere?: string[];
 }
+
+/** The unreadable stacks that may write onto a resource of this type. */
+export function unreadableStacksFor(writers: CrossStackWriters, resourceType: string): string[] {
+  return [
+    ...writers.unreadableWriterStacks,
+    ...(isGlobalType(resourceType) ? (writers.unreadableElsewhere ?? []) : []),
+  ];
+}
+
+export const unreadableStacksRemedy = (stackName: string): string =>
+  `Make that state readable ('cdkd state show <stack>' prints why it is not), then run ` +
+  `${proseQuoted(cdkdRemedy('cdkd state refresh-observed', stackName))}.`;
 
 export const NO_CROSS_STACK_WRITERS: CrossStackWriters = Object.freeze({
   siblings: Object.freeze({}) as Record<string, WriterRecord>,
@@ -51,7 +68,9 @@ export type CrossStackWriterLoader = (
   state: Pick<StackState, 'resources'>
 ) => Promise<CrossStackWriters>;
 
-type Loaded = { ok: true; resources: Record<string, unknown> } | { ok: false };
+type Loaded =
+  | { ok: true; resources: Record<string, unknown>; dropped?: Record<string, unknown> }
+  | { ok: false };
 
 export function createCrossStackWriterLoader(
   stateBackend: Pick<S3StateBackend, 'getState'>,
@@ -67,7 +86,11 @@ export function createCrossStackWriterLoader(
           const resources: unknown = result?.state?.resources;
           if (result === null || result === undefined) return { ok: true, resources: {} };
           return typeof resources === 'object' && resources !== null && !Array.isArray(resources)
-            ? { ok: true, resources: resources as Record<string, unknown> }
+            ? {
+                ok: true,
+                resources: resources as Record<string, unknown>,
+                dropped: droppedRedactedSiblings(result.state),
+              }
             : { ok: false };
         },
         (): Loaded => ({ ok: false })
@@ -93,6 +116,19 @@ export function createCrossStackWriterLoader(
         (r) => r.region === undefined && r.stackName !== stackName && !migrated.has(r.stackName)
       )
       .map((r) => r.stackName);
+    const otherRegions = Object.values(state.resources).some(
+      (r) =>
+        isReadableResourceEntry(r) &&
+        isGlobalType((r as ResourceState).resourceType) &&
+        isWritableParentType((r as ResourceState).resourceType)
+    )
+      ? refs.filter(
+          (r): r is { stackName: string; region: string } =>
+            r.region !== undefined && r.region !== region
+        )
+      : [];
+    others.push(...otherRegions);
+    const unreadableElsewhere: string[] = [];
     const loaded: Array<{ ref: { stackName: string; region: string }; rec: Loaded }> = [];
     for (let i = 0; i < others.length; i += LOAD_CONCURRENCY) {
       const batch = others.slice(i, i + LOAD_CONCURRENCY);
@@ -102,26 +138,51 @@ export function createCrossStackWriterLoader(
     }
     const siblings: Record<string, WriterRecord> = {};
     for (const { ref, rec } of loaded) {
+      const here = ref.region === region;
+      const label = here ? ref.stackName : `${ref.stackName} (${ref.region})`;
+      const unreadable = here ? unreadableWriterStacks : unreadableElsewhere;
       if (!rec.ok) {
-        unreadableWriterStacks.push(ref.stackName);
+        unreadable.push(label);
         continue;
       }
       let damaged = false;
-      for (const [lid, res] of Object.entries(rec.resources)) {
+      for (const [lid, res] of Object.entries({ ...rec.resources, ...rec.dropped })) {
         if (!isReadableResourceEntry(res)) {
           damaged = true;
           continue;
         }
         const entry = res as ResourceState;
-        siblings[injectiveKey(ref.stackName, lid)] = {
+        if (!here && !isGlobalType(entry.resourceType)) continue;
+        siblings[injectiveKey(label, lid)] = {
           resourceType: entry.resourceType,
           physicalId: entry.physicalId,
           properties: entry.properties ?? {},
           attributes: entry.attributes ?? {},
         };
       }
-      if (damaged) unreadableWriterStacks.push(ref.stackName);
+      if (damaged) unreadable.push(label);
     }
-    return { siblings, unreadableWriterStacks: [...new Set(unreadableWriterStacks)].sort() };
+    return {
+      siblings,
+      unreadableWriterStacks: [...new Set(unreadableWriterStacks)].sort(),
+      ...(unreadableElsewhere.length > 0 && {
+        unreadableElsewhere: [...new Set(unreadableElsewhere)].sort(),
+      }),
+    };
   };
+}
+
+/** For a command that did not list the stacks yet: lists them only when a record needs it. */
+export async function loadCrossStackWriters(
+  stateBackend: Pick<S3StateBackend, 'getState' | 'listStacks'>,
+  stackName: string,
+  region: string,
+  state: Pick<StackState, 'resources'>
+): Promise<CrossStackWriters> {
+  const holdsParent = Object.values(state.resources ?? {}).some(
+    (r) => isReadableResourceEntry(r) && isWritableParentType((r as ResourceState).resourceType)
+  );
+  if (!holdsParent) return NO_CROSS_STACK_WRITERS;
+  const refs = await stateBackend.listStacks();
+  return createCrossStackWriterLoader(stateBackend, refs)(stackName, region, state);
 }

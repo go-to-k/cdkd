@@ -27,6 +27,7 @@ import type { ResourceState } from '../../../src/types/state.js';
 import { recordAfterRollbackUpdate } from '../../../src/deployment/rollback-executor/replay-retry.js';
 import { identityWarner } from '../../../src/provisioning/recorded-identity.js';
 import {
+  DELETE_IDENTITY_ATTRIBUTES,
   attributesAfterUpdate,
   keepRecordedIdentity,
   newCopyDeleteAttributes,
@@ -153,6 +154,8 @@ describe('an in-place update never replaces a recorded identity id (go-to-k/cdkd
 
   it('keepRecordedIdentity covers every listed type', () => {
     expect(Object.keys(SURVIVOR_IDENTITY_ATTRIBUTES).sort()).toEqual([
+      'AWS::DocDB::DBCluster',
+      'AWS::DynamoDB::GlobalTable',
       'AWS::DynamoDB::Table',
       'AWS::ECR::Repository',
       'AWS::IAM::Group',
@@ -161,11 +164,12 @@ describe('an in-place update never replaces a recorded identity id (go-to-k/cdkd
       'AWS::IAM::Role',
       'AWS::IAM::User',
       'AWS::Logs::LogGroup',
+      'AWS::Neptune::DBCluster',
       'AWS::RDS::DBCluster',
       'AWS::RDS::DBInstance',
       'AWS::StepFunctions::StateMachine',
     ]);
-    for (const [type, key] of Object.entries(SURVIVOR_IDENTITY_ATTRIBUTES)) {
+    for (const [type, key] of Object.entries(DELETE_IDENTITY_ATTRIBUTES)) {
       expect(keepRecordedIdentity(type, { [key]: 'old' }, { [key]: 'new', X: 1 })).toEqual({
         [key]: 'old',
         X: 1,

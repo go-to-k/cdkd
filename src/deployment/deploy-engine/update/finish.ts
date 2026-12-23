@@ -272,7 +272,6 @@ export async function finishUpdate(
   const moved = (key: string): boolean =>
     movedAsWritten(key) ||
     (!confirmedPaths.has(key) && (pendingParameterLeaves.has(key) || otherFreshAt(key).length > 0));
-  const unmovedUnsettledProperties = new Set([...unsettledNames].filter((key) => !moved(key)));
   const changedProperties = new Set(
     [
       ...new Set([
@@ -315,7 +314,6 @@ export async function finishUpdate(
       currentPropsAsWritten: previousForProvider,
       changedProperties,
       noEchoOnlyChangedProperties,
-      unmovedUnsettledProperties,
       currentResource,
       dependencies,
       desiredForSkipCheckAsWritten,

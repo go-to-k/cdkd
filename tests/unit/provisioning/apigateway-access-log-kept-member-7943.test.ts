@@ -6,7 +6,8 @@
  * refuses the empty-string replace cdkd used to send ("Access Log value must
  * not be empty"), so no path sends one: a template removal sends nothing, a
  * rollback revert restores the observed member or keeps it and warns, and a
- * `cdkd drift --revert` keeps it and warns.
+ * `cdkd drift --revert` clears `Format` by removing the block and setting the
+ * destination again, and keeps `DestinationArn` with a warning.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
@@ -189,17 +190,53 @@ describe('API Gateway Stage AccessLogSetting member kept on removal (go-to-k/cdk
     expect(warn).toHaveBeenCalledTimes(4);
   });
 
-  it('a drift --revert readback lacking a member keeps it and warns, never with its value', async () => {
-    await provider.update('Stage', 'live', STAGE, {
+  // go-to-k/cdkd#8846, measured: one request removing the block and setting the destination
+  // again leaves the format absent.
+  it('a drift --revert readback lacking Format clears it and keeps the destination', async () => {
+    await provider.update(
+      'Stage',
+      'live',
+      STAGE,
+      { ...BASE, AccessLogSetting: { DestinationArn: LOG } },
+      FULL,
+      { desiredFromAwsReadback: true }
+    );
+    expect(patches()).toEqual([
+      [
+        { op: 'remove', path: '/accessLogSettings' },
+        { op: 'replace', path: '/accessLogSettings/destinationArn', value: LOG },
+      ],
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('a drift --revert of the destination alone never removes the block or its format', async () => {
+    const at = (DestinationArn: string) => ({
       ...BASE,
-      AccessLogSetting: { DestinationArn: LOG },
-    }, FULL, { desiredFromAwsReadback: true });
+      AccessLogSetting: { DestinationArn, Format: FORMAT },
+    });
+    await provider.update('Stage', 'live', STAGE, at(LOG), at(`${LOG}-oob`), {
+      desiredFromAwsReadback: true,
+    });
+    expect(patches()).toEqual([
+      [{ op: 'replace', path: '/accessLogSettings/destinationArn', value: LOG }],
+    ]);
+  });
+
+  it('a drift --revert readback lacking DestinationArn keeps it and warns, never with its value', async () => {
+    await provider.update(
+      'Stage',
+      'live',
+      STAGE,
+      { ...BASE, AccessLogSetting: { Format: FORMAT } },
+      FULL,
+      { desiredFromAwsReadback: true }
+    );
     expect(patches()).toEqual([]);
     expect(warn).toHaveBeenCalledTimes(1);
     const message = String(warn.mock.calls[0]?.[0]);
-    expect(message).toContain('Stage (AWS::ApiGateway::Stage)');
-    expect(message).toContain('AccessLogSetting.Format');
-    expect(message).not.toContain(FORMAT);
+    expect(message).toContain('AccessLogSetting.DestinationArn');
+    expect(message).not.toContain(LOG);
   });
 
   it('a whole block dropped stays the block-level keep: remove only on a revert to none', async () => {
