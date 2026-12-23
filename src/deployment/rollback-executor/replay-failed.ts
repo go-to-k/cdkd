@@ -497,7 +497,7 @@ export async function replayFailedOperationsUnbound(
                       deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
                     },
                   }),
-                  label: `Partially-created ${op.logicalId}`,
+                  label: `Partially-created ${shownLogicalId(op.logicalId)}`,
                   warn: (message) => logger.warn(mask(message)),
                 },
                 sendFailedCreateDelete
