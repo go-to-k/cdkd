@@ -72,13 +72,16 @@ beforeEach(() => {
 });
 afterEach(() => setStdinIsTty(tty));
 
+// Whole-stack `state orphan` forgets the stack's kept access keys with its record.
+const FORGET = { forgetKeptKeys: true };
+
 describe('cdkd state orphan and the registry (go-to-k/cdkd#4705)', () => {
   it('G4 / n1: a recorded stack: the record goes, then retained.json is cleared (the tombstone), then the marker is released', async () => {
     backend.listStacks.mockResolvedValue([{ stackName: 'App', region: 'us-east-1' }]);
     await orphan(['App']);
-    expect(backend.deleteState).toHaveBeenCalledWith('App', 'us-east-1');
+    expect(backend.deleteState).toHaveBeenCalledWith('App', 'us-east-1', FORGET);
     expect(backend.releaseRegistryMarker).toHaveBeenCalledWith('App', 'us-east-1');
-    expect(backend.saveRetainedResources).toHaveBeenCalledWith('App', 'us-east-1', []);
+    expect(backend.saveRetainedResources).toHaveBeenCalledWith('App', 'us-east-1', [], FORGET);
     expect(backend.saveRetainedResources.mock.invocationCallOrder[0]!).toBeGreaterThan(
       backend.deleteState.mock.invocationCallOrder[0]!
     );
@@ -96,8 +99,8 @@ describe('cdkd state orphan and the registry (go-to-k/cdkd#4705)', () => {
     await orphan(['App']);
     expect(backend.listRawKeys).toHaveBeenCalledWith('cdkd/App/');
     expect(backend.saveRetainedResources.mock.calls).toEqual([
-      ['App', 'us-east-1', []],
-      ['App', 'eu-west-1', []],
+      ['App', 'us-east-1', [], FORGET],
+      ['App', 'eu-west-1', [], FORGET],
     ]);
     expect(backend.releaseRegistryMarker.mock.calls).toEqual([
       ['App', 'us-east-1'],
@@ -110,7 +113,7 @@ describe('cdkd state orphan and the registry (go-to-k/cdkd#4705)', () => {
   it('CB-5: --stack-region narrows that to its region', async () => {
     backend.listRawKeys.mockResolvedValue(['cdkd/App/us-east-1/retained.json', 'cdkd/App/eu-west-1/retained.json']);
     await orphan(['App', '--stack-region', 'eu-west-1']);
-    expect(backend.saveRetainedResources.mock.calls).toEqual([['App', 'eu-west-1', []]]);
+    expect(backend.saveRetainedResources.mock.calls).toEqual([['App', 'eu-west-1', [], FORGET]]);
   });
 
   it("D-1: no record and no retained.json, but an older cdkd's event history: the empty tombstone ends its license", async () => {
@@ -119,7 +122,7 @@ describe('cdkd state orphan and the registry (go-to-k/cdkd#4705)', () => {
       'cdkd/App/us-east-1/deployments/20260901T000000Z-abc.jsonl',
     ]);
     await orphan(['App']);
-    expect(backend.saveRetainedResources.mock.calls).toEqual([['App', 'us-east-1', []]]);
+    expect(backend.saveRetainedResources.mock.calls).toEqual([['App', 'us-east-1', [], FORGET]]);
   });
 
   it('E-7: a tombstone that cannot be written is warned, and the success line is not printed', async () => {
@@ -139,7 +142,7 @@ describe('cdkd state orphan and the registry (go-to-k/cdkd#4705)', () => {
     await orphan(['App']);
     expect(backend.deleteLegacyState).toHaveBeenCalledWith('App');
     expect(backend.deleteState).not.toHaveBeenCalled();
-    expect(backend.saveRetainedResources.mock.calls).toEqual([['App', 'us-east-1', []]]);
+    expect(backend.saveRetainedResources.mock.calls).toEqual([['App', 'us-east-1', [], FORGET]]);
     expect(backend.releaseRegistryMarker.mock.calls).toEqual([['App', 'us-east-1']]);
     expect(backend.deleteLegacyState.mock.invocationCallOrder[0]!).toBeLessThan(
       backend.saveRetainedResources.mock.invocationCallOrder[0]!
@@ -159,7 +162,7 @@ describe('cdkd state orphan and the registry (go-to-k/cdkd#4705)', () => {
     ]);
     await orphan(['App']);
     expect(backend.deleteLegacyState).toHaveBeenCalledWith('App');
-    expect(backend.saveRetainedResources.mock.calls).toEqual([['App', 'us-east-1', []]]);
+    expect(backend.saveRetainedResources.mock.calls).toEqual([['App', 'us-east-1', [], FORGET]]);
     expect(backend.releaseRegistryMarker.mock.calls).toEqual([['App', 'us-east-1']]);
   });
 
@@ -170,8 +173,8 @@ describe('cdkd state orphan and the registry (go-to-k/cdkd#4705)', () => {
     ]);
     await orphan(['App']);
     expect(backend.saveRetainedResources.mock.calls).toEqual([
-      ['App', 'us-east-1', []],
-      ['App', 'eu-west-1', []],
+      ['App', 'us-east-1', [], FORGET],
+      ['App', 'eu-west-1', [], FORGET],
     ]);
   });
 

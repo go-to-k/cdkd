@@ -269,8 +269,9 @@ things are outside its reach:
   destroy, export or rollback that removes a stack's state record or journal
   first moves the keys they keep (rollback orphans, keys kept for readers,
   the journal's `Retain` failed creates) to `retained.json`, a key kept for
-  readers staying marked so. When it cannot read those files or write the
-  keys, it removes nothing and fails, naming `cdkd state show`. A
+  readers staying marked so. When it cannot write the keys, or cannot read a
+  file that names `AWS::IAM::AccessKey`, it removes nothing and fails, naming
+  `cdkd state show`; a file naming no access key is removed as before. A
   whole-stack `cdkd state orphan` forgets the stack's kept keys along with
   its record and `retained.json`. A rollback orphan or a deploy
   that would drop an earlier kept key's orphan row writes the key there first,

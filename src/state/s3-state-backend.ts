@@ -8,6 +8,7 @@ import type {
   RestoredMoves,
 } from '../types/rollback-journal.js';
 import type { CreateTokenLedgerDoc } from './create-token-ledger.js';
+import { bodyVerdict, type BodyVerdict } from './kept-access-keys.js';
 import { STACK_INSTANCE_SIBLING_FILE, type StackInstanceIdentity } from './stack-instance-id.js';
 import type { FailedOperation } from '../deployment/rollback-executor.js';
 import { getLogger } from '../utils/logger.js';
@@ -163,17 +164,48 @@ export class S3StateBackend {
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   readonly journalTouches = new Map<string, number>();
   /**
-   * The last body this process read or wrote per key (`null`: absent), so a removal checks the
-   * kept keys it would drop without a second GET. A write whose outcome is unknown forgets it.
+   * Per stack file this process last read or wrote through its own stack's methods, whether that
+   * body could record an access key; no body is kept. An unknown write outcome forgets it.
    *
    * @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835).
    */
-  readonly knownBodies = new Map<string, string | null>();
+  readonly bodyVerdicts = new Map<string, BodyVerdict>();
+  /** Bumped by every change of a key's verdict, so a read never overwrites a later change. */
+  private readonly bodyGenerations = new Map<string, number>();
 
-  /** @internal The body last read or written at `key` by this process, else one GET. */
-  async currentBody(key: string): Promise<string | null> {
-    const known = this.knownBodies.get(key);
-    return known !== undefined ? known : this.getRawObject(key);
+  /** @internal The generation a read of `key` passes back to {@link noteBody}. */
+  bodyGeneration(key: string): number {
+    return this.bodyGenerations.get(key) ?? 0;
+  }
+
+  /**
+   * @internal Records `body`'s verdict at `key` (`undefined` forgets it). A read passes the
+   * generation it began at and is dropped when anything changed the key since.
+   */
+  noteBody(key: string, body: string | null | undefined, readAt?: number): void {
+    if (readAt !== undefined && readAt !== this.bodyGeneration(key)) return;
+    this.bodyGenerations.set(key, this.bodyGeneration(key) + 1);
+    if (body === undefined) this.bodyVerdicts.delete(key);
+    else this.bodyVerdicts.set(key, bodyVerdict(body));
+  }
+
+  /** @internal One GET of a stack file, noting its verdict. */
+  async readStackFile(key: string): Promise<string | null> {
+    const readAt = this.bodyGeneration(key);
+    const body = await this.getRawObject(key);
+    this.noteBody(key, body, readAt);
+    return body;
+  }
+
+  /**
+   * @internal The body to read kept keys from: none when the last body this process saw there
+   * named no access key (or was absent), else a fresh GET.
+   */
+  async keyBearingBody(key: string, readAbsent = false): Promise<string | null> {
+    const verdict = this.bodyVerdicts.get(key);
+    if (verdict === 'absent' || verdict === 'keyless') return null;
+    if (verdict === undefined && readAbsent) return null;
+    return this.readStackFile(key);
   }
   /**
    * go-to-k/cdkd#5064: by sibling key, the id a `stack-instance.json` this

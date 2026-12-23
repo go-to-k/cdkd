@@ -45,6 +45,15 @@ function world(failPutOf?: string) {
   const proc: Proc = { id: 'p', dead: false, deletesFailed: 0 };
   const client = s3.clientFor(proc);
   const sent: string[] = [];
+  const held = new Map<string, { gate: Promise<void>; onSent: () => void }>();
+  /** The next GET of `key` reads S3 when sent but answers only once `release` runs. */
+  const holdNextGetOf = (key: string) => {
+    let release!: () => void;
+    let onSent!: () => void;
+    const sentGet = new Promise<void>((r) => (onSent = r));
+    held.set(key, { gate: new Promise<void>((r) => (release = r)), onSent });
+    return { release, sentGet };
+  };
   const send = client.send.bind(client) as (c: unknown) => Promise<unknown>;
   (client as unknown as { send: (c: unknown) => Promise<unknown> }).send = (command) => {
     const c = command as { constructor: { name: string }; input: { Key?: string } };
@@ -52,7 +61,16 @@ function world(failPutOf?: string) {
     if (command instanceof PutObjectCommand && failPutOf && String(c.input.Key).endsWith(failPutOf)) {
       return Promise.reject(Object.assign(new Error('AccessDenied'), { name: 'AccessDenied' }));
     }
-    return send(command);
+    const hold = command instanceof GetObjectCommand ? held.get(String(c.input.Key)) : undefined;
+    if (hold === undefined) return send(command);
+    held.delete(String(c.input.Key));
+    hold.onSent();
+    const gate = hold.gate;
+    const answer = send(command).then(
+      (v) => ({ v }),
+      (e: unknown) => ({ e })
+    );
+    return gate.then(() => answer).then((r) => ('e' in r ? Promise.reject(r.e) : r.v));
   };
   const backend = new S3StateBackend(client as S3Client, {
     bucket: `kept-${Math.random().toString(36).slice(2)}`,
@@ -64,7 +82,7 @@ function world(failPutOf?: string) {
     const body = s3.body(RETAINED);
     return body === undefined ? undefined : (JSON.parse(body) as { resources: Array<Record<string, unknown>> }).resources;
   };
-  return { s3, backend, sent, seed, retained };
+  return { s3, backend, sent, seed, retained, holdNextGetOf };
 }
 
 const state = (extra: Record<string, unknown> = {}) => ({
@@ -123,7 +141,7 @@ describe('deleteState keeps the kept keys of the record and journal it removes',
   });
 
   it.each([
-    ['an unreadable journal', () => '{not json'],
+    ['an unreadable journal naming the key type', () => `{not json ${KEY}`],
     ['a journal the parser refuses', () => journal(['K', 'AKIAJOURNALEXAMPLE', 'Retain '])],
   ])('refuses with %s and removes nothing', async (_l, body) => {
     const w = world();
@@ -152,20 +170,86 @@ describe('deleteState keeps the kept keys of the record and journal it removes',
     expect(w.retained()).toBeUndefined();
   });
 
-  it('reads the record and journal afresh, in parallel: an earlier read may predate the lock', async () => {
+  it.each([
+    ['state record', STATE, () => '{not json', () => journal()],
+    ['rollback journal', JOURNAL, () => state(), () => JSON.stringify({ journalVersion: 99, segments: [] })],
+    ['state record with a blank type', STATE, () => state({ resources: { R: { physicalId: 'p', resourceType: ' ', properties: {} } } }), () => journal()],
+  ])('a corrupt %s that never names the key type is removed, as on main', async (_l, _k, st, jr) => {
+    const w = world();
+    w.seed(STATE, st());
+    w.seed(JOURNAL, jr());
+    await w.backend.deleteState(STACK, REGION);
+    expect(w.s3.body(STATE)).toBeUndefined();
+    expect(w.s3.body(JOURNAL)).toBeUndefined();
+    expect(w.retained()).toBeUndefined();
+  });
+
+  it('a key-less stack this process loaded costs no extra GET', async () => {
     const w = world();
     w.seed(STATE, state());
+    w.seed(JOURNAL, journal());
     await w.backend.getState(STACK, REGION);
     await w.backend.loadRollbackJournal(STACK, REGION);
-    // Another process journals a kept key after those reads.
-    w.seed(JOURNAL, journal(['K', 'AKIALATEEXAMPLE']));
     w.sent.length = 0;
     await w.backend.deleteState(STACK, REGION);
-    expect(w.sent.filter((c) => c.startsWith(GetObjectCommand.name)).slice(0, 2).sort()).toEqual([
-      `${GetObjectCommand.name}:${JOURNAL}`,
-      `${GetObjectCommand.name}:${STATE}`,
+    // Only the legacy-layout probe, as on main.
+    expect(w.sent.filter((c) => c.startsWith(GetObjectCommand.name))).toEqual([
+      `${GetObjectCommand.name}:cdkd/${STACK}/state.json`,
     ]);
-    expect(w.retained()).toEqual([expect.objectContaining({ physicalId: 'AKIALATEEXAMPLE' })]);
+  });
+
+  it('a stack whose loaded body named a key is read afresh: that read may predate the lock', async () => {
+    const w = world();
+    w.seed(STATE, state({ orphans: [{ logicalId: 'Old', orphanedAt: 1, state: keyState('AKIAORPHANEXAMPLE') }] }));
+    w.seed(JOURNAL, journal());
+    await w.backend.getState(STACK, REGION);
+    await w.backend.loadRollbackJournal(STACK, REGION);
+    // Another process journals a kept key after those reads; the state read named a key.
+    w.seed(JOURNAL, journal(['K', 'AKIALATEEXAMPLE']));
+    w.seed(STATE, state({ orphans: [{ logicalId: 'Old', orphanedAt: 1, state: keyState('AKIAORPHANEXAMPLE') }] }));
+    w.sent.length = 0;
+    await w.backend.deleteState(STACK, REGION);
+    expect(w.sent.filter((c) => c.endsWith(`:${STATE}`) && c.startsWith(GetObjectCommand.name))).toHaveLength(1);
+    expect(w.retained()!.map((e) => e['physicalId'])).toEqual(['AKIAORPHANEXAMPLE']);
+  });
+
+  it('a removal never remembers a body the bucket scan read', async () => {
+    const w = world();
+    w.seed(STATE, state({ orphans: [{ logicalId: 'Old', orphanedAt: 1, state: keyState('AKIAORPHANEXAMPLE') }] }));
+    await bucketKeyRecords(w.backend)(new Set(['AKIAORPHANEXAMPLE']));
+    expect(w.backend.bodyVerdicts.size).toBe(0);
+  });
+
+  it('an export removes a corrupt journal naming no key, as on main, and refuses one naming the type', async () => {
+    const w = world();
+    w.seed(STATE, state());
+    w.seed(JOURNAL, '{not json');
+    await removeExportedStackRecord(w.backend, STACK, REGION, quiet);
+    expect(w.s3.body(JOURNAL)).toBeUndefined();
+    const k = world();
+    k.seed(STATE, state());
+    k.seed(JOURNAL, `{not json ${KEY}`);
+    await expect(removeExportedStackRecord(k.backend, STACK, REGION, quiet)).rejects.toThrow(/nothing was removed/);
+    expect(k.s3.body(STATE)).toBeDefined();
+  });
+
+  // A read that began before this process's journal write and answered after it never stands in for it.
+  it.each([
+    ['the user-delete scan', (w: ReturnType<typeof world>) => bucketKeyRecords(w.backend)(new Set(['AKIAOTHEREXAMPLE']))],
+    ['a journal load', (w: ReturnType<typeof world>) => w.backend.loadRollbackJournal(STACK, REGION)],
+  ])('a journal delete keeps a key a write added while %s read the older body', async (_l, read) => {
+    const w = world();
+    w.seed(STATE, state());
+    w.seed(JOURNAL, journal());
+    await w.backend.loadRollbackJournal(STACK, REGION);
+    const { release, sentGet } = w.holdNextGetOf(JOURNAL);
+    const reading = read(w);
+    await sentGet;
+    await w.backend.appendRollbackJournalSegment(STACK, REGION, journal(['K', 'AKIARACEEXAMPLE']).segments[0] as never);
+    release();
+    await reading;
+    await w.backend.deleteRollbackJournal(STACK, REGION);
+    expect(w.retained()).toEqual([expect.objectContaining({ physicalId: 'AKIARACEEXAMPLE' })]);
   });
 
   it('an export keeps a held key held: the scan still reads it as kept for readers', async () => {
@@ -212,6 +296,29 @@ describe('saveRetainedResources never drops an access key entry it was not told 
     await w.backend.loadRetainedRecord(STACK, REGION);
     await w.backend.saveRetainedResources(STACK, REGION, [{ logicalId: 'K', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' }]);
     expect(w.retained()).toEqual([expect.objectContaining({ physicalId: 'AKIAK1EXAMPLE', heldForCredentialReaders: true })]);
+  });
+
+  it('a carried-over key entry keeps its own keptAt', async () => {
+    const w = world();
+    w.seed(RETAINED, { retainedVersion: 1, resources: [{ logicalId: 'K', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE', keptAt: 5 }] });
+    await w.backend.saveRetainedResources(STACK, REGION, [{ logicalId: 'B', resourceType: 'AWS::S3::Bucket', physicalId: 'b' }]);
+    expect(w.retained()!.find((e) => e['physicalId'] === 'AKIAK1EXAMPLE')).toEqual(expect.objectContaining({ keptAt: 5 }));
+  });
+
+  it('overwrites, as on main, a malformed record that never names the key type', async () => {
+    const w = world();
+    w.seed(RETAINED, { retainedVersion: 1, resources: [{ logicalId: 'B', resourceType: ' ', physicalId: 'b' }] });
+    await w.backend.saveRetainedResources(STACK, REGION, [{ logicalId: 'Q', resourceType: 'AWS::SQS::Queue', physicalId: 'q' }]);
+    expect(w.retained()!.map((e) => e['physicalId'])).toEqual(['q']);
+  });
+
+  it('a key-less record this process loaded costs no extra GET', async () => {
+    const w = world();
+    w.seed(RETAINED, { retainedVersion: 1, resources: [{ logicalId: 'B', resourceType: 'AWS::S3::Bucket', physicalId: 'b' }] });
+    await w.backend.loadRetainedRecord(STACK, REGION);
+    w.sent.length = 0;
+    await w.backend.saveRetainedResources(STACK, REGION, []);
+    expect(w.sent.filter((c) => c.startsWith(GetObjectCommand.name))).toEqual([]);
   });
 
   it('refuses to overwrite a record whose access key rows it cannot read', async () => {

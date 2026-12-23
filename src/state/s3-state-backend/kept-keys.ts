@@ -32,27 +32,23 @@ export async function keepKeyEntries(
 }
 
 /**
- * The kept access keys of the stack's files a removal drops, read from the body this process
- * last saw (else S3), or from S3 when `fresh`; refuses when one cannot be read.
+ * The kept access keys of the stack's files a removal drops: none where the last body this process
+ * saw named no access key, else read afresh. Refuses only a body that names the type unreadably.
  */
 export async function keptKeysOfFiles(
   backend: S3StateBackend,
   stackName: string,
   region: string,
-  files: ReadonlyArray<{ key: string; kind: KeyFile; absent?: boolean; fresh?: boolean }>
+  files: ReadonlyArray<{ key: string; kind: KeyFile; absent?: boolean }>
 ): Promise<KeptKeyEntry[]> {
   const bodies = await Promise.all(
-    files.map((file) =>
-      file.absent === true
-        ? null
-        : file.fresh === true
-          ? backend.getRawObject(file.key)
-          : backend.currentBody(file.key)
-    )
+    files.map((f) => backend.keyBearingBody(f.key, f.absent === true))
   );
   const out: KeptKeyEntry[] = [];
   for (const [i, file] of files.entries()) {
-    const records = keptKeysInBody(bodies[i] ?? null, file.kind);
+    const body = bodies[i] ?? null;
+    const records = keptKeysInBody(body, file.kind);
+    if (records === undefined && !body!.includes(ACCESS_KEY)) continue;
     if (records === undefined) {
       throw new StateError(
         safeMsg`Not removing the ${file.kind === 'journal' ? 'rollback journal' : 'state record'} ` +

@@ -55,6 +55,8 @@ vi.mock('../../../src/utils/aws-clients.ts', () => ({
 const mockGetState = vi.hoisted(() => vi.fn());
 const mockSaveState = vi.hoisted(() => vi.fn(async () => undefined));
 const mockListStacks = vi.hoisted(() => vi.fn());
+// Whole-stack `state orphan` forgets the stack's kept access keys with its record.
+const FORGET = { forgetKeptKeys: true };
 const mockDeleteState = vi.hoisted(() => vi.fn());
 const mockRotateCreateTokenNonce = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
@@ -725,7 +727,7 @@ describe('cdkd state orphan --resource', () => {
   it('leaves the whole-stack form unchanged when --resource is absent', async () => {
     await run(['orphan', 'App', '-y']);
 
-    expect(mockDeleteState).toHaveBeenCalledWith('App', 'us-east-1');
+    expect(mockDeleteState).toHaveBeenCalledWith('App', 'us-east-1', FORGET);
     expect(mockSaveState).not.toHaveBeenCalled();
     expect(mockAcquireLock).not.toHaveBeenCalled();
   });

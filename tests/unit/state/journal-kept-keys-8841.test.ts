@@ -43,7 +43,7 @@ function fakeBackend(journal: unknown, retained: RetainedResource[] = [], failRe
     config: { bucket: 'b', prefix: 'cdkd' },
     journalTouches: new Map(),
     journalsReadAbsent: new Set(),
-    knownBodies: new Map(),
+    bodyVerdicts: new Map(),
     logger: { warn: vi.fn(), debug: vi.fn() },
     getRawObject: vi.fn(async (key: string) => {
       calls.push(`get:${key.split('/').pop()}`);
@@ -161,13 +161,31 @@ describe('a journal write keeps a Retain key it drops', () => {
   });
 
   it.each([
-    ['not JSON', '{not json'],
-    ['an unknown version', JSON.stringify({ journalVersion: 99, segments: [] })],
+    ['not JSON', `{not json ${KEY}`],
+    ['an unknown version', JSON.stringify({ journalVersion: 99, segments: [], note: KEY })],
     ['a policy the parser refuses', JSON.stringify(journalOf(seg([keyOp('K', 'AKIAKEPTEXAMPLE', 'Retain ')])))],
-  ])('a journal holding %s is not deleted: its keys cannot be told', async (_l, body) => {
+  ])('a journal naming the key type but holding %s is not deleted: its keys cannot be told', async (_l, body) => {
     const { b, store, calls } = fakeBackend(null);
     store.journal = body;
     await expect(b.deleteRollbackJournal('S', 'us-east-1')).rejects.toThrow(/nothing was removed/);
     expect(calls).toEqual(['get:rollback-journal.json']);
+  });
+
+  // Main deletes a corrupt journal on purpose (settle, nested child); one naming no key still goes.
+  it.each([
+    ['not JSON', '{not json'],
+    ['an unknown version', JSON.stringify({ journalVersion: 99, segments: [] })],
+  ])('a journal holding %s that never names the key type is deleted as on main', async (_l, body) => {
+    const { b, store, calls } = fakeBackend(null);
+    store.journal = body;
+    await b.deleteRollbackJournal('S', 'us-east-1');
+    expect(calls).toEqual(['get:rollback-journal.json', 'delete:rollback-journal.json']);
+  });
+
+  it('a delete after a read that named no key reads nothing more', async () => {
+    const { b, calls } = fakeBackend(journalOf(seg([queueOp('Q')])));
+    await b.loadRollbackJournal('S', 'us-east-1');
+    await b.deleteRollbackJournal('S', 'us-east-1');
+    expect(calls).toEqual(['get:rollback-journal.json', 'delete:rollback-journal.json']);
   });
 });

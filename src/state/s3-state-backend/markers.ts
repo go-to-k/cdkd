@@ -34,7 +34,7 @@ export async function loadRetainedRecord(
   const key = this.getRetainedKey(stackName, region);
   let body: string | null;
   try {
-    body = await this.getRawObject(key);
+    body = await this.readStackFile(key);
   } catch (error) {
     throw new CrossPrefixReadError(key, error);
   }
@@ -67,7 +67,7 @@ export async function ensureRetainedTombstone(
         IfNoneMatch: '*',
       })
     );
-  this.knownBodies.delete(key);
+  this.noteBody(key, undefined);
   try {
     try {
       await put();
@@ -76,7 +76,7 @@ export async function ensureRetainedTombstone(
       if (!isConditionalConflict(error)) throw error;
       await put();
     }
-    this.knownBodies.set(key, JSON.stringify({ retainedVersion: 1, resources: [] }));
+    this.noteBody(key, JSON.stringify({ retainedVersion: 1, resources: [] }));
   } catch (error) {
     if (isConditionFailure(error) && !isConditionalConflict(error)) return;
     if (!isNotImplemented(error)) throw error;
@@ -103,10 +103,10 @@ export async function saveRetainedResources(
   const entries: readonly RetainedResource[] =
     options.forgetKeptKeys === true
       ? listed
-      : withKeptKeyEntries(key, await this.currentBody(key), listed);
+      : withKeptKeyEntries(key, await this.keyBearingBody(key), listed);
   const put = async (resources: readonly RetainedResource[]) => {
     const body = JSON.stringify({ retainedVersion: 1, resources });
-    this.knownBodies.delete(key);
+    this.noteBody(key, undefined);
     await this.s3Client.send(
       new PutObjectCommand({
         Bucket: this.config.bucket,
@@ -116,7 +116,7 @@ export async function saveRetainedResources(
         ContentType: 'application/json',
       })
     );
-    this.knownBodies.set(key, body);
+    this.noteBody(key, body);
   };
   // Only the caller's new entries are stamped; a carried-over one keeps what it had.
   const fresh = new Set(listed.filter((e) => e.keptAt === undefined));
@@ -310,6 +310,8 @@ function withKeptKeyEntries(
   listed: readonly RetainedResource[]
 ): RetainedResource[] {
   const records = keptKeysInBody(body, 'retained');
+  // A body that never names the type holds no key: overwritten as before.
+  if (records === undefined && !body!.includes(ACCESS_KEY)) return [...listed];
   if (records === undefined) {
     throw new CrossPrefixReadError(
       key,

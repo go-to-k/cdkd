@@ -151,6 +151,8 @@ export async function putRawObject(
 ): Promise<void> {
   body = maskCreateOnlyCredentialText(body);
   await this.ensureClientForBucket();
+  // Forgotten before the send: a write whose outcome is unknown leaves no verdict behind.
+  this.noteBody(key, undefined);
   await this.s3Client.send(
     new PutObjectCommand({
       Bucket: this.config.bucket,
@@ -161,7 +163,7 @@ export async function putRawObject(
       ContentType: contentType,
     })
   );
-  this.knownBodies.set(key, body);
+  if (key.endsWith('/rollback-journal.json')) this.noteBody(key, body);
 }
 
 export async function rewriteRawObjectIfUnchanged(
@@ -186,7 +188,7 @@ export async function rewriteRawObjectIfUnchanged(
   const rewritten = rewrite(body);
   if (rewritten === undefined) return 'unchanged';
   const next = maskCreateOnlyCredentialText(rewritten);
-  this.knownBodies.delete(key);
+  this.noteBody(key, undefined);
   try {
     await this.s3Client.send(
       new PutObjectCommand({
@@ -252,12 +254,9 @@ export async function getRawObject(this: S3StateBackend, key: string): Promise<s
         Key: key,
       })
     );
-    const body = (await response.Body?.transformToString()) ?? null;
-    this.knownBodies.set(key, body);
-    return body;
+    return (await response.Body?.transformToString()) ?? null;
   } catch (error) {
     if (isNoSuchKey(error) || (error as { name?: string }).name === 'NotFound') {
-      this.knownBodies.set(key, null);
       return null;
     }
     throw error;

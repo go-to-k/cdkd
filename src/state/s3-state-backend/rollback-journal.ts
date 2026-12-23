@@ -72,7 +72,7 @@ export async function loadRollbackJournal(
   const key = this.rollbackJournalKey(stackName, region);
   const touches = this.journalTouches.get(key) ?? 0;
   this.journalsReadAbsent.delete(key);
-  const body = await this.getRawObject(key);
+  const body = await this.readStackFile(key);
   if (body === null) {
     if ((this.journalTouches.get(key) ?? 0) === touches) this.journalsReadAbsent.add(key);
     return null;
@@ -414,13 +414,13 @@ export async function deleteRollbackJournal(
     // No early return: noncurrent versions can survive even when the current object is not found.
     if (!isNoSuchKey(error) && (error as { name?: string }).name !== 'NotFound') {
       gone = false;
-      this.knownBodies.delete(key);
+      this.noteBody(key, undefined);
       this.logger.warn(
         `Failed to delete rollback journal for ${this.stackRef(stackName, region)}: ${errorDetail(error)}`
       );
     }
   }
-  if (gone) this.knownBodies.set(key, null);
+  if (gone) this.noteBody(key, null);
   await this.purgeNoncurrentVersions([key], {
     objectDescription: ROLLBACK_JOURNAL_OBJECT_DESCRIPTION,
   });
