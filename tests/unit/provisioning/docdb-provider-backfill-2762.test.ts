@@ -1175,6 +1175,7 @@ describe('DocDBProvider backfilled properties (go-to-k/cdkd#2762)', () => {
     it('leaves per-call flags and spelled keys out of drift', () => {
       // With no bag, the members compared where declared stay out too (go-to-k/cdkd#8510).
       expect(provider.getDriftUnknownPaths(CLUSTER)).toEqual([
+        'MasterUserPassword',
         'RestoreToTime',
         'RestoreType',
         'RotateMasterUserPassword',

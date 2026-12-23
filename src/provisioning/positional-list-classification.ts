@@ -223,6 +223,13 @@ export const UNMARKED_UNORDERED_LISTS: Readonly<
       evidence: 'go-to-k/cdkd#8994 (us-east-1, 2026-12-23): sent w, m, a; read a, w, m',
     },
   },
+  'AWS::WAFv2::IPSet': {
+    'Addresses[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8997 (us-east-2, 2026-12-23): sent 192.0.2.0/24, 198.51.100.0/24; read 198.51.100.0/24, 192.0.2.0/24',
+    },
+  },
 };
 
 export function measuredUnorderedPathsOf(resourceType: string): readonly string[] {

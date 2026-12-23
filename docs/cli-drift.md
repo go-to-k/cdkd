@@ -169,24 +169,45 @@ drift either, with or without a snapshot:
   client or the headers of a CloudFront cache policy
 - a value in another letter case, such as an SES event type
 - a member you set to an empty list or object that the read leaves out, such as
-  `DeadLetterConfig: {}` on a Lambda function
-- the attributes AWS adds to a Cognito user pool's `Schema`
+  `DeadLetterConfig: {}` on a Lambda function, or a 0 it leaves
+  out, such as the backup retention of an FSx for ONTAP file system
+- the attributes AWS adds to a Cognito user pool's `Schema`, the features it
+  adds to a GuardDuty detector and the settings it adds to the MariaDB audit
+  option of an RDS option group, while each holds its default
+- a name AWS stores in lower case (an ElastiCache subnet group, an RDS proxy)
+  or a DNS name it ends with a dot (a hosted zone, a Resolver rule), and an IPv6
+  address a WAF IP set returns written out in full
+- a version you set by its leading numbers, such as an RDS `EngineVersion` of
+  `15` read back as `15.17`; `15.4` read back as `15.17` is reported
+- the tags of a Glue resource, which you set as a map and AWS returns as a list
 - a name where AWS returns the ARN, or the reverse, when both are the same
   resource in the same account and Region: the cluster and task definition of an
   ECS service, the function of a Lambda alias or function URL, the encryption
-  key of a CodeBuild project and the target of a KMS alias
+  key of a CodeBuild project, the target of a KMS alias, the instance profile
+  of an EC2 instance and the role of a Glue crawler
 
 An ARN in another account or Region is reported, and so is a filled-in member
-that no longer holds the default. Without a snapshot, the attribute lists of a
+that no longer holds the default. For the buckets and log groups of a Security
+Agent space AWS returns only names, so those compare by name. Without a snapshot, the attribute lists of a
 load balancer, listener and target group compare only the keys you set.
 
-Two more are reported because the read cannot show whether the value is yours.
+Without a snapshot, a property you set that AWS never returns is not compared
+either, such as the `Comment` of a record set or the `Tags` of a virtual MFA
+device. If AWS does return a value there, it is compared.
+
+Three more are reported because the read cannot show whether the value is yours.
 `cdkd state refresh-observed` clears them; an ordinary deploy does not:
 
 - an ECS service whose template names a task definition family without a
   revision (naming the revision also clears it)
+- a state machine whose template names its definition by `DefinitionS3Location`
 - a KMS alias whose template names a multi-Region key by ARN: every Region's
   replica has the same key id
+
+AWS Glue returns the SQL of a `SPARK` view only to a Lake Formation
+administrator. For any other caller drift does not compare it, and `--revert`
+never overwrites it. When a snapshot lacks the SQL, drift compares it with the
+deployed text, unless that text holds a dynamic reference or a `NoEcho` value.
 
 You can record a snapshot without redeploying:
 

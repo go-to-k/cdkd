@@ -331,6 +331,21 @@ describe('noEchoOutputsComparison', () => {
     expect(out.desired).toEqual({ Out: SECRET_MASK });
     expect(out.masked).toEqual(['Out']);
   });
+
+  it('masks an output that embeds a declared NoEcho attribute, as the deploy persists it', () => {
+    const read = { 'Fn::GetAtt': ['Cr', 'Secret'] };
+    const compare = noEchoOutputsComparison(
+      { Encoded: { 'Fn::Base64': read }, Joined: { 'Fn::Join': ['', ['p-', read]] }, Plain: 'x' },
+      {
+        parameters: new Set(),
+        attributeIsNoEcho: (id, attribute) => id === 'Cr' && attribute === 'Secret',
+      }
+    );
+    const stored = { Encoded: SECRET_MASK, Joined: SECRET_MASK, Plain: 'x' };
+    const out = compare(stored, { Encoded: 'Kioq', Joined: `p-${SECRET_MASK}`, Plain: 'x' });
+    expect(out.desired).toEqual(stored);
+    expect(out.current).toEqual(stored);
+  });
 });
 
 describe('recordPassedNoEchoParameters (review round 9/10)', () => {

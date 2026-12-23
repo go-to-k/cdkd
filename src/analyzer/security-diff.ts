@@ -141,10 +141,49 @@ export function securityDiffTemplates(
 export const PERMISSIONS_NO_LONGER_CANCEL =
   'After applying --allow-change, the remaining permission changes no longer cancel out.';
 
-function classify({ oldTemplate, newTemplate, maskedChanges }: SecurityDiffTemplates) {
+export type UndecidedValue = (value: unknown) => boolean;
+
+const GRANTS_NOTHING: ReadonlySet<string> = new Set(['Description', 'Tags']);
+
+function withoutDescriptions(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutDescriptions);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.entries(value)
+    .filter(([key]) => !GRANTS_NOTHING.has(key))
+    .map(([key, item]) => ({ [key]: key === 'Fn::Sub' ? item : withoutDescriptions(item) }));
+}
+
+/** A rule or statement inside an undecided `Fn::If` parses as no permission at all. */
+export function undecidedChanges(
+  newTemplate: SecurityDiffTemplates['newTemplate'],
+  undecided: UndecidedValue | undefined
+): MaskedChange[] {
+  if (undecided === undefined) return [];
+  return Object.entries(newTemplate.Resources).flatMap(([logicalId, resource]) =>
+    Object.entries(resource.Properties)
+      .filter(
+        ([path, value]) =>
+          isScrutinizedProperty(resource.Type, path) &&
+          !GRANTS_NOTHING.has(path) &&
+          undecided(withoutDescriptions(value))
+      )
+      .map(([path]) => ({ logicalId, resourceType: resource.Type, path }))
+  );
+}
+
+function classify(
+  { oldTemplate, newTemplate, maskedChanges }: SecurityDiffTemplates,
+  undecidedValue?: UndecidedValue
+) {
+  const undecided = undecidedChanges(newTemplate, undecidedValue);
   const unjudged = maskedChanges.filter((c) => isScrutinizedProperty(c.resourceType, c.path));
   const diff = new SecurityChanges(structuredClone(oldTemplate), structuredClone(newTemplate));
-  return { diff, unjudged, broadening: diff.permissionsBroadened || unjudged.length > 0 };
+  return {
+    diff,
+    unjudged,
+    undecided,
+    broadening: diff.permissionsBroadened || unjudged.length > 0 || undecided.length > 0,
+  };
 }
 
 /** Never render pre-approved values here. */
@@ -170,6 +209,10 @@ export async function diffSecurity(args: {
   records: Readonly<Record<string, ResourceState>>;
   template?: CloudFormationTemplate | undefined;
   secretMask?: (() => (text: string) => string) | undefined;
+  /** Whether a new value holds an `Fn::If` only the deploy decides. */
+  undecidedValue?: UndecidedValue | undefined;
+  /** Whether an unresolved new value holds a reference to a secret. */
+  readsSecret?: ((value: unknown) => boolean) | undefined;
 }): Promise<SecurityDiff> {
   const changes = [...args.changes];
   const templates = securityDiffTemplates(changes, args.records);
@@ -182,12 +225,21 @@ export async function diffSecurity(args: {
     return { broadening: false, rendered: '' };
   }
   try {
-    const { diff, unjudged, broadening } = classify(templates);
-    const unjudgedNote =
-      unjudged.length === 0
+    const { diff, unjudged, undecided, broadening } = classify(templates, args.undecidedValue);
+    const noteOf = (rows: readonly MaskedChange[], heading: string): string =>
+      rows.length === 0
         ? ''
-        : 'These changed values are masked, so whether they broaden permissions could not be evaluated:\n' +
-          unjudged.map((c) => `  ${c.logicalId} (${c.resourceType}): ${c.path}\n`).join('');
+        : `${heading}\n` +
+          rows.map((c) => `  ${c.logicalId} (${c.resourceType}): ${c.path}\n`).join('');
+    const unjudgedNote =
+      noteOf(
+        unjudged,
+        'These changed values are masked, so whether they broaden permissions could not be evaluated:'
+      ) +
+      noteOf(
+        undecided,
+        "These values depend on a condition the parent stack's deploy decides, so whether they broaden permissions could not be evaluated:"
+      );
     if (!diff.permissionsBroadened && !diff.permissionsAnyChanges) {
       return { broadening, rendered: terminalSafe(unjudgedNote) };
     }
@@ -197,7 +249,7 @@ export async function diffSecurity(args: {
     try {
       const display = securityDiffTemplates(changes, args.records, args.fullPlan ?? changes);
       const mask = args.secretMask?.();
-      const shown = mask && withholdSecrets(display, mask, templates);
+      const shown = mask && withholdSecrets(display, mask, templates, args.readsSecret);
       const rendered = shown === undefined || shown.masked === 0 ? display : shown.templates;
       const shownDiff = new SecurityChanges(
         structuredClone(rendered.oldTemplate),
@@ -257,7 +309,8 @@ function maskLeaves(value: unknown, mask: (text: string) => string, keys = true)
 function withholdSecrets(
   templates: SecurityDiffTemplates,
   mask: (text: string) => string,
-  resolved: SecurityDiffTemplates = templates
+  resolved: SecurityDiffTemplates = templates,
+  readsSecret: (value: unknown) => boolean = () => false
 ): { templates: SecurityDiffTemplates; masked: number } {
   const copy = structuredClone(templates);
   let masked = 0;
@@ -276,7 +329,10 @@ function withholdSecrets(
     for (const key of keys) {
       const oldValue = oldProps?.[key];
       const newValue = newProps?.[key];
-      const newHolds = holdsSecret(newValue, mask) || holdsSecret(newResolved?.[key], mask);
+      const newHolds =
+        holdsSecret(newValue, mask) ||
+        holdsSecret(newResolved?.[key], mask) ||
+        readsSecret(newResolved?.[key]);
       const oldHolds = holdsSecret(oldValue, mask) || holdsSecret(oldResolved?.[key], mask);
       if (!newHolds && !oldHolds) continue;
       masked++;

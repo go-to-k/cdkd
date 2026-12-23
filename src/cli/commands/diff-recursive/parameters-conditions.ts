@@ -72,7 +72,7 @@ function collectConditionTargets(value: unknown, names: Set<string>): void {
  * Include transitive `{Condition: X}` deps: the evaluator reads a condition missing from its map
  * as FALSE, which prunes.
  */
-function unknownConditionNames(
+export function unknownConditionNames(
   template: CloudFormationTemplate,
   unknownParameterNames: ReadonlySet<string>
 ): Set<string> {
@@ -111,6 +111,27 @@ function unknownConditionNames(
     }
   }
   return unknown;
+}
+
+/** An `Fn::If` on such a condition is previewed as unknown; a whole resource or output cannot be. */
+export function warnMovedConditions(
+  template: CloudFormationTemplate,
+  conditions: ReadonlySet<string>,
+  stackName: string
+): void {
+  const gated = [
+    ...Object.entries(template.Resources ?? {}),
+    ...Object.entries(template.Outputs ?? {}),
+  ]
+    .filter(([, entry]) => {
+      const condition = (entry as { Condition?: unknown } | undefined)?.Condition;
+      return typeof condition === 'string' && conditions.has(condition);
+    })
+    .map(([name]) => name);
+  if (gated.length === 0) return;
+  logger.warn(
+    safeMsg`Stack ${displayStackName(stackName)}: ${gated.map((name) => displayIdent(name)).join(', ')} depend on a condition over a value the parent stack's deploy changes. This diff decides the condition on the current value, so the deploy may create or delete them.`
+  );
 }
 
 /**

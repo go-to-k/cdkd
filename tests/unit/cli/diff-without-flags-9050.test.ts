@@ -54,7 +54,7 @@ async function diff(
   } as unknown as StackState;
   const template = {
     Parameters: {
-      Flag: { Type: 'String' },
+      Flag: { Type: 'String', Default: 'on' },
       Pin: { Type: 'String', NoEcho: true, Default: 'pin-1234' },
     },
     Conditions: { Gate: { 'Fn::Equals': [{ Ref: 'Flag' }, 'on'] } },
@@ -95,6 +95,20 @@ describe('a refusal only a flag lifts, judged without flags', () => {
     const { blocking, warnings } = await diff({});
     expect(blocking).toBe('');
     expect(warnings).toContain(LIFTED);
+  });
+
+  it.each([
+    ['moves', new Set(['Flag']), ''],
+    ['leaves alone', new Set<string>(), LIFTED],
+  ])('judges a condition over a value that the parent %s', async (_what, moved, expected) => {
+    const settled = { parentUnresolvedParameters: new Set<string>(), parentMovedParameters: moved };
+    const { blocking, collected } = await diff(
+      { ...without(), ...settled } as ComputeStackDiffOptions,
+      { SecretTable: { Type: TABLE, Condition: 'Gate', Properties: table('b') } }
+    );
+    expect(blocking).toContain(expected);
+    const possible = collected.filter(({ refusalOf }) => refusalOf === 'S');
+    expect(possible.some(({ message }) => message.includes(LIFTED))).toBe(expected === '');
   });
 
   it('only warns for a nested stack on an unsettled condition', async () => {

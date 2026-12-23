@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import { ARRAY_ELEMENT_FILLED_DEFAULTS } from '../../../src/analyzer/drift-array-element-members.js';
 import {
+  ARN_LIST_READ_AS_NAMES,
   EMPTY_OMITTED_PATHS,
+  ZERO_OMITTED_PATHS,
   ENUM_CASE_PATHS,
+  LOCAL_ONLY_TYPES,
   RESOURCE_NAME_KEYS,
 } from '../../../src/analyzer/drift-aws-spellings.js';
 import type { ContainerDefinition } from '@aws-sdk/client-ecs';
@@ -83,14 +86,20 @@ describe('members AWS fills in list elements', () => {
     expect(drift(row.type, state, bag(row.path, 'changed-outside', beside))).not.toEqual([]);
   });
 
-  it('has a case here or in the #8430 test for every derived row', () => {
+  it('has a case here, in the #8430 or in the #8997 test for every derived row', () => {
     const derived = Object.entries(ARRAY_ELEMENT_FILLED_DEFAULTS).flatMap(([type, list]) =>
       list.filter((row) => row.derived !== undefined).map((row) => `${type} ${row.path.at(-1)}`)
     );
     expect(derived.sort()).toEqual([
       'AWS::ECS::TaskDefinition HostPort',
+      'AWS::ElasticLoadBalancing::LoadBalancer InstanceProtocol',
       'AWS::ElasticLoadBalancingV2::Listener ForwardConfig',
       'AWS::ElasticLoadBalancingV2::ListenerRule ForwardConfig',
+      'AWS::Lightsail::Instance AccessFrom',
+      'AWS::Lightsail::Instance AttachedTo',
+      'AWS::Lightsail::Instance CidrListAliases',
+      'AWS::Lightsail::Instance Cidrs',
+      'AWS::Lightsail::Instance Ipv6Cidrs',
     ]);
   });
 
@@ -151,6 +160,18 @@ describe('members sent empty that the read omits', () => {
     const held = { Value: 'x' };
     expect(drift(type, bag(path, held, beside), bag(path, undefined, beside))).not.toEqual([]);
     expect(drift(type, bag(path, [], beside), bag(path, [held], beside))).not.toEqual([]);
+  });
+
+  const zeros = Object.entries(ZERO_OMITTED_PATHS).flatMap(([type, paths]) =>
+    paths.map((path) => ({ type, path }))
+  );
+
+  it.each(zeros)('$type $path left out as 0', ({ type, path }) => {
+    const beside = { Marker: 'kept' };
+    const absent = bag(path, undefined, beside);
+    for (const zero of [0, '0']) expect(drift(type, bag(path, zero, beside), absent)).toEqual([]);
+    expect(drift(type, bag(path, 7, beside), absent)).not.toEqual([]);
+    expect(drift(type, bag(path, 0, beside), bag(path, 7, beside))).not.toEqual([]);
   });
 
   it('takes every container member the ECS read drops when empty', () => {
@@ -230,7 +251,7 @@ describe('a name and the ARN of the same resource', () => {
       prefixes.map((prefix) => ({ type, key, prefix, name: prefix === '' ? 'alias/x' : 'x-1' }))
     )
   );
-  const scoped = rows.filter((r) => r.type !== 'AWS::KMS::Alias');
+  const scoped = rows.filter((r) => !LOCAL_ONLY_TYPES.has(r.type));
 
   it.each(rows)('$type $key ($prefix): either spelling, sent or read', (row) => {
     const { type, key, prefix, name } = row;
@@ -254,6 +275,20 @@ describe('a name and the ARN of the same resource', () => {
       expect(drift(type, { [key]: other }, { [key]: name })).not.toEqual([]);
     }
     expect(drift(type, { [key]: name }, { [key]: arn(resource) }, [])).not.toEqual([]);
+  });
+
+  const lists = Object.entries(ARN_LIST_READ_AS_NAMES).flatMap(([type, paths]) =>
+    paths.map(({ path, prefix }) => ({ type, path: path.slice(0, -1), prefix }))
+  );
+  it.each(lists)('$type $path: ARNs read back as names', ({ type, path, prefix }) => {
+    const list = (...values: string[]) => bag(path, values, { Marker: 'kept' });
+    const [a, b] = [arn(`${prefix}/a`), arn(`${prefix}/b`)];
+    expect(drift(type, list(a, `${b}:*`), list('/a', '/b'), [])).toEqual([]);
+    expect(drift(type, list(a), list('/b'), [])).not.toEqual([]);
+    expect(drift(type, list(a), list('/a', '/b'), [])).not.toEqual([]);
+    expect(drift(type, list(a, b), list('/a'), [])).not.toEqual([]);
+    expect(drift(type, list(a), list(arn(`${prefix}/a`, '1'.repeat(12))), [])).not.toEqual([]);
+    expect(drift(type, list('/a'), list(a), [])).not.toEqual([]);
   });
 
   it('reads a KMS alias target without an ARN of its own', () => {

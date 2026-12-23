@@ -1,6 +1,9 @@
 import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import type { MovedTo, RefactorSides } from '../../../analyzer/refactor-hints.js';
-import type { CrossStackPreview } from '../../../analyzer/cross-stack-preview.js';
+import type {
+  CrossStackPreview,
+  MovedNestedOutputs,
+} from '../../../analyzer/cross-stack-preview.js';
 import type { CreateRouteOf } from '../../../deployment/deploy-engine/update-policy.js';
 import type { NoEchoMacCache } from './noecho-macs.js';
 import type { MacWriteOnlyLookups } from '../../../deployment/deploy-engine/update/noecho-macs.js';
@@ -55,6 +58,12 @@ export type CcRouteUnavailableReason = (resourceType: string) => string | undefi
 
 export type UnreadableContainer = 'resources' | 'orphans';
 
+/** What the parent's record and plan say about the row of the nested stack being diffed. */
+export interface ParentRowInputs {
+  changedParameters: ReadonlySet<string>;
+  recordedAttributes?: Readonly<Record<string, unknown>> | undefined;
+}
+
 export interface StackDiffResult {
   changes: Map<string, ResourceChange>;
   constructPath: (logicalId: string) => string | undefined;
@@ -69,6 +78,13 @@ export interface StackDiffResult {
     destructiveChanges: DestructiveChange[];
   };
   childStackTags?: ReadonlyMap<string, Record<string, string> | undefined>;
+  readsMoved: (nestedOutputs: MovedNestedOutputs) => (value: unknown) => boolean;
+  movedOutputs: (
+    nestedOutputs: MovedNestedOutputs,
+    parentRow: ParentRowInputs
+  ) => ReadonlySet<string>;
+  /** Whether an unresolved value of this stack's template holds a reference to a secret. */
+  readsSecret: (value: unknown) => boolean;
   /** Reads UNMASKED changes; nothing unmasked may leave except through this node's printing mask. */
   securityDiff: (allowance?: ChangeAllowance) => Promise<SecurityDiff>;
   outputChanges: OutputChange[];
@@ -134,6 +150,9 @@ export interface ComputeStackDiffOptions {
   attributeHealer?: StaleAttributeHealer;
   readLiveDbInstanceZone?: LiveDbInstanceZoneReader;
   parentUnresolvedParameters?: ReadonlySet<string>;
+  /** Parameters fed by a value the parent's own plan moves: their readers are unknown here. */
+  parentMovedParameters?: ReadonlySet<string>;
+  parentSecretParameters?: ReadonlySet<string>;
   mayWriteSsm?: MayWriteSsm;
   /**
    * Set for the user-named stack only: a child's preview never resolves parent-supplied secrets

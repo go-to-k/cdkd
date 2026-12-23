@@ -213,7 +213,7 @@ describe('the warnings of the deploy checks', () => {
       'compute-stack-diff.ts': 1,
       'load-state.ts': 1,
       'outputs-failure.ts': 2,
-      'parameters-conditions.ts': 1,
+      'parameters-conditions.ts': 2,
     });
   });
 });

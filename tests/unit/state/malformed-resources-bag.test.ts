@@ -141,6 +141,7 @@ const DIFF_RECURSIVE_ORDER = [
   'allow-change.ts',
   'compute-stack-diff.ts',
   'producer-states-from.ts',
+  'secret-readers.ts',
   'trust.ts',
   'child-parameters.ts',
   'passed-secret-display.ts',
