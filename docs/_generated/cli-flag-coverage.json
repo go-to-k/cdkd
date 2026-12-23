@@ -5303,7 +5303,6 @@
     "--uuid",
     "--validation-settings",
     "--value",
-    "--variable-type",
     "--vector-bucket-arn",
     "--vector-bucket-name",
     "--vector-index-updates",
