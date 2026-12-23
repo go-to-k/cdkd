@@ -456,6 +456,11 @@ type; the timeout message names the flag:
 cdkd deploy MyStack --resource-timeout AWS::ECS::Service=20m
 ```
 
+ECS also holds a healthy rollout in progress while it bakes: with deployment
+alarms, a `BakeTimeInMinutes`, or a blue/green, linear or canary strategy. For
+such a service cdkd stops two minutes after it is stable, warns that ECS has
+given no verdict yet, and continues.
+
 [`--resource-timeout`](cli-deploy-tuning.md#per-resource-timeout) can only
 raise this limit. It never lowers it.
 

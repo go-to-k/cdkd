@@ -36,6 +36,7 @@ import {
   type NameHeldBefore,
 } from '../create-ownership.js';
 import { settleAmbiguousCreateService } from './service-create-ambiguous.js';
+import { readsStatusAgain } from '../../status-read-again.js';
 import { emptyServiceStructRefusal } from './empty-structs.js';
 import {
   convertTags,
@@ -49,6 +50,7 @@ import {
   DRAIN_WAIT_MS,
   serviceInactiveWait,
   ROLLOUT_GRACE_MS,
+  rolloutBakes,
   wrapBreakerFailedError,
   controllerSkipsWait,
   rolloutSupersededBy,
@@ -60,6 +62,7 @@ import {
 } from '../../deferred-readiness.js';
 import {
   continueAfterDeadline,
+  enclosingDeadlineExpired,
   deadlineWaiterConfig,
   rethrowIfDeadlineStopped,
 } from '../../../deployment/resource-deadline.js';
@@ -168,12 +171,19 @@ export async function createService(
         log.warn(
           `ECS service ${logicalId}: a deleted service of the same name is still draining; waiting until ECS releases the name`
         );
-        const released = await waitForNameReleased(() =>
-          this.serviceNameHeld(properties['Cluster'] as string | undefined, serviceName)
+        const nameReleased = drainingNameWait(
+          () => this.serviceNameHeld(properties['Cluster'] as string | undefined, serviceName),
+          (error) => readsStatusAgain(error, log, `ECS service ${logicalId}`)
         );
-        if (!released) throw createError;
-        heldBefore = 'free';
-        return await sendCreateOnce(command);
+        for (;;) {
+          if (!(await nameReleased())) throw createError;
+          heldBefore = 'free';
+          try {
+            return await sendCreateOnce(command);
+          } catch (retryError) {
+            if (!isDrainingRefusal(retryError)) throw retryError;
+          }
+        }
       }
     };
     const response = await sendCreate(
@@ -350,20 +360,26 @@ export function isDrainingRefusal(error: unknown): boolean {
   );
 }
 
-/** False when the name is still held at the limit or cannot be read. */
-async function waitForNameReleased(held: () => Promise<boolean>): Promise<boolean> {
-  const deadline =
-    serviceInactiveWait.now() +
-    withinEnclosingDeadlineMs(sdkWaitCapMs('AWS::ECS::Service', DRAIN_WAIT_MS));
-  for (;;) {
-    try {
-      if (!(await held())) return true;
-    } catch {
-      return false;
+/**
+ * Each call waits until the name is released, all within one limit. False when it is still held
+ * then or cannot be read.
+ */
+function drainingNameWait(
+  held: () => Promise<boolean>,
+  readAgain: (error: unknown) => boolean
+): () => Promise<boolean> {
+  const deadline = serviceInactiveWait.now() + sdkWaitCapMs('AWS::ECS::Service', DRAIN_WAIT_MS);
+  return async () => {
+    while (serviceInactiveWait.now() < deadline) {
+      await serviceInactiveWait.sleep(3_000);
+      try {
+        if (!(await held())) return !enclosingDeadlineExpired();
+      } catch (error) {
+        if (!readAgain(error)) return false;
+      }
     }
-    if (serviceInactiveWait.now() >= deadline) return false;
-    await serviceInactiveWait.sleep(3_000);
-  }
+    return false;
+  };
 }
 
 export async function serviceNameHeld(
@@ -505,6 +521,7 @@ export async function settleService(
     }
     if (failedRollout !== undefined) throw wrapBreakerFailedError(failedRollout);
     // The waiter can succeed seconds before the PRIMARY deployment's rolloutState turns COMPLETED.
+    const graceEnds = Date.now() + ROLLOUT_GRACE_MS;
     const rolloutEnds =
       Date.now() + withinEnclosingDeadlineMs(Math.max(waitEnds - Date.now(), ROLLOUT_GRACE_MS));
     let settledDeployment: Deployment | undefined;
@@ -516,7 +533,8 @@ export async function settleService(
           services: [serviceRef],
         })
       );
-      const deployments = settled?.services?.[0]?.deployments;
+      const service = settled?.services?.[0];
+      const deployments = service?.deployments;
       const failedNow = failedRequestedDeployment(requested, deployments);
       if (failedNow !== undefined) throw wrapBreakerFailedError(failedNow);
       settledDeployment = deployments && deployments.length === 1 ? deployments[0] : undefined;
@@ -524,9 +542,16 @@ export async function settleService(
       if (settledDeployment !== undefined && rolloutState === 'FAILED') {
         throw wrapBreakerFailedError(settledDeployment);
       }
-      if (rolloutState === undefined || rolloutState === 'COMPLETED') break;
+      const unsettled = settled?.services?.length === 0 || (deployments?.length ?? 0) > 1;
+      if (!unsettled && (rolloutState === undefined || rolloutState === 'COMPLETED')) break;
       // The waiter compares task counts only, so tasks that keep exiting or failing health checks
       // can pass it. Only COMPLETED proves the rollout.
+      if (Date.now() >= graceEnds && rolloutBakes(service)) {
+        log.warn(
+          `ECS service ${logicalId} is steady but its rollout is still baking (${rolloutState ?? 'IN_PROGRESS'}); continuing without its verdict`
+        );
+        break;
+      }
       if (Date.now() >= rolloutEnds) throw new EcsRolloutIncompleteError();
       await abortableSleep(settleRolloutDelays.sleep, 3_000, signal);
     }

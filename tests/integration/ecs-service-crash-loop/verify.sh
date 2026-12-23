@@ -97,9 +97,9 @@ for NAME in exiting unhealthy; do
     *) echo "FAIL: service ${NAME} is '${STATUS}' after the failed deploy, expected it deleted" >&2; exit 1 ;;
   esac
 done
-# The waiter's own timeout reads differently, so this proves the rollout check failed one of them.
-if ! grep -q 'ECS never completed its rollout' "${DEPLOY_LOG}"; then
-  echo "FAIL: no service failed on its incomplete rollout" >&2
+# The waiter's own timeout reads differently, so this proves the rollout check failed the service.
+if ! grep -qE 'Unhealthy.*ECS never completed its rollout' "${DEPLOY_LOG}"; then
+  echo "FAIL: the unhealthy service did not fail on its incomplete rollout" >&2
   exit 1
 fi
 

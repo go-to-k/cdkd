@@ -20,10 +20,14 @@
                shared.ts#ROLLOUT_GRACE_MS after the waiter (`NeedComplete`)
 
    AWS traits (per run):
-     drain     ticks the old service still holds the name
+     drain     ticks the old service still holds the name; the model lets
+               the create wait them all out, the code stops at a limit
      broken    the tasks keep stopping or fail their health checks; the
                rollout never completes
      lag       ticks a healthy rollout needs after the service is stable
+
+   A service whose rollout bakes (shared.ts#rolloutBakes) is not modelled:
+   it keeps the behavior of NeedComplete = FALSE.
 
    NeedComplete = FALSE (a warning passes after Grace) and WaitDrain = FALSE
    are main before the fixes. *)

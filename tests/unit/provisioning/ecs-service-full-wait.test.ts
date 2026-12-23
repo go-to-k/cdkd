@@ -320,6 +320,44 @@ describe('ECS Service wait semantics (go-to-k/cdkd#5571)', () => {
         expect(deleted()).toBe(failure !== undefined);
       });
 
+      it.each([
+        ['deployment alarms', { alarms: { enable: true, rollback: true, alarmNames: ['a'] } }],
+        ['a declared bake time', { bakeTimeInMinutes: 30 }],
+        ['a canary', { strategy: 'CANARY' }],
+      ])('warns and continues after two minutes for a rollout baking on %s', async (_, config) => {
+        const start = Date.now();
+        mockSend.mockImplementation(async () => ({
+          services: [{ ...rollout('IN_PROGRESS').services[0], deploymentConfiguration: config }],
+        }));
+        await create();
+        expect(deleted()).toBe(false);
+        expect(Date.now() - start).toBe(120_000);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('still baking (IN_PROGRESS)'));
+      });
+
+      it('does not bake on a disabled alarm config or an explicit ROLLING strategy', async () => {
+        mockSend.mockImplementation(async () => ({
+          services: [
+            {
+              ...rollout('IN_PROGRESS').services[0],
+              deploymentConfiguration: { alarms: { enable: false }, bakeTimeInMinutes: 0, strategy: 'ROLLING' },
+            },
+          ],
+        }));
+        await expect(create()).rejects.toThrow('ECS never completed its rollout');
+      });
+
+      it('keeps polling while a second deployment is there', async () => {
+        let read = 0;
+        mockSend.mockImplementation(async () =>
+          read++ < 3
+            ? { services: [{ deployments: [{ status: 'PRIMARY' }, { status: 'ACTIVE' }] }] }
+            : rollout('COMPLETED')
+        );
+        await create();
+        expect(read).toBe(4);
+      });
+
       it('gives a service that turned steady just before the limit two more minutes', async () => {
         waitUntilServicesStableMock.mockImplementation(async () => {
           vi.setSystemTime(Date.now() + 590_000);
@@ -362,11 +400,41 @@ describe('ECS Service wait semantics (go-to-k/cdkd#5571)', () => {
         serviceNameHeldSpy
           .mockResolvedValueOnce(true)
           .mockResolvedValueOnce(true)
-          .mockResolvedValueOnce(true)
           .mockResolvedValueOnce(false);
         await create();
         expect(creates()).toBe(2);
         expect(serviceInactiveWait.sleep).toHaveBeenCalledTimes(2);
+      });
+
+      it('waits again when the create is still refused after the name reads as released', async () => {
+        answerCreates(draining(), draining());
+        await create();
+        expect(creates()).toBe(3);
+      });
+
+      it('reads the name again after a throttle', async () => {
+        answerCreates(draining());
+        serviceNameHeldSpy
+          .mockResolvedValueOnce(true)
+          .mockRejectedValueOnce(Object.assign(new Error('slow'), { name: 'ThrottlingException' }))
+          .mockResolvedValueOnce(false);
+        await create();
+        expect(creates()).toBe(2);
+      });
+
+      it('gives up with the refusal at the limit', async () => {
+        const now = serviceInactiveWait.now;
+        let clock = 0;
+        serviceInactiveWait.now = () => (clock += 100_000);
+        try {
+          answerCreates(draining());
+          serviceNameHeldSpy.mockResolvedValue(true);
+          await expect(create()).rejects.toThrow('Failed to create ECS service');
+          expect(creates()).toBe(1);
+          expect(serviceInactiveWait.sleep).toHaveBeenCalledTimes(5);
+        } finally {
+          serviceInactiveWait.now = now;
+        }
       });
 
       it('deletes the new service when its own wait then fails', async () => {
