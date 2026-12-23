@@ -137,9 +137,9 @@ const PATHS: Record<string, Path> = {
 };
 
 describe.each(Object.entries(PATHS))('%s', (label, run) => {
-  // A rollback stores a list it left alone as this stack declares it, so there is nothing to ask.
+  // A rollback keeps the earlier snapshot of a list it left alone, so there is nothing to ask.
   const looksUp = (pair: string): boolean =>
-    label !== 'a rollback' || CASES[pair]!.parentProperties === undefined;
+    label !== 'a rollback' || CASES[pair]!.stranger === undefined;
 
   it.each(Object.keys(CASES))('stores no secret of another stack: %s', async (pair) => {
     const s = scenario(pair);
@@ -168,7 +168,9 @@ describe.each(Object.entries(PATHS))('%s', (label, run) => {
       s.beside['Hidden'] = withHiddenParent(pair) as unknown as ResourceState;
       expect(JSON.stringify(await run(s, s.clean))).not.toContain(s.secret);
     }
-    expect(listStacks).toHaveBeenCalledTimes(looksUp(pair) ? 2 : 0);
+    // Drift does not compare a member the hidden record may own by its name, so the rollback asks.
+    const mayOwn = /AutoScalingGroup|EMR|ArchiveRules/.test(pair);
+    expect(listStacks).toHaveBeenCalledTimes(looksUp(pair) || mayOwn ? 2 : 0);
   });
 
   it.each(Object.keys(CASES))('asks nothing about the member of a redacted record of this stack: %s', async (pair) => {

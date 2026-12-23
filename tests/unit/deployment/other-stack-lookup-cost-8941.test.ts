@@ -207,6 +207,35 @@ describe.each([
   });
 });
 
+it('leaves out a hidden member of a list the rollback sent, beside a value it keeps', async () => {
+  vi.stubEnv('CDKD_NO_WAIT', 'true');
+  try {
+    const { record } = setUp(ROLE, HIDDEN, true);
+    const properties = { ...record.properties, Description: 'd' };
+    const described = { ...record, properties, observedProperties: { ...record.observedProperties, Description: 'd' } };
+    const attempted = { ...properties, Policies: [policy('added', 'b')] };
+    const live = { ...properties, Description: 'outside', Policies: [ROLE.own, ROLE.theirs] };
+    const next = await rollBack(ROLE, described, attempted, live);
+    expect(next.observedProperties).toMatchObject({ Description: 'd', Policies: [ROLE.own] });
+    expect(listStacks).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('asks nothing in tag-only rollbacks whose accepted snapshot differs from the template', async () => {
+  const accepted = policy('accepted', 'a');
+  const { record } = setUp(ROLE, HIDDEN, true);
+  let now: ResourceState = { ...record, observedProperties: { ...record.observedProperties, Policies: [ROLE.own, accepted] } };
+  const tags = record.properties['Tags'];
+  for (const version of ['1', '2', '3']) {
+    const attempted = { ...record.properties, Tags: [{ Key: 'v', Value: version }] };
+    now = await rollBack(ROLE, now, attempted, { Tags: tags, Policies: [ROLE.own, accepted, ROLE.theirs] });
+    expect(now.observedProperties!['Policies']).toEqual([ROLE.own, accepted]);
+  }
+  expect(listStacks).not.toHaveBeenCalled();
+});
+
 it('asks again in each tag-only update whose accepted snapshot differs from the template', async () => {
   const accepted = policy('accepted', 'a');
   const { record } = setUp(ROLE, HIDDEN, true);

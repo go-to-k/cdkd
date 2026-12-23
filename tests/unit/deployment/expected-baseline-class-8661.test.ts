@@ -16,7 +16,7 @@
  * The writer population itself is fenced by the observedProperties critic's
  * BASELINE_WRITERS table (`scripts/check-observed-properties-redaction.ts`).
  *
- * Property twin of `CdkdCaptureBaseline.tla:192` (NoLaunderedDeclared): its
+ * Property twin of `CdkdCaptureBaseline.tla:216` (NoLaunderedDeclared): its
  * Import / Refresh / RevertNotTaken actions are the writers here.
  */
 import { describe, expect, it, vi } from 'vite-plus/test';
@@ -219,6 +219,27 @@ const WRITERS: Record<string, Writer> = {
     await capture.drainObservedCaptures(resources, { [ID]: prior });
     return resources[ID]!;
   },
+  // A rollback's in-place revert of ANOTHER key: the shape's keys are not sent.
+  'rollback of another key': (shape, live) => {
+    const restored = record({ ...shape.declared, Other: 'old' }, {
+      observedProperties: { ...structuredClone(shape.held), Other: 'old' },
+    });
+    const forward = { ...shape.declared, Other: 'new' };
+    return withRefreshedObservedBaseline(structuredClone(restored), {
+      provider: provider(() => ({ ...live, Other: 'old' })),
+      op: { logicalId: ID, resourceType: TYPE, properties: forward },
+      desiredProps: structuredClone(restored.properties),
+      restored,
+      stateResources: { [ID]: record(forward) },
+      secrets: new Map(),
+      noEcho: { substituted: [] },
+      mask: (t) => t,
+      logger: quietLogger,
+      inScope: (fn) => fn(),
+      capture: true,
+      publicTokens: new Set(),
+    });
+  },
   // A rollback's in-place revert from a forward value at every key.
   'rollback in-place revert': (shape, live) => {
     const restored = record(shape.declared, { observedProperties: structuredClone(shape.held) });
@@ -258,7 +279,11 @@ describe('a fresh read installed as a baseline keeps every difference drift repo
 
   /** What AWS holds beside the shape for a writer that wrote another key. */
   const live = (writer: string, bag: Record<string, unknown>): Record<string, unknown> =>
-    writer === 'in-place update of another key' ? { ...bag, Other: 'new' } : bag;
+    writer === 'in-place update of another key'
+      ? { ...bag, Other: 'new' }
+      : writer === 'rollback of another key'
+        ? { ...bag, Other: 'old' }
+        : bag;
 
   it.each(cases)('%s, %s: AWS differing is reported', async (writer, _name, shape) => {
     const rec = await WRITERS[writer]!(shape, shape.drifted);

@@ -3,7 +3,7 @@
    `cdkd drift` may claim about a record that has none (go-to-k/cdkd#8569,
    #8575), and every later writer that installs a fresh read as the baseline
    while AWS may already disagree with the record's claim (go-to-k/cdkd#8654,
-   #8661).
+   #8661, #8963).
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/s3-bucket/read-state.ts
@@ -47,8 +47,10 @@
                properties (and a plain row's kept keys, a kept record's
                earlier baseline) against the import's read
      Revert    replay-observed-refresh.ts#withRefreshedObservedBaseline a rollback in-place revert's
-               re-read; replay-revert-unapplied.ts#withUnappliedRevertKeys the keys it sent; a
-               key AWS is still changing is no evidence
+               re-read; replay-revert-unapplied.ts#baselineAfterRevert the keys it sent; a
+               key AWS is still changing is no evidence (RevertNotTaken).  A key
+               the revert did not send keeps the earlier baseline's value
+               (RevertOther, RevertKeepsUntouched)
 
    AWS traits (per run):
      staleHead  the read client's kept-alive connection answers HEAD with 404
@@ -70,10 +72,13 @@ EXTENDS Naturals
 
 \* CanFail: whether a deploy may fail before its drain (FALSE keeps a #8569
 \* witness on its own read-miss counterexample).
+\* RevertKeepsUntouched: a rollback's re-read keeps the earlier baseline at the
+\* keys the revert did not send (#8963; FALSE is main before it).
 \* SeedExpected: a writer installing a fresh read keeps the claim at each
 \* difference (#8661; FALSE is main before it).  Rewriters: whether the later
 \* writers run at all (FALSE keeps the #8569 / #8575 witnesses as they were).
-CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail, SeedExpected, Rewriters
+CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail, SeedExpected, Rewriters,
+  RevertKeepsUntouched
 
 VARIABLES staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
   declOob, baseClaim, rewritten
@@ -172,6 +177,15 @@ RevertNotTaken ==
   /\ declOob' = TRUE /\ baseClaim' = Installed(TRUE) /\ rewritten' = TRUE
   /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed>>
 
+\* A failed later deploy's rollback reverts ANOTHER key in place, and the replay
+\* re-reads: neither key was sent, so a change made outside cdkd is in the read.
+RevertOther ==
+  /\ Rewriters /\ phase = "saved" /\ baseline /\ ~rewritten
+  /\ baseClaim' = (RevertKeepsUntouched \/ ~declOob)
+  /\ oob' = (oob /\ RevertKeepsUntouched)
+  /\ rewritten' = TRUE
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, report, failed, declOob>>
+
 Drift ==
   /\ phase = "saved"
   /\ report' = IF baseline THEN (IF oob \/ (declOob /\ baseClaim) THEN "drifted" ELSE "clean")
@@ -183,6 +197,7 @@ Drift ==
 
 Next == Create \/ Head \/ GiveUp \/ FailBeforeDrain \/ OutOfBand \/ Drift
   \/ DeclaredOutOfBand \/ Import \/ Refresh \/ UpdateOther \/ RevertNotTaken
+  \/ RevertOther
 
 Spec == Init /\ [][Next]_vars
 

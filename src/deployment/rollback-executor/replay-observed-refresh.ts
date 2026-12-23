@@ -9,12 +9,13 @@ import {
   undeclaredWrittenKeysOf,
 } from '../../provisioning/undeclared-unset-recapture.js';
 import type { ResourceState } from '../../types/state.js';
+import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import type { OtherStackMembers } from '../other-stack-members.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
-import { withUnappliedRevertKeys } from './replay-revert-unapplied.js';
+import { baselineAfterRevert } from './replay-revert-unapplied.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import {
   maskedLeafCoordinatesOf,
@@ -107,19 +108,24 @@ export async function withRefreshedObservedBaseline(
   }
   const inPlace = refresh.recreated !== true && !isReplacedByRevert(record);
   // Now, not only at the save: this rollback may delete the sibling's record before it.
-  observed = withoutRedactedSiblingMembers(
-    refresh.op.resourceType,
-    record.physicalId,
-    observed,
-    refresh.desiredProps,
-    readContext.siblings,
-    {
-      previous: record.observedProperties,
-      context: { ...readContext, afterOwnWrite: true },
-    }
-  );
+  const withoutRedacted = (bag: Record<string, unknown>): Record<string, unknown> =>
+    withoutRedactedSiblingMembers(
+      refresh.op.resourceType,
+      record.physicalId,
+      bag,
+      refresh.desiredProps,
+      readContext.siblings,
+      {
+        previous: record.observedProperties,
+        context: { ...readContext, afterOwnWrite: true },
+      }
+    );
+  observed = withoutRedacted(observed);
   // Only a completed forward op's bag is evidence AWS holds a key; a failed op's attempted bag is
   // not.
+  const forward = Object.hasOwn(refresh.stateResources, refresh.op.logicalId)
+    ? refresh.stateResources[refresh.op.logicalId]
+    : undefined;
   if (inPlace) {
     observed = withDriftOnlyKeysCarried(
       observed,
@@ -127,13 +133,7 @@ export async function withRefreshedObservedBaseline(
       refresh.op.resourceType,
       restored.properties,
       record,
-      [
-        Object.hasOwn(refresh.stateResources, refresh.op.logicalId)
-          ? refresh.stateResources[refresh.op.logicalId]?.properties
-          : undefined,
-        refresh.op.properties,
-        refresh.op.attemptedProperties,
-      ],
+      [forward?.properties, refresh.op.properties, refresh.op.attemptedProperties],
       refresh.op.properties
     );
   }
@@ -157,22 +157,28 @@ export async function withRefreshedObservedBaseline(
           return kept;
         }
       : undefined;
-  const baselineRead = await withUnappliedRevertKeys({
+  const baselineRead = await baselineAfterRevert({
     logicalId: refresh.op.logicalId,
     record,
+    earlier:
+      record.observedProperties !== undefined
+        ? { ...record, observedProperties: withoutRedacted(record.observedProperties) }
+        : undefined,
     proof: restored.observedProperties,
-    reverted: inPlace ? [refresh.op.properties, refresh.op.attemptedProperties] : [],
+    reverted: inPlace
+      ? [refresh.op.properties, refresh.op.attemptedProperties, forward?.properties]
+      : [],
+    converged: unsettledPropertiesOf(forward),
     read: held,
     provider,
     readContext,
     settle,
-    settleKeys: settle && otherStacks?.unexplainedKeysOf({ ...reading, readback: held }),
     logger: refresh.logger,
   });
   const writtenKeys = undeclaredWrittenKeysOf(
-    held,
+    baselineRead,
     { ...record, provisionedBy: refresh.routedTo ?? record.provisionedBy },
-    refresh.recreated === true || isReplacedByRevert(record) ? undefined : refresh.restored
+    inPlace ? restored : undefined
   );
   const scrubbed = scrubResourceRecord(
     {

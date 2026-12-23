@@ -623,9 +623,18 @@ describe('B: a rollback in-place revert AWS reported applied but did not take', 
 
   it('a revert AWS took installs the read and warns nothing', async () => {
     const warn = vi.fn();
-    const taken = { VisibilityTimeout: 60, QueueArn: 'arn-new' };
+    const taken = { VisibilityTimeout: 60, QueueArn: 'arn' };
     const out = await refresh(provider(() => taken), warn);
     expect(out.observedProperties).toEqual(taken);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps the earlier value of a property the revert did not send', async () => {
+    const warn = vi.fn();
+    const outside = { VisibilityTimeout: 60, QueueArn: 'arn-outside' };
+    const out = await refresh(provider(() => outside), warn);
+    expect(out.observedProperties).toEqual({ VisibilityTimeout: 60, QueueArn: 'arn' });
+    expect(await driftPaths(out, outside)).toEqual(['QueueArn']);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -709,6 +718,7 @@ describe('B: a rollback in-place revert AWS reported applied but did not take', 
     expect(out.observedProperties).toEqual(notTaken);
     expect([...revertSentKeys({ A: 1, B: 2 }, [{ A: 1, B: 3 }, undefined])]).toEqual(['B']);
     expect([...revertSentKeys({ A: 1 }, [undefined])]).toEqual([]);
+    expect([...revertSentKeys({ A: 1 }, [{ A: 1, C: 1 }])]).toEqual(['C']);
   });
 });
 
