@@ -293,7 +293,7 @@ expect_rc 0 "diff of the unchanged nested tree"
 
 CDKD_TEST_UPDATE=nested-moved run_cdkd diff "${NESTED}" --recursive --fail-on=broadening
 expect_rc 1 "diff --fail-on=broadening over a nested policy the parent widens"
-expect_log "(known after deploy)"
+expect_log "broadens permissions (--fail-on=broadening)"
 if ! nested_reader_log | grep -qF "AWS::IAM::Policy"; then
   echo "FAIL: the nested policy is not listed" >&2
   cat "${LOG}" >&2
