@@ -47,9 +47,9 @@ second phase. See
 
 ### A Glue database without a name
 
-An `AWS::Glue::Database` that declares no name exports, and its template still
-declares none. CloudFormation then fails every later update of it, so declare
-its current name in `DatabaseInput.Name` before you export.
+An `AWS::Glue::Database` that declares no `DatabaseInput.Name` exports without
+one, and CloudFormation then fails its later updates. Declare the database's
+current name there before you export.
 
 ### The list is not what cdkd checks
 
