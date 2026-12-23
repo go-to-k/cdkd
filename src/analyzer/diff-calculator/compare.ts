@@ -66,7 +66,8 @@ export async function compareProperties(
   resourceType: string,
   currentProperties: Record<string, unknown>,
   desiredProperties: Record<string, unknown>,
-  maskForLog?: MaskerFn
+  maskForLog?: MaskerFn,
+  physicalId?: string
 ): Promise<PropertyChange[]> {
   const changes: PropertyChange[] = [];
 
@@ -88,7 +89,7 @@ export async function compareProperties(
         key,
         oldValue,
         newValue,
-        { oldProperties: currentProperties, newProperties: desiredProperties }
+        { oldProperties: currentProperties, newProperties: desiredProperties, physicalId }
       );
 
       const equal = (a: unknown, b: unknown): boolean => this.valuesEqual(a, b);

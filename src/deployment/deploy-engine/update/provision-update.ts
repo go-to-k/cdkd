@@ -261,6 +261,7 @@ export async function provisionUpdate(
     template,
     current: currentPropsAsWritten,
     desired: desiredForSkipCheckAsWritten,
+    physicalId: currentResource.physicalId,
   };
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
@@ -294,6 +295,7 @@ export async function provisionUpdate(
               {
                 oldProperties: currentPropsAsWritten,
                 newProperties: desiredForSkipCheckAsWritten,
+                physicalId: currentResource.physicalId,
               }
             )
           : undefined;

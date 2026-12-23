@@ -1,6 +1,7 @@
 export interface ReplacementSiblings {
   readonly oldProperties: Readonly<Record<string, unknown>>;
   readonly newProperties: Readonly<Record<string, unknown>>;
+  readonly physicalId?: string | undefined;
 }
 
 export type ConditionalReplacement = (

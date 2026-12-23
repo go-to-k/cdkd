@@ -45,6 +45,8 @@ describe('glueTableNameChanged (issue #3750)', () => {
     ['no name on either side', { Description: 'x' }, { Description: 'y' }, false],
     ['an added unresolved intrinsic name', { Description: 'x' }, { Name: { Ref: 'P' } }, false],
     ['an unresolved intrinsic name', { Name: 'a' }, { Name: { Ref: 'P' } }, false],
+    ['a block that is still an intrinsic', { Name: 'a' }, { 'Fn::If': ['C', { Name: 'a' }, {}] }, false],
+    ['a block that was an intrinsic', { Ref: 'P' }, { Name: 'a' }, false],
     ['a non-object block', 'junk', { Name: 'b' }, false],
     ['an array block', [], { Name: 'b' }, false],
   ])('%s -> %s', (_label, oldValue, newValue, expected) => {
@@ -58,6 +60,15 @@ describe('glueTableNameChanged (issue #3750)', () => {
   ])('a removed TableInput.Name when %s -> %o', (_label, oldTop, newTop, expected) => {
     const siblings = { oldProperties: oldTop, newProperties: newTop };
     expect(glueTableNameChanged({ Name: 'a' }, { Description: 'x' }, siblings)).toBe(expected);
+  });
+
+  it.each([
+    ['the name the table has', 'Orders', false],
+    ['another name', 'sales', true],
+    ['a suffix of the name', 'ders', true],
+  ])('declaring %s on a nameless record -> %s', (_label, name, expected) => {
+    const siblings = { oldProperties: {}, newProperties: {}, physicalId: 'db|orders' };
+    expect(glueTableNameChanged({}, { Name: name }, siblings)).toBe(expected);
   });
 
   it('is the registry rule for AWS::Glue::Table TableInput, and only TableInput is classified', () => {
@@ -234,12 +245,13 @@ describe('Glue nested-name rename through the diff (issue #3750)', () => {
   const diffOf = async (
     type: string,
     recorded: Record<string, unknown>,
-    desired: Record<string, unknown>
+    desired: Record<string, unknown>,
+    physicalId = 'p'
   ) => {
     const state: StackState = {
       version: 1,
       stackName: 'S',
-      resources: { R: { physicalId: 'p', resourceType: type, properties: recorded, attributes: {} } },
+      resources: { R: { physicalId, resourceType: type, properties: recorded, attributes: {} } },
       outputs: {},
       lastModified: 0,
     };
@@ -272,6 +284,22 @@ describe('Glue nested-name rename through the diff (issue #3750)', () => {
 
   it('a Table TableInput.Name rename is a replacement', async () => {
     expect(replaces(await diffOf('AWS::Glue::Table', table('a'), table('b')))).toBe(true);
+  });
+
+  it('declaring the name the table already has stays in place', async () => {
+    const nameless = { CatalogId: '111111111111', DatabaseName: 'db', TableInput: { TableType: 'EXTERNAL_TABLE' } };
+    const pinned = await diffOf('AWS::Glue::Table', nameless, table('orders'), 'db|orders');
+    expect(pinned?.changeType).toBe('UPDATE');
+    expect(replaces(pinned)).toBe(false);
+    expect(replaces(await diffOf('AWS::Glue::Table', nameless, table('sales'), 'db|orders'))).toBe(true);
+  });
+
+  it('a TableInput that cannot resolve yet plans no replacement', async () => {
+    const unresolved = {
+      ...table('a'),
+      TableInput: { 'Fn::If': ['C', table('a', { Description: { Ref: 'NewBucket' } }).TableInput, table('a').TableInput] },
+    };
+    expect(replaces(await diffOf('AWS::Glue::Table', table('a'), unresolved))).toBe(false);
   });
 
   it('a Table case-only rename, and any other TableInput edit, stay in place', async () => {

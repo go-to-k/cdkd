@@ -295,7 +295,8 @@ export async function calculateDiff(
         desiredResource.Type,
         currentCompared,
         desiredCompared,
-        maskForLog
+        maskForLog,
+        currentResource.physicalId
       );
       markProvisionalSwitchOffs(
         desiredResource.Type,
@@ -372,7 +373,11 @@ export async function calculateDiff(
             key,
             oldValue,
             newValue,
-            { oldProperties: currentCompared, newProperties: desiredCompared }
+            {
+              oldProperties: currentCompared,
+              newProperties: desiredCompared,
+              physicalId: currentResource.physicalId,
+            }
           ),
           maskedExpressionChanged: true,
         });

@@ -252,8 +252,8 @@ assert_unnamed_glue() { # usage: assert_unnamed_glue <phase> <state-json> <descr
     exit 1
   fi
   recorded=$(echo "$2" | jq -r '[.resources.UnnamedDatabase.physicalId, .resources.UnnamedTable.physicalId,
-    (.resources.UnnamedDatabase.properties.DatabaseInput | has("Name") | tostring),
-    (.resources.UnnamedTable.properties.TableInput | has("Name") | tostring)] | join(" ")') || { echo "FAIL: $1: state is unreadable (#9017)" >&2; exit 1; }
+    (.resources.UnnamedDatabase.properties | has("DatabaseName") or (.DatabaseInput | has("Name")) | tostring),
+    (.resources.UnnamedTable.properties | has("Name") or (.TableInput | has("Name")) | tostring)] | join(" ")') || { echo "FAIL: $1: state is unreadable (#9017)" >&2; exit 1; }
   if [ "${recorded}" != "${UNNAMED_DB_NAME} ${UNNAMED_DB_NAME}|${UNNAMED_TABLE_NAME} false false" ]; then
     echo "FAIL: $1: state records the unnamed database and table as '${recorded}' (#9017)" >&2
     exit 1

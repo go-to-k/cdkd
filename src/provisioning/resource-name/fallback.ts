@@ -111,6 +111,7 @@ export function applyDefaultNameForFallback(
   if (container === undefined) return properties;
 
   if (container[rule.nameProperty]) return properties;
+  if (rule.topLevelName !== undefined && properties[rule.topLevelName]) return properties;
 
   let generatedName: string | undefined;
   const legacy = scopeHasStackInstanceId() ? undefined : rule.legacy?.cloudControl;

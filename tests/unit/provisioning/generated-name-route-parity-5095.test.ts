@@ -482,6 +482,15 @@ describe('a directory bucket on the Cloud Control route (#5095)', () => {
   });
 });
 
+describe('a top-level name of a Glue database or table on the Cloud Control route (#9017)', () => {
+  it.each([
+    ['AWS::Glue::Database', { DatabaseName: 'top', DatabaseInput: {} }],
+    ['AWS::Glue::Table', { DatabaseName: 'db', Name: 'top', TableInput: {} }],
+  ])('%s gets no generated name beside it', (type, props) => {
+    expect(v13(() => applyDefaultNameForFallback('Resource', type, props))).toBe(props);
+  });
+});
+
 describe("a Glue connection's nested name on the Cloud Control route (#5095)", () => {
   const TYPE = 'AWS::Glue::Connection';
   const input = { ConnectionType: 'JDBC', ConnectionProperties: { A: 'b' } };

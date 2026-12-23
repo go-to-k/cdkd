@@ -20,6 +20,7 @@ export interface ResolvedCreateOnlyInputs {
   readonly template: CloudFormationTemplate | undefined;
   readonly current: Readonly<Record<string, unknown>>;
   readonly desired: Readonly<Record<string, unknown>>;
+  readonly physicalId?: string | undefined;
 }
 
 async function verdictOf(inputs: ResolvedCreateOnlyInputs, key: string) {
@@ -33,7 +34,7 @@ async function verdictOf(inputs: ResolvedCreateOnlyInputs, key: string) {
     key,
     current: current[key],
     desired: desired[key],
-    siblings: { oldProperties: current, newProperties: desired },
+    siblings: { oldProperties: current, newProperties: desired, physicalId: inputs.physicalId },
     createOnlyPaths: rules.isClassified(resourceType, key)
       ? []
       : await getCreateOnlyPropertyPaths(resourceType),

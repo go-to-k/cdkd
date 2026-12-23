@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
 import { sameLambdaFunctionAddress } from '../../utils/lambda-function-name.js';
 import type { ReplacementSiblings } from './types.js';
 
@@ -200,6 +201,8 @@ export function glueTableNameChanged(
   // `null`: no name declared. `undefined`: cannot tell.
   const nameOf = (value: unknown, topLevel: unknown): string | null | undefined => {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    // The whole block stays an intrinsic when any part of it cannot resolve yet.
+    if (isIntrinsicShaped(value)) return undefined;
     const name = (value as Record<string, unknown>)['Name'] ?? topLevel;
     if (name === undefined || name === null) return null;
     return typeof name === 'string' ? name.toLowerCase() : undefined;
@@ -207,6 +210,10 @@ export function glueTableNameChanged(
   const oldName = nameOf(oldValue, siblings?.oldProperties['Name']);
   const newName = nameOf(newValue, siblings?.newProperties['Name']);
   if (oldName === undefined || newName === undefined) return false;
+  // Declaring the name the table already has (`<database>|<table>`) renames nothing.
+  if (oldName === null && newName !== null) {
+    return siblings?.physicalId?.toLowerCase().endsWith(`|${newName}`) !== true;
+  }
   return oldName !== newName;
 }
 
