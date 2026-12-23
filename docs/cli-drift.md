@@ -180,13 +180,13 @@ An ARN in another account or Region is reported, and so is a filled-in member
 that no longer holds the default. Without a snapshot, the attribute lists of a
 load balancer, listener and target group compare only the keys you set.
 
-Without a snapshot, two more are reported because the read cannot show whether
-the value is yours:
+Two more are reported because the read cannot show whether the value is yours.
+`cdkd state refresh-observed` clears them; an ordinary deploy does not:
 
 - an ECS service whose template names a task definition family without a
-  revision. Take a snapshot, or name the revision.
+  revision (naming the revision also clears it)
 - a KMS alias whose template names a multi-Region key by ARN: every Region's
-  replica has the same key id. Take a snapshot.
+  replica has the same key id
 
 You can record a snapshot without redeploying:
 
