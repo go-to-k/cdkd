@@ -217,6 +217,30 @@ export class EcsCircuitBreakerVerdict extends Error {
   }
 }
 
+export class EcsRolloutIncompleteError extends Error {
+  constructor() {
+    super(
+      'ECS never completed its rollout, which usually means its tasks keep stopping or fail their health checks'
+    );
+    this.name = 'EcsRolloutIncompleteError';
+  }
+}
+
+/** The least time a rollout gets to complete once the service is stable. */
+export const ROLLOUT_GRACE_MS = 120_000;
+
+/** ECS holds such a healthy rollout IN_PROGRESS for a bake time that can exceed any wait. */
+export function rolloutBakes(service: Service | undefined): boolean {
+  const config = service?.deploymentConfiguration;
+  return (
+    config?.alarms?.enable === true ||
+    (config?.bakeTimeInMinutes ?? 0) > 0 ||
+    (config?.strategy !== undefined && config.strategy !== 'ROLLING')
+  );
+}
+
+export const DRAIN_WAIT_MS = 600_000;
+
 export function wrapBreakerFailedError(failed: Deployment): EcsCircuitBreakerVerdict {
   return new EcsCircuitBreakerVerdict(
     `its deployment circuit breaker failed the rollout of ${describeRollout(failed)} (deployment FAILED). The new tasks failed to start or failed their health checks`
