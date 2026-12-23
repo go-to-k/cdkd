@@ -280,8 +280,13 @@ export async function deleteOnce(
         })
       );
     } catch (refusal) {
-      if (context?.removeProtection === true || !isGroupNotEmptyRefusal(refusal)) throw refusal;
-      await scaleInThenDelete(this, logicalId, physicalId, resourceType, context, refusal);
+      if (context?.removeProtection === true) {
+        if (!isRetentionTriggerRefusal(refusal)) throw refusal;
+        await forceDeleteWithoutRetention(this, logicalId, physicalId, context);
+      } else {
+        if (!isGroupNotEmptyRefusal(refusal)) throw refusal;
+        await scaleInThenDelete(this, logicalId, physicalId, resourceType, context, refusal);
+      }
     }
     flip.deleteAccepted = true;
 
@@ -424,6 +429,55 @@ const GROUP_NOT_EMPTY_ERROR_NAMES = new Set([
 
 export function isGroupNotEmptyRefusal(error: unknown): boolean {
   return error instanceof Error && GROUP_NOT_EMPTY_ERROR_NAMES.has(error.name);
+}
+
+/** AWS has no error code of its own for this refusal. */
+export function isRetentionTriggerRefusal(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.name === 'ValidationError' &&
+    error.message.includes('TerminateHookAbandon')
+  );
+}
+
+/** ForceDelete is refused while the group retains instances whose termination hook is abandoned. */
+async function forceDeleteWithoutRetention(
+  provider: ASGProvider,
+  logicalId: string,
+  physicalId: string,
+  context: DeleteContext | undefined
+): Promise<void> {
+  const setTrigger = async (TerminateHookAbandon: 'retain' | 'terminate'): Promise<void> => {
+    await provider.getClient().send(
+      new UpdateAutoScalingGroupCommand({
+        AutoScalingGroupName: physicalId,
+        InstanceLifecyclePolicy: { RetentionTriggers: { TerminateHookAbandon } },
+      })
+    );
+  };
+  throwIfDeadlineExpired();
+  await setTrigger('terminate');
+  try {
+    throwIfDeadlineExpired();
+    await provider
+      .getClient()
+      .send(
+        new DeleteAutoScalingGroupCommand({ AutoScalingGroupName: physicalId, ForceDelete: true })
+      );
+  } catch (error) {
+    if (!provider.isNotFoundError(error)) {
+      try {
+        await setTrigger('retain');
+      } catch (restoreError) {
+        provider.logger.warn(
+          maskerOrIdentity(context?.maskSecrets)(
+            `The delete of AutoScalingGroup ${logicalId} failed after cdkd set its TerminateHookAbandon retention trigger to terminate, and setting it back to retain failed: ${describeAwsFailure(restoreError).summary}. Set it back (UpdateAutoScalingGroup) if the group is to keep running.`
+          )
+        );
+      }
+    }
+    throw error;
+  }
 }
 
 /** Terminal. The message may carry only the logical id, instance ids and capacities (no secrets). */

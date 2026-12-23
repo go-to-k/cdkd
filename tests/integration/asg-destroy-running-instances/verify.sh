@@ -174,10 +174,13 @@ KEPT="$(aws s3 cp "s3://${STATE_BUCKET}/$(state_key "${PROT_STACK}")" - \
 echo "    OK: refused, nothing scaled, instance running, record kept"
 
 echo "==> Phase B: destroy --remove-protection force-deletes it"
+TRIGGER="$(aws autoscaling describe-auto-scaling-groups --region "${REGION}" --auto-scaling-group-names "${PROT_GROUP}" \
+  --query 'AutoScalingGroups[0].InstanceLifecyclePolicy.RetentionTriggers.TerminateHookAbandon' --output text)"
+[ "${TRIGGER}" = "retain" ] || { echo "FAIL: the retention trigger is '${TRIGGER}', not retain: the arm proves nothing" >&2; exit 1; }
 node "${LOCAL_DIST}" destroy "${PROT_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --remove-protection
 assert_group_gone "${PROT_GROUP}"
 assert_terminated "${PROT_INSTANCE}"
 assert_rest_gone "${PROT_STACK}" "${PROT_VPC}" "${PROT_LT}"
 
 echo ""
-echo "[verify] PASS — asg-destroy-running-instances: a plain destroy scales a running group to 0 and deletes it; a scale-in-protected one is refused untouched"
+echo "[verify] PASS — asg-destroy-running-instances: a plain destroy scales a running group to 0 and deletes it; a scale-in-protected one is refused untouched, and --remove-protection deletes it although its lifecycle policy retains instances"
