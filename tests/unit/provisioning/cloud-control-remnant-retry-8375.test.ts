@@ -367,8 +367,8 @@ describe('a failed CREATE that names no remnant (#9025)', () => {
     expect(await creates(TARGET, { GatewayIdentifier: 'g', Name: 't' })).toBe(2);
     expect(await creates(TARGET, { GatewayIdentifier: 'g' })).toBe(1);
     // Its whole identifier is declared.
-    expect(await creates('AWS::MediaPackage::PackagingGroup', { Id: 'g' })).toBe(2);
-    expect(await creates('AWS::MediaPackage::PackagingGroup', {})).toBe(1);
+    expect(await creates('AWS::Logs::LogGroup', { LogGroupName: 'g' })).toBe(2);
+    expect(await creates('AWS::Logs::LogGroup', {})).toBe(1);
     expect(await creates('AWS::EC2::VPC', { CidrBlock: '10.0.0.0/16' })).toBe(1);
   });
 });
