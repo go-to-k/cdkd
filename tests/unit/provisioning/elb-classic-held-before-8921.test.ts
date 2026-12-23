@@ -369,4 +369,16 @@ describe('each key keeps its own evidence; the confirmation agrees with the patc
     const context = { unsettledProperties: new Set(['Policies']), unsettledItems: held };
     expect(classicElbPoliciesHeld(named, live, named, context)).toBe(true);
   });
+
+  it('confirming Policies reads past an out-of-band cookie policy the record only attached (go-to-k/cdkd#8970)', () => {
+    const oob = { PolicyName: 'oobck', CookieExpirationPeriod: '30' };
+    const live = { ...READ_MODEL, LBCookieStickinessPolicy: [...READ_MODEL.LBCookieStickinessPolicy, oob] };
+    const desired = { Listeners: [{ ...LISTENER, PolicyNames: ['st'] }], Policies: [ST] };
+    const previous = { Listeners: [{ ...LISTENER, PolicyNames: ['st', 'oobck'] }], Policies: [ST] };
+    const held = new Map([['Policies.heldBefore', new Set(['oobck'])]]);
+    const context = { unsettledProperties: new Set(['Policies']), unsettledItems: held };
+    expect(classicElbPoliciesHeld(desired, live, previous, context)).toBe(true);
+    const defined = { ...previous, LBCookieStickinessPolicy: [oob] };
+    expect(classicElbPoliciesHeld(desired, live, defined, context)).toBe(false);
+  });
 });

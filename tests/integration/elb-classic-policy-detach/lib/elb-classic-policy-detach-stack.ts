@@ -91,8 +91,8 @@ export class ElbClassicPolicyDetachStack extends cdk.Stack {
     const phases: Record<string, Shape> = {
       h1: { policies: [ssl('ssl', TLS12), sticky('stl', '60')], l80: ['stl'], l443: ['ssl'] },
       hbad: { policies: [ssl('ssl', TLS11), sticky('stl', '90'), bogus], l80: ['stl'], l443: ['ssl'] },
-      hoob: { policies: [ssl('ssl', TLS12), sticky('stl', '60')], l80: ['stl'], l443: ['oobssl'] },
-      hoobbad: { policies: [ssl('ssl', TLS12), sticky('stl', '60'), bogus], l80: ['stl'], l443: ['oobssl'] },
+      hoob: { policies: [ssl('ssl', TLS12), sticky('stl', '60')], l80: ['oobck'], l443: ['oobssl'] },
+      hoobbad: { policies: [ssl('ssl', TLS12), sticky('stl', '60'), bogus], l80: ['oobck'], l443: ['oobssl'] },
       hssl: { policies: [ssl('ssl', TLS11), sticky('stl', '60')], l80: ['stl'], l443: ['ssl'] },
       hst: { policies: [ssl('ssl', TLS11), sticky('stl', '90')], l80: ['stl'], l443: ['ssl'] },
       hrename: { policies: [ssl('ssl2', TLS11), sticky('stl2', '90')], l80: ['stl2'], l443: ['ssl2'] },
