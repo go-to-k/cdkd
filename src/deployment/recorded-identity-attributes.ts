@@ -41,31 +41,127 @@ export const DELETE_IDENTITY_ATTRIBUTES: Readonly<Record<string, string>> = {
   'AWS::Lambda::WebFunctionEndpoint': 'CreatedAt',
   'AWS::Scheduler::Schedule': 'cdkd:CreationDate',
   // Only Cloud Control handles these: a create records them from the read a delete compares with.
+  'AWS::AccessAnalyzer::ArchiveRule': 'CreatedAt',
+  'AWS::AmplifyGen3::App': 'CreatedAt',
+  'AWS::AmplifyGen3::IntegrationConfiguration': 'CreatedAt',
+  'AWS::AppStream::AppBlock': 'CreatedTime',
+  'AWS::AppStream::AppBlockBuilder': 'CreatedTime',
+  'AWS::AppStream::Application': 'CreatedTime',
+  'AWS::AppStream::Entitlement': 'CreatedTime',
+  'AWS::ApplicationSignals::ServiceLevelObjective': 'CreatedTime',
   'AWS::Athena::WorkGroup': 'CreationTime',
+  'AWS::Backup::TieringConfiguration': 'CreationTime',
+  'AWS::Batch::ConsumableResource': 'CreatedAt',
+  'AWS::BedrockAgentCore::ApiKeyCredentialProvider': 'CreatedTime',
+  'AWS::BedrockAgentCore::GatewayRateLimit': 'CreatedAt',
+  'AWS::BedrockAgentCore::HarnessEndpoint': 'CreatedAt',
+  'AWS::BedrockAgentCore::OAuth2CredentialProvider': 'CreatedTime',
+  'AWS::BedrockAgentCore::PaymentCredentialProvider': 'CreatedTime',
+  'AWS::BedrockAgentCore::WorkloadIdentity': 'CreatedTime',
   'AWS::CloudFront::KeyValueStore': 'Id',
+  'AWS::CloudWatch::MetricStream': 'CreationDate',
+  'AWS::CloudWatch::View': 'CreatedAt',
+  'AWS::Config::StoredQuery': 'QueryId',
+  'AWS::CustomerProfiles::CalculatedAttributeDefinition': 'CreatedAt',
   'AWS::CustomerProfiles::Domain': 'CreatedAt',
+  'AWS::CustomerProfiles::DomainObjectType': 'CreatedAt',
+  'AWS::CustomerProfiles::EventStream': 'CreatedAt',
+  'AWS::CustomerProfiles::EventTrigger': 'CreatedAt',
+  'AWS::CustomerProfiles::Integration': 'CreatedAt',
   'AWS::CustomerProfiles::ObjectType': 'CreatedAt',
+  'AWS::CustomerProfiles::SegmentDefinition': 'CreatedAt',
+  'AWS::DocDB::GlobalCluster': 'GlobalClusterResourceId',
+  'AWS::EC2::KeyPair': 'KeyPairId',
+  'AWS::ECR::RepositoryCreationTemplate': 'CreatedAt',
+  'AWS::ECS::Daemon': 'CreatedAt',
+  'AWS::ECS::ExpressGatewayService': 'CreatedAt',
+  'AWS::EKS::Cluster': 'OpenIdConnectIssuerUrl',
   'AWS::ElastiCache::ServerlessCache': 'CreateTime',
   'AWS::ElastiCache::ServerlessCacheSnapshot': 'CreateTime',
+  'AWS::ElasticLoadBalancing::LoadBalancer': 'DNSName',
+  'AWS::EntityResolution::IdMappingWorkflow': 'CreatedAt',
+  'AWS::EntityResolution::IdNamespace': 'CreatedAt',
+  'AWS::EntityResolution::MatchingWorkflow': 'CreatedAt',
+  'AWS::EntityResolution::SchemaMapping': 'CreatedAt',
+  'AWS::Events::Endpoint': 'EndpointId',
+  'AWS::FraudDetector::EntityType': 'CreatedTime',
+  'AWS::FraudDetector::EventType': 'CreatedTime',
+  'AWS::FraudDetector::Label': 'CreatedTime',
+  'AWS::FraudDetector::List': 'CreatedTime',
+  'AWS::FraudDetector::Outcome': 'CreatedTime',
+  'AWS::FraudDetector::Variable': 'CreatedTime',
+  'AWS::GameLift::MatchmakingRuleSet': 'CreationTime',
+  'AWS::InternetMonitor::Monitor': 'CreatedAt',
+  'AWS::IoT::BillingGroup': 'Id',
+  'AWS::IoT::Job': 'CreatedAt',
+  'AWS::IoT::MitigationAction': 'MitigationActionId',
+  'AWS::IoT::OTAUpdate': 'CreationDate',
+  'AWS::IoT::Stream': 'CreatedAt',
+  'AWS::IoT::Thing': 'Id',
+  'AWS::IoT::ThingGroup': 'Id',
+  'AWS::IoT::ThingType': 'Id',
+  'AWS::IoTTwinMaker::ComponentType': 'CreationDateTime',
   'AWS::IoTTwinMaker::Entity': 'CreationDateTime',
+  'AWS::IoTTwinMaker::Scene': 'CreationDateTime',
+  'AWS::IoTTwinMaker::SyncJob': 'CreationDateTime',
   'AWS::IoTTwinMaker::Workspace': 'CreationDateTime',
   'AWS::KinesisAnalyticsV2::Snapshot': 'SnapshotCreationTimestamp',
+  'AWS::Lambda::WebFunction': 'CreatedAt',
   'AWS::Lightsail::DatabaseSnapshot': 'CreatedAt',
   'AWS::Lightsail::DiskSnapshot': 'CreatedAt',
+  'AWS::Lightsail::Domain': 'CreatedAt',
+  'AWS::Lightsail::KeyPair': 'CreatedAt',
+  'AWS::Location::APIKey': 'CreateTime',
   'AWS::Location::GeofenceCollection': 'CreateTime',
+  'AWS::Location::Map': 'CreateTime',
+  'AWS::Location::RouteCalculator': 'CreateTime',
   'AWS::Location::Tracker': 'CreateTime',
   'AWS::MediaPackage::Asset': 'CreatedAt',
+  'AWS::MediaPackageV2::Channel': 'CreatedAt',
+  'AWS::MediaPackageV2::ChannelGroup': 'CreatedAt',
+  'AWS::MediaPackageV2::OriginEndpoint': 'CreatedAt',
+  'AWS::MediaTailor::Program': 'CreationTime',
+  'AWS::NetworkFlowMonitor::Monitor': 'CreatedAt',
+  'AWS::NetworkFlowMonitor::PerformanceMonitor': 'CreatedAt',
+  'AWS::NetworkMonitor::Monitor': 'CreatedAt',
+  'AWS::NovaAct::WorkflowDefinition': 'CreatedAt',
+  'AWS::Omics::Configuration': 'Uuid',
   'AWS::OpenSearchServerless::Index': 'Uuid',
+  'AWS::OpenSearchService::Application': 'Id',
+  'AWS::Personalize::Filter': 'CreationDateTime',
   'AWS::RDS::ClusterSnapshot': 'SnapshotCreateTime',
   'AWS::RDS::DBShardGroup': 'DBShardGroupResourceId',
   'AWS::RDS::DBSnapshot': 'SnapshotCreateTime',
   'AWS::RUM::AppMonitor': 'Id',
+  'AWS::Redshift::EventSubscription': 'SubscriptionCreationTime',
   'AWS::Redshift::Snapshot': 'SnapshotCreateTime',
+  'AWS::S3::MultiRegionAccessPoint': 'Alias',
   'AWS::S3Vectors::Index': 'CreationTime',
+  'AWS::SCN::DataIntegrationFlow': 'CreatedTime',
   'AWS::SCN::Dataset': 'CreatedTime',
+  'AWS::SCN::Namespace': 'CreatedTime',
+  'AWS::SageMaker::AIWorkloadConfig': 'CreationTime',
+  'AWS::SageMaker::Action': 'CreationTime',
+  'AWS::SageMaker::Algorithm': 'CreationTime',
+  'AWS::SageMaker::Artifact': 'CreationTime',
+  'AWS::SageMaker::Context': 'CreationTime',
+  'AWS::SageMaker::Experiment': 'CreationTime',
   'AWS::SageMaker::FeatureGroup': 'CreationTime',
+  'AWS::SageMaker::Hub': 'CreationTime',
+  'AWS::SageMaker::InferenceComponent': 'CreationTime',
+  'AWS::SageMaker::InferenceExperiment': 'CreationTime',
+  'AWS::SageMaker::InferenceRouter': 'CreationTime',
+  'AWS::SageMaker::ModelCard': 'CreationTime',
   'AWS::SageMaker::ModelPackage': 'CreationTime',
   'AWS::SageMaker::ModelPackageGroup': 'CreationTime',
+  'AWS::SageMaker::ProcessingJob': 'CreationTime',
+  'AWS::SageMaker::TrialComponent': 'CreationTime',
+  'AWS::Scheduler::ScheduleGroup': 'CreationDate',
+  'AWS::Synthetics::Canary': 'Id',
+  'AWS::Synthetics::Group': 'Id',
+  'AWS::Transcribe::CallAnalyticsCategory': 'CreateTime',
+  'AWS::Translate::ParallelData': 'CreatedAt',
+  'AWS::Translate::Terminology': 'CreatedAt',
 };
 
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/;
@@ -136,9 +232,9 @@ export function keepRecordedIdentity(
   if (!Object.hasOwn(DELETE_IDENTITY_ATTRIBUTES, resourceType)) return next;
   const key = DELETE_IDENTITY_ATTRIBUTES[resourceType]!;
   const held = previous !== undefined && Object.hasOwn(previous, key) ? previous[key] : undefined;
-  const recorded = isUsableIdentityValue(held) ? held : undefined;
-  if (recorded === undefined || next[key] === recorded) return next;
-  const found = next[key];
+  const recorded = identityText(held);
+  if (!isUsableIdentityValue(recorded) || next[key] === held) return next;
+  const found = identityText(next[key]) ?? next[key];
   if (
     Object.hasOwn(next, key) &&
     found !== undefined &&
@@ -146,7 +242,7 @@ export function keepRecordedIdentity(
   ) {
     onDiffering?.(key);
   }
-  return { ...next, [key]: recorded };
+  return { ...next, [key]: held };
 }
 
 export function attributesAfterUpdate(
@@ -188,6 +284,12 @@ export function newCopyDeleteAttributes(
   return current?.[key] !== undefined && current[key] === previous?.[key]
     ? withoutDeadIdentity(resourceType, current)
     : current;
+}
+
+/** Cloud Control returns some creation times as a number. */
+export function identityText(value: unknown): string | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return typeof value === 'string' ? value : undefined;
 }
 
 export function isUsableIdentityValue(value: unknown): value is string {

@@ -28,6 +28,7 @@ STACK="CdkdAthenaWorkgroupUpdateExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 WG="${STACK}-wg"
+CR="${STACK}-cr"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 RESULTS_BUCKET=""
@@ -48,6 +49,7 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
   aws athena delete-work-group --work-group "${WG}" --recursive-delete-option --region "${REGION}" >/dev/null 2>&1 || true
+  aws batch delete-consumable-resource --consumable-resource "${CR}" --region "${REGION}" >/dev/null 2>&1 || true
   if [ -n "${RESULTS_BUCKET}" ]; then
     aws s3 rb "s3://${RESULTS_BUCKET}" --force >/dev/null 2>&1 || true
   fi
@@ -213,10 +215,21 @@ rm -f "${P4B_LOG}"
   || { echo "FAIL: Phase 4b: SelectedEngineVersion is '$(wg_field 'Configuration.EngineVersion.SelectedEngineVersion')'" >&2; exit 1; }
 echo "    OK: description changed alone; the configuration was left out and AWS kept it"
 
-echo "==> Phase 4c: a workgroup made by hand under the recorded name survives the destroy (#8926)"
+echo "==> Phase 4c: a workgroup and a consumable resource made by hand under the recorded names survive the destroy (#8926)"
 wg_recorded_time() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.WorkGroup.attributes.CreationTime // empty'
 }
+cr_recorded_time() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.Consumable.attributes.CreatedAt | select(type == "number")'
+}
+cr_live() { # prints how many live consumable resources hold the name
+  aws batch list-consumable-resources --region "${REGION}" \
+    --query "length(consumableResources[?consumableResourceName=='${CR}'])" --output json
+}
+CR_RECORDED_TIME="$(cr_recorded_time)"
+[ -n "${CR_RECORDED_TIME}" ] || { echo "FAIL: Phase 4c: premise: the state records no numeric CreatedAt for Consumable" >&2; exit 1; }
+aws batch delete-consumable-resource --consumable-resource "${CR}" --region "${REGION}"
+aws batch create-consumable-resource --consumable-resource-name "${CR}" --resource-type REPLENISHABLE --total-quantity 1 --region "${REGION}" >/dev/null
 RECORDED_TIME="$(wg_recorded_time)"
 [ -n "${RECORDED_TIME}" ] || { echo "FAIL: Phase 4c: premise: the state records no CreationTime for WorkGroup" >&2; exit 1; }
 aws athena delete-work-group --work-group "${WG}" --recursive-delete-option --region "${REGION}"
@@ -227,11 +240,16 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --regio
 [ "${P4C_RC}" -ne 0 ] || { tail -40 "${P4C_LOG}" >&2; echo "FAIL: Phase 4c: the destroy succeeded, expected a refusal" >&2; exit 1; }
 grep -q "its CreationTime differs from the recorded one" "${P4C_LOG}" \
   || { tail -40 "${P4C_LOG}" >&2; echo "FAIL: Phase 4c: the destroy failed without naming the CreationTime" >&2; exit 1; }
+grep -q "its CreatedAt differs from the recorded one" "${P4C_LOG}" \
+  || { tail -40 "${P4C_LOG}" >&2; echo "FAIL: Phase 4c: the destroy failed without naming the CreatedAt" >&2; exit 1; }
+[ "$(cr_live)" = "1" ] || { echo "FAIL: Phase 4c: the hand-made consumable resource did not survive the destroy" >&2; exit 1; }
+[ "$(cr_recorded_time)" = "${CR_RECORDED_TIME}" ] || { echo "FAIL: Phase 4c: the refused destroy did not keep the consumable resource's record" >&2; exit 1; }
 [ "$(wg_field 'Name')" = "${WG}" ] || { echo "FAIL: Phase 4c: the hand-made workgroup did not survive the destroy" >&2; exit 1; }
 [ "$(wg_recorded_time)" = "${RECORDED_TIME}" ] || { echo "FAIL: Phase 4c: the refused destroy did not keep the record" >&2; exit 1; }
 rm -f "${P4C_LOG}"
-echo "    OK: the hand-made workgroup and the record are kept"
-# The destroy below finds the recorded workgroup gone.
+echo "    OK: the hand-made workgroup and consumable resource and both records are kept"
+# The destroy below finds both recorded resources gone.
+aws batch delete-consumable-resource --consumable-resource "${CR}" --region "${REGION}"
 aws athena delete-work-group --work-group "${WG}" --recursive-delete-option --region "${REGION}"
 
 echo "==> Phase 5: Destroy"
@@ -239,6 +257,8 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --regio
 
 assert_gone "workgroup ${WG} still exists after destroy" aws athena get-work-group --work-group "${WG}" --region "${REGION}"
 echo "    OK: workgroup gone"
+[ "$(cr_live)" = "0" ] || { echo "FAIL: consumable resource ${CR} still exists after destroy" >&2; exit 1; }
+echo "    OK: consumable resource gone"
 assert_gone "bucket ${RESULTS_BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${RESULTS_BUCKET}" --region "${REGION}"
 echo "    OK: results bucket gone"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
