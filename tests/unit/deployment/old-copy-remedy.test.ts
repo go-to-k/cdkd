@@ -40,7 +40,6 @@ const KEPT = new Set([
   'AWS::AccessAnalyzer::ArchiveRule',
   'AWS::AmplifyGen3::App',
   'AWS::AmplifyGen3::IntegrationConfiguration',
-  'AWS::ApiGatewayV2::DomainName',
   'AWS::AppStream::AppBlock',
   'AWS::AppStream::AppBlockBuilder',
   'AWS::AppStream::Application',

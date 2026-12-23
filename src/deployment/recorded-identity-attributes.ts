@@ -44,7 +44,6 @@ export const DELETE_IDENTITY_ATTRIBUTES: Readonly<Record<string, string>> = {
   'AWS::AccessAnalyzer::ArchiveRule': 'CreatedAt',
   'AWS::AmplifyGen3::App': 'CreatedAt',
   'AWS::AmplifyGen3::IntegrationConfiguration': 'CreatedAt',
-  'AWS::ApiGatewayV2::DomainName': 'RegionalDomainName',
   'AWS::AppStream::AppBlock': 'CreatedTime',
   'AWS::AppStream::AppBlockBuilder': 'CreatedTime',
   'AWS::AppStream::Application': 'CreatedTime',
