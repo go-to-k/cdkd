@@ -1580,7 +1580,7 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
     it('throws when the listing fails, never answering "none"', async () => {
       s3Client.send.mockRejectedValueOnce(new Error('AccessDenied'));
       await expect(backend.listNestedStackNames('Parent', 'us-east-1')).rejects.toThrow(
-        /Failed to list nested stacks/
+        /Failed to list stacks/
       );
     });
   });
