@@ -1,7 +1,8 @@
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { explicitNamePropertyFor } from '../../../provisioning/resource-name.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import type { ResourceState, StackState } from '../../../types/state.js';
+import type { ResourceState, StackOrphanRecord, StackState } from '../../../types/state.js';
+import { persistRetainedAccessKey } from '../../stack-access-keys.js';
 import { displayIdent, displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
   type OrphanAdoptionOutcome,
@@ -128,6 +129,7 @@ export async function adoptRollbackOrphans(
   effectiveTemplate: CloudFormationTemplate
 ): Promise<OrphanAdoptionOutcome> {
   const records = currentState.orphans ?? [];
+  const managedBefore = { ...currentState.resources };
   const named = orphanRecordsPrintingBag(records);
   const plan = await withPrintingSecrets(named, () =>
     planOrphanAdoption({
@@ -181,7 +183,25 @@ export async function adoptRollbackOrphans(
         safeMsg`by an earlier rollback as ${displaySafe(maskSecretsInText(String(displayPhysicalId(record.resourceType, record.physicalId)), named))}`
     );
   }
-  if (records.length > 0) currentState.orphans = plan.remaining;
+  if (records.length > 0) {
+    await keepDroppedOrphanKeys(records, plan.remaining, { ...managedBefore, ...plan.adopted });
+    currentState.orphans = plan.remaining;
+  }
 
   return plan;
+}
+
+/** A dropped orphan row naming a key its logical id's record does not hold goes to `retained.json`. */
+async function keepDroppedOrphanKeys(
+  records: readonly StackOrphanRecord[],
+  remaining: readonly StackOrphanRecord[],
+  managed: Readonly<Record<string, ResourceState | undefined>>
+): Promise<void> {
+  for (const record of records) {
+    if (remaining.includes(record)) continue;
+    const current = managed[record.logicalId];
+    const { resourceType, physicalId } = record.state ?? {};
+    if (current?.resourceType === resourceType && current?.physicalId === physicalId) continue;
+    await persistRetainedAccessKey(record.logicalId, resourceType, physicalId);
+  }
 }

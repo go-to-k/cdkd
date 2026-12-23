@@ -15,6 +15,11 @@ import {
   supersededHolderOf,
 } from '../../../src/deployment/superseded-resources.js';
 import type { StackState } from '../../../src/types/state.js';
+import {
+  accessKeyDeleteRefusal,
+  recordStackAccessKeys,
+  withStackAccessKeys,
+} from '../../../src/deployment/stack-access-keys.js';
 
 const KEY = 'AWS::IAM::AccessKey';
 const template = {
@@ -89,6 +94,26 @@ describe('cdkd import of a kept access key', () => {
     expect(() => buildStackState('S', 'us-east-1', [row('B')], parser, template, state({}, [{ logicalId: 'A', orphanedAt: 0, state: record }]), true)).toThrow(/already recorded by A/);
     // Its own orphan, or its own record, is the same resource taken back.
     expect(() => buildStackState('S', 'us-east-1', [row('A')], parser, template, state({ A: record }, [{ logicalId: 'A', orphanedAt: 0, state: record }]), true)).not.toThrow();
+  });
+
+  it('importing its own orphan moves the record: the orphan row goes, a different key of that id stays', () => {
+    const row = { logicalId: 'A', resourceType: KEY, outcome: 'imported' as never, physicalId: 'AKIADUPEXAMPLE' };
+    const own = { logicalId: 'A', orphanedAt: 0, state: { physicalId: 'AKIADUPEXAMPLE', resourceType: KEY, properties: {} } };
+    const other = { logicalId: 'B', orphanedAt: 0, state: { physicalId: 'q', resourceType: 'AWS::SQS::Queue', properties: {} } };
+    const built = buildStackState('S', 'us-east-1', [row], new TemplateParser(), template,
+      ({ version: 19, stackName: 'S', region: 'us-east-1', resources: {}, outputs: {}, lastModified: 0, orphans: [own, other] }) as unknown as StackState, true);
+    expect(built.orphans).toEqual([other]);
+    // The imported record is then the only holder, so the stack's own destroy may delete it.
+    expect(
+      withStackAccessKeys(true, () => {
+        recordStackAccessKeys(built);
+        return accessKeyDeleteRefusal('AKIADUPEXAMPLE', 'u', 'A');
+      })
+    ).toBeUndefined();
+    const sameIdOtherType = { ...own, state: { ...own.state, resourceType: 'AWS::SSM::Parameter' } };
+    const kept = buildStackState('S', 'us-east-1', [row], new TemplateParser(), template,
+      ({ version: 19, stackName: 'S', region: 'us-east-1', resources: {}, outputs: {}, lastModified: 0, orphans: [sameIdOtherType] }) as unknown as StackState, true);
+    expect(kept.orphans).toEqual([sameIdOtherType]);
   });
 
   it('imports another type whose physical id equals a held key id', () => {

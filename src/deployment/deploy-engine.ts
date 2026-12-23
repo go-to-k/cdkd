@@ -96,6 +96,7 @@ export {
 import { enclosingDeadlineExpired } from './resource-deadline.js';
 import { markNotGone } from '../provisioning/not-gone.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { keptAccessKeyWriter } from './retained-readoption.js';
 
 export const EMPTY_SECRETS: RecordedSecretValues = new Map();
 
@@ -409,7 +410,8 @@ export class DeployEngine {
     return withStackAccessKeys(
       false,
       () => deploy.call(this, stackName, template),
-      bucketKeyRecords(this.stateBackend)
+      bucketKeyRecords(this.stateBackend),
+      keptAccessKeyWriter(this.stateBackend, stackName, this.stackRegion)
     );
   }
 

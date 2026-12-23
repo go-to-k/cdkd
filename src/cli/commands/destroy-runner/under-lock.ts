@@ -8,7 +8,11 @@ import { deleteStateAndReceiver } from './state-and-receiver.js';
 import { isAccessKeySkipReason } from '../../../deployment/stack-access-keys.js';
 import { ledgerKeepsDestroyedRecord } from './ledger-only-creates.js';
 import type { RetainedResource } from '../../../state/s3-state-backend.js';
-import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
+import {
+  recordRetainedForReadoption,
+  startEarlierRetainedRead,
+  type EarlierRead,
+} from '../../../deployment/retained-readoption.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { acquireStackLock } from '../stack-lock-guard.js';
 import { retiredNameGenerationsLeaving } from '../../../state/name-generation.js';
@@ -110,14 +114,11 @@ export async function destroyStackUnderLock({
   restoreBaseRegionAndClients,
 }: UnderLockFrame): Promise<DestroyRunnerResult> {
   const retainedForReadoption: RetainedResource[] = [];
-  let retainedEarlier: Promise<readonly RetainedResource[] | null> | undefined;
+  let retainedEarlier: EarlierRead | undefined;
   const guardIndeterminateTargets = new Set<string>();
   const startRetainedEarlierRead = (): void => {
     if (retainedEarlier === undefined) {
-      retainedEarlier = Promise.resolve().then(() =>
-        ctx.stateBackend.loadRetainedRecord(stackName, regionForState)
-      );
-      retainedEarlier.catch(() => undefined);
+      retainedEarlier = startEarlierRetainedRead(ctx.stateBackend, stackName, regionForState);
     }
   };
 

@@ -229,6 +229,9 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
           return Promise.resolve();
         }),
       deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
+      loadRetainedRecord: vi.fn().mockResolvedValue(null),
+      saveRetainedResources: vi.fn().mockResolvedValue(undefined),
+      ensureRetainedTombstone: vi.fn().mockResolvedValue(undefined),
     };
   });
 
@@ -274,13 +277,14 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       recreate?: boolean;
       /** The Key row changes Type to a name-adopting type, named. */
       keyTypeTo?: string;
+      orphans?: StackState['orphans'];
     } = {}
   ): Promise<Error | undefined> {
     const rotate = opts.rotate !== false;
     const prior = priorOf(readers);
     if (opts.keyChange === 'CREATE') delete prior['Key'];
     if (opts.keyRetainOnReplace) prior['Key']!.updateReplacePolicy = 'Retain';
-    if (opts.keyDeletionRetain) prior['Key']!.deletionPolicy = 'Retain';
+    if (opts.keyDeletionRetain && prior['Key']) prior['Key'].deletionPolicy = 'Retain';
     if (opts.keyDeletionPolicy) prior['Key']!.deletionPolicy = opts.keyDeletionPolicy as never;
     const loaded = {
         version: 18,
@@ -289,6 +293,7 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         resources: structuredClone(prior),
         outputs: {},
         lastModified: Date.now(),
+        ...(opts.orphans && { orphans: structuredClone(opts.orphans) }),
         ...(opts.held && {
           supersededResources: [
             {
@@ -890,6 +895,62 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       keyDeleteAsksScope();
       expect(await deploy([], { keyRetainOnReplace: true })).toBeUndefined();
       expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIAOLDEXAMPLE')).toBe(false);
+      // Recorded in retained.json, so a later operation's user delete refuses it too.
+      const written = backend['saveRetainedResources']!.mock.calls.flatMap(
+        (c) => c[2] as Array<{ physicalId: string }>
+      );
+      expect(written.map((e) => e.physicalId)).toContain('AKIAOLDEXAMPLE');
+    });
+
+    it('a rotation under UpdateReplacePolicy: Retain whose kept key cannot be recorded fails, keeping its record', async () => {
+      keyDeleteAsksScope();
+      backend['saveRetainedResources']!.mockRejectedValue(new Error('SlowDown'));
+      expect(await deploy([], { keyRetainOnReplace: true })).toBeDefined();
+      expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIAOLDEXAMPLE')).toBe(false);
+      expect(saves.at(-1)?.resources['Key']?.physicalId).toBe('AKIAOLDEXAMPLE');
+    });
+
+    it.each([
+      ['recorded first, then the save drops its row', false],
+      ['not recorded, so no save drops its row', true],
+    ])("a Retain-kept key displacing an earlier kept key's orphan: %s", async (_l, writeFails) => {
+      const update = provider.update.getMockImplementation() as (...args: unknown[]) => unknown;
+      provider.update.mockImplementation((...args: unknown[]) =>
+        args[0] === 'Plain' ? Promise.reject(new Error('Plain failed')) : update(...args)
+      );
+      backend['saveRetainedResources']!.mockImplementation(
+        async (_s: string, _r: string, entries: Array<{ physicalId: string }>) => {
+          if (writeFails && entries.some((e) => e.physicalId === 'AKIAEARLIEREXAMPLE')) {
+            throw new Error('SlowDown');
+          }
+        }
+      );
+      const earlier = {
+        logicalId: 'Key',
+        orphanedAt: 1,
+        state: { physicalId: 'AKIAEARLIEREXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+      };
+      const before = saves.length;
+      expect(
+        await deploy(['Plain'], { keyChange: 'CREATE', keyDeletionRetain: true, orphans: [earlier] })
+      ).toBeDefined();
+      expect(deletedNewKey()).toBe(false);
+      const dropping = saves
+        .slice(before)
+        .filter((st) => !(st.orphans ?? []).some((o) => o.state.physicalId === 'AKIAEARLIEREXAMPLE'));
+      expect(dropping.length > 0).toBe(!writeFails);
+    });
+
+    it.each([
+      ['recorded, then its record goes', false],
+      ['not recorded: the delete fails and its record stays', true],
+    ])('a removed key under DeletionPolicy: Retain is %s', async (_l, writeFails) => {
+      if (writeFails) backend['saveRetainedResources']!.mockRejectedValue(new Error('SlowDown'));
+      const outcome = await deploy([], { keyChange: 'DELETE', keyDeletionRetain: true });
+      if (!writeFails) expect(outcome).toBeUndefined();
+      expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIAOLDEXAMPLE')).toBe(false);
+      expect(backend['saveRetainedResources']!.mock.calls.flatMap((c) => c[2] as Array<{ physicalId: string }>).map((e) => e.physicalId)).toContain('AKIAOLDEXAMPLE');
+      expect(saves.at(-1)?.resources['Key']?.physicalId).toBe(writeFails ? 'AKIAOLDEXAMPLE' : undefined);
     });
 
     it('warns nothing without a kept key', async () => {
@@ -1020,12 +1081,83 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       const loaded = { resources: structuredClone(state) } as unknown as StackState;
       state['Key']!.updateReplacePolicy = 'Retain';
       if (oldGone) await oldKeyGone(ops);
-      await withStackAccessKeys(false, async () => {
-        recordStackAccessKeys(loaded);
-        await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
-        expect(deletedNewKey()).toBe(false);
-        expect(state['Key']?.physicalId).toBe(oldGone ? 'AKIAREMADEEXAMPLE' : 'AKIAOLDEXAMPLE');
-      });
+      const order: string[] = [];
+      await withStackAccessKeys(
+        false,
+        async () => {
+          recordStackAccessKeys(loaded);
+          await replayRollback(ops, state, STACK, replayCtx(), {
+            failedOperations: failed,
+            afterOp: async (logicalId: string) => void order.push(`save:${logicalId}`),
+          });
+          expect(deletedNewKey()).toBe(false);
+          expect(state['Key']?.physicalId).toBe(oldGone ? 'AKIAREMADEEXAMPLE' : 'AKIAOLDEXAMPLE');
+          // A later user delete of the same operation refuses the kept key.
+          expect(accessKeyDeleteRefusal('AKIANEWEXAMPLE', 'u', 'Other')).toBeDefined();
+        },
+        undefined,
+        async (e) => void order.push(`retained:${e.physicalId}`)
+      );
+      // Recorded in retained.json before the save that drops it, so a re-run's user delete refuses it.
+      expect(order.filter((o) => o === 'retained:AKIANEWEXAMPLE')).toHaveLength(1);
+      expect(order.indexOf('retained:AKIANEWEXAMPLE')).toBeLessThan(order.indexOf('save:Key'));
+    });
+
+    it('a kept new key whose record cannot be written fails its step and keeps it in state', async () => {
+      const update = provider.update.getMockImplementation() as (...args: unknown[]) => unknown;
+      provider.update.mockImplementation((...args: unknown[]) =>
+        args[0] === 'Plain' ? Promise.reject(new Error('Plain failed')) : update(...args)
+      );
+      expect(await deploy(['Plain'], { noRollback: true })).toBeDefined();
+      const ops = segments.flatMap((x) => x.operations) as CompletedOperation[];
+      const failed = segments.flatMap((x) => x.failedOperations ?? []) as FailedOperation[];
+      const state = structuredClone(saves.at(-1)!.resources);
+      state['Key']!.updateReplacePolicy = 'Retain';
+      const result = await withStackAccessKeys(
+        false,
+        () => replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed }),
+        undefined,
+        async () => {
+          throw new Error('SlowDown');
+        }
+      );
+      expect(result.failures).toBeGreaterThan(0);
+      expect(deletedNewKey()).toBe(false);
+      expect(state['Key']?.physicalId).toBe('AKIANEWEXAMPLE');
+    });
+
+    it('a failed key CREATE an earlier orphan demoted is still recorded under DeletionPolicy: Retain', async () => {
+      const demoted: FailedOperation = {
+        logicalId: 'Key',
+        changeType: 'CREATE',
+        resourceType: 'AWS::IAM::AccessKey',
+        provisionedBy: 'sdk',
+        physicalId: 'AKIAFAILEDCREATE2',
+        physicalIdRecoveredFromError: false,
+        deletionPolicy: 'Retain',
+        attemptedProperties: { UserName: 'u2' },
+      };
+      const written: string[] = [];
+      await withStackAccessKeys(
+        false,
+        async () => {
+          await replayFailedOperations([demoted], {}, STACK, replayCtx());
+          expect(accessKeyDeleteRefusal('AKIAFAILEDCREATE2', 'u2', 'User')).toBeDefined();
+        },
+        undefined,
+        async (e) => void written.push(e.physicalId)
+      );
+      expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIAFAILEDCREATE2')).toBe(false);
+      expect(written).toEqual(['AKIAFAILEDCREATE2']);
+      // Under Delete it is left alone as before and not recorded.
+      written.length = 0;
+      await withStackAccessKeys(
+        false,
+        () => replayFailedOperations([{ ...demoted, deletionPolicy: 'Delete' }], {}, STACK, replayCtx()),
+        undefined,
+        async (e) => void written.push(e.physicalId)
+      );
+      expect(written).toEqual([]);
     });
 
     it('a failed key CREATE left by DeletionPolicy: Retain keeps the key it made', async () => {

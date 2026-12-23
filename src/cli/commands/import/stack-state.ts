@@ -383,6 +383,27 @@ function refuseImportOfHeldKeys(
   }
 }
 
+/** An orphan row the import took back under its own logical id is now the resource record. */
+function withoutReimportedOrphans(
+  existingState: StackState,
+  rows: readonly ImportRow[]
+): Pick<StackState, 'orphans'> {
+  const orphans = existingState.orphans;
+  if (!Array.isArray(orphans)) return existingState;
+  const taken = (entry: unknown): boolean => {
+    const row = entry as { logicalId?: unknown; state?: ResourceState } | null;
+    return rows.some(
+      (r) =>
+        r.outcome === 'imported' &&
+        r.logicalId === row?.logicalId &&
+        r.resourceType === row?.state?.resourceType &&
+        typeof r.physicalId === 'string' &&
+        r.physicalId === row?.state?.physicalId
+    );
+  };
+  return orphans.some(taken) ? { orphans: orphans.filter((o) => !taken(o)) } : { orphans };
+}
+
 /**
  * Refuses an imported access key another record of the merged state holds: deleting either record
  * would delete the key the other still names.
@@ -549,7 +570,7 @@ export function buildStackState(
       outputReferenceProvenance: existingState.outputReferenceProvenance,
     }),
     // `orphans` must be carried: it may be the only record of a live, billing `Retain` resource.
-    ...(existingState ? orphansCarriedFrom(existingState) : {}),
+    ...(existingState ? orphansCarriedFrom(withoutReimportedOrphans(existingState, rows)) : {}),
     ...(existingState ? stackInstanceIdCarriedFrom(withoutHeld(existingState)) : {}),
     // `imports` drives the destroy-time strong-reference refusal, so it must be carried.
     ...(existingState?.imports !== undefined && { imports: existingState.imports }),

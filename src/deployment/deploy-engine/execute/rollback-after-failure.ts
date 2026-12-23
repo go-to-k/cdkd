@@ -258,12 +258,21 @@ export async function rollbackFailedDeploy(
   // If rollback deleted resources, state must reflect it, or the next deploy thinks they still
   // exist.
   recordUnsettledMarks(engine, newResources);
-  await displacedKeyRecorder(
+  const keptKeysRecorded = await displacedKeyRecorder(
     engine.stateBackend,
     stackName,
     engine.stackRegion,
     engine.logger
   )(currentState, rollbackOrphans);
+  if (!keptKeysRecorded) {
+    engine.logger.warn(
+      'State was not saved after the rollback; it still records the deploy before the rollback. ' +
+        (autoRollbackJournaled
+          ? `The rollback journal is kept: run ${proseQuoted(cdkdRemedy('cdkd rollback'))} to record the rollback.`
+          : `Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to converge the stack.`)
+    );
+    return;
+  }
   try {
     const postRollbackState: StackState = {
       version: STATE_SCHEMA_VERSION_CURRENT,

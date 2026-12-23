@@ -10,7 +10,10 @@ import { getLogger } from '../../utils/logger.js';
 import { displayIdent, displayStackName, safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { stackScopedCreateToken, type StackScopedCreateTokenOptions } from './idempotency-token.js';
-import { noteRetainedAccessKey } from '../../deployment/stack-access-keys.js';
+import {
+  noteRetainedAccessKey,
+  persistRetainedAccessKey,
+} from '../../deployment/stack-access-keys.js';
 
 export interface CreateTokenLedgerStore {
   load(): Promise<CreateTokenLedgerDoc | null>;
@@ -494,7 +497,10 @@ export async function noteRetainedResource(
   physicalId: unknown,
   ...otherIds: unknown[]
 ): Promise<void> {
-  for (const id of [physicalId, ...otherIds]) noteRetainedAccessKey(resourceType, id);
+  for (const id of [physicalId, ...otherIds]) {
+    await persistRetainedAccessKey(logicalId, resourceType, id);
+    noteRetainedAccessKey(resourceType, id);
+  }
   if (!LEDGER_TOKEN_RESOURCE_TYPES.has(resourceType)) return;
   await ledgerStore.getStore()?.rotate(logicalId);
 }

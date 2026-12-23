@@ -255,13 +255,13 @@ things are outside its reach:
   stack's explicit destroy, and no delete outside a stack's deploy, rollback
   or destroy removes a key.
 
-  A key an operation leaves in AWS under a `Retain` policy is never deleted
-  by a later step of the same operation, a nested stack's included: not with
-  its user, and not as another record. A failed key create the rollback
-  keeps is recorded as a rollback orphan even when it never reached state.
-  When a later rollback orphan of the same logical id replaces a kept key's
-  orphan, the earlier key is written to `retained.json` first, and every key
-  a stack keeps there stays listed. A delete of an access key that another
+  A key a deploy or rollback leaves in AWS under a `Retain` policy is written
+  to the stack's `retained.json` before its record goes, so no later step or
+  operation deletes it with its user or as another record. If that write
+  fails, the step fails and the record stays. A rollback orphan or a deploy
+  that would drop an earlier kept key's orphan row writes the key there first,
+  and saves no state over the row when it cannot; importing a stack's own
+  orphan moves its record instead. A delete of an access key that another
   record of the same stack also holds is refused (exit 2) with the
   `cdkd state orphan` command for the record.
 

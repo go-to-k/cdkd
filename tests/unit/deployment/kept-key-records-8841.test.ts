@@ -1,10 +1,22 @@
 import { describe, it, expect } from 'vite-plus/test';
 import {
   displacedKeyRecorder,
+  keptAccessKeyWriter,
+  KeptForReadoption,
   recordRetainedForReadoption,
 } from '../../../src/deployment/retained-readoption.js';
-import { orphansAfterRollback, type StackOrphanRecord } from '../../../src/types/state.js';
+import {
+  displacedOrphanKeys,
+  orphansAfterRollback,
+  type StackOrphanRecord,
+} from '../../../src/types/state.js';
 import type { RetainedResource } from '../../../src/state/s3-state-backend.js';
+import { RetainedTimeUnconfirmedError } from '../../../src/state/retained-time.js';
+import {
+  accessKeyDeleteRefusal,
+  withStackAccessKeys,
+} from '../../../src/deployment/stack-access-keys.js';
+import { noteRetainedResource } from '../../../src/provisioning/providers/create-token-ledger.js';
 
 const KEY = 'AWS::IAM::AccessKey';
 
@@ -79,10 +91,113 @@ describe("a later keep of the same logical id never erases an earlier kept key's
     const lines = logger();
     const keep = displacedKeyRecorder(b, 'S', 'us-east-1', lines);
     const previous = { orphans: [orphan('Key', 'AKIAK1EXAMPLE')] };
-    await keep(previous, [orphan('Key', 'AKIAK2EXAMPLE')]);
-    expect(lines.join('\n')).toMatch(/AKIAK1EXAMPLE.*later delete of their IAM user/s);
+    // A failed write answers false: the caller does not save the state that drops the row.
+    expect(await keep(previous, [orphan('Key', 'AKIAK2EXAMPLE')])).toBe(false);
+    expect(lines.join('\n')).toMatch(/AKIAK1EXAMPLE.*state is not saved/s);
     fail = false;
-    await keep(previous, [orphan('Key', 'AKIAK2EXAMPLE')]);
+    expect(await keep(previous, [orphan('Key', 'AKIAK2EXAMPLE')])).toBe(true);
     expect(b.entries!.map((e) => e.physicalId)).toEqual(['AKIAK1EXAMPLE']);
+  });
+
+  it('an unconfirmed write time still counts as written', async () => {
+    const b = backend();
+    b.saveRetainedResources = async () => {
+      throw new RetainedTimeUnconfirmedError(new Error('SlowDown'));
+    };
+    const keep = displacedKeyRecorder(b, 'S', 'us-east-1', logger());
+    expect(await keep({ orphans: [orphan('Key', 'AKIAK1EXAMPLE')] }, [orphan('Key', 'AKIAK2EXAMPLE')])).toBe(true);
+  });
+
+  it('a later orphan of another type under the same id string still displaces the kept key', () => {
+    const displaced = displacedOrphanKeys({ orphans: [orphan('Key', 'shared-id')] }, [
+      orphan('Key', 'shared-id', 'AWS::SSM::Parameter'),
+    ]);
+    expect(displaced).toEqual([{ logicalId: 'Key', resourceType: KEY, physicalId: 'shared-id' }]);
+  });
+});
+
+describe('a Retain arm records the access key it keeps before its record is let go', () => {
+  const entry = { logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' };
+
+  it('writes retained.json, and a failed write throws so the record is kept', async () => {
+    const b = backend(null);
+    await keptAccessKeyWriter(b, 'S', 'us-east-1')(entry);
+    expect(b.entries).toEqual([entry]);
+    const failing = backend();
+    failing.saveRetainedResources = async () => {
+      throw new Error('SlowDown');
+    };
+    await expect(keptAccessKeyWriter(failing, 'S', 'us-east-1')(entry)).rejects.toThrow(
+      /AKIAK1EXAMPLE.*not let go/s
+    );
+    const unconfirmed = backend();
+    unconfirmed.saveRetainedResources = async () => {
+      throw new RetainedTimeUnconfirmedError(new Error('SlowDown'));
+    };
+    await expect(keptAccessKeyWriter(unconfirmed, 'S', 'us-east-1')(entry)).resolves.toBeUndefined();
+  });
+
+  it('overlapping writes of one stack never lose an entry', async () => {
+    const b = backend([]);
+    const load = b.loadRetainedRecord;
+    b.loadRetainedRecord = async () => {
+      const read = await load();
+      await new Promise((r) => setTimeout(r, 5));
+      return read;
+    };
+    const write = keptAccessKeyWriter(b, 'S', 'us-east-1');
+    await Promise.all([
+      write(entry),
+      write({ ...entry, logicalId: 'Other', physicalId: 'AKIAK2EXAMPLE' }),
+      recordRetainedForReadoption(b, 'S', 'us-east-1', [
+        { logicalId: 'Bucket', resourceType: 'AWS::S3::Bucket', physicalId: 'b' },
+      ], logger()),
+    ]);
+    expect(b.entries!.map((e) => e.physicalId).sort()).toEqual(['AKIAK1EXAMPLE', 'AKIAK2EXAMPLE', 'b']);
+  });
+
+  it("a read taken before another write finished is not saved over that write", async () => {
+    const b = backend([]);
+    const kept = new KeptForReadoption(b, 'S', 'us-east-1', logger());
+    kept.add({ logicalId: 'Bucket', resourceType: 'AWS::S3::Bucket', physicalId: 'b' });
+    await new Promise((r) => setTimeout(r, 0));
+    await keptAccessKeyWriter(b, 'S', 'us-east-1')(entry);
+    await kept.flush();
+    expect(b.entries!.map((e) => e.physicalId).sort()).toEqual(['AKIAK1EXAMPLE', 'b']);
+  });
+
+  it('noteRetainedResource writes through the scope once per key, and a later user-delete guard sees it', async () => {
+    const written: unknown[] = [];
+    await withStackAccessKeys(
+      false,
+      async () => {
+        await noteRetainedResource(KEY, 'Key', 'AKIAK1EXAMPLE');
+        await noteRetainedResource(KEY, 'Key', 'AKIAK1EXAMPLE');
+        await noteRetainedResource('AWS::SQS::Queue', 'Q', 'q');
+        expect(accessKeyDeleteRefusal('AKIAK1EXAMPLE', 'u', 'Other')).toBeDefined();
+      },
+      undefined,
+      async (e) => void written.push(e)
+    );
+    expect(written).toEqual([entry]);
+  });
+
+  it('a failed write fails the arm and leaves the key unmarked, so a retry writes it again', async () => {
+    let fail = true;
+    const written: unknown[] = [];
+    await withStackAccessKeys(
+      false,
+      async () => {
+        await expect(noteRetainedResource(KEY, 'Key', 'AKIAK1EXAMPLE')).rejects.toThrow('down');
+        fail = false;
+        await noteRetainedResource(KEY, 'Key', 'AKIAK1EXAMPLE');
+      },
+      undefined,
+      async (e) => {
+        if (fail) throw new Error('down');
+        written.push(e);
+      }
+    );
+    expect(written).toEqual([entry]);
   });
 });

@@ -92,7 +92,7 @@ import {
   ledgerForStack,
   withCreateTokenLedger,
 } from '../provisioning/providers/create-token-ledger.js';
-import { displacedKeyRecorder } from './retained-readoption.js';
+import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
 
 export const NESTED_PENDING_PARENT_REASON = 'nested-pending-parent' as const;
 
@@ -486,7 +486,12 @@ function warnUncleared(logger: Pick<Logger, 'warn'>, child: string, error: unkno
 export function revertNestedChildFromJournal(
   args: Parameters<typeof revertNestedChildScoped>[0]
 ): Promise<{ warnings: number }> {
-  return withStackAccessKeys(false, () => revertNestedChildScoped(args));
+  return withStackAccessKeys(
+    false,
+    () => revertNestedChildScoped(args),
+    undefined,
+    keptAccessKeyWriter(args.ctx.stateBackend, args.childStackName, args.region)
+  );
 }
 
 async function revertNestedChildScoped(args: {
@@ -608,9 +613,10 @@ async function revertNestedChildScoped(args: {
       region,
       logger
     );
+    let displacedUnsaved = false;
     const save = async (): Promise<void> => {
-      await keepDisplacedKeys(base, mintedOrphans);
-      await saver.save();
+      displacedUnsaved = !(await keepDisplacedKeys(base, mintedOrphans));
+      if (!displacedUnsaved) await saver.save();
     };
 
     const producerRegions = inheritProducerRegions(
@@ -737,6 +743,9 @@ async function revertNestedChildScoped(args: {
     }
     await save();
     saver.throwIfDeclined();
+    if (displacedUnsaved) {
+      refuse('a kept access key could not be recorded, so its state was not saved.');
+    }
     if (restoring && saver.persisted() && restoredOutputs && ctx.exportIndexStore) {
       await ctx.exportIndexStore.updateForStack(
         childStackName,

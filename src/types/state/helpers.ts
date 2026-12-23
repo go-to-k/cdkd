@@ -200,15 +200,15 @@ export function latestPerLogicalId<T>(
   const latest = new Map<string, T>();
   for (const entry of entries) latest.set(keyOf(entry).logicalId, entry);
   const kept: T[] = [];
-  const seen = new Map<string, unknown[]>();
+  const seen = new Map<string, Array<{ resourceType: unknown; physicalId: unknown }>>();
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i]!;
     const { logicalId, resourceType, physicalId } = keyOf(entry);
     const winner = latest.get(logicalId)!;
     if (entry === winner || resourceType !== 'AWS::IAM::AccessKey') continue;
-    const ids = seen.get(logicalId) ?? [keyOf(winner).physicalId];
-    if (ids.includes(physicalId)) continue;
-    seen.set(logicalId, [...ids, physicalId]);
+    const ids = seen.get(logicalId) ?? [keyOf(winner)];
+    if (ids.some((k) => k.resourceType === resourceType && k.physicalId === physicalId)) continue;
+    seen.set(logicalId, [...ids, { resourceType, physicalId }]);
     kept.unshift(entry);
   }
   return [...kept, ...latest.values()];

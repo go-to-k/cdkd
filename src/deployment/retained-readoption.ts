@@ -16,6 +16,97 @@ import {
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
 import { displayStackName, safeMsg } from '../utils/display-safe.js';
+import { CdkdError } from '../utils/error-handler.js';
+import { markNonRetryable } from './retryable-errors.js';
+
+type RetainedBackend = Pick<
+  S3StateBackend,
+  'loadRetainedRecord' | 'saveRetainedResources' | 'ensureRetainedTombstone'
+>;
+
+const retainedQueues = new WeakMap<object, Map<string, { tail: Promise<unknown>; done: number }>>();
+
+function retainedQueue(
+  backend: RetainedBackend,
+  stackName: string,
+  region: string
+): { tail: Promise<unknown>; done: number } {
+  let queues = retainedQueues.get(backend);
+  if (queues === undefined) retainedQueues.set(backend, (queues = new Map()));
+  const key = JSON.stringify([stackName, region]);
+  let queue = queues.get(key);
+  if (queue === undefined) queues.set(key, (queue = { tail: Promise.resolve(), done: 0 }));
+  return queue;
+}
+
+/** One read-modify-write of `retained.json` at a time per stack: overlapping ones lose entries. */
+function serialRetained<T>(
+  backend: RetainedBackend,
+  stackName: string,
+  region: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  const queue = retainedQueue(backend, stackName, region);
+  const run = (): Promise<T> =>
+    fn().finally(() => {
+      queue.done++;
+    });
+  const next = queue.tail.then(run, run);
+  queue.tail = next.catch(() => undefined);
+  return next;
+}
+
+/** A `retained.json` read started early, and how many writes had finished when it started. */
+export interface EarlierRead {
+  read: Promise<readonly RetainedResource[] | null>;
+  done: number;
+}
+
+export function startEarlierRetainedRead(
+  backend: RetainedBackend,
+  stackName: string,
+  region: string
+): EarlierRead {
+  const done = retainedQueue(backend, stackName, region).done;
+  const read = Promise.resolve().then(() => backend.loadRetainedRecord(stackName, region));
+  read.catch(() => undefined);
+  return { read, done };
+}
+
+export type KeptAccessKeyWriter = (entry: RetainedResource) => Promise<void>;
+
+/**
+ * Records a Retain-kept access key in `retained.json` before its record is let go; a failed write
+ * throws, so the caller keeps the record.
+ */
+export function keptAccessKeyWriter(
+  backend: RetainedBackend,
+  stackName: string,
+  region: string
+): KeptAccessKeyWriter {
+  return (entry) =>
+    serialRetained(backend, stackName, region, async () => {
+      try {
+        const before = (await backend.loadRetainedRecord(stackName, region)) ?? [];
+        await backend.saveRetainedResources(
+          stackName,
+          region,
+          latestPerLogicalId([...before, entry], (e) => e)
+        );
+      } catch (error) {
+        if (error instanceof RetainedTimeUnconfirmedError) return;
+        throw markNonRetryable(
+          new CdkdError(
+            safeMsg`Could not record the kept access key ${String(displayPhysicalId(entry.resourceType, entry.physicalId))} ` +
+              safeMsg`of ${displayStackName(stackName)} (${describeAwsFailure(error).summary}), so its ` +
+              `record is not let go: a later delete of its IAM user would delete it. Re-run once the ` +
+              `state bucket is writable.`,
+            'KEPT_ACCESS_KEY_UNRECORDED'
+          )
+        );
+      }
+    });
+}
 
 function keptUnderGeneratedName(resource: ResourceState): resource is ResourceState & {
   physicalId: string;
@@ -60,7 +151,7 @@ export async function recordRetainedForReadoption(
   region: string,
   kept: readonly RetainedResource[],
   logger: { warn(message: string): void },
-  earlier?: Promise<readonly RetainedResource[] | null>
+  earlier?: EarlierRead
 ): Promise<void> {
   if (kept.length === 0) {
     try {
@@ -75,13 +166,20 @@ export async function recordRetainedForReadoption(
     return;
   }
   try {
-    // Never overwrite an unreadable record: its entries would be lost.
-    const before = (await (earlier ?? backend.loadRetainedRecord(stackName, region))) ?? [];
-    await backend.saveRetainedResources(
-      stackName,
-      region,
-      latestPerLogicalId([...before, ...kept], (e) => e)
-    );
+    const queue = retainedQueue(backend, stackName, region);
+    await serialRetained(backend, stackName, region, async () => {
+      // Never overwrite an unreadable record: its entries would be lost. A read taken before
+      // another write finished is stale.
+      const fresh = earlier === undefined || queue.done !== earlier.done;
+      if (fresh) earlier?.read.catch(() => undefined);
+      const before =
+        (await (fresh ? backend.loadRetainedRecord(stackName, region) : earlier.read)) ?? [];
+      await backend.saveRetainedResources(
+        stackName,
+        region,
+        latestPerLogicalId([...before, ...kept], (e) => e)
+      );
+    });
   } catch (error) {
     if (error instanceof RetainedTimeUnconfirmedError) {
       logger.warn(
@@ -111,38 +209,43 @@ export function displacedKeyRecorder(
   stackName: string,
   region: string,
   logger: { warn(message: string): void }
-): (previous: Pick<StackState, 'orphans'>, newly: readonly StackOrphanRecord[]) => Promise<void> {
+): (
+  previous: Pick<StackState, 'orphans'>,
+  newly: readonly StackOrphanRecord[]
+) => Promise<boolean> {
   const written = new Set<string>();
   return async (previous, newly) => {
     const displaced = displacedOrphanKeys(previous, newly).filter(
       (entry) => !written.has(entry.physicalId)
     );
-    if (displaced.length === 0) return;
+    if (displaced.length === 0) return true;
     try {
-      const before = (await backend.loadRetainedRecord(stackName, region)) ?? [];
-      await backend.saveRetainedResources(
-        stackName,
-        region,
-        latestPerLogicalId([...before, ...displaced], (e) => e)
-      );
+      await serialRetained(backend, stackName, region, async () => {
+        const before = (await backend.loadRetainedRecord(stackName, region)) ?? [];
+        await backend.saveRetainedResources(
+          stackName,
+          region,
+          latestPerLogicalId([...before, ...displaced], (e) => e)
+        );
+      });
     } catch (error) {
       if (!(error instanceof RetainedTimeUnconfirmedError)) {
         logger.warn(
           safeMsg`Could not record the kept access key(s) ${displaced.map((e) => String(displayPhysicalId(e.resourceType, e.physicalId))).join(', ')} ` +
-            safeMsg`of ${displayStackName(stackName)} (${describeAwsFailure(error).summary}), which a later ` +
-            `rollback orphan of the same logical id replaces in state. A later delete of their IAM user ` +
-            `may delete them.`
+            safeMsg`of ${displayStackName(stackName)} (${describeAwsFailure(error).summary}), so the ` +
+            `state is not saved over the record that still names them.`
         );
-        return;
+        return false;
       }
     }
     for (const entry of displaced) written.add(entry.physicalId);
+    return true;
   };
 }
 
 export class KeptForReadoption {
   private entries: RetainedResource[] = [];
-  private earlier: Promise<readonly RetainedResource[] | null> | undefined;
+  private earlier: EarlierRead | undefined;
   private inFlight: Promise<void> | undefined;
 
   private readonly backend: Pick<
@@ -175,10 +278,7 @@ export class KeptForReadoption {
   add(entry: RetainedResource): void {
     this.entries.push(entry);
     if (this.earlier === undefined) {
-      this.earlier = Promise.resolve().then(() =>
-        this.backend.loadRetainedRecord(this.stackName, this.region)
-      );
-      this.earlier.catch(() => undefined);
+      this.earlier = startEarlierRetainedRead(this.backend, this.stackName, this.region);
     }
   }
 

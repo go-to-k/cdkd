@@ -39,10 +39,10 @@ export async function replayOrphanFlag(s: ReplayOpScope): Promise<void> {
     s.createRollbackRoute = orphanFlagProvisionedBy;
     // Mints no orphan record on purpose: `--orphan` means leave it alone, so the next deploy must
     // not re-adopt it.
+    await noteRetainedResource(op.resourceType, op.logicalId, record?.physicalId, op.physicalId);
     if (record) getStackRecords()?.ccCreateKeys?.retain(op.logicalId, record);
     delete stateResources[op.logicalId];
     if (record) noteRolledBackCreate(s, op, record);
-    await noteRetainedResource(op.resourceType, op.logicalId, record?.physicalId, op.physicalId);
     logger.info(`  Rollback: Orphaning created resource ${safe(op.logicalId)} (--orphan)`);
     await afterOp?.(op.logicalId);
     ctx.recordEvent?.({
@@ -75,6 +75,7 @@ export async function replayOrphanRetain(s: ReplayOpScope): Promise<void> {
   s.createRollbackRoute = orphanProvisionedBy;
   // Keep the state record, not an AWS readback: readback-only keys would diff as create-only
   // removals and REPLACE the resource.
+  await noteRetainedResource(op.resourceType, op.logicalId, record?.physicalId, op.physicalId);
   if (record) {
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, record);
     const orphaned = { logicalId: op.logicalId, orphanedAt: Date.now(), state: record };
@@ -84,7 +85,6 @@ export async function replayOrphanRetain(s: ReplayOpScope): Promise<void> {
   }
   delete stateResources[op.logicalId];
   noteRolledBackCreate(s, op, record);
-  await noteRetainedResource(op.resourceType, op.logicalId, record?.physicalId, op.physicalId);
   logger.info(
     `  Rollback: Leaving ${safe(op.logicalId)} (${safe(op.resourceType)}) in AWS ` +
       `(DeletionPolicy: Retain)${record?.physicalId ? safeMsg` as ${mask(String(displayPhysicalId(record.resourceType, record.physicalId)))}` : ''} — removed from state`

@@ -46,7 +46,8 @@ export async function deleteUser(
         const user = (await this.iamClient.send(new GetUserCommand({ UserName: physicalId }))).User;
         hadBoundary = user?.PermissionsBoundary !== undefined;
         // IAM user names are case-insensitive and `GetUser` returns the stored spelling.
-        // Every read replaces `userId`: later checks compare against the read the identity check accepted.
+        // Every read replaces `userId`: later checks compare against the read the identity check
+        // accepted.
         userId =
           user?.UserName?.toLowerCase() === physicalId.toLowerCase() ? user.UserId : undefined;
         return userId;

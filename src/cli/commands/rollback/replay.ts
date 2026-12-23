@@ -131,7 +131,10 @@ import {
   stripFailedOpsJournal,
   type FailedOpsJournal,
 } from './deferred-readers.js';
-import { displacedKeyRecorder } from '../../../deployment/retained-readoption.js';
+import {
+  displacedKeyRecorder,
+  keptAccessKeyWriter,
+} from '../../../deployment/retained-readoption.js';
 
 export interface RollbackReplayContext {
   providerClasses: Awaited<ReturnType<typeof loadProviderClasses>>;
@@ -150,7 +153,8 @@ export function runRollbackReplay(ctx: RollbackReplayContext): Promise<void> {
   return withStackAccessKeys(
     false,
     () => runRollbackReplayScoped(ctx),
-    bucketKeyRecords(ctx.setup.stateBackend)
+    bucketKeyRecords(ctx.setup.stateBackend),
+    keptAccessKeyWriter(ctx.setup.stateBackend, ctx.stackName, ctx.region)
   );
 }
 
@@ -465,7 +469,10 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const keepDisplacedKeys = displacedKeyRecorder(setup.stateBackend, stackName, region, logger);
     const saveState = async (): Promise<void> => {
       if (declinedRewrite) return;
-      await keepDisplacedKeys(baseState, mintedOrphans);
+      if (!(await keepDisplacedKeys(baseState, mintedOrphans))) {
+        holdUnsaved = true;
+        return;
+      }
       // Drop `skippedOutputs`: the replay can add attributes that make a skipped output resolve
       // while the diff still reports NO_CHANGE.
       const { skippedOutputs: _droppedByRollback, ...carriedState } = withoutSuperseded(baseState);

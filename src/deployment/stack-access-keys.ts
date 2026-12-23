@@ -55,7 +55,16 @@ interface StackAccessKeys {
   /** Keys any Retain arm of the operation, nested stacks included, left in AWS. */
   readonly retained: Set<string>;
   readonly records: KeyRecordsReader | undefined;
+  /** Writes a kept key to the stack's `retained.json`; throws when it cannot. */
+  readonly keep: KeptKeyWriter | undefined;
+  readonly kept: Set<string>;
 }
+
+export type KeptKeyWriter = (entry: {
+  logicalId: string;
+  resourceType: string;
+  physicalId: string;
+}) => Promise<void>;
 
 const scope = new AsyncLocalStorage<StackAccessKeys>();
 
@@ -80,13 +89,22 @@ const ACCESS_KEY = 'AWS::IAM::AccessKey';
 export function withStackAccessKeys<T>(
   explicitDestroy: boolean,
   fn: () => T,
-  records?: KeyRecordsReader
+  records?: KeyRecordsReader,
+  keep?: KeptKeyWriter
 ): T {
   const parent = scope.getStore();
   const inherited = records ?? parent?.records;
   const retained = parent?.retained ?? new Set<string>();
   return scope.run(
-    { explicitDestroy, sources: [], held: new Set(), retained, records: inherited },
+    {
+      explicitDestroy,
+      sources: [],
+      held: new Set(),
+      retained,
+      records: inherited,
+      keep,
+      kept: new Set(),
+    },
     fn
   );
 }
@@ -105,6 +123,22 @@ export function noteHeldAccessKey(keyId: string): void {
 export function noteRetainedAccessKey(resourceType: unknown, physicalId: unknown): void {
   const id = keyIdOf({ resourceType, physicalId });
   if (id !== undefined) scope.getStore()?.retained.add(id);
+}
+
+/**
+ * Records a Retain-kept key in the stack's `retained.json` once per operation; throws if it
+ * cannot, so the caller keeps the key's record.
+ */
+export async function persistRetainedAccessKey(
+  logicalId: string,
+  resourceType: unknown,
+  physicalId: unknown
+): Promise<void> {
+  const keys = scope.getStore();
+  const id = keyIdOf({ resourceType, physicalId });
+  if (keys?.keep === undefined || id === undefined || keys.kept.has(id)) return;
+  await keys.keep({ logicalId, resourceType: ACCESS_KEY, physicalId: id });
+  keys.kept.add(id);
 }
 
 function keyIdOf(record: unknown): string | undefined {

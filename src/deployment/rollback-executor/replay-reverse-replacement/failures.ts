@@ -11,6 +11,7 @@ import { markRedactedCause } from '../../retryable-errors.js';
 import { refusalResourceType, shownLogicalId } from '../messages.js';
 import type { ReplayOpScope } from '../replay-scope.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
+import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 
 export interface MarkedRecreateScope {
   op: ReplayOpScope['op'];
@@ -79,6 +80,10 @@ export async function deleteMarkedRecreate(
     return false;
   }
   if (s.deletionPolicy === 'Retain' || s.deletionPolicy === 'Snapshot') {
+    // It was never recorded: a failed write leaves nothing to keep, so it only warns.
+    await noteRetainedResource(s.oldType, s.op.logicalId, madeId).catch((error: unknown) =>
+      s.logger.warn(s.mask(`  Rollback: ${error instanceof Error ? error.message : String(error)}`))
+    );
     s.logger.warn(
       safeMsg`  Rollback: the failed re-create of ${shown} made ${id} before failing; ` +
         safeMsg`it is left in AWS (DeletionPolicy: ${s.deletionPolicy}) and no record holds it — delete it yourself if it is not needed`

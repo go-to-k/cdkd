@@ -816,6 +816,39 @@ describe('revertNestedChildFromJournal — review round (#3754)', () => {
     expect(saved.orphans?.map((o) => o.logicalId)).toEqual(['Kept']);
   });
 
+  it.each([
+    ['records it first, then saves', false],
+    ['saves nothing over its row and refuses, keeping the journal', true],
+  ])("an orphan displacing an earlier kept key's orphan: %s", async (_l, writeFails) => {
+    replay.orphanFor.add('Kept');
+    const earlier = {
+      logicalId: 'Kept',
+      orphanedAt: 1,
+      state: { physicalId: 'AKIAEARLIEREXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+    };
+    const h = harness({
+      segments: [seg('r', ['Kept'])],
+      state: { ...childState(), orphans: [earlier] } as StackState,
+    });
+    const retained = Object.assign(h.stateBackend, {
+      loadRetainedRecord: vi.fn().mockResolvedValue(null),
+      saveRetainedResources: writeFails
+        ? vi.fn().mockRejectedValue(new Error('SlowDown'))
+        : vi.fn().mockResolvedValue(undefined),
+      ensureRetainedTombstone: vi.fn().mockResolvedValue(undefined),
+    });
+    const outcome = await h.run('r').then(
+      () => 'ok',
+      () => 'refused'
+    );
+    expect(outcome).toBe(writeFails ? 'refused' : 'ok');
+    const dropping = h.stateBackend.saveState.mock.calls
+      .map((c) => c[2] as StackState)
+      .filter((st) => !(st.orphans ?? []).some((o) => o.state.physicalId === 'AKIAEARLIEREXAMPLE'));
+    expect(dropping.length > 0).toBe(!writeFails);
+    expect(retained.saveRetainedResources).toHaveBeenCalled();
+  });
+
   // go-to-k/cdkd#5064 phase 2: on a child with an instance id the orphan's
   // logical id retires, so a re-add asks for a new name; a legacy child retires nothing.
   it.each([

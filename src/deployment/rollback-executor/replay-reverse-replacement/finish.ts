@@ -276,6 +276,14 @@ export async function finishReverseReplacement(
   const heldLine = retained
     ? await holdRetainedNewKey(ctx, s.readersOnNewCopy?.(true), op.logicalId, current)
     : undefined;
+  if (retained) {
+    await noteRetainedResource(
+      op.resourceType,
+      op.logicalId,
+      retainedSurvivorId(current, op),
+      current.physicalId
+    );
+  }
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await afterOp?.(op.logicalId);
 
@@ -299,7 +307,6 @@ export async function finishReverseReplacement(
       logger.warn(survivorMessages.warn);
       survivorReason = survivorMessages.reason;
       result.warnings++;
-      await noteRetainedResource(op.resourceType, op.logicalId, survivorId, current.physicalId);
     } else if (!deletedNewFirst && !adoptedLiveNewResource) {
       try {
         const finalSnapshotIdentifier = rollbackFinalSnapshotId(

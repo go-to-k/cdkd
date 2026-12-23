@@ -256,8 +256,35 @@ describe('cdkd rollback holds a started rotation before its first destructive st
     });
     await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).catch(() => undefined);
     expect(provider.delete.mock.calls.map((c) => c[1])).not.toContain('AKIANEWEXAMPLE');
-    expect(order[0]).toBe('retained:AKIAEARLIEREXAMPLE');
-    expect(order).toContain('state:AKIANEWEXAMPLE');
+    // The kept key itself, then the displaced one, both before the save that drops the earlier row.
+    expect(order.slice(0, 3)).toEqual([
+      'retained:AKIANEWEXAMPLE',
+      'retained:AKIAEARLIEREXAMPLE',
+      'state:AKIANEWEXAMPLE',
+    ]);
+  });
+
+  it("a failed write of the displaced key saves no state over its row and keeps the journal step", async () => {
+    const backend = install([{ operations: [keyCreate] }], false, 'Retain') as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    const record = structuredClone(await (backend['getState'] as unknown as () => Promise<unknown>)()) as {
+      state: StackState;
+    };
+    record.state.orphans = [
+      { logicalId: 'Key', orphanedAt: 1, state: { physicalId: 'AKIAEARLIEREXAMPLE', resourceType: KEY, properties: {} } },
+    ];
+    backend['getState']!.mockResolvedValue(record);
+    backend['loadRetainedRecord'] = vi.fn().mockResolvedValue(null);
+    backend['saveRetainedResources'] = vi.fn(async (_s: string, _r: string, entries: Array<{ physicalId: string }>) => {
+      if (entries.some((e) => e.physicalId === 'AKIAEARLIEREXAMPLE')) throw new Error('SlowDown');
+    });
+    const outcome = await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).then(
+      () => 'ok',
+      () => 'failed'
+    );
+    const saved = backend['saveState']!.mock.calls.map((c) => c[2] as StackState);
+    expect(saved.some((st) => !(st.orphans ?? []).some((o) => o.state.physicalId === 'AKIAEARLIEREXAMPLE'))).toBe(false);
+    expect(backend['popRollbackJournalSegment']).not.toHaveBeenCalled();
+    expect(outcome).toBe('failed');
   });
 
   it('a save whose state bag cannot even be built counts its hold as unsaved and keeps the journal step', async () => {
