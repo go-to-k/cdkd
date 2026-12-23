@@ -438,35 +438,48 @@ export async function update(
     fleets: keepNumeric(instancesPlan.fleets, FLEET_IN_PLACE_MEMBERS, true),
   };
 
-  // Never sent back: `false` ends an idle cluster at once, and the recorded reading can be stale.
+  // An in-place revert does not send `false` back: it ends an idle cluster at once, and the recorded
+  // reading can be stale.
+  const keepAliveBefore = observedKeepAlive(context);
   const autoTerminateNotRestored =
+    context?.replayingState === true &&
     nextInstances['KeepJobFlowAliveWhenNoSteps'] == null &&
     toBoolean(prevInstances['KeepJobFlowAliveWhenNoSteps']) === true &&
-    observedKeepAlive(context) === false;
+    keepAliveBefore !== true;
 
-  if (instancesPlan.keepAliveDeclared && !context?.replayingState) {
-    // EMR accepts the call on an ended cluster and changes nothing, so the deploy would report
-    // success with no cluster running.
+  let sendKeepAlive = instancesPlan.keepAliveDeclared;
+  if (instancesPlan.keepAliveDeclared) {
     let cluster: Cluster | undefined;
     try {
       cluster = await this.describeClusterOrUndefined(physicalId);
     } catch (error) {
-      const cause = error instanceof Error ? error : undefined;
-      throw this.wrapCaughtError(
-        context?.maskSecrets,
-        error,
-        (text) =>
-          new ProvisioningError(
-            `Failed to update EMR Cluster ${logicalId}: ${text}`,
-            resourceType,
-            logicalId,
-            physicalId,
-            cause
-          )
+      if (!context?.replayingState) {
+        const cause = error instanceof Error ? error : undefined;
+        throw this.wrapCaughtError(
+          context?.maskSecrets,
+          error,
+          (text) =>
+            new ProvisioningError(
+              `Failed to update EMR Cluster ${logicalId}: ${text}`,
+              resourceType,
+              logicalId,
+              physicalId,
+              cause
+            )
+        );
+      }
+      this.logger.debug(
+        `DescribeCluster before the keep-alive call for ${physicalId} failed (sending the call): ${
+          describeAwsFailure(error).detail
+        }`
       );
     }
+    // Most clusters already stay alive: no call then, so no new permission is needed.
+    if (cluster?.AutoTerminate === false) sendKeepAlive = false;
+    // EMR accepts the call on an ended cluster and changes nothing, so the deploy would report
+    // success with no cluster running.
     const state = cluster?.Status?.State;
-    if (state !== undefined && ENDING_STATES.has(state)) {
+    if (!context?.replayingState && state !== undefined && ENDING_STATES.has(state)) {
       throw new ResourceUpdateNotSupportedError(
         resourceType,
         logicalId,
@@ -533,7 +546,8 @@ export async function update(
   }
   const warnKept = (): void => {
     if (visibleKept) this.logger.warn(keptVisibleToAllUsersWarning(logicalId, visibleKept));
-    if (autoTerminateNotRestored) this.logger.warn(autoTerminateNotRestoredWarning(logicalId));
+    if (autoTerminateNotRestored) 
+      this.logger.warn(autoTerminateNotRestoredWarning(logicalId, keepAliveBefore === false));
   };
   const visibleChanged = visibleToSend !== undefined && changed('VisibleToAllUsers');
   const stepConcurrencyChanged =
@@ -544,7 +558,7 @@ export async function update(
   if (
     !terminationProtectedChanged &&
     !instancesPlan.unhealthyNodeReplacement &&
-    !instancesPlan.keepAliveDeclared &&
+    !sendKeepAlive &&
     instancesPlan.groups.length === 0 &&
     instancesPlan.fleets.length === 0 &&
     !visibleChanged &&
@@ -583,7 +597,7 @@ export async function update(
       );
     }
 
-    if (instancesPlan.keepAliveDeclared) {
+    if (sendKeepAlive) {
       // An older cdkd created a cluster without the member as auto-terminating.
       throwIfDeadlineExpired();
       await this.getClient().send(
@@ -687,7 +701,7 @@ export async function update(
       );
     }
 
-    if (instancesPlan.keepAliveDeclared && !context?.replayingState) {
+    if (sendKeepAlive && !context?.replayingState) {
       // The last step can finish between the check above and the setter.
       const state = cluster?.Status?.State;
       if (state === undefined) {

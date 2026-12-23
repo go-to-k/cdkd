@@ -148,12 +148,13 @@ waits until a cluster is `WAITING` or `RUNNING`, and until a group or fleet is
 `RUNNING`.
 
 A cluster that omits `Instances.KeepJobFlowAliveWhenNoSteps` stays alive after
-its last step, as under CloudFormation. Declare `false` to end it then. A
+its last step, and is billed until it is terminated, as under CloudFormation.
+Declare `false` to end it then. A
 cluster an older cdkd created without the member still ends after its last step
 until you declare `true`. Adding
 or removing `true` updates in place; adding or removing `false` replaces the
 cluster. Adding `true` needs the `elasticmapreduce:SetKeepJobFlowAliveWhenNoSteps`
-permission. It is refused, naming the replacement command, when the cluster has
+permission when the cluster is still set to end after its last step. It is refused, naming the replacement command, when the cluster has
 already ended.
 
 Deleting an instance group or fleet does not remove it from AWS, because EMR

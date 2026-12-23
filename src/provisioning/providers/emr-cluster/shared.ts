@@ -64,8 +64,13 @@ export const keptVisibleToAllUsersWarning = (
     ? safeMsg`${logicalId} (AWS::EMR::Cluster): property VisibleToAllUsers is absent from the state being restored and cdkd recorded no usable pre-deploy reading of it, so the rollback keeps the value the failed deploy applied. Declare VisibleToAllUsers to set it.`
     : safeMsg`${logicalId} (AWS::EMR::Cluster): property VisibleToAllUsers was removed from the template and keeps its current AWS value, as CloudFormation leaves it; cdkd sends no SetVisibleToAllUsers. Declare the intended value explicitly to change it.`;
 
-export const autoTerminateNotRestoredWarning = (logicalId: string): string =>
-  safeMsg`${logicalId} (AWS::EMR::Cluster): cdkd's record says this cluster was set to end after its last step before the failed deploy. The rollback does not turn that back on, because it would end an idle cluster at once. If the cluster is still running, it stays up and is billed until you terminate it; to turn auto-termination back on, run aws emr modify-cluster-attributes with --cluster-id and --auto-terminate.`;
+/** `recorded: false`: no reading from before the deploy says whether the cluster was auto-terminating. */
+export const autoTerminateNotRestoredWarning = (logicalId: string, recorded: boolean): string => {
+  const before = recorded
+    ? "cdkd's record says this cluster was set to end after its last step before the failed deploy"
+    : 'cdkd has no record of whether this cluster was set to end after its last step before the failed deploy; one that an older cdkd created without KeepJobFlowAliveWhenNoSteps was';
+  return safeMsg`${logicalId} (AWS::EMR::Cluster): ${before}. That deploy may have turned this off, and the rollback does not turn it back on, because that would end an idle cluster at once. If the cluster is still running, it may stay up and be billed until you terminate it; to turn auto-termination back on, run aws emr modify-cluster-attributes with --cluster-id and --auto-terminate.`;
+};
 
 export const keepAliveUnconfirmedWarning = (logicalId: string): string =>
   safeMsg`${logicalId} (AWS::EMR::Cluster): Instances.KeepJobFlowAliveWhenNoSteps: true was sent, but the cluster could not be read afterwards. EMR accepts that call on an ended cluster without an error, so check that the cluster is still running.`;

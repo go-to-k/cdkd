@@ -641,7 +641,7 @@ describe('EMRClusterProvider update', () => {
     it.each([
       [false, 1],
       [true, 0],
-      [undefined, 0],
+      [undefined, 1],
     ])(
       'a rollback of an added true, observed %s before, never sends false and warns %i times',
       async (observed, count) => {
@@ -667,6 +667,62 @@ describe('EMRClusterProvider update', () => {
         expect(kept() - before).toBe(count * 2);
       }
     );
+
+    it.each([
+      [false, "cdkd's record says"],
+      [undefined, 'cdkd has no record of whether'],
+    ])('the auto-termination warning, observed %s before, claims only what is known', async (observed, text) => {
+      const from = providerWarn().length;
+      await newProvider().update(
+        'MyCluster',
+        CLUSTER_ID,
+        RESOURCE_TYPE,
+        withKeepAlive(),
+        withKeepAlive(true),
+        observed === undefined ? { replayingState: true } : replaying(observed)
+      );
+      const line = providerWarn().slice(from).find((l) => l.includes('--auto-terminate'));
+      expect(line).toContain(text);
+      expect(line).toContain('may have turned this off');
+      expect(line).toContain('may stay up and be billed');
+    });
+
+    const withAutoTerminate = (value: boolean) => {
+      const { Cluster } = clusterOf('WAITING') as { Cluster: Record<string, unknown> };
+      return { Cluster: { ...Cluster, AutoTerminate: value } };
+    };
+    const denied = Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' });
+
+    it('a newly declared true sends nothing to a cluster that already stays alive', async () => {
+      routeSend({
+        SetKeepJobFlowAliveWhenNoStepsCommand: denied,
+        DescribeClusterCommand: withAutoTerminate(false),
+      });
+      expect((await run(true, undefined)).wasReplaced).toBe(false);
+      expect(mockSend).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, unknown, number]>([
+      ['shows it stays alive', withAutoTerminate(false), 0],
+      ['shows auto-termination on', withAutoTerminate(true), 1],
+      ['fails', new Error('Throttled'), 1],
+    ])('a rollback of a removed true restores the tags when the read %s', async (_label, read, sent) => {
+      routeSend({
+        SetKeepJobFlowAliveWhenNoStepsCommand: sent === 0 ? denied : {},
+        AddTagsCommand: {},
+        DescribeClusterCommand: read,
+      });
+      await newProvider().update(
+        'MyCluster',
+        CLUSTER_ID,
+        RESOURCE_TYPE,
+        { ...withKeepAlive(true), Tags: [{ Key: 'env', Value: 'old' }] },
+        withKeepAlive(),
+        replaying(true)
+      );
+      expect(callsOf(SetKeepJobFlowAliveWhenNoStepsCommand)).toHaveLength(sent);
+      expect(callsOf(AddTagsCommand)).toHaveLength(1);
+    });
 
     const steps = [{ Name: 'one', HadoopJarStep: { Jar: 'command-runner.jar' } }];
 
