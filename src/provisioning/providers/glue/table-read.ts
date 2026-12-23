@@ -38,7 +38,11 @@ import {
 } from './ids-catalog.js';
 import { resolveTableIdentity } from './names.js';
 import { glueDatabaseTableReadbackKeys } from './readback-keys.js';
-import { canonicalizeViewDefinitionForDrift, viewDefinitionAsCfn } from './view-definition.js';
+import {
+  canonicalizeViewDefinitionForDrift,
+  viewDefinitionAsCfn,
+  withUnreadViewText,
+} from './view-definition.js';
 
 /**
  * UpdateTable replaces TableInput: read errors other than not-found are fatal, and VersionId is
@@ -409,6 +413,14 @@ export const tableReadMethods = {
     resourceType === 'AWS::Glue::Table'
       ? canonicalizeViewDefinitionForDrift(properties)
       : properties,
+  canonicalizeDriftPair: (
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>
+  ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> =>
+    Promise.resolve(
+      resourceType === 'AWS::Glue::Table' ? withUnreadViewText(baseline, aws) : { baseline, aws }
+    ),
   getDriftLateReadPaths: (resourceType: string): readonly string[] =>
     resourceType === 'AWS::Glue::Table' ? TABLE_LATE_READ_PATHS : [],
   readLiveTableState,

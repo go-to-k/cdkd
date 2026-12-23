@@ -10,6 +10,7 @@ import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { withSystemParameterValues } from '../../../src/provisioning/cloud-control/rds-parameter-defaults.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { withoutDriftLookups } from '../../../src/provisioning/drift-lookup-scope.js';
+import { GlueProvider } from '../../../src/provisioning/providers/glue-provider.js';
 import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
 import { withDeclaredMasterSecretKey } from '../../../src/provisioning/providers/rds/replication-kms-key.js';
 import { NEVER_READ_PROPERTIES } from '../../../src/provisioning/never-read-properties.js';
@@ -187,5 +188,44 @@ describe('a declared property no read returns', () => {
     expect(await changesOf(type, key, { Beside: 'a', [key]: 'other' })).toEqual([key]);
     const held = { [key]: 'declared', Beside: 'a' };
     expect(await changesOf(type, key, { Beside: 'a' }, held)).toEqual([key]);
+  });
+});
+
+describe('the SQL of a Glue SPARK view', () => {
+  const type = 'AWS::Glue::Table';
+  const rep = (over: Bag = {}): Bag => ({ Dialect: 'SPARK', DialectVersion: '1.0', ...over });
+  const sql = { ViewOriginalText: 'select 1', ViewExpandedText: 'select 1' };
+  const table = (reps: Bag[], over: Bag = {}): Bag => ({
+    DatabaseName: 'd',
+    TableInput: { Name: 'v', ViewDefinition: { Representations: reps }, ...over },
+  });
+  const changes = async (baseline: Bag, aws: Bag) => {
+    const pair = await new GlueProvider().canonicalizeDriftPair(type, baseline, aws);
+    return calculateResourceDrift(pair.baseline, pair.aws, { resourceType: type }).map(
+      (change) => change.path
+    );
+  };
+
+  it('is not compared where only one side holds it', async () => {
+    expect(await changes(table([rep(sql)]), table([rep()]))).toEqual([]);
+    expect(await changes(table([rep()]), table([rep(sql)]))).toEqual([]);
+    expect(await changes(table([rep(sql)]), table([rep()], { Name: 'w' }))).toEqual([
+      'TableInput.Name',
+    ]);
+  });
+
+  it('is compared where both hold it, and a representation added or replaced is', async () => {
+    const path = ['TableInput.ViewDefinition.Representations'];
+    const other = { ViewOriginalText: 'select 2', ViewExpandedText: 'select 2' };
+    expect(await changes(table([rep(sql)]), table([rep(other)]))).toEqual(path);
+    expect(await changes(table([rep(sql)]), table([rep({ DialectVersion: '2.0' })]))).toEqual(path);
+    expect(await changes(table([rep(sql)]), table([rep(), { Dialect: 'ATHENA' }]))).toEqual(path);
+  });
+
+  it('is sent by a revert although the read lacks it', async () => {
+    const [sent, read] = [table([rep(sql)]), table([rep()])];
+    const pair = await new GlueProvider().canonicalizeDriftPair(type, sent, read);
+    expect(pair.baseline).toBe(sent);
+    expect((await new GlueProvider().canonicalizeDriftPair(type, read, sent)).baseline).toEqual(sent);
   });
 });

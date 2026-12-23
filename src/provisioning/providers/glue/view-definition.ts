@@ -78,6 +78,46 @@ export function canonicalizeViewDefinitionForDrift(properties: Bag): Bag {
 }
 
 /**
+ * GetTable leaves the SQL out for a caller Lake Formation does not make an administrator, so a text
+ * only one side holds says nothing about the view. The other side takes it: --revert sends the SQL.
+ */
+export function withUnreadViewText(baseline: Bag, aws: Bag): { baseline: Bag; aws: Bag } {
+  const [sent, read] = [representationsOf(baseline), representationsOf(aws)];
+  if (sent === undefined || read === undefined) return { baseline, aws };
+  const holdsText = (rep: Bag): boolean => TEXT_MEMBERS.some((key) => present(rep[key]));
+  const complete = (own: Bag[], others: Bag[]): Bag[] =>
+    own.map((rep) => {
+      if (rep['Dialect'] !== ROUND_TRIP_DIALECT || holdsText(rep)) return rep;
+      const same = others.filter((item) => byDialect(item, rep) === 0);
+      if (same.length !== 1 || !holdsText(same[0]!)) return rep;
+      const out = { ...rep };
+      for (const key of TEXT_MEMBERS) if (present(same[0]![key])) out[key] = same[0]![key];
+      return out;
+    });
+  return {
+    baseline: withRepresentations(baseline, sent, complete(sent, read)),
+    aws: withRepresentations(aws, read, complete(read, sent)),
+  };
+}
+
+function representationsOf(properties: Bag): Bag[] | undefined {
+  const view = asRecord(asRecord(properties['TableInput'])?.['ViewDefinition']);
+  const reps = view?.['Representations'];
+  if (!Array.isArray(reps) || reps.some((rep) => asRecord(rep) === undefined)) return undefined;
+  return reps as Bag[];
+}
+
+function withRepresentations(properties: Bag, before: Bag[], after: Bag[]): Bag {
+  if (after.every((rep, index) => rep === before[index])) return properties;
+  const input = asRecord(properties['TableInput'])!;
+  const view = asRecord(input['ViewDefinition'])!;
+  return {
+    ...properties,
+    TableInput: { ...input, ViewDefinition: { ...view, Representations: after } },
+  };
+}
+
+/**
  * UpdateTable refuses StorageDescriptor and SubObjects on a validated view without SPARK; a view
  * with a SPARK representation needs both.
  */
