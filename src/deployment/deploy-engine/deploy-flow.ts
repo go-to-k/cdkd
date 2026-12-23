@@ -560,16 +560,19 @@ export async function doDeployWithPrefetch(
     } catch {
       // Best-effort: never block the save.
     }
-    await engine.observedCapture.drainObservedCaptures(newState.resources, currentState.resources, [
-      startedWith,
-      currentState,
-    ]);
+    const dropped = { before: startedWith, now: currentState };
+    await engine.observedCapture.drainObservedCaptures(
+      newState.resources,
+      currentState.resources,
+      dropped
+    );
     pruneStoppedSiblingMembersBestEffort(
       engine.logger,
       currentState.resources,
       newState.resources,
       engine.replacementRun,
-      effectiveTemplate
+      effectiveTemplate,
+      dropped
     );
     clock.lap('observed-state drain');
     if (

@@ -206,3 +206,18 @@ describe.each([
     }
   });
 });
+
+it('asks again in each tag-only update whose accepted snapshot differs from the template', async () => {
+  const accepted = policy('accepted', 'a');
+  const { record } = setUp(ROLE, HIDDEN, true);
+  const snapshot = { ...record.observedProperties, Policies: [ROLE.own, accepted] };
+  let now: ResourceState = { ...record, observedProperties: snapshot };
+  for (const version of ['1', '2', '3']) {
+    listStacks.mockClear();
+    const tags = [{ Key: 'v', Value: version }];
+    const live = { Tags: tags, Policies: [ROLE.own, accepted, ROLE.theirs] };
+    now = await update(now, { ...now.properties, Tags: tags }, live);
+    expect(now.observedProperties!['Policies']).toEqual([ROLE.own, accepted]);
+    expect(listStacks).toHaveBeenCalledTimes(1);
+  }
+});

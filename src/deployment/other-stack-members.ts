@@ -18,6 +18,7 @@ import {
   unreadableStacksFor,
   unreadableStacksRemedy,
 } from './cross-stack-writers.js';
+import { goneRecords } from './sibling-redacted-baselines.js';
 import { buildReadCurrentStateContext } from './read-current-state-context.js';
 import { carryRedactionMarks } from './secret-redaction/pairs.js';
 
@@ -80,6 +81,15 @@ const withoutSiblings = (
 
 const withMarksOf = (readback: Bag, kept: Bag): Bag =>
   kept === readback ? readback : carryRedactionMarks(readback, kept);
+
+/** The readback may predate the delete, so it can still hold what these wrote. */
+const asGone = (siblings: Siblings): Siblings =>
+  Object.fromEntries(
+    Object.entries(siblings).map(([id, sibling]) => [
+      `${id} (before)`,
+      { ...sibling, past: 'gone' as const },
+    ])
+  );
 
 /** `kept`: without what may be an own redacted record's. `left`: the keys then unexplained. */
 function explainedByOwn(reading: Omit<Reading, 'logicalId' | 'mask'>): {
@@ -148,7 +158,7 @@ export class OtherStackMembers {
     resources: Record<string, ResourceState>,
     previous: Readonly<Record<string, ResourceState>>,
     masker: () => (text: string) => string,
-    dropped: readonly DroppedRecords[] = []
+    dropped: { before?: DroppedRecords; now?: DroppedRecords } = {}
   ): Promise<Bag> {
     const record = resources[logicalId]!;
     const before = previous[logicalId];
@@ -159,17 +169,13 @@ export class OtherStackMembers {
       readback: baseline,
       previous: before.observedProperties,
       siblings: () => {
-        // The readback may predate the delete of what this deploy replaced.
-        const replaced = Object.entries(previous)
-          .filter(([id, old]) => id in resources && resources[id]?.physicalId !== old?.physicalId)
-          .map(([id, state]) => ({ logicalId: id, orphanedAt: 0, state }));
-        return buildReadCurrentStateContext(
-          {
-            ...droppedAmong([...dropped, { orphans: replaced }]),
-            resources: { ...previous, ...resources },
-          },
+        const current = buildReadCurrentStateContext({ ...dropped.now, resources }, logicalId);
+        const gone = goneRecords(previous, resources);
+        const past = buildReadCurrentStateContext(
+          { ...dropped.before, resources: gone },
           logicalId
-        ).siblings;
+        );
+        return { ...asGone(past.siblings ?? {}), ...current.siblings };
       },
       mask: (text) => masker()(text),
     });

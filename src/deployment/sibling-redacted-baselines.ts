@@ -44,6 +44,16 @@ export function resourcesWithoutRedactedSiblingMembers<
   return (out ?? resources) as R;
 }
 
+/** The records a deploy deleted or replaced: `next` has no such physical resource. */
+export function goneRecords(
+  previous: Readonly<Record<string, ResourceState>>,
+  next: Readonly<Record<string, ResourceState>>
+): Record<string, ResourceState> {
+  return Object.fromEntries(
+    Object.entries(previous).filter(([id, old]) => next[id]?.physicalId !== old?.physicalId)
+  );
+}
+
 const DROPPED_LISTS = ['orphans', 'supersededResources'] as const;
 type StateRecords = Pick<StackState, 'resources'> &
   Partial<Pick<StackState, (typeof DROPPED_LISTS)[number]>>;

@@ -1,19 +1,17 @@
 import { isAwsDefaultEgress, leavesIpv6EgressToAws } from '../sg-egress-holders.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
-import { isPlainRecord } from './rows.js';
+import { getAt, isPlainRecord, textOf, withAt } from './rows.js';
 import {
   SPECS_BY_PARENT,
   type RedactedSiblingRecord,
   type RedactedSiblingSpec,
   declaredMatches,
-  getAt,
   groupNamesOf,
   isDefaultEgress,
   matchMember,
   memberBag,
   namesParent,
   statementsOf,
-  withAt,
 } from './redacted-siblings.js';
 
 type Bag = Record<string, unknown>;
@@ -26,23 +24,6 @@ const isEmpty = (value: unknown): boolean =>
   value === false ||
   (Array.isArray(value) && value.length === 0) ||
   (isPlainRecord(value) && Object.values(value).every(isEmpty));
-
-/** Unlike `canonicalJson`, tells two redacted values and two plain strings apart. */
-function textOf(value: unknown): string {
-  let doc = value;
-  if (typeof doc === 'string') {
-    try {
-      doc = JSON.parse(doc) as unknown;
-    } catch {
-      doc = value;
-    }
-  }
-  return JSON.stringify(doc, (_key, v: unknown) =>
-    isPlainRecord(v)
-      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
-      : v
-  );
-}
 
 function explains(
   spec: RedactedSiblingSpec,

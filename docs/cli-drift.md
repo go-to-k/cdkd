@@ -484,7 +484,9 @@ that declares no such list reads the other stacks again. A stack whose deploy
 is still running may have written its member before its record, so nothing
 recognizes the member at that moment; `cdkd state refresh-observed` afterwards
 removes it. A redacted resource in another region (IAM and Route 53 excepted)
-or another state bucket is not recognized.
+or another state bucket is not recognized. A rule or policy with a secret that
+left the template under a `Retain` policy, or by `cdkd state orphan`, is no
+longer known to cdkd, so its member is recorded and reported as AWS holds it.
 
 ### Writers in other stacks
 

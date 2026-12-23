@@ -71,7 +71,11 @@ import {
   type NoEchoCoordinate,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
-import { resourcesWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
+import {
+  droppedRedactedSiblings,
+  goneRecords,
+  resourcesWithoutRedactedSiblingMembers,
+} from '../sibling-redacted-baselines.js';
 import {
   redactedSiblingsAmong,
   withoutRedactedSiblingMembers,
@@ -202,7 +206,7 @@ export class ObservedCapture {
   async drainObservedCaptures(
     stateResources: Record<string, ResourceState>,
     previous: Readonly<Record<string, ResourceState>>,
-    dropped?: readonly DroppedRecords[]
+    dropped?: { before?: DroppedRecords; now?: DroppedRecords }
   ): Promise<number> {
     const captured = await this.deps.provenanceCapture().drainProvenanceCaptures(stateResources);
     if (this.observedCaptureTasks.size === 0) return captured;
@@ -475,7 +479,8 @@ export function pruneMembersSiblingsStoppedWriting(
     retainedOldOnReplacement: ReadonlySet<string>;
     replacedOldMaySurvive: ReadonlyMap<string, unknown>;
   },
-  template?: CloudFormationTemplate
+  template?: CloudFormationTemplate,
+  dropped: { before?: DroppedRecords; now?: DroppedRecords } = {}
 ): number {
   const oldMaySurvive = (logicalId: string): boolean =>
     replacementRun !== undefined &&
@@ -542,11 +547,20 @@ export function pruneMembersSiblingsStoppedWriting(
     changed++;
   }
   // A capture can hold the member of a redacted sibling this deploy then deleted.
+  const gone = goneRecords(previous, next);
   const healed = resourcesWithoutRedactedSiblingMembers(
     next,
-    redactedSiblingsAmong(
-      Object.entries(previous).map(([id, record]) => [id, record && { ...record, past: true }])
-    )
+    redactedSiblingsAmong([
+      ...Object.entries(next),
+      ...Object.entries(droppedRedactedSiblings({ ...dropped.now, resources: {} })),
+      ...Object.entries(droppedRedactedSiblings({ ...dropped.before, resources: {} })).map(
+        ([id, record]): [string, unknown] => [`${id} (before)`, { ...record, past: 'gone' }]
+      ),
+      ...Object.entries(previous).map(([id, record]): [string, unknown] => [
+        `${id} (before)`,
+        record && { ...record, past: id in gone ? 'gone' : true },
+      ]),
+    ])
   );
   for (const [logicalId, record] of Object.entries(healed)) {
     if (record === next[logicalId]) continue;

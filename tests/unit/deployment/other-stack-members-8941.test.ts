@@ -102,7 +102,7 @@ const PATHS: Record<string, Path> = {
       s.parent.properties,
       { afterOwnWrite: true }
     );
-    await capture.drainObservedCaptures(now, before, [dropped]);
+    await capture.drainObservedCaptures(now, before, { now: dropped });
     return now.Parent.observedProperties!;
   },
   'a masked-baseline re-capture': async (s, previous = {}, using = lookup()) => {
@@ -111,7 +111,7 @@ const PATHS: Record<string, Path> = {
     const read = structuredClone(s.live);
     capture.recapturedBaselines.set(read, previous);
     capture.observedCaptureTasks.set('Parent', Promise.resolve(read));
-    await capture.drainObservedCaptures(before, before, [dropped]);
+    await capture.drainObservedCaptures(before, before, { now: dropped });
     return before.Parent.observedProperties;
   },
   'a rollback': async (s, previous = {}, using = lookup()) => {
