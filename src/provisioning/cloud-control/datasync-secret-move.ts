@@ -145,10 +145,13 @@ export async function resendWhileSecretNameHeld<T>(
         // The key may be gone since the template dropped it: the declared secret still goes back.
         await waitOrStop(0, error);
         throwIfDeadlineExpired(error);
-        const event = await send(withoutKey).catch((last: unknown) => {
+        const event = await send(withoutKey).catch(async (last: unknown) => {
           lastRefusals.set(options.owner, last);
           // The name is held for good; another refusal is for the re-sends around this one.
-          if (nameHeld(last)) sentWithoutKey.add(options.owner);
+          if (nameHeld(last)) {
+            sentWithoutKey.add(options.owner);
+            await waitOrStop(0, last);
+          }
           throw last;
         });
         options.warn(
@@ -159,6 +162,7 @@ export async function resendWhileSecretNameHeld<T>(
         return event;
       }
       if (delay === undefined || enclosingDeadlineRemainingMs() <= delay) {
+        await waitOrStop(0, error);
         throw error;
       }
       resendsUsed.set(options.owner, used + 1);

@@ -582,6 +582,41 @@ describe('the name of the secret DataSync just deleted', () => {
     expect(patches).toHaveLength(pressAt);
   });
 
+  it.each([
+    ['with a declared KMS key', { ...managed, CmkSecretConfig: KEY }, 5, undefined],
+    [
+      'without the KMS key',
+      managed,
+      6,
+      { replayingState: true, restoredObservedProperties: { ...managed, CmkSecretConfig: LIVE_CMK } },
+    ],
+  ])('reports Ctrl-C during the last send %s, with its refusal', async (_what, desired, last, context) => {
+    beginCommandInterruptScope();
+    const command = (): void => undefined;
+    process.on('SIGINT', command);
+    onTestFinished(() => {
+      process.off('SIGINT', command);
+      endCommandInterruptScope();
+      resetInterruptWatchLatch();
+    });
+    // The live model holds nothing undeclared, so no fallback sends again.
+    wireRefusals([...Array<string>(last - 1).fill(HELD), `${HELD} The last one.`], custom);
+    const answer = send.getMockImplementation()!;
+    let polls = 0;
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'GetResourceRequestStatusCommand' && ++polls === last) {
+        process.emit('SIGINT');
+      }
+      return answer(cmd);
+    });
+    const { error, patches } = await run(desired, custom, undefined, context);
+    expect(patches).toHaveLength(last);
+    expect(isInterruptedWaitError(error)).toBe(true);
+    const chain: string[] = [];
+    for (let e = error as Error | undefined; e; e = e.cause as Error | undefined) chain.push(e.message);
+    expect(chain.join('\n')).toContain('The last one.');
+  });
+
   it('sends nothing more after Ctrl-C', async () => {
     beginCommandInterruptScope();
     // The command's own handler: the watch force-quits when it is the only listener.
