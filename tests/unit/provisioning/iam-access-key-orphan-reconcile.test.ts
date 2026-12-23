@@ -176,7 +176,7 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
     expect(mockSend.mock.calls.some(([c]) => c.constructor.name === 'DeleteAccessKeyCommand')).toBe(false);
   });
 
-  it('names the deleted orphan so the operator can audit it', async () => {
+  it('names the orphan it leaves in place so the operator can audit it', async () => {
     aws.loseNextCreateResponse = true;
 
     await withRetry(

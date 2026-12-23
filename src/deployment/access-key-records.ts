@@ -2,14 +2,12 @@ import type { S3StateBackend } from '../state/s3-state-backend.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { pasteableCommand } from '../utils/pasteable-command.js';
-import {
-  STATE_FILE_SUFFIX,
-  listAllStateKeys,
-  parseStateKey,
-} from '../cli/commands/state-file-keys.js';
+import { STATE_FILE_SUFFIX, parseStateKey } from '../cli/commands/state-file-keys.js';
+import { isReadableBag } from '../types/state.js';
 
 const ACCESS_KEY = 'AWS::IAM::AccessKey';
 const READ_CONCURRENCY = 8;
+const RETAINED_FILE_SUFFIX = '/retained.json';
 
 export type KeyRecordsBackend = Pick<S3StateBackend, 'listRawKeys' | 'getRawObject'> & {
   config: { prefix: string };
@@ -23,13 +21,18 @@ export interface StateRef {
   region: string | undefined;
   /** Under the reading backend's own prefix. */
   ownPrefix: boolean;
+  /** `retained.json`: what a delete or destroy of the stack kept in AWS. */
+  retained?: true;
 }
 
-/** A state record naming an access key: as a resource, a replaced copy, or kept for readers. */
+/**
+ * A record naming an access key: a resource, a replaced copy, one kept for readers, or one a
+ * Retain left in AWS (a rollback's orphan, or `retained.json`).
+ */
 export interface KeyRecord {
   keyId: string;
   ref: StateRef;
-  kind: 'current' | 'replaced' | 'kept';
+  kind: 'current' | 'replaced' | 'kept' | 'retained';
   logicalId: string;
   record: { physicalId: unknown; properties?: unknown };
 }
@@ -41,13 +44,19 @@ export interface KeyRecordsScan {
 }
 
 function refOf(key: string, ownPrefix: string): StateRef {
-  const { stack, region } = parseStateKey(key, STATE_FILE_SUFFIX, ownPrefix);
-  const tail =
-    region === undefined
-      ? `/${stack}${STATE_FILE_SUFFIX}`
-      : `/${stack}/${region}${STATE_FILE_SUFFIX}`;
+  const retained = key.endsWith(RETAINED_FILE_SUFFIX);
+  const suffix = retained ? RETAINED_FILE_SUFFIX : STATE_FILE_SUFFIX;
+  const { stack, region } = parseStateKey(key, suffix, ownPrefix);
+  const tail = region === undefined ? `/${stack}${suffix}` : `/${stack}/${region}${suffix}`;
   const prefix = key.endsWith(tail) ? key.slice(0, -tail.length) : '';
-  return { key, prefix, stackName: stack, region, ownPrefix: prefix === ownPrefix };
+  return {
+    key,
+    prefix,
+    stackName: stack,
+    region,
+    ownPrefix: prefix === ownPrefix,
+    ...(retained && { retained: true as const }),
+  };
 }
 
 /** Every state in a bucket, parsed; a state that could not be read carries why. */
@@ -56,7 +65,7 @@ export interface BucketStates {
   listingFailure?: unknown;
 }
 
-/** Lists and reads every `state.json` in the bucket, at any prefix depth. */
+/** Lists and reads every `state.json` and `retained.json` in the bucket, at any prefix depth. */
 export async function loadBucketStates(
   backend: KeyRecordsBackend,
   skip?: (ref: StateRef) => boolean
@@ -64,7 +73,8 @@ export async function loadBucketStates(
   const ownPrefix = backend.config.prefix;
   let refs: StateRef[];
   try {
-    refs = (await listAllStateKeys(backend))
+    refs = (await backend.listRawKeys(''))
+      .filter((key) => key.endsWith(STATE_FILE_SUFFIX) || key.endsWith(RETAINED_FILE_SUFFIX))
       .map((key) => refOf(key, ownPrefix))
       .filter((ref) => skip?.(ref) !== true);
   } catch (error) {
@@ -131,26 +141,64 @@ export async function readAccessKeyRecords(
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object';
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** The key id a record names, `null` for another type; `undefined` when it cannot be told. */
-function keyIdIn(record: unknown): string | null | undefined {
-  if (!isObject(record) || typeof record['resourceType'] !== 'string') return undefined;
-  if (record['resourceType'] !== ACCESS_KEY) return null;
-  return typeof record['physicalId'] === 'string' ? record['physicalId'] : undefined;
+/**
+ * The key id a record names, `null` for another type; `undefined` when it cannot be told, which
+ * an empty type or id is.
+ */
+function keyIdOf(resourceType: unknown, physicalId: unknown): string | null | undefined {
+  if (typeof resourceType !== 'string' || resourceType === '') return undefined;
+  if (resourceType !== ACCESS_KEY) return null;
+  return typeof physicalId === 'string' && physicalId !== '' ? physicalId : undefined;
 }
 
-/** `state`'s records of `keyIds`, by id and type alone; `undefined` when a record is unreadable. */
+function keyIdIn(record: unknown): string | null | undefined {
+  return isObject(record) ? keyIdOf(record['resourceType'], record['physicalId']) : undefined;
+}
+
+/** A file's records of `keyIds`, by type and id alone; `undefined` when any is unreadable. */
 function recordsIn(
-  state: unknown,
+  file: unknown,
   ref: StateRef,
   keyIds: ReadonlySet<string>
 ): KeyRecord[] | undefined {
-  if (!isObject(state)) return undefined;
+  if (!isObject(file)) return undefined;
+  return ref.retained === true ? retainedIn(file, ref, keyIds) : stateRecordsIn(file, ref, keyIds);
+}
+
+function retainedIn(
+  file: Record<string, unknown>,
+  ref: StateRef,
+  keyIds: ReadonlySet<string>
+): KeyRecord[] | undefined {
+  if (file['retainedVersion'] !== 1 || !Array.isArray(file['resources'])) return undefined;
   const found: KeyRecord[] = [];
-  const { resources, supersededResources } = state;
-  if (resources !== undefined && !isObject(resources)) return undefined;
-  for (const [logicalId, record] of Object.entries(resources ?? {})) {
+  for (const entry of file['resources'] as unknown[]) {
+    const id = keyIdIn(entry);
+    if (id === undefined) return undefined;
+    if (id === null || !keyIds.has(id)) continue;
+    const e = entry as Record<string, unknown>;
+    found.push({
+      keyId: id,
+      ref,
+      kind: 'retained',
+      logicalId: typeof e['logicalId'] === 'string' ? e['logicalId'] : '(unnamed)',
+      record: { physicalId: id },
+    });
+  }
+  return found;
+}
+
+function stateRecordsIn(
+  state: Record<string, unknown>,
+  ref: StateRef,
+  keyIds: ReadonlySet<string>
+): KeyRecord[] | undefined {
+  const { resources, supersededResources, orphans } = state;
+  if (!isReadableBag(resources)) return undefined;
+  const found: KeyRecord[] = [];
+  for (const [logicalId, record] of Object.entries(resources as Record<string, unknown>)) {
     const id = keyIdIn(record);
     if (id === undefined) return undefined;
     if (id === null || !keyIds.has(id)) continue;
@@ -162,19 +210,29 @@ function recordsIn(
       record: record as KeyRecord['record'],
     });
   }
-  if (supersededResources !== undefined && !Array.isArray(supersededResources)) return undefined;
-  for (const entry of (supersededResources ?? []) as unknown[]) {
-    if (!isObject(entry)) return undefined;
-    const id = keyIdIn(entry['state']);
-    if (id === undefined) return undefined;
-    if (id === null || !keyIds.has(id)) continue;
-    found.push({
-      keyId: id,
-      ref,
-      kind: entry['heldForCredentialReaders'] !== undefined ? 'kept' : 'replaced',
-      logicalId: typeof entry['logicalId'] === 'string' ? entry['logicalId'] : '(unnamed)',
-      record: entry['state'] as KeyRecord['record'],
-    });
+  for (const [list, kindOf] of [
+    [
+      supersededResources,
+      (e: Record<string, unknown>) =>
+        e['heldForCredentialReaders'] !== undefined ? 'kept' : 'replaced',
+    ],
+    [orphans, () => 'retained'],
+  ] as const) {
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) return undefined;
+    for (const entry of list as unknown[]) {
+      if (!isObject(entry)) return undefined;
+      const id = keyIdIn(entry['state']);
+      if (id === undefined) return undefined;
+      if (id === null || !keyIds.has(id)) continue;
+      found.push({
+        keyId: id,
+        ref,
+        kind: kindOf(entry) as KeyRecord['kind'],
+        logicalId: typeof entry['logicalId'] === 'string' ? entry['logicalId'] : '(unnamed)',
+        record: entry['state'] as KeyRecord['record'],
+      });
+    }
   }
   return found;
 }

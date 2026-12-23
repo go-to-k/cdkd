@@ -57,6 +57,7 @@ import {
   currentReplaySegmentStart,
   heldAccessKeyOwner,
   keptKeyOwnerCheckCommands,
+  bucketRecordedKeys,
   stackRecordsAccessKey,
 } from '../../deployment/stack-access-keys.js';
 import { pasteableCommand } from '../../utils/pasteable-command.js';
@@ -216,7 +217,21 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         (key.createDateMs === undefined || key.createDateMs >= since - CREATE_DATE_SKEW_MARGIN_MS)
     );
     if (leftovers.length === 0) return;
-    const steps = leftovers
+    // Another stack's record is not a leftover of this rollback: never advise deleting it.
+    const elsewhere = await bucketRecordedKeys(leftovers.map((key) => key.accessKeyId));
+    if (elsewhere.unreadable !== undefined) {
+      throw markNonRetryable(
+        new ProvisioningError(
+          safeMsg`Refusing to re-create IAM access key ${logicalId}: user ${v(userName)} holds keys created since the deploy this rollback reverts that this stack does not record (${leftovers.map((key) => key.accessKeyId).join(', ')}), ` +
+            safeMsg`and cdkd could not read the state bucket to check whether another stack records them (${elsewhere.unreadable}). Retry once every state in the bucket can be read.`,
+          'AWS::IAM::AccessKey',
+          logicalId
+        )
+      );
+    }
+    const unrecorded = leftovers.filter((key) => !elsewhere.recorded.has(key.accessKeyId));
+    if (unrecorded.length === 0) return;
+    const steps = unrecorded
       .map(
         (key) =>
           `${v(key.accessKeyId)} (created ${key.createDateMs === undefined ? 'at an unknown time' : new Date(key.createDateMs).toISOString()}): ` +
@@ -225,7 +240,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
       .join('; ');
     throw markNonRetryable(
       new ProvisioningError(
-        `Refusing to re-create IAM access key ${logicalId}: user ${v(userName)} holds ${leftovers.length === 1 ? 'a key' : 'keys'} created since the deploy this rollback reverts that no state records. ` +
+        `Refusing to re-create IAM access key ${logicalId}: user ${v(userName)} holds ${unrecorded.length === 1 ? 'a key' : 'keys'} created since the deploy this rollback reverts that no state records. ` +
           `An earlier attempt of this rollback may have created it and then failed to save state (cdkd cannot recover its secret, and a reader that attempt reverted may use it), or another process may have created it. ` +
           `List the user's keys and confirm the key is not in use elsewhere: ${aws`aws iam list-access-keys --user-name ${userName}`.render()}. ` +
           `Then move every reader off it, delete it, and re-run the rollback: ${steps}`,
@@ -641,7 +656,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
       if (kept !== undefined) {
         const current = await this.keptKeyCurrentOwner(physicalId, properties, kept.ownerUserId);
         if (current === RESOURCE_NOT_FOUND) {
-          this.logger.debug(`Kept access key ${physicalId} is gone, skipping deletion`);
+          this.logger.debug(safeMsg`Kept access key ${physicalId} is gone, skipping deletion`);
           return;
         }
         if (current !== undefined) userName = current;
@@ -661,6 +676,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
 
       // A kept key's not-found under a name proves nothing: its owner may be renamed meanwhile.
       for (let attempt = 0; ; attempt++) {
+        throwIfDeadlineExpired();
         try {
           await this.iamClient.send(
             new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: physicalId })
@@ -670,7 +686,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
           if (!(error instanceof NoSuchEntityException) || kept === undefined) throw error;
           const current = await this.keptKeyCurrentOwner(physicalId, properties, kept.ownerUserId);
           if (current === RESOURCE_NOT_FOUND) {
-            this.logger.debug(`Kept access key ${physicalId} is gone, skipping deletion`);
+            this.logger.debug(safeMsg`Kept access key ${physicalId} is gone, skipping deletion`);
             return;
           }
           if (current === undefined || current === userName || attempt >= 2) {
@@ -686,12 +702,12 @@ export class IAMAccessKeyProvider implements ResourceProvider {
       if (error instanceof NoSuchEntityException && ownerUnproven) {
         this.logger.warn(
           safeMsg`Not dropping the kept access key ${physicalId} of ${logicalId}: IAM has no such ` +
-            `key under the user cdkd addressed, and cdkd could not prove it gone, so it may live ` +
-            `on under a renamed user. Check with ${keptKeyOwnerCheckCommands({ properties }).join(' and ')}. ` +
-            `Once it is deleted and this destroy left nothing else 'not deleted', drop the stack's ` +
-            `remaining state with ` +
-            `${pasteableCommand('cdkd state orphan', [{ hole: 'stack' }, { flag: '--stack-region', hole: 'region' }]).command} ` +
-            `(never with --resource: that drops the stack's current record of ${logicalId}, not this kept copy).`
+            'key under the user cdkd addressed, and cdkd could not prove it gone, so it may live ' +
+            safeMsg`on under a renamed user. Check with ${keptKeyOwnerCheckCommands({ properties }).join(' and ')}. ` +
+            "Once it is deleted and this destroy left nothing else 'not deleted', drop the stack's " +
+            'remaining state with ' +
+            safeMsg`${pasteableCommand('cdkd state orphan', [{ hole: 'stack' }, { flag: '--stack-region', hole: 'region' }]).command} ` +
+            safeMsg`(never with --resource: that drops the stack's current record of ${logicalId}, not this kept copy).`
         );
         return { outcome: 'skipped', reason: ACCESS_KEY_HELD_SKIP_REASON };
       }

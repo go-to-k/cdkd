@@ -381,9 +381,9 @@ export async function rollbackFailedDeploy(
                 ? safeMsg`  ${entry.logicalId}'s new ${entry.state.resourceType} ` +
                     safeMsg`(${displayPhysicalId(entry.state.resourceType, entry.state.physicalId)}) the rollback kept for its readers is NOT recorded. ` +
                     (autoRollbackJournaled
-                      ? `Recover the state first: the rollback journal is kept, and ${proseQuoted(cdkdRemedy(pasteableCommand('cdkd rollback', [{ value: (engine.rollbackDeps().options.parentStackInfo?.parentStack ?? stackName).split('~')[0]!, hole: 'stack' }]).command))} records the key again. `
+                      ? safeMsg`Recover the state first: the rollback journal is kept, and ${proseQuoted(cdkdRemedy(pasteableCommand('cdkd rollback', [{ value: (engine.rollbackDeps().options.parentStackInfo?.parentStack ?? stackName).split('~')[0]!, hole: 'stack' }]).command))} records the key again. `
                       : `No rollback journal was written either, so no cdkd command records it again: note its id now. `) +
-                    `Do not delete it while a reader may use it: move every reader off it first, then run ${proseQuoted(deleteKeptKeyCommand(entry.state))}.`
+                    safeMsg`Do not delete it while a reader may use it: move every reader off it first, then run ${proseQuoted(deleteKeptKeyCommand(entry.state))}.`
                 : safeMsg`  ${entry.logicalId}'s new ${entry.state.resourceType} ` +
                     safeMsg`(${displayPhysicalId(entry.state.resourceType, entry.state.physicalId)}) the rollback left to delete is NOT recorded: ` +
                     'delete it manually.'

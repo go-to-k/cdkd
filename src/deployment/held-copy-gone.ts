@@ -47,10 +47,7 @@ export async function resourceGone(
   try {
     const reader = heldReader(resource, scope, owner);
     if (reader === undefined) return false;
-    const read = (): Promise<unknown> =>
-      withTimeout((signal) =>
-        withGuardReadRetry(reader, resource.logicalId, { signal, silent: true })
-      );
+    const read = (): Promise<unknown> => withTimeout(reader);
     const first = await read();
     const seenOwner = (first as { ownerUserId?: unknown } | null | undefined)?.ownerUserId;
     if (typeof seenOwner === 'string' && seenOwner !== '') owner.onOwnerSeen?.(seenOwner);
@@ -72,7 +69,8 @@ function heldReader(
   resource: Parameters<typeof resourceGone>[0],
   scope: { providerRegistry: ProviderRegistry },
   owner: HeldKeyOwner
-): (() => Promise<unknown>) | undefined {
+): ((signal: AbortSignal) => Promise<unknown>) | undefined {
+  const guarded = { silent: true } as const;
   if (resource.resourceType === 'AWS::IAM::AccessKey') {
     const { provider } = scope.providerRegistry.getProviderFor({
       resourceType: resource.resourceType,
@@ -81,7 +79,12 @@ function heldReader(
     const readHeldKey = (provider as { readHeldKey?: HeldKeyRead }).readHeldKey?.bind(provider);
     if (readHeldKey === undefined) return undefined;
     const known = owner.ownerUserId !== undefined ? { ownerUserId: owner.ownerUserId } : {};
-    return () => readHeldKey(resource.physicalId, resource.properties, known);
+    return (signal) =>
+      withGuardReadRetry(
+        () => readHeldKey(resource.physicalId, resource.properties, known),
+        resource.logicalId,
+        { ...guarded, signal }
+      );
   }
   const { provider } = scope.providerRegistry.getProviderFor({
     resourceType: resource.resourceType,
@@ -89,12 +92,17 @@ function heldReader(
   });
   const readCurrentState = provider.readCurrentState?.bind(provider);
   if (readCurrentState === undefined) return undefined;
-  return () =>
-    readCurrentState(
-      resource.physicalId,
+  return (signal) =>
+    withGuardReadRetry(
+      () =>
+        readCurrentState(
+          resource.physicalId,
+          resource.logicalId,
+          resource.resourceType,
+          resource.properties ?? {}
+        ),
       resource.logicalId,
-      resource.resourceType,
-      resource.properties ?? {}
+      { ...guarded, signal }
     );
 }
 

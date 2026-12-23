@@ -466,18 +466,21 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       // Drop `skippedOutputs`: the replay can add attributes that make a skipped output resolve
       // while the diff still reports NO_CHANGE.
       const { skippedOutputs: _droppedByRollback, ...carriedState } = withoutSuperseded(baseState);
-      const next = (): StackState => ({
-        ...carriedState,
-        ...stackInstanceIdCarriedFrom(withoutSuperseded(baseState)),
-        ...supersededAfterRollback(baseState, supersededHost, stateResources),
-        version: STATE_SCHEMA_VERSION_CURRENT,
-        region,
-        resources: { ...stateResources },
-        outputs: movedOutputs(baseState, revisionMoves, stackName, logger, 'rollback'),
-        ...orphansAfterRollback(baseState, mintedOrphans),
-        ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),
-        lastModified: Date.now(),
-      });
+      // The bag each save sends, for the holds it records.
+      let sent: StackState | undefined;
+      const next = (): StackState =>
+        (sent = {
+          ...carriedState,
+          ...stackInstanceIdCarriedFrom(withoutSuperseded(baseState)),
+          ...supersededAfterRollback(baseState, supersededHost, stateResources),
+          version: STATE_SCHEMA_VERSION_CURRENT,
+          region,
+          resources: { ...stateResources },
+          outputs: movedOutputs(baseState, revisionMoves, stackName, logger, 'rollback'),
+          ...orphansAfterRollback(baseState, mintedOrphans),
+          ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),
+          lastModified: Date.now(),
+        });
       const letGoRolledBackCreates = async (): Promise<void> => {
         ledgerLetGo = await letGoTakenBackCreates(
           createTokenLedger,
@@ -486,27 +489,25 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         );
       };
       try {
-        const attempt = next();
-        currentEtag = await setup.stateBackend.saveState(stackName, region, attempt, {
+        currentEtag = await setup.stateBackend.saveState(stackName, region, next(), {
           ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
         });
-        savedHolds = heldKeyIdsOf(attempt);
+        savedHolds = heldKeyIdsOf(sent ?? {});
         holdUnsaved = false;
         await letGoRolledBackCreates();
       } catch {
-        const attempt = next();
         try {
           currentEtag = await retryStateSaveOverOwnWrite(
             setup.stateBackend,
             stackName,
             region,
-            attempt
+            next()
           );
-          savedHolds = heldKeyIdsOf(attempt);
+          savedHolds = heldKeyIdsOf(sent ?? {});
           holdUnsaved = false;
           await letGoRolledBackCreates();
         } catch (retryError) {
-          if ([...heldKeyIdsOf(attempt)].some((id) => !savedHolds.has(id))) holdUnsaved = true;
+          if ([...heldKeyIdsOf(sent ?? {})].some((id) => !savedHolds.has(id))) holdUnsaved = true;
           if (retryError instanceof StateOverwriteRefusedError) {
             declinedRewrite = true;
             ({ reason: declinedRewriteReason, remedy: declinedRewriteRemedy } =
@@ -716,9 +717,9 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           result.failures++;
           logger.error(
             'The rollback kept an access key for resources that may still read it, but could not ' +
-              'save that in state, so the rollback journal keeps this step.' +
-              rerunRollback(stackName)
+              'save that in state, so the rollback journal keeps this step.'
           );
+          logger.error(rerunRollback(stackName));
         }
         totalFailures += result.failures;
         totalWarnings += result.warnings + (nestedRun?.warnings ?? 0) + displaced.length;

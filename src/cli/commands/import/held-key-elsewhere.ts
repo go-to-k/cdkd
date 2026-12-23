@@ -36,9 +36,12 @@ export async function refuseImportOfKeysHeldElsewhere(
   const scan = await readAccessKeyRecords(
     backend,
     ids,
-    (ref) => ref.ownPrefix && ref.stackName === self.stackName && ref.region === self.region
+    (ref) =>
+      ref.retained === true ||
+      (ref.ownPrefix && ref.stackName === self.stackName && ref.region === self.region)
   );
-  const hit = scan.records[0];
+  // A Retain-kept key is no stack's any more: importing it is how it is taken back.
+  const hit = scan.records.find((record) => record.kind !== 'retained');
   if (hit !== undefined) {
     const where = describeStateRef(hit.ref);
     throw refusal(

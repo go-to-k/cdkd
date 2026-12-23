@@ -88,6 +88,9 @@ export async function deleteUser(
     }
     const skip = await userAccessKeysDeleteSkip(physicalId, keyIds, log);
     if (skip !== undefined) return skip;
+    // The bucket scan is long: the name may now hold another user, which nothing here may touch.
+    const scanned = keyIds.length > 0;
+    if (scanned && !(await sameUser.call(this, physicalId, userId))) return;
 
     await this.removeUserFromAllGroups(physicalId, log, progress);
 
@@ -95,6 +98,7 @@ export async function deleteUser(
 
     await this.deleteAllUserInlinePolicies(physicalId, log, progress);
 
+    throwIfDeadlineExpired();
     try {
       await this.iamClient.send(new DeleteLoginProfileCommand({ UserName: physicalId }));
       progress.stripped = true;
@@ -105,12 +109,14 @@ export async function deleteUser(
       }
     }
 
-    if (keyIds.length > 0) {
+    if (scanned) {
       const late = await stripUnrecordedKeys.call(this, physicalId, userId, keyIds, log, progress);
       if (late === 'gone') return;
       if (late !== undefined) return late;
+      if (!(await sameUser.call(this, physicalId, userId))) return;
     }
 
+    throwIfDeadlineExpired();
     try {
       await this.iamClient.send(new DeleteUserPermissionsBoundaryCommand({ UserName: physicalId }));
       if (hadBoundary) progress.stripped = true;
@@ -120,6 +126,7 @@ export async function deleteUser(
       }
     }
 
+    throwIfDeadlineExpired();
     await this.iamClient.send(new DeleteUserCommand({ UserName: physicalId }));
 
     log.debug(`Successfully deleted IAM user ${logicalId}`);
@@ -142,18 +149,38 @@ export async function deleteUser(
   }
 }
 
-/** `userName`'s IAM UserId now; `undefined` when gone. */
-async function currentUserId(
+/**
+ * Whether `userName` still names the user first read as `userId`: false when it is gone; a
+ * different or unreadable UserId refuses, since the next call would act on that other user.
+ */
+async function sameUser(
   this: IAMUserGroupProvider,
-  userName: string
-): Promise<string | undefined> {
+  userName: string,
+  userId: string | undefined
+): Promise<boolean> {
+  throwIfDeadlineExpired();
+  let now: string | undefined;
   try {
-    const user = (await this.iamClient.send(new GetUserCommand({ UserName: userName }))).User;
-    return user?.UserId ?? '';
+    now = (await this.iamClient.send(new GetUserCommand({ UserName: userName }))).User?.UserId;
   } catch (error) {
-    if (error instanceof NoSuchEntityException) return undefined;
+    if (error instanceof NoSuchEntityException) return false;
     throw error;
   }
+  if (!userId || !now) {
+    throw markNotGone(
+      new Error(
+        safeMsg`cdkd cannot confirm which IAM user the name ${userName} names (IAM returned no UserId)`
+      )
+    );
+  }
+  if (now !== userId) {
+    throw markNotGone(
+      new Error(
+        safeMsg`the IAM user name ${userName} now names another user (its UserId changed during the delete)`
+      )
+    );
+  }
+  return true;
 }
 
 /**
@@ -169,19 +196,7 @@ async function stripUnrecordedKeys(
   log: MaskedLogSinks,
   progress: DeleteProgress
 ): Promise<'gone' | ResourceDeleteResult | undefined> {
-  const sameUser = async (): Promise<boolean> => {
-    const now = await currentUserId.call(this, userName);
-    if (now === undefined) return false;
-    if (userId !== undefined && now !== userId) {
-      throw markNotGone(
-        new Error(
-          safeMsg`the IAM user name ${userName} now names another user (its UserId changed during the delete)`
-        )
-      );
-    }
-    return true;
-  };
-  if (!(await sameUser())) return 'gone';
+  if (!(await sameUser.call(this, userName, userId))) return 'gone';
   const listed = await listAllAccessKeyIds.call(this, userName);
   if (listed === undefined) return 'gone';
   const keyIds = listed.filter((id) => checked.includes(id));
@@ -201,7 +216,7 @@ async function stripUnrecordedKeys(
     } catch (error) {
       if (!(error instanceof NoSuchEntityException)) throw error;
       // The key or the user went: never go on under a name another user now holds.
-      if (!(await sameUser())) return 'gone';
+      if (!(await sameUser.call(this, userName, userId))) return 'gone';
     }
   }
   return undefined;

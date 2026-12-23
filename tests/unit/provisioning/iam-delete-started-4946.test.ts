@@ -295,7 +295,7 @@ describe('AWS::IAM::User delete (go-to-k/cdkd#4946)', () => {
       async () => ({ records: [] })
     );
   const empty: Record<string, Handler> = {
-    GetUserCommand: () => ({ User: { UserName: 'alice' } }),
+    GetUserCommand: () => ({ User: { UserName: 'alice', UserId: 'AIDAALICE' } }),
     ListGroupsForUserCommand: () => ({ Groups: [] }),
     ListAttachedUserPoliciesCommand: () => ({ AttachedPolicies: [] }),
     ListUserPoliciesCommand: () => ({ PolicyNames: [] }),
@@ -337,6 +337,7 @@ describe('AWS::IAM::User delete (go-to-k/cdkd#4946)', () => {
         GetUserCommand: () => ({
           User: {
             UserName: 'alice',
+            UserId: 'AIDAALICE',
             PermissionsBoundary: { PermissionsBoundaryArn: 'arn:aws:iam::123456789012:policy/b' },
           },
         }),

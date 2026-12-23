@@ -21,13 +21,20 @@ export type KeyRecordsReader = (
   options?: { fresh?: boolean }
 ) => Promise<KeyRecordsScan>;
 
+function completeRead(loaded: BucketStates): boolean {
+  return loaded.listingFailure === undefined && loaded.states.every((s) => s.failure === undefined);
+}
+
 /** The reader over every stack of `backend`'s bucket, every prefix, read once per operation. */
 export function bucketKeyRecords(backend: KeyRecordsBackend): KeyRecordsReader {
   let first: Promise<BucketStates> | undefined;
   return async (keyIds, options) => {
-    const loaded =
+    const pending =
       options?.fresh === true ? loadBucketStates(backend) : (first ??= loadBucketStates(backend));
-    return keyRecordsIn(await loaded, keyIds);
+    const loaded = await pending;
+    // A failed read is asked again next time, never served from the cache.
+    if (first === pending && !completeRead(loaded)) first = undefined;
+    return keyRecordsIn(loaded, keyIds);
   };
 }
 
@@ -163,6 +170,32 @@ export function accessKeyDeleteRefusal(
 }
 
 /**
+ * Which of `keyIds` any cdkd state in the bucket records; `unreadable` when that cannot be told
+ * (no bucket reader in scope, or a listing or state that could not be read).
+ */
+export async function bucketRecordedKeys(
+  keyIds: readonly string[]
+): Promise<{ recorded: Set<string>; unreadable?: string }> {
+  const records = scope.getStore()?.records;
+  if (records === undefined) {
+    return {
+      recorded: new Set(),
+      unreadable: 'no stack operation that can read the state bucket is running',
+    };
+  }
+  let scan: KeyRecordsScan;
+  try {
+    scan = await records(new Set(keyIds));
+  } catch (error) {
+    return { recorded: new Set(), unreadable: describeAwsFailure(error).detail };
+  }
+  return {
+    recorded: new Set(scan.records.map((hit) => hit.keyId)),
+    ...(scan.unreadable !== undefined && { unreadable: scan.unreadable.detail }),
+  };
+}
+
+/**
  * The refusal for deleting `userName` with access keys left: CloudFormation's handler deletes them
  * (#7117), and cdkd does too unless a cdkd state records one or the bucket cannot be read.
  */
@@ -218,7 +251,9 @@ export async function userAccessKeysRefusal(
         ? safeMsg`it is ${hit.logicalId} of ${where}`
         : hit.kind === 'kept'
           ? `${where} keeps it for resources that may still read it`
-          : `it is a replaced copy ${where} deletes at its next deploy`
+          : hit.kind === 'retained'
+            ? safeMsg`${where} left it in AWS under a Retain policy (${hit.logicalId})`
+            : `it is a replaced copy ${where} deletes at its next deploy`
     );
   }
   if (why.size > 0) {

@@ -91,4 +91,19 @@ describe('listRawKeys on a truncated page without a token', () => {
     const send = vi.fn(async () => ({ Contents: [{ Key: 'cdkd/A/us-east-1/state.json' }], IsTruncated: true }));
     await expect(backendWith(send).listRawKeys('')).rejects.toThrow(/truncated listing/);
   });
+
+  it.each([
+    ['a KeyCount above its entries', { Contents: [{ Key: 'cdkd/A/us-east-1/state.json' }], KeyCount: 2 }, /KeyCount/],
+    ['an entry with no key', { Contents: [{ Key: 'cdkd/A/us-east-1/state.json' }, {}], KeyCount: 2 }, /no key/],
+  ])('refuses a page with %s, which a key could be missing from', async (_l, page, why) => {
+    const send = vi.fn(async () => ({ ...page, IsTruncated: false }));
+    await expect(backendWith(send).listRawKeys('')).rejects.toThrow(why);
+  });
+
+  it('accepts a page whose KeyCount matches, or that carries none', async () => {
+    for (const KeyCount of [1, undefined]) {
+      const send = vi.fn(async () => ({ Contents: [{ Key: 'cdkd/A/us-east-1/state.json' }], KeyCount, IsTruncated: false }));
+      expect(await backendWith(send).listRawKeys('')).toEqual(['cdkd/A/us-east-1/state.json']);
+    }
+  });
 });

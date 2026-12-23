@@ -218,17 +218,21 @@ things are outside its reach:
   CloudFormation's handler deletes an `AWS::IAM::User`'s remaining access
   keys with it; cdkd does the same except for keys a cdkd state records, which
   refuse the delete. cdkd lists the user's keys in full first and, only when it
-  finds one, reads every state in the bucket, under any state prefix. A key
-  any stack records as a resource, as a replaced copy, or kept for readers
-  makes cdkd keep the user: it warns with each such key's
+  finds one, reads every state and `retained.json` in the bucket, under any
+  state prefix. A key any stack records as a resource, as a replaced copy,
+  kept for readers, or left in AWS under a `Retain` policy (by a rollback or
+  a destroy) makes cdkd keep the user: it warns with each such key's
   `aws iam delete-access-key` command, keeps the record and exits 2. So does a
-  state it cannot read, naming the `cdkd state show` command. A key no state
-  records (one made outside cdkd) is deleted with the user, after its
-  groups, policies and login profile are removed: just before, cdkd reads the
-  user, its keys and the bucket again and refuses if the user name now names
-  another user or a state now records the key. A state that disappears after
-  the listing, holds invalid JSON or a record cdkd cannot read refuses the
-  same way. The scan needs `s3:ListBucket` and `s3:GetObject` on the whole
+  state it cannot read, naming the `cdkd state show` command; a key listing
+  that fails, or an incomplete bucket listing, stops the delete with an
+  error. A key no state records (one made outside cdkd) is deleted with the
+  user, after its groups, policies and login profile are removed. After the
+  bucket read, and again before the keys and before the user itself, cdkd
+  reads the user again and stops if the name now names another user (or IAM
+  returns no user id); just before the keys it also lists them and reads the
+  bucket again, keeping any key a state now records. A state that
+  disappears after the listing, holds invalid JSON or a record cdkd cannot
+  read (a missing or malformed resource map included) refuses the same way. The scan needs `s3:ListBucket` and `s3:GetObject` on the whole
   bucket, so credentials scoped to one `--state-prefix` make such a delete
   refuse.
 
@@ -262,20 +266,24 @@ things are outside its reach:
 
   A rollback that re-creates an old key first lists the user's keys, before it
   deletes the new key when the deploy deleted the old key first. When the
-  user has a key created since the reverted deploy that no state records, an
+  user has a key created since the reverted deploy that no state in the
+  bucket records, an
   earlier attempt of the rollback may have created it and then failed to save
   state (its secret is then lost), or another process may have created it.
   The rollback refuses to create another key and prints the
   `aws iam list-access-keys` command to check the user's keys and each such
   key's `aws iam delete-access-key` command: confirm the key is not used
   elsewhere, move every reader off it, delete it, then run the rollback again.
+  A key another stack records is left to that stack. When the bucket cannot
+  be read, the rollback refuses without naming a delete command.
 
   `cdkd import` refuses an access key that another stack in the same state
   bucket records, under any state prefix: as a resource, as a replaced copy,
   or kept for readers. It names that stack, reads the other stacks' state only
   when an access key is imported, and refuses when one of them cannot be read,
-  naming it and the `cdkd state show` command to inspect it. Stacks recorded
-  in another state bucket are not checked.
+  naming it and the `cdkd state show` command to inspect it. A key a stack
+  only left in AWS under a `Retain` policy can be imported: that is how it
+  is taken back. Stacks recorded in another state bucket are not checked.
 
 ### Resources with a `DeletionPolicy`
 

@@ -35,6 +35,10 @@ import {
   withStackAccessKeys,
 } from '../../../src/deployment/stack-access-keys.js';
 import { isAlreadyDeletedFailure } from '../../../src/deployment/already-deleted.js';
+import {
+  isResourceDeadlineStop,
+  withResourceDeadline,
+} from '../../../src/deployment/resource-deadline.js';
 import { describeAwsFailure } from '../../../src/utils/aws-failure-text.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-access-key-provider.js';
@@ -253,7 +257,7 @@ describe('the stack scope', () => {
 
   it('the bucket reader matches a kept row by type and id alone, and reads the bucket once per operation', async () => {
     let reads = 0;
-    const bare = { supersededResources: [{ state: { resourceType: 'AWS::IAM::AccessKey', physicalId: 'AKIAHELDEXAMPLE' }, heldForCredentialReaders: {} }] };
+    const bare = { resources: {}, supersededResources: [{ state: { resourceType: 'AWS::IAM::AccessKey', physicalId: 'AKIAHELDEXAMPLE' }, heldForCredentialReaders: {} }] };
     const backend = {
       config: { prefix: 'cdkd' },
       listRawKeys: async () => (reads++, ['cdkd/Other/us-east-1/state.json']),
@@ -282,6 +286,73 @@ describe('the stack scope', () => {
   });
 });
 
+describe('the bucket reader: Retain records and shapes it cannot read', () => {
+  const reader = (bodies: Record<string, unknown>) =>
+    bucketKeyRecords({
+      config: { prefix: 'cdkd' },
+      listRawKeys: async () => [...Object.keys(bodies), 'cdkd/Other/us-east-1/lock.json'],
+      getRawObject: async (k: string) => (typeof bodies[k] === 'string' ? (bodies[k] as string) : JSON.stringify(bodies[k])),
+    });
+
+  it("names a key a rollback's Retain orphan or a destroy's retained.json holds", async () => {
+    const scan = await reader({
+      'cdkd/A/us-east-1/state.json': { resources: {}, orphans: [{ logicalId: 'K', state: key('AKIAORPHANEXAMPLE') }] },
+      'cdkd/B/us-east-1/retained.json': {
+        retainedVersion: 1,
+        resources: [{ logicalId: 'K2', resourceType: 'AWS::IAM::AccessKey', physicalId: 'AKIARETAINEDEXAMPLE' }],
+      },
+    })(new Set(['AKIAORPHANEXAMPLE', 'AKIARETAINEDEXAMPLE', 'AKIAOTHER']));
+    expect(scan.unreadable).toBeUndefined();
+    expect(scan.records.map((r) => [r.keyId, r.kind, r.ref.stackName, r.logicalId])).toEqual([
+      ['AKIAORPHANEXAMPLE', 'retained', 'A', 'K'],
+      ['AKIARETAINEDEXAMPLE', 'retained', 'B', 'K2'],
+    ]);
+  });
+
+  it.each([
+    ['no resources', { supersededResources: [] }],
+    ['an array root', [{ resources: {} }]],
+    ['an array of resources', { resources: [key('AKIAX')] }],
+    ['an array of replaced copies', { resources: {}, supersededResources: {} }],
+    ['an orphan list that is no list', { resources: {}, orphans: {} }],
+    ['an orphan with no record', { resources: {}, orphans: [{ logicalId: 'K' }] }],
+    ['an empty type', { resources: { K: { resourceType: '', physicalId: 'AKIAX' } } }],
+    ['an empty key id', { resources: { K: { resourceType: 'AWS::IAM::AccessKey', physicalId: '' } } }],
+  ])('a state with %s is unreadable, never empty', async (_l, body) => {
+    const scan = await reader({ 'cdkd/A/us-east-1/state.json': body })(new Set(['AKIAOTHER']));
+    expect(scan.unreadable?.stacks.map((r) => r.stackName)).toEqual(['A']);
+  });
+
+  it.each([
+    ['an unknown version', { retainedVersion: 2, resources: [] }],
+    ['an entry with an empty id', { retainedVersion: 1, resources: [{ resourceType: 'AWS::IAM::AccessKey', physicalId: '' }] }],
+    ['an entry with no type', { retainedVersion: 1, resources: [{ physicalId: 'AKIAX' }] }],
+    ['an array root', [{ retainedVersion: 1, resources: [] }]],
+  ])('a retained.json with %s is unreadable', async (_l, body) => {
+    const scan = await reader({ 'cdkd/A/us-east-1/retained.json': body })(new Set(['AKIAOTHER']));
+    expect(scan.unreadable?.stacks.map((r) => [r.stackName, r.retained])).toEqual([['A', true]]);
+  });
+
+  it('a failed first read is read again at the next ask; a complete one is not', async () => {
+    let lists = 0;
+    let fail = true;
+    const read = bucketKeyRecords({
+      config: { prefix: 'cdkd' },
+      listRawKeys: async () => {
+        lists++;
+        if (fail) throw new Error('SlowDown');
+        return [];
+      },
+      getRawObject: async () => null,
+    });
+    expect((await read(new Set(['AKIAX']))).unreadable).toBeDefined();
+    fail = false;
+    expect((await read(new Set(['AKIAX']))).unreadable).toBeUndefined();
+    await read(new Set(['AKIAX']));
+    expect(lists).toBe(2);
+  });
+});
+
 describe('the IAM user delete (SDK)', () => {
   it.each([
     ["the stack's own key", 'AKIAOWNEXAMPLE', REFUSED, false, []],
@@ -304,7 +375,8 @@ describe('the IAM user delete (SDK)', () => {
       ['AKIAOOBEXAMPLE', 'AKIAOOB2EXAMPLE'],
       ['AKIAOOBEXAMPLE', 'AKIAOOB2EXAMPLE', 'fresh'],
     ]);
-    expect(calls.slice(0, 2)).toEqual(['GetUserCommand', 'ListAccessKeysCommand']);
+    // The name is confirmed to hold the same user after each long read, before anything is stripped.
+    expect(calls.slice(0, 3)).toEqual(['GetUserCommand', 'ListAccessKeysCommand', 'GetUserCommand']);
     const firstKey = calls.indexOf('DeleteAccessKeyCommand:AKIAOOBEXAMPLE');
     // As before #8902: the keys go after the strips that can fail, right before the boundary and the user.
     for (const earlier of ['ListGroupsForUserCommand', 'ListAttachedUserPoliciesCommand', 'ListUserPoliciesCommand', 'DeleteLoginProfileCommand']) {
@@ -314,6 +386,7 @@ describe('the IAM user delete (SDK)', () => {
     expect(calls.slice(firstKey)).toEqual([
       'DeleteAccessKeyCommand:AKIAOOBEXAMPLE',
       'DeleteAccessKeyCommand:AKIAOOB2EXAMPLE',
+      'GetUserCommand',
       'DeleteUserPermissionsBoundaryCommand',
       'DeleteUserCommand',
     ]);
@@ -353,15 +426,16 @@ describe('the IAM user delete (SDK)', () => {
     expect(calls).not.toContain('DeleteUserCommand');
   });
 
-  it('the user name taken by another user during the delete stops it before any key or the user goes', async () => {
-    for (const at of ['before the keys', 'at a key delete'] as const) {
+  it('the user name taken by another user during the delete stops it before the next destructive call', async () => {
+    const swapAt = { 'after the bucket scan': 1, 'before the keys': 2, 'at a key delete': 3 } as const;
+    for (const at of Object.keys(swapAt) as Array<keyof typeof swapAt>) {
       const calls = iam([{ ids: ['AKIAOOBEXAMPLE'] }]);
       const answer = sends.iam.getMockImplementation()!;
       let getUsers = 0;
       sends.iam.mockImplementation(async (command: object) => {
         if (command instanceof GetUserCommand) {
           calls.push('GetUserCommand');
-          const swapped = at === 'before the keys' ? getUsers++ >= 1 : getUsers++ >= 2;
+          const swapped = getUsers++ >= swapAt[at];
           return { User: { UserName: 'Owner', UserId: swapped ? 'AIDA2' : 'AIDA1' } };
         }
         if (command instanceof DeleteAccessKeyCommand) {
@@ -372,8 +446,64 @@ describe('the IAM user delete (SDK)', () => {
       });
       await expect(deleteUser(), at).rejects.toThrow(/now names another user/);
       expect(calls, at).not.toContain('DeleteUserCommand');
-      if (at === 'before the keys') expect(calls).not.toContain('DeleteAccessKeyCommand');
+      expect(calls, at).not.toContain('DeleteUserPermissionsBoundaryCommand');
+      if (at !== 'at a key delete') expect(calls, at).not.toContain('DeleteAccessKeyCommand');
+      if (at === 'after the bucket scan') {
+        expect(calls, at).not.toContain('ListGroupsForUserCommand');
+        expect(calls, at).not.toContain('DeleteLoginProfileCommand');
+      }
     }
+  });
+
+  it('a key gone from the second listing still confirms the user before the boundary and the user go', async () => {
+    const calls = iam([{ ids: ['AKIAOOBEXAMPLE'] }, { ids: [] }]);
+    const answer = sends.iam.getMockImplementation()!;
+    let getUsers = 0;
+    sends.iam.mockImplementation(async (command: object) => {
+      if (command instanceof GetUserCommand) {
+        calls.push('GetUserCommand');
+        return { User: { UserName: 'Owner', UserId: getUsers++ >= 3 ? 'AIDA2' : 'AIDA1' } };
+      }
+      return answer(command);
+    });
+    await expect(deleteUser()).rejects.toThrow(/now names another user/);
+    expect(calls).not.toContain('DeleteUserPermissionsBoundaryCommand');
+    expect(calls).not.toContain('DeleteUserCommand');
+  });
+
+  it('a user with keys IAM returns no UserId for is refused before anything is stripped', async () => {
+    const calls = iam([{ ids: ['AKIAOOBEXAMPLE'] }]);
+    const answer = sends.iam.getMockImplementation()!;
+    sends.iam.mockImplementation(async (command: object) => {
+      if (command instanceof GetUserCommand) {
+        calls.push('GetUserCommand');
+        return { User: { UserName: 'Owner' } };
+      }
+      return answer(command);
+    });
+    await expect(deleteUser()).rejects.toThrow(/cannot confirm which IAM user/);
+    expect(calls).toEqual(['GetUserCommand', 'ListAccessKeysCommand', 'GetUserCommand']);
+  });
+
+  it('no destructive call starts once the resource deadline passed during the bucket scan', async () => {
+    const calls = iam([{ ids: ['AKIAOOBEXAMPLE'] }]);
+    const slow: KeyRecordsReader = async () => {
+      await new Promise((r) => setTimeout(r, 60));
+      return { records: [] };
+    };
+    let inner!: Promise<unknown>;
+    await withResourceDeadline(
+      () => {
+        inner = deleteUser(false, STATE, slow).then(
+          () => 'deleted',
+          (e: unknown) => e
+        );
+        return inner;
+      },
+      { warnAfterMs: 5, timeoutMs: 20, onTimeout: () => new Error('deadline fired') }
+    ).catch(() => undefined);
+    expect(isResourceDeadlineStop(await inner)).toBe(true);
+    expect(calls).toEqual(['GetUserCommand', 'ListAccessKeysCommand']);
   });
 
   it('a listed key IAM reports gone at its delete is skipped; any other failure stops the delete', async () => {

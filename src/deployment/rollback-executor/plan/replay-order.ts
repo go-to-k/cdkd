@@ -229,14 +229,24 @@ export function orderReplaySteps(
     }
   }
   nodes.forEach((node, at) => {
-    const deleteFirst = node.op.oldDeletedBeforeCreate === true && !node.deletesNew;
-    if ((!node.deletesNew && !deleteFirst) || !nodesOf(node.op.logicalId).includes(node)) return;
+    // IAM refuses a user delete while it has keys: a delete-first reversal of a user waits for
+    // the pure delete of a dependent access key; nothing else waits on a delete-first reversal.
+    const userFirst =
+      node.op.oldDeletedBeforeCreate === true &&
+      !node.deletesNew &&
+      node.op.resourceType === 'AWS::IAM::User';
+    if ((!node.deletesNew && !userFirst) || !nodesOf(node.op.logicalId).includes(node)) return;
     for (const dependent of dependents.get(node.op.logicalId) ?? []) {
       const from = leaveNewOf(dependent);
       if (from === undefined || from === at) continue;
-      // A delete-first reversal waits only for a dependent's pure delete: never for a write.
-      if (deleteFirst && (!nodes[from]!.deletesNew || nodes[from]!.write)) continue;
-      edge(from, at, !deleteFirst);
+      const by = nodes[from]!;
+      if (
+        userFirst &&
+        (by.op.resourceType !== 'AWS::IAM::AccessKey' || !by.deletesNew || by.write)
+      ) {
+        continue;
+      }
+      edge(from, at, !userFirst);
     }
   });
 

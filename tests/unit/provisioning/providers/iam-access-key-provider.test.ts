@@ -114,17 +114,65 @@ describe('IAMAccessKeyProvider', () => {
           }
           return {};
         });
-      const replay = (keepRecorded = ['AKIACURRENT'], since: number | null = SINCE) =>
-        withStackAccessKeys(false, () => {
-          recordStackAccessKeys({
-            resources: Object.fromEntries(
-              keepRecorded.map((id, i) => [`K${i}`, { resourceType: TYPE, physicalId: id }])
-            ),
-          });
-          const create = () =>
-            provider.create('CiKey', TYPE, { UserName: 'ci-user' }, { replayingState: true } as never);
-          return since === null ? create() : withReplaySegmentStart(since, create);
-        });
+      /** A bucket where another stack records `elsewhere`; `null` binds no reader. */
+      const replay = (
+        keepRecorded = ['AKIACURRENT'],
+        since: number | null = SINCE,
+        elsewhere: string[] | null | Error = []
+      ) =>
+        withStackAccessKeys(
+          false,
+          () => {
+            recordStackAccessKeys({
+              resources: Object.fromEntries(
+                keepRecorded.map((id, i) => [`K${i}`, { resourceType: TYPE, physicalId: id }])
+              ),
+            });
+            const create = () =>
+              provider.create('CiKey', TYPE, { UserName: 'ci-user' }, { replayingState: true } as never);
+            return since === null ? create() : withReplaySegmentStart(since, create);
+          },
+          elsewhere === null
+            ? undefined
+            : async (ids) => {
+                if (elsewhere instanceof Error) throw elsewhere;
+                const ref = { key: 'cdkd/Other/us-east-1/state.json', prefix: 'cdkd', stackName: 'Other', region: 'us-east-1', ownPrefix: true };
+                return {
+                  records: elsewhere
+                    .filter((id) => ids.has(id))
+                    .map((id) => ({ keyId: id, ref, kind: 'current' as const, logicalId: 'TheirKey', record: { physicalId: id } })),
+                };
+              }
+        );
+
+      it("re-creates beside a newer key another stack records, and never advises deleting it", async () => {
+        iam([
+          { AccessKeyId: 'AKIACURRENT', CreateDate: new Date(SINCE - 60_000) },
+          { AccessKeyId: 'AKIATHEIRS', CreateDate: new Date(SINCE + 60_000) },
+        ]);
+        await expect(replay(['AKIACURRENT'], SINCE, ['AKIATHEIRS'])).resolves.toMatchObject({ physicalId: 'AKIANEWEST' });
+      });
+
+      it('names only the unrecorded key when another stack records the other', async () => {
+        iam([
+          { AccessKeyId: 'AKIATHEIRS', CreateDate: new Date(SINCE + 60_000) },
+          { AccessKeyId: 'AKIALEFTOVER', CreateDate: new Date(SINCE + 60_000) },
+        ]);
+        const error = String(await replay(['AKIACURRENT'], SINCE, ['AKIATHEIRS']).catch((e: Error) => e));
+        expect(error).toContain('--access-key-id AKIALEFTOVER');
+        expect(error).not.toContain('AKIATHEIRS');
+      });
+
+      it('refuses without advising a delete when the bucket cannot be read or no reader is bound', async () => {
+        for (const elsewhere of [new Error('SlowDown'), null]) {
+          mockSend.mockReset();
+          iam([{ AccessKeyId: 'AKIALEFTOVER', CreateDate: new Date(SINCE + 60_000) }]);
+          const error = String(await replay(['AKIACURRENT'], SINCE, elsewhere).catch((e: Error) => e));
+          expect(error).toContain('could not read the state bucket');
+          expect(error).not.toContain('delete-access-key');
+          expect(callsOf(CreateAccessKeyCommand)).toHaveLength(0);
+        }
+      });
 
       it('refuses, naming the key and its delete command, when an unrecorded key is newer than the segment', async () => {
         iam([

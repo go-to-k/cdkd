@@ -272,9 +272,9 @@ export function actionLabel(item: RollbackPlanItem, skipFinalSnapshot: boolean):
   ) {
     const stays = item.keyStaysForReaders ?? [];
     if (stays.length > 0) {
-      const named = stays.map((id) => safe(id)).join(', ');
+      const named = stays.map((id) => logicalIdShown(id)).join(', ');
       return (
-        `  - reverse-replace ${safe(op.logicalId)} (${replacementTypes(op)}) ` +
+        `  - reverse-replace ${logicalIdShown(op.logicalId)} (${replacementTypes(op)}) ` +
         `[KEEP the new key as the stack's key and do not restore the old one: ${named} ` +
         `cannot be rolled back (${stays.length === 1 ? 'it' : 'each'} may hold the new key's ` +
         `secret, and cdkd never stores the old one), so this rollback fails for ` +
@@ -285,7 +285,7 @@ export function actionLabel(item: RollbackPlanItem, skipFinalSnapshot: boolean):
       );
     }
     return (
-      `  - reverse-replace ${safe(op.logicalId)} (${replacementTypes(op)}) ` +
+      `  - reverse-replace ${logicalIdShown(op.logicalId)} (${replacementTypes(op)}) ` +
       `[restore the old key; KEEP the new key, which a resource this deploy started updating ` +
       `may hold — delete it once nothing uses it: ${item.keptNewKeyCommand}. IAM allows two ` +
       `keys per user, so the next rotation fails until it is deleted]`

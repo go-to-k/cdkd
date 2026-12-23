@@ -274,12 +274,21 @@ export async function listRawKeys(this: S3StateBackend, keyPrefix: string): Prom
         ...(continuationToken && { ContinuationToken: continuationToken }),
       })
     );
-    for (const obj of response.Contents ?? []) {
+    const contents = response.Contents ?? [];
+    // A partial listing read as whole hides keys from every caller that sweeps or checks it.
+    if (typeof response.KeyCount === 'number' && response.KeyCount !== contents.length) {
+      throw new Error(
+        `S3 returned a listing page of the state bucket whose KeyCount does not match its entries`
+      );
+    }
+    for (const obj of contents) {
       const decoded = decodeListingKey(obj.Key);
-      if (decoded) keys.push(decoded);
+      if (!decoded) {
+        throw new Error(`S3 returned a listing entry of the state bucket with no key`);
+      }
+      keys.push(decoded);
     }
     if (response.IsTruncated === true && !response.NextContinuationToken) {
-      // A partial listing read as whole hides keys from every caller that sweeps or checks it.
       throw new Error(
         `S3 returned a truncated listing of the state bucket with no continuation token`
       );

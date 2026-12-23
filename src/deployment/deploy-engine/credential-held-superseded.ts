@@ -101,7 +101,7 @@ async function readHeld(
         safeMsg`${heldCopyReaderNames(readers?.holders)} may still read its secret. ` +
         safeMsg`${heldCopyRemedy(currentOwnerView(entry, seen.get(entry)), entry.heldForCredentialReaders)}.` +
         (entry.state?.resourceType === 'AWS::IAM::AccessKey' && ownerUserIdOf(entry) === undefined
-          ? ` cdkd has not seen it on its user's key listing, so it cannot tell which IAM user owns it (the name may now be another user's) and keeps the record even if the key or that user is deleted. Check: ${keptKeyOwnerCheckCommands(entry.state).join(' and ')}. A later deploy that finds the key on that user records its owner, after which deleting the key drops the record; a record whose key is already gone stays until the stack is destroyed.`
+          ? safeMsg` cdkd has not seen it on its user's key listing, so it cannot tell which IAM user owns it (the name may now be another user's) and keeps the record even if the key or that user is deleted. Check: ${keptKeyOwnerCheckCommands(entry.state).join(' and ')}. A later deploy that finds the key on that user records its owner, after which deleting the key drops the record; a record whose key is already gone stays until the stack is destroyed.`
           : '')
     );
   });

@@ -159,6 +159,14 @@ describe('cdkd import of an access key another stack records', () => {
     expect(isMarkedNonRetryable(err)).toBe(true);
   });
 
+  it("imports a key a stack only kept under a Retain policy: that is how it is taken back", async () => {
+    const orphaned = { ...currentIn('A'), resources: {}, orphans: [{ logicalId: 'OldKey', state: { physicalId: 'AKIAHELDEXAMPLE', resourceType: KEY, properties: {} } }] };
+    const b = backend({ A: orphaned as unknown as StackState });
+    b.listRawKeys.mockResolvedValue([...(await b.listRawKeys('')), 'cdkd/C/us-east-1/retained.json']);
+    expect(await run(b)).toBeUndefined();
+    expect(b.getRawObject.mock.calls.map(([k]) => k)).not.toContain('cdkd/C/us-east-1/retained.json');
+  });
+
   it.each([
     ['as its current record', currentIn('A'), 'is OldKey of stack A (us-east-1)'],
     ['as a replaced copy it deletes next', { ...heldBy('A'), supersededResources: existing(false).supersededResources }, 'is a replaced copy stack A (us-east-1) deletes'],
