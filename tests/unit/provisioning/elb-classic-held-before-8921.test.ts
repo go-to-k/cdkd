@@ -152,8 +152,9 @@ describe('prepareClassicElbUpdate records what the load balancer held (go-to-k/c
     expect(marked).toHaveBeenCalledWith(CLASSIC_ELB_HELD_BEFORE_PATH, []);
   });
 
-  it('an unread load balancer marks nothing, so the earlier marks stand', async () => {
-    expect(await run(false, DESIRED, async () => undefined)).not.toHaveBeenCalled();
+  it('an unread load balancer clears the marks: it cannot vouch for the earlier ones', async () => {
+    const marked = await run(false, DESIRED, async () => undefined);
+    for (const path of CLASSIC_ELB_HELD_BEFORE_PATHS) expect(marked).toHaveBeenCalledWith(path, []);
   });
 
   it('a revert marks nothing', async () => {

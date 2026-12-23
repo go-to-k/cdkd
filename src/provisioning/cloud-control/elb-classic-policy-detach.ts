@@ -860,7 +860,7 @@ export async function prepareClassicElbUpdate(
   if (patch !== undefined && liveModel !== undefined && patch.length > 0) {
     const held = await liveModel.readRequired(purpose);
     const owners = [previousProperties, ...(input.previousPoliciesReadBack ?? []), properties];
-    if (held !== undefined && input.replaying !== true)
+    if (input.replaying !== true)
       for (const path of CLASSIC_ELB_HELD_BEFORE_PATHS)
         input.markAttempted?.(path, heldBeforeNames(held, owners));
   }
