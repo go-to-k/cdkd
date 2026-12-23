@@ -2,13 +2,17 @@
 description: cdkd diff and its nested-stack walk
 paths:
   - 'src/cli/commands/diff.ts'
+  - 'src/cli/commands/validate.ts'
   - 'src/cli/commands/diff-recursive.ts'
   - 'src/cli/commands/diff-recursive/**'
 ---
 
 # `cdkd diff`
 
-`diff.ts` diffs producers first; a ROOT node records the exports its deploy
+`cdkd validate` (`validate.ts`) prints the refusals only, over the same
+`createStackTreeReader` (`stack-trees.ts`), with `NodePreflight.withoutFlags`:
+a refusal only a flag lifts blocks. It never expands a macro (a change set).
+`stack-trees.ts` diffs producers first; a ROOT node records the exports its deploy
 changes into the run's `CrossStackPreview`, which every resolver reads before
 state (#6796).
 `diff-recursive.ts` re-exports the recursive helpers, which live in
@@ -76,7 +80,7 @@ that directory and not the assembly root
 `Nested template file not found` throw does not yet.
 
 `indexNestedChildTemplates` builds onto `nullPrototypeRecord()`, never a `{}`
-literal, as does `diff.ts`'s `??` fallback for a stack with no indexable row: a
+literal, as does `stack-trees.ts`'s `??` fallback for a stack with no indexable row: a
 plain object drops a row named `__proto__` AND answers `buildDiffTree`'s
 `if (!childTemplatePath)` with an inherited member, which `defineOwnKey` would
 not fix ([own-keys.md](own-keys.md),

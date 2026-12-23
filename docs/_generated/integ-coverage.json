@@ -13978,6 +13978,7 @@
         "stepfunctions-removal-keep",
         "tags-propagation",
         "update-deleted-outside",
+        "validate-command",
         "vpclattice-vpc-association-sg",
         "wide-independent"
       ],
@@ -14545,6 +14546,10 @@
         ],
         "update-deleted-outside": [
           "l2"
+        ],
+        "validate-command": [
+          "l2",
+          "literal"
         ],
         "vpclattice-vpc-association-sg": [
           "l1"

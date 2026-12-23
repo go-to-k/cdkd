@@ -755,6 +755,7 @@
         "update-deleted-outside",
         "update-policy-mutations",
         "update-replace",
+        "validate-command",
         "verified-access-endpoint-policy",
         "vpc-nat-gateway",
         "vpclattice-default-name",
@@ -1722,6 +1723,7 @@
         "update-deleted-outside",
         "update-policy-mutations",
         "update-replace",
+        "validate-command",
         "verified-access-endpoint-policy",
         "vpc-nat-gateway",
         "vpclattice-default-name",
@@ -2574,6 +2576,7 @@
         "update-deleted-outside",
         "update-policy-mutations",
         "update-replace",
+        "validate-command",
         "verified-access-endpoint-policy",
         "vpc-nat-gateway",
         "vpclattice-default-name",
@@ -3459,6 +3462,7 @@
         "update-deleted-outside",
         "update-policy-mutations",
         "update-replace",
+        "validate-command",
         "verified-access-endpoint-policy",
         "vpc-nat-gateway",
         "vpclattice-default-name",
@@ -3492,6 +3496,12 @@
         "refactor-move",
         "remove-protection-journaled-orphan",
         "termination-protection"
+      ]
+    },
+    {
+      "flag": "--strict",
+      "integs": [
+        "validate-command"
       ]
     },
     {
@@ -4321,6 +4331,7 @@
         "unrecognized-key-autoroute",
         "update-deleted-outside",
         "update-replace",
+        "validate-command",
         "verified-access-endpoint-policy",
         "vpc-nat-gateway",
         "vpclattice-default-name",
@@ -4344,8 +4355,7 @@
     "--lookups",
     "--no-aggressive-vpc-parallel",
     "--no-local-custom-resources",
-    "--no-update-policy",
-    "--strict"
+    "--no-update-policy"
   ],
   "unknownFlagsInIntegs": [
     "--abac-status",

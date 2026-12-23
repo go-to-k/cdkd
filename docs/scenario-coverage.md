@@ -632,6 +632,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`termination-protection`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/termination-protection/)
 - [`unrecognized-key-autoroute`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/unrecognized-key-autoroute/)
 - [`update-deleted-outside`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/update-deleted-outside/)
+- [`validate-command`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/validate-command/)
 - [`verified-access-endpoint-policy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/verified-access-endpoint-policy/)
 - [`vpclattice-default-name`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/vpclattice-default-name/)
 - [`vpclattice-rule-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/vpclattice-rule-update/)
