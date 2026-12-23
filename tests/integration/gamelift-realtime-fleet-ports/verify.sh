@@ -92,6 +92,18 @@ expect_ports '["33600-33610/UDP 10.0.0.0/8","33620-33625/UDP 10.0.0.0/8"]' 1
 # Load-bearing: writing or removing the declared list alone closes GameLift's own ports.
 deploy 2
 expect_ports '["33600-33610/UDP 10.0.0.0/8"]' 2
+echo "==> Drift after phase 2"
+DRIFT_RC=0
+DRIFT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || DRIFT_RC=$?
+if [ "${DRIFT_RC}" != 0 ]; then
+  echo "FAIL: cdkd drift exited ${DRIFT_RC} on an unchanged fleet: ${DRIFT} (go-to-k/cdkd#9006)" >&2
+  exit 1
+fi
+if ! jq -e --arg stack "${STACK}" '[.[] | select(.stack == $stack)] | length == 1 and .[0].drifted == [] and ([.[0].notCompared[]?.logicalId] | index("Fleet") == null)' <<<"${DRIFT}" >/dev/null; then
+  echo "FAIL: cdkd drift did not compare the fleet, or reported drift: ${DRIFT} (go-to-k/cdkd#9006)" >&2
+  exit 1
+fi
+echo "    OK: no drift is reported"
 deploy 3
 expect_ports '[]' 3
 deploy 4

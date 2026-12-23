@@ -240,8 +240,27 @@ describe('cdkd drift and its revert (#9006)', () => {
     ['the baseline holds them', [A, ...SERVICE], [A, ...SERVICE], false],
     ['another rule was opened', [A, B, ...SERVICE], undefined, true],
     ['a rule of GameLift was closed', [A, UDP], [A, ...SERVICE], true],
+    ['one was closed with no snapshot', [A, UDP], undefined, false],
+    ['a closing was accepted and it was opened again', [A, ...SERVICE], [A, UDP], false],
   ])('compares the ports when %s', async (_name, aws, observed, drifted) => {
     expect((await drift(aws, observed)).length > 0).toBe(drifted);
+  });
+
+  it('takes the script from the recorded properties, as a snapshot can lack it', async () => {
+    const compare = (properties: Bag) =>
+      computeDriftChanges({
+        resource: {
+          ...{ physicalId: 'fleet-1', resourceType: FLEET, provisionedBy: 'cc-api' },
+          ...{ properties, observedProperties: bag([A], {}), attributes: {}, dependencies: [] },
+        } as unknown as ResourceState,
+        logicalId: 'R',
+        comparisonBaseline: bag([A], {}),
+        aws: bag([A, ...SERVICE], {}),
+        provider: {} as ResourceProvider,
+        resolvePrincipalUniqueId: () => Promise.resolve(undefined),
+      } as Parameters<typeof computeDriftChanges>[0]);
+    expect(await compare(bag([A]))).toEqual([]);
+    expect(await compare(bag([A], { BuildId: 'build-1' }))).toHaveLength(1);
   });
 
   it('compares a list the template and the baseline never had, unset at the capture', async () => {

@@ -322,7 +322,12 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     resource.physicalId
   );
   // A baseline without a read, or from before the service added them, does not hold them.
-  comparedAws = withoutServiceAddedEntries(resource.resourceType, comparedAws, comparedBaseline);
+  comparedAws = withoutServiceAddedEntries(
+    resource.resourceType,
+    comparedAws,
+    comparedBaseline,
+    resource.properties ?? {}
+  );
   return calculateResourceDrift(comparedBaseline, comparedAws, {
     ignorePaths: extraIgnorePaths.length ? [...ignorePaths, ...extraIgnorePaths] : ignorePaths,
     unionWalkObjects: useObserved,

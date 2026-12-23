@@ -52,15 +52,19 @@ function serviceAdded(key: string, row: ServiceAddedList, live: Bag, desired: Ba
   return entriesOf(live, key).filter((entry) => added.has(row.identity(entry)));
 }
 
-/** A read model as if the service had added nothing, to compare it with what the template asks. */
+/**
+ * A read model as if the service had added nothing, to compare it with what the template asks.
+ * `declaring`: the recorded properties, where `desired` is a snapshot that can lack a property.
+ */
 export function withoutServiceAddedEntries<T extends Bag | undefined>(
   resourceType: string,
   live: T,
-  desired: Bag
+  desired: Bag,
+  declaring: Bag = desired
 ): T {
   if (live === undefined) return live;
   let result: Bag = live;
-  for (const [key, row] of listsOf(resourceType, desired)) {
+  for (const [key, row] of listsOf(resourceType, declaring)) {
     const added = serviceAdded(key, row, live, desired);
     if (added.length === 0) continue;
     const list = (live[key] as Bag[]).filter((entry) => !added.includes(entry));

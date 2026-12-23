@@ -24,7 +24,7 @@ type Model = Record<string, unknown>;
 interface ServiceTagType {
   readonly noun: string;
   readonly service: string;
-  /** What Cloud Control answers when it cannot change the tags, measured on us-east-1. */
+  /** What Cloud Control answers when it cannot change the tags, as measured on AWS. */
   readonly evidence: string;
   /**
    * The part of that answer that tells it from a refusal of the template's own values. Absent when
