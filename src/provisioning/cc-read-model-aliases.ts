@@ -51,7 +51,8 @@ export function withAliasesRead<T extends Bag | undefined>(
   const same = { live, kept: [] };
   if (row === undefined || live === undefined) return same;
   for (const [alias, readBack] of Object.entries(row)) {
-    const list = live[readBack];
+    // Cloud Control leaves the list out when AWS holds none.
+    const list = live[readBack] ?? (Object.keys(live).length > 0 ? [] : undefined);
     const sent = sides.desired?.[alias] ?? undefined;
     if (!Array.isArray(list) || live[alias] !== undefined) continue;
     if ((sides.desired?.[readBack] ?? undefined) !== undefined) continue;

@@ -89,7 +89,7 @@ async function retry(args: {
         return Promise.resolve({
           ResourceDescription: {
             Identifier: 'asg',
-            Properties: JSON.stringify({ ...BASE, NotificationConfigurations: live }),
+            Properties: JSON.stringify({ ...BASE, ...(live.length > 0 && { [P]: live }) }),
           },
         });
     }
@@ -225,6 +225,13 @@ describe('AutoScalingGroup NotificationConfiguration after a failed update', () 
     expect(done.live).toHaveLength(2);
     expect(done.result.leftUnsettled).toBeUndefined();
     expect(warned).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[{ ...BASE }], [{ ...BASE, [P]: [] }]])('%j holds no notification', (model) => {
+    const desired = { [S]: ONE };
+    const sides = { desired, owners: [desired], attempted: undefined, unsettled: new Set([S]) };
+    expect(withAliasesRead(TYPE, model, sides).live).toEqual({ ...BASE, [S]: null });
+    expect(withAliasesRead(TYPE, {}, sides).live).toEqual({});
   });
 
   it('a template that declares both spellings reads the list as it is', () => {
