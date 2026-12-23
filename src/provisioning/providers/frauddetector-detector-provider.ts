@@ -29,8 +29,11 @@ import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { stateOrphanRecordRemedy } from '../state-orphan-remedy.js';
 import { confirmRecordedIdentity } from '../recorded-identity-read.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
+import { readAbsenceInRegion } from '../resource-absence.js';
 import { withoutServerErrorRetries } from './ambiguous-create.js';
+import { arnInRegion } from './orphan-absence-ids.js';
 import {
+  isMissing,
   listVersions,
   readDetector,
   isReadableName,
@@ -694,6 +697,22 @@ export class FraudDetectorDetectorProvider implements ResourceProvider {
       properties
     );
     return state ?? RESOURCE_NOT_FOUND;
+  }
+
+  async readResourceAbsence(
+    physicalId: string,
+    _resourceType: string,
+    { expectedRegion }: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    const rest = /^detector\/[0-9a-z_-]+$/;
+    if (!arnInRegion(physicalId, 'frauddetector', expectedRegion, rest)) return undefined;
+    const api = this.getApi();
+    const read = async (): Promise<boolean | undefined> => {
+      const detector = await readDetector(api, nameOfArn(physicalId));
+      if (detector === undefined) return true;
+      return detector.arn === physicalId ? false : undefined;
+    };
+    return readAbsenceInRegion(api.client, expectedRegion, read, isMissing);
   }
 
   /**

@@ -648,8 +648,14 @@ describe('AWS::FraudDetector::Detector read and import (#9003)', () => {
     ]);
   });
 
-  it('reads a missing detector as not found', async () => {
+  it('reads a missing detector as not found, and absent only in its region', async () => {
     expect(await provider.readCurrentState(ID, 'L', TYPE, template())).toBe(RESOURCE_NOT_FOUND);
+    const absent = (expectedRegion: string) =>
+      provider.readResourceAbsence(ID, TYPE, { expectedRegion });
+    expect(await absent('us-east-1')).toBe(true);
+    expect(await absent('eu-west-1')).toBeUndefined();
+    await create(template());
+    expect(await absent('us-east-1')).toBe(false);
   });
 
   it('imports by id or ARN, and owns nothing the operator brought', async () => {
