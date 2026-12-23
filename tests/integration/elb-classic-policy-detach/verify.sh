@@ -444,6 +444,32 @@ expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 8d"
 expect_reference ssl "${TLS12}" "Phase 8d"
 drift_clean "Phase 8d"
 
+echo "==> Phase 8e: an out-of-band SSL policy the template only attaches survives a converging deploy (go-to-k/cdkd#8970)"
+aws elb create-load-balancer-policy --region "${REGION}" --load-balancer-name "${HLB}" --policy-name oobssl \
+  --policy-type-name SSLNegotiationPolicyType \
+  --policy-attributes "AttributeName=Reference-Security-Policy,AttributeValue=${TLS12}"
+deploy_phase hoob
+expect_https "stl|oobssl|DEFAULT,oobssl,ssl|stl=60" "Phase 8e (oobssl attached)"
+BAD_LOG="$(mktemp)"
+if CDKD_TEST_PHASE=hoobbad node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes --no-rollback >"${BAD_LOG}" 2>&1; then
+  sed 's/^/    | /' "${BAD_LOG}"
+  echo "FAIL: Phase 8e: deploy of CDKD_TEST_PHASE=hoobbad succeeded; it must fail on NoSuchPolicyType" >&2
+  exit 1
+fi
+sed 's/^/    | /' "${BAD_LOG}"
+rm -f "${BAD_LOG}"
+MARKS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.LbHttps.unsettledProperties // [] | join(",")')"
+case ",${MARKS}," in
+  *,Policies,*) echo "    ok: Phase 8e: the failed update left ${MARKS} unsettled" ;;
+  *) echo "FAIL: Phase 8e: state marks are '${MARKS}', want Policies unsettled" >&2; exit 1 ;;
+esac
+deploy_phase h1
+expect_https "stl|ssl|DEFAULT,oobssl,ssl|stl=60" "Phase 8e (after the converging deploy; oobssl must survive)"
+expect_settled LbHttps "Phase 8e"
+aws elb delete-load-balancer-policy --region "${REGION}" --load-balancer-name "${HLB}" --policy-name oobssl
+expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 8e (oobssl removed out of band)"
+
 echo "==> Phase 9: ssl's reference policy changed"
 deploy_phase hssl
 expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 9"

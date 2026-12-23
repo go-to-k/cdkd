@@ -11,6 +11,7 @@ import {
   heldBeforeNames,
   withoutHeldBefore,
   withoutHeldBeforeItems,
+  withoutKeptHeldBefore,
 } from '../../../src/provisioning/cloud-control/elb-classic-held-before.js';
 import {
   keepUndeclaredLivePolicies,
@@ -85,17 +86,25 @@ describe('heldBeforeNames (go-to-k/cdkd#8921)', () => {
     expect(heldBeforeNames(undefined, [])).toEqual([]);
   });
 
-  it('a policy a record or the template defines or attaches is not held before', () => {
+  it('a policy a record or the template defines is not held before (go-to-k/cdkd#8970)', () => {
     const model = { Policies: [{ PolicyName: 'oob-ssl' }, { PolicyName: 'defined' }] };
-    const attaching = { Listeners: [{ ...LISTENER, PolicyNames: ['oob-ssl'] }] };
     const previous = { Policies: [{ PolicyName: 'defined' }] };
     expect(heldBeforeNames(model, [previous])).toEqual(['oob-ssl']);
-    expect(heldBeforeNames(model, [previous, attaching])).toEqual([]);
+    expect(heldBeforeNames(model, [previous, { Policies: [{ PolicyName: 'oob-ssl' }] }])).toEqual([]);
   });
 
-  it('a policy a live listener attaches is not held before', () => {
-    const model = { Listeners: [{ ...LISTENER, PolicyNames: ['oob-ssl'] }], Policies: [{ PolicyName: 'oob-ssl' }] };
-    expect(heldBeforeNames(model, [])).toEqual([]);
+  it('a listener attaching an out-of-band policy owns only the attachment (go-to-k/cdkd#8970)', () => {
+    const attaching = { Listeners: [{ ...LISTENER, PolicyNames: ['oob-ssl'] }] };
+    const model = { ...attaching, Policies: [{ PolicyName: 'oob-ssl' }] };
+    expect(heldBeforeNames(model, [attaching])).toEqual(['oob-ssl']);
+  });
+
+  it('the converge keeps an out-of-band policy a bag only attaches out of the previous side (go-to-k/cdkd#8970)', () => {
+    const live = { Policies: [{ PolicyName: 'oob-ssl' }, { PolicyName: 'ssl' }] };
+    const items = new Map([[CLASSIC_ELB_HELD_BEFORE_PATH, new Set(['oob-ssl'])]]);
+    const attaching = { Listeners: [{ ...LISTENER, PolicyNames: ['oob-ssl'] }] };
+    const out = withoutKeptHeldBefore('AWS::ElasticLoadBalancing::LoadBalancer', live, items, [attaching]);
+    expect(out['Policies']).toEqual([{ PolicyName: 'ssl' }]);
   });
 
   it('never records a name that spells a secret reference or a mask', () => {

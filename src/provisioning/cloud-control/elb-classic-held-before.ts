@@ -35,6 +35,9 @@ export function policyName(policy: unknown): string | undefined {
   return typeof name === 'string' && name !== '' ? name : undefined;
 }
 
+const definitions = (bag: Bag): Bag =>
+  Object.fromEntries(POLICY_LIST_KEYS.map((key) => [key, bag[key]]));
+
 /** The policies `bags` define or attach to a listener, as the plan and the patch count them. */
 export function namedPolicyNames(bags: readonly Bag[]): Set<string> {
   const out = new Set<string>();
@@ -54,12 +57,14 @@ export function namedPolicyNames(bags: readonly Bag[]): Set<string> {
   return out;
 }
 
-/**
- * The policies a pre-write read of the load balancer holds that no `owners` bag names and no live
- * listener attaches: an attached one is left to the plan's ownership.
- */
+/** The policies `bags` define; a listener attaching one owns only the attachment, as in CloudFormation. */
+export function definedPolicyNames(bags: readonly Bag[]): Set<string> {
+  return namedPolicyNames(bags.map(definitions));
+}
+
+/** The policies a pre-write read of the load balancer holds that no `owners` bag defines. */
 export function heldBeforeNames(model: Bag | undefined, owners: readonly Bag[]): string[] {
-  const defined = namedPolicyNames([...owners, { Listeners: model?.['Listeners'] }]);
+  const defined = definedPolicyNames(owners);
   const out = new Set<string>();
   for (const key of POLICY_LIST_KEYS) {
     for (const entry of arrayOf(model?.[key])) {
@@ -97,7 +102,7 @@ export function withoutHeldBefore(
 
 /**
  * A read model less what a converging update keeps: each key's own held-before names, except one
- * `bags` (the template, the record) name, which is cdkd's to confirm.
+ * `bags` (the template, the record) define, which is cdkd's to confirm.
  */
 export function withoutKeptHeldBefore(
   resourceType: string,
@@ -107,7 +112,7 @@ export function withoutKeptHeldBefore(
   keys: ReadonlySet<string> = new Set(POLICY_LIST_KEYS)
 ): Bag {
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || items === undefined) return live;
-  const named = namedPolicyNames(bags);
+  const named = definedPolicyNames(bags);
   const kept = new Map(
     [...items].map(([path, set]) => [path, new Set([...set].filter((n) => !named.has(n)))])
   );
@@ -173,9 +178,6 @@ export const CLASSIC_ELB_EVIDENCE_PATHS: readonly string[] = [
   ...CLASSIC_ELB_HELD_BEFORE_PATHS,
   CLASSIC_ELB_STICKINESS_SENT_PATH,
 ];
-
-const definitions = (bag: Bag): Bag =>
-  Object.fromEntries(POLICY_LIST_KEYS.map((key) => [key, bag[key]]));
 
 const stickinessItem = (name: string, attribute: string, value: unknown): string =>
   `${name}|${attribute}=${value === undefined ? '' : String(value)}`;
