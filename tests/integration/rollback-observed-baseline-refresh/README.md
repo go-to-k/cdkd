@@ -84,7 +84,7 @@ Env: `AWS_REGION` (default `us-east-1`), `STATE_BUCKET` (required).
    Assert there is no rollback journal, release the lock with
    `cdkd force-unlock`, and deploy `ROLLBACK_BASELINE_ROLE_V2` (it updates the
    bucket but not the role). Assert `cdkd drift` exits 1 naming both changes
-   (before #9001 it was clean), `cdkd drift --revert --yes` undoes them, and
+   (before #9001 only the role's), `cdkd drift --revert --yes` undoes them, and
    drift is clean.
 9. `cdkd destroy --force`; assert the bucket, the hosted zone, the log group, the
    role and state are gone, then sweep the state prefix's object versions.
