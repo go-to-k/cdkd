@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { sameLambdaFunctionAddress } from '../../utils/lambda-function-name.js';
+import { coerceCfnBoolean } from '../../provisioning/config-shape.js';
 import type { ReplacementSiblings } from './types.js';
 
 export function vpcInstanceTenancyChangeReplaces(oldValue: unknown, newValue: unknown): boolean {
@@ -233,6 +234,11 @@ function withoutKeys(value: unknown, keys: readonly string[]): unknown {
 function emrInstancesReplacingPart(value: unknown): unknown {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
   const instances = withoutKeys(value, EMR_INSTANCES_IN_PLACE_MEMBERS) as Record<string, unknown>;
+  // CloudFormation reads an omitted member as true, so only a move to or from false replaces.
+  const keepAlive = instances['KeepJobFlowAliveWhenNoSteps'];
+  if (keepAlive == null || coerceCfnBoolean(keepAlive) === true) {
+    delete instances['KeepJobFlowAliveWhenNoSteps'];
+  }
   const strip = (key: string, keys: readonly string[]): void => {
     if (!(key in instances)) return;
     const member = instances[key];

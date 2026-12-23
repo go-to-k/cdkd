@@ -500,6 +500,47 @@ describe('config-loader', () => {
       expect(result).toBe('cdkd-state-123456789012');
     });
 
+    /** The region known for the default bucket after its probe answered `head`. */
+    async function regionAfterProbe(head: () => Promise<unknown>): Promise<string> {
+      const { clearBucketRegionCache, resolveBucketRegion } = await import(
+        '../../../src/utils/aws-region-resolver.js'
+      );
+      clearBucketRegionCache();
+      s3SendMock.mockImplementation((cmd: { input: { Bucket: string } }) =>
+        cmd.input.Bucket === 'cdkd-state-123456789012'
+          ? head()
+          : Promise.reject(
+              Object.assign(new Error('NotFound'), {
+                name: 'NotFound',
+                $metadata: { httpStatusCode: 404 },
+              })
+            )
+      );
+      const { resolveStateBucketWithDefault: fn } = await import(
+        '../../../src/cli/config-loader.js'
+      );
+      try {
+        // This mock has no GetBucketLocation, so a lookup answers the us-east-1 fallback.
+        return await resolveBucketRegion(await fn(undefined, 'us-east-1'));
+      } finally {
+        clearBucketRegionCache();
+      }
+    }
+
+    it('keeps the bucket region a 200 names, so nothing asks for it again (issue #9026)', async () => {
+      expect(await regionAfterProbe(() => Promise.resolve({ BucketRegion: 'eu-west-1' }))).toBe(
+        'eu-west-1'
+      );
+    });
+
+    it('does not trust the region of a 301, which is not owner-checked', async () => {
+      const redirect = Object.assign(new Error('Unknown'), {
+        $metadata: { httpStatusCode: 301 },
+        $response: { headers: { 'x-amz-bucket-region': 'eu-west-1' } },
+      });
+      expect(await regionAfterProbe(() => Promise.reject(redirect))).toBe('us-east-1');
+    });
+
     it('falls back to legacy name when new returns NoSuchBucket', async () => {
       planS3({ newHead: '404', legacyHead: 'ok' });
       const { resolveStateBucketWithDefault: fn } = await import(

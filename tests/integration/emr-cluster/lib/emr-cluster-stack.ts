@@ -202,7 +202,9 @@ export class EmrClusterStack extends cdk.Stack {
         ec2SubnetId: vpc.publicSubnets[0].subnetId,
         emrManagedMasterSecurityGroup: emrSg.securityGroupId,
         emrManagedSlaveSecurityGroup: emrSg.securityGroupId,
-        keepJobFlowAliveWhenNoSteps: true,
+        // Leave keepJobFlowAliveWhenNoSteps out of the first deploy: with no steps, EMR's own
+        // default ends the cluster during the create. Declaring true later is an in-place update.
+        ...(isUpdate ? { keepJobFlowAliveWhenNoSteps: true } : {}),
         terminationProtected: false,
         masterInstanceGroup: {
           instanceCount: 1,

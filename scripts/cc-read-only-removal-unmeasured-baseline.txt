@@ -16,8 +16,6 @@ AWS::ElasticLoadBalancingV2::TargetGroup.QuicCidEncryption SecretArn SecretStatu
 AWS::EventsV2::EventSource.Details WebhookDetails.SecretArn WebhookDetails.WebhookUrl
 AWS::FSx::FileCache.LustreConfiguration LogConfiguration MountName
 AWS::FraudDetector::Detector.AssociatedModels *.Arn
-AWS::GameLift::ContainerFleet.Locations *.PlayerGatewayStatus
-AWS::GameLift::Fleet.Locations *.PlayerGatewayStatus
 AWS::IoTFleetWise::SignalCatalog.NodeCounts TotalActuators TotalAttributes TotalBranches TotalNodes TotalSensors
 AWS::Lightsail::Disk.Location AvailabilityZone RegionName
 AWS::Lightsail::Instance.Location AvailabilityZone RegionName
@@ -33,7 +31,6 @@ AWS::ObservabilityAdmin::S3TableIntegration.LogSources *.Identifier
 AWS::OpenSearchServerless::SecurityConfig.IamIdentityCenterOptions ApplicationArn ApplicationDescription ApplicationName
 AWS::OpenSearchService::Domain.IdentityCenterOptions IdentityCenterApplicationARN IdentityStoreId
 AWS::Panorama::Package.StorageLocation BinaryPrefixLocation Bucket GeneratedPrefixLocation ManifestPrefixLocation RepoPrefixLocation
-AWS::RDS::DBInstance.AdditionalStorageVolumes *.StorageOperationPercentProgress *.StorageOperationStatus
 AWS::Redshift::Cluster.Endpoint Address Port
 AWS::RedshiftServerless::Workgroup.Workgroup BaseCapacity ConfigParameters CreationDate Endpoint.Address Endpoint.Port Endpoint.VpcEndpoints.*.NetworkInterfaces.*.AvailabilityZone Endpoint.VpcEndpoints.*.NetworkInterfaces.*.NetworkInterfaceId Endpoint.VpcEndpoints.*.NetworkInterfaces.*.PrivateIpAddress Endpoint.VpcEndpoints.*.NetworkInterfaces.*.SubnetId Endpoint.VpcEndpoints.*.VpcEndpointId Endpoint.VpcEndpoints.*.VpcId EnhancedVpcRouting MaxCapacity NamespaceName PubliclyAccessible SecurityGroupIds Status SubnetIds TrackName WorkgroupArn WorkgroupId WorkgroupName
 AWS::S3::Bucket.MetadataTableConfiguration S3TablesDestination.TableArn S3TablesDestination.TableNamespace
