@@ -41,6 +41,7 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
 });
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
+import { childrenLostWith } from '../../../src/deployment/child-of-recreated-parent.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import {
@@ -443,6 +444,30 @@ describe('a replacement found during the deploy, of a resource an imported expor
     expect(run.calls).toEqual(['update F']);
   });
 
+  it.each([
+    ['f:live', true],
+    ['f:other', false],
+  ])('finds the literal %s in an alias that is replaced: %s', (FunctionName, found) => {
+    const lost = childrenLostWith('Live', {
+      templateResources: {
+        Live: { Type: 'AWS::Lambda::Alias', Properties: {} },
+        Perm: { Type: 'AWS::Lambda::Permission', Properties: { FunctionName } },
+      },
+      records: {
+        Live: {
+          resourceType: 'AWS::Lambda::Alias',
+          physicalId: 'arn:aws:lambda:us-east-1:123456789012:function:f:live',
+        },
+        Perm: {
+          resourceType: 'AWS::Lambda::Permission',
+          physicalId: 'p',
+          properties: { FunctionName },
+        },
+      },
+    });
+    expect(lost.has('Perm')).toBe(found);
+  });
+
   it('ignores a dynamic reference in the arm of Fn::If that is not taken', async () => {
     const run = await deploy({
       parameters: { Attr: { Type: 'String', Default: 'Type', NoEcho: true } },
@@ -551,7 +576,7 @@ describe('providers that replace inside update()', () => {
   const replacing = readdirSync(root, { recursive: true, encoding: 'utf8' })
     .filter((file) => file.endsWith('.ts'))
     .map((file) => [file, readFileSync(join(root, file), 'utf8')] as const)
-    .filter(([, text]) => /\bwasReplaced(: (?!false\b|boolean\b)|,)/.test(text));
+    .filter(([, text]) => /\bwasReplaced(: (?!false\b|boolean\b)|,|\s*\})/.test(text));
   // Issues a new URL and deletes nothing; the comparison after the updates covers it.
   // A custom resource's handler replaces it; only the update's answer tells.
   const exempt = new Set([

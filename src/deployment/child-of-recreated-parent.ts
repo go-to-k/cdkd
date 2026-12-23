@@ -497,9 +497,15 @@ function namesQualifiedFunction(
   value: unknown,
   parent: { resourceType: string; physicalId: string }
 ): boolean {
-  if (parent.resourceType !== LAMBDA_FUNCTION || typeof value !== 'string') return false;
+  if (typeof value !== 'string') return false;
   const parts = value.split(':');
-  return parts.length === 2 && parts[0] === parent.physicalId;
+  if (parts.length !== 2) return false;
+  if (parent.resourceType === LAMBDA_FUNCTION) return parts[0] === parent.physicalId;
+  // A version's or alias's id is its ARN, which ends in `function:<name>:<qualifier>`.
+  const id = parent.physicalId.split(':');
+  return (
+    id.length === 8 && id[2] === 'lambda' && id[5] === 'function' && id.slice(6).join(':') === value
+  );
 }
 
 /** Every resource AWS deletes with `parentId` when it is re-created under the same id. */
