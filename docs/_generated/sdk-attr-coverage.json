@@ -16,9 +16,9 @@
   ],
   "servedIdentifierAttributes": [],
   "summary": {
-    "classifiedCount": 154,
+    "classifiedCount": 155,
     "covered": 79,
-    "noArnAttr": 75,
+    "noArnAttr": 76,
     "gap": 0,
     "knownGap": 0,
     "refused": 2,
@@ -894,6 +894,12 @@
           "status": "cached"
         }
       ],
+      "gaps": []
+    },
+    {
+      "resourceType": "AWS::LakeFormation::DataLakeSettings",
+      "bucket": "no-arn-attr",
+      "arnAttributes": [],
       "gaps": []
     },
     {

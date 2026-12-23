@@ -210,12 +210,16 @@ describe('every property the types can update (#8934)', () => {
     expect([...SERVICE_UPDATES.get(name)!.fields.keys()].sort()).toEqual([...updatable].sort());
   });
 
-  it('leaves out only the type that can update nothing but its tags', () => {
+  it('leaves out only the types with no other property to update by the service', () => {
     // Cloud Control applies the rest of the update of a type without a refusal.
     const without = [...SERVICE_TAG_TYPES]
       .filter(([name, { refusal }]) => refusal !== undefined && !SERVICE_UPDATES.has(name))
       .map(([name]) => name);
-    expect(without).toEqual(['AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation']);
+    expect(without).toEqual([
+      'AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation',
+      // AutoEnableMembers needs an AWS Organization, where Cloud Control can update the graph.
+      'AWS::Detective::Graph',
+    ]);
     for (const name of SERVICE_UPDATES.keys()) expect(SERVICE_TAG_TYPES.has(name)).toBe(true);
   });
 

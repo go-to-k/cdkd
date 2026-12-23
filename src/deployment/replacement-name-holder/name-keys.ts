@@ -210,9 +210,12 @@ export const REVERSE_REPLACEMENT_NAME_KEYS: Readonly<Record<string, NameKey>> = 
     scope: [['EventBusName']],
     scopeDefaults: ['default'],
   },
-  'AWS::Glue::Connection': { name: [['ConnectionInput', 'Name']] },
+  'AWS::Glue::Connection': { name: [['ConnectionInput', 'Name']], scope: [['CatalogId']] },
   'AWS::Glue::Crawler': flat('Name'),
-  'AWS::Glue::Database': { name: [['DatabaseInput', 'Name'], ['DatabaseName']] },
+  'AWS::Glue::Database': {
+    name: [['DatabaseInput', 'Name'], ['DatabaseName']],
+    scope: [['CatalogId']],
+  },
   'AWS::Glue::Job': flat('Name'),
   'AWS::Glue::SecurityConfiguration': flat('Name'),
   // Name order must match the provider's `TableInput.Name ?? Name`.

@@ -50,6 +50,7 @@ const READERS: Record<string, string> = {
   'providers/ec2/sg-ingress-update.ts': 'revokes by the id AWS assigned; there is nothing to read first',
   'providers/ec2/dispatch.ts': 'passes them on',
   'providers/sqs-queue-policy-provider.ts': 'names the queues the policy was written to; compares no identity',
+  'providers/lakeformation-data-lake-settings-provider.ts': 'names the entries this resource added; a denied read of the settings throws',
   'providers/sns-topic-policy-provider.ts': 'update only',
   'providers/agentcore-evaluator-provider.ts': 'update only',
   'providers/codecommit-repository/update.ts': 'update only',

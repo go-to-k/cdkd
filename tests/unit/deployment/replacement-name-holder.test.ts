@@ -621,13 +621,67 @@ describe('replacementOldHoldsSentName', () => {
     expect(schedule.holds).toBe(false);
   });
 
+  it('a generated Glue name proves its holder only in the same catalog, by the name read back (#9017)', () => {
+    const ask = (type: string, over: Record<string, unknown>, inner: Record<string, unknown> = {}) => {
+      const block = type === 'AWS::Glue::Database' ? 'DatabaseInput' : 'ConnectionInput';
+      const legacy = { stackName: 'MyStack', stackInstanceId: undefined, nameGenerations: undefined };
+      return withStackScope(legacy, () =>
+        holds({
+          createType: type,
+          holderType: type,
+          requested: { CatalogId: '1', [block]: inner },
+          recorded: { CatalogId: '1', [block]: {} },
+          physicalId: type === 'AWS::Glue::Database' ? 'mystack-thing' : 'Thing',
+          logicalId: 'Thing',
+          createdVia: 'sdk',
+          ...over,
+        }).holds
+      );
+    };
+    for (const type of ['AWS::Glue::Database', 'AWS::Glue::Connection']) {
+      expect(ask(type, {}), type).toBe(true);
+      // An empty name is generated too.
+      expect(ask(type, {}, { Name: '' }), type).toBe(true);
+      expect(ask(type, { recorded: { CatalogId: '2' } }), type).toBe(false);
+    }
+    // A name may hold `|`: an id that only ends in the generated name is another resource's.
+    for (const [type, block, name] of [
+      ['AWS::Glue::Database', 'DatabaseInput', 'mystack-thing'],
+      ['AWS::Glue::Connection', 'ConnectionInput', 'Thing'],
+    ] as const) {
+      const physicalId = `x|${name}`;
+      expect(ask(type, { physicalId }), type).toBe(false);
+      expect(ask(type, { physicalId, observed: { [block]: { Name: physicalId } } }), type).toBe(false);
+      // The Cloud Control route sends the generated name filled in, so it reads as a declared one.
+      for (const createdVia of ['sdk', 'cc-api']) {
+        const filled = { createdVia, requested: { CatalogId: '1', [block]: { Name: name } } };
+        expect(ask(type, { ...filled, physicalId: `1|archive|${name}` }), type).toBe(false);
+        // `1|<name>` is a whole name on the SDK route, the catalog and the name on the other.
+        for (const holderVia of ['sdk', 'cc-api', undefined]) {
+          const held = { ...filled, holderVia, physicalId: `1|${name}` };
+          // A Cloud Control database id is the name alone.
+          expect(ask(type, held), type).toBe(
+            holderVia === 'cc-api' && type === 'AWS::Glue::Connection'
+          );
+          const named = { CatalogId: '1', [block]: { Name: `1|${name}` } };
+          expect(ask(type, { ...held, recorded: named }), type).toBe(false);
+        }
+      }
+    }
+  });
+
   it("each derived name keeps its provider's length cap once the logical id overflows it", () => {
     // The cap is what a truncated name differs on, and a short id never
     // reaches it: the lengths are the providers' own maxLength (plus the wrap).
     const expected: Record<string, number> = {
       'AWS::AutoScaling::AutoScalingGroup': 255,
+      'AWS::Budgets::Budget': 100,
       'AWS::CodeCommit::Repository': 100,
       'AWS::DynamoDB::GlobalTable': 255,
+      // An older stack's connection is named by its logical id alone, uncapped.
+      'AWS::Glue::Connection': 1100,
+      'AWS::Glue::Database': 255,
+      'AWS::Glue::Table': 255,
       'AWS::Logs::LogGroup': 506 + '/cdkd/'.length,
       'AWS::RDS::DBProxy': 64,
       'AWS::RDS::DBProxyEndpoint': 64,
@@ -647,7 +701,8 @@ describe('replacementOldHoldsSentName', () => {
           createType: type,
           holderType: type,
           requested: {},
-          recorded: {},
+          // A table's composite id proves no name, so its readback does.
+          recorded: type === 'AWS::Glue::Table' ? { TableInput: { Name: name } } : {},
           physicalId: name,
           logicalId: longId,
         })
@@ -678,7 +733,11 @@ describe('replacementOldHoldsSentName', () => {
         /\breturn\s*$/.test(before) &&
         /generatedCreateName\(/.test(text.slice(Math.max(0, at - 400), at)) &&
         /as string \| undefined\)\s*\|\|\s*\(this\.generatedCreateName\(/.test(text);
-      expect(asFallback || asGenerated, `${type}: ${source} is not the create's name fallback in ${file}`).toBe(
+      // `rawName.length > 0 ? rawName : <generated>` (a budget).
+      const asOtherwise = /\.length > 0\s*\? (\w+)\s*:\s*$/.test(before);
+      // `declaredName(<nested>, <top level>) ??` (the Glue providers).
+      const asDeclared = /\bdeclaredName\([^;]*\) \?\?\s*$/.test(before);
+      expect(asFallback || asGenerated || asOtherwise || asDeclared, `${type}: ${source} is not the create's name fallback in ${file}`).toBe(
         true
       );
       // Never also trusted as verbatim: one table owns a type.

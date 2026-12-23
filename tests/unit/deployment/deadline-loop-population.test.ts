@@ -92,6 +92,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'a timer raced against a running read; sends nothing',
   },
+  'src/provisioning/cloud-control/create-slot.ts': {
+    count: 1,
+    reason: "releases a create's place in line where no deadline does; waits for and sends nothing",
+  },
   'src/provisioning/cloud-control/companion-read-deadline.ts': {
     count: 1,
     reason: 'a timer raced against a running read; sends nothing',
@@ -281,6 +285,7 @@ const CATCH_SLEEP_EXCEPTIONS: Record<string, { count: number; reason: string }> 
   'src/provisioning/providers/custom-resource/invoke-retry.ts': { count: 1, reason: 'an interruptible sleep whose own catch rethrows the refusal at the deadline' },
   'src/provisioning/providers/agentcore-runtime/wait.ts': { count: 1, reason: 'a status poll backing off a transient read failure (deadlineSleep)' },
   'src/provisioning/providers/elbv2/load-balancer.ts': { count: 1, reason: 'a status poll backing off a transient read failure (deadlineSleep)' },
+  'src/provisioning/providers/lakeformation-data-lake-settings-provider.ts': { count: 1, reason: 'the undo of a failed write, which runs on past the deadline' },
 };
 
 const RETRACT_WITHOUT_KEEP_GOING: Record<string, string> = {
@@ -420,6 +425,7 @@ const KEEP_GOING: Record<string, { count: number; reason: string }> = {
   'src/provisioning/providers/ec2/vpc.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/ecs/service-create.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/efs/file-system-create.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
+  'src/provisioning/providers/lakeformation-data-lake-settings-provider.ts': { count: 1, reason: 'takes back what a failed write added to the shared settings (#8998)' },
   'src/provisioning/providers/elbv2/listener.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/elbv2/load-balancer.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/elbv2/target-group.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },

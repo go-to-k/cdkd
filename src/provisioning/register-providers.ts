@@ -66,6 +66,7 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
     GameLiftGameServerGroupProvider,
     EC2Provider,
     EC2VPCEndpointProvider,
+    LakeFormationDataLakeSettingsProvider,
     EC2TransitGatewayMeteringPolicyProvider,
     ApiGatewayProvider,
     ApiGatewayV2Provider,
@@ -222,6 +223,10 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
   );
   registry.register('AWS::EC2::SubnetNetworkAclAssociation', ec2Provider);
   registry.register('AWS::EC2::VPCEndpoint', new EC2VPCEndpointProvider());
+  registry.register(
+    'AWS::LakeFormation::DataLakeSettings',
+    new LakeFormationDataLakeSettingsProvider()
+  );
   registry.register(
     'AWS::EC2::TransitGatewayMeteringPolicy',
     new EC2TransitGatewayMeteringPolicyProvider()

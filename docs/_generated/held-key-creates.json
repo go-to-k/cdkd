@@ -2,7 +2,7 @@
   "counts": {
     "refuses": 88,
     "adopts-same-id": 23,
-    "upserts-other-id": 6,
+    "upserts-other-id": 7,
     "unique": 37
   },
   "rows": [
@@ -1200,6 +1200,16 @@
         "CreateKeyCommand",
         "DisableKeyCommand",
         "EnableKeyRotationCommand"
+      ]
+    },
+    {
+      "type": "AWS::LakeFormation::DataLakeSettings",
+      "verdict": "upserts-other-id",
+      "create": "PutDataLakeSettings merges into the one settings object of the Region (#8998)",
+      "guard": "delete asks the surviving records (src/provisioning/providers/lakeformation-data-lake-settings/ownership.ts)",
+      "outside": "cfn-adopts: two stacks that name one administrator both create, and either delete removes it (measured, #8998)",
+      "sends": [
+        "PutDataLakeSettingsCommand"
       ]
     },
     {
@@ -3400,11 +3410,6 @@
       "evidence": "Id is (catalog, database, table, name); many filters per table (inferred)"
     },
     {
-      "type": "AWS::LakeFormation::DataLakeSettings",
-      "verdict": "refuses",
-      "evidence": "Id is (catalog, main) outside CloudFormation (APPEND is refused there); a second REPLACE create answers AlreadyExists (measured, #8105)"
-    },
-    {
       "type": "AWS::LakeFormation::PrincipalPermissions",
       "verdict": "same-id",
       "evidence": "Id is derived from (principal, resource); grants on one pair carry one Id (inferred)"
@@ -5368,6 +5373,14 @@
       "writes": [
         "kms:DisableKey",
         "kms:ReplicateKey"
+      ]
+    },
+    {
+      "type": "AWS::LakeFormation::DataLakeSettings",
+      "verdict": "refuses",
+      "evidence": "Cloud Control creates only MutationType REPLACE; a second one over changed settings answers AlreadyExists (measured, #8105)",
+      "writes": [
+        "lakeformation:PutDataLakeSettings"
       ]
     },
     {

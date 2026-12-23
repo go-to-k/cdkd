@@ -154,6 +154,42 @@ describe('withMeasuredOffFeatureSettingsRemoved (go-to-k/cdkd#8800)', () => {
     expect(send).toHaveBeenLastCalledWith([add]);
   });
 
+  it.each([undefined, ''])(
+    'never sends back a copy setting that went with the DestinationRegion the update cleared (%j, #9007)',
+    async (region) => {
+      const copy = { SnapshotCopyGrantName: 'g', SnapshotCopyRetentionPeriod: 3 };
+      const previous = { ...copy, DestinationRegion: 'us-east-2', NodeType: 'ra3.large' };
+      const gone = { ClusterIdentifier: 'c', NodeType: 'ra3.large' };
+      const settle = async (desired: Record<string, unknown>) => {
+        const send = vi.fn().mockResolvedValue(gone);
+        const warn = vi.fn();
+        const out = await settleClearedSiblings({
+          logicalId: 'C',
+          resourceType: RS,
+          previous,
+          desired: { NodeType: 'ra3.large', ...copy, ...desired },
+          observedBefore: previous,
+          heldBeforeSend: previous,
+          live: gone,
+          sent: ['DestinationRegion'],
+          writeOnly: new Set<string>(),
+          budget: { used: false, restored: [], pending: [], refused: [] },
+          reread: () => Promise.resolve(gone),
+          send,
+          warn,
+          info: vi.fn(),
+          debug: vi.fn(),
+        });
+        return { sends: send.mock.calls.length, lost: out.stillLost, warned: warn.mock.calls.length };
+      };
+      const off = await settle(region === undefined ? {} : { DestinationRegion: region });
+      expect(off).toEqual({ sends: 0, lost: [], warned: 0 });
+      // While the copy stays declared, a lost setting is still recovered.
+      const on = await settle({ DestinationRegion: 'us-west-1' });
+      expect(on).toMatchObject({ sends: 1, lost: Object.keys(copy) });
+    }
+  );
+
   it('sends as generated when no model was read (#6294; update() refuses a throttled one first, #8814)', async () => {
     // No model read sends as generated (#6294); a declared key needs no read;
     // nor does another type or a read-back bag.

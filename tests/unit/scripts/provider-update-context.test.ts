@@ -207,6 +207,7 @@ describe('provider UpdateContext fence — the real tree', () => {
       'KMSProvider',
       'KinesisStreamConsumerProvider',
       'KinesisStreamProvider',
+      'LakeFormationDataLakeSettingsProvider',
       'LambdaEventInvokeConfigProvider',
       'LambdaEventSourceMappingProvider',
       'LambdaFunctionProvider',

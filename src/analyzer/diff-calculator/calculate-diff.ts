@@ -38,11 +38,18 @@ import {
   type UnverifiedPassedSecret,
 } from '../../deployment/masked-property-fingerprints.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
-import { safeMsg } from '../../utils/display-safe.js';
+import { displayStackName, safeMsg } from '../../utils/display-safe.js';
 import type { LockRecoveryContext } from '../../state/lock-contention-message.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import type { ReadProvenanceSources } from '../read-provenance-promotion.js';
 import { DiffCalculator } from '../diff-calculator.js';
+import {
+  generatedNameInScope,
+  withoutEmptyNestedName,
+  withStackScope,
+} from '../../provisioning/resource-name.js';
+import { nameScopeOf } from '../../state/name-generation.js';
+import { stackInstanceIdOf } from '../../state/stack-instance-id.js';
 import { convertScalars, type DiffScalarConversion } from '../../deployment/scalar-coerce.js';
 import { markLegacyHandleHeals } from './legacy-handle-heal.js';
 import { markPrefixRenames } from './prefix-rename.js';
@@ -217,7 +224,8 @@ export async function calculateDiff(
       // Narrow both sides (not cc-api records), or dropped keys read as removed. SDK-unwired:
       // record drops all but accepted create-only keys, desired only accepted.
       const sdkRouted = currentResource.provisionedBy !== 'cc-api';
-      const desiredAfterDrops =
+      const desiredAfterDrops = withoutEmptyNestedName(
+        desiredResource.Type,
         sdkRouted && allowedUnsupportedProperties
           ? withoutAcceptedSdkUnwiredProperties(
               desiredResource.Type,
@@ -225,16 +233,20 @@ export async function calculateDiff(
               allowedUnsupportedProperties,
               recordedForCompare
             )
-          : resolvedDesiredProps;
-      const currentAfterDrops = sdkRouted
-        ? withoutUnwrittenSdkUnwiredProperties(
-            desiredResource.Type,
-            recordedForCompare,
-            resolvedDesiredProps,
-            allowedUnsupportedProperties ?? new Set<string>(),
-            acceptedCreateOnlyDropsOf(currentResource)
-          )
-        : recordedForCompare;
+          : resolvedDesiredProps
+      );
+      const currentAfterDrops = withoutEmptyNestedName(
+        desiredResource.Type,
+        sdkRouted
+          ? withoutUnwrittenSdkUnwiredProperties(
+              desiredResource.Type,
+              recordedForCompare,
+              resolvedDesiredProps,
+              allowedUnsupportedProperties ?? new Set<string>(),
+              acceptedCreateOnlyDropsOf(currentResource)
+            )
+          : recordedForCompare
+      );
 
       const desiredPropsForCompare = canonicalizeProperties
         ? canonicalizeProperties(desiredResource.Type, desiredAfterDrops)
@@ -291,11 +303,25 @@ export async function calculateDiff(
             safeMsg`${logicalId}: ${key} is recorded masked and reads an input cdkd keeps as written or cannot resolve here, so it cannot be proven unchanged and is treated as unchanged. No replacement is planned over it.`
           )
       );
+      // Called only by a rule that reads it: a malformed name generation must not fail every diff.
+      const identity = {
+        physicalId: currentResource.physicalId,
+        generatedName: () =>
+          withStackScope(
+            nameScopeOf(
+              currentState.stackName,
+              stackInstanceIdOf(currentState, displayStackName(currentState.stackName)),
+              currentState
+            ),
+            () => generatedNameInScope(desiredResource.Type, logicalId)
+          ),
+      };
       const propertyChanges = await this.compareProperties(
         desiredResource.Type,
         currentCompared,
         desiredCompared,
-        maskForLog
+        maskForLog,
+        identity
       );
       markProvisionalSwitchOffs(
         desiredResource.Type,
@@ -372,7 +398,11 @@ export async function calculateDiff(
             key,
             oldValue,
             newValue,
-            { oldProperties: currentCompared, newProperties: desiredCompared }
+            {
+              oldProperties: currentCompared,
+              newProperties: desiredCompared,
+              ...identity,
+            }
           ),
           maskedExpressionChanged: true,
         });

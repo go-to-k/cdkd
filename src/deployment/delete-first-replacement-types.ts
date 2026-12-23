@@ -6,6 +6,9 @@ const DELETE_FIRST_REPLACEMENT_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::VPCGatewayAttachment',
   'AWS::EC2::SubnetRouteTableAssociation',
   'AWS::EC2::EIPAssociation',
+  // One settings object per Region: after a create-first, the old copy's delete takes out the
+  // entries the new copy declares.
+  'AWS::LakeFormation::DataLakeSettings',
 ]);
 
 export function replacesDeleteFirst(oldType: string, newType: string): boolean {

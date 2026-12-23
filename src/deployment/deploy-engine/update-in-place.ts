@@ -546,6 +546,7 @@ export async function updateInPlace(
       newPhysicalId: result.physicalId,
       oldRecord: currentResource,
       resolvedProperties: resolvedProps,
+      newLayer: resultProvisionedBy,
     });
     if (
       result.oldPhysicalIdLeftForCleanup === true &&

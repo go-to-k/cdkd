@@ -24,7 +24,7 @@ type Model = Record<string, unknown>;
 interface ServiceTagType {
   readonly noun: string;
   readonly service: string;
-  /** What Cloud Control answers when it cannot change the tags, measured on us-east-1. */
+  /** What Cloud Control answers when it cannot change the tags, as measured on AWS. */
   readonly evidence: string;
   /**
    * The part of that answer that tells it from a refusal of the template's own values. Absent when
@@ -32,8 +32,13 @@ interface ServiceTagType {
    */
   readonly refusal?: string;
   readonly open: (region: string, arn: string) => Promise<ServiceTagClient>;
-  /** For a type whose Cloud Control read answers `Tags: []` whatever AWS holds. */
+  /** For a type whose Cloud Control read answers `Tags: []` whatever AWS holds, or fails. */
   readonly list?: (arn: string) => Promise<unknown[]>;
+  /**
+   * Where the read itself fails with `refusal` on a healthy resource: what stands in for the model
+   * (never a recorded value, which would pass for AWS's), and what the other properties need.
+   */
+  readonly unread?: { readonly model: (arn: string) => Model; readonly others: string };
 }
 
 /** The control plane of this global service answers in us-west-2 only. */
@@ -133,6 +138,42 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
           tag: (tags) => client.send(new TagResourceCommand({ resourceArn, tags })),
           untag: (tagKeys) => client.send(new UntagResourceCommand({ resourceArn, tagKeys })),
         });
+      },
+    },
+  ],
+  [
+    'AWS::Detective::Graph',
+    {
+      noun: 'graph',
+      service: 'Detective',
+      evidence:
+        '`AWSOrganizationsNotInUseException` from the read handler, in an account outside an AWS Organization',
+      // Not the bare name: an ARN or a logical id in another error can hold that.
+      refusal: '[AWSOrganizationsNotInUseException (Service: AmazonDetective',
+      unread: {
+        model: (Arn) => ({ Arn }),
+        others: 'To change another property, the account must be in an AWS Organization.',
+      },
+      open: async (region, ResourceArn) => {
+        const { DetectiveClient, TagResourceCommand, UntagResourceCommand } =
+          await import('@aws-sdk/client-detective');
+        const client = new DetectiveClient({ ...ambientClientDefaults(), region });
+        return serviceTagClient(client, {
+          tag: (Tags) => client.send(new TagResourceCommand({ ResourceArn, Tags })),
+          untag: (TagKeys) => client.send(new UntagResourceCommand({ ResourceArn, TagKeys })),
+        });
+      },
+      list: async (ResourceArn) => {
+        const { DetectiveClient, ListTagsForResourceCommand } =
+          await import('@aws-sdk/client-detective');
+        const region = ResourceArn.split(':')[3]!;
+        const client = new DetectiveClient({ ...ambientClientDefaults(), region });
+        try {
+          const { Tags } = await client.send(new ListTagsForResourceCommand({ ResourceArn }));
+          return Object.entries(Tags ?? {}).map(([Key, Value]) => ({ Key, Value }));
+        } finally {
+          client.destroy();
+        }
       },
     },
   ],
@@ -277,7 +318,10 @@ export async function applyTypeTags(
   const fail = (message: string): never => {
     throw new ProvisioningError(message, resourceType, logicalId, physicalId);
   };
-  const before = await live.readRequired(`find the current ${type.noun} tags`, true);
+  const before =
+    type.unread && type.refusal && (await live.failedWith?.(type.refusal))
+      ? type.unread.model(physicalId)
+      : await live.readRequired(`find the current ${type.noun} tags`, true);
   const region = canonicalizeRegion((await input.region())?.trim());
   if (!before || !region || !physicalId.startsWith('arn:')) {
     return fail(
@@ -316,16 +360,21 @@ export function listsOwnTags(resourceType: string): boolean {
   return SERVICE_TAG_TYPES.get(resourceType)?.list !== undefined;
 }
 
-/** The model with the tags the service lists. Undefined, a failed read, when they cannot be listed. */
+/**
+ * The model with the tags the service lists. Undefined, a failed read, when they cannot be listed.
+ * With `onlyTags`, a type whose read fails by design needs no model: nothing else is compared.
+ */
 export async function withListedTags(
   resourceType: string,
   arn: string,
-  model: Model | undefined
+  model: Model | undefined,
+  onlyTags = false
 ): Promise<Model | undefined> {
-  const list = SERVICE_TAG_TYPES.get(resourceType)?.list;
-  if (list === undefined || model === undefined) return model;
+  const type = SERVICE_TAG_TYPES.get(resourceType);
+  const shown = model ?? (onlyTags ? type?.unread?.model(arn) : undefined);
+  if (type?.list === undefined || shown === undefined) return shown;
   try {
-    return { ...model, Tags: await list(arn) };
+    return { ...shown, Tags: await type.list(arn) };
   } catch {
     return undefined;
   }
@@ -337,12 +386,13 @@ const APP_REFUSAL = '#/ResourceSpec/SageMakerImageArn';
 
 /** Whether Cloud Control refused the model it read back itself, before it applied anything. */
 export function isReadModelRefusal(resourceType: string, error: unknown): error is Error {
-  const refusal =
-    resourceType === APP_TYPE ? APP_REFUSAL : SERVICE_TAG_TYPES.get(resourceType)?.refusal;
+  const type = SERVICE_TAG_TYPES.get(resourceType);
+  const refusal = resourceType === APP_TYPE ? APP_REFUSAL : type?.refusal;
   return (
     refusal !== undefined &&
     error instanceof Error &&
-    /Model validation failed|Schema violations found/.test(error.message) &&
+    (type?.unread !== undefined ||
+      /Model validation failed|Schema violations found/.test(error.message)) &&
     error.message.includes(refusal)
   );
 }
@@ -368,12 +418,15 @@ export function explainRefusedUpdate(resourceType: string, error: unknown): unkn
     field.removalFails ? `${name} (but not remove it)` : name
   );
   const lead =
-    `\ncdkd: Cloud Control refuses every update of this ${resourceType}, because the model it ` +
-    `reads back fails its own schema (go-to-k/cdkd#8873), so this update did not change the resource. `;
+    `\ncdkd: Cloud Control refuses every update of this ${resourceType}, because ` +
+    (type?.unread
+      ? 'it cannot read it (go-to-k/cdkd#8999)'
+      : 'the model it reads back fails its own schema (go-to-k/cdkd#8873)') +
+    `, so this update did not change the resource. `;
   const remedy =
     type === undefined
       ? 'To change its tags, remove the app from the template and deploy, then add it back with the new tags and deploy again.'
-      : `cdkd can change its ${['Tags', ...changeable].join(', ')}, in an update that changes nothing else on this ${type.noun}. To change another property, replace the resource.`;
+      : `cdkd can change its ${['Tags', ...changeable].join(', ')}, in an update that changes nothing else on this ${type.noun}. ${type.unread?.others ?? 'To change another property, replace the resource.'}`;
   try {
     error.message += lead + remedy;
   } catch {

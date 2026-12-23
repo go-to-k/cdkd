@@ -883,6 +883,7 @@ const HAND_CLASSIFICATION: Classification = {
   'AWS::SNS::Topic': { TopicArn: ARN },
   'AWS::SNS::TopicPolicy': { Id: OWN_REF },
   'AWS::SQS::Queue': { Arn: ARN, QueueUrl: never('derived from the create-only QueueName') },
+  'AWS::LakeFormation::DataLakeSettings': { CatalogId: never('the account id'), UniqueId: ID },
   'AWS::SQS::QueuePolicy': { Id: OWN_REF },
   'AWS::SSM::Parameter': { Arn: ARN },
   'AWS::Scheduler::Schedule': {

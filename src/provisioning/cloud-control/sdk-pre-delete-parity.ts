@@ -162,6 +162,10 @@ export const SDK_PRE_DELETE_PARITY: ReadonlyMap<string, SdkPreDeleteParity> = ne
   ],
   ['AWS::KMS::Alias', NONE],
   ['AWS::KMS::Key', { kind: 'cc-runs', step: kmsKeyDetachPipes }],
+  [
+    'AWS::LakeFormation::DataLakeSettings',
+    { kind: 'cc-runs', where: 'the hand-over of an APPEND record in cloud-control/delete.ts' },
+  ],
   ['AWS::Lambda::EventSourceMapping', around(eventSourceMappingSteps)],
   ['AWS::Lambda::NetworkConnector', NONE],
   ['AWS::Lambda::Url', NONE],

@@ -124,7 +124,7 @@ export async function readCcResourceModel(
 /** `failure` carries the error class only: a message may echo a withheld identifier. */
 export type CcModelReadOutcome =
   | { model: Record<string, unknown> }
-  | { failure: string; transient: boolean };
+  | { failure: string; transient: boolean; mentions?: (text: string) => boolean };
 
 const MODEL_READ_MAX_THROTTLE_RETRIES = 4;
 
@@ -176,6 +176,7 @@ export async function readCcResourceModelOutcome(
     return {
       failure: `GetResource failed (${typeof name === 'string' && name !== '' ? displayIdent(name) : 'unknown error'})`,
       transient: isThrottlingError(error),
+      mentions: (text) => error instanceof Error && error.message.includes(text),
     };
   }
 }

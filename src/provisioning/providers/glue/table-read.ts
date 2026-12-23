@@ -39,6 +39,8 @@ import {
 } from './ids-catalog.js';
 import { resolveTableIdentity } from './names.js';
 import { glueDatabaseTableReadbackKeys } from './readback-keys.js';
+import { withoutEmptyNestedName } from '../../resource-name.js';
+import { declaredName } from './declared-name.js';
 import {
   canonicalizeViewDefinitionForDrift,
   viewDefinitionAsCfn,
@@ -101,7 +103,7 @@ export function buildTableInput(
   fallbackName: string
 ): TableInput {
   const result: TableInput = {
-    Name: (tableInput['Name'] as string | undefined) ?? fallbackName,
+    Name: declaredName(tableInput['Name']) ?? fallbackName,
   };
 
   if (tableInput['Description'] !== undefined) {
@@ -410,10 +412,11 @@ const TABLE_LATE_READ_PATHS: readonly string[] = ['TableInput.ViewDefinition'];
 
 export const tableReadMethods = {
   getDriftReadbackKeys: glueDatabaseTableReadbackKeys,
-  canonicalizeDriftProperties: (resourceType: string, properties: Record<string, unknown>) =>
-    resourceType === 'AWS::Glue::Table'
-      ? canonicalizeViewDefinitionForDrift(properties)
-      : properties,
+  canonicalizeDesiredProperties: withoutEmptyNestedName,
+  canonicalizeDriftProperties: (resourceType: string, properties: Record<string, unknown>) => {
+    const named = withoutEmptyNestedName(resourceType, properties);
+    return resourceType === 'AWS::Glue::Table' ? canonicalizeViewDefinitionForDrift(named) : named;
+  },
   canonicalizeDriftPair: (
     resourceType: string,
     baseline: Record<string, unknown>,

@@ -34,8 +34,13 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_LOG="$(mktemp -t rsc-deploy.XXXXXX)"
 CLUSTER_ID="cdkdredshift-getatt"
 DEPLOY_STARTED=0
+GRANT_REQUESTED=0
 LOG_BUCKET="cdkd-rs-getatt-logs-$(date +%s)-$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n')"
 export CDKD_TEST_LOG_BUCKET="${LOG_BUCKET}"
+COPY_REGION="us-west-2"
+[ "${REGION}" = "us-west-2" ] && COPY_REGION="us-east-2"
+COPY_GRANT="cdkd-rs-getatt-$(date +%s)-$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n')"
+export CDKD_TEST_COPY_GRANT="${COPY_GRANT}"
 
 export AWS_RETRY_MODE=adaptive
 export AWS_MAX_ATTEMPTS=10
@@ -63,6 +68,13 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
     if aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" >/dev/null 2>&1; then
       echo "    state record kept: ${STACK} still lists resources; re-run cdkd state destroy ${STACK} --region ${REGION} --state-bucket ${STATE_BUCKET:-} --yes" >&2
+    fi
+  fi
+  # A grant in use by a cluster cannot be deleted, so it goes last.
+  if [ "${GRANT_REQUESTED}" = "1" ]; then
+    GRANT_OUT=$(aws redshift delete-snapshot-copy-grant --snapshot-copy-grant-name "${COPY_GRANT}" --region "${COPY_REGION}" 2>&1)
+    if [ $? -ne 0 ] && ! grep -q 'SnapshotCopyGrantNotFoundFault' <<<"${GRANT_OUT}"; then
+      echo "WARN: the snapshot copy grant ${COPY_GRANT} may remain in ${COPY_REGION}; delete it once no cluster uses it" >&2
     fi
   fi
   rm -f "${DEPLOY_LOG}" 2>/dev/null || true
@@ -98,6 +110,16 @@ if [ "${HEAD_RC}" -eq 0 ] || ! grep -q '(404)' <<<"${HEAD_OUT}"; then
 fi
 aws ssm delete-parameter --name "${ADDR_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
 aws ssm delete-parameter --name "${PORT_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
+# The grant lives in the region the copies go to; the stack deploys to one region.
+GRANT_RC=0
+GRANT_OUT=$(aws redshift describe-snapshot-copy-grants --snapshot-copy-grant-name "${COPY_GRANT}" --region "${COPY_REGION}" 2>&1) || GRANT_RC=$?
+if [ "${GRANT_RC}" = 0 ] || ! grep -q 'SnapshotCopyGrantNotFoundFault' <<<"${GRANT_OUT}"; then
+  echo "FAIL: snapshot copy grant ${COPY_GRANT} exists or its absence is unconfirmed — clean up first." >&2
+  exit 1
+fi
+# Set first: a create that is interrupted can still have made the grant.
+GRANT_REQUESTED=1
+aws redshift create-snapshot-copy-grant --snapshot-copy-grant-name "${COPY_GRANT}" --region "${COPY_REGION}" >/dev/null
 DEPLOY_STARTED=1
 set +e
 node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -143,8 +165,13 @@ esac
 echo "==> Step 2b (LOAD-BEARING, go-to-k/cdkd#8579): update SnapshotCopyRetentionPeriod 1 -> 2"
 # Create leaves snapshot copy OFF (the handler never enables it at create, under CloudFormation
 # too); the next update does.
-COPY_REGION="us-west-2"
-[ "${REGION}" = "us-west-2" ] && COPY_REGION="us-east-2"
+copy_status() {
+  aws redshift describe-clusters --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" \
+    --query 'Clusters[0].ClusterSnapshotCopyStatus.[DestinationRegion,RetentionPeriod,SnapshotCopyGrantName,ManualSnapshotRetentionPeriod]' --output text
+}
+# -1 keeps manual copies for good: re-sending the declared SnapshotCopyManual would make them expire.
+COPY_WANTED="$(printf '%s\t%s\t%s\t%s' "${COPY_REGION}" 2 "${COPY_GRANT}" -1)"
+echo "    ClusterSnapshotCopyStatus before the update = '$(copy_status)'"
 set +e
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes > "${DEPLOY_LOG}" 2>&1
@@ -156,11 +183,10 @@ if [ "${UPDATE_RC}" -ne 0 ]; then
   masked_log 40 >&2
   exit 1
 fi
-COPY_STATUS=$(aws redshift describe-clusters --cluster-identifier cdkdredshift-getatt --region "${REGION}" \
-  --query 'Clusters[0].ClusterSnapshotCopyStatus.[DestinationRegion,RetentionPeriod]' --output text)
+COPY_STATUS=$(copy_status)
 echo "    ClusterSnapshotCopyStatus = '${COPY_STATUS}'"
-if [ "${COPY_STATUS}" != "$(printf '%s\t%s' "${COPY_REGION}" 2)" ]; then
-  echo "FAIL: snapshot copy is '${COPY_STATUS}', expected ${COPY_REGION} with retention 2, as CloudFormation's update leaves it" >&2
+if [ "${COPY_STATUS}" != "${COPY_WANTED}" ]; then
+  echo "FAIL: snapshot copy is '${COPY_STATUS}', expected '${COPY_WANTED}', as CloudFormation's update leaves it (go-to-k/cdkd#8579, #9007)" >&2
   exit 1
 fi
 LOGGING=$(aws redshift describe-logging-status --cluster-identifier cdkdredshift-getatt --region "${REGION}" \
@@ -169,7 +195,7 @@ if [ "${LOGGING}" != "False" ]; then
   echo "FAIL: audit logging is '${LOGGING}' after the update; the template declares none" >&2
   exit 1
 fi
-echo "    OK: the update enabled snapshot copy to ${COPY_REGION} (retention 2) and left logging off"
+echo "    OK: the update enabled snapshot copy to ${COPY_REGION} (retention 2) with the declared grant and left logging off"
 
 deploy_phase() {
   set +e
@@ -268,6 +294,40 @@ if ! grep -q 'LoggingProperties goes out removed' "${DEPLOY_LOG}"; then
 fi
 echo "    OK: drift --revert restored the window and logging stayed off"
 
+echo "==> Step 2g (LOAD-BEARING, go-to-k/cdkd#9007): a copy running without the declared grant is reported, and the named steps apply it"
+COPY_STATUS=$(copy_status)
+if [ "${COPY_STATUS}" != "${COPY_WANTED}" ]; then
+  echo "FAIL: snapshot copy is '${COPY_STATUS}' after the later updates, expected '${COPY_WANTED}': one re-sent a copy setting" >&2
+  exit 1
+fi
+aws redshift disable-snapshot-copy --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" >/dev/null
+aws redshift wait cluster-available --cluster-identifier "${CLUSTER_ID}" --region "${REGION}"
+aws redshift enable-snapshot-copy --cluster-identifier "${CLUSTER_ID}" --region "${REGION}" \
+  --destination-region "${COPY_REGION}" --retention-period 2 >/dev/null
+aws redshift wait cluster-available --cluster-identifier "${CLUSTER_ID}" --region "${REGION}"
+deploy_phase 7
+if ! grep -q 'SnapshotCopyGrantName is declared but not in effect' "${DEPLOY_LOG}"; then
+  echo "FAIL: the update did not report the copy running without its declared grant (go-to-k/cdkd#9007)" >&2
+  exit 1
+fi
+deploy_phase 8
+COPY_STATUS=$(copy_status)
+if [ "${COPY_STATUS}" != "None" ]; then
+  echo "FAIL: snapshot copy is '${COPY_STATUS}' after the template removed DestinationRegion" >&2
+  exit 1
+fi
+deploy_phase 9
+COPY_STATUS=$(copy_status)
+if [ "${COPY_STATUS}" != "${COPY_WANTED}" ]; then
+  echo "FAIL: snapshot copy is '${COPY_STATUS}' after the named steps, expected '${COPY_WANTED}' (go-to-k/cdkd#9007)" >&2
+  exit 1
+fi
+if grep -q 'go-to-k/cdkd#9007' "${DEPLOY_LOG}"; then
+  echo "FAIL: the deploy that applied the grant still warns about it (go-to-k/cdkd#9007)" >&2
+  exit 1
+fi
+echo "    OK: turning the copy off and on through the template applied the grant"
+
 echo "==> Step 3: destroy"
 destroy_once() {
   aws s3 rm "s3://${LOG_BUCKET}" --recursive --quiet
@@ -303,6 +363,7 @@ if [ "${CL_LEFT}" != "0" ]; then
   echo "FAIL: ${CL_LEFT} Redshift cluster(s) still exist after destroy (orphan)" >&2
   exit 1
 fi
+aws redshift delete-snapshot-copy-grant --snapshot-copy-grant-name "${COPY_GRANT}" --region "${COPY_REGION}" >/dev/null
 echo "    OK: 0 orphans (state + SSM params + log bucket + cluster all gone)"
 
 echo ""

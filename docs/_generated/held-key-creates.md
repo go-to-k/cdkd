@@ -14,7 +14,7 @@ names the guard that keeps the delete of either record from removing what the ot
 describes. Its last column says what CloudFormation does when the key is held by an
 object OUTSIDE the stack (go-to-k/cdkd#7433); where it refuses, so does cdkd.
 
-154 types: 88 refuses, 23 adopts-same-id, 6 upserts-other-id, 37 unique.
+155 types: 88 refuses, 23 adopts-same-id, 7 upserts-other-id, 37 unique.
 
 The `Sends` column is the SDK commands the create can send (reads and tagging left out),
 read from the provider's source: a create that sends another one fails CI until its verdict
@@ -126,6 +126,7 @@ is re-read (`scripts/held-key-create-sends.ts`, go-to-k/cdkd#8241).
 | `AWS::KinesisFirehose::DeliveryStream` | refuses | CreateDeliveryStream: a taken name is refused (already-exists) (ResourceInUseException) |  |  | CreateDeliveryStreamCommand |
 | `AWS::KMS::Alias` | refuses | CreateAlias: a taken name is refused (already-exists) |  |  | CreateAliasCommand |
 | `AWS::KMS::Key` | unique | an AWS-minted id per create |  |  | CreateKeyCommand, DisableKeyCommand, EnableKeyRotationCommand |
+| `AWS::LakeFormation::DataLakeSettings` | upserts-other-id | PutDataLakeSettings merges into the one settings object of the Region (#8998) | delete asks the surviving records (src/provisioning/providers/lakeformation-data-lake-settings/ownership.ts) | cfn-adopts: two stacks that name one administrator both create, and either delete removes it (measured, #8998) | PutDataLakeSettingsCommand |
 | `AWS::Lambda::EventInvokeConfig` | adopts-same-id | PutFunctionEventInvokeConfig upserts the configuration of a function + qualifier, which the id names | delete asks the surviving records (src/provisioning/providers/lambda-event-invoke-config-provider.ts) | cfn-adopts: PutFunctionEventInvokeConfig upserts under both, and both deletes remove it (measured on #7432) | PutFunctionEventInvokeConfigCommand |
 | `AWS::Lambda::EventSourceMapping` | refuses | an AWS-minted id per create; a second mapping of one source and function is refused (ResourceConflictException) |  |  | CreateEventSourceMappingCommand |
 | `AWS::Lambda::Function` | refuses | CreateFunction: a taken name is refused (already-exists) (ResourceConflictException) |  |  | CreateFunctionCommand, DeleteFunctionCommand, PutFunctionConcurrencyCommand, PutFunctionRecursionConfigCommand, PutFunctionScalingConfigCommand, PutRuntimeManagementConfigCommand |
@@ -520,7 +521,6 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::Kendra::Faq` | minted-id | Id minted per create within IndexId; many per parent, no shared slot (inferred) |
 | `AWS::Kinesis::ResourcePolicy` | same-id | Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred) |
 | `AWS::LakeFormation::DataCellsFilter` | member | Id is (catalog, database, table, name); many filters per table (inferred) |
-| `AWS::LakeFormation::DataLakeSettings` | refuses | Id is (catalog, main) outside CloudFormation (APPEND is refused there); a second REPLACE create answers AlreadyExists (measured, #8105) |
 | `AWS::LakeFormation::PrincipalPermissions` | same-id | Id is derived from (principal, resource); grants on one pair carry one Id (inferred) |
 | `AWS::LakeFormation::Resource` | same-id | Id mirrors ResourceArn (the slot key) (documented) |
 | `AWS::LakeFormation::TagAssociation` | member | Id is (resource, tags); a resource holds many LF-tags (inferred) |
@@ -856,6 +856,7 @@ the create itself makes.
 | `AWS::KinesisAnalyticsV2::Application` | own-object | UpdateApplicationMaintenanceConfiguration act on the Application its own create makes (inferred) | kinesisanalytics:UpdateApplicationMaintenanceConfiguration |
 | `AWS::KinesisAnalyticsV2::Snapshot` | own-object | ImportSnapshot act on the Snapshot its own create makes (inferred) | kinesisanalytics:ImportSnapshot |
 | `AWS::KMS::ReplicaKey` | own-object | DisableKey, ReplicateKey act on the ReplicaKey its own create makes (inferred) | kms:DisableKey, kms:ReplicateKey |
+| `AWS::LakeFormation::DataLakeSettings` | refuses | Cloud Control creates only MutationType REPLACE; a second one over changed settings answers AlreadyExists (measured, #8105) | lakeformation:PutDataLakeSettings |
 | `AWS::Lambda::Alias` | own-object | PutProvisionedConcurrencyConfig act on the Alias its own create makes (inferred) | lambda:PutProvisionedConcurrencyConfig |
 | `AWS::Lambda::Version` | own-object | PutFunctionScalingConfig, PutProvisionedConcurrencyConfig, PutRuntimeManagementConfig act on the Version its own create makes (inferred) | lambda:PutFunctionScalingConfig, lambda:PutProvisionedConcurrencyConfig, lambda:PutRuntimeManagementConfig |
 | `AWS::Lex::Bot` | own-object | BuildBotLocale, DeleteBotLocale, DeleteBotReplica, DeleteCustomVocabulary, DeleteIntent, DeleteSlot, DeleteSlotType, StartImport, UpdateBot, UpdateBotAlias, UpdateBotLocale, UpdateCustomVocabulary, UpdateIntent, UpdateSlot, UpdateSlotType act on the Bot its own create makes (inferred) | lex:BuildBotLocale, lex:DeleteBotLocale, lex:DeleteBotReplica, lex:DeleteCustomVocabulary, lex:DeleteIntent, lex:DeleteSlot, lex:DeleteSlotType, lex:StartImport, lex:UpdateBot, lex:UpdateBotAlias, lex:UpdateBotLocale, lex:UpdateCustomVocabulary, lex:UpdateIntent, lex:UpdateSlot, lex:UpdateSlotType |

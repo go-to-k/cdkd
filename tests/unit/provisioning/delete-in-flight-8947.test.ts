@@ -38,6 +38,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { mayReadAsAlreadyDeleted } from '../../../src/deployment/already-deleted.js';
 import { isRetryableTransientError } from '../../../src/deployment/retryable-errors.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { LakeFormationClient } from '@aws-sdk/client-lakeformation';
+import { LakeFormationDataLakeSettingsProvider } from '../../../src/provisioning/providers/lakeformation-data-lake-settings-provider.js';
 import { ASGProvider } from '../../../src/provisioning/providers/asg-provider.js';
 import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
@@ -79,6 +81,7 @@ interface Driver {
   readonly gone: () => Error | object;
   readonly refusal: () => Error;
   properties?: Record<string, unknown>;
+  readonly attributes?: Record<string, unknown>;
 }
 
 const DB = 'db-1';
@@ -126,6 +129,8 @@ const namespace: Driver = {
     new DuplicateRequest({ message: 'in progress', DuplicateOperationId: 'op-1', ...META }),
 };
 const WEB_FN = 'arn:aws:lambda:us-east-1:123456789012:web-function/f';
+
+const DATA_LAKE_ADMINS = [{ DataLakePrincipalIdentifier: 'arn:r' }];
 
 const DRIVERS: Record<string, Driver> = {
   'AWS::RDS::DBInstance': dbInstance(() => new RDSProvider(), 'InvalidDBInstanceState'),
@@ -278,6 +283,19 @@ const DRIVERS: Record<string, Driver> = {
     gone: () => ({ AutoScalingGroups: [] }),
     refusal: () => fault('ResourceContentionFault'),
   },
+  'AWS::LakeFormation::DataLakeSettings': {
+    provider: () => new LakeFormationDataLakeSettingsProvider(),
+    id: '123456789012|main',
+    remove: 'PutDataLakeSettingsCommand',
+    read: 'GetDataLakeSettingsCommand',
+    live: 'listed',
+    deleting: 'gone',
+    answer: (s) => ({ DataLakeSettings: { DataLakeAdmins: s === 'listed' ? DATA_LAKE_ADMINS : [] } }),
+    gone: () => ({ DataLakeSettings: { DataLakeAdmins: [] } }),
+    refusal: () => fault('ConcurrentModificationException'),
+    properties: { Admins: DATA_LAKE_ADMINS },
+    attributes: { 'cdkd:AddedSettings': JSON.stringify({ all: { Admins: ['arn:r'] } }) },
+  },
   'AWS::EFS::MountTarget': {
     provider: () => new EFSProvider(),
     id: 'fsmt-1',
@@ -308,6 +326,7 @@ const READS_FIRST = new Set(['AWS::EMR::Cluster']);
 const BY_HELPER = JOINING.filter((type) => VERDICTS[type]!.via === 'sendDeleteOrJoin');
 
 const CLIENTS = [
+  LakeFormationClient,
   AutoScalingClient,
   DocDBClient,
   DynamoDBClient,
@@ -365,7 +384,7 @@ async function run(
   type: string,
   expectedRegion = 'us-east-1',
   removeProtection = false,
-  recordedAttributes?: Record<string, unknown>,
+  recordedAttributes: Record<string, unknown> | undefined = DRIVERS[type]!.attributes,
   logicalId = 'L'
 ): Promise<unknown> {
   const d = DRIVERS[type]!;

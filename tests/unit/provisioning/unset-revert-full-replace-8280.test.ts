@@ -84,7 +84,28 @@ const ECS_UPDATE_SERVICE: Shape = {
 /** go-to-k/cdkd#8545: the tag diff untags the keys the desired side lacks. */
 const ECS_UNTAG: Shape = { kind: 'partial', why: 'UntagResource removes only the keys given' };
 
+/** go-to-k/cdkd#8998: the provider sends the live settings with the declared entries merged in. */
+const DATA_LAKE_MERGE: Shape = {
+  kind: 'partial',
+  why: 'PutDataLakeSettings gets the live settings, so an undeclared one keeps its value',
+};
+const DATA_LAKE_KEYS = [
+  'Admins',
+  'AllowExternalDataFiltering',
+  'AllowFullTableExternalDataAccess',
+  'AuthorizedSessionTagValueList',
+  'CreateDatabaseDefaultPermissions',
+  'CreateTableDefaultPermissions',
+  'ExternalDataFilteringAllowList',
+  'Parameters',
+  'ReadOnlyAdmins',
+  'TrustedResourceOwners',
+];
+
 const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
+  ...Object.fromEntries(
+    DATA_LAKE_KEYS.map((key) => [`AWS::LakeFormation::DataLakeSettings.${key}`, DATA_LAKE_MERGE])
+  ),
   'AWS::SQS::Queue.RedriveAllowPolicy': { kind: 'partial', why: 'SetQueueAttributes sets only the attributes given' },
   'AWS::SNS::Subscription.FilterPolicy': { kind: 'partial', why: 'SetSubscriptionAttributes, one attribute per call' },
   'AWS::Lambda::Function.ReservedConcurrentExecutions': { kind: 'partial', why: 'DeleteFunctionConcurrency' },
