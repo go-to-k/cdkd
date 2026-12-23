@@ -46,9 +46,32 @@ export class DriftSgSiblingRulesStack extends cdk.Stack {
       vpcId: vpc.vpcId,
     });
 
+    // Separate rules whose address state holds only as a reference (go-to-k/cdkd#8931).
+    const d = new ec2.CfnSecurityGroup(this, 'SgD', {
+      groupDescription: 'cdkd 8931 group D',
+      vpcId: vpc.vpcId,
+      // Drift skips the ingress of a group that declares none and was recorded with none.
+      securityGroupIngress: [
+        { ipProtocol: 'tcp', fromPort: 22, toPort: 22, cidrIp: '10.1.0.0/16' },
+      ],
+    });
+    const secretAddress = `{{resolve:secretsmanager:${process.env.CDKD_TEST_RULE_SECRET ?? 'unset'}:SecretString}}`;
+    const secretRule = { groupId: d.attrGroupId, ipProtocol: 'tcp', cidrIp: secretAddress };
+    new ec2.CfnSecurityGroupIngress(this, 'SecretIngress', {
+      ...secretRule,
+      fromPort: 6443,
+      toPort: 6443,
+    });
+    new ec2.CfnSecurityGroupEgress(this, 'SecretEgress', {
+      ...secretRule,
+      fromPort: 7443,
+      toPort: 7443,
+    });
+
     new cdk.CfnOutput(this, 'GroupA', { value: a.securityGroupId });
     new cdk.CfnOutput(this, 'GroupB', { value: b.securityGroupId });
     new cdk.CfnOutput(this, 'GroupC', { value: c.attrGroupId });
+    new cdk.CfnOutput(this, 'GroupD', { value: d.attrGroupId });
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
   }
 }

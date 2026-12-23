@@ -107,6 +107,7 @@ function run(
     live: { read, readRequired: read, invalidate: () => undefined },
     region: () => Promise.resolve('region' in args ? args.region : 'eu-west-1'),
     warn: () => undefined,
+    sleep: () => Promise.resolve(),
   });
 }
 
@@ -328,23 +329,19 @@ describe('what reaches the service', () => {
     expect(await run(PROVIDER, { ...same, context: { replayingState: true } })).toBeDefined();
   });
 
-  it.each([
-    [PROVIDER, true, true],
-    [PROVIDER, false, false],
-    ['AWS::CertificateManager::AcmeEndpoint', true, true],
-    ['AWS::SCN::Dataset', true, false],
-  ])('%s: a mark of an earlier refused update, unmoved %s, lets the tags through: %s', async (type, unmoved, through) => {
-    const marks = new Set(['Tags', 'ProviderConfigurationInput']);
-    // The previous side of a marked property is what AWS reads back: nothing, for a write-only one.
-    const marked = { ...bags({ a: 'x' }, { a: 'x' }), patch: [TAGS, input] };
-    delete (marked.previous as Record<string, unknown>)['ProviderConfigurationInput'];
-    const context = {
-      unsettledProperties: marks,
-      changedProperties: marks,
-      ...(unmoved && { unmovedUnsettledProperties: marks }),
-    };
-    expect((await run(type, { ...marked, context })) !== undefined).toBe(through);
-  });
+  it.each([PROVIDER, 'AWS::SCN::Dataset'])(
+    '%s: a property an earlier update left unsettled is sent again, not skipped by the tag step',
+    async (type) => {
+      const marks = new Set(['Tags', 'ProviderConfigurationInput']);
+      const marked = { ...bags({ a: 'x' }, { a: 'x' }), patch: [TAGS, input] };
+      const context = {
+        unsettledProperties: marks,
+        changedProperties: marks,
+      };
+      expect(await run(type, { ...marked, context })).toBeUndefined();
+      expect(calls).toEqual([]);
+    }
+  );
 
   it('refuses an unknown region', async () => {
     await expect(run(PROVIDER, { region: undefined })).rejects.toThrow('Cannot identify');

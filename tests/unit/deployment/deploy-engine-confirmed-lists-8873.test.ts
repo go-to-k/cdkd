@@ -132,10 +132,4 @@ describe('a property an earlier failed update left unsettled (go-to-k/cdkd#8873)
     const { record } = await deploy(recorded, desired);
     expect(record?.unsettledProperties).toEqual([KEY]);
   });
-
-  it('is named unmoved only when the template still asks for the recorded value', async () => {
-    const { context } = await deploy(recorded, desired);
-    expect([...(context?.unsettledProperties ?? [])].sort()).toEqual(['Name', KEY]);
-    expect([...(context?.unmovedUnsettledProperties ?? [])]).toEqual(['Name']);
-  });
 });

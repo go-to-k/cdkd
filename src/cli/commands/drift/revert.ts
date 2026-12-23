@@ -1,3 +1,4 @@
+import { resourcesWithoutRedactedSiblingMembers } from '../../../deployment/sibling-redacted-baselines.js';
 import { maskedMemberPaths } from '../../../provisioning/cloud-control/read-masked-members.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
@@ -621,7 +622,11 @@ export async function runRevert(
           const newState: StackState = {
             ...carriedState,
             ...stackInstanceIdCarriedFrom(report.state),
-            resources,
+            // The save itself checks this stack's records only.
+            resources: resourcesWithoutRedactedSiblingMembers(
+              resources,
+              report.crossStackWriters?.siblings ?? {}
+            ),
             outputs: movedOutputs(report.state, moves, report.stackName, logger, 'revert'),
             lastModified: Date.now(),
           };

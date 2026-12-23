@@ -4,7 +4,10 @@ import {
   ModifyDBInstanceCommand,
   type DBInstance,
 } from '@aws-sdk/client-rds';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
@@ -15,6 +18,7 @@ import {
   recordedIdentityId,
   RecordedIdentityError,
 } from '../../recorded-identity.js';
+import { confirmBeforeResend } from '../../recorded-identity-read.js';
 import { deniedIdentityReadRefusal } from '../../identity-read-denied.js';
 import {
   deleteWithProtectionCompensation,
@@ -103,13 +107,11 @@ export async function deleteDBInstanceOnce(
   this.logger.debug(`Deleting DBInstance ${logicalId}`);
 
   try {
-    const identityRead = await readRecordedInstanceIdentity.call(
-      this,
-      logicalId,
-      physicalId,
-      resourceType,
-      context
-    );
+    const confirmIdentity = () =>
+      readRecordedInstanceIdentity.call(this, logicalId, physicalId, resourceType, context);
+    const identityRead = await confirmIdentity();
+    // A wait before the delete leaves time for another resource to take the name.
+    let waited = false;
 
     if (context?.removeProtection === true) {
       try {
@@ -123,15 +125,17 @@ export async function deleteDBInstanceOnce(
             (identityRead ?? (await this.describeDBInstance(physicalId)))?.DeletionProtection ===
             true,
           disable: async () => {
+            waited = true;
             await modifyDbInstanceWhenAvailable({
-              send: () =>
+              send: confirmBeforeResend(confirmIdentity, () =>
                 this.getClient().send(
                   new ModifyDBInstanceCommand({
                     DBInstanceIdentifier: physicalId,
                     DeletionProtection: false,
                     ApplyImmediately: true,
                   })
-                ),
+                )
+              ),
               readStatus: async () => (await this.describeDBInstance(physicalId))?.DBInstanceStatus,
               sleep: (ms) => this.sleep(ms),
               logger: this.logger,
@@ -145,6 +149,7 @@ export async function deleteDBInstanceOnce(
         });
         this.logger.debug(`Disabled DeletionProtection on DBInstance ${logicalId} before delete`);
       } catch (disableError) {
+        if (disableError instanceof RecordedIdentityError) throw disableError;
         if (!this.isNotFoundError(disableError, 'DBInstanceNotFoundFault')) {
           this.logger.debug(
             maskerOrIdentity(context?.maskSecrets)(
@@ -194,8 +199,10 @@ export async function deleteDBInstanceOnce(
         safeMsg`Could not read the replicated backups of DBInstance ${logicalId}: ${describeAwsFailure(readError).summary}`
       );
     }
-    const sendDelete = () =>
-      this.getClient().send(
+    const sendDelete = async () => {
+      if (flip.flippedOffByThisRun || waited) await confirmIdentity();
+      throwIfDeadlineExpired();
+      return this.getClient().send(
         new DeleteDBInstanceCommand({
           DBInstanceIdentifier: physicalId,
           ...(finalSnapshotId
@@ -204,6 +211,7 @@ export async function deleteDBInstanceOnce(
           ...deleteAutomatedBackupsInput(properties),
         })
       );
+    };
     // Latch a joined delete only once its wait confirms it, so a wrong join keeps the protection
     // restore.
     let joinedInFlight = false;
@@ -251,7 +259,7 @@ export async function deleteDBInstanceOnce(
       if (flip.flippedOffByThisRun && !flip.deleteAccepted) {
         flip.flippedOffByThisRun = false;
         this.logger.warn(
-          safeMsg`RDS DB instance ${logicalId}: an earlier attempt of this delete turned its deletion protection off, ` +
+          safeMsg`RDS DB instance ${logicalId}: this delete turned its deletion protection off, ` +
             `and cdkd did not turn it back on because it cannot confirm the RDS DB instance now under the ` +
             `name is the one it recorded; check the deletion protection of the one you keep.`
         );

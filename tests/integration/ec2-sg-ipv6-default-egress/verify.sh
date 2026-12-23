@@ -73,9 +73,11 @@ echo "==> Pre-run cleanup"; cleanup
 state_field() { # usage: state_field <jq path>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r "$1"
 }
-deploy() { # usage: deploy <phase>
-  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes || {
-    echo "FAIL: $1: deploy failed" >&2
+deploy() { # usage: deploy <phase> [deploy args...]
+  local phase="$1"
+  shift
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@" || {
+    echo "FAIL: ${phase}: deploy failed" >&2
     return 1
   }
 }
@@ -155,11 +157,24 @@ ${V6_DEFAULT}"
 expect_egress "phase 1" Emptied "${EMPTIED}" "${V4_DEFAULT}
 ${V6_DEFAULT}"
 expect_egress "phase 1" Cleared "${CLEARED}" "${CLEARED_RULE}"
+GAINS_OPEN="$(group_of "phase 1" GainsOpen)"
+GAINS_PLAIN="$(group_of "phase 1" GainsPlain)"
+GAINS_SEPARATE="$(group_of "phase 1" GainsSeparate)"
+LATE_VPC_ID="$(state_field '.resources.LateVpc.physicalId // ""')"
+case "${LATE_VPC_ID}" in vpc-?*) ;; *) echo "FAIL: phase 1: LateVpc recorded '${LATE_VPC_ID}'" >&2; exit 1 ;; esac
+expect_egress "phase 1" GainsOpen "${GAINS_OPEN}" "${OPEN_RULE}"
+expect_egress "phase 1" GainsPlain "${GAINS_PLAIN}" "${V4_DEFAULT}"
+expect_egress "phase 1" GainsSeparate "${GAINS_SEPARATE}" "${OPEN_RULE}"
 expect_drift_clean "phase 1"
 
 echo "==> Phase 2: Late declares SecurityGroupEgress (an update)"
 export CDKD_TEST_UPDATE=declare
-deploy "phase 2"
+deploy "phase 2" --recreate-via-cc-api GainsCc
+GAINS_CC="$(state_field '.resources.GainsCc.physicalId // ""')"
+case "${GAINS_CC}" in sg-?*) ;; *) echo "FAIL: phase 2: GainsCc recorded '${GAINS_CC}'" >&2; exit 1 ;; esac
+[ "$(state_field '.resources.GainsCc.provisionedBy // "sdk"')" = "cc-api" ] || {
+  echo "FAIL: phase 2 premise: GainsCc is not on Cloud Control" >&2; exit 1; }
+expect_egress "phase 2" GainsCc "${GAINS_CC}" "${V4_DEFAULT}"
 [ "$(group_of "phase 2" Late)" = "${LATE}" ] || { echo "FAIL: phase 2: Late was replaced, expected an in-place update" >&2; exit 1; }
 expect_egress "phase 2" Late "${LATE}" "${LATE_RULE}"
 expect_egress "phase 2" Plain "${PLAIN}" "${V4_DEFAULT}
@@ -169,6 +184,13 @@ ${V6_DEFAULT}"
 expect_egress "phase 2" Cleared "${CLEARED}" ""
 expect_drift_clean "phase 2"
 
+expect_ipv4_recorded() { # usage: expect_ipv4_recorded <phase> <group id>
+  local kinds
+  kinds="$(state_field ".resources[] | select(.physicalId == \"$2\") | .observedProperties.SecurityGroupEgress[] | if .CidrIpv6 then \"ipv6\" else \"ipv4\" end")"
+  [ "${kinds}" = "ipv4" ] || {
+    echo "FAIL: $1 premise: the snapshot of $2 holds '${kinds}', not one IPv4 egress rule" >&2; return 1; }
+}
+
 echo "==> Phase 3: add Dual (allowAllIpv6Outbound: true)"
 export CDKD_TEST_UPDATE=declare,dual
 deploy "phase 3"
@@ -176,16 +198,48 @@ DUAL="$(group_of "phase 3" Dual)"
 expect_egress "phase 3" Dual "${DUAL}" "${OPEN_RULE}
 ${DUAL_V6_RULE}"
 expect_egress "phase 3" Empty "${EMPTY}" "${EMPTY_RULE}"
+for _ in $(seq 1 24); do
+  [ "$(for g in "${GAINS_OPEN}" "${GAINS_PLAIN}" "${GAINS_CC}" "${GAINS_SEPARATE}"; do egress_of "${g}"; done | grep -cF '::/0')" = 4 ] && break
+  sleep 5
+done
+expect_egress "phase 3" GainsOpen "${GAINS_OPEN}" "${OPEN_RULE}
+${V6_DEFAULT}"
+expect_egress "phase 3" GainsSeparate "${GAINS_SEPARATE}" "${OPEN_RULE}
+${V6_DEFAULT}"
+expect_egress "phase 3" GainsPlain "${GAINS_PLAIN}" "${V4_DEFAULT}
+${V6_DEFAULT}"
+expect_egress "phase 3" GainsCc "${GAINS_CC}" "${V4_DEFAULT}
+${V6_DEFAULT}"
+for g in "${GAINS_OPEN}" "${GAINS_PLAIN}" "${GAINS_CC}"; do expect_ipv4_recorded "phase 3" "${g}"; done
 expect_drift_clean "phase 3"
+
+echo "==> Phase 3b: revert another rule on the groups that gained ::/0 (go-to-k/cdkd#8911)"
+for g in "${GAINS_OPEN}" "${GAINS_PLAIN}" "${GAINS_CC}" "${GAINS_SEPARATE}"; do
+  aws ec2 authorize-security-group-egress --group-id "${g}" --region "${REGION}" \
+    --ip-permissions 'IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=10.0.0.0/8}]' >/dev/null
+done
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes || {
+  echo "FAIL: phase 3b: drift --revert failed" >&2; exit 1; }
+expect_egress "phase 3b" GainsOpen "${GAINS_OPEN}" "${OPEN_RULE}
+${V6_DEFAULT}"
+expect_egress "phase 3b" GainsSeparate "${GAINS_SEPARATE}" "${OPEN_RULE}
+${V6_DEFAULT}"
+expect_egress "phase 3b" GainsPlain "${GAINS_PLAIN}" "${V4_DEFAULT}
+${V6_DEFAULT}"
+expect_egress "phase 3b" GainsCc "${GAINS_CC}" "${V4_DEFAULT}
+${V6_DEFAULT}"
+expect_drift_clean "phase 3b"
 
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-for g in "${OPEN}" "${CLOSED}" "${PLAIN}" "${LATE}" "${DUAL}" "${EMPTY}" "${EMPTIED}" "${CLEARED}"; do
+for g in "${OPEN}" "${CLOSED}" "${PLAIN}" "${LATE}" "${DUAL}" "${EMPTY}" "${EMPTIED}" "${CLEARED}" "${GAINS_OPEN}" "${GAINS_PLAIN}" "${GAINS_CC}" "${GAINS_SEPARATE}"; do
   assert_gone "group ${g} still exists after destroy" \
     aws ec2 describe-security-groups --group-ids "${g}" --region "${REGION}"
 done
 assert_gone "VPC ${VPC_ID} still exists after destroy" \
   aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
+assert_gone "VPC ${LATE_VPC_ID} still exists after destroy" \
+  aws ec2 describe-vpcs --vpc-ids "${LATE_VPC_ID}" --region "${REGION}"
 LEFT="$(fixture_vpcs)"
 [ -z "${LEFT}" ] || { echo "FAIL: VPCs of this fixture left after destroy: ${LEFT}" >&2; exit 1; }
 assert_gone "state file of ${STACK} still exists after destroy" \
@@ -193,4 +247,4 @@ assert_gone "state file of ${STACK} still exists after destroy" \
 echo "    OK: nothing left"
 
 echo ""
-echo "[verify] PASS — security groups in an IPv6 VPC hold exactly their declared egress (create and update), and an undeclared group keeps both defaults"
+echo "[verify] PASS — security groups in an IPv6 VPC hold exactly their declared egress (create and update), an undeclared group keeps both defaults, and the ::/0 rule AWS adds with a later IPv6 block is not drift"

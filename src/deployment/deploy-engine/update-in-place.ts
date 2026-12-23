@@ -92,7 +92,6 @@ export async function updateInPlace(
   {
     changedProperties,
     noEchoOnlyChangedProperties,
-    unmovedUnsettledProperties,
     conditions,
     counts,
     currentProps,
@@ -116,7 +115,6 @@ export async function updateInPlace(
   }: {
     changedProperties: ReadonlySet<string>;
     noEchoOnlyChangedProperties?: ReadonlySet<string>;
-    unmovedUnsettledProperties?: ReadonlySet<string>;
     conditions: Record<string, boolean> | undefined;
     counts: ProvisionCounts | undefined;
     currentProps: Record<string, unknown>;
@@ -219,7 +217,6 @@ export async function updateInPlace(
   const previousForUpdate = reattached?.previous ?? previousWithSecretsDropped;
   const changedForProvider = new Set(changedProperties);
   const noEchoOnlyForProvider = new Set(noEchoOnlyChangedProperties ?? []);
-  const unmovedForProvider = new Set(unmovedUnsettledProperties ?? []);
   for (const key of new Set([
     ...Object.keys(previousWithNoEchoHeld),
     ...Object.keys(previousForUpdate),
@@ -229,7 +226,6 @@ export async function updateInPlace(
     ) {
       changedForProvider.add(key);
       noEchoOnlyForProvider.delete(key);
-      unmovedForProvider.delete(key);
     }
   }
   // prettier-ignore
@@ -353,9 +349,6 @@ export async function updateInPlace(
               ...noEchoUpdateContext(engine, logicalId, noEchoOnlyForProvider, changedForProvider),
               ...unsettledMarkSinks(engine, logicalId, resolvedProps, currentResource),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
-              ...(unmovedForProvider.size > 0 && {
-                unmovedUnsettledProperties: unmovedForProvider,
-              }),
               ...recordObservedContext(unsettled, currentResource),
               ...removedReferentsContext(engine.stackRecordsView, currentResource),
               ...(unsettledItems.size > 0 && { unsettledItems }),
@@ -697,7 +690,13 @@ export async function updateInPlace(
       result.physicalId,
       resourceType,
       resolvedProps,
-      { ...updateCaptureSiblings, afterOwnWrite: true },
+      {
+        ...updateCaptureSiblings,
+        afterOwnWrite: true,
+        ...(currentResource.observedProperties !== undefined && {
+          previousBaseline: currentResource.observedProperties,
+        }),
+      },
       updateSecrets,
       undefined,
       ownWriteSentOf(result, currentResource)

@@ -1,3 +1,6 @@
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
+import { confirmRecordedIdentity } from '../recorded-identity-read.js';
+import { RecordedIdentityError } from '../recorded-identity.js';
 import {
   RDSClient,
   CreateDBProxyEndpointCommand,
@@ -468,8 +471,21 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
     this.logger.debug(mask(`Deleting DBProxyEndpoint ${physicalId}`));
 
     try {
+      await confirmRecordedIdentity({
+        label: 'RDS DB proxy endpoint',
+        permission: 'rds:DescribeDBProxyEndpoints',
+        resourceType,
+        logicalId,
+        physicalId,
+        context,
+        read: () =>
+          client.send(new DescribeDBProxyEndpointsCommand({ DBProxyEndpointName: physicalId })),
+        identityOf: (live) => live.DBProxyEndpoints?.[0]?.DBProxyEndpointArn,
+      });
+      throwIfDeadlineExpired();
       await client.send(new DeleteDBProxyEndpointCommand({ DBProxyEndpointName: physicalId }));
     } catch (error) {
+      if (error instanceof RecordedIdentityError) throw error;
       if (error instanceof DBProxyEndpointNotFoundFault || error instanceof DBProxyNotFoundFault) {
         const clientRegion = await client.config.region();
         assertRegionMatch(

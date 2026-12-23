@@ -1,3 +1,5 @@
+import { confirmRecordedIdentity } from '../../recorded-identity-read.js';
+import { RecordedIdentityError } from '../../recorded-identity.js';
 import type { PipesPipeProvider } from '../pipes-provider.js';
 import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import { DeletePipeCommand, NotFoundException } from '@aws-sdk/client-pipes';
@@ -31,8 +33,19 @@ export async function deleteImpl(
   );
   this.logger.debug(safeMsg`Deleting Pipe ${logicalId}: ${physicalId}`);
   try {
+    await confirmRecordedIdentity({
+      label: 'Pipe',
+      permission: 'pipes:DescribePipe',
+      resourceType,
+      logicalId,
+      physicalId,
+      context,
+      read: () => this.describe(physicalId),
+      identityOf: (live) => live.CreationTime?.toISOString(),
+    });
     await this.getClient().send(new DeletePipeCommand({ Name: physicalId }));
   } catch (error) {
+    if (error instanceof RecordedIdentityError) throw error;
     if (error instanceof NotFoundException) {
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logGoneOnDelete(logicalId, physicalId, context);

@@ -4,7 +4,7 @@ import type { EC2Client } from '@aws-sdk/client-ec2';
 import { isAmbiguousCcHandlerErrorCode } from '../../deployment/retryable-errors.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
 import { CloudControlOperationFailedError } from './shared.js';
-import { SURVIVOR_IDENTITY_ATTRIBUTES } from '../../deployment/recorded-identity-attributes.js';
+import { DELETE_IDENTITY_ATTRIBUTES } from '../../deployment/recorded-identity-attributes.js';
 import { recordedIdentityId } from '../recorded-identity.js';
 import { ccSdkHandOffAccepts } from '../final-snapshot.js';
 import type { DeleteContext } from '../region-check.js';
@@ -46,10 +46,13 @@ const CC_MODEL_OMITS_IDENTITY: ReadonlySet<string> = new Set([
   'AWS::Logs::LogGroup',
   'AWS::StepFunctions::StateMachine',
   'AWS::ECR::Repository',
+  'AWS::Scheduler::Schedule',
+  // Its Cloud Control identifier is this ARN, so the delete is already exact.
+  'AWS::S3Tables::Table',
 ]);
 
 export const CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES: ReadonlyMap<string, string> = new Map(
-  Object.entries(SURVIVOR_IDENTITY_ATTRIBUTES).filter(
+  Object.entries(DELETE_IDENTITY_ATTRIBUTES).filter(
     ([resourceType]) => !CC_MODEL_OMITS_IDENTITY.has(resourceType)
   )
 );
@@ -63,11 +66,16 @@ export function recordedCcDeleteIdentity(
 }
 
 /**
- * Every `--remove-protection` delete of these goes to an SDK provider that compares the id itself.
- * Refusing first would drop its warning that a retried delete left the protection off.
+ * A `--remove-protection` delete of these can go to an SDK provider that compares the id itself.
+ * Refusing first would drop its warning that a retried delete left the protection off, so the
+ * Cloud Control compare runs only after the last hand-off.
  */
 const REMOVE_PROTECTION_DELEGATE_COMPARES_IDENTITY: ReadonlySet<string> = new Set([
+  'AWS::DocDB::DBCluster',
   'AWS::DynamoDB::GlobalTable',
+  'AWS::Neptune::DBCluster',
+  'AWS::RDS::DBCluster',
+  'AWS::RDS::DBInstance',
 ]);
 
 export function removeProtectionDelegateComparesIdentity(

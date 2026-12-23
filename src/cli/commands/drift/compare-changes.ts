@@ -37,6 +37,7 @@ import { undeclaredWrittenDriftKeys } from '../../../provisioning/undeclared-uns
 import { separateEgressComparedKeys } from '../../../provisioning/sg-egress-holders.js';
 import {
   formatOwnedPath,
+  redactedSiblingLimits,
   scalingOwnedDifferences,
   scalingOwnedPaths,
   undeclaredGrantSiblingMembers,
@@ -155,6 +156,20 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     logger.info(
       safeMsg`${logicalId} (${resource.resourceType}): ${owners} — changed at runtime by its scaler, so not reported as drift; --revert keeps the live value.`
     );
+  }
+  if (logger !== undefined) {
+    for (const { key, siblings } of redactedSiblingLimits(
+      resource.resourceType,
+      resource.physicalId,
+      protocolNormalized.aws,
+      resource.properties,
+      readContext,
+      observedIgnorePaths
+    )) {
+      logger.info(
+        safeMsg`${logicalId} (${resource.resourceType}): ${key} is compared only in part — ${siblings.map(writerLabel).join(', ')} holds a redacted value, so a live member that may be its own is neither reported nor reverted here.`
+      );
+    }
   }
   // Must run before `calculateResourceDrift`'s unordered sort. `--accept` writes the canonicalized
   // values into state.

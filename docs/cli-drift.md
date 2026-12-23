@@ -418,11 +418,14 @@ declare the allow-all rule; CloudFormation revokes it there.
 A stack deployed before cdkd revoked the rule still holds it. When the group's
 snapshot lists the rule, a deploy warns, drift reports it, and `--revert` revokes
 it. A stack without a snapshot (`--no-capture-observed-state`) gets neither: run
-`cdkd state refresh-observed --yes` first.
+`cdkd state refresh-observed --yes` first. A leftover `::/0` rule gets neither on
+a group whose separate rules allow all IPv4 egress and name no IPv6 range, prefix
+list or ICMPv6, because AWS adds that rule there itself
+([what is not reported as drift](cli-drift-not-compared.md#what-is-not-reported-as-drift)).
 
-While a separate rule's address is a secret or `NoEcho` value and the group's
-snapshot lists no egress rule, drift does not compare the group's egress, so an
-allow-all rule added outside cdkd is not reported there.
+While a separate rule for all protocols has a secret or `NoEcho` address and the
+group's snapshot lists no egress rule, drift does not compare the group's
+egress, so an allow-all rule added outside cdkd is not reported there.
 
 A rule your template does not list, which cdkd recorded in the group's
 snapshot and AWS no longer holds, is not reported, and `--revert` never
@@ -445,6 +448,34 @@ property:
 | `AWS::Route53::QueryLoggingConfig` | `AWS::Route53::HostedZone` `QueryLoggingConfig` | the config, unless the zone's template sets it |
 | `AWS::AccessAnalyzer::ArchiveRule` | `AWS::AccessAnalyzer::Analyzer` `ArchiveRules` | that rule (matched by name) |
 
+When state holds such a resource's value redacted (`***` or a
+`{{resolve:...}}` reference), cdkd cannot tell its member by that value. It
+then leaves out every member that may be that resource's: the member is not
+printed, not recorded in the other resource's snapshot, and not removed by
+`--revert`. The run prints which resource limits the comparison. A
+member that cannot be that resource's (a rule with another kind of peer, a
+policy of another name) is still compared. A security-group rule recorded with its
+`sgr-` id is told apart by that id where the read can list the group's rule ids, so a rule someone adds on the same protocol
+and ports is still reported, unless the group declares no rule of that
+direction and [its snapshot holds none](cli-drift-not-compared.md#keys-recorded-empty);
+the run then names the resource that limits the comparison. `--accept` warns and does not record it, and
+`--revert` keeps it, says so and exits `2`: declare the rule on the group, or
+revoke it yourself. A snapshot an older cdkd wrote with such a value is cleaned
+by the next command that writes the stack's state, and drift does not print the
+value meanwhile.
+
+`cdkd drift`, `cdkd state refresh-observed` and `cdkd import` read the state of
+the region's other stacks, and for IAM and Route 53 resources those of every
+region, so they also recognize a redacted resource there.
+When another stack's state cannot be read, a resource holding a member that
+nothing explains gets no new snapshot (`refresh-observed` keeps the earlier
+one), and the command says so and how to go on. `cdkd deploy` does not read other
+stacks, so the snapshot it takes can still hold such a value of a resource in
+another stack; run
+`cdkd state refresh-observed` after the deploy to remove it. A redacted
+resource in another region (IAM and Route 53 excepted) or another state bucket
+is not recognized.
+
 ### Writers in other stacks
 
 These resources count wherever they are recorded: in the drifted stack, or in
@@ -457,6 +488,12 @@ entry, or is a legacy record that names no region (and so may be this
 region's), drift warns and names it, and `--revert` refuses each resource of
 such a type in the drifted stack (exit `2`). Any cdkd write to that stack
 migrates a legacy record.
+
+IAM and Route 53 are global, so for a stack holding one of their resources that
+another resource can write into (a role, a hosted zone), this covers the stacks
+of every region in the bucket: a policy a stack of another region attached is not
+reported, and a stack there whose state cannot be read makes `--revert` refuse the
+IAM and Route 53 resources of such a type.
 
 A member nothing in those stacks writes is still reported, and `--revert` removes
 only that member: it sends the members such a resource wrote as they are live,
