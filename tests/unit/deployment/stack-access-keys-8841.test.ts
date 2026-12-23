@@ -28,6 +28,7 @@ import {
   accessKeyDeleteRefusal,
   bucketKeyRecords,
   noteHeldAccessKey,
+  noteRetainedAccessKey,
   type KeyRecordsReader,
   recordStackAccessKeys,
   userAccessKeysRefusal,
@@ -40,6 +41,7 @@ import {
   withResourceDeadline,
 } from '../../../src/deployment/resource-deadline.js';
 import { describeAwsFailure } from '../../../src/utils/aws-failure-text.js';
+import { RECORDED_IDENTITY_REREAD_DELAY_MS } from '../../../src/provisioning/recorded-identity.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-access-key-provider.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
@@ -318,6 +320,9 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
     ['an orphan with no record', { resources: {}, orphans: [{ logicalId: 'K' }] }],
     ['an empty type', { resources: { K: { resourceType: '', physicalId: 'AKIAX' } } }],
     ['an empty key id', { resources: { K: { resourceType: 'AWS::IAM::AccessKey', physicalId: '' } } }],
+    ['a blank type', { resources: { K: { resourceType: ' ', physicalId: 'AKIAOTHER' } } }],
+    ['a key id with a trailing space', { resources: { K: { resourceType: 'AWS::IAM::AccessKey', physicalId: 'AKIAOTHER ' } } }],
+    ['a blank key id', { resources: {}, orphans: [{ logicalId: 'K', state: { resourceType: 'AWS::IAM::AccessKey', physicalId: '  ' } }] }],
   ])('a state with %s is unreadable, never empty', async (_l, body) => {
     const scan = await reader({ 'cdkd/A/us-east-1/state.json': body })(new Set(['AKIAOTHER']));
     expect(scan.unreadable?.stacks.map((r) => r.stackName)).toEqual(['A']);
@@ -327,6 +332,7 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
     ['an unknown version', { retainedVersion: 2, resources: [] }],
     ['an entry with an empty id', { retainedVersion: 1, resources: [{ resourceType: 'AWS::IAM::AccessKey', physicalId: '' }] }],
     ['an entry with no type', { retainedVersion: 1, resources: [{ physicalId: 'AKIAX' }] }],
+    ['an entry with a padded type', { retainedVersion: 1, resources: [{ resourceType: 'AWS::IAM::AccessKey ', physicalId: 'AKIAX' }] }],
     ['an array root', [{ retainedVersion: 1, resources: [] }]],
   ])('a retained.json with %s is unreadable', async (_l, body) => {
     const scan = await reader({ 'cdkd/A/us-east-1/retained.json': body })(new Set(['AKIAOTHER']));
@@ -350,6 +356,52 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
     expect((await read(new Set(['AKIAX']))).unreadable).toBeUndefined();
     await read(new Set(['AKIAX']));
     expect(lists).toBe(2);
+  });
+});
+
+describe('a key the operation itself keeps', () => {
+  it('a key a Retain arm left in AWS is neither stripped with its user nor deleted by another record', async () => {
+    const calls = iam([{ ids: ['AKIAKEPTEXAMPLE'] }]);
+    const result = await withStackAccessKeys(
+      false,
+      async () => {
+        recordStackAccessKeys(STATE);
+        noteRetainedAccessKey('AWS::IAM::AccessKey', 'AKIAKEPTEXAMPLE');
+        return {
+          user: await new IAMUserGroupProvider().delete('User', 'Owner', 'AWS::IAM::User'),
+          key: accessKeyDeleteRefusal('AKIAKEPTEXAMPLE', 'Owner', 'Key'),
+        };
+      },
+      bucket()
+    );
+    expect(result.user).toEqual(REFUSED);
+    expect(result.key?.reason).toBe(ACCESS_KEY_REFUSED_SKIP_REASON);
+    expect(calls.some((c) => c.startsWith('DeleteAccessKey'))).toBe(false);
+    // A nested stack's Retain counts for its parent's later steps too.
+    await withStackAccessKeys(false, async () => {
+      await withStackAccessKeys(false, () => noteRetainedAccessKey('AWS::IAM::AccessKey', 'AKIANESTEDEXAMPLE'));
+      expect(accessKeyDeleteRefusal('AKIANESTEDEXAMPLE', 'Owner', 'Key')).toBeDefined();
+    });
+  });
+
+  it("refuses deleting a key another record of the stack holds, and deletes a record's only key", () => {
+    const dup = {
+      resources: { A: key('AKIADUPEXAMPLE'), B: key('AKIADUPEXAMPLE'), C: key('AKIASOLEEXAMPLE') },
+      supersededResources: [{ logicalId: 'D', supersededAt: 1, state: key('AKIAOLDCOPYEXAMPLE') }],
+      orphans: [{ logicalId: 'E', orphanedAt: 1, state: key('AKIAORPHANEXAMPLE') }],
+    };
+    withStackAccessKeys(true, () => {
+      // Recorded twice, as the operation's loaded and written copies are.
+      recordStackAccessKeys(dup);
+      recordStackAccessKeys(structuredClone(dup));
+      const refused = accessKeyDeleteRefusal('AKIADUPEXAMPLE', 'Owner', 'B');
+      expect(refused?.reason).toBe(ACCESS_KEY_REFUSED_SKIP_REASON);
+      expect(refused?.message).toContain('cdkd state orphan');
+      expect(accessKeyDeleteRefusal('AKIASOLEEXAMPLE', 'Owner', 'C')).toBeUndefined();
+      expect(accessKeyDeleteRefusal('AKIAOLDCOPYEXAMPLE', 'Owner', 'D')).toBeUndefined();
+      expect(accessKeyDeleteRefusal('AKIAOLDCOPYEXAMPLE', 'Owner', 'X')).toBeDefined();
+      expect(accessKeyDeleteRefusal('AKIAORPHANEXAMPLE', 'Owner', 'E')).toBeDefined();
+    });
   });
 });
 
@@ -483,6 +535,44 @@ describe('the IAM user delete (SDK)', () => {
     });
     await expect(deleteUser()).rejects.toThrow(/cannot confirm which IAM user/);
     expect(calls).toEqual(['GetUserCommand', 'ListAccessKeysCommand', 'GetUserCommand']);
+  });
+
+  it('a stale first read the identity check re-reads past is not what later reads are compared with', async () => {
+    for (const later of ['AIDA1', 'AIDA2'] as const) {
+      const calls = iam([{ ids: ['AKIAOOBEXAMPLE'] }]);
+      const answer = sends.iam.getMockImplementation()!;
+      let getUsers = 0;
+      sends.iam.mockImplementation(async (command: object) => {
+        if (command instanceof GetUserCommand) {
+          calls.push('GetUserCommand');
+          const n = getUsers++;
+          return { User: { UserName: 'Owner', UserId: n === 0 ? 'AIDA2' : n === 1 ? 'AIDA1' : later } };
+        }
+        return answer(command);
+      });
+      vi.useFakeTimers({ toFake: ['setTimeout'] });
+      try {
+        const run = withStackAccessKeys(false, () => {
+          recordStackAccessKeys(STATE);
+          return new IAMUserGroupProvider().delete('User', 'Owner', 'AWS::IAM::User', undefined, {
+            recordedAttributes: { UserId: 'AIDA1' },
+          });
+        }, bucket());
+        const settled = run.then(() => undefined, (error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(RECORDED_IDENTITY_REREAD_DELAY_MS);
+        const error = await settled;
+        if (later === 'AIDA1') {
+          expect(error, later).toBeUndefined();
+          expect(calls, later).toContain('DeleteUserCommand');
+        } else {
+          expect(String(error), later).toMatch(/now names another user/);
+          expect(calls, later).not.toContain('ListGroupsForUserCommand');
+          expect(calls, later).not.toContain('DeleteUserCommand');
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    }
   });
 
   it('no destructive call starts once the resource deadline passed during the bucket scan', async () => {
@@ -724,6 +814,19 @@ describe('the access key delete', () => {
         return new IAMAccessKeyProvider().delete('Key', 'AKIAOWNEXAMPLE', 'AWS::IAM::AccessKey', { UserName: 'Owner' });
       })
     ).toBeUndefined();
+  });
+
+  it('an access key delete refuses a key another logical id of the stack records, on both routes', async () => {
+    const calls = iam([]);
+    const dup = { resources: { A: key('AKIADUPEXAMPLE'), B: key('AKIADUPEXAMPLE') } };
+    await withStackAccessKeys(true, async () => {
+      recordStackAccessKeys(dup);
+      for (const p of [new IAMAccessKeyProvider(), new CloudControlProvider()]) {
+        expect(await p.delete('B', 'AKIADUPEXAMPLE', 'AWS::IAM::AccessKey', { UserName: 'Owner' })).toEqual(REFUSED);
+      }
+    });
+    expect(calls.some((c) => c.startsWith('DeleteAccessKey'))).toBe(false);
+    expect(sends.cc).not.toHaveBeenCalled();
   });
 
   it('an access key delete with no scope refuses, on both routes', async () => {

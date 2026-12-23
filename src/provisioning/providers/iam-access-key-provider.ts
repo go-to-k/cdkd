@@ -638,7 +638,13 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
-    const held = heldAccessKeyDeleteSkip(resourceType, physicalId, properties, this.logger);
+    const held = heldAccessKeyDeleteSkip(
+      logicalId,
+      resourceType,
+      physicalId,
+      properties,
+      this.logger
+    );
     if (held !== undefined) return held;
     this.logger.debug(`Deleting IAM access key ${logicalId}: ${physicalId}`);
 

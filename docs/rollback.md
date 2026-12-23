@@ -223,7 +223,8 @@ things are outside its reach:
   kept for readers, or left in AWS under a `Retain` policy (by a rollback or
   a destroy) makes cdkd keep the user: it warns with each such key's
   `aws iam delete-access-key` command, keeps the record and exits 2. So does a
-  state it cannot read, naming the `cdkd state show` command; a key listing
+  state it cannot read (a record whose type or key id is blank or carries
+  whitespace included), naming the `cdkd state show` command; a key listing
   that fails, or an incomplete bucket listing, stops the delete with an
   error. A key no state records (one made outside cdkd) is deleted with the
   user, after its groups, policies and login profile are removed. After the
@@ -253,6 +254,16 @@ things are outside its reach:
   A key kept for readers is refused by every delete but that
   stack's explicit destroy, and no delete outside a stack's deploy, rollback
   or destroy removes a key.
+
+  A key an operation leaves in AWS under a `Retain` policy is never deleted
+  by a later step of the same operation, a nested stack's included: not with
+  its user, and not as another record. A failed key create the rollback
+  keeps is recorded as a rollback orphan even when it never reached state.
+  When a later rollback orphan of the same logical id replaces a kept key's
+  orphan, the earlier key is written to `retained.json` first, and every key
+  a stack keeps there stays listed. A delete of an access key that another
+  record of the same stack also holds is refused (exit 2) with the
+  `cdkd state orphan` command for the record.
 
   `cdkd rollback --orphan <Key>` refuses, before it changes anything, when
   `<Key>` is such a rotation (or the journal cannot tell): orphaning would
@@ -284,8 +295,10 @@ things are outside its reach:
   naming it and the `cdkd state show` command to inspect it. A key a
   stack's rollback left in AWS under a `Retain` policy refuses too, since
   that stack may adopt it again; one a destroy kept (its `retained.json`)
-  can be imported: that is how it is taken back. Stacks recorded in another
-  state bucket are not checked.
+  can be imported: that is how it is taken back. A key the importing stack
+  already records under another logical id, as a replaced copy, or as
+  another logical id's rollback orphan refuses as well, in the same import or
+  across imports. Stacks recorded in another state bucket are not checked.
 
 ### Resources with a `DeletionPolicy`
 

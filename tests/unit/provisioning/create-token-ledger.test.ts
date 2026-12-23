@@ -110,7 +110,7 @@ describe('reserveStackCreateToken', () => {
     const [first, otherToken] = await inDeploy(mem.store, async () => {
       const t = await reserveStackCreateToken(FS);
       const o = await reserveStackCreateToken(other);
-      await noteRetainedResource('AWS::FSx::FileSystem', 'Fs');
+      await noteRetainedResource('AWS::FSx::FileSystem', 'Fs', undefined);
       return [t, o] as const;
     });
     expect(mem.current()!.sent['Fs']).toBeUndefined();
@@ -144,17 +144,17 @@ describe('reserveStackCreateToken', () => {
     const mem = memoryStore();
     await inDeploy(mem.store, () => reserveStackCreateToken(FS));
     const nonce = mem.current()!.nonce;
-    await inDeploy(mem.store, () => noteRetainedResource('AWS::S3::Bucket', 'Fs'));
+    await inDeploy(mem.store, () => noteRetainedResource('AWS::S3::Bucket', 'Fs', undefined));
     expect(mem.current()!.nonce).toBe(nonce);
     expect(mem.current()!.sent['Fs']).toBeDefined();
-    await inDeploy(mem.store, () => noteRetainedResource('AWS::EFS::FileSystem', 'Fs'));
+    await inDeploy(mem.store, () => noteRetainedResource('AWS::EFS::FileSystem', 'Fs', undefined));
     expect(mem.current()!.nonce).not.toBe(nonce);
-    await expect(noteRetainedResource('AWS::EFS::FileSystem', 'Fs')).resolves.toBeUndefined();
+    await expect(noteRetainedResource('AWS::EFS::FileSystem', 'Fs', undefined)).resolves.toBeUndefined();
   });
 
   it('does not create a ledger on a rotation when the stack has none', async () => {
     const mem = memoryStore();
-    await inDeploy(mem.store, () => noteRetainedResource('AWS::EFS::FileSystem', 'Fs'));
+    await inDeploy(mem.store, () => noteRetainedResource('AWS::EFS::FileSystem', 'Fs', undefined));
     expect(mem.saves).toHaveLength(0);
   });
 
@@ -236,7 +236,7 @@ describe('reserveStackCreateToken', () => {
         mem.store.failLoad = true;
         await expect(reserveStackCreateToken({ ...FS, logicalId: 'Other' })).rejects.toThrow();
         mem.store.failLoad = false;
-        await noteRetainedResource('AWS::EFS::FileSystem', 'Kept');
+        await noteRetainedResource('AWS::EFS::FileSystem', 'Kept', undefined);
         await forgetRecordedCreateTokens(['Fs']);
       });
     });
@@ -259,7 +259,7 @@ describe('reserveStackCreateToken', () => {
       return withCreateTokenLedger(ledger, async () => {
         await forgetRecordedCreateTokens(['Nothing']); // loads the ledger
         mem.store.failSave = true;
-        await noteRetainedResource('AWS::EFS::FileSystem', 'Kept'); // fails
+        await noteRetainedResource('AWS::EFS::FileSystem', 'Kept', undefined); // fails
         mem.store.failSave = false;
         await forgetRecordedCreateTokens(['Fs']);
       });
@@ -283,7 +283,7 @@ describe('reserveStackCreateToken', () => {
         // A failed write needs a ledger the deploy has read; a failed read, one it has not.
         if (failure === 'failSave') await forgetRecordedCreateTokens(['Nothing']);
         mem.store[failure] = true;
-        await noteRetainedResource('AWS::CloudFront::CloudFrontOriginAccessIdentity', 'Fs');
+        await noteRetainedResource('AWS::CloudFront::CloudFrontOriginAccessIdentity', 'Fs', undefined);
         mem.store[failure] = false;
         await expect(reserveStackCreateToken(FS)).rejects.toThrow('the create of Fs was not sent');
         // Another logical id is unaffected.
@@ -298,9 +298,9 @@ describe('reserveStackCreateToken', () => {
     const kept = await inDeploy(mem.store, () => reserveStackCreateToken(FS));
     await inDeploy(mem.store, async () => {
       mem.store.failSave = true;
-      await noteRetainedResource('AWS::EFS::FileSystem', 'Fs');
+      await noteRetainedResource('AWS::EFS::FileSystem', 'Fs', undefined);
       mem.store.failSave = false;
-      await noteRetainedResource('AWS::EFS::FileSystem', 'Fs');
+      await noteRetainedResource('AWS::EFS::FileSystem', 'Fs', undefined);
       const next = await reserveStackCreateToken(FS);
       expect(next.value).not.toBe(kept.value);
       expect(next.earlierFirstSentAt).toBeUndefined();
@@ -311,7 +311,7 @@ describe('reserveStackCreateToken', () => {
     const mem = memoryStore();
     await inDeploy(mem.store, () => reserveStackCreateToken(FS));
     mem.store.failSave = true;
-    await inDeploy(mem.store, () => noteRetainedResource('AWS::EFS::FileSystem', 'Fs'));
+    await inDeploy(mem.store, () => noteRetainedResource('AWS::EFS::FileSystem', 'Fs', undefined));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('that Fs was kept'));
   });
 
@@ -494,7 +494,7 @@ describe('a ledger that outlived its state record (go-to-k/cdkd#4438, mixed vers
       await reserveStackCreateToken(FS);
       await notifyStateSaved('DevStack', 'us-east-1');
       mem.store.failSave = true;
-      await noteRetainedResource('AWS::EFS::FileSystem', 'Zed');
+      await noteRetainedResource('AWS::EFS::FileSystem', 'Zed', undefined);
       mem.store.failSave = false;
       await reserveStackCreateToken({ ...FS, logicalId: 'Other' });
     });

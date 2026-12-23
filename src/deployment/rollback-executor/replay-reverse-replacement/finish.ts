@@ -299,7 +299,7 @@ export async function finishReverseReplacement(
       logger.warn(survivorMessages.warn);
       survivorReason = survivorMessages.reason;
       result.warnings++;
-      await noteRetainedResource(op.resourceType, op.logicalId);
+      await noteRetainedResource(op.resourceType, op.logicalId, survivorId, current.physicalId);
     } else if (!deletedNewFirst && !adoptedLiveNewResource) {
       try {
         const finalSnapshotIdentifier = rollbackFinalSnapshotId(

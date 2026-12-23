@@ -62,11 +62,33 @@ describe('cdkd import of a kept access key', () => {
   });
 
   it.each([
-    ['a row that is not held', existing(false), 'AKIAHELDEXAMPLE', 'imported'],
     ['another key id', existing(true), 'AKIAOTHEREXAMPLE', 'imported'],
     ['a row not imported', existing(true), 'AKIAHELDEXAMPLE', 'skipped'],
   ])('imports %s', (_l, state, id, outcome) => {
     expect(() => build(state, id, outcome)).not.toThrow();
+  });
+
+  it("refuses a key a replaced copy records, which that copy's cleanup would delete", () => {
+    expect(() => build(existing(false))).toThrow(/already recorded by Key of this stack/);
+  });
+
+  it('refuses a key another logical id of the merged state records, imported or already there', () => {
+    const template = {
+      Resources: { A: { Type: KEY, Properties: {} }, B: { Type: KEY, Properties: {} } },
+    } as unknown as CloudFormationTemplate;
+    const row = (logicalId: string) =>
+      ({ logicalId, resourceType: KEY, outcome: 'imported' as never, physicalId: 'AKIADUPEXAMPLE' });
+    const state = (resources: Record<string, unknown>, orphans?: unknown[]) =>
+      ({ version: 19, stackName: 'S', region: 'us-east-1', resources, outputs: {}, lastModified: 0, ...(orphans && { orphans }) }) as unknown as StackState;
+    const record = { physicalId: 'AKIADUPEXAMPLE', resourceType: KEY, properties: {} };
+    const parser = new TemplateParser();
+    // Two rows of one import.
+    expect(() => buildStackState('S', 'us-east-1', [row('A'), row('B')], parser, template, null, false)).toThrow(/already recorded by/);
+    // A selective import beside a record already there, and beside another id's rollback orphan.
+    expect(() => buildStackState('S', 'us-east-1', [row('B')], parser, template, state({ A: record }), true)).toThrow(/already recorded by A/);
+    expect(() => buildStackState('S', 'us-east-1', [row('B')], parser, template, state({}, [{ logicalId: 'A', orphanedAt: 0, state: record }]), true)).toThrow(/already recorded by A/);
+    // Its own orphan, or its own record, is the same resource taken back.
+    expect(() => buildStackState('S', 'us-east-1', [row('A')], parser, template, state({ A: record }, [{ logicalId: 'A', orphanedAt: 0, state: record }]), true)).not.toThrow();
   });
 
   it('imports another type whose physical id equals a held key id', () => {

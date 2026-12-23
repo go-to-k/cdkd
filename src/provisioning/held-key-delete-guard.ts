@@ -8,13 +8,14 @@ import {
 
 /** Skips deleting an access key the operating stack may not delete (kept, or no stack scope). */
 export function heldAccessKeyDeleteSkip(
+  logicalId: string,
   resourceType: string,
   physicalId: string,
   properties: Record<string, unknown> | undefined,
   logger: { warn: (message: string) => void }
 ): ResourceDeleteResult | undefined {
   if (resourceType !== 'AWS::IAM::AccessKey') return undefined;
-  const refusal = accessKeyDeleteRefusal(physicalId, properties?.['UserName']);
+  const refusal = accessKeyDeleteRefusal(physicalId, properties?.['UserName'], logicalId);
   if (refusal === undefined) return undefined;
   logger.warn(refusal.message);
   // Spelled per reason: the skip-reason fence accepts only a literal `*_SKIP_REASON` identifier.

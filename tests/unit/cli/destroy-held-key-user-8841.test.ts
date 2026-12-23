@@ -132,6 +132,55 @@ describe('a destroy over a superseded user owning a kept key', () => {
     expect(saved?.supersededResources ?? [user]).toEqual([user]);
   });
 
+  it("a key the destroy leaves under DeletionPolicy: Retain is kept from the later user delete's strip", async () => {
+    const s: StackState = {
+      version: 8,
+      stackName: 'Owner',
+      region: REGION,
+      resources: {
+        Key: {
+          physicalId: 'AKIAKEPTEXAMPLE',
+          resourceType: 'AWS::IAM::AccessKey',
+          properties: { UserName: 'u' },
+          deletionPolicy: 'Retain',
+          dependencies: ['User'],
+        },
+        User: { physicalId: 'u', resourceType: 'AWS::IAM::User', properties: {} },
+      },
+      outputs: {},
+      lastModified: 1,
+    };
+    const seen: boolean[] = [];
+    providerDelete.mockImplementation(() => {
+      seen.push(stackRecordsAccessKey('AKIAKEPTEXAMPLE'));
+      return Promise.resolve(undefined);
+    });
+    await runDestroyForStack('Owner', s, {
+      stateBackend: {
+        saveState: vi.fn().mockResolvedValue('"etag"'),
+        loadCreateTokenLedger: vi.fn(async () => null),
+        deleteState: vi.fn().mockResolvedValue(undefined),
+        getState: vi.fn(async () => ({ state: s, etag: 'e' })),
+        listStacks: vi.fn().mockResolvedValue([]),
+        loadRetainedRecord: vi.fn(async () => null),
+        saveRetainedResources: vi.fn(async () => undefined),
+        ensureRetainedTombstone: vi.fn(async () => undefined),
+      } as unknown as S3StateBackend,
+      lockManager: { acquireLock: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as unknown as LockManager,
+      providerRegistry: {
+        getProviderFor: () => ({ provider: { delete: providerDelete, disableOuterRetry: true } }),
+        getProvider: () => ({ delete: providerDelete }),
+      } as unknown as ProviderRegistry,
+      baseAwsClients: {} as AwsClients,
+      baseRegion: REGION,
+      stateBucket: 'test-bucket',
+      skipConfirmation: true,
+      stackDestroy: true,
+    });
+    // Only the user reached a provider, and by then the kept key counted as recorded.
+    expect(seen).toEqual([true]);
+  });
+
   it('another skip still drops the record (the control)', async () => {
     providerDelete.mockResolvedValue({ outcome: 'skipped', reason: 'some other reason' });
     const { result, deleteState } = run('Other', true);

@@ -1,13 +1,20 @@
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import type { RetainedResource, S3StateBackend } from '../state/s3-state-backend.js';
 import { RetainedTimeUnconfirmedError } from '../state/retained-time.js';
-import type { ResourceState } from '../types/state.js';
+import {
+  displacedOrphanKeys,
+  latestPerLogicalId,
+  type ResourceState,
+  type StackOrphanRecord,
+  type StackState,
+} from '../types/state.js';
 import { replacementCreateAdoptsName } from './replacement-name-holder.js';
 import {
   explicitNamePropertyFor,
   alternateNamePropertiesFor,
 } from '../provisioning/resource-name.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
+import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
 import { displayStackName, safeMsg } from '../utils/display-safe.js';
 
 function keptUnderGeneratedName(resource: ResourceState): resource is ResourceState & {
@@ -68,13 +75,13 @@ export async function recordRetainedForReadoption(
     return;
   }
   try {
-    const keptIds = new Set(kept.map((k) => k.logicalId));
     // Never overwrite an unreadable record: its entries would be lost.
     const before = (await (earlier ?? backend.loadRetainedRecord(stackName, region))) ?? [];
-    await backend.saveRetainedResources(stackName, region, [
-      ...before.filter((e) => !keptIds.has(e.logicalId)),
-      ...kept,
-    ]);
+    await backend.saveRetainedResources(
+      stackName,
+      region,
+      latestPerLogicalId([...before, ...kept], (e) => e)
+    );
   } catch (error) {
     if (error instanceof RetainedTimeUnconfirmedError) {
       logger.warn(
@@ -90,6 +97,47 @@ export async function recordRetainedForReadoption(
         safeMsg`its kept copy; adopt a kept one with ${proseQuoted(cdkdRemedy('cdkd import'))}.`
     );
   }
+}
+
+/**
+ * Records in `retained.json`, before the save that drops them, the kept access keys a rollback's
+ * later orphan of the same logical id displaces; each key is written once.
+ */
+export function displacedKeyRecorder(
+  backend: Pick<
+    S3StateBackend,
+    'loadRetainedRecord' | 'saveRetainedResources' | 'ensureRetainedTombstone'
+  >,
+  stackName: string,
+  region: string,
+  logger: { warn(message: string): void }
+): (previous: Pick<StackState, 'orphans'>, newly: readonly StackOrphanRecord[]) => Promise<void> {
+  const written = new Set<string>();
+  return async (previous, newly) => {
+    const displaced = displacedOrphanKeys(previous, newly).filter(
+      (entry) => !written.has(entry.physicalId)
+    );
+    if (displaced.length === 0) return;
+    try {
+      const before = (await backend.loadRetainedRecord(stackName, region)) ?? [];
+      await backend.saveRetainedResources(
+        stackName,
+        region,
+        latestPerLogicalId([...before, ...displaced], (e) => e)
+      );
+    } catch (error) {
+      if (!(error instanceof RetainedTimeUnconfirmedError)) {
+        logger.warn(
+          safeMsg`Could not record the kept access key(s) ${displaced.map((e) => String(displayPhysicalId(e.resourceType, e.physicalId))).join(', ')} ` +
+            safeMsg`of ${displayStackName(stackName)} (${describeAwsFailure(error).summary}), which a later ` +
+            `rollback orphan of the same logical id replaces in state. A later delete of their IAM user ` +
+            `may delete them.`
+        );
+        return;
+      }
+    }
+    for (const entry of displaced) written.add(entry.physicalId);
+  };
 }
 
 export class KeptForReadoption {

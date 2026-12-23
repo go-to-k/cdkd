@@ -55,6 +55,7 @@ import {
   retryStateSaveOverOwnWrite,
   StateOverwriteRefusedError,
 } from '../../../state/state-save-conflict.js';
+import { displacedKeyRecorder } from '../../retained-readoption.js';
 
 export function interruptedRemedy(parentStack: string | undefined, stackName: string): string {
   if (parentStack === undefined) return partialStateRemedy(stackName);
@@ -257,6 +258,12 @@ export async function rollbackFailedDeploy(
   // If rollback deleted resources, state must reflect it, or the next deploy thinks they still
   // exist.
   recordUnsettledMarks(engine, newResources);
+  await displacedKeyRecorder(
+    engine.stateBackend,
+    stackName,
+    engine.stackRegion,
+    engine.logger
+  )(currentState, rollbackOrphans);
   try {
     const postRollbackState: StackState = {
       version: STATE_SCHEMA_VERSION_CURRENT,

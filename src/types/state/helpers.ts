@@ -165,3 +165,51 @@ export function orphansAfterRollback(
   for (const entry of newlyOrphaned) byLogicalId.set(entry.logicalId, entry);
   return { orphans: [...byLogicalId.values()] };
 }
+
+/**
+ * Kept access keys `orphansAfterRollback` drops for a later orphan of the same logical id: each
+ * must be recorded elsewhere, or a later user delete takes it.
+ */
+export function displacedOrphanKeys(
+  previous: Pick<StackState, 'orphans'>,
+  newlyOrphaned: readonly StackOrphanRecord[]
+): Array<{ logicalId: string; resourceType: string; physicalId: string }> {
+  const kept = latestPerLogicalId([...(previous.orphans ?? []), ...newlyOrphaned], (entry) => ({
+    logicalId: entry.logicalId,
+    resourceType: entry.state?.resourceType,
+    physicalId: entry.state?.physicalId,
+  }));
+  const survivors = new Set(orphansAfterRollback(previous, newlyOrphaned).orphans ?? []);
+  return kept
+    .filter((entry) => !survivors.has(entry) && typeof entry.state?.physicalId === 'string')
+    .map((entry) => ({
+      logicalId: entry.logicalId,
+      resourceType: entry.state.resourceType,
+      physicalId: entry.state.physicalId,
+    }));
+}
+
+/**
+ * The last entry per logical id wins, but an earlier kept access key with another physical id
+ * stays: the delete guards read every kept key, and only the record says it is kept.
+ */
+export function latestPerLogicalId<T>(
+  entries: readonly T[],
+  keyOf: (entry: T) => { logicalId: string; resourceType: unknown; physicalId: unknown }
+): T[] {
+  const latest = new Map<string, T>();
+  for (const entry of entries) latest.set(keyOf(entry).logicalId, entry);
+  const kept: T[] = [];
+  const seen = new Map<string, unknown[]>();
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!;
+    const { logicalId, resourceType, physicalId } = keyOf(entry);
+    const winner = latest.get(logicalId)!;
+    if (entry === winner || resourceType !== 'AWS::IAM::AccessKey') continue;
+    const ids = seen.get(logicalId) ?? [keyOf(winner).physicalId];
+    if (ids.includes(physicalId)) continue;
+    seen.set(logicalId, [...ids, physicalId]);
+    kept.unshift(entry);
+  }
+  return [...kept, ...latest.values()];
+}

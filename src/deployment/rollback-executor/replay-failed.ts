@@ -239,11 +239,25 @@ export async function replayFailedOperationsUnbound(
           const failedCreateRecord = failedOpOwnRecord(op, stateResources);
           const orphanProvisionedBy = effectiveProvisionedBy(failedCreateRecord, op.provisionedBy);
           createRollbackRoute = orphanProvisionedBy;
-          if (failedCreateRecord) {
+          // A kept access key with no record still gets one: delete guards read only recorded keys.
+          const keptKey =
+            failedCreateRecord === undefined &&
+            op.resourceType === 'AWS::IAM::AccessKey' &&
+            typeof op.physicalId === 'string' &&
+            op.physicalId !== ''
+              ? {
+                  physicalId: op.physicalId,
+                  resourceType: op.resourceType,
+                  properties: {},
+                  ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
+                }
+              : undefined;
+          const orphanRecord = failedCreateRecord ?? keptKey;
+          if (orphanRecord) {
             const orphaned = {
               logicalId: op.logicalId,
               orphanedAt: Date.now(),
-              state: failedCreateRecord,
+              state: orphanRecord,
             };
             result.orphaned.push(orphaned);
             options.onOrphan?.(orphaned);
@@ -252,11 +266,20 @@ export async function replayFailedOperationsUnbound(
             delete stateResources[op.logicalId];
             noteRolledBackCreate(rolledBack, op, failedCreateRecord);
           }
-          await noteRetainedResource(op.resourceType, op.logicalId);
+          await noteRetainedResource(
+            op.resourceType,
+            op.logicalId,
+            failedCreateRecord?.physicalId,
+            op.physicalId
+          );
           logger.info(
             `  Rollback: leaving partially-created ${safe(op.logicalId)} (${safe(op.resourceType)}) in AWS ` +
               `(DeletionPolicy: Retain)${op.physicalId ? safeMsg` as ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}` : ''}` +
-              (failedCreateRecord ? ' — removed from state' : ' — it was never in state')
+              (failedCreateRecord
+                ? ' — removed from state'
+                : keptKey
+                  ? ' — it was never in state; recorded as a rollback orphan'
+                  : ' — it was never in state')
           );
           await options.afterOp?.(op.logicalId);
           ctx.recordEvent?.({

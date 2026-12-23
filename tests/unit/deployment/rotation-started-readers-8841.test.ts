@@ -1040,8 +1040,14 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         attemptedProperties: { UserName: 'u' },
       };
       await withStackAccessKeys(false, async () => {
-        await replayFailedOperations([failedCreate], {}, STACK, replayCtx());
+        const result = await replayFailedOperations([failedCreate], {}, STACK, replayCtx());
         expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIAFAILEDCREATE1')).toBe(false);
+        // Never in state, it is still recorded, and no later step of the operation deletes it.
+        expect(result.orphaned.map((o) => [o.logicalId, o.state.physicalId])).toEqual([
+          ['Key', 'AKIAFAILEDCREATE1'],
+        ]);
+        expect(accessKeyDeleteRefusal('AKIAFAILEDCREATE1', 'u', 'Other')).toBeDefined();
+        expect(stackRecordsAccessKey('AKIAFAILEDCREATE1')).toBe(true);
       });
     });
 

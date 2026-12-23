@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { safeMsg } from '../utils/display-safe.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../utils/pasteable-command.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
+import { stateOrphanRecordRemedy } from '../provisioning/state-orphan-remedy.js';
 import {
   describeStateRef,
   keyRecordsIn,
@@ -42,6 +43,7 @@ export function bucketKeyRecords(backend: KeyRecordsBackend): KeyRecordsReader {
 interface StateSource {
   resources?: unknown;
   supersededResources?: unknown;
+  orphans?: unknown;
 }
 
 /** One stack operation's view of the access keys it keeps for readers. */
@@ -50,6 +52,8 @@ interface StackAccessKeys {
   readonly sources: StateSource[];
   /** Keys this operation keeps for readers before any state records the hold. */
   readonly held: Set<string>;
+  /** Keys any Retain arm of the operation, nested stacks included, left in AWS. */
+  readonly retained: Set<string>;
   readonly records: KeyRecordsReader | undefined;
 }
 
@@ -78,8 +82,13 @@ export function withStackAccessKeys<T>(
   fn: () => T,
   records?: KeyRecordsReader
 ): T {
-  const inherited = records ?? scope.getStore()?.records;
-  return scope.run({ explicitDestroy, sources: [], held: new Set(), records: inherited }, fn);
+  const parent = scope.getStore();
+  const inherited = records ?? parent?.records;
+  const retained = parent?.retained ?? new Set<string>();
+  return scope.run(
+    { explicitDestroy, sources: [], held: new Set(), retained, records: inherited },
+    fn
+  );
 }
 
 /** Adds a state the operating stack loaded or writes; read only when a key delete asks. */
@@ -92,6 +101,12 @@ export function noteHeldAccessKey(keyId: string): void {
   scope.getStore()?.held.add(keyId);
 }
 
+/** A key a Retain arm left in AWS: no later step of the operation deletes it. */
+export function noteRetainedAccessKey(resourceType: unknown, physicalId: unknown): void {
+  const id = keyIdOf({ resourceType, physicalId });
+  if (id !== undefined) scope.getStore()?.retained.add(id);
+}
+
 function keyIdOf(record: unknown): string | undefined {
   const r = record as { resourceType?: unknown; physicalId?: unknown } | null | undefined;
   return r?.resourceType === ACCESS_KEY && typeof r.physicalId === 'string' && r.physicalId !== ''
@@ -101,14 +116,38 @@ function keyIdOf(record: unknown): string | undefined {
 
 type Rows = Array<{ state?: unknown; heldForCredentialReaders?: unknown } | null>;
 
+/** Whether a row other than `logicalId`'s own records `keyId`, or a Retain arm kept it. */
+function otherRowKeeps(keys: StackAccessKeys, keyId: string, logicalId: string): boolean {
+  if (keys.retained.has(keyId)) return true;
+  for (const source of keys.sources) {
+    const bag = source.resources;
+    if (bag !== null && typeof bag === 'object') {
+      for (const [id, record] of Object.entries(bag)) {
+        if (id !== logicalId && keyIdOf(record) === keyId) return true;
+      }
+    }
+    for (const rows of [source.supersededResources, source.orphans]) {
+      if (!Array.isArray(rows)) continue;
+      for (const row of rows as Array<{ logicalId?: unknown; state?: unknown } | null>) {
+        if (keyIdOf(row?.state) !== keyId) continue;
+        if (rows === source.orphans || row?.logicalId !== logicalId) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Whether the stack records `keyId`, and whether it holds it for readers; read live. */
 function standingOf(keys: StackAccessKeys, keyId: string): { recorded: boolean; held: boolean } {
-  let recorded = false;
+  let recorded = keys.retained.has(keyId);
   let held = keys.held.has(keyId);
   for (const source of keys.sources) {
     const bag = source.resources;
     if (bag !== null && typeof bag === 'object') {
       for (const record of Object.values(bag)) if (keyIdOf(record) === keyId) recorded = true;
+    }
+    if (Array.isArray(source.orphans)) {
+      for (const row of source.orphans as Rows) if (keyIdOf(row?.state) === keyId) recorded = true;
     }
     if (!Array.isArray(source.supersededResources)) continue;
     for (const row of source.supersededResources as Rows) {
@@ -147,7 +186,8 @@ export function stackRecordsAccessKey(keyId: string): boolean {
 /** Whether a delete of `keyId` itself is refused, and why; `undefined` lets it go ahead. */
 export function accessKeyDeleteRefusal(
   keyId: string,
-  userName: unknown
+  userName: unknown,
+  logicalId?: string
 ): { reason: string; message: string } | undefined {
   const keys = scope.getStore();
   const command = deleteKeptKeyCommand({ physicalId: keyId, properties: { UserName: userName } });
@@ -159,7 +199,22 @@ export function accessKeyDeleteRefusal(
         `running. Delete it with ${command} if nothing uses it.`,
     };
   }
-  if (keys.explicitDestroy || !standingOf(keys, keyId).held) return undefined;
+  const standing = standingOf(keys, keyId);
+  if (!keys.explicitDestroy && standing.held) return heldRefusal(keyId, command);
+  if (logicalId !== undefined && otherRowKeeps(keys, keyId, logicalId)) {
+    return {
+      reason: ACCESS_KEY_REFUSED_SKIP_REASON,
+      message:
+        safeMsg`Not deleting the access key ${keyId} of ${logicalId}: another record of this stack ` +
+        `still holds the same key, or this operation kept it under a Retain policy. Drop this ` +
+        `record with ${stateOrphanRecordRemedy(undefined, logicalId)}; delete the key with ` +
+        `${command} only if nothing uses it.`,
+    };
+  }
+  return undefined;
+}
+
+function heldRefusal(keyId: string, command: string): { reason: string; message: string } {
   return {
     reason: ACCESS_KEY_HELD_SKIP_REASON,
     message:

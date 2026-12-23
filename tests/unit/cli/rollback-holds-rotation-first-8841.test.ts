@@ -236,6 +236,30 @@ describe('cdkd rollback holds a started rotation before its first destructive st
     if (!saves) expect(outcome).toBe('failed');
   });
 
+  it("a Retain orphan replacing an earlier kept key's orphan records that key in retained.json before the save drops it", async () => {
+    const backend = install([{ operations: [keyCreate] }], false, 'Retain') as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    const record = structuredClone(await (backend['getState'] as unknown as () => Promise<unknown>)()) as {
+      state: StackState;
+    };
+    record.state.orphans = [
+      { logicalId: 'Key', orphanedAt: 1, state: { physicalId: 'AKIAEARLIEREXAMPLE', resourceType: KEY, properties: {} } },
+    ];
+    backend['getState']!.mockResolvedValue(record);
+    const order: string[] = [];
+    backend['loadRetainedRecord'] = vi.fn().mockResolvedValue(null);
+    backend['saveRetainedResources'] = vi.fn(async (_s: string, _r: string, entries: Array<{ physicalId: string }>) => {
+      order.push(`retained:${entries.map((e) => e.physicalId).join(',')}`);
+    });
+    backend['saveState']!.mockImplementation(async (_s: string, _r: string, state: StackState) => {
+      order.push(`state:${(state.orphans ?? []).map((o) => o.state.physicalId).join(',')}`);
+      return 'etag-2';
+    });
+    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).catch(() => undefined);
+    expect(provider.delete.mock.calls.map((c) => c[1])).not.toContain('AKIANEWEXAMPLE');
+    expect(order[0]).toBe('retained:AKIAEARLIEREXAMPLE');
+    expect(order).toContain('state:AKIANEWEXAMPLE');
+  });
+
   it('a save whose state bag cannot even be built counts its hold as unsaved and keeps the journal step', async () => {
     const backend = install([{ operations: [rotation] }]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
     bagFails.on = true;

@@ -180,6 +180,8 @@ export {
   skippedOutputsCarriedFrom,
   orphansCarriedFrom,
   orphansAfterRollback,
+  latestPerLogicalId,
+  displacedOrphanKeys,
 } from './state/helpers.js';
 
 export interface LockInfo {

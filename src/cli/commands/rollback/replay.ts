@@ -131,6 +131,7 @@ import {
   stripFailedOpsJournal,
   type FailedOpsJournal,
 } from './deferred-readers.js';
+import { displacedKeyRecorder } from '../../../deployment/retained-readoption.js';
 
 export interface RollbackReplayContext {
   providerClasses: Awaited<ReturnType<typeof loadProviderClasses>>;
@@ -461,8 +462,10 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     // rollback, so its journal segment stays for the re-run.
     let savedHolds = heldKeyIdsOf(baseState);
     let holdUnsaved = false;
+    const keepDisplacedKeys = displacedKeyRecorder(setup.stateBackend, stackName, region, logger);
     const saveState = async (): Promise<void> => {
       if (declinedRewrite) return;
+      await keepDisplacedKeys(baseState, mintedOrphans);
       // Drop `skippedOutputs`: the replay can add attributes that make a skipped output resolve
       // while the diff still reports NO_CHANGE.
       const { skippedOutputs: _droppedByRollback, ...carriedState } = withoutSuperseded(baseState);

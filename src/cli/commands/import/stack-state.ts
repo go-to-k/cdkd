@@ -383,6 +383,50 @@ function refuseImportOfHeldKeys(
   }
 }
 
+/**
+ * Refuses an imported access key another record of the merged state holds: deleting either record
+ * would delete the key the other still names.
+ */
+function refuseKeyRecordedTwice(
+  rows: readonly ImportRow[],
+  resources: Record<string, ResourceState>,
+  existingState: StackState | null
+): void {
+  const holders: Array<{ logicalId: string; physicalId: unknown; anyId: boolean }> = [];
+  for (const [logicalId, record] of Object.entries(resources)) {
+    if (record?.resourceType === ACCESS_KEY_TYPE) {
+      holders.push({ logicalId, physicalId: record.physicalId, anyId: false });
+    }
+  }
+  for (const [rowsOf, anyId] of [
+    [existingState?.supersededResources, true],
+    [existingState?.orphans, false],
+  ] as const) {
+    for (const entry of (Array.isArray(rowsOf) ? rowsOf : []) as unknown[]) {
+      const row = entry as { logicalId?: unknown; state?: ResourceState } | null;
+      if (row?.state?.resourceType !== ACCESS_KEY_TYPE) continue;
+      holders.push({ logicalId: String(row.logicalId), physicalId: row.state.physicalId, anyId });
+    }
+  }
+  for (const row of rows) {
+    if (row.outcome !== 'imported' || row.resourceType !== ACCESS_KEY_TYPE || !row.physicalId) {
+      continue;
+    }
+    const other = holders.find(
+      (h) => h.physicalId === row.physicalId && (h.anyId || h.logicalId !== row.logicalId)
+    );
+    if (other === undefined) continue;
+    throw markNonRetryable(
+      new CdkdError(
+        safeMsg`Not importing ${row.logicalId}: its access key ${displayPhysicalId(row.resourceType, row.physicalId)} is ` +
+          safeMsg`already recorded by ${other.logicalId} of this stack, and deleting either record would ` +
+          `delete the key the other still names. Nothing was imported.`,
+        'IMPORT_HELD_ACCESS_KEY'
+      )
+    );
+  }
+}
+
 export function buildStackState(
   stackName: string,
   region: string,
@@ -487,6 +531,7 @@ export function buildStackState(
       resources[row.logicalId]!
     );
   }
+  refuseKeyRecordedTwice(rows, resources, existingState);
   if (namesParameter?.failedClosed !== undefined) {
     // Log the cause class only: never a template value or error text.
     getLogger().debug(

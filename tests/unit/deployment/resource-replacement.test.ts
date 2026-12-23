@@ -614,7 +614,7 @@ describe('DeployEngine - Resource Replacement', () => {
     expect(mockProvider.create).toHaveBeenCalledTimes(1);
     expect(mockProvider.delete).not.toHaveBeenCalled();
     // go-to-k/cdkd#4438: the kept old resource holds this stack's create token.
-    expect(noteRetained).toHaveBeenCalledWith('AWS::S3::Bucket', 'MyBucket');
+    expect(noteRetained).toHaveBeenCalledWith('AWS::S3::Bucket', 'MyBucket', 'old-bucket-physical-id');
     // ...and the deploy SUCCEEDED, so the entries of what its final record
     // names are forgotten -- after that record is saved.
     expect(forgetRecorded).toHaveBeenCalledWith(['MyBucket']);

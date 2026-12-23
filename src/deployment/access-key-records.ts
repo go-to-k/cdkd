@@ -143,14 +143,18 @@ export async function readAccessKeyRecords(
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
+/** No type, and no access key id, holds whitespace: one that does was edited and names nothing. */
+const wellFormed = (value: unknown): value is string =>
+  typeof value === 'string' && value !== '' && !/\s/.test(value);
+
 /**
  * The key id a record names, `null` for another type; `undefined` when it cannot be told, which
- * an empty type or id is.
+ * an empty or whitespace-bearing type or key id is.
  */
 function keyIdOf(resourceType: unknown, physicalId: unknown): string | null | undefined {
-  if (typeof resourceType !== 'string' || resourceType === '') return undefined;
+  if (!wellFormed(resourceType)) return undefined;
   if (resourceType !== ACCESS_KEY) return null;
-  return typeof physicalId === 'string' && physicalId !== '' ? physicalId : undefined;
+  return wellFormed(physicalId) ? physicalId : undefined;
 }
 
 function keyIdIn(record: unknown): string | null | undefined {

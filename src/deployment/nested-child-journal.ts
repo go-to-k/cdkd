@@ -92,6 +92,7 @@ import {
   ledgerForStack,
   withCreateTokenLedger,
 } from '../provisioning/providers/create-token-ledger.js';
+import { displacedKeyRecorder } from './retained-readoption.js';
 
 export const NESTED_PENDING_PARENT_REASON = 'nested-pending-parent' as const;
 
@@ -601,7 +602,16 @@ async function revertNestedChildScoped(args: {
       logicalId,
       logger,
     });
-    const save = saver.save;
+    const keepDisplacedKeys = displacedKeyRecorder(
+      ctx.stateBackend,
+      childStackName,
+      region,
+      logger
+    );
+    const save = async (): Promise<void> => {
+      await keepDisplacedKeys(base, mintedOrphans);
+      await saver.save();
+    };
 
     const producerRegions = inheritProducerRegions(
       producerRegionsFromState({

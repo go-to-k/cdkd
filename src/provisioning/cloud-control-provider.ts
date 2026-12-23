@@ -383,7 +383,13 @@ export class CloudControlProvider implements ResourceProvider {
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
     enterCcOperation(resourceType, 'DELETE');
-    const held = heldAccessKeyDeleteSkip(resourceType, physicalId, properties, this.logger);
+    const held = heldAccessKeyDeleteSkip(
+      logicalId,
+      resourceType,
+      physicalId,
+      properties,
+      this.logger
+    );
     if (held !== undefined) return Promise.resolve(held);
     return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
   }

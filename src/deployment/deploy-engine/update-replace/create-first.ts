@@ -454,7 +454,7 @@ export async function replaceCreateFirst(
     // Old resource is already gone (delete-first fallback above).
   } else if (updateReplacePolicy === 'Retain') {
     engine.replacementRun.retainedOldOnReplacement.add(logicalId);
-    await noteRetainedResource(oldResourceType, logicalId);
+    await noteRetainedResource(oldResourceType, logicalId, currentResource.physicalId);
     engine.logger.info(
       safeMsg`  Retaining old ${logicalId} (${displayPhysicalId(currentResource.resourceType, currentResource.physicalId)}) - UpdateReplacePolicy: Retain`
     );
