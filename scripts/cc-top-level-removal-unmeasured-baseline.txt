@@ -453,7 +453,6 @@ AWS::MediaTailor::Function AwsServiceRequestConfiguration ConcurrentExecutorConf
 AWS::MediaTailor::PlaybackConfiguration TranscodeProfileName
 AWS::MemoryDB::Cluster ClusterEndpoint
 AWS::MemoryDB::MultiRegionCluster Engine
-AWS::Neptune::EventSubscription SourceIds
 AWS::NetworkFirewall::Firewall NatGatewayMappings ProxySettings VpcEndpoint
 AWS::NetworkFlowMonitor::Monitor RemoteResources Tags
 AWS::NetworkFlowMonitor::Scope Tags

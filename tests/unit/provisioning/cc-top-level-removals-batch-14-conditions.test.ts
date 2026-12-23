@@ -60,6 +60,7 @@ const REFUSED_WHILE_A_SIBLING_STAYS: ReadonlyArray<[string, string, readonly str
   ['AWS::Connect::SecurityProfile', 'AllowedAccessControlTags', ['TagRestrictedResources']],
   ['AWS::CustomerProfiles::ObjectType', 'Fields', ['Keys']],
   ['AWS::DynamoDB::GlobalTable', 'AttributeDefinitions', ['KeySchema', 'GlobalSecondaryIndexes', 'LocalSecondaryIndexes']],
+  ['AWS::Neptune::EventSubscription', 'SourceIds', ['SourceType']],
   ['AWS::NetworkFirewall::Firewall', 'AvailabilityZoneMappings', ['TransitGatewayId']],
   ['AWS::NetworkFirewall::Firewall', 'SubnetMappings', ['VpcId']],
   ['AWS::PCS::ComputeNodeGroup', 'PurchaseOption', ['SpotOptions']],
@@ -109,6 +110,37 @@ describe('batch 14 refusals that a sibling lifts (go-to-k/cdkd#8040)', () => {
 
   it('a template supplies the fields of a customer profile object type', () => {
     expect(refused('AWS::CustomerProfiles::ObjectType', 'Fields', { Keys: ['k'], TemplateId: 't' })).toBe(false);
+  });
+
+  it('a Neptune event subscription: only the whole removal, and not when a new name replaces it', () => {
+    const find = (sourceIds: unknown, renamed: boolean): number =>
+      findCcTopLevelRemovalRefusals({
+        changes: new Map([
+          ['R', {
+            logicalId: 'R',
+            resourceType: 'AWS::Neptune::EventSubscription',
+            changeType: 'UPDATE',
+            propertyChanges: [
+              { path: 'SourceIds', oldValue: ['a', 'b'], newValue: sourceIds, requiresReplacement: false },
+              ...(renamed ? [{ path: 'SubscriptionName', oldValue: 's', newValue: 't', requiresReplacement: true }] : []),
+            ],
+          } as ResourceChange],
+        ]),
+        stateResources: {
+          R: {
+            resourceType: 'AWS::Neptune::EventSubscription',
+            physicalId: 's',
+            provisionedBy: 'cc-api',
+            properties: { SubscriptionName: 's', SourceType: 'db-cluster', SourceIds: ['a', 'b'] },
+          } as unknown as ResourceState,
+        },
+        routesToCloudControl: () => true,
+      }).length;
+    expect(find(undefined, false)).toBe(1);
+    expect(find(undefined, true)).toBe(0);
+    // Not measured, so AWS decides.
+    expect(find([], false)).toBe(0);
+    expect(find(['a'], false)).toBe(0);
   });
 
   it('leaves what was measured on one shape only to AWS', () => {

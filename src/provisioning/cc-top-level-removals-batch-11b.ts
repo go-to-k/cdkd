@@ -1,5 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-11b (dated in scripts/cfn-verdicts.ts) */
-import { KEPT_14, RESET_14, refusedViaCc14 } from './cc-top-level-removals-batch-14.js';
+import { KEPT_14, RESET_14, refused14, refusedViaCc14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 import {
@@ -143,6 +143,14 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
     {
       Enabled: RESET_11,
       EventCategories: RESET_11,
+      SourceIds: {
+        ...refused14(
+          'the Neptune handler fails to remove the source ids, under CloudFormation too ("The security token included in the request is invalid")',
+          'keep SourceIds in the template, or change SubscriptionName in the same deploy to replace the subscription',
+          { onlyWhileDeclared: ['SourceType'] }
+        ),
+        measuredOn: '2026-12-23',
+      },
       SourceType: refused11(
         'Neptune needs SourceType while EventCategories is declared ("If SourceType is null, Categories must also be null")',
         'remove EventCategories as well, or keep SourceType',
