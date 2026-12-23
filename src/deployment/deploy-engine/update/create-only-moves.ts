@@ -3,6 +3,10 @@ import { getCreateOnlyPropertyPaths } from '../../../provisioning/create-only-pr
 import { makeCanonicalizePropertiesFn } from '../../../provisioning/canonicalize-properties.js';
 import { resolvedCreateOnlyMove } from '../../../analyzer/diff-calculator/resolved-create-only-move.js';
 import { containsIntrinsic } from '../../../analyzer/diff-calculator/shared.js';
+import {
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from '../../secret-redaction/recorded-secrecy.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { PropertyChange, ResourceChange } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -22,11 +26,64 @@ export interface ResolvedCreateOnlyInputs {
   readonly desired: Readonly<Record<string, unknown>>;
 }
 
+function rulesOf(engine: DeployEngine): ReplacementRulesRegistry {
+  return (
+    engine.diffCalculator.replacementRules ?? (defaultRules ??= new ReplacementRulesRegistry())
+  );
+}
+
+/**
+ * Keys a secret value empties over a plainly recorded one, where the type replaces for that. Their
+ * redacted form hides the empty string, which is itself nothing to hide.
+ */
+export function emptiedKeys(
+  inputs: ResolvedCreateOnlyInputs,
+  resolved: Readonly<Record<string, unknown>>
+): ReadonlySet<string> {
+  const keys = rulesOf(inputs.engine).rules.get(inputs.resourceType)?.replacedWhenEmptied ?? [];
+  return new Set(
+    [...keys].filter((key) => {
+      const recorded = inputs.current[key];
+      return (
+        resolved[key] === '' &&
+        Object.hasOwn(inputs.desired, key) &&
+        typeof recorded === 'string' &&
+        !mentionsMask(recorded) &&
+        !valueMentionsDynamicReference(recorded)
+      );
+    })
+  );
+}
+
+/**
+ * The plan read an empty string that this deploy filled in, so a rule that replaces on emptying
+ * judges the resolved value, NoEcho or not.
+ */
+export function filledInByDeploy(
+  inputs: ResolvedCreateOnlyInputs,
+  pc: PropertyChange,
+  resolved: Readonly<Record<string, unknown>>
+): boolean {
+  const { resourceType, current } = inputs;
+  const value = resolved[pc.path];
+  const rules = rulesOf(inputs.engine);
+  return (
+    rules.rules.get(resourceType)?.replacedWhenEmptied?.has(pc.path) === true &&
+    pc.provisionalReplacement === true &&
+    pc.newValue === '' &&
+    typeof value === 'string' &&
+    value !== '' &&
+    !rules.requiresReplacement(resourceType, pc.path, current[pc.path], value, {
+      oldProperties: current,
+      newProperties: resolved,
+    })
+  );
+}
+
 async function verdictOf(inputs: ResolvedCreateOnlyInputs, key: string) {
   const { engine, resourceType, logicalId } = inputs;
   const { current, desired } = canonicalBagsOf(inputs);
-  const rules =
-    engine.diffCalculator.replacementRules ?? (defaultRules ??= new ReplacementRulesRegistry());
+  const rules = rulesOf(engine);
   return resolvedCreateOnlyMove({
     rules,
     resourceType,
@@ -109,6 +166,7 @@ export async function raiseResolvedCreateOnlyReplacements(
     readonly change: ResourceChange;
     readonly templateProperties: Readonly<Record<string, unknown>>;
     readonly judged: (key: string) => boolean;
+    readonly emptied?: ReadonlySet<string>;
     readonly approve: (
       rows: readonly PropertyChange[],
       alsoReplaced: () => Promise<readonly ResourceChange[]>
@@ -116,17 +174,22 @@ export async function raiseResolvedCreateOnlyReplacements(
     readonly declinedWhy: () => string;
   }
 ): Promise<void> {
-  const { engine, logicalId, change, current, desired } = inputs;
+  const { engine, logicalId, change, current, emptied = new Set<string>() } = inputs;
+  const desired = {
+    ...inputs.desired,
+    ...Object.fromEntries([...emptied].map((key) => [key, ''])),
+  };
+  const bags = { ...inputs, desired };
   if (change.propertyChanges?.some((pc) => pc.requiresReplacement) === true) return;
   const candidates = [...new Set([...Object.keys(current), ...Object.keys(desired)])].filter(
     (key) =>
       !inputs.judged(key) &&
-      containsIntrinsic(inputs.templateProperties[key]) &&
+      (emptied.has(key) || containsIntrinsic(inputs.templateProperties[key])) &&
       keyOrderFreeJson(current[key]) !== keyOrderFreeJson(desired[key])
   );
   const raised: Array<{ key: string; paths: readonly string[] }> = [];
   for (const key of candidates) {
-    const move = await verdictOf(inputs, key);
+    const move = await verdictOf(bags, key);
     if (move.verdict === 'uncomparable') warnUncomparable(inputs, move.paths);
     else if (move.verdict === 'replace') raised.push({ key, paths: move.paths });
   }
@@ -157,7 +220,7 @@ export async function raiseResolvedCreateOnlyReplacements(
       ? ''
       : `; so are the readers it holds a create-only reference for (${cascade.map((c) => c.logicalId).join(', ')})`;
   engine.logger.warn(
-    safeMsg`${logicalId}: the create-only ${paths} moved once resolved (a resource it reads changed in this deploy): ${logicalId} is replaced, as CloudFormation replaces it${also}.`
+    safeMsg`${logicalId}: the create-only ${paths} moved once resolved (its value was known only during this deploy): ${logicalId} is replaced, as CloudFormation replaces it${also}.`
   );
   const keys = new Set(raised.map((r) => r.key));
   change.propertyChanges = [

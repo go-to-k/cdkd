@@ -185,6 +185,15 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
         'UpdateFunctionConfiguration keeps the live config on a removal and has no reset payload',
     },
   ],
+  // The predicate gates this row, and also replaces when the name is emptied.
+  [
+    'AWS::IVS::AdConfiguration#Name',
+    {
+      refs: [9004],
+      measured:
+        'CloudFormation replaced the ad configuration (new ARN, empty name); a change to another name was in place. Cloud Control refused the in-place removal as not updatable',
+    },
+  ],
   [
     'AWS::BedrockAgentCore::Runtime#WorkloadIdentityTemplateArn',
     { refs: [7855], measured: 'CloudFormation replaced the runtime on the removal' },

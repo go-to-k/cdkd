@@ -245,7 +245,7 @@ export function promoteReplacementDependents(
       const syntheticChanges: PropertyChange[] = [];
       for (const propKey of refPropKeys) {
         if (existingPaths.has(propKey)) {
-          markNewValueKnownAfterDeploy(change, propKey);
+          markNewValueKnownAfterDeploy(change, propKey, this.replacementRules);
           continue;
         }
         const oldValue = change.currentProperties?.[propKey];

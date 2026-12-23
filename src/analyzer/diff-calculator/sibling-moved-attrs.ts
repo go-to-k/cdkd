@@ -374,7 +374,7 @@ export function promoteSiblingMovedAttributeDependents(
         .map(([upstreamId]) => upstreamId);
       if (matchedUpstreams.length === 0) continue;
       if (existingPaths.has(propKey)) {
-        markNewValueKnownAfterDeploy(change, propKey);
+        markNewValueKnownAfterDeploy(change, propKey, this.replacementRules);
         continue;
       }
       syntheticChanges.push({

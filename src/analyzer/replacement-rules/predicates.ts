@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { isMaskLeaf } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { sameLambdaFunctionAddress } from '../../utils/lambda-function-name.js';
 import { coerceCfnBoolean } from '../../provisioning/config-shape.js';
 import type { ReplacementSiblings } from './types.js';
@@ -166,6 +167,16 @@ export function logGroupClassChanged(oldValue: unknown, newValue: unknown): bool
   const effective = (value: unknown): unknown =>
     value === undefined || value === null || value === '' ? 'STANDARD' : value;
   return JSON.stringify(effective(oldValue)) !== JSON.stringify(effective(newValue));
+}
+
+/**
+ * A name AWS cannot clear in place: removing or emptying it replaces, a rename does not. An
+ * unresolved reference counts as a name, and the deploy judges the resolved value again. A recorded
+ * mask may hide an empty name, so it proves nothing to clear.
+ */
+export function nameCleared(oldValue: unknown, newValue: unknown): boolean {
+  const unnamed = (value: unknown): boolean => value == null || value === '';
+  return !unnamed(oldValue) && !isMaskLeaf(oldValue) && unnamed(newValue);
 }
 
 export function budgetNameChanged(oldValue: unknown, newValue: unknown): boolean {

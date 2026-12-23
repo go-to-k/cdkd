@@ -13,4 +13,9 @@ export interface ReplacementRule {
   replacementProperties: Set<string>;
   updateableProperties?: Set<string>;
   conditionalReplacements?: Map<string, ConditionalReplacement>;
+  /**
+   * Measured: AWS replaces when the value becomes an empty string. The deploy judges the resolved
+   * value, so a stateful type must not be listed: its refusal would move from the plan to mid-deploy.
+   */
+  replacedWhenEmptied?: ReadonlySet<string>;
 }
