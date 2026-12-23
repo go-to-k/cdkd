@@ -31,7 +31,7 @@ Implemented in `src/cli/config-loader.ts`; option parsing in
   (`resolveEffectiveRegion`; #2100), copied into `process.env.AWS_REGION`
   for the synth subprocess. **It is NOT a no-op** — do not "clean up" a
   fixture's `--region`. The state-bucket client still finds the bucket's
-  region via `GetBucketLocation`, whatever the flag.
+  region from S3 itself, whatever the flag.
 - **`--context` / `-c`** — repeatable `key=value`, merged over cdk.json context.
 - **`--tags` / `-t`** (deploy/diff/import/export) REPLACES stack tags, else
   cdk.json `tags`.

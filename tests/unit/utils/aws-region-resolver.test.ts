@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vite-plus/test';
 import { NodeHttpHandler } from '@smithy/node-http-handler';
 import {
+  recordBucketRegion,
   resolveBucketRegion,
   resolveCrossAccountStateBucket,
   clearBucketRegionCache,
@@ -119,6 +120,33 @@ describe('resolveBucketRegion', () => {
     expect(third).toBe('eu-west-1');
     // Single API call shared by all three callers.
     expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers from a recorded region without a call (issue #9026)', async () => {
+    recordBucketRegion('recorded-bucket', 'eu-west-1');
+    expect(await resolveBucketRegion('recorded-bucket')).toBe('eu-west-1');
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, '', 'evil.example.com/', 'us-east-1.evil.example', 'US-EAST-1'])(
+    'records nothing for %j',
+    async (region) => {
+      recordBucketRegion('odd-region-bucket', region);
+      mockSend.mockResolvedValueOnce({ LocationConstraint: 'eu-west-1' });
+      expect(await resolveBucketRegion('odd-region-bucket')).toBe('eu-west-1');
+      expect(mockSend).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('records nothing an emulator reports', async () => {
+    mockSend.mockResolvedValueOnce({ LocationConstraint: 'eu-west-1' });
+    setAwsEndpointOverrideSource(() => ({ endpoint: 'https://127.0.0.1:9297' }));
+    try {
+      recordBucketRegion('emulated-bucket', 'us-west-2');
+      expect(await resolveBucketRegion('emulated-bucket')).toBe('eu-west-1');
+    } finally {
+      setAwsEndpointOverrideSource(undefined);
+    }
   });
 
   it('collapses concurrent calls for the same bucket into one API call', async () => {

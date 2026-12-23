@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-11b (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_15, RESET_15, refusedViaCc15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_14, RESET_14, refused14, refusedViaCc14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -35,6 +36,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::ElastiCache::ReplicationGroup',
     {
+      ClusterMode: KEPT_15,
       Durability: KEPT_14,
       IpDiscovery: KEPT_14,
       LogDeliveryConfigurations: KEPT_14,
@@ -314,6 +316,34 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::RDS::DBInstance',
     {
+      AdditionalStorageVolumes: RESET_15,
+      AutomaticBackupReplicationRegion: refusedViaCc15(
+        'a replication retention period needs the replication Region',
+        'keep AutomaticBackupReplicationRegion, or remove AutomaticBackupReplicationRetentionPeriod with it',
+        { onlyWhileDeclared: ['AutomaticBackupReplicationRetentionPeriod'] }
+      ),
+      AutomaticBackupReplicationRetentionPeriod: RESET_15,
+      DomainAuthSecretArn: refusedViaCc15(
+        'RDS takes the self-managed Active Directory settings only together',
+        'keep DomainAuthSecretArn, or remove all of DomainOu, DomainDnsIps, DomainAuthSecretArn, DomainFqdn',
+        { onlyWhileDeclared: ['DomainOu', 'DomainDnsIps', 'DomainFqdn'] }
+      ),
+      DomainDnsIps: refusedViaCc15(
+        'RDS takes the self-managed Active Directory settings only together',
+        'keep DomainDnsIps, or remove all of DomainOu, DomainDnsIps, DomainAuthSecretArn, DomainFqdn',
+        { onlyWhileDeclared: ['DomainOu', 'DomainAuthSecretArn', 'DomainFqdn'] }
+      ),
+      DomainFqdn: refusedViaCc15(
+        'RDS takes the self-managed Active Directory settings only together',
+        'keep DomainFqdn, or remove all of DomainOu, DomainDnsIps, DomainAuthSecretArn, DomainFqdn',
+        { onlyWhileDeclared: ['DomainOu', 'DomainDnsIps', 'DomainAuthSecretArn'] }
+      ),
+      DomainOu: refusedViaCc15(
+        'RDS takes the self-managed Active Directory settings only together',
+        'keep DomainOu, or remove all of DomainOu, DomainDnsIps, DomainAuthSecretArn, DomainFqdn',
+        { onlyWhileDeclared: ['DomainDnsIps', 'DomainAuthSecretArn', 'DomainFqdn'] }
+      ),
+      ProcessorFeatures: KEPT_15,
       PubliclyAccessible: KEPT_13,
       AllocatedStorage: KEPT_11,
       AssociatedRoles: RESET_11,

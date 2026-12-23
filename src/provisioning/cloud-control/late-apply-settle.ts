@@ -27,7 +27,7 @@ import { SERVICE_UPDATES } from './service-api-update-types.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
-import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
+import { CC_TOP_LEVEL_REMOVALS, keepsRemovedValue } from '../cc-top-level-removals.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { TOP_LEVEL_DEFAULTS } from '../top-level-required.generated.js';
 import { showsRemovedHolder } from '../cc-nested-create-only-patch.js';
@@ -108,12 +108,12 @@ export function confirmableRemovals(
   desired: Readonly<Record<string, unknown>>,
   unsettled: ReadonlySet<string> | undefined
 ): string[] {
-  const measured = CC_TOP_LEVEL_REMOVALS.get(resourceType);
+  const measured = CC_TOP_LEVEL_REMOVALS.get(resourceType) ?? {};
   return [...(unsettled ?? [])].filter(
     (name) =>
       desired[name] === undefined &&
       name !== 'Tags' &&
-      measured?.[name]?.verdict !== 'kept-cfn-parity'
+      !(measured[name] && keepsRemovedValue(measured[name]))
   );
 }
 

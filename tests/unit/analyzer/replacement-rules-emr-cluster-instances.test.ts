@@ -88,6 +88,27 @@ describe('ReplacementRulesRegistry — AWS::EMR::Cluster.Instances', () => {
     expect(replaces(groups(), next)).toBe(false);
   });
 
+  // go-to-k/cdkd#9002, measured: CloudFormation reads an omitted member as true.
+  it.each<[string, unknown, unknown, boolean]>([
+    ['true removed', true, undefined, false],
+    ["'true' removed", 'true', undefined, false],
+    ['true added', undefined, true, false],
+    ["true written as 'true'", true, 'true', false],
+    ['false removed', false, undefined, true],
+    ["'false' removed", 'false', undefined, true],
+    ['false added', undefined, false, true],
+    ['false to true', false, true, true],
+    ['an unresolved value added', undefined, { Ref: 'P' }, true],
+  ])('KeepJobFlowAliveWhenNoSteps: %s', (_label, before, after, expected) => {
+    const side = (value: unknown): Record<string, unknown> => {
+      const block = groups();
+      if (value === undefined) delete block['KeepJobFlowAliveWhenNoSteps'];
+      else block['KeepJobFlowAliveWhenNoSteps'] = value;
+      return block;
+    };
+    expect(replaces(side(before), side(after))).toBe(expected);
+  });
+
   it('replaces when an in-place member moves beside a replacing one', () => {
     const next = groups();
     next['TerminationProtected'] = true;

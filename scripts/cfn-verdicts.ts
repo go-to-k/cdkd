@@ -237,6 +237,16 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
       'remove Status from an IoT topic rule destination, SecurityGroups from an S3 Files mount target or Enabled from a Payment Cryptography key.',
   },
   {
+    id: 'cc-top-level-removal-refusals-batch-15',
+    file: 'src/provisioning/cc-top-level-removals-batch-15.ts',
+    subject: 'the fifteenth #8040 batch of `CC_TOP_LEVEL_REMOVALS` refusals',
+    kind: 'plan-time',
+    measuredOn: '2026-12-23',
+    evidence: '#8040',
+    remeasure:
+      'remove VpcEndpoint from a Network Firewall firewall that declares no other subnets, Policy from an Observability Access Manager sink or IndexName from an IoT fleet metric. For types in earlier batch files, remove CapacityProviderConfiguration from an AgentCore runtime.',
+  },
+  {
     id: 'cc-readback-omitted-sdb-domain-description',
     file: 'src/provisioning/cc-readback-omitted-removals.ts',
     subject:
@@ -1282,5 +1292,16 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     evidence: '#8950 (measured in PR #8960, us-east-1)',
     remeasure:
       '`aws cloudformation validate-template` with the name as `Fn::Join`, `Fn::GetAtt`, a `Ref` to a resource, and a `Ref` to a `CommaDelimitedList`, `List<Number>` and `AWS::SSM::Parameter::Value<List<String>>` parameter; expect a ValidationError for each, also in an output, in `Metadata`, in an untaken `Fn::If` arm and on a resource whose condition is false',
+  },
+  {
+    id: 'cloudtrail-multi-region-global-events-omitted',
+    file: 'src/provisioning/providers/cloudtrail/global-events.ts',
+    subject:
+      '`AWS::CloudTrail::Trail` with `IsMultiRegionTrail: true` and no `IncludeGlobalServiceEvents` (create or update; cdkd deploys it with the member on)',
+    kind: 'runtime',
+    measuredOn: '2026-12-23',
+    evidence: '#9010 (us-west-2)',
+    remeasure:
+      'a trail with `IsMultiRegionTrail: true` alone; expect CREATE_FAILED "Multi-Region trail must include global service events"',
   },
 ];

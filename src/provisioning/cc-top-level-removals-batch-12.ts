@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-12 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_15, RESET_15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13, RESET_13, refused13 } from './cc-top-level-removals-batch-13.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -79,6 +80,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::CleanRooms::Membership',
     {
+      IsMetricsEnabled: KEPT_15,
       JobLogStatus: KEPT_14,
       DefaultJobResultConfiguration: KEPT_13,
       DefaultResultConfiguration: KEPT_13,
@@ -207,7 +209,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   ],
   [
     'AWS::EventsV2::EventBus',
-    { Description: RESET_12, StorageConfiguration: RESET_12, Tags: RESET_12 },
+    {
+      EncryptionConfiguration: RESET_15,
+      Description: RESET_12,
+      StorageConfiguration: RESET_12,
+      Tags: RESET_12,
+    },
   ],
   [
     'AWS::ImageBuilder::ImagePipeline',
@@ -287,6 +294,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::IoTTwinMaker::ComponentType',
     {
+      ExtendsFrom: RESET_15,
+      Functions: RESET_15,
+      PropertyGroups: RESET_15,
       CompositeComponentTypes: RESET_14,
       Description: RESET_12,
       IsSingleton: RESET_12,
@@ -341,6 +351,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::MediaConnect::FlowOutput',
     {
+      MediaStreamOutputConfigurations: KEPT_15,
+      NdiSpeedHqQuality: KEPT_15,
       RouterIntegrationState: KEPT_14,
       RouterIntegrationTransitEncryption: KEPT_14,
       RtmpPushSettings: KEPT_14,
