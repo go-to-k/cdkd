@@ -361,4 +361,3 @@ describe('each key keeps its own evidence; the confirmation agrees with the patc
     expect(classicElbPoliciesHeld(named, live, named, context)).toBe(true);
   });
 });
-
