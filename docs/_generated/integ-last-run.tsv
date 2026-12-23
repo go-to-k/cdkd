@@ -188,6 +188,7 @@ destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean;
 destroy-nested-cross-region	2026-11-29T14:29:31Z	PASS	206	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-network-gaps	2026-12-22T09:58:26Z	PASS	531	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 destroy-targeted-region	2026-11-30T17:32:59Z	PASS	110	verify.sh	rc ok, orph clean
+diagnose-failed-deploy	2026-12-23T13:43:38Z	PASS	800	verify.sh	us-east-1, PR 9028 ba4d55a328; rc ok, orph clean
 diff-fail-on-destructive	2026-12-15T00:50:55Z	PASS	155	verify.sh	Issue 8319: mixed SQS update and replacement approval summary; destroy and orphan scan clean
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-11-29T12:56:04Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -392,7 +393,7 @@ kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orp
 kms-pending-deletion	2026-12-21T04:28:46Z	PASS	85	verify.sh	rc ok, orph clean
 kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 lakeformation-role-switch	2026-12-22T10:03:16Z	PASS	201	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
-lambda	2026-12-23T03:37:51Z	PASS	125	verify.sh	rc ok, orph clean, #8971
+lambda	2026-12-23T13:43:38Z	PASS	135	verify.sh	us-east-1, PR 9028 72e1de4f45; rc ok, orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep

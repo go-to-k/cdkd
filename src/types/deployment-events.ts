@@ -42,6 +42,14 @@ export interface DeploymentEventError {
   ownLines?: boolean;
 }
 
+/**
+ * What `cdkd diagnose` looks up for a failed resource. Persisted: ids only, checked by
+ * `diagnosisTargetOf`, never any other property.
+ */
+export type DiagnosisTarget =
+  | { kind: 'ecs-service'; cluster?: string; service?: string; taskDefinition?: string }
+  | { kind: 'custom-resource'; functionArn: string };
+
 export interface DeploymentEvent {
   timestamp: string;
   eventType: DeploymentEventType;
@@ -70,6 +78,8 @@ export interface DeploymentEvent {
   guard?: string;
   reason?: string;
   error?: DeploymentEventError;
+  /** On a RESOURCE_FAILED row of a type `cdkd diagnose` investigates. */
+  diagnosisTarget?: DiagnosisTarget;
 }
 
 /** `record` must be synchronous and never throw. */

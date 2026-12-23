@@ -64,6 +64,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "withRetry's default sleep; stopAtResourceDeadline slices it",
   },
+  'src/deployment/diagnosis/run.ts': {
+    count: 3,
+    reason: "the failure lookup's own time limit, its Ctrl-C poll and its one short sleep",
+  },
   'src/deployment/guard-read-retry.ts': {
     count: 1,
     reason: 'the backoff of a withRetry that opts into stopAtResourceDeadline',

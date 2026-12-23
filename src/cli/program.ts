@@ -27,6 +27,7 @@ import { createDriftCommand } from './commands/drift.js';
 import { createDestroyCommand } from './commands/destroy.js';
 import { createRollbackCommand } from './commands/rollback.js';
 import { createEventsCommand } from './commands/events.js';
+import { createDiagnoseCommand } from './commands/diagnose.js';
 import { createGcCommand } from './commands/gc.js';
 import { createOrphanCommand } from './commands/orphan.js';
 import { createRefactorCommand } from './commands/refactor.js';
@@ -112,6 +113,7 @@ export function buildProgram(): Command {
   program.addCommand(createRollbackCommand());
   program.addCommand(createScrubCommand());
   program.addCommand(createEventsCommand());
+  program.addCommand(createDiagnoseCommand());
   program.addCommand(createGcCommand());
   program.addCommand(createOrphanCommand());
   program.addCommand(createRefactorCommand());

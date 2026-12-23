@@ -308,6 +308,22 @@ export function createUnionSecretMasker(
   };
 }
 
+/**
+ * Only for refusing to persist an optional value: a match of any length counts, log-only values
+ * included, where the maskers skip a short needle inside a longer text.
+ */
+export function containsRecordedSecret(
+  bags: ReadonlyArray<RecordedSecretValues | undefined>,
+  text: string
+): boolean {
+  const holds = (plaintext: string): boolean => plaintext !== '' && text.includes(plaintext);
+  return bags.some(
+    (bag) =>
+      bag !== undefined &&
+      ([...bag.keys()].some(holds) || [...(logOnlyValuesOf.get(bag) ?? [])].some(holds))
+  );
+}
+
 export function hasLogOnlyValues(secrets: RecordedSecretValues | undefined): boolean {
   if (secrets === undefined) return false;
   const logOnly = logOnlyValuesOf.get(secrets);
