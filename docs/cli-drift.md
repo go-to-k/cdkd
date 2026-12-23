@@ -486,7 +486,8 @@ is still running may have written its member before its record, so nothing
 recognizes the member at that moment; `cdkd state refresh-observed` afterwards
 removes it. A redacted resource in another region (IAM and Route 53 excepted)
 or another state bucket is not recognized. For an EMR task group or fleet that
-this stack declares too, only a secret in its `Configurations` is. A rule or policy with a secret that
+this stack declares too, only a secret in its `Configurations` is, and a
+network interface attachment of an instance that declares it is not. A rule or policy with a secret that
 left the template under a `Retain` policy, or by `cdkd state orphan`, is no
 longer known to cdkd, so its member is recorded and reported as AWS holds it.
 
