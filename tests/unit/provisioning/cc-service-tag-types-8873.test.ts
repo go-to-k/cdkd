@@ -44,7 +44,8 @@ function fake(name: string) {
       }
       const set = command.input['tags'] ?? command.input['Tags'];
       if (kind === 'ListTagsForResourceCommand') {
-        return Promise.resolve({ Tags: list(Object.fromEntries(tags)) });
+        const held = Object.fromEntries(tags);
+        return Promise.resolve({ Tags: name === 'detective' ? held : list(held) });
       }
       if (Array.isArray(set))
         for (const t of set) tags.set(t.key ?? t.Key, t.value ?? t.Value);
@@ -75,6 +76,10 @@ vi.mock('@aws-sdk/client-credentialbroker-control', async (original) => ({
   ...(await original<object>()),
   CredentialBrokerControlClient: fake('credentialbroker'),
 }));
+vi.mock('@aws-sdk/client-detective', async (original) => ({
+  ...(await original<object>()),
+  DetectiveClient: fake('detective'),
+}));
 vi.mock('@aws-sdk/client-global-accelerator', async (original) => ({
   ...(await original<object>()),
   GlobalAcceleratorClient: fake('globalaccelerator'),
@@ -100,10 +105,14 @@ function run(
     context?: Parameters<typeof applyTypeTags>[1]['context'];
     id?: string;
     region?: string | undefined;
+    unreadable?: boolean;
   } = {}
 ) {
   const shown = type === 'AWS::GlobalAccelerator::CrossAccountAttachment' ? {} : undefined;
-  const read = () => Promise.resolve({ Tags: list(shown ?? Object.fromEntries(tags)) });
+  const read = () =>
+    Promise.resolve(
+      args.unreadable ? undefined : { Tags: list(shown ?? Object.fromEntries(tags)) }
+    );
   return applyTypeTags(type, {
     logicalId: 'R',
     physicalId: args.id ?? ARN,
@@ -138,6 +147,7 @@ describe('a tags-only update of a type Cloud Control cannot update (#8873)', () 
       'AWS::CertificateManager::AcmeEndpoint',
       'AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation',
       'AWS::CredentialBroker::CredentialProvider',
+      'AWS::Detective::Graph',
       'AWS::GlobalAccelerator::CrossAccountAttachment',
       'AWS::SCN::Dataset',
     ]);
@@ -171,6 +181,12 @@ describe('a tags-only update of a type Cloud Control cannot update (#8873)', () 
       { resourceArn: ARN, tagKeys: ['drop'] },
     ],
     [
+      'AWS::Detective::Graph',
+      'detective',
+      { ResourceArn: ARN, Tags: set },
+      { ResourceArn: ARN, TagKeys: ['drop'] },
+    ],
+    [
       'AWS::GlobalAccelerator::CrossAccountAttachment',
       'globalaccelerator',
       { ResourceArn: ARN, Tags: list(set) },
@@ -190,7 +206,33 @@ describe('a tags-only update of a type Cloud Control cannot update (#8873)', () 
     ]);
     expect(Object.fromEntries(tags)).toEqual({ keep: '1', ...set, other: 'o', [SYSTEM]: 'S' });
     expect(new Set(destroyed)).toEqual(new Set([client]));
-    expect(destroyed).toHaveLength(client === 'globalaccelerator' ? 3 : 1);
+    expect(destroyed).toHaveLength(['detective', 'globalaccelerator'].includes(client) ? 3 : 1);
+  });
+});
+
+describe('a Detective graph Cloud Control cannot read outside an AWS Organization (#8999)', () => {
+  const GRAPH = 'AWS::Detective::Graph';
+
+  it('changes and removes tags by the service, and reports the record as the model', async () => {
+    const previous = { AutoEnableMembers: false, Tags: list({ keep: '1', change: 'old', drop: 'x' }) };
+    const result = await run(GRAPH, { previous, unreadable: true });
+    expect(result).toMatchObject({ sent: true, model: { Arn: ARN, AutoEnableMembers: false } });
+    expect(Object.fromEntries(tags)).toEqual({
+      ...{ keep: '1', change: 'new', add: 'y', other: 'o', [SYSTEM]: 'S' },
+    });
+    await run(GRAPH, { previous: { Tags: list({ keep: '1' }) }, desired: {}, unreadable: true });
+    expect([...tags.keys()].sort()).toEqual(['add', SYSTEM, 'change', 'other']);
+  });
+
+  it('leaves a change of AutoEnableMembers to Cloud Control', async () => {
+    const patch: JsonPatchOp[] = [TAGS, { op: 'add', path: '/AutoEnableMembers', value: true }];
+    expect(await run(GRAPH, { patch, unreadable: true })).toBeUndefined();
+    expect(calls).toEqual([]);
+  });
+
+  it('still refuses a type whose read should work when it does not', async () => {
+    await expect(run('AWS::SCN::Dataset', { unreadable: true })).rejects.toThrow('Cannot identify');
+    expect(calls).toEqual([]);
   });
 });
 

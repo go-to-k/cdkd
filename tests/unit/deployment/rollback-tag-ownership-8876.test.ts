@@ -244,6 +244,8 @@ it('covers every type whose tags a service step changes beside another property'
   expect(all.filter((type) => !covered.has(type))).toEqual([
     // It can update nothing but its tags, through the same step.
     'AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation',
+    // Beside its other property Cloud Control updates the tags too, or refuses both.
+    'AWS::Detective::Graph',
     // The same code as the workflow.
     'AWS::Omics::WorkflowVersion',
   ]);

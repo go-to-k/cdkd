@@ -71,6 +71,7 @@
     "@aws-sdk/client-connect": "^3.1189.0",
     "@aws-sdk/client-credentialbroker-control": "^3.1189.0",
     "@aws-sdk/client-customer-profiles": "^3.1189.0",
+    "@aws-sdk/client-detective": "^3.1189.0",
     "@aws-sdk/client-dlm": "^3.1189.0",
     "@aws-sdk/client-docdb": "^3.1189.0",
     "@aws-sdk/client-dynamodb": "^3.1189.0",

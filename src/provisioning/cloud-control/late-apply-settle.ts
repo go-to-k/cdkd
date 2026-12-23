@@ -24,6 +24,7 @@ import {
 } from './rollback-tag-ownership.js';
 import { failedUpdate, serviceHolds } from './service-api-update.js';
 import { SERVICE_UPDATES } from './service-api-update-types.js';
+import { withoutServiceAddedEntries } from '../cc-service-added-entries.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
@@ -253,7 +254,12 @@ export async function confirmLateApplyRevert(
   for (;;) {
     const live = withoutHeldBeforeLive(
       input.resourceType,
-      await input.read(),
+      withoutServiceAddedEntries(
+        input.resourceType,
+        await input.read(),
+        { previous: input.previous ?? {}, desired },
+        context
+      ),
       context,
       desired,
       input.previous

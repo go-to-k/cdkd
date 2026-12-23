@@ -32,8 +32,10 @@ interface ServiceTagType {
    */
   readonly refusal?: string;
   readonly open: (region: string, arn: string) => Promise<ServiceTagClient>;
-  /** For a type whose Cloud Control read answers `Tags: []` whatever AWS holds. */
+  /** For a type whose Cloud Control read answers `Tags: []` whatever AWS holds, or fails. */
   readonly list?: (arn: string) => Promise<unknown[]>;
+  /** Where the read fails on a healthy resource: what stands in for the model, over the record. */
+  readonly unreadModel?: (arn: string) => Model;
 }
 
 /** The control plane of this global service answers in us-west-2 only. */
@@ -133,6 +135,38 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
           tag: (tags) => client.send(new TagResourceCommand({ resourceArn, tags })),
           untag: (tagKeys) => client.send(new UntagResourceCommand({ resourceArn, tagKeys })),
         });
+      },
+    },
+  ],
+  [
+    'AWS::Detective::Graph',
+    {
+      noun: 'graph',
+      service: 'Detective',
+      evidence:
+        '`AWSOrganizationsNotInUseException` from the read handler, in an account outside an AWS Organization',
+      refusal: 'AWSOrganizationsNotInUseException',
+      unreadModel: (Arn) => ({ Arn }),
+      open: async (region, ResourceArn) => {
+        const { DetectiveClient, TagResourceCommand, UntagResourceCommand } =
+          await import('@aws-sdk/client-detective');
+        const client = new DetectiveClient({ ...ambientClientDefaults(), region });
+        return serviceTagClient(client, {
+          tag: (Tags) => client.send(new TagResourceCommand({ ResourceArn, Tags })),
+          untag: (TagKeys) => client.send(new UntagResourceCommand({ ResourceArn, TagKeys })),
+        });
+      },
+      list: async (ResourceArn) => {
+        const { DetectiveClient, ListTagsForResourceCommand } =
+          await import('@aws-sdk/client-detective');
+        const region = ResourceArn.split(':')[3]!;
+        const client = new DetectiveClient({ ...ambientClientDefaults(), region });
+        try {
+          const { Tags } = await client.send(new ListTagsForResourceCommand({ ResourceArn }));
+          return Object.entries(Tags ?? {}).map(([Key, Value]) => ({ Key, Value }));
+        } finally {
+          client.destroy();
+        }
       },
     },
   ],
@@ -277,7 +311,9 @@ export async function applyTypeTags(
   const fail = (message: string): never => {
     throw new ProvisioningError(message, resourceType, logicalId, physicalId);
   };
-  const before = await live.readRequired(`find the current ${type.noun} tags`, true);
+  const before = type.unreadModel
+    ? ((await live.read()) ?? { ...input.previous, ...type.unreadModel(physicalId) })
+    : await live.readRequired(`find the current ${type.noun} tags`, true);
   const region = canonicalizeRegion((await input.region())?.trim());
   if (!before || !region || !physicalId.startsWith('arn:')) {
     return fail(

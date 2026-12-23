@@ -1970,6 +1970,14 @@ record's proof for the value it copies, so the next deploy is refused; it
 warns on a failed op's revert and on an unproven one, only for a key the
 current record holds (#8184).
 
+**A list the service adds entries to keeps them (#9006).** Cloud Control
+applies a patch to the live list, so writing or removing it by the template
+alone also drops what the service added, where CloudFormation changes only
+declared entries. `CC_SERVICE_ADDED_ENTRIES`
+(`src/provisioning/cc-service-added-entries.ts`) names each such list, with
+the identity that makes a declared entry equal AWS's spelling of it; a wrong
+identity leaves a removed entry in place. Add a list only after measuring it.
+
 **A required write-only nested member is re-sent on every Cloud Control
 update (#8111, #8140).** Where the read model returns the member's object
 without it, a patch leaving the object out fails model validation, so the

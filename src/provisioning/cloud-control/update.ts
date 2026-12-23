@@ -26,6 +26,7 @@ import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { withGuardDutyDetectorReadBackOps } from '../guardduty-detector-patch.js';
+import { withServiceAddedEntriesKept } from '../cc-service-added-entries.js';
 import { withListenerRuleConditionOps } from '../elbv2-listener-rule-patch.js';
 import { withChangedElbv2Attributes } from '../elbv2-attributes-patch.js';
 import {
@@ -429,6 +430,13 @@ export async function applyUpdateInIdLogScope(
       context?.desiredFromAwsReadback === true ? { previous: cleanPreviousProperties } : undefined
     );
 
+    patch = await withServiceAddedEntriesKept(
+      resourceType,
+      patch,
+      sides,
+      (purpose, requireModel) => live.readRequired(purpose, requireModel),
+      context
+    );
     patch = withListenerRuleConditionOps(resourceType, patch, cleanProperties);
     patch = withCcReadModelAliasOps(resourceType, patch, cleanPreviousProperties, cleanProperties);
     if (context?.desiredFromAwsReadback === true) {

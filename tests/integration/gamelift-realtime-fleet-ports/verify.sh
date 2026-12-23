@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+
+cd "$(dirname "$0")"
+
+export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
+STACK="CdkdGameLiftFleetPortsExample"
+REGION="${AWS_REGION:-us-east-1}"
+STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+
+[ -n "${STATE_BUCKET:-}" ] || { echo "FAIL: STATE_BUCKET env var is required" >&2; exit 1; }
+[ -f "${LOCAL_DIST}" ] || { echo "FAIL: build dist first (vp run build)" >&2; exit 1; }
+[ -d node_modules ] || npm install
+
+STARTED=0
+FLEET=""
+cleanup() {
+  [ "${STARTED}" = 1 ] || return 0
+  echo "==> Cleanup"
+  set +eu
+  [ -n "${FLEET}" ] || FLEET="$(recorded_id Fleet 2>/dev/null)"
+  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >/dev/null 2>&1
+  case "${FLEET}" in
+    fleet-?*) aws gamelift delete-fleet --fleet-id "${FLEET}" --region "${REGION}" >/dev/null 2>&1 ;;
+    *) ;;
+  esac
+  if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
+    echo "WARN: ${STACK} still lists resources; re-run cdkd state destroy ${STACK} --region ${REGION} --yes" >&2
+  fi
+  set -eu
+}
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+deploy() { # usage: deploy <phase>
+  echo "==> Phase $1: deploy"
+  STARTED=1
+  CDKD_TEST_PHASE="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+}
+recorded_id() { # usage: recorded_id <logical id>
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -er --arg id "$1" '.resources[$id].physicalId'
+}
+
+ports() {
+  aws gamelift describe-fleet-port-settings --fleet-id "${FLEET}" --region "${REGION}" --output json |
+    jq -c '[.InboundPermissions[] | "\(.FromPort)-\(.ToPort)/\(.Protocol)"] | sort'
+}
+expect_ports() { # usage: expect_ports <json list of the declared ports> <phase>
+  local held wanted
+  wanted="$(jq -cn --argjson own "$1" --argjson service "${SERVICE_PORTS}" '$own + $service | sort')"
+  held="$(ports)"
+  [ "${held}" = "${wanted}" ] || { echo "FAIL: after phase $2 the fleet's ports are ${held}, expected ${wanted} (go-to-k/cdkd#9006)" >&2; exit 1; }
+  [ "$(recorded_id Fleet)" = "${FLEET}" ] || { echo "FAIL: phase $2 replaced the fleet" >&2; exit 1; }
+  echo "    OK: ports are ${held}"
+}
+
+deploy 1
+FLEET="$(recorded_id Fleet)"
+SERVICE_PORTS="$(ports | jq -c '. - ["33600-33610/UDP","33620-33625/UDP"]')"
+[ "$(jq length <<<"${SERVICE_PORTS}")" -gt 0 ] || { echo "FAIL: GameLift opened no port of its own; nothing to prove" >&2; exit 1; }
+echo "    GameLift's own ports: ${SERVICE_PORTS}"
+expect_ports '["33600-33610/UDP","33620-33625/UDP"]' 1
+# Load-bearing: writing or removing the declared list alone closes GameLift's own ports.
+deploy 2
+expect_ports '["33600-33610/UDP"]' 2
+deploy 3
+expect_ports '[]' 3
+deploy 4
+expect_ports '["33630-33635/UDP"]' 4
+
+echo "==> Destroy"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "fleet ${FLEET} still exists after destroy" aws gamelift describe-fleet-port-settings --fleet-id "${FLEET}" --region "${REGION}"
+assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+trap - EXIT INT TERM
+echo "[verify] PASS — a GameLift Realtime fleet keeps the ports GameLift opened when the declared list changes"
