@@ -281,23 +281,53 @@ describe('a table class change beside another table change (go-to-k/cdkd#9051)',
     expect(updates).toEqual([{ TableName: TABLE, TableClass: IA }]);
   });
 
-  it('a retry that finds the class already changed still waits for the indexes', async () => {
-    fakeDynamoDB(ON_DEMAND);
-    const provider = new DynamoDBTableProvider();
-    const next = { ...tableBase(ON_DEMAND), TableClass: IA };
-    // The class change of an attempt that failed right after it.
-    await mockSend({ constructor: { name: 'UpdateTableCommand' }, input: { TableClass: IA } });
-    await settle(
-      provider.update(
-        'T',
-        TABLE,
-        'AWS::DynamoDB::Table',
-        { ...next, DeletionProtectionEnabled: true },
-        next
-      )
-    );
-    expect(updates).toContainEqual({ TableName: TABLE, DeletionProtectionEnabled: true });
-  });
+  it.each(['ACTIVE', 'UPDATING'])(
+    'a retry over a table still changing (%s) waits, then compares with a fresh read',
+    async (tableStatus) => {
+      let polls = 0;
+      let sentAt: number | undefined;
+      mockSend.mockImplementation(
+        async (command: { constructor: { name: string }; input: Bag }) => {
+          if (command.constructor.name === 'UpdateTableCommand') {
+            sentAt ??= polls;
+            updates.push(command.input);
+            return {};
+          }
+          if (command.constructor.name !== 'DescribeTableCommand') return {};
+          // The earlier attempt's index capacity shows only once the change has settled.
+          const settled = ++polls > 3;
+          return {
+            Table: {
+              TableName: TABLE,
+              TableArn: ARN,
+              TableStatus: settled ? 'ACTIVE' : tableStatus,
+              BillingModeSummary: { BillingMode: 'PROVISIONED' },
+              ProvisionedThroughput: capacity(1),
+              ...(settled ? { TableClassSummary: { TableClass: IA } } : {}),
+              GlobalSecondaryIndexes: [
+                index({
+                  IndexStatus: settled ? 'ACTIVE' : 'UPDATING',
+                  ProvisionedThroughput: capacity(settled ? 5 : 1),
+                }),
+              ],
+            },
+          };
+        }
+      );
+      const previous = tableBase('PROVISIONED');
+      const next = {
+        ...previous,
+        TableClass: IA,
+        DeletionProtectionEnabled: true,
+        GlobalSecondaryIndexes: [index({ ProvisionedThroughput: capacity(5) })],
+      };
+      await settle(
+        new DynamoDBTableProvider().update('T', TABLE, 'AWS::DynamoDB::Table', next, previous)
+      );
+      expect(sentAt).toBeGreaterThan(3);
+      expect(updates).toEqual([{ TableName: TABLE, DeletionProtectionEnabled: true }]);
+    }
+  );
 
   describe('the waits themselves', () => {
     const table = (over: Bag = {}): Bag => ({
@@ -313,6 +343,10 @@ describe('a table class change beside another table change (go-to-k/cdkd#9051)',
       );
       await expect(
         settle(new DynamoDBTableProvider().waitForTableActiveAfterUpdate(TABLE))
+      ).rejects.toThrow('did not reach ACTIVE');
+      polls = 0;
+      await expect(
+        settle(new DynamoDBGlobalTableProvider().waitForTableActiveAfterUpdate(TABLE, 'T'))
       ).rejects.toThrow('did not reach ACTIVE');
     });
 

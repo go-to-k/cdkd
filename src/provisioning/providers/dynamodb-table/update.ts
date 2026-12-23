@@ -1,4 +1,4 @@
-import { DescribeTableCommand } from '@aws-sdk/client-dynamodb';
+import { DescribeTableCommand, type TableDescription } from '@aws-sdk/client-dynamodb';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import { requireConfigString } from '../../config-shape.js';
@@ -10,7 +10,11 @@ import { planVectorIndexUpdates, vectorIndexesShapeDetail } from '../../dynamodb
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import { hasUsableTableCapacity } from './capacity.js';
 import { localSecondaryIndexesKey } from './indexes.js';
-import { hasUsableDeclaredCapacity, maskLeafValue } from './table-helpers.js';
+import {
+  BILLING_FLIP_ACTIVE_WAIT_ATTEMPTS,
+  hasUsableDeclaredCapacity,
+  maskLeafValue,
+} from './table-helpers.js';
 import { refuseIndexCeilingsUnderProvisioned, refuseUnsendableUpdate } from './update-preflight.js';
 import { applyBillingModeUpdate, applyThroughputUpdates } from './update-billing.js';
 import {
@@ -67,11 +71,15 @@ export async function update(
       maskSecrets
     );
 
-    const response = await this.dynamoDBClient.send(
-      new DescribeTableCommand({ TableName: physicalId })
-    );
-
-    const table = response.Table;
+    const readTable = async (): Promise<TableDescription | undefined> =>
+      (await this.dynamoDBClient.send(new DescribeTableCommand({ TableName: physicalId }))).Table;
+    let table = await readTable();
+    // An earlier attempt can leave the table or an index mid-update: AWS refuses the next change,
+    // and the read may still show the old values.
+    if (table?.TableStatus === 'UPDATING' || hasUpdatingTableIndex(table)) {
+      await this.waitForTableActiveAfterUpdate(physicalId, BILLING_FLIP_ACTIVE_WAIT_ATTEMPTS);
+      table = await readTable();
+    }
 
     // LSIs cannot change in place: refuse before any mutating call unless the live table already
     // matches. State-borne callers only warn.
@@ -245,10 +253,6 @@ export async function update(
       billingOrThroughputChanged,
       effectiveBillingMode
     );
-    // A retry or an earlier deploy can leave an index mid-update, which refuses the next change.
-    if (table?.TableStatus === 'ACTIVE' && hasUpdatingTableIndex(table)) {
-      await this.waitForTableActiveAfterUpdate(physicalId);
-    }
     // Tag diff is the first mutating call: keep it after every refusal.
     if (table?.TableArn) {
       await this.applyTagDiff(
