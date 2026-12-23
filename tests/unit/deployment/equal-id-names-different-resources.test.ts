@@ -407,6 +407,7 @@ describe('an id two Glue connections share across the routes, at every reader (#
   it.each([
     ['an in-place update that only changed the route', row('sdk', 'orders', 'orders'), row('cc-api', 'orders', 'orders')],
     ['the same with a bar in the name', sdk, row('cc-api', '1|orders')],
+    ['a record whose name is not its id', row('sdk', 'orders'), cc],
     ['one route', cc, cc],
   ])('%s stays one resource', (_t, from, to) => {
     expect(isReplacementOp(op(from, to))).toBe(false);

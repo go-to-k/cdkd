@@ -203,3 +203,34 @@ describe('a Glue connection id is read by the route that made it (#9017)', () =>
     expect(lines.some((line) => line.includes('Underlying collision'))).toBe(!deletes);
   });
 });
+
+describe('rollback of a connection move whose two ids are spelled alike (#9017)', () => {
+  it('re-creates the old one and deletes the new one', async () => {
+    const resourceType = 'AWS::Glue::Connection';
+    const row = (provisionedBy: 'sdk' | 'cc-api', name: string) =>
+      res({
+        physicalId: '1|orders',
+        resourceType,
+        properties: { CatalogId: '1', ConnectionInput: { Name: name } },
+        provisionedBy,
+      });
+    const now = row('cc-api', 'orders');
+    const state: Record<string, ResourceState> = { Conn: now };
+    const create = vi.fn().mockResolvedValue({ physicalId: '1|orders', attributes: {} });
+    const del = vi.fn().mockResolvedValue(undefined);
+    const op: CompletedOperation = {
+      logicalId: 'Conn',
+      changeType: 'UPDATE',
+      resourceType,
+      physicalId: now.physicalId,
+      properties: now.properties,
+      provisionedBy: 'cc-api',
+      previousState: row('sdk', '1|orders'),
+    };
+    const result = await replayRollback([op], state, 'CdkdX', makeCtx({ create, delete: del }));
+    expect(result.failures).toBe(0);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(state['Conn']).toMatchObject({ provisionedBy: 'sdk', properties: op.previousState!.properties });
+  });
+});

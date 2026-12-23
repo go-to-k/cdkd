@@ -188,6 +188,30 @@ describe('a collision that names the old physical id', () => {
   );
 });
 
+describe('a create that returns the old resource', () => {
+  it('masks the old id whole, where a new secret is part of it', async () => {
+    const id = 'newsecret-test-value';
+    lateSecret = 'newsecret';
+    provider.create.mockResolvedValue({ physicalId: id, attributes: {} });
+    const failure = await deploy(
+      { ConnectionInput: { Name: '{{resolve:secretsmanager:n:SecretString:c}}' } },
+      id,
+      'certain',
+      'AWS::Glue::Connection',
+      { ConnectionInput: { Description: 'new' } },
+      false,
+      { from: 'sdk', to: 'sdk' }
+    ).then(
+      () => undefined,
+      (error: unknown) => error as Error
+    );
+    const shown = [String(failure?.message), String((failure?.cause as Error | undefined)?.message)].join('\n');
+    expect(shown).toContain('instead of a new one');
+    expect(shown).not.toContain('test-value');
+    expect(provider.delete).not.toHaveBeenCalled();
+  });
+});
+
 describe('--replace after a refused create', () => {
   const CONN = 'AWS::Glue::Connection';
   const desired = { CatalogId: '1', ConnectionInput: { Name: { Ref: 'Late' }, Description: 'new' } };
@@ -250,6 +274,12 @@ describe('--recreate-via-* on a Glue connection', () => {
   it('reads the catalog in a Cloud Control id: the same generated name is deleted first', async () => {
     provider.create.mockResolvedValue({ physicalId: 'R', attributes: {} });
     await move('cc-api', {}, '1|R', {});
+    expect(calls()).toEqual(['delete', 'create']);
+  });
+
+  it('the same for a declared name the id holds and the record does not', async () => {
+    provider.create.mockResolvedValue({ physicalId: 'orders', attributes: {} });
+    await move('cc-api', { Name: 'legacy' }, '1|orders', { Name: 'orders' });
     expect(calls()).toEqual(['delete', 'create']);
   });
 });
