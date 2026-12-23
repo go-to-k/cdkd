@@ -30,27 +30,37 @@ NAMESPACE="cdkd-integ-system-tables"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 PUBLISHED=""
+KEY_ID=""
 unset CDKD_TEST_PHASE
 
 [ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 
+# The namespace id with underscores: AWS names a namespace-scoped publication after it.
+own_namespace() { [[ "$1" =~ ^[0-9a-f]{8}(_[0-9a-f]{4}){3}_[0-9a-f]{12}_sys$ ]]; }
 # AWS keeps the published tables after the namespace is gone. PUBLISHED names this run's own.
 sweep_published() {
   ( set +eu
-    case "${PUBLISHED}" in
-      ?*_sys) ;;
-      *) echo "teardown sweep refused: no published namespace recorded" >&2; exit 0 ;;
-    esac
+    if ! own_namespace "${PUBLISHED}"; then
+      echo "teardown sweep refused: '${PUBLISHED}' is no namespace this run published" >&2; exit 1
+    fi
     bucket="$(aws s3tables list-table-buckets --region "${REGION}" \
-      --query "tableBuckets[?name=='aws-redshift'].arn" --output text)"
-    case "${bucket}" in arn:?*) ;; *) echo "teardown sweep refused: no aws-redshift table bucket" >&2; exit 0 ;; esac
+      --query "tableBuckets[?name=='aws-redshift'].arn" --output text)" || return 1
+    case "${bucket}" in arn:?*) ;; *) echo "teardown sweep refused: no aws-redshift table bucket" >&2; exit 1 ;; esac
     for table in $(aws s3tables list-tables --region "${REGION}" --table-bucket-arn "${bucket}" \
       --namespace "${PUBLISHED}" --query 'tables[].name' --output text); do
       aws s3tables delete-table --region "${REGION}" --table-bucket-arn "${bucket}" \
         --namespace "${PUBLISHED}" --name "${table}"
     done
     aws s3tables delete-namespace --region "${REGION}" --table-bucket-arn "${bucket}" --namespace "${PUBLISHED}" )
+}
+expect_swept() {
+  local bucket left
+  bucket="$(aws s3tables list-table-buckets --region "${REGION}" \
+    --query "tableBuckets[?name=='aws-redshift'].arn" --output text)" || return 1
+  left="$(aws s3tables list-namespaces --region "${REGION}" --table-bucket-arn "${bucket}" \
+    --prefix "${PUBLISHED}" --query 'namespaces[].namespace[0]' --output text)" || return 1
+  [ -z "${left}" ] || { echo "FAIL: published tables left in ${left}" >&2; return 1; }
 }
 cleanup() {
   echo "==> Cleanup"
@@ -93,7 +103,15 @@ expect_no_drift() { # usage: expect_no_drift <phase> <stack phase>
 echo "==> Phase 1: create a namespace that publishes a system table"
 deploy on
 PUBLISHED="$(live '.SystemTableIntegration.S3TableNamespace // ""')"
-case "${PUBLISHED}" in ?*_sys) ;; *) echo "FAIL: phase 1: published namespace '${PUBLISHED}'" >&2; exit 1 ;; esac
+EXPECTED="$(aws redshift-serverless get-namespace --namespace-name "${NAMESPACE}" --region "${REGION}" \
+  --query namespace.namespaceId --output text | tr '-' '_')_sys"
+if ! own_namespace "${PUBLISHED}" || [ "${PUBLISHED}" != "${EXPECTED}" ]; then
+  echo "FAIL: phase 1: published namespace '${PUBLISHED}', expected '${EXPECTED}'" >&2
+  PUBLISHED=""; exit 1
+fi
+KEY_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | \
+  jq -r '.resources[] | select(.resourceType == "AWS::KMS::Key") | .physicalId')"
+[ -n "${KEY_ID}" ] || { echo "FAIL: phase 1: no key in the state" >&2; exit 1; }
 expect_live "phase 1" "sys_query_history" "userlog"
 expect_no_drift "phase 1" on
 
@@ -122,6 +140,11 @@ assert_gone "namespace ${NAMESPACE} still exists after destroy" \
   aws redshift-serverless get-namespace --namespace-name "${NAMESPACE}" --region "${REGION}"
 assert_gone "state file of ${STACK} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+KEY_STATE="$(aws kms describe-key --key-id "${KEY_ID}" --region "${REGION}" --query KeyMetadata.KeyState --output text)"
+[ "${KEY_STATE}" = "PendingDeletion" ] || { echo "FAIL: key ${KEY_ID} is ${KEY_STATE} after destroy" >&2; exit 1; }
+sweep_published
+expect_swept
+PUBLISHED=""
 
 echo ""
 echo "[verify] PASS — a Redshift Serverless namespace publishes its system tables and stops when the property is removed"

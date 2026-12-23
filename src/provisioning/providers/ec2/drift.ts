@@ -1,6 +1,6 @@
 import type { RecordedProvenanceFields } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { Subnet } from '@aws-sdk/client-ec2';
-import { DescribeSubnetsCommand } from '@aws-sdk/client-ec2';
+import { DescribeSecurityGroupsCommand, DescribeSubnetsCommand } from '@aws-sdk/client-ec2';
 import { canonicalizeIpv6Cidr } from '../../../utils/ipv6-cidr.js';
 import { coerceCfnBoolean, coerceCfnInteger } from '../../config-shape.js';
 import type { ResourceNotFound, ReadCurrentStateContext } from '../../../types/resource.js';
@@ -66,6 +66,20 @@ export async function unsettledInTransition(
   resourceType: string,
   names: ReadonlySet<string>
 ): Promise<ReadonlySet<string>> {
+  if (resourceType === 'AWS::EC2::SecurityGroup' && names.has('MaxRules')) {
+    try {
+      const response = await this.ec2Client.send(
+        new DescribeSecurityGroupsCommand({ GroupIds: [physicalId] })
+      );
+      const group = response.SecurityGroups?.[0];
+      return !group || group.MaxRulesUpdate?.Status === 'modify-in-progress'
+        ? new Set(['MaxRules'])
+        : new Set();
+    } catch (error) {
+      rethrowIfThrottled(error);
+      return new Set(['MaxRules']);
+    }
+  }
   if (resourceType !== 'AWS::EC2::Subnet' || !names.has('Ipv6CidrBlock')) return new Set();
   try {
     const response = await this.ec2Client.send(

@@ -10187,6 +10187,7 @@
         "propagation-races-2",
         "rds-cluster-az-removal",
         "rds-dbinstance-backfill",
+        "redshift-serverless-system-tables",
         "rollback-invalid-refusal",
         "s3-directory-bucket",
         "s3-replication-and-filter",
@@ -10298,6 +10299,9 @@
           "l2"
         ],
         "rds-dbinstance-backfill": [
+          "l2"
+        ],
+        "redshift-serverless-system-tables": [
           "l2"
         ],
         "rollback-invalid-refusal": [

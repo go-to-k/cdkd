@@ -92,7 +92,7 @@ function fakeEc2(
       if (value !== undefined && value === live.max) throw new Error('already set');
       update = { Value: value, Status: 'modify-in-progress' };
       left = lag;
-      if (stale) staleReads = 1;
+      if (stale) staleReads = 2;
       return { MaxRulesUpdate: update };
     }
     const allowed = live.max ?? 60;
@@ -200,8 +200,38 @@ describe('SecurityGroup MaxRules', () => {
     [undefined, 80, 10, 100, 'after-rules'],
     [80, undefined, 10, 65, 'after-rules'],
     [undefined, 80, 65, 10, 'before-rules'],
+    // The default is a limit any quota covers.
+    [undefined, 60, 10, 90, 'after-rules'],
   ] as const)('against an unknown quota, %s to %s with %s after %s rules goes %s', (live, next, now, before, want) => {
     expect(maxRulesChangeOrder(live, next, group(now), group(before))).toBe(want);
+  });
+
+  it.each([
+    [{ CidrIp: '10.0.0.0/16' }, { CidrIpv6: '::/0' }, 'after-rules'],
+    [{ CidrIp: '10.0.0.0/16' }, { SourceSecurityGroupId: 'sg-1' }, 'before-rules'],
+  ] as const)('against an unknown quota, counts the families of %j and %j', (first, second, want) => {
+    const many = (rule: object) => Array.from({ length: 45 }, () => ({ IpProtocol: 'tcp', ...rule }));
+    for (const key of ['SecurityGroupIngress', 'SecurityGroupEgress']) {
+      const bag = { [key]: [...many(first), ...many(second)] };
+      expect(maxRulesChangeOrder(80, undefined, bag, group(65))).toBe(want);
+    }
+  });
+
+  it('settles an update a failed deploy left running, though the value is unchanged', async () => {
+    const live = fakeEc2({ count: 1, max: 5 }, { inProgress: { Value: 80, Status: 'modify-in-progress' } });
+    const names = new Set(['MaxRules']);
+    expect(await provider.unsettledInTransition(GROUP_ID, 'Sg', TYPE, names)).toEqual(names);
+    await provider.update('Sg', GROUP_ID, TYPE, group(1, 5), group(1, 5), {
+      unsettledProperties: names,
+    } as never);
+    expect(live.max).toBe(5);
+    expect(limitCalls()).toEqual([{ GroupId: GROUP_ID, MaxRules: 5 }]);
+    expect(await provider.unsettledInTransition(GROUP_ID, 'Sg', TYPE, names)).toEqual(new Set());
+    mockSend.mockRejectedValue(new Error('down'));
+    expect(await provider.unsettledInTransition(GROUP_ID, 'Sg', TYPE, names)).toEqual(names);
+    mockSend.mockClear();
+    expect(await provider.unsettledInTransition(GROUP_ID, 'Sg', TYPE, new Set(['Tags']))).toEqual(new Set());
+    expect(mockSend).not.toHaveBeenCalled();
   });
 
   it('orders by the live value when the recorded one is unreadable', async () => {
@@ -223,7 +253,7 @@ describe('SecurityGroup MaxRules', () => {
     expect(live.max).toBe(5);
   });
 
-  it('a failed raise and a failed rule change both revert to where they started', async () => {
+  it('a rule change that fails after the raise reverts to where it started', async () => {
     const live = fakeEc2({ count: 3, max: 5 });
     const marked: string[] = [];
     const context = { markUnsettled: (key: string) => void marked.push(key) };
@@ -244,23 +274,57 @@ describe('SecurityGroup MaxRules', () => {
     expect(isMarkedNonRetryable(error)).toBe(true);
   });
 
-  it('sends nothing past the resource deadline', async () => {
-    fakeEc2({ count: 1, max: 5 }, { lag: Infinity, inProgress: { Value: 9, Status: 'modify-in-progress' } });
-    provider.sleep = vi.fn(() => new Promise<void>((r) => setTimeout(r, 5)));
-    await expect(
-      withResourceDeadline(() => provider.update('Sg', GROUP_ID, TYPE, group(1, 7), group(1, 5)), {
-        logicalId: 'Sg',
-        resourceType: TYPE,
-        region: 'us-east-1',
-        elapsedMs: 0,
-        warnAfterMs: 20,
-        timeoutMs: 30,
-        onWarn: () => undefined,
-        onTimeout: () => new Error('deadline'),
-        operation: 'UPDATE',
-      } as never)
-    ).rejects.toThrow();
-    expect(limitCalls()).toEqual([]);
+  describe('past the resource deadline', () => {
+    const run = (settlesAt: 'never' | 'after-expiry') => {
+      let expired = false;
+      let reads = 0;
+      fakeEc2({ count: 1, max: 5 });
+      const respond = mockSend.getMockImplementation()!;
+      mockSend.mockImplementation(async (command: unknown) => {
+        if (!(command instanceof DescribeSecurityGroupsCommand)) return respond(command);
+        reads++;
+        if (settlesAt === 'never') {
+          return { SecurityGroups: [{ MaxRules: 5, MaxRulesUpdate: { Status: 'modify-in-progress' } }] };
+        }
+        while (!expired) await new Promise((r) => setTimeout(r, 1));
+        return { SecurityGroups: [{ MaxRules: 5 }] };
+      });
+      provider.sleep = vi.fn(() => new Promise<void>((r) => setTimeout(r, 2)));
+      const done = withResourceDeadline(
+        () => provider.update('Sg', GROUP_ID, TYPE, group(1, 7), group(1, 5)),
+        {
+          logicalId: 'Sg',
+          resourceType: TYPE,
+          region: 'us-east-1',
+          elapsedMs: 0,
+          warnAfterMs: 20,
+          timeoutMs: 30,
+          onWarn: () => undefined,
+          onTimeout: () => {
+            expired = true;
+            return new Error('deadline');
+          },
+          operation: 'UPDATE',
+        } as never
+      );
+      return { done, reads: () => reads };
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 40));
+
+    it('sends no change once an earlier update settles', async () => {
+      const { done } = run('after-expiry');
+      await expect(done).rejects.toThrow('deadline');
+      await settle();
+      expect(limitCalls()).toEqual([]);
+    });
+
+    it('stops reading', async () => {
+      const { done, reads } = run('never');
+      await expect(done).rejects.toThrow('deadline');
+      const before = reads();
+      await settle();
+      expect(reads() - before).toBeLessThanOrEqual(1);
+    });
   });
 
   it('stops waiting on Ctrl-C', async () => {
