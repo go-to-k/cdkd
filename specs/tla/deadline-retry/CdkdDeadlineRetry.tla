@@ -35,11 +35,19 @@
    below models both as "restored". RestoreKeepGoing = FALSE is that half
    stopped at the deadline, which strands the change.
 
+   go-to-k/cdkd#9055 adds a delete no resource row encloses: a replaced
+   resource's old copy (the post-success cleanup pass, or a copy an earlier
+   deploy kept), a failed create's leftover, a create only the token ledger
+   names. OwnScope = FALSE is main before #9055: the delete ran with no
+   deadline, so its loop, which stops on the enclosing deadline, never saw one
+   and sent on past `--resource-timeout`.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/retry.ts
      src/cli/commands/destroy-runner/delete-resource.ts
      src/deployment/superseded-resources.ts
      src/deployment/resource-deadline.ts
+     src/deployment/own-delete-deadline.ts
    Code map:
      Late      `deadlineAllowsRetryAfter(delay)` turns false: the next attempt
                could not start before the deadline.
@@ -60,20 +68,29 @@
      PairChange   the change (a detach, a disable), after its one
                `throwIfDeadlineExpired()`.
      PairRestore  its second half (or restore): a re-attach, a re-enable.
+     CopyLimit    `--resource-timeout` has passed since the unenclosed delete
+                  started; under OwnScope the deadline fires then.
+     CopyStep     one refused send of that delete's loop.
+     CopyEnd      the delete succeeds, or its loop spent its budget.
    Fix = FALSE is main before #8836. SharedFinal = FALSE is #8836's first
    cut: the loop stopped on the deadline while the compensation's answer read
    the budget alone. *)
 EXTENDS Naturals
 
-CONSTANTS Fix, SharedFinal, MaxRetries, SleepStops, KeepGoing, RestoreKeepGoing
+CONSTANTS Fix, SharedFinal, MaxRetries, SleepStops, KeepGoing, RestoreKeepGoing,
+          OwnScope
 
 VARIABLES phase, budget, late, timedOut, sendsAfterTimeout, finalAnswer, stripped,
-          poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair
+          poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair,
+          copy, copyBudget, copyPastLimit, copySendsPastLimit
 
 vars == <<phase, budget, late, timedOut, sendsAfterTimeout, finalAnswer, stripped,
-          poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair>>
+          poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair,
+          copy, copyBudget, copyPastLimit, copySendsPastLimit>>
 
-loopVars == <<poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair>>
+copyVars == <<copy, copyBudget, copyPastLimit, copySendsPastLimit>>
+
+loopVars == <<poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair, copyVars>>
 
 TypeOK ==
   /\ phase \in {"running", "failed", "done"}
@@ -89,6 +106,10 @@ TypeOK ==
   /\ cleanup \in {"running", "done", "abandoned"}
   /\ cleanupBudget \in 0..MaxRetries
   /\ pair \in {"idle", "skipped", "changed", "restored", "stranded"}
+  /\ copy \in {"deleting", "stopped", "ended"}
+  /\ copyBudget \in 0..MaxRetries
+  /\ copyPastLimit \in BOOLEAN
+  /\ copySendsPastLimit \in 0..MaxRetries
 
 Init ==
   /\ phase = "running"
@@ -108,6 +129,11 @@ Init ==
   /\ cleanupBudget = MaxRetries
   \* An operation about to make a change it undoes after.
   /\ pair = "idle"
+  \* The unenclosed delete sent its first call.
+  /\ copy = "deleting"
+  /\ copyBudget = MaxRetries
+  /\ copyPastLimit = FALSE
+  /\ copySendsPastLimit = 0
 
 \* What the loop itself decides on, asked at the decision.
 LoopStops == budget = 0 \/ (Fix /\ late)
@@ -190,13 +216,13 @@ PollStep ==
             /\ pollSendsAfterTimeout' =
                  IF timedOut THEN pollSendsAfterTimeout + 1 ELSE pollSendsAfterTimeout
             /\ poll' = "sleeping"
-  /\ UNCHANGED <<oldVars, cleanup, cleanupBudget, pair>>
+  /\ UNCHANGED <<oldVars, cleanup, cleanupBudget, pair, copyVars>>
 
 \* The poll saw its answer, or ran out of its own budget.
 PollEnd ==
   /\ poll = "sleeping"
   /\ poll' = "ended"
-  /\ UNCHANGED <<oldVars, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair>>
+  /\ UNCHANGED <<oldVars, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair, copyVars>>
 
 \* One wait and send of the cleanup. Its sleep is the same shared one: only
 \* `continueAfterDeadline` (KeepGoing) keeps it going past the deadline.
@@ -211,23 +237,51 @@ CleanupStep ==
               ELSE /\ cleanupBudget' = cleanupBudget - 1
                    \* Some attempt deletes the remnant.
                    /\ cleanup' \in {"running", "done"}
-  /\ UNCHANGED <<oldVars, poll, pollBudget, pollSendsAfterTimeout, pair>>
+  /\ UNCHANGED <<oldVars, poll, pollBudget, pollSendsAfterTimeout, pair, copyVars>>
 
 \* The change is checked once: past the deadline it is never made.
 PairChange ==
   /\ pair = "idle"
   /\ pair' = IF timedOut THEN "skipped" ELSE "changed"
-  /\ UNCHANGED <<oldVars, poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget>>
+  /\ UNCHANGED <<oldVars, poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, copyVars>>
 
 \* The second half (or restore) of a change made: under `runSwap`
 \* (RestoreKeepGoing) it is sent whenever it comes.
 PairRestore ==
   /\ pair = "changed"
   /\ pair' = IF timedOut /\ ~RestoreKeepGoing THEN "stranded" ELSE "restored"
-  /\ UNCHANGED <<oldVars, poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget>>
+  /\ UNCHANGED <<oldVars, poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, copyVars>>
+
+rowVars == <<oldVars, poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair>>
+
+CopyLimit ==
+  /\ copy = "deleting"
+  /\ ~copyPastLimit
+  /\ copyPastLimit' = TRUE
+  /\ UNCHANGED <<rowVars, copy, copyBudget, copySendsPastLimit>>
+
+\* The loop already stops on an enclosing deadline (Fix); OwnScope is whether
+\* there is one.
+CopyStep ==
+  /\ copy = "deleting"
+  /\ IF OwnScope /\ copyPastLimit
+       THEN /\ copy' = "stopped"
+            /\ UNCHANGED <<copyBudget, copySendsPastLimit>>
+       ELSE /\ copyBudget > 0
+            /\ copyBudget' = copyBudget - 1
+            /\ copySendsPastLimit' =
+                 IF copyPastLimit THEN copySendsPastLimit + 1 ELSE copySendsPastLimit
+            /\ copy' = "deleting"
+  /\ UNCHANGED <<rowVars, copyPastLimit>>
+
+CopyEnd ==
+  /\ copy = "deleting"
+  /\ copy' = "ended"
+  /\ UNCHANGED <<rowVars, copyBudget, copyPastLimit, copySendsPastLimit>>
 
 Next == Late \/ Fire \/ Fail \/ Succeed \/ Retry \/ GiveUp \/ PollStep \/ PollEnd \/ CleanupStep
           \/ PairChange \/ PairRestore
+          \/ CopyLimit \/ CopyStep \/ CopyEnd
 
 Spec == Init /\ [][Next]_vars
 
@@ -249,4 +303,7 @@ NoCleanupAbandoned == cleanup # "abandoned"
 
 \* A change made for the operation is never left without its restore.
 NoChangeStranded == pair # "stranded"
+
+\* go-to-k/cdkd#9055: `--resource-timeout` ends a delete no row encloses too.
+NoCopySendPastLimit == copySendsPastLimit = 0
 ==============================================================================

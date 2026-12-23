@@ -339,7 +339,7 @@ const UNSTOPPED_WITH_RETRY: Record<string, { count: number; reason: string }> = 
     reason: 'plan time, before any resource deadline',
   },
   'src/deployment/rollback-executor/replay-retry.ts': {
-    count: 6,
+    count: 5,
     reason: 'rollback, outside any resource deadline',
   },
   'src/provisioning/describe-type.ts': {

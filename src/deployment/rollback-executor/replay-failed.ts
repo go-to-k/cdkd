@@ -1,3 +1,4 @@
+import { deleteMinTimeoutMs, withOwnDeleteDeadline } from '../own-delete-deadline.js';
 import { createMayReturnTokenHolder } from './orphan-identity.js';
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
 import { getStackRecords } from '../stack-records-scope.js';
@@ -471,12 +472,37 @@ export async function replayFailedOperationsUnbound(
                 }
               )
             );
-          const failedCreateDelete = await deleteWithRollbackRetry(
-            provider,
-            deleteFailedCreate,
-            op.logicalId,
-            { logger, isInterrupted: options.isInterrupted, mask, removeProtection }
-          );
+          const sendFailedCreateDelete = (): ReturnType<typeof provider.delete> =>
+            deleteWithRollbackRetry(provider, deleteFailedCreate, op.logicalId, {
+              logger,
+              isInterrupted: options.isInterrupted,
+              mask,
+              removeProtection,
+            });
+          const failedCreateDelete = await (options.ownDeadline === true
+            ? withOwnDeleteDeadline(
+                {
+                  logicalId: op.logicalId,
+                  resourceType: op.resourceType,
+                  region: ctx.region,
+                  minTimeoutMs: deleteMinTimeoutMs({
+                    providerRegistry: ctx.providerRegistry,
+                    provider,
+                    resourceType: op.resourceType,
+                    provisionedBy: deleteProvisionedBy,
+                    context: {
+                      ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+                      ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
+                      ...(removeProtection && { removeProtection: true }),
+                      deletionPolicy: snapshotPolicy ? 'Snapshot' : 'Delete',
+                    },
+                  }),
+                  label: `Partially-created ${op.logicalId}`,
+                  warn: (message) => logger.warn(mask(message)),
+                },
+                sendFailedCreateDelete
+              )
+            : sendFailedCreateDelete());
           throwIfDeleteSkipped(
             failedCreateDelete,
             op.logicalId,

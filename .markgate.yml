@@ -384,6 +384,7 @@ gates:
       - "src/provisioning/providers/sns-topic/unsubscribe-before-delete.ts"
       - "src/provisioning/cloud-control/parent-slot.ts"
       - "src/deployment/optional-resource-deadline.ts"
+      - "src/deployment/own-delete-deadline.ts"
       - "src/provisioning/cloud-control/datasync-secret-move.ts"
       - "src/provisioning/cloud-control/handler-settle.ts"
       - "src/provisioning/cloud-control/delete-false-not-found.ts"

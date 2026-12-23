@@ -42,6 +42,10 @@ import {
   supersededResourcesOf,
   withoutSuperseded,
 } from '../../../deployment/superseded-resources.js';
+import {
+  deleteMinTimeoutMs,
+  withOwnDeleteDeadline,
+} from '../../../deployment/own-delete-deadline.js';
 import { untrackedOldCopyNote } from '../../../deployment/old-copy-mismatch.js';
 import { scheduleSupersededDeletes } from './superseded-schedule.js';
 import { supersededDestroyRemedy } from './protection-refusal-hint.js';
@@ -281,6 +285,7 @@ export async function destroyStackUnderLock({
         },
         {
           isInterrupted: () => lock.interrupted,
+          ownDeadline: true,
           noEchoValues,
           retiredNameGenerations: state.retiredNameGenerations,
         }
@@ -378,14 +383,33 @@ export async function destroyStackUnderLock({
               live: () => Object.entries(remainingResources),
               survivors: () => Object.entries(remainingResources),
             },
-            () =>
-              deleteSupersededEntry(entry, {
-                provider: destroyProviderRegistry.getProviderFor({
-                  resourceType,
-                  ...(entry.state.provisionedBy !== undefined && {
-                    provisionedBy: entry.state.provisionedBy,
-                  }),
-                }).provider,
+            () => {
+              const { provider } = destroyProviderRegistry.getProviderFor({
+                resourceType,
+                ...(entry.state.provisionedBy !== undefined && {
+                  provisionedBy: entry.state.provisionedBy,
+                }),
+              });
+              return deleteSupersededEntry(entry, {
+                provider,
+                withDeadline: (context, send) =>
+                  withOwnDeleteDeadline(
+                    {
+                      logicalId,
+                      resourceType,
+                      region: state.region ?? regionForState,
+                      minTimeoutMs: deleteMinTimeoutMs({
+                        providerRegistry: destroyProviderRegistry,
+                        provider,
+                        resourceType,
+                        provisionedBy: entry.state.provisionedBy,
+                        context,
+                      }),
+                      label: `${logicalId}'s superseded copy`,
+                      warn: (m) => logger.warn(m),
+                    },
+                    send
+                  ),
                 region: state.region ?? regionForState,
                 ...(ctx.removeProtection === true && { removeProtection: true }),
                 ...(ctx.stackDestroy === true && { stackDestroy: true }),
@@ -400,7 +424,8 @@ export async function destroyStackUnderLock({
                   clients: destroyAwsClients ?? ctx.baseAwsClients,
                   logger: maskedSnapshotLogger(logger, createUnionSecretMasker([bag])),
                 },
-              })
+              });
+            }
           );
         } catch (error) {
           outcome = { kind: 'failed', error };

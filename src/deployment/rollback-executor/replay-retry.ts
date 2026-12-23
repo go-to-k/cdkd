@@ -19,6 +19,7 @@ import {
   markLeafCertifiedBag,
   markSameGenerationBag,
 } from '../secret-redaction.js';
+import { deadlineAllowsRetryAfter } from '../resource-deadline.js';
 import { withRetry } from '../retry.js';
 import { isRetryableDeleteFailure } from '../retryable-errors.js';
 import { runDeleteAttempt } from '../../provisioning/providers/deletion-protection-compensation.js';
@@ -281,7 +282,11 @@ export async function createWithRollbackRetry(
   );
 }
 
-const ROLLBACK_DELETE_RETRY_SCHEDULE = { maxRetries: 3, initialDelayMs: 5_000 } as const;
+const ROLLBACK_DELETE_RETRY_SCHEDULE = {
+  maxRetries: 3,
+  initialDelayMs: 5_000,
+  maxDelayMs: 8_000,
+} as const;
 
 /** Must stay the predicate that protection-flip compensation uses to predict a delete retry. */
 function isRetryableRollbackDeleteError(classificationText: string, error: unknown): boolean {
@@ -308,14 +313,33 @@ export async function deleteWithRollbackRetry<T>(
     return removeProtection ? await runDeleteAttempt(true, attempt) : await attempt();
   }
   let attempts = 0;
+  // Asked once per attempt and kept: the compensation and the loop must act on the same answer.
+  let retryFitsDeadline = (): boolean => true;
   const run = removeProtection
-    ? () => runDeleteAttempt(attempts++ >= ROLLBACK_DELETE_RETRY_SCHEDULE.maxRetries, attempt)
+    ? () => {
+        const sent = attempts++;
+        let fits: boolean | undefined;
+        const answer = (): boolean =>
+          (fits ??= deadlineAllowsRetryAfter(
+            Math.min(
+              ROLLBACK_DELETE_RETRY_SCHEDULE.initialDelayMs * Math.pow(2, sent),
+              ROLLBACK_DELETE_RETRY_SCHEDULE.maxDelayMs
+            )
+          ));
+        retryFitsDeadline = answer;
+        return runDeleteAttempt(
+          () => sent >= ROLLBACK_DELETE_RETRY_SCHEDULE.maxRetries || !answer(),
+          attempt
+        );
+      }
     : attempt;
   const { isInterrupted } = scope;
   return await withRetry(run, safe(logicalId), {
     ...ROLLBACK_DELETE_RETRY_SCHEDULE,
     logger: createMaskedRetryLogger(scope.logger, scope.mask),
-    isRetryable: isRetryableRollbackDeleteError,
+    isRetryable: (text, error) =>
+      isRetryableRollbackDeleteError(text, error) && retryFitsDeadline(),
+    ...(!removeProtection && { stopAtResourceDeadline: true }),
     ...(!removeProtection &&
       isInterrupted && {
         isInterrupted,

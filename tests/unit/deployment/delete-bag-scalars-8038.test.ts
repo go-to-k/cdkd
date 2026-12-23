@@ -87,6 +87,7 @@ describe('a call site hands the provider the converted record (go-to-k/cdkd#8038
     }, {
       provider: { delete: del } as unknown as ResourceProvider,
       region: 'us-east-1', maskSecrets: (t: string) => t, secretCorpora: [],
+      withDeadline: <T>(_c: unknown, send: () => Promise<T>): Promise<T> => send(),
       stop: () => false, once: true,
     });
     expect(outcome).toMatchObject({ kind: 'failed', error: { code: 'UNMEASURED_PROTECTION' } });
@@ -113,6 +114,7 @@ describe('a call site hands the provider the converted record (go-to-k/cdkd#8038
       region: 'us-east-1',
       maskSecrets: (t: string) => t,
       secretCorpora: [],
+      withDeadline: <T>(_c: unknown, send: () => Promise<T>): Promise<T> => send(),
       stop: () => false,
       once: true,
     });

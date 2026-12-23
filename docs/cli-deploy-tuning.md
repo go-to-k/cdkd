@@ -89,6 +89,15 @@ to bump the budget for this resource type only, or --verbose to see the
 underlying provider activity.
 ```
 
+Some deletes run outside the resource's own create or update: the old copy of a
+replaced resource, deleted after the rest of the deploy succeeds, and what an
+earlier failed deploy left behind. Each of them gets its own time. When one of
+them passes the timeout, cdkd prints a warning with the same error, and keeps
+the resource recorded wherever it was (the state, the rollback journal or the
+create-token ledger). The deploy still succeeds, and the next `cdkd deploy` or
+`cdkd destroy` tries the delete again. A destroy counts it as a failed delete
+or keeps the state for it.
+
 After the timeout, cdkd's own retry of that operation sends no new attempt,
 and neither do `cdkd destroy`'s delete loop or any provider's own retry or
 wait loop (a status poll, an AWS waiter, a retry on a busy or propagating

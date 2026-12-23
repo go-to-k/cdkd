@@ -200,6 +200,8 @@ export async function deleteJournaledOrphans(
   ctx: RollbackExecutorContext,
   options: {
     isInterrupted?: () => boolean;
+    /** Give each delete its own per-resource deadline: no row of the run encloses it. */
+    ownDeadline?: boolean;
     pointAtDrop?: boolean;
     noEchoValues?: RecordedSecretValues | undefined;
     retiredNameGenerations?: Record<string, number> | undefined;
@@ -256,6 +258,7 @@ export async function deleteJournaledOrphans(
               emitEnvelope: false,
               inlinePolicyWriters,
               forDestroy: true,
+              ...(options.ownDeadline === true && { ownDeadline: true }),
               ...(options.isInterrupted && { isInterrupted: options.isInterrupted }),
             })
         )
@@ -423,6 +426,7 @@ export async function settleJournaledOrphansOnSuccess(args: {
         { ...ctx, writtenThisRun, foreignHolder: args.foreignHolder, orphanDeleteProven: proven },
         {
           pointAtDrop: false,
+          ownDeadline: true,
           ...(args.isInterrupted && { isInterrupted: args.isInterrupted }),
           retiredNameGenerations: args.retiredNameGenerations,
         }

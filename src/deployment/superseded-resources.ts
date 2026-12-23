@@ -1,3 +1,4 @@
+import type { DeleteContext } from '../provisioning/region-check.js';
 import { owedDeleteContext } from '../state/unsettled-properties.js';
 import { computeRetainedReferenceEdges } from '../analyzer/implicit-delete-deps.js';
 import {
@@ -371,6 +372,8 @@ export async function deleteSupersededEntry(
       clients: PreDeleteSnapshotClients;
       logger: { info(message: string): void; debug(message: string): void };
     };
+    /** Runs the delete, all its re-sends included, under its per-resource deadline. */
+    withDeadline: <T>(context: DeleteContext, send: () => Promise<T>) => Promise<T>;
     /** Must be the provider of the entry's type: a routed Cloud Control provider reads no holder. */
     holderProvider?: () => Pick<ResourceProvider, 'replacedSurvivorIdentity'>;
     warn?: (message: string) => void;
@@ -472,6 +475,17 @@ export async function deleteSupersededEntry(
       input.secretCorpora,
       record
     );
+    const deletionContext: DeleteContext = {
+      // On pre-delete-snapshot types the identifier only marks an owed snapshot; Cloud Control
+      // delete refuses it.
+      ...(entry.finalSnapshotIdentifier !== undefined &&
+        !PRE_DELETE_SNAPSHOT_TYPES.has(record.resourceType) && {
+          finalSnapshotIdentifier: entry.finalSnapshotIdentifier,
+        }),
+      deletionPolicy: replacementDeletePolicy(entry.updateReplacePolicy),
+      ...(entry.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
+      ...(input.removeProtection === true && { removeProtection: true }),
+    };
     const send = (): Promise<void | ResourceDeleteResult> =>
       input.provider.delete(
         entry.logicalId,
@@ -481,15 +495,7 @@ export async function deleteSupersededEntry(
         {
           expectedRegion: input.region,
           ...(entry.forceDataDelete === true && { forceDataDelete: true }),
-          // On pre-delete-snapshot types the identifier only marks an owed snapshot; Cloud Control
-          // delete refuses it.
-          ...(entry.finalSnapshotIdentifier !== undefined &&
-            !PRE_DELETE_SNAPSHOT_TYPES.has(record.resourceType) && {
-              finalSnapshotIdentifier: entry.finalSnapshotIdentifier,
-            }),
-          deletionPolicy: replacementDeletePolicy(entry.updateReplacePolicy),
-          ...(entry.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
-          ...(input.removeProtection === true && { removeProtection: true }),
+          ...deletionContext,
           ...(input.stackDestroy === true && { stackDestroy: true }),
           supersededCopy: true,
           recordedAttributes: record.attributes,
@@ -507,7 +513,9 @@ export async function deleteSupersededEntry(
     // With removeProtection every attempt is final: a failure wrongly expected to be re-sent would
     // end the delete with the protection left off.
     const attempt = input.removeProtection === true ? () => runDeleteAttempt(true, send) : send;
-    result = input.once === true ? await attempt() : await retryWhileInUse(attempt, input.stop);
+    result = await input.withDeadline(deletionContext, () =>
+      input.once === true ? attempt() : retryWhileInUse(attempt, input.stop)
+    );
   } catch (error) {
     const cause = oldCopyGoneCause(error, record.resourceType);
     return cause === undefined ? failed(error) : { kind: 'notOurs', cause };

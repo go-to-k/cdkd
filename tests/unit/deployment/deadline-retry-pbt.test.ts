@@ -18,6 +18,10 @@
  *     half was accepted, its second half or its recovery completes, with a
  *     failing second half and with Ctrl-C.
  *
+ *   NoCopySendPastLimit (go-to-k/cdkd#9055) -> the in-use loop of a delete no
+ *     resource row encloses, run as its callers run it, sends nothing once
+ *     `--resource-timeout` has passed.
+ *
  * Random attempt durations, outcomes and deadline; fake timers drive the clock.
  * Replay a failure with the `{ seed, path, endOnFailure: true }` fast-check
  * prints, pasted into the `fc.assert` parameters below.
@@ -35,6 +39,12 @@ import {
   interruptWatchTestSeam,
 } from '../../../src/provisioning/interrupt-watch.js';
 import { withRetry } from '../../../src/deployment/retry.js';
+import { withOwnDeleteDeadline } from '../../../src/deployment/own-delete-deadline.js';
+import { retryWhileInUse } from '../../../src/deployment/superseded-resources.js';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
 
 const MAX_RETRIES = 3;
 
@@ -238,5 +248,58 @@ describe('provider loops under --resource-timeout (property, #8837)', () => {
         { numRuns: 150, seed: 8837 }
       );
     });
+  });
+});
+
+describe('a delete no row encloses under --resource-timeout (property, #9055)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    clearResolvedResourceTimeouts();
+  });
+
+  it('sends nothing past the limit, and spends its budget inside it', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.integer({ min: 1, max: 60_000 }), { minLength: 6, maxLength: 6 }),
+        fc.integer({ min: 1_000, max: 500_000 }),
+        async (durations, timeoutMs) => {
+          setResolvedResourceTimeouts({ globalMs: timeoutMs }, { globalMs: timeoutMs / 2 });
+          const t0 = Date.now();
+          const starts: number[] = [];
+          const done = withOwnDeleteDeadline(
+            {
+              logicalId: 'Sg',
+              resourceType: 'AWS::EC2::SecurityGroup',
+              region: 'us-east-1',
+              minTimeoutMs: 0,
+              label: 'Old Sg',
+              warn: () => undefined,
+            },
+            () =>
+              retryWhileInUse(
+                async () => {
+                  const ms = durations[starts.length]!;
+                  starts.push(Date.now() - t0);
+                  await delay(ms);
+                  throw dependencyViolation();
+                },
+                () => false
+              )
+          );
+          const settled = Promise.allSettled([done]);
+          await vi.advanceTimersByTimeAsync(1_000_000);
+          const [outcome] = await settled;
+          for (const start of starts) expect(start).toBeLessThan(timeoutMs);
+          expect(outcome!.status).toBe('rejected');
+          if (!String((outcome as PromiseRejectedResult).reason).includes('timed out after')) {
+            expect(starts.length).toBe(6);
+          }
+        }
+      ),
+      { numRuns: 100, seed: 9055 }
+    );
   });
 });
