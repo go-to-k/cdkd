@@ -645,7 +645,8 @@ describe.each(DOMAINS)('a possible encryption switch-off of an exported %s (#896
     expect(run.calls).toEqual(['update P', 'update P']);
   });
 
-  // Judged later, the refusal would come after the domain is already deleted.
+  // Judged later, the refusal would come after a new domain was created, and with `--replace` on a
+  // named domain possibly after the old one was deleted.
   it('refuses at the plan for an exported resource that is named after the domain', async () => {
     const base = domain(type, 'false');
     const run = await deploy({
