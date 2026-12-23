@@ -104,7 +104,11 @@ describe('heldBeforeNames (go-to-k/cdkd#8921)', () => {
 });
 
 describe('prepareClassicElbUpdate records what the load balancer held (go-to-k/cdkd#8921)', () => {
-  const run = async (replaying: boolean, desired: Record<string, unknown> = DESIRED) => {
+  const run = async (
+    replaying: boolean,
+    desired: Record<string, unknown> = DESIRED,
+    read: () => Promise<unknown> = async () => READ_MODEL
+  ) => {
     const markAttempted = vi.fn();
     const client: ClassicElbPolicyClient = {
       describe: vi.fn(async () => LIVE),
@@ -126,7 +130,7 @@ describe('prepareClassicElbUpdate records what the load balancer held (go-to-k/c
         markAttempted,
         log: log(),
         patch: [{ op: 'replace', path: '/Listeners', value: DESIRED.Listeners }],
-        live: { readRequired: async () => READ_MODEL, invalidate: () => undefined } as never,
+        live: { readRequired: read, invalidate: () => undefined } as never,
       },
       async () => client
     );
@@ -145,6 +149,10 @@ describe('prepareClassicElbUpdate records what the load balancer held (go-to-k/c
     // Also what a retry of the same update reads back after its first attempt created the policy.
     const marked = await run(false, { ...DESIRED, Policies: [ST, OOB] });
     expect(marked).toHaveBeenCalledWith(CLASSIC_ELB_HELD_BEFORE_PATH, []);
+  });
+
+  it('an unread load balancer marks nothing, so the earlier marks stand', async () => {
+    expect(await run(false, DESIRED, async () => undefined)).not.toHaveBeenCalled();
   });
 
   it('a revert marks nothing', async () => {
@@ -172,6 +180,26 @@ describe('the record keeps the mark only under an unsettled Policies', () => {
     recordUnsettledMarks(engine as never, resources);
     expect(unsettledItemsOf(resources['Lb']).has(CLASSIC_ELB_HELD_BEFORE_PATH)).toBe(false);
     expect(resources['Lb']!.unsettledProperties).toEqual(['Policies']);
+  });
+
+  it('a failure after an earlier one only narrows its marks', () => {
+    const mark = (record: ResourceState, names: string[]) => {
+      const engine = {
+        noEchoRun: { noEchoMacSent: new Map() },
+        unsettledMarks: new Map([['Lb', new Set(['Policies'])]]),
+        unsettledItemMarks: new Map([['Lb', new Map([[CLASSIC_ELB_HELD_BEFORE_PATH, new Set(names)]])]]),
+      };
+      const resources: Record<string, ResourceState> = { Lb: record };
+      recordUnsettledMarks(engine as never, resources);
+      return unsettledItemsOf(resources['Lb']).get(CLASSIC_ELB_HELD_BEFORE_PATH);
+    };
+    // From a settled record, the read is the evidence.
+    expect(mark(base, ['oob-pp', 'st9'])).toEqual(new Set(['oob-pp', 'st9']));
+    // After an earlier failure, a name the earlier read lacked may be that failure's own policy.
+    const earlier = withUnsettledItems({ ...base, unsettledProperties: ['Policies'] }, items);
+    expect(mark(earlier, ['oob-pp', 'st9'])).toEqual(new Set(['oob-pp']));
+    const noEvidence = { ...base, unsettledProperties: ['Policies'] } as ResourceState;
+    expect(mark(noEvidence, ['st9'])).toBeUndefined();
   });
 
   it('a rollback takes the held-before names from the newest record alone', () => {

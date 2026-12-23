@@ -1,5 +1,8 @@
 import { type DeployEngine } from '../../deploy-engine.js';
-import { CLASSIC_ELB_HELD_BEFORE_PATHS } from '../../../provisioning/cloud-control/elb-classic-held-before.js';
+import {
+  CLASSIC_ELB_HELD_BEFORE_PATHS,
+  heldBeforeAfterFailure,
+} from '../../../provisioning/cloud-control/elb-classic-held-before.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { type ResourceState } from '../../../types/state.js';
 import { extractTemplateAttributes } from '../record-shape.js';
@@ -43,8 +46,11 @@ export function recordUnsettledMarks(
   for (const [logicalId, marks] of engine.unsettledMarks) {
     if (only !== undefined && logicalId !== only) continue;
     if (marks.size === 0 || !Object.hasOwn(newResources, logicalId)) continue;
+    const items = heldBeforeAfterFailure(
+      newResources[logicalId]!,
+      engine.unsettledItemMarks.get(logicalId)
+    );
     newResources[logicalId] = withUnsettledProperties(newResources[logicalId]!, marks);
-    const items = engine.unsettledItemMarks.get(logicalId);
     // The latest pre-write read replaces an earlier one: a policy the template took over since is cdkd's.
     for (const path of CLASSIC_ELB_HELD_BEFORE_PATHS) {
       if (items?.has(path) === true)

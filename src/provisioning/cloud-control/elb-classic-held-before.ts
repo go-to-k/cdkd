@@ -1,4 +1,9 @@
-import { HELD_BEFORE_SUFFIX, isUsableAttemptedName } from '../../state/unsettled-properties.js';
+import {
+  HELD_BEFORE_SUFFIX,
+  isUsableAttemptedName,
+  unsettledItemsOf,
+  unsettledPropertiesOf,
+} from '../../state/unsettled-properties.js';
 
 export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
 
@@ -50,7 +55,7 @@ export function namedPolicyNames(bags: readonly Bag[]): Set<string> {
 
 /**
  * The policies a pre-write read of the load balancer holds that no `owners` bag names and no live
- * listener attaches: an attached one is left to the plan's ownership (go-to-k/cdkd#8970).
+ * listener attaches: an attached one is left to the plan's ownership.
  */
 export function heldBeforeNames(model: Bag | undefined, owners: readonly Bag[]): string[] {
   const defined = namedPolicyNames([...owners, { Listeners: model?.['Listeners'] }]);
@@ -106,6 +111,27 @@ export function withoutKeptHeldBefore(
     [...items].map(([path, set]) => [path, new Set([...set].filter((n) => !named.has(n)))])
   );
   return withoutHeldBefore(resourceType, live, keys, kept);
+}
+
+/**
+ * A failed update's held-before marks, given the record it failed from. A read after an earlier
+ * failure cannot tell that failure's policies from out-of-band ones, so it only narrows the old marks.
+ */
+export function heldBeforeAfterFailure(
+  record: unknown,
+  marks: ReadonlyMap<string, ReadonlySet<string>> | undefined
+): ReadonlyMap<string, ReadonlySet<string>> | undefined {
+  if (marks === undefined) return marks;
+  const unsettled = unsettledPropertiesOf(record);
+  if (!POLICY_LIST_KEYS.some((key) => unsettled.has(key))) return marks;
+  const before = unsettledItemsOf(record);
+  return new Map(
+    [...marks].map(([path, names]) =>
+      isHeldBeforePath(path)
+        ? [path, new Set([...names].filter((n) => before.get(path)?.has(n) === true))]
+        : [path, names]
+    )
+  );
 }
 
 export function isHeldBeforePath(path: string): boolean {
