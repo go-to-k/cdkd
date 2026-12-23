@@ -2506,6 +2506,11 @@
       "scenarios": []
     },
     {
+      "name": "lakeformation-data-lake-settings",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "lakeformation-role-switch",
       "annotated": false,
       "scenarios": []
@@ -5481,6 +5486,7 @@
     "kinesisvideo-empty-tags-update",
     "kms-pending-deletion",
     "kvs-import-source-replace",
+    "lakeformation-data-lake-settings",
     "lakeformation-role-switch",
     "lambda-accelerator-config",
     "lambda-alias-provisioned-concurrency",

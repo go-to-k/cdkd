@@ -1,0 +1,567 @@
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+const mockSend = vi.hoisted(() => vi.fn());
+const mockWarn = vi.hoisted(() => vi.fn());
+
+vi.mock('@aws-sdk/client-lakeformation', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  LakeFormationClient: class {
+    send = mockSend;
+    config = { region: async () => 'us-east-1' };
+  },
+}));
+vi.mock('../../../src/utils/aws-clients.js', () => ({ getAwsClients: () => undefined }));
+vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
+  getAccountInfo: async () => ({ accountId: '123456789012', region: 'us-east-1' }),
+}));
+vi.mock('../../../src/utils/logger.js', async (original) => {
+  const logger = { debug: () => {}, info: () => {}, warn: mockWarn, error: () => {} };
+  return {
+    ...(await original<Record<string, unknown>>()),
+    getLogger: () => ({ ...logger, child: () => logger }),
+  };
+});
+
+import { LakeFormationDataLakeSettingsProvider } from '../../../src/provisioning/providers/lakeformation-data-lake-settings-provider.js';
+import { ADDED_SETTINGS_KEY } from '../../../src/provisioning/providers/lakeformation-data-lake-settings/settings-merge.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import {
+  isMarkedNonRetryable,
+  isRetryableTransientError,
+  retryClassificationText,
+} from '../../../src/deployment/retryable-errors.js';
+import {
+  deployStackRecordsView,
+  destroyStackRecordsView,
+  withStackRecords,
+} from '../../../src/deployment/stack-records-scope.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const TYPE = 'AWS::LakeFormation::DataLakeSettings';
+const ACCOUNT = '123456789012';
+const role = (name: string) => `arn:aws:iam::${ACCOUNT}:role/${name}`;
+const who = (...names: string[]) =>
+  names.map((name) => ({ DataLakePrincipalIdentifier: role(name) }));
+const IAP = [
+  {
+    Principal: { DataLakePrincipalIdentifier: 'IAM_ALLOWED_PRINCIPALS' },
+    Permissions: ['ALL'],
+  },
+];
+
+type Settings = Record<string, unknown>;
+let live: Settings;
+/** Roles IAM does not have: a put that names one is refused, as AWS refuses it (#8998). */
+let missing: Set<string>;
+/** Runs right after a put lands: another writer. */
+let afterPut: (() => void) | undefined;
+let putErrors: Array<Error | undefined>;
+let puts: Settings[];
+
+const awsError = (name: string, message: string, status = 400) =>
+  Object.assign(new Error(message), {
+    name,
+    $fault: status < 500 ? 'client' : 'server',
+    $metadata: { httpStatusCode: status },
+  });
+const conflict = () =>
+  awsError('ConcurrentModificationException', 'Please retry in a short while');
+const names = (key: string) =>
+  ((live[key] ?? []) as Array<{ DataLakePrincipalIdentifier: string }>).map((entry) =>
+    entry.DataLakePrincipalIdentifier.split('/').pop()
+  );
+const admins = () => names('DataLakeAdmins');
+
+beforeEach(() => {
+  live = {
+    DataLakeAdmins: who('human'),
+    ReadOnlyAdmins: [],
+    CreateDatabaseDefaultPermissions: IAP,
+    CreateTableDefaultPermissions: IAP,
+    Parameters: { CROSS_ACCOUNT_VERSION: '4', SET_CONTEXT: 'TRUE' },
+    TrustedResourceOwners: [],
+    AllowExternalDataFiltering: false,
+    ExternalDataFilteringAllowList: [],
+    AuthorizedSessionTagValueList: [],
+    AFieldNewerThanCdkd: 'keep me',
+  };
+  missing = new Set();
+  afterPut = undefined;
+  putErrors = [];
+  puts = [];
+  mockWarn.mockReset();
+  mockSend.mockReset();
+  mockSend.mockImplementation(async (command: { constructor: { name: string }; input: Settings }) => {
+    expect(command.input['CatalogId']).toBe(ACCOUNT);
+    if (command.constructor.name === 'GetDataLakeSettingsCommand') {
+      return { DataLakeSettings: structuredClone(live) };
+    }
+    const error = putErrors.shift();
+    if (error !== undefined) throw error;
+    const next = structuredClone(command.input['DataLakeSettings']) as Settings;
+    const dead = JSON.stringify(next).match(/arn:aws:iam::\d+:role\/[\w-]+/g) ?? [];
+    for (const arn of dead) {
+      if (missing.has(arn)) throw awsError('InvalidInputException', `Invalid principal, arn: ${arn}`);
+    }
+    if (
+      next['AllowExternalDataFiltering'] === true &&
+      (next['ExternalDataFilteringAllowList'] as unknown[]).length === 0
+    ) {
+      throw awsError('InvalidInputException', 'Empty list is not allowed');
+    }
+    puts.push(next);
+    live = next;
+    afterPut?.();
+    return {};
+  });
+});
+
+function provider(): LakeFormationDataLakeSettingsProvider {
+  const made = new LakeFormationDataLakeSettingsProvider();
+  made.writeLoop.sleep = async () => {};
+  return made;
+}
+const warned = () => mockWarn.mock.calls.map((call) => String(call[0])).join('\n');
+const recordOf = (
+  properties: Settings,
+  made: { physicalId: string; attributes?: Settings | undefined }
+): ResourceState =>
+  ({
+    resourceType: TYPE,
+    physicalId: made.physicalId,
+    properties,
+    attributes: made.attributes ?? {},
+    dependencies: [],
+  }) as ResourceState;
+async function created(properties: Settings, id = 'S'): Promise<ResourceState> {
+  return recordOf(properties, await provider().create(id, TYPE, properties));
+}
+async function updated(
+  record: ResourceState,
+  properties: Settings,
+  context: Settings = {}
+): Promise<ResourceState> {
+  const result = await provider().update('S', record.physicalId, TYPE, properties, record.properties, {
+    recordedAttributes: record.attributes,
+    ...context,
+  } as never);
+  return recordOf(properties, result);
+}
+const destroyed = (record: ResourceState, id = 'S') =>
+  provider().delete(id, record.physicalId, TYPE, record.properties, {
+    recordedAttributes: record.attributes,
+  } as never);
+const ownership = (record: ResourceState) =>
+  JSON.parse(String(record.attributes![ADDED_SETTINGS_KEY])) as {
+    all: Record<string, string[]>;
+    last: Record<string, string[]>;
+  };
+
+describe('create', () => {
+  it('adds the declared entries and sends every other setting back as read', async () => {
+    const before = structuredClone(live);
+    const record = await created({ Admins: who('a') });
+    expect(live).toEqual({ ...before, DataLakeAdmins: who('human', 'a') });
+    expect(record.physicalId).toMatch(/^123456789012\|[0-9a-f-]{36}$/);
+    expect(record.attributes).toMatchObject({ CatalogId: ACCOUNT, UniqueId: record.physicalId.split('|')[1] });
+    expect(ownership(record)).toEqual({ all: { Admins: [role('a')] }, last: { Admins: [role('a')] } });
+    expect(mockWarn).not.toHaveBeenCalled();
+  });
+
+  it('writes every property', async () => {
+    const properties = {
+      MutationType: 'APPEND',
+      Admins: who('a'),
+      ReadOnlyAdmins: who('r'),
+      ExternalDataFilteringAllowList: [{ DataLakePrincipalIdentifier: '444455556666' }],
+      AuthorizedSessionTagValueList: ['tag'],
+      TrustedResourceOwners: ['444455556666'],
+      CreateDatabaseDefaultPermissions: [],
+      Parameters: { SET_CONTEXT: 'FALSE' },
+      AllowExternalDataFiltering: 'true',
+      AllowFullTableExternalDataAccess: true,
+    };
+    const record = await created(properties);
+    expect(record.physicalId).toBe(`${ACCOUNT}|main`);
+    expect(live).toMatchObject({
+      ReadOnlyAdmins: who('r'),
+      ExternalDataFilteringAllowList: [{ DataLakePrincipalIdentifier: '444455556666' }],
+      AuthorizedSessionTagValueList: ['tag'],
+      TrustedResourceOwners: ['444455556666'],
+      CreateDatabaseDefaultPermissions: IAP,
+      Parameters: { CROSS_ACCOUNT_VERSION: '4', SET_CONTEXT: 'FALSE' },
+      AllowExternalDataFiltering: true,
+      AllowFullTableExternalDataAccess: true,
+    });
+    expect(ownership(record).all['Booleans']).toEqual([
+      'AllowExternalDataFiltering',
+      'AllowFullTableExternalDataAccess',
+    ]);
+    expect(warned()).toContain('an empty CreateDatabaseDefaultPermissions changes nothing');
+  });
+
+  it('does not claim an entry that was already there, and says so', async () => {
+    const record = await created({ Admins: who('human', 'a') });
+    expect(ownership(record).all).toEqual({ Admins: [role('a')] });
+    expect(warned()).toContain(`Admins: ${role('human')}`);
+  });
+
+  it.each([
+    ['REPLACE', { MutationType: 'REPLACE' }, /through Cloud Control only/],
+    ['an unknown mode', { MutationType: 'MERGE' }, /must be APPEND or REPLACE/],
+    ['a list that is not one', { Admins: 'x' }, /Admins does not have the shape/],
+    ['an entry with no principal', { Admins: [{}] }, /Admins does not have the shape/],
+    ['a boolean that is not one', { AllowExternalDataFiltering: 'maybe' }, /AllowExternalDataFiltering/],
+  ])('refuses %s before any call', async (_name, properties, says) => {
+    await expect(provider().create('S', TYPE, properties)).rejects.toThrow(says);
+    expect(() => provider().refuseCreate('S', TYPE, properties)).toThrow(says);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('retries a role IAM has just created, and names a foreign role IAM no longer has', async () => {
+    missing.add(role('a'));
+    const fresh = await provider().create('S', TYPE, { Admins: who('a') }).catch((e: Error) => e);
+    expect(isRetryableTransientError(fresh, retryClassificationText(fresh))).toBe(true);
+    expect((fresh as Error).message).toContain(`The template names ${role('a')}, which IAM does not have`);
+
+    missing = new Set([role('human')]);
+    const stale = await provider().create('S', TYPE, { Admins: who('a') }).catch((e: Error) => e);
+    expect((stale as Error).message).toContain(`name ${role('human')}, which no longer exists`);
+    expect(isMarkedNonRetryable(stale)).toBe(true);
+    expect(puts).toEqual([]);
+  });
+
+  it('leaves an entry built from a secret out of the record', async () => {
+    const result = await provider().create('S', TYPE, { Admins: who('hidden', 'a') }, {
+      maskSecrets: (text: string) => text.replaceAll('hidden', '***'),
+    } as never);
+    expect(JSON.stringify(result)).not.toContain('hidden');
+    expect(ownership(recordOf({}, result)).all).toEqual({ Admins: [role('a')] });
+  });
+});
+
+describe('concurrent writers', () => {
+  it('writes again when another writer dropped the entry after the put', async () => {
+    afterPut = () => {
+      live = { ...live, DataLakeAdmins: who('human', 'other') };
+      afterPut = undefined;
+    };
+    const record = await created({ Admins: who('a') });
+    expect(admins()).toEqual(['human', 'other', 'a']);
+    expect(ownership(record).all).toEqual({ Admins: [role('a')] });
+  });
+
+  it('merges into a fresh read after ConcurrentModificationException', async () => {
+    putErrors = [conflict(), conflict()];
+    await created({ Admins: who('a') });
+    expect(admins()).toEqual(['human', 'a']);
+  });
+
+  it('fails, and records nothing, when the entry never stays', async () => {
+    afterPut = () => {
+      live = { ...live, DataLakeAdmins: who('human') };
+    };
+    await expect(created({ Admins: who('a') })).rejects.toThrow(/another writer kept changing/);
+  });
+
+  it('claims what a put with a lost answer wrote', async () => {
+    const answer = mockSend.getMockImplementation()!;
+    let lost = false;
+    mockSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+      const result = await answer(command);
+      if (command.constructor.name === 'PutDataLakeSettingsCommand' && !lost) {
+        lost = true;
+        throw awsError('InternalServiceException', 'internal', 500);
+      }
+      return result;
+    });
+    const record = await created({ Admins: who('a') });
+    expect(ownership(record).all).toEqual({ Admins: [role('a')] });
+    expect(warned()).toBe('');
+  });
+
+  it('runs the writes of one process one at a time', async () => {
+    await Promise.all(['a', 'b', 'c', 'd'].map((name) => created({ Admins: who(name) }, name)));
+    expect(admins()).toHaveLength(5);
+    expect(puts).toHaveLength(4);
+  });
+});
+
+describe('a failure after the put', () => {
+  it('takes back only what this write added, and the scalars it changed', async () => {
+    const reads = mockSend.getMockImplementation()!;
+    let failRead = false;
+    mockSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+      if (failRead && command.constructor.name === 'GetDataLakeSettingsCommand') {
+        failRead = false;
+        throw awsError('AccessDeniedException', 'denied');
+      }
+      return reads(command);
+    });
+    afterPut = () => {
+      failRead = puts.length === 1;
+    };
+    const before = structuredClone(live);
+    await expect(
+      created({
+        Admins: who('human', 'a'),
+        Parameters: { SET_CONTEXT: 'FALSE' },
+        AllowFullTableExternalDataAccess: true,
+      })
+    ).rejects.toThrow(/Failed to create data lake settings S: AccessDeniedException/);
+    expect(live).toEqual({ ...before, AllowFullTableExternalDataAccess: false });
+  });
+
+  it('takes the entry back when the deadline passed between the put and the verdict', async () => {
+    const made = provider();
+    made.writeLoop.sleep = () => new Promise((resolve) => setTimeout(resolve, 60));
+    await expect(
+      withResourceDeadline(() => made.create('S', TYPE, { Admins: who('a') }), {
+        warnAfterMs: 5,
+        timeoutMs: 20,
+        onTimeout: () => new Error('timed out'),
+      })
+    ).rejects.toThrow('timed out');
+    expect(admins()).toEqual(['human', 'a']);
+    await vi.waitFor(() => expect(admins()).toEqual(['human']));
+  });
+
+  it('warns when it cannot take the entry back', async () => {
+    const answer = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+      if (puts.length > 0) throw awsError('AccessDeniedException', 'denied');
+      return answer(command);
+    });
+    await expect(created({ Admins: who('a') })).rejects.toThrow(/AccessDeniedException/);
+    expect(warned()).toContain('could not take back');
+  });
+
+  it('re-run after a crash between the put and the state write: warns, and the destroy keeps it', async () => {
+    await created({ Admins: who('a') });
+    const again = await created({ Admins: who('a') });
+    expect(warned()).toContain('If an interrupted deploy of this stack added them');
+    await destroyed(again);
+    expect(admins()).toEqual(['human', 'a']);
+    expect(warned()).toContain('cdkd did not add them');
+  });
+});
+
+describe('update', () => {
+  it('adds, and keeps what the template no longer declares, with a warning', async () => {
+    const first = await created({ Admins: who('a'), Parameters: { SET_CONTEXT: 'FALSE' } });
+    const second = await updated(first, { Admins: who('b') });
+    expect(admins()).toEqual(['human', 'a', 'b']);
+    expect(second.physicalId).toBe(first.physicalId);
+    expect(ownership(second)).toEqual({
+      all: { Admins: [role('a'), role('b')] },
+      last: { Admins: [role('b')] },
+    });
+    expect(warned()).toContain(`Admins: ${role('a')}; Parameters: SET_CONTEXT`);
+  });
+
+  it('then destroys: the entry the template dropped stays, as in CloudFormation, with a warning', async () => {
+    const second = await updated(await created({ Admins: who('a') }), { Admins: who('b') });
+    mockWarn.mockReset();
+    const result = await destroyed(second);
+    expect(admins()).toEqual(['human', 'a']);
+    expect(warned()).toContain(`an earlier deploy added Admins: ${role('a')}`);
+    expect(result).toMatchObject({ outcome: 'deleted' });
+  });
+
+  it('a rollback takes back what the reverted update added, and nothing else', async () => {
+    const first = await created({ Admins: who('a') });
+    const second = await updated(first, { Admins: who('a', 'b', 'human') });
+    live = { ...live, DataLakeAdmins: [...(live['DataLakeAdmins'] as unknown[]), ...who('late')] };
+    const back = await updated(second, first.properties, { replayingState: true });
+    expect(admins()).toEqual(['human', 'a', 'late']);
+    expect(ownership(back)).toEqual({ all: { Admins: [role('a')] }, last: {} });
+  });
+
+  it('a rollback turns off a boolean the reverted update turned on', async () => {
+    const first = await created({ AllowFullTableExternalDataAccess: false });
+    const second = await updated(first, {
+      AllowFullTableExternalDataAccess: false,
+      AllowExternalDataFiltering: true,
+      ExternalDataFilteringAllowList: [{ DataLakePrincipalIdentifier: '444455556666' }],
+    });
+    expect(live['AllowExternalDataFiltering']).toBe(true);
+    await updated(second, first.properties, { replayingState: true });
+    expect(live['AllowExternalDataFiltering']).toBe(false);
+    expect(live['ExternalDataFilteringAllowList']).toEqual([]);
+  });
+
+  it('a drift revert puts the entry back and takes nothing out', async () => {
+    const record = await updated(await created({ Admins: who('a') }), { Admins: who('a', 'b') });
+    live = { ...live, DataLakeAdmins: who('human', 'b') };
+    await updated(record, record.properties, { replayingState: true, desiredFromAwsReadback: true });
+    expect(admins()).toEqual(['human', 'b', 'a']);
+  });
+
+  it.each([
+    ['APPEND to REPLACE', {}, { MutationType: 'REPLACE' }],
+    ['REPLACE to APPEND', { MutationType: 'REPLACE' }, {}],
+  ])('refuses %s', async (_name, from, to) => {
+    await expect(updated(recordOf(from, { physicalId: `${ACCOUNT}|main` }), to)).rejects.toThrow(
+      /MutationType cannot change on an existing resource/
+    );
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('refuses a boolean on a resource created without one', async () => {
+    const record = await created({ Admins: who('a') });
+    puts = [];
+    await expect(
+      updated(record, { Admins: who('a'), AllowFullTableExternalDataAccess: true })
+    ).rejects.toThrow(/cannot be added to a resource created without a boolean/);
+    expect(puts).toEqual([]);
+  });
+
+  it('drops its own entry when IAM lost the role, but not one it did not add', async () => {
+    const record = await created({ Admins: who('a') });
+    missing.add(role('a'));
+    const next = await updated(record, { Admins: who('b') });
+    expect(admins()).toEqual(['human', 'b']);
+    expect(ownership(next).all).toEqual({ Admins: [role('b')] });
+    missing = new Set([role('human')]);
+    await expect(updated(next, { Admins: who('b', 'c') })).rejects.toThrow(/did not add it/);
+  });
+});
+
+describe('delete', () => {
+  it('removes what it added and leaves the rest', async () => {
+    const before = structuredClone(live);
+    const record = await created({ Admins: who('a'), AllowFullTableExternalDataAccess: true });
+    expect(await destroyed(record)).toBeUndefined();
+    expect(live).toEqual({ ...before, AllowFullTableExternalDataAccess: false });
+  });
+
+  it('keeps an entry that was there before, with a warning', async () => {
+    await destroyed(await created({ Admins: who('human', 'a') }));
+    expect(admins()).toEqual(['human']);
+    expect(warned()).toContain(`left in the Region's settings: Admins: ${role('human')}`);
+  });
+
+  it.each([
+    ['no ownership record', {}],
+    ['an unreadable one', { [ADDED_SETTINGS_KEY]: '***' }],
+    ['one of another shape', { [ADDED_SETTINGS_KEY]: '[]' }],
+  ])('removes nothing with %s', async (_name, attributes) => {
+    const record = await created({ Admins: who('a') });
+    await destroyed({ ...record, attributes } as ResourceState);
+    expect(admins()).toEqual(['human', 'a']);
+    expect(warned()).toContain('no record of who added them');
+  });
+
+  it('two stacks that name one principal: the one that added it removes it', async () => {
+    const one = await created({ Admins: who('a') });
+    const two = await created({ Admins: who('a') });
+    await destroyed(two);
+    expect(admins()).toEqual(['human', 'a']);
+    await destroyed(one);
+    expect(admins()).toEqual(['human']);
+  });
+
+  it('the other order: the second stack finds nothing to remove', async () => {
+    const one = await created({ Admins: who('a') });
+    const two = await created({ Admins: who('a') });
+    await destroyed(one);
+    expect(admins()).toEqual(['human']);
+    puts = [];
+    await destroyed(two);
+    expect(puts).toEqual([]);
+  });
+
+  it('turns its own filtering off when the last allowed account goes', async () => {
+    const properties = {
+      AllowExternalDataFiltering: true,
+      ExternalDataFilteringAllowList: [{ DataLakePrincipalIdentifier: '444455556666' }],
+    };
+    await destroyed(await created(properties));
+    expect(live).toMatchObject({
+      AllowExternalDataFiltering: false,
+      ExternalDataFilteringAllowList: [],
+    });
+  });
+
+  it("keeps the last allowed account while somebody else's filtering is on", async () => {
+    const list = [{ DataLakePrincipalIdentifier: '444455556666' }];
+    const record = await created({ Admins: who('a'), ExternalDataFilteringAllowList: list });
+    live = { ...live, AllowExternalDataFiltering: true };
+    expect(await destroyed(record)).toMatchObject({ outcome: 'deleted' });
+    expect(live['ExternalDataFilteringAllowList']).toEqual(list);
+    expect(admins()).toEqual(['human']);
+  });
+
+  it('refuses to run in another Region', async () => {
+    const record = await created({ Admins: who('a') });
+    await expect(
+      provider().delete('S', record.physicalId, TYPE, record.properties, {
+        expectedRegion: 'eu-west-1',
+      } as never)
+    ).rejects.toThrow(/eu-west-1/);
+  });
+});
+
+describe('two resources of one stack', () => {
+  it('a renamed construct keeps the administrator and takes over the ownership', async () => {
+    const old = await created({ Admins: who('a') }, 'Old');
+    const fresh = await created({ Admins: who('a') }, 'New');
+    const records = { Old: old, New: fresh };
+    await withStackRecords(
+      deployStackRecordsView(records, records, new Set(['Old']), () => false, undefined, () => true),
+      () => destroyed(old, 'Old')
+    );
+    expect(admins()).toEqual(['human', 'a']);
+    expect(ownership(records.New).all).toEqual({ Admins: [role('a')] });
+    await destroyed(records.New, 'New');
+    expect(admins()).toEqual(['human']);
+  });
+
+  it('a whole destroy removes the entry with either order', async () => {
+    const old = await created({ Admins: who('a') }, 'Old');
+    const fresh = await created({ Admins: who('a') }, 'New');
+    await withStackRecords(destroyStackRecordsView({}), async () => {
+      await destroyed(fresh, 'New');
+      await destroyed(old, 'Old');
+    });
+    expect(admins()).toEqual(['human']);
+  });
+});
+
+describe('drift, attributes and import', () => {
+  it('reads back only what the record declares, without the ownership record', async () => {
+    const properties = {
+      Admins: who('a'),
+      AllowFullTableExternalDataAccess: false,
+      Parameters: { SET_CONTEXT: 'TRUE' },
+      CreateTableDefaultPermissions: [],
+    };
+    const record = await created(properties);
+    const read = () => provider().readCurrentState(record.physicalId, 'S', TYPE, properties);
+    expect(await read()).toEqual(properties);
+    live = { ...live, DataLakeAdmins: who('human') };
+    expect(await read()).toEqual({ ...properties, Admins: [] });
+  });
+
+  it('serves the CloudFormation attributes and not the ownership record', async () => {
+    const at = (name: string) => provider().getAttribute(`${ACCOUNT}|main`, TYPE, name);
+    expect(await at('CatalogId')).toBe(ACCOUNT);
+    expect(await at('UniqueId')).toBe('main');
+    expect(await at(ADDED_SETTINGS_KEY)).toBeUndefined();
+  });
+
+  it.each([
+    [ACCOUNT, {}, /^123456789012\|[0-9a-f-]{36}$/],
+    [ACCOUNT, { AllowExternalDataFiltering: true }, /^123456789012\|main$/],
+    [`${ACCOUNT}|main`, {}, /^123456789012\|main$/],
+  ])('imports %s without claiming its entries', async (knownPhysicalId, properties, id) => {
+    const result = await provider().import({
+      logicalId: 'S',
+      resourceType: TYPE,
+      properties,
+      knownPhysicalId,
+    } as never);
+    expect(result!.physicalId).toMatch(id);
+    expect(result!.attributes).not.toHaveProperty([ADDED_SETTINGS_KEY]);
+  });
+});

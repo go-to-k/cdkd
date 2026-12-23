@@ -5376,6 +5376,14 @@
       ]
     },
     {
+      "type": "AWS::LakeFormation::DataLakeSettings",
+      "verdict": "refuses",
+      "evidence": "Cloud Control creates only MutationType REPLACE; a second one over changed settings answers AlreadyExists (measured, #8105)",
+      "writes": [
+        "lakeformation:PutDataLakeSettings"
+      ]
+    },
+    {
       "type": "AWS::Lambda::Alias",
       "verdict": "own-object",
       "evidence": "PutProvisionedConcurrencyConfig act on the Alias its own create makes (inferred)",

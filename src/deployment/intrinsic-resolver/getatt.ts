@@ -160,7 +160,10 @@ export async function resolveGetAtt(
     context
   );
 
-  const skipCachedAttribute = isAlwaysLiveAttribute(resource.resourceType, attributeName);
+  // `cdkd:` keys are cdkd's own records, not attributes of the resource.
+  const skipCachedAttribute =
+    attributeName.startsWith('cdkd:') ||
+    isAlwaysLiveAttribute(resource.resourceType, attributeName);
 
   if (!skipCachedAttribute && resource.attributes !== undefined) {
     // `Object.hasOwn`: `attributeName` is free-form template text, so `constructor` must not read

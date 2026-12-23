@@ -1278,14 +1278,14 @@
     {
       "type": "AWS::LakeFormation::DataLakeSettings",
       "unit": "src/provisioning/providers/lakeformation-data-lake-settings-provider.ts",
-      "mapping": "override",
+      "mapping": "auto",
       "operations": [
         {
           "client": "lakeformation",
           "operation": "PutDataLakeSettings"
         }
       ],
-      "note": "a put merges into the one settings object"
+      "note": ""
     },
     {
       "type": "AWS::Lambda::EventInvokeConfig",

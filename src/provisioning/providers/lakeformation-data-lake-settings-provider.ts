@@ -216,7 +216,12 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       );
     if (!failure.redacted) return wrapMaskedAwsError(mask, error, build);
     this.logger.debug(mask(build(mask(failure.detail)).message));
-    return markRedactedCause(build(mask(failure.summary)));
+    const unknown = refusedPrincipal(error);
+    const hint =
+      unknown === undefined
+        ? ''
+        : safeMsg` The template names ${unknown}, which IAM does not have.`;
+    return markRedactedCause(build(mask(`${failure.summary}${hint}`)));
   }
 
   refuseCreate(

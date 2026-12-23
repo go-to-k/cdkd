@@ -94,6 +94,40 @@ otherwise resets it the same way.
 A queue updated through Cloud Control, for example one pinned with
 `--pin-cc-api`, gets the Cloud Control handler's value.
 
+### Data lake administrators that other stacks share
+
+A Region has one Lake Formation settings object. An
+`AWS::LakeFormation::DataLakeSettings` without `MutationType: REPLACE` (what
+CDK generates) adds its administrators and other entries to that object, beside
+those of other stacks. Creates and updates match CloudFormation: they only add,
+and an entry you remove from the template stays, with a warning from cdkd.
+
+A **destroy differs**, to keep an administrator the stack did not add:
+
+| On destroy | cdkd | CloudFormation |
+| --- | --- | --- |
+| An entry this resource added and still declares | Removed | Removed |
+| An entry it declares that was there before it | **Kept, with a warning** | Removed |
+| An entry it added that the template later dropped | Kept, with a warning | Kept |
+| `Parameters` | Kept, with a warning | Kept |
+
+- **Two stacks that declare the same administrator:** the stack that added it
+  removes it on destroy, even while the other still declares it. Deploying the
+  other does not add it again unless its settings change; `cdkd drift --revert`
+  puts it back. Destroying the other stack first leaves the administrator.
+- **An imported resource**, or a deploy that was interrupted before it saved its
+  state: cdkd does not know who added the entries, so a destroy keeps them, with
+  a warning. Remove them in the Lake Formation console.
+- **After `cdkd export`**, CloudFormation's rules apply, so deleting the
+  CloudFormation stack removes every entry it declares. CloudFormation imports
+  one such resource per Region.
+- **An administrator whose IAM role was deleted** blocks every change to the
+  settings. cdkd removes the entry when this resource added it. Otherwise it
+  stops and names the entry for you to remove.
+- `MutationType` cannot change on an existing resource, and
+  `AllowExternalDataFiltering` / `AllowFullTableExternalDataAccess` cannot be
+  added to one created without either, as in CloudFormation.
+
 ## Using both tools
 
 Use the same CDK app in separate environments. Each tool tracks its own

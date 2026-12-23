@@ -132,6 +132,7 @@ const NOT_READ: readonly string[] = [
   'AWS::Glue::Table',
   'AWS::Glue::Workflow',
   'AWS::KMS::Alias',
+  'AWS::LakeFormation::DataLakeSettings',
   'AWS::Lambda::WebFunctionEndpoint',
   'AWS::Lambda::WebFunctionRevision',
   'AWS::Lightsail::Alarm',

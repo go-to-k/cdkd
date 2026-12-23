@@ -430,7 +430,8 @@ const FLOORS = {
 };
 // A cap, not a floor: growth means a new deep chain the walk no longer sees, so investigate it.
 // The SDK response behind each metering policy attribute is past the depth (#8878).
-const DEPTH_DROPPED_CAP = 68;
+// Then the data lake settings ownership record, a JSON text (#8998).
+const DEPTH_DROPPED_CAP = 69;
 
 function allowListVerdict(
   scan: Scan,

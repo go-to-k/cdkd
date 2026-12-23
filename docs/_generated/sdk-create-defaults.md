@@ -540,7 +540,7 @@ reading is listed unreviewed: an empty `Settled` cell is no evidence it was read
 | AWS::KinesisFirehose::DeliveryStream | auto | firehose:CreateDeliveryStream |  |
 | AWS::KMS::Alias | auto | kms:CreateAlias |  |
 | AWS::KMS::Key | auto | kms:CreateKey |  |
-| AWS::LakeFormation::DataLakeSettings | override | lakeformation:PutDataLakeSettings | a put merges into the one settings object |
+| AWS::LakeFormation::DataLakeSettings | auto | lakeformation:PutDataLakeSettings |  |
 | AWS::Lambda::EventInvokeConfig | override | lambda:PutFunctionEventInvokeConfig | SDK prefixes Function |
 | AWS::Lambda::EventSourceMapping | auto | lambda:CreateEventSourceMapping |  |
 | AWS::Lambda::Function | auto | lambda:CreateFunction |  |

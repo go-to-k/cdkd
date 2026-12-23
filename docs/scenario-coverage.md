@@ -411,6 +411,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`kinesisvideo-empty-tags-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/kinesisvideo-empty-tags-update/)
 - [`kms-pending-deletion`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/kms-pending-deletion/)
 - [`kvs-import-source-replace`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/kvs-import-source-replace/)
+- [`lakeformation-data-lake-settings`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lakeformation-data-lake-settings/)
 - [`lakeformation-role-switch`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lakeformation-role-switch/)
 - [`lambda-accelerator-config`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lambda-accelerator-config/)
 - [`lambda-alias-provisioned-concurrency`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lambda-alias-provisioned-concurrency/)
