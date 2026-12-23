@@ -52,7 +52,9 @@ import type { UpdateContext } from '../../../src/types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 const SECRET = 'cdkd-test-placeholder';
-const ID = 'arn:aws:datasync:us-east-1:123456789012:location/loc-0123456789abcdef0';
+// A new location per test: the module remembers the key a move took off, by location.
+let ID = '';
+let locations = 0;
 const KEY = { KmsKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/k' };
 const LIVE_CMK = { ...KEY, SecretArn: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:m' };
 const CUSTOM = {
@@ -72,6 +74,16 @@ const LOCATIONS = [
     'AzureBlobSasConfiguration',
     { AzureBlobSasToken: SECRET },
     { AzureBlobAuthenticationType: 'SAS', AzureBlobContainerUrl: 'https://e.example.com/c' },
+  ],
+  [
+    'AWS::DataSync::LocationFSxWindows',
+    'Password',
+    SECRET,
+    {
+      FsxFilesystemArn: 'arn:aws:fsx:us-east-1:123456789012:file-system/fs-0123456789abcdef0',
+      SecurityGroupArns: ['arn:aws:ec2:us-east-1:123456789012:security-group/sg-0123456789abcdef0'],
+      User: 'Admin',
+    },
   ],
 ] as const;
 
@@ -145,6 +157,7 @@ function planRefusals(
 }
 
 beforeEach(() => {
+  ID = `arn:aws:datasync:us-east-1:123456789012:location/loc-${String(++locations).padStart(17, '0')}`;
   send.mockReset();
   logged.mockReset();
 });
@@ -241,6 +254,34 @@ describe.each(LOCATIONS)('%s', (type, secretKey, secret, base) => {
     });
     expect(at(patchSent(), 'CmkSecretConfig')).toEqual([]);
     expect(JSON.stringify(logged.mock.calls).includes('no record of a KMS key')).toBe(warned);
+  });
+
+  it('a revert re-sends the update DataSync refused while the secret name is held', async () => {
+    wire({ ...base, CustomSecretConfig: CUSTOM });
+    const answer = send.getMockImplementation()!;
+    let polls = 0;
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'GetResourceRequestStatusCommand' && ++polls === 1
+        ? {
+            ProgressEvent: {
+              OperationStatus: 'FAILED',
+              ErrorCode: 'InvalidRequest',
+              StatusMessage: 'Invalid request provided: Unable to write secret in Secrets Manager.',
+            },
+          }
+        : answer(cmd)
+    );
+    const provider = new CloudControlProvider();
+    vi.spyOn(provider as unknown as { sleep: () => Promise<void> }, 'sleep').mockResolvedValue();
+    await provider.update('R', ID, type, cmk, custom, { replayingState: true });
+    const sent = send.mock.calls
+      .map((c) => c[0] as { constructor: { name: string }; input: Record<string, string> })
+      .filter((cmd) => cmd.constructor.name === 'UpdateResourceCommand')
+      .map((cmd) => cmd.input['PatchDocument']);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe(sent[0]);
+    expect(JSON.stringify(logged.mock.calls)).toContain('re-sending');
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(SECRET);
   });
 
   it('a revert that leaves no customer-managed secret adds no KMS key', async () => {
@@ -667,7 +708,6 @@ it('never reads an object as a managed-password flag', () => {
 describe('the locations whose move is not measured', () => {
   it('stay refused, with a message that says the change is unmeasured', () => {
     const secrets = [
-      ['AWS::DataSync::LocationFSxWindows', 'Password'],
       ['AWS::DataSync::LocationHDFS', 'KerberosKeytab'],
       ['AWS::DataSync::LocationSMB', 'Password'],
       ['AWS::DataSync::LocationSMB', 'KerberosKeytab'],
@@ -686,7 +726,6 @@ describe('the locations whose move is not measured', () => {
       /^AWS::DataSync::Location(AzureBlob|FSxWindows|HDFS|ObjectStorage|SMB)$/.test(type)
     );
     expect(both.filter((type) => !CC_WRITE_ONLY_REMOVALS.has(type)).sort()).toEqual([
-      'AWS::DataSync::LocationFSxWindows',
       'AWS::DataSync::LocationHDFS',
       'AWS::DataSync::LocationSMB',
     ]);

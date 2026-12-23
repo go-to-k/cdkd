@@ -158,10 +158,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
       Tags: RESET_11,
     },
   ],
-  [
-    'AWS::DataSync::LocationFSxWindows',
-    { CmkSecretConfig: keptWithReadOnly8874('CmkSecretConfig.SecretArn') },
-  ],
+  ['AWS::DataSync::LocationFSxWindows', { CmkSecretConfig: KEPT_CMK_UNLESS_CUSTOM }],
   [
     'AWS::DataSync::LocationHDFS',
     {

@@ -324,6 +324,10 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
     },
   ],
   ['AWS::DataSync::LocationAzureBlob', { AzureBlobSasConfiguration: MOVED_TO_CUSTOM_SECRET }],
+  [
+    'AWS::DataSync::LocationFSxWindows',
+    { Password: { ...MOVED_TO_CUSTOM_SECRET, evidence: '#8937' } },
+  ],
   ['AWS::DataSync::LocationObjectStorage', { SecretKey: MOVED_TO_CUSTOM_SECRET }],
   [
     'AWS::DMS::Endpoint',
