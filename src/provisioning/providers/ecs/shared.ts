@@ -217,6 +217,20 @@ export class EcsCircuitBreakerVerdict extends Error {
   }
 }
 
+/** The waiter saw enough running tasks once, but they kept stopping. */
+export class EcsUnsteadyRolloutError extends Error {
+  constructor() {
+    super('its tasks start but keep stopping, so the rollout never completed');
+    this.name = 'EcsUnsteadyRolloutError';
+  }
+}
+
+export const ROLLOUT_GRACE_MS = 120_000;
+
+export function isShortOfTasks(deployment: Deployment | undefined): boolean {
+  return (deployment?.runningCount ?? 0) < (deployment?.desiredCount ?? 0);
+}
+
 export function wrapBreakerFailedError(failed: Deployment): EcsCircuitBreakerVerdict {
   return new EcsCircuitBreakerVerdict(
     `its deployment circuit breaker failed the rollout of ${describeRollout(failed)} (deployment FAILED). The new tasks failed to start or failed their health checks`

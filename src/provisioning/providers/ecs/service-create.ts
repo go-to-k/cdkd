@@ -41,6 +41,9 @@ import {
   failedRequestedDeployment,
   describeRollout,
   EcsCircuitBreakerVerdict,
+  EcsUnsteadyRolloutError,
+  ROLLOUT_GRACE_MS,
+  isShortOfTasks,
   wrapBreakerFailedError,
   controllerSkipsWait,
   rolloutSupersededBy,
@@ -417,6 +420,7 @@ export async function settleService(
     // The 600s floor is deliberate (a crash loop must not hold a deploy 30m); --resource-timeout
     // only raises it.
     const maxWaitTime = Math.max(600, (resolvedResourceTimeoutMs('AWS::ECS::Service') ?? 0) / 1000);
+    const waitEnds = Date.now() + maxWaitTime * 1000;
     const client = this.getClient();
     const breakerVerdict = new AbortController();
     signal?.addEventListener('abort', () => breakerVerdict.abort(), { once: true });
@@ -456,7 +460,7 @@ export async function settleService(
     }
     if (failedRollout !== undefined) throw wrapBreakerFailedError(failedRollout);
     // The waiter can succeed seconds before the PRIMARY deployment's rolloutState turns COMPLETED.
-    const rolloutDeadline = Date.now() + 120_000;
+    let graceEnds = Date.now() + ROLLOUT_GRACE_MS;
     let settledDeployment: Deployment | undefined;
     for (;;) {
       throwIfReadinessAborted(signal);
@@ -475,7 +479,13 @@ export async function settleService(
         throw wrapBreakerFailedError(settledDeployment);
       }
       if (rolloutState === undefined || rolloutState === 'COMPLETED') break;
-      if (Date.now() >= rolloutDeadline) {
+      // A container that starts and exits looks steady for a moment, and ECS may never fail its
+      // rollout, so the grace window restarts whenever the deployment is short of tasks.
+      if (isShortOfTasks(settledDeployment)) {
+        if (Date.now() >= waitEnds) throw new EcsUnsteadyRolloutError();
+        graceEnds = Date.now() + ROLLOUT_GRACE_MS;
+      }
+      if (Date.now() >= graceEnds) {
         log.warn(
           `ECS service ${logicalId} is steady but its rollout is still ${rolloutState} after the post-stability grace window; continuing`
         );

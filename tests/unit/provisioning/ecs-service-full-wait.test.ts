@@ -295,6 +295,78 @@ describe('ECS Service wait semantics (go-to-k/cdkd#5571)', () => {
       }
     });
 
+    describe('a container that starts and exits', () => {
+      const originalSleep = settleRolloutDelays.sleep;
+      const rollout = (runningCount: number, rolloutState = 'IN_PROGRESS') => ({
+        services: [{ deployments: [{ rolloutState, desiredCount: 1, runningCount }] }],
+      });
+      beforeEach(() => {
+        vi.useFakeTimers();
+        settleRolloutDelays.sleep = () => {
+          vi.setSystemTime(Date.now() + 30_000);
+          return Promise.resolve();
+        };
+      });
+      afterEach(() => {
+        settleRolloutDelays.sleep = originalSleep;
+        vi.useRealTimers();
+      });
+
+      it('fails the create at the wait limit and deletes the service', async () => {
+        mockCreateOk();
+        let read = 0;
+        mockSend.mockImplementation(async () => rollout(read++ % 3 === 0 ? 1 : 0));
+
+        await expect(
+          new ECSProvider().create('MySvc', 'AWS::ECS::Service', CREATE_PROPS)
+        ).rejects.toThrow(/did not reach steady state: its tasks start but keep stopping/);
+        expect(mockSend.mock.calls.some(([cmd]) => cmd instanceof DeleteServiceCommand)).toBe(true);
+      });
+
+      it('takes the breaker verdict that comes after the first grace window', async () => {
+        mockCreateOk();
+        let read = 0;
+        mockSend.mockImplementation(async () =>
+          read++ < 8 ? rollout(0) : rollout(0, 'FAILED')
+        );
+        await expect(
+          new ECSProvider().create('MySvc', 'AWS::ECS::Service', CREATE_PROPS)
+        ).rejects.toThrow('circuit breaker failed the rollout');
+      });
+
+      it('passes a service that recovers', async () => {
+        mockCreateOk();
+        let read = 0;
+        mockSend.mockImplementation(async () =>
+          read++ < 8 ? rollout(0) : rollout(1, 'COMPLETED')
+        );
+        await new ECSProvider().create('MySvc', 'AWS::ECS::Service', CREATE_PROPS);
+        expect(mockSend.mock.calls.some(([cmd]) => cmd instanceof DeleteServiceCommand)).toBe(false);
+      });
+
+      it('does not fail a service that turned steady just before the wait limit', async () => {
+        mockCreateOk();
+        waitUntilServicesStableMock.mockImplementation(async () => {
+          vi.setSystemTime(Date.now() + 590_000);
+          return { state: 'SUCCESS' };
+        });
+        let read = 0;
+        mockSend.mockImplementation(async () =>
+          read++ < 2 ? rollout(1) : rollout(1, 'COMPLETED')
+        );
+        await new ECSProvider().create('MySvc', 'AWS::ECS::Service', CREATE_PROPS);
+        expect(mockSend.mock.calls.some(([cmd]) => cmd instanceof DeleteServiceCommand)).toBe(false);
+      });
+
+      it('continues once the tasks have stayed up for a whole grace window', async () => {
+        mockCreateOk();
+        let read = 0;
+        mockSend.mockImplementation(async () => rollout(read++ < 2 ? 0 : 1));
+        await new ECSProvider().create('MySvc', 'AWS::ECS::Service', CREATE_PROPS);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('rollout is still IN_PROGRESS'));
+      });
+    });
+
     // Issue #1280: `--resource-timeout` lifts the steady-state waiter's 600s
     // cap the same way it lifts the engine's outer per-resource deadline.
     describe('maxWaitTime vs --resource-timeout (issue #1280)', () => {
