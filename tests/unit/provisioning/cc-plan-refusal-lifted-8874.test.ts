@@ -175,6 +175,7 @@ const refusedRows = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, rows]) =>
 const conditioned = (row: CcRemovalMeasurement): boolean =>
   row.onlyWhileDeclared !== undefined ||
   row.onlyWhileSetUnchanged !== undefined ||
+  row.onlyWhileSiblingValue !== undefined ||
   row.onlyWhileUndeclared !== undefined;
 
 describe('plan-time refusals of removals CloudFormation completes (#8874)', () => {
