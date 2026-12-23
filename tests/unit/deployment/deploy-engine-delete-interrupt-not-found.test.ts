@@ -240,7 +240,7 @@ describe('DeployEngine DELETE — an interrupt is never "already deleted" (#2053
   });
 
   describe('a TRANSIENT failure carrying the needle, through withRetry (go-to-k/cdkd#5228)', () => {
-    const throttle = (): Error => new Error(`Failed to delete ECS cluster ${NEEDLE}: Rate exceeded`);
+    const throttle = (): Error => new Error(`Failed to delete ECS cluster ${NEEDLE}: key not found; Rate exceeded`);
 
     async function deployUnderFakeTimers(): Promise<{ rejected: unknown }> {
       vi.useFakeTimers();
@@ -286,7 +286,7 @@ describe('DeployEngine DELETE — an interrupt is never "already deleted" (#2053
   });
 
   const nestedChildFailure = (): string =>
-    nestedStackChildFailureMessage(`${STACK}~${NEEDLE}`, 1, 0, false, 'cdkd state show <stack>');
+    nestedStackChildFailureMessage(`${STACK}~OrderNotFoundExceptionChild`, 1, 0, false, 'cdkd state show <stack>');
 
   it('UNMARKED, a nested child-failure message naming the needle WAS read as already-deleted (#1889)', async () => {
     expect(nestedChildFailure()).toContain('NotFoundException');
@@ -305,6 +305,15 @@ describe('DeployEngine DELETE — an interrupt is never "already deleted" (#2053
     expect(result.deleteSkipped).toBe(1);
     expect(result.deleted).toBe(0);
 
+    expect(persistedResources()[NEEDLE]).toMatchObject({ physicalId: `phys-${NEEDLE}` });
+  });
+
+  it('keeps the state row when only the ids spell the needle (#8947)', async () => {
+    deleteError = new Error(`Failed to delete ${NEEDLE} (phys-${NEEDLE}): AccessDeniedException`);
+
+    const result = await buildEngine().deploy(STACK, template);
+
+    expect(result.deleted).toBe(0);
     expect(persistedResources()[NEEDLE]).toMatchObject({ physicalId: `phys-${NEEDLE}` });
   });
 

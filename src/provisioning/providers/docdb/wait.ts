@@ -15,6 +15,8 @@ import {
 import { SETTLE_MAX_WAIT_MS, DEADLINE_MARGIN_MS, CLUSTER_AVAILABLE_MAX_WAIT_MS } from './shared.js';
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import { readsStatusAgain } from '../../status-read-again.js';
+import { isDbClusterGone, isDbInstanceGone } from '../../final-snapshot/in-flight-delete.js';
 
 /** A timeout here is a warning, not a failure: AWS already accepted the change. */
 export async function waitForApplied<T>(
@@ -248,10 +250,10 @@ export async function waitForClusterDeleted(
 
       if (!cluster) return;
     } catch (error) {
-      if (isDocDBNotFoundError(error, 'DBClusterNotFoundFault')) {
+      if (isDbClusterGone(error)) {
         return;
       }
-      throw error;
+      if (!readsStatusAgain(error, this.logger, `DocDB DBCluster ${logicalId}`)) throw error;
     }
 
     await this.sleep(delay);
@@ -311,10 +313,11 @@ export async function waitForInstanceDeleted(
 
       if (!instance) return;
     } catch (error) {
-      if (isDocDBNotFoundError(error, 'DBInstanceNotFoundFault')) {
+      if (isDbInstanceGone(error)) {
         return;
       }
-      throw error;
+      if (!readsStatusAgain(error, this.logger, `DocDB DBInstance ${dbInstanceIdentifier}`))
+        throw error;
     }
 
     await this.sleep(delay);

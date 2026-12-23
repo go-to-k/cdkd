@@ -41,6 +41,7 @@ import {
   type ReplicatedBackup,
 } from './replicated-backups.js';
 import {
+  isDbInstanceGone,
   joinsInFlightDelete,
   type InFlightDeleteSite,
 } from '../../final-snapshot/in-flight-delete.js';
@@ -266,7 +267,7 @@ export async function deleteDBInstanceOnce(
       }
       throw error;
     }
-    if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) {
+    if (isDbInstanceGone(error)) {
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {
@@ -315,7 +316,7 @@ export function dbInstanceInFlightSite(
         const instance = await this.describeDBInstance(physicalId);
         return instance === undefined ? 'unknown' : (instance.DBInstanceStatus ?? 'unknown');
       } catch (error) {
-        if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) return undefined;
+        if (isDbInstanceGone(error)) return undefined;
         throw error;
       }
     },
@@ -323,7 +324,7 @@ export function dbInstanceInFlightSite(
       try {
         return (await this.describeDBInstance(physicalId))?.InstanceCreateTime;
       } catch (error) {
-        if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) return undefined;
+        if (isDbInstanceGone(error)) return undefined;
         throw error;
       }
     },

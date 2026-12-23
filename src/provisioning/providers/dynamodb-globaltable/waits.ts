@@ -27,6 +27,7 @@ import {
 } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { readsStatusAgain } from '../../status-read-again.js';
 
 export async function waitForTableActive(
   this: DynamoDBGlobalTableProvider,
@@ -224,11 +225,11 @@ export async function waitForReplicaGone(
           response.Table?.Replicas?.find((r) => r.RegionName === region) ??
           response.Table?.GlobalTableWitnesses?.find((w) => w.RegionName === region);
         if (!replica) return;
-        await deadlineSleep(INDEX_SETTLE_POLL_INTERVAL_MS);
       } catch (err) {
         if (err instanceof ResourceNotFoundException) return;
-        throw err;
+        if (!readsStatusAgain(err, this.logger, `DynamoDB GlobalTable ${logicalId}`)) throw err;
       }
+      await deadlineSleep(INDEX_SETTLE_POLL_INTERVAL_MS);
     }
   } finally {
     watch.dispose();
@@ -304,11 +305,11 @@ export async function waitForTableGone(
       }
       try {
         await this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }));
-        await deadlineSleep(INDEX_SETTLE_POLL_INTERVAL_MS);
       } catch (err) {
         if (err instanceof ResourceNotFoundException) return;
-        throw err;
+        if (!readsStatusAgain(err, this.logger, `DynamoDB GlobalTable ${logicalId}`)) throw err;
       }
+      await deadlineSleep(INDEX_SETTLE_POLL_INTERVAL_MS);
     }
   } finally {
     watch.dispose();

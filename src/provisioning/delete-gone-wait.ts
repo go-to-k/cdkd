@@ -1,8 +1,8 @@
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
-import { isThrottlingError, isTransientServerError } from '../deployment/retryable-errors.js';
 import { startInterruptWatch } from './interrupt-watch.js';
 import { resolvedResourceTimeoutMs } from './resource-timeout-registry.js';
 import { isWaitAbandonedError, markWaitAbandoned } from './wait-abandoned.js';
+import { isTransientReadFailure } from './status-read-again.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { deadlineSleep } from '../deployment/resource-deadline.js';
 
@@ -69,7 +69,7 @@ export async function waitForGoneAfterDelete(opts: {
         opts.logger.debug(safeMsg`${opts.what} status: ${status}, waiting for it to disappear`);
       } catch (error) {
         if (isWaitAbandonedError(error)) throw error;
-        if (!isThrottlingError(error) && !isTransientServerError(error)) {
+        if (!isTransientReadFailure(error)) {
           opts.logger.debug(
             safeMsg`${opts.what}: status read failed: ${describeAwsFailure(error).detail}`
           );

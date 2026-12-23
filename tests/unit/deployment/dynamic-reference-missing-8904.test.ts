@@ -56,7 +56,7 @@ describe('a missing dynamic reference names itself (#8904)', () => {
       expect(error.message).toContain(`{{resolve:${service}:...}}`);
       expect(error.message).not.toContain('UnknownError');
       expect(isMarkedNonRetryable(error)).toBe(true);
-      expect(isAlreadyDeletedFailure(error, error.message)).toBe(false);
+      expect(isAlreadyDeletedFailure(error, error.message, [])).toBe(false);
       expect(isPermanentResolutionError(error)).toBe(true);
     }
   });

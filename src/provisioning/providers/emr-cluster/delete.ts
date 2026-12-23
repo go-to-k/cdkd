@@ -20,6 +20,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { CREATE_READY_STATES, TERMINAL_STATES, emrClusterProtectionSite } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { isTransientReadFailure } from '../../status-read-again.js';
 
 export async function deleteImpl(
   this: EMRClusterProvider,
@@ -104,6 +105,20 @@ export async function deleteOnce(
     return;
   }
 
+  if (currentState === 'TERMINATING') {
+    assertRegionMatch(
+      await this.getClient().config.region(),
+      context?.expectedRegion,
+      resourceType,
+      logicalId,
+      physicalId
+    );
+    flip.deleteAccepted = true;
+    this.logger.debug(safeMsg`EMR Cluster ${physicalId} is already terminating; waiting for it`);
+    await this.waitForClusterTerminated(physicalId, logicalId, resourceType, context?.maskSecrets);
+    return;
+  }
+
   try {
     if (context?.removeProtection) {
       await observeThenDisableProtection({
@@ -168,6 +183,7 @@ export async function describeForPoll(
     // Use `.detail`, not `.summary`: the substring test matches AWS's own wording.
     const msg = describeAwsFailure(error).detail;
     const transient =
+      isTransientReadFailure(error) ||
       name === 'ThrottlingException' ||
       name === 'InternalServerException' ||
       name === 'InternalServerError' ||
@@ -178,7 +194,7 @@ export async function describeForPoll(
     if (transient && transientState.count < maxConsecutiveTransient) {
       transientState.count += 1;
       this.logger.debug(
-        `Transient DescribeCluster error while polling ${clusterId} (${transientState.count}/${maxConsecutiveTransient}): ${msg} — retrying`
+        `Transient DescribeCluster error while polling ${clusterId} (${transientState.count} in a row): ${msg} — retrying`
       );
       return undefined;
     }
@@ -244,7 +260,7 @@ export async function waitForClusterTerminated(
   while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs)) {
     let cluster: Cluster | undefined;
     try {
-      cluster = await this.describeForPoll(clusterId, transientState);
+      cluster = await this.describeForPoll(clusterId, transientState, Number.POSITIVE_INFINITY);
     } catch (error) {
       if (error instanceof InvalidRequestException) return;
       const cause = error instanceof Error ? error : undefined;

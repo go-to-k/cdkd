@@ -59,6 +59,7 @@ import {
   relayedNameCollision,
 } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure, describeAwsStatusReason } from '../../utils/aws-failure-text.js';
+import { readsStatusAgain } from '../status-read-again.js';
 
 const POLL_INTERVAL_MS = 1000;
 const MAX_POLL_ATTEMPTS = 1200;
@@ -595,14 +596,15 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
 
   private async waitForGone(arn: string, logicalId: string): Promise<void> {
     for (let attempt = 1; attempt <= MAX_POLL_ATTEMPTS; attempt++) {
-      let resp: GetNetworkConnectorResponse;
+      let resp: GetNetworkConnectorResponse | undefined;
       try {
         resp = await this.client.send(new GetNetworkConnectorCommand({ Identifier: arn }));
       } catch (error) {
         if (error instanceof ResourceNotFoundException) return;
-        throw error;
+        if (!readsStatusAgain(error, this.logger, `Lambda network connector ${logicalId}`))
+          throw error;
       }
-      if (resp.State === 'DELETE_FAILED') {
+      if (resp?.State === 'DELETE_FAILED') {
         throw this.wrapStatusReasonError(
           `Lambda network connector ${logicalIdShown(logicalId)} entered DELETE_FAILED`,
           { code: resp.StateReasonCode, message: resp.StateReason },

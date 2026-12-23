@@ -4,6 +4,7 @@ import {
   UntagResourceCommand,
   GetNamespaceCommand,
   GetOperationCommand,
+  type GetOperationCommandOutput,
   type Tag,
 } from '@aws-sdk/client-servicediscovery';
 import { sdkWaitPolls } from '../../resource-timeout-registry.js';
@@ -28,6 +29,7 @@ import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js
 import { isAuxiliaryFailure } from '../../auxiliary-failure.js';
 import type { ServiceDiscoveryProvider } from '../servicediscovery-provider.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { readsStatusAgain } from '../../status-read-again.js';
 
 export function getClient(this: ServiceDiscoveryProvider): ServiceDiscoveryClient {
   if (!this.client) {
@@ -201,12 +203,18 @@ export async function pollOperation(
   let delay = 1000;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const result = await client.send(new GetOperationCommand({ OperationId: operationId }));
+    let result: GetOperationCommandOutput | undefined;
+    try {
+      result = await client.send(new GetOperationCommand({ OperationId: operationId }));
+    } catch (error) {
+      if (!readsStatusAgain(error, this.logger, `Cloud Map operation for ${logicalId}`))
+        throw error;
+    }
 
-    const status = result.Operation?.Status;
+    const status = result?.Operation?.Status;
 
     if (status === 'SUCCESS') {
-      const targets = result.Operation?.Targets;
+      const targets = result?.Operation?.Targets;
       if (targets) {
         return targets['NAMESPACE'] || targets['SERVICE'] || operationId;
       }
@@ -218,7 +226,7 @@ export async function pollOperation(
         maskerOrIdentity(maskSecrets),
         logicalId,
         resourceType,
-        result.Operation
+        result?.Operation
       );
     }
 
