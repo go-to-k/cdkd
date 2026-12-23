@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 . ../local-task-cleanup.sh
 
 CDKD="node ../../../dist/cli.js"
-SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-amd64"
+SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-$(docker version --format '{{.Server.Arch}}')"
 NGINX_IMAGE="public.ecr.aws/nginx/nginx:alpine"
 
 TARGET="CdkdLocalRunTaskFixture/NginxTask"
