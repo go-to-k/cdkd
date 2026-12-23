@@ -1,11 +1,11 @@
 ---
 title: cdkd validate
-description: "Report everything that would stop a cdkd deploy in one run: CDK validation plugins, construct annotations and cdkd's own checks, over every stack of the app."
+description: "Report the problems that would stop a cdkd deploy in one run: CDK validation plugins, construct annotations and cdkd's own checks, over every stack of the app."
 ---
 
 # cdkd validate
 
-`cdkd validate` reports everything that would stop a deploy of your app, over
+`cdkd validate` reports the problems that would stop a deploy of your app, over
 all its stacks, in one run. It is cdkd's counterpart of `cdk validate`.
 
 > [!IMPORTANT]
@@ -34,12 +34,12 @@ publishes no assets and creates no CloudFormation change set.
 | --- | --- |
 | Validation plugins | What the CDK validation plugins of the app found, such as cdk-nag or CloudFormation Guard rules, and the template rules built into `aws-cdk-lib`. |
 | Construct annotations | Errors, warnings and notes added with `Annotations.of(...)`. |
-| Deploy checks | Every reason [`cdkd deploy`](cli-deploy.md) would refuse to start, such as an unsupported type, an invalid property or a missing required one. Nested stacks are included. |
+| Deploy checks | What makes [`cdkd deploy`](cli-deploy.md) refuse a stack before it changes anything, such as an unsupported type, an invalid property or a missing required one. Nested stacks are included. |
 
 The deploy checks are the ones [`cdkd diff`](cli-diff.md) runs. They compare
 the app with the stack's recorded state, so they need AWS credentials and the
-state bucket. Without them, the other two sections are still printed and the
-deploy checks count as one error.
+state bucket. If the credentials or the bucket are missing, the other two
+sections are still printed and the deploy checks are reported as errors.
 
 A stack that cannot be checked is an error, and the other stacks are still
 checked.
@@ -48,13 +48,23 @@ What it cannot find:
 
 - **An error only AWS reports during the deploy**, such as a name that is
   taken or a missing permission.
+- **What a deploy checks outside the template and the stack's own record**: an
+  export that you remove or change while another deployed stack still imports
+  it, a cross-account reference to a stack that is not there, and a region
+  without `cdkd bootstrap`.
 - **An error that stops the synthesis itself.** The command then prints that
   error alone. An `aws-cdk-lib` too old to know the
   `@aws-cdk/core:failSynthOnValidationErrors` setting also stops there when a
   plugin reports an error.
+- **A warning that `@aws-cdk/core:strictCfnValidateErrors` turns into an
+  error.** It is printed as a warning, although the deploy's synthesis fails.
 - **Deploy checks of a stack with a CloudFormation macro**, such as a SAM
   transform. Expanding a macro needs a change set, so the command warns and
   skips the deploy checks of that stack. `cdkd diff` runs them.
+
+When you select some of the stacks, a validation plugin's error in another
+stack is shown as a warning: it stops the synthesis, so it also stops a deploy
+of the selected ones.
 
 ## Exit codes
 
@@ -65,7 +75,9 @@ What it cannot find:
 
 The command judges a deploy that passes no flags. A refusal that a flag such
 as `--force-stateful-recreation` lifts is an error here, and the message names
-the flag. `cdkd diff` shows the same refusal as a warning.
+the flag. `cdkd diff` shows the same refusal as a warning. When the refusal
+rests on a condition or a value that only the deploy can settle, it is a warning
+here too.
 
 ## Options
 

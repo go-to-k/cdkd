@@ -34,7 +34,7 @@ describe('readPluginFindings', () => {
   });
 
   it('returns nothing without a report', () => {
-    expect(readPluginFindings(dir, [stack('A')])).toEqual([]);
+    expect(readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')])).toEqual([]);
   });
 
   it.each([
@@ -43,11 +43,13 @@ describe('readPluginFindings', () => {
     ['warning', 'success', 'warning'],
     ['info', 'success', 'info'],
     ['custom', 'success', 'warning'],
+    ['error', 'success', 'warning'],
+    ['fatal', 'success', 'warning'],
     ['custom', 'failure', 'error'],
     [undefined, 'failure', 'error'],
   ] as const)('reads severity %s of a %s report as %s', (severity, conclusion, level) => {
     write(plugin(conclusion, [violation(severity, 'A/Queue')]));
-    expect(readPluginFindings(dir, [stack('A')])).toEqual([
+    expect(readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')])).toEqual([
       {
         level,
         plugin: 'P',
@@ -61,36 +63,46 @@ describe('readPluginFindings', () => {
 
   it('keeps the constructs of the selected stacks, not of a stack sharing a name prefix', () => {
     write(plugin('success', [violation('warning', 'A/Queue', 'AB/Queue', 'A')]));
-    expect(readPluginFindings(dir, [stack('A')])[0]?.constructs).toEqual(['A/Queue', 'A']);
+    expect(readPluginFindings(dir, [stack('A')], [stack('A'), stack('AB')])[0]?.constructs).toEqual(['A/Queue', 'A']);
   });
 
   it('warns about errors of unselected stacks, which stop the synthesis of the selected ones', () => {
     write(plugin('failure', [violation('error', 'B/Queue'), violation('warning', 'B/Other')]));
-    const found = readPluginFindings(dir, [stack('A')]);
+    const found = readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')]);
     expect(found.map(({ level }) => level)).toEqual(['warning']);
     expect(found[0]?.message).toContain('1 error(s) in stacks that were not selected');
   });
 
+  it.each([
+    ['its Stage', 'S', 'error'],
+    ['a construct outside every stack', 'Loose', 'error'],
+    ['another Stage', 'T', 'warning'],
+  ])('judges an error on %s', (_what, path, level) => {
+    write(plugin('failure', [violation('error', path)]));
+    const found = readPluginFindings(dir, [stack('S/A')], [stack('S/A'), stack('T/B')]);
+    expect(found.map((finding) => finding.level)).toEqual([level]);
+  });
+
   it('drops the warnings of unselected stacks', () => {
     write(plugin('success', [violation('warning', 'B/Queue')]));
-    expect(readPluginFindings(dir, [stack('A')])).toEqual([]);
+    expect(readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')])).toEqual([]);
   });
 
   it('keeps a violation that names no construct', () => {
     write(plugin('failure', [violation('error')]));
-    expect(readPluginFindings(dir, [stack('A')])).toHaveLength(1);
+    expect(readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')])).toHaveLength(1);
   });
 
   it('reports a plugin that crashed', () => {
     write(plugin('failure', [], { metadata: { error: 'it broke' } }));
-    expect(readPluginFindings(dir, [stack('A')])).toEqual([
+    expect(readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')])).toEqual([
       { level: 'error', plugin: 'P', message: 'it broke', constructs: [] },
     ]);
   });
 
   it('adds an error when a failed report holds warnings only', () => {
     write(plugin('failure', [violation('warning', 'A/Queue')]));
-    expect(readPluginFindings(dir, [stack('A')]).map(({ level }) => level)).toEqual([
+    expect(readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')]).map(({ level }) => level)).toEqual([
       'warning',
       'error',
     ]);
@@ -106,7 +118,21 @@ describe('readPluginFindings', () => {
         },
       ],
     });
-    expect(readPluginFindings(dir, [stack('A')])).toEqual([]);
+    expect(readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')])).toEqual([]);
+  });
+
+  it('keeps an annotation that belongs to no stack, which the manifest lacks', () => {
+    write({
+      pluginReports: [
+        {
+          pluginName: 'Construct Annotations',
+          conclusion: 'failure',
+          violations: [violation('error', 'S'), violation('error', 'S/A/Queue')],
+        },
+      ],
+    });
+    const found = readPluginFindings(dir, [stack('S/A')], [stack('S/A')]);
+    expect(found.map(({ constructs }) => constructs)).toEqual([['S']]);
   });
 
   it.each([
@@ -115,22 +141,22 @@ describe('readPluginFindings', () => {
     [{ pluginReports: ['x'] }, /no object/],
   ])('refuses a malformed report: %j', (content, message) => {
     write(content);
-    expect(() => readPluginFindings(dir, [stack('A')])).toThrow(message);
+    expect(() => readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')])).toThrow(message);
   });
 
   it('refuses a report linked from outside the assembly', () => {
     const other = mkdtempSync(join(tmpdir(), 'cdkd-validation-other-'));
     writeFileSync(join(other, 'r.json'), JSON.stringify(plugin('success', [])));
     symlinkSync(join(other, 'r.json'), join(dir, 'validation-report.json'));
-    expect(() => readPluginFindings(dir, [stack('A')])).toThrow(/outside the cloud assembly/);
+    expect(() => readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')])).toThrow(/outside the cloud assembly/);
     rmSync(other, { recursive: true, force: true });
   });
 
   it('ignores a report an earlier synthesis left, and reads one written again', () => {
     write(plugin('failure', [violation('error', 'A')]));
     const stamp = validationReportStamp(dir);
-    expect(readPluginFindings(dir, [stack('A')], stamp)).toEqual([]);
+    expect(readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')], stamp)).toEqual([]);
     utimesSync(join(dir, 'validation-report.json'), new Date(), new Date(Date.now() + 5000));
-    expect(readPluginFindings(dir, [stack('A')], stamp)).toHaveLength(1);
+    expect(readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')], stamp)).toHaveLength(1);
   });
 });

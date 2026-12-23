@@ -21,10 +21,19 @@ import {
   exportInferredRegionForSdk,
   foldRegionOption,
   legacyStateBucketFallbackRegion,
+  regionNeedsReconciliation,
   resolveEffectiveRegion,
   type EffectiveRegion,
 } from '../region-options.js';
-import { matchStacks, renderNoStackMatch } from '../stack-matcher.js';
+import {
+  matchStacks,
+  refuseStackNameRegionCollisions,
+  renderNoStackMatch,
+} from '../stack-matcher.js';
+import {
+  refuseMalformedNestedTemplateTrees,
+  refuseRemoteNestedStackRows,
+} from './nested-template-preflight.js';
 import { loadProviderClasses } from '../../provisioning/register-providers.js';
 import { withSkipPrefix } from '../../provisioning/resource-name.js';
 import type { StackInfo } from '../../synthesis/assembly-reader.js';
@@ -46,6 +55,7 @@ import { AwsClients, setAwsClients } from '../../utils/aws-clients.js';
 import { bold, cyan, gray, green, red, yellow } from '../../utils/colors.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { CdkdError, withErrorHandling } from '../../utils/error-handler.js';
+import { withWarningSink } from '../../utils/log-warning-sink.js';
 import { getLogger } from '../../utils/logger.js';
 import { applyRoleArnIfSet } from '../../utils/role-arn.js';
 
@@ -129,12 +139,20 @@ async function runValidate(
 
   logger.info(safeMsg`Validating ${stacks.length} of ${allStacks.length} stack(s)...`);
   const sections: Array<[title: string, findings: Finding[]]> = [
-    ['Validation plugins', pluginFindings(result.assemblyDir, stacks, staleReport)],
+    ['Validation plugins', pluginFindings(result.assemblyDir, stacks, allStacks, staleReport)],
     ['Construct annotations', annotationFindings(stacks)],
     [
       'Deploy checks',
       [
-        ...lookupFindings(() => refuseFailedLookups(stacks, allStacks, result.failedLookups)),
+        ...refusalFindings(() => refuseFailedLookups(stacks, allStacks, result.failedLookups)),
+        ...refusalFindings(() =>
+          refuseStackNameRegionCollisions(
+            stacks,
+            (stack) =>
+              stack.region ??
+              (regionNeedsReconciliation(effectiveRegion) ? undefined : effectiveRegion.region)
+          )
+        ),
         ...(await deployCheckFindings(stacks, allStacks, options, effectiveRegion)),
       ],
     ],
@@ -149,10 +167,11 @@ function errorText(error: unknown): string {
 function pluginFindings(
   assemblyDir: string,
   stacks: readonly StackInfo[],
+  allStacks: readonly StackInfo[],
   staleReport: string | undefined
 ): Finding[] {
   try {
-    return readPluginFindings(assemblyDir, stacks, staleReport).map((found) => {
+    return readPluginFindings(assemblyDir, stacks, allStacks, staleReport).map((found) => {
       const listed = found.constructs.slice(0, MAX_LISTED_CONSTRUCTS);
       const more = found.constructs.length - listed.length;
       return {
@@ -181,12 +200,12 @@ function annotationFindings(stacks: readonly StackInfo[]): Finding[] {
   );
 }
 
-function lookupFindings(check: () => void): Finding[] {
+function refusalFindings(check: () => void, subject?: string): Finding[] {
   try {
     check();
     return [];
   } catch (error) {
-    return [{ level: 'error', message: errorText(error) }];
+    return [{ level: 'error', ...(subject && { subject }), message: errorText(error) }];
   }
 }
 
@@ -197,6 +216,47 @@ async function deployCheckFindings(
   effectiveRegion: EffectiveRegion
 ): Promise<Finding[]> {
   const findings: Finding[] = [];
+  let checking: string | undefined;
+  const collect = (message: string): void => {
+    findings.push({ level: 'warning', ...(checking && { subject: checking }), message });
+  };
+  const checkable: StackInfo[] = [];
+  for (const stack of stacks) {
+    // Expanding a macro needs a CloudFormation change set, and this command creates nothing.
+    if (containsMacro(stack.template) || macroCarryingNestedTemplates(stack).length > 0) {
+      findings.push({
+        level: 'warning',
+        subject: stack.displayName,
+        message:
+          'Not checked: the stack uses CloudFormation macros, which only a CloudFormation ' +
+          'change set can expand. cdkd diff expands them and runs these checks.',
+      });
+      continue;
+    }
+    const nested = [
+      ...refusalFindings(() => refuseMalformedNestedTemplateTrees([stack]), stack.displayName),
+      ...refusalFindings(() => refuseRemoteNestedStackRows([stack]), stack.displayName),
+    ];
+    findings.push(...nested);
+    if (nested.length === 0) checkable.push(stack);
+  }
+  if (checkable.length === 0) return findings;
+  await withWarningSink(collect, () =>
+    checkStacks(checkable, allStacks, options, effectiveRegion, findings, (subject) => {
+      checking = subject;
+    })
+  );
+  return findings;
+}
+
+async function checkStacks(
+  stacks: StackInfo[],
+  allStacks: StackInfo[],
+  options: ValidateCommandOptions,
+  effectiveRegion: EffectiveRegion,
+  findings: Finding[],
+  onStack: (subject: string) => void
+): Promise<void> {
   const logger = getLogger();
   const providerClasses = await loadProviderClasses();
   const awsClients = new AwsClients({
@@ -222,25 +282,11 @@ async function deployCheckFindings(
       stackTagsOverride: resolveStackTagsOverride(undefined, (line) => logger.warn(line)),
       recursive: true,
       announce: false,
-      preflightReport: {
-        withoutFlags: true,
-        onRefusalWarning: (stackName, reason) =>
-          findings.push({ level: 'warning', subject: stackName, message: reason }),
-      },
+      withoutFlags: true,
     });
     for (const stack of reader.ordered) {
       const subject = reader.shownName(stack);
-      // Expanding a macro needs a CloudFormation change set, and this command creates nothing.
-      if (containsMacro(stack.template) || macroCarryingNestedTemplates(stack).length > 0) {
-        findings.push({
-          level: 'warning',
-          subject,
-          message:
-            'Not checked: the stack uses CloudFormation macros, which only a CloudFormation ' +
-            'change set can expand. cdkd diff expands them and runs these checks.',
-        });
-        continue;
-      }
+      onStack(subject);
       try {
         const { tree } = await reader.read(stack);
         findings.push(...blockingFindings(tree));
@@ -261,7 +307,6 @@ async function deployCheckFindings(
     reader?.destroy();
     awsClients.destroy();
   }
-  return findings;
 }
 
 function blockingFindings(node: DiffTreeNode): Finding[] {
@@ -321,7 +366,7 @@ function report(
 export function createValidateCommand(): Command {
   const cmd = new Command('validate')
     .description(
-      'Report everything that would stop a deploy of the app: validation plugins, construct ' +
+      'Report the problems that would stop a deploy of the app: validation plugins, construct ' +
         "annotations and cdkd's own checks. Changes nothing in AWS (experimental)"
     )
     .argument(

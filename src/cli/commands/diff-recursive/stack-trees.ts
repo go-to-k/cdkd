@@ -40,7 +40,6 @@ import { producerLookupOver } from '../../../deployment/intrinsic-resolver/cdk-c
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import type { EffectiveRegion } from '../../region-options.js';
 import type { ProviderClasses } from '../../../provisioning/register-providers.js';
-import type { NodePreflight } from './types.js';
 
 export interface StackTreeOptions {
   region?: string;
@@ -71,7 +70,7 @@ export function createStackTreeReader(args: {
   stackTagsOverride?: Record<string, string> | undefined;
   recursive: boolean;
   announce?: boolean;
-  preflightReport?: Pick<NodePreflight, 'onRefusalWarning' | 'withoutFlags'>;
+  withoutFlags?: boolean;
 }): StackTreeReader {
   const {
     targetStacks,
@@ -267,7 +266,7 @@ export function createStackTreeReader(args: {
       createRouteOf: (input) => diffProviderRegistry.getProviderFor(input),
       preflight: {
         registry: diffProviderRegistry,
-        ...args.preflightReport,
+        ...(args.withoutFlags === true && { withoutFlags: true }),
         ...(stackRegion !== region && {
           inStackRegion: (run) =>
             runWithStackAwsClients(stackRegionScope(stackRegion).clients, run),

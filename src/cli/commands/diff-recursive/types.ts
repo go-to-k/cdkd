@@ -155,8 +155,6 @@ export interface NodePreflight {
   registry: ProviderRegistry;
   inStackRegion?: <T>(run: () => Promise<T>) => Promise<T>;
   underCondition?: string;
-  /** Receives, already masked, the possible refusals that are otherwise logged as warnings. */
-  onRefusalWarning?: (stackName: string, reason: string) => void;
   /** Judge a deploy that passes no flags: a refusal only a flag lifts blocks instead of warning. */
   withoutFlags?: boolean;
 }

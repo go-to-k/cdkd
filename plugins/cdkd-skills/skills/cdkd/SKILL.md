@@ -108,7 +108,7 @@ AWS_PROFILE='<profile>' AWS_REGION='<region>' cdkd diff '<stack>'
 AWS_PROFILE='<profile>' AWS_REGION='<region>' cdkd deploy '<stack>' --dry-run
 ```
 
-`cdkd validate` (experimental) lists every problem that would stop the deploy in one run, over all stacks when no name is given, and exits `1` on an error.
+`cdkd validate` (experimental) lists the problems that would stop the deploy in one run, over all stacks when no name is given, and exits `1` on an error.
 
 Review the complete plan for replacements, deletions, IAM changes, unsupported properties, retained resources, and state-bucket selection. Do not hide confirmation prompts with `--yes` or force flags by default.
 

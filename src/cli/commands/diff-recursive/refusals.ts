@@ -1,3 +1,5 @@
+import { TemplateParser } from '../../../analyzer/template-parser.js';
+import { childLostWithRecreatedParent } from '../../../deployment/child-of-recreated-parent.js';
 import { displayIdent } from '../../../utils/display-safe.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceChange, ResourceState } from '../../../types/state.js';
@@ -115,7 +117,7 @@ export async function findUnwrittenCreateOnlyRefusals(
     const record = stateResources[logicalId];
     if (record === undefined || record.provisionedBy === 'cc-api') continue;
     if (record.resourceType !== change.resourceType) continue;
-    // No `lostWithParent` gate, unlike the engine: an over-report is only a warning.
+    // No `lostWithParent` gate, unlike the engine: `deployRefusalWarnings` calls it uncertain.
     const propertyChanges = change.propertyChanges ?? [];
     const desired: Record<string, unknown> = { ...(change.desiredProperties ?? {}) };
     for (const pc of propertyChanges) desired[pc.path] = pc.newValue;
@@ -373,8 +375,67 @@ export const STATEFUL_REFUSAL_LEAD_IN =
   'cdkd deploy refuses this stateful replacement at its plan, before any change; ' +
   'the refusal says what lifts it:';
 
-export const MASKED_CROSS_STACK_LEAD_IN =
+const MASKED_CROSS_STACK_LEAD_IN =
   'cdkd deploy refuses this unless the same run creates the value again:';
+
+/** The resources whose existence or values rest on one of `conditions`, directly or by reference. */
+function resourcesUnderConditions(
+  template: CloudFormationTemplate,
+  conditions: ReadonlySet<string>
+): Set<string> {
+  const under = new Set<string>();
+  if (conditions.size === 0) return under;
+  const usesCondition = (node: unknown): boolean => {
+    if (Array.isArray(node)) return node.some(usesCondition);
+    if (node === null || typeof node !== 'object') return false;
+    return Object.entries(node).some(
+      ([key, value]) =>
+        (key === 'Fn::If' && Array.isArray(value) && conditions.has(String(value[0]))) ||
+        usesCondition(value)
+    );
+  };
+  const parser = new TemplateParser();
+  const resources = Object.entries(template.Resources ?? {});
+  for (const [id, resource] of resources) {
+    if (conditions.has(resource.Condition ?? '') || usesCondition(resource.Properties)) {
+      under.add(id);
+    }
+  }
+  for (let size = -1; size !== under.size;) {
+    size = under.size;
+    for (const [id, resource] of resources) {
+      if (under.has(id)) continue;
+      if ([...parser.extractReferences(resource.Properties)].some((ref) => under.has(ref))) {
+        under.add(id);
+      }
+    }
+  }
+  return under;
+}
+
+function changesUnderReplacedParent(
+  changes: ReadonlyMap<string, ResourceChange>,
+  stateResources: Record<string, ResourceState>,
+  template: CloudFormationTemplate
+): Map<string, ResourceChange> {
+  const replaced = new Set(
+    [...changes]
+      .filter(([, change]) => change.propertyChanges?.some((pc) => pc.requiresReplacement))
+      .map(([logicalId]) => logicalId)
+  );
+  return new Map(
+    [...changes].filter(
+      ([logicalId, change]) =>
+        childLostWithRecreatedParent({
+          resourceType: change.resourceType,
+          templateProperties: template.Resources?.[logicalId]?.Properties,
+          recreatedUnderSameId: replaced,
+          recordedTypeOf: (id) =>
+            Object.hasOwn(stateResources, id) ? stateResources[id]?.resourceType : undefined,
+        })?.mode === 'recreate'
+    )
+  );
+}
 
 /**
  * Warnings, not blocking: deploy flags lift some of these refusals, so a stack always deployed
@@ -393,6 +454,9 @@ export async function deployRefusalWarnings(
     knownConditions?: Readonly<Record<string, boolean>> | undefined;
     parameters?: Readonly<Record<string, unknown>> | undefined;
     resolveForRedactedReads?: (node: unknown, reads: RedactedAttributeRead[]) => Promise<unknown>;
+    /** Collects the returned reasons that a deploy without flags may still not hit. */
+    uncertain?: Set<string>;
+    unsettledConditions?: ReadonlySet<string>;
   }
 ): Promise<string[]> {
   const reasons = await findUnwrittenCreateOnlyRefusals(
@@ -401,16 +465,35 @@ export async function deployRefusalWarnings(
     options.ccRouteUnavailableReason,
     options.scalarConversion
   );
-  for (const refusal of findStatefulTemplateReplacementRefusals({
-    changes,
-    state: { resources: stateResources },
-    template: options.template,
-    stackRegion: options.stackRegion,
-    replace: false,
-    ...(options.replaceResources !== undefined && { exempt: options.replaceResources }),
-  })) {
-    reasons.push(`${STATEFUL_REFUSAL_LEAD_IN}\n${refusal}`);
+  const undecided = resourcesUnderConditions(
+    options.template,
+    options.unsettledConditions ?? new Set()
+  );
+  const undecidedChanges = new Map([...changes].filter(([id]) => undecided.has(id)));
+  if (options.uncertain !== undefined && reasons.length > 0) {
+    for (const reason of await findUnwrittenCreateOnlyRefusals(
+      new Map([
+        ...changesUnderReplacedParent(changes, stateResources, options.template),
+        ...undecidedChanges,
+      ]),
+      stateResources,
+      options.ccRouteUnavailableReason,
+      options.scalarConversion
+    )) {
+      options.uncertain.add(reason);
+    }
   }
+  const statefulRefusals = (of: ReadonlyMap<string, ResourceChange>): string[] =>
+    findStatefulTemplateReplacementRefusals({
+      changes: of,
+      state: { resources: stateResources },
+      template: options.template,
+      stackRegion: options.stackRegion,
+      replace: false,
+      ...(options.replaceResources !== undefined && { exempt: options.replaceResources }),
+    }).map((refusal) => `${STATEFUL_REFUSAL_LEAD_IN}\n${refusal}`);
+  reasons.push(...statefulRefusals(changes));
+  for (const reason of statefulRefusals(undecidedChanges)) options.uncertain?.add(reason);
   const credentialFindings = await findCreateOnlyCredentialReads({
     changes,
     resources: stateResources,
@@ -435,11 +518,14 @@ export async function deployRefusalWarnings(
       );
     },
   });
-  if (credentialFindings.identity.length > 0) {
-    reasons.push(renderCredentialIdentityReads(credentialFindings.identity));
-  }
-  if (credentialFindings.unavailable.length > 0) {
-    reasons.push(renderCreateOnlyCredentialReads(credentialFindings.unavailable));
+  for (const [reads, render] of [
+    [credentialFindings.identity, renderCredentialIdentityReads],
+    [credentialFindings.unavailable, renderCreateOnlyCredentialReads],
+  ] as const) {
+    if (reads.length === 0) continue;
+    const reason = render(reads);
+    reasons.push(reason);
+    if (reads.every(({ consumer }) => undecided.has(consumer))) options.uncertain?.add(reason);
   }
   if (options.resolveForRedactedReads !== undefined) {
     const crossStackReads = await findMaskedCrossStackReads({
@@ -449,20 +535,29 @@ export async function deployRefusalWarnings(
       resolve: options.resolveForRedactedReads,
     });
     if (crossStackReads.length > 0) {
-      reasons.push(
-        `${MASKED_CROSS_STACK_LEAD_IN}\n${renderMaskedCrossStackReads(crossStackReads)}`
-      );
+      const reason = `${MASKED_CROSS_STACK_LEAD_IN}\n${renderMaskedCrossStackReads(crossStackReads)}`;
+      options.uncertain?.add(reason);
+      reasons.push(reason);
     }
   }
-  if (options.ccRouteUnavailableReason !== undefined) {
-    reasons.push(
-      ...findUnroutableDropRefusals(
-        options.template,
+  const { ccRouteUnavailableReason } = options;
+  if (ccRouteUnavailableReason !== undefined) {
+    const unroutable = (template: CloudFormationTemplate): string[] =>
+      findUnroutableDropRefusals(
+        template,
         stateResources,
-        options.ccRouteUnavailableReason,
+        ccRouteUnavailableReason,
         options.conditionSettled
-      )
-    );
+      );
+    reasons.push(...unroutable(options.template));
+    for (const reason of unroutable({
+      ...options.template,
+      Resources: Object.fromEntries(
+        Object.entries(options.template.Resources ?? {}).filter(([id]) => undecided.has(id))
+      ),
+    })) {
+      options.uncertain?.add(reason);
+    }
   }
   return reasons;
 }

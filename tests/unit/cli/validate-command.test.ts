@@ -5,12 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import type { StackState } from '../../../src/types/state.js';
 
 const logged = vi.hoisted(() => ({ lines: [] as string[] }));
-vi.mock('../../../src/utils/logger.js', () => {
-  const push = (line: string): void => void logged.lines.push(line);
-  const logger = { setLevel: () => {}, debug: () => {}, info: push, warn: push, error: push };
-  return { getLogger: () => ({ ...logger, child: () => logger }) };
-});
-
 const synth = vi.hoisted(() => ({
   synthesize: vi.fn(),
   expandMacrosForStacks: vi.fn(),
@@ -85,6 +79,9 @@ describe('cdkd validate', () => {
 
   beforeEach(() => {
     logged.lines = [];
+    for (const method of ['info', 'warn', 'error'] as const) {
+      vi.spyOn(console, method).mockImplementation((line: string) => void logged.lines.push(line));
+    }
     synth.preSynthesized = false;
     assemblyDir = mkdtempSync(join(tmpdir(), 'cdkd-validate-'));
     resolveBucket.mockResolvedValue('test-bucket');
@@ -264,6 +261,69 @@ describe('cdkd validate', () => {
     const { code, said } = await run();
     expect(code).toBe(1);
     expect(said).toContain('✗ Context lookup failed: vpc: not allowed');
+  });
+
+  const NESTED = {
+    Type: 'AWS::CloudFormation::Stack',
+    Properties: { TemplateURL: 'https://example.com/child.json' },
+  };
+  const withNested = (child: object): object => {
+    const file = join(assemblyDir, 'child.nested.template.json');
+    writeFileSync(file, JSON.stringify(child));
+    return stack('A', { Child: NESTED }, { nestedTemplates: { Child: file } });
+  };
+
+  it('reports a refusal inside a nested stack', async () => {
+    app(withNested({ Resources: { Q: BAD_SHAPE } }));
+    const { code, said } = await run();
+    expect(code).toBe(1);
+    expect(said).toMatch(/✗ .*Child.*Tags/);
+  });
+
+  it('warns about a macro inside a nested stack, without needing a state bucket', async () => {
+    app(withNested({ Transform: 'X', Resources: { Q: BAD_SHAPE } }));
+    resolveBucket.mockRejectedValue(new Error('no bucket'));
+    const { code, said } = await run();
+    expect(code).toBe(0);
+    expect(said).toContain('⚠ A: Not checked: the stack uses CloudFormation macros');
+  });
+
+  it('collects a refusal that rests on an unsettled condition as a warning', async () => {
+    const template = {
+      Parameters: { Flag: { Type: 'AWS::SSM::Parameter::Value<String>', Default: '/missing' } },
+      Conditions: { Gate: { 'Fn::Equals': [{ Ref: 'Flag' }, 'on'] } },
+      Resources: { Q: { ...BAD_SHAPE, Condition: 'Gate' } },
+    };
+    app(stack('A', {}, { template }));
+    const { code, said } = await run();
+    expect(said).toMatch(/⚠ A: If condition Gate holds on deploy: .*Tags/);
+    expect(said).toMatch(/⚠ A: .*parameter Flag could not be read/);
+    expect(code).toBe(0);
+    expect((await run('--strict')).code).toBe(1);
+  });
+
+  it('reports two stacks sharing a name and region', async () => {
+    app(
+      stack('A', { Q: QUEUE }, { displayName: 'S1/A' }),
+      stack('A', { Q: QUEUE }, { displayName: 'S2/A' })
+    );
+    const { code, said } = await run();
+    expect(code).toBe(1);
+    expect(said).toContain('share the physical stack name');
+  });
+
+  it('ignores a report left by an earlier synthesis and reads one this run writes', async () => {
+    const only = stack('A', { Q: QUEUE });
+    app(only);
+    pluginReport('A/Q');
+    expect((await run()).code).toBe(0);
+    synth.synthesize.mockImplementation(async () => {
+      rmSync(join(assemblyDir, 'validation-report.json'));
+      writeFileSync(join(assemblyDir, 'other'), '');
+      pluginReport('A/Queue');
+      return { stacks: [only], assemblyDir, failedLookups: [] };
+    });
+    expect((await run()).code).toBe(1);
   });
 
   it('fails when no stack matches', async () => {

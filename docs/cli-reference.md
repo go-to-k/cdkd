@@ -32,7 +32,7 @@ two commands are explained in
 | **Preview** | [`cdkd list`](cli-list.md) | List the stacks in the app. Also explains how stack arguments are matched. |
 | | [`cdkd synth`](cli-synth.md) | Synthesize the app and print a stack's template. |
 | | [`cdkd diff`](cli-diff.md) | Show what a deploy would change. |
-| | [`cdkd validate`](cli-validate.md) | Report everything that would stop a deploy, over every stack. Experimental. |
+| | [`cdkd validate`](cli-validate.md) | Report the problems that would stop a deploy, over every stack. Experimental. |
 | **Deploy** | `cdkd deploy` | [cdkd deploy](cli-deploy.md): every flag, and how long a deploy waits. |
 | | | [cdkd deploy: tuning](cli-deploy-tuning.md): timeouts, resource names and CDK annotations. |
 | | | [cdkd deploy: safety & compatibility flags](cli-deploy-safety.md): replacements and the guards around them. |

@@ -62,12 +62,7 @@ import {
 } from './preview-record-heals.js';
 import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
-import {
-  type ConditionScope,
-  conditionSettledIn,
-  deployRefusalWarnings,
-  MASKED_CROSS_STACK_LEAD_IN,
-} from './refusals.js';
+import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
 import {
   standInTokensOf,
@@ -347,17 +342,7 @@ export async function computeStackDiff(
   );
   noteAdoptedSsmNameHeals(currentState, adoptedRecords, template, stackName);
   let { blocking } = orphanSplice;
-  // The logger masks a line under the bag bound right now; a collected one is printed later.
-  const maskForLater = (reason: string): string => {
-    const masked = printing.mask(reason);
-    return currentLogLineMasker()?.(masked) ?? masked;
-  };
-  const warnRefusal = (reason: string): void => {
-    const report = options.preflight?.onRefusalWarning;
-    if (report) report(stackName, maskForLater(reason));
-    else logger.warn(printing.mask(reason));
-  };
-  for (const warning of orphanSplice.refusalWarnings) warnRefusal(warning);
+  for (const warning of orphanSplice.refusalWarnings) logger.warn(printing.mask(warning));
 
   let maskedInputs: Parameters<DiffCalculator['calculateDiff']>[8];
   if (options.previewMaskedInputs === true) {
@@ -535,14 +520,14 @@ export async function computeStackDiff(
   const binding = underNodeCondition(bindingRefusals, options.preflight);
   blocking = [...binding.blocking, ...blocking, ...refused.blocking];
   for (const warning of [...binding.warnings, ...refused.warnings]) {
-    warnRefusal(warning);
+    logger.warn(printing.mask(warning));
   }
 
   const flagRefusalsBlock =
-    options.preflight?.withoutFlags === true &&
-    deployRunsPreflight({ ...options, ssmNameHeal }) &&
-    unsettledConditions.size === 0;
+    options.preflight?.withoutFlags === true && deployRunsPreflight({ ...options, ssmNameHeal });
+  const uncertainRefusals = new Set<string>();
   for (const reason of await deployRefusalWarnings(changes, stateForDiff.resources, {
+    ...(flagRefusalsBlock && { uncertain: uncertainRefusals, unsettledConditions }),
     template: effectiveTemplate,
     ccRouteUnavailableReason,
     conditionSettled: conditionSettledIn(conditions, stillUnknown),
@@ -560,15 +545,13 @@ export async function computeStackDiff(
         producerStatesFrom(crossStackReads, stateBackend)
       )(node),
   })) {
-    if (flagRefusalsBlock && !reason.startsWith(MASKED_CROSS_STACK_LEAD_IN)) {
-      const flagged = underNodeCondition([reason], options.preflight);
-      blocking.push(...flagged.blocking);
-      flagged.warnings.forEach(warnRefusal);
-    } else {
-      warnRefusal(reason);
-    }
+    const certain = flagRefusalsBlock && !uncertainRefusals.has(reason);
+    const flagged = certain
+      ? underNodeCondition([reason], options.preflight)
+      : { blocking: [], warnings: [reason] };
+    blocking = [...blocking, ...flagged.blocking];
+    for (const warning of flagged.warnings) logger.warn(printing.mask(warning));
   }
-  if (options.preflight?.withoutFlags) blocking = blocking.map(maskForLater);
 
   // Must be decided after `changes`: an output referencing a resource being changed must not bind
   // to the skipped record.
@@ -699,6 +682,8 @@ export async function computeStackDiff(
   let shownOutputChanges = outputChanges;
   let shownBlocking = blocking;
   let shownDeployRefusals = deployRefusals;
+  // The logger would mask the refusals that otherwise warn; its needles are gone once they print.
+  const maskLine = options.preflight?.withoutFlags ? currentLogLineMasker() : undefined;
   if (hasMaskableValues(printing.maskCorpus())) {
     const mask: MaskerFn = printing.mask;
     // Mask after each sanitizing step: stripping can assemble a secret that was not matchable
@@ -718,6 +703,8 @@ export async function computeStackDiff(
       maskOutputChangeForDisplay(change, mask, nameCorpus)
     );
   }
+
+  if (maskLine) shownBlocking = shownBlocking.map(maskLine);
 
   return {
     changes: shownChanges,

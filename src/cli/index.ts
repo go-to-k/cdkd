@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { reorderArgs } from './reorder-args.js';
 import { enableUserCompileCache } from './compile-cache.js';
 import { installPipeCloseHandler } from './pipe-close-handler.js';
 import { runCli } from './run-cli.js';
@@ -30,18 +31,6 @@ const SUBCOMMANDS = new Set([
   'scrub',
 ]);
 
-function reorderArgs(argv: string[]): string[] {
-  const prefix = argv.slice(0, 2);
-  const userArgs = argv.slice(2);
-
-  const cmdIndex = userArgs.findIndex((arg) => SUBCOMMANDS.has(arg));
-  if (cmdIndex <= 0) return argv;
-
-  const beforeCmd = userArgs.slice(0, cmdIndex);
-  const cmdAndAfter = userArgs.slice(cmdIndex);
-  return [...prefix, ...cmdAndAfter, ...beforeCmd];
-}
-
 async function main(): Promise<void> {
   installPipeCloseHandler();
 
@@ -57,7 +46,7 @@ async function main(): Promise<void> {
   const { buildProgram } = await import('./program.js');
   const program = buildProgram();
 
-  const args = reorderArgs(process.argv);
+  const args = reorderArgs(process.argv, SUBCOMMANDS);
   await program.parseAsync(args);
 }
 
