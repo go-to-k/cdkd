@@ -1,5 +1,5 @@
 import type { CustomResourceProvider } from '../custom-resource-provider.js';
-import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import { resolvedResourceTimeoutMs, sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import type { InvocationResponse } from '@aws-sdk/client-lambda';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
@@ -38,6 +38,9 @@ import {
   continueAfterDeadline,
 } from '../../../deployment/resource-deadline.js';
 
+/** The wait for an asynchronous handler ended early, to fit the enclosing deadline. */
+export class ResponseWaitCutShortError extends Error {}
+
 export async function getCustomResourceResponse(
   this: CustomResourceProvider,
   lambdaResponse: InvocationResponse,
@@ -51,6 +54,10 @@ export async function getCustomResourceResponse(
     resourceType === undefined
       ? this.asyncResponseTimeoutMs
       : sdkWaitCapMs(resourceType, this.asyncResponseTimeoutMs);
+  const cutShort =
+    resourceType !== undefined &&
+    asyncResponseTimeoutMs <
+      Math.max(this.asyncResponseTimeoutMs, resolvedResourceTimeoutMs(resourceType) ?? 0);
   if (lambdaResponse.FunctionError) {
     const errorPayload = lambdaResponse.Payload
       ? Buffer.from(lambdaResponse.Payload).toString()
@@ -152,7 +159,8 @@ export async function getCustomResourceResponse(
     operation,
     timeoutMs,
     isAsyncPattern,
-    uploadRefused
+    uploadRefused,
+    isAsyncPattern && cutShort
   );
 }
 
@@ -183,7 +191,8 @@ export async function pollS3Response(
   operation: string,
   timeoutMs: number = this.SYNC_RESPONSE_TIMEOUT_MS,
   useBackoff: boolean = false,
-  uploadRefused: boolean = false
+  uploadRefused: boolean = false,
+  cutShort: boolean = false
 ): Promise<CfnCustomResourceResponse> {
   const startTime = Date.now();
   let currentInterval = this.INITIAL_POLL_INTERVAL_MS;
@@ -256,7 +265,7 @@ export async function pollS3Response(
     await this.cleanupResponseObject(responseKey);
 
     const elapsedMin = Math.round((Date.now() - startTime) / 60_000);
-    throw new Error(
+    throw new (cutShort ? ResponseWaitCutShortError : Error)(
       `Timeout waiting for custom resource response for ${logicalId} (${operation}) ` +
         `after ${elapsedMin} minutes. ` +
         (useBackoff

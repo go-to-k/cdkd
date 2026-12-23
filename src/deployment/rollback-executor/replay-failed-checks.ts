@@ -127,6 +127,7 @@ export interface ReplayFailedOperationsOptions {
   onSupersededSettled?: (entry: SupersededResourceRecord) => void;
   movedIdCleanups?: MovedIdCleanupQueue;
   forDestroy?: boolean;
+  ownDeadline?: boolean;
   /**
    * Converge only this run's unsettled names/items; names left by earlier failed deploys stay for
    * the next deploy.

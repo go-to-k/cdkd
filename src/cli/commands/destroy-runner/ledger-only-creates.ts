@@ -2,6 +2,7 @@
  * Settle ledger-only creates before deleting state: `deleteState` drops the ledger, maybe their
  * only record.
  */
+import { withOwnDeleteDeadline } from '../../../deployment/own-delete-deadline.js';
 import {
   ADOPTING_CREATE_BASE,
   LEDGER_TOKEN_RESOURCE_TYPES,
@@ -303,7 +304,17 @@ async function settle(
         ...(ctx.stackDestroy === true && { stackDestroy: true }),
       };
       try {
-        await provider.delete(logicalId, physicalId, resourceType, undefined, deleteContext);
+        await withOwnDeleteDeadline(
+          {
+            logicalId,
+            resourceType,
+            region: frame.region,
+            minTimeoutMs: provider.getMinResourceTimeoutMs?.() ?? 0,
+            label: logicalId,
+            warn: (message) => logger.warn(message),
+          },
+          () => provider.delete(logicalId, physicalId, resourceType, undefined, deleteContext)
+        );
       } catch (error) {
         return unsettledBecause(
           safeMsg`the delete of ${displayPhysicalId(resourceType, physicalId)} failed: ${describeAwsFailure(error).summary}` +
