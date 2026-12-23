@@ -608,6 +608,7 @@ export async function deleteThroughCloudControl(
             physicalId,
             properties,
             logger: this.logger,
+            mask: maskerOrIdentity(context?.maskSecrets),
           });
         } catch (error) {
           // A direct delete handles already-gone itself: a typed not-found it throws can name

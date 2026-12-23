@@ -239,7 +239,7 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'Explains which rule shape sends SourceSecurityGroupName; cdkd refuses nothing here.',
   },
   'scripts/gen-sdk-create-defaults.ts': {
-    hits: 15,
+    hits: 24,
     reason: 'The `cfn-refuses` site table, dated as one campaign at its sdk-create-defaults-cfn-refuses marker.',
   },
   'scripts/cc-update-measurements.ts': {

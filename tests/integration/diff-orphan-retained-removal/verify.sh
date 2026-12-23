@@ -74,10 +74,10 @@ DIFF=$(strip_ansi "${LOG_DIR}/diff.log")
 ORPHAN_MARK='\(AWS::SQS::Queue\) \[orphan: its DeletionPolicy keeps it in AWS\]'
 # Proves the DESTROY row is listed, so "no orphan marker" cannot pass on a missing or reworded
 # row.
-grep -qE '^  \[-\] QueueDel[0-9A-F]* \(AWS::SQS::Queue\)$' <<<"${DIFF}" \
+grep -qE "^  \[-\] QueueDel[0-9A-F]* \(AWS::SQS::Queue\) ${STACK}/QueueDel\$" <<<"${DIFF}" \
   || { echo "FAIL: the DESTROY queue's [-] row is missing or carries a marker" >&2; printf '%s\n' "${DIFF}" >&2; exit 1; }
 for id in QueueRet QueueRou; do
-  grep -qE "^  \[-\] ${id}[0-9A-F]* ${ORPHAN_MARK}\$" <<<"${DIFF}" \
+  grep -qE "^  \[-\] ${id}[0-9A-F]* ${ORPHAN_MARK} ${STACK}/${id}\$" <<<"${DIFF}" \
     || { echo "FAIL: ${id} is not marked as an orphan in the diff" >&2; printf '%s\n' "${DIFF}" >&2; exit 1; }
 done
 grep -qF '0 to create, 0 to update, 1 to delete, 2 to orphan' <<<"${DIFF}" \

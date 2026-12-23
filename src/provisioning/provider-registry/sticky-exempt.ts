@@ -820,6 +820,17 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
     },
   ],
   [
+    'AWS::FraudDetector::Detector',
+    {
+      mode: 'cc-broken' as const,
+      physicalIdForm:
+        'both layers store the detector ARN: the schema primaryIdentifier is Arn and ' +
+        'FraudDetectorDetectorProvider.create records the GetDetectors arn',
+      issue: 'https://github.com/go-to-k/cdkd/issues/9003',
+      integFixture: 'frauddetector-detector',
+    },
+  ],
+  [
     'AWS::SSM::Document', // Keep the 'AWS::SSM::Document' key as a literal in this map: generators read it as text.
     SSM_DOCUMENT_ENTRY,
   ],

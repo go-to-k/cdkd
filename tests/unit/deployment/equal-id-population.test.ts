@@ -33,6 +33,7 @@ const NOT_A_SCOPE: ReadonlyMap<string, Readonly<Record<string, string>>> = new M
   string,
   Readonly<Record<string, string>>
 >([
+  ['AWS::FraudDetector::Detector', { DetectorId: 'the name the id (detector ARN) carries' }],
   ['AWS::GameLift::GameServerGroup', {
     GameServerGroupName: 'the name the id (group ARN) carries',
     DeleteOption: 'a delete option, not an address',

@@ -58,6 +58,13 @@ const REVIEWED: Record<string, string> = {
   // Tags for the EBS volumes ECS creates per task at run time.
   'AWS::ECS::Service VolumeConfigurations.ManagedEBSVolume.TagSpecifications': OTHER_RESOURCE,
   'AWS::ECS::Service VolumeConfigurations.ManagedEBSVolume.TagSpecifications.Tags': OTHER_RESOURCE,
+  // Each rule, outcome, event type, entity type, variable and label has its own ARN and tags.
+  'AWS::FraudDetector::Detector Rules.Tags': OTHER_RESOURCE,
+  'AWS::FraudDetector::Detector Rules.Outcomes.Tags': OTHER_RESOURCE,
+  'AWS::FraudDetector::Detector EventType.Tags': OTHER_RESOURCE,
+  'AWS::FraudDetector::Detector EventType.EntityTypes.Tags': OTHER_RESOURCE,
+  'AWS::FraudDetector::Detector EventType.EventVariables.Tags': OTHER_RESOURCE,
+  'AWS::FraudDetector::Detector EventType.Labels.Tags': OTHER_RESOURCE,
   // Tags for the ECS task each invocation runs.
   'AWS::Scheduler::Schedule Target.EcsParameters.Tags': OTHER_RESOURCE,
   'AWS::Pipes::Pipe TargetParameters.EcsTaskParameters.Tags': OTHER_RESOURCE,

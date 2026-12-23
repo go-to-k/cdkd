@@ -109,7 +109,6 @@ AWS::Events::EventBus
 AWS::Events::Rule
 AWS::EventsV2::EventSource
 AWS::FSx::S3AccessPointAttachment
-AWS::FraudDetector::Detector
 AWS::FraudDetector::EventType
 AWS::GameLift::GameSessionQueue
 AWS::GameLiftStreams::Application

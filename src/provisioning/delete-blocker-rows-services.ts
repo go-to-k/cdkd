@@ -310,6 +310,24 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
       "connect:DeleteInstance, connect:DescribeInstance, connect:UntagResource, ds:DeleteDirectory, ds:UnauthorizeApplication, ds:DescribeDirectories (the ds:* grants serve DeleteInstance removing the Connect-managed directory itself; the instance's storage configs, flows and integrations are records of their own, deleted first)"
     )
   ),
+  {
+    type: 'AWS::FraudDetector::Detector',
+    source: perms(
+      'frauddetector:DeleteDetectorVersion, frauddetector:DeleteRule, frauddetector:DeleteDetector, frauddetector:DeleteEventType, frauddetector:DeleteVariable, frauddetector:DeleteLabel, frauddetector:DeleteEntityType, frauddetector:DeleteOutcome, frauddetector:Get*, frauddetector:DescribeDetector (Fraud Detector refuses to delete a detector with a version or a rule, measured in #9003)'
+    ),
+    blockers: [
+      handled(
+        'detector versions, an ACTIVE one included, and rule versions',
+        `${P}frauddetector-detector/versions.ts`,
+        'removeDetector',
+        `${T}frauddetector-detector-provider.test.ts`,
+        'deactivates the ACTIVE version, then deletes versions, rules, the detector and what it created'
+      ),
+    ],
+    beyondCfn: [
+      'deletes the inline outcomes it created, which CloudFormation leaves in AWS on every stack delete (measured in #9003)',
+    ],
+  },
   none(
     'AWS::GameLift::GameServerGroup',
     'DeleteGameServerGroupCommand',

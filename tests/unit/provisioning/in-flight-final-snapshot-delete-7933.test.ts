@@ -321,6 +321,7 @@ const directRun = (forward: typeof memoryDbClusterFinalSnapshot) => () =>
     physicalId: ID,
     properties: { FinalSnapshotName: TEMPLATE_NAME },
     logger: { debug: vi.fn(), warn: vi.fn() },
+    mask: (text) => text,
   });
 
 const atomicRun =

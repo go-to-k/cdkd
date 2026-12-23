@@ -12,9 +12,9 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 ## Summary
 
-- SDK provider types: **155** (without a readback, reported as `drift unknown`: **1**)
-- Handled properties classified: **1648**
-- Named on the readback path: **1544**
+- SDK provider types: **156** (without a readback, reported as `drift unknown`: **1**)
+- Handled properties classified: **1656**
+- Named on the readback path: **1552**
 - Declared unreadable by `getDriftUnknownPaths`: **86**
 - In the committed baseline (does NOT block CI): **18**
 - Classified though the schema capture does not list them: **12**
@@ -133,6 +133,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::Events::Archive` | `EventBridgeArchiveProvider` | ArchiveName, Description, EventPattern, KmsKeyIdentifier, RetentionDays, SourceArn |  |
 | `AWS::Events::EventBus` | `EventBridgeBusProvider` | DeadLetterConfig, Description, KmsKeyIdentifier, LogConfig, Name, Policy, Tags |  |
 | `AWS::Events::Rule` | `EventBridgeRuleProvider` | Description, EventBusName, EventPattern, Name, RoleArn, ScheduleExpression, State, Tags, Targets |  |
+| `AWS::FraudDetector::Detector` | `FraudDetectorDetectorProvider` | AssociatedModels, Description, DetectorId, DetectorVersionStatus, EventType, RuleExecutionMode, Rules, Tags |  |
 | `AWS::FSx::FileSystem` | `FSxFileSystemProvider` | FileSystemType, FileSystemTypeVersion, KmsKeyId, LustreConfiguration, NetworkType, OntapConfiguration, OpenZFSConfiguration, StorageCapacity, StorageType, SubnetIds, Tags, WindowsConfiguration | BackupId, SecurityGroupIds |
 | `AWS::GameLift::GameServerGroup` | `GameLiftGameServerGroupProvider` | BalancingStrategy, GameServerGroupName, GameServerProtectionPolicy, InstanceDefinitions, RoleArn, Tags | AutoScalingPolicy, DeleteOption, LaunchTemplate, MaxSize, MinSize, VpcSubnets |
 | `AWS::Glue::Connection` | `GlueConnectionProvider` | CatalogId, ConnectionInput, Tags |  |
