@@ -191,6 +191,9 @@ BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld ge
 # create-slot/CdkdCreateSlot.tla (#9005; C-race: the assumption off).
 CI_CONFIGS="$CI_CONFIGS create-slot/C"
 BUG_CONFIGS="$BUG_CONFIGS create-slot/C-prefix:NoRefusedCreate create-slot/C-slot-only:NoRefusedCreate create-slot/C-list-only:NoRefusedCreate create-slot/C-race:NoRefusedCreate"
+# unread-removal/CdkdUnreadRemoval.tla (#9041).
+CI_CONFIGS="$CI_CONFIGS unread-removal/U"
+BUG_CONFIGS="$BUG_CONFIGS unread-removal/U-prefix:RecordedTurnsOff unread-removal/U-prefix-marks:LeavesUnowned"
 # create-interval/CdkdCreateInterval.tla (#9027; I-foreign: the assumption off).
 CI_CONFIGS="$CI_CONFIGS create-interval/I"
 BUG_CONFIGS="$BUG_CONFIGS create-interval/I-prefix:NoRefusedCreate create-interval/I-split-prefix:NoRefusedCreate create-interval/I-late-prefix:NoRefusedCreate create-interval/I-foreign:NoRefusedCreate"
@@ -249,6 +252,7 @@ module_for() {
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
     generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
+    unread-removal) echo CdkdUnreadRemoval.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

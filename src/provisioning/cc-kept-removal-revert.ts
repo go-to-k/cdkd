@@ -3,23 +3,31 @@
  * the re-send as immutable.
  */
 import { ccKeptRemovalKeysToOmit } from './cc-top-level-removals.js';
+import { mayBeHeld } from './cc-unread-previous.js';
 import type { UpdateContext } from '../types/resource.js';
 import { getLogger } from '../utils/logger.js';
 import { safeMsg } from '../utils/display-safe.js';
+
+type Replay = Pick<UpdateContext, 'replayingState' | 'unsettledProperties'>;
 
 export function ccUnsentRemovalReaddKeys(
   resourceType: string,
   restored: Readonly<Record<string, unknown>>,
   failed: Readonly<Record<string, unknown>> | undefined,
-  context: Pick<UpdateContext, 'replayingState'> | undefined
+  context: Replay | undefined
 ): ReadonlySet<string> {
   if (context?.replayingState !== true || failed === undefined) return new Set();
-  return ccKeptRemovalKeysToOmit(resourceType, failed, restored);
+  // An unsettled key was sent; `failed` is then AWS's read-back, which lacks a write-only one.
+  return new Set(
+    [...ccKeptRemovalKeysToOmit(resourceType, failed, restored)].filter(
+      (key) => !mayBeHeld(key, failed, context)
+    )
+  );
 }
 
 export function dropUnsentReadds(
   resourceType: string,
-  context: Pick<UpdateContext, 'replayingState'> | undefined,
+  context: Replay | undefined,
   restored: Readonly<Record<string, unknown>>,
   failed: Readonly<Record<string, unknown>> | undefined,
   cleanRestored: Record<string, unknown>

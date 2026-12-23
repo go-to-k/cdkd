@@ -5122,6 +5122,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "networkmanager-nat-gateway-removal",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -5520,6 +5521,9 @@
         ],
         "network-firewall-keep-nat-gateways": [
           "l1",
+          "literal"
+        ],
+        "networkmanager-nat-gateway-removal": [
           "literal"
         ],
         "nlb-quic-server-id": [
@@ -6354,6 +6358,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "networkmanager-nat-gateway-removal",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -6808,6 +6813,9 @@
         ],
         "network-firewall-keep-nat-gateways": [
           "l1",
+          "literal"
+        ],
+        "networkmanager-nat-gateway-removal": [
           "literal"
         ],
         "nlb-quic-server-id": [
@@ -16113,9 +16121,11 @@
     "AWS::NeptuneGraph::Graph",
     "AWS::NetworkFirewall::Firewall",
     "AWS::NetworkFirewall::FirewallPolicy",
+    "AWS::NetworkManager::CoreNetwork",
     "AWS::NetworkManager::Device",
     "AWS::NetworkManager::GlobalNetwork",
     "AWS::NetworkManager::Site",
+    "AWS::NetworkManager::VpcAttachment",
     "AWS::Omics::Workflow",
     "AWS::Omics::WorkflowVersion",
     "AWS::OpenSearchServerless::AccessPolicy",

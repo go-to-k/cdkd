@@ -460,6 +460,9 @@ gates:
       - "src/deployment/replacement-name-holder/holder.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"
+      # unread-removal/CdkdUnreadRemoval.tla (#9041).
+      - "src/provisioning/cc-unread-previous.ts"
+      - "src/provisioning/cc-switch-removals.ts"
       - "src/deployment/rollback-executor/journaled-orphans/success-rule.ts"
       # replica-scaling/CdkdReplicaScaling.tla (#8889).
       - "src/provisioning/providers/dynamodb-globaltable/scaling-leftovers.ts"
