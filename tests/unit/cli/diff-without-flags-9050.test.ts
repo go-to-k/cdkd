@@ -97,18 +97,29 @@ describe('a refusal only a flag lifts, judged without flags', () => {
     expect(warnings).toContain(LIFTED);
   });
 
+  const BAD_SHAPE = { Type: 'AWS::SQS::Queue', Properties: { Tags: { Key: 'k' } } };
   it.each([
-    ['moves', new Set(['Flag']), ''],
-    ['leaves alone', new Set<string>(), LIFTED],
-  ])('judges a condition over a value that the parent %s', async (_what, moved, expected) => {
-    const settled = { parentUnresolvedParameters: new Set<string>(), parentMovedParameters: moved };
-    const { blocking, collected } = await diff(
-      { ...without(), ...settled } as ComputeStackDiffOptions,
-      { SecretTable: { Type: TABLE, Condition: 'Gate', Properties: table('b') } }
-    );
-    expect(blocking).toContain(expected);
-    const possible = collected.filter(({ refusalOf }) => refusalOf === 'S');
-    expect(possible.some(({ message }) => message.includes(LIFTED))).toBe(expected === '');
+    ['a flag lifts', { Type: TABLE, Properties: table('b') }, LIFTED],
+    ['no flag lifts', BAD_SHAPE, 'Tags'],
+  ])('judges a condition that the parent moves, for a refusal %s', async (_what, row, reason) => {
+    const under = (moved: string[], extra: object) =>
+      diff(
+        {
+          ...extra,
+          parentUnresolvedParameters: new Set<string>(),
+          parentMovedParameters: new Set(moved),
+        } as ComputeStackDiffOptions,
+        { SecretTable: { ...row, Condition: 'Gate' } }
+      );
+    const possible = ({ collected }: Awaited<ReturnType<typeof diff>>) =>
+      collected.filter((w) => w.refusalOf === 'S' && w.message.includes(reason)).length > 0;
+
+    const stays = await under([], without());
+    expect(stays.blocking).toContain(reason);
+    const moves = await under(['Flag'], without());
+    expect(moves.blocking).toBe('');
+    expect(possible(moves)).toBe(true);
+    expect((await under(['Flag'], {})).blocking).toBe((await under([], {})).blocking);
   });
 
   it('only warns for a nested stack on an unsettled condition', async () => {

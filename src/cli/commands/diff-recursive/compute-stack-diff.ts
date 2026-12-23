@@ -565,10 +565,14 @@ export async function computeStackDiff(
       : Object.fromEntries(
           Object.entries(conditions).filter(([name]) => !stillUnknown.includes(name))
         );
+  const undecidedConditions = new Set([
+    ...unsettledConditions,
+    ...(options.preflight?.withoutFlags ? (movedInputs?.conditions ?? []) : []),
+  ]);
   const settledConditions =
     knownConditions &&
     Object.fromEntries(
-      Object.entries(knownConditions).filter(([name]) => !unsettledConditions.has(name))
+      Object.entries(knownConditions).filter(([name]) => !undecidedConditions.has(name))
     );
   const noEchoReaders = Object.keys(effectiveTemplate.Resources ?? {}).filter(
     (logicalId) =>
@@ -591,7 +595,7 @@ export async function computeStackDiff(
     template: effectiveTemplate,
     knownConditions: settledConditions,
     maskForLog,
-    scope: { ...conditionScope, stillUnknown: [...unsettledConditions] },
+    scope: { ...conditionScope, stillUnknown: [...undecidedConditions] },
     options: { ...options, ssmNameHeal },
   });
   const binding = underNodeCondition(bindingRefusals, options.preflight);
@@ -607,7 +611,7 @@ export async function computeStackDiff(
   for (const reason of await deployRefusalWarnings(changes, stateForDiff.resources, {
     ...(flagRefusalsBlock && {
       uncertain: uncertainRefusals,
-      unsettledConditions: new Set([...unsettledConditions, ...(movedInputs?.conditions ?? [])]),
+      unsettledConditions: undecidedConditions,
     }),
     template: effectiveTemplate,
     ccRouteUnavailableReason,
