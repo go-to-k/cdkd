@@ -2,8 +2,8 @@
  * AWS returns some values in another spelling than the one it was sent. Rewrites only the AWS side,
  * and only where it names the very value the baseline holds.
  */
-import { isDeepStrictEqual } from 'node:util';
 import { hasPlainPrototype } from '../utils/own-keys.js';
+import { sameFilledValue } from './drift-filled-value.js';
 import { sameScalarText } from './drift-scalar-text.js';
 import { POLICY_TEXT_KEYS, samePolicyText } from './drift-verbatim-paths.js';
 
@@ -141,22 +141,33 @@ export const FILLED_WHEN_EMPTY: Readonly<Record<string, Readonly<Record<string, 
   },
 };
 
+/** For a fact of the element that no template default decides. */
+export const ANY_VALUE: unique symbol = Symbol('any value');
+
+interface FilledOnRead {
+  /** The element or object that takes the members. */
+  readonly path: readonly string[];
+  readonly members: Readonly<Record<string, unknown>>;
+  /** The member that pairs an element with the baseline's; by position without one. */
+  readonly by?: string;
+}
+
 /**
  * List-element members AWS fills in whose loss is a change, so a baseline that holds one keeps it
  * compared. Add a row only from a measurement.
  */
-export const FILLED_ON_READ: Readonly<
-  Record<string, readonly { readonly path: readonly string[]; readonly value: unknown }[]>
-> = {
+export const FILLED_ON_READ: Readonly<Record<string, readonly FilledOnRead[]>> = {
+  'AWS::Lightsail::Instance': [
+    {
+      path: ['Hardware', 'Disks', '*'],
+      members: { SizeInGb: ANY_VALUE, IOPS: ANY_VALUE },
+      by: 'DiskName',
+    },
+  ],
   'AWS::S3::Bucket': [
     {
-      path: [
-        'BucketEncryption',
-        'ServerSideEncryptionConfiguration',
-        '*',
-        'BlockedEncryptionTypes',
-      ],
-      value: { EncryptionType: ['SSE-C'] },
+      path: ['BucketEncryption', 'ServerSideEncryptionConfiguration', '*'],
+      members: { BlockedEncryptionTypes: { EncryptionType: ['SSE-C'] } },
     },
   ],
 };
@@ -247,7 +258,7 @@ export function alignAwsSpellings(
   }
   for (const [key, value] of Object.entries(FILLED_WHEN_EMPTY[resourceType] ?? {})) {
     const sent = baseline[key];
-    if (Array.isArray(sent) && sent.length === 0 && sameJson(out[key], value)) {
+    if (Array.isArray(sent) && sent.length === 0 && sameFilledValue(out[key], value)) {
       out = { ...out, [key]: sent };
     }
   }
@@ -270,8 +281,9 @@ export function withoutFilledOnRead(
   aws: Record<string, unknown>
 ): Record<string, unknown> {
   let out = aws;
-  for (const { path, value } of FILLED_ON_READ[resourceType] ?? []) {
-    out = withoutFilled(baseline, out, path, value) as Record<string, unknown>;
+  const onRead = FILLED_ON_READ[resourceType] ?? [];
+  for (const row of onRead) {
+    out = withoutFilled(baseline, out, row.path, row) as Record<string, unknown>;
   }
   for (const { path, within, elements } of FILLED_LIST_ELEMENTS[resourceType] ?? []) {
     out = withoutFilledElements(baseline, out, path, elements, within) as Record<string, unknown>;
@@ -455,24 +467,36 @@ function withoutFilled(
   baseline: unknown,
   aws: unknown,
   path: readonly string[],
-  value: unknown
+  row: FilledOnRead
 ): unknown {
   const [segment, ...rest] = path;
-  if (segment === undefined) return aws;
+  if (segment === undefined) return withoutFilledMembers(baseline, aws, row.members);
   if (segment === '*') {
     if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
-    return mapChanged(aws, (item, i) => withoutFilled(baseline[i], item, rest, value));
+    return mapChanged(aws, (item, i) =>
+      withoutFilled(pairedElement(baseline, aws, i, row.by), item, rest, row)
+    );
   }
   if (!isPlainObject(baseline) || !isPlainObject(aws) || !holds(aws, segment)) return aws;
-  if (rest.length > 0) {
-    const next = withoutFilled(baseline[segment], aws[segment], rest, value);
-    return next === aws[segment] ? aws : { ...aws, [segment]: next };
-  }
-  if (holds(baseline, segment) || JSON.stringify(aws[segment]) !== JSON.stringify(value)) {
-    return aws;
-  }
-  const { [segment]: _filled, ...others } = aws;
-  return coversDeclared(baseline, others) && coversDeclared(others, baseline) ? others : aws;
+  const next = withoutFilled(baseline[segment], aws[segment], rest, row);
+  return next === aws[segment] ? aws : { ...aws, [segment]: next };
+}
+
+function withoutFilledMembers(
+  baseline: unknown,
+  aws: unknown,
+  members: Readonly<Record<string, unknown>>
+): unknown {
+  if (!isPlainObject(baseline) || !isPlainObject(aws)) return aws;
+  const own = Object.fromEntries(
+    Object.entries(aws).filter(
+      ([key, value]) =>
+        holds(baseline, key) ||
+        !Object.hasOwn(members, key) ||
+        !(members[key] === ANY_VALUE || sameFilledValue(value, members[key]))
+    )
+  );
+  return coversDeclared(baseline, own) && coversDeclared(own, baseline) ? own : aws;
 }
 
 /** Like `withoutFilled`, only when the elements left are the baseline's own. */
@@ -487,7 +511,13 @@ function withoutFilledElements(
   if (segment === '*') {
     if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
     return mapChanged(aws, (item, i) =>
-      withoutFilledElements(baseline[i], item, rest, elements, within)
+      withoutFilledElements(
+        pairedElement(baseline, aws, i, within?.key),
+        item,
+        rest,
+        elements,
+        within
+      )
     );
   }
   if (segment !== undefined) {
@@ -503,7 +533,7 @@ function withoutFilledElements(
   if (!baseline.every(isPlainObject) || !aws.every(isPlainObject)) return aws;
   const named = new Set(baseline.map((item) => item['Name']));
   const own = aws.filter(
-    (item) => named.has(item['Name']) || !elements.some((filled) => sameJson(item, filled))
+    (item) => named.has(item['Name']) || !elements.some((filled) => sameFilledValue(item, filled))
   );
   if (own.length === aws.length || own.length !== baseline.length) return aws;
   const matched = baseline.every((item) => {
@@ -568,8 +598,18 @@ function isUntouchedStandardAttribute(attribute: Record<string, unknown>): boole
   );
 }
 
-function sameJson(a: unknown, b: unknown): boolean {
-  return a !== undefined && isDeepStrictEqual(JSON.parse(JSON.stringify(a)), b);
+function pairedElement(
+  baseline: readonly unknown[],
+  aws: readonly unknown[],
+  index: number,
+  by: string | undefined
+): unknown {
+  if (by === undefined) return baseline[index];
+  const item = aws[index];
+  if (!isPlainObject(item) || !holds(item, by)) return undefined;
+  const same = (other: unknown): boolean => isPlainObject(other) && other[by] === item[by];
+  const matches = baseline.filter(same);
+  return matches.length === 1 && aws.filter(same).length === 1 ? matches[0] : undefined;
 }
 
 function coversDeclared(sent: unknown, read: unknown): boolean {

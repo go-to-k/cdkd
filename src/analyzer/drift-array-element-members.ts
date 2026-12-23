@@ -1,5 +1,6 @@
 import { READ_ONLY_ELEMENT_PATHS } from '../provisioning/read-only-element-paths.generated.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
+import { sameFilledValue } from './drift-filled-value.js';
 import { sameScalarText } from './drift-scalar-text.js';
 import { stripZoneIdSiblings } from './drift-zone-id-siblings.js';
 import { canonicalizeListenerRuleConditions } from './drift-listener-rule-condition-echo.js';
@@ -94,8 +95,23 @@ function isSingleTargetForwardExpansion(value: unknown, action: Record<string, u
   );
 }
 
-function namesItsDisk(_value: unknown, disk: Record<string, unknown>): boolean {
-  return typeof disk['DiskName'] === 'string' && disk['DiskName'] !== '';
+const PORT_SOURCES: Readonly<Record<string, unknown>> = {
+  AccessFrom: 'Anywhere (0.0.0.0/0 and ::/0)',
+  CidrListAliases: [],
+  Cidrs: ['0.0.0.0/0'],
+  Ipv6Cidrs: ['::/0'],
+};
+
+/** Lightsail opens a port to everyone only when the template names no source for it. */
+function declaresNoPortSource(port: Record<string, unknown>, declared: unknown): boolean {
+  const matches = valuesAt(declared, LIGHTSAIL_PORTS).filter(
+    (item): item is Record<string, unknown> =>
+      isPlainObject(item) &&
+      ['FromPort', 'ToPort', 'Protocol'].every((key) => sameJsonOrScalarText(item[key], port[key]))
+  );
+  return (
+    matches.length === 1 && Object.keys(PORT_SOURCES).every((key) => matches[0]![key] === undefined)
+  );
 }
 
 /**
@@ -242,18 +258,16 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       derived: (value, _disk, declared) =>
         isPlainObject(declared) && value !== undefined && value === declared['InstanceName'],
     },
-    // Lightsail resizes no disk, so for the disk DiskName names these two cannot change.
-    { path: [...LIGHTSAIL_DISKS, 'SizeInGb'], derived: namesItsDisk },
-    { path: [...LIGHTSAIL_DISKS, 'IOPS'], derived: namesItsDisk },
     ...filled(LIGHTSAIL_PORTS, {
       AccessDirection: 'inbound',
-      AccessFrom: 'Anywhere (0.0.0.0/0 and ::/0)',
       AccessType: 'public',
-      CidrListAliases: [],
-      Cidrs: ['0.0.0.0/0'],
-      Ipv6Cidrs: ['::/0'],
       CommonName: '',
     }),
+    ...Object.entries(PORT_SOURCES).map(([member, open]) => ({
+      path: [...LIGHTSAIL_PORTS, member],
+      derived: (value: unknown, port: Record<string, unknown>, declared: unknown) =>
+        sameFilledValue(value, open) && declaresNoPortSource(port, declared),
+    })),
   ],
   'AWS::MediaPackage::PackagingConfiguration': filled(HLS_MANIFESTS, {
     AdMarkers: 'NONE',
@@ -386,7 +400,7 @@ function definedKeyCount(value: Record<string, unknown>): number {
 }
 
 function sameJsonOrScalarText(a: unknown, b: unknown): boolean {
-  return sameScalarText(a, b) || JSON.stringify(a) === JSON.stringify(b);
+  return sameScalarText(a, b) || sameFilledValue(a, b);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

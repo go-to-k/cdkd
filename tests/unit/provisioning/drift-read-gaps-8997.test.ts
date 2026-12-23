@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { KMSClient } from '@aws-sdk/client-kms';
 import { RDSClient } from '@aws-sdk/client-rds';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
+import { derivedSecretCoordinatesOf } from '../../../src/deployment/secret-redaction/derived-secret-leaves.js';
+import { DRIFT_READBACK_BASELINE, baselineKey } from '../../../scripts/gen-drift-readback-coverage.ts';
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { partitionDerivedSecretChanges } from '../../../src/cli/commands/drift/redaction.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { withSystemParameterValues } from '../../../src/provisioning/cloud-control/rds-parameter-defaults.js';
@@ -9,6 +12,8 @@ import { CloudControlProvider } from '../../../src/provisioning/cloud-control-pr
 import { withoutDriftLookups } from '../../../src/provisioning/drift-lookup-scope.js';
 import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
 import { withDeclaredMasterSecretKey } from '../../../src/provisioning/providers/rds/replication-kms-key.js';
+import { NEVER_READ_PROPERTIES } from '../../../src/provisioning/never-read-properties.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 /** go-to-k/cdkd#8997: declared values a read leaves out or answers in a form that needs a lookup. */
@@ -114,35 +119,73 @@ describe('members a read never returns', () => {
 });
 
 describe('a secret imported from another stack', () => {
-  const record = (over: Partial<ResourceState> = {}): ResourceState => ({
-    physicalId: 'p',
-    resourceType: 'AWS::SSM::Parameter',
-    properties: { Value: SECRET_MASK, Description: 'd' },
-    maskedPropertyFingerprints: { Value: 'sha256:00' },
-    ...over,
-  });
-  const change = { path: 'Value', stateValue: SECRET_MASK, awsValue: 'plain' };
-  const split = (resource: ResourceState, ...changes: (typeof change)[]) =>
-    partitionDerivedSecretChanges(changes, resource, resource.properties);
+  const secret = 'imported-secret-value';
+  const secrets = new Map([[secret, SECRET_MASK]]);
+  const at = (template: unknown, resolved: unknown, known = secrets) =>
+    derivedSecretCoordinatesOf({ Value: template }, { Value: resolved }, known);
+  const imported = { 'Fn::ImportValue': 'Key' };
 
-  it('is not compared while the state holds only its mask', () => {
-    expect(split(record(), change)).toEqual({ kept: [], derivedSecretPaths: ['Value'] });
+  it('is marked where the record holds only its mask', () => {
+    expect(at(imported, secret)).toEqual([['Value']]);
+    expect(at({ 'Fn::GetStackOutput': { StackName: 's' } }, secret)).toEqual([['Value']]);
+    expect(at({ 'Fn::Join': ['', ['id:', imported]] }, `id:${secret}`)).toEqual([['Value']]);
   });
 
-  it('keeps every other change, and a mask nothing recorded', () => {
+  it('is not marked for a literal, a public import or a value of this stack', () => {
+    expect(at(SECRET_MASK, SECRET_MASK)).toEqual([]);
+    expect(at(imported, 'public')).toEqual([]);
+    expect(at({ Ref: 'P' }, secret)).toEqual([]);
+    expect(at(imported, secret, new Map([[secret, '{{resolve:ssm-secure:x}}']]))).toEqual([]);
+  });
+
+  it('is then not compared, with a snapshot or without one; every other change is', () => {
+    const change = { path: 'Value', stateValue: SECRET_MASK, awsValue: 'plain' };
     const other = { path: 'Description', stateValue: 'd', awsValue: 'e' };
-    expect(split(record(), other).kept).toEqual([other]);
-    const unmarked = record({ maskedPropertyFingerprints: undefined });
-    expect(split(unmarked, change).kept).toEqual([change]);
+    const properties = { Value: SECRET_MASK, Description: 'd' };
+    const record: ResourceState = {
+      physicalId: 'p',
+      resourceType: 'AWS::SSM::Parameter',
+      properties,
+      derivedSecretLeaves: [['Value']],
+    };
+    for (const over of [{}, { observedProperties: properties }]) {
+      expect(partitionDerivedSecretChanges([change, other], { ...record, ...over }, properties)).toEqual(
+        { kept: [other], derivedSecretPaths: ['Value'] }
+      );
+    }
+    const literal = { ...record, derivedSecretLeaves: undefined };
+    expect(partitionDerivedSecretChanges([change], literal, properties).kept).toEqual([change]);
   });
+});
 
-  it('leaves a record with a snapshot to the marks of that snapshot', () => {
-    const held = record({ observedProperties: { Value: SECRET_MASK } });
-    expect(split(held, change).kept).toEqual([change]);
-  });
+describe('a declared property no read returns', () => {
+  const rows = Object.entries(NEVER_READ_PROPERTIES).flatMap(([type, keys]) =>
+    keys.map((key) => [type, key] as const)
+  );
+  const changesOf = async (type: string, key: string, aws: Bag, observed?: Bag) => {
+    const resource: ResourceState = {
+      physicalId: 'p',
+      resourceType: type,
+      properties: { [key]: 'declared', Beside: 'a' },
+      ...(observed && { observedProperties: observed }),
+    };
+    const changes = await computeDriftChanges({
+      resource,
+      logicalId: 'R',
+      provider: {} as ResourceProvider,
+      comparisonBaseline: observed ?? resource.properties,
+      aws,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    return changes.map((change) => change.path);
+  };
 
-  it('reports the value deleted outside cdkd', () => {
-    const gone = { ...change, awsValue: undefined as unknown as string };
-    expect(split(record(), gone).kept).toEqual([gone]);
+  it.each(rows)('%s %s: only its absence is ignored, and only without a snapshot', async (type, key) => {
+    expect(DRIFT_READBACK_BASELINE.has(baselineKey(type, key))).toBe(true);
+    expect(await changesOf(type, key, { Beside: 'a' })).toEqual([]);
+    expect(await changesOf(type, key, { Beside: 'b' })).toEqual(['Beside']);
+    expect(await changesOf(type, key, { Beside: 'a', [key]: 'other' })).toEqual([key]);
+    const held = { [key]: 'declared', Beside: 'a' };
+    expect(await changesOf(type, key, { Beside: 'a' }, held)).toEqual([key]);
   });
 });

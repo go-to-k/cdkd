@@ -239,13 +239,35 @@ function isPlainRecord(value: object): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+const CROSS_STACK_INTRINSICS: ReadonlySet<string> = new Set([
+  'Fn::ImportValue',
+  'Fn::GetStackOutput',
+]);
+
+function readsAnotherStack(node: unknown): boolean {
+  if (node === null || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some(readsAnotherStack);
+  const key = intrinsicKeyOf(node);
+  if (key !== undefined && CROSS_STACK_INTRINSICS.has(key)) return true;
+  return Object.values(node).some(readsAnotherStack);
+}
+
+/** An imported secret has no expression to store, so its position holds only the mask. */
+function holdsImportedSecret(node: object, value: unknown, secrets: RecordedSecretValues): boolean {
+  if (typeof value !== 'string' || !readsAnotherStack(node)) return false;
+  for (const [plaintext, expression] of secrets) {
+    if (expression === SECRET_MASK && value.includes(plaintext)) return true;
+  }
+  return false;
+}
+
 export function derivedSecretCoordinatesOf(
   template: unknown,
   resolved: unknown,
   secrets: RecordedSecretValues
 ): (string | number)[][] {
   const out: (string | number)[][] = [];
-  if (!hasSecretStamps(secrets)) return out;
+  if (secrets.size === 0 && !hasSecretStamps(secrets)) return out;
   const walk = (node: unknown, bag: unknown, path: (string | number)[]): void => {
     if (node === null || typeof node !== 'object' || bag === undefined) return;
     if (Array.isArray(node)) {
@@ -257,7 +279,9 @@ export function derivedSecretCoordinatesOf(
       return;
     }
     if (intrinsicKeyOf(node) !== undefined) {
-      if (derivesTransformedSecret(node, secrets)) out.push(path);
+      if (derivesTransformedSecret(node, secrets) || holdsImportedSecret(node, bag, secrets)) {
+        out.push(path);
+      }
       return;
     }
     if (bag === null || typeof bag !== 'object' || Array.isArray(bag)) return;

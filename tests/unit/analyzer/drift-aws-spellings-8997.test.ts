@@ -235,6 +235,93 @@ describe('a Lightsail disk', () => {
     expect(drifted(type, bag(sent), bag({ ...read, AttachmentState: 'detached' }))).toBe(true);
     expect(drifted(type, bag({ ...sent, SizeInGb: '20' }), bag(read))).toBe(true);
   });
+
+  it('keeps the size a snapshot holds compared: the disk can be replaced under its name', () => {
+    const held = { ...sent, SizeInGb: '8', IOPS: 100 };
+    expect(drifted(type, bag(held), bag(read), bag(sent))).toBe(false);
+    expect(drifted(type, bag(held), bag({ ...read, SizeInGb: '32' }), bag(sent))).toBe(true);
+    expect(drifted(type, bag(held), bag({ ...read, IOPS: 3000 }), bag(sent))).toBe(true);
+  });
+});
+
+describe('a Lightsail port', () => {
+  const type = 'AWS::Lightsail::Instance';
+  const bag = (port: Bag): Bag => ({ InstanceName: 'i', Networking: { Ports: [port] } });
+  const sent = { FromPort: 22, ToPort: 22, Protocol: 'tcp' };
+  const open = {
+    AccessFrom: 'Anywhere (0.0.0.0/0 and ::/0)',
+    CidrListAliases: [],
+    Cidrs: ['0.0.0.0/0'],
+    Ipv6Cidrs: ['::/0'],
+  };
+  const beside = { AccessDirection: 'inbound', AccessType: 'public', CommonName: '' };
+
+  it('is open to everyone only where the template names no source', () => {
+    expect(drifted(type, bag(sent), bag({ ...sent, ...beside, ...open }))).toBe(false);
+    const own = { ...sent, Cidrs: ['192.0.2.44/32'] };
+    const read = { ...own, ...beside, AccessFrom: 'Custom', CidrListAliases: [], Ipv6Cidrs: [] };
+    expect(drifted(type, bag(read), bag(read), bag(own))).toBe(false);
+    for (const added of [{ Ipv6Cidrs: ['::/0'] }, { Cidrs: ['192.0.2.44/32', '0.0.0.0/0'] }]) {
+      expect(drifted(type, bag(read), bag({ ...read, ...added }), bag(own))).toBe(true);
+      expect(drifted(type, bag(own), bag({ ...read, ...added }), bag(own))).toBe(true);
+    }
+  });
+});
+
+describe('the order AWS returns', () => {
+  it('does not decide whether an added GuardDuty feature holds its default', () => {
+    const type = 'AWS::GuardDuty::Detector';
+    const sent = { Features: [{ Name: 'RDS_LOGIN_EVENTS', Status: 'ENABLED' }] };
+    const agents = ['EKS_ADDON_MANAGEMENT', 'EC2_AGENT_MANAGEMENT', 'ECS_FARGATE_AGENT_MANAGEMENT'];
+    const read = (status: string): Bag => ({
+      Features: [
+        {
+          Status: 'DISABLED',
+          AdditionalConfiguration: agents.map((Name) => ({ Status: status, Name })),
+          Name: 'RUNTIME_MONITORING',
+        },
+        {
+          Status: 'ENABLED',
+          AdditionalConfiguration: [{ Name: 'RDS_DATA_RISK', Status: 'ENABLED' }],
+          Name: 'RDS_LOGIN_EVENTS',
+        },
+      ],
+    });
+    expect(drifted(type, sent, read('DISABLED'))).toBe(false);
+    expect(drifted(type, sent, read('ENABLED'))).toBe(true);
+  });
+
+  it('does not decide which option the added settings belong to', () => {
+    const type = 'AWS::RDS::OptionGroup';
+    const audit = { OptionName: 'MARIADB_AUDIT_PLUGIN', OptionSettings: [{ Name: 'SERVER_AUDIT_EVENTS', Value: 'CONNECT' }] };
+    const cache = { OptionName: 'MEMCACHED', OptionSettings: [{ Name: 'CHUNK_SIZE', Value: '48' }] };
+    const read = (logging: string): Bag => ({
+      OptionConfigurations: [
+        cache,
+        {
+          ...audit,
+          OptionSettings: [
+            { Name: 'SERVER_AUDIT_LOGGING', Value: logging },
+            ...audit.OptionSettings,
+          ],
+        },
+      ],
+    });
+    const sent = { OptionConfigurations: [audit, cache] };
+    expect(drifted(type, sent, read('ON'))).toBe(false);
+    expect(drifted(type, sent, read('OFF'))).toBe(true);
+  });
+
+  it('does not decide whether the methods of a cache behavior are the default', () => {
+    const type = 'AWS::CloudFront::Distribution';
+    const bag = (over: Bag): Bag => ({
+      DistributionConfig: { CacheBehaviors: [{ PathPattern: '/a', ...over }] },
+    });
+    const read = (...methods: string[]) =>
+      bag({ AllowedMethods: methods, CachedMethods: ['HEAD', 'GET'] });
+    expect(drifted(type, bag({}), read('HEAD', 'GET'))).toBe(false);
+    expect(drifted(type, bag({}), read('GET', 'HEAD', 'OPTIONS'))).toBe(true);
+  });
 });
 
 /** Pairs read on real AWS (us-east-2 and us-west-2, 2026-12-23): they guard the rows themselves. */

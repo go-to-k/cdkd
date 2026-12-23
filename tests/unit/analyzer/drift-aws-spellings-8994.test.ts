@@ -92,9 +92,11 @@ describe('members AWS fills in list elements', () => {
       'AWS::ECS::TaskDefinition HostPort',
       'AWS::ElasticLoadBalancingV2::Listener ForwardConfig',
       'AWS::ElasticLoadBalancingV2::ListenerRule ForwardConfig',
+      'AWS::Lightsail::Instance AccessFrom',
       'AWS::Lightsail::Instance AttachedTo',
-      'AWS::Lightsail::Instance IOPS',
-      'AWS::Lightsail::Instance SizeInGb',
+      'AWS::Lightsail::Instance CidrListAliases',
+      'AWS::Lightsail::Instance Cidrs',
+      'AWS::Lightsail::Instance Ipv6Cidrs',
     ]);
   });
 

@@ -38,7 +38,6 @@ import {
   valueAtCoordinate,
   maskAtCoordinates,
 } from '../../../deployment/secret-redaction.js';
-import { maskedPropertyFingerprintsOf } from '../../../deployment/masked-property-fingerprints.js';
 import type { ResourceState } from '../../../types/state.js';
 import { derivedSecretLeavesOf } from '../../../deployment/secret-redaction/derived-secret-leaves.js';
 import type { SecretPathSet } from './secret-resolution.js';
@@ -106,14 +105,7 @@ export function partitionDerivedSecretChanges(
 }
 
 function derivedSecretCoordinatesOf(record: ResourceState): (string | number)[][] {
-  const leaves = (derivedSecretLeavesOf(record) ?? []).map((coordinate) => [...coordinate]);
-  if (record.observedProperties !== undefined) return leaves;
-  // Without a snapshot, a value imported from another stack is marked only by its fingerprint.
-  for (const key of maskedPropertyFingerprintsOf(record).keys()) {
-    if (leaves.some(([head]) => head === key)) continue;
-    if (holdsMaskLeaf(record.properties?.[key])) leaves.push([key]);
-  }
-  return leaves;
+  return (derivedSecretLeavesOf(record) ?? []).map((coordinate) => [...coordinate]);
 }
 
 export function derivedSecretPathsClause(record: ResourceState | undefined): string {
