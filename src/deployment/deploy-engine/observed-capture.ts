@@ -139,8 +139,10 @@ export class ObservedCapture {
   private readonly deps: ObservedCaptureDeps;
   /** The records whose earlier baseline only the journal of an unfinished deploy holds. */
   private journaled: ReadonlyMap<string, JournaledBaseline> = new Map();
-  /** Those whose earlier baseline only an earlier version of the state holds. Never rejects. */
+  /** Those that need an earlier version of the state, over `journaled`. Never rejects. */
   private versioned: Promise<ReadonlyMap<string, JournaledBaseline>> = Promise.resolve(new Map());
+  /** Tells `versioned` which reads the drain got: a deploy's own can answer where a refresh missed. */
+  private noteDrained: (read: ReadonlySet<string>) => void = () => undefined;
 
   private readonly rereads = new WeakMap<Promise<unknown>, Reread>();
 
@@ -241,10 +243,11 @@ export class ObservedCapture {
     this.ownWriteReads.clear();
     const refreshes = new Map(this.refreshTasks);
     this.refreshTasks.clear();
-    const [versioned, ...resolved] = await Promise.all([
-      this.versioned,
-      ...entries.map(([, p]) => p),
-    ]);
+    const resolved = await Promise.all(entries.map(([, p]) => p));
+    this.noteDrained(
+      new Set(entries.flatMap(([id], i) => (resolved[i] === undefined ? [] : [id])))
+    );
+    const versioned = await this.versioned;
     /** The record or journal entry whose baseline the read stored for `logicalId` is held to. */
     const earlierOf = (
       logicalId: string,
@@ -254,7 +257,7 @@ export class ObservedCapture {
       const prior =
         own?.task === task && own.own.inPlace === true ? previous[logicalId] : undefined;
       if (prior === undefined && refreshes.get(logicalId) !== task) return {};
-      return { prior, journaled: this.journaled.get(logicalId) ?? versioned.get(logicalId) };
+      return { prior, journaled: versioned.get(logicalId) ?? this.journaled.get(logicalId) };
     };
     // After a success the earlier baseline is gone, and the next read would absorb what changed.
     await Promise.all(
@@ -387,13 +390,6 @@ export class ObservedCapture {
     const state = { ...recorded, resources: stateResources };
     const journal = journaledBaselines(state, journalSegments);
     this.journaled = journal.found;
-    if (earlierVersions !== undefined) {
-      this.versioned = versionedBaselines(state, journal, earlierVersions, (error) =>
-        this.deps.logger.debug(
-          safeMsg`The earlier versions of the state could not all be read (${describeAwsFailure(error).summary}): a drift baseline only they hold is read from AWS instead.`
-        )
-      );
-    }
     let toRefresh = 0;
     let unfinished = 0;
     let refused = 0;
@@ -470,6 +466,24 @@ export class ObservedCapture {
       if (task !== undefined) this.refreshTasks.set(logicalId, task);
       if (captureMissedOf(resource)) unfinished++;
       else toRefresh++;
+    }
+
+    if (unfinished > 0 && earlierVersions !== undefined) {
+      const refreshes = new Map(this.refreshTasks);
+      const drained = new Promise<ReadonlySet<string>>((resolve) => (this.noteDrained = resolve));
+      this.versioned = versionedBaselines(
+        state,
+        journal,
+        earlierVersions,
+        async (ids) =>
+          (await Promise.all(ids.map(async (id) => refreshes.get(id)))).some(
+            (r) => r !== undefined
+          ) || drained.then((read) => ids.some((id) => read.has(id))),
+        (error) =>
+          this.deps.logger.debug(
+            safeMsg`The earlier versions of the state could not all be read (${describeAwsFailure(error).summary}): a drift baseline only they hold is read from AWS instead.`
+          )
+      );
     }
 
     if (unfinished > 0) {

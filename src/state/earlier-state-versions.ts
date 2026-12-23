@@ -54,10 +54,43 @@ export async function readEarlierStateResources(
 export const STATE_VERSION_WALK_MAX = 200;
 export const STATE_VERSION_WALK_MAX_BYTES = 64 * 1024 * 1024;
 const STATE_VERSION_WALK_BATCH = 8;
+/** The deploy waits for the walk before its last save, and the S3 client has no read timeout. */
+export const STATE_VERSION_WALK_MAX_MS = 60_000;
+
+/** Rejects at the abort: the SDK drops its signal once the headers are in, so a body can stall. */
+async function textOf(
+  body: { transformToString(): Promise<string>; destroy?: unknown } | undefined,
+  signal: AbortSignal
+): Promise<string> {
+  let onAbort = (): void => undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = (): void => {
+      reject(signal.reason as Error);
+      if (typeof body?.destroy === 'function') body.destroy();
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort);
+  });
+  try {
+    return (await Promise.race([body?.transformToString(), aborted])) ?? '';
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+/** The parser's own message quotes the text, which can hold a secret. */
+function parseVersion(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('an earlier version of the state is not valid JSON');
+  }
+}
 
 /**
  * The bodies written before the one with `etag`, newest first, with none left out: it ends at a
- * deletion, at a write S3 kept no version of, and at the caps, and rejects on an unreadable one.
+ * deletion, at a write S3 kept no version of, and at the caps, and rejects on an unreadable one
+ * or once `STATE_VERSION_WALK_MAX_MS` have passed.
  */
 export async function* stateVersionsBefore(
   s3: S3Client,
@@ -66,13 +99,15 @@ export async function* stateVersionsBefore(
   key: string,
   etag: string
 ): AsyncGenerator<unknown, void, undefined> {
+  const abortSignal = AbortSignal.timeout(STATE_VERSION_WALK_MAX_MS);
   const listed = await s3.send(
     new ListObjectVersionsCommand({
       Bucket: bucket,
       ...owner,
       Prefix: key,
       EncodingType: LISTING_ENCODING_TYPE,
-    })
+    }),
+    { abortSignal }
   );
   // S3 lists newest first; `LastModified` has whole seconds only, so sorting by it loses the order.
   const written = (listed.Versions ?? []).filter((v) => decodeListingKey(v.Key) === key);
@@ -103,9 +138,10 @@ export async function* stateVersionsBefore(
     yield* await Promise.all(
       versions.slice(at, at + STATE_VERSION_WALK_BATCH).map(async (VersionId): Promise<unknown> => {
         const got = await s3.send(
-          new GetObjectCommand({ Bucket: bucket, ...owner, Key: key, VersionId })
+          new GetObjectCommand({ Bucket: bucket, ...owner, Key: key, VersionId }),
+          { abortSignal }
         );
-        return JSON.parse((await got.Body?.transformToString()) ?? '');
+        return parseVersion(await textOf(got.Body, abortSignal));
       })
     );
   }

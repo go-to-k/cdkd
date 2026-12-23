@@ -18,7 +18,7 @@ import type { ResourceState } from '../../../src/types/state.js';
  * keeps the earlier baseline from the versions of the state. `versioned-baseline-9001.test.ts` holds
  * the cases that must take none.
  *
- * Property twin of `CdkdCaptureBaseline.tla:249` (NoLaunderedDeclared).
+ * Property twin of `CdkdCaptureBaseline.tla:269` (NoLaunderedDeclared).
  */
 
 type Bag = Record<string, unknown>;
@@ -139,6 +139,14 @@ const killTwiceThenUpdate = (state: Records, properties: Bag, live: Bag, sibling
 const killThenFailThenDeploy = (state: Records, properties: Bag, live: Bag, siblings: Records = {}): Promise<Records> => {
   const once = unfinished(state, { ...state[ID]!.properties, Description: 'between' });
   return deployAfter(unfinished(once, properties), [segment(once[ID]!, properties)], live, siblings, undefined, {}, [once, state]);
+};
+
+/** Only versions hold what the first killed deploy sent; the journal holds the baseline. */
+const failThenKillTwiceThenDeploy = (state: Records, properties: Bag, live: Bag, siblings: Records = {}): Promise<Records> => {
+  const middle = { ...state[ID]!.properties, Description: 'between' };
+  const failed = unfinished(state, middle);
+  const killed = unfinished(failed, { ...middle, Description: 'again' });
+  return deployAfter(unfinished(killed, properties), [segment(state[ID]!, middle)], live, siblings, undefined, {}, [killed, failed, state]);
 };
 
 /** The rollback of a deploy that had sent `forward`, after which AWS answers `live`. */
@@ -287,6 +295,7 @@ const WRITERS = {
   'killed deploy, then one with nothing to update,': killThenDeploy,
   'deploy after two killed ones': killTwiceThenUpdate,
   'killed deploy, a failed one, then one with nothing to update,': killThenFailThenDeploy,
+  'failed deploy, two killed ones, then one with nothing to update,': failThenKillTwiceThenDeploy,
 };
 
 describe.each(Object.entries(WRITERS))('a change made outside cdkd before a %s of another property', (writer, write) => {
@@ -510,6 +519,7 @@ const ROUTES = [
   ['sdk after a killed one', killThenDeploy],
   ['sdk after two killed ones', killTwiceThenUpdate],
   ['sdk after a killed and a failed one', killThenFailThenDeploy],
+  ['sdk after a failed and two killed ones', failThenKillTwiceThenDeploy],
 ] as const;
 describe.each(ROUTES)('consecutive deploys with no change made outside cdkd, routed to %s', (route, write) => {
   const provisionedBy = route === 'cc-api' ? 'cc-api' : 'sdk';

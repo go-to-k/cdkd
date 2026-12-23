@@ -5,6 +5,7 @@ import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
 } from '../../types/state/superseded-journal-segments.js';
+import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
 export interface JournaledBaseline {
   record: ResourceState;
@@ -17,6 +18,8 @@ export interface JournalVerdicts {
   /** Ids the journal decided, `found` or not: no other source may answer for them. */
   settled: ReadonlySet<string>;
   later: ReadonlyMap<string, readonly Record<string, unknown>[]>;
+  /** Ids of `found` a killed deploy updated afterwards: the journal lacks what that one sent. */
+  overtaken: ReadonlySet<string>;
   /** Whether every segment could be read. If not, an id outside `settled` is undecided too. */
   complete: boolean;
 }
@@ -32,7 +35,9 @@ export function journaledBaselines(
   const found = new Map<string, JournaledBaseline>();
   const settled = new Set<string>();
   const laterOf = new Map<string, Record<string, unknown>[]>();
-  const verdicts = { found, settled, later: laterOf };
+  const overtaken = new Set<string>();
+  const newestSent = new Map<string, Record<string, unknown> | undefined>();
+  const verdicts = { found, settled, later: laterOf, overtaken };
   // `undefined`: there is no journal. `null`: it could not be read.
   if (!Array.isArray(segments)) return { ...verdicts, complete: segments === undefined };
   const stamp = supersededJournalSegmentsOf(state);
@@ -78,6 +83,7 @@ export function journaledBaselines(
       const { logicalId, previousState: before } = op;
       if (settled.has(logicalId) || !Object.hasOwn(state.resources, logicalId)) continue;
       const record = state.resources[logicalId]!;
+      if (!newestSent.has(logicalId)) newestSent.set(logicalId, op.properties);
       if (
         op.changeType !== 'UPDATE' ||
         op.wasReplaced === true ||
@@ -92,11 +98,16 @@ export function journaledBaselines(
         settled.add(logicalId);
       } else if (before.observedProperties !== undefined) {
         settled.add(logicalId);
+        noteLater(logicalId, op.properties);
+        if (!deepEqualJsonValue(record.properties, newestSent.get(logicalId))) {
+          overtaken.add(logicalId);
+        }
         found.set(logicalId, {
           record: before,
           later: [record.properties ?? {}, ...(laterOf.get(logicalId) ?? [])],
         });
       } else {
+        noteLater(logicalId, op.properties);
         noteLater(logicalId, before.properties ?? {});
       }
     }

@@ -1,8 +1,10 @@
-import { describe, expect, it, vi } from 'vite-plus/test';
+import { Readable } from 'node:stream';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { GetObjectCommand, ListObjectVersionsCommand } from '@aws-sdk/client-s3';
 import {
   STATE_VERSION_WALK_MAX,
   STATE_VERSION_WALK_MAX_BYTES,
+  STATE_VERSION_WALK_MAX_MS,
   stateVersionsBefore,
 } from '../../../src/state/earlier-state-versions.js';
 
@@ -17,6 +19,8 @@ interface Row {
   time?: number;
   size?: number;
   body?: string;
+  /** Its headers arrive, and its body never does. */
+  stalls?: Readable;
 }
 
 /** `rows` newest first, as S3 lists them. */
@@ -40,13 +44,15 @@ async function walk(rows: Row[], etag = '"now"', markers: { key?: string; time?:
         })),
       };
     }
-    const { VersionId, Key } = (command as GetObjectCommand).input;
-    expect(Key).toBe(KEY);
+    const { VersionId, ...where } = (command as GetObjectCommand).input;
+    expect(where).toEqual({ Bucket: 'b', ExpectedBucketOwner: 'o', Key: KEY });
     read.push(VersionId!);
     reading.most = Math.max(reading.most, ++reading.now);
     await Promise.resolve();
     reading.now--;
-    const body = rows.find((r) => r.id === VersionId)!.body ?? JSON.stringify({ id: VersionId });
+    const { stalls, body: given } = rows.find((r) => r.id === VersionId)!;
+    if (stalls) return { Body: Object.assign(stalls, { transformToString: () => new Promise(() => {}) }) };
+    const body = given ?? JSON.stringify({ id: VersionId });
     return { Body: { transformToString: async () => body } };
   });
   const got: unknown[] = [];
@@ -60,6 +66,7 @@ async function walk(rows: Row[], etag = '"now"', markers: { key?: string; time?:
   }
   return { got, error, read, most: reading.most, listed: (send.mock.calls[0]![0] as ListObjectVersionsCommand).input };
 }
+afterEach(() => vi.restoreAllMocks());
 const now: Row = { id: 'v9', etag: '"now"', time: 9 };
 
 describe('the versions of the state before the loaded one', () => {
@@ -96,9 +103,22 @@ describe('the versions of the state before the loaded one', () => {
     expect(most).toBeLessThanOrEqual(8);
   });
 
-  it.each(['', 'not json'])('reject on a body that cannot be read: %j', async (body) => {
+  it.each(['', 'hunter2 is not json'])('reject on a body that cannot be read, without quoting it: %j', async (body) => {
     const { got, error } = await walk([now, { id: 'c', body }, { id: 'b' }]);
     expect(got).toEqual([]);
-    expect(error).toBeInstanceOf(SyntaxError);
+    expect(error).toEqual(new Error('an earlier version of the state is not valid JSON'));
+    expect((error as Error).cause).toBeUndefined();
+  });
+
+  it('reject once the time is up, and let go of a body that stalls', async () => {
+    const [deadline, stalls] = [new AbortController(), new Readable({ read() {} })];
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+    const walked = walk([now, { id: 'c', stalls }]);
+    await new Promise((resolve) => setImmediate(resolve));
+    deadline.abort(new Error('time is up'));
+    const { got, error } = await walked;
+    expect([got, error]).toEqual([[], new Error('time is up')]);
+    expect(stalls.destroyed).toBe(true);
+    expect(timeout.mock.calls).toEqual([[STATE_VERSION_WALK_MAX_MS]]);
   });
 });

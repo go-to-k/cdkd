@@ -419,7 +419,8 @@ for _ in $(seq 1 90); do
     sed 's/^/  /' "${LOG_DIR}/deploy-killed.log" >&2
     echo "FAIL: Phase 7: premise not reproduced: the deploy ended before it was killed" >&2; exit 1
   fi
-  SAVED="$(baselines)"
+  # The deploy can save between the two requests of one read, which then fails.
+  SAVED="$(baselines 2>/dev/null)" || SAVED="unread"
   if [ "${SAVED}" = "missed missed" ] && [ "$(live_role_description)" = "v2" ] \
     && [ "$(state_field 'r.properties.LifecycleConfiguration === undefined')" = "true" ]; then
     break

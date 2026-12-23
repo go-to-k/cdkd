@@ -37,6 +37,9 @@ interface Setup {
   driftOnly?: string[];
   /** The template of a deploy that updates the resource too. */
   updated?: Bag;
+  superseded?: boolean;
+  /** How many reads of the resource AWS refuses first. */
+  failing?: number;
 }
 
 const base = (extra: Partial<ResourceState> = {}): ResourceState => ({
@@ -61,8 +64,12 @@ const at = (record: unknown, more: Partial<Version> = {}, others: Records = {}):
 /** The deploy after it, with nothing to update; `reads` counts the versions it asked for. */
 async function nextDeploy(setup: Setup): Promise<{ record: ResourceState; reads: number; asked: number }> {
   const live = setup.live ?? { Description: 'two', [KEY]: blocked(false) };
+  let failing = setup.failing ?? 0;
   const provider = {
-    readCurrentState: vi.fn(async () => structuredClone(live)),
+    readCurrentState: vi.fn(async () => {
+      if (failing-- > 0) throw new Error('AccessDenied');
+      return structuredClone(live);
+    }),
     getDriftUnknownPaths: () => [],
     getDriftOnlyReadKeys: (_type: string, bag: Bag) => (setup.driftOnly ?? []).filter((key) => !(key in bag)),
   };
@@ -79,7 +86,10 @@ async function nextDeploy(setup: Setup): Promise<{ record: ResourceState; reads:
   let [reads, asked] = [0, 0];
   capture.kickOffAutoRefreshObservedProperties(
     resources,
-    { stackInstanceId: 'instance' in setup ? setup.instance : 'i' } as never,
+    {
+      stackInstanceId: 'instance' in setup ? setup.instance : 'i',
+      ...(setup.superseded && { supersededJournalSegments: [{ runId: 'one', timestamp: 1 }] }),
+    } as never,
     'segments' in setup ? setup.segments : undefined,
     () => {
       asked++;
@@ -129,6 +139,13 @@ describe('the earlier baseline is taken', () => {
       versions: [at(held({ resourceType: 'AWS::EC2::Subnet', physicalId: 'subnet-1' }), { stackInstanceId: undefined })],
       instance: undefined,
     }],
+    ['at another name generation, by a physical id AWS assigned', {
+      now: missed({ resourceType: 'AWS::EC2::Subnet', physicalId: 'subnet-1', nameGeneration: 1 }),
+      versions: [at(held({ resourceType: 'AWS::EC2::Subnet', physicalId: 'subnet-1' }))],
+    }],
+    ['past a journal segment a success superseded', {
+      now: missed(), versions: [at(held())], superseded: true, segments: [operation('CREATE', held())],
+    }],
     ['beside a secret of another resource', {
       now: missed(),
       others: { S: base({ physicalId: 's', properties: { P: '{{resolve:ssm:p}}' }, observedProperties: {} }) },
@@ -145,10 +162,10 @@ describe('the earlier baseline is taken', () => {
   });
 });
 
-const operation = (changeType: string, previousState: ResourceState): RollbackJournalSegment =>
+const operation = (changeType: string, previousState: ResourceState, properties: Bag = { Description: 'two' }): RollbackJournalSegment =>
   ({
     timestamp: 1, runId: 'one', reason: 'no-rollback-failure', initialDeploy: false,
-    operations: [{ logicalId: ID, changeType, resourceType: BUCKET, physicalId: 'r-1', previousState, properties: {} }],
+    operations: [{ logicalId: ID, changeType, resourceType: BUCKET, physicalId: 'r-1', previousState, properties }],
   }) as never;
 
 describe('no earlier baseline is taken', () => {
@@ -170,6 +187,7 @@ describe('no earlier baseline is taken', () => {
     ['another id assigned by AWS', { now: missed(roleWith('B')), versions: [at(held(roleWith('A')))] }],
     ['an id assigned by AWS only one of them records', { now: missed(roleWith('B')), versions: [at(held(roleWith()))] }],
     ['an id assigned by AWS only the earlier one records', { now: missed(roleWith()), versions: [at(held(roleWith('A')))] }],
+    ['a masked id assigned by AWS', { now: missed(roleWith('***')), versions: [at(held(roleWith('***')))] }],
     ['no evidence, on a stack without an instance id', { now: missed(), versions: [at(held(), { stackInstanceId: undefined })], instance: undefined }],
     ['a type its provider replaces by itself', typed('AWS::EC2::Route')],
     ['a type that goes with its parent', typed('AWS::S3::BucketPolicy')],
@@ -201,6 +219,25 @@ describe('no earlier baseline is taken', () => {
       now: missed({ unsettledProperties: [KEY] }), versions: [at(held())], updated: { Description: 'three' },
     }],
     ['the last deploy left unsettled', { now: missed({ unsettledProperties: [KEY] }), versions: [at(held())] }],
+    // The journal holds the baseline in the next four.
+    ['a failed deploy set, then a killed one withdrew', {
+      versions: [], segments: [operation('UPDATE', held(), { Description: 'x', [KEY]: blocked(false) })],
+    }],
+    ['a killed deploy set after a failed one, then another withdrew', {
+      versions: [at(missed({ properties: { [KEY]: blocked(false) } })), at(missed({ properties: { Description: 'x' } })), at(held())],
+      segments: [operation('UPDATE', held(), { Description: 'x' })],
+    }],
+    ['the same, of a resource without evidence that it is the same', {
+      instance: undefined,
+      versions: [at(missed({ properties: { [KEY]: blocked(false) } })), at(held())].map((v) => ({ ...v, stackInstanceId: undefined })),
+      segments: [operation('UPDATE', held(), { Description: 'x' })],
+    }],
+    ['a first failed deploy set, then a second withdrew', {
+      segments: [
+        operation('UPDATE', held(), { [KEY]: blocked(false) }),
+        { ...operation('UPDATE', missed({ properties: { [KEY]: blocked(false) } })), timestamp: 2, runId: 'two' },
+      ],
+    }],
     ['a failed update attempted', {
       versions: [at(held())],
       segments: [{
@@ -257,6 +294,36 @@ describe('a secret an earlier version holds', () => {
     await run({ now: now(properties, extra), versions: [at(older(properties, extra))] });
   });
 
+  it.each<[string, Bag, Bag]>([
+    ['another key', { P: SECRET }, { Q: '***' }],
+    ['a member of the same key', { P: SECRET }, { P: { a: '***' } }],
+    ['another item of a list', { L: [SECRET] }, { L: ['x', '***'] }],
+  ])('does not come back once moved to %s and masked', async (_name, was, is) => {
+    await run({ now: now(is), versions: [at(older(was))] });
+    await run({ now: now(), versions: [at(now(is)), at(older(was))] });
+  });
+
+  it('does not come back once moved to another resource and masked', async () => {
+    const others = { S: base({ physicalId: 's', properties: { P: '***' }, observedProperties: {} }) };
+    await run({ now: now(), others, versions: [at(older({ P: SECRET }))] });
+  });
+
+  it('may have been elsewhere, so only what cannot repeat it is kept', async () => {
+    const others = { S: base({ physicalId: 's', properties: { P: '***' }, observedProperties: {} }) };
+    expect(await isKept({ now: missed(), others, versions: [at(held())] })).toBe(true);
+    const same = { Name: 'n' };
+    const setup = {
+      now: missed({ properties: { Description: 'two', ...same } }), others,
+      versions: [at(held({ properties: { Description: 'one', ...same }, observedProperties: { [KEY]: { Of: 'n' } } }))],
+      live: { Description: 'two', ...same, [KEY]: { Of: 'other' } },
+    };
+    expect((await nextDeploy(setup)).record.observedProperties?.[KEY]).toEqual({ Of: 'n' });
+  });
+
+  it('is not taken when only the earlier record had it', async () => {
+    await run({ now: now(), versions: [at(older({ P: '***' }))] });
+  });
+
   it('is not carried at a key only drift reads', async () => {
     const carried = async (P: Bag): Promise<unknown> => {
       const setup = { now: now(P), versions: [at(older(P))], live: { Description: 'two', ...P }, driftOnly: ['KeyPolicy'] };
@@ -295,6 +362,38 @@ describe('the versions are read', () => {
   it('not when the journal answers', async () => {
     const setup = { now: missed(), versions: [at(held())], segments: [operation('UPDATE', held())] };
     expect((await nextDeploy(setup)).asked).toBe(0);
+  });
+
+  it('when a killed deploy came after the one the journal holds, keeping its baseline either way', async () => {
+    const segments = [operation('UPDATE', held(), { Description: 'x' })];
+    const other = missed({ properties: { Description: 'x' } });
+    for (const versions of [[at(other), at(held())], [at(other), at(undefined)], [at(other), new Error('no')], []]) {
+      const { record, asked } = await nextDeploy({ now: missed(), versions, segments });
+      expect(asked).toBe(1);
+      expect(record.observedProperties?.[KEY]).toEqual(blocked(true));
+    }
+  });
+
+  it('not while AWS refuses the read of the resource, in any deploy', async () => {
+    for (const updated of [undefined, { Description: 'three' }]) {
+      const { record, asked } = await nextDeploy({ now: missed(), versions: [at(held())], failing: 9, updated });
+      expect(asked).toBe(0);
+      expect(record).not.toHaveProperty('observedProperties');
+    }
+  });
+
+  it('when only the read after an update answers', async () => {
+    const { record } = await nextDeploy({ now: missed(), versions: [at(held())], failing: 1, updated: { Description: 'three' } });
+    expect(record.observedProperties?.[KEY]).toEqual(blocked(true));
+  });
+
+  it('up to a failure, keeping what was found before it', async () => {
+    const { record } = await nextDeploy({
+      now: missed(),
+      others: { Other: missed({ physicalId: 'o' }) },
+      versions: [at(held(), {}, { Other: missed({ physicalId: 'o' }) }), new Error('no')],
+    });
+    expect(record.observedProperties?.[KEY]).toEqual(blocked(true));
   });
 
   it('past a malformed snapshot, for the other records', async () => {

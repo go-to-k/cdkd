@@ -12,6 +12,7 @@ import {
   isUsableIdentityValue,
   physicalIdIsIdentity,
 } from '../recorded-identity-attributes.js';
+import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 import { mentionsDynamicReference, mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import type { JournaledBaseline, JournalVerdicts } from './journaled-baseline.js';
 
@@ -61,7 +62,7 @@ function proofFor(record: ResourceState, stackInstanceId: unknown): Proof | unde
     : undefined;
 }
 
-function isSameResource(now: ResourceState, before: ResourceState, proof: Proof): boolean {
+function isSameResource(now: ResourceState, before: ResourceState, proof?: Proof): boolean {
   if (
     before.physicalId !== now.physicalId ||
     before.resourceType !== now.resourceType ||
@@ -103,18 +104,24 @@ class SecretPositions {
     walk(body, []);
   }
 
-  /** Then the older body can hold the plaintext anywhere, a readback's echo of it included. */
-  anyPlainIn(body: unknown): boolean {
-    return [...this.at.values()].some((path) => {
+  /**
+   * What an older body holds there. `plain`: the plaintext, so a readback can echo it anywhere.
+   * `moved`: nothing at one of them, so it can be the plaintext of another place.
+   */
+  in(body: unknown): 'secret' | 'moved' | 'plain' {
+    let found: 'secret' | 'moved' = 'secret';
+    for (const path of this.at.values()) {
       let node = body;
       for (const segment of path) {
-        if (typeof node !== 'object' || node === null || !Object.hasOwn(node, segment)) {
-          return false;
-        }
-        node = (node as Record<string | number, unknown>)[segment];
+        node =
+          typeof node === 'object' && node !== null && Object.hasOwn(node, segment)
+            ? (node as Record<string | number, unknown>)[segment]
+            : undefined;
       }
-      return node !== null && !(typeof node === 'string' && isSecretText(node));
-    });
+      if (node === undefined || node === null) found = 'moved';
+      else if (typeof node !== 'string' || !isSecretText(node)) return 'plain';
+    }
+    return found;
   }
 }
 
@@ -126,15 +133,28 @@ function scalarsOf(value: unknown, out = new Set<string>()): Set<string> {
   return out;
 }
 
-/** The snapshot's keys that may hold a secret of a record that has one: AWS can echo it anywhere. */
-function keysNotTaken(before: ResourceState, now: ResourceState, observed: Bag): string[] {
+/** The snapshot's keys that may hold a secret, if there can be one: AWS can echo it anywhere. */
+function keysNotTaken(
+  before: ResourceState,
+  now: ResourceState,
+  observed: Bag,
+  secretMoved: boolean
+): string[] {
   const bears = (key: string): boolean =>
     secretBearingKey(before, observed, key) || secretBearingKey(now, observed, key);
   const keys = Object.keys(observed);
-  if (![...keys, ...Object.keys(before.properties), ...Object.keys(now.properties)].some(bears)) {
+  if (
+    !secretMoved &&
+    ![...keys, ...Object.keys(before.properties), ...Object.keys(now.properties)].some(bears)
+  ) {
     return [];
   }
-  const declared = scalarsOf(before.properties);
+  // Not one declared then only: it can have become a secret since.
+  const declared = scalarsOf(
+    Object.entries(before.properties)
+      .filter(([key, value]) => !bears(key) && deepEqualJsonValue(value, now.properties[key]))
+      .map(([, value]) => value)
+  );
   return keys.filter(
     (key) => bears(key) || [...scalarsOf(observed[key])].some((text) => !declared.has(text))
   );
@@ -145,7 +165,8 @@ function takenFrom(
   now: ResourceState,
   logicalId: string,
   body: Bag,
-  later: readonly Bag[]
+  later: readonly Bag[],
+  secretMoved: boolean
 ): JournaledBaseline {
   const context = buildReadCurrentStateContext(body as unknown as StackState, logicalId);
   const observed = withoutRedactedSiblingMembers(
@@ -156,7 +177,7 @@ function takenFrom(
     context.siblings,
     { previous: before.observedProperties, context: { ...context, afterOwnWrite: true } }
   );
-  const hidden = keysNotTaken(before, now, observed);
+  const hidden = keysNotTaken(before, now, observed, secretMoved);
   return {
     record: { ...before, observedProperties: observed },
     later: hidden.length > 0 ? [...later, withKeysNotKnown(now.properties, hidden)] : later,
@@ -165,24 +186,28 @@ function takenFrom(
 
 /**
  * The baselines only earlier versions of the state still hold: a killed deploy writes no journal,
- * and a success deletes it. `versions` is newest first and has no gap. Any doubt gives none.
+ * and a success deletes it. For one the journal holds, adds what a killed deploy sent after it.
+ * `versions` is newest first and has no gap. Any doubt gives none. `anyRead` says whether AWS
+ * answered for one of them: a baseline has no use without that, and a read can fail in every deploy.
  */
 export async function versionedBaselines(
   state: Pick<StackState, 'resources' | 'stackInstanceId'>,
   journal: JournalVerdicts,
   versions: () => AsyncIterable<unknown>,
+  anyRead: (logicalIds: readonly string[]) => Promise<boolean>,
   onUnreadable: (error: unknown) => void
 ): Promise<Map<string, JournaledBaseline>> {
   const found = new Map<string, JournaledBaseline>();
   if (!journal.complete) return found;
   const { stackInstanceId } = state;
-  const pending = new Map<string, { now: ResourceState; proof: Proof; later: Bag[] }>();
+  const pending = new Map<string, { now: ResourceState; proof: Proof | undefined; later: Bag[] }>();
   try {
     for (const [logicalId, record] of Object.entries(state.resources)) {
-      if (journal.settled.has(logicalId) || !lostItsBaseline(record)) continue;
+      const overtaken = journal.overtaken.has(logicalId);
+      if ((journal.settled.has(logicalId) && !overtaken) || !lostItsBaseline(record)) continue;
       if (typeof record.physicalId !== 'string' || !isBag(record.properties)) continue;
       const proof = proofFor(record, stackInstanceId);
-      if (proof === undefined) continue;
+      if (proof === undefined && !overtaken) continue;
       const sent = withKeysNotKnown(record.properties, unsettledPropertiesOf(record));
       pending.set(logicalId, {
         // The deploy goes on changing the records it loaded.
@@ -194,9 +219,11 @@ export async function versionedBaselines(
     if (pending.size === 0) return found;
     const secrets = new SecretPositions();
     secrets.note({ resources: state.resources });
+    if (!(await anyRead([...pending.keys()]))) return found;
     for await (const body of versions()) {
       if (!isBag(body) || !isBag(body['resources'])) break;
-      if (body['stackInstanceId'] !== stackInstanceId || secrets.anyPlainIn(body)) break;
+      const secretsThen = secrets.in(body);
+      if (body['stackInstanceId'] !== stackInstanceId || secretsThen === 'plain') break;
       const resources = body['resources'];
       for (const [logicalId, { now, proof, later }] of [...pending]) {
         const raw = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
@@ -207,8 +234,14 @@ export async function versionedBaselines(
           later.push(withKeysNotKnown(before.properties, unsettledPropertiesOf(before)));
         } else {
           pending.delete(logicalId);
-          if (isBag(before.observedProperties) && before.observedBaselineRefused !== true) {
-            found.set(logicalId, takenFrom(before, now, logicalId, body, later));
+          const journaled = journal.found.get(logicalId);
+          if (journaled !== undefined) {
+            found.set(logicalId, { ...journaled, later: [...journaled.later, ...later] });
+          } else if (isBag(before.observedProperties) && before.observedBaselineRefused !== true) {
+            found.set(
+              logicalId,
+              takenFrom(before, now, logicalId, body, later, secretsThen === 'moved')
+            );
           }
         }
       }
