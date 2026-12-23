@@ -32,6 +32,7 @@ import {
   priorAttemptLookup,
   withPriorAttempts,
 } from '../../../src/deployment/prior-attempt-scope.js';
+import { withCreateTokens } from '../../../src/deployment/create-token-scope.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 
 const DATASTORE = 'AWS::HealthLake::FHIRDatastore';
@@ -196,6 +197,24 @@ describe('a type AWS creates at most once per minute (#9027)', () => {
     const { reason } = result as PromiseRejectedResult;
     expect(String(reason)).toContain('Waiting to create A');
     expect(isRefusedBeforeApplying(reason, 'A')).toBe(false);
+    expect(commands('CreateResourceCommand')).toHaveLength(1);
+  });
+
+  it('nor is one whose earlier attempt AWS never answered, whatever the last error said', async () => {
+    const send = mocks.send.getMockImplementation()!;
+    let lost = false;
+    mocks.send.mockImplementation((command: { constructor: { name: string } }) => {
+      if (command.constructor.name !== 'CreateResourceCommand' || lost) return send(command);
+      lost = true;
+      return Promise.reject(Object.assign(new Error('slow'), { name: 'ThrottlingException' }));
+    });
+    const [result] = await run([
+      withCreateTokens('A', async () => {
+        await expect(create('A')).rejects.toThrow();
+        return scoped(() => 'sibling-failure', 'A', () => create('A'));
+      }),
+    ]);
+    expect(isRefusedBeforeApplying((result as PromiseRejectedResult).reason, 'A')).toBe(false);
     expect(commands('CreateResourceCommand')).toHaveLength(1);
   });
 

@@ -16,10 +16,8 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
-import {
-  priorAttemptLookup,
-  withPriorAttempts,
-} from '../../../src/deployment/prior-attempt-scope.js';
+import { hasUnansweredCreate, withCreateTokens } from '../../../src/deployment/create-token-scope.js';
+import { createWithRollbackRetry } from '../../../src/deployment/rollback-executor/replay-retry.js';
 
 type Answer = 'ok' | 'lost' | 'throttled' | 'refused' | 'lost-then-throttled' | 'handler-failed';
 
@@ -69,17 +67,18 @@ beforeEach(() => {
 
 /** The attempts of one operation, as the deploy engine runs them. */
 async function attempts(bags: Array<Record<string, unknown>>) {
-  const lookup = priorAttemptLookup('A', async () => []);
-  const results: Array<string | undefined> = [];
-  for (const bag of bags) {
-    results.push(
-      await withPriorAttempts(lookup, () => new CloudControlProvider().create('A', TYPE, bag)).then(
-        (created) => created.physicalId,
-        () => undefined
-      )
-    );
-  }
-  return results;
+  return withCreateTokens('A', async () => {
+    const results: Array<string | undefined> = [];
+    for (const bag of bags) {
+      results.push(
+        await new CloudControlProvider().create('A', TYPE, bag).then(
+          (created) => created.physicalId,
+          () => undefined
+        )
+      );
+    }
+    return results;
+  });
 }
 
 describe('a create sent again after its answer was lost (#9027)', () => {
@@ -121,6 +120,43 @@ describe('a create sent again after its answer was lost (#9027)', () => {
     await attempts([{}]);
     await attempts([{}]);
     expect(new Set(tokens).size).toBe(2);
+  });
+
+  it('a rollback re-creating the resource keeps the token over its retries as well', async () => {
+    vi.useFakeTimers();
+    try {
+      answers = ['lost', 'lost-then-throttled'];
+      const provider = new CloudControlProvider();
+      const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+      const created = createWithRollbackRetry(
+        provider,
+        () => provider.create('A', TYPE, {}),
+        'A',
+        logger as never,
+        undefined,
+        (text) => text,
+        { isRetryable: () => true, interruptedMessage: 'stopped', resourceType: TYPE }
+      );
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect((await created).physicalId).toBe('store-1');
+      expect(made).toEqual(['store-1']);
+      expect(tokens.length).toBeGreaterThan(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an unanswered create may have landed until AWS answers', async () => {
+    await withCreateTokens('A', async () => {
+      const send = () => new CloudControlProvider().create('A', TYPE, {}).catch(() => undefined);
+      answers = ['lost-then-throttled'];
+      expect(hasUnansweredCreate('A')).toBe(false);
+      await send();
+      expect(hasUnansweredCreate('A')).toBe(true);
+      expect(hasUnansweredCreate('B')).toBe(false);
+      await send();
+      expect(hasUnansweredCreate('A')).toBe(false);
+    });
   });
 
   it('a create outside an operation still sends a token of its own', async () => {

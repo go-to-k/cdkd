@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { CreateResourceCommand } from '@aws-sdk/client-cloudcontrol';
 import { ProvisioningError } from '../../utils/error-handler.js';
@@ -48,7 +47,7 @@ import { withCreateSlot } from './create-slot.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
-import { getPriorAttempts } from '../../deployment/prior-attempt-scope.js';
+import { createTokenFor, noteCreateAnswered } from '../../deployment/create-token-scope.js';
 import { injectiveKey } from '../../state/record-keys.js';
 
 /**
@@ -131,19 +130,14 @@ export async function createInIdLogScope(
     this.logger.debug(
       `DesiredState for ${logicalId}: keys=${JSON.stringify(maskDeep(Object.keys(ccProperties), mask))}`
     );
-    const attempts = getPriorAttempts(logicalId);
-    const request = injectiveKey(resourceType, desiredState);
-    const unanswered = attempts?.unansweredCreate;
-    const token = unanswered?.request === request ? unanswered.token : randomUUID();
-    attempts?.setUnansweredCreate({ request, token });
     const createResponse = await this.cloudControlClient.send(
       new CreateResourceCommand({
         TypeName: resourceType,
         DesiredState: desiredState,
-        ClientToken: token,
+        ClientToken: createTokenFor(logicalId, injectiveKey(resourceType, desiredState)),
       })
     );
-    attempts?.setUnansweredCreate(undefined);
+    noteCreateAnswered(logicalId);
 
     if (!createResponse.ProgressEvent?.RequestToken) {
       throw new ProvisioningError(

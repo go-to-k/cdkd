@@ -10,12 +10,6 @@ export interface PriorAttemptLookup {
   readonly provenOrphanIds?: () => Promise<readonly string[]>;
   readonly notePossiblyLanded: () => void;
   readonly possiblyLanded: () => boolean;
-  /**
-   * The Cloud Control token of a create AWS has not answered: sent again with it, a create that
-   * landed is returned instead of made twice. AWS keeps no token of a request it refused.
-   */
-  readonly unansweredCreate: { request: string; token: string } | undefined;
-  readonly setUnansweredCreate: (create: { request: string; token: string } | undefined) => void;
 }
 
 const priorAttemptStore = new AsyncLocalStorage<PriorAttemptLookup>();
@@ -30,7 +24,6 @@ export function priorAttemptLookup(
   provenOrphanIds?: () => Promise<readonly string[]>
 ): PriorAttemptLookup {
   let landed = false;
-  let unanswered: PriorAttemptLookup['unansweredCreate'];
   return {
     logicalId,
     attempts,
@@ -39,12 +32,6 @@ export function priorAttemptLookup(
       landed = true;
     },
     possiblyLanded: () => landed,
-    get unansweredCreate() {
-      return unanswered;
-    },
-    setUnansweredCreate: (create) => {
-      unanswered = create;
-    },
   };
 }
 

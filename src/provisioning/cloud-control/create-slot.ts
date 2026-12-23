@@ -11,6 +11,7 @@ import {
   getPriorAttempts,
   markRefusedBeforeApplying,
 } from '../../deployment/prior-attempt-scope.js';
+import { hasUnansweredCreate } from '../../deployment/create-token-scope.js';
 import { markNonRetryable } from '../../deployment/retryable-errors/marks.js';
 import { isAmbiguousOutcomeError } from '../../deployment/retryable-errors/transient.js';
 import { injectiveKey } from '../../state/record-keys.js';
@@ -134,7 +135,7 @@ export async function withCreateSlot<T>(
 }
 
 function mayHaveLanded(logicalId: string): boolean {
-  return getPriorAttempts(logicalId)?.possiblyLanded() === true;
+  return getPriorAttempts(logicalId)?.possiblyLanded() === true || hasUnansweredCreate(logicalId);
 }
 
 /** After an earlier attempt that may have landed, the failure must still be journaled. */
