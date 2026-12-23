@@ -432,6 +432,17 @@ the list and the create, AWS may refuse the create. Run the deploy again.
 `pcs:ListClusters`. Without them cdkd cannot see other processes: it sends the
 create, and says so if that create fails.
 
+### `AWS::HealthLake::FHIRDatastore`: one create per minute
+
+AWS HealthLake accepts one create request per minute per account and Region
+([quotas](https://docs.aws.amazon.com/general/latest/gr/Amazon-HealthLake.html)).
+cdkd therefore sends the creates of one `cdkd` command 65 seconds apart, across
+its stacks and in a rollback too. One datastore alone does not wait. The wait
+does not count against `--resource-timeout`.
+
+cdkd does not see creates of other processes. If one used the same minute, the
+create can fail with `InternalFailure`: deploy again after a minute.
+
 ### `AWS::Lambda::NetworkConnector`
 
 A Lambda network connector also waits in every mode. Its create returns only

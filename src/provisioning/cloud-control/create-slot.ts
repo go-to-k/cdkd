@@ -17,10 +17,14 @@ import { injectiveKey } from '../../state/record-keys.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { deployStopCause } from '../deferred-readiness.js';
-import { InterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js';
+import {
+  InterruptedWaitError,
+  type InterruptWatch,
+  startInterruptWatch,
+} from '../interrupt-watch.js';
 import { ccPollCapMs } from '../slow-cc-operation-timeouts.js';
 import { withReadDeadline } from './companion-read-deadline.js';
-import { regionOrUndefined } from './handler-settle.js';
+import { handlerVerdict, regionOrUndefined } from './handler-settle.js';
 
 /**
  * Types whose service accepts one create at a time per account and Region, and whose handler
@@ -30,6 +34,14 @@ import { regionOrUndefined } from './handler-settle.js';
  */
 export const ONE_CREATE_AT_A_TIME: ReadonlyMap<string, string> = new Map([
   ['AWS::PCS::Cluster', 'CREATING'],
+]);
+
+/**
+ * Types whose service limits how often a create is requested, reported as InternalFailure too.
+ * HealthLake: 1 CreateFHIRDatastore per minute, plus room for how late the handler sends it.
+ */
+export const CREATE_INTERVAL_MS: ReadonlyMap<string, number> = new Map([
+  ['AWS::HealthLake::FHIRDatastore', 65_000],
 ]);
 
 export const CREATE_SLOT_POLL_MS = 15_000;
@@ -56,7 +68,11 @@ export async function withCreateSlot<T>(
   create: () => Promise<T>
 ): Promise<T> {
   const creating = ONE_CREATE_AT_A_TIME.get(resourceType);
-  if (creating === undefined) return create();
+  if (creating === undefined) {
+    const intervalMs = CREATE_INTERVAL_MS.get(resourceType);
+    if (intervalMs === undefined) return create();
+    return withCreateInterval(logicalId, resourceType, intervalMs, deps, create);
+  }
 
   const key = injectiveKey(resourceType, (await regionOrUndefined(deps.client)) ?? '');
   const ahead = lines.get(key);
@@ -80,14 +96,7 @@ export async function withCreateSlot<T>(
   };
   deadline?.addEventListener('abort', end, { once: true });
   let lifetime: NodeJS.Timeout | undefined;
-  const throwIfStopped = (): void => {
-    const cause = watch.isInterrupted() ? 'user' : deployStopCause(logicalId, resourceType);
-    if (cause === undefined) return;
-    // This rejection can surface before the failure that caused it. As an InterruptedWaitError it
-    // would then make the stack skip its rollback.
-    const stop = new InterruptedWaitError(waitingTo(logicalId, resourceType), cause);
-    throw unsent(logicalId, cause === 'user' ? stop : new Error(stop.message));
-  };
+  const throwIfStopped = stopCheck(logicalId, resourceType, watch);
   try {
     if (ahead !== undefined) {
       deps.info(
@@ -131,6 +140,66 @@ function mayHaveLanded(logicalId: string): boolean {
 /** After an earlier attempt that may have landed, the failure must still be journaled. */
 function unsent(logicalId: string, error: Error): Error {
   return markNonRetryable(mayHaveLanded(logicalId) ? error : markRefusedBeforeApplying(error));
+}
+
+/** Keyed by type and region: when this process last sent a create. */
+const lastSent = new Map<string, number>();
+
+async function withCreateInterval<T>(
+  logicalId: string,
+  resourceType: string,
+  intervalMs: number,
+  deps: CreateSlotDeps,
+  create: () => Promise<T>
+): Promise<T> {
+  const key = injectiveKey(resourceType, (await regionOrUndefined(deps.client)) ?? '');
+  const remainingMs = (): number =>
+    (lastSent.get(key) ?? Number.NEGATIVE_INFINITY) + intervalMs - performance.now();
+  if (remainingMs() > 0) {
+    deps.info(
+      safeMsg`${logicalId}: waiting to create; AWS accepts one ${resourceType} create per minute per account and Region`
+    );
+    const watch = startInterruptWatch(waitingTo(logicalId, resourceType));
+    const throwIfStopped = stopCheck(logicalId, resourceType, watch);
+    try {
+      // Again after each pause: another waiter may take the minute while it unwinds.
+      while (remainingMs() > 0) {
+        await whileEnclosingDeadlinesPaused(async () => {
+          while (remainingMs() > 0) {
+            throwIfStopped();
+            await deps.sleep(Math.min(1_000, remainingMs()));
+          }
+        });
+        throwIfStopped();
+      }
+    } finally {
+      watch.dispose();
+    }
+  }
+  // No await since the last check, so two waiters never take the same minute.
+  lastSent.set(key, performance.now());
+  try {
+    return await create();
+  } catch (error) {
+    if (isAmbiguousOutcomeError(error)) getPriorAttempts(logicalId)?.notePossiblyLanded();
+    if (handlerVerdict(error, 'CREATE')?.ccErrorCode === 'InternalFailure') {
+      deps.info(
+        safeMsg`${logicalId}: AWS accepts one ${resourceType} create per minute per account and Region. A recent create, or another process, may have used it. Deploy again after a minute.`
+      );
+    }
+    throw error;
+  }
+}
+
+function stopCheck(logicalId: string, resourceType: string, watch: InterruptWatch): () => void {
+  return () => {
+    const cause = watch.isInterrupted() ? 'user' : deployStopCause(logicalId, resourceType);
+    if (cause === undefined) return;
+    // This rejection can surface before the failure that caused it. As an InterruptedWaitError it
+    // would then make the stack skip its rollback.
+    const stop = new InterruptedWaitError(waitingTo(logicalId, resourceType), cause);
+    throw unsent(logicalId, cause === 'user' ? stop : new Error(stop.message));
+  };
 }
 
 function waitingTo(logicalId: string, resourceType: string): string {

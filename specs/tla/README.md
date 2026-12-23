@@ -58,6 +58,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `sg-default-egress/CdkdSgDefaultEgress.tla` | A security group's allow-all egress slot, filled by AWS at create: two separate egress rules created side by side, one of them equal to that default, then the rule moved inline while its separate record is deleted | #8915 (fixed: the create revokes the default, modelled as `Revoke` and `Shared`), #8916 (fixed: the delete leaves a rule the group declares, modelled as `Holder`) |
 | `create-over-leftover/CdkdCreateOverLeftover.tla` | A deploy after a Ctrl-C during a create, over the resource that create left in AWS: AWS refuses the new one while the leftover holds what only one may hold (a VPC endpoint's private DNS name), and the successful deploy then settles the journal | #8968 (fixed: a refused create deletes its own logical id's leftover and sends again until AWS lets go of what it held; two AWS-assigned ids are two resources to the settle) |
 | `create-slot/CdkdCreateSlot.tla` | Creates of a type AWS makes one at a time per account and Region (`AWS::PCS::Cluster`), in one app, in several stacks of one command, and beside one another process creates | #9005 (fixed: the creates of one process wait in line, and each lists what is still creating before it is sent; a create that failed with that code is still never re-sent) |
+| `create-interval/CdkdCreateInterval.tla` | Creates of a type AWS accepts once per minute per account and Region (`AWS::HealthLake::FHIRDatastore`), sent by one process, with a handler that reaches the service late, and beside another process | #9027 (fixed: the sends of one process are spaced; a create that failed is still never re-sent) |
 
 ## Running
 
@@ -337,6 +338,11 @@ the model changed so that an invariant that held on main no longer does.
 | `create-slot/C-slot-only` | `Lists = FALSE` (only the in-process line) | NoRefusedCreate | **violated**, witness — an abandoned create, or another process's, still holds the quota |
 | `create-slot/C-list-only` | `Slot = FALSE` (only the list before the send) | NoRefusedCreate | **violated**, witness — two creates read "nothing is creating" before either is sent |
 | `create-slot/C-race` | `Race = TRUE` (the assumption off: another process may start between the read and the send) | NoRefusedCreate | **violated**, by design: no read closes it |
+| `create-interval/I` | `Spaced = Atomic = TRUE`, `Gap = Minute + Late` (main) | NoRefusedCreate, EveryCreateEnds | holds (CI) — #9027 fixed |
+| `create-interval/I-prefix` | `Spaced = FALSE` (main before #9027: every create was sent at once) | NoRefusedCreate | **violated: #9027**, pre-fix witness |
+| `create-interval/I-split-prefix` | `Atomic = FALSE` (the send is recorded in a later step than the check) | NoRefusedCreate | **violated**, witness — two waiters take the same minute |
+| `create-interval/I-late-prefix` | `Gap = Minute` (no room for a handler that reaches the service late) | NoRefusedCreate | **violated**, witness |
+| `create-interval/I-foreign` | `Foreign = TRUE` (the assumption off: another process creates one) | NoRefusedCreate | **violated**, by design: cdkd does not look for it |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to
