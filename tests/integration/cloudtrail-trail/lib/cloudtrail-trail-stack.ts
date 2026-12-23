@@ -175,6 +175,15 @@ export class CloudTrailTrailStack extends cdk.Stack {
     });
     silentTrail.addDependency(trailBucket.policy!.node.defaultChild as s3.CfnBucketPolicy);
 
+    // Declares true in phase 1 only, and never isMultiRegionTrail.
+    const droppedTrail = new cloudtrail.CfnTrail(this, 'DroppedTrail', {
+      trailName: `cdkd-integ-ct-dropped-${suffix}`,
+      s3BucketName: trailBucket.bucketName,
+      isLogging: false,
+      ...(removalPhase ? {} : { includeGlobalServiceEvents: true }),
+    });
+    droppedTrail.addDependency(trailBucket.policy!.node.defaultChild as s3.CfnBucketPolicy);
+
     new cdk.CfnOutput(this, 'TrailName', { value: `cdkd-integ-ct-${suffix}` });
     new cdk.CfnOutput(this, 'TrailKeyArn', { value: trailKey.keyArn });
   }

@@ -166,6 +166,16 @@ describe('deploy update', () => {
     }
   );
 
+  it.each<[string, Bag]>([
+    ['multi-region undeclared', {}],
+    ['single-region declared', { IsMultiRegionTrail: false }],
+  ])('keeps the value and warns when the removed value is unreadable: %s', async (_label, rest) => {
+    const input = await updated(rest, { ...rest, IncludeGlobalServiceEvents: { Ref: 'P' } });
+    expect(input['IncludeGlobalServiceEvents']).toBeUndefined();
+    expect(reads()).toBe(0);
+    expect(warnings()).toHaveLength(1);
+  });
+
   it('a drift revert never resets a member its baseline lacks', async () => {
     const input = await updated(
       { IsMultiRegionTrail: false },
@@ -191,11 +201,26 @@ describe('rollback restores what was live before the deploy', () => {
     ['of a removed true, still multi-region', { ...MULTI, ...GLOBAL }, MULTI, true, true],
     ['of a removed true, single-region', { ...SINGLE, ...GLOBAL }, SINGLE, true, true],
     ['of an unrelated deploy', SINGLE, SINGLE, true, undefined],
+    ['of a deploy that added false, new trail', {}, { IncludeGlobalServiceEvents: false }, false, false],
   ])('%s', async (_label, restored, forward, observed, expected) => {
     const input = await updated(restored, forward, replay(observed));
     expect(input['IncludeGlobalServiceEvents']).toBe(expected);
-    expect(warnings()).toEqual([]);
+    const turnedOff = expected === false && forward['IncludeGlobalServiceEvents'] !== false;
+    expect(warnings().map((l) => l.includes('recording (IAM, STS, CloudFront) off'))).toEqual(
+      turnedOff ? [true] : []
+    );
   });
+
+  it.each([true, 'unreadable'] as const)(
+    'never sends a recorded false to a trail made multi-region meanwhile: %s',
+    async (state) => {
+      liveMultiRegion = state;
+      const input = await updated({}, GLOBAL, replay(false));
+      expect(input['IncludeGlobalServiceEvents']).toBeUndefined();
+      expect(warnings()).toHaveLength(1);
+      expect(warnings()[0]).toContain('cloudtrail:GetTrail');
+    }
+  );
 
   it.each<[string, Bag]>([
     ['the member was added', GLOBAL],

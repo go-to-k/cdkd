@@ -14,9 +14,8 @@ function observedValue(
 }
 
 /**
- * CloudFormation sends false for an omitted member, but the API's own default is true and it
- * refuses false on a multi-region trail. CloudFormation fails that template; cdkd leaves the
- * member out instead.
+ * CloudFormation sends false for an omitted member and so fails a multi-region trail; cdkd leaves
+ * the member out there, which means true.
  * cfn-verdict: cloudtrail-multi-region-global-events-omitted (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function globalEventsForCreate(
@@ -30,14 +29,27 @@ export function globalEventsForCreate(
   return context?.replayingState ? observedValue(context) : false;
 }
 
-/** `kept`: the member was dropped, but its live value stays, so the caller warns. */
+/** AWS refuses `IncludeGlobalServiceEvents: false` on a multi-region trail. */
+async function isLiveSingleRegion(this: CloudTrailProvider, physicalId: string): Promise<boolean> {
+  try {
+    const live = await this.getClient().send(new GetTrailCommand({ Name: physicalId }));
+    return live?.Trail?.IsMultiRegionTrail === false;
+  } catch (error) {
+    this.logger.debug(
+      safeMsg`CloudTrail GetTrail before resetting ${KEY} failed (${error instanceof Error ? error.name : 'Error'})`
+    );
+    return false;
+  }
+}
+
+/** `kept`: the live value stays; `turnedOff`: a rollback stops recording. The caller warns on both. */
 export async function globalEventsForUpdate(
   this: CloudTrailProvider,
   physicalId: string,
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   context: UpdateContext | undefined
-): Promise<{ send?: boolean | undefined; kept?: true }> {
+): Promise<{ send?: boolean | undefined; kept?: true; turnedOff?: true }> {
   const declared = trailBoolean(properties[KEY]);
   if (declared !== undefined) return { send: declared };
   const multiRegion = trailBoolean(properties['IsMultiRegionTrail']);
@@ -50,27 +62,27 @@ export async function globalEventsForUpdate(
       previous !== undefined || trailBoolean(previousProperties['IsMultiRegionTrail']) === true;
     if (!forwardMovedIt) return {};
     const observed = observedValue(context);
-    return observed === undefined ? { kept: true } : { send: observed };
+    if (observed === undefined) return { kept: true };
+    if (observed) return { send: true };
+    return multiRegion === false || (await isLiveSingleRegion.call(this, physicalId))
+      ? { send: false, ...(previous !== false && { turnedOff: true as const }) }
+      : { kept: true };
   }
 
   // Never declared: an older cdkd created the trail with true, so do not stop its recording.
   if (previous === undefined) return {};
+  if (typeof previous !== 'boolean') return { kept: true };
   if (multiRegion === false) return { send: false };
   if (previous === false) return {};
-  // IsMultiRegionTrail is undeclared, and AWS refuses false on a multi-region trail.
-  try {
-    const live = await this.getClient().send(new GetTrailCommand({ Name: physicalId }));
-    if (live?.Trail?.IsMultiRegionTrail === false) return { send: false };
-  } catch (error) {
-    this.logger.debug(
-      safeMsg`CloudTrail GetTrail before resetting ${KEY} failed (${error instanceof Error ? error.name : 'Error'})`
-    );
-  }
-  return { kept: true };
+  return (await isLiveSingleRegion.call(this, physicalId)) ? { send: false } : { kept: true };
+}
+
+export function globalEventsTurnedOffWarning(logicalId: string): string {
+  return safeMsg`${logicalId} (AWS::CloudTrail::Trail): the rollback turned global service event recording (IAM, STS, CloudFront) off, which is the value cdkd recorded before the failed deploy. Declare ${KEY}: true to keep recording them.`;
 }
 
 export function globalEventsKeptWarning(logicalId: string, caller: 'deploy' | 'rollback'): string {
   return caller === 'rollback'
-    ? safeMsg`${logicalId} (AWS::CloudTrail::Trail): property ${KEY} is absent from the state being restored, which holds no earlier reading of it, so the rollback leaves the value the failed deploy applied in place.`
-    : safeMsg`${logicalId} (AWS::CloudTrail::Trail): property ${KEY} was removed from the template, but the live trail is multi-region or could not be read, so cdkd leaves its value in place (CloudFormation resets it to false on a single-region trail). Declare the intended value explicitly to change it.`;
+    ? safeMsg`${logicalId} (AWS::CloudTrail::Trail): property ${KEY} is absent from the state being restored, and cdkd has no earlier reading it can restore (none recorded, or the live trail is multi-region or could not be read with cloudtrail:GetTrail), so the rollback leaves the value the failed deploy applied in place.`
+    : safeMsg`${logicalId} (AWS::CloudTrail::Trail): property ${KEY} was removed from the template, but its earlier value is unreadable, or the live trail is multi-region or could not be read with cloudtrail:GetTrail, so cdkd leaves its value in place (CloudFormation resets it to false on a single-region trail). Declare the intended value explicitly to change it.`;
 }

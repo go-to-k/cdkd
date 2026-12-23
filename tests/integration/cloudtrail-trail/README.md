@@ -12,6 +12,9 @@ CloudTrail Trail removal-semantics fixture for cdkd (issue
   `IncludeGlobalServiceEvents`. It must read `false` after the create, `true`
   once phase 2 turns `IsMultiRegionTrail` on (AWS refuses `false` there), and
   still `true` after phase 2c turns it off again.
+- **DroppedTrail** (L1 `CfnTrail`, same issue): declares
+  `IncludeGlobalServiceEvents: true` in phase 1 only and never declares
+  `IsMultiRegionTrail`. Phase 2 must reset it to `false`.
 - **AWS::S3::Bucket** + bucket policy — the trail's log destination. The policy
   grants `s3:PutObject` on the whole bucket so BOTH phases work (phase 1 writes
   under the key prefix, phase 2 has the prefix reset to the root).

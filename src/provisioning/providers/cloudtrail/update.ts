@@ -33,7 +33,11 @@ import {
   leftInPlaceWarning,
   trailAttributes,
 } from './shared.js';
-import { globalEventsForUpdate, globalEventsKeptWarning } from './global-events.js';
+import {
+  globalEventsForUpdate,
+  globalEventsKeptWarning,
+  globalEventsTurnedOffWarning,
+} from './global-events.js';
 
 export async function update(
   this: CloudTrailProvider,
@@ -127,6 +131,7 @@ export async function update(
       this.logger.warn(leftInPlaceWarning(logicalId, keptNames, caller));
     }
     if (globalEvents.kept) this.logger.warn(globalEventsKeptWarning(logicalId, caller));
+    if (globalEvents.turnedOff) this.logger.warn(globalEventsTurnedOffWarning(logicalId));
 
     // Only absent or [] resets selectors; a malformed value must not wipe them. Warn, not throw:
     // state replays can carry it.

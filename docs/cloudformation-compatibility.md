@@ -76,9 +76,12 @@ An `AWS::CloudTrail::Trail` that sets `IsMultiRegionTrail: true` and omits
 on. CloudFormation sends `false` for the omitted member, and CloudTrail refuses
 that on a multi-region trail, so CloudFormation fails the same template. Declare
 `IncludeGlobalServiceEvents: true` to deploy it with both tools. On a
-single-region trail an omitted member means `false` in both tools, except on a
-trail an older cdkd created with `true`: cdkd leaves it recording, while a
-CloudFormation update would turn it off. Declare `false` to turn it off.
+single-region trail that cdkd creates, an omitted member means `false`, as in
+CloudFormation. An update does not turn recording off on its own: a trail an
+older cdkd created with `true`, or one that was multi-region before, keeps
+recording, while a CloudFormation update would turn it off. A change that
+replaces the trail, such as a new `TrailName`, creates it with `false`. Declare
+`true` or `false` to choose.
 
 ### When cdkd can safely work around a CloudFormation restriction
 
