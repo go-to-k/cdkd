@@ -118,6 +118,14 @@ if [[ "${HTTP_OK}" -ne 1 ]]; then
 fi
 echo "    OK: front-door returned the backing service's banner"
 
+echo "==> Asserting the running metadata sidecar matches the engine's architecture"
+SIDECAR_RUNNING=$(docker ps --filter "name=cdkd-local-svc-" --format '{{.Names}} {{.Image}}' | awk '$1 ~ /-metadata$/ {print $2}')
+if [[ "${SIDECAR_RUNNING}" != "${SIDECAR_IMAGE}" ]]; then
+  echo "FAIL: expected one metadata sidecar running ${SIDECAR_IMAGE}, found: ${SIDECAR_RUNNING:-<none>}"
+  exit 1
+fi
+echo "    OK: sidecar runs ${SIDECAR_RUNNING}"
+
 echo "==> Sending SIGTERM to cdkd (${CDKD_PID})"
 kill -TERM "${CDKD_PID}"
 

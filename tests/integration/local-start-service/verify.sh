@@ -143,7 +143,7 @@ if [[ "${BOOTED}" -ne 1 ]]; then
   exit 1
 fi
 
-echo "==> Asserting 2 replicas (4 containers: 2 web + 2 metadata sidecars)"
+echo "==> Asserting 2 replicas (2 web containers)"
 WEB_COUNT=$(docker ps --filter "ancestor=${BUSYBOX_IMAGE}" --format '{{.ID}}' | wc -l | tr -d ' ')
 if [[ "${WEB_COUNT}" -lt 2 ]]; then
   echo "FAIL: expected at least 2 busybox 'web' containers running, found ${WEB_COUNT}"
@@ -154,6 +154,14 @@ if [[ "${WEB_COUNT}" -lt 2 ]]; then
   exit 1
 fi
 echo "    OK: ${WEB_COUNT} busybox web containers running"
+
+echo "==> Asserting the running metadata sidecar matches the engine's architecture"
+SIDECAR_RUNNING=$(docker ps --filter "name=cdkd-local-svc-" --format '{{.Names}} {{.Image}}' | awk '$1 ~ /-metadata$/ {print $2}')
+if [[ "${SIDECAR_RUNNING}" != "${SIDECAR_IMAGE}" ]]; then
+  echo "FAIL: expected one metadata sidecar running ${SIDECAR_IMAGE}, found: ${SIDECAR_RUNNING:-<none>}"
+  exit 1
+fi
+echo "    OK: sidecar runs ${SIDECAR_RUNNING}"
 
 echo "==> Asserting one shared docker network (design § 5 Option A, PR #522)"
 NET_COUNT=$(docker network ls --filter "name=cdkd-local-" --format '{{.ID}}' | wc -l | tr -d ' ')
