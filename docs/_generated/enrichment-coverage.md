@@ -225,7 +225,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::KinesisFirehose::DeliveryStream` | yes | sdk-fallback-gap | `Arn` (GAP) |
 | `AWS::KMS::Alias` | yes | no-computed-attr | _(none)_ |
 | `AWS::KMS::Key` | yes | enriched | `Arn` (OK), `KeyId` (OK) |
-| `AWS::LakeFormation::DataLakeSettings` | no | enriched | `CatalogId` (allow), `UniqueId` (allow) |
+| `AWS::LakeFormation::DataLakeSettings` | yes | enriched | `CatalogId` (allow), `UniqueId` (allow) |
 | `AWS::Lambda::EventInvokeConfig` | yes | no-computed-attr | _(none)_ |
 | `AWS::Lambda::EventSourceMapping` | yes | sdk-fallback-gap | `EventSourceMappingArn` (GAP), `Id` (allow) |
 | `AWS::Lambda::Function` | yes | sdk-fallback-gap | `Arn` (GAP), `SnapStartResponse` (GAP) |
