@@ -44,6 +44,7 @@ import {
 } from './deploy-engine/options.js';
 import { OutputsRunState, type OutputsDeps } from './deploy-engine/outputs.js';
 import type { RollbackDeps } from './deploy-engine/rollback.js';
+import { LeftoverRun } from './deploy-engine/create-over-leftover.js';
 import type { RollbackJournalSegment } from '../types/rollback-journal.js';
 import { ObservedCapture } from './deploy-engine/observed-capture.js';
 import {
@@ -292,7 +293,7 @@ export class DeployEngine {
   /** @internal */
   stackRecordsView: StackRecordsView | undefined = undefined;
   /** @internal */
-  stateAtStart: StackState | undefined = undefined;
+  leftoverRun = new LeftoverRun();
   /** @internal */
   inlinePolicyWriters = new Map<string, InlinePolicyWrite>();
   /** @internal */

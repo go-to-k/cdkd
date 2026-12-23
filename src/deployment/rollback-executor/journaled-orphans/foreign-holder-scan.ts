@@ -1,5 +1,6 @@
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { StackState } from '../../../types/state.js';
+import { mintedIdPart } from '../../physical-id-classes.js';
 import { physicalIdKey } from '../../replacement-name-holder/name-keys.js';
 import {
   hasReadableOrphans,
@@ -24,7 +25,8 @@ export function makeForeignHolderScan(
     unreadable?: string;
   };
   let scan: Promise<Scan> | undefined;
-  const key = (type: string, id: string): string => JSON.stringify([type, physicalIdKey(type, id)]);
+  const key = (type: string, id: string): string =>
+    JSON.stringify([type, mintedIdPart(type, physicalIdKey(type, id))]);
   const run = async (): Promise<Scan> => {
     const holders: Scan['holders'] = new Map();
     let refs: Awaited<ReturnType<S3StateBackend['listStacks']>>;

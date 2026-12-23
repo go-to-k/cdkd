@@ -98,15 +98,9 @@ cleanup() {
     kill -KILL "${DEPLOY_PID}" 2>/dev/null
     wait "${DEPLOY_PID}" 2>/dev/null
   fi
-  # An endpoint only the rollback journal records would hold the VPC: delete it first.
-  local left_vpc left_id
-  left_vpc="$(stack_vpc_id 2>/dev/null)"
-  case "${left_vpc}" in
-    vpc-?*)
-      for left_id in $(stack_iface_ids "${left_vpc}" 2>/dev/null); do
-        aws ec2 delete-vpc-endpoints --vpc-endpoint-ids "${left_id}" --region "${REGION}" >/dev/null 2>&1
-      done
-      ;;
+  # The interrupted create's endpoint would hold the VPC if the destroy under test left it.
+  case "${LEFT_ID:-}" in
+    vpce-?*) aws ec2 delete-vpc-endpoints --vpc-endpoint-ids "${LEFT_ID}" --region "${REGION}" >/dev/null 2>&1 ;;
   esac
   if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >/dev/null 2>&1
@@ -323,7 +317,7 @@ assert_gone "state file ${STATE_KEY} still exists after the second destroy" \
 # go-to-k/cdkd#8967, go-to-k/cdkd#8968: Ctrl-C while the Interface endpoint is being created leaves it
 # in the rollback journal only. Each command cdkd prints then has to deal with it.
 interrupt_during_endpoint_create() { # sets LEFT_VPC and LEFT_ID
-  local rc=0 journal
+  local rc=0 journal recorded
   INTERRUPT_LOG="$(mktemp)"
   CDKD_TEST_PRIVATE_DNS=true node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${INTERRUPT_LOG}" 2>&1 &
@@ -359,7 +353,8 @@ interrupt_during_endpoint_create() { # sets LEFT_VPC and LEFT_ID
     echo "FAIL: the rollback journal does not record ${LEFT_ID}" >&2
     exit 1
   fi
-  if [ -n "$(state_field '.resources.StsEndpoint.physicalId')" ]; then
+  recorded="$(state_field '.resources.StsEndpoint.physicalId')" || exit 1
+  if [ -n "${recorded}" ]; then
     echo "FAIL: the interrupted endpoint is in the state record: nothing to test" >&2
     exit 1
   fi

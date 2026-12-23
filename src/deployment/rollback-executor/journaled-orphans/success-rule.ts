@@ -1,9 +1,12 @@
 import type { ResourceState } from '../../../types/state.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
 import type { Logger } from '../../../types/config.js';
-import { askForeignHolder, createdResourceStillThere } from '../orphan-identity.js';
-import { sdkMintedIdsDiffer } from '../../physical-id-classes.js';
-import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
+import {
+  askForeignHolder,
+  createdResourceStillThere,
+  mintedRecordDiffers,
+  recordHoldsId,
+} from '../orphan-identity.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
@@ -43,14 +46,7 @@ export async function applySuccessRule(
         continue;
       }
       const opId = op.physicalId;
-      if (
-        Object.values(stateResources).some(
-          (r) =>
-            r?.resourceType === op.resourceType &&
-            typeof r.physicalId === 'string' &&
-            samePhysicalId(op.resourceType, r.physicalId, opId)
-        )
-      ) {
+      if (Object.values(stateResources).some((r) => recordHoldsId(r, op.resourceType, opId))) {
         tracked.add(op);
         continue;
       }
@@ -135,19 +131,14 @@ async function recordIdentity(
   ) {
     return 'unknown';
   }
-  if (
-    op.provisionedBy !== 'cc-api' &&
-    record.provisionedBy !== 'cc-api' &&
-    sdkMintedIdsDiffer(op.resourceType, op.physicalId, record.physicalId)
-  ) {
-    return 'different';
-  }
   try {
     const { provider } = ctx.providerRegistry.getProviderFor({
       resourceType: op.resourceType,
       provisionedBy: op.provisionedBy,
     });
-    if (typeof provider.isSameResource !== 'function') return 'unknown';
+    if (typeof provider.isSameResource !== 'function') {
+      return mintedRecordDiffers(op, record) ? 'different' : 'unknown';
+    }
     const same = provider.isSameResource.bind(provider);
     const journaledId = op.physicalId;
     return await withGuardReadRetry(

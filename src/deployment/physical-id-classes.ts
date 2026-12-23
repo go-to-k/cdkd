@@ -366,6 +366,14 @@ export function sdkPhysicalIdIsMinted(resourceType: string, physicalId: string):
   return shape === undefined || shape.test(physicalId);
 }
 
+/** The AWS-assigned part of an SDK id, so an ARN and its bare id compare equal; else the id itself. */
+export function mintedIdPart(resourceType: string, physicalId: string): string {
+  if (physicalId.includes('|') || !sdkPhysicalIdIsMinted(resourceType, physicalId)) {
+    return physicalId;
+  }
+  return physicalId.slice(physicalId.lastIndexOf('/') + 1) || physicalId;
+}
+
 /**
  * Two minted ids of one type that name two resources. False when the pair may be two spellings of
  * one id (an ARN and its tail, a partial ARN).

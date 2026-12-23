@@ -137,6 +137,7 @@ export async function settleJournalAfterSuccess(
         rollbackOrphans: previousState.orphans,
         retiredNameGenerations: previousState.retiredNameGenerations,
         newerOperations: completedOperations,
+        alreadyDeleted: deps.clearedLeftovers?.() ?? [],
         ...(deployRunId !== undefined && { deployRunId }),
         foreignHolder: foreignHolderFor({ stackName, region: deps.stackRegion }),
         ctx: rollbackExecutorContext(deps, previousState, stackName),

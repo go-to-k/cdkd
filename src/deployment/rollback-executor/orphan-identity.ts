@@ -4,9 +4,11 @@
  */
 import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../types/resource.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
+import type { ResourceState } from '../../types/state.js';
+import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
 import type { ForeignHolding } from './journaled-orphans.js';
 import type { FailedOperation, RollbackExecutorContext } from './types.js';
-import { sdkPhysicalIdIsMinted } from '../physical-id-classes.js';
+import { mintedIdPart, sdkMintedIdsDiffer, sdkPhysicalIdIsMinted } from '../physical-id-classes.js';
 import { backoffSleep, guardReadRetryDelays, withGuardReadRetry } from '../guard-read-retry.js';
 
 /**
@@ -17,6 +19,11 @@ export const CREATE_MAY_RETURN_EXISTING: Readonly<Record<string, string>> = {
   'AWS::SNS::Subscription': 'Subscribe returns the subscription the endpoint already has',
   'AWS::EC2::SubnetRouteTableAssociation':
     'AssociateRouteTable returns the association the pair already has',
+};
+
+/** A template can declare the create's idempotency token, and AWS then answers with its first holder. */
+export const DECLARED_CREATE_TOKEN: Readonly<Record<string, string>> = {
+  'AWS::BedrockAgentCore::Runtime': 'ClientToken',
 };
 
 /**
@@ -33,7 +40,11 @@ export const CDKD_NAMESPACE_ID_TYPES: ReadonlySet<string> = new Set(['AWS::Cloud
 
 type CreatedIdOp = Pick<
   FailedOperation,
-  'resourceType' | 'physicalId' | 'provisionedBy' | 'createdIdentifierUnique'
+  | 'resourceType'
+  | 'physicalId'
+  | 'provisionedBy'
+  | 'createdIdentifierUnique'
+  | 'attemptedProperties'
 >;
 
 function mintedIdIsProof(resourceType: string, physicalId: string | undefined): boolean {
@@ -44,11 +55,17 @@ function mintedIdIsProof(resourceType: string, physicalId: string | undefined): 
   );
 }
 
+function mayHaveDeclaredToken(op: CreatedIdOp): boolean {
+  if (!Object.hasOwn(DECLARED_CREATE_TOKEN, op.resourceType)) return false;
+  const sent = op.attemptedProperties;
+  return sent === undefined || Object.hasOwn(sent, DECLARED_CREATE_TOKEN[op.resourceType]!);
+}
+
 /** Whether the id alone names the resource the failed create made, and no later one. */
 export function createdIdIsProof(op: CreatedIdOp): boolean {
   return op.provisionedBy === 'cc-api'
     ? op.createdIdentifierUnique === true
-    : mintedIdIsProof(op.resourceType, op.physicalId);
+    : mintedIdIsProof(op.resourceType, op.physicalId) && !mayHaveDeclaredToken(op);
 }
 
 export function orphanDeleteNeedsIdentity(
@@ -63,7 +80,7 @@ export function orphanDeleteNeedsIdentity(
 }
 
 export function orphanNeedsIdentity(op: CreatedIdOp): boolean {
-  if (op.provisionedBy === 'cc-api') return !createdIdIsProof(op);
+  if (op.provisionedBy === 'cc-api' || mayHaveDeclaredToken(op)) return !createdIdIsProof(op);
   return orphanDeleteNeedsIdentity(op.resourceType, op.physicalId);
 }
 
@@ -212,4 +229,34 @@ export async function askForeignHolder(
   } catch {
     return { kind: 'unreadable', what: "the other stacks' state records (the scan failed)" };
   }
+}
+
+/** cdkd cannot delete these on their own, so calling one a second resource only drops its entry. */
+const NO_OWN_DELETE_TYPES: ReadonlySet<string> = new Set([
+  'AWS::EMR::InstanceGroupConfig',
+  'AWS::EMR::InstanceFleetConfig',
+]);
+
+/** For a type whose provider cannot compare: whether the record is proven another resource. */
+export function mintedRecordDiffers(op: CreatedIdOp, record: ResourceState): boolean {
+  return (
+    op.provisionedBy !== 'cc-api' &&
+    record.provisionedBy !== 'cc-api' &&
+    op.physicalId !== undefined &&
+    !NO_OWN_DELETE_TYPES.has(op.resourceType) &&
+    sdkMintedIdsDiffer(op.resourceType, op.physicalId, record.physicalId)
+  );
+}
+
+export function recordHoldsId(
+  record: ResourceState | undefined,
+  resourceType: string,
+  physicalId: string
+): boolean {
+  if (record?.resourceType !== resourceType || typeof record.physicalId !== 'string') return false;
+  return samePhysicalId(
+    resourceType,
+    mintedIdPart(resourceType, record.physicalId),
+    mintedIdPart(resourceType, physicalId)
+  );
 }

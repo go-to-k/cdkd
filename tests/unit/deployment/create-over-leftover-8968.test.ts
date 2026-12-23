@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 /**
  * go-to-k/cdkd#8968: an interrupted create's leftover can be what AWS refuses the next create for.
@@ -9,9 +9,12 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
 });
 
-import { createOverOwnLeftover } from '../../../src/deployment/deploy-engine/create-over-leftover.js';
+import { createOverOwnLeftover, LeftoverRun } from '../../../src/deployment/deploy-engine/create-over-leftover.js';
+import { writeRollbackJournalSegment } from '../../../src/deployment/deploy-engine/rollback/journal-write.js';
+import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { DeployEngine } from '../../../src/deployment/deploy-engine.js';
-import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
+import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
+import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
 const TYPE = 'AWS::EC2::VPCEndpoint';
@@ -78,7 +81,8 @@ function engineWith(
     providerRegistry: {
       getProviderFor: () => ({ provider: { delete: del }, provisionedBy: 'sdk' }),
     },
-    secretsRun: () => ({ perResourceSecrets: new Map(), previousGenerationIds: new Set() }),
+    noEchoRun: () => undefined,
+    secretsRun: () => ({ perResourceSecrets: new Map(), perResourceTemplateProps: new Map(), previousGenerationIds: new Set() }),
     recordedImports: () => [],
     recordedOutputReads: () => [],
     crossStackReadKeyNormalizer: () => undefined,
@@ -88,7 +92,11 @@ function engineWith(
   const engine = {
     interrupted: opts.interrupted === true,
     logger,
-    stateAtStart: { resources: opts.own ?? {}, outputs: {}, orphans: opts.orphans },
+    leftoverRun: new LeftoverRun({
+      resources: opts.own ?? {},
+      outputs: {},
+      orphans: opts.orphans,
+    } as never),
     rollbackDeps: () => deps,
   } as unknown as DeployEngine;
   return { engine, loadRollbackJournal, logger };
@@ -165,7 +173,11 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
 
   it.each<[string, unknown]>([
     ['a server error, which may have created it', refusal(awsError('InternalError', 500))],
+    ['a missing permission', refusal(awsError('AccessDenied', 403))],
+    ['a throttle', refusal(awsError('ThrottlingException', 400))],
     ['an error AWS did not write', new Error('local')],
+    ['a failed step after the create', markAuxiliaryFailure(refusal(), 'Vpce')],
+    ['a failure a second send cannot pass', markNonRetryable(refusal())],
     [
       'a create that made its resource',
       markCreatedBeforeFailure(refusal(), 'Vpce', TYPE, 'vpce-0bbbbbbbbbbbbbbbb'),
@@ -176,6 +188,78 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
     expect(calls).toEqual(['create']);
   });
 
+  describe('while AWS still holds the deleted leftover’s DNS name', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const held = (): ProvisioningError =>
+      refusal(
+        Object.assign(awsError(), {
+          message: 'private-dns-enabled cannot be set because there is already a conflicting DNS domain',
+        })
+      );
+
+    it('sends the create again until AWS takes it', async () => {
+      const { engine } = engineWith();
+      const create = vi
+        .fn()
+        .mockRejectedValueOnce(held())
+        .mockRejectedValueOnce(held())
+        .mockRejectedValueOnce(held())
+        .mockResolvedValue('made');
+      const done = createOverOwnLeftover(engine, input, create);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await expect(done).resolves.toBe('made');
+      expect(create).toHaveBeenCalledTimes(4);
+      expect(del).toHaveBeenCalledOnce();
+    });
+
+    it('gives up at the cap with AWS’s refusal', async () => {
+      const { engine } = engineWith();
+      const error = held();
+      const done = createOverOwnLeftover(engine, input, vi.fn().mockRejectedValue(error));
+      const verdict = expect(done).rejects.toBe(error);
+      await vi.advanceTimersByTimeAsync(11 * 60_000);
+      await verdict;
+    });
+
+    it('stops on Ctrl-C', async () => {
+      const { engine } = engineWith();
+      const error = held();
+      const create = vi.fn().mockRejectedValue(error);
+      const done = createOverOwnLeftover(engine, input, create);
+      const verdict = expect(done).rejects.toBe(error);
+      await vi.advanceTimersByTimeAsync(1_000);
+      (engine as unknown as { interrupted: boolean }).interrupted = true;
+      await vi.advanceTimersByTimeAsync(6_000);
+      await verdict;
+      expect(create).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('starts no delete once a stop is asked for during the holder check', async () => {
+    const { engine } = engineWith();
+    const deps = engine.rollbackDeps() as unknown as {
+      interrupted: () => boolean;
+      stateBackend: { getState: (name: string) => Promise<unknown> };
+    };
+    let stop = false;
+    deps.interrupted = () => stop;
+    const read = deps.stateBackend.getState;
+    deps.stateBackend.getState = async (name) => {
+      stop = true;
+      return read(name);
+    };
+    const error = refusal();
+    await expect(createOverOwnLeftover(engine, input, refusedOnce(error))).rejects.toBe(error);
+    expect(stop).toBe(true);
+    expect(del).not.toHaveBeenCalled();
+    expect(engine.leftoverRun.cleared).toEqual([]);
+  });
+
   it('keeps the refusal when the leftover cannot be deleted', async () => {
     del.mockRejectedValueOnce(new Error('denied'));
     const { engine } = engineWith();
@@ -183,5 +267,56 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
     const create = refusedOnce(error);
     await expect(createOverOwnLeftover(engine, input, create)).rejects.toBe(error);
     expect(create).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the journal after a cleared leftover', () => {
+  const append = async (clear: boolean) => {
+    const twin = failedCreate({ logicalId: 'Twin', physicalId: 'vpce-0cccccccccccccccc' });
+    const old = { timestamp: 1, runId: 'r1', operations: [], failedOperations: [failedCreate(), twin] };
+    const { engine } = engineWith();
+    const deps = engine.rollbackDeps() as unknown as Record<string, unknown>;
+    if (clear) {
+      engine.leftoverRun.cleared.push({ segment: old as never, op: failedCreate() as never });
+    }
+    let written: { segments: Array<{ failedOperations?: Array<{ logicalId: string }> }> };
+    const backend = {
+      journalTouches: new Map(),
+      journalsReadAbsent: new Set(),
+      loadRollbackJournal: async () => ({ segments: [structuredClone(old)] }),
+      getRollbackJournalKey: () => 'key',
+      putRawObject: async (_key: string, body: string) => {
+        written = JSON.parse(body);
+      },
+    };
+    deps['stateBackend'] = {
+      appendRollbackJournalSegment: S3StateBackend.prototype.appendRollbackJournalSegment.bind(
+        backend as never
+      ),
+    };
+    deps['clearedLeftovers'] = () => engine.leftoverRun.cleared;
+    await writeRollbackJournalSegment(
+      deps as never,
+      'App',
+      [],
+      [failedCreate({ logicalId: 'New', physicalId: 'vpce-0dddddddddddddddd' })] as never,
+      'no-rollback' as never,
+      false
+    );
+    return written!.segments.map((s) => (s.failedOperations ?? []).map((o) => o.logicalId));
+  };
+
+  it('drops only what was cleared, in the write that adds the new segment', async () => {
+    expect(await append(true)).toEqual([['Twin'], ['New']]);
+  });
+
+  it('keeps every entry when nothing was cleared', async () => {
+    expect(await append(false)).toEqual([['Vpce', 'Twin'], ['New']]);
+  });
+
+  it('records what it cleared', async () => {
+    const { engine } = engineWith();
+    await createOverOwnLeftover(engine, input, refusedOnce());
+    expect(engine.leftoverRun.cleared.map(({ op }) => op.physicalId)).toEqual([LEFT]);
   });
 });

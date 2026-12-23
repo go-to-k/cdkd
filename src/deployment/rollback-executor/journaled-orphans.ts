@@ -306,6 +306,8 @@ export async function settleJournaledOrphansOnSuccess(args: {
   rollbackOrphans: unknown;
   retiredNameGenerations?: Record<string, number> | undefined;
   newerOperations: readonly CompletedOperation[];
+  /** Entries this deploy already deleted. */
+  alreadyDeleted?: ReadonlyArray<{ segment: RollbackJournalSegment; op: FailedOperation }>;
   deployRunId?: string | undefined;
   foreignHolder: (resourceType: string, physicalId: string) => Promise<ForeignHolding>;
   ctx: RollbackExecutorContext;
@@ -337,6 +339,16 @@ export async function settleJournaledOrphansOnSuccess(args: {
     );
     await markSuperseded(stateBackend, stackName, region, newerIds);
     return { unaddressed: 1, keepJournal: true };
+  }
+  const alreadyDeleted = args.alreadyDeleted ?? [];
+  if (alreadyDeleted.length > 0) {
+    const segments = orphans.segments
+      .map((s) => ({
+        ...s,
+        ops: s.ops.filter((op) => !isHandledOrphan(alreadyDeleted, s.segment, op)),
+      }))
+      .filter(({ ops }) => ops.length > 0);
+    orphans = { ...orphans, segments, count: segments.reduce((n, { ops }) => n + ops.length, 0) };
   }
   const pendingKept = (orphans.pendingRequests ?? 0) > 0;
   const keepPendingOnly = async (): Promise<boolean> => {

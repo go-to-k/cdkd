@@ -118,6 +118,23 @@ describe('replay of a kept fix-forward orphan (go-to-k/cdkd#4754)', () => {
     expect(warned(ctx)).not.toContain(MANUAL);
   });
 
+  it('deletes a leftover whose AWS-assigned id differs from the record’s, with no provider verdict (go-to-k/cdkd#8968)', async () => {
+    const p = provider({ verdict: 'absent' });
+    const type = 'AWS::EC2::VPCEndpoint';
+    const left = orphan({
+      resourceType: type,
+      physicalId: 'vpce-0aaaaaaaaaaaaaaaa',
+      createdResourceIdentity: undefined,
+    });
+    const state = {
+      Orphan: { ...fixForwardRecord(), resourceType: type, physicalId: 'vpce-0bbbbbbbbbbbbbbbb' },
+    };
+    const result = await replayFailedOperations([left], state, 'S', ctxFor(p), {});
+    expect(p.delete.mock.calls.map((c) => c[1])).toEqual(['vpce-0aaaaaaaaaaaaaaaa']);
+    expect(result.skipped).toBe(0);
+    expect(Object.keys(state)).toEqual(['Orphan']);
+  });
+
   it('settles a GONE orphan with no delete, no skip and no "manual attention"', async () => {
     const p = provider({ identity: RESOURCE_NOT_FOUND });
     const state: Record<string, ResourceState> = { Orphan: fixForwardRecord() };

@@ -14,7 +14,9 @@
                second send; AWS refuses while the leftover holds the name
      Clear     create-over-leftover.ts#deleteOwnLeftover after a refusal: the
                leftover is deleted when no record holds it (Clears), and the
-               wait ends when it is gone
+               create is sent again until AWS has released what it held
+               (create-over-leftover.ts#createOnceReleased; left turns FALSE
+               at the release, not when the delete is accepted)
      Settle    the successful deploy's pass over the journal: a leftover beside
                the new resource's record is another resource, as both ids are
                minted (success-rule.ts#recordIdentity, Distinct), and is
@@ -25,7 +27,9 @@
      foreign     another stack's record holds the leftover
 
    Limits (not modelled): the interrupt itself; the leftover's delete failing
-   (the refusal is then surfaced, as with foreign); a second Ctrl-C. *)
+   (the refusal is then surfaced, as with foreign); AWS never releasing it
+   within the cap; a second Ctrl-C.  ResumeCompletes is a safety property: no
+   deploy ends failed over a leftover only this stack knows of. *)
 EXTENDS Naturals
 
 CONSTANTS Clears, Distinct, HolderCheck
@@ -69,7 +73,7 @@ TypeOK ==
   /\ phase \in {"create", "refused", "settle", "done", "failed"}
   /\ sends \in 0..2 /\ made \in BOOLEAN
 
-\* A deploy over a leftover only this stack knows of succeeds.
+\* A deploy never ends failed over a leftover only this stack knows of.
 ResumeCompletes == (phase = "failed") => foreign
 \* A deploy that succeeded leaves no leftover of its own behind.
 NoLeftoverAfterSuccess == (phase = "done" /\ ~foreign) => ~left

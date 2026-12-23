@@ -1,10 +1,17 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect, vi } from 'vite-plus/test';
-import { settleJournaledOrphansOnSuccess } from '../../../src/deployment/rollback-executor/journaled-orphans.js';
+import {
+  makeForeignHolderScan,
+  settleJournaledOrphansOnSuccess,
+} from '../../../src/deployment/rollback-executor/journaled-orphans.js';
 import {
   CDKD_NAMESPACE_ID_TYPES,
   CONTENT_COMPARED_DELETE_TYPES,
   RESOURCE_IDENTITY_TIMEOUT_MS,
   CREATE_MAY_RETURN_EXISTING,
+  DECLARED_CREATE_TOKEN,
+  createdIdIsProof,
   createdResourceStillThere,
   orphanDeleteNeedsIdentity,
   orphanNeedsIdentity,
@@ -46,6 +53,9 @@ interface RunOptions {
   holding?: ForeignHolding;
   /** The record under `Orphan` and the provider's verdict on it (the fix-forward). */
   fixForward?: 'different';
+  records?: Record<string, unknown>;
+  alreadyDeleted?: boolean;
+  foreignHolder?: (type: string, id: string) => Promise<ForeignHolding>;
 }
 
 async function run(opts: RunOptions = {}) {
@@ -93,7 +103,7 @@ async function run(opts: RunOptions = {}) {
   } as unknown as RollbackExecutorContext;
   const stateResources = (
     opts.fixForward === undefined
-      ? {}
+      ? (opts.records ?? {})
       : {
           Orphan: {
             physicalId: 'orphan-stream-b',
@@ -112,7 +122,10 @@ async function run(opts: RunOptions = {}) {
     stateResources,
     rollbackOrphans: undefined,
     newerOperations: [],
-    foreignHolder: vi.fn(async () => opts.holding),
+    foreignHolder: opts.foreignHolder ?? vi.fn(async () => opts.holding),
+    ...(opts.alreadyDeleted === true && {
+      alreadyDeleted: journal.segments.map((segment) => ({ segment, op: segment.failedOperations[0] })) as never,
+    }),
     ctx,
     logger: logger as never,
   });
@@ -416,5 +429,96 @@ describe('sdkMintedIdsDiffer (go-to-k/cdkd#8968)', () => {
   ])('%s: %s and %s differ: %s', (type, a, b, differ) => {
     expect(sdkMintedIdsDiffer(type, a, b)).toBe(differ);
     expect(sdkMintedIdsDiffer(type, b, a)).toBe(differ);
+  });
+});
+
+/** AWS answers a repeated idempotency token with the resource its first use made, whoever used it. */
+describe('a create token the template declares (go-to-k/cdkd#8967)', () => {
+  const runtime = (attemptedProperties: Record<string, unknown> | undefined) => ({
+    resourceType: 'AWS::BedrockAgentCore::Runtime',
+    physicalId: 'rt-AbC123xyz',
+    provisionedBy: 'sdk' as const,
+    attemptedProperties,
+  });
+
+  it.each<[string, Record<string, unknown> | undefined, boolean]>([
+    ['without a token', { AgentRuntimeName: 'a' }, true],
+    ['with a token', { ClientToken: 't' }, false],
+    ['with a token the journal masked', { ClientToken: '***' }, false],
+    ['when the journal kept no properties', undefined, false],
+  ])('the runtime id %s', (_when, sent, proof) => {
+    expect(createdIdIsProof(runtime(sent))).toBe(proof);
+    expect(orphanNeedsIdentity(runtime(sent))).toBe(!proof);
+  });
+
+  it('lists every declared token an SDK provider sends', () => {
+    const dir = join(import.meta.dirname, '../../../src/provisioning/providers');
+    const sent = new Set<string>();
+    for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
+      if (!file.endsWith('.ts')) continue;
+      const text = readFileSync(join(dir, file), 'utf8');
+      for (const m of text.matchAll(
+        /\w*[pP]rop\w*(?:\[|\?\.\[)'(\w*(?:ClientToken|CreationToken|RequestToken|IdempotencyToken|CallerReference|CreatorRequestId))'\]/g
+      )) {
+        sent.add(`${file}: ${m[1]!}`);
+      }
+    }
+    expect([...sent]).toEqual(['agentcore-runtime-provider.ts: ClientToken']);
+    expect(Object.values(DECLARED_CREATE_TOKEN)).toEqual(['ClientToken']);
+  });
+});
+
+describe('a redeploy beside its leftover (go-to-k/cdkd#8968)', () => {
+  const settle = (type: string, left: string, now: string, extra: RunOptions = {}) =>
+    run({
+      ops: [orphan({ resourceType: type, physicalId: left, createdResourceIdentity: undefined })],
+      live: 'absent',
+      records: { Orphan: { resourceType: type, physicalId: now, provisionedBy: 'sdk', properties: {} } },
+      ...extra,
+    });
+  const VPCE = 'AWS::EC2::VPCEndpoint';
+  const KEY = '1234abcd-12ab-34cd-56ef-1234567890ab';
+  const KEY_ARN = `arn:aws:kms:us-east-1:123456789012:key/${KEY}`;
+
+  it('deletes only the leftover', async () => {
+    const r = await settle(VPCE, 'vpce-0aaaaaaaaaaaaaaaa', 'vpce-0bbbbbbbbbbbbbbbb');
+    const calls = (r.provider['delete'] as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls.map((c) => c[1])).toEqual(['vpce-0aaaaaaaaaaaaaaaa']);
+    expect(r.out.unaddressed).toBe(0);
+  });
+
+  it('does not delete again what this deploy already deleted', async () => {
+    const r = await settle(VPCE, 'vpce-0aaaaaaaaaaaaaaaa', 'vpce-0bbbbbbbbbbbbbbbb', { alreadyDeleted: true });
+    expect(deleted(r)).toBe(0);
+    expect(r.out).toEqual({ unaddressed: 0, keepJournal: false });
+  });
+
+  it.each(['AWS::EMR::InstanceGroupConfig', 'AWS::EMR::InstanceFleetConfig'])(
+    'keeps the entry of an %s, which has no delete of its own',
+    async (type) => {
+      const r = await settle(type, 'ig-AAAAAAAAAAAA', 'ig-BBBBBBBBBBBB');
+      expect(deleted(r)).toBe(0);
+    }
+  );
+
+  it('keeps a key this stack records under its ARN', async () => {
+    const r = await settle('AWS::KMS::Key', KEY, KEY_ARN);
+    expect(deleted(r)).toBe(0);
+  });
+
+  it('keeps a key another stack records under its ARN', async () => {
+    const scan = makeForeignHolderScan({
+      listStacks: async () => [{ stackName: 'Other', region: REGION }],
+      getState: async () => ({
+        state: { resources: { K: { resourceType: 'AWS::KMS::Key', physicalId: KEY_ARN } }, outputs: {} },
+      }),
+    } as never)({ stackName: 'S', region: REGION });
+    const r = await run({
+      ops: [orphan({ resourceType: 'AWS::KMS::Key', physicalId: KEY, createdResourceIdentity: undefined })],
+      live: 'absent',
+      foreignHolder: scan,
+    });
+    expect(deleted(r)).toBe(0);
+    expect(r.warned).toContain('Other');
   });
 });

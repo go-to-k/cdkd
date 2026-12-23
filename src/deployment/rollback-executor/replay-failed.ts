@@ -308,6 +308,12 @@ export async function replayFailedOperationsUnbound(
               ctx.foreignHolder!,
               ctx
             );
+            // The checks above can take a while; a stop asked for meanwhile must not start a delete.
+            if (options.isInterrupted?.()) {
+              result.interrupted = true;
+              pending.add(op);
+              break;
+            }
             if (verdict === 'gone') {
               logger.info(
                 safeMsg`  Rollback: partially-created ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) is already gone — nothing to delete`

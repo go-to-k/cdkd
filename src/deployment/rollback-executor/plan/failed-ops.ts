@@ -10,7 +10,7 @@ import {
 import { effectiveProvisionedBy, shownLogicalId } from '../messages.js';
 import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { RESOURCE_IDENTITY_TIMEOUT_MS } from '../orphan-identity.js';
+import { mintedRecordDiffers, RESOURCE_IDENTITY_TIMEOUT_MS } from '../orphan-identity.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
 import { deepEqual, isReplacementOp, isTypeChangeOp } from './classify.js';
 import { withMovedDependencyValues, type RevisionMoves } from '../revision-readers.js';
@@ -410,7 +410,9 @@ export async function recheckMismatchedFailedCreate(
         resourceType: op.resourceType,
         provisionedBy: op.provisionedBy,
       });
-      if (typeof provider.isSameResource !== 'function') return 'unknown';
+      if (typeof provider.isSameResource !== 'function') {
+        return mintedRecordDiffers(op, record) ? 'different' : 'unknown';
+      }
       const same = provider.isSameResource.bind(provider);
       return await withGuardReadRetry(
         () =>

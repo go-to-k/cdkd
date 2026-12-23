@@ -4,18 +4,32 @@ import {
   loadJournaledOrphans,
   deleteJournaledOrphans,
 } from '../rollback-executor/journaled-orphans.js';
-import { createdIdIsProof } from '../rollback-executor/orphan-identity.js';
+import { createdIdIsProof, recordHoldsId } from '../rollback-executor/orphan-identity.js';
 import type { FailedOperation } from '../rollback-executor.js';
-import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
 import { isAmbiguousOutcomeError } from '../retryable-errors/transient.js';
-import { createdBeforeFailure } from '../../provisioning/auxiliary-failure.js';
+import { isAccessDeniedError } from '../../provisioning/name-lookup.js';
+import { isMarkedNonRetryable, isThrottlingError } from '../retryable-errors/marks.js';
+import { hasReplayMayCollide } from '../retryable-errors/name-collision.js';
+import { createdBeforeFailure, isAuxiliaryFailure } from '../../provisioning/auxiliary-failure.js';
 import { reportedCreatedResource } from '../../provisioning/created-resource-sink.js';
 import { logicalIdShown, resourceTypeShown } from '../../provisioning/composite-id.js';
+import { enclosingDeadlineExpired, sleepWithinDeadline } from '../resource-deadline.js';
 import { stackInstanceIdOf } from '../../state/stack-instance-id.js';
 import { describeAwsFailure, isAwsAuthoredFailure } from '../../utils/aws-failure-text.js';
 import { displayStackName, safeMsg } from '../../utils/display-safe.js';
 import { foreignHolderResolver } from './rollback/settle.js';
 import { rollbackExecutorContext } from './rollback/context.js';
+
+export type HandledOrphans = Awaited<ReturnType<typeof deleteJournaledOrphans>>['handled'];
+
+/** One deploy's view of what earlier interrupted deploys left. */
+export class LeftoverRun {
+  readonly cleared: HandledOrphans = [];
+  readonly stateAtStart: StackState | undefined;
+  constructor(stateAtStart?: StackState) {
+    this.stateAtStart = stateAtStart;
+  }
+}
 
 export interface LeftoverCreate {
   readonly logicalId: string;
@@ -47,17 +61,66 @@ export async function createOverOwnLeftover<T>(
       );
     }
     if (!cleared || engine.interrupted) throw error;
-    return create();
+    return createOnceReleased(engine, input, create);
   }
+}
+
+/** AWS can go on refusing for minutes after it reports the deleted resource gone. */
+const HELD_AFTER_DELETE: Readonly<Record<string, RegExp>> = {
+  'AWS::EC2::VPCEndpoint': /conflicting DNS domain/,
+};
+const RELEASE_POLL_MS = 5_000;
+const RELEASE_CAP_MS = 10 * 60_000;
+
+async function createOnceReleased<T>(
+  engine: DeployEngine,
+  input: LeftoverCreate,
+  create: () => Promise<T>
+): Promise<T> {
+  const held = Object.hasOwn(HELD_AFTER_DELETE, input.resourceType)
+    ? HELD_AFTER_DELETE[input.resourceType]
+    : undefined;
+  const giveUpAt = Date.now() + RELEASE_CAP_MS;
+  let announced = false;
+  for (;;) {
+    try {
+      return await create();
+    } catch (error) {
+      if (held === undefined || !refusedWithNothingMade(error, input)) throw error;
+      if (!chainText(error).some((text) => held.test(text))) throw error;
+      if (engine.interrupted || Date.now() >= giveUpAt) throw error;
+      if (!announced) {
+        announced = true;
+        engine.logger.info(
+          safeMsg`Waiting for AWS to release what the deleted ${logicalIdShown(input.logicalId)} held...`
+        );
+      }
+      if (!(await sleepWithinDeadline(RELEASE_POLL_MS)) || engine.interrupted) throw error;
+    }
+  }
+}
+
+function chainText(error: unknown): string[] {
+  const texts: string[] = [];
+  let link: unknown = error;
+  for (let depth = 0; depth < 10 && link instanceof Error; depth++) {
+    texts.push(link.message);
+    link = link.cause;
+  }
+  return texts;
 }
 
 function refusedWithNothingMade(error: unknown, input: LeftoverCreate): boolean {
   const { logicalId, resourceType } = input;
   if (createdBeforeFailure(error, logicalId, resourceType) !== undefined) return false;
   if (reportedCreatedResource(logicalId, resourceType) !== undefined) return false;
-  if (isAmbiguousOutcomeError(error)) return false;
+  if (isAmbiguousOutcomeError(error) || hasReplayMayCollide(error)) return false;
+  // A failed step after the create, or a failure the provider says a second send cannot pass.
+  if (isAuxiliaryFailure(error) || isMarkedNonRetryable(error)) return false;
+  if (isThrottlingError(error)) return false;
   let link: unknown = error;
   for (let depth = 0; depth < 10 && link instanceof Error; depth++) {
+    if (isAccessDeniedError(link)) return false;
     if (isAwsAuthoredFailure(link)) return true;
     link = link.cause;
   }
@@ -66,7 +129,7 @@ function refusedWithNothingMade(error: unknown, input: LeftoverCreate): boolean 
 
 async function deleteOwnLeftover(engine: DeployEngine, input: LeftoverCreate): Promise<boolean> {
   const { logicalId, resourceType, stackName, stateResources } = input;
-  const previousState: StackState | undefined = engine.stateAtStart;
+  const previousState: StackState | undefined = engine.leftoverRun.stateAtStart;
   if (previousState === undefined) return false;
   const deps = engine.rollbackDeps();
   const all = await loadJournaledOrphans(
@@ -85,12 +148,7 @@ async function deleteOwnLeftover(engine: DeployEngine, input: LeftoverCreate): P
       op.deletionPolicy === 'Delete' ||
       op.deletionPolicy === 'RetainExceptOnCreate') &&
     createdIdIsProof(op) &&
-    !recorded.some(
-      (r) =>
-        r?.resourceType === resourceType &&
-        typeof r.physicalId === 'string' &&
-        samePhysicalId(resourceType, r.physicalId, op.physicalId!)
-    );
+    !recorded.some((r) => recordHoldsId(r, resourceType, op.physicalId!));
   const segments = all.segments
     .map(({ segment, ops }) => ({ segment, ops: ops.filter(mine) }))
     .filter(({ ops }) => ops.length > 0);
@@ -111,10 +169,11 @@ async function deleteOwnLeftover(engine: DeployEngine, input: LeftoverCreate): P
     },
     {
       pointAtDrop: false,
-      isInterrupted: () => deps.interrupted(),
+      isInterrupted: () => deps.interrupted() || enclosingDeadlineExpired(),
       retiredNameGenerations: previousState.retiredNameGenerations,
     }
   );
+  engine.leftoverRun.cleared.push(...outcome.handled);
   return (
     outcome.failures === 0 &&
     outcome.skipped === 0 &&
