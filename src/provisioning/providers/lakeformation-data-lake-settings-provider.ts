@@ -607,14 +607,9 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     if (isReplaceMode(properties) !== isReplaceMode(previousProperties)) {
       // The failed update being reverted was refused right here, before any write.
       if (context?.previousIsAttempted) {
-        return {
-          physicalId,
-          wasReplaced: false,
-          attributes: {
-            ...idAttributes(physicalId),
-            ...recordedOwnershipKeys(context.recordedAttributes),
-          },
-        };
+        const kept = recordedOwnershipKeys(context.recordedAttributes);
+        const attributes = { ...idAttributes(physicalId), ...kept };
+        return { physicalId, wasReplaced: false, attributes };
       }
       throw this.settingsRefusal(
         logicalId,
