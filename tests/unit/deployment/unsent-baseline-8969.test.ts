@@ -55,6 +55,7 @@ const captureOf = (provider: ReturnType<typeof providerOf>): ObservedCapture =>
     printingSecretsFor: () => undefined,
     fingerprintNoEchoValues: () => undefined,
     provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+    usedSecret: () => false,
   });
 
 /** An in-place update to `properties`, after which AWS answers `live`. */

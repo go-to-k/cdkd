@@ -263,6 +263,20 @@ export function allRecordedSecrets(run: SecretsRunState, deps: MaskingDeps): Rec
   return all;
 }
 
+export function usedSecret(run: SecretsRunState, deps: MaskingDeps): boolean {
+  return (
+    allRecordedSecrets(run, deps).size > 0 ||
+    [
+      ...run.perResourceSecrets.values(),
+      ...run.secretNameNeedles.values(),
+      deps.outputsRun().outputSecrets,
+      run.conditionsPassSecrets,
+      run.fingerprintNoEchoValues,
+      deps.options.inheritedSecrets,
+    ].some(hasMaskableValues)
+  );
+}
+
 /**
  * Pass the record's `***` properties, never resolved ones; never persist the readback or log error
  * messages.

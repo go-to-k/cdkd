@@ -17,6 +17,8 @@ export interface JournaledBaseline {
   later: readonly Record<string, unknown>[];
   /** Keys of the snapshot that may repeat a secret: kept only where AWS still answers the same. */
   mayRepeat: readonly string[];
+  /** The same, once the deploy itself used a secret. */
+  mayRepeatIfSecret?: readonly string[];
 }
 
 export interface JournalVerdicts {

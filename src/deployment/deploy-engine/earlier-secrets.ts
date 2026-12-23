@@ -1,4 +1,5 @@
 import type { ResourceState } from '../../types/state.js';
+import type { JournaledBaseline } from './journaled-baseline.js';
 import { secretBearingKey } from '../expected-baseline.js';
 import { mentionsDynamicReference, mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
@@ -7,12 +8,12 @@ import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equalit
 
 type Bag = Record<string, unknown>;
 
-/** Equal to no value of a template or of AWS, so the key counts as sent. */
-const NOT_KNOWN = { 'cdkd:not-known': true };
+/** Equal to no value of a template or of AWS, so the key counts as sent. Keeps a secret visible. */
+const notKnown = (value: unknown): Bag => ({ 'cdkd:not-known': value ?? null });
 
 export const withKeysNotKnown = (bag: Bag, keys: Iterable<string>): Bag => ({
   ...bag,
-  ...Object.fromEntries([...keys].map((key) => [key, NOT_KNOWN])),
+  ...Object.fromEntries([...keys].map((key) => [key, notKnown(bag[key])])),
 });
 
 const isSecretText = (text: string): boolean =>
@@ -50,7 +51,7 @@ function scalarsOf(value: unknown, out = new Set<string>()): Set<string> {
  * since, and AWS can echo it anywhere. Only a value both records declare in the open is known to be
  * none.
  */
-function keysNotInTheOpen(before: ResourceState, now: ResourceState): string[] {
+export function keysNotInTheOpen(before: ResourceState, now: ResourceState): string[] {
   const observed = before.observedProperties ?? {};
   const [then, today] = [before.properties ?? {}, now.properties ?? {}];
   const bears = (key: string): boolean =>
@@ -89,10 +90,22 @@ export function mayRepeatFromVersion(
 export function mayRepeatFromJournal(
   before: ResourceState,
   now: ResourceState,
-  later: readonly Bag[],
-  secretSeen = false
+  later: readonly Bag[]
 ): string[] {
   const then = secretsIn(before.properties);
   const known = later.every((bag) => [...secretsIn(bag)].every((s) => then.has(s)));
-  return secretSeen || !known ? keysNotInTheOpen(before, now) : [];
+  return known ? [] : keysNotInTheOpen(before, now);
+}
+
+export function baselinesOnceDone(
+  versioned: ReadonlyMap<string, JournaledBaseline>,
+  usedSecret: (() => boolean) | undefined
+): ReadonlyMap<string, JournaledBaseline> {
+  if (versioned.size === 0 || usedSecret?.() === false) return versioned;
+  return new Map(
+    [...versioned].map(([id, baseline]) => [
+      id,
+      { ...baseline, mayRepeat: baseline.mayRepeatIfSecret ?? baseline.mayRepeat },
+    ])
+  );
 }

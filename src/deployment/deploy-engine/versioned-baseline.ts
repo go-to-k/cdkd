@@ -13,6 +13,7 @@ import {
 } from '../recorded-identity-attributes.js';
 import {
   holdsSecret,
+  keysNotInTheOpen,
   mayRepeatFromJournal,
   mayRepeatFromVersion,
   withKeysNotKnown,
@@ -101,12 +102,16 @@ function takenFrom(
     context.siblings,
     { previous: observed, context: { ...context, afterOwnWrite: true } }
   );
-  const mayRepeat = [
-    ...mayRepeatFromVersion(before, now, secretSeen),
-    // It held the secret of a sibling, which may have gone since.
-    ...Object.keys(observed).filter((key) => !deepEqualJsonValue(observed[key], stripped[key])),
-  ];
-  return { record: before, later, mayRepeat };
+  // It held the secret of a sibling, which may have gone since.
+  const ofSibling = Object.keys(observed).filter(
+    (key) => !deepEqualJsonValue(observed[key], stripped[key])
+  );
+  return {
+    record: before,
+    later,
+    mayRepeat: [...mayRepeatFromVersion(before, now, secretSeen), ...ofSibling],
+    mayRepeatIfSecret: [...keysNotInTheOpen(before, now), ...ofSibling],
+  };
 }
 
 /**
@@ -184,7 +189,7 @@ export async function versionedBaselines(
   for (const [logicalId, { now, later }] of overtook) {
     const { record, later: journaled } = journal.found.get(logicalId)!;
     const all = [...journaled, ...later];
-    const mayRepeat = mayRepeatFromJournal(record, now, all, secretSeen);
+    const mayRepeat = mayRepeatFromJournal(record, now, all);
     found.set(logicalId, { record, later: all, mayRepeat });
   }
   return found;

@@ -15,7 +15,7 @@ import { warnHeldRemovals } from './observed-capture-held-removals.js';
 import { installExpectedBaseline } from './observed-capture-expected.js';
 import { type JournaledBaseline, journaledBaselines } from './journaled-baseline.js';
 import { versionedBaselines } from './versioned-baseline.js';
-import { withKeysNotKnown } from './earlier-secrets.js';
+import { baselinesOnceDone, withKeysNotKnown } from './earlier-secrets.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import { SECRET_MASK } from '../secret-redaction.js';
 import { keptInAws, listedAsKept } from '../outside-members.js';
@@ -107,6 +107,8 @@ export interface ObservedCaptureDeps {
   printingSecretsFor: (logicalId: string) => RecordedSecretValues | undefined;
   fingerprintNoEchoValues: () => RecordedSecretValues | undefined;
   provenanceCapture: () => ProvenanceCapture;
+  /** Whether this deploy used any secret, asked once every resource is done. Unknown counts as yes. */
+  usedSecret?: () => boolean;
   otherStacks?: OtherStackMembers | undefined;
 }
 
@@ -254,7 +256,8 @@ export class ObservedCapture {
     this.noteDrained(
       new Set(entries.flatMap(([id, task], i) => (answers(id, task, resolved[i]) ? [id] : [])))
     );
-    const versioned = await this.versioned;
+    // An import or a custom resource can bring one in that no record or template shows.
+    const versioned = baselinesOnceDone(await this.versioned, this.deps.usedSecret);
     /** The record or journal entry whose baseline the read stored for `logicalId` is held to. */
     const earlierOf = (
       logicalId: string,

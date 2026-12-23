@@ -151,8 +151,8 @@ with the template only, when:
 - cdkd cannot tell that the resource is still the one the earlier version
   describes, for example after a replacement or an import
 
-When the stack has a secret, a property whose earlier value holds text or a
-number is compared with the template only too, because it might repeat what is a
+When the stack has or uses a secret, a property whose value in that earlier
+version holds text or a number is compared with the template only too, because it might repeat what is a
 secret now. That does not apply when the template declared that text then and
 still does, or when AWS still returns the same value. A value that a
 killed deploy sent and did not save is not known to cdkd. Nor, when the earlier

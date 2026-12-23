@@ -4,6 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { REPLACED_BY_PROVIDER_TYPES } from '../../../src/deployment/deploy-engine/versioned-baseline.js';
+import { SecretsRunState, usedSecret } from '../../../src/deployment/deploy-engine/masking.js';
+import { OutputsRunState } from '../../../src/deployment/deploy-engine/outputs/run-state.js';
+import { recordLogOnlyValue } from '../../../src/deployment/secret-redaction/log-only.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -37,6 +40,8 @@ interface Setup {
   driftOnly?: string[];
   /** The template of a deploy that updates the resource too. */
   updated?: Bag;
+  /** Whether the deploy uses a secret itself. */
+  usedSecret?: boolean;
   template?: Bag;
   /** Of the loaded state. */
   outputs?: Bag;
@@ -89,6 +94,7 @@ async function nextDeploy(setup: Setup): Promise<{ record: ResourceState; reads:
     printingSecretsFor: () => undefined,
     fingerprintNoEchoValues: () => undefined,
     provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+    ...('usedSecret' in setup ? setup.usedSecret !== undefined && { usedSecret: () => setup.usedSecret! } : { usedSecret: () => false }),
   });
   const resources: Records = structuredClone({ ...setup.others, [ID]: setup.now });
   let [reads, asked] = [0, 0];
@@ -382,13 +388,6 @@ describe('a secret an earlier version holds', () => {
     await run({ now: now(), versions: [at(older({ P: SECRET }))], segments: [failed] });
   });
 
-  it('does not come back from the journal once a killed deploy gave it to another resource', async () => {
-    const others = { S: base({ physicalId: 's', properties: { P: '***' }, observedProperties: {} }) };
-    const failed = operation('UPDATE', older({ P: SECRET }), { Description: 'x' });
-    await run({ now: now(), others, versions: [at(now({ Description: 'x' }))], segments: [failed] });
-    await run({ now: now(), versions: [at(now({ Description: 'x' }), {}, others)], segments: [failed] });
-  });
-
   it('does not come back when a reference that was there names another secret now', async () => {
     const other = (P: string): Records => ({ S: base({ physicalId: 's', properties: { P }, observedProperties: {} }) });
     await run({ now: now(), others: other('{{resolve:ssm:b}}'), versions: [at(older({ P: SECRET }), {}, other('{{resolve:ssm:a}}'))] });
@@ -410,6 +409,20 @@ describe('a secret an earlier version holds', () => {
     ['an output of a version in between', { versions: [{ ...at(now()), outputs: { O: '***' } } as never, at(older({ P: SECRET }))] }],
   ])('does not come back when only %s holds it as one', async (_name, setup) => {
     await run({ now: now(), versions: [at(older({ P: SECRET }))], ...setup });
+  });
+
+  it.each([true, undefined])('does not come back when only the deploy itself used it as one (%s)', async (usedSecret) => {
+    await run({ now: now(), versions: [at(older({}))], usedSecret });
+  });
+
+  it.each<[string, Bag]>([
+    ['another member', { Statement: [{ Principal: SECRET }, { Principal: 'new' }] }],
+    ['another value', document('now')],
+  ])('beside one, leaves a journaled baseline after two failed deploys as it was, with %s in AWS', async (_name, KeyPolicy) => {
+    const others = { S: base({ physicalId: 's', properties: { P: '***' }, observedProperties: {} }) };
+    const segments = [operation('UPDATE', older({}), now().properties), { ...operation('UPDATE', now()), timestamp: 2, runId: 'two' }];
+    const { record } = await nextDeploy({ live: { Description: 'two', KeyPolicy }, now: now(), others, usedSecret: true, versions: [at(now()), at(older({}))], segments });
+    expect(record.observedProperties?.['KeyPolicy']).toEqual(document(SECRET));
   });
 
   it('is no reason to report text AWS still answers', async () => {
@@ -560,4 +573,37 @@ it('names every type whose provider replaces a resource by itself without an id 
   expect([...REPLACED_BY_PROVIDER_TYPES].sort()).toEqual([
     'AWS::EC2::Route', 'AWS::EC2::SecurityGroupIngress', 'AWS::Route53::RecordSet',
   ]);
+});
+
+describe('whether the deploy used a secret', () => {
+  const bag = (): Map<string, string> => new Map([['hunter2', '{{resolve:ssm-secure:p}}']]);
+  const judge = (fill: (run: SecretsRunState, outputs: OutputsRunState) => void, inheritedSecrets?: Map<string, string>): boolean => {
+    const [run, outputs] = [new SecretsRunState(), new OutputsRunState()];
+    fill(run, outputs);
+    return usedSecret(run, { options: { inheritedSecrets }, outputsRun: () => outputs } as never);
+  };
+  const named = (): Map<string, string> => {
+    const only = new Map<string, string>();
+    recordLogOnlyValue(only, 'hunter2');
+    return only;
+  };
+
+  it('is no without one', () => {
+    expect(judge((run) => void run.perResourceSecrets.set('R', new Map()))).toBe(false);
+  });
+
+  it.each<[string, (run: SecretsRunState, outputs: OutputsRunState) => void]>([
+    ['a resource', (run) => void run.perResourceSecrets.set('S', bag())],
+    ['a resource, for printing only', (run) => void run.perResourceSecrets.set('S', named())],
+    ['a name', (run) => void run.secretNameNeedles.set('S', named())],
+    ['an output', (_run, outputs) => void (outputs.outputSecrets = bag())],
+    ['a condition', (run) => void (run.conditionsPassSecrets = bag())],
+    ['a parameter', (run) => void (run.fingerprintNoEchoValues = named())],
+  ])('is yes from %s', (_name, fill) => {
+    expect(judge(fill)).toBe(true);
+  });
+
+  it('is yes from the parent stack', () => {
+    expect(judge(() => undefined, bag())).toBe(true);
+  });
 });
