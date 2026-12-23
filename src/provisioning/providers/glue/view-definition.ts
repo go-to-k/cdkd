@@ -3,6 +3,8 @@
  * ValidationConnection. REDSHIFT is unmeasured.
  */
 import { asRecord } from './shared.js';
+import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
+import { mentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 
 type Bag = Record<string, unknown>;
@@ -80,7 +82,8 @@ export function canonicalizeViewDefinitionForDrift(properties: Bag): Bag {
 /**
  * GetTable leaves the SQL out for a caller Lake Formation does not make an administrator, so a text
  * only one side holds says nothing about the view. The other side takes it: --revert sends the SQL.
- * A snapshot captured without it first takes the text last deployed (`properties`).
+ * A snapshot captured without it first takes the text last deployed (`properties`), unless that text
+ * holds a dynamic reference or a mask: neither is the SQL that was sent.
  */
 export function withUnreadViewText(
   baseline: Bag,
@@ -99,12 +102,18 @@ export function withUnreadViewText(
       for (const key of TEXT_MEMBERS) if (present(same[0]![key])) out[key] = same[0]![key];
       return out;
     });
-  const known = complete(sent, representationsOf(properties) ?? []);
+  const deployed = (representationsOf(properties) ?? []).filter(
+    (rep) => !TEXT_MEMBERS.some((key) => isRedactedText(rep[key]))
+  );
+  const known = complete(sent, deployed);
   return {
     baseline: withRepresentations(baseline, sent, complete(known, read)),
     aws: withRepresentations(aws, read, complete(read, known)),
   };
 }
+
+const isRedactedText = (text: unknown): boolean =>
+  typeof text === 'string' && (mentionsDynamicReference(text) || text.includes(SECRET_MASK));
 
 const viewOf = (properties: Bag): unknown => asRecord(properties['TableInput'])?.['ViewDefinition'];
 

@@ -42,10 +42,18 @@ export const DRIFT_CIDR_LISTS: Readonly<Record<string, readonly string[]>> = {
 };
 
 function alignCidrList(recorded: readonly unknown[], live: readonly unknown[]): readonly unknown[] {
+  const [sent, read] = [new Set(recorded), new Set(live)];
+  const respelled = new Map<unknown, unknown[]>();
+  for (const item of recorded) {
+    if (read.has(item)) continue;
+    const key = sgCidrKey(item);
+    const same = respelled.get(key);
+    if (same) same.push(item);
+    else respelled.set(key, [item]);
+  }
   return live.map((item) => {
-    if (recorded.includes(item)) return item;
-    const same = recorded.filter((sent) => !live.includes(sent) && sameCidrSpelling(sent, item));
-    return same.length === 1 ? same[0] : item;
+    const same = sent.has(item) ? undefined : respelled.get(sgCidrKey(item));
+    return same?.length === 1 ? same[0] : item;
   });
 }
 

@@ -63,7 +63,7 @@ unlisted: true
 
 `AWS::StepFunctions::StateMachine` is clean, except that a declared `DefinitionS3Location` is reported: no read returns it ([docs](../cli-drift.md)).
 
-## Measured: no drift (380 types)
+## Measured: no drift (381 types)
 
 - **AccessAnalyzer**: `Analyzer`, `ArchiveRule`
 - **Amplify**: `App`
@@ -94,7 +94,7 @@ unlisted: true
 - **Cognito**: `ManagedLoginBranding`, `UserPool`, `UserPoolClient`, `UserPoolDomain`, `UserPoolGroup`, `UserPoolResourceServer`, `UserPoolUser`, `UserPoolUserToGroupAttachment`
 - **Connect**: `ContactFlow`, `HoursOfOperation`, `Instance`, `InstanceStorageConfig`, `Queue`, `SecurityProfile`, `User`
 - **ConnectCampaignsV2**: `InstanceOnboarding`
-- **CredentialBroker**: `CredentialProviderPool`
+- **CredentialBroker**: `CredentialProvider`, `CredentialProviderPool`
 - **CustomerProfiles**: `Domain`, `ObjectType`
 - **DAX**: `ParameterGroup`, `SubnetGroup`
 - **DMS**: `Endpoint`, `EventSubscription`
@@ -184,20 +184,18 @@ unlisted: true
 
 `AWS::CloudFormation::Stack` and custom resources are skipped by design. `AWS::Serverless::*` never reaches a deploy: the transform replaces it.
 
-## Not measurable here (8 types)
+## Not measurable here (4 types)
 
 - `AWS::CertificateManager::Certificate`: needs a domain this account owns.
-- `AWS::CredentialBroker::CredentialProvider`: the type is not available to this account in us-east-2 or us-west-2.
-- `AWS::SCN::Dataset`: the type is not available to this account in us-east-2 or us-west-2.
-- `AWS::SCN::Instance`: the type is not available to this account in us-east-2 or us-west-2.
-- `AWS::SCN::Namespace`: the type is not available to this account in us-east-2 or us-west-2.
 - `AWS::WorkspacesInstances::Volume`: needs a service-linked role of an enrolled account.
 - `AWS::WorkspacesInstances::VolumeAssociation`: needs a service-linked role of an enrolled account.
 - `AWS::WorkspacesInstances::WorkspaceInstance`: needs a service-linked role of an enrolled account.
 
-## Not measured, though a fixture declares the type (18 types)
+## Not measured, though a fixture declares the type (24 types)
 
 - `AWS::CloudFormation::HookTypeConfig`: needs a registered hook type.
+- `AWS::Connect::ContactFlowVersion`: its fixture was not part of the run.
+- `AWS::ConnectCampaignsV2::Campaign`: its fixture was not part of the run.
 - `AWS::ConnectCampaignsV2::InstanceIntegration`: its fixture was not part of the run.
 - `AWS::EC2::Host`: its fixture was not part of the run.
 - `AWS::ECR::ReplicationConfiguration`: needs a second registry or Region; it sets the whole registry.
@@ -207,15 +205,19 @@ unlisted: true
 - `AWS::FSx::Volume`: its fixture was not part of the run.
 - `AWS::GameLift::GameServerGroup`: its fixture was not part of the run.
 - `AWS::KMS::ReplicaKey`: needs a multi-Region primary key in another Region.
+- `AWS::Lambda::LayerVersionPermission`: its fixture was not part of the run.
 - `AWS::Lambda::MicrovmImage`: the image build failed.
 - `AWS::Lambda::NetworkConnector`: its fixture was not part of the run.
 - `AWS::Lambda::WebFunctionEndpoint`: CREATE refused the revision.
 - `AWS::Lambda::WebFunctionRevision`: CREATE refused the revision.
 - `AWS::Route53::QueryLoggingConfig`: takes a log group in us-east-1 only.
+- `AWS::SCN::Dataset`: exists in us-east-1 only, where the audit deployed one fixture.
+- `AWS::SCN::Instance`: exists in us-east-1 only, where the audit deployed one fixture.
+- `AWS::SCN::Namespace`: exists in us-east-1 only, where the audit deployed one fixture.
 - `AWS::SageMaker::Domain`: its fixture was not part of the run.
 - `AWS::ServiceCatalog::CloudFormationProvisionedProduct`: its fixture was not part of the run.
 - `AWS::ServiceCatalog::ResourceUpdateConstraint`: its fixture was not part of the run.
 
 ## Not measured
 
-Every other type: no integ fixture declares it.
+Every other type: no integ fixture was found to declare it.

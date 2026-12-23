@@ -187,6 +187,9 @@ describe('a policy held as JSON text', () => {
     (type, key) => {
       const compare = (read: string) => drifted(type!, { [key!]: doc() }, { [key!]: read });
       expect(compare(doc({ Principal: { Service: 'route53.amazonaws.com' } }))).toBe(false);
+      const reversed = { Action: [...statement.Action].reverse() };
+      const unwrapped = { Principal: { Service: 'route53.amazonaws.com' }, ...reversed };
+      expect(compare(doc(unwrapped))).toBe(false);
       expect(compare(doc({ Principal: { Service: 'other.amazonaws.com' } }))).toBe(true);
       expect(compare(doc({ Action: 'logs:PutLogEvents' }))).toBe(true);
       expect(compare(doc({ Principal: { AWS: 'route53.amazonaws.com' } }))).toBe(true);
@@ -433,6 +436,8 @@ describe('the order AWS returns', () => {
         );
       }
     }
+    const read = { Protocol: 'http', InstanceProtocol: 'HTTP' };
+    expect(drifted(type, bag({ Protocol: 'http' }), bag(read))).toBe(false);
   });
 
   it('does not keep the added settings beside a sibling option in another order', () => {
@@ -506,6 +511,7 @@ describe('the template of a Resilience Hub app', () => {
   it('gains only the common component', () => {
     const own = { ...common, id: 'own', name: 'own' };
     expect(drifted(type, body('2.0', own), body(2, own, common))).toBe(false);
+    expect(drifted(type, body('2.0', common), body(2, common))).toBe(false);
     expect(drifted(type, body('2.0'), body(2, own, common))).toBe(true);
     expect(drifted(type, body('2.0'), body(2, { ...common, resourceNames: ['r'] }))).toBe(true);
     expect(drifted(type, body('2.0'), body(3, common))).toBe(true);
@@ -532,6 +538,7 @@ describe('what tells one element from another', () => {
     const [a, b] = [{ DiskName: 'a', Path: '/a' }, { DiskName: 'b', Path: '/b' }];
     const size = { SizeInGb: '8', IOPS: 100 };
     expect(drifted(type, disks(a, b), disks({ ...a, ...size }, { ...b, ...size }))).toBe(false);
+    expect(drifted(type, disks(a, b), disks({ ...b, ...size }, { ...a, ...size }))).toBe(false);
     const own = { ...b, SizeInGb: '9' };
     expect(drifted(type, disks(a, own), disks({ ...a, ...size }, { ...b, ...size }))).toBe(true);
   });

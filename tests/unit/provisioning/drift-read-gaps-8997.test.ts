@@ -16,6 +16,7 @@ import { CloudControlProvider } from '../../../src/provisioning/cloud-control-pr
 import { withoutDriftLookups } from '../../../src/provisioning/drift-lookup-scope.js';
 import { GlueProvider } from '../../../src/provisioning/providers/glue-provider.js';
 import { viewRevertPlan } from '../../../src/provisioning/providers/glue/view-definition.js';
+import { alignCidrSpellings } from '../../../src/provisioning/providers/ec2/cidr-spelling.js';
 import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
 import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
 import { withDeclaredMasterSecretKey } from '../../../src/provisioning/providers/rds/replication-kms-key.js';
@@ -111,6 +112,20 @@ describe('an IPv6 address of a WAF IP set', () => {
     expect(await changes(sent, [full('0002'), full('0000')])).toHaveLength(1);
     expect(await changes(sent, [full('0000')])).toHaveLength(1);
     expect(await changes(sent, [...sent, full('0000')])).toHaveLength(1);
+  });
+
+  it('is matched once per address, not once per pair', () => {
+    const groups = Array.from({ length: 10_000 }, (_, n) => (n + 1).toString(16));
+    const sent = groups.map((group) => `2001:db8:${group}::/64`);
+    const read = groups.map((group) => full(group.padStart(4, '0'))).reverse();
+    const aligned = alignCidrSpellings(type, { Addresses: sent }, { Addresses: read });
+    expect(aligned['Addresses']).toEqual([...sent].reverse());
+  });
+
+  it('keeps an address two recorded spellings match', () => {
+    const sent = ['2001:db8::/64', '2001:0db8::/64'];
+    const read = { Addresses: [full('0000')] };
+    expect(alignCidrSpellings(type, { Addresses: sent }, read)).toEqual(read);
   });
 });
 
@@ -312,6 +327,18 @@ describe('the SQL of a Glue SPARK view', () => {
     const readable = table([rep({ ...sql, ViewOriginalText: 'select 2' })]);
     expect(plan(want, readable)).toEqual({ kind: 'send' });
   });
+
+  it.each(["select '{{resolve:ssm-secure:/tenant:1}}'", "select '***'"])(
+    'is not completed from a deployed text recorded as %s',
+    async (text) => {
+      const recorded = { ViewOriginalText: text, ViewExpandedText: text };
+      const [snapshot, live] = [table([rep()]), table([rep(sql)])];
+      const provider = new GlueProvider();
+      const pair = await provider.canonicalizeDriftPair(type, snapshot, live, table([rep(recorded)]));
+      expect(JSON.stringify(pair)).not.toContain(text);
+      expect(await changes(snapshot, live, table([rep(recorded)]))).toEqual([]);
+    }
+  );
 
   it('completes only the side that lacks it', async () => {
     const [sent, read] = [table([rep(sql)]), table([rep()])];
