@@ -200,12 +200,12 @@ export async function deleteJournaledOrphans(
   ctx: RollbackExecutorContext,
   options: {
     isInterrupted?: () => boolean;
-    /** Give each delete its own per-resource deadline: no row of the run encloses it. */
-    ownDeadline?: boolean;
+    /** True unless a resource row of the run encloses the deletes and times them. */
+    ownDeadline: boolean;
     pointAtDrop?: boolean;
     noEchoValues?: RecordedSecretValues | undefined;
     retiredNameGenerations?: Record<string, number> | undefined;
-  } = {}
+  }
 ): Promise<{
   failures: number;
   warnings: number;

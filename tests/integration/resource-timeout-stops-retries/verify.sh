@@ -178,6 +178,8 @@ export CDKD_TEST_UPDATE=v2
 expect_bounded_failure "phase 2" node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "${TIMEOUT_FLAGS[@]}"
 unset CDKD_TEST_UPDATE
+grep -E "Failed to delete old resource ${GROUP_LID} \\(${OLD_ID}\\).*timed out after 1m" "${LOG}" >/dev/null || {
+  echo "FAIL: phase 2: the kept old copy's delete did not end at its timeout (go-to-k/cdkd#9055)" >&2; exit 1; }
 expect_old_copy_kept "phase 2"
 echo "    OK: the deploy ended at the timeout; Group kept in AWS and state"
 
@@ -186,8 +188,8 @@ BOUND_SECONDS=200
 echo "==> Phase 3: destroy under a 1m timeout ends within ${BOUND_SECONDS}s"
 expect_bounded_failure "phase 3" node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force "${TIMEOUT_FLAGS[@]}"
-[ "$(sed 's/\x1b\[[0-9;]*m//g' "${LOG}" | grep -c 'timed out after 1m')" -ge 2 ] || {
-  echo "FAIL: phase 3: Group and its old copy did not both end at their timeout (go-to-k/cdkd#9055)" >&2; exit 1; }
+grep -E "superseded AWS::EC2::SecurityGroup \\(${OLD_ID}\\) was not deleted: .*timed out after 1m" "${LOG}" >/dev/null || {
+  echo "FAIL: phase 3: Group's old copy did not end at its timeout (go-to-k/cdkd#9055)" >&2; exit 1; }
 expect_old_copy_kept "phase 3"
 echo "    OK: the destroy ended at the timeout; Group kept in AWS and state"
 

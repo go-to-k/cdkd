@@ -19,7 +19,10 @@ import {
   withOwnDeleteDeadline,
 } from '../../../src/deployment/own-delete-deadline.js';
 import { deleteWithRollbackRetry } from '../../../src/deployment/rollback-executor/replay-retry.js';
-import { deleteJournaledOrphans } from '../../../src/deployment/rollback-executor/journaled-orphans.js';
+import {
+  deleteJournaledOrphans,
+  settleJournaledOrphansOnSuccess,
+} from '../../../src/deployment/rollback-executor/journaled-orphans.js';
 import type { RollbackExecutorContext } from '../../../src/deployment/rollback-executor.js';
 import { isTerminalDeleteFailure } from '../../../src/provisioning/providers/deletion-protection-compensation/flip-record.js';
 import { raiseDefaultDeadline } from '../../../src/deployment/optional-resource-deadline.js';
@@ -278,7 +281,7 @@ describe('a delete outside any resource row has its own --resource-timeout (#905
     expect(deleteState).not.toHaveBeenCalled();
   });
 
-  it.each([true, undefined])(
+  it.each([true, false])(
     "a failed create's journaled leftover (ownDeadline %s)",
     async (ownDeadline) => {
       const del = slowDelete();
@@ -304,18 +307,169 @@ describe('a delete outside any resource row has its own --resource-timeout (#905
           region: REGION,
           logger,
         } as unknown as RollbackExecutorContext,
-        { ...(ownDeadline === true && { ownDeadline }) }
+        { ownDeadline }
       );
       await vi.waitFor(() => expect(del).toHaveBeenCalled());
       // Without it (a leftover deleted inside a create's row) the row's deadline is the one.
-      expect(await settledWithin(done, 61_000)).toBe(ownDeadline === true);
-      if (ownDeadline !== true) return;
+      expect(await settledWithin(done, 61_000)).toBe(ownDeadline);
+      if (!ownDeadline) return;
       expect((await done).failures).toBe(1);
       expectWarnedAndTimedOut();
       await vi.advanceTimersByTimeAsync(3_600_000);
       expect(del).toHaveBeenCalledTimes(1);
     }
   );
+
+  const journalOf = (logicalId: string) => ({
+    journalVersion: 1,
+    stackName: 'S',
+    region: REGION,
+    segments: [
+      {
+        timestamp: 1,
+        reason: 'no-rollback-failure',
+        initialDeploy: false,
+        operations: [],
+        failedOperations: [
+          {
+            logicalId,
+            changeType: 'CREATE',
+            resourceType: SG,
+            physicalId: 'sg-old',
+            physicalIdRecoveredFromError: true,
+            createdResourceIdentity: 'token',
+            attemptedProperties: {},
+            provisionedBy: 'sdk',
+          },
+        ],
+      },
+    ],
+  });
+
+  const deployEntry = (provider: ResourceProvider): Promise<unknown> => {
+    const engine = engineWith(provider);
+    const run = engine.replacementRun;
+    run.deferredReplacedDeletes = new Map();
+    run.supersededHost = {};
+    return deleteReplacedAfterCreate(
+      run,
+      engine.replacementDeps(),
+      'Sg',
+      SG,
+      oldSg,
+      provider,
+      {},
+      undefined,
+      undefined,
+      new Map(),
+      'sdk',
+      undefined
+    ).then(() =>
+      retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', { updated: 1, updatePartial: 0 })
+    );
+  };
+  const settleEntry = (provider: ResourceProvider): Promise<unknown> =>
+    settleJournaledOrphansOnSuccess({
+      stackInstanceId: undefined,
+      stateBackend: {
+        loadRollbackJournal: vi.fn(async () => journalOf('Sg')),
+        reduceRollbackJournalToFailedOperations: vi.fn(async () => 1),
+        markRollbackJournalSuperseded: vi.fn(async () => undefined),
+        dropRollbackJournalFailedOperations: vi.fn(async () => 1),
+      } as never,
+      stackName: 'S',
+      region: REGION,
+      stateResources: {},
+      rollbackOrphans: undefined,
+      newerOperations: [],
+      foreignHolder: async () => undefined,
+      ctx: {
+        providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+        region: REGION,
+        logger: { debug: vi.fn(), info: vi.fn(), error: vi.fn(), warn: (m: string) => void printed.warn.push(m) },
+      } as unknown as RollbackExecutorContext,
+      logger: { debug: vi.fn(), info: vi.fn(), error: vi.fn(), warn: vi.fn() } as never,
+    });
+  /** Every command path that sends such a delete, entered where the command enters it. */
+  const ENTRIES: Record<string, (provider: ResourceProvider) => Promise<unknown>> = {
+    'deploy: replaced by this deploy': deployEntry,
+    'deploy: kept by an earlier deploy': (provider) => {
+      const e = entry();
+      return retryCarriedSupersededResources(
+        engineWith(provider),
+        { supersededResources: [e] },
+        [e],
+        {},
+        { waitInUse: true }
+      );
+    },
+    'deploy: journaled leftover': settleEntry,
+    'destroy: superseded copy': (provider) =>
+      destroy(stackState({ supersededResources: [entry()] }), provider).done,
+    'destroy: journaled leftover': (provider) =>
+      destroy(stackState({}), provider, {
+        stateBackend: {
+          loadRollbackJournal: vi.fn(async () => journalOf('Sg')),
+          dropRollbackJournalFailedOperations: vi.fn(async () => 1),
+          deleteRollbackJournal: vi.fn(async () => undefined),
+        },
+      }).done,
+    'destroy: token ledger': (provider) =>
+      destroy(
+        stackState({ resources: { Q: { ...oldSg, physicalId: 'q', resourceType: 'AWS::SQS::Queue' } } }),
+        provider,
+        {
+          stateBackend: {
+            loadCreateTokenLedger: vi.fn(async () => ({
+              ledgerVersion: 1,
+              nonce: 'n',
+              stateRecorded: true,
+              sent: { Fs: { base: 'Fs', token: 'tok', firstSentAt: 1 } },
+            })),
+          },
+          noEchoReresolver: {
+            templateOf: () => ({ Resources: { Fs: { Type: 'AWS::EFS::FileSystem' } } }),
+          },
+        }
+      ).done,
+  };
+
+  it.each(Object.keys(ENTRIES))(
+    '%s: a bare --resource-timeout ends it, but not before the provider minimum',
+    async (name) => {
+      setResolvedResourceTimeouts({ globalMs: 60_000 }, { globalMs: 20_000 });
+      const del = slowDelete();
+      const provider = {
+        ...providerWith(del),
+        delete: vi.fn((id: string, physicalId: string) =>
+          physicalId === 'q' ? Promise.resolve() : del(id, physicalId)
+        ),
+        findByCreateToken: vi.fn(async () => ['fs-1']),
+        resourceIdentity: vi.fn(async () => 'token'),
+        getMinResourceTimeoutMs: () => 120_000,
+      } as unknown as ResourceProvider;
+      const done = ENTRIES[name]!(provider);
+      await vi.waitFor(() => expect(del).toHaveBeenCalled());
+      expect(await settledWithin(done, 119_000)).toBe(false);
+      expect(await settledWithin(done, 3_000)).toBe(true);
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      expect(del).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it("destroy: a custom resource's old copy that timed out is not sent again, and stays recorded", async () => {
+    const CR = 'Custom::Thing';
+    setResolvedResourceTimeouts({ perTypeMs: { [CR]: 60_000 } }, { globalMs: 20_000 });
+    const del = slowDelete();
+    const e: SupersededResourceRecord = { ...entry(), state: { ...oldSg, resourceType: CR } };
+    const { done, deleteState } = destroy(stackState({ supersededResources: [e] }), providerWith(del));
+    await vi.waitFor(() => expect(del).toHaveBeenCalled());
+    expect(await settledWithin(done, 61_000)).toBe(true);
+    expect((await done).errorCount).toBe(1);
+    expect(printed.warn.join('\n')).toContain('timed out after 1m during DELETE');
+    expect(deleteState).not.toHaveBeenCalled();
+    expect(del).toHaveBeenCalledTimes(1);
+  });
 
   describe('the rollback delete loop under a deadline', () => {
     const throttled = (): Error =>
@@ -475,8 +629,8 @@ describe('every provider delete call site has a deadline decision (#9055)', () =
     const found: Record<string, number> = {};
     for (const file of [...files(join(root, 'src/deployment')), ...files(join(root, 'src/cli'))]) {
       const text = readFileSync(file, 'utf8');
-      // A provider's `delete` takes the logical id first; a Map's or Set's takes one argument.
-      const calls = [...text.matchAll(/[pP]rovider\w*\s*\.delete\(\s*([\w.!]+)\s*,/g)];
+      // Any receiver: a provider's `delete` takes several arguments, a Map's or Set's takes one.
+      const calls = [...text.matchAll(/\??\.delete\(\s*[^(),;]+,/g)];
       if (calls.length === 0) continue;
       const rel = relative(root, file).split(sep).join('/');
       found[rel] = calls.length;

@@ -15,7 +15,8 @@
    on a live resource. So the loop answers "final" once per attempt, from its
    budget AND the deadline, and keeps to that answer.
 
-   Scope: the one-loop shape with that shared answer is the destroy loop's.
+   Scope: the one-loop shape with that shared answer is the destroy loop's and,
+   under `--remove-protection`, `deleteWithRollbackRetry`'s. Every other
    `withRetry` and the in-use retry keep no compensation; they only stop once
    the deadline fired, before, during or after a backoff (the Fix = FALSE
    arm's sends are what they no longer make), and `deadline-retry-pbt`
@@ -48,6 +49,8 @@
      src/deployment/superseded-resources.ts
      src/deployment/resource-deadline.ts
      src/deployment/own-delete-deadline.ts
+     src/deployment/rollback-executor/replay-retry.ts
+     src/deployment/deploy-engine/superseded-retry.ts
    Code map:
      Late      `deadlineAllowsRetryAfter(delay)` turns false: the next attempt
                could not start before the deadline.
@@ -68,9 +71,9 @@
      PairChange   the change (a detach, a disable), after its one
                `throwIfDeadlineExpired()`.
      PairRestore  its second half (or restore): a re-attach, a re-enable.
-     CopyLimit    `--resource-timeout` has passed since the unenclosed delete
+     CopyLimit    `withOwnDeleteDeadline`: the time has passed since that delete
                   started; under OwnScope the deadline fires then.
-     CopyStep     one refused send of that delete's loop.
+     CopyStep     one refused send of that delete's loop (`retryWhileInUse`).
      CopyEnd      the delete succeeds, or its loop spent its budget.
    Fix = FALSE is main before #8836. SharedFinal = FALSE is #8836's first
    cut: the loop stopped on the deadline while the compensation's answer read

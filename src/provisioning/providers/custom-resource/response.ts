@@ -38,6 +38,9 @@ import {
   continueAfterDeadline,
 } from '../../../deployment/resource-deadline.js';
 
+/** The wait for an asynchronous handler ended early, to fit the enclosing deadline. */
+export class ResponseWaitCutShortError extends Error {}
+
 export async function getCustomResourceResponse(
   this: CustomResourceProvider,
   lambdaResponse: InvocationResponse,
@@ -256,7 +259,8 @@ export async function pollS3Response(
     await this.cleanupResponseObject(responseKey);
 
     const elapsedMin = Math.round((Date.now() - startTime) / 60_000);
-    throw new Error(
+    const cutShort = useBackoff && timeoutMs < this.asyncResponseTimeoutMs;
+    throw new (cutShort ? ResponseWaitCutShortError : Error)(
       `Timeout waiting for custom resource response for ${logicalId} (${operation}) ` +
         `after ${elapsedMin} minutes. ` +
         (useBackoff

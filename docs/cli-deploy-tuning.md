@@ -94,9 +94,11 @@ replaced resource, deleted after the rest of the deploy succeeds, and what an
 earlier failed deploy left behind. Each of them gets its own time. When one of
 them passes the timeout, cdkd prints a warning with the same error, and keeps
 the resource recorded wherever it was (the state, the rollback journal or the
-create-token ledger). The deploy still succeeds, and the next `cdkd deploy` or
-`cdkd destroy` tries the delete again. A destroy counts it as a failed delete
-or keeps the state for it.
+create-token ledger). A deploy still succeeds. The next `cdkd deploy` or
+`cdkd destroy` tries the delete again, except that a deploy takes back a
+resource only the create-token ledger names instead of deleting it. A destroy
+counts the timeout as a failed delete or keeps the state for it. A final
+snapshot taken before such a delete has its own, longer limit.
 
 After the timeout, cdkd's own retry of that operation sends no new attempt,
 and neither do `cdkd destroy`'s delete loop or any provider's own retry or

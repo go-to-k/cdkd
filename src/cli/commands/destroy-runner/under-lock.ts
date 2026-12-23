@@ -46,6 +46,7 @@ import {
   deleteMinTimeoutMs,
   withOwnDeleteDeadline,
 } from '../../../deployment/own-delete-deadline.js';
+import { isMarkedNotGone } from '../../../provisioning/not-gone.js';
 import { untrackedOldCopyNote } from '../../../deployment/old-copy-mismatch.js';
 import { scheduleSupersededDeletes } from './superseded-schedule.js';
 import { supersededDestroyRemedy } from './protection-refusal-hint.js';
@@ -453,7 +454,9 @@ export async function destroyStackUnderLock({
             row === entry ? replacement : row
           );
         }
-        if (early) {
+        // A delete that ran out of time may still be running: do not send it again in this run.
+        const mayStillRun = outcome.kind === 'failed' && isMarkedNotGone(outcome.error);
+        if (early && !mayStillRun) {
           logger.info(
             safeMsg`  ${logicalId}'s superseded ${resourceType} (${shownId}) was not deleted yet; retrying it in dependency order`
           );
