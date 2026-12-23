@@ -2,6 +2,7 @@ import type { ResourceState } from '../../types/state.js';
 import type { JournaledBaseline } from './journaled-baseline.js';
 import { secretBearingKey } from '../expected-baseline.js';
 import { mentionsDynamicReference, mentionsMask } from '../secret-redaction/recorded-secrecy.js';
+import { MIN_NEEDLE_LENGTH } from '../secret-redaction/rules.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
 /** What of an earlier record must not come back into the state with its drift baseline. */
@@ -85,7 +86,8 @@ export function mayRepeatFromVersion(
 
 /**
  * For a journaled one: none while each secret the record held in `later` was the same one at the
- * same place then.
+ * same place then. Otherwise what holds a text its template declared and no longer does: that one
+ * may be the secret. Hiding more would report what the user accepted.
  */
 export function mayRepeatFromJournal(
   before: ResourceState,
@@ -93,8 +95,20 @@ export function mayRepeatFromJournal(
   later: readonly Bag[]
 ): string[] {
   const then = secretsIn(before.properties);
-  const known = later.every((bag) => [...secretsIn(bag)].every((s) => then.has(s)));
-  return known ? [] : keysNotInTheOpen(before, now);
+  if (later.every((bag) => [...secretsIn(bag)].every((s) => then.has(s)))) return [];
+  const hidden = keysNotInTheOpen(before, now);
+  if (before.properties === undefined) return hidden;
+  const today = scalarsOf(now.properties);
+  const gone = [...scalarsOf(before.properties)].filter((text) => !today.has(text));
+  const observed = before.observedProperties ?? {};
+  return hidden.filter(
+    (key) =>
+      secretBearingKey(before, observed, key) ||
+      secretBearingKey(now, observed, key) ||
+      [...scalarsOf(observed[key])].some((text) =>
+        gone.some((g) => text === g || (g.length >= MIN_NEEDLE_LENGTH && text.includes(g)))
+      )
+  );
 }
 
 export function baselinesOnceDone(

@@ -270,6 +270,8 @@ export function usedSecret(run: SecretsRunState, deps: MaskingDeps): boolean {
       ...run.perResourceSecrets.values(),
       ...run.secretNameNeedles.values(),
       deps.outputsRun().outputSecrets,
+      ...deps.outputsRun().outputsPassSecretMaps,
+      ...deps.outputsRun().outputsPrintingBags,
       run.conditionsPassSecrets,
       run.fingerprintNoEchoValues,
       deps.options.inheritedSecrets,

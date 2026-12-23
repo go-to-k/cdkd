@@ -425,6 +425,18 @@ describe('a secret an earlier version holds', () => {
     expect(record.observedProperties?.['KeyPolicy']).toEqual(document(SECRET));
   });
 
+  it.each<[string, Bag, unknown[]]>([
+    ['a secret new on the record, one member less', { P: '***' }, ['A']],
+    ['a secret new on the record, one member more', { P: '***' }, ['A', 'B', 'N']],
+    ['a text that only looks like a mask', { P: '*** staging ***' }, ['A', 'N']],
+  ])('leaves what the user accepted in a journaled baseline: %s', async (_name, is, KeyPolicy) => {
+    const accepted = older({}, { observedProperties: { Description: 'one', KeyPolicy: ['A', 'B'] } });
+    const { record } = await nextDeploy({
+      live: { Description: 'two', KeyPolicy }, now: now(is), versions: [], segments: [operation('UPDATE', accepted, now(is).properties)],
+    });
+    expect(record.observedProperties?.['KeyPolicy']).toEqual(['A', 'B']);
+  });
+
   it('is no reason to report text AWS still answers', async () => {
     const others = { S: base({ physicalId: 's', properties: { P: '***' }, observedProperties: {} }) };
     const accepted = { Description: 'two', KeyPolicy: document(SECRET) };
@@ -597,6 +609,8 @@ describe('whether the deploy used a secret', () => {
     ['a resource, for printing only', (run) => void run.perResourceSecrets.set('S', named())],
     ['a name', (run) => void run.secretNameNeedles.set('S', named())],
     ['an output', (_run, outputs) => void (outputs.outputSecrets = bag())],
+    ['an output that read a part of one', (_run, outputs) => void outputs.outputsPrintingBags.push(named())],
+    ['an output not folded yet', (_run, outputs) => void outputs.outputsPassSecretMaps.push(bag())],
     ['a condition', (run) => void (run.conditionsPassSecrets = bag())],
     ['a parameter', (run) => void (run.fingerprintNoEchoValues = named())],
   ])('is yes from %s', (_name, fill) => {
