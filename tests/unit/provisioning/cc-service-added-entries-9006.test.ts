@@ -244,6 +244,25 @@ describe('cdkd drift and its revert (#9006)', () => {
     expect((await drift(aws, observed)).length > 0).toBe(drifted);
   });
 
+  it('compares a list the template and the baseline never had, unset at the capture', async () => {
+    const compare = (aws: Bag[]) =>
+      computeDriftChanges({
+        resource: {
+          ...{ physicalId: 'fleet-1', resourceType: FLEET, provisionedBy: 'cc-api' },
+          ...{ properties: bag(undefined), observedProperties: bag(undefined) },
+          ...{ attributes: {}, dependencies: [], ccUnsetKeysAtCapture: [KEY] },
+        } as unknown as ResourceState,
+        logicalId: 'R',
+        comparisonBaseline: bag(undefined),
+        aws: bag(aws),
+        provider: {} as ResourceProvider,
+        resolvePrincipalUniqueId: () => Promise.resolve(undefined),
+        readOnlyPathsLookup: Promise.resolve([]),
+      } as Parameters<typeof computeDriftChanges>[0]);
+    expect(await compare(SERVICE)).toEqual([]);
+    expect(await compare([B, ...SERVICE])).toHaveLength(1);
+  });
+
   it('a revert to a baseline without them keeps them', async () => {
     const { list } = await after({ previous: [B, ...SERVICE], desired: [A], live: [B, ...SERVICE] });
     expect(sorted(list)).toEqual(sorted([A, ...SERVICE]));

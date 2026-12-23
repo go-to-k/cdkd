@@ -64,7 +64,9 @@ export function withoutServiceAddedEntries<T extends Bag | undefined>(
     const added = serviceAdded(key, row, live, desired);
     if (added.length === 0) continue;
     const list = (live[key] as Bag[]).filter((entry) => !added.includes(entry));
-    result = { ...result, [key]: list };
+    const { [key]: _all, ...others } = result;
+    // A list only the service filled is not set.
+    result = list.length === 0 && desired[key] === undefined ? others : { ...others, [key]: list };
   }
   return result as T;
 }
