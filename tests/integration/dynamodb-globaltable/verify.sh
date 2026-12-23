@@ -1640,6 +1640,14 @@ esac
 echo "    liveOnlyIdx ACTIVE, GsiProvRecoveryTable junk recorded (${PROV_JUNK_RECORDED})"
 
 echo "[verify] step 13g2: out-of-band capacity raise on the autoscaled index (issue #1585)"
+# The idle index's scale-in alarm is already firing, so Application Auto Scaling would take the write
+# capacity back to 1 at once. cdkd never sends SuspendedState, and AWS keeps it when it is not sent.
+aws application-autoscaling register-scalable-target \
+  --service-namespace dynamodb \
+  --resource-id "table/${GSI_PROV_RECOVERY_TABLE}/index/autoProvIdx" \
+  --scalable-dimension dynamodb:index:WriteCapacityUnits \
+  --suspended-state DynamicScalingInSuspended=true \
+  --region "${REGION}" >/dev/null
 aws dynamodb update-table \
   --table-name "${GSI_PROV_RECOVERY_TABLE}" \
   --global-secondary-index-updates \
@@ -1680,8 +1688,7 @@ if ! grep -q "GlobalTable GsiProvRecoveryTable: .*using the table's LIVE indexes
   echo "FAIL: issue #1585 — the recovery path did not run on GsiProvRecoveryTable (no LIVE-baseline warning)" >&2
   exit 1
 fi
-# Check what cdkd SENT, not live capacity: Application Auto Scaling may change autoProvIdx's write
-# capacity at any time.
+# Check what cdkd SENT; the live 7/7 below proves the capacity still differed from the template.
 GSI_SEND_PREFIX='Sending UpdateTable GlobalSecondaryIndexUpdates'
 GSI_SEND_NEEDLE="${GSI_SEND_PREFIX} Update for index"
 if ! grep -qF "State saved after GsiProvRecoveryTable" "${RECOVERY_LOG}"; then
@@ -1701,6 +1708,12 @@ case "${AUTO_PROV_STATUS}" in
   ACTIVE|UPDATING) ;;
   *) echo "FAIL: issue #1585 — autoProvIdx is '${AUTO_PROV_STATUS}' after the recovery deploy, expected ACTIVE or UPDATING (it must survive)" >&2; exit 1 ;;
 esac
+KEPT_READ="$(gsi_field "${GSI_PROV_RECOVERY_TABLE}" autoProvIdx ProvisionedThroughput.ReadCapacityUnits)"
+KEPT_WRITE="$(gsi_field "${GSI_PROV_RECOVERY_TABLE}" autoProvIdx ProvisionedThroughput.WriteCapacityUnits)"
+if [ "${KEPT_READ}" != "7" ] || [ "${KEPT_WRITE}" != "7" ]; then
+  echo "FAIL: issue #1585 — autoProvIdx is at read=${KEPT_READ} / write=${KEPT_WRITE} after the recovery deploy, expected the raised 7/7 (with scale-in suspended nothing else lowers it; the send check above needs a live value that differs)" >&2
+  exit 1
+fi
 rm -f "${RECOVERY_LOG}"
 
 RECOVERED_READ="$(gsi_field "${GSI_RECOVERY_TABLE}" recoverIdx OnDemandThroughput.MaxReadRequestUnits)"
