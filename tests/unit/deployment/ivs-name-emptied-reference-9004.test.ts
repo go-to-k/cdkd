@@ -43,7 +43,7 @@ async function deploy(
   recorded = 'a',
   name: unknown = { 'Fn::GetAtt': ['Config', 'Value'] },
   configBefore = '',
-  options: { noEcho?: boolean; parameter?: string; type?: string; key?: string } = {}
+  options: { noEcho?: boolean; parameter?: string; type?: string; key?: string; replace?: boolean } = {}
 ): Promise<string[]> {
   const calls: string[] = [];
   const key = options.key ?? 'Name';
@@ -105,7 +105,10 @@ async function deploy(
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
     } as never,
-    { dryRun: false },
+    {
+      dryRun: false,
+      ...(options.replace === true && { replaceResources: { stackName: 's', logicalIds: new Set(['Ad']) } }),
+    },
     'us-east-1'
   );
   await engine.deploy('s', {
@@ -127,6 +130,11 @@ async function deploy(
 describe('an ad configuration name read from a resource the same deploy updates', () => {
   it('is a rename when it resolves to a name', async () => {
     expect(await deploy('b')).toEqual(['update Ad "b"']);
+  });
+
+  it('is replaced as asked by --replace-resource, also when it resolves to a name', async () => {
+    const calls = await deploy('b', 'a', undefined, '', { replace: true });
+    expect(calls).toEqual(['create Ad "b"', 'delete Ad']);
   });
 
   it('is a replacement when it still resolves to empty', async () => {

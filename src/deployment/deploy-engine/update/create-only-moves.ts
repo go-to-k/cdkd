@@ -69,6 +69,7 @@ export function filledInByDeploy(
   const rules = rulesOf(inputs.engine);
   return (
     rules.rules.get(resourceType)?.replacedWhenEmptied?.has(pc.path) === true &&
+    pc.provisionalReplacement === true &&
     pc.newValue === '' &&
     typeof value === 'string' &&
     value !== '' &&
@@ -219,7 +220,7 @@ export async function raiseResolvedCreateOnlyReplacements(
       ? ''
       : `; so are the readers it holds a create-only reference for (${cascade.map((c) => c.logicalId).join(', ')})`;
   engine.logger.warn(
-    safeMsg`${logicalId}: the create-only ${paths} moved once resolved (a resource or secret value it reads changed in this deploy): ${logicalId} is replaced, as CloudFormation replaces it${also}.`
+    safeMsg`${logicalId}: the create-only ${paths} moved once resolved (its value was known only during this deploy): ${logicalId} is replaced, as CloudFormation replaces it${also}.`
   );
   const keys = new Set(raised.map((r) => r.key));
   change.propertyChanges = [
