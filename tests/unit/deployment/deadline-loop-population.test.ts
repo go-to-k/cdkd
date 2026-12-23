@@ -92,6 +92,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'a timer raced against a running read; sends nothing',
   },
+  'src/provisioning/cloud-control/create-slot.ts': {
+    count: 1,
+    reason: "releases a create's place in line where no deadline does; waits for and sends nothing",
+  },
   'src/provisioning/cloud-control/companion-read-deadline.ts': {
     count: 1,
     reason: 'a timer raced against a running read; sends nothing',

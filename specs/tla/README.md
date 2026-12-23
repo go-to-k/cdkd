@@ -57,6 +57,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `superseded-entries/CdkdSupersededEntries.tla` | The old copies `supersededResources` lists for a later delete, over one `cdkd rollback` of several kept `--no-rollback` renames: an entry goes for good once a record holds its copy again or AWS reports the copy gone, and a newer copy whose delete fails is listed. An entry whose name another owner took goes only for a type AWS cannot rename. | #8842 (recurrence of #6374; NoStaleSuperseded, NoForeignDelete, EveryCopyTracked), #8977 (NoEntryStuck, NoRenamedCopyDropped) |
 | `sg-default-egress/CdkdSgDefaultEgress.tla` | A security group's allow-all egress slot, filled by AWS at create: two separate egress rules created side by side, one of them equal to that default, then the rule moved inline while its separate record is deleted | #8915 (fixed: the create revokes the default, modelled as `Revoke` and `Shared`), #8916 (fixed: the delete leaves a rule the group declares, modelled as `Holder`) |
 | `create-over-leftover/CdkdCreateOverLeftover.tla` | A deploy after a Ctrl-C during a create, over the resource that create left in AWS: AWS refuses the new one while the leftover holds what only one may hold (a VPC endpoint's private DNS name), and the successful deploy then settles the journal | #8968 (fixed: a refused create deletes its own logical id's leftover and sends again until AWS lets go of what it held; two AWS-assigned ids are two resources to the settle) |
+| `create-slot/CdkdCreateSlot.tla` | Creates of a type AWS makes one at a time per account and Region (`AWS::PCS::Cluster`), in one app, in several stacks of one command, and beside one another process creates | #9005 (fixed: the creates of one process wait in line, and each lists what is still creating before it is sent; a create that failed with that code is still never re-sent) |
 
 ## Running
 
@@ -331,6 +332,11 @@ the model changed so that an invariant that held on main no longer does.
 | `create-over-leftover/C-prefix` | `Clears = FALSE` (main before #8968: a leftover was deleted only after a success) | ResumeCompletes | **violated: #8968**, pre-fix witness |
 | `create-over-leftover/C-settle-prefix` | `Distinct = FALSE` (main before #8968: the settle could not tell a leftover from the new resource and kept it) | NoLeftoverAfterSuccess | **violated: #8968**, pre-fix witness |
 | `create-over-leftover/C-holder-prefix` | `HolderCheck = FALSE` (no look at other stacks' records) | NoForeignDelete | **violated**, design witness — the endpoint another stack imported is deleted |
+| `create-slot/C` | `Slot = Lists = TRUE` (main) | NoRefusedCreate, EveryCreateEnds | holds (CI) — #9005 fixed |
+| `create-slot/C-prefix` | `Slot = Lists = FALSE` (main before #9005: every create was sent at once) | NoRefusedCreate | **violated: #9005**, pre-fix witness |
+| `create-slot/C-slot-only` | `Lists = FALSE` (only the in-process line) | NoRefusedCreate | **violated**, witness — an abandoned create, or another process's, still holds the quota |
+| `create-slot/C-list-only` | `Slot = FALSE` (only the list before the send) | NoRefusedCreate | **violated**, witness — two creates read "nothing is creating" before either is sent |
+| `create-slot/C-race` | `Race = TRUE` (the assumption off: another process may start between the read and the send) | NoRefusedCreate | **violated**, by design: no read closes it |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to

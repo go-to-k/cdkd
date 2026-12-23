@@ -3288,6 +3288,11 @@
       "scenarios": []
     },
     {
+      "name": "pcs-cluster-serial-create",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "perf-cross-backend-check",
       "annotated": false,
       "scenarios": []
@@ -5591,6 +5596,7 @@
     "opensearch-domain-removal-replace",
     "orphan-getatt-takeover",
     "partial-create-handback",
+    "pcs-cluster-serial-create",
     "perf-cross-backend-check",
     "pipes-fix-forward-orphan",
     "pipes-input-template-removal",

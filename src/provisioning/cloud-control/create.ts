@@ -43,6 +43,7 @@ import {
   refuseHeldCreateKey,
   unnamedReplayCollides,
 } from './create-held-key.js';
+import { withCreateSlot } from './create-slot.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
@@ -71,7 +72,17 @@ export async function create(
     inIdLogScope(idLog, () =>
       this.createInIdLogScope(logicalId, resourceType, properties, idLog, mask)
     );
-  return withCreateSideSteps(this, logicalId, resourceType, properties, send);
+  return withCreateSlot(
+    logicalId,
+    resourceType,
+    {
+      client: this.cloudControlClient,
+      sleep: (ms) => this.sleep(ms),
+      info: (message) => this.logger.info(message),
+      debug: (message) => this.logger.debug(message),
+    },
+    () => withCreateSideSteps(this, logicalId, resourceType, properties, send)
+  );
 }
 
 /** What CloudFormation's create also does, around a create or the resume of an interrupted one. */

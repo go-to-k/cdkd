@@ -2433,6 +2433,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -2767,6 +2768,9 @@
         "no-wait-cr-nat-egress": [
           "l2"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -2977,6 +2981,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -3290,6 +3295,9 @@
           "l2",
           "literal"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -3552,6 +3560,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -3871,6 +3880,9 @@
         "no-wait-cr-nat-egress": [
           "l2"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -4077,6 +4089,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -4398,6 +4411,9 @@
           "l2"
         ],
         "no-wait-cr-nat-egress": [
+          "l2"
+        ],
+        "pcs-cluster-serial-create": [
           "l2"
         ],
         "propagation-races-2": [
@@ -5074,6 +5090,7 @@
         "no-wait-getatt-rds-endpoint",
         "orphan-getatt-takeover",
         "partial-create-handback",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -5487,6 +5504,9 @@
           "l1",
           "literal"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -5731,6 +5751,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -6042,6 +6063,9 @@
         "no-wait-cr-nat-egress": [
           "l2"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -6294,6 +6318,7 @@
         "no-wait-getatt-rds-endpoint",
         "orphan-getatt-takeover",
         "partial-create-handback",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -6763,6 +6788,9 @@
           "l1",
           "literal"
         ],
+        "pcs-cluster-serial-create": [
+          "l2"
+        ],
         "propagation-races-2": [
           "l2"
         ],
@@ -7032,6 +7060,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
@@ -7365,6 +7394,9 @@
           "l2"
         ],
         "no-wait-cr-nat-egress": [
+          "l2"
+        ],
+        "pcs-cluster-serial-create": [
           "l2"
         ],
         "propagation-races-2": [
@@ -14646,6 +14678,7 @@
         "orphan-getatt-takeover",
         "output-never-resolved-diff",
         "outputs-only-export",
+        "pcs-cluster-serial-create",
         "perf-cross-backend-check",
         "profile-region-default",
         "rds-dbinstance-getatt-attributes",
@@ -15042,6 +15075,9 @@
         ],
         "outputs-only-export": [
           "l2"
+        ],
+        "pcs-cluster-serial-create": [
+          "l1"
         ],
         "perf-cross-backend-check": [
           "l2",

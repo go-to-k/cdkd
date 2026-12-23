@@ -25,6 +25,7 @@ not a property-based test.)
 | `replacement-holder/` | `tests/unit/deployment/replacement-holder-8236-pbt.test.ts` | (in the test) | — | — |
 | `generated-name-order/` | `tests/unit/deployment/generated-name-order-9017-pbt.test.ts` | (in the test) | — | — |
 | `destroy-holdback/` | `tests/unit/cli/destroy-holdback-pbt.test.ts` | (in the test) | — | — |
+| `create-slot/` | `tests/unit/provisioning/create-slot-9005-pbt.test.ts` | (in the test) | — | — |
 
 Notes on the map:
 - `journal-mbt.test.ts` also feeds trace validation: it records each replay's
