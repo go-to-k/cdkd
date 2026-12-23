@@ -125,8 +125,11 @@ A **destroy differs**, to keep an administrator the stack did not add:
   CloudFormation: the API replaces the whole object and has no version to check.
   cdkd reads the settings right before it writes, and reads them again
   afterwards, so its own entries are added again if another writer dropped them.
-- **A rollback** takes back what the failed deploy added. It does not add an
-  administrator again that somebody removed in the meantime; it warns instead.
+- **An administrator moved between two resources of one stack** stays when the
+  whole stack is destroyed, with a warning.
+- **A rollback** takes back what the failed deploy added or changed. It leaves
+  what somebody else changed in the meantime, such as an administrator they
+  removed or a boolean they turned off, and warns.
 - **The last account of the external data filtering allow list** cannot go while
   filtering is on. A destroy turns filtering off if this resource had turned it
   on, and otherwise keeps the account.

@@ -97,9 +97,7 @@ is created. An `AWS::EC2::VPCGatewayAttachment`,
 `AWS::EC2::SubnetRouteTableAssociation` or `AWS::EC2::EIPAssociation` is
 deleted before its replacement is created, as CloudFormation does: AWS refuses
 a second gateway on a VPC, a second route table on a subnet, or a second
-association of an Elastic IP. An `AWS::LakeFormation::DataLakeSettings` is
-replaced in the same order, because the old and the new one share the Region's
-settings. Such a replacement happens when a VPC's CIDR
+association of an Elastic IP. Such a replacement happens when a VPC's CIDR
 changes, a subnet moves to another route table, or an instance holding an
 Elastic IP is replaced (a new AMI, or changed user data with
 `userDataCausesReplacement`); until the new association exists, the Elastic IP
@@ -108,7 +106,9 @@ the old VPC holds no public address; with a NAT gateway, an Elastic IP or an
 instance with a public IP in it, AWS refuses to detach the gateway, and the
 deploy fails after its retries, as CloudFormation's does, with the old
 attachment kept. Until the new one exists,
-the VPC has no internet gateway, or the subnet uses the VPC's main route table. Why these cases delete early, and what a
+the VPC has no internet gateway, or the subnet uses the VPC's main route table.
+An `AWS::LakeFormation::DataLakeSettings` is replaced in the same order, because
+the old and the new one share the Region's settings. Why these cases delete early, and what a
 rollback then does, is
 on [cdkd rollback: limitations](cli-rollback-limitations.md#reversing-a-replacement).
 

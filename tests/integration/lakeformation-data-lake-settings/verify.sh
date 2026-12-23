@@ -210,13 +210,16 @@ expect "the administrators after the removal" "$(admins)" extra,pre,role
 grep -q 'no longer declared but still in the Region' "${RUN_LOG}" ||
   { echo "FAIL: the deploy did not warn about the administrator it kept" >&2; exit 1; }
 
+# The template has to change, or there is no update to replace.
 echo "==> Phase 4b: replacing the resource keeps every administrator the new copy declares"
-CDKD_TEST_PHASE=removal node "${LOCAL_DIST}" deploy "${STACK}" --replace-resource Settings \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+CDKD_TEST_PHASE=update node "${LOCAL_DIST}" deploy "${STACK}" --replace-resource Settings \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${RUN_LOG}"
+grep -q 'deleting old Settings .*before creating its replacement' "${RUN_LOG}" ||
+  { echo "FAIL: the resource was not replaced, so this phase proved nothing" >&2; exit 1; }
 expect "the administrators after the replacement" "$(admins)" extra,pre,role
 
 echo "==> Phase 5: destroy keeps the administrator that was there before the stack"
-CDKD_TEST_PHASE=removal node "${LOCAL_DIST}" destroy "${STACK}" \
+CDKD_TEST_PHASE=update node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${RUN_LOG}"
 grep -q "left in the Region's settings: Admins: .*-pre" "${RUN_LOG}" ||
   { echo "FAIL: the destroy did not warn about the administrator it kept" >&2; exit 1; }

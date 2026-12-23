@@ -25,7 +25,7 @@ vi.mock('../../../src/utils/logger.js', async (original) => {
 import { LakeFormationDataLakeSettingsProvider } from '../../../src/provisioning/providers/lakeformation-data-lake-settings-provider.js';
 import {
   ADDED_SETTINGS_KEY,
-  LAST_ADDED_KEY,
+  LAST_WRITE_KEY,
 } from '../../../src/provisioning/providers/lakeformation-data-lake-settings/settings-merge.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import {
@@ -158,7 +158,7 @@ const parsed = (record: ResourceState, key: string) =>
   JSON.parse(String(record.attributes![key] ?? '{}')) as Record<string, unknown>;
 const ownership = (record: ResourceState) => ({
   ...(parsed(record, ADDED_SETTINGS_KEY) as { all: Record<string, string[]> }),
-  last: parsed(record, LAST_ADDED_KEY),
+  last: (parsed(record, LAST_WRITE_KEY)['added'] ?? {}) as Record<string, string[]>,
 });
 /** The record a rollback leaves: the restored one, with what the revert returned over it. */
 async function rolledBack(current: ResourceState, restored: ResourceState): Promise<ResourceState> {
@@ -429,7 +429,7 @@ describe('update', () => {
     const back = await updated(second, first.properties, { replayingState: true });
     expect(admins()).toEqual(['human', 'a', 'late']);
     expect(ownership(back)).toEqual({ all: { Admins: [role('a')] }, last: {} });
-    expect(back.attributes).not.toHaveProperty([LAST_ADDED_KEY]);
+    expect(back.attributes).not.toHaveProperty([LAST_WRITE_KEY]);
   });
 
   it('a rollback turns off a boolean the reverted update turned on', async () => {
@@ -516,7 +516,7 @@ describe('who owns an entry over several writes', () => {
     mockWarn.mockReset();
     await rolledBack(two, one);
     expect(admins()).toEqual(['human']);
-    expect(warned()).toContain(`the rollback did not add them again`);
+    expect(warned()).toContain(`Admins: ${role('a')} (missing)`);
   });
 
   it('a rollback restores the scalars the update changed and no other', async () => {
@@ -537,6 +537,180 @@ describe('who owns an entry over several writes', () => {
       AllowFullTableExternalDataAccess: false,
       Parameters: { SET_CONTEXT: 'FALSE', CROSS_ACCOUNT_VERSION: '5' },
     });
+  });
+
+  const failReads = (count: number) => {
+    const respond = mockSend.getMockImplementation()!;
+    let left = count;
+    mockSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+      if (command.constructor.name === 'GetDataLakeSettingsCommand' && puts.length === 1 && left-- > 0) {
+        throw awsError('InternalServiceException', 'try later', 500);
+      }
+      return respond(command);
+    });
+  };
+  it('six transient reads after the put do not fail the create', async () => {
+    failReads(6);
+    await created({ Admins: who('a') });
+    expect(admins()).toEqual(['human', 'a']);
+  });
+  it('the last read error is reported as itself', async () => {
+    failReads(12);
+    await expect(created({ Admins: who('a') })).rejects.toThrow(/InternalServiceException/);
+  });
+  it('a lost race after one transient answer is reported as another writer', async () => {
+    putErrors = [awsError('InternalServiceException', 'x', 500)];
+    afterPut = () => { live = { ...live, DataLakeAdmins: who('human') }; };
+    await expect(created({ Admins: who('a') })).rejects.toThrow(/another writer kept changing/);
+  });
+  it('an entry built from a secret is no drift', async () => {
+    const properties = { Admins: [{ DataLakePrincipalIdentifier: '{{resolve:secretsmanager:x}}' }] };
+    expect(await provider().readCurrentState(`${ACCOUNT}|u`, 'S', TYPE, properties)).toEqual(properties);
+  });
+  it('an update keeps the untracked note', async () => {
+    const mask = { maskSecrets: (s: string) => s.replaceAll('s3cret', '***') };
+    const made = await provider().create('S', TYPE, { Admins: who('s3cret') }, mask as never);
+    const r = recordOf({ Admins: [] }, made);
+    const two = await updated(r, { Admins: who('b') });
+    mockWarn.mockReset();
+    await destroyed(two);
+    expect(warned()).toContain('may still be there');
+  });
+  it('an update stops at a deleted role that a foreign list names too', async () => {
+    const r = await created({ Admins: who('a') });
+    live = { ...live, ReadOnlyAdmins: who('a') };
+    missing.add(role('a'));
+    await expect(updated(r, { Admins: who('b') })).rejects.toThrow(/did not add that entry/);
+  });
+  it('filtering handed to a sibling stays on', async () => {
+    const list = (id: string) => [{ DataLakePrincipalIdentifier: id }];
+    const x = await created({ AllowExternalDataFiltering: true, ExternalDataFilteringAllowList: list('444455556666') }, 'X');
+    const records = { X: x, New: await created({ AllowExternalDataFiltering: true }, 'New') };
+    await withStackRecords(
+      deployStackRecordsView(records, records, new Set(['X']), () => false, undefined, () => true),
+      () => destroyed(x, 'X')
+    );
+    expect(live['AllowExternalDataFiltering']).toBe(true);
+    expect(records.New.attributes).toMatchObject({ UniqueId: 'main' });
+    expect(records.New.attributes).toHaveProperty([LAST_WRITE_KEY]);
+  });
+
+  const FULL = 'AllowFullTableExternalDataAccess';
+  const setFull = (on: boolean) => {
+    live = { ...live, [FULL]: on };
+  };
+  it.each([
+    ['an operator had turned it off', true, () => setFull(false), false, false],
+    ['the update turned it off', true, () => {}, false, true],
+    ['another stack had turned it on', false, () => setFull(true), true, true],
+    ['the update turned it on', false, () => {}, true, false],
+  ] as const)('a rollback of a boolean: %s', async (_name, before, meanwhile, after, expected) => {
+    const one = await created({ [FULL]: before });
+    meanwhile();
+    const two = await updated(one, { [FULL]: after });
+    mockWarn.mockReset();
+    await rolledBack(two, one);
+    expect(live[FULL]).toBe(expected);
+    if (expected !== before) expect(warned()).toContain(`${FULL} (another value)`);
+  });
+
+  it('a rollback leaves a boolean somebody changed after the update', async () => {
+    const one = await created({ [FULL]: false });
+    const two = await updated(one, { [FULL]: true });
+    const three = await updated(two, { [FULL]: false });
+    setFull(true);
+    puts = [];
+    await rolledBack(three, two);
+    expect(puts).toEqual([]);
+  });
+
+  it('replaying a failed update leaves the boolean the deploy before it changed', async () => {
+    setFull(true);
+    const one = await created({ [FULL]: false });
+    await updated(one, one.properties, { replayingState: true });
+    expect(live[FULL]).toBe(false);
+  });
+
+  it('a rollback leaves a Parameter that somebody had set to the same value', async () => {
+    const one = await created({ Parameters: { SET_CONTEXT: 'FALSE' } });
+    live = { ...live, Parameters: { ...(live['Parameters'] as object), SET_CONTEXT: 'TRUE' } };
+    const two = await updated(one, { Parameters: { SET_CONTEXT: 'TRUE' } });
+    await rolledBack(two, one);
+    expect(live['Parameters']).toMatchObject({ SET_CONTEXT: 'TRUE' });
+  });
+
+  it('a rollback restores the boolean of somebody else without claiming it', async () => {
+    setFull(true);
+    const one = await created({ [FULL]: true });
+    const back = await rolledBack(await updated(one, { [FULL]: false }), one);
+    expect(live[FULL]).toBe(true);
+    await destroyed(back);
+    expect(live[FULL]).toBe(true);
+  });
+
+  it('a rollback restores its own boolean and keeps it as its own', async () => {
+    const one = await created({ [FULL]: true });
+    const back = await rolledBack(await updated(one, { [FULL]: false }), one);
+    expect(live[FULL]).toBe(true);
+    await destroyed(back);
+    expect(live[FULL]).toBe(false);
+  });
+
+  it('a boolean this resource holds off is not its own when somebody turns it on', async () => {
+    const two = await updated(await created({ [FULL]: true }), { [FULL]: false });
+    setFull(true);
+    const three = await updated(two, { [FULL]: true });
+    expect(warned()).toContain(`already on: ${FULL}`);
+    await destroyed(three);
+    expect(live[FULL]).toBe(true);
+  });
+
+  it('a failed write leaves a boolean somebody changed after it', async () => {
+    afterPut = () => {
+      afterPut = undefined;
+      setFull(false);
+    };
+    denyReadAfterPut();
+    await expect(created({ [FULL]: true, Admins: who('a') })).rejects.toThrow(/AccessDenied/);
+    expect(live[FULL]).toBe(false);
+  });
+
+  it('refuses to update in another Region', async () => {
+    const record = await created({ Admins: who('a') });
+    await expect(
+      updated(record, { Admins: who('b') }, { expectedRegion: 'eu-west-1' })
+    ).rejects.toThrow(/eu-west-1/);
+  });
+
+  it('a drift revert leaves what the last deploy added to its rollback', async () => {
+    const one = await created({ Admins: who('a') });
+    const two = await updated(one, { Admins: who('a', 'b') });
+    console_.remove('a');
+    const back = await updated(two, two.properties, { desiredFromAwsReadback: true });
+    const fixed = { ...two, attributes: { ...two.attributes, ...back.attributes } };
+    await rolledBack(fixed, one);
+    expect(admins()).toEqual(['human', 'a']);
+  });
+
+  it('a rollback keeps the last allowed account while the template filters', async () => {
+    const account = (id: string) => ({ DataLakePrincipalIdentifier: id });
+    const bag = (...ids: string[]) => ({
+      AllowExternalDataFiltering: true,
+      ExternalDataFilteringAllowList: ids.map(account),
+    });
+    const one = await created(bag('123456789012'));
+    const two = await updated(one, bag('123456789012', '444455556666'));
+    live = { ...live, ExternalDataFilteringAllowList: [account('444455556666')] };
+    await rolledBack(two, one);
+    expect(live).toMatchObject(bag('444455556666'));
+  });
+
+  it('says that an update adds again what somebody removed', async () => {
+    const one = await created({ Admins: who('a') });
+    console_.remove('a');
+    await updated(one, { Admins: who('a', 'b') });
+    expect(admins()).toEqual(['human', 'a', 'b']);
+    expect(warned()).toContain(`added again Admins: ${role('a')},`);
   });
 
   it('an entry somebody removed and added again is theirs', async () => {
@@ -746,6 +920,19 @@ describe('two resources of one stack', () => {
     );
     expect(admins()).toEqual(['human', 'a', 'b']);
     expect(ownership(records.New).all).toEqual({ Admins: [role('b')] });
+  });
+
+  it('does not hand over an entry that is no longer in the settings', async () => {
+    const x = await created({ Admins: who('a') }, 'X');
+    const records = { X: x, New: await created({ Admins: who('a') }, 'New') };
+    console_.remove('a');
+    await withStackRecords(
+      deployStackRecordsView(records, records, new Set(['X']), () => false, undefined, () => true),
+      () => destroyed(x, 'X')
+    );
+    console_.add('a');
+    await destroyed(records.New, 'New');
+    expect(admins()).toEqual(['human', 'a']);
   });
 
   it('two removed resources both hand over to the one that stays', async () => {

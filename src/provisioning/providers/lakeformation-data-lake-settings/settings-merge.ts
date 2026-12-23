@@ -6,7 +6,7 @@ export const DATA_LAKE_SETTINGS_TYPE = 'AWS::LakeFormation::DataLakeSettings';
 /** Not a CloudFormation attribute; the ':' keeps any template Fn::GetAtt from colliding with it. */
 export const ADDED_SETTINGS_KEY = 'cdkd:AddedSettings';
 /** Apart from the rest, so a rollback's own record leaves the reverted deploy's predecessor's in place. */
-export const LAST_ADDED_KEY = 'cdkd:LastAddedSettings';
+export const LAST_WRITE_KEY = 'cdkd:LastWriteSettings';
 
 const WIRE_FIELDS = {
   Admins: 'DataLakeAdmins',
@@ -58,11 +58,20 @@ export interface Entry {
 /** What cdkd put into the settings, as entry ids per list and the booleans it turned on. */
 export type AddedSettings = Partial<Record<ListKey | 'Booleans', readonly string[]>>;
 
+export interface LastWrite {
+  readonly added: AddedSettings;
+  /**
+   * The booleans and `Parameters.<name>` it changed; `true` when cdkd had turned that boolean on.
+   * Names only: a value can come from a secret.
+   */
+  readonly changed: Readonly<Record<string, boolean>>;
+}
+
 export interface OwnershipRecord {
   /** Everything this resource's writes added and nothing removed since. */
   readonly all: AddedSettings;
-  /** What the latest deploy's write alone added: the part a rollback of it takes back. */
-  readonly last: AddedSettings;
+  /** What the latest deploy's write alone did: the part a rollback of it takes back. */
+  readonly last: LastWrite;
   /** Lists where cdkd added an entry built from a secret, which a record must not name. */
   readonly untracked: readonly string[];
 }
@@ -171,6 +180,8 @@ export interface Plan {
   readonly next: DataLakeSettings;
   readonly added: AddedSettings;
   readonly changed: boolean;
+  /** The booleans and `Parameters.<name>` that `next` holds another value for. */
+  readonly scalars: readonly string[];
   /** The last allow-list entries stay: somebody else's filtering is on and needs one. */
   readonly keptAllowList: boolean;
 }
@@ -196,6 +207,7 @@ export function planSettings(
   const next: Record<string, unknown> = { ...live };
   const added: Partial<Record<ListKey | 'Booleans', string[]>> = {};
   let changed = false;
+  const scalars: string[] = [];
   let keptAllowList = false;
   let filteringOff = false;
   for (const key of LIST_KEYS) {
@@ -231,6 +243,7 @@ export function planSettings(
     const want = declaredBoolean(desired, key) ?? (off ? false : undefined);
     if (want === undefined || want === (live[key] ?? false)) continue;
     changed = true;
+    scalars.push(key);
     next[key] = want;
     if (want) added.Booleans = [...(added.Booleans ?? []), key];
   }
@@ -239,10 +252,11 @@ export function planSettings(
     for (const [name, value] of Object.entries(parameters)) {
       if (live.Parameters?.[name] === value) continue;
       changed = true;
+      scalars.push(`Parameters.${name}`);
       next['Parameters'] = { ...(next['Parameters'] as Record<string, string>), [name]: value };
     }
   }
-  return { next: next as DataLakeSettings, added, changed, keptAllowList };
+  return { next: next as DataLakeSettings, added, changed, scalars, keptAllowList };
 }
 
 const OWNERSHIP_KEYS: readonly (ListKey | 'Booleans')[] = [...LIST_KEYS, 'Booleans'];
@@ -308,9 +322,16 @@ export function readOwnership(
   const recorded = parsedObject(attributes?.[ADDED_SETTINGS_KEY]);
   if (recorded === undefined) return undefined;
   const untracked = recorded['untracked'];
+  const last = parsedObject(attributes?.[LAST_WRITE_KEY]);
+  const changed = last?.['changed'];
   return {
     all: readAdded(recorded['all']),
-    last: readAdded(parsedObject(attributes?.[LAST_ADDED_KEY])),
+    last: {
+      added: readAdded(last?.['added']),
+      changed: isPlainObject(changed)
+        ? Object.fromEntries(Object.entries(changed).map(([name, own]) => [name, own === true]))
+        : {},
+    },
     untracked: Array.isArray(untracked)
       ? untracked.filter((key): key is string => typeof key === 'string')
       : [],
@@ -318,12 +339,12 @@ export function readOwnership(
 }
 
 export function ownershipAttributes(
-  record: Omit<OwnershipRecord, 'last'> & { readonly last?: AddedSettings }
+  record: Omit<OwnershipRecord, 'last'> & { readonly last?: LastWrite }
 ): Record<string, string> {
   const { all, last, untracked } = record;
   return {
     [ADDED_SETTINGS_KEY]: JSON.stringify({ all, ...(untracked.length > 0 && { untracked }) }),
-    ...(last !== undefined && { [LAST_ADDED_KEY]: JSON.stringify(last) }),
+    ...(last !== undefined && { [LAST_WRITE_KEY]: JSON.stringify(last) }),
   };
 }
 
