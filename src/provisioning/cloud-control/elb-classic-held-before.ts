@@ -3,6 +3,7 @@ import {
   STICKINESS_SENT_PATH,
   isUsableAttemptedName,
   unsettledItemsOf,
+  unsettledItemsTopKey,
   unsettledPropertiesOf,
 } from '../../state/unsettled-properties.js';
 
@@ -124,16 +125,18 @@ export function heldBeforeAfterFailure(
   if (marks === undefined) return marks;
   const unsettled = unsettledPropertiesOf(record);
   if (!POLICY_LIST_KEYS.some((key) => unsettled.has(key))) return marks;
-  // One read wrote the same names under every key; the record kept only its unsettled keys' copies.
-  const before = new Set(
-    [...unsettledItemsOf(record)].flatMap(([path, names]) =>
-      isHeldBeforePath(path) ? [...names] : []
-    )
+  const items = unsettledItemsOf(record);
+  // One read wrote the same names under every key, and the record kept only its unsettled keys'
+  // copies: a settled key's names come from them, an unsettled key's only from its own.
+  const kept = new Set(
+    [...items].flatMap(([path, names]) => (isHeldBeforePath(path) ? [...names] : []))
   );
+  const before = (path: string): ReadonlySet<string> =>
+    unsettled.has(unsettledItemsTopKey(path)) ? (items.get(path) ?? new Set()) : kept;
   return new Map(
     [...marks].map(([path, names]) =>
       isHeldBeforePath(path)
-        ? [path, new Set([...names].filter((n) => before.has(n)))]
+        ? [path, new Set([...names].filter((n) => before(path).has(n)))]
         : [path, names]
     )
   );

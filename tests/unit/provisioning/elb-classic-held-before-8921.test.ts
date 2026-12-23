@@ -228,6 +228,14 @@ describe('the record keeps the mark only under an unsettled Policies', () => {
     const engine = { unsettledItemMarks: new Map(), unsettledMarks: new Map() };
     unsettledMarkSinks(engine as never, 'Lb', {}, earlier).markAttempted(PATH, ['p', 'q']);
     expect(engine.unsettledItemMarks.get('Lb')?.get(PATH)).toEqual(new Set(['p']));
+    // A key the record holds unsettled keeps only its own evidence: a rollback can rejoin an older read's.
+    const both = withUnsettledItems(
+      { ...base, unsettledProperties: ['Policies', 'LBCookieStickinessPolicy'] },
+      new Map([[CLASSIC_ELB_HELD_BEFORE_PATH, new Set(['p'])]])
+    );
+    const again = { unsettledItemMarks: new Map(), unsettledMarks: new Map() };
+    unsettledMarkSinks(again as never, 'Lb', {}, both).markAttempted(PATH, ['p']);
+    expect(again.unsettledItemMarks.get('Lb')?.get(PATH)).toEqual(new Set());
   });
 
   it('a rollback takes the held-before names from the newest record alone', () => {
