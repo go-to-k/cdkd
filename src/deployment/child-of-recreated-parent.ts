@@ -492,20 +492,32 @@ export function withRecreatedAttachmentsDropped(input: {
   return parents.length > 0 ? { previous: out, parents } : undefined;
 }
 
-/** `my-fn:live`: a Lambda permission may name the function with a version or alias. */
-function namesQualifiedFunction(
+/** The forms Lambda accepts: `fn[:q]`, `<account>:function:fn[:q]` and the function's ARN. */
+function lambdaFunctionParts(value: string): { name: string; qualifier?: string } | undefined {
+  const parts = value.split(':');
+  let rest = parts;
+  if (parts[0] === 'arn') {
+    if (parts[2] !== 'lambda' || parts[5] !== 'function') return undefined;
+    rest = parts.slice(6);
+  } else if (parts.length > 2) {
+    if (parts[1] !== 'function') return undefined;
+    rest = parts.slice(2);
+  }
+  const [name, qualifier] = rest;
+  if (name === undefined || name === '' || rest.length > 2) return undefined;
+  return { name, ...(qualifier !== undefined && { qualifier }) };
+}
+
+/** Whether a literal names the Lambda function, version or alias `parent`, or one of its own. */
+function namesLambdaParent(
   value: unknown,
   parent: { resourceType: string; physicalId: string }
 ): boolean {
-  if (typeof value !== 'string') return false;
-  const parts = value.split(':');
-  if (parts.length !== 2) return false;
-  if (parent.resourceType === LAMBDA_FUNCTION) return parts[0] === parent.physicalId;
-  // A version's or alias's id is its ARN, which ends in `function:<name>:<qualifier>`.
-  const id = parent.physicalId.split(':');
-  return (
-    id.length === 8 && id[2] === 'lambda' && id[5] === 'function' && id.slice(6).join(':') === value
-  );
+  if (!parent.resourceType.startsWith('AWS::Lambda::') || typeof value !== 'string') return false;
+  const named = lambdaFunctionParts(value);
+  const own = lambdaFunctionParts(parent.physicalId);
+  if (named === undefined || own === undefined || named.name !== own.name) return false;
+  return parent.resourceType === LAMBDA_FUNCTION || named.qualifier === own.qualifier;
 }
 
 /** Every resource AWS deletes with `parentId` when it is re-created under the same id. */
@@ -542,7 +554,7 @@ export function childrenLostWith(
           input.templateResources[id]?.UpdateReplacePolicy !== 'Retain' &&
           typesFor(entry, property).includes(parent.resourceType) &&
           (namesPhysicalId(properties[property], parent.physicalId) ||
-            namesQualifiedFunction(properties[property], parent))
+            namesLambdaParent(properties[property], parent))
         );
       })
     );

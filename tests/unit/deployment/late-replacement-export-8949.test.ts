@@ -444,20 +444,33 @@ describe('a replacement found during the deploy, of a resource an imported expor
     expect(run.calls).toEqual(['update F']);
   });
 
+  const ARN = 'arn:aws:lambda:us-east-1:123456789012:function';
+  const ALIAS = ['AWS::Lambda::Alias', `${ARN}:f:live`] as const;
+  const FUNCTION = ['AWS::Lambda::Function', 'f'] as const;
   it.each([
-    ['f:live', true],
-    ['f:other', false],
-  ])('finds the literal %s in an alias that is replaced: %s', (FunctionName, found) => {
-    const lost = childrenLostWith('Live', {
+    [ALIAS, 'f:live', true],
+    [ALIAS, '123456789012:function:f:live', true],
+    [ALIAS, `${ARN}:f:live`, true],
+    [ALIAS, 'f:other', false],
+    [ALIAS, 'g:live', false],
+    [ALIAS, 'f', false],
+    [ALIAS, `${ARN}:f`, false],
+    [FUNCTION, 'f', true],
+    [FUNCTION, 'f:live', true],
+    [FUNCTION, '123456789012:function:f', true],
+    [FUNCTION, '123456789012:function:f:live', true],
+    [FUNCTION, `${ARN}:f`, true],
+    [FUNCTION, `${ARN}:f:live`, true],
+    [FUNCTION, 'g', false],
+    [FUNCTION, `${ARN}:g:f`, false],
+  ])('%s: a permission of the literal %s goes with it: %s', ([type, physicalId], FunctionName, found) => {
+    const lost = childrenLostWith('Parent', {
       templateResources: {
-        Live: { Type: 'AWS::Lambda::Alias', Properties: {} },
+        Parent: { Type: type, Properties: {} },
         Perm: { Type: 'AWS::Lambda::Permission', Properties: { FunctionName } },
       },
       records: {
-        Live: {
-          resourceType: 'AWS::Lambda::Alias',
-          physicalId: 'arn:aws:lambda:us-east-1:123456789012:function:f:live',
-        },
+        Parent: { resourceType: type, physicalId },
         Perm: {
           resourceType: 'AWS::Lambda::Permission',
           physicalId: 'p',
