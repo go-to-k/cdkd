@@ -27,6 +27,7 @@ import { TemplateNoEchoReresolver } from '../../../src/deployment/noecho-delete-
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { JournalS3, type Proc } from './_journal-s3.js';
 import { journalHooks } from './_journal-hooks.js';
+import { noteStackLockAcquired } from '../../../src/state/stack-lock-epochs.js';
 
 export const STACK = 'JournalStack';
 export const REGION = 'us-east-1';
@@ -455,8 +456,14 @@ function backendFor(world: World, proc: RunProc): S3StateBackend {
   });
 }
 
-const lockManager = () => ({
-  acquireLockWithRetry: vi.fn(() => Promise.resolve(true)),
+/** Each acquire starts a lock epoch, as `LockManager` does: a body read before it is read again. */
+const acquired = (backend: S3StateBackend) => (stackName: string, region: string) => {
+  noteStackLockAcquired(backend.config.bucket, `cdkd/${stackName}/${region}/lock.json`);
+  return Promise.resolve(true);
+};
+
+const lockManager = (backend: S3StateBackend) => ({
+  acquireLockWithRetry: vi.fn(acquired(backend)),
   releaseLock: vi.fn(() => Promise.resolve()),
 });
 
@@ -482,7 +489,7 @@ async function deploy(world: World, proc: RunProc, cmd: Extract<Cmd, { kind: 'de
   const deps = cmd.deps;
   const engine = new DeployEngine(
     backend,
-    lockManager() as never,
+    lockManager(backend) as never,
     {
       buildGraph: vi.fn(() => ({})),
       getExecutionLevels: vi.fn(() =>
@@ -540,9 +547,10 @@ async function deploy(world: World, proc: RunProc, cmd: Extract<Cmd, { kind: 'de
 
 async function rollback(world: World, proc: RunProc) {
   journalHooks.provider = providerFor(world, proc);
+  const backend = backendFor(world, proc);
   journalHooks.setupNext = {
-    stateBackend: backendFor(world, proc),
-    lockManager: lockManager(),
+    stateBackend: backend,
+    lockManager: lockManager(backend),
     awsClients: {},
     region: REGION,
     bucket: 'b',
@@ -580,7 +588,7 @@ async function destroy(world: World, proc: RunProc, failDeleteOf: readonly strin
   await runDestroyForStack(STACK, loaded.state, {
     stateBackend: backend,
     lockManager: {
-      acquireLock: vi.fn(() => Promise.resolve(true)),
+      acquireLock: vi.fn(acquired(backend)),
       releaseLock: vi.fn(() => Promise.resolve()),
     },
     providerRegistry: { getProviderFor: () => ({ provider: journalHooks.provider, provisionedBy: 'sdk' }) },
