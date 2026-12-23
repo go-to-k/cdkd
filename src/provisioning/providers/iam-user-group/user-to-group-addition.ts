@@ -6,7 +6,11 @@ import {
 } from '@aws-sdk/client-iam';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { DeleteContext } from '../../region-check.js';
-import { orphanRecordRemedy, stateOrphanRecordRemedy } from '../../state-orphan-remedy.js';
+import {
+  orphanRecordRemedy,
+  recordNamesAnother,
+  stateOrphanRecordRemedy,
+} from '../../state-orphan-remedy.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import { markDeleteStarted } from '../../delete-started.js';
 import { membersHeldBySurvivors } from '../../surviving-holders.js';
@@ -492,7 +496,7 @@ export async function deleteUserToGroupAddition(
 
     if (secretUserNotMember) {
       this.logger.warn(
-        safeMsg`UserToGroupAddition ${logicalId}: a user the secret's CURRENT value names is not in the group. The value may have rotated since the membership was added, so a user only the OLD value named may still be a member; or an earlier cdkd run already removed it, or that user was deleted first. The record is KEPT rather than read as deleted: remove any old user from the group by hand (the users the current value names are done), then drop this record with ${orphanRecordRemedy(context, logicalId)}.`
+        safeMsg`UserToGroupAddition ${logicalId}: a user the secret's CURRENT value names is not in the group. The value may have rotated since the membership was added, so a user only the OLD value named may still be a member; or an earlier cdkd run already removed it, or that user was deleted first. ${recordNamesAnother(context) ? 'Remove' : 'The record is KEPT rather than read as deleted: remove'} any old user from the group by hand (the users the current value names are done), then drop this record with ${orphanRecordRemedy(context, logicalId)}.`
       );
       return { outcome: 'skipped', reason: MEMBERSHIP_SECRET_USER_NOT_MEMBER_SKIP_REASON };
     }

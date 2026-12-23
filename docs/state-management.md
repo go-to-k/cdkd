@@ -311,8 +311,8 @@ Four of these fields change what a command does:
   finds the resource gone. For the types cdkd compares before a delete by name
   (see [Resources deleted by name](cli-destroy.md#resources-deleted-by-name)), an
   entry whose name another resource now holds is dropped, and that resource is
-  left alone. Where AWS can rename the old one, such as an RDS cluster or an IAM
-  user, the entry stays instead. When a rollback has to create the old resource again
+  left alone. Where cdkd cannot tell whether the old one still exists, such as an
+  RDS cluster, an IAM user or a log group, the entry stays instead. When a rollback has to create the old resource again
   and cannot delete the new one, the new one is listed instead.
 
 `nestedSsmNamesChecked` changes no command's outcome: it only tells a deploy

@@ -354,7 +354,8 @@ export async function deleteRecordSet(
       GeoProximityLocation: properties['GeoProximityLocation'],
       CidrRoutingConfig: properties['CidrRoutingConfig'],
       AZAffinity: properties['AZAffinity'],
-    })
+    }),
+    context
   );
   if (redactedSkip) return redactedSkip;
 
@@ -376,7 +377,8 @@ export async function deleteRecordSet(
       redactedDeleteAddressFields({
         HostedZoneId: properties['HostedZoneId'],
         HostedZoneName: properties['HostedZoneName'],
-      })
+      }),
+      context
     );
     if (redactedZoneSkip) return redactedZoneSkip;
     try {

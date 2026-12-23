@@ -1,3 +1,4 @@
+import { markNameTaken } from '../../name-taken.js';
 import { RecordedIdentityError } from '../../recorded-identity.js';
 import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import { confirmTableForRetry } from '../../dynamodb-retry-identity.js';
@@ -316,11 +317,13 @@ export async function deleteGlobalTableResource(
     keepProtectionOff();
     throw markNonRetryable(
       markNotGone(
-        new RecordedIdentityError(
-          'Another DynamoDB table took the name while cdkd was removing the replicas or waiting for the indexes. It was not deleted. Check which table holds the name before retrying.',
-          resourceType,
-          logicalId,
-          physicalId
+        markNameTaken(
+          new RecordedIdentityError(
+            'Another DynamoDB table took the name while cdkd was removing the replicas or waiting for the indexes. It was not deleted. Check which table holds the name before retrying.',
+            resourceType,
+            logicalId,
+            physicalId
+          )
         )
       )
     );

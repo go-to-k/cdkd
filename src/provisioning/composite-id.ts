@@ -146,7 +146,8 @@ export function compositeIdFormatMessage(
   format: CompositeIdFormat,
   logicalId: string,
   physicalId: string,
-  options?: { readonly skipping?: boolean; readonly context?: DeleteContext | undefined }
+  /** A skipped delete must pass its context, which decides what the text may advise. */
+  options?: { readonly skipping: true; readonly context: DeleteContext | undefined }
 ): string {
   const accepted = format.alsoAccepts
     ? `"${formatShape(format.segments)}" or ${format.alsoAccepts}`

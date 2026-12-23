@@ -18,20 +18,22 @@ import { retryCarriedSupersededResources } from '../../../src/deployment/deploy-
 import { assertRecordedIdentity } from '../../../src/provisioning/recorded-identity.js';
 import { runMovedIdCleanups } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
-import { replayRollback } from '../../../src/deployment/rollback-executor.js';
+import { replayFailedOperations, replayRollback } from '../../../src/deployment/rollback-executor.js';
 import { DELETE_IDENTITY_ATTRIBUTES } from '../../../src/deployment/recorded-identity-attributes.js';
 import { deniedIdentityReadRefusal } from '../../../src/provisioning/identity-read-denied.js';
+import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { stateOrphanRecordRemedy, orphanRecordRemedy } from '../../../src/provisioning/state-orphan-remedy.js';
-import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
+import { loadProviderClasses, registerAllProviders } from '../../../src/provisioning/register-providers.js';
 import type { DeleteContext } from '../../../src/provisioning/region-check.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
-await loadProviderClasses();
+const classes = await loadProviderClasses();
 
 const RECORDED = '2026-01-02T03:04:05Z';
 const LIVE = '2026-05-06T07:08:09Z';
-/** AWS renames these, restores them under the same name, or they were not checked. */
+/** The old copy can still exist while another one answers to its name, or that was not checked. */
 const KEPT = new Set([
   'AWS::DocDB::DBCluster',
   'AWS::DynamoDB::GlobalTable',
@@ -50,11 +52,13 @@ const KEPT = new Set([
   'AWS::RDS::DBInstance',
   'AWS::RDS::DBProxy',
   'AWS::RDS::DBProxyEndpoint',
+  'AWS::RDS::DBSnapshot',
   'AWS::RUM::AppMonitor',
   'AWS::S3Tables::Table',
   'AWS::SageMaker::FeatureGroup',
   'AWS::SageMaker::ModelPackage',
   'AWS::SageMaker::ModelPackageGroup',
+  'AWS::Scheduler::Schedule',
 ]);
 const TYPES = Object.keys(DELETE_IDENTITY_ATTRIBUTES).sort();
 const WG = 'AWS::Athena::WorkGroup';
@@ -201,7 +205,7 @@ describe.each(Object.entries(PATHS))('another resource holds the name of a repla
     namesNoHarmfulCommand(text);
     expect(text).toContain(`its ${DELETE_IDENTITY_ATTRIBUTES[type]} differs from the recorded one`);
     if (kept) {
-      expect(text).toMatch(/may still exist under another name|refused again while/);
+      expect(text).toMatch(/cannot tell whether (it|the old copy) still exists/);
       expect(text).not.toContain('Nothing needs to be done');
     } else {
       expect(text).toContain('cdkd no longer tracks it in state');
@@ -228,7 +232,8 @@ describe('the record-dropping advice', () => {
       for (const text of [stateOrphanRecordRemedy(context, 'X'), orphanRecordRemedy(context, 'X')]) {
         expect(text).not.toContain('--resource');
         expect(text).not.toContain('cdkd orphan');
-        expect(text).toContain("only once 'cdkd destroy' has deleted everything else");
+        expect(text).toContain("only if cdkd says it keeps this old copy in state");
+        expect(text).toContain("'cdkd state show' lists no other resource");
       }
     }
   );
@@ -236,5 +241,72 @@ describe('the record-dropping advice', () => {
   it('names it for the live record', () => {
     expect(stateOrphanRecordRemedy({}, 'X')).toContain('--resource X');
     expect(orphanRecordRemedy({}, 'X')).toContain('cdkd orphan');
+  });
+});
+
+describe('a rollback delete of a copy beside the live record', () => {
+  const TYPE = 'AWS::SQS::Queue';
+  const live = (): Record<string, ResourceState> => ({
+    X: { physicalId: 'x-new', resourceType: TYPE, properties: {}, attributes: {}, dependencies: [] } as unknown as ResourceState,
+  });
+  const ctx = (provider: Partial<ResourceProvider>) =>
+    ({ region: 'us-east-1', logger, providerRegistry: registry(provider as ResourceProvider), recordEvent: () => undefined }) as never;
+
+  it('a failed re-create made it', async () => {
+    const del = vi.fn(async () => undefined);
+    const create = vi.fn(async () => {
+      throw markCreatedBeforeFailure(new Error('tagging failed'), 'X', TYPE, 'x-made');
+    });
+    await replayRollback(
+      [{ logicalId: 'X', changeType: 'UPDATE', resourceType: TYPE, physicalId: 'x-new', previousState: { ...live().X!, physicalId: 'x-old', properties: { a: 1 } } }],
+      live(),
+      'S',
+      ctx({ create: create as never, delete: del as never })
+    );
+    expect(del).toHaveBeenCalledWith('X', 'x-made', TYPE, expect.anything(), expect.objectContaining({ recordNamesAnother: true }));
+  });
+
+  it('a failed replacement made it', async () => {
+    const del = vi.fn(async () => undefined);
+    await replayFailedOperations(
+      [{ logicalId: 'X', changeType: 'CREATE', physicalIdRecoveredFromError: true, replacedPhysicalId: 'x-new', replacedResourceType: TYPE, resourceType: TYPE, physicalId: 'x-made', attemptedProperties: { a: 1 } } as never],
+      live(),
+      'S',
+      ctx({ delete: del as never }),
+      {}
+    );
+    expect(del).toHaveBeenCalledWith('X', 'x-made', TYPE, expect.anything(), expect.objectContaining({ recordNamesAnother: true }));
+  });
+});
+
+describe('a skipped delete of an old copy whose recorded address cannot be used', () => {
+  const providers = new ProviderRegistry();
+  registerAllProviders(providers, classes);
+  const MASK = '***';
+  it.each([
+    ['AWS::Scheduler::Schedule', 's', { GroupName: MASK }],
+    ['AWS::Route53::RecordSet', 'a.example.com.', { HostedZoneId: 'Z1', Name: 'a.example.com.', Type: 'TXT', TTL: '60', ResourceRecords: [MASK] }],
+    ['AWS::Route53::RecordSet', 'a.example.com.', { HostedZoneName: MASK, Name: 'a.example.com.', Type: 'TXT', TTL: '60', ResourceRecords: ['"x"'] }],
+    ['AWS::Route53::RecordSetGroup', 'g', { HostedZoneName: MASK, RecordSets: [{ Name: 'a.example.com.', Type: 'TXT', TTL: '60', ResourceRecords: ['"x"'] }] }],
+    ['AWS::Route53::RecordSetGroup', 'g', { HostedZoneId: 'Z1', RecordSets: [{ Name: MASK, Type: 'TXT', TTL: '60', ResourceRecords: ['"x"'] }] }],
+    ['AWS::Glue::Connection', 'c', { CatalogId: MASK, ConnectionInput: { Name: 'c' } }],
+    ['AWS::Glue::Database', 'd', { CatalogId: MASK, DatabaseInput: { Name: 'd' } }],
+    ['AWS::Glue::Table', 'd|t', { CatalogId: MASK, DatabaseName: 'd', TableInput: { Name: 't' } }],
+    ['AWS::Glue::Table', 't', { DatabaseName: 'd', TableInput: { Name: 't' } }],
+    ['AWS::ECS::Service', 'svc', { Cluster: MASK }],
+    ['AWS::RDS::DBProxyTargetGroup', 'tg', { DBProxyName: MASK }],
+    ['AWS::ApiGateway::Resource', 'r', { RestApiId: MASK }],
+    ['AWS::ApiGatewayV2::Route', 'r', { ApiId: MASK }],
+    ['AWS::AppSync::DataSource', 'd', {}],
+    ['AWS::AppSync::Resolver', 'r', {}],
+    ['AWS::AppSync::ApiKey', 'k', {}],
+  ])('%s %s %o', async (type, id, properties) => {
+    printed.length = 0;
+    vi.stubEnv('AWS_REGION', 'us-east-1');
+    const result = await providers.getProvider(type).delete('X', id, type, properties, { supersededCopy: true, expectedRegion: 'us-east-1' });
+    const text = printed.join('\n');
+    expect(result).toMatchObject({ outcome: 'skipped' });
+    expect(text).toContain('cdkd state orphan');
+    namesNoHarmfulCommand(text);
   });
 });

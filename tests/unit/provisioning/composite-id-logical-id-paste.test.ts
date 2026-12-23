@@ -58,7 +58,7 @@ function messagesFor(logicalId: string): Array<{ site: string; message: string }
     { site: 'decode head', message: compositeIdFormatMessage(FORMAT, logicalId, 'bad') },
     {
       site: 'decode skipping',
-      message: compositeIdFormatMessage(FORMAT, logicalId, 'bad', { skipping: true }),
+      message: compositeIdFormatMessage(FORMAT, logicalId, 'bad', { skipping: true, context: undefined }),
     },
   ];
 }

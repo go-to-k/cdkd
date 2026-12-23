@@ -995,6 +995,7 @@ describe('replayRollback', () => {
       expectedRegion: 'us-east-1',
       stackHoldersStillAttached: true, // go-to-k/cdkd#6770: the run's own copy
       deletionPolicy: 'Delete',
+      supersededCopy: true,
       recordedAttributes: {},
       maskSecrets: expect.any(Function),
     });

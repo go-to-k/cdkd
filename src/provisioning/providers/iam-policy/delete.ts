@@ -21,7 +21,11 @@ import {
   isRedactedRecordedValue,
   redactedDeleteAddressSkip,
 } from '../../redacted-delete-address.js';
-import { orphanRecordRemedy, stateOrphanRecordRemedy } from '../../state-orphan-remedy.js';
+import {
+  orphanRecordRemedy,
+  recordNamesAnother,
+  stateOrphanRecordRemedy,
+} from '../../state-orphan-remedy.js';
 import { RecordedIdentityError } from '../../recorded-identity.js';
 import {
   InlinePolicyPrincipalMismatchError,
@@ -401,7 +405,7 @@ export async function deleteImpl(
 
     if (secretPrincipalLacksGrant) {
       this.logger.warn(
-        safeMsg`IAM policy ${logicalId}: a principal the secret's CURRENT value names does not hold this inline policy. The value may have rotated since the policy was attached, so a principal only the OLD value named may still hold it; or an earlier cdkd run already removed it there, or that principal was deleted first. The record is KEPT rather than read as deleted: delete the inline policy from any old principal by hand (the principals the current value names are done), then drop this record with ${orphanRecordRemedy(context, logicalId)}.`
+        safeMsg`IAM policy ${logicalId}: a principal the secret's CURRENT value names does not hold this inline policy. The value may have rotated since the policy was attached, so a principal only the OLD value named may still hold it; or an earlier cdkd run already removed it there, or that principal was deleted first. ${recordNamesAnother(context) ? 'Delete' : 'The record is KEPT rather than read as deleted: delete'} the inline policy from any old principal by hand (the principals the current value names are done), then drop this record with ${orphanRecordRemedy(context, logicalId)}.`
       );
       return { outcome: 'skipped', reason: POLICY_SECRET_PRINCIPAL_LACKS_GRANT_SKIP_REASON };
     }

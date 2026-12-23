@@ -1,11 +1,12 @@
 import { isMarkedNameTaken } from '../provisioning/name-taken.js';
 import { RecordedIdentityMismatchError } from '../provisioning/recorded-identity.js';
-import { wholeStackOrphanCommand } from '../provisioning/state-orphan-remedy.js';
+import { ONLY_ENTRY_LEFT, wholeStackOrphanCommand } from '../provisioning/state-orphan-remedy.js';
 
 /**
  * Types AWS offers no rename or restore-under-the-same-name for, so another resource under the
  * name proves the recorded one gone. A wrong entry leaves a live resource untracked: list a type
- * only after checking its API.
+ * only after checking its API. Not listed on purpose: a DB snapshot (an engine upgrade edits it in
+ * place) and a schedule (its name is unique only within a group the record may not hold).
  */
 const NAME_NEVER_MOVES_TYPES: ReadonlySet<string> = new Set([
   'AWS::Athena::WorkGroup',
@@ -21,11 +22,9 @@ const NAME_NEVER_MOVES_TYPES: ReadonlySet<string> = new Set([
   'AWS::Location::Tracker',
   'AWS::Pipes::Pipe',
   'AWS::RDS::ClusterSnapshot',
-  'AWS::RDS::DBSnapshot',
   'AWS::Redshift::Snapshot',
   'AWS::S3Vectors::Index',
   'AWS::S3Vectors::VectorBucket',
-  'AWS::Scheduler::Schedule',
   'AWS::StepFunctions::StateMachine',
 ]);
 
@@ -50,23 +49,24 @@ export function untrackedOldCopyNote(resourceType: string): string {
 /** For a copy with no entry in state: never advise deleting what holds the name. */
 export function unrecordedOldCopyRemedy(error: unknown, otherwise: string): string {
   return isMarkedNameTaken(error)
-    ? 'cdkd no longer tracks the old copy in state. Do not delete the resource holding that name unless it is yours; the old copy may still exist under another name'
+    ? 'cdkd no longer tracks the old copy in state. cdkd cannot tell whether it still exists. Leave the resource holding that name alone unless it is yours'
     : otherwise;
 }
 
 /** No closing period. */
 export function takenNameKeptRemedy(): string {
   return (
-    'cdkd keeps the old copy in state, since it may still exist under another name: each `cdkd deploy` of this stack tries again and is refused ' +
-    'while another resource holds that name, and `cdkd destroy` deletes the rest of the stack and ' +
-    `keeps this entry. After that destroy, and only then, drop the entry with ${wholeStackOrphanCommand()}`
+    'cdkd cannot tell whether the old copy still exists, so it keeps it in state: each `cdkd deploy` ' +
+    'of this stack tries again, and can be refused while another resource holds that name; `cdkd ' +
+    'destroy` deletes the rest of the stack and keeps this entry. To end it, run ' +
+    `${wholeStackOrphanCommand()}, and only once ${ONLY_ENTRY_LEFT}`
   );
 }
 
 export function takenNameDestroyRemedy(): string {
   return (
-    'State preserved: it stays recorded, and a re-run of the destroy is refused again while ' +
-    'another resource holds that name. Once the destroy has deleted everything else in this ' +
-    `stack, and only then, drop the entry with ${wholeStackOrphanCommand()}.`
+    'State preserved: cdkd cannot tell whether the old copy still exists, so it stays recorded, and ' +
+    'a re-run of the destroy can be refused again while another resource holds that name. To end it, ' +
+    `run ${wholeStackOrphanCommand()}, and only once ${ONLY_ENTRY_LEFT}.`
   );
 }

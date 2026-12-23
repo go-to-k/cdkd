@@ -44,7 +44,8 @@ export async function deleteImpl(
       TargetGroupName: props['TargetGroupName'],
       DBClusterIdentifiers: props['DBClusterIdentifiers'],
       DBInstanceIdentifiers: props['DBInstanceIdentifiers'],
-    })
+    }),
+    context
   );
   if (redactedSkip) return redactedSkip;
   // Don't cast: the SDK sends `{}` as `[object Object]`, whose NotFound reads as "already gone".

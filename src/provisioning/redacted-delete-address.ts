@@ -34,7 +34,7 @@ export function redactedDeleteAddressSkip(
   logicalId: string,
   what: string,
   redactedFields: readonly string[],
-  context?: DeleteContext
+  context: DeleteContext | undefined
 ): ResourceDeleteResult | undefined {
   if (redactedFields.length === 0) return undefined;
   logger.warn(

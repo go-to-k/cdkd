@@ -170,9 +170,9 @@ TakenEntries == Saved \cap other
 Deploy ==
   /\ phase = "undone"
   /\ foreignDeleted' = (OnTaken = "delete" /\ TakenEntries # {})
-  /\ renamedDropped' = (OnTaken = "drop" /\ TakenEntries \cap renamed # {})
   /\ live' = live \ Saved
   /\ base' = IF OnTaken = "keep" THEN TakenEntries ELSE {}
+  /\ renamedDropped' = ((TakenEntries \cap renamed) \ base' # {})
   /\ phase' = "deployed"
   /\ UNCHANGED <<k, olds, rec, other, renamed>>
 

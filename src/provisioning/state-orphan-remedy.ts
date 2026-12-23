@@ -1,6 +1,11 @@
 import { commandHole, pasteableCommand, proseQuoted } from '../utils/pasteable-command.js';
 import type { DeleteContext } from './region-check.js';
 
+/** Whole-stack `state orphan` drops every record, so each text naming it carries this. */
+export const ONLY_ENTRY_LEFT =
+  `'cdkd destroy' has deleted everything else, so that 'cdkd state show' lists no other resource ` +
+  `of the stack (a nested stack goes by its own 'Parent~Child' name)`;
+
 const STACK_TARGET = [{ hole: 'stack' }, { flag: '--stack-region', hole: 'region' }] as const;
 
 export function wholeStackOrphanCommand(): string {
@@ -20,8 +25,8 @@ export function stateOrphanRecordRemedy(
   // `--resource` would drop the live resource's record, so only the whole stack can be named.
   if (recordNamesAnother(context)) {
     return (
-      `${wholeStackOrphanCommand()}, and only once 'cdkd destroy' has deleted everything else in ` +
-      `the stack, because it drops every record the stack has in that region`
+      `${wholeStackOrphanCommand()}, and only if cdkd says it keeps this old copy in state and ` +
+      `${ONLY_ENTRY_LEFT}`
     );
   }
   const resource = {
