@@ -27,14 +27,14 @@ import {
 const ACCOUNT = '000000000000';
 const OWN = [`arn:aws:svc:us-east-1:${ACCOUNT}:thing/self`];
 
-/** Drift paths found against a template baseline and against a snapshot. */
+/** Drift paths against a template baseline and a snapshot, which must reach the same verdict. */
 function drift(
   resourceType: string,
   state: Record<string, unknown>,
   aws: Record<string, unknown>,
   ownArns: readonly string[] = OWN
 ): string[] {
-  return [false, true].flatMap((unionWalkObjects) =>
+  const [template = [], snapshot = []] = [false, true].map((unionWalkObjects) =>
     calculateResourceDrift(state, aws, {
       resourceType,
       unionWalkObjects,
@@ -42,6 +42,10 @@ function drift(
       ownArns,
     }).map((d) => d.path)
   );
+  expect(template.length > 0, 'the template baseline agrees with the snapshot').toBe(
+    snapshot.length > 0
+  );
+  return [...template, ...snapshot];
 }
 
 /** `value` at `path`, `*` being the one element of a list; `beside` joins the last container. */
@@ -542,6 +546,21 @@ describe('a value AWS filled in that a baseline can also hold', () => {
     expect(compare(blocked('SSE-C'), encryption({}))).not.toEqual([]);
     expect(compare(blocked('SSE-C'), blocked('NONE'))).not.toEqual([]);
     expect(compare(encryption({}), blocked('NONE'))).not.toEqual([]);
+  });
+
+  it.each([
+    ['another algorithm', { ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } }],
+    ['a bucket key turned on', { BucketKeyEnabled: true }],
+  ])('keeps the block in what --accept records beside %s', (_what, change) => {
+    const live = encryption({ BlockedEncryptionTypes: { EncryptionType: ['SSE-C'] }, ...change });
+    for (const unionWalkObjects of [false, true]) {
+      const [drifted] = calculateResourceDrift(encryption({}), live, {
+        resourceType: 'AWS::S3::Bucket',
+        unionWalkObjects,
+        declaredProperties: encryption({}),
+      });
+      expect(JSON.stringify(drifted?.awsValue)).toContain('SSE-C');
+    }
   });
 
   it('reports a multi-Region key alias naming another Region', () => {

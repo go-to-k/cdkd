@@ -119,10 +119,23 @@ export function alignAwsSpellings(
   for (const path of EMPTY_OMITTED_PATHS[resourceType] ?? []) {
     out = withOmittedEmpty(baseline, out, path) as Record<string, unknown>;
   }
+  return resourceType === USER_POOL ? alignUserPoolSchema(baseline, out) : out;
+}
+
+/**
+ * Drops a filled-in member only from an element that is otherwise the baseline's own: beside a real
+ * change it stays, so `--accept` records it. Run it after both sides lost their other defaults.
+ */
+export function withoutFilledOnRead(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Record<string, unknown> {
+  let out = aws;
   for (const { path, value } of FILLED_ON_READ[resourceType] ?? []) {
     out = withoutFilled(baseline, out, path, value) as Record<string, unknown>;
   }
-  return resourceType === USER_POOL ? alignUserPoolSchema(baseline, out) : out;
+  return out;
 }
 
 interface ArnParts {
@@ -260,7 +273,7 @@ function withoutFilled(
     return aws;
   }
   const { [segment]: _filled, ...others } = aws;
-  return others;
+  return coversDeclared(baseline, others) && coversDeclared(others, baseline) ? others : aws;
 }
 
 /** Also an object holding only empty containers: a read drops that whole. */

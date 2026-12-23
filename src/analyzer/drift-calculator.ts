@@ -16,7 +16,7 @@ import {
   type ScalarNode,
 } from './drift-scalar-text.js';
 import type { ScalarTypeTree } from '../provisioning/schema-scalar-coerce.js';
-import { alignAwsSpellings } from './drift-aws-spellings.js';
+import { alignAwsSpellings, withoutFilledOnRead } from './drift-aws-spellings.js';
 import { alignRespelledDocuments } from './drift-respelled-documents.js';
 import { canonicalPolicyDocument, isPolicyDocument } from './drift-unordered-policy-normalize.js';
 import {
@@ -86,10 +86,10 @@ export function calculateResourceDrift(
       options.resourceType,
       options.declaredProperties
     );
-    awsProperties = stripArrayElementMembers(
-      awsProperties,
+    awsProperties = withoutFilledOnRead(
       options.resourceType,
-      options.declaredProperties
+      stateProperties,
+      stripArrayElementMembers(awsProperties, options.resourceType, options.declaredProperties)
     );
   }
   stateProperties = canonicalizeUnorderedArraysAtPaths(
