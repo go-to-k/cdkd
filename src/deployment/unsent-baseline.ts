@@ -167,7 +167,9 @@ export async function keepUnsent(args: UnsentArgs): Promise<ExpectedBaseline> {
   const { resourceType } = args.record;
   const declared = args.record.properties ?? {};
   const earlier = withMembersRevertKeeps(resourceType, args.unsent, read);
-  const mirrored = args.provider.getMirroredMembers?.(resourceType, declared, earlier) ?? [];
+  const mirrored =
+    (await args.provider.getMirroredMembers?.(resourceType, declared, args.sentFrom ?? [], read)) ??
+    [];
   const unsent = withMirroredMembers(
     earlier,
     read,

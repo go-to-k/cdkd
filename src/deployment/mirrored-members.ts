@@ -22,7 +22,7 @@ function child(value: unknown, step: Step): unknown {
   return found.length === 1 ? found[0] : undefined;
 }
 
-/** `value` with AWS's member at `path`. An entry only that member made comes and goes with it. */
+/** `value` with AWS's member at `path`. An entry only that member made goes with it. */
 function withMember(value: unknown, live: unknown, path: readonly Step[]): unknown {
   const [step, ...rest] = path;
   if (step === undefined) return live;
@@ -36,10 +36,18 @@ function withMember(value: unknown, live: unknown, path: readonly Step[]): unkno
   }
   if (value !== undefined && !Array.isArray(value)) return value;
   const list = (value ?? []) as unknown[];
-  const at = list.findIndex((entry) => isBag(entry) && entry[step.by] === step.is);
-  if (at < 0)
-    return next === undefined ? value : [...list, { [step.by]: step.is, ...(next as Bag) }];
-  const emptied = now === undefined && isBag(next) && Object.keys(next).length === 1;
+  const named = list.filter((entry) => isBag(entry) && entry[step.by] === step.is);
+  if (named.length > 1) return value;
+  const at = list.indexOf(named[0]);
+  if (named.length === 0)
+    return next === undefined || step.leftOutEmpty !== true
+      ? value
+      : [...list, { [step.by]: step.is, ...(next as Bag) }];
+  const emptied =
+    step.leftOutEmpty === true &&
+    now === undefined &&
+    isBag(next) &&
+    Object.keys(next).length === 1;
   const out = emptied ? list.toSpliced(at, 1) : list.toSpliced(at, 1, next);
   return out.length === 0 && live === undefined ? undefined : out;
 }

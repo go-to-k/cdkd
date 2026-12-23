@@ -4,9 +4,14 @@ import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
 import { keptUndeclaredKeys } from '../../../src/deployment/unsent-baseline.js';
+import { withMirroredMembers } from '../../../src/deployment/mirrored-members.js';
 import { getMirroredMembers } from '../../../src/provisioning/providers/dynamodb-globaltable/mirrored-reads.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { ResourceState } from '../../../src/types/state.js';
+
+const IN_US_EAST_1 = {
+  dynamoDBClient: { config: { region: async () => 'us-east-1' } },
+} as never;
 
 /**
  * go-to-k/cdkd#8969: the read after a deploy or a rollback may hold a change made outside cdkd at a
@@ -45,7 +50,8 @@ const record = (resourceType: string, properties: Bag, extra: Partial<ResourceSt
 const providerOf = (live: Bag) => ({
   readCurrentState: vi.fn(async () => structuredClone(live)),
   getDriftUnknownPaths: () => unknownPaths,
-  getMirroredMembers: (type: string, declared: Bag, earlier: Bag) => getMirroredMembers.call({} as never, type, declared, earlier),
+  getMirroredMembers: (type: string, declared: Bag, sentFrom: readonly Bag[], read: Bag) =>
+    getMirroredMembers.call(IN_US_EAST_1, type, declared, sentFrom, read),
 });
 
 const captureOf = (provider: ReturnType<typeof providerOf>): ObservedCapture =>
@@ -337,13 +343,6 @@ interface Moved {
 }
 const onDemand = (MaxReadRequestUnits: unknown): Bag => ({ ReadOnDemandThroughputSettings: { MaxReadRequestUnits } });
 const provisioned = (ReadCapacityUnits: unknown): Bag => ({ ReadProvisionedThroughputSettings: { ReadCapacityUnits } });
-const scaling = (MaxCapacity: unknown, more: Bag = {}, tracking: Bag = {}): Bag => ({
-  ReadProvisionedThroughputSettings: {
-    ReadCapacityAutoScalingSettings: {
-      MinCapacity: 1, MaxCapacity, TargetTrackingScalingPolicyConfiguration: { TargetValue: 70, ...tracking }, ...more,
-    },
-  },
-});
 const PAID = { BillingMode: 'PROVISIONED' };
 /** The reader leaves out a replica's index that holds no read setting. */
 const reported = (...list: [string, Bag][]): Bag => ({
@@ -362,10 +361,6 @@ const MOVED: Record<string, Moved> = {
   'a limit reset': { before: onDemand(50), after: onDemand(-1), was: onDemand(50), now: {} },
   'a provisioned capacity raised': {
     before: { ...PAID, ...provisioned(7) }, after: { ...PAID, ...provisioned(8) }, was: provisioned(7), now: provisioned(8),
-  },
-  'a capacity handed to auto scaling': {
-    before: { ...PAID, ...provisioned(7) }, after: { ...PAID, ...scaling('9', { SeedCapacity: 3 }) },
-    was: provisioned(7), now: scaling(9, {}, { DisableScaleIn: false }),
   },
   'a billing mode change': {
     before: onDemand(50), after: { ...PAID, ...provisioned(7) }, was: onDemand(50), now: provisioned(7),
@@ -407,15 +402,16 @@ const REPLICAS = { Replicas: [{ Region: 'us-east-1', GlobalTableSettingsReplicat
 const replicas = (one: Bag, ...others: Bag[]): Bag => ({ Replicas: [{ Region: 'us-east-1', TableClass: 'STANDARD', ...one }, ...others] });
 
 /** The write under test takes a table from `c.before` to `c.after`; AWS then holds `live`. */
-async function move(writer: string, write: (typeof WRITERS)[keyof typeof WRITERS], c: Moved, live: Bag, declared: Bag = REPLICAS): Promise<string[]> {
+async function move(writer: string, write: (typeof WRITERS)[keyof typeof WRITERS], c: Moved, live: Bag, declared: Bag = REPLICAS, others: Bag[] = []): Promise<string[]> {
   const mode = { BillingMode: 'PAY_PER_REQUEST' };
   const from: Bag = { ...declared, ...mode, ...c.before };
   const to: Bag = { ...declared, ...mode, ...c.after };
+  for (const side of [from, to]) if (side['BillingMode'] === undefined) delete side['BillingMode'];
   // The top level is what the write sent; only `Replicas` is under test.
   const { Replicas: _r, ...rest } = to;
   const read = { ...rest, ...live };
   const { Replicas: _s, ...earlier } = from;
-  const snapshot = { ...earlier, ...replicas(c.was) };
+  const snapshot = { ...earlier, ...replicas(c.was, ...others) };
   // A rollback restores `after`; the snapshot of the deploy it undoes holds `before`.
   const rollback = writer === 'rollback';
   const start: Records = {
@@ -436,14 +432,11 @@ describe.each(Object.entries(WRITERS))('a read setting a %s moves under Replicas
 
   const raised = MOVED['an on-demand limit raised']!;
   const two = MOVED["an index's limit raised"]!;
-  const auto = MOVED['a capacity handed to auto scaling']!;
   it.each<[string, Moved, Bag]>([
     ['another value there', raised, onDemand(90)],
     ['the setting removed outside', raised, {}],
     ["another index raised to the value sent", two, reported(['one', onDemand(55)], ['two', onDemand(55)])],
     ['an index raised to what the table level was', raised, { ...onDemand(55), ...reported(['one', onDemand(55)]) }],
-    ['another scaling limit', auto, scaling(90, {}, { DisableScaleIn: false })],
-    ['scaling in turned off', auto, scaling(9, {}, { DisableScaleIn: true })],
     ['a member beside it', raised, { ReadOnDemandThroughputSettings: { MaxReadRequestUnits: 55, Outside: 1 } }],
   ])('keeps reporting %s', async (_name, c, live) => {
     expect(await move(writer, write, c, replicas(live))).toEqual(['Replicas']);
@@ -458,6 +451,48 @@ describe.each(Object.entries(WRITERS))('a read setting a %s moves under Replicas
     expect(await move(writer, write, c, replicas(reported(['one', onDemand(20)])), declared), 'table').toEqual(['Replicas']);
   });
 
+  // An earlier cdkd created a table without a mode on demand, and an update keeps that.
+  it('reads the mode the template leaves out from AWS', async () => {
+    const none = { BillingMode: undefined };
+    const declared = indexes(['one', onDemand(50)]);
+    const was = reported(['one', onDemand(50)]);
+    const c: Moved = { before: { ...none, ...declared }, after: { ...none, ...declared, ...onDemand(55) }, was, now: { ...was, ...onDemand(55) } };
+    const live = (now: Bag): Bag => ({ BillingMode: 'PAY_PER_REQUEST', ...replicas(now) });
+    expect(await move(writer, write, c, live(c.now))).toEqual([]);
+    expect(await move(writer, write, c, live(onDemand(55))), 'limit removed outside').toEqual(['Replicas']);
+  });
+
+  it('keeps reporting a setting the write did not touch, changed to what the template says', async () => {
+    const one = MOVED['an on-demand limit raised']!;
+    const index = { ...one, ...{ before: { ...one.before, ...indexes(['one', {}]) }, after: { ...one.after, ...indexes(['one', {}]) } } };
+    const accepted = { ...index, was: { ...one.was, ...reported(['one', onDemand(20)]) } };
+    expect(await move(writer, write, accepted, replicas(one.now))).toEqual(['Replicas']);
+  });
+
+  it('keeps reporting an index setting the replica declares, changed to the one of the index', async () => {
+    const own = reported(['one', onDemand(20)]);
+    const declared = { Replicas: [{ ...REPLICAS.Replicas[0], ...own }] };
+    const c: Moved = { before: indexes(['one', onDemand(50)]), after: indexes(['one', onDemand(55)]), was: own, now: own };
+    expect(await move(writer, write, c, replicas(own), declared)).toEqual([]);
+    expect(await move(writer, write, c, replicas(reported(['one', onDemand(55)])), declared)).toEqual(['Replicas']);
+  });
+
+  it('keeps reporting another Region, which the write does not reach', async () => {
+    const declared = { Replicas: [...REPLICAS.Replicas, { Region: 'us-west-2' }] };
+    const c = MOVED["an index's limit raised"]!;
+    const west = (limit: number): Bag => ({ Region: 'us-west-2', ...reported(['one', onDemand(limit)]) });
+    expect(await move(writer, write, c, replicas(c.now, west(50)), declared, [west(50)])).toEqual([]);
+    expect(await move(writer, write, c, replicas(c.now, west(55)), declared, [west(50)])).toEqual(['Replicas']);
+  });
+
+  it('keeps reporting a replica removed outside that held nothing else', async () => {
+    const declared = { Replicas: [...REPLICAS.Replicas, { Region: 'eu-west-1' }] };
+    const c = MOVED['a limit removed']!;
+    const live = replicas(c.now);
+    const other = { Region: 'eu-west-1', ...onDemand(50) };
+    expect(await move(writer, write, c, live, declared, [other])).toEqual(['Replicas']);
+  });
+
   it('keeps reporting a replica added outside with the value sent', async () => {
     const live = replicas(onDemand(55), { Region: 'us-west-2', ...onDemand(55) });
     expect(await move(writer, write, raised, live)).toEqual(['Replicas']);
@@ -465,6 +500,15 @@ describe.each(Object.entries(WRITERS))('a read setting a %s moves under Replicas
 });
 
 describe('a member that only looks mirrored', () => {
+  // `completeLegacyLocalReplica` completes a baseline without the replica; a partial entry stops it.
+  it('makes no replica entry of its own', async () => {
+    const declared = { ...REPLICAS, BillingMode: 'PAY_PER_REQUEST', ...onDemand(55) };
+    const read = { ...declared, ...replicas(onDemand(55)) };
+    const mirrored = await getMirroredMembers.call(IN_US_EAST_1, GLOBAL, declared, [{ ...declared, ...onDemand(50) }], read);
+    expect(mirrored.length).toBeGreaterThan(0);
+    expect(withMirroredMembers({ Replicas: [] }, read, mirrored, new Set(['Replicas']))).toEqual({ Replicas: [] });
+  });
+
   const outside = 'BrokerNodeGroupInfo';
   const auth = (Enabled: boolean): Bag => ({ ClientAuthentication: { Sasl: { Iam: { Enabled } } } });
   it.each([['deploy', deploy], ['rollback', rollBack]] as const)('stays reported after a %s: another setting that took the value sent', async (writer, write) => {

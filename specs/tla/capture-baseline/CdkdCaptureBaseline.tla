@@ -74,8 +74,9 @@
                the read at a key it did not send too (`mirrored`).  At the members
                the provider names, the baseline takes AWS's value where that is
                what the template makes it (MovesFollowed), else drift reports
-               cdkd's own write.  An outside change there differs from the template,
-               so it stays `oob`; which members mirror is outside the model
+               cdkd's own write.  An outside change to another value stays `oob`;
+               one to the template's own value is accepted, as at any declared key.
+               Which members mirror is outside the model
      Import    import/observed-capture.ts#captureObservedForImportedResources a migrated row's deployed
                properties (and a plain row's kept keys, a kept record's
                earlier baseline) against the import's read
@@ -117,8 +118,8 @@ EXTENDS Naturals
 \* deploy's journal holds (#8986; FALSE is main before it).
 \* VersionsKept: it keeps the one only an earlier version of the state holds
 \* (#9001; FALSE is main before it).
-\* MovesFollowed: a key not sent follows AWS where the write moved the same member
-\* under another key (#9060; FALSE is main before it).
+\* MovesFollowed: a key not sent follows AWS at a member that mirrors another key's,
+\* where AWS holds what the template makes it (#9060; FALSE is main before it).
 CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail, SeedExpected, Rewriters,
   RevertKeepsUntouched, UndeclaredKept, JournaledKept, VersionsKept, MovesFollowed
 

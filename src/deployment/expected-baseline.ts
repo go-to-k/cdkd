@@ -53,6 +53,8 @@ export interface ExpectedBaselineArgs {
   proof?: Record<string, unknown>;
   /** The earlier baseline, for `keys` nothing was sent at (`unsent-baseline.ts`). */
   unsent?: Record<string, unknown> | undefined;
+  /** The properties the write started from, one bag per write (`mirrored-members.ts`). */
+  sentFrom?: readonly Record<string, unknown>[] | undefined;
   /** Of those, the ones to compare with the template only. */
   byTemplate?: ((key: string) => boolean) | undefined;
   /** Asked last, about what is really stored: a seeded key no longer holds what AWS added. */

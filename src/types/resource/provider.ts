@@ -18,8 +18,14 @@ export type { DeleteContext } from '../../provisioning/region-check.js';
 import type { DeleteContext } from '../../provisioning/region-check.js';
 
 export interface MirroredMember {
-  /** From the property's name on; a list entry by the member that names it. */
-  readonly path: readonly (string | { readonly by: string; readonly is: string })[];
+  /**
+   * From the property's name on; a list entry by the member that names it. `leftOutEmpty`: the read
+   * leaves out an entry that would hold only its name, so the member may add or remove the entry.
+   */
+  readonly path: readonly (
+    | string
+    | { readonly by: string; readonly is: string; readonly leftOutEmpty?: true }
+  )[];
   /** Whether what AWS holds there (`undefined` when absent) is what the template makes it. */
   readonly holdsDeclared: (live: unknown) => boolean;
 }
@@ -229,14 +235,15 @@ export interface ResourceProvider {
   parentSlotMoved?(physicalId: string, logicalId: string, resourceType: string): Promise<boolean>;
 
   /**
-   * The members AWS reads back for a value the template declares under another property, for
-   * `properties` and the names an earlier `baseline` holds.
+   * The members AWS reads back for a value the template declares under another property, where that
+   * value differs between `properties` and one of `sentFrom`, what each write started from.
    */
   getMirroredMembers?(
     resourceType: string,
     properties: Record<string, unknown>,
-    baseline: Record<string, unknown>
-  ): MirroredMember[];
+    sentFrom: readonly Record<string, unknown>[],
+    read: Record<string, unknown>
+  ): Promise<MirroredMember[]>;
 
   /** properties may be absent or {}: fall back to the type-level answer. */
   getDriftUnknownPaths?(
