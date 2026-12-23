@@ -4,7 +4,10 @@
  * orphan-adoption planner on a stack with an instance id.
  */
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { replacementGeneratedNameMoves } from '../../../src/deployment/replacement-name-holder.js';
+import {
+  replacementGeneratedNameMoves,
+  replacementNameKeyMoves,
+} from '../../../src/deployment/replacement-name-holder.js';
 import { planOrphanAdoption } from '../../../src/deployment/orphan-adoption.js';
 import {
   generatedReplacementHolderAdvice,
@@ -203,6 +206,20 @@ describe('replacementGeneratedNameMoves for a name inside a block (#9017)', () =
       expect(at(`1|archive|${next}`)?.desiredName, type).toBe(next);
       expect(at(type === 'AWS::Glue::Table' ? `1|db|${next}` : `1|${next}`), type).toBeUndefined();
     }
+  });
+
+  it('a declared rename to the end of the old id moves, not to the whole of it', () => {
+    const type = 'AWS::Glue::Connection';
+    const ask = (physicalId: string) =>
+      replacementNameKeyMoves({
+        resourceType: type,
+        desiredProperties: { CatalogId: '1', ConnectionInput: { Name: 'orders' } },
+        recorded: { CatalogId: '1', ConnectionInput: { Name: 'archive|orders' } },
+        observed: undefined,
+        physicalId,
+      });
+    expect(ask('archive|orders')?.desiredName).toBe('orders');
+    expect(ask('1|orders')).toBeUndefined();
   });
 
   it('on a stack without an instance id, only a resource imported under another name moves', () => {
