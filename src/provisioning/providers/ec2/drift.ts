@@ -11,6 +11,7 @@ import {
   VPC_ENCRYPTION_CONTROL_EXCLUSIONS,
   isEc2NotFoundCode,
 } from './common.js';
+import { maxRulesInProgress } from './sg-max-rules.js';
 import { narrowRouteDestinations } from './network-support.js';
 import { alignCidrSpellings } from './cidr-spelling.js';
 import { withoutLegacyIpv6DefaultEgress } from './security-group-default-egress.js';
@@ -72,9 +73,7 @@ export async function unsettledInTransition(
         new DescribeSecurityGroupsCommand({ GroupIds: [physicalId] })
       );
       const group = response.SecurityGroups?.[0];
-      return !group || group.MaxRulesUpdate?.Status === 'modify-in-progress'
-        ? new Set(['MaxRules'])
-        : new Set();
+      return !group || maxRulesInProgress(group) ? new Set(['MaxRules']) : new Set();
     } catch (error) {
       rethrowIfThrottled(error);
       return new Set(['MaxRules']);

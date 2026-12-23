@@ -31,6 +31,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 PUBLISHED=""
 KEY_ID=""
+DEPLOYED=""
 unset CDKD_TEST_PHASE
 
 [ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
@@ -67,7 +68,10 @@ cleanup() {
   set +eu
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws redshift-serverless delete-namespace --namespace-name "${NAMESPACE}" --region "${REGION}" >/dev/null 2>&1 || true
-  [ -n "${PUBLISHED}" ] && sweep_published
+  if [ -n "${PUBLISHED}" ]; then sweep_published
+  elif [ -n "${DEPLOYED}" ]; then
+    echo "WARN: a run that failed early may leave S3 Tables of its namespace in aws-redshift, and its KMS key" >&2
+  fi
   aws s3 rm "s3://${STATE_BUCKET:-}/${STATE_KEY}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET:-}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   set -eu
@@ -95,24 +99,37 @@ expect_live() { # usage: expect_live <phase> <system tables, sorted, or "none"> 
   [ "${tables}" = "$2" ] || { echo "FAIL: $1: publishes '${tables}', expected '$2'" >&2; return 1; }
   [ "${logs}" = "$3" ] || { echo "FAIL: $1: exports '${logs}', expected '$3'" >&2; return 1; }
 }
+expect_encrypted() { # usage: expect_encrypted <phase> <table>... -- each under the stack's key
+  local phase="$1" bucket key table
+  shift
+  bucket="$(aws s3tables list-table-buckets --region "${REGION}" \
+    --query "tableBuckets[?name=='aws-redshift'].arn" --output text)" || return 1
+  for table in "$@"; do
+    key="$(aws s3tables get-table-encryption --region "${REGION}" --table-bucket-arn "${bucket}" \
+      --namespace "${PUBLISHED}" --name "${table}" --query encryptionConfiguration.kmsKeyArn --output text)" || return 1
+    [ "${key##*/}" = "${KEY_ID}" ] || { echo "FAIL: ${phase}: ${table} is encrypted with '${key}'" >&2; return 1; }
+  done
+}
 expect_no_drift() { # usage: expect_no_drift <phase> <stack phase>
   CDKD_TEST_PHASE="$2" node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || {
     echo "FAIL: $1: cdkd drift reports drift" >&2; return 1; }
 }
 
 echo "==> Phase 1: create a namespace that publishes a system table"
+DEPLOYED=1
 deploy on
-PUBLISHED="$(live '.SystemTableIntegration.S3TableNamespace // ""')"
+FOUND="$(live '.SystemTableIntegration.S3TableNamespace // ""')"
 EXPECTED="$(aws redshift-serverless get-namespace --namespace-name "${NAMESPACE}" --region "${REGION}" \
   --query namespace.namespaceId --output text | tr '-' '_')_sys"
-if ! own_namespace "${PUBLISHED}" || [ "${PUBLISHED}" != "${EXPECTED}" ]; then
-  echo "FAIL: phase 1: published namespace '${PUBLISHED}', expected '${EXPECTED}'" >&2
-  PUBLISHED=""; exit 1
+if ! own_namespace "${FOUND}" || [ "${FOUND}" != "${EXPECTED}" ]; then
+  echo "FAIL: phase 1: published namespace '${FOUND}', expected '${EXPECTED}'" >&2; exit 1
 fi
+PUBLISHED="${FOUND}"
 KEY_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | \
   jq -r '.resources[] | select(.resourceType == "AWS::KMS::Key") | .physicalId')"
 [ -n "${KEY_ID}" ] || { echo "FAIL: phase 1: no key in the state" >&2; exit 1; }
 expect_live "phase 1" "sys_query_history" "userlog"
+expect_encrypted "phase 1" sys_query_history
 expect_no_drift "phase 1" on
 
 echo "==> Phase 2: another property changes while the integration stays"
@@ -122,6 +139,7 @@ expect_live "phase 2" "sys_query_history" "connectionlog userlog"
 echo "==> Phase 3: the published tables change"
 deploy tables
 expect_live "phase 3" "sys_query_detail sys_query_history" "connectionlog userlog"
+expect_encrypted "phase 3" sys_query_history sys_query_detail
 
 echo "==> Phase 4: the integration is removed beside another change"
 deploy off
@@ -145,6 +163,7 @@ KEY_STATE="$(aws kms describe-key --key-id "${KEY_ID}" --region "${REGION}" --qu
 sweep_published
 expect_swept
 PUBLISHED=""
+DEPLOYED=""
 
 echo ""
 echo "[verify] PASS — a Redshift Serverless namespace publishes its system tables and stops when the property is removed"

@@ -91,7 +91,7 @@ import { serviceStepOf } from './service-steps.js';
 import { applyRefusedUpdate, explainRefusedUpdate } from './service-tag-types.js';
 import { applyOmicsWorkflowUpdate, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
 import { applyRemovalAfterUpdate } from './after-update-steps.js';
-import { dropUnchangedSystemTableKey } from './redshift-system-tables.js';
+import { settleSystemTableKey } from './redshift-system-tables.js';
 import { confirmNatClear } from './nat-clear.js';
 import { classicElbPoliciesHeld, confirmedUpdate } from './late-apply-settle.js';
 import { CLASSIC_ELB_RESOURCE_TYPE } from './elb-classic-policy-detach.js';
@@ -263,7 +263,14 @@ export async function applyUpdateInIdLogScope(
     );
 
     const moveTarget = identifierMover(target, cleanPreviousProperties, cleanProperties, idLog);
-    dropUnchangedSystemTableKey(target, cleanProperties, cleanPreviousProperties, context);
+    await settleSystemTableKey(
+      target,
+      cleanProperties,
+      cleanPreviousProperties,
+      context,
+      () => this.cloudControlClient.config.region(),
+      (message) => idLog.warn(message)
+    );
     const live = updateLiveModelOf(this, target, idLog);
     if (resourceType === 'AWS::Cognito::UserPool') {
       await restoreCognitoVerification(

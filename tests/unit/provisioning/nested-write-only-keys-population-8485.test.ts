@@ -230,7 +230,7 @@ const LEDGER: ReadonlyMap<string, Entry> = new Map<string, Entry>([
   ['AWS::MSK::Cluster BrokerNodeGroupInfo', ['resend-idempotent', 'one-shot', 'Tags-only A/B on a Standard to Express migrated cluster (TopicReassignment declared): TagResource only either way (CloudTrail), both succeeded; the handler sends TopicReassignment only with an InstanceType change']],
   ['AWS::ObservabilityAdmin::OrganizationTelemetryRule Rule', ['unmeasurable', 'config', 'needs an AWS Organizations management account']],
   ['AWS::ObservabilityAdmin::TelemetryRule Rule', ['unmeasurable', 'config', 'needs telemetry config enabled for the account (an account-level change)']],
-  ['AWS::RedshiftServerless::Namespace SystemTableIntegration', ['type-rule', 'config', "redshift-system-tables.ts drops an unchanged KmsKeyId: Tags-only A/B, a re-send of the same key is refused ('KmsKeyId can't be changed after the S3 tables exist'), a patch without it succeeds"]],
+  ['AWS::RedshiftServerless::Namespace SystemTableIntegration', ['type-rule', 'config', "redshift-system-tables.ts: Tags-only A/B, a re-send of the same KmsKeyId is refused ('can't be changed after the S3 tables exist'), a patch without it succeeds; an added table then gets SSE-S3, so Redshift creates it with the key first"]],
   ['AWS::RoboMaker::RobotApplication RobotSoftwareSuite', ['unmeasurable', 'config', 'RoboMaker has reached end of support']],
   ['AWS::RoboMaker::SimulationApplication RobotSoftwareSuite', ['unmeasurable', 'config', 'RoboMaker has reached end of support']],
   ['AWS::RoboMaker::SimulationApplication SimulationSoftwareSuite', ['unmeasurable', 'config', 'RoboMaker has reached end of support']],

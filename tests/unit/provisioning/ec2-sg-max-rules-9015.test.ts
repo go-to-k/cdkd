@@ -229,6 +229,8 @@ describe('SecurityGroup MaxRules', () => {
     expect(await provider.unsettledInTransition(GROUP_ID, 'Sg', TYPE, names)).toEqual(new Set());
     mockSend.mockRejectedValue(new Error('down'));
     expect(await provider.unsettledInTransition(GROUP_ID, 'Sg', TYPE, names)).toEqual(names);
+    mockSend.mockRejectedValue(Object.assign(new Error('slow down'), { name: 'ThrottlingException' }));
+    await expect(provider.unsettledInTransition(GROUP_ID, 'Sg', TYPE, names)).rejects.toThrow('slow down');
     mockSend.mockClear();
     expect(await provider.unsettledInTransition(GROUP_ID, 'Sg', TYPE, new Set(['Tags']))).toEqual(new Set());
     expect(mockSend).not.toHaveBeenCalled();

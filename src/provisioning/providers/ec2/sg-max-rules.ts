@@ -43,6 +43,10 @@ function inlineRuleCount(properties: Properties): number {
   return Math.max(count('SecurityGroupIngress'), count('SecurityGroupEgress'));
 }
 
+export function maxRulesInProgress(group: SecurityGroup): boolean {
+  return group.MaxRulesUpdate?.Status === 'modify-in-progress';
+}
+
 /**
  * EC2 refuses a limit below the rules the group holds, and a rule above its limit, so a raise goes
  * before the rule changes and a lowering after them. Rule counts are only a fallback: EC2 counts
@@ -92,7 +96,7 @@ export async function startSecurityGroupMaxRulesChange(
     logicalId,
     physicalId,
     resourceType,
-    (group) => group.MaxRulesUpdate?.Status !== 'modify-in-progress'
+    (group) => !maxRulesInProgress(group)
   );
   // EC2 refuses a modify to the value the group already has.
   if (current.MaxRules === next) return undefined;
@@ -144,8 +148,8 @@ export async function applySecurityGroupMaxRules(
         physicalId
       );
     }
-    if (update?.Status === 'modify-in-progress') earlierFailureReads = 0;
-    return update?.Status !== 'modify-in-progress' && group.MaxRules === next;
+    if (maxRulesInProgress(group)) earlierFailureReads = 0;
+    return !maxRulesInProgress(group) && group.MaxRules === next;
   });
 }
 
