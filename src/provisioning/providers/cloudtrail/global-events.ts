@@ -31,16 +31,22 @@ export function globalEventsForCreate(
   return context?.replayingState ? observedValue(context) : false;
 }
 
-/** Whether a replay create turns recording off for a member its template omits. */
-export function createRestoresOff(
+/** What a replay create did to recording for a member its template omits. */
+export function replayCreateWarning(
+  logicalId: string,
   properties: Record<string, unknown>,
   context: CreateContext | undefined
-): boolean {
-  return (
-    context?.replayingState === true &&
-    trailBoolean(properties[KEY]) === undefined &&
-    globalEventsForCreate(properties, context) === false
-  );
+): string | undefined {
+  if (context?.replayingState !== true || trailBoolean(properties[KEY]) !== undefined) {
+    return undefined;
+  }
+  if (globalEventsForCreate(properties, context) === false) {
+    return globalEventsTurnedOffWarning(logicalId);
+  }
+  const multiRegion = trailBoolean(properties['IsMultiRegionTrail']);
+  const mustRecord = multiRegion !== undefined && multiRegion !== false;
+  if (mustRecord || observedValue(context) !== undefined) return undefined;
+  return safeMsg`${logicalId} (AWS::CloudTrail::Trail): the rollback re-created this trail, and cdkd has no record of whether the earlier one recorded global service events (IAM, STS, CloudFront). It sent no ${KEY}, so AWS's default turned recording on. Declare ${KEY} to choose.`;
 }
 
 /**
@@ -67,7 +73,7 @@ export function refuseGlobalEventsRevert(
   // Not ResourceUpdateNotSupportedError: that one makes the revert summary advise a re-create.
   throw markNonRetryable(
     new ProvisioningError(
-      `CloudTrail Trail ${logicalId}: drift --revert not sent: the template declares ${KEY}: false, but the live trail is multi-region, where AWS allows only true, and cdkd has no recorded IsMultiRegionTrail to restore. Declare IsMultiRegionTrail: false and deploy to turn both off, or declare both as true and deploy to keep the live values`,
+      `CloudTrail Trail ${logicalId}: drift --revert not sent: the template declares ${KEY}: false, but the live trail is multi-region, where AWS allows only true, and cdkd has no recorded IsMultiRegionTrail to restore. Declare IsMultiRegionTrail: false and deploy to turn both off, or declare both as true and deploy to keep the live values. Nothing on this trail was reverted, any other drifted property included`,
       resourceType,
       logicalId,
       physicalId

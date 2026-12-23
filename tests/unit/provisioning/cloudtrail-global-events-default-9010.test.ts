@@ -142,9 +142,18 @@ describe('create', () => {
     expect(warnings()).toEqual([]);
   });
 
-  it('a rollback re-create without a reading keeps the API default the trail was made with', async () => {
-    expect(await created({}, { replayingState: true })).toBeUndefined();
-  });
+  it.each<[string, Bag, number]>([
+    ['neither flag', {}, 1],
+    ['a single-region trail', { IsMultiRegionTrail: false }, 1],
+    ['a multi-region trail, which must record', { IsMultiRegionTrail: true }, 0],
+  ])(
+    'a rollback re-create without a reading leaves the API default and says so: %s',
+    async (_label, properties, warned) => {
+      expect(await created(properties, { replayingState: true })).toBeUndefined();
+      expect(warnings()).toHaveLength(warned);
+      for (const line of warnings()) expect(line).toContain("AWS's default turned recording on");
+    }
+  );
 });
 
 describe('deploy update', () => {

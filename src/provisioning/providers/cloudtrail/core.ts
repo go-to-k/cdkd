@@ -35,11 +35,7 @@ import {
   trailBoolean,
   trailAttributes,
 } from './shared.js';
-import {
-  createRestoresOff,
-  globalEventsForCreate,
-  globalEventsTurnedOffWarning,
-} from './global-events.js';
+import { replayCreateWarning, globalEventsForCreate } from './global-events.js';
 
 /**
  * Thrown messages are persisted: withhold AWS text (it can name role ARNs). `build` runs twice, so
@@ -166,9 +162,8 @@ export async function create(
     const trailArn = result.TrailARN!;
     createdTrailArn = result.TrailARN;
     if (createdTrailArn) reportCreatedResource(logicalId, resourceType, createdTrailArn);
-    if (createRestoresOff(properties, context)) {
-      this.logger.warn(globalEventsTurnedOffWarning(logicalId));
-    }
+    const replayWarning = replayCreateWarning(logicalId, properties, context);
+    if (replayWarning !== undefined) this.logger.warn(replayWarning);
 
     const basicForCreate =
       eventSelectors && eventSelectors.length > 0

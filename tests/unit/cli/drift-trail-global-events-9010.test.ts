@@ -255,6 +255,7 @@ describe('cdkd drift --revert on a trail that declares IncludeGlobalServiceEvent
     expect(text).toContain('drift --revert not sent');
     expect(text).toContain('the live trail is multi-region');
     expect(text).toContain('Declare IsMultiRegionTrail: false and deploy');
+    expect(text).toContain('Nothing on this trail was reverted');
     // The template edit fixes this, so nothing may advise a re-create.
     expect(text).not.toMatch(/re-create|destroy/);
     expect(updates()).toEqual([]);
