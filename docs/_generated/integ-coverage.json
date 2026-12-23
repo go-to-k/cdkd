@@ -13641,6 +13641,7 @@
         "sns-topic-attr-removal",
         "sqs-esm-max-concurrency",
         "sqs-fifo-unnamed",
+        "ssm-document-replace",
         "ssm-secure-dynamic-ref",
         "stepfunctions-removal-keep",
         "tags-propagation",
@@ -14193,6 +14194,9 @@
           "l1",
           "l2",
           "literal"
+        ],
+        "ssm-document-replace": [
+          "l1"
         ],
         "ssm-secure-dynamic-ref": [
           "l2"

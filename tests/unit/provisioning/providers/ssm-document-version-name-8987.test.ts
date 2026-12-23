@@ -283,10 +283,13 @@ describe('the calls', () => {
   });
 });
 
-it('takes up the named version when AWS names the content instead: $LATEST has it under another name', async () => {
+it.each([
+  ['the default version', 3],
+  ['an unpromoted version', 2],
+])('takes up the named version when AWS names the content instead: %s has it under another name', async (_label, live) => {
   aws.versions.push({ text: pretty('v1'), name: 'rel-three', format: 'JSON' });
-  aws.defaultVersion = 3;
-  await update(REL_ONE, { ...REL_ONE, VersionName: 'rel-three' });
+  aws.defaultVersion = live;
+  await update(REL_ONE, live === 3 ? { ...REL_ONE, VersionName: 'rel-three' } : REL_TWO);
   expect(aws.defaultVersion).toBe(1);
   expect(aws.versions).toHaveLength(3);
 });

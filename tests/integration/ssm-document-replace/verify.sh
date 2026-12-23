@@ -285,6 +285,43 @@ aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
   { echo "FAIL: the record of ${NAMED_LOGICAL} does not name both properties again" >&2; exit 1; }
 echo "    nothing to change: the live document already holds both"
 
+echo "==> Phase 4d: a failed deploy of release-v3 rolls back to release-v2 (go-to-k/cdkd#8987)"
+NAMED_LATEST_V3="$((NAMED_LATEST_V2 + 1))"
+if CDKD_TEST_UPDATE=true CDKD_TEST_NAMED_VERSION=v3 CDKD_TEST_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DIFF_LOG}" 2>&1; then
+  tail -40 "${DIFF_LOG}" >&2
+  echo "FAIL: the deploy with the failing queue succeeded" >&2
+  exit 1
+fi
+if grep -qF "DuplicateDocumentVersionName" "${DIFF_LOG}"; then
+  tail -40 "${DIFF_LOG}" >&2
+  echo "FAIL: the rollback of ${NAMED_LOGICAL} was refused: release-v2 is already used by its version ${NAMED_LATEST_V2}" >&2
+  exit 1
+fi
+WANT_ROLLED_BACK="${NAMED_LATEST_V3}|${NAMED_LATEST_V2}|release-v2|/AWS::SSM::ManagedInstance"
+[ "$(named_live)" = "${WANT_ROLLED_BACK}" ] ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: ${NAMED_DOC} reads '$(named_live)' after the rollback, expected '${WANT_ROLLED_BACK}' (version ${NAMED_LATEST_V3} made, then version ${NAMED_LATEST_V2} the default again)" >&2; exit 1; }
+assert_runs "${NAMED_DOC}" "cdkd-named-v2" "phase 4d"
+CDKD_TEST_UPDATE=true assert_clean_diff "after the rollback"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1 ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: drift after the rollback did not exit 0" >&2; exit 1; }
+grep "no drift detected" "${DIFF_LOG}" | grep -qvF "NOTHING was" ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: drift after the rollback is not clean" >&2; exit 1; }
+echo "    version ${NAMED_LATEST_V2} is the default again, no version was made for the rollback; diff and drift are clean"
+
+echo "==> Phase 4e: other content under the used release-v2 is refused by name"
+if CDKD_TEST_UPDATE=true CDKD_TEST_NAMED_CONTENT=v4 node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DIFF_LOG}" 2>&1; then
+  tail -40 "${DIFF_LOG}" >&2
+  echo "FAIL: the deploy of other content under release-v2 succeeded" >&2
+  exit 1
+fi
+grep -qF "VersionName release-v2 is already used by version ${NAMED_LATEST_V2}" "${DIFF_LOG}" ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: the refusal does not name the version that has release-v2" >&2; exit 1; }
+[ "$(named_live)" = "${WANT_ROLLED_BACK}" ] ||
+  { echo "FAIL: ${NAMED_DOC} reads '$(named_live)' after the refusal, expected '${WANT_ROLLED_BACK}'" >&2; exit 1; }
+echo "    refused, and the live document is unchanged"
+
 echo "==> Phase 5: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -301,4 +338,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — a default-method SSM document was replaced on a Content change, a NewVersion one gained a version in place, a Cloud Control document declaring Requires flipped to the SDK route and took a tag update, a removal of VersionName and TargetType alone kept both, destroy left nothing"
+echo "[verify] PASS — a default-method SSM document was replaced on a Content change, a NewVersion one gained a version in place, a Cloud Control document declaring Requires flipped to the SDK route and took a tag update, a removal of VersionName and TargetType alone kept both, a rollback made the version that already had its VersionName the default again, destroy left nothing"
