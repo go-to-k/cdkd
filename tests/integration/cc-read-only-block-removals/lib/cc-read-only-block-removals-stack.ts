@@ -66,7 +66,12 @@ export class CcReadOnlyBlockRemovalsStack extends cdk.Stack {
     // The service owns `_order`: its delete answers not found and leaves it until the domain goes.
     new cdk.CfnResource(this, 'BuiltInObjectType', {
       type: 'AWS::CustomerProfiles::ObjectType',
-      properties: { DomainName: domain.ref, ObjectTypeName: '_order', Description: 'cdkd integ' },
+      properties: {
+        DomainName: domain.ref,
+        ObjectTypeName: '_order',
+        TemplateId: '_order',
+        Description: 'cdkd integ',
+      },
     });
 
     const role = new iam.Role(this, 'HarnessRole', {

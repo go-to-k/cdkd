@@ -63,6 +63,15 @@ wait_for() {
   exit 1
 }
 
+# AgentCore makes a log group per harness and keeps it after the harness is deleted.
+delete_harness_logs() { # usage: delete_harness_logs [harness id]...
+  local id
+  for id in "$@"; do
+    aws logs delete-log-group --log-group-name "/aws/bedrock-agentcore/runtimes/harness_${id}-DEFAULT" \
+      --region "${REGION}" >/dev/null 2>&1 || true
+  done
+}
+
 # Delete only what this stack's state records or this run read, never by fixed name alone.
 cleanup() {
   echo "==> Cleanup"
@@ -109,6 +118,8 @@ cleanup() {
       sleep 5
     done
   done
+  # Unquoted: a list of ids, and an empty one passes no argument.
+  delete_harness_logs ${harnesses} ${HID} ${RB_HID}
   for mem in $(tr ' ' '\n' <<<"${mems}" | sort -u); do
     aws bedrock-agentcore-control delete-memory --memory-id "${mem}" --region "${REGION}" >/dev/null 2>&1
   done
@@ -327,6 +338,7 @@ assert_gone "role ${ROLE} still exists after destroy" aws iam get-role --role-na
 echo "    OK: instance, disk, domain, both harnesses, their managed memories and role gone"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state gone"
+delete_harness_logs "${HID}" "${RB_HID}"
 trap - EXIT INT TERM
 rm -f "${LOG}"
 echo ""
