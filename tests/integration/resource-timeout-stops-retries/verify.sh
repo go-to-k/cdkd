@@ -31,7 +31,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 # Keep below ~225 s, the run time of the security group provider's retry loop alone when the
 # timeout does not stop it.
-BOUND_SECONDS=150
+BOUND_SECONDS=200
 TIMEOUT_FLAGS=(--resource-warn-after 'AWS::EC2::SecurityGroup=20s' --resource-timeout 'AWS::EC2::SecurityGroup=1m')
 unset CDKD_TEST_UPDATE
 

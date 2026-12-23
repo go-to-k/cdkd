@@ -1,3 +1,4 @@
+import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import {
   clearResolvedResourceTimeouts,
@@ -695,13 +696,19 @@ describe('CustomResourceProvider', () => {
       );
     });
 
-    it.each([true, false])(
-      "a delete whose wait the deadline cuts short: an old copy's (%s) fails, a row's is skipped",
-      async (supersededCopy) => {
+    it.each([
+      [true, 60_000],
+      [false, 60_000],
+      // The timeout is longer than the provider's own limit.
+      [true, 1_000],
+      [false, 1_000],
+    ])(
+      "a delete whose wait the deadline cuts short: an old copy's (%s) fails, a row's is skipped (own limit %d ms)",
+      async (supersededCopy, asyncResponseTimeoutMs) => {
         const type = 'Custom::AsyncResource';
         const asyncProvider = new CustomResourceProvider({
           responseBucket: 'test-bucket',
-          asyncResponseTimeoutMs: 60_000,
+          asyncResponseTimeoutMs,
         });
         mockLambdaReady();
         mockLambdaSend.mockResolvedValue({ Payload: Buffer.from('null') });
@@ -722,8 +729,11 @@ describe('CustomResourceProvider', () => {
             ),
           { warnAfterMs: 1_000, timeoutMs: 2_000, onTimeout: () => new Error('timed out') }
         ).finally(() => clearResolvedResourceTimeouts());
-        if (supersededCopy) await expect(done).rejects.toThrow(/^Timeout waiting for custom resource/);
-        else await expect(done).resolves.toMatchObject({ outcome: 'skipped' });
+        if (supersededCopy) {
+          const error = await done.then(() => undefined, (e: unknown) => e);
+          expect(String(error)).toMatch(/Timeout waiting for custom resource/);
+          expect(isMarkedNotGone(error)).toBe(true);
+        } else await expect(done).resolves.toMatchObject({ outcome: 'skipped' });
       }
     );
 

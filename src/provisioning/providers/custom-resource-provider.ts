@@ -482,7 +482,8 @@ export class CustomResourceProvider implements ResourceProvider {
     operation: string,
     timeoutMs: number = this.SYNC_RESPONSE_TIMEOUT_MS,
     useBackoff: boolean = false,
-    uploadRefused: boolean = false
+    uploadRefused: boolean = false,
+    cutShort: boolean = false
   ): Promise<CfnCustomResourceResponse> {
     return pollS3Response.call(
       this,
@@ -491,7 +492,8 @@ export class CustomResourceProvider implements ResourceProvider {
       operation,
       timeoutMs,
       useBackoff,
-      uploadRefused
+      uploadRefused,
+      cutShort
     );
   }
 

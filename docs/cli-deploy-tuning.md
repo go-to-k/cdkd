@@ -97,8 +97,12 @@ the resource recorded wherever it was (the state, the rollback journal or the
 create-token ledger). A deploy still succeeds. The next `cdkd deploy` or
 `cdkd destroy` tries the delete again, except that a deploy takes back a
 resource only the create-token ledger names instead of deleting it. A destroy
-counts the timeout as a failed delete or keeps the state for it. A final
-snapshot taken before such a delete has its own, longer limit.
+counts the timeout as a failed delete or keeps the state for it.
+
+A final snapshot taken before such a delete has its own limit of 60 minutes. An
+old custom resource whose handler is in the same stack may not get a second try
+after a destroy: when the handler is already gone, the next destroy warns you to
+delete by hand what the custom resource manages.
 
 After the timeout, cdkd's own retry of that operation sends no new attempt,
 and neither do `cdkd destroy`'s delete loop or any provider's own retry or
