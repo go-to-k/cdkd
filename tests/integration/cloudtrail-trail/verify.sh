@@ -117,10 +117,14 @@ assert_field() { # usage: assert_field <description> <jq-path> <expected>
   echo "    ok: ${desc} = ${got}"
 }
 
+global_events_of() { # usage: global_events_of <trail-name>
+  aws cloudtrail get-trail --name "$1" --region "${REGION}" --output json \
+    | jq -r '.Trail | "\(.IsMultiRegionTrail) \(.IncludeGlobalServiceEvents)"'
+}
+
 assert_global_events() { # usage: assert_global_events <phase> <logical-id> <trail-name> <multi-region> <global-events>
   local got
-  got="$(aws cloudtrail get-trail --name "$3" --region "${REGION}" --output json \
-    | jq -r '.Trail | "\(.IsMultiRegionTrail) \(.IncludeGlobalServiceEvents)"')"
+  got="$(global_events_of "$3")"
   if [ "${got}" != "$4 $5" ]; then
     echo "FAIL [phase $1 / #9010]: $2 IsMultiRegionTrail / IncludeGlobalServiceEvents: expected '$4 $5', got '${got}'" >&2
     exit 1
