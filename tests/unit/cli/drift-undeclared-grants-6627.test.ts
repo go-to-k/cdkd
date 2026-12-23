@@ -1110,3 +1110,46 @@ describe('a route whose readback is not filtered (Cloud Control, go-to-k/cdkd#66
     expect(sent[0]!.desired['Policies']).toEqual(SIB_POLICIES);
   });
 });
+
+describe.each(['Role', 'User', 'Group'] as const)(
+  'a policy ARN an AWS::IAM::%s declares in another case than AWS answers (go-to-k/cdkd#8969)',
+  (k) => {
+    beforeEach(setUp);
+    afterEach(() => exitSpy.mockRestore());
+
+    const HELD = [ACCEPTED_ARN, 'arn:aws:iam::aws:policy/ReadOnlyAccess'];
+    const DECLARED = HELD.map((arn) => arn.replace(/[^/]+$/, (name) => name.toLowerCase()));
+    const arrange = async (baseline: string[] | undefined): Promise<void> => {
+      live.managed = [...HELD];
+      const record = principalRecord(k, baseline && { ...(await captureObserved(k)), ManagedPolicyArns: baseline });
+      record.properties!['ManagedPolicyArns'] = DECLARED;
+      resources = { Subject: record };
+    };
+
+    it.each([
+      ['no snapshot', undefined],
+      ["a snapshot in AWS's spelling", HELD],
+      ["a snapshot in the template's spelling", DECLARED],
+    ])('%s: no drift, and --revert sends nothing for it', async (_label, baseline) => {
+      await arrange(baseline);
+      expect(await runDrift([])).toBe(0);
+      live.managed.push(OOB_ARN);
+      expect(await runDrift(['--revert', '--yes'])).toBe(0);
+      expect(writes).toEqual([`Detach${k}Policy ${OOB_ARN}`]);
+      expect(live.managed).toEqual(HELD);
+    });
+
+    it('an update that only changes the case sends nothing, and the read after it holds one of each', async () => {
+      live.managed = [...HELD];
+      const provider = (k === 'Role' ? new IAMRoleProvider() : new IAMUserGroupProvider()) as never as {
+        update: (...args: unknown[]) => Promise<unknown>;
+        readCurrentState: (...args: unknown[]) => Promise<Record<string, unknown>>;
+      };
+      const bag = (arns: string[]) => ({ ...principalRecord(k).properties, [`${k}Name`]: NAME[k], ManagedPolicyArns: arns });
+      await provider.update('Subject', NAME[k], TYPE(k), bag(DECLARED), bag(HELD));
+      expect(writes).toEqual([]);
+      const read = await provider.readCurrentState(NAME[k], 'Subject', TYPE(k), bag(DECLARED), { afterOwnWrite: true });
+      expect(read['ManagedPolicyArns']).toEqual(HELD);
+    });
+  }
+);

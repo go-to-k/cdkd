@@ -14,6 +14,7 @@ import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js
 import {
   undeclaredGrantDriftKeys,
   undeclaredGrantIgnorePaths,
+  withGrantNamesAsAwsSpells,
   withUndeclaredGrantBaseline,
 } from '../../../analyzer/drift-undeclared-grants.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/resource.js';
@@ -256,7 +257,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     : nameBaseline;
   // Must run after the sibling strip, so a sibling's member is on neither side.
   const grantBaseline = withUndeclaredGrantBaseline(
-    absentDefaultBaseline,
+    withGrantNamesAsAwsSpells(resource.resourceType, absentDefaultBaseline, paired.aws),
     paired.aws,
     grantKeys,
     undeclaredGrantSiblingMembers(

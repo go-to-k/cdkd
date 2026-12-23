@@ -63,6 +63,7 @@ import { withUnrecordedMembers } from '../../../provisioning/sibling-owned-membe
 import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js';
 import {
   undeclaredGrantDriftKeys,
+  withGrantNamesAsAwsSpells,
   withUndeclaredGrantBaseline,
   withoutUndeclaredNoBoundary,
 } from '../../../analyzer/drift-undeclared-grants.js';
@@ -332,7 +333,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
           ).aws;
     const noBoundary = withoutUndeclaredNoBoundary(
       withUndeclaredGrantBaseline(
-        desiredProperties,
+        withGrantNamesAsAwsSpells(outcome.resourceType, desiredProperties, outcome.awsProperties),
         grantLive,
         grantKeys,
         undeclaredGrantSiblingMembers(

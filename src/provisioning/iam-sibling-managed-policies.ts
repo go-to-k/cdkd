@@ -11,6 +11,10 @@ const ATTACHMENT_FIELD: Readonly<Record<string, 'Roles' | 'Users' | 'Groups'>> =
   'AWS::IAM::Group': 'Groups',
 };
 
+/** IAM compares names and ARNs ignoring case. */
+const sameIamName = (a: unknown, b: string): boolean =>
+  typeof a === 'string' && a.toLowerCase() === b.toLowerCase();
+
 export function managedPolicyAttachmentField(
   resourceType: string
 ): 'Roles' | 'Users' | 'Groups' | undefined {
@@ -29,7 +33,7 @@ export function collectManagedPolicyArnsAttachedBySiblings(
     if (typeof arn !== 'string' || arn === '') continue;
     const attachments = sibling.properties[attachmentField];
     if (!Array.isArray(attachments)) continue;
-    if (attachments.some((a) => a === targetPhysicalId)) result.add(arn);
+    if (attachments.some((a) => sameIamName(a, targetPhysicalId))) result.add(arn);
   }
   return result;
 }
@@ -119,7 +123,7 @@ export function collectPrincipalsAttachingPolicy(
     const name = sibling.physicalId;
     const arns = sibling.properties['ManagedPolicyArns'];
     if (typeof name !== 'string' || name === '' || !Array.isArray(arns)) continue;
-    if (arns.some((a) => a === policyArn)) result.add(name);
+    if (arns.some((a) => sameIamName(a, policyArn))) result.add(name);
   }
   return result;
 }

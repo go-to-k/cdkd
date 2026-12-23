@@ -274,13 +274,7 @@ export function principalOwnWriteMembers(
     const gone = removed?.get(key);
     if (declared !== undefined || (gone?.size ?? 0) > 0) {
       members.push(
-        stringListMember(
-          key,
-          declared ?? [],
-          read,
-          gone,
-          key === 'Groups' ? (entry) => entry.toLowerCase() : undefined
-        )
+        stringListMember(key, declared ?? [], read, gone, (entry) => entry.toLowerCase())
       );
     }
   }
