@@ -137,7 +137,7 @@ export async function applyBillingModeUpdate(
     if (!sendBilling && tableClassInput !== undefined) {
       markUnsettled('TableClass');
       await this.dynamoDBClient.send(new UpdateTableCommand(tableClassInput));
-      await this.waitForTableActiveAfterUpdate(physicalId, TABLE_ACTIVE_WAIT_ATTEMPTS);
+      await this.waitForTableActiveAfterUpdate(physicalId, maskSecrets, TABLE_ACTIVE_WAIT_ATTEMPTS);
       return;
     }
     await this.dynamoDBClient.send(new UpdateTableCommand(updateInput));
@@ -148,12 +148,12 @@ export async function applyBillingModeUpdate(
         maskSecrets,
       });
     } else {
-      await this.waitForTableActiveAfterUpdate(physicalId, TABLE_ACTIVE_WAIT_ATTEMPTS);
+      await this.waitForTableActiveAfterUpdate(physicalId, maskSecrets, TABLE_ACTIVE_WAIT_ATTEMPTS);
     }
     if (tableClassInput !== undefined) {
       markUnsettled('TableClass');
       await this.dynamoDBClient.send(new UpdateTableCommand(tableClassInput));
-      await this.waitForTableActiveAfterUpdate(physicalId, TABLE_ACTIVE_WAIT_ATTEMPTS);
+      await this.waitForTableActiveAfterUpdate(physicalId, maskSecrets, TABLE_ACTIVE_WAIT_ATTEMPTS);
     }
     this.logger.debug(
       `Updated BillingMode/ProvisionedThroughput/TableClass on DynamoDB table ${physicalId}`
@@ -229,7 +229,7 @@ export async function applyThroughputUpdates(
           ) as OnDemandThroughput,
         })
       );
-      await this.waitForTableActiveAfterUpdate(physicalId);
+      await this.waitForTableActiveAfterUpdate(physicalId, maskSecrets);
       this.logger.debug(`Updated OnDemandThroughput on DynamoDB table ${physicalId}`);
     }
   }
@@ -266,7 +266,7 @@ export async function applyThroughputUpdates(
       await this.dynamoDBClient.send(
         new UpdateTableCommand({ TableName: physicalId, WarmThroughput: warmThroughputToSend })
       );
-      await this.waitForTableActiveAfterUpdate(physicalId);
+      await this.waitForTableActiveAfterUpdate(physicalId, maskSecrets);
       this.logger.debug(`Updated WarmThroughput on DynamoDB table ${physicalId}`);
     }
   }

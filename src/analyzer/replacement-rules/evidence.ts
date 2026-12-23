@@ -89,6 +89,7 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   ['AWS::DynamoDB::Table#KeySchema', replace('cfn-measured', 7038)],
   ['AWS::Events::Rule#EventBusName', replace('cfn-measured', 7038)],
   ['AWS::RDS::DBProxyEndpoint#TargetRole', replace('aws-api', 7038)],
+  ['AWS::WAFv2::RuleGroup#Capacity', replace('cfn-measured', 9049)],
   ['AWS::EC2::Volume#AvailabilityZone', replace('aws-api', 1356)],
   ['AWS::EC2::Volume#AvailabilityZoneId', replace('aws-api', 1356)],
   ['AWS::EC2::Volume#Encrypted', replace('aws-api', 1356)],
