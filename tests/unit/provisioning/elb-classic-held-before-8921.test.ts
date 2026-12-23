@@ -72,23 +72,24 @@ describe('heldBeforeNames (go-to-k/cdkd#8921)', () => {
       ...READ_MODEL,
       AppCookieStickinessPolicy: [{ PolicyName: 'oob-app', CookieName: 'c' }],
     };
-    expect(heldBeforeNames(model, new Set(['st']))).toEqual(['oob-app', 'oob-pp']);
-    expect(heldBeforeNames(model, new Set(['st', 'oob-pp', 'oob-app']))).toEqual([]);
-    expect(heldBeforeNames(undefined, new Set())).toEqual([]);
+    expect(heldBeforeNames(model, [{ LBCookieStickinessPolicy: [ST] }])).toEqual([
+      'oob-app',
+      'oob-pp',
+    ]);
+    expect(heldBeforeNames(model, [{ Policies: [OOB] }, model])).toEqual([]);
+    expect(heldBeforeNames(undefined, [])).toEqual([]);
   });
 
-  it('a policy the template defines is not held before; one a listener only attaches still is', () => {
+  it('a policy a record or the template defines is not held before; one a listener only attaches still is', () => {
     const model = { Policies: [{ PolicyName: 'oob-ssl' }, { PolicyName: 'defined' }] };
-    const desired = {
-      Listeners: [{ ...LISTENER, PolicyNames: ['oob-ssl'] }],
-      Policies: [{ PolicyName: 'defined' }],
-    };
-    expect(heldBeforeNames(model, new Set(), desired)).toEqual(['oob-ssl']);
+    const attaching = { Listeners: [{ ...LISTENER, PolicyNames: ['oob-ssl'] }] };
+    const previous = { ...attaching, Policies: [{ PolicyName: 'defined' }] };
+    expect(heldBeforeNames(model, [previous, attaching])).toEqual(['oob-ssl']);
   });
 
   it('never records a name that spells a secret reference or a mask', () => {
     const model = { Policies: [{ PolicyName: '{{resolve:ssm:p}}' }, { PolicyName: '***' }] };
-    expect(heldBeforeNames(model, new Set())).toEqual([]);
+    expect(heldBeforeNames(model, [])).toEqual([]);
   });
 });
 
@@ -173,6 +174,11 @@ describe('the record keeps the mark only under an unsettled Policies', () => {
     const context = unsettledContextOf(current, prev);
     expect(context.unsettledItems?.has(CLASSIC_ELB_HELD_BEFORE_PATH)).toBe(false);
     expect(context.unsettledItems?.get('Tags')).toEqual(new Set(['t', 'u']));
+    // A newer record whose Policies settled read nothing again: the older evidence stands.
+    const settled = { ...base, unsettledProperties: ['Tags'], unsettledItems: { Tags: ['t'] } };
+    expect(unsettledContextOf(settled, prev).unsettledItems?.get(CLASSIC_ELB_HELD_BEFORE_PATH)).toEqual(
+      new Set(['p'])
+    );
     expect(unsettledContextOf(prev, current).unsettledItems?.get(CLASSIC_ELB_HELD_BEFORE_PATH)).toEqual(
       new Set(['p'])
     );

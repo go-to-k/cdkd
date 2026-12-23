@@ -231,7 +231,7 @@ export function leftUnsettledItemsOf(
   return new Map(Object.entries(result.leftUnsettledItems ?? {}));
 }
 
-/** A path naming what AWS held before the latest failed update; only the newest record's counts. */
+/** A path naming what AWS held before the latest failed update that left its key unsettled. */
 export const HELD_BEFORE_SUFFIX = '.heldBefore';
 
 export function unsettledContextOf(...records: unknown[]): {
@@ -240,10 +240,12 @@ export function unsettledContextOf(...records: unknown[]): {
 } {
   const names = new Set<string>();
   const items = new Map<string, Set<string>>();
-  for (const [index, record] of records.entries()) {
+  for (const record of records) {
+    const newer = new Set(names);
     for (const name of unsettledPropertiesOf(record)) names.add(name);
     for (const [path, set] of unsettledItemsOf(record)) {
-      if (index > 0 && path.endsWith(HELD_BEFORE_SUFFIX)) continue;
+      // A newer record whose key is still unsettled read again; its silence means none held.
+      if (path.endsWith(HELD_BEFORE_SUFFIX) && newer.has(unsettledItemsTopKey(path))) continue;
       const merged = items.get(path) ?? new Set<string>();
       for (const name of set) merged.add(name);
       items.set(path, merged);

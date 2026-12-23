@@ -29,21 +29,28 @@ export function policyName(policy: unknown): string | undefined {
   return typeof name === 'string' && name !== '' ? name : undefined;
 }
 
-/**
- * The policies a pre-write read of the load balancer holds that neither `owned` names nor `desired`
- * defines; a listener's `PolicyNames` only attaches a policy, it does not define it.
- */
-export function heldBeforeNames(
-  model: Bag | undefined,
-  owned: ReadonlySet<string>,
-  desired: Bag = {}
-): string[] {
-  const defined = new Set(POLICY_LIST_KEYS.flatMap((key) => arrayOf(desired[key]).map(policyName)));
+/** The policies `bags` define; a listener's `PolicyNames` only attaches a policy. */
+export function definedPolicyNames(bags: readonly Bag[]): Set<string> {
+  const out = new Set<string>();
+  for (const bag of bags) {
+    for (const key of POLICY_LIST_KEYS) {
+      for (const entry of arrayOf(bag[key])) {
+        const name = policyName(entry);
+        if (name !== undefined) out.add(name);
+      }
+    }
+  }
+  return out;
+}
+
+/** The policies a pre-write read of the load balancer holds that no `owners` bag defines. */
+export function heldBeforeNames(model: Bag | undefined, owners: readonly Bag[]): string[] {
+  const defined = definedPolicyNames(owners);
   const out = new Set<string>();
   for (const key of POLICY_LIST_KEYS) {
     for (const entry of arrayOf(model?.[key])) {
       const name = policyName(entry);
-      if (name === undefined || owned.has(name) || defined.has(name)) continue;
+      if (name === undefined || defined.has(name)) continue;
       if (isUsableAttemptedName(name)) out.add(name);
     }
   }
