@@ -4,6 +4,7 @@ import { survivesParent } from '../../child-of-recreated-parent.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { peekRoutingForLabel, recreateDirectionFor } from '../routing.js';
+import { clearExportsForReplacement } from '../late-export-check.js';
 import { updateByReplacement } from '../update-replace.js';
 import {
   getCurrentStackInstanceId,
@@ -175,6 +176,13 @@ export async function finishUpdate(
     return outcome;
   };
   if (needsReplacement) {
+    const exportClearance = await clearExportsForReplacement(engine, {
+      stackName,
+      logicalId,
+      template,
+      stateResources,
+      conditions,
+    });
     const { generation: nextGeneration, fields: nameGenerationFields } = replacementNameGeneration(
       currentResource,
       logicalId,
@@ -186,6 +194,7 @@ export async function finishUpdate(
     }
     const replace = (): ReturnType<typeof updateByReplacement> =>
       updateByReplacement(engine, {
+        exportClearance,
         change,
         counts,
         currentProps,
@@ -263,7 +272,6 @@ export async function finishUpdate(
   const moved = (key: string): boolean =>
     movedAsWritten(key) ||
     (!confirmedPaths.has(key) && (pendingParameterLeaves.has(key) || otherFreshAt(key).length > 0));
-  const unmovedUnsettledProperties = new Set([...unsettledNames].filter((key) => !moved(key)));
   const changedProperties = new Set(
     [
       ...new Set([
@@ -306,7 +314,6 @@ export async function finishUpdate(
       currentPropsAsWritten: previousForProvider,
       changedProperties,
       noEchoOnlyChangedProperties,
-      unmovedUnsettledProperties,
       currentResource,
       dependencies,
       desiredForSkipCheckAsWritten,

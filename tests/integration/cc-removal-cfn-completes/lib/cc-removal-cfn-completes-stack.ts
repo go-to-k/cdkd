@@ -160,16 +160,8 @@ export class CcRemovalCfnCompletesStack extends cdk.Stack {
       properties: {
         ModelPackageGroupName: group.ref,
         ModelApprovalStatus: 'Approved',
+        // No InferenceSpecification: SageMaker accepts one only with an image that exists.
         ApprovalDescription: phase === '1' ? 'first' : phase === '2' ? 'second' : undefined,
-        InferenceSpecification: {
-          Containers: [
-            { Image: '683313688378.dkr.ecr.us-east-1.amazonaws.com/sagemaker-scikit-learn:1.2-1-cpu-py3' },
-          ],
-          SupportedContentTypes: ['text/csv'],
-          SupportedResponseMIMETypes: ['text/csv'],
-          SupportedRealtimeInferenceInstanceTypes: ['ml.m5.large'],
-          SupportedTransformInstanceTypes: ['ml.m5.large'],
-        },
       },
     });
 

@@ -10,6 +10,7 @@ import {
 } from './secret-redaction/recorded-secrecy.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
+  computedGetAttOwners,
   extractGetAttRefs,
   hasComputedGetAtt,
   inPlaceMoveVerdict,
@@ -25,6 +26,7 @@ import {
   ANOMALY_DETECTOR_ID_ATTRIBUTES,
   ANOMALY_DETECTOR_TYPE,
 } from '../provisioning/anomaly-detector-id.js';
+import { takenFnIfArms } from './recreate-target-readers.js';
 import { importableOutputKeys } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { producerRecordKey } from '../state/record-keys.js';
@@ -39,6 +41,24 @@ export interface AffectedExport {
   respelledRefs?: ReadonlyArray<readonly [string, string]>;
 }
 
+/** An export the plan does not move, so only a replacement decided during the deploy can. */
+export interface UnmovedExport {
+  exportName: string;
+  value: unknown;
+  reads: ReadonlySet<string>;
+  /** False when the published value cannot be compared later (masked, or a dynamic reference). */
+  comparable: boolean;
+  respelledRefs: ReadonlyArray<readonly [string, string]>;
+}
+
+export interface LateExportWatch {
+  readonly unmoved: readonly UnmovedExport[];
+  /** Replacements the plan's export check already judged. */
+  readonly planned: ReadonlySet<string>;
+  /** Set once the deploy replaces a resource outside `planned`. */
+  replacedLate: boolean;
+}
+
 // Never resolve a `{{resolve:...}}` here: this check must not issue a lookup or read a secret.
 export async function findAffectedExports({
   template,
@@ -48,6 +68,7 @@ export async function findAffectedExports({
   resolve,
   replaces,
   legacyMaskedReads,
+  unmoved,
 }: {
   template: CloudFormationTemplate;
   conditions: Record<string, boolean>;
@@ -57,6 +78,8 @@ export async function findAffectedExports({
   resolve: (value: unknown) => Promise<unknown>;
   replaces: (logicalId: string) => boolean;
   legacyMaskedReads?: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
+  /** Filled with every export not reported as `changed` or `removed`. */
+  unmoved?: UnmovedExport[];
 }): Promise<AffectedExport[]> {
   const published = importableOutputKeys(currentState);
   if (published.length === 0) return [];
@@ -90,6 +113,7 @@ export async function findAffectedExports({
       continue;
     }
     const respelledRefs: Array<readonly [string, string]> = [];
+    const compared = { equal: false };
     const verdict = await valueMayChange(
       output,
       currentState.outputs[exportName],
@@ -99,8 +123,22 @@ export async function findAffectedExports({
       replaces,
       legacyMaskedReads,
       currentState.resources,
-      respelledRefs
+      respelledRefs,
+      compared
     );
+    if (verdict !== 'changed') {
+      unmoved?.push({
+        exportName,
+        value: output.Value,
+        reads: referencedLogicalIds({ Value: takenFnIfArms(output.Value, conditions) }),
+        // The later comparison resolves plaintext, which a redacted record never equals.
+        comparable:
+          compared.equal &&
+          !mentionsMask(currentState.outputs[exportName]) &&
+          !valueMentionsDynamicReference(currentState.outputs[exportName]),
+        respelledRefs,
+      });
+    }
     if (verdict === 'changed') affected.push({ exportName, reason: 'changed' });
     else if (verdict === 'deferred') {
       affected.push({
@@ -123,13 +161,27 @@ async function valueMayChange(
   replaces: (logicalId: string) => boolean,
   legacyMaskedReads: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined,
   resources: StackState['resources'] | undefined,
-  respelledRefs: Array<readonly [string, string]>
+  respelledRefs: Array<readonly [string, string]>,
+  compared: { equal: boolean }
 ): Promise<'changed' | 'deferred' | 'unchanged'> {
   let touchesChangedResource = false;
   let readsUpdatedCustomResource = false;
   const legacyPlaintexts: string[] = [];
   const anomalyDetectorReads: string[] = [];
-  for (const [logicalId, reads] of extractGetAttRefs(output.Value)) {
+  // A read whose attribute name is not a literal still names its resource.
+  const read = takenFnIfArms(output.Value, conditions);
+  const refs = extractGetAttRefs(read);
+  const computed = new Set(computedGetAttOwners(read));
+  for (const logicalId of referencedLogicalIds({ Value: read })) {
+    if (refs.has(logicalId) && !computed.has(logicalId)) continue;
+    if (replaces(logicalId)) return 'changed';
+    // Any attribute may be the one read, so compare after the update.
+    if (changes.get(logicalId)?.changeType === 'UPDATE') {
+      touchesChangedResource = true;
+      readsUpdatedCustomResource = true;
+    }
+  }
+  for (const [logicalId, reads] of refs) {
     if (reads.has(REF_READ)) {
       const respelled = respelledRefOf(resources?.[logicalId]);
       if (respelled !== undefined) respelledRefs.push(respelled);
@@ -175,7 +227,7 @@ async function valueMayChange(
   if (readsUpdatedCustomResource && mentionsMask(publishedValue)) {
     return 'changed';
   }
-  if (holdsDynamicReference(output.Value)) return touchesChangedResource ? 'changed' : 'unchanged';
+  if (holdsDynamicReference(read)) return touchesChangedResource ? 'changed' : 'unchanged';
   let desired: unknown;
   try {
     desired = await resolve(output.Value);
@@ -189,9 +241,11 @@ async function valueMayChange(
     if (respelled !== undefined) respelledRefs.push(respelled);
   }
   if (onlyTheRefRespelled(desired, publishedValue, respelledRefs)) {
+    compared.equal = true;
     return readsUpdatedCustomResource ? 'deferred' : 'unchanged';
   }
   if (!isDeepStrictEqual(desired, publishedValue)) return 'changed';
+  compared.equal = true;
   return readsUpdatedCustomResource ? 'deferred' : 'unchanged';
 }
 

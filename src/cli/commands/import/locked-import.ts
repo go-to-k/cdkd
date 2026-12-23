@@ -34,6 +34,11 @@ import {
   refuseNestedImportPropertyViolations,
   type NestedImportCheck,
 } from './nested-preflight.js';
+import {
+  type CaptureArgs,
+  captureAfterChildren,
+  captureOptionsFor,
+} from './capture-with-other-stacks.js';
 import { captureObservedForImportedResources } from './observed-capture.js';
 import { writeRecordedMapping } from './overrides.js';
 import { dispatchInRefOrder } from './sibling-refs.js';
@@ -582,7 +587,13 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   );
   await refuseNestedImportPropertyViolations(nestedChecks, 2, targetRegion, recordOutcome);
 
-  await captureObservedForImportedResources(
+  const importedStack = {
+    stateBackend,
+    logger,
+    stackName: stackInfo.stackName,
+    region: targetRegion,
+  };
+  const captureArgs: CaptureArgs = [
     stackState,
     providerRegistry,
     logger,
@@ -591,7 +602,22 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     migrationCfnStackName === undefined
       ? 'reconcile-with-aws'
       : new Set([...rebuiltIds].filter((id) => !deployedSourcedIds.has(id))),
-    existingState
+    existingState,
+  ];
+  const captureOptions = await captureOptionsFor(
+    importedStack,
+    stackState,
+    migrationCfnStackName !== undefined && (migrationTree?.nested.size ?? 0) > 0
+  );
+  await captureObservedForImportedResources(
+    captureArgs[0],
+    captureArgs[1],
+    captureArgs[2],
+    captureArgs[3],
+    captureArgs[4],
+    captureArgs[5],
+    captureArgs[6],
+    captureOptions
   );
 
   const saveOptions: { expectedEtag?: string; migrateLegacy?: boolean } = {};
@@ -619,7 +645,12 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     stackState.resources,
     logger
   );
-  await stateBackend.saveState(stackInfo.stackName, targetRegion, stackState, saveOptions);
+  const savedEtag = await stateBackend.saveState(
+    stackInfo.stackName,
+    targetRegion,
+    stackState,
+    saveOptions
+  );
   logger.info(`✓ State written: ${stackInfo.stackName} (${targetRegion})`);
   const recordIndex = newMigrationRecordIndex();
   registerStackRecords(recordIndex, stackInfo.stackName, rows, deployedOnlyIds);
@@ -660,6 +691,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         recordIndex,
         preRetainTemplates: nestedPreRetainTemplates,
       });
+      await captureAfterChildren(importedStack, captureArgs, captureOptions.refused, savedEtag);
     } finally {
       undroppedRecords = await dropRecordsHeldElsewhere({
         index: recordIndex,

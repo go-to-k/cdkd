@@ -9,7 +9,11 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { stateOrphanRecordRemedy } from '../../state-orphan-remedy.js';
 import { compositeIdFormatMessage } from '../../composite-id.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
-import type { ResourceDeleteResult, ResourceUpdateResult } from '../../../types/resource.js';
+import type {
+  ResourceDeleteResult,
+  ResourceUpdateResult,
+  UpdateContext,
+} from '../../../types/resource.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
@@ -190,7 +194,8 @@ export async function updateSecurityGroupIngress(
   maskSecrets?: MaskerFn,
   replayingState = false,
   recordedAttributes?: Readonly<Record<string, unknown>>,
-  driftRevert = false
+  driftRevert = false,
+  beforeReplace?: UpdateContext['beforeReplace']
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating SecurityGroupIngress ${logicalId}: ${physicalId}`);
 
@@ -306,6 +311,7 @@ export async function updateSecurityGroupIngress(
     );
   }
 
+  await beforeReplace?.();
   try {
     if (keptFor !== undefined) {
       this.logger.info(

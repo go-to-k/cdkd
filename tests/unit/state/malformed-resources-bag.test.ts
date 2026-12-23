@@ -5633,6 +5633,13 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
         'state record key; a type holds no NUL and a region none either, so it is injective',
     ],
     [
+      'src/provisioning/providers/dynamodb-globaltable/delete.ts',
+      1,
+      '`${dimension} ${indexName}`, a Set local to one delete that skips a scaling target ' +
+        'named twice (go-to-k/cdkd#8894); neither part holds a space, and it is never a ' +
+        'state record key',
+    ],
+    [
       'src/provisioning/empty-struct-refusal.ts',
       1,
       '`${struct}.${member}`, a schema path looked up in the generated, read-only ' +

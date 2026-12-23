@@ -2322,10 +2322,12 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::SSM::Document',
-    probe: 'Content (drift --revert) (UpdateDocument, UpdateMethod NewVersion)',
-    result: 'clean',
-    issue: 7212,
-    measured: '2026-11-28',
+    probe: 'Content after VersionName left the template (UpdateDocument)',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 8876,
+    measured: '2026-12-22',
+    note: 'AWS keeps the old VersionName, and a new version cannot reuse it ("Document version name vn1 has already been used for another version of this document"); with remove /VersionName the update publishes an unnamed version, as CloudFormation does. A Content change on a document without a name is clean, also through drift --revert (go-to-k/cdkd#7212)',
   },
   {
     type: 'AWS::SSM::MaintenanceWindow',

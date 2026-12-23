@@ -240,6 +240,12 @@ describe('CC_READ_BACK_DEFAULT_PATHS generated invariants (go-to-k/cdkd#8055)', 
           [{ op: 'replace', path: `/${k}`, value: clone(live[k]) }],
         ]
       ),
+      ...[...new Set(entries.flatMap((e) => e.onlyWhenPatched ?? []))].map(
+        (k): [string, JsonPatchOp[]] => [
+          `an add of ${k}, which gates an entry`,
+          [{ op: 'add', path: `/${k}`, value: {} }],
+        ]
+      ),
       ...topKeys.map(
         (k): [string, JsonPatchOp[]] => [
           `a remove of ${k} beside an unlisted change`,
@@ -311,13 +317,32 @@ describe('CC_READ_BACK_DEFAULT_PATHS generated invariants (go-to-k/cdkd#8055)', 
       }
     }
 
+    if (entries.some((e) => e.onlyWhenPatched !== undefined)) {
+      it(`${type}: an update that does not touch the gating key keeps the gated values`, () => {
+        const patch: JsonPatchOp[] = [{ op: 'replace', path: `/${OTHER}`, value: 'new' }];
+        const sent = applyPatch(
+          live,
+          withCcReadBackDefaultRemovals(type, patch, { [OTHER]: 'new' }, live)
+        );
+        for (const e of entries.filter((x) => x.onlyWhenPatched !== undefined)) {
+          expect(hasPath(sent, e.path), e.path.join('.')).toBe(true);
+        }
+      });
+    }
+
     it(`${type}: a deploy declaring none of them re-sends no listed read-back value`, () => {
-      const patch: JsonPatchOp[] = [{ op: 'replace', path: `/${OTHER}`, value: 'new' }];
+      const patch: JsonPatchOp[] = [
+        { op: 'replace', path: `/${OTHER}`, value: 'new' },
+        ...[...new Set(entries.flatMap((e) => e.onlyWhenPatched ?? []))].map(
+          (key): JsonPatchOp => ({ op: 'add', path: `/${key}`, value: {} })
+        ),
+      ];
       const sent = applyPatch(
         live,
         withCcReadBackDefaultRemovals(type, patch, { [OTHER]: 'new' }, live)
       );
       for (const e of entries) {
+        if (e.revertOnly === true) continue;
         // A revert-only entry (no value, no anyValueWhenUndeclared) is sent on
         // a deploy by design: the template's replace decides it.
         if (e.value === undefined && !e.anyValueWhenUndeclared) continue;

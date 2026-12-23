@@ -19,7 +19,7 @@ export class GlobalTableAbsentBillingModeStack extends cdk.Stack {
       logicalId: string,
       tableName: string,
       opts: { billingMode?: string; minCapacity?: number;
-        maxCapacity?: number; seedCapacity?: number; tag?: string; index?: boolean; replica?: string }
+        maxCapacity?: number; seedCapacity?: number; tag?: string; index?: boolean; replica?: string; replicaIndexRead?: number }
     ): void => {
       const write = opts.minCapacity !== undefined && {
         writeProvisionedThroughputSettings: {
@@ -31,11 +31,13 @@ export class GlobalTableAbsentBillingModeStack extends cdk.Stack {
           },
         },
       };
-      const indexRead = opts.index === true && {
-        globalSecondaryIndexes: [
-          { indexName: 'gsi', readProvisionedThroughputSettings: { readCapacityUnits: 5 } },
-        ],
-      };
+      const indexReadOf = (readCapacityUnits: number) =>
+        opts.index === true && {
+          globalSecondaryIndexes: [
+            { indexName: 'gsi', readProvisionedThroughputSettings: { readCapacityUnits } },
+          ],
+        };
+      const indexRead = indexReadOf(5);
       const cfn = new dynamodb.CfnGlobalTable(this, logicalId, {
         tableName,
         attributeDefinitions: [
@@ -69,7 +71,7 @@ export class GlobalTableAbsentBillingModeStack extends cdk.Stack {
                 {
                   region: opts.replica,
                   readProvisionedThroughputSettings: { readCapacityUnits: 9 },
-                  ...indexRead,
+                  ...indexReadOf(opts.replicaIndexRead ?? 5),
                 },
               ]
             : []),
@@ -96,7 +98,8 @@ export class GlobalTableAbsentBillingModeStack extends cdk.Stack {
         minCapacity: 3,
         seedCapacity: 4,
         ...(on('max8') && { maxCapacity: 8 }),
-        index: true,
+        index: !on('no-index'),
+        ...(on('index-read6') && { replicaIndexRead: 6 }),
         ...(!on('one-region') && { replica: process.env.CDKD_TEST_REPLICA_REGION ?? 'us-west-2' }),
       });
     }

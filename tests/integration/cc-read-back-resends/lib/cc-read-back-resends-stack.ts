@@ -16,6 +16,7 @@ import type { Construct } from 'constructs';
  * covers: AWS::SCN::Instance
  * covers: AWS::B2BI::Partnership
  * covers: AWS::IoTTwinMaker::ComponentType
+ * covers: AWS::SageMaker::FeatureGroup
  */
 export class CcReadBackResendsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -141,6 +142,29 @@ export class CcReadBackResendsStack extends cdk.Stack {
 
     this.addPartnership(name, tags);
     this.addComponentTypes(name, phase);
+    this.addFeatureGroup(name, phase);
+  }
+
+  /** One action per update, which the handler of a group with a TTL reports as failed. */
+  private addFeatureGroup(name: string, phase: string): void {
+    const features = phase === 'before' ? ['id', 'ts'] : ['id', 'ts', 'added'];
+    new cdk.CfnResource(this, 'FeatureGroup', {
+      type: 'AWS::SageMaker::FeatureGroup',
+      properties: {
+        FeatureGroupName: name,
+        RecordIdentifierFeatureName: 'id',
+        EventTimeFeatureName: 'ts',
+        FeatureDefinitions: features.map((feature) => ({ FeatureName: feature, FeatureType: 'String' })),
+        OnlineStoreConfig: { EnableOnlineStore: true, TtlDuration: { Unit: 'Days', Value: 1 } },
+        ...(phase === 'untagged' && {
+          ThroughputConfig: {
+            ThroughputMode: 'Provisioned',
+            ProvisionedReadCapacityUnits: 1,
+            ProvisionedWriteCapacityUnits: 1,
+          },
+        }),
+      },
+    }).overrideLogicalId('FeatureGroup');
   }
 
   /** Only inbound options are declared; the read model adds an outbound half its update refuses. */

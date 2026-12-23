@@ -31,10 +31,13 @@ import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-
 import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
 import { isCapturedEmpty, unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
+import { withoutClearedNestedMembers } from './revert-nested-unset.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { undeclaredWrittenDriftKeys } from '../../../provisioning/undeclared-unset-recapture.js';
+import { separateEgressComparedKeys } from '../../../provisioning/sg-egress-holders.js';
 import {
   formatOwnedPath,
+  redactedSiblingLimits,
   scalingOwnedDifferences,
   scalingOwnedPaths,
   undeclaredGrantSiblingMembers,
@@ -93,7 +96,15 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // Siblings fill keys after capture: undeclared captured-empty keys are skipped, or `--revert`
   // strips the sibling's config.
   const grantKeys = undeclaredGrantDriftKeys(resource.resourceType, resource.properties);
-  const comparedEmpty = undeclaredEmptyComparedDriftKeys(resource.resourceType);
+  const comparedEmpty = [
+    ...undeclaredEmptyComparedDriftKeys(resource.resourceType),
+    ...separateEgressComparedKeys(
+      resource.resourceType,
+      resource.physicalId,
+      resource.properties,
+      readContext
+    ),
+  ];
   const observedIgnorePaths = useObserved
     ? [
         ...undeclaredEmptyObservedKeys(observedBaseline!, resource.properties ?? {}, comparedEmpty),
@@ -146,6 +157,20 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       safeMsg`${logicalId} (${resource.resourceType}): ${owners} — changed at runtime by its scaler, so not reported as drift; --revert keeps the live value.`
     );
   }
+  if (logger !== undefined) {
+    for (const { key, siblings } of redactedSiblingLimits(
+      resource.resourceType,
+      resource.physicalId,
+      protocolNormalized.aws,
+      resource.properties,
+      readContext,
+      observedIgnorePaths
+    )) {
+      logger.info(
+        safeMsg`${logicalId} (${resource.resourceType}): ${key} is compared only in part — ${siblings.map(writerLabel).join(', ')} holds a redacted value, so a live member that may be its own is neither reported nor reverted here.`
+      );
+    }
+  }
   // Must run before `calculateResourceDrift`'s unordered sort. `--accept` writes the canonicalized
   // values into state.
   const canonicalized = provider.canonicalizeDriftProperties
@@ -166,7 +191,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
         resource.properties ?? {}
       )
     : canonicalized;
-  const pairCanonicalized = provider.spellUnsetAsBaseline
+  const spelled = provider.spellUnsetAsBaseline
     ? {
         baseline: pairCompleted.baseline,
         aws: provider.spellUnsetAsBaseline(
@@ -176,6 +201,17 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
         ),
       }
     : pairCompleted;
+  const pairCanonicalized = useObserved
+    ? {
+        baseline: spelled.baseline,
+        aws: withoutClearedNestedMembers(
+          readOnlyPathsLookup !== undefined ? 'cc-api' : 'sdk',
+          resource.resourceType,
+          spelled.baseline,
+          spelled.aws
+        ),
+      }
+    : spelled;
   const pairRewritten = pairRewrittenBaselineKeys(
     canonicalized.baseline,
     pairCanonicalized.baseline,

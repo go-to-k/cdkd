@@ -1,6 +1,6 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-7 (dated in scripts/cfn-verdicts.ts) */
 import { RESET_8874 } from './cc-lifted-removal-rows.js';
-import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
+import { KEPT_14, RESET_14, kept8876, refused14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13, RESET_13, kept8797, refused13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12, refused12 } from './cc-top-level-removals-batch-12.js';
 import { KEPT_9, RESET_9 } from './cc-top-level-removals-batch-9.js';
@@ -231,6 +231,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
     'AWS::EMRServerless::Application',
     {
       AutoStartConfiguration: KEPT_14,
+      ImageConfiguration: kept8876(
+        'Cloud Control would clear a custom image that CloudFormation keeps'
+      ),
       InitialCapacity: RESET_14,
       InteractiveConfiguration: KEPT_14,
       MaximumCapacity: KEPT_14,

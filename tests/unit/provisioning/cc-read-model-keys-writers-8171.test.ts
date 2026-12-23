@@ -41,6 +41,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
   'src/deployment/secret-redaction/off-template-echo.ts': 'redacts the same bag; keys unchanged',
   'src/deployment/secret-redaction/redact-state/scrub-record.ts':
     'redacts the same bag at persist; keys unchanged',
+  'src/deployment/sibling-redacted-baselines.ts':
+    'takes members a redacted sibling may own out of the same bag; the own-write key list is separate',
   'src/deployment/secret-redaction/stored-reference-positions.ts':
     'redacts the same bag; keys unchanged',
   'src/deployment/ssm-slashed-name-heal.ts': 'respells one value of the same bag',

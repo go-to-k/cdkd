@@ -213,6 +213,27 @@ rm -f "${P4B_LOG}"
   || { echo "FAIL: Phase 4b: SelectedEngineVersion is '$(wg_field 'Configuration.EngineVersion.SelectedEngineVersion')'" >&2; exit 1; }
 echo "    OK: description changed alone; the configuration was left out and AWS kept it"
 
+echo "==> Phase 4c: a workgroup made by hand under the recorded name survives the destroy (#8926)"
+wg_recorded_time() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.WorkGroup.attributes.CreationTime // empty'
+}
+RECORDED_TIME="$(wg_recorded_time)"
+[ -n "${RECORDED_TIME}" ] || { echo "FAIL: Phase 4c: premise: the state records no CreationTime for WorkGroup" >&2; exit 1; }
+aws athena delete-work-group --work-group "${WG}" --recursive-delete-option --region "${REGION}"
+aws athena create-work-group --name "${WG}" --region "${REGION}"
+P4C_LOG="$(mktemp)"
+P4C_RC=0
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${P4C_LOG}" 2>&1 || P4C_RC=$?
+[ "${P4C_RC}" -ne 0 ] || { tail -40 "${P4C_LOG}" >&2; echo "FAIL: Phase 4c: the destroy succeeded, expected a refusal" >&2; exit 1; }
+grep -q "its CreationTime differs from the recorded one" "${P4C_LOG}" \
+  || { tail -40 "${P4C_LOG}" >&2; echo "FAIL: Phase 4c: the destroy failed without naming the CreationTime" >&2; exit 1; }
+[ "$(wg_field 'Name')" = "${WG}" ] || { echo "FAIL: Phase 4c: the hand-made workgroup did not survive the destroy" >&2; exit 1; }
+[ "$(wg_recorded_time)" = "${RECORDED_TIME}" ] || { echo "FAIL: Phase 4c: the refused destroy did not keep the record" >&2; exit 1; }
+rm -f "${P4C_LOG}"
+echo "    OK: the hand-made workgroup and the record are kept"
+# The destroy below finds the recorded workgroup gone.
+aws athena delete-work-group --work-group "${WG}" --recursive-delete-option --region "${REGION}"
+
 echo "==> Phase 5: Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

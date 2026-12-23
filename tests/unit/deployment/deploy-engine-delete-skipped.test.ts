@@ -44,6 +44,12 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => fns };
 });
 
+// Every type reports what follows its delete here; only the inline-parent types do otherwise.
+vi.mock('../../../src/provisioning/inline-parent-holders.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  recreatedAsContext: (_type: string, recreatedAs: Record<string, unknown>) => ({ recreatedAs }),
+}));
+
 vi.mock('p-limit', () => ({
   default: vi.fn(() => <T>(fn: () => T) => fn()),
 }));
@@ -246,7 +252,11 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
         resourceType: TYPE,
         properties: { Name: 'a|b' },
         attributes: recordAttributes,
-        ...(recordDrops !== undefined && { acceptedCreateOnlyDrops: recordDrops }),
+        ...(recordDrops !== undefined && {
+          acceptedCreateOnlyDrops: recordDrops,
+          unsettledProperties: ['Replicas', 'Tags'],
+          unsettledItems: { 'Replicas.ScalableTargets.eu-west-1.All': ['-'], Tags: ['k'] },
+        }),
         dependencies: [],
         provisionedBy: 'sdk',
       },
@@ -545,6 +555,7 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
   // refuse a same-named resource that is not the recorded one.
   describe('recordedAttributes on every delete site (#4157)', () => {
     const RECORDED = { RepositoryId: 'id-recorded-4157', Arn: 'arn:recorded-4157' };
+    const OWED = new Map([['Replicas.ScalableTargets.eu-west-1.All', new Set(['-'])]]);
 
     function deleteContext(): Record<string, unknown> {
       const del = provider.delete as ReturnType<typeof vi.fn>;
@@ -570,6 +581,7 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
       await invokeTemplateDelete(makeEngine(), freshCounts());
       expect(deleteContext()['recordedAttributes']).toEqual(RECORDED);
       expect(deleteContext()['recordedCreateOnlyDrops']).toEqual(['SnapshotIdentifier']);
+      expect(deleteContext()['owedItems']).toEqual(OWED);
     });
 
     it('UPDATE-not-supported replacement', async () => {
@@ -579,12 +591,14 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
       await invokeReplacingUpdate(makeEngine({ replace: true }), { requiresReplacement: false });
       expect(deleteContext()['recordedAttributes']).toEqual(RECORDED);
       expect(deleteContext()['recordedCreateOnlyDrops']).toEqual(['SnapshotIdentifier']);
+      expect(deleteContext()['owedItems']).toEqual(OWED);
     });
 
     it('create-first cleanup', async () => {
       await invokeReplacingUpdate(makeEngine(), { requiresReplacement: true });
       expect(deleteContext()['recordedAttributes']).toEqual(RECORDED);
       expect(deleteContext()['recordedCreateOnlyDrops']).toEqual(['SnapshotIdentifier']);
+      expect(deleteContext()['owedItems']).toEqual(OWED);
     });
 
     it('--recreate-via-cc-api', async () => {
@@ -593,6 +607,7 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
       });
       expect(deleteContext()['recordedAttributes']).toEqual(RECORDED);
       expect(deleteContext()['recordedCreateOnlyDrops']).toEqual(['SnapshotIdentifier']);
+      expect(deleteContext()['owedItems']).toEqual(OWED);
     });
 
     it('--replace delete-first fallback', async () => {
@@ -605,6 +620,7 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
       await invokeReplacingUpdate(makeEngine({ replace: true }), { requiresReplacement: true });
       expect(deleteContext()['recordedAttributes']).toEqual(RECORDED);
       expect(deleteContext()['recordedCreateOnlyDrops']).toEqual(['SnapshotIdentifier']);
+      expect(deleteContext()['owedItems']).toEqual(OWED);
       // Reached through the collision: the create-first ran, then the re-create.
       expect(provider.create).toHaveBeenCalledTimes(2);
     });
@@ -622,6 +638,12 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
       return (del.mock.calls[0]?.[4] as Record<string, unknown>)['stackHoldersStillAttached'];
     }
 
+    // go-to-k/cdkd#8920
+    const recreatedAs = (): unknown =>
+      ((provider.delete as ReturnType<typeof vi.fn>).mock.calls[0]?.[4] as Record<string, unknown>)['recreatedAs'];
+    const lastCreated = (): unknown =>
+      (provider.create as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[2];
+
     beforeEach(() => {
       (provider.create as ReturnType<typeof vi.fn>).mockImplementation(async () => {
         const failure = createFailures.shift();
@@ -633,11 +655,13 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
     it('template-DELETE branch: absent', async () => {
       await invokeTemplateDelete(makeEngine(), freshCounts());
       expect(holdersFlag()).toBeUndefined();
+      expect(recreatedAs()).toBeUndefined();
     });
 
     it('create-first cleanup: absent', async () => {
       await invokeReplacingUpdate(makeEngine(), { requiresReplacement: true });
       expect(holdersFlag()).toBeUndefined();
+      expect(recreatedAs()).toBeUndefined();
     });
 
     it('UPDATE-not-supported replacement (delete-first): set', async () => {
@@ -646,6 +670,7 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
       );
       await invokeReplacingUpdate(makeEngine({ replace: true }), { requiresReplacement: false });
       expect(holdersFlag()).toBe(true);
+      expect(recreatedAs()).toEqual(lastCreated());
     });
 
     it('--recreate-via-cc-api (delete-first): set', async () => {
@@ -653,6 +678,7 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
         requiresReplacement: false,
       });
       expect(holdersFlag()).toBe(true);
+      expect(recreatedAs()).toEqual(lastCreated());
     });
 
     it('--replace delete-first fallback: set', async () => {
@@ -664,6 +690,7 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
       ];
       await invokeReplacingUpdate(makeEngine({ replace: true }), { requiresReplacement: true });
       expect(holdersFlag()).toBe(true);
+      expect(recreatedAs()).toEqual(lastCreated());
       expect(provider.create).toHaveBeenCalledTimes(2);
     });
   });

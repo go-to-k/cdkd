@@ -1,3 +1,4 @@
+import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import {
   projectCleanupTarget,
   retainedReferences,
@@ -19,7 +20,7 @@ import { ATOMIC_FINAL_SNAPSHOT_TYPES } from '../../../provisioning/final-snapsho
 import { green } from '../../../utils/colors.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
-import { deleteSkipReason, deleteSkippedMessage } from '../../delete-outcome.js';
+import { deleteHandedOver, deleteSkipReason, deleteSkippedMessage } from '../../delete-outcome.js';
 import {
   readDeferralIdentity,
   replacedDeleteFailureVerdict,
@@ -173,6 +174,7 @@ export async function deleteReplacedAfterCreate(
           recordedNoEchoLeaves: currentResource.noEchoLeaves,
           recordedTypedPayloadLeaves: currentResource.typedPayloadLeaves,
           recordedCustomResourceStackId: currentResource.customResourceStackId,
+          ...owedDeleteContext(currentResource),
           ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
           ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
           maskSecrets: createUnionSecretMasker([
@@ -281,6 +283,10 @@ export async function deleteReplacedAfterCreate(
   } else if (!deleteFailed) {
     // Clear the mark, or a rollback's eventually consistent read could re-adopt the deleted id.
     if (isRetry) run.replacedOldMaySurvive.delete(logicalId);
+    if (deleteHandedOver(deleteResult)) {
+      run.retainedOldOnReplacement.add(logicalId);
+      return;
+    }
     deps.logger.info(
       isRetry
         ? safeMsg`  ${green('✓')} Old ${logicalId} (${displayPhysicalId(oldResourceType, currentResource.physicalId)}) deleted`

@@ -6,6 +6,7 @@ import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
+import { withoutUnprovenTags } from './rollback-tag-ownership.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 
 type Model = Record<string, unknown>;
@@ -43,6 +44,14 @@ export interface ServiceStepResult {
   readonly sent: boolean;
   readonly unsettled?: readonly string[];
   readonly written?: readonly string[];
+  /**
+   * What Cloud Control applies first, and the step that follows it. The step answers undefined when
+   * it had nothing to send.
+   */
+  readonly rest?: {
+    readonly patch: JsonPatchOp[];
+    readonly finish: () => Promise<ServiceStepResult | undefined>;
+  };
 }
 
 export function planOmicsWorkflowUpdate(
@@ -115,10 +124,11 @@ export async function applyOmicsWorkflowUpdate(
   }
 ): Promise<ServiceStepResult | undefined> {
   const { logicalId, physicalId, live, context } = input;
+  const previous = withoutUnprovenTags(input.previous, input.desired, context);
   const plan = planOmicsWorkflowUpdate(
     resourceType,
     input.patch,
-    input.previous,
+    previous,
     input.desired,
     context?.unsettledProperties?.has('Tags') === true
   );
@@ -148,7 +158,7 @@ export async function applyOmicsWorkflowUpdate(
     );
   }
 
-  const recorded = tagMap(input.previous['Tags']) ?? {};
+  const recorded = tagMap(previous['Tags']) ?? {};
   const held = tagMap(before['Tags']);
   if (tagging && held === undefined) {
     return fail(`Cannot read the tags of ${logicalId} before tagging it. Retry the deploy.`);
@@ -222,6 +232,7 @@ export function omicsTagBaseline(
   desired: Model,
   context?: UpdateContext
 ): Model {
+  previous = withoutUnprovenTags(previous, desired, context);
   const attempted = context?.unsettledItems?.get('Tags');
   const recorded = tagMap(previous['Tags']);
   const held = tagMap(live['Tags']);

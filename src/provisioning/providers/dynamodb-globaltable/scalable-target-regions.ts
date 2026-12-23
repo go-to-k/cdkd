@@ -12,6 +12,7 @@ import { isThrottlingError } from '../../../deployment/retryable-errors.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import {
   DEFAULT_CAPACITY_UNITS,
@@ -22,6 +23,12 @@ import {
   type AutoScalingTargetSpec,
 } from './capacity.js';
 import { deepEqual } from './gsi-diff.js';
+import {
+  applyRegionalTarget,
+  leaveUnlistedSwitch,
+  recordedStarts,
+  scalingPropertyKey,
+} from './scaling-leftovers.js';
 
 const READ = 'ReadProvisionedThroughputSettings';
 const WRITE_DIMENSION = 'WriteCapacityUnits';
@@ -92,6 +99,52 @@ export function unlistedReplicaRegions(
   );
 }
 
+/** Desired replicas a settings pass may read and correct: not those of an unlisted region. */
+export function withoutReplicasIn(
+  regions: readonly string[],
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  const replicas = properties['Replicas'];
+  if (regions.length === 0 || !Array.isArray(replicas)) return properties;
+  return {
+    ...properties,
+    Replicas: replicas.filter(
+      (entry: unknown) => !regions.includes(String(asRecord(entry)?.['Region']))
+    ),
+  };
+}
+
+export function recreateReplicaCommand(
+  maskSecrets: SecretMasker,
+  tableName: string,
+  currentRegion: string,
+  region: string
+): string {
+  return pasteableAwsCommand(
+    maskSecrets
+  )`aws dynamodb update-table --region ${currentRegion} --table-name ${tableName} --replica-updates 'Create={RegionName=${region}}'`.render();
+}
+
+/**
+ * The first of `unlisted` whose declared settings change. On demand takes no provisioned read, so
+ * a changed one there is nothing to apply.
+ */
+export function changedUnlistedRegion(
+  unlisted: readonly string[],
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  onDemand: boolean
+): string | undefined {
+  const entryIn = (side: Record<string, unknown>, region: string): unknown =>
+    records((onDemand ? withoutReplicaReads(side, new Set([region])) : side)['Replicas']).find(
+      (replica) => replica['Region'] === region
+    );
+  return unlisted.find((region) => {
+    const entry = entryIn(properties, region);
+    return entry !== undefined && !deepEqual(entry, entryIn(previousProperties, region));
+  });
+}
+
 /** The read capacity a block starts at, which is also what a replica update sends for it. */
 function startingReads(read: unknown): unknown {
   const block = asRecord(read);
@@ -137,7 +190,7 @@ export function withoutReadScalingIn(
  */
 export type RegionalTargetMode = 'switched' | 'changed' | 'resend' | 'on-demand';
 
-function indexNamesOf(properties: Record<string, unknown>): string[] {
+export function indexNamesOf(properties: Record<string, unknown>): string[] {
   return records(properties['GlobalSecondaryIndexes'])
     .map((index) => index['IndexName'])
     .filter((name): name is string => typeof name === 'string');
@@ -237,6 +290,8 @@ export async function settleRegionalTargets(
     currentRegion: string;
     /** Where AWS says a replica is: elsewhere the name may be an unrelated table's. */
     liveRegions: ReadonlySet<unknown>;
+    /** What an earlier update left, as `UpdateContext.unsettledItems` holds it. */
+    items?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
     maskSecrets: SecretMasker;
   }
 ): Promise<string[]> {
@@ -245,6 +300,7 @@ export async function settleRegionalTargets(
   const previous = collectAutoScalingTargets(previousProperties, currentRegion);
   const recorded = collectAutoScalingTargets(args.recorded, currentRegion);
   const left = new Set<string>();
+  const watch = startInterruptWatch(maskSecrets(`DynamoDB auto-scaling for ${physicalId}`));
 
   const put = async (
     region: string,
@@ -252,21 +308,18 @@ export async function settleRegionalTargets(
     settings: Record<string, unknown> | undefined
   ): Promise<void> => {
     const client = await provider.autoScalingClientForRegion(region, currentRegion);
+    if (watch.isInterrupted()) throw watch.onInterrupted();
     throwIfDeadlineExpired();
-    const applied = await provider.applyAutoScalingDiff(
+    const applied = await applyRegionalTarget(
+      provider,
       physicalId,
-      target.dimension,
+      { region, dimension: target.dimension, indexName: target.indexName },
       settings === undefined ? {} : undefined,
       settings,
       client,
-      target.indexName,
-      undefined,
       maskSecrets
     );
-    if (settings === undefined || applied !== undefined) return;
-    if (!target.dimension.endsWith(WRITE_DIMENSION)) left.add('Replicas');
-    else if (target.indexName === undefined) left.add('WriteProvisionedThroughputSettings');
-    else left.add('GlobalSecondaryIndexes');
+    if (settings !== undefined && applied === undefined) left.add(scalingPropertyKey(target));
   };
 
   const writes = desired.filter(
@@ -307,7 +360,7 @@ export async function settleRegionalTargets(
           entry.ScalableDimension === target.dimension &&
           entry.ResourceId === autoScalingResourceId(physicalId, target.indexName)
       );
-      const startsAt = sourceReads(sent, currentRegion, target.indexName);
+      const startsAt = startsOf(region, target.indexName);
       if (
         !undeclared.includes(target) ||
         (live !== undefined && registeredByDynamoDB(live, startsAt))
@@ -321,8 +374,11 @@ export async function settleRegionalTargets(
     mode === 'on-demand'
       ? [properties, previousProperties, args.recorded]
       : [properties, ...(args.retry ? [previousProperties] : [])];
+  const startsOf = (region: string, indexName: string | undefined): number[] => {
+    const known = recordedStarts(args.items, region, indexName);
+    return known.length > 0 ? known : sourceReads(sent, currentRegion, indexName);
+  };
   const registeredTargets = async (region: string): Promise<ScalableTarget[]> => {
-    const watch = startInterruptWatch(maskSecrets(`DynamoDB auto-scaling for ${physicalId}`));
     try {
       const client = await provider.autoScalingClientForRegion(region, currentRegion);
       const found: ScalableTarget[] = [];
@@ -351,6 +407,8 @@ export async function settleRegionalTargets(
         );
         found.push(...(page.ScalableTargets ?? []));
         NextToken = page.NextToken;
+        if (watch.isInterrupted()) throw watch.onInterrupted();
+        throwIfDeadlineExpired();
       } while (NextToken !== undefined);
       return found;
     } catch (error) {
@@ -363,26 +421,25 @@ export async function settleRegionalTargets(
             `capacity the template does not scale stays there.`
         )
       );
+      // The next deploy must look again, and only a retried switch looks.
+      const starts = [undefined, ...kept].map((name) => ({ name, units: startsOf(region, name) }));
+      for (const { name, units } of starts) leaveUnlistedSwitch(region, name, units, maskSecrets);
       return [];
-    } finally {
-      watch.dispose();
     }
   };
   const elsewhere = regionsOf(properties).filter(
     (region) => region !== currentRegion && args.liveRegions.has(region)
   );
-  for (const region of mode === 'switched' || mode === 'on-demand' || args.retry
-    ? [currentRegion, ...elsewhere]
-    : elsewhere) {
+  const settleRegion = async (region: string): Promise<void> => {
     for (const target of removed) await put(region, target, undefined);
     if (mode === 'on-demand') {
       await dropOwn(region, [...every('Read'), ...every('Write')].filter(remains));
-      continue;
+      return;
     }
     if (mode === 'switched' || region !== currentRegion) {
       for (const target of writes) await put(region, target, target.settings);
     }
-    if (mode !== 'switched') continue;
+    if (mode !== 'switched') return;
     const reads = desired.filter(
       (target) => target.region === region && !target.dimension.endsWith(WRITE_DIMENSION)
     );
@@ -396,6 +453,17 @@ export async function settleRegionalTargets(
           (indexesUsable || read.indexName === undefined)
       )
     );
+  };
+  try {
+    const here = mode === 'switched' || mode === 'on-demand' || args.retry;
+    // CloudFormation removes a hand-made target of a removed index in this region too.
+    const byHand = here ? [] : removed.filter((target) => !declaredIn(currentRegion, target));
+    for (const target of byHand) await put(currentRegion, target, undefined);
+    for (const region of here ? [currentRegion, ...elsewhere] : elsewhere) {
+      await settleRegion(region);
+    }
+  } finally {
+    watch.dispose();
   }
   return [...left];
 }

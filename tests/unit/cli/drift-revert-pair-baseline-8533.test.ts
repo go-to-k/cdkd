@@ -11,6 +11,7 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
  * naming the group once the revert landed.
  */
 
+const warn = vi.hoisted(() => vi.fn());
 vi.mock('../../../src/utils/logger.js', () => ({
   reserveStdoutForPayload: vi.fn(),
   getLogger: () => ({
@@ -18,7 +19,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
     getLevel: () => 'info',
     debug: vi.fn(),
     info: vi.fn(),
-    warn: vi.fn(),
+    warn,
     error: vi.fn(),
     child: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
   }),
@@ -100,7 +101,10 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
-import { legacyIpv6EgressGroups } from '../../../src/deployment/sg-ipv6-egress-advisory.js';
+import {
+  legacyIpv6EgressGroups,
+  legacySeparateEgressGroups,
+} from '../../../src/deployment/sg-ipv6-egress-advisory.js';
 
 const TYPE = 'AWS::RDS::DBInstance';
 
@@ -118,14 +122,14 @@ function stateOf(resource: ResourceState): { state: StackState; etag: string } {
   };
 }
 
-async function runRevert(): Promise<void> {
+async function runRevert(mode = '--revert'): Promise<void> {
   const original = process.stdout.write.bind(process.stdout);
   process.stdout.write = (() => true) as typeof process.stdout.write;
   try {
     const cmd = createDriftCommand();
     cmd.exitOverride();
     const done = cmd
-      .parseAsync(['TestStack', '--revert', '--yes'], { from: 'user' })
+      .parseAsync(['TestStack', mode, '--yes'], { from: 'user' })
       .catch(() => undefined);
     for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(5_000);
     await done;
@@ -186,6 +190,7 @@ describe('cdkd drift --revert records a pair-canonicalized baseline key (go-to-k
     mockGetState.mockReset();
     mockSaveState.mockClear();
     mockProvider.mockReset();
+    warn.mockClear();
     exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
       throw new Error('__exit__');
     }) as never);
@@ -269,6 +274,69 @@ describe('cdkd drift --revert records a pair-canonicalized baseline key (go-to-k
     expect(
       legacyIpv6EgressGroups({ resources: { R: { ...sg, observedProperties: observed } } })
     ).toEqual([]);
+  });
+
+  describe('a default its separate egress rules replace (go-to-k/cdkd#8915)', () => {
+    const V4 = { IpProtocol: '-1', CidrIp: '0.0.0.0/0' };
+    const HTTPS = { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' };
+    const world = () => {
+      const sg: ResourceState = {
+        physicalId: 'sg-1',
+        resourceType: 'AWS::EC2::SecurityGroup',
+        properties: { GroupDescription: 'd' },
+        observedProperties: { GroupDescription: 'd', SecurityGroupEgress: [V4] },
+        attributes: {},
+        provisionedBy: 'sdk',
+      };
+      const Https = {
+        ...sg,
+        physicalId: 'sgr-1',
+        resourceType: 'AWS::EC2::SecurityGroupEgress',
+        properties: { GroupId: 'sg-1', ...HTTPS },
+        observedProperties: { GroupId: 'sg-1', ...HTTPS },
+      } as ResourceState;
+      const provider = {
+        readCurrentState: vi.fn(async (_id: string, _lid: string, type: string) =>
+          type === 'AWS::EC2::SecurityGroup'
+            ? { GroupDescription: 'd', SecurityGroupEgress: [V4, HTTPS] }
+            : { GroupId: 'sg-1', ...HTTPS }
+        ),
+        update: vi.fn(async () => ({ physicalId: 'sg-1', wasReplaced: false })),
+        create: vi.fn(),
+        delete: vi.fn(),
+      };
+      mockProvider.mockReturnValue(provider);
+      mockGetState.mockImplementation(async () => {
+        const answer = stateOf(sg);
+        answer.state.resources['Https'] = Https;
+        return answer;
+      });
+      return { sg, Https, provider };
+    };
+
+    it('is not sent by --revert, and leaves the baseline with it', async () => {
+      const { sg, Https, provider } = world();
+      expect(legacySeparateEgressGroups({ resources: { R: sg, Https } })).toEqual(['R']);
+      await runRevert();
+      expect(provider.update).toHaveBeenCalledTimes(1);
+      const sent = provider.update.mock.calls[0] as unknown as [string, string, string, Record<string, unknown>];
+      expect(JSON.stringify(sent[3]['SecurityGroupEgress'])).not.toContain('0.0.0.0/0');
+      const observed = savedObserved()!;
+      expect(observed['SecurityGroupEgress']).toEqual([]);
+      expect(
+        legacySeparateEgressGroups({
+          resources: { R: { ...sg, observedProperties: observed }, Https },
+        })
+      ).toEqual([]);
+    });
+
+    it('--accept says drift keeps reporting it', async () => {
+      world();
+      await runRevert('--accept');
+      expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
+        'cdkd drift will keep reporting it'
+      );
+    });
   });
 
   it('a rewritten key holding a resolved secret is recorded as the expression, never the plaintext', async () => {

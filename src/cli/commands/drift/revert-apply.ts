@@ -1,3 +1,5 @@
+import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
+import { redactedSiblingsWithheld } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { convertReplayedScalars } from '../../../deployment/scalar-coerce.js';
 import { differingIdentityWarning } from '../../../provisioning/recorded-identity.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
@@ -33,7 +35,12 @@ import {
 import {
   unsettledPropertiesOf,
   unsettledItemsOf,
+  leftUnsettledItemsOf,
+  owedItemsOf,
+  owedMarks,
+  unsettledItemsTopKey,
   withLeftUnsettled,
+  withUnsettledItems,
   withUnsettledProperties,
   withoutUnsettledProperties,
 } from '../../../state/unsettled-properties.js';
@@ -94,6 +101,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
   const convergeNames = new Set(
     [...unsettledPropertiesOf(stateResource)].filter((n) => !keptMarks.includes(n))
   );
+  // A failed revert is asked for no other mark: a later --revert reads the rest from AWS.
+  const owedByFailure = owedMarks();
   try {
     const revertPrevious = await settleUnsettledPrevious({
       provider,
@@ -213,6 +222,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           // key's region, which ambient clients may not match.
           {
             desiredFromAwsReadback: true,
+            markAttempted: owedByFailure.markAttempted,
             declaredEmptyProperties: declaredEmptyProperties(stateResource.properties),
             declaredTrueProperties: declaredTrueProperties(stateResource.properties),
             declaredSetProperties: declaredSetProperties(stateResource.properties),
@@ -286,15 +296,25 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         },
         (message) => logger.warn(maskSecretsInText(message, secrets))
       );
-      const settled = withUnappliedMarksKept(converged, keptMarks);
-      if (unsettledPropertiesOf(converged).size < unsettledNames.size) {
+      // The revert was not told these, and its read cannot show them.
+      const owed = owedItemsOf(stateResource);
+      const owedNames = [...owed.keys()].map(unsettledItemsTopKey);
+      const settled = withUnsettledItems(
+        withUnsettledProperties(withUnappliedMarksKept(converged, keptMarks), owedNames),
+        owed
+      );
+      const unproven = new Set([...unsettledPropertiesOf(converged), ...owedNames]);
+      if (unproven.size < unsettledNames.size) {
         settledByRevert.set(outcome.logicalId, settled);
       }
     }
     const left = withLeftUnsettled([], updateResult);
     if (left.length > 0) {
       const base = settledByRevert.get(outcome.logicalId) ?? stateResource;
-      settledByRevert.set(outcome.logicalId, withUnsettledProperties(base, left));
+      settledByRevert.set(
+        outcome.logicalId,
+        withUnsettledItems(withUnsettledProperties(base, left), leftUnsettledItemsOf(updateResult))
+      );
     }
     const revertPartial = updatePartialReason(updateResult);
     if (revertPartial !== undefined) {
@@ -371,6 +391,24 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       .map((change) => change.path)
       .filter((path) => !narrowedKeys.includes(path.split('.', 1)[0] ?? ''));
     const sentScalarTypes = await scalarTypeTreeFor(outcome.resourceType);
+    const keptForSiblings = redactedSiblingsWithheld(
+      outcome.resourceType,
+      stateResource.physicalId,
+      revertBaseline ?? {},
+      outcome.awsProperties,
+      stateResource.properties,
+      buildReadCurrentStateContext(
+        report.state,
+        outcome.logicalId,
+        report.crossStackWriters?.siblings
+      )
+    );
+    const withheld = [
+      ...(updateResult?.withheld ?? []),
+      ...offFeatureWithheld(offFeatureDropped),
+      ...(args.nestedWithheld ?? []),
+      ...keptForSiblings,
+    ];
     tally.reverted.push({
       stackName: report.stackName,
       region: report.region,
@@ -378,11 +416,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       resourceType: outcome.resourceType,
       paths: verifiedPaths,
       driftedBefore: outcome.changes.map((change) => change.path),
-      ...((updateResult?.withheld !== undefined || offFeatureDropped.length > 0) && {
-        withheld: [...(updateResult?.withheld ?? []), ...offFeatureWithheld(offFeatureDropped)],
-      }),
-      differsFromSent: (live) =>
-        sentDiffPaths(
+      ...(withheld.length > 0 && { withheld }),
+      // A kept member was sent back as it is, so only its path can show it still differs.
+      differsFromSent: (live) => [
+        ...sentDiffPaths(
           newProperties,
           live,
           verifiedPaths,
@@ -392,9 +429,13 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           sentScalarTypes,
           stateResource.physicalId
         ),
+        ...keptForSiblings.map((kept) => kept.path),
+      ],
     });
     recordReturnedIdentity(args, updateResult, 'reverted');
   } catch (err) {
+    const kept = owedByFailure.keptOn(stateResource);
+    if (kept !== stateResource) settledByRevert.set(outcome.logicalId, kept);
     if (err instanceof ResourceUpdateNotSupportedError) {
       tally.totalUnsupported++;
       // Only revert-owned refusals word a revert remedy; others name deploy-only remedies

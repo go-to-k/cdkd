@@ -1,3 +1,5 @@
+import { confirmRecordedIdentity } from '../recorded-identity-read.js';
+import { RecordedIdentityError } from '../recorded-identity.js';
 import {
   GameLiftClient,
   CreateGameServerGroupCommand,
@@ -666,7 +668,8 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
   private async deleteGroup(
     arn: string,
     option: GameServerGroupDeleteOption | undefined,
-    mask: MaskerFn
+    mask: MaskerFn,
+    confirm?: () => Promise<{ GameServerGroup?: GameServerGroup | undefined } | undefined>
   ): Promise<void> {
     const status = (): Promise<string | undefined> =>
       statusOrGone(async () => {
@@ -683,6 +686,15 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
       resourceType: RESOURCE_TYPE,
       logger: this.logger,
       remove: async () => {
+        const confirmed = (await confirm?.())?.GameServerGroup;
+        // Deleting and without the compared ARN: join its wait, as the name is not proven ours.
+        if (
+          confirmed !== undefined &&
+          confirmed.AutoScalingGroupArn === undefined &&
+          (confirmed.Status === 'DELETE_SCHEDULED' || confirmed.Status === 'DELETING')
+        ) {
+          return;
+        }
         try {
           await this.getClient().send(
             new DeleteGameServerGroupCommand({
@@ -738,9 +750,28 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
         ? (declared as GameServerGroupDeleteOption)
         : undefined;
     try {
-      await this.deleteGroup(physicalId, option, mask);
+      await this.deleteGroup(physicalId, option, mask, () =>
+        confirmRecordedIdentity({
+          label: 'GameLift game server group',
+          permission: 'gamelift:DescribeGameServerGroup',
+          resourceType,
+          logicalId,
+          physicalId,
+          context,
+          read: () =>
+            this.getClient().send(
+              new DescribeGameServerGroupCommand({ GameServerGroupName: physicalId })
+            ),
+          // A group already deleting can have lost its Auto Scaling group; the delete joins it.
+          identityOf: ({ GameServerGroup: live }) =>
+            live?.AutoScalingGroupArn ??
+            (live?.Status === 'DELETE_SCHEDULED' || live?.Status === 'DELETING'
+              ? (context?.recordedAttributes?.['AutoScalingGroupArn'] as string)
+              : undefined),
+        })
+      );
     } catch (error) {
-      if (isInterruptedWaitError(error)) throw error;
+      if (isInterruptedWaitError(error) || error instanceof RecordedIdentityError) throw error;
       const cause = error instanceof Error ? error : undefined;
       throw this.wrapMaskedError(
         mask,
