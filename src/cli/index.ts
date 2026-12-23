@@ -24,6 +24,7 @@ const SUBCOMMANDS = new Set([
   'state',
   'local',
   'events',
+  'diagnose',
   'rollback',
   'scrub',
 ]);

@@ -150,6 +150,7 @@
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
         "acm-certificate",
+        "agentcore-gateway-role-propagation",
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
@@ -297,6 +298,7 @@
         "destroy-nested-cross-region",
         "destroy-network-gaps",
         "destroy-targeted-region",
+        "diagnose-failed-deploy",
         "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
         "diff-orphan-retained-removal",
@@ -948,6 +950,7 @@
         "created-before-failure-revert",
         "cross-backend-same-stack-migration",
         "custom-resource-physid-replace",
+        "diagnose-failed-deploy",
         "diff-superseded-old-copy",
         "docdb-fix-forward-orphan",
         "drift-revert-create-only",
@@ -1051,6 +1054,7 @@
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
         "acm-certificate",
+        "agentcore-gateway-role-propagation",
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
@@ -1220,6 +1224,7 @@
         "destroy-nested-cross-region",
         "destroy-network-gaps",
         "destroy-targeted-region",
+        "diagnose-failed-deploy",
         "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
         "diff-orphan-retained-removal",
@@ -1893,6 +1898,7 @@
       "flag": "--region",
       "integs": [
         "acm-certificate",
+        "agentcore-gateway-role-propagation",
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
@@ -2064,6 +2070,7 @@
         "destroy-nested-cross-region",
         "destroy-network-gaps",
         "destroy-targeted-region",
+        "diagnose-failed-deploy",
         "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
         "diff-orphan-retained-removal",
@@ -2757,6 +2764,7 @@
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
         "acm-certificate",
+        "agentcore-gateway-role-propagation",
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
@@ -2928,6 +2936,7 @@
         "destroy-nested-cross-region",
         "destroy-network-gaps",
         "destroy-targeted-region",
+        "diagnose-failed-deploy",
         "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
         "diff-orphan-retained-removal",
@@ -3519,6 +3528,7 @@
     {
       "flag": "--verbose",
       "integs": [
+        "agentcore-gateway-role-propagation",
         "agentcore-tools",
         "api-gateway-retained-references",
         "appsync-schema-update-drift",
@@ -3666,6 +3676,7 @@
       "flag": "--yes",
       "integs": [
         "acm-certificate",
+        "agentcore-gateway-role-propagation",
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
@@ -3830,6 +3841,7 @@
         "destroy-nested-cross-region",
         "destroy-network-gaps",
         "destroy-targeted-region",
+        "diagnose-failed-deploy",
         "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
         "diff-orphan-retained-removal",

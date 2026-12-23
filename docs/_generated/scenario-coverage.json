@@ -413,6 +413,11 @@
       "scenarios": []
     },
     {
+      "name": "agentcore-gateway-role-propagation",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "agentcore-tools",
       "annotated": true,
       "scenarios": []
@@ -1387,6 +1392,11 @@
       "scenarios": [
         "destroy-targeted-region"
       ]
+    },
+    {
+      "name": "diagnose-failed-deploy",
+      "annotated": false,
+      "scenarios": []
     },
     {
       "name": "diff-fail-on-destructive",
@@ -5196,6 +5206,7 @@
   "unannotatedFixtures": [
     "access-key-cloudmap-fix-forward-orphan",
     "acm-certificate",
+    "agentcore-gateway-role-propagation",
     "alb-listener-rule-update",
     "api-gateway-retained-references",
     "apigatewayv2-update-removal",
@@ -5321,6 +5332,7 @@
     "destroy-failed-delete-keeps-dependencies",
     "destroy-nested-cross-region",
     "destroy-network-gaps",
+    "diagnose-failed-deploy",
     "diff-fail-on-destructive",
     "diff-orphan-retained-removal",
     "diff-prefix-migration",

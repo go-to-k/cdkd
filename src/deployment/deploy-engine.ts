@@ -538,20 +538,11 @@ export class DeployEngine {
     if (provider?.disableOuterRetry) {
       return operation();
     }
-    const freshPrincipalWrittenAtMs = this.freshPrincipalWrites.writtenAtReferencedBy(
-      this.deployChanges,
-      logicalId
-    );
-    const freshPrincipalCreatedAtMs = this.freshPrincipalWrites.writtenAtReferencedBy(
-      this.deployChanges,
-      logicalId,
-      true
-    );
     return withRetry(operation, logicalId, {
       stopAtResourceDeadline: true,
       ...(maxRetries !== undefined && { maxRetries }),
-      ...(freshPrincipalWrittenAtMs !== undefined && { freshPrincipalWrittenAtMs }),
-      ...(freshPrincipalCreatedAtMs !== undefined && { freshPrincipalCreatedAtMs }),
+      freshPrincipalAtMs: (options) =>
+        this.freshPrincipalWrites.writtenAtReferencedBy(this.deployChanges, logicalId, options),
       ...(initialDelayMs !== undefined && { initialDelayMs }),
       ...(replaysAmbiguousCreate(provider, createOfType) && { replayAmbiguousSocketError: true }),
       logger: this.maskingRetryLogger(logicalId),

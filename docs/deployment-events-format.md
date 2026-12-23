@@ -50,6 +50,7 @@ Each event is one JSON object, stored as one line of the run's file:
 | `reason` | skip and guard events | One line saying why |
 | `guard` | `RESOURCE_GUARD_INDETERMINATE` | The id of the check that could not answer |
 | `error` | failure events | `{ name, message, awsErrorCode?, requestId?, ownLines? }` |
+| `diagnosisTarget` | failure events | What [`cdkd diagnose`](cli-diagnose.md) looks up: the cluster, service and task definition of an ECS service, or the Lambda function ARN of a custom resource. Left out when a value contains a secret cdkd resolved |
 
 Some details about these fields:
 

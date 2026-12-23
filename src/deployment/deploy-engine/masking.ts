@@ -21,6 +21,7 @@ import {
   type SecretMasker,
   carriesFreshNoEchoValue,
   carriesSecretMask,
+  containsRecordedSecret,
   createUnionSecretMasker,
   hasMaskableValues,
   isSameGenerationBag,
@@ -371,14 +372,30 @@ export function stackSecretNameMasker(
   run: SecretsRunState,
   own: ReadonlyArray<RecordedSecretValues | undefined> = []
 ): SecretMasker {
-  return (text) =>
-    createUnionSecretMasker([
-      ...own,
-      run.preDeploySecretNamedRecords,
-      run.fingerprintNoEchoValues,
-      ...run.secretNameNeedles.values(),
-      ...run.perResourceSecrets.values(),
-    ])(text);
+  return (text) => createUnionSecretMasker(stackSecretBags(run, own))(text);
+}
+
+/** Refuses a persisted value a masker would pass because the secret inside it is short. */
+export function holdsStackSecret(
+  run: SecretsRunState,
+  own: ReadonlyArray<RecordedSecretValues | undefined>,
+  text: string
+): boolean {
+  const bags = stackSecretBags(run, own);
+  return containsRecordedSecret(bags, text) || createUnionSecretMasker(bags)(text) !== text;
+}
+
+function stackSecretBags(
+  run: SecretsRunState,
+  own: ReadonlyArray<RecordedSecretValues | undefined>
+): ReadonlyArray<RecordedSecretValues | undefined> {
+  return [
+    ...own,
+    run.preDeploySecretNamedRecords,
+    run.fingerprintNoEchoValues,
+    ...run.secretNameNeedles.values(),
+    ...run.perResourceSecrets.values(),
+  ];
 }
 
 export function noteSecretNamedRecord(

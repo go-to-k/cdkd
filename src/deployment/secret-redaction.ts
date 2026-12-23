@@ -63,6 +63,7 @@ export {
   printingCorpusOf,
   logOnlyValueCount,
   unionOfSecretBags,
+  containsRecordedSecret,
   createUnionSecretMasker,
   hasLogOnlyValues,
   hasMaskableValues,

@@ -12,6 +12,8 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
+import type { FreshPrincipalAtMs } from '../../../src/deployment/retry.js';
+import { markUnnamedReplayCollides } from '../../../src/deployment/retryable-errors/fresh-principal-provenance.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -54,7 +56,9 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
-const seen: Array<{ logicalId: string; freshPrincipalWrittenAtMs: unknown; freshPrincipalCreatedAtMs?: unknown }> = [];
+type Times = { writtenAtMs?: number | undefined; createdAtMs?: number | undefined };
+/** What the engine answers at each failure: the times are read then, never up front (#9025). */
+const seen: Array<{ logicalId: string; times: Times }> = [];
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
   return {
@@ -64,12 +68,18 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
       logicalId: string,
       opts: Record<string, unknown> = {}
     ) => {
-      seen.push({
-        logicalId,
-        freshPrincipalWrittenAtMs: opts['freshPrincipalWrittenAtMs'],
-        freshPrincipalCreatedAtMs: opts['freshPrincipalCreatedAtMs'],
+      const asked = opts['freshPrincipalAtMs'] as FreshPrincipalAtMs | undefined;
+      const freshPrincipalAtMs: FreshPrincipalAtMs = (options) => {
+        const at = asked?.(options);
+        if (options.createdOnly !== true) seen.push({ logicalId, times: { writtenAtMs: at } });
+        else if (options.indirect !== true) seen.push({ logicalId, times: { createdAtMs: at } });
+        return at;
+      };
+      return actual.withRetry(operation, logicalId, {
+        ...opts,
+        ...(asked !== undefined && { freshPrincipalAtMs }),
+        sleep: async () => {},
       });
-      return actual.withRetry(operation, logicalId, { ...opts, sleep: async () => {} });
     },
   };
 });
@@ -134,8 +144,7 @@ function provider(
   return {
     create: vi.fn((id: string) => {
       if (id === 'Role') return Promise.resolve({ physicalId: 'r', attributes: { Arn: ROLE_ARN } });
-      gCalls++;
-      if (gCalls <= failures) return Promise.reject(fail());
+      if (id === 'G' && ++gCalls <= failures) return Promise.reject(fail());
       return Promise.resolve({ physicalId: `${id}-new`, attributes: {} });
     }),
     delete: vi.fn().mockResolvedValue(undefined),
@@ -207,9 +216,9 @@ describe('DeployEngine: an opaque failure against a principal this deploy wrote 
     const p = provider(1);
     await makeEngine(p, backend(false)).deploy(STACK, template);
     expect(gCreates(p)).toBe(2);
-    expect(seen.find((s) => s.logicalId === 'G')?.freshPrincipalWrittenAtMs).toEqual(expect.any(Number));
+    expect(seen.find((s) => s.logicalId === 'G')?.times.writtenAtMs).toEqual(expect.any(Number));
     // The role's own create references no principal.
-    expect(seen.find((s) => s.logicalId === 'Role')?.freshPrincipalWrittenAtMs).toBeUndefined();
+    expect(seen.find((s) => s.logicalId === 'Role')?.times.writtenAtMs).toBeUndefined();
   });
 
   it('does not retry the same failure when the role was not written in this deploy (negative control)', async () => {
@@ -217,7 +226,49 @@ describe('DeployEngine: an opaque failure against a principal this deploy wrote 
     await expect(makeEngine(p, backend(true)).deploy(STACK, template)).rejects.toThrow();
     expect(p.create.mock.calls.filter((c) => c[0] === 'Role')).toHaveLength(0);
     expect(gCreates(p)).toBe(1);
-    expect(seen.find((s) => s.logicalId === 'G')?.freshPrincipalWrittenAtMs).toBeUndefined();
+    expect(seen.find((s) => s.logicalId === 'G')?.times.writtenAtMs).toBeUndefined();
+  });
+});
+
+describe('DeployEngine: a role reached only through another resource (#9025)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seen.length = 0;
+  });
+
+  const throughGateway: CloudFormationTemplate = {
+    Resources: {
+      Role: { Type: 'AWS::IAM::Role', Properties: ROLE_PROPS },
+      Gateway: {
+        Type: 'AWS::BedrockAgentCore::Gateway',
+        Properties: { Name: 'gw', RoleArn: { 'Fn::GetAtt': ['Role', 'Arn'] } },
+      },
+      G: {
+        Type: 'AWS::BedrockAgentCore::GatewayTarget',
+        Properties: { Name: 't', GatewayIdentifier: { Ref: 'Gateway' } },
+      },
+    },
+  };
+  /** What Cloud Control answers when the gateway role lacks the grant (measured). */
+  const hidden = (): Error =>
+    markUnnamedReplayCollides(
+      Object.assign(new Error('CREATE failed for G: Resource Handler Internal Failure'), {
+        name: 'CloudControlOperationFailedError',
+        ccOperation: 'CREATE',
+        ccErrorCode: 'InternalFailure',
+      })
+    );
+
+  it('retries the target until the role of its gateway has propagated', async () => {
+    const p = provider(2, hidden);
+    await makeEngine(p, backend(false)).deploy(STACK, throughGateway);
+    expect(gCreates(p)).toBe(3);
+  });
+
+  it('does not retry it when that role was not written in this deploy (negative control)', async () => {
+    const p = provider(1, hidden);
+    await expect(makeEngine(p, backend(true)).deploy(STACK, throughGateway)).rejects.toThrow();
+    expect(gCreates(p)).toBe(1);
   });
 });
 
@@ -231,14 +282,14 @@ describe('DeployEngine: any refusal against a principal this deploy CREATED (#88
     const p = provider(1, informative);
     await makeEngine(p, backend(false)).deploy(STACK, template);
     expect(gCreates(p)).toBe(2);
-    expect(seen.find((s) => s.logicalId === 'G')?.freshPrincipalCreatedAtMs).toEqual(expect.any(Number));
+    expect(seen.find((s) => s.logicalId === 'G')?.times.createdAtMs).toEqual(expect.any(Number));
   });
 
   it('does not retry it when the role was not created in this deploy (negative control)', async () => {
     const p = provider(1, informative);
     await expect(makeEngine(p, backend(true)).deploy(STACK, template)).rejects.toThrow();
     expect(gCreates(p)).toBe(1);
-    expect(seen.find((s) => s.logicalId === 'G')?.freshPrincipalCreatedAtMs).toBeUndefined();
+    expect(seen.find((s) => s.logicalId === 'G')?.times.createdAtMs).toBeUndefined();
   });
 
   // The provider's own replacement during an in-place update (an IAM role's

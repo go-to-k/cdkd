@@ -145,8 +145,7 @@ async function run(error: () => Error, failures: number, createdAgeMs: number | 
     {
       // As the deploy engine passes them: a created principal is a written one.
       ...(createdAgeMs !== undefined && {
-        freshPrincipalCreatedAtMs: NOW - createdAgeMs,
-        freshPrincipalWrittenAtMs: NOW - createdAgeMs,
+        freshPrincipalAtMs: () => NOW - createdAgeMs,
       }),
       now: () => NOW + slept,
       sleep: async (ms) => {
@@ -299,7 +298,7 @@ describe('fresh-principal refusal class (#8803): the provenance a consumer carri
             const at = createdAt.get(`P${i}`);
             if (p.referenced && at !== undefined && (expected === undefined || at > expected)) expected = at;
           });
-          expect(writes.writtenAtReferencedBy(map, 'C', true)).toBe(expected);
+          expect(writes.writtenAtReferencedBy(map, 'C', { createdOnly: true })).toBe(expected);
         }
       ),
       { numRuns: 400 }
