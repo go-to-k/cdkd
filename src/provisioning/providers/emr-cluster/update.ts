@@ -469,9 +469,7 @@ export async function update(
         );
       }
       this.logger.debug(
-        `DescribeCluster before the keep-alive call for ${physicalId} failed (sending the call): ${
-          describeAwsFailure(error).detail
-        }`
+        safeMsg`DescribeCluster before the keep-alive call for ${physicalId} failed (sending the call): ${describeAwsFailure(error).detail}`
       );
     }
     // Most clusters already stay alive: no call then, so no new permission is needed.
@@ -546,7 +544,7 @@ export async function update(
   }
   const warnKept = (): void => {
     if (visibleKept) this.logger.warn(keptVisibleToAllUsersWarning(logicalId, visibleKept));
-    if (autoTerminateNotRestored) 
+    if (autoTerminateNotRestored)
       this.logger.warn(autoTerminateNotRestoredWarning(logicalId, keepAliveBefore === false));
   };
   const visibleChanged = visibleToSend !== undefined && changed('VisibleToAllUsers');
