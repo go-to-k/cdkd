@@ -446,7 +446,7 @@ async function takeOwedSnapshot(
           : tracking() === 'held'
             ? 'Another resource of this stack records the same physical id.'
             : isMarkedNameTaken(snapshotError)
-              ? `${unrecordedOldCopyRemedy(snapshotError, '')}.`
+              ? safeMsg`${asIsMessage(unrecordedOldCopyRemedy(snapshotError, ''))}.`
               : 'Delete it manually once you have a snapshot; it is no longer tracked in state.')
     );
     return false;
