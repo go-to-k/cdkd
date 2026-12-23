@@ -168,9 +168,9 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
   `gh pr merge <n> --squash --delete-branch --auto --match-head-commit <sha>`
   (`<sha>` = the pushed `HEAD`) AT ONCE
   (#4966). With several PRs queued, each merge re-conflicts the rest (#8040):
-  save ledger rows in the scratchpad for one last PR (a row a test reads stays
-  in its PR), and arm only the NEXT one, `main` test-merged and regenerated: a
-  clean merge still stales generated counts. The pin binds only at ARMING: a later push lands on green CI, integ
+  save ledger rows in the scratchpad for one last PR (a row a test or
+  changelog entry reads stays in its PR), and prep and arm only the NEXT one,
+  `main` test-merged and regenerated (a clean merge stales counts). The pin binds only at ARMING: a later push lands on green CI, integ
   unrun (#5424). Before any push or body edit, while `autoMergeRequest` is
   non-null, disarm in its OWN call:
   `gh api graphql -f query='mutation{disablePullRequestAutoMerge(input:{pullRequestId:"<id>"}){clientMutationId}}'`, `<id>` from `--json id`

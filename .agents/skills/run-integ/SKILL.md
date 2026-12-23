@@ -360,7 +360,7 @@ parent retrying a lane's refused call IS that retry);
     vp run integ-ledger-normalize
     ```
 
-    Commit the ledger update with the branch's changes. The one-row-per-test
+    Commit a row written to `LEDGER` with the branch's changes. The one-row-per-test
     invariant is CI-enforced. When two lanes recorded the SAME test, the rebase
     conflicts and keep-both leaves two rows: re-run `vp run integ-ledger-normalize`
     after any rebase touching this file **and commit the rewrite before pushing**.
