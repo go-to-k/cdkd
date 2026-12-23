@@ -12,6 +12,7 @@ import { markNotGone } from '../../not-gone.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
+  continueAfterDeadline,
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
   throwIfDeadlineExpired,
@@ -497,12 +498,13 @@ export async function forceDeleteGroup(
   } catch (error) {
     if (options.assertOwned && !provider.isNotFoundError(error)) {
       try {
-        // Read first: a lost response hides whether the trigger changed or the delete started.
-        const live = await provider.describeGroup(groupName);
-        if (live && !live.Status) {
-          options.assertOwned(live);
+        await continueAfterDeadline(async () => {
+          // Read first: a lost response hides whether the trigger changed or the delete started.
+          const live = await provider.describeGroup(groupName);
+          if (!live || live.Status) return;
+          options.assertOwned?.(live);
           if (triggerOf(live) === 'terminate') await setTrigger('retain');
-        }
+        });
       } catch (restoreError) {
         // Another group holds the name: there is nothing of ours to put back.
         if (restoreError instanceof ScaleInRefusal) throw error;
