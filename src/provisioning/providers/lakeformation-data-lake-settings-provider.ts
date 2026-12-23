@@ -81,7 +81,9 @@ import {
   withoutForeign,
   withoutSecrets,
   allShares,
-  recordScalars,
+  scalarIn,
+  writtenScalars,
+  type WrittenScalar,
   stillRestorable,
   type WrittenScalars,
 } from './lakeformation-data-lake-settings/ownership.js';
@@ -281,7 +283,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
    */
   private async converge(
     catalogId: string,
-    plan: (live: DataLakeSettings, sent: WrittenScalars) => Plan,
+    plan: (live: DataLakeSettings, wrote: boolean) => Plan,
     dropDead: (arn: string) => boolean,
     undoOnFailure = false
   ): Promise<{
@@ -295,7 +297,8 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     let first: DataLakeSettings | undefined;
     let added: AddedSettings = {};
     let unanswered: AddedSettings = {};
-    const scalars = new Map<string, unknown>();
+    const scalars = new Map<string, WrittenScalar>();
+    let unansweredScalars: WrittenScalars = new Map();
     let wrote = false;
     let lastError: unknown;
     try {
@@ -314,8 +317,12 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
           first ??= live;
           // A write whose answer was lost: what it added is there now.
           added = unionAdded(added, presentIn(live, unanswered));
+          for (const [name, scalar] of unansweredScalars) {
+            if (scalarIn(live, name) === scalar.value) scalars.set(name, scalar);
+          }
           unanswered = {};
-          const planned = plan(live, scalars);
+          unansweredScalars = new Map();
+          const planned = plan(live, wrote);
           if (!planned.changed) return { done: live };
           throwIfDeadlineExpired(lastError);
           try {
@@ -330,7 +337,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
             if (errorNamed(error, 'ConcurrentModificationException')) return { wait: 'conflict' };
             if (isAmbiguousOutcomeError(error) || isTransientServerError(error)) {
               unanswered = planned.added;
-              recordScalars(scalars, planned);
+              unansweredScalars = writtenScalars(live, planned);
               wrote = true;
               return { wait: 'conflict' };
             }
@@ -339,7 +346,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
             throw error;
           }
           added = unionAdded(added, planned.added);
-          recordScalars(scalars, planned);
+          for (const [name, scalar] of writtenScalars(live, planned)) scalars.set(name, scalar);
           wrote = true;
           lastError = undefined;
           return { wait: 'verify' };
@@ -364,7 +371,9 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     } catch (error) {
       if (undoOnFailure && wrote) {
         const taken = unionAdded(added, unanswered);
-        await continueAfterDeadline(() => this.undo(catalogId, lock, first!, scalars, taken));
+        await continueAfterDeadline(() =>
+          this.undo(catalogId, lock, new Map([...scalars, ...unansweredScalars]), taken)
+        );
       }
       throw error;
     }
@@ -374,19 +383,25 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
   private async undo(
     catalogId: string,
     lock: string,
-    first: DataLakeSettings,
-    written: WrittenScalars,
+    written: Map<string, WrittenScalar>,
     added: AddedSettings
   ): Promise<void> {
     const { maxAttempts, conflictDelayMs, verifyDelayMs, sleep } = this.writeLoop;
     let lastError: unknown;
+    let undone = false;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const settled = await serialized(lock, async () => {
           const live = await this.read(catalogId);
+          if (!undone) {
+            // Somebody changed it since: it stays, whatever a retry reads.
+            for (const [name, { value }] of written) {
+              if (scalarIn(live, name) !== value) written.delete(name);
+            }
+          }
           const { next, changed } = planSettings(
             live,
-            priorScalars(first, live, written),
+            priorScalars(live, written),
             removalOf(added),
             added
           );
@@ -394,6 +409,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
           await this.getClient().send(
             new PutDataLakeSettingsCommand({ CatalogId: catalogId, DataLakeSettings: next })
           );
+          undone = true;
           return false;
         });
         if (settled) return;
@@ -630,33 +646,34 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
           shares: HolderShare[];
         }
       | undefined;
-    const claimAt = (live: DataLakeSettings): NonNullable<typeof claim> => {
-      if (claim !== undefined) return claim;
-      // An entry gone from the settings by now is no longer cdkd's, whoever adds it next.
-      const owned = presentIn(live, recorded?.all ?? {});
+    const claimAt = (live: DataLakeSettings, wrote: boolean): void => {
+      if (claim !== undefined && wrote) return;
+      // An entry gone before cdkd's write is no longer cdkd's, whoever adds it next.
+      const owned = presentIn(live, claim?.owned ?? recorded?.all ?? {});
       const takeBack = rollback
         ? withoutDeclared(commonAdded(reverted?.added ?? {}, owned), properties)
         : {};
       const split = splitByHolder(takeBack, logicalId, physicalId);
       claim = { owned, takeBack, ...split };
-      return claim;
     };
     try {
       const { first, last, added, scalars } = await this.converge(
         catalogOf(physicalId),
-        (live, sent) => {
-          const { owned, mine, shares } = claimAt(live);
+        (live, wrote) => {
+          claimAt(live, wrote);
+          const { owned, mine, shares } = claim!;
           let wanted = properties;
           if (rollback) {
             // APPEND removed no entry, so one a rollback misses was taken out by somebody else.
             wanted = scalarsToRestore(live, properties, previousProperties, restorable, shares);
-            // A value somebody changed before this rollback wrote it is theirs from then on.
-            restorable = stillRestorable(restorable, wanted, sent);
+            // A value somebody changed before cdkd's write is theirs, whoever sets it next.
+            if (!wrote) restorable = stillRestorable(restorable, wanted);
           }
           // Filtering the template or a sibling still declares outlives the last allowed account.
-          const mayTurnOff = withoutRemoved(
-            withoutDeclaredBooleans(owned, properties, true),
-            removalOf(allShares(shares))
+          const mayTurnOff = withoutDeclaredBooleans(
+            splitByHolder(owned, logicalId, physicalId).mine,
+            properties,
+            true
           );
           return planSettings(live, wanted, removalOf(unionAdded(mine, dead)), mayTurnOff);
         },
@@ -672,7 +689,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         },
         true
       );
-      const { owned, takeBack, shares } = claimAt(first);
+      const { owned, takeBack, shares } = claim!;
       handOver(stillIn(last, shares), logicalId);
       // A boolean this resource holds off belongs to whoever turns it on next, and one a rollback
       // turned on again belongs to whoever had it on before.
@@ -796,11 +813,11 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     const mask = maskerOrIdentity(context?.maskSecrets);
     await this.assertRegion(logicalId, physicalId, context?.expectedRegion, 'pre-delete');
     const recorded = readOwnership(context?.recordedAttributes);
-    // Settled at the first read: what somebody adds during a retry is theirs.
     let start: { owned: AddedSettings; mine: AddedSettings; shares: HolderShare[] } | undefined;
-    const startAt = (current: DataLakeSettings): NonNullable<typeof start> => {
-      if (start !== undefined) return start;
-      const owned = presentIn(current, recorded?.all ?? {});
+    const startAt = (current: DataLakeSettings, wrote: boolean): void => {
+      if (start !== undefined && wrote) return;
+      // Settled by cdkd's own write: what somebody adds during a retry is theirs.
+      const owned = presentIn(current, start?.owned ?? recorded?.all ?? {});
       const { mine, shares } = splitByHolder(
         declaredPart(owned, properties),
         logicalId,
@@ -812,17 +829,17 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         logicalId,
         physicalId
       ).shares;
-      return (start = { owned, mine, shares: [...shares, ...dropped] });
+      start = { owned, mine, shares: [...shares, ...dropped] };
     };
     let dead: AddedSettings = {};
     let keptAllowList = false;
-    let first: DataLakeSettings;
     let live: DataLakeSettings;
     try {
-      ({ first, last: live } = await this.converge(
+      ({ last: live } = await this.converge(
         catalogOf(physicalId),
-        (current) => {
-          const { owned, mine, shares } = startAt(current);
+        (current, wrote) => {
+          startAt(current, wrote);
+          const { owned, mine, shares } = start!;
           const plan = planSettings(
             current,
             undefined,
@@ -846,7 +863,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       if (error instanceof ProvisioningError) throw error;
       throw this.wrapSettingsError(mask, error, 'delete', logicalId, physicalId);
     }
-    const { owned, shares } = startAt(first);
+    const { owned, shares } = start!;
     handOver(stillIn(live, shares), logicalId);
     const passedOn = allShares(shares);
     const left = this.warnLeft(logicalId, properties, owned, recorded, passedOn, live, mask);

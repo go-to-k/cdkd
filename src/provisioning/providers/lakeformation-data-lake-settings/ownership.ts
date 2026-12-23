@@ -78,32 +78,38 @@ export function parametersOf(
   return typeof parameters === 'object' ? parameters : {};
 }
 
-/** The booleans and `Parameters.<name>` cdkd's own writes changed, with the value they wrote. */
-export type WrittenScalars = ReadonlyMap<string, unknown>;
+export interface WrittenScalar {
+  readonly value: unknown;
+  /** What the settings held just before the write. */
+  readonly before: unknown;
+}
+
+/** The booleans and `Parameters.<name>` cdkd's own writes changed. */
+export type WrittenScalars = ReadonlyMap<string, WrittenScalar>;
 
 const PARAMETER = 'Parameters.';
 
-function scalarIn(settings: DataLakeSettings, name: string): unknown {
+export function scalarIn(settings: DataLakeSettings, name: string): unknown {
   return name.startsWith(PARAMETER)
     ? settings.Parameters?.[name.slice(PARAMETER.length)]
     : (settings[name as BooleanKey] ?? false);
 }
 
-export function recordScalars(into: Map<string, unknown>, { next, scalars }: Plan): void {
-  for (const name of scalars) into.set(name, scalarIn(next, name));
+export function writtenScalars(live: DataLakeSettings, { next, scalars }: Plan): WrittenScalars {
+  return new Map(
+    scalars.map((name) => [name, { value: scalarIn(next, name), before: scalarIn(live, name) }])
+  );
 }
 
 /** What `written` replaced, where the settings still hold the value it wrote. */
 export function priorScalars(
-  first: DataLakeSettings,
   live: DataLakeSettings,
   written: WrittenScalars
 ): Record<string, unknown> {
   const prior: Record<string, unknown> = {};
   const parameters: Record<string, unknown> = {};
-  for (const [name, value] of written) {
-    const before = scalarIn(first, name);
-    if (before === undefined || before === value || scalarIn(live, name) !== value) continue;
+  for (const [name, { value, before }] of written) {
+    if (before === undefined || scalarIn(live, name) !== value) continue;
     if (name.startsWith(PARAMETER)) parameters[name.slice(PARAMETER.length)] = before;
     else prior[name] = before;
   }
@@ -200,14 +206,12 @@ export function scalarsToRestore(
 
 export function stillRestorable(
   names: Readonly<Record<string, boolean>>,
-  wanted: Readonly<Record<string, unknown>>,
-  sent: WrittenScalars
+  wanted: Readonly<Record<string, unknown>>
 ): Record<string, boolean> {
   const parameters = parametersOf(wanted);
   return Object.fromEntries(
     Object.entries(names).filter(
       ([name]) =>
-        sent.has(name) ||
         Object.hasOwn(wanted, name) ||
         (name.startsWith(PARAMETER) && Object.hasOwn(parameters, name.slice(PARAMETER.length)))
     )

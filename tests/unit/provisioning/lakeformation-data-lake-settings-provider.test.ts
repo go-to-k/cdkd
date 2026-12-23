@@ -835,6 +835,46 @@ describe('who owns an entry over several writes', () => {
     expect(admins()).toEqual(['human', 'a', 'x']);
   });
 
+  it('a rollback leaves the filtering on that a sibling declares and an older deploy added', async () => {
+    const accounts = (...ids: string[]) => ({
+      ExternalDataFilteringAllowList: ids.map((id) => ({ DataLakePrincipalIdentifier: id })),
+    });
+    const zero = await created({
+      AllowExternalDataFiltering: true,
+      ...accounts('123456789012'),
+    });
+    const one = await updated(zero, accounts('123456789012'));
+    const two = await updated(one, accounts('123456789012', '444455556666'));
+    const records = { S: two, New: await created({ AllowExternalDataFiltering: true }, 'New') };
+    live = { ...live, ...accounts('444455556666') };
+    await withStackRecords(
+      deployStackRecordsView(records, records, new Set(), () => false, undefined, () => true),
+      () => updated(two, one.properties, { replayingState: true })
+    );
+    expect(live['AllowExternalDataFiltering']).toBe(true);
+  });
+
+  it('a failed write puts back the value from just before it, not from the first read', async () => {
+    live = { ...live, [FULL]: false };
+    const one = await created({ Parameters: { SET_CONTEXT: 'TRUE' } });
+    conflictWith(() => {
+      live = { ...live, Parameters: { ...(live['Parameters'] as object), SET_CONTEXT: 'OTHER' } };
+    });
+    denyReadAfterPut();
+    await expect(
+      updated(one, { Admins: who('b'), Parameters: { SET_CONTEXT: 'TRUE' } })
+    ).rejects.toThrow(/AccessDenied/);
+    expect(live['Parameters']).toMatchObject({ SET_CONTEXT: 'OTHER' });
+  });
+
+  it('a delete keeps an entry removed and added again during two conflicts', async () => {
+    const one = await created({ Admins: who('a', 'b') });
+    conflictWith(() => console_.add('a'));
+    conflictWith(() => console_.remove('a'));
+    await destroyed(one);
+    expect(admins()).toEqual(['human', 'a']);
+  });
+
   it('a retried delete hands over nothing somebody added during the conflict', async () => {
     const x = await created({ Admins: who('a', 'b') }, 'X');
     const records = { X: x, New: await created({ Admins: who('a') }, 'New') };
