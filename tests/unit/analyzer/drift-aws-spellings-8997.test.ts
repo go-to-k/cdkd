@@ -409,6 +409,30 @@ describe('the order AWS returns', () => {
     expect(JSON.stringify(change!.awsValue)).toContain('SERVER_AUDIT_LOGGING');
   });
 
+  it('takes the settings of an audit option declared with none', () => {
+    const type = 'AWS::RDS::OptionGroup';
+    const bag = (over: Bag): Bag => ({
+      OptionConfigurations: [{ OptionName: 'MARIADB_AUDIT_PLUGIN', ...over }],
+    });
+    const settings = (logging: string): Bag => ({
+      OptionSettings: [{ Name: 'SERVER_AUDIT_LOGGING', Value: logging }],
+    });
+    expect(drifted(type, bag({}), bag(settings('ON')))).toBe(false);
+    expect(drifted(type, bag({}), bag(settings('OFF')))).toBe(true);
+  });
+
+  it('gives a classic listener the instance protocol of its own protocol', () => {
+    const type = 'AWS::ElasticLoadBalancing::LoadBalancer';
+    const bag = (over: Bag): Bag => ({ Listeners: [{ LoadBalancerPort: '1', ...over }] });
+    for (const Protocol of ['HTTP', 'HTTPS', 'TCP', 'SSL']) {
+      for (const InstanceProtocol of ['HTTP', 'HTTPS', 'TCP', 'SSL']) {
+        expect(drifted(type, bag({ Protocol }), bag({ Protocol, InstanceProtocol }))).toBe(
+          Protocol !== InstanceProtocol
+        );
+      }
+    }
+  });
+
   it('does not keep the added settings beside a sibling option in another order', () => {
     const type = 'AWS::RDS::OptionGroup';
     const own = [{ Name: 'SERVER_AUDIT_EVENTS', Value: 'CONNECT' }];

@@ -692,7 +692,9 @@ drift does not compare them; `drift --json` does not print them. An SDK
 provider's read returns what the provider says it does, so a field it cannot
 read is the provider's unknown path, which may run through a list (a
 listener's `DefaultActions.*.AuthenticateOidcConfig.ClientSecret`) and is then
-left out of both sides on any baseline.
+left out of both sides on any baseline. A few declared properties no read
+returns (`src/provisioning/never-read-properties.ts`) are left out only on a
+record with no snapshot, and only while the read lacks them.
 
 A read can also echo one member beside the member it is derived from, where a
 write accepts only one (`stripDerivedEchoMembers`, go-to-k/cdkd#6497): a

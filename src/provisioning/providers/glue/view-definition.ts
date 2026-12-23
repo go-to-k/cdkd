@@ -80,8 +80,13 @@ export function canonicalizeViewDefinitionForDrift(properties: Bag): Bag {
 /**
  * GetTable leaves the SQL out for a caller Lake Formation does not make an administrator, so a text
  * only one side holds says nothing about the view. The other side takes it: --revert sends the SQL.
+ * A snapshot captured without it first takes the text last deployed (`properties`).
  */
-export function withUnreadViewText(baseline: Bag, aws: Bag): { baseline: Bag; aws: Bag } {
+export function withUnreadViewText(
+  baseline: Bag,
+  aws: Bag,
+  properties: Bag = {}
+): { baseline: Bag; aws: Bag } {
   const [sent, read] = [representationsOf(baseline), representationsOf(aws)];
   if (sent === undefined || read === undefined) return { baseline, aws };
   const holdsText = (rep: Bag): boolean => TEXT_MEMBERS.some((key) => present(rep[key]));
@@ -94,9 +99,10 @@ export function withUnreadViewText(baseline: Bag, aws: Bag): { baseline: Bag; aw
       for (const key of TEXT_MEMBERS) if (present(same[0]![key])) out[key] = same[0]![key];
       return out;
     });
+  const known = complete(sent, representationsOf(properties) ?? []);
   return {
-    baseline: withRepresentations(baseline, sent, complete(sent, read)),
-    aws: withRepresentations(aws, read, complete(read, sent)),
+    baseline: withRepresentations(baseline, sent, complete(known, read)),
+    aws: withRepresentations(aws, read, complete(read, known)),
   };
 }
 

@@ -213,8 +213,8 @@ describe('the SQL of a Glue SPARK view', () => {
     DatabaseName: 'd',
     TableInput: { Name: 'v', ViewDefinition: { Representations: reps }, ...over },
   });
-  const changes = async (baseline: Bag, aws: Bag) => {
-    const pair = await new GlueProvider().canonicalizeDriftPair(type, baseline, aws);
+  const changes = async (baseline: Bag, aws: Bag, properties?: Bag) => {
+    const pair = await new GlueProvider().canonicalizeDriftPair(type, baseline, aws, properties);
     return calculateResourceDrift(pair.baseline, pair.aws, { resourceType: type }).map(
       (change) => change.path
     );
@@ -226,6 +226,16 @@ describe('the SQL of a Glue SPARK view', () => {
     expect(await changes(table([rep(sql)]), table([rep()], { Name: 'w' }))).toEqual([
       'TableInput.Name',
     ]);
+  });
+
+  it('is compared with the deployed text where the snapshot was captured without it', async () => {
+    const other = { ViewOriginalText: 'select 2', ViewExpandedText: 'select 2' };
+    const deployed = table([rep(sql)]);
+    expect(await changes(table([rep()]), table([rep(other)]), deployed)).toEqual([
+      'TableInput.ViewDefinition.Representations',
+    ]);
+    expect(await changes(table([rep()]), table([rep(sql)]), deployed)).toEqual([]);
+    expect(await changes(table([rep()]), table([rep()]), deployed)).toEqual([]);
   });
 
   it('is compared where both hold it, and a representation added or replaced is', async () => {

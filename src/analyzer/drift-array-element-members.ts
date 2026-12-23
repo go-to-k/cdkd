@@ -242,10 +242,14 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       ],
     },
   }),
-  'AWS::ElasticLoadBalancing::LoadBalancer': filled(['Listeners', '*'], {
-    PolicyNames: [],
-    InstanceProtocol: 'HTTP',
-  }),
+  'AWS::ElasticLoadBalancing::LoadBalancer': [
+    ...filled(['Listeners', '*'], { PolicyNames: [] }),
+    {
+      path: ['Listeners', '*', 'InstanceProtocol'],
+      derived: (value, listener) =>
+        typeof listener['Protocol'] === 'string' && value === listener['Protocol'].toUpperCase(),
+    },
+  ],
   'AWS::Glue::Crawler': filled(['Targets', 'S3Targets', '*'], { Exclusions: [] }),
   'AWS::Glue::Database': filled(['DatabaseInput', 'CreateTableDefaultPermissions', '*'], {
     __type: 'PrincipalPermissions',

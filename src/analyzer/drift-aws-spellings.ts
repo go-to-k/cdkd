@@ -580,10 +580,16 @@ function withoutFilledElements(
   }
   if (segment !== undefined) {
     if (!isPlainObject(baseline) || !isPlainObject(aws)) return aws;
-    if (!holds(baseline, segment) || !holds(aws, segment)) return aws;
+    if (!holds(aws, segment)) return aws;
     if (rest.length === 0 && within !== undefined) {
       if (baseline[within.key] !== within.value || aws[within.key] !== within.value) return aws;
+      const read = aws[segment];
+      if (!holds(baseline, segment) && Array.isArray(read)) {
+        const filledIn = read.every((item) => elements.some((e) => sameFilledValue(item, e)));
+        return filledIn ? { ...aws, [segment]: undefined } : aws;
+      }
     }
+    if (!holds(baseline, segment)) return aws;
     const next = withoutFilledElements(baseline[segment], aws[segment], rest, elements, within);
     return next === aws[segment] ? aws : { ...aws, [segment]: next };
   }

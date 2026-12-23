@@ -416,10 +416,13 @@ export const tableReadMethods = {
   canonicalizeDriftPair: (
     resourceType: string,
     baseline: Record<string, unknown>,
-    aws: Record<string, unknown>
+    aws: Record<string, unknown>,
+    properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> =>
     Promise.resolve(
-      resourceType === 'AWS::Glue::Table' ? withUnreadViewText(baseline, aws) : { baseline, aws }
+      resourceType === 'AWS::Glue::Table'
+        ? withUnreadViewText(baseline, aws, properties)
+        : { baseline, aws }
     ),
   getDriftLateReadPaths: (resourceType: string): readonly string[] =>
     resourceType === 'AWS::Glue::Table' ? TABLE_LATE_READ_PATHS : [],

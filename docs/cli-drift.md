@@ -186,7 +186,8 @@ drift either, with or without a snapshot:
   of an EC2 instance and the role of a Glue crawler
 
 An ARN in another account or Region is reported, and so is a filled-in member
-that no longer holds the default. Without a snapshot, the attribute lists of a
+that no longer holds the default. For the buckets and log groups of a Security
+Agent space AWS returns only names, so those compare by name. Without a snapshot, the attribute lists of a
 load balancer, listener and target group compare only the keys you set.
 
 Without a snapshot, a property you set that AWS never returns is not compared

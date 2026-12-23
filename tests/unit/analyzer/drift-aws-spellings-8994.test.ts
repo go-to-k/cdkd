@@ -92,6 +92,7 @@ describe('members AWS fills in list elements', () => {
     );
     expect(derived.sort()).toEqual([
       'AWS::ECS::TaskDefinition HostPort',
+      'AWS::ElasticLoadBalancing::LoadBalancer InstanceProtocol',
       'AWS::ElasticLoadBalancingV2::Listener ForwardConfig',
       'AWS::ElasticLoadBalancingV2::ListenerRule ForwardConfig',
       'AWS::Lightsail::Instance AccessFrom',

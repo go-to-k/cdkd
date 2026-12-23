@@ -3,6 +3,7 @@ import * as appsync from 'aws-cdk-lib/aws-appsync';
 import * as backup from 'aws-cdk-lib/aws-backup';
 import * as batch from 'aws-cdk-lib/aws-batch';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
+import * as elb from 'aws-cdk-lib/aws-elasticloadbalancing';
 import * as codebuild from 'aws-cdk-lib/aws-codebuild';
 import * as codecommit from 'aws-cdk-lib/aws-codecommit';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
@@ -226,6 +227,15 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       groupSet: [group.securityGroupId],
       secondaryPrivateIpAddressCount: 1,
     });
+    new elb.CfnLoadBalancer(this, 'ClassicBalancer', {
+      scheme: 'internal',
+      subnets: [subnetId],
+      securityGroups: [group.securityGroupId],
+      listeners: [
+        { protocol: 'HTTP', loadBalancerPort: '80', instancePort: '80' },
+        { protocol: 'TCP', loadBalancerPort: '81', instancePort: '81' },
+      ],
+    });
     new ec2.CfnSubnetCidrReservation(this, 'Reservation', {
       subnetId,
       cidr: '10.0.64.0/28',
@@ -306,6 +316,12 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
           optionSettings: [{ name: 'SERVER_AUDIT_EVENTS', value: 'CONNECT' }],
         },
       ],
+    });
+    new rds.CfnOptionGroup(this, 'BareOptions', {
+      engineName: 'mariadb',
+      majorEngineVersion: '10.11',
+      optionGroupDescription: 'd',
+      optionConfigurations: [{ optionName: 'MARIADB_AUDIT_PLUGIN' }],
     });
     new glue.CfnJob(this, 'Job', {
       role: role.roleArn,
