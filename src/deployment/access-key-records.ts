@@ -83,43 +83,97 @@ export async function loadBucketStates(
   backend: KeyRecordsBackend,
   skip?: (ref: StateRef) => boolean
 ): Promise<BucketStates> {
-  // A file deleted after the listing moved its kept keys first (a destroy keeps them in
-  // `retained.json`), so a fresh listing finds them; never read the gap as no record.
-  for (let attempt = 1; ; attempt++) {
-    const { vanished, ...loaded } = await loadBucketStatesOnce(backend, skip);
-    if (vanished !== true || attempt >= LISTING_ATTEMPTS) return loaded;
-  }
-}
-
-const LISTING_ATTEMPTS = 3;
-
-async function loadBucketStatesOnce(
-  backend: KeyRecordsBackend,
-  skip?: (ref: StateRef) => boolean
-): Promise<BucketStates & { vanished?: boolean }> {
   const ownPrefix = backend.config.prefix;
   let refs: StateRef[];
   try {
-    refs = (await backend.listRawKeys('', true))
-      .filter((key) =>
-        [STATE_FILE_SUFFIX, RETAINED_FILE_SUFFIX, JOURNAL_FILE_SUFFIX].some((s) => key.endsWith(s))
-      )
-      .map((key) => refOf(key, ownPrefix))
-      .filter((ref) => skip?.(ref) !== true);
+    refs = stackFileRefs(await backend.listRawKeys('', true), ownPrefix, skip);
   } catch (error) {
     return { states: [], listingFailure: error };
   }
+  const states = await readStackFiles(backend, refs);
+  const vanished = new Map<string, StateRef>();
+  for (const entry of states) {
+    if (entry.failure instanceof VanishedFileError) {
+      vanished.set(stackDirOf(entry.ref), entry.ref);
+    }
+  }
+  if (vanished.size === 0) return { states };
+  const settled = states.filter((entry) => !vanished.has(stackDirOf(entry.ref)));
+  for (const [dir, ref] of vanished) {
+    const again = await reloadStackDir(backend, dir, ref, skip);
+    if (again.listingFailure !== undefined)
+      return { states: [], listingFailure: again.listingFailure };
+    settled.push(...again.states);
+  }
+  return { states: settled };
+}
+
+// Per stack, so other stacks' churn in a shared bucket cannot exhaust it.
+const STACK_LISTING_ATTEMPTS = 5;
+
+class VanishedFileError extends Error {
+  constructor() {
+    super('it disappeared after the bucket listing');
+  }
+}
+
+/** The directory a stack's files share: `<prefix>/<stack>/`, both layouts. */
+function stackDirOf(ref: StateRef): string {
+  return `${ref.prefix === '' ? '' : `${ref.prefix}/`}${ref.stackName}/`;
+}
+
+function stackFileRefs(
+  keys: readonly string[],
+  ownPrefix: string,
+  skip?: (ref: StateRef) => boolean
+): StateRef[] {
+  return keys
+    .filter((key) =>
+      [STATE_FILE_SUFFIX, RETAINED_FILE_SUFFIX, JOURNAL_FILE_SUFFIX].some((s) => key.endsWith(s))
+    )
+    .map((key) => refOf(key, ownPrefix))
+    .filter((ref) => skip?.(ref) !== true);
+}
+
+/**
+ * Lists one stack's directory again after a file in it vanished. Every removal of a key record
+ * moves the kept keys to the stack's `retained.json` before the file goes, so a listing taken after
+ * the vanish sees them; never read the gap as no record.
+ */
+async function reloadStackDir(
+  backend: KeyRecordsBackend,
+  dir: string,
+  owner: StateRef,
+  skip?: (ref: StateRef) => boolean
+): Promise<BucketStates> {
+  for (let attempt = 1; ; attempt++) {
+    let refs: StateRef[];
+    try {
+      refs = stackFileRefs(
+        await backend.listRawKeys(dir, true),
+        backend.config.prefix,
+        skip
+      ).filter((ref) => ref.prefix === owner.prefix && ref.stackName === owner.stackName);
+    } catch (error) {
+      return { states: [], listingFailure: error };
+    }
+    const states = await readStackFiles(backend, refs);
+    const vanishedAgain = states.some((entry) => entry.failure instanceof VanishedFileError);
+    if (!vanishedAgain || attempt >= STACK_LISTING_ATTEMPTS) return { states };
+  }
+}
+
+async function readStackFiles(
+  backend: KeyRecordsBackend,
+  refs: readonly StateRef[]
+): Promise<BucketStates['states']> {
   const states: BucketStates['states'] = [];
-  let vanished = false;
   for (let at = 0; at < refs.length; at += READ_CONCURRENCY) {
     const batch = refs.slice(at, at + READ_CONCURRENCY);
     const reads = await Promise.allSettled(
       batch.map(async (ref) => {
         const body = await backend.getRawObject(ref.key);
-        if (body === null) {
-          vanished = true;
-          throw new Error('it disappeared after the bucket listing');
-        }
+        if (body === null) throw new VanishedFileError();
         // A file whose text never names the type records no access key, whatever its shape.
         if (!body.includes(ACCESS_KEY_TYPE)) return KEYLESS;
         try {
@@ -137,7 +191,7 @@ async function loadBucketStatesOnce(
       );
     });
   }
-  return { states, vanished };
+  return states;
 }
 
 /** The records of `keyIds` in loaded states; an unreadable state or listing marks the scan. */

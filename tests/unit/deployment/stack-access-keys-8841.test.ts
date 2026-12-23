@@ -437,20 +437,29 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
     expect(lists).toBe(2);
   });
 
-  /** A bucket whose listed files are deleted after each listing until `settleAfter` listings. */
-  const racingBucket = (listings: Array<Record<string, unknown>>) => {
-    let listed = 0;
-    let current: Record<string, unknown> = {};
+  /**
+   * A bucket where other sessions act right after each listing: `afterList` gets the listed prefix,
+   * how many times it was listed, and the live files to change.
+   */
+  const churningBucket = (
+    initial: Record<string, unknown>,
+    afterList: (prefix: string, n: number, files: Map<string, unknown>) => void,
+    beforeList: (prefix: string, files: Map<string, unknown>) => void = () => {}
+  ) => {
+    const files = new Map(Object.entries(initial));
+    const listed: string[] = [];
     return {
-      lists: () => listed,
+      listed,
       reader: bucketKeyRecords({
         config: { prefix: 'cdkd' },
-        listRawKeys: async () => {
-          const now = listings[Math.min(listed++, listings.length - 1)]!;
-          current = Object.fromEntries(Object.entries(now).filter(([, v]) => v !== undefined));
-          return Object.keys(now);
+        listRawKeys: async (prefix: string) => {
+          listed.push(prefix);
+          beforeList(prefix, files);
+          const keys = [...files.keys()].filter((k) => k.startsWith(prefix));
+          afterList(prefix, listed.filter((p) => p === prefix).length, files);
+          return keys;
         },
-        getRawObject: async (k: string) => (k in current ? JSON.stringify(current[k]) : null),
+        getRawObject: async (k: string) => (files.has(k) ? JSON.stringify(files.get(k)) : null),
       }),
     };
   };
@@ -459,22 +468,32 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
     retainedVersion: 1,
     resources: [{ logicalId: 'K', resourceType: NAMED, physicalId: 'AKIAMOVEDEXAMPLE' }],
   };
+  /** Stack A's destroy after the first bucket listing: its kept key moves to retained.json. */
+  const destroyA = (prefix: string, n: number, files: Map<string, unknown>) => {
+    if (prefix !== '' || n !== 1) return;
+    files.set('cdkd/A/us-east-1/retained.json', RETAINED_BODY);
+    files.delete('cdkd/A/us-east-1/state.json');
+  };
 
-  it('a state destroyed after the listing is listed again: its key, moved to retained.json, still refuses the user delete', async () => {
-    const bucketAt = racingBucket([
-      { 'cdkd/Gone/us-east-1/state.json': undefined, 'cdkd/Calm/us-east-1/state.json': { resources: {} } },
-      { 'cdkd/Gone/us-east-1/retained.json': RETAINED_BODY, 'cdkd/Calm/us-east-1/state.json': { resources: {} } },
-    ]);
+  it('a stack destroyed after the listing is listed again alone: its key, moved to retained.json, still refuses', async () => {
+    // B is another session's stack whose files come and go on every bucket listing.
+    const bucketAt = churningBucket(
+      { 'cdkd/A/us-east-1/state.json': RECORDING_STATE, 'cdkd/B/us-east-1/state.json': { resources: {} } },
+      (prefix, n, files) => {
+        destroyA(prefix, n, files);
+        if (prefix === '') files.delete('cdkd/B/us-east-1/state.json');
+        files.set(`cdkd/C${n}/us-east-1/state.json`, { resources: {} });
+      }
+    );
     const scan = await bucketAt.reader(new Set(['AKIAMOVEDEXAMPLE']));
     expect(scan.unreadable).toBeUndefined();
-    expect(scan.records.map((r) => [r.keyId, r.ref.stackName])).toEqual([['AKIAMOVEDEXAMPLE', 'Gone']]);
-    expect(bucketAt.lists()).toBe(2);
+    expect(scan.records.map((r) => [r.keyId, r.ref.stackName, r.ref.retained])).toEqual([
+      ['AKIAMOVEDEXAMPLE', 'A', true],
+    ]);
+    expect(bucketAt.listed).toEqual(['', 'cdkd/A/', 'cdkd/B/']);
 
     const calls = iam([{ ids: ['AKIAMOVEDEXAMPLE'] }]);
-    const racing = racingBucket([
-      { 'cdkd/Gone/us-east-1/state.json': undefined },
-      { 'cdkd/Gone/us-east-1/retained.json': RETAINED_BODY },
-    ]);
+    const racing = churningBucket({ 'cdkd/A/us-east-1/state.json': RECORDING_STATE }, destroyA);
     expect(await deleteUser(false, { resources: {} } as unknown as StackState, racing.reader)).toEqual(REFUSED);
     expect(calls.some((c) => c.startsWith('DeleteAccessKey'))).toBe(false);
     expect(calls).not.toContain('DeleteUserCommand');
@@ -482,24 +501,43 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
 
   it('a recording state simply gone at the re-listing lets the user delete go on', async () => {
     const calls = iam([{ ids: ['AKIAMOVEDEXAMPLE'] }]);
-    const racing = racingBucket([{ 'cdkd/Gone/us-east-1/state.json': undefined }, {}]);
+    const racing = churningBucket({ 'cdkd/A/us-east-1/state.json': RECORDING_STATE }, (prefix, _n, files) => {
+      if (prefix === '') files.delete('cdkd/A/us-east-1/state.json');
+    });
     expect(await deleteUser(false, { resources: {} } as unknown as StackState, racing.reader)).toBeUndefined();
     expect(calls).toContain('DeleteAccessKeyCommand:AKIAMOVEDEXAMPLE');
     expect(calls.at(-1)).toBe('DeleteUserCommand');
   });
 
-  it('files that keep vanishing past the bound still refuse, naming the vanished file', async () => {
-    const racing = racingBucket([{ 'cdkd/Gone/us-east-1/state.json': undefined }]);
+  it("a stack's files that keep vanishing past its bound still refuse, naming the vanished file", async () => {
+    // Re-written before each listing, deleted right after it.
+    const flapping = churningBucket(
+      {},
+      (_prefix, _n, files) => files.delete('cdkd/A/us-east-1/state.json'),
+      (_prefix, files) => files.set('cdkd/A/us-east-1/state.json', RECORDING_STATE)
+    );
+    const flapScan = await flapping.reader(new Set(['AKIAMOVEDEXAMPLE']));
+    expect(flapScan.unreadable?.stacks.map((r) => r.stackName)).toEqual(['A']);
+    expect(flapScan.unreadable?.detail).toContain('it disappeared after the bucket listing');
+    expect(flapping.listed).toEqual(['', ...Array(5).fill('cdkd/A/')]);
+  });
+
+  it('a legacy-layout state migrated after the listing is found under its new key', async () => {
+    const racing = churningBucket({ 'cdkd/A/state.json': RECORDING_STATE }, (prefix, n, files) => {
+      if (prefix !== '' || n !== 1) return;
+      files.set('cdkd/A/us-east-1/state.json', RECORDING_STATE);
+      files.delete('cdkd/A/state.json');
+    });
     const scan = await racing.reader(new Set(['AKIAMOVEDEXAMPLE']));
-    expect(scan.unreadable?.stacks.map((r) => r.stackName)).toEqual(['Gone']);
-    expect(scan.unreadable?.detail).toContain('it disappeared after the bucket listing');
-    expect(racing.lists()).toBe(3);
+    expect(scan.unreadable).toBeUndefined();
+    expect(scan.records.map((r) => [r.ref.stackName, r.ref.region])).toEqual([['A', 'us-east-1']]);
+    expect(racing.listed).toEqual(['', 'cdkd/A/']);
   });
 
   it('a listing whose files all read lists once', async () => {
-    const racing = racingBucket([{ 'cdkd/Calm/us-east-1/state.json': RECORDING_STATE }]);
+    const racing = churningBucket({ 'cdkd/A/us-east-1/state.json': RECORDING_STATE }, () => {});
     expect((await racing.reader(new Set(['AKIAMOVEDEXAMPLE']))).records).toHaveLength(1);
-    expect(racing.lists()).toBe(1);
+    expect(racing.listed).toEqual(['']);
   });
 });
 
