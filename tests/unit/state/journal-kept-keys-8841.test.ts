@@ -44,6 +44,7 @@ function fakeBackend(journal: unknown, retained: RetainedResource[] = [], failRe
     journalTouches: new Map(),
     journalsReadAbsent: new Set(),
     bodyVerdicts: new Map(),
+    bodyGenerations: new Map(),
     logger: { warn: vi.fn(), debug: vi.fn() },
     getRawObject: vi.fn(async (key: string) => {
       calls.push(`get:${key.split('/').pop()}`);

@@ -40,7 +40,7 @@ const JOURNAL = `cdkd/${STACK}/${REGION}/rollback-journal.json`;
 const RETAINED = `cdkd/${STACK}/${REGION}/retained.json`;
 const quiet = { warn: vi.fn(), debug: vi.fn() };
 
-function world(failPutOf?: string) {
+function world(failPutOf?: string, landThenFailPutOf?: string) {
   const s3 = new JournalS3(() => undefined);
   const proc: Proc = { id: 'p', dead: false, deletesFailed: 0 };
   const client = s3.clientFor(proc);
@@ -60,6 +60,9 @@ function world(failPutOf?: string) {
     sent.push(`${c.constructor.name}:${String(c.input.Key ?? '')}`);
     if (command instanceof PutObjectCommand && failPutOf && String(c.input.Key).endsWith(failPutOf)) {
       return Promise.reject(Object.assign(new Error('AccessDenied'), { name: 'AccessDenied' }));
+    }
+    if (command instanceof PutObjectCommand && landThenFailPutOf && String(c.input.Key).endsWith(landThenFailPutOf)) {
+      return send(command).then(() => Promise.reject(Object.assign(new Error('socket hang up'), { name: 'TimeoutError' })));
     }
     const hold = command instanceof GetObjectCommand ? held.get(String(c.input.Key)) : undefined;
     if (hold === undefined) return send(command);
@@ -250,6 +253,18 @@ describe('deleteState keeps the kept keys of the record and journal it removes',
     await reading;
     await w.backend.deleteRollbackJournal(STACK, REGION);
     expect(w.retained()).toEqual([expect.objectContaining({ physicalId: 'AKIARACEEXAMPLE' })]);
+  });
+
+  it('a journal write whose outcome is unknown leaves no verdict for the delete to trust', async () => {
+    const w = world(undefined, 'rollback-journal.json');
+    w.seed(STATE, state());
+    w.seed(JOURNAL, journal());
+    await w.backend.loadRollbackJournal(STACK, REGION);
+    await expect(
+      w.backend.appendRollbackJournalSegment(STACK, REGION, journal(['K', 'AKIALANDEDEXAMPLE']).segments[0] as never)
+    ).rejects.toThrow();
+    await w.backend.deleteRollbackJournal(STACK, REGION);
+    expect(w.retained()).toEqual([expect.objectContaining({ physicalId: 'AKIALANDEDEXAMPLE' })]);
   });
 
   it('an export keeps a held key held: the scan still reads it as kept for readers', async () => {
