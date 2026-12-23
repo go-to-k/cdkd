@@ -25,7 +25,7 @@ import type { PropertyDrift } from '../analyzer/drift-calculator.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
-import { keepUnsent } from './unsent-baseline.js';
+import { isWithinVersion, keepUnsent } from './unsent-baseline.js';
 import { withoutOutsideMembers } from './outside-members.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -157,6 +157,7 @@ export async function seedExpected(
       if (hasOwnKey(prior, key)) setOwn(baseline, key, structuredClone(prior[key]));
       else delete baseline[key];
     } else {
+      if (key === 'EngineVersion' && isWithinVersion(read[key], declared[key])) continue;
       if (!hasOwnKey(read, key) && !readsKeyWhenSet(args.provider, record, key, read)) continue;
       const outcome = seedKey(baseline, read, declared, key, keyChanges, record.resourceType);
       if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });

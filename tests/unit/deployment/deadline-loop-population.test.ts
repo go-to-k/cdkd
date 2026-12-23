@@ -180,6 +180,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 2,
     reason: "the pre-provisioning gc-marker wait and its Ctrl-C watch, before any resource deadline starts",
   },
+  'src/deployment/deploy-engine/observed-capture.ts': {
+    count: 1,
+    reason: 'the one wait before a missed baseline read is repeated, outside any resource deadline; sends no write',
+  },
   'src/deployment/optional-resource-deadline.ts': {
     count: 1,
     reason: 'the slow-resource warning of a row with no deadline; sends nothing',

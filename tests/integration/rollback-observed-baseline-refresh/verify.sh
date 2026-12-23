@@ -333,6 +333,65 @@ expect_eq "Phase 5: drift --revert detached the policy" "$(live_grants)" ""
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    OK: no drift after drift --revert"
 
+echo "==> Phase 6: a policy attached and the public access block deleted outside cdkd, then a failed --no-rollback deploy and a successful one"
+live_public_block() { # the bucket's BlockPublicAcls, or "none" with no block
+  local out
+  if out="$(aws s3api get-public-access-block --bucket "${BUCKET}" --region "${REGION}" \
+    --query PublicAccessBlockConfiguration.BlockPublicAcls --output text 2>&1)"; then
+    echo "${out}"
+  elif grep -q NoSuchPublicAccessBlockConfiguration <<<"${out}"; then
+    echo none
+  else
+    echo "FAIL: could not read the public access block: ${out}" >&2; return 1
+  fi
+}
+baselines() { # whether the bucket's and the role's records hold a baseline
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).resources;process.stdout.write(["BktDACB3953","Role"].map(i=>r[i].observedProperties?"held":r[i].observedCaptureMissed?"missed":"none").join(" "))})'
+}
+expect_eq "Phase 6: the bucket blocks public ACLs" "$(live_public_block)" "True"
+expect_eq "Phase 6: both records hold a baseline" "$(baselines)" "held held"
+aws s3api delete-public-access-block --bucket "${BUCKET}" --region "${REGION}"
+aws iam attach-role-policy --role-name "${ROLE_NAME}" --policy-arn "${GRANT_ARN}"
+set +e
+ROLLBACK_BASELINE_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" --no-rollback \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/deploy-unfinished.log" 2>&1
+DEPLOY_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/deploy-unfinished.log" || true
+if [ "${DEPLOY_RC}" -eq 0 ]; then
+  echo "FAIL: Phase 6: the v2 deploy unexpectedly SUCCEEDED" >&2; exit 1
+fi
+expect_eq "Phase 6: the failed deploy updated the role" \
+  "$(aws iam get-role --role-name "${ROLE_NAME}" --query Role.Description --output text)" "v1"
+expect_eq "Phase 6: the failed deploy left both records without a baseline" "$(baselines)" "missed missed"
+# Updates the bucket again (its lifecycle rule); the role has nothing to update.
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 \
+  | tee "${LOG_DIR}/deploy-after-unfinished.log"
+if grep -q "schema upgrade" "${LOG_DIR}/deploy-after-unfinished.log"; then
+  echo "FAIL: Phase 6: the deploy reports a schema upgrade" >&2; exit 1
+fi
+expect_eq "Phase 6: both records hold a baseline again" "$(baselines)" "held held"
+expect_eq "Phase 6: the public access block is still gone" "$(live_public_block)" "none"
+expect_eq "Phase 6: the policy is still attached" "$(live_grants)" "${GRANT_ARN}"
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  >"${LOG_DIR}/drift-unfinished.log" 2>&1
+DRIFT_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/drift-unfinished.log" || true
+expect_eq "Phase 6: exit code of drift after the deploys (go-to-k/cdkd#8986)" "${DRIFT_RC}" "1"
+for NAMED in ManagedPolicyArns AWSDenyAll PublicAccessBlockConfiguration; do
+  if ! grep -q "${NAMED}" "${LOG_DIR}/drift-unfinished.log"; then
+    echo "FAIL: Phase 6: drift does not name ${NAMED}" >&2; exit 1
+  fi
+done
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+expect_eq "Phase 6: drift --revert detached the policy" "$(live_grants)" ""
+expect_eq "Phase 6: drift --revert restored the public access block" "$(live_public_block)" "True"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    OK: no drift after drift --revert"
+
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "bucket ${BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}"
