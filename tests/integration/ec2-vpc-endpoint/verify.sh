@@ -310,8 +310,7 @@ echo "    --no-wait deploy returned with the Interface endpoint '${NOWAIT_STATE}
 T0="$(date +%s)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 DESTROY2_SECS=$(( $(date +%s) - T0 ))
-assert_gone "Interface endpoint ${IFACE_ID} still exists after the second destroy" \
-  aws ec2 describe-vpc-endpoints --vpc-endpoint-ids "${IFACE_ID}" --region "${REGION}"
+assert_endpoint_gone "${IFACE_ID}" "Second Interface"
 assert_gone "state file ${STATE_KEY} still exists after the second destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
