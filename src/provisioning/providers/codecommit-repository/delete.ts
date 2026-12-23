@@ -10,7 +10,7 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNameTaken } from '../../name-taken.js';
 import { deniedIdentityReadRefusal } from '../../identity-read-denied.js';
 import { recordNamesAnother } from '../../state-orphan-remedy.js';
-import { markNotGone } from '../../not-gone.js';
+import { markIfMisreadAsGone } from '../../already-deleted-message.js';
 import type { IndeterminateGuard, ResourceDeleteResult } from '../../../types/resource.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
@@ -91,9 +91,8 @@ export async function deleteImpl(
           cause
         )
     );
-    // `EncryptionKeyNotFoundException` contains `NotFound` but the repository still exists; delete
-    // classifiers must not read it as gone.
-    throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
+    // A failed read or delete says nothing about the repository being gone, whatever its text.
+    throw markIfMisreadAsGone(thrown, error);
   }
 
   if (!deletedRepositoryId) {
@@ -112,8 +111,8 @@ export async function deleteImpl(
 }
 
 /**
- * A failed read stops the delete: the name may be held by another repository. Only a KMS key
- * failure proceeds, since a broken key would keep the repository undeletable for good.
+ * A failed read stops the delete: the name may be held by another repository. Only a broken KMS key
+ * proceeds, since it would keep the repository undeletable for good.
  */
 export async function confirmDeleteTarget(
   this: CodeCommitRepositoryProvider,
@@ -128,7 +127,7 @@ export async function confirmDeleteTarget(
   try {
     holder = await this.getRepositoryMetadata(physicalId);
   } catch (error) {
-    if (!isEncryptionKeyFailure(error)) {
+    if (!(error instanceof Error && BROKEN_KEY_ERRORS.has(error.name))) {
       throw (
         deniedIdentityReadRefusal(error, {
           label: 'CodeCommit Repository',
@@ -176,10 +175,12 @@ export async function confirmDeleteTarget(
   );
 }
 
-/** GetRepository declares one `EncryptionKey...Exception` per way the repository's key can fail. */
-function isEncryptionKeyFailure(error: unknown): boolean {
-  return error instanceof Error && /^EncryptionKey\w+Exception$/.test(error.name);
-}
+/** Not `EncryptionKeyAccessDeniedException`: a grant on the key makes the read answer. */
+const BROKEN_KEY_ERRORS: ReadonlySet<string> = new Set([
+  'EncryptionKeyDisabledException',
+  'EncryptionKeyNotFoundException',
+  'EncryptionKeyUnavailableException',
+]);
 
 export function proceedUnconfirmed(
   this: CodeCommitRepositoryProvider,

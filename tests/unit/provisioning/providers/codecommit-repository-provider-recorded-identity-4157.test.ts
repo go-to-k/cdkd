@@ -48,6 +48,7 @@ import {
   isMarkedNonRetryable,
   retryClassificationText,
 } from '../../../../src/deployment/retryable-errors.js';
+import { isMarkedNotGone } from '../../../../src/provisioning/not-gone.js';
 import { ProvisioningError } from '../../../../src/utils/error-handler.js';
 import { awsSdkError } from '../../_aws-sdk-error.js';
 
@@ -457,8 +458,13 @@ describe('CodeCommitRepositoryProvider — delete: region, transient reads, guar
     ['a lost connection', () => Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })],
     ['a failed name lookup', () => Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' })],
     ['a refused connection', () => Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })],
+    ['no access to the KMS key', () => awsSdkError('denied', 'EncryptionKeyAccessDeniedException')],
     ['an expired token', () => awsSdkError('expired', 'ExpiredTokenException')],
     ['an unexpected error', () => new Error('something unexpected')],
+    [
+      'a missing sign-in token',
+      () => Object.assign(new Error('Token for x was not found or is invalid'), { name: 'TokenProviderError' }),
+    ],
     ['a client timeout', () => Object.assign(new Error('timed out'), { name: 'TimeoutError' })],
   ];
   for (const [label, make] of transient) {
@@ -467,6 +473,8 @@ describe('CodeCommitRepositoryProvider — delete: region, transient reads, guar
       const provider = new CodeCommitRepositoryProvider();
       const error = await caught(provider.delete('Repo', NAME, TYPE, RECORDED, context));
       expect(isMarkedNonRetryable(error)).toBe(false);
+      // Read as "already deleted", it would drop the record.
+      expect(isMarkedNotGone(error) || GONE_NEEDLES.every((n) => !retryClassificationText(error).includes(n))).toBe(true);
       expect(writesSent()).toEqual([]);
     });
   }
@@ -474,13 +482,13 @@ describe('CodeCommitRepositoryProvider — delete: region, transient reads, guar
   it('the guard reason names what could not be answered', async () => {
     primeAccount({
       holderId: RECORDED_ID,
-      getFails: awsSdkError('no key', 'EncryptionKeyAccessDeniedException'),
+      getFails: awsSdkError('no key', 'EncryptionKeyNotFoundException'),
     });
     const provider = new CodeCommitRepositoryProvider();
     const result = await provider.delete('Repo', NAME, TYPE, RECORDED, context);
     const reason = result?.indeterminateGuards?.[0]?.reason ?? '';
     expect(reason).toContain('could not be read to compare its id');
-    expect(reason).toContain('EncryptionKeyAccessDeniedException');
+    expect(reason).toContain('EncryptionKeyNotFoundException');
   });
 
   const nonTransient: Array<[string, () => unknown]> = [
@@ -513,7 +521,7 @@ describe('CodeCommitRepositoryProvider — delete: region, transient reads, guar
   it('the guard survives a delete that found the repository already gone (a null id)', async () => {
     primeAccount({
       holderId: RECORDED_ID,
-      getFails: awsSdkError('no key', 'EncryptionKeyAccessDeniedException'),
+      getFails: awsSdkError('no key', 'EncryptionKeyNotFoundException'),
       deleteReturnsNullId: true,
     });
     const provider = new CodeCommitRepositoryProvider();
@@ -524,7 +532,7 @@ describe('CodeCommitRepositoryProvider — delete: region, transient reads, guar
   it('the guard survives a delete that found the repository already gone (an exception)', async () => {
     primeAccount({
       holderId: RECORDED_ID,
-      getFails: awsSdkError('no key', 'EncryptionKeyAccessDeniedException'),
+      getFails: awsSdkError('no key', 'EncryptionKeyNotFoundException'),
       deleteGone: true,
     });
     const provider = new CodeCommitRepositoryProvider();
