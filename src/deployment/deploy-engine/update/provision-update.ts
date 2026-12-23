@@ -272,17 +272,19 @@ export async function provisionUpdate(
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
   );
-  // `--replace-resource` asks for the replacement whatever the values resolve to.
+  // A replaced upstream marks the row provisional again; `--replace-resource` is not provisional.
   const forced =
     replaceResourceIdsFor(engine.options.replaceResources, stackName)?.has(logicalId) === true;
   if (change.propertyChanges?.some((pc) => pc.requiresReplacement) === true) {
     const lowered: PropertyChange[] = [];
-    for (const pc of change.propertyChanges) {
-      if (!pc.requiresReplacement || forced || parameterCreateOnlyPaths.has(pc.path)) {
+    for (const row of change.propertyChanges) {
+      const { provisionalReplacement: _provisional, ...asked } = row;
+      const pc = forced ? asked : row;
+      if (!pc.requiresReplacement || parameterCreateOnlyPaths.has(pc.path)) {
         lowered.push(pc);
         continue;
       }
-      if (!typeChanged && filledInByDeploy(createOnlyInputs, pc, resolvedProps)) {
+      if (!typeChanged && !forced && filledInByDeploy(createOnlyInputs, pc, resolvedProps)) {
         lowered.push({ ...pc, requiresReplacement: false });
         continue;
       }
