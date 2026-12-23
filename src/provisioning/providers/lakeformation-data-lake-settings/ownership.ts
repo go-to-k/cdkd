@@ -299,27 +299,54 @@ export function changedBy(written: WrittenScalars, owned: AddedSettings): Record
 }
 
 /**
+ * The booleans a reverted update changed that the restored template leaves open and another
+ * resource of the stack declares as they are. They stay, and that resource takes over the names,
+ * so a rollback of its own update puts them back.
+ */
+export function booleansLeft(
+  live: DataLakeSettings,
+  properties: Readonly<Record<string, unknown>>,
+  reverted: Readonly<Record<string, unknown>>,
+  changed: Readonly<Record<string, boolean>>,
+  { logicalId, physicalId }: Pick<UndoTarget, 'logicalId' | 'physicalId'>
+): HolderShare[] {
+  const names = Object.entries(changed).filter(([name]) => {
+    const key = BOOLEAN_KEYS.find((candidate) => candidate === name);
+    return (
+      key !== undefined &&
+      declaredBoolean(properties, key) === undefined &&
+      declaredBoolean(reverted, key) === (live[key] ?? false)
+    );
+  });
+  return holders(logicalId, false).flatMap(([holder, record]) => {
+    if (catalogOf(record.physicalId) !== catalogOf(physicalId)) return [];
+    const held = names.filter(([name]) =>
+      holdsScalar(record.properties, name, scalarIn(live, name))
+    );
+    return held.length > 0 ? [{ holder, share: {}, changed: Object.fromEntries(held) }] : [];
+  });
+}
+
+/**
  * The booleans and Parameters a reverted update changed, at their values before it. One that now
- * holds another value than that update wrote was changed since, and stays, as does one that
- * another resource of the stack declares as it is.
+ * holds another value than that update wrote was changed since, and stays, as does a boolean that
+ * another resource of the stack answers for (`shares`).
  */
 export function scalarsToRestore(
   live: DataLakeSettings,
   properties: Readonly<Record<string, unknown>>,
   reverted: Readonly<Record<string, unknown>>,
   changed: Readonly<Record<string, boolean>>,
-  { logicalId, physicalId }: Pick<UndoTarget, 'logicalId' | 'physicalId'>
+  shares: readonly HolderShare[]
 ): Record<string, unknown> {
-  const siblings = holders(logicalId, false).filter(
-    ([, record]) => catalogOf(record.physicalId) === catalogOf(physicalId)
-  );
-  const held = (name: string, value: unknown): boolean =>
-    siblings.some(([, { properties: declared }]) => holdsScalar(declared, name, value));
   const out: Record<string, unknown> = {};
   for (const key of BOOLEAN_KEYS) {
     const wrote = declaredBoolean(reverted, key);
     if (!Object.hasOwn(changed, key) || wrote === undefined) continue;
-    if (held(key, wrote)) continue;
+    if (shares.some(({ share }) => share.Booleans?.includes(key))) continue;
+    if (shares.some((left) => left.changed !== undefined && Object.hasOwn(left.changed, key))) {
+      continue;
+    }
     // The restored template says the same: the update being reverted is not the recorded one.
     if (declaredBoolean(properties, key) === wrote || (live[key] ?? false) !== wrote) continue;
     out[key] = !wrote;
@@ -330,8 +357,7 @@ export function scalarsToRestore(
       Object.hasOwn(changed, `Parameters.${name}`) &&
       wrote[name] !== undefined &&
       wrote[name] !== value &&
-      live.Parameters?.[name] === wrote[name] &&
-      !held(`${PARAMETER}${name}`, wrote[name])
+      live.Parameters?.[name] === wrote[name]
   );
   if (parameters.length > 0) out['Parameters'] = Object.fromEntries(parameters);
   return out;
@@ -425,6 +451,27 @@ export function secretLists(
     (key) =>
       recorded?.untracked.includes(key) || [...recordedIds(properties, key)].some(isSecretMark)
   );
+}
+
+/** Where the settings differ from what `properties` declares. */
+export function differsFrom(
+  live: DataLakeSettings,
+  properties: Readonly<Record<string, unknown>>
+): { missing: Array<[string, readonly string[]]>; differ: string[] } {
+  const declared = Object.fromEntries(
+    LIST_KEYS.map((key) => [key, [...recordedIds(properties, key)]])
+  );
+  const missing = Object.entries(withoutRemoved(declared, removalOf(presentIn(live, declared))));
+  const differ = [
+    ...BOOLEAN_KEYS.filter((key) => {
+      const want = declaredBoolean(properties, key);
+      return want !== undefined && want !== (live[key] ?? false);
+    }),
+    ...Object.entries(parametersOf(properties)).flatMap(([name, value]) =>
+      live.Parameters?.[name] === value ? [] : [`${PARAMETER}${name}`]
+    ),
+  ];
+  return { missing, differ };
 }
 
 export function withoutSecrets(added: AddedSettings, mask: MaskerFn): AddedSettings {

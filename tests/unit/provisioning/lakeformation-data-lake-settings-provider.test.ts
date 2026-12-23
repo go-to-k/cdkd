@@ -1652,19 +1652,58 @@ describe('hand-over details', () => {
 });
 
 describe('a rollback beside a sibling that declares the value of now', () => {
-  it.each([
-    [{ AllowFullTableExternalDataAccess: false }, { AllowFullTableExternalDataAccess: true }],
-    [{ AllowFullTableExternalDataAccess: true }, { AllowFullTableExternalDataAccess: false }],
-    [{ Parameters: { CROSS_ACCOUNT_VERSION: '5' } }, { Parameters: { CROSS_ACCOUNT_VERSION: '4' } }],
-  ])('leaves %j', async (now, was) => {
-    const one = await created({ ...was, Admins: who('a') });
-    const two = await updated(one, { ...now, Admins: who('a') });
+  const FULL = 'AllowFullTableExternalDataAccess';
+  type Before = Settings;
+  const steps: Array<[Settings, Before, Settings]> = [
+    [{ [FULL]: false }, {}, { [FULL]: true }],
+    [{ [FULL]: true }, {}, { [FULL]: false }],
+    [{ [FULL]: false }, { [FULL]: true }, { [FULL]: true }],
+    [{ [FULL]: true }, { [FULL]: false }, { [FULL]: false }],
+    [{ Parameters: { V: '5' } }, { Parameters: { V: '4' } }, { Parameters: { V: '4' } }],
+  ];
+
+  it.each(steps.slice(0, 2))('leaves %j, which the restored template does not declare', async (now, was, start) => {
+    live = { ...live, ...start };
+    const one = recordOf(was, { physicalId: `${ACCOUNT}|main` });
+    const two = await updated(one, now);
     const keep = recordOf(now, { physicalId: `${ACCOUNT}|main` });
-    const records = { S: two, Keep: keep };
-    await withStackRecords(replayStackRecordsView(records), () => rolledBack(two, one));
+    await withStackRecords(replayStackRecordsView({ S: two, Keep: keep }), () => rolledBack(two, one));
     expect(live).toMatchObject(now);
     await withStackRecords(replayStackRecordsView({ S: two }), () => rolledBack(two, one));
-    expect(live).toMatchObject(was);
+    expect(live).toMatchObject(start);
+  });
+
+  it.each(steps.flatMap((step) => [[...step, 'S'], [...step, 'T']] as const))(
+    'both wrote %j in one deploy; from %j the rollback restores %j with %s first',
+    async (now, was, start, first) => {
+      live = { ...live, ...start };
+      const before = recordOf(was, { physicalId: `${ACCOUNT}|main` });
+      const records: Record<string, ResourceState> = { S: before, T: before };
+      const run = async (id: string, to: Settings, context: Settings = {}) => {
+        const from = records[id]!;
+        const result = await withStackRecords(replayStackRecordsView(records), () =>
+          provider().update(id, from.physicalId, TYPE, to, from.properties, {
+            recordedAttributes: from.attributes,
+            ...context,
+          } as never)
+        );
+        records[id] = { ...from, properties: to, attributes: { ...from.attributes, ...result.attributes } };
+      };
+      await run('S', now);
+      await run('T', now);
+      for (const id of first === 'S' ? ['S', 'T'] : ['T', 'S']) {
+        await run(id, was, { replayingState: true });
+      }
+      expect(live).toMatchObject(start);
+    }
+  );
+
+  it('restores a Parameter that a resource created in the reverted deploy declares too', async () => {
+    const one = await created({ Parameters: { V: '4' } });
+    const two = await updated(one, { Parameters: { V: '5' } });
+    const fresh = recordOf({ Parameters: { V: '5' } }, { physicalId: `${ACCOUNT}|main` });
+    await withStackRecords(replayStackRecordsView({ S: two, New: fresh }), () => rolledBack(two, one));
+    expect(live['Parameters']).toMatchObject({ V: '4' });
   });
 
   it('a destroy after an update of an unowned record still names the secret list', async () => {

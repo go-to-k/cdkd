@@ -70,6 +70,8 @@ import {
   withoutDeclared,
   declares,
   entriesOf,
+  booleansLeft,
+  differsFrom,
   idAttributes,
   keptParameters,
   leftNew,
@@ -632,6 +634,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       );
     }
     const recorded = readOwnership(context?.recordedAttributes);
+    const target: UndoTarget = { logicalId, physicalId, mask };
     const replay = context?.replayingState === true;
     const rollback = replay && context.desiredFromAwsReadback !== true;
     // A failed update recorded nothing: the recorded write is an older deploy's.
@@ -661,14 +664,15 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         catalogOf(physicalId),
         (live, wrote) => {
           claimAt(live, wrote);
-          const { owned, mine } = claim!;
+          const { owned, mine, shares } = claim!;
           let wanted = properties;
           if (rollback) {
             // APPEND removed no entry, so one a rollback misses was taken out by somebody else.
-            wanted = scalarsToRestore(live, properties, previousProperties, restorable, {
-              logicalId,
-              physicalId,
-            });
+            const left = [
+              ...shares,
+              ...booleansLeft(live, properties, previousProperties, restorable, target),
+            ];
+            wanted = scalarsToRestore(live, properties, previousProperties, restorable, left);
             // A value somebody changed before cdkd's write is theirs, whoever sets it next.
             if (!wrote) restorable = stillRestorable(restorable, wanted);
           }
@@ -690,10 +694,17 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
           dead = unionAdded(dead, entriesOf(owned, arn));
           return true;
         },
-        { logicalId, physicalId, mask }
+        target
       );
       const { owned, takeBack, shares } = claim!;
-      handOver(stillIn(last, shares), logicalId);
+      const left = booleansLeft(
+        last,
+        properties,
+        previousProperties,
+        reverted?.changed ?? {},
+        target
+      );
+      handOver([...stillIn(last, shares), ...left], logicalId);
       // What is gone or off by now belongs to whoever brings it back, and a boolean a rollback
       // turned on again belongs to whoever had it on before.
       const kept = withoutRemoved(owned, removalOf(unionAdded(takeBack, dead)));
@@ -748,19 +759,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     live: DataLakeSettings,
     mask: MaskerFn
   ): void {
-    const declared = Object.fromEntries(
-      LIST_KEYS.map((key) => [key, [...recordedIds(properties, key)]])
-    );
-    const missing = Object.entries(withoutRemoved(declared, removalOf(presentIn(live, declared))));
-    const differ = [
-      ...BOOLEAN_KEYS.filter((key) => {
-        const want = declaredBoolean(properties, key);
-        return want !== undefined && want !== (live[key] ?? false);
-      }),
-      ...Object.entries(parametersOf(properties)).flatMap(([name, value]) =>
-        live.Parameters?.[name] === value ? [] : [`Parameters.${name}`]
-      ),
-    ];
+    const { missing, differ } = differsFrom(live, properties);
     if (missing.length === 0 && differ.length === 0) return;
     const parts = [
       ...(missing.length > 0 ? [`${describeIds(missing, mask)} (missing)`] : []),
@@ -768,7 +767,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     ].join('; ');
     this.logger.warn(
       mask(
-        safeMsg`Data lake settings ${logicalId}: the Region's settings differ from the restored template: ${parts}. The reverted deploy did not cause that, so the rollback left it. ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} applies the template.`
+        safeMsg`Data lake settings ${logicalId}: the Region's settings differ from the restored template: ${parts}. The rollback left it, because the reverted deploy did not cause it or another resource of this stack declares it. ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} applies the template.`
       )
     );
   }
