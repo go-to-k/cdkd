@@ -14,7 +14,10 @@ import { GlueProvider } from '../../../src/provisioning/providers/glue-provider.
 import { viewRevertPlan } from '../../../src/provisioning/providers/glue/view-definition.js';
 import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
 import { withDeclaredMasterSecretKey } from '../../../src/provisioning/providers/rds/replication-kms-key.js';
-import { NEVER_READ_PROPERTIES } from '../../../src/provisioning/never-read-properties.js';
+import {
+  CC_NEVER_READ_PROPERTIES,
+  NEVER_READ_PROPERTIES,
+} from '../../../src/provisioning/never-read-properties.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -103,23 +106,6 @@ describe('the KMS key of a managed master user secret', () => {
   });
 });
 
-describe('members a read never returns', () => {
-  it('a DocDB master password is not compared', () => {
-    const paths = new DocDBProvider().getDriftUnknownPaths('AWS::DocDB::DBCluster', {
-      MasterUserPassword: 'p',
-    });
-    expect(paths).toContain('MasterUserPassword');
-  });
-
-  it.each([
-    ['AWS::GlobalAccelerator::CrossAccountAttachment', ['Tags']],
-    ['AWS::IAM::VirtualMFADevice', ['Tags', 'Users']],
-    ['AWS::SQS::Queue', []],
-  ])('%s: %j', (type, expected) => {
-    expect(new CloudControlProvider().getDriftUnknownPaths(type)).toEqual(expected);
-  });
-});
-
 describe('a secret imported from another stack', () => {
   const secret = 'imported-secret-value';
   const secrets = new Map([[secret, SECRET_MASK]]);
@@ -194,6 +180,20 @@ describe('a declared property no read returns', () => {
     });
     return changes.map((change) => change.path);
   };
+
+  const ccRows = Object.entries(CC_NEVER_READ_PROPERTIES).flatMap(([type, { keys, when }]) =>
+    keys.map((key) => [type, key, when ?? {}] as const)
+  );
+  it.each(ccRows)('%s %s on Cloud Control: likewise, read back empty or not', async (type, key, when) => {
+    const at = (over: Bag = {}): Bag => ({ ...when, Beside: 'a', ...over });
+    expect(await changesOf(type, key, at())).toEqual([]);
+    expect(await changesOf(type, key, at({ [key]: [] }))).toEqual([]);
+    expect(await changesOf(type, key, at({ [key]: ['other'] }))).toEqual([key]);
+    expect(await changesOf(type, key, at(), at({ [key]: ['held'] }))).toEqual([key]);
+    for (const other of Object.keys(when)) {
+      expect(await changesOf(type, key, at({ [other]: 'OTHER' }))).toEqual([key]);
+    }
+  });
 
   it.each(rows)('%s %s: only its absence is ignored, and only without a snapshot', async (type, key) => {
     expect(DRIFT_READBACK_BASELINE.has(baselineKey(type, key))).toBe(true);

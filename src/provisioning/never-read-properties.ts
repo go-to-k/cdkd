@@ -15,12 +15,39 @@ export const NEVER_READ_PROPERTIES: Readonly<Record<string, readonly string[]>> 
   'AWS::S3Express::DirectoryBucket': ['LocationName'],
 };
 
+/**
+ * Members a Cloud Control read never fills in, though the schema does not call them write-only. Add
+ * a row only from a measurement that AWS holds the member, or takes it and keeps nothing.
+ */
+export const CC_NEVER_READ_PROPERTIES: Readonly<
+  Record<
+    string,
+    { readonly keys: readonly string[]; readonly when?: Readonly<Record<string, string>> }
+  >
+> = {
+  // AWS stores no tag on a Lambda function association.
+  'AWS::Connect::IntegrationAssociation': {
+    keys: ['Tags'],
+    when: { IntegrationType: 'LAMBDA_FUNCTION' },
+  },
+  'AWS::GlobalAccelerator::CrossAccountAttachment': { keys: ['Tags'] },
+  'AWS::IAM::VirtualMFADevice': { keys: ['Tags', 'Users'] },
+};
+
 export function neverReadKeysMissingFrom(
   resourceType: string,
   aws: Readonly<Record<string, unknown>>
 ): string[] {
-  const keys = Object.hasOwn(NEVER_READ_PROPERTIES, resourceType)
+  const lacks = (key: string): boolean => {
+    const value = aws[key];
+    return value === undefined || (Array.isArray(value) && value.length === 0);
+  };
+  const cc = Object.hasOwn(CC_NEVER_READ_PROPERTIES, resourceType)
+    ? CC_NEVER_READ_PROPERTIES[resourceType]!
+    : { keys: [] };
+  const applies = Object.entries(cc.when ?? {}).every(([key, value]) => aws[key] === value);
+  const sdk = Object.hasOwn(NEVER_READ_PROPERTIES, resourceType)
     ? NEVER_READ_PROPERTIES[resourceType]!
     : [];
-  return keys.filter((key) => aws[key] === undefined);
+  return [...sdk, ...(applies ? cc.keys : [])].filter(lacks);
 }

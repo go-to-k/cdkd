@@ -93,6 +93,7 @@ describe('positional uniqueItems lists are classified (go-to-k/cdkd#7414)', () =
  */
 type UnmarkedDecision = 'id-sorted' | 'tag-sorted' | 'never-read';
 const UNMARKED_DECISIONS: Record<string, Record<string, UnmarkedDecision>> = {
+  'AWS::WAFv2::IPSet': { 'Tags[]': 'tag-sorted' },
   'AWS::ElasticLoadBalancing::LoadBalancer': {
     'Instances[]': 'id-sorted',
     'SecurityGroups[]': 'id-sorted',

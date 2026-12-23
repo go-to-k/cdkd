@@ -67,7 +67,6 @@ import {
   isRdsParameterGroup,
   withSystemParameterValues,
 } from './cloud-control/rds-parameter-defaults.js';
-import { readOmittedMembers } from './cloud-control/read-omitted-members.js';
 import { sdkDeleteDelegateInCcRegion } from './cloud-control/sdk-delete-delegate.js';
 import { unsubscribeBeforeCcTopicDelete } from './cloud-control/sns-topic-subscriptions.js';
 import {
@@ -784,10 +783,7 @@ export class CloudControlProvider implements ResourceProvider {
   }
 
   getDriftUnknownPaths(resourceType: string): string[] {
-    return [
-      ...maskedMemberPaths(resourceType).map((path) => path.join('.')),
-      ...readOmittedMembers(resourceType),
-    ];
+    return maskedMemberPaths(resourceType).map((path) => path.join('.'));
   }
 
   /** Canonicalize only the AWS side to the baseline's spelling; never rewrite the baseline. */
