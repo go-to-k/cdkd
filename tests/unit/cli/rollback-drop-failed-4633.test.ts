@@ -640,7 +640,7 @@ describe('the retry warnings name --drop-failed (go-to-k/cdkd#4633)', () => {
       if (id === 'Stuck') throw new Error('AccessDeniedException');
     });
     const orphans: JournaledOrphans = { segments: [{ segment: seg([]), ops: [stream('Stuck'), stream('Gone')] as never }], count: 2 };
-    const outcome = await deleteJournaledOrphans(orphans, {}, 'S', undefined, ctx);
+    const outcome = await deleteJournaledOrphans(orphans, {}, 'S', undefined, ctx, { ownDeadline: false });
     expect(outcome.failures).toBe(1);
     const text = warned(logger);
     expect(text).toContain('Drop with: cdkd rollback S --stack-region us-east-1 --drop-failed Stuck');
@@ -660,14 +660,14 @@ describe('the retry warnings name --drop-failed (go-to-k/cdkd#4633)', () => {
       'S',
       '3f2c1d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f',
       ctx,
-      { retiredNameGenerations: { Gone: 2 } }
+      { ownDeadline: false, retiredNameGenerations: { Gone: 2 } }
     );
     expect(seen).toBe(3);
   });
 
   it('says nothing when every delete succeeded, or when the caller prints its own warning', async () => {
     const ok = ctxWith(async () => undefined);
-    await deleteJournaledOrphans({ segments: [{ segment: seg([]), ops: [stream('Gone')] as never }], count: 1 }, {}, 'S', undefined, ok.ctx);
+    await deleteJournaledOrphans({ segments: [{ segment: seg([]), ops: [stream('Gone')] as never }], count: 1 }, {}, 'S', undefined, ok.ctx, { ownDeadline: false });
     expect(warned(ok.logger)).not.toContain('--drop-failed');
     const failing = ctxWith(async () => {
       throw new Error('AccessDeniedException');
@@ -678,7 +678,7 @@ describe('the retry warnings name --drop-failed (go-to-k/cdkd#4633)', () => {
       'S',
       undefined,
       failing.ctx,
-      { pointAtDrop: false }
+      { ownDeadline: false, pointAtDrop: false }
     );
     expect(warned(failing.logger)).not.toContain('--drop-failed');
   });
@@ -691,7 +691,7 @@ describe('the retry warnings name --drop-failed (go-to-k/cdkd#4633)', () => {
       'S',
       undefined,
       ctx,
-      { isInterrupted: () => true }
+      { ownDeadline: false, isInterrupted: () => true }
     );
     expect(provider.delete).not.toHaveBeenCalled();
     expect(warned(logger)).not.toContain('--drop-failed');

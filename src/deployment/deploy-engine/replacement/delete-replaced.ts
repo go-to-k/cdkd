@@ -32,6 +32,7 @@ import {
   notOursHolderCause,
   unreadHolderCause,
 } from '../../journaled-holder.js';
+import { deleteMinTimeoutMs, withOwnDeleteDeadline } from '../../own-delete-deadline.js';
 import { reportDeleteGuards } from '../../delete-guard-scope.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
@@ -162,6 +163,12 @@ export async function deleteReplacedAfterCreate(
     secretNameBagFor(deps.secretsRun(), logicalId),
   ]);
   try {
+    const deletionContext = {
+      ...(sentSnapshotIdentifier !== undefined && {
+        finalSnapshotIdentifier: sentSnapshotIdentifier,
+      }),
+      ...replacementDeleteContext(deps, updateReplacePolicy),
+    };
     const sendDelete = (): Promise<void | ResourceDeleteResult> =>
       deleteProvider.delete(
         logicalId,
@@ -171,10 +178,7 @@ export async function deleteReplacedAfterCreate(
         {
           expectedRegion: deps.stackRegion,
           forceDataDelete: deps.options.forceStatefulRecreation === true,
-          ...(sentSnapshotIdentifier !== undefined && {
-            finalSnapshotIdentifier: sentSnapshotIdentifier,
-          }),
-          ...replacementDeleteContext(deps, updateReplacePolicy),
+          ...deletionContext,
           supersededCopy: true,
           recordedAttributes: currentResource.attributes,
           recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
@@ -191,7 +195,25 @@ export async function deleteReplacedAfterCreate(
         }
       );
     deleteResult = await withPrintingSecrets(secrets, () =>
-      isRetry ? retryWhileInUse(sendDelete, () => deps.interrupted()) : sendDelete()
+      isRetry
+        ? withOwnDeleteDeadline(
+            {
+              logicalId,
+              resourceType: oldResourceType,
+              region: deps.stackRegion,
+              minTimeoutMs: deleteMinTimeoutMs({
+                providerRegistry: deps.providerRegistry(),
+                provider: deleteProvider,
+                resourceType: oldResourceType,
+                provisionedBy: deleteProvisionedBy,
+                context: deletionContext,
+              }),
+              label: `Old ${logicalId}`,
+              warn: (message) => deps.logger.warn(message),
+            },
+            () => retryWhileInUse(sendDelete, () => deps.interrupted())
+          )
+        : sendDelete()
     );
   } catch (deleteError) {
     const deleteMsg =
