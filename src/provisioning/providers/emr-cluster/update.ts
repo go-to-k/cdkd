@@ -11,6 +11,7 @@ import {
   PutAutoTerminationPolicyCommand,
   RemoveAutoTerminationPolicyCommand,
   SetUnhealthyNodeReplacementCommand,
+  SetKeepJobFlowAliveWhenNoStepsCommand,
   type Cluster,
   type Tag,
 } from '@aws-sdk/client-emr';
@@ -37,6 +38,9 @@ import {
   MUTABLE_TOP_LEVEL_PROPS,
   LEFT_IN_PLACE_ON_REMOVAL,
   leftInPlaceWarning,
+  observedKeepAlive,
+  autoTerminateNotRestoredWarning,
+  keepAliveUnconfirmedWarning,
   keptVisibleToAllUsersWarning,
   toNumber,
   toBoolean,
@@ -53,6 +57,7 @@ import {
   EMPTY_INSTANCES_PLAN,
   FLEET_IN_PLACE_MEMBERS,
   planInstancesInPlace,
+  ENDING_STATES,
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
@@ -433,6 +438,56 @@ export async function update(
     fleets: keepNumeric(instancesPlan.fleets, FLEET_IN_PLACE_MEMBERS, true),
   };
 
+  // An in-place revert does not send `false` back: it ends an idle cluster at once, and the recorded
+  // reading can be stale.
+  const keepAliveBefore = observedKeepAlive(context);
+  const autoTerminateNotRestored =
+    context?.replayingState === true &&
+    nextInstances['KeepJobFlowAliveWhenNoSteps'] == null &&
+    toBoolean(prevInstances['KeepJobFlowAliveWhenNoSteps']) === true &&
+    keepAliveBefore !== true;
+
+  let sendKeepAlive = instancesPlan.keepAliveDeclared;
+  if (instancesPlan.keepAliveDeclared) {
+    let cluster: Cluster | undefined;
+    try {
+      cluster = await this.describeClusterOrUndefined(physicalId);
+    } catch (error) {
+      if (!context?.replayingState) {
+        const cause = error instanceof Error ? error : undefined;
+        throw this.wrapCaughtError(
+          context?.maskSecrets,
+          error,
+          (text) =>
+            new ProvisioningError(
+              `Failed to update EMR Cluster ${logicalId}: ${text}`,
+              resourceType,
+              logicalId,
+              physicalId,
+              cause
+            )
+        );
+      }
+      this.logger.debug(
+        safeMsg`DescribeCluster before the keep-alive call for ${physicalId} failed (sending the call): ${describeAwsFailure(error).detail}`
+      );
+    }
+    // Most clusters already stay alive: no call then, so no new permission is needed.
+    if (cluster?.AutoTerminate === false) sendKeepAlive = false;
+    // EMR accepts the call on an ended cluster and changes nothing, so the deploy would report
+    // success with no cluster running.
+    const state = cluster?.Status?.State;
+    if (!context?.replayingState && state !== undefined && ENDING_STATES.has(state)) {
+      throw new ResourceUpdateNotSupportedError(
+        resourceType,
+        logicalId,
+        safeMsg`EMR cluster ${physicalId} has already ended, so Instances.KeepJobFlowAliveWhenNoSteps: true cannot keep it running. ` +
+          // Termination protection cannot block here: the delete skips an ended cluster.
+          `Re-deploy with ${deployReplaceCommand(true)}, or destroy + redeploy the stack.`
+      );
+    }
+  }
+
   let instancesTargets = NO_INSTANCES_TARGETS;
   if (instancesPlan.groups.length > 0 || instancesPlan.fleets.length > 0) {
     try {
@@ -487,8 +542,10 @@ export async function update(
       visibleKept = 'deploy';
     }
   }
-  const warnVisibleKept = (): void => {
+  const warnKept = (): void => {
     if (visibleKept) this.logger.warn(keptVisibleToAllUsersWarning(logicalId, visibleKept));
+    if (autoTerminateNotRestored)
+      this.logger.warn(autoTerminateNotRestoredWarning(logicalId, keepAliveBefore === false));
   };
   const visibleChanged = visibleToSend !== undefined && changed('VisibleToAllUsers');
   const stepConcurrencyChanged =
@@ -499,6 +556,7 @@ export async function update(
   if (
     !terminationProtectedChanged &&
     !instancesPlan.unhealthyNodeReplacement &&
+    !sendKeepAlive &&
     instancesPlan.groups.length === 0 &&
     instancesPlan.fleets.length === 0 &&
     !visibleChanged &&
@@ -509,7 +567,7 @@ export async function update(
   ) {
     this.logger.debug(`No mutable diff for EMR Cluster ${logicalId}, skipping update`);
     warnLeftInPlace();
-    warnVisibleKept();
+    warnKept();
     return { physicalId, wasReplaced: false };
   }
 
@@ -533,6 +591,17 @@ export async function update(
         new SetUnhealthyNodeReplacementCommand({
           JobFlowIds: [physicalId],
           UnhealthyNodeReplacement: unhealthyToSend,
+        })
+      );
+    }
+
+    if (sendKeepAlive) {
+      // An older cdkd created a cluster without the member as auto-terminating.
+      throwIfDeadlineExpired();
+      await this.getClient().send(
+        new SetKeepJobFlowAliveWhenNoStepsCommand({
+          JobFlowIds: [physicalId],
+          KeepJobFlowAliveWhenNoSteps: true,
         })
       );
     }
@@ -630,9 +699,25 @@ export async function update(
       );
     }
 
+    if (sendKeepAlive && !context?.replayingState) {
+      // The last step can finish between the check above and the setter.
+      const state = cluster?.Status?.State;
+      if (state === undefined) {
+        this.logger.warn(keepAliveUnconfirmedWarning(logicalId));
+      } else if (ENDING_STATES.has(state)) {
+        throw new ProvisioningError(
+          safeMsg`EMR cluster ${physicalId} ended during this update, before Instances.KeepJobFlowAliveWhenNoSteps: true took effect. ` +
+            `Re-deploy with ${deployReplaceCommand(true)}, or destroy + redeploy the stack.`,
+          resourceType,
+          logicalId,
+          physicalId
+        );
+      }
+    }
+
     this.logger.debug(`Successfully updated EMR Cluster ${logicalId}`);
     warnLeftInPlace();
-    warnVisibleKept();
+    warnKept();
 
     return {
       physicalId,

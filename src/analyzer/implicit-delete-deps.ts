@@ -477,6 +477,12 @@ const RETAINED_ARN_PATHS = new Map<string, ReadonlyMap<string, readonly ArnPath[
     ]),
   ],
   [
+    'AWS::MediaConnect::FlowSource',
+    new Map<string, readonly ArnPath[]>([
+      ['GatewayBridgeSource', [['AWS::MediaConnect::Bridge', 'BridgeArn']]],
+    ]),
+  ],
+  [
     'AWS::MSK::Cluster',
     new Map<string, readonly ArnPath[]>([
       ['ConfigurationInfo', [['AWS::MSK::Configuration', 'Arn']]],
@@ -522,6 +528,26 @@ const RETAINED_ARN_PATHS = new Map<string, ReadonlyMap<string, readonly ArnPath[
 const RETAINED_OTHER_KEYS: ReadonlyMap<string, string> = new Map([
   ['AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier'],
   ['AWS::Redshift::Cluster', 'ElasticIp'],
+  ['AWS::WorkSpaces::Workspace', 'VolumeEncryptionKey'],
+]);
+
+/** Kept objects that hold a bare id in one member. */
+const RETAINED_ID_MEMBERS: ReadonlyMap<
+  string,
+  { readonly key: string; readonly type: string; readonly member: string }
+> = new Map([
+  [
+    'AWS::AppStream::Fleet',
+    { key: 'DomainJoinInfo', type: 'AWS::AppStream::DirectoryConfig', member: 'DirectoryName' },
+  ],
+  [
+    'AWS::WorkSpaces::Directory',
+    {
+      key: 'WorkspaceCreationProperties',
+      type: 'AWS::EC2::SecurityGroup',
+      member: 'CustomSecurityGroupId',
+    },
+  ],
 ]);
 
 function addArnsAt(
@@ -558,6 +584,12 @@ function addRetainedId(
   const paths = RETAINED_ARN_PATHS.get(resource.resourceType)?.get(key);
   if (paths) {
     for (const [type, ...members] of paths) addArnsAt(result, type, value, members);
+    return;
+  }
+  const nested = RETAINED_ID_MEMBERS.get(resource.resourceType);
+  if (nested?.key === key) {
+    const id = (value as Record<string, unknown> | null)?.[nested.member];
+    if (typeof id === 'string' && id !== '') result.add(typedId(nested.type, id));
     return;
   }
   if (typeof value !== 'string') return;
@@ -638,6 +670,7 @@ function addRetainedId(
     case 'AWS::Redshift::Cluster.KmsKeyId':
     case 'AWS::RedshiftServerless::Namespace.KmsKeyId':
     case 'AWS::SecretsManager::Secret.KmsKeyId':
+    case 'AWS::WorkSpaces::Workspace.VolumeEncryptionKey':
       if (
         /^(?:arn:[^:]+:kms:[^:]+:[^:]+:key\/)?(?:mrk-[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(
           value
@@ -660,7 +693,7 @@ export function retainedReferences(resource: DeleteOrderingResource): ReadonlySe
   if (!measured) return result;
   for (const [key, row] of Object.entries(measured)) {
     if (
-      row.verdict !== 'kept-cfn-parity' ||
+      !cc.keepsRemovedValue(row) ||
       (Object.hasOwn(resource.properties ?? {}, key) &&
         cc.declaresCcProperty(resource.properties?.[key])) ||
       !Object.hasOwn(observed, key)
@@ -676,7 +709,8 @@ export function retainedReferences(resource: DeleteOrderingResource): ReadonlySe
     if (
       /ids?$|^SecurityGroups$/i.test(key) ||
       RETAINED_ARN_PATHS.get(resource.resourceType)?.has(key) ||
-      RETAINED_OTHER_KEYS.get(resource.resourceType) === key
+      RETAINED_OTHER_KEYS.get(resource.resourceType) === key ||
+      RETAINED_ID_MEMBERS.get(resource.resourceType)?.key === key
     ) {
       addRetainedId(result, resource, key, value);
       continue;

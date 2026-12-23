@@ -43,7 +43,7 @@ When a design must give up one property for another, decide in this order (#4705
 - Legacy `version: 1` layout (`cdkd/{stackName}/state.json`) is still readable; the next write auto-migrates and deletes the legacy key.
 - An old cdkd binary fails clearly on a `version: 2` blob rather than mishandling it.
 
-**State-bucket region resolution.** The bucket's region is resolved dynamically via `GetBucketLocation` (`src/utils/aws-region-resolver.ts`). All four state-bucket S3 consumers rebuild their S3 client for the bucket's actual region BEFORE any state / lock / exports-index / CR-response operation, so the CLI works regardless of the profile region:
+**State-bucket region resolution.** The bucket's region is resolved dynamically via `GetBucketLocation`, or taken from the default bucket's successful HeadBucket (`src/utils/aws-region-resolver.ts`). All four state-bucket S3 consumers rebuild their S3 client for the bucket's actual region BEFORE any state / lock / exports-index / CR-response operation, so the CLI works regardless of the profile region:
 
 - the state backend,
 - the lock manager,

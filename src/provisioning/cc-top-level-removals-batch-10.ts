@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-10 (dated in scripts/cfn-verdicts.ts) */
+import { refusedViaCc15 } from './cc-top-level-removals-batch-15.js';
 import {
   KEPT_14,
   RESET_14,
@@ -304,6 +305,47 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   [
     'AWS::EC2::Route',
     {
+      // cfn-verdict: cc-top-level-removal-refusals-batch-10
+      CarrierGatewayId: refusedViaCc15(
+        'a route needs exactly one target, and CloudFormation fails the update that leaves none',
+        'keep CarrierGatewayId in the template',
+        {
+          onlyWhileUndeclared: [
+            'CoreNetworkArn',
+            'EgressOnlyInternetGatewayId',
+            'GatewayId',
+            'InstanceId',
+            'LocalGatewayId',
+            'NatGatewayId',
+            'NetworkInterfaceId',
+            'OdbNetworkArn',
+            'TransitGatewayId',
+            'VpcEndpointId',
+            'VpcPeeringConnectionId',
+          ],
+        }
+      ),
+      // cfn-verdict: cc-top-level-removal-refusals-batch-10
+      CoreNetworkArn: refusedViaCc15(
+        'a route needs exactly one target, and CloudFormation fails the update that leaves none',
+        'keep CoreNetworkArn in the template',
+        {
+          onlyWhileUndeclared: [
+            'CarrierGatewayId',
+            'EgressOnlyInternetGatewayId',
+            'GatewayId',
+            'InstanceId',
+            'LocalGatewayId',
+            'NatGatewayId',
+            'NetworkInterfaceId',
+            'OdbNetworkArn',
+            'TransitGatewayId',
+            'VpcEndpointId',
+            'VpcPeeringConnectionId',
+          ],
+        }
+      ),
+      // cfn-verdict: cc-top-level-removal-refusals-batch-10
       VpcEndpointId: refusedViaCc14(
         'a route needs exactly one target, and CloudFormation fails the update that leaves none',
         'keep VpcEndpointId in the template',

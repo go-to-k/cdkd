@@ -155,17 +155,16 @@ describe('CloudTrailProvider removals kept while CloudFormation is unmeasured (#
   });
 
   describe('IncludeGlobalServiceEvents', () => {
-    it('kept on a multi-region trail: named in the same warning', async () => {
+    it('kept true on a multi-region trail, where AWS refuses false: no warning', async () => {
       const desired = { ...BASE, IsMultiRegionTrail: true };
       const unhandled = await deployUpdate(desired, {
         ...desired,
         IncludeGlobalServiceEvents: true,
       });
 
-      expect(updateTrailInput()['IncludeGlobalServiceEvents']).toBeUndefined();
+      expect(updateTrailInput()['IncludeGlobalServiceEvents']).toBe(true);
       expect(unhandled).toEqual([]);
-      expect(warnings()).toHaveLength(1);
-      expect(warnings()[0]).toContain('property IncludeGlobalServiceEvents was removed');
+      expect(warnings()).toEqual([]);
     });
 
     it('reset on a single-region trail: no warning', async () => {
@@ -194,20 +193,6 @@ describe('CloudTrailProvider removals kept while CloudFormation is unmeasured (#
       expect(updateTrailInput()['IncludeGlobalServiceEvents']).toBeUndefined();
       expect(warnings()).toHaveLength(1);
       expect(warnings()[0]).toContain('property IncludeGlobalServiceEvents was removed');
-    });
-
-    it('both kept properties share ONE line', async () => {
-      const desired = { ...BASE, IsMultiRegionTrail: true };
-      await deployUpdate(desired, {
-        ...desired,
-        IncludeGlobalServiceEvents: true,
-        IsOrganizationTrail: true,
-      });
-
-      expect(warnings()).toHaveLength(1);
-      expect(warnings()[0]).toContain(
-        'properties IsOrganizationTrail, IncludeGlobalServiceEvents were removed'
-      );
     });
   });
 

@@ -1,5 +1,8 @@
 import type { ResourceState } from '../../types/state.js';
-import { CC_TOP_LEVEL_REMOVALS } from '../../provisioning/cc-top-level-removals.js';
+import {
+  CC_TOP_LEVEL_REMOVALS,
+  keepsRemovedValue,
+} from '../../provisioning/cc-top-level-removals.js';
 import { TOP_LEVEL_DEFAULTS } from '../../provisioning/top-level-required.generated.js';
 import { sameUncutValue } from '../../provisioning/cloud-control/unapplied-update.js';
 import {
@@ -32,7 +35,7 @@ export function stampRemovalShownKeys(
         holdsSomething(observed[name]) &&
         !(Object.hasOwn(defaults, name) && sameUncutValue(defaults[name], observed[name])) &&
         !showsMeasuredRemovedShape(target.resourceType, name, observed[name]) &&
-        kept[name]?.verdict !== 'kept-cfn-parity'
+        !(kept[name] && keepsRemovedValue(kept[name]))
     )
     .sort();
   if (shown.length > 0) target.ccRemovalShownKeys = shown;

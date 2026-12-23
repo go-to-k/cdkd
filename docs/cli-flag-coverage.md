@@ -158,6 +158,7 @@ These are mostly third-party CLI flags (`--query` for `aws` / `--region` for `aw
 - `--auto-resume`
 - `--auto-scaling-group-name`
 - `--auto-scaling-group-names`
+- `--auto-terminate`
 - `--auto-termination-policy`
 - `--auto-verified-attributes`
 - `--automated-reasoning-policy-config`

@@ -45,7 +45,7 @@ describe('measured top-level block removals (#8240)', () => {
     }
     expect(unresolved.sort()).toEqual(baseline('cc-read-only-removal-unmeasured-baseline.txt'));
     // Measurements only lower this cap (#8040, #8797, #8874).
-    expect(unresolved.length).toBeLessThanOrEqual(43);
+    expect(unresolved.length).toBeLessThanOrEqual(40);
     // Other measured outcomes (including refusals and omitted removals)
     // belong to their observed shapes. A new descendant needs a fresh A/B.
     expect(measured.sort()).toEqual([
@@ -67,6 +67,8 @@ describe('measured top-level block removals (#8240)', () => {
       'AWS::EKS::Cluster.KubernetesNetworkConfig ServiceIpv6Cidr',
       'AWS::Events::Connection.AuthParameters ConnectivityParameters.ResourceParameters.ResourceAssociationArn',
       'AWS::Events::Connection.InvocationConnectivityParameters ResourceParameters.ResourceAssociationArn',
+      'AWS::GameLift::ContainerFleet.Locations *.PlayerGatewayStatus',
+      'AWS::GameLift::Fleet.Locations *.PlayerGatewayStatus',
       'AWS::Glue::Catalog.FederatedCatalog SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.CrawlerArn SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error.ErrorCode SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error.ErrorMessage SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Status SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.CrawlerArn SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error.ErrorCode SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error.ErrorMessage SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Status',
       'AWS::Glue::UserDefinedFunction.ResourceUris *.LastModified',
       'AWS::IoTSiteWise::Asset.AssetHierarchies *.Id',
@@ -78,6 +80,7 @@ describe('measured top-level block removals (#8240)', () => {
       'AWS::MediaPackageV2::OriginEndpoint.HlsManifests *.Url',
       'AWS::MediaPackageV2::OriginEndpoint.LowLatencyHlsManifests *.Url',
       'AWS::RDS::DBCluster.MasterUserSecret SecretArn',
+      'AWS::RDS::DBInstance.AdditionalStorageVolumes *.StorageOperationPercentProgress *.StorageOperationStatus',
       'AWS::RDS::DBInstance.MasterUserSecret SecretArn',
       'AWS::Route53Resolver::FirewallRuleGroup.FirewallRules *.FirewallRuleType.AutoAllowlist.AutoAllowlistFirewallDomainListId *.FirewallThreatProtectionId *.Status',
       'AWS::Synthetics::Canary.Code SourceLocationArn',

@@ -33,6 +33,12 @@ import {
   leftInPlaceWarning,
   trailAttributes,
 } from './shared.js';
+import {
+  globalEventsForUpdate,
+  globalEventsKeptWarning,
+  globalEventsTurnedOffWarning,
+  refuseGlobalEventsRevert,
+} from './global-events.js';
 
 export async function update(
   this: CloudTrailProvider,
@@ -53,6 +59,14 @@ export async function update(
   );
   this.logger.debug(`Updating CloudTrail Trail ${logicalId}: ${physicalId}`);
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
+  refuseGlobalEventsRevert(
+    logicalId,
+    physicalId,
+    resourceType,
+    properties,
+    previousProperties,
+    context
+  );
 
   // UpdateTrail keeps omitted fields, but CFn resets most removed ones ('' clears the strings).
   // CFn retains the CloudWatch Logs pair, so do not reset it.
@@ -63,15 +77,6 @@ export async function update(
     ''
   );
   const isMultiRegionTrail = trailBoolean(properties['IsMultiRegionTrail']);
-  // AWS rejects multi-region without global service events: reset only when known single-region.
-  const globalEventsResetSkipped = isMultiRegionTrail !== false;
-  const includeGlobalServiceEvents = globalEventsResetSkipped
-    ? trailBoolean(properties['IncludeGlobalServiceEvents'])
-    : clearOnUpdateRemoval(
-        trailBoolean(properties['IncludeGlobalServiceEvents']),
-        trailBoolean(previousProperties['IncludeGlobalServiceEvents']),
-        false
-      );
   const enableLogFileValidation = trailBoolean(properties['EnableLogFileValidation']);
   const isLogging = trailBoolean(properties['IsLogging']);
   const cwPair = resolveCloudWatchLogsPair(properties);
@@ -100,13 +105,20 @@ export async function update(
   // `attributes` REPLACES the recorded set, so return every key.
   let attributes: Record<string, unknown> | undefined;
   try {
+    const globalEvents = await globalEventsForUpdate.call(
+      this,
+      physicalId,
+      properties,
+      previousProperties,
+      context
+    );
     const updated = await this.getClient().send(
       new UpdateTrailCommand({
         Name: physicalId,
         S3BucketName: s3BucketName,
         S3KeyPrefix: s3KeyPrefix,
         IsMultiRegionTrail: isMultiRegionTrail,
-        IncludeGlobalServiceEvents: includeGlobalServiceEvents,
+        IncludeGlobalServiceEvents: globalEvents.send,
         EnableLogFileValidation: enableLogFileValidation,
         CloudWatchLogsLogGroupArn: cloudWatchLogsLogGroupArn,
         CloudWatchLogsRoleArn: cloudWatchLogsRoleArn,
@@ -122,17 +134,13 @@ export async function update(
       ? trailAttributes(updated.TrailARN, updated.SnsTopicARN)
       : undefined;
 
-    const keptNames = removalsLeftInPlace(
-      properties,
-      previousProperties,
-      context,
-      globalEventsResetSkipped
-    );
+    const caller = context?.replayingState ? 'rollback' : 'deploy';
+    const keptNames = removalsLeftInPlace(properties, previousProperties, context);
     if (keptNames.length > 0) {
-      this.logger.warn(
-        leftInPlaceWarning(logicalId, keptNames, context?.replayingState ? 'rollback' : 'deploy')
-      );
+      this.logger.warn(leftInPlaceWarning(logicalId, keptNames, caller));
     }
+    if (globalEvents.kept) this.logger.warn(globalEventsKeptWarning(logicalId, caller));
+    if (globalEvents.turnedOff) this.logger.warn(globalEventsTurnedOffWarning(logicalId));
 
     // Only absent or [] resets selectors; a malformed value must not wipe them. Warn, not throw:
     // state replays can carry it.
