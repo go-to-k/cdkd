@@ -1,4 +1,5 @@
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
+import type { SiblingLookup } from './address-in-id.js';
 import type { TemplateResource } from '../../../types/resource.js';
 
 export interface ImportOptions {
@@ -68,6 +69,7 @@ export interface ImportTask {
   override: string | undefined;
   overrides: Map<string, string>;
   overrideFromCloudFormation?: boolean;
+  siblings?: SiblingLookup;
   cloudFormationDeployedProperties?: Record<string, unknown> | undefined;
   /** `override` may spell a secret: mask it in provider lines and AWS error text. */
   overrideReadsSecret?: boolean;

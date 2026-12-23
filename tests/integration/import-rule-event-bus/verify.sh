@@ -86,13 +86,22 @@ SERVICE_ARN="${SERVICE_ARN/:events:/:ecs:}"
 CDKD_TEST_SERVICE=true run_cdkd import "${STACK}" --yes --resource "Bus=${CDKD_TEST_NAME}" \
   --resource "Rule=${RULE_ARN}" --resource "Svc=${SERVICE_ARN}"
 [ "${RC}" -eq 2 ] || fail "import with two refused resources exited ${RC}, not 2"
-grep -qF "names a rule on event bus ${CDKD_TEST_NAME}, but the template declares this rule on event bus default" "${LOG}" ||
-  fail "the refusal does not name both event buses"
-grep -qF "names a service in cluster ${CDKD_TEST_NAME}-actual, but the template declares this service in cluster ${CDKD_TEST_NAME}-declared" "${LOG}" ||
-  fail "the refusal does not name both ECS clusters"
-if aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" 2>/dev/null | jq -e '.resources | has("Rule") or has("Svc")' >/dev/null; then
-  fail "a refused resource was written to state"
-fi
+grep -F "Failed to import Rule " "${LOG}" | grep -qF "names a resource with another EventBusName than the template declares" ||
+  fail "the rule on another event bus was not refused by its bus"
+grep -F "Failed to import Svc " "${LOG}" | grep -qF "names a resource with another Cluster than the template declares" ||
+  fail "the service in another cluster was not refused by its cluster"
+STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+jq -e '.resources | has("Bus") and (has("Rule") or has("Svc") | not)' <<<"${STATE}" >/dev/null ||
+  fail "state does not hold the bus alone"
+
+echo "==> Phase 2b: a rule on the default bus is refused when the template names a bus already in state"
+DEFAULT_ARN="$(aws events put-rule --name "${CDKD_TEST_NAME}" --event-pattern '{"source":["cdkd.9034"]}' \
+  --state DISABLED --region "${REGION}" --query RuleArn --output text)"
+CDKD_TEST_BUS=declared run_cdkd import "${STACK}" --yes --resource "Rule=${DEFAULT_ARN}"
+[ "${RC}" -eq 2 ] || fail "import of the default bus's rule exited ${RC}, not 2"
+grep -qF "names a resource with another EventBusName than the template declares" "${LOG}" ||
+  fail "the rule on the default bus was not refused by its bus"
+aws events delete-rule --name "${CDKD_TEST_NAME}" --region "${REGION}"
 
 echo "==> Phase 3: with the event bus declared, the rule is adopted and updated in place"
 export CDKD_TEST_BUS=declared
@@ -107,8 +116,8 @@ assert_gone "a second rule was created on the default event bus" \
   aws events describe-rule --name "${CDKD_TEST_NAME}" --region "${REGION}"
 
 echo "==> Phase 4: destroy"
-CDKD_TEST_UPDATE=updated run_cdkd destroy "${STACK}" --force
-[ "${RC}" -eq 0 ] || fail "destroy exited ${RC}"
+CDKD_TEST_UPDATE=updated node "${LOCAL_DIST}" destroy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "the event bus still exists after destroy" \
   aws events describe-event-bus --name "${CDKD_TEST_NAME}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \

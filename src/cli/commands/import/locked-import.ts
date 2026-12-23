@@ -311,6 +311,13 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         override: overrides.get(logicalId),
         overrides: refValues,
         overrideFromCloudFormation: !userOverrideIds.has(logicalId),
+        siblings: (id) => {
+          const physicalId = refValues.get(id);
+          const type = dispatchResources.find((r) => r.logicalId === id)?.resource.Type;
+          return physicalId !== undefined && type !== undefined
+            ? { resourceType: type, physicalId }
+            : existingState?.resources?.[id];
+        },
         ...(deployedTemplate !== undefined && {
           cloudFormationDeployedProperties: deployedPropertiesOf(deployedTemplate, logicalId),
         }),

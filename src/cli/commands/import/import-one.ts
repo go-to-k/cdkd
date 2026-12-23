@@ -19,6 +19,7 @@ import { secretNamePrintingBag } from '../../../deployment/secret-name-needles.j
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { importRouteFor } from '../../../provisioning/provider-registry/import-route.js';
 import { getPrimaryIdentifierFields } from '../../../provisioning/cc-import-identifier.js';
+import { refuseIdOfAnotherAddress } from './address-in-id.js';
 import { substituteOverrideRefs } from './overrides.js';
 import { resolvePseudoParameterIntrinsics } from './pseudo-parameters.js';
 import type { ImportOutcome, ImportRow, ImportTask } from './types.js';
@@ -166,6 +167,15 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       };
     }
     if (!result) return notFoundRow(logicalId, resource.Type);
+    if (override !== undefined && overrideFromCloudFormation !== true) {
+      refuseIdOfAnotherAddress({
+        resourceType: resource.Type,
+        givenId: override,
+        physicalId: result.physicalId,
+        properties,
+        sibling: (id) => task.siblings?.(id),
+      });
+    }
     return {
       logicalId,
       resourceType: resource.Type,
@@ -332,9 +342,8 @@ export function refuseIncompleteImport(
     .concat(failedInChildren);
   if (missed.length === 0) return;
   throw new PartialFailureError(
-    `${missed.length} resource(s) were not imported: ` +
-      `${missed.join(', ')}. The output above gives each ` +
-      `reason. Fix it and import them again before the next deploy, which creates each one the ` +
-      `template still declares as a new resource.`
+    `${missed.length} resource(s) were not imported: ${missed.join(', ')}. The output above gives ` +
+      `each reason. Fix it and import them before the next deploy, which would create a new ` +
+      `resource for each one that has no record in state.`
   );
 }

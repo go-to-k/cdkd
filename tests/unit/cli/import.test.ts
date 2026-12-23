@@ -3815,6 +3815,44 @@ describe('cdkd import', () => {
     }
   });
 
+  // go-to-k/cdkd#9034
+  it.each([
+    ['a sibling named in the same run', ['--resource', 'B=other', '--resource', 'Pol=mine'], false],
+    ['a sibling already in state', ['--resource', 'Pol=mine'], true],
+  ])('refuses an id of another parent, where the template names %s', async (_label, args, inState) => {
+    const tmpl = template({
+      B: { Type: 'AWS::S3::Bucket', Properties: {} },
+      Pol: { Type: 'AWS::S3::BucketPolicy', Properties: { Bucket: { Ref: 'B' }, PolicyDocument: { Statement: [] } } },
+    });
+    mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+    mockHasProvider.mockReturnValue(true);
+    mockGetProvider.mockReturnValue({
+      import: vi.fn(async (input: { knownPhysicalId?: string }) => ({
+        physicalId: input.knownPhysicalId,
+        attributes: {},
+      })),
+    });
+    if (inState) {
+      mockGetState.mockResolvedValue({
+        state: {
+          version: 1,
+          stackName: 'S',
+          region: 'us-east-1',
+          resources: {
+            B: { physicalId: 'other', resourceType: 'AWS::S3::Bucket', properties: {}, attributes: {}, dependencies: [] },
+          },
+          outputs: {},
+          lastModified: 0,
+        },
+        etag: '"e"',
+      });
+    }
+    await runPartialImport(['import', '--app', 'x', '--yes', ...args]);
+    expect(errorSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
+      'names a resource with another Bucket than the template declares'
+    );
+  });
+
   it('lock is released even when the import fails mid-flight', async () => {
     const tmpl = template({
       MyBucket: {

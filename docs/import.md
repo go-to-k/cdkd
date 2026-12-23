@@ -395,6 +395,20 @@ When the stack already has state, cdkd adds the listed resources to it and
 keeps the records already there. You need `--force` only when a listed
 resource is already in state, because its record would be overwritten.
 
+### The ID and the template must name the same parent
+
+Some IDs also name what the resource belongs to: the ARN of an EventBridge
+rule names its event bus, and the ARN of an ECS service names its cluster. A
+later deploy takes the bus or cluster from the template. When the two differ,
+cdkd refuses the import, because the deploy would create or change another
+resource and leave the one you named behind. The error names the property to
+correct.
+
+This covers rules, ECS services, Lambda event invoke configs and permissions,
+AppSync schemas, Route 53 record sets, S3 bucket policies, SQS queue policies,
+SNS topic policies and security group ingress rules. A property that the
+import cannot resolve yet is not compared.
+
 ### Several resources, or a mapping file
 
 ```bash
@@ -655,12 +669,12 @@ with no `--resource`, or with `--auto`.
 | DocumentDB | `AWS::DocDB::DBInstance`, `AWS::DocDB::DBCluster`, `AWS::DocDB::DBSubnetGroup` |
 | DynamoDB | `AWS::DynamoDB::Table`, `AWS::DynamoDB::GlobalTable` |
 | EC2 | `AWS::EC2::VPC`, `AWS::EC2::Subnet`, `AWS::EC2::SecurityGroup`, `AWS::EC2::NatGateway`, `AWS::EC2::EIP`, `AWS::EC2::InternetGateway`, `AWS::EC2::RouteTable`, `AWS::EC2::NetworkAcl`, `AWS::EC2::Instance`, `AWS::EC2::VPCEndpoint` |
-| ECR, ECS | `AWS::ECR::Repository`, `AWS::ECS::Cluster`, `AWS::ECS::Service` (an ARN in another cluster than the template declares is refused), `AWS::ECS::TaskDefinition` |
+| ECR, ECS | `AWS::ECR::Repository`, `AWS::ECS::Cluster`, `AWS::ECS::Service`, `AWS::ECS::TaskDefinition` |
 | EFS, FSx | `AWS::EFS::FileSystem`, `AWS::EFS::AccessPoint`, `AWS::FSx::FileSystem` |
 | ElastiCache | `AWS::ElastiCache::CacheCluster`, `AWS::ElastiCache::SubnetGroup` |
 | ELB v2 | `AWS::ElasticLoadBalancingV2::LoadBalancer`, `AWS::ElasticLoadBalancingV2::TargetGroup` |
 | EMR | `AWS::EMR::Cluster` |
-| EventBridge, Pipes | `AWS::Events::EventBus`, `AWS::Events::Rule` (an ARN on another event bus than the template declares is refused), `AWS::Events::Archive` (by `ArchiveName`; an archive without one needs `--resource <id>=<archiveName>`, since archives carry no tags), `AWS::Pipes::Pipe` |
+| EventBridge, Pipes | `AWS::Events::EventBus`, `AWS::Events::Rule`, `AWS::Events::Archive` (by `ArchiveName`; an archive without one needs `--resource <id>=<archiveName>`, since archives carry no tags), `AWS::Pipes::Pipe` |
 | GameLift | `AWS::GameLift::GameServerGroup` (by `GameServerGroupName`, which is unique per account and region; otherwise `--resource <id>=<groupArn>`) |
 | Glue | `AWS::Glue::Database`, `AWS::Glue::Table`, `AWS::Glue::Job`, `AWS::Glue::Crawler`, `AWS::Glue::Connection`, `AWS::Glue::Trigger`, `AWS::Glue::Workflow`, `AWS::Glue::SecurityConfiguration` |
 | IAM | `AWS::IAM::Role`, `AWS::IAM::ManagedPolicy`, `AWS::IAM::InstanceProfile`, `AWS::IAM::User`, `AWS::IAM::Group` |

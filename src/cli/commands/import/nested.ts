@@ -1,6 +1,6 @@
-import { logicalIdShown } from '../../../provisioning/composite-id.js';
 import { readFileSync } from 'node:fs';
 import * as nodePath from 'node:path';
+import { logicalIdShown } from '../../../provisioning/composite-id.js';
 import { withSharedDrainBudget } from '../../../deployment/drain-budget.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';

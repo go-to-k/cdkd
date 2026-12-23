@@ -118,7 +118,7 @@ Summary: 1 imported, 0 not found, 0 unsupported, 1 out of scope, 0 failed
 
 The command exits `2` when a row failed, or when a resource you named with
 `--resource` or `--resource-mapping` was not imported. This also applies to
-`--dry-run`.
+`--dry-run`. Answering `n` to the prompt exits `0`: nothing was written.
 
 A `--migrate-from-cloudformation` run also lists each resource your code
 removed after the last `cdk deploy`, with a note saying what the next deploy
