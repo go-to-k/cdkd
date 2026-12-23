@@ -542,9 +542,17 @@ describe('DynamoDB table VectorIndexes (go-to-k/cdkd#2762)', () => {
   describe('every index-settle wait masks the table name on its own (GSI callers too)', () => {
     const SECRET = 'secret-table';
     const maskSecrets = (t: string): string => (t === SECRET ? '****' : t);
-    /** DescribeTable answers ACTIVE until `afterSends` mutating calls, then `UPDATING` forever. */
-    function serveStuck(afterSends: number, table: Record<string, unknown> = {}): void {
+    /**
+     * DescribeTable answers ACTIVE for `settledReads` reads and until `afterSends` mutating calls,
+     * then `UPDATING` forever.
+     */
+    function serveStuck(
+      afterSends: number,
+      table: Record<string, unknown> = {},
+      settledReads = 0
+    ): void {
       let sends = 0;
+      let reads = 0;
       mockSend.mockImplementation(async (cmd: Cmd) => {
         const n = cmd.constructor.name;
         if (!/^(Describe|List|Get)/.test(n)) sends += 1;
@@ -553,7 +561,7 @@ describe('DynamoDB table VectorIndexes (go-to-k/cdkd#2762)', () => {
             Table: {
               TableName: SECRET,
               TableArn: ARN,
-              TableStatus: sends >= afterSends ? 'UPDATING' : 'ACTIVE',
+              TableStatus: ++reads > settledReads && sends >= afterSends ? 'UPDATING' : 'ACTIVE',
               KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }],
               AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }],
               BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
@@ -603,10 +611,20 @@ describe('DynamoDB table VectorIndexes (go-to-k/cdkd#2762)', () => {
       expect(error.message).not.toContain(SECRET);
     });
 
+    it('before an update of a table that is still changing', async () => {
+      serveStuck(0);
+      const error = await timeoutOf(() =>
+        provider.update('L', SECRET, TYPE, { ...props(), DeletionProtectionEnabled: true }, props(), {
+          maskSecrets,
+        })
+      );
+      expect(error.message).toMatch(/did not reach ACTIVE status within \d+ seconds after UpdateTable/);
+      expect(error.message).not.toContain(SECRET);
+    });
+
     it('before a per-index Contributor Insights change', async () => {
-      serveStuck(0, {
-        GlobalSecondaryIndexes: [{ ...gsi('g1'), IndexStatus: 'ACTIVE' }],
-      });
+      // update()'s own read sees a settled table.
+      serveStuck(0, { GlobalSecondaryIndexes: [{ ...gsi('g1'), IndexStatus: 'ACTIVE' }] }, 1);
       const error = await timeoutOf(() =>
         provider.update(
           'L',

@@ -77,7 +77,12 @@ export async function update(
     // An earlier attempt can leave the table or an index mid-update: AWS refuses the next change,
     // and the read may still show the old values.
     if (table?.TableStatus === 'UPDATING' || hasUpdatingTableIndex(table)) {
-      await this.waitForTableActiveAfterUpdate(physicalId, BILLING_FLIP_ACTIVE_WAIT_ATTEMPTS);
+      await this.waitForTableActiveAfterUpdate(
+        physicalId,
+        BILLING_FLIP_ACTIVE_WAIT_ATTEMPTS,
+        undefined,
+        maskSecrets
+      );
       table = await readTable();
     }
 

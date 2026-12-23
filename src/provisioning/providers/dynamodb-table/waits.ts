@@ -71,7 +71,8 @@ export async function waitForTableActiveAfterUpdate(
   this: DynamoDBTableProvider,
   tableName: string,
   maxAttempts = TABLE_ACTIVE_WAIT_ATTEMPTS,
-  budget?: ElapsedBudget
+  budget?: ElapsedBudget,
+  maskSecrets: SecretMasker = (text) => text
 ): Promise<void> {
   const wait = beginDeleteWait(maxAttempts, budget, 'AWS::DynamoDB::Table');
   let tableReachedActive = false;
@@ -95,7 +96,7 @@ export async function waitForTableActiveAfterUpdate(
     return;
   }
   throw new Error(
-    `Table ${tableName} did not reach ACTIVE status within ${wait.pollsRun} seconds after ` +
+    `Table ${maskSecrets(tableName)} did not reach ACTIVE status within ${wait.pollsRun} seconds after ` +
       `UpdateTable${wait.note()}`
   );
 }
