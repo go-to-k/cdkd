@@ -7,9 +7,9 @@
    previous side from a read of AWS, which shows S and never W.
 
    cdkd turns the feature off only on evidence that this stack owns it: a
-   successful write recorded W, or a failed update sent W AND AWS showed S off
-   when the record was last written (the "seen off" condition).  Any other live
-   feature stays on, with one warning.
+   successful write recorded S and W, or a failed update that AWS accepted sent
+   them AND AWS showed S off when the record was last written (the "seen off"
+   condition).  Any other live feature stays on, with one warning.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/unsettled-convergence.ts
@@ -29,16 +29,17 @@
      Update     one deploy, or a rollback's revert, to template t: applied and
                 reported so, reported but never applied, or failed before or
                 after landing.  A failure marks both keys and keeps the record
-                (failed-update-marks.ts#markTouchedKeysOnFailure).
-     Ignored    a removal still unapplied at the confirmation's bound keeps
-                the record and the marks, so the evidence survives
-                (cc-switch-removals.ts#withSwitchStillRecorded).
+                (failed-update-marks.ts#markTouchedKeysOnFailure).  An update
+                AWS refuses at once marks nothing: no step.
+     Ignored    an owned removal still unapplied at the confirmation's bound
+                leaves the marks and a record of both keys, so the evidence
+                survives (cc-switch-removals.ts#withSwitchStillRecorded).
      ByHand     someone turns the feature on out of band.
      seen       observedProperties, refreshed by each success.
 
-   Abstraction: S and W are always declared or removed together (the plan
-   refuses the other removals, also when only a failed update sent W), and "on"
-   stands for a live value.  A deploy never takes MFA off on a failed attempt
+   Abstraction: S and W are always declared or removed together, and "on" stands
+   for a live value; cc-unread-previous-9041.test.ts has the table of records
+   that hold only one of them.  A deploy never takes MFA off on a failed attempt
    alone, which is stricter than AttemptTurnsOff; a rollback does.  A change by
    hand between the last record and the failed update is not visible to cdkd. *)
 EXTENDS Naturals
@@ -68,8 +69,8 @@ Landed(t) ==
 
 Applied(t) == aws' = Landed(t) /\ rec' = t /\ marked' = FALSE /\ seen' = Landed(t)
 
-Ignored(t) == t = "off" /\ rec = "on" /\ aws = "on" /\ marked
-              /\ UNCHANGED <<aws, rec, marked, seen>>
+Ignored(t) == t = "off" /\ aws = "on" /\ marked /\ SendsEmpty
+              /\ rec' = "on" /\ seen' = aws /\ UNCHANGED <<aws, marked>>
 
 Failed(t) == aws' \in {aws, Landed(t)} /\ marked' = TRUE /\ UNCHANGED <<rec, seen>>
 

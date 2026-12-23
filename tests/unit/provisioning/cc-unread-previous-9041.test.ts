@@ -46,6 +46,8 @@ import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-conve
 import { withPendingRemovalReadds } from '../../../src/deployment/deploy-engine/update-in-place/pending-removal-readds.js';
 import {
   replayFailedOperations,
+  replayRollback,
+  type CompletedOperation,
   type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
@@ -115,9 +117,7 @@ const FEATURES: Feature[] = [
     model: (on) => ({ MfaConfiguration: on ? 'OPTIONAL' : 'OFF' }),
     effect: (ops) => {
       if (sends(ops, '/MfaConfiguration', 'OPTIONAL')) return true;
-      return sends(ops, '/MfaConfiguration', 'OFF') && isEmptyWrite(ops, '/EnabledMfas')
-        ? false
-        : undefined;
+      return sends(ops, '/MfaConfiguration', 'OFF') ? false : undefined;
     },
     off: [
       { op: 'add', path: '/MfaConfiguration', value: 'OFF' },
@@ -127,7 +127,7 @@ const FEATURES: Feature[] = [
 ];
 
 /** `ignored`: reported as a success, never applied. */
-type Outcome = 'ok' | 'failed-landed' | 'failed-before' | 'ignored';
+type Outcome = 'ok' | 'failed-landed' | 'failed-before' | 'ignored' | 'refused';
 
 class World {
   live: boolean;
@@ -157,7 +157,7 @@ class World {
     );
   }
 
-  recorded(properties: Bag): ResourceState {
+  recorded(properties: Bag, live = this.live): ResourceState {
     return {
       physicalId: ID,
       resourceType: this.f.type,
@@ -165,12 +165,12 @@ class World {
       attributes: {},
       dependencies: [],
       provisionedBy: 'cc-api',
-      observedProperties: this.model(),
+      observedProperties: this.model(live),
     } as ResourceState;
   }
 
-  model(): Bag {
-    return { ...this.f.id, ...this.f.base, ...this.f.model(this.live) };
+  model(live = this.live): Bag {
+    return { ...this.f.id, ...this.f.base, ...this.f.model(live) };
   }
 
   private serve(command: { constructor: { name: string }; input: Bag }): unknown {
@@ -178,6 +178,11 @@ class World {
       case 'UpdateResourceCommand': {
         const ops = JSON.parse(String(command.input['PatchDocument'])) as Op[];
         this.patches.push(ops);
+        if (this.outcome === 'refused') {
+          return Promise.reject(
+            Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' })
+          );
+        }
         if (this.outcome !== 'failed-before' && this.outcome !== 'ignored') this.live = this.f.effect(ops) ?? this.live;
         return { ProgressEvent: { RequestToken: 'tok' } };
       }
@@ -210,8 +215,8 @@ class World {
   }
 
   /** What the deploy engine does around an update: converge, update, keep the marks. */
-  async deploy(on: boolean, outcome: Outcome = 'ok'): Promise<void> {
-    const desired = on ? { ...this.f.base, ...this.f.on } : { ...this.f.base };
+  async deploy(to: boolean | Bag, outcome: Outcome = 'ok'): Promise<void> {
+    const desired = typeof to === 'object' ? to : { ...this.f.base, ...(to && this.f.on) };
     const recorded = this.record.properties as Bag;
     const names = unsettledPropertiesOf(this.record);
     if (names.size === 0 && JSON.stringify(recorded) === JSON.stringify(desired)) return;
@@ -252,32 +257,46 @@ class World {
     this.outcome = 'ok';
   }
 
+  private op(restored: ResourceState): Bag {
+    return {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: this.f.type,
+      physicalId: ID,
+      provisionedBy: 'cc-api',
+      previousState: restored,
+    };
+  }
+
+  private rollbackContext(): RollbackExecutorContext {
+    return {
+      region: 'us-west-2',
+      logger: { ...quiet, child: () => quiet },
+      providerRegistry: {
+        getProviderFor: () => ({ provider: this.provider(), provisionedBy: 'cc-api' }),
+      },
+      recordEvent: vi.fn(),
+    } as unknown as RollbackExecutorContext;
+  }
+
   /** `cdkd rollback --revert-failed` in a new process, through the rollback executor. */
   async rollback(attempted: Bag, restored: ResourceState): Promise<void> {
     const state = { R: this.record };
+    const op = { ...this.op(restored), attemptedProperties: attempted };
     await replayFailedOperations(
-      [
-        {
-          logicalId: 'R',
-          changeType: 'UPDATE',
-          resourceType: this.f.type,
-          physicalId: ID,
-          provisionedBy: 'cc-api',
-          previousState: restored,
-          attemptedProperties: attempted,
-        } as unknown as FailedOperation,
-      ],
+      [op as unknown as FailedOperation],
       state,
       'stack',
-      {
-        region: 'us-west-2',
-        logger: { ...quiet, child: () => quiet },
-        providerRegistry: {
-          getProviderFor: () => ({ provider: this.provider(), provisionedBy: 'cc-api' }),
-        },
-        recordEvent: vi.fn(),
-      } as unknown as RollbackExecutorContext
+      this.rollbackContext()
     );
+    this.record = state.R;
+  }
+
+  /** `cdkd rollback` of an update that succeeded. */
+  async rollbackCompleted(restored: ResourceState): Promise<void> {
+    const state = { R: this.record };
+    const op = this.op(restored) as unknown as CompletedOperation;
+    await replayRollback([op], state, 'stack', this.rollbackContext());
     this.record = state.R;
   }
 
@@ -430,6 +449,153 @@ describe.each(FEATURES.map((f) => [f.type, f] as const))('%s', (_type, f) => {
     const [name] = Object.keys(f.model(true)) as [string];
     expect(showsRemoved(f.type, name, f.model(false)[name], undefined)).toBe(true);
     expect(showsRemoved(f.type, name, f.model(true)[name], undefined)).toBe(false);
+  });
+});
+
+describe('who may be turned off: record x failed update x command x change by hand', () => {
+  const RECORDS = ['both', 'switch', 'write-only', 'neither'] as const;
+  const UPDATES = ['none', 'refused', 'accepted'] as const;
+  const HANDS = ['no', 'after', 'before'] as const;
+
+  async function outcomeOf(
+    f: Feature,
+    record: (typeof RECORDS)[number],
+    update: (typeof UPDATES)[number],
+    command: 'deploy' | 'rollback',
+    hand: (typeof HANDS)[number]
+  ): Promise<string> {
+    const property = Object.keys(f.on).find((key) => key !== f.writeOnly)!;
+    const declared = { ...f.base, ...f.on } as Bag;
+    if (record === 'write-only' || record === 'neither') delete declared[property];
+    if (record === 'switch' || record === 'neither') delete declared[f.writeOnly];
+    const world = new World(f, Object.hasOwn(declared, property) || hand === 'before', declared);
+    const attempted = record === 'both' ? f.base : { ...f.base, ...f.on };
+    const restored = world.record;
+    if (update !== 'none') {
+      await world.deploy(attempted, update === 'accepted' ? 'failed-landed' : 'refused');
+      expect(unsettledPropertiesOf(world.record).size > 0).toBe(update === 'accepted');
+    }
+    if (hand === 'after') world.live = true;
+    const before = world.live;
+    world.outcome = 'ok';
+    warned.mockClear();
+    quiet.warn.mockClear();
+    if (command === 'deploy') await world.deploy(f.base);
+    else if (update !== 'none') await world.rollback(attempted, restored);
+    else await world.rollbackCompleted(world.recorded(f.base, hand === 'before'));
+    const change = before === world.live ? 'same' : world.live ? 'on' : 'off';
+    const said = warnings().length + quiet.warn.mock.calls.length;
+    return `${before ? 'on' : 'off'}${change === 'same' ? '' : `>${change}`}${said > 0 ? ` warn${said > 1 ? said : ''}` : ''}`;
+  }
+
+  // Cells: no change by hand, turned on by hand after the update, on before it. `on>off` is the
+  // only outcome that turns the feature off.
+  const SHARED: Record<string, string[]> = {
+    'both | none | deploy': ['on>off', 'on>off', 'on>off'],
+    'both | none | rollback': ['on>off', 'on>off', 'on>off'],
+    'both | refused | deploy': ['on>off', 'on>off', 'on>off'],
+    // The rollback restores the record, which declares both.
+    'both | refused | rollback': ['on', 'on', 'on'],
+    'both | accepted | deploy': ['off', 'on>off', 'off'],
+    'both | accepted | rollback': ['off>on', 'on', 'off>on'],
+    // CloudFormation keeps it on too when no factor was declared.
+    'switch | none | deploy': ['on warn', 'on warn', 'on warn'],
+    'switch | refused | deploy': ['on warn', 'on warn', 'on warn'],
+    'switch | refused | rollback': ['on warn', 'on warn', 'on warn'],
+    'switch | accepted | deploy': ['on warn', 'on warn', 'on warn'],
+    'switch | accepted | rollback': ['on warn', 'on warn', 'on warn'],
+    // Nothing says that the stack turned it on: no write, no mark.
+    'write-only | none | deploy': ['off', 'on', 'on'],
+    'write-only | none | rollback': ['off warn', 'on warn', 'on warn'],
+    'write-only | refused | deploy': ['off', 'on', 'on'],
+    'neither | none | deploy': ['off', 'on', 'on'],
+    'neither | none | rollback': ['off', 'on', 'on'],
+    'neither | refused | deploy': ['off', 'on', 'on'],
+    'neither | refused | rollback': ['off', 'on warn', 'on warn'],
+    'write-only | accepted | rollback': ['on warn', 'on warn', 'on warn'],
+    'neither | accepted | rollback': ['on>off warn', 'on>off warn', 'on warn'],
+  };
+  const OWN: Record<string, Record<string, string[]>> = {
+    [COGNITO]: {
+      // The switch alone was recorded, and AWS showed it off before.
+      'switch | none | rollback': ['on>off', 'on>off', 'on warn'],
+      'write-only | refused | rollback': ['off warn', 'on warn', 'on warn'],
+      'write-only | accepted | deploy': ['on warn', 'on warn', 'on warn'],
+      'neither | accepted | deploy': ['on warn', 'on warn', 'on warn'],
+    },
+    [NAT_GATEWAY_ATTACHMENT_TYPES[3]]: {
+      'switch | none | rollback': ['on warn', 'on warn', 'on warn'],
+      'write-only | refused | rollback': ['off', 'on warn', 'on warn'],
+      'write-only | accepted | deploy': ['on>off warn', 'on>off warn', 'on warn'],
+      'neither | accepted | deploy': ['on>off warn', 'on>off warn', 'on warn'],
+    },
+  };
+
+  it.each(FEATURES.slice(3).map((f) => [f.type, f] as const))('%s', async (_type, f) => {
+    const table: Record<string, string[]> = {};
+    for (const record of RECORDS)
+      for (const update of UPDATES)
+        for (const command of ['deploy', 'rollback'] as const) {
+          const cells: string[] = [];
+          for (const hand of HANDS) cells.push(await outcomeOf(f, record, update, command, hand));
+          table[`${record} | ${update} | ${command}`] = cells;
+        }
+    expect(table).toEqual({ ...SHARED, ...OWN[f.type] });
+  });
+
+  it.each(FEATURES.slice(3).map((f) => [f.type, f] as const))(
+    '%s: the warning names what no successful deploy recorded',
+    async (_type, f) => {
+      const [property, on] = Object.entries(f.model(true))[0]!;
+      const world = new World(f, true, { ...f.base, [f.writeOnly]: f.on[f.writeOnly] });
+      await world.deploy({ ...f.base, ...f.on }, 'failed-landed');
+      warned.mockClear();
+      await world.deploy(false);
+      expect(world.live).toBe(true);
+      expect(warnings()).toHaveLength(1);
+      expect(warnings()[0]).toContain(`AWS still holds ${property} ${String(on)}`);
+      expect(warnings()[0]).toContain(`no successful deploy recorded ${property}, so`);
+    }
+  );
+
+  it.each(FEATURES.slice(3).map((f) => [f.type, f] as const))(
+    '%s: a failed update that sent it off does not own one turned on by hand',
+    async (_type, f) => {
+      const world = new World(f);
+      const restored = world.record;
+      const attempted = { ...f.base, ...f.model(false), [f.writeOnly]: f.on[f.writeOnly] };
+      await world.deploy(attempted, 'failed-before');
+      world.live = true;
+      await world.rollback(attempted, restored);
+      expect(world.live).toBe(true);
+      expect(warnings()).toHaveLength(1);
+    }
+  );
+
+  it('an unconfirmed removal of what a failed update turned on is not reported as done', async () => {
+    const f = FEATURES[3]!;
+    const world = new World(f);
+    await world.deploy(true, 'failed-landed');
+    warned.mockClear();
+    await world.deploy(false, 'ignored');
+    expect(world.live).toBe(true);
+    expect(warnings()).toEqual([]);
+    expect([...unsettledPropertiesOf(world.record)].sort()).toEqual(Object.keys(f.on).sort());
+    await world.deploy(false);
+    expect(world.live).toBe(false);
+    expect(world.record.properties).toEqual(f.base);
+  });
+
+  it('rules only a failed update sent are named, whatever the template declares', async () => {
+    const f = FEATURES[3]!;
+    const world = new World(f);
+    await world.deploy({ ...f.base, NatGatewayRules: RULES }, 'failed-landed');
+    warned.mockClear();
+    await world.deploy(false);
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]).toContain('asked for NatGatewayRules');
+    expect(warnings()[0]).toContain('NatGatewaySupport is DISABLE');
+    expect(unsettledPropertiesOf(world.record).size).toBe(0);
   });
 });
 

@@ -543,7 +543,7 @@ export async function confirmedUpdate(
       const left = unprovenTagsWarning(ids.logicalId, unproven, live, ids.context);
       if (left !== undefined) ids.log.warn(left);
     }
-    const switchNote = await switchWarning(ids, () => read(false));
+    const switchNote = await switchWarning(ids, result, () => read(false));
     if (switchNote !== undefined) ids.log.warn(switchNote);
     confirmed = elb !== undefined && !(result.leftUnsettled ?? []).includes('Policies');
     return result;

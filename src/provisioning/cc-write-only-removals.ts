@@ -694,16 +694,11 @@ export function findCcWriteOnlyRemovalRefusals(input: {
     const propertyChanges: readonly PropertyChange[] = change.propertyChanges ?? [];
     const candidates: CcWriteOnlyRemovalRefusal[] = [];
     const warned: CcWriteOnlyRemovalRefusal[] = [];
-    // A failed update can have left a switch and its write-only setting on AWS with no record.
-    const pair = CC_SWITCHES.get(change.resourceType);
-    const left = pair === undefined ? new Set<string>() : unsettledPropertiesOf(record);
+    // A failed update can have left the switch on AWS with no record.
+    const switched = CC_SWITCHES.get(change.resourceType)?.property;
     for (const pc of propertyChanges) {
       if (pc.newValue !== undefined) continue;
-      if (
-        nothingRecorded(record.properties?.[pc.path]) &&
-        !(pc.path === pair?.writeOnly && left.has(pc.path))
-      )
-        continue;
+      if (nothingRecorded(record.properties?.[pc.path])) continue;
       const sent = (sibling: string): boolean => siblingSent(sibling, change);
       const declared = (key: string): boolean => keyDeclared(key, change, record);
       if (supersedingAlternative(change.resourceType, pc.path, sent, declared) !== undefined) {
@@ -716,7 +711,7 @@ export function findCcWriteOnlyRemovalRefusals(input: {
         (sibling, kind) => siblingDeclared(sibling, kind, change, record),
         (sibling) =>
           (!nothingRecorded(record.properties?.[sibling]) ||
-            (sibling === pair?.property && left.has(sibling))) &&
+            (sibling === switched && unsettledPropertiesOf(record).has(sibling))) &&
           !siblingDeclared(sibling, 'present', change, record)
       );
       if (!decision.refused) {

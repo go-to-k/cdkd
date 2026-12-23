@@ -77,14 +77,19 @@ describe.each(TYPES)('%s NatGatewayRules removal (go-to-k/cdkd#9041)', (type) =>
     expect(refused(type, { ...base, NatGatewayRules: RECORDED.NatGatewayRules })).toEqual([]);
   });
 
-  it('reads what only a failed update sent like a record', () => {
+  it('never refuses the template for rules only a failed update sent', () => {
     const both = ['NatGatewayRules', 'NatGatewaySupport'];
-    const after = (desired: Record<string, unknown>, unsettled = both) =>
-      refused(type, { ...base, ...desired }, base, unsettled);
-    expect(after({ NatGatewaySupport: 'ENABLE' })).toEqual(['NatGatewayRules']);
-    expect(after({ NatGatewaySupport: 'DISABLE' })).toEqual(['NatGatewayRules']);
-    expect(after({})).toEqual([]);
-    expect(after({}, ['NatGatewaySupport'])).toEqual([]);
+    for (const support of [{}, { NatGatewaySupport: 'ENABLE' }, { NatGatewaySupport: 'DISABLE' }]) {
+      expect(refused(type, { ...base, ...support }, base, both)).toEqual([]);
+      expect(refused(type, { ...base, ...support }, { ...base, ...support }, both)).toEqual([]);
+    }
+    expect(refused(type, base, base, ['NatGatewayRules'])).toEqual([]);
+  });
+
+  it('allows removing recorded rules with a support only a failed update sent', () => {
+    const rules = { ...base, NatGatewayRules: RECORDED.NatGatewayRules };
+    expect(refused(type, base, rules, ['NatGatewaySupport'])).toEqual([]);
+    expect(refused(type, base, rules)).toEqual(['NatGatewayRules']);
   });
 
   it('decides the rollback revert of an addition alike', () => {
@@ -92,19 +97,6 @@ describe.each(TYPES)('%s NatGatewayRules removal (go-to-k/cdkd#9041)', (type) =>
       classifyCcRemovals(type, restored, RECORDED, undefined, [], true).keep;
     expect(keptBack(base)).not.toContain('NatGatewayRules');
     expect(keptBack({ ...base, NatGatewaySupport: 'ENABLE' })).toContain('NatGatewayRules');
-  });
-});
-
-describe('Cognito EnabledMfas beside a declared MfaConfiguration (go-to-k/cdkd#9041)', () => {
-  it('is refused too when only a failed update sent it', () => {
-    const pool = (desired: Record<string, unknown>) =>
-      refused('AWS::Cognito::UserPool', desired, {}, ['EnabledMfas', 'MfaConfiguration']);
-    expect(pool({ MfaConfiguration: 'OPTIONAL' })).toEqual(['EnabledMfas']);
-    expect(pool({})).toEqual([]);
-  });
-
-  it('leaves a write-only key of another type to the retry', () => {
-    expect(refused('AWS::Backup::BackupVault', {}, {}, ['LockConfiguration'])).toEqual([]);
   });
 });
 
