@@ -66,6 +66,7 @@ import {
 
 import {
   immutablePropertyChange,
+  isStateBorneUpdate,
   warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../immutable-property-guard.js';
@@ -118,39 +119,42 @@ function holdsSentContent(
   return live.Hash === hash;
 }
 
-function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommandInput): boolean {
-  return (
-    holdsSentContent(latest, input) === true &&
-    // An omitted TargetType keeps the previous one, so compare only a sent one.
-    (input.TargetType === undefined || latest.TargetType === input.TargetType) &&
-    (input.DocumentFormat === undefined ||
-      latest.DocumentFormat === undefined ||
-      latest.DocumentFormat === input.DocumentFormat) &&
-    latest.VersionName === input.VersionName
-  );
-}
-
 /** What keeps a version from being the one this update asks for; empty when it is that version. */
-function namedVersionMismatches(
-  named: DocumentDescription,
+function versionMismatches(
+  version: DocumentDescription,
   input: UpdateDocumentCommandInput,
   sameContent: boolean
 ): string[] {
   const out: string[] = [];
   if (!sameContent) out.push('Content');
-  if (named.DocumentFormat !== (input.DocumentFormat ?? 'JSON')) out.push('DocumentFormat');
+  if (
+    version.DocumentFormat !== undefined &&
+    version.DocumentFormat !== (input.DocumentFormat ?? 'JSON')
+  ) {
+    out.push('DocumentFormat');
+  }
   // Every version reads the document's current TargetType, and an omitted one keeps it.
-  if (input.TargetType !== undefined && named.TargetType !== input.TargetType) {
+  if (input.TargetType !== undefined && version.TargetType !== input.TargetType) {
     out.push('TargetType');
   }
   // AWS returns names only, never the source, so equal attachments cannot be proven.
-  if (input.Attachments !== undefined || (named.AttachmentsInformation ?? []).length > 0) {
+  if (input.Attachments !== undefined || (version.AttachmentsInformation ?? []).length > 0) {
     out.push('Attachments');
   }
-  if (named.Status === 'Failed' || named.Status === 'Deleting') {
-    out.push(`Status (${named.Status})`);
+  if (version.Status === 'Failed' || version.Status === 'Deleting') {
+    out.push(`Status (${version.Status})`);
   }
   return out;
+}
+
+/** Per leaf: the masker matches a very short secret only as a whole value. */
+function holdsSecret(value: unknown, mask: MaskerFn): boolean {
+  if (typeof value === 'string') return mask(value) !== value;
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    Object.values(value).some((entry) => holdsSecret(entry, mask))
+  );
 }
 
 const isDocumentNotFound = (error: unknown): boolean => errorNamed(error, 'InvalidDocument');
@@ -531,25 +535,15 @@ export class SSMDocumentProvider implements ResourceProvider {
         ? changed(spec.key)
         : immutablePropertyChange(spec, properties, previousProperties, context) !== undefined
     ).map((spec) => spec.key);
-    const newVersion = isNewVersionUpdate(properties);
-    let versionChanges = (newVersion ? NEW_VERSION_PROPERTIES : REPLACE_METHOD_PROPERTIES).filter(
+    // UpdateMethod only tells a deploy to replace: a revert goes back over an in-place change.
+    const inPlace = isNewVersionUpdate(properties) || isStateBorneUpdate(context);
+    const versionChanges = (inPlace ? NEW_VERSION_PROPERTIES : REPLACE_METHOD_PROPERTIES).filter(
       changed
     );
-    // A rollback to UpdateMethod Replace of a removal AWS kept: the live document has the values.
-    if (
-      !newVersion &&
-      isNewVersionUpdate(previousProperties) &&
-      createOnly.length === 0 &&
-      versionChanges.length > 0 &&
-      versionChanges.every((key) => isUnset(previousProperties[key])) &&
-      (await this.defaultVersionHolds(physicalId, versionChanges, properties))
-    ) {
-      versionChanges = [];
-    }
-    if (createOnly.length > 0 || (!newVersion && versionChanges.length > 0)) {
+    if (createOnly.length > 0 || (!inPlace && versionChanges.length > 0)) {
       throw markNonRetryable(
         new ProvisioningError(
-          safeMsg`SSM document ${logicalId}: a change to ${[...createOnly, ...(newVersion ? [] : versionChanges)].join(', ')} replaces the document` +
+          safeMsg`SSM document ${logicalId}: a change to ${[...createOnly, ...(inPlace ? [] : versionChanges)].join(', ')} replaces the document` +
             (createOnly.length === 0 ? ' unless UpdateMethod is NewVersion' : '') +
             ', so it cannot be updated in place',
           RESOURCE_TYPE,
@@ -558,10 +552,10 @@ export class SSMDocumentProvider implements ResourceProvider {
         )
       );
     }
-    if (newVersion && changed('Requires')) {
+    if (inPlace && changed('Requires')) {
       this.logger.warn(
         mask(
-          safeMsg`SSM document ${logicalId}: Requires changed, but a document's requirements cannot be updated in place (UpdateMethod NewVersion); the live document keeps its previous Requires, as CloudFormation leaves it. Replace the document to change them.`
+          safeMsg`SSM document ${logicalId}: Requires changed, but a document's requirements cannot be updated in place; the live document keeps its previous Requires, as CloudFormation leaves it. Replace the document to change them.`
         )
       );
     }
@@ -614,12 +608,8 @@ export class SSMDocumentProvider implements ResourceProvider {
         const attachments = attachmentsParameter(properties['Attachments']);
         if (attachments !== undefined) input.Attachments = attachments;
         const removed = versionChanges.filter((key) => isUnset(properties[key]));
-        const sent = await this.sendNewVersion(
-          input,
-          properties['Content'],
-          logicalId,
-          mask,
-          (latest) => holdsVersionChanges(latest, versionChanges, properties)
+        const sent = await this.sendNewVersion(input, properties, logicalId, mask, (latest) =>
+          holdsVersionChanges(latest, versionChanges, properties)
         );
         if (sent === 'unchanged') {
           if (removed.length > 0) {
@@ -663,22 +653,6 @@ export class SSMDocumentProvider implements ResourceProvider {
     }
   }
 
-  private async defaultVersionHolds(
-    physicalId: string,
-    changes: readonly string[],
-    properties: Record<string, unknown>
-  ): Promise<boolean> {
-    if (!changes.every((key) => VERSION_METADATA.some((known) => known === key))) return false;
-    try {
-      const { Document } = await this.ssmClient.send(
-        new DescribeDocumentCommand({ Name: physicalId })
-      );
-      return Document !== undefined && holdsVersionChanges(Document, changes, properties);
-    } catch {
-      return false;
-    }
-  }
-
   /**
    * DuplicateDocumentContent compares with $LATEST: if it is not the default, an earlier attempt
    * failed to promote it, so take it up. 'unchanged': the default version has the sent content, as
@@ -688,7 +662,7 @@ export class SSMDocumentProvider implements ResourceProvider {
    */
   private async sendNewVersion(
     input: UpdateDocumentCommandInput,
-    declaredContent: unknown,
+    properties: Record<string, unknown>,
     logicalId: string,
     mask: MaskerFn,
     defaultIsEnough: (latest: DocumentDescription) => boolean
@@ -697,7 +671,7 @@ export class SSMDocumentProvider implements ResourceProvider {
       return (await this.ssmClient.send(new UpdateDocumentCommand(input))).DocumentDescription;
     } catch (error) {
       if (errorNamed(error, 'DuplicateDocumentVersionName')) {
-        return this.takeNamedVersion(error, input, declaredContent, logicalId, mask);
+        return this.takeNamedVersion(error, input, properties, logicalId, mask);
       }
       if (!errorNamed(error, 'DuplicateDocumentContent')) throw error;
       let latest: DocumentDescription | undefined;
@@ -714,10 +688,13 @@ export class SSMDocumentProvider implements ResourceProvider {
       if (latest.DocumentVersion === latest.DefaultVersion) {
         if (holdsSentContent(latest, input) !== false && defaultIsEnough(latest))
           return 'unchanged';
-        return this.takeNamedVersion(error, input, declaredContent, logicalId, mask);
+        return this.takeNamedVersion(error, input, properties, logicalId, mask);
       }
-      if (!isSentVersion(latest, input)) {
-        return this.takeNamedVersion(error, input, declaredContent, logicalId, mask);
+      if (
+        latest.VersionName !== input.VersionName ||
+        versionMismatches(latest, input, holdsSentContent(latest, input) === true).length > 0
+      ) {
+        return this.takeNamedVersion(error, input, properties, logicalId, mask);
       }
       this.logger.debug(
         mask(
@@ -735,7 +712,7 @@ export class SSMDocumentProvider implements ResourceProvider {
   private async takeNamedVersion(
     refusal: unknown,
     input: UpdateDocumentCommandInput,
-    declaredContent: unknown,
+    properties: Record<string, unknown>,
     logicalId: string,
     mask: MaskerFn
   ): Promise<DocumentDescription> {
@@ -753,29 +730,44 @@ export class SSMDocumentProvider implements ResourceProvider {
       }
       sameContent =
         holdsSentContent(named, input) === true ||
-        (await this.versionReadsAs(input.Name, named.DocumentVersion, declaredContent));
+        (await this.versionReadsAs(input.Name, named.DocumentVersion, properties['Content']));
     } catch {
       throw refusal;
     }
-    const mismatches = namedVersionMismatches(named, input, sameContent);
+    // Alone: the masker matches a very short secret only as a whole value.
+    const shownName = mask(input.VersionName);
+    const mismatches = versionMismatches(named, input, sameContent);
     if (mismatches.length > 0) {
-      throw markRefusedForGood(
-        markNonRetryable(
-          new ProvisioningError(
-            mask(
-              safeMsg`SSM document ${logicalId}: VersionName ${input.VersionName} is already used by version ${named.DocumentVersion}, which cdkd cannot confirm is the version being deployed (${mismatches.join(', ')}). Systems Manager never reuses a version name: declare another VersionName.`
-            ),
-            RESOURCE_TYPE,
-            logicalId,
-            input.Name,
-            refusal instanceof Error ? refusal : undefined
-          )
+      const wayOut = errorNamed(refusal, 'DuplicateDocumentContent')
+        ? 'The latest version already has this Content, so another VersionName alone is refused too: change Content as well' +
+          (named.DocumentVersion === named.LatestVersion
+            ? '.'
+            : ", or declare that version's own VersionName.")
+        : 'Systems Manager never reuses a version name: declare another VersionName.';
+      const error = markNonRetryable(
+        new ProvisioningError(
+          mask(
+            safeMsg`SSM document ${logicalId}: VersionName ${shownName} is already used by version ${named.DocumentVersion}, which cdkd cannot confirm is the version being deployed (${mismatches.join(', ')}). ${wayOut}`
+          ),
+          RESOURCE_TYPE,
+          logicalId,
+          input.Name,
+          // AWS's text quotes the name.
+          refusal instanceof Error && shownName === input.VersionName ? refusal : undefined
         )
       );
+      // A re-run may read the recorded version of a referenced secret, or find the version gone.
+      throw named.Status === 'Deleting' ||
+        holdsSecret(
+          NEW_VERSION_PROPERTIES.map((key) => properties[key]),
+          mask
+        )
+        ? error
+        : markRefusedForGood(error);
     }
     this.logger.debug(
       mask(
-        safeMsg`SSM document ${logicalId}: version ${named.DocumentVersion} already has VersionName ${input.VersionName} and this content; making it the default`
+        safeMsg`SSM document ${logicalId}: version ${named.DocumentVersion} already has VersionName ${shownName} and this content; making it the default`
       )
     );
     return named;

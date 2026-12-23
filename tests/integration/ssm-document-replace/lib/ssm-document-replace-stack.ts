@@ -41,6 +41,11 @@ export class SsmDocumentReplaceStack extends cdk.Stack {
       tags,
     });
 
+    if (process.env.CDKD_TEST_NAMED_STRING === 'true') {
+      // Compact text (the L1 takes no string): cdkd indents an object, so the two never hash the same.
+      named.addPropertyOverride('Content', JSON.stringify(content('named', namedContent)));
+    }
+
     if (process.env.CDKD_TEST_FAIL === 'true') {
       // AWS refuses the retention period; after the document, so its new version exists by then.
       const failing = new sqs.CfnQueue(this, 'FailingQueue', { messageRetentionPeriod: 9999999 });

@@ -32,10 +32,17 @@ import {
   forgetRevertRefusals,
   revertsRefusedAsInvalid,
 } from '../../../../src/deployment/rollback-executor/invalid-refusals.js';
-import { isMarkedNonRetryable } from '../../../../src/deployment/retryable-errors.js';
+import {
+  isMarkedNonRetryable,
+  isMarkedRefusedForGood,
+} from '../../../../src/deployment/retryable-errors.js';
 import { failedRollbackTail } from '../../../../src/cli/commands/rollback/render.js';
-import { applyRevertUpdate } from '../../../../src/cli/commands/drift/revert-apply.js';
-import type { ApplyRevertUpdateArgs } from '../../../../src/cli/commands/drift/revert-outcome.js';
+import { compareDriftReadback } from '../../../../src/cli/commands/drift/compare.js';
+import type { DriftOutcome } from '../../../../src/cli/commands/drift/outcome.js';
+import { revertDriftedOutcome } from '../../../../src/cli/commands/drift/revert-outcome.js';
+import type { RevertDriftedOutcomeArgs } from '../../../../src/cli/commands/drift/revert.js';
+import { DriftSecretResolvers } from '../../../../src/cli/commands/drift/secret-resolution.js';
+import { createSecretMasker } from '../../../../src/deployment/secret-redaction.js';
 import type { ResourceState } from '../../../../src/types/state.js';
 
 const TYPE = 'AWS::SSM::Document';
@@ -138,6 +145,7 @@ const logger = {
   warn: vi.fn(),
   error: vi.fn(),
   setLevel: vi.fn(),
+  getLevel: () => 'info',
   child: () => logger,
 } as unknown as RollbackExecutorContext['logger'];
 
@@ -164,6 +172,70 @@ const operation = (previous: Record<string, unknown>) => ({
   physicalId: DOC,
   previousState: record(previous),
 });
+
+/** Reads the live document, detects the drift and reverts it, as `cdkd drift --revert` does. */
+async function driftRevert(properties: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const region = 'us-east-1';
+  const producerRegions = { regions: [region], complete: true };
+  const live = aws.defaultVersion;
+  aws.defaultVersion = 1;
+  const observedProperties = (await provider.readCurrentState(DOC, 'Doc', TYPE)) as Record<string, unknown>;
+  aws.defaultVersion = live;
+  const resource = { ...record(properties), observedProperties };
+  const outcomes: DriftOutcome[] = [];
+  await compareDriftReadback({
+    region,
+    resource,
+    aws: await provider.readCurrentState(DOC, 'Doc', TYPE),
+    provider,
+    logicalId: 'Doc',
+    outcomes,
+    logger,
+    producerRegions,
+    secretResolvers: new DriftSecretResolvers(region),
+    stackSecretNames: new Map(),
+    printing: new Map(),
+    secrets: new Map(),
+    resolvePrincipalUniqueId: async () => undefined,
+    readOnlyPathsLookup: Promise.resolve([]),
+  } as unknown as Parameters<typeof compareDriftReadback>[0]);
+  expect(outcomes[0]!.kind).toBe('drifted');
+  const tally = {
+    totalFailed: 0,
+    totalSucceeded: 0,
+    totalUnsupported: 0,
+    totalUnresolvable: 0,
+    totalSiblingRefused: 0,
+    reverted: [],
+  };
+  await revertDriftedOutcome({
+    logger,
+    tally,
+    outcome: outcomes[0]!,
+    stackTypes: new Set([TYPE]),
+    report: {
+      stackName: 'S',
+      region,
+      outcomes,
+      producerRegions,
+      etag: 'etag',
+      migrationPending: false,
+      warnings: [],
+      state: { version: 18, stackName: 'S', region, resources: { Doc: resource }, outputs: {}, lastModified: 0 },
+    },
+    scope: { registry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) } },
+    revertSecretResolvers: new DriftSecretResolvers(region),
+    revertProducerRegions: producerRegions,
+    narrowedByLogicalId: new Map(),
+    reRecordedByLogicalId: new Map(),
+    settledByRevert: new Map(),
+    writeOnlyResend: [],
+    writeOnlyLookupFailed: false,
+    createOnlyDrift: [],
+    unsetKeys: undefined,
+  } as unknown as RevertDriftedOutcomeArgs);
+  return tally;
+}
 
 /** The document after a deploy of `one` and then `two`. */
 function afterBoth(one: Version, two: Version): void {
@@ -217,37 +289,78 @@ describe('every caller that sends the update takes up the version that has the n
     expect(aws.defaultVersion).toBe(1);
   });
 
+  it('cdkd drift --revert after the default moved outside cdkd', async () => {
+    expect(await driftRevert(REL_ONE)).toMatchObject({ totalFailed: 0, totalSucceeded: 1 });
+    expect(aws.defaultVersion).toBe(1);
+    expect(aws.versions).toHaveLength(2);
+  });
+
   it('cdkd drift --revert, whose readback Content is an object where the template had a string', async () => {
     aws.versions[0]!.text = JSON.stringify(content('v1'));
-    const observed = { VersionName: 'rel-one', Content: content('v1'), DocumentFormat: 'JSON' };
-    const tally = { totalFailed: 0, totalSucceeded: 0, reverted: [] };
-    await applyRevertUpdate({
-      logger,
-      tally,
-      report: { stackName: 'S', region: 'us-east-1', state: { resources: {} } },
-      narrowedByLogicalId: new Map(),
-      reRecordedByLogicalId: new Map(),
-      settledByRevert: new Map(),
-      outcome: {
-        kind: 'drifted',
-        logicalId: 'Doc',
-        resourceType: TYPE,
-        changes: [],
-        awsProperties: { VersionName: 'rel-two', Content: content('v2'), DocumentFormat: 'JSON' },
-        uncertifiedPaths: [],
-      },
-      stateResource: {
-        ...record({ ...REL_ONE, Content: aws.versions[0]!.text }),
-        observedProperties: observed,
-      },
-      provider,
-      secrets: new Map<string, string>(),
-      revertBaseline: observed,
-      newProperties: { ...observed, UpdateMethod: 'NewVersion' },
-    } as unknown as ApplyRevertUpdateArgs);
+    const tally = await driftRevert({ ...REL_ONE, Content: aws.versions[0]!.text });
     expect(tally).toMatchObject({ totalFailed: 0, totalSucceeded: 1 });
     expect(aws.defaultVersion).toBe(1);
     expect(aws.versions).toHaveLength(2);
+  });
+});
+
+/**
+ * UpdateMethod is CloudFormation's, not the document's: it picks replace or new version for a
+ * deploy. A revert goes back over a change already made in place, so it stays in place.
+ */
+describe('UpdateMethod before / after, per path', () => {
+  const METHODS = [undefined, 'Replace', 'NewVersion'] as const;
+  const under = (bag: Record<string, unknown>, method: string | undefined) => {
+    const { UpdateMethod: _dropped, ...rest } = bag;
+    return method === undefined ? rest : { ...rest, UpdateMethod: method };
+  };
+  const PAIRS = METHODS.flatMap((before) => METHODS.map((after) => [before, after] as const));
+
+  it.each(PAIRS)('deploy %s -> %s: in place only under the new NewVersion', async (before, after) => {
+    aws.versions.pop();
+    aws.defaultVersion = 1;
+    const run = update(under(REL_TWO, after), under(REL_ONE, before));
+    if (after === 'NewVersion') {
+      await run;
+      expect(aws.defaultVersion).toBe(2);
+    } else {
+      expect((await failureOf(run)).message).toMatch(/replaces the document unless UpdateMethod is NewVersion/);
+      expect(send).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(PAIRS)('rollback of %s -> %s goes back in place', async (before, after) => {
+    const state = { Doc: record(under(REL_TWO, after)) };
+    const op = operation(under(REL_ONE, before)) as CompletedOperation;
+    expect((await replayRollback([op], state, 'S', context(), {})).failures).toBe(0);
+    expect(aws.defaultVersion).toBe(1);
+    expect(aws.versions).toHaveLength(2);
+    expect(state.Doc.properties).toEqual(under(REL_ONE, before));
+  });
+
+  it.each(PAIRS)('--revert-failed of %s -> %s goes back in place', async (before, after) => {
+    const failed = {
+      ...operation(under(REL_ONE, before)),
+      attemptedProperties: under(REL_TWO, after),
+    } as FailedOperation;
+    const state = { Doc: record(under(REL_ONE, before)) };
+    expect((await replayFailedOperations([failed], state, 'S', context())).failures).toBe(0);
+    expect(aws.defaultVersion).toBe(1);
+    expect(aws.versions).toHaveLength(2);
+  });
+
+  it.each(METHODS)('drift --revert of a document recorded under %s goes back in place', async (method) => {
+    expect(await driftRevert(under(REL_ONE, method))).toMatchObject({ totalFailed: 0, totalSucceeded: 1 });
+    expect(aws.defaultVersion).toBe(1);
+    expect(aws.versions).toHaveLength(2);
+  });
+
+  it('a revert still refuses a change to what AWS fixes at creation', async () => {
+    const error = await failureOf(
+      provider.update('Doc', DOC, TYPE, { ...REL_ONE, DocumentType: 'Automation' }, { ...REL_TWO, DocumentType: 'Command' }, { replayingState: true })
+    );
+    expect(error.message).toMatch(/a change to DocumentType replaces the document/);
+    expect(send).not.toHaveBeenCalled();
   });
 });
 
@@ -318,6 +431,7 @@ describe('a version that is not the one being sent is never promoted', () => {
       /\(Attachments\)/,
     ],
     ['attachments nothing declares', {}, () => (aws.versions[0]!.attachments = ['a']), /\(Attachments\)/],
+    ['a version being deleted', {}, () => (aws.versions[0]!.status = 'Deleting'), /\(Status \(Deleting\)\)/],
     ['a failed version', {}, () => (aws.versions[0]!.status = 'Failed'), /\(Status \(Failed\)\)/],
   ])('%s', async (_label, declared, arrange, named) => {
     arrange();
@@ -331,13 +445,54 @@ describe('a version that is not the one being sent is never promoted', () => {
     expect(aws.versions).toHaveLength(2);
   });
 
-  it('masks a VersionName a secret feeds', async () => {
-    const error = await failureOf(
-      provider.update('Doc', DOC, TYPE, { ...REL_ONE, Content: content('v9') }, REL_TWO, {
-        maskSecrets: (text: string) => text.replaceAll('rel-one', '***'),
-      })
+  it('an unpromoted $LATEST has the same rules: attachments cannot be proven equal', async () => {
+    aws.defaultVersion = 1;
+    aws.versions[1]!.attachments = ['a'];
+    const Attachments = [{ Key: 'SourceUrl', Values: ['s3://b/other'], Name: 'a' }];
+    const error = await failureOf(update({ ...REL_TWO, Attachments }, REL_ONE));
+    expect(error.message).toMatch(/version 2, .*\(Attachments\).*refused too: change Content as well\.$/);
+    expect(aws.defaultVersion).toBe(1);
+  });
+
+  it('says another name alone does not help when $LATEST already has the content', async () => {
+    aws.versions.push({ text: pretty('v9'), name: 'rel-three', format: 'JSON' });
+    const error = await failureOf(update({ ...REL_ONE, Content: content('v9') }, REL_TWO));
+    expect((error.cause as Error).name).toBe('DuplicateDocumentContent');
+    expect(error.message).toMatch(
+      /The latest version already has this Content, so another VersionName alone is refused too: change Content as well, or declare that version's own VersionName\./
     );
+  });
+});
+
+describe('a VersionName too short to mask inside a longer text', () => {
+  const masked = (properties: Record<string, unknown>) =>
+    provider.update('Doc', DOC, TYPE, properties, REL_TWO, {
+      maskSecrets: createSecretMasker(new Map([['zq', '{{resolve:ssm-secure:/name}}']])),
+    });
+  const printed = (): string =>
+    ['debug', 'info', 'warn', 'error']
+      .flatMap((level) => vi.mocked(logger[level as 'debug']).mock.calls.flat())
+      .join('\n');
+
+  beforeEach(() => {
+    aws.versions[0]!.name = 'zq';
+    provider['logger'] = logger as never;
+  });
+
+  it('is masked when its version is promoted', async () => {
+    await masked({ ...REL_ONE, VersionName: 'zq' });
+    expect(aws.defaultVersion).toBe(1);
+    expect(printed()).toMatch(/already has VersionName \*\*\*/);
+    expect(printed()).not.toContain('zq');
+  });
+
+  it('is masked when its version is refused, in the message and in its cause', async () => {
+    const error = await failureOf(masked({ ...REL_ONE, VersionName: 'zq', Content: content('v9') }));
     expect(error.message).toMatch(/VersionName \*\*\* is already used/);
+    for (let link: unknown = error; link instanceof Error; link = link.cause) {
+      expect(link.message).not.toContain('zq');
+    }
+    expect(printed()).not.toContain('zq');
   });
 });
 
@@ -358,6 +513,24 @@ describe('what the rollback says of a refusal', () => {
     const tail = await revert({ ...REL_ONE, Content: content('v9') });
     expect(tail).not.toMatch(/re-run the rollback|Re-run with:/);
     expect(tail).toMatch(/\nFix forward with: cdkd deploy S\nOr orphan with: cdkd rollback S --orphan Doc$/);
+  });
+
+  it('a version being deleted may be gone on a re-run', async () => {
+    aws.versions[0]!.status = 'Deleting';
+    expect(await revert(REL_ONE)).toMatch(/\nRe-run with: cdkd rollback S$/);
+  });
+
+  it('Content a dynamic reference feeds may be the recorded one on a re-run', async () => {
+    const secret = 'current-value';
+    const error = await failureOf(
+      provider.update('Doc', DOC, TYPE, { ...REL_ONE, Content: content(`echo ${secret}`) }, REL_TWO, {
+        replayingState: true,
+        maskSecrets: createSecretMasker(new Map([[secret, '{{resolve:secretsmanager:s}}']])),
+      })
+    );
+    expect(error.message).toMatch(/\(Content\)/);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+    expect(isMarkedRefusedForGood(error)).toBe(false);
   });
 
   it("the named version could not be read: AWS's own refusal, and the re-run stays", async () => {

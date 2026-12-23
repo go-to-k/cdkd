@@ -4516,6 +4516,7 @@
     "--distribution-configuration-arn",
     "--distributions",
     "--dns-name",
+    "--document-version",
     "--domain",
     "--domain-id",
     "--domain-identifier",

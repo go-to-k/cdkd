@@ -298,6 +298,13 @@ if grep -qF "DuplicateDocumentVersionName" "${DIFF_LOG}"; then
   echo "FAIL: the rollback of ${NAMED_LOGICAL} was refused: release-v2 is already used by its version ${NAMED_LATEST_V2}" >&2
   exit 1
 fi
+FAIL_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${DIFF_LOG}")"
+for want in "${NAMED_LOGICAL} \(AWS::SSM::Document\).*updated" \
+  "Failed to create SQS queue FailingQueue" \
+  "Rollback: ${NAMED_LOGICAL} restored successfully"; do
+  grep -qE "${want}" <<<"${FAIL_PLAIN}" ||
+    { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: the failed deploy did not print '${want}'" >&2; exit 1; }
+done
 WANT_ROLLED_BACK="${NAMED_LATEST_V3}|${NAMED_LATEST_V2}|release-v2|/AWS::SSM::ManagedInstance"
 [ "$(named_live)" = "${WANT_ROLLED_BACK}" ] ||
   { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: ${NAMED_DOC} reads '$(named_live)' after the rollback, expected '${WANT_ROLLED_BACK}' (version ${NAMED_LATEST_V3} made, then version ${NAMED_LATEST_V2} the default again)" >&2; exit 1; }
@@ -322,6 +329,28 @@ grep -qF "VersionName release-v2 is already used by version ${NAMED_LATEST_V2}" 
   { echo "FAIL: ${NAMED_DOC} reads '$(named_live)' after the refusal, expected '${WANT_ROLLED_BACK}'" >&2; exit 1; }
 echo "    refused, and the live document is unchanged"
 
+echo "==> Phase 4f: drift --revert after the default version moved outside cdkd, Content declared as a string"
+CDKD_TEST_UPDATE=true CDKD_TEST_NAMED_VERSION=v5 CDKD_TEST_NAMED_STRING=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+NAMED_LATEST_V5="$((NAMED_LATEST_V3 + 1))"
+WANT_V5="${NAMED_LATEST_V5}|${NAMED_LATEST_V5}|release-v5|/AWS::SSM::ManagedInstance"
+[ "$(named_live)" = "${WANT_V5}" ] ||
+  { echo "FAIL: ${NAMED_DOC} reads '$(named_live)' after the release-v5 deploy, expected '${WANT_V5}'" >&2; exit 1; }
+aws ssm update-document-default-version --name "${NAMED_DOC}" --document-version "${NAMED_LATEST_V2}" --region "${REGION}" >/dev/null
+assert_runs "${NAMED_DOC}" "cdkd-named-v2" "phase 4f, after the move"
+DRIFT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1 || DRIFT_RC=$?
+[ "${DRIFT_RC}" = "1" ] && grep -qF "${NAMED_LOGICAL}" "${DIFF_LOG}" ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: drift exited ${DRIFT_RC} after the move, expected 1 naming ${NAMED_LOGICAL}" >&2; exit 1; }
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1 ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: drift --revert failed" >&2; exit 1; }
+[ "$(named_live)" = "${WANT_V5}" ] ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: ${NAMED_DOC} reads '$(named_live)' after the revert, expected '${WANT_V5}'" >&2; exit 1; }
+assert_runs "${NAMED_DOC}" "cdkd-named-v5" "phase 4f"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1 ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: drift after the revert did not exit 0" >&2; exit 1; }
+echo "    version ${NAMED_LATEST_V5} is the default again, no version was made; drift is clean"
+
 echo "==> Phase 5: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -338,4 +367,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — a default-method SSM document was replaced on a Content change, a NewVersion one gained a version in place, a Cloud Control document declaring Requires flipped to the SDK route and took a tag update, a removal of VersionName and TargetType alone kept both, a rollback made the version that already had its VersionName the default again, destroy left nothing"
+echo "[verify] PASS — a default-method SSM document was replaced on a Content change, a NewVersion one gained a version in place, a Cloud Control document declaring Requires flipped to the SDK route and took a tag update, a removal of VersionName and TargetType alone kept both, a rollback made the version that already had its VersionName the default again and so did a drift --revert, destroy left nothing"
