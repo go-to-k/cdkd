@@ -28,6 +28,7 @@ const NAME_NEVER_MOVES_TYPES: ReadonlySet<string> = new Set([
   'AWS::Redshift::Snapshot',
   'AWS::S3Vectors::Index',
   'AWS::S3Vectors::VectorBucket',
+  'AWS::SCN::Dataset',
   'AWS::StepFunctions::StateMachine',
 ]);
 
