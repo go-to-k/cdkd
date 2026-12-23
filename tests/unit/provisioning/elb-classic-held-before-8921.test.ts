@@ -200,6 +200,12 @@ describe('the record keeps the mark only under an unsettled Policies', () => {
     // After an earlier failure, a name the earlier read lacked may be that failure's own policy.
     const earlier = withUnsettledItems({ ...base, unsettledProperties: ['Policies'] }, items);
     expect(mark(earlier, ['oob-pp', 'st9'])).toEqual(new Set(['oob-pp']));
+    // A retried attempt's read replaces the first attempt's.
+    const engine = { unsettledItemMarks: new Map(), unsettledMarks: new Map() };
+    const sink = unsettledMarkSinks(engine as never, 'Lb', {}, base);
+    sink.markAttempted(CLASSIC_ELB_HELD_BEFORE_PATH, ['oob-pp']);
+    sink.markAttempted(CLASSIC_ELB_HELD_BEFORE_PATH, []);
+    expect(engine.unsettledItemMarks.get('Lb')?.get(CLASSIC_ELB_HELD_BEFORE_PATH)).toEqual(new Set());
     const noEvidence = { ...base, unsettledProperties: ['Policies'] } as ResourceState;
     expect(mark(noEvidence, ['st9'])).toBeUndefined();
   });

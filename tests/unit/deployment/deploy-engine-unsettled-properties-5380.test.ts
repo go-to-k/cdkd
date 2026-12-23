@@ -769,6 +769,27 @@ describe('the engine converges unsettled names before the removal step (go-to-k/
     expect(run.saved?.resources['S']?.unsettledProperties).toEqual(['Extra']);
   });
 
+  it('a successful update left unsettled replaces the earlier held-before read (go-to-k/cdkd#8921)', async () => {
+    const f = fakeAws({ DeliveryStreamName: 'stream', Policies: ['attempted'] });
+    const run = await deploy({
+      state: stateOf({
+        properties: { DeliveryStreamName: 'stream', Policies: ['p'] },
+        unsettledProperties: ['Policies'],
+        unsettledItems: { 'Policies.heldBefore': ['x'] },
+      }),
+      template: templateOf({ DeliveryStreamName: 'stream', Policies: ['p'] }),
+      hooks: f.hooks,
+      // This attempt's pre-write read no longer finds x; the call "succeeds" but AWS lags.
+      update: async (_id, pid, _props, _prev, context) => {
+        context?.markAttempted?.('Policies.heldBefore', []);
+        return { physicalId: pid, attributes: {} };
+      },
+    });
+    expect(run.thrown).toBeUndefined();
+    expect(run.saved?.resources['S']?.unsettledProperties).toEqual(['Policies']);
+    expect(run.saved?.resources['S']?.unsettledItems?.['Policies.heldBefore']).toBeUndefined();
+  });
+
   it('a name still in transition after a successful update stays unsettled', async () => {
     const f = fakeAws({ DeliveryStreamName: 'stream', Extra: 'v' });
     let calls = 0;

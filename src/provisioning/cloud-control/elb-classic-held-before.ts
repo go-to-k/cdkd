@@ -134,6 +134,28 @@ export function heldBeforeAfterFailure(
   );
 }
 
+/** The record with each held-before path a pre-write read marked replaced by that read. */
+export function withLatestHeldBefore<R extends object>(
+  record: R,
+  marks: ReadonlyMap<string, ReadonlySet<string>> | undefined
+): R {
+  const items = (record as { unsettledItems?: unknown }).unsettledItems;
+  const base = isObject(items) ? items : {};
+  const next: Record<string, unknown> = { ...base };
+  let changed = false;
+  for (const path of CLASSIC_ELB_HELD_BEFORE_PATHS) {
+    const names = marks?.get(path);
+    if (names === undefined) continue;
+    changed = true;
+    delete next[path];
+    if (names.size > 0) next[path] = [...names].sort();
+  }
+  if (!changed) return record;
+  if (Object.keys(next).length > 0) return { ...record, unsettledItems: next };
+  const { unsettledItems: _dropped, ...without } = record as R & { unsettledItems?: unknown };
+  return without as R;
+}
+
 export function isHeldBeforePath(path: string): boolean {
   return CLASSIC_ELB_HELD_BEFORE_PATHS.includes(path);
 }
