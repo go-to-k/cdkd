@@ -39,7 +39,7 @@ CDKD_TEST_RS_PASSWORD="Cdkd$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')a1"
 export CDKD_TEST_RS_PASSWORD
 
 # Holds copies of the state, which has the master password: cleanup removes it.
-STATE_TMP=$(mktemp -d)
+STATE_TMP=""
 
 redshift_snapshot_id() {
   local id
@@ -62,7 +62,6 @@ redis_snapshot_id() {
 # Prints the recorded namespace ARN and replaces it with $1. Whole-file writes only: a failed read
 # must never truncate the state.
 swap_recorded_namespace() {
-  mkdir -p -m 700 "${STATE_TMP}"
   local before="${STATE_TMP}/before" after="${STATE_TMP}/after"
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${before}" --quiet || return 1
   WANT="$1" node -e '
@@ -142,7 +141,7 @@ cleanup() {
   if [ -n "${OWN_NAMESPACE:-}" ]; then
     swap_recorded_namespace "${OWN_NAMESPACE}" >/dev/null 2>&1
   fi
-  rm -rf "${STATE_TMP}"
+  if [ -n "${STATE_TMP}" ]; then rm -rf "${STATE_TMP}"; fi
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --skip-final-snapshot --yes >/dev/null 2>&1
@@ -210,6 +209,7 @@ aws elasticache delete-replication-group --replication-group-id "${GROUP_ID}" \
 
 # To cdkd, a record naming another namespace is the same as another cluster under the name.
 echo "==> Phase 2a: a cluster that is not the recorded one is neither snapshotted nor deleted (go-to-k/cdkd#8926)"
+STATE_TMP=$(mktemp -d)
 OWN_NAMESPACE=$(swap_recorded_namespace "arn:aws:redshift:${REGION}:000000000000:namespace:00000000-0000-0000-0000-000000000000")
 DESTROY_LOG=$(mktemp)
 DESTROY_RC=0
