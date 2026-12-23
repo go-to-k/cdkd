@@ -171,9 +171,10 @@ Many types are deleted by the name their state record holds. For some of
 them cdkd also compares an id that AWS assigns at create and never reuses,
 such as an IAM role's `RoleId`, a DynamoDB table's `TableId` (global tables
 included) or a DocumentDB or Neptune cluster's `ClusterResourceId`, with the live
-one before the delete. Where AWS assigns no id (a pipe, a schedule, an S3 vector
-bucket or index, an RDS or Redshift snapshot, a serverless cache, an Athena
-workgroup) it compares the creation time. When
+one before the delete. Where AWS assigns no id (a pipe, a schedule or a schedule
+group, an S3 vector bucket or index, an RDS or Redshift snapshot, a serverless
+cache, an Athena workgroup, most SageMaker, Lightsail and Customer Profiles
+types) it compares the creation time. When
 they differ, the resource holding the name is not the one cdkd created. cdkd
 sends no delete, keeps the record, and prints the `cdkd state orphan` command
 that drops it.

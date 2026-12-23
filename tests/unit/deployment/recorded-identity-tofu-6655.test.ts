@@ -152,6 +152,17 @@ describe('an in-place update never replaces a recorded identity id (go-to-k/cdkd
     expect(attributesAfterUpdate(ROLE, { RoleId: 'recorded' }, { wasReplaced: true })).toBeUndefined();
   });
 
+  it('a creation time returned as a number is kept over another one, with a warning', () => {
+    const type = 'AWS::Batch::ConsumableResource';
+    const warn = vi.fn();
+    expect(keepRecordedIdentity(type, { CreatedAt: 1 }, { CreatedAt: 2, X: 1 }, warn)).toEqual({ CreatedAt: 1, X: 1 });
+    expect(warn).toHaveBeenCalledWith('CreatedAt');
+    warn.mockClear();
+    expect(keepRecordedIdentity(type, { CreatedAt: 1 }, { X: 1 }, warn)).toEqual({ CreatedAt: 1, X: 1 });
+    expect(keepRecordedIdentity(type, { CreatedAt: 1 }, { CreatedAt: 1 }, warn)).toEqual({ CreatedAt: 1 });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('keepRecordedIdentity covers every listed type', () => {
     expect(Object.keys(SURVIVOR_IDENTITY_ATTRIBUTES).sort()).toEqual([
       'AWS::DocDB::DBCluster',
