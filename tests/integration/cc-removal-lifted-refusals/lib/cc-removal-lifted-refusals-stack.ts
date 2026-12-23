@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as iot from 'aws-cdk-lib/aws-iot';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as smsvoice from 'aws-cdk-lib/aws-smsvoice';
@@ -22,6 +23,8 @@ import type { Construct } from 'constructs';
  * covers: AWS::MediaPackageV2::ChannelGroup
  * covers: AWS::MediaPackageV2::Channel
  * covers: AWS::MediaPackageV2::OriginEndpoint
+ * covers: AWS::IoT::AccountAuditConfiguration
+ * covers: AWS::IoT::ScheduledAudit
  */
 export class CcRemovalLiftedRefusalsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -171,5 +174,26 @@ export class CcRemovalLiftedRefusalsStack extends cdk.Stack {
       ...(removal ? {} : { dashManifests: [{ manifestName: 'dash' }] }),
     });
     endpoint.addDependency(channel);
+
+    // One audit configuration per account and Region; verify.sh refuses to run beside another one.
+    const auditRole = new iam.Role(this, 'AuditRole', {
+      roleName: `cdkd-clr-audit-${suffix}`,
+      assumedBy: new iam.ServicePrincipal('iot.amazonaws.com'),
+      managedPolicies: [
+        iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSIoTDeviceDefenderAudit'),
+      ],
+    });
+    const auditConfig = new iot.CfnAccountAuditConfiguration(this, 'AuditConfig', {
+      accountId: this.account,
+      roleArn: auditRole.roleArn,
+      auditCheckConfigurations: { loggingDisabledCheck: { enabled: true } },
+    });
+    // The DayOfWeek removal is refused while Frequency stays; a new Frequency lifts it.
+    const audit = new iot.CfnScheduledAudit(this, 'Audit', {
+      scheduledAuditName: `cdkd-clr-${suffix}`,
+      targetCheckNames: ['LOGGING_DISABLED_CHECK'],
+      ...(removal ? { frequency: 'DAILY' } : { frequency: 'WEEKLY', dayOfWeek: 'THU' }),
+    });
+    audit.addDependency(auditConfig);
   }
 }

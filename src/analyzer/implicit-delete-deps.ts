@@ -477,6 +477,16 @@ const RETAINED_ARN_PATHS = new Map<string, ReadonlyMap<string, readonly ArnPath[
     ]),
   ],
   [
+    'AWS::MediaConnect::FlowSource',
+    new Map<string, readonly ArnPath[]>([
+      ['GatewayBridgeSource', [['AWS::MediaConnect::Bridge', 'BridgeArn']]],
+    ]),
+  ],
+  [
+    'AWS::WorkSpaces::Workspace',
+    new Map<string, readonly ArnPath[]>([['VolumeEncryptionKey', [['AWS::KMS::Key']]]]),
+  ],
+  [
     'AWS::MSK::Cluster',
     new Map<string, readonly ArnPath[]>([
       ['ConfigurationInfo', [['AWS::MSK::Configuration', 'Arn']]],

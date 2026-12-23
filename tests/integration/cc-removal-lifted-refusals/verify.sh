@@ -45,6 +45,8 @@ FLOW_NAME="cdkd-clr-flow-${CLR_SUFFIX}"
 ASSISTANT_NAME="cdkd-clr-${CLR_SUFFIX}"
 MEDIA_NAME="cdkd-clr-${CLR_SUFFIX}"
 SCHEMA_NAME="cdkd-clr-${CLR_SUFFIX}"
+AUDIT_NAME="cdkd-clr-${CLR_SUFFIX}"
+AUDIT_ROLE="cdkd-clr-audit-${CLR_SUFFIX}"
 RCS_ID=""
 
 flow_id_by_name() { # this run's flow id, empty when none
@@ -54,6 +56,10 @@ flow_id_by_name() { # this run's flow id, empty when none
 assistant_id_by_name() { # this run's assistant id, empty when none
   aws qconnect list-assistants --region "${REGION}" \
     --query "assistantSummaries[?name=='${ASSISTANT_NAME}'].assistantId | [0]" --output text | sed 's/^None$//'
+}
+
+audit_config_role() { # the role of the account's audit configuration in this Region, empty when none
+  aws iot describe-account-audit-configuration --region "${REGION}" --query roleArn --output text | sed 's/^None$//'
 }
 
 cleanup() {
@@ -77,6 +83,13 @@ cleanup() {
   aws mediapackagev2 delete-channel-group --channel-group-name "${MEDIA_NAME}" --region "${REGION}" >/dev/null 2>&1
   aws schemas delete-schema --registry-name "${SCHEMA_NAME}" --schema-name "${SCHEMA_NAME}" --region "${REGION}" >/dev/null 2>&1
   aws schemas delete-registry --registry-name "${SCHEMA_NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws iot delete-scheduled-audit --scheduled-audit-name "${AUDIT_NAME}" --region "${REGION}" >/dev/null 2>&1
+  # Delete the account's audit configuration only when it names THIS run's role.
+  if [[ "$(audit_config_role 2>/dev/null)" == *":role/${AUDIT_ROLE}" ]]; then
+    aws iot delete-account-audit-configuration --region "${REGION}" >/dev/null 2>&1
+  fi
+  aws iam detach-role-policy --role-name "${AUDIT_ROLE}" --policy-arn arn:aws:iam::aws:policy/service-role/AWSIoTDeviceDefenderAudit >/dev/null 2>&1
+  aws iam delete-role --role-name "${AUDIT_ROLE}" >/dev/null 2>&1
   local acct
   acct=$(aws sts get-caller-identity --query Account --output text 2>/dev/null)
   [ -n "${acct}" ] && aws sns delete-topic --topic-arn "arn:aws:sns:${REGION}:${acct}:${TOPIC_NAME}" --region "${REGION}" >/dev/null 2>&1
@@ -116,6 +129,8 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
+AUDIT_BEFORE=$(audit_config_role)
+[ -z "${AUDIT_BEFORE}" ] || { echo "FAIL: ${REGION} already has an IoT audit configuration, which this fixture would replace" >&2; exit 1; }
 
 record() { # usage: record <logical id> -> "<physicalId> <provisionedBy>"
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c '
@@ -154,6 +169,9 @@ read_endpoint() { # -> this run's origin endpoint as JSON
 read_schema() { # -> this run's schema as JSON
   aws schemas describe-schema --registry-name "${SCHEMA_NAME}" --schema-name "${SCHEMA_NAME}" --region "${REGION}" --output json
 }
+read_audit() { # -> this run's scheduled audit as JSON
+  aws iot describe-scheduled-audit --scheduled-audit-name "${AUDIT_NAME}" --region "${REGION}" --output json
+}
 member() { jq -r "$1 | if . == null then \"null\" else tostring end" <<<"$2"; }
 # Never print an account id in a failure message.
 mask() { sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g'; }
@@ -190,7 +208,10 @@ RECORDED=$(recorded_property Schema Description)
 ENDPOINT=$(read_endpoint)
 [ "$(member '.DashManifests[0].ManifestName' "${ENDPOINT}")" = "dash" ] || { echo "FAIL: phase 1: DASH manifest: $(got .DashManifests "${ENDPOINT}")" >&2; exit 1; }
 [ "$(member '.HlsManifests[0].ManifestName' "${ENDPOINT}")" = "hls" ] || { echo "FAIL: phase 1: HLS manifest: $(got .HlsManifests "${ENDPOINT}")" >&2; exit 1; }
-echo "    OK: Definition, both guardrail policies, the schema and both manifests are live, all on cc-api"
+AUDIT_PID=$(cc_record Audit)
+AUDIT=$(read_audit)
+[ "$(member '.frequency + "/" + .dayOfWeek' "${AUDIT}")" = "WEEKLY/THU" ] || { echo "FAIL: phase 1: scheduled audit: $(got '{frequency, dayOfWeek}' "${AUDIT}")" >&2; exit 1; }
+echo "    OK: Definition, both guardrail policies, the schema, both manifests and the weekly audit are live, all on cc-api"
 
 echo "==> Deploy (CDKD_TEST_UPDATE=true: the RCS agent's media triple, the role now propagated)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -234,6 +255,11 @@ RECORDED=$(recorded_property Schema Description)
 ENDPOINT=$(read_endpoint)
 [ "$(member '(.DashManifests // []) | length' "${ENDPOINT}")" = "0" ] || { echo "FAIL: the endpoint kept DashManifests after its removal: $(got .DashManifests "${ENDPOINT}")" >&2; exit 1; }
 [ "$(member '.HlsManifests[0].ManifestName' "${ENDPOINT}")" = "hls" ] || { echo "FAIL: the endpoint lost HlsManifests: $(got .HlsManifests "${ENDPOINT}")" >&2; exit 1; }
+[ "$(cc_record Audit)" = "${AUDIT_PID}" ] || { echo "FAIL: the scheduled audit was replaced or left cc-api" >&2; exit 1; }
+AUDIT=$(read_audit)
+[ "$(member .frequency "${AUDIT}")" = "DAILY" ] || { echo "FAIL: the scheduled audit does not hold the new Frequency: $(got .frequency "${AUDIT}")" >&2; exit 1; }
+[ "$(member .dayOfWeek "${AUDIT}")" = "null" ] || { echo "FAIL: the scheduled audit kept DayOfWeek after its removal: $(got .dayOfWeek "${AUDIT}")" >&2; exit 1; }
+echo "    OK: the audit runs daily without a DayOfWeek"
 echo "    OK: new schema version beside the Description removal, AWS keeps the text, DASH gone and HLS kept — in place, on cc-api"
 echo "    OK: media triple cleared, flow on DefinitionString, word policy gone, topic policy kept — in place, on cc-api"
 
@@ -248,6 +274,10 @@ assert_gone "schema registry ${SCHEMA_NAME} still exists after destroy" aws sche
 assert_gone "channel group ${MEDIA_NAME} still exists after destroy" aws mediapackagev2 get-channel-group --channel-group-name "${MEDIA_NAME}" --region "${REGION}"
 assert_gone "bucket ${BUCKET_NAME} still exists after destroy" aws s3api head-bucket --bucket "${BUCKET_NAME}" --region "${REGION}"
 assert_gone "topic ${TOPIC_NAME} still exists after destroy" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
+assert_gone "scheduled audit ${AUDIT_NAME} still exists after destroy" aws iot describe-scheduled-audit --scheduled-audit-name "${AUDIT_NAME}" --region "${REGION}"
+AUDIT_AFTER=$(audit_config_role)
+[ -z "${AUDIT_AFTER}" ] || { echo "FAIL: the IoT audit configuration still names a role after destroy" >&2; exit 1; }
+assert_gone "${AUDIT_ROLE} still exists after destroy" aws iam get-role --role-name "${AUDIT_ROLE}"
 assert_gone "${SMS_ROLE} still exists after destroy" aws iam get-role --role-name "${SMS_ROLE}"
 assert_gone "${FLOW_ROLE} still exists after destroy" aws iam get-role --role-name "${FLOW_ROLE}"
 assert_gone "state ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"

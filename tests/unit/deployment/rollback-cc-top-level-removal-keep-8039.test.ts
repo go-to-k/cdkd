@@ -90,6 +90,10 @@ const NOT_KEY_MATERIAL = new Set([
   'AWS::ElasticLoadBalancingV2::TrustStore CaCertificatesBundleS3Key',
   // The ARNs of the associated secrets, not their values.
   'AWS::MSK::BatchScramSecret SecretArnList',
+  // The ARN of the Active Directory secret, not its value.
+  'AWS::RDS::DBInstance DomainAuthSecretArn',
+  // The ARN of a KMS key.
+  'AWS::CustomerProfiles::DomainObjectType EncryptionKey',
 ]);
 
 function makeLogger() {
