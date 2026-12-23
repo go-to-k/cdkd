@@ -2380,7 +2380,7 @@
     },
     {
       "resourceType": "AWS::LakeFormation::DataLakeSettings",
-      "tier": 1,
+      "tier": 2,
       "primaryIdentifier": [
         "CatalogId",
         "UniqueId"

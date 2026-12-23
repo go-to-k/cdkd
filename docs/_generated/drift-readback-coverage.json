@@ -1,10 +1,10 @@
 {
   "summary": {
-    "types": 154,
+    "types": 155,
     "noReadback": 1,
-    "properties": 1637,
-    "read": 1534,
-    "unknown": 84,
+    "properties": 1648,
+    "read": 1544,
+    "unknown": 85,
     "baseline": 19,
     "gap": 0,
     "outsideSchema": 12
@@ -5148,6 +5148,59 @@
         },
         {
           "property": "Tags",
+          "status": "read"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "resourceType": "AWS::LakeFormation::DataLakeSettings",
+      "file": "src/provisioning/providers/lakeformation-data-lake-settings-provider.ts",
+      "className": "LakeFormationDataLakeSettingsProvider",
+      "hasReadback": true,
+      "properties": [
+        {
+          "property": "Admins",
+          "status": "read"
+        },
+        {
+          "property": "AllowExternalDataFiltering",
+          "status": "read"
+        },
+        {
+          "property": "AllowFullTableExternalDataAccess",
+          "status": "read"
+        },
+        {
+          "property": "AuthorizedSessionTagValueList",
+          "status": "read"
+        },
+        {
+          "property": "CreateDatabaseDefaultPermissions",
+          "status": "read"
+        },
+        {
+          "property": "CreateTableDefaultPermissions",
+          "status": "read"
+        },
+        {
+          "property": "ExternalDataFilteringAllowList",
+          "status": "read"
+        },
+        {
+          "property": "MutationType",
+          "status": "unknown"
+        },
+        {
+          "property": "Parameters",
+          "status": "read"
+        },
+        {
+          "property": "ReadOnlyAdmins",
+          "status": "read"
+        },
+        {
+          "property": "TrustedResourceOwners",
           "status": "read"
         }
       ],
