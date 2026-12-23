@@ -27,6 +27,7 @@ cd "$(dirname "$0")"
 STACK="CdkdDiffFailOnDestructiveExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+NESTED="CdkdDiffFailOnNestedExample"
 P_INPLACE="/cdkd-integ/fail-on/inplace"
 P_RENAMED_A="/cdkd-integ/fail-on/renamed-a"
 P_RENAMED_B="/cdkd-integ/fail-on/renamed-b"
@@ -45,6 +46,7 @@ fi
 
 export CDKD_INTEG_RUN_ID="$(date +%s)-$$"
 QUEUE_PREFIX="cdkd-8311-${CDKD_INTEG_RUN_ID}"
+NESTED_PREFIX="cdkd-9031-${CDKD_INTEG_RUN_ID}"
 
 queue_url() {
   aws sqs get-queue-url --queue-name "${QUEUE_PREFIX}-$1" --region "${REGION}" --query QueueUrl --output text
@@ -71,8 +73,19 @@ cleanup() {
     done
   fi
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  if [ "${NESTED_STARTED:-0}" = 1 ] &&
+    ! node "${LOCAL_DIST}" state destroy "${NESTED}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >"${LOG}" 2>&1; then
+    echo "WARN: cleanup could not destroy ${NESTED}; its IAM role and SSM parameters may remain" >&2
+    tail -20 "${LOG}" >&2
+  fi
+  rm -f "${LOG}"
   for p in "${P_INPLACE}" "${P_RENAMED_A}" "${P_RENAMED_B}" "${P_KEPT}"; do
     aws ssm delete-parameter --name "${p}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
+  for suffix in a b; do
+    if url="$(aws sqs get-queue-url --queue-name "${NESTED_PREFIX}-${suffix}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null)"; then
+      aws sqs delete-queue --queue-url "${url}" --region "${REGION}" >/dev/null 2>&1 || true
+    fi
   done
   aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -274,7 +287,59 @@ aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
     exit 1
   }
 
-echo "==> Phase 5: destroy"
+echo "==> Phase 5: a nested stack fed by values the parent's deploy changes"
+nested_reader_log() { # the block of the nested stack that reads the values
+  sed -n '/Nested stack: .*Reader/,$p' "${LOG}"
+}
+NESTED_STARTED=1
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${NESTED}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+CDKD_TEST_UPDATE= run_cdkd diff "${NESTED}" --recursive --fail
+expect_rc 0 "diff of the unchanged nested tree"
+
+CDKD_TEST_UPDATE=nested-moved run_cdkd diff "${NESTED}" --recursive --fail-on=broadening
+expect_rc 1 "diff --fail-on=broadening over a nested policy the parent widens"
+expect_log "broadens permissions (--fail-on=broadening)"
+if ! nested_reader_log | grep -qF "AWS::IAM::Policy"; then
+  echo "FAIL: the nested policy is not listed" >&2
+  cat "${LOG}" >&2
+  exit 1
+fi
+if nested_reader_log | grep -qF "AWS::SQS::Queue"; then
+  echo "FAIL: the nested queue is listed although its name does not change" >&2
+  cat "${LOG}" >&2
+  exit 1
+fi
+CDKD_TEST_UPDATE=nested-moved run_cdkd diff "${NESTED}" --fail-on=destructive
+expect_rc 0 "diff --fail-on=destructive without a replacement"
+CDKD_TEST_UPDATE=nested-moved run_cdkd deploy "${NESTED}" --yes
+expect_rc 0 "deploy of the widened nested policy"
+
+CDKD_TEST_UPDATE=nested-queue-moved run_cdkd diff "${NESTED}" --fail-on=broadening
+expect_rc 0 "diff --fail-on=broadening without a permission change"
+CDKD_TEST_UPDATE=nested-queue-moved run_cdkd diff "${NESTED}" --fail-on=destructive
+expect_rc 1 "diff --fail-on=destructive over a queue renamed through two nested stacks"
+expect_log "Found 1 destructive change(s) (--fail-on=destructive):"
+expect_log "AWS::SQS::Queue"
+CDKD_TEST_UPDATE=nested-queue-moved run_cdkd deploy "${NESTED}" --yes --force-stateful-recreation
+expect_rc 0 "deploy of the renamed nested queue"
+aws sqs get-queue-url --queue-name "${NESTED_PREFIX}-b" --region "${REGION}" >/dev/null
+CDKD_TEST_UPDATE=nested-queue-moved run_cdkd diff "${NESTED}" --recursive --fail
+expect_rc 0 "diff after the nested changes were deployed"
+
+echo "==> Phase 6: destroy"
+CDKD_TEST_UPDATE=nested-queue-moved node "${LOCAL_DIST}" destroy "${NESTED}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+for suffix in a b; do
+  assert_gone "nested queue ${suffix} still exists after destroy" \
+    aws sqs get-queue-url --queue-name "${NESTED_PREFIX}-${suffix}" --region "${REGION}"
+done
+LEFT_STATE="$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "cdkd/${NESTED}" \
+  --query "Contents[?ends_with(Key, '/state.json')].Key" --output text)"
+if [ -n "${LEFT_STATE}" ] && [ "${LEFT_STATE}" != "None" ]; then
+  echo "FAIL: nested example state still exists after destroy: ${LEFT_STATE}" >&2
+  exit 1
+fi
 CDKD_TEST_UPDATE=queues-remove node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 for suffix in updated original; do

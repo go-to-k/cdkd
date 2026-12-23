@@ -489,4 +489,56 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#8894: asks whether a name can address an item (an index of a scaling target, a tag key): a hit skips the name, so nothing is sent or recorded for it; it never unmasks or prints a value",
   },
+  "src/analyzer/cross-stack-preview.ts#verdict#isMaskLeaf(desired)": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: the producer's desired output, not a record: a hit previews the value as unknown, which prints nothing of it",
+  },
+  "src/analyzer/cross-stack-preview.ts#verdict#mentionsDynamicReference(String(desired))": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: the producer's desired output, not a record: a hit previews the value as unknown, which prints nothing of it",
+  },
+  "src/analyzer/cross-stack-preview.ts#previewProducerValues#isMaskLeaf(stored[outputName])": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: asks whether there is a stored value to compare; either answer previews the output as unchanged or unknown, never as its value",
+  },
+  "src/analyzer/cross-stack-preview.ts#previewProducerValues#mentionsMask(desired)": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: the producer's desired output, not a record: a hit beside a masked stored value reads as unchanged and prints nothing",
+  },
+  "src/cli/commands/diff-recursive/child-parameters.ts#changedChildParameters#holdsMaskLeaf(after[name])": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: the parent diff's masked new side, not a record: a hit only counts the parameter as changed, and only its name leaves",
+  },
+  "src/cli/commands/diff-recursive/compute-stack-diff.ts#movedOutputs#isMaskLeaf(stored)": {
+    count: 2,
+    why: "go-to-k/cdkd#9031: asks whether there is a stored value to compare; only the output's name leaves",
+  },
+  "src/cli/commands/diff-recursive/deleted-subtree-taint.ts#deletedRowRecordTainted#isMaskLeaf(text)": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: a tainted needle, not a record: a needle that is the mask itself matches no plaintext to hide",
+  },
+  "src/cli/commands/diff-recursive/trust.ts#literalTrusted#mentionsDynamicReferenceTo(text, 'ssm')": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: template text, not a record: a hit distrusts the value, which withholds more",
+  },
+  "src/deployment/deploy-engine/update/noecho-macs.ts#token#mentionsDynamicReference(text)": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: template text, not a record: a hit stamps no MAC, so the leaf is compared as before",
+  },
+  "src/deployment/export-change-guard.ts#outputsDependOnPendingChanges#valueMentionsDynamicReference(output)": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: a template output, not a record: a hit reports the outputs as uncertain and prints nothing",
+  },
+  "src/deployment/propagated-name-replacement.ts#unreadable#mentionsMask(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: a hit keeps the replacement uncertain; it never unmasks or prints a value",
+  },
+  "src/deployment/propagated-name-replacement.ts#unreadable#mentionsMaskedIdSegment(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: a hit keeps the replacement uncertain; it never unmasks or prints a value",
+  },
+  "src/deployment/propagated-name-replacement.ts#unreadable#valueMentionsDynamicReference(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: a hit keeps the replacement uncertain; it never unmasks or prints a value",
+  },
 };

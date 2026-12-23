@@ -108,6 +108,8 @@ export interface IntrinsicFunctionResolverOptions {
   cfnFallback?: boolean;
   producerLookup?: ProducerLookup;
   consumerAccount?: string;
+  /** Log nothing: for a pass whose results are never shown. */
+  quiet?: boolean;
 }
 
 export class IntrinsicFunctionResolver {
@@ -173,6 +175,14 @@ export class IntrinsicFunctionResolver {
   readonly dynamicReferenceCache: DynamicReferenceCache;
 
   constructor(region?: string, options?: IntrinsicFunctionResolverOptions) {
+    if (options?.quiet === true) {
+      const silent = { value: () => undefined };
+      this.logger = Object.create(this.logger, {
+        debug: silent,
+        info: silent,
+        warn: silent,
+      }) as ReturnType<ReturnType<typeof getLogger>['child']>;
+    }
     this.resolverRegion = region || process.env['AWS_REGION'] || 'us-east-1';
     this.explicitRegion = region || undefined;
     this.strictGetAtt = options?.strictGetAtt ?? false;
