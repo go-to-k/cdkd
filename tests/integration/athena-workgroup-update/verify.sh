@@ -224,7 +224,7 @@ cr_recorded_time() {
 }
 cr_live() { # prints how many live consumable resources hold the name
   aws batch list-consumable-resources --region "${REGION}" \
-    --query "length(consumableResources[?consumableResourceName=='${CR}'])" --output text
+    --query "length(consumableResources[?consumableResourceName=='${CR}'])" --output json
 }
 CR_RECORDED_TIME="$(cr_recorded_time)"
 [ -n "${CR_RECORDED_TIME}" ] || { echo "FAIL: Phase 4c: premise: the state records no numeric CreatedAt for Consumable" >&2; exit 1; }
