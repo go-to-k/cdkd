@@ -201,6 +201,12 @@ export const CASES_FRAUDDETECTOR: TypeCase[] = [
     physicalId: `arn:aws:frauddetector:us-east-1:${ACCOUNT}:detector/d`,
     createOnly: createOnlyOf(TYPE),
     arm: armWith(() => new FakeFraudDetector()),
+    updateContext: {
+      recordedAttributes: {
+        DetectorVersionId: '1',
+        'cdkd:FraudDetectorOwned': JSON.stringify({ generation: 1, entities: {}, versions: { 1: null } }),
+      },
+    },
     exempt: {
       AssociatedModels:
         'a model needs a trained Fraud Detector or SageMaker model, so its removal is not measured; ' +
