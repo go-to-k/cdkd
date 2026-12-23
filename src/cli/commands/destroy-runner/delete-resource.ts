@@ -268,7 +268,13 @@ export async function deleteStackResource(
           logicalId,
           destroyAwsClients ?? ctx.baseAwsClients,
           maskedSnapshotLogger(logger, createUnionSecretMasker([printingBagOf(logicalId)])),
-          { attemptStartedAt: resourceStartedAt }
+          {
+            attemptStartedAt: resourceStartedAt,
+            recorded: {
+              recordedAttributes: resource.attributes,
+              ...(ctx.stackDestroy === true && { stackDestroy: true }),
+            },
+          }
         );
       } else {
         throw unsupportedFinalSnapshotError(

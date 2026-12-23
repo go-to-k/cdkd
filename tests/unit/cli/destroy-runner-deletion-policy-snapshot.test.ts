@@ -682,7 +682,7 @@ describe('runDestroyForStack — DeletionPolicy: Snapshot (#1352)', () => {
       'Vol',
       ctx.baseAwsClients,
       expect.anything(),
-      { attemptStartedAt: expect.any(Number) }
+      { attemptStartedAt: expect.any(Number), recorded: { recordedAttributes: {} } }
     );
     // go-to-k/cdkd#6473: the attempt start this delete began at.
     const attempt = (mockCreatePreDeleteFinalSnapshot.mock.calls[0]![5] as { attemptStartedAt: number })
@@ -697,6 +697,7 @@ describe('runDestroyForStack — DeletionPolicy: Snapshot (#1352)', () => {
       Cache: res({
         resourceType: 'AWS::ElastiCache::ReplicationGroup',
         deletionPolicy: 'Snapshot',
+        attributes: { FromTheRecord: 'x' },
       }),
     });
     const result = await runDestroyForStack('TestStack', state, makeCtx());
@@ -707,7 +708,7 @@ describe('runDestroyForStack — DeletionPolicy: Snapshot (#1352)', () => {
       'Cache',
       expect.anything(),
       expect.anything(),
-      { attemptStartedAt: expect.any(Number) }
+      { attemptStartedAt: expect.any(Number), recorded: { recordedAttributes: { FromTheRecord: 'x' } } }
     );
   });
 

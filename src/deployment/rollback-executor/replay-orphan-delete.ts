@@ -195,7 +195,8 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
       deleteProvisionedBy,
       ctx,
       mask,
-      op.properties
+      op.properties,
+      { recordedAttributes: stateResources[op.logicalId]?.attributes }
     );
   }
   logger.info(

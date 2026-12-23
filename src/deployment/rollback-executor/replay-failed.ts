@@ -384,7 +384,12 @@ export async function replayFailedOperationsUnbound(
               deleteProvisionedBy,
               ctx,
               mask,
-              op.attemptedProperties
+              op.attemptedProperties,
+              {
+                ...(failedCreateRecord === undefined &&
+                  stateResources[op.logicalId] !== undefined && { recordNamesAnother: true }),
+                recordedAttributes: failedCreateRecord?.attributes,
+              }
             );
           }
           logger.info(

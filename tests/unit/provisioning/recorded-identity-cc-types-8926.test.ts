@@ -20,6 +20,14 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => child };
 });
 
+// The provider makes its own Redshift client; unmocked, it would call AWS where a Region is set.
+vi.mock('@aws-sdk/client-redshift', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aws-sdk/client-redshift')>()),
+  RedshiftClient: class {
+    send = async (): Promise<unknown> => ({ Clusters: [] });
+  },
+}));
+
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { RecordedIdentityMismatchError } from '../../../src/provisioning/recorded-identity.js';
 import { DELETE_IDENTITY_ATTRIBUTES, isSameIdentityValue } from '../../../src/deployment/recorded-identity-attributes.js';
@@ -29,7 +37,7 @@ import { SDK_PHYSICAL_ID_CLASSES } from '../../../src/deployment/physical-id-cla
 const registry = <T>(name: string): Record<string, T> =>
     (JSON.parse(readFileSync(join(__dirname, `../../fixtures/cfn-registry-${name}.json`), 'utf8')) as { types: Record<string, T> }).types;
 
-const arn = (rest: string): string => `arn:aws:${rest.replace('ACCT', '123456789012')}`;
+const arn = (rest: string): string => `arn:aws:${rest.replaceAll('ACCT', '123456789012')}`;
 /** `mine` is a value in the format AWS returned it. */
 const ROWS: Array<[type: string, key: string, id: string, mine: string | number, other: string | number]> = [
   ['AWS::AccessAnalyzer::ArchiveRule', 'CreatedAt', arn('access-analyzer:us-east-1:ACCT:analyzer/x-f-analyzer/archive-rule/x-f-rule'), '2026-12-23T07:39:14Z', '2026-12-23T07:39:36Z'],
@@ -246,6 +254,14 @@ describe.each(ROWS)('%s compares %s', (type, key, id, mine, other) => {
     send.mockClear();
     expect(await destroy((made as { attributes: Record<string, unknown> }).attributes)).toBeUndefined();
     expect(names().slice(0, 2)).toEqual(['GetResourceCommand', 'DeleteResourceCommand']);
+  });
+
+  it('a name the value holds is one the physical id shows too', () => {
+    // `scrub --mask-unpositioned` leaves the value in the clear, so it must hold no other input.
+    for (const word of String(mine).match(/\bx-[a-z0-9-]*[a-z]/g) ?? []) {
+      const name = /^x-[a-z]+-[a-z]+/.exec(word)?.[0] ?? word;
+      expect(id).toContain(name);
+    }
   });
 
   it('a same-named successor is not deleted', async () => {

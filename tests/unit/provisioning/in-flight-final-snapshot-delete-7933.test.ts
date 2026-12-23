@@ -817,7 +817,7 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
   const run = (
     c: PreDeleteSnapshotClients,
     options?: { refuseUnsnapshottableState?: boolean; stop?: () => boolean }
-  ) => createPreDeleteFinalSnapshot(d.type, ID, 'Res', c, logger, options);
+  ) => createPreDeleteFinalSnapshot(d.type, ID, 'Res', c, logger, { ...options, recorded: undefined });
 
   it('joins a delete that follows cdkd\'s finished snapshot of this generation, and waits it out', async () => {
     const world = clients({

@@ -1776,7 +1776,7 @@ describe('rollbackCommand — plan preview vs the refusal matrix (#1366)', () =>
       'D',
       expect.anything(),
       expect.anything(),
-      { attemptStartedAt: expect.any(Number) }
+      { attemptStartedAt: expect.any(Number), recorded: expect.anything() }
     );
   });
 

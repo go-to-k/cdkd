@@ -416,22 +416,38 @@ async function takeOwedSnapshot(
         refuseUnsnapshottableState: true,
         // Reuse only a snapshot taken for this delete: an older EBS snapshot misses later writes.
         reuseStartedAtOrAfter: reuseBound(recorded),
+        recorded: { supersededCopy: true, recordedAttributes: oldResource.attributes },
         // Only the cleanup pass stops on Ctrl-C: a stopped inline delete would leave the old copy
         // untracked.
         ...(isRetry && { stop: () => deps.interrupted() }),
       }
     );
   } catch (snapshotError) {
-    if (!isRetry) run.replacedOldMaySurvive.set(logicalId, 'kept');
+    if (!isRetry) {
+      run.replacedOldMaySurvive.set(
+        logicalId,
+        isMarkedNameTaken(snapshotError) ? replacedDeleteFailureVerdict(snapshotError) : 'kept'
+      );
+    }
     deps.logger.warn(
       safeMsg`  ⚠ Final snapshot for old ${logicalId} (${displayPhysicalId(oldResource.resourceType, oldResource.physicalId)}) ` +
         safeMsg`failed: ${asIsMessage(snapshotMask(describeAwsFailure(snapshotError).detail))}. ` +
         `The old resource was NOT deleted (UpdateReplacePolicy: Snapshot). ` +
         (tracking() === 'kept'
-          ? safeMsg`${supersededKeptRemedy('not-sent')}.`
+          ? safeMsg`${supersededKeptRemedy(
+              isMarkedNameTaken(snapshotError)
+                ? {
+                    error: snapshotError,
+                    resourceType: oldResource.resourceType,
+                    physicalId: oldResource.physicalId,
+                  }
+                : 'not-sent'
+            )}.`
           : tracking() === 'held'
             ? 'Another resource of this stack records the same physical id.'
-            : 'Delete it manually once you have a snapshot; it is no longer tracked in state.')
+            : isMarkedNameTaken(snapshotError)
+              ? `${unrecordedOldCopyRemedy(snapshotError, '')}.`
+              : 'Delete it manually once you have a snapshot; it is no longer tracked in state.')
     );
     return false;
   }

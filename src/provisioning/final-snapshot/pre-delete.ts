@@ -27,6 +27,8 @@ import {
   type InfoLogger,
   type PreDeleteSnapshotOptions,
 } from './shared.js';
+import { assertRecordedIdentity, recordedIdentityId } from '../recorded-identity.js';
+import type { DeleteContext } from '../region-check.js';
 import { generatedFinalSnapshotName, joinInFlightPreDeleteDelete } from './in-flight-delete.js';
 
 function isGroupNodeCluster(cacheClusterId: string, replicationGroupId: string): boolean {
@@ -43,14 +45,75 @@ export interface PreDeleteSnapshotClients {
 
 export type { PreDeleteSnapshotOptions } from './shared.js';
 
+/** One per PRE_DELETE_SNAPSHOT_TYPES entry with a DELETE_IDENTITY_ATTRIBUTES row; null: it is gone. */
+export const SNAPSHOT_SOURCE_IDENTITY_READERS: Readonly<
+  Record<
+    string,
+    (clients: PreDeleteSnapshotClients, physicalId: string) => Promise<string | undefined | null>
+  >
+> = {
+  'AWS::Redshift::Cluster': async (clients, physicalId) => {
+    try {
+      const described = await clients.redshift.send(
+        new DescribeClustersCommand({ ClusterIdentifier: physicalId })
+      );
+      return described.Clusters?.[0]?.ClusterNamespaceArn;
+    } catch (error) {
+      if (errorNameOrMessageIncludes(error, 'ClusterNotFoundFault')) return null;
+      throw error;
+    }
+  },
+};
+
+/** The provider's delete compares too, but only after the snapshot is made and billed. */
+async function assertSnapshotSourceIsRecorded(
+  resourceType: string,
+  physicalId: string,
+  logicalId: string,
+  clients: PreDeleteSnapshotClients,
+  logger: InfoLogger,
+  { context }: { context: DeleteContext | undefined }
+): Promise<void> {
+  const readIdentity = SNAPSHOT_SOURCE_IDENTITY_READERS[resourceType];
+  if (readIdentity === undefined || recordedIdentityId(resourceType, context) === undefined) return;
+  const read = async (): Promise<string | undefined | null> => {
+    try {
+      return await readIdentity(clients, physicalId);
+    } catch (error) {
+      const head = `Could not confirm that ${logicalId} (${physicalId}) is the ${resourceType} cdkd created, before its final snapshot`;
+      throw finalSnapshotFailure(
+        `${head}: ${failureSentence(logger, head, error)} No snapshot was taken and the resource was NOT deleted.`,
+        error
+      );
+    }
+  };
+  const liveId = await read();
+  if (liveId === null) return;
+  await assertRecordedIdentity({
+    label: resourceType,
+    resourceType,
+    logicalId,
+    physicalId,
+    liveId,
+    reread: async () => (await read()) ?? undefined,
+    context,
+  });
+}
+
 export async function createPreDeleteFinalSnapshot(
   resourceType: string,
   physicalId: string,
   logicalId: string,
   clients: PreDeleteSnapshotClients,
   logger: InfoLogger,
-  options: PreDeleteSnapshotOptions = {}
+  options: PreDeleteSnapshotOptions & {
+    /** What the delete after it compares with; required so no caller snapshots another's data. */
+    recorded: DeleteContext | undefined;
+  }
 ): Promise<string | null> {
+  await assertSnapshotSourceIsRecorded(resourceType, physicalId, logicalId, clients, logger, {
+    context: options.recorded,
+  });
   switch (resourceType) {
     case 'AWS::EC2::Volume':
       return createEbsFinalSnapshot(clients.ec2, physicalId, logicalId, logger, options);
