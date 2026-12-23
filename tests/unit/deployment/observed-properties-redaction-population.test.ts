@@ -161,7 +161,7 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       '(go-to-k/cdkd#6958), as the reverse replacement does.',
   },
   'src/deployment/rollback-executor/replay-observed-refresh.ts': {
-    sites: 5,
+    sites: 4,
     why:
       '`withRefreshedObservedBaseline` (go-to-k/cdkd#6526), two `:`-form sites: the ' +
       "rollback revert's readback handed to `scrubResourceRecord` as its input, and " +
@@ -295,7 +295,7 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(39);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(38);
     expect(Object.keys(EXPECTED)).toHaveLength(27);
   });
 

@@ -32,8 +32,8 @@ export function revertSentKeys(
 export async function baselineAfterRevert(args: {
   logicalId: string;
   record: ResourceState;
-  /** The restored record with the newest snapshot of the resource, if any. */
-  earlier: ResourceState | undefined;
+  /** The newest snapshot of the resource, if any. */
+  earlier: Record<string, unknown> | undefined;
   proof: Record<string, unknown> | undefined;
   reverted: readonly (Record<string, unknown> | undefined)[];
   /** Keys the revert sent beside those the bags show. */
@@ -84,11 +84,12 @@ export async function baselineAfterRevert(args: {
     warnUncompared(args.logger, logicalId, record.resourceType);
   const kept = await baselineHoldingExpected({
     ...common,
-    record: earlier ?? record,
+    record,
     read: expected.baseline,
     keys: untouchedKeys(args, expected.baseline),
-    unsent: earlier?.observedProperties,
+    unsent: earlier,
     byTemplate: () => args.otherRoute === true,
+    settle: args.settle,
   });
   const names = kept.seeded;
   if (names.length > 0) {
@@ -96,7 +97,7 @@ export async function baselineAfterRevert(args: {
       safeMsg`Rollback: ${displaySafe(logicalId)}: the drift baseline keeps its earlier value at ${displaySafe(names.join(', '))}, which the revert did not send.`
     );
   }
-  return { baseline: args.settle ? await args.settle(kept.baseline) : kept.baseline, kept: names };
+  return { baseline: kept.baseline, kept: names };
 }
 
 /** What a deploy that left these keys alone keeps too. With no bag, what was sent is unknown. */
@@ -104,8 +105,7 @@ function untouchedKeys(
   { record, earlier, reverted, converged }: Parameters<typeof baselineAfterRevert>[0],
   read: Record<string, unknown>
 ): Set<string> {
-  const before = earlier?.observedProperties;
-  if (before === undefined) return new Set();
+  if (earlier === undefined) return new Set();
   const unsent = reverted.flatMap((bag) =>
     bag === undefined ? [] : [unsentKeys(record.resourceType, bag, record.properties)]
   );
@@ -113,5 +113,5 @@ function untouchedKeys(
   const alone = [...first].filter(
     (key) => !converged.has(key) && others.every((keys) => keys.has(key))
   );
-  return keysReadDifferently(new Set(alone), before, read);
+  return keysReadDifferently(new Set(alone), earlier, read);
 }

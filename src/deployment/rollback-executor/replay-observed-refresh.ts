@@ -170,10 +170,7 @@ export async function withRefreshedObservedBaseline(
   const { baseline: baselineRead, kept } = await baselineAfterRevert({
     logicalId: refresh.op.logicalId,
     record,
-    earlier:
-      record.observedProperties !== undefined
-        ? { ...record, observedProperties: withoutRedacted(record.observedProperties) }
-        : undefined,
+    earlier: record.observedProperties && withoutRedacted(record.observedProperties),
     proof: restored.observedProperties,
     reverted: inPlace ? revertedBags(refresh) : [],
     sent: refresh.sent?.names,
