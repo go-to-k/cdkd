@@ -25,7 +25,11 @@ import {
 import { failedUpdate, serviceHolds } from './service-api-update.js';
 import { SERVICE_UPDATES } from './service-api-update-types.js';
 import { withoutServiceAddedEntries } from '../cc-service-added-entries.js';
-import { withAliasesRead } from '../cc-read-model-aliases.js';
+import {
+  keptAliasEntriesWarning,
+  readModelAliasTarget,
+  withAliasesRead,
+} from '../cc-read-model-aliases.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
@@ -252,13 +256,30 @@ export async function confirmLateApplyRevert(
     serviceNames().length > 0 && progressOf(live) === 'failed';
   // A re-send detaches the Classic ELB policies again: only a read after it proves them attached.
   let attachmentsProven = false;
+  let keptWarned = false;
   for (;;) {
+    const aliased = withAliasesRead(
+      input.resourceType,
+      withoutServiceAddedEntries(input.resourceType, await input.read(), desired),
+      {
+        desired,
+        owners: [
+          desired,
+          input.previous,
+          context?.unsettledRecordedValues,
+          context?.unsettledForwardValues,
+        ],
+        attempted: context?.unsettledItems,
+        unsettled: context?.unsettledProperties,
+      }
+    );
+    if (aliased.kept.length > 0 && !keptWarned) {
+      keptWarned = true;
+      input.warn(keptAliasEntriesWarning(input.logicalId, input.resourceType, aliased.kept));
+    }
     const live = withoutHeldBeforeLive(
       input.resourceType,
-      withAliasesRead(
-        input.resourceType,
-        withoutServiceAddedEntries(input.resourceType, await input.read(), desired)
-      ),
+      aliased.live,
       context,
       desired,
       input.previous
@@ -349,12 +370,26 @@ export async function confirmLateApplyRevert(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
         );
         throwIfDeadlineExpired();
+        // With the entry AWS holds as the previous side, the patch also clears the list.
+        const alias = off.find(
+          (name) =>
+            aliased.kept.length === 0 &&
+            readModelAliasTarget(input.resourceType, name) !== undefined &&
+            live[name] != null
+        );
+        const staleAlias =
+          alias === undefined ? undefined : { ...input.previous, [alias]: live[alias] };
         try {
           result = await input.resend(
             removals.size === 0
-              ? previous
+              ? (previous ?? staleAlias)
               : withManagedClassicElbPolicies(
-                  withRemovalsToResend(previous ?? input.previous, removals, off, live),
+                  withRemovalsToResend(
+                    previous ?? staleAlias ?? input.previous,
+                    removals,
+                    off,
+                    live
+                  ),
                   elbPolicies('Policies') && removals.has('Policies')
                     ? previouslyManaged
                     : undefined

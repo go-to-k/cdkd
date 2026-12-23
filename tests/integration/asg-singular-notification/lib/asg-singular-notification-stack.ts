@@ -6,7 +6,7 @@ import type { Construct } from 'constructs';
 
 /**
  * An empty Auto Scaling group whose singular NotificationConfiguration names no topic, the first
- * or the second (CDKD_TEST_TOPIC). CDKD_TEST_BROKEN names a launch template version that does not
+ * or the second (CDKD_TEST_TOPIC); CDKD_TEST_PLURAL spells it as a list. CDKD_TEST_BROKEN names a launch template version that does not
  * exist.
  *
  * covers: AWS::AutoScaling::AutoScalingGroup, AWS::SNS::Topic
@@ -38,6 +38,10 @@ export class AsgSingularNotificationStack extends cdk.Stack {
     topics['two']!.overrideLogicalId('TopicTwo');
     const topic = topics[wanted];
 
+    const notification = (to: sns.CfnTopic) => ({
+      topicArn: to.ref,
+      notificationTypes: ['autoscaling:EC2_INSTANCE_LAUNCH'],
+    });
     const group = new autoscaling.CfnAutoScalingGroup(this, 'Asg', {
       minSize: '0',
       maxSize: '0',
@@ -47,10 +51,10 @@ export class AsgSingularNotificationStack extends cdk.Stack {
         version: process.env.CDKD_TEST_BROKEN === 'true' ? '99' : template.attrLatestVersionNumber,
       },
       ...(topic && {
-        notificationConfiguration: {
-          topicArn: topic.ref,
-          notificationTypes: ['autoscaling:EC2_INSTANCE_LAUNCH'],
-        },
+        [process.env.CDKD_TEST_PLURAL === 'true'
+          ? 'notificationConfigurations'
+          : 'notificationConfiguration']:
+          process.env.CDKD_TEST_PLURAL === 'true' ? [notification(topic)] : notification(topic),
       }),
     });
     group.overrideLogicalId('Asg');

@@ -48,7 +48,7 @@ import {
 } from '../cc-read-back-empty-keys.js';
 import { withCcReadBackExclusiveKeyRemovals } from '../cc-read-back-exclusive-keys.js';
 import { withCcReadBackShapeKeyRemovals as shapeKeyRemovals } from '../cc-read-back-shape-keys.js';
-import { withCcReadModelAliasOps } from '../cc-read-model-aliases.js';
+import { markAttemptedAliasEntries, withCcReadModelAliasOps } from '../cc-read-model-aliases.js';
 import { retryDebugLogs, sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
 import {
   isApiGatewayV2Import,
@@ -656,6 +656,7 @@ export async function applyUpdateInIdLogScope(
         `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
       );
       const token = updateResponse.ProgressEvent.RequestToken;
+      markAttemptedAliasEntries(resourceType, ops, cleanProperties, context);
       const wait = settleSecondCallRefusal(
         this.waitForOperation(token, logicalId, 'UPDATE', resourceType),
         {

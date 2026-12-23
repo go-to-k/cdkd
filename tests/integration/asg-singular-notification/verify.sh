@@ -99,6 +99,9 @@ assert_settled() {
 echo "==> Create the group and move it to Cloud Control"
 deploy none
 deploy none --recreate-via-cc-api Asg
+aws cloudcontrol get-resource --type-name AWS::AutoScaling::AutoScalingGroup --region "${REGION}" \
+  --identifier "$(resource_state Asg | jq -er '.physicalId')" --query ResourceDescription.Properties --output text |
+  jq -c '{NotificationConfigurations}'
 GROUP="$(resource_state Asg | jq -er '.physicalId')"
 ONE="$(resource_state TopicOne | jq -er '.physicalId')"
 TWO="$(resource_state TopicTwo | jq -er '.physicalId')"
@@ -127,6 +130,26 @@ out="$(deploy two 2>&1)" || fail "the retried change failed: ${out}"
 if grep -qF 'did not hold' <<<"${out}"; then fail "the retried change was not confirmed: ${out}"; fi
 assert_topic "${TWO}" "retried change"
 assert_settled "retried change"
+
+echo "==> A failed move to the plural spelling is sent again and settles"
+deploy one
+export CDKD_TEST_PLURAL=true
+failed_deploy one
+out="$(deploy one 2>&1)" || fail "the retried move failed: ${out}"
+unset CDKD_TEST_PLURAL
+if grep -qF 'did not hold' <<<"${out}"; then fail "the retried move was not confirmed: ${out}"; fi
+assert_topic "${ONE}" "move to the plural"
+assert_settled "move to the plural"
+
+echo "==> A removal leaves a notification that someone else added"
+deploy one
+failed_deploy none
+notify "${ONE}"
+notify "${TWO}"
+out="$(deploy none 2>&1)" || fail "the removal beside another notification failed: ${out}"
+[ "$(grep -cF "AWS also holds a notification to ${TWO}" <<<"${out}")" = 1 ] || fail "no single warning: ${out}"
+assert_topic "$(jq -rn --arg a "${ONE}" --arg b "${TWO}" '[$a, $b] | unique | join(" ")')" "kept notification"
+assert_settled "kept notification"
 
 echo "==> Destroy and verify cleanup"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
