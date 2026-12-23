@@ -77,6 +77,7 @@ function engineFor(provider: ResourceProvider) {
     getProviderFor: () => ({ provider, provisionedBy: 'sdk' as const }),
   };
   const deps = {
+    userInterrupted: () => false,
     stackRegion: 'us-east-1',
     options: { forceStatefulRecreation: true },
     logger: stubLogger,
