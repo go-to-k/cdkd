@@ -7,6 +7,7 @@ import {
 import { OtherStackMembers } from '../../../src/deployment/other-stack-members.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
+import { siblingOwnedRevertDesired } from '../../../src/provisioning/sibling-owned-members.js';
 import { stateWithoutRedactedSiblingMembers } from '../../../src/deployment/sibling-redacted-baselines.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { CASES, PARENT, put } from '../provisioning/_redacted-sibling-cases.js';
@@ -76,6 +77,16 @@ const drift = (after: StackState, parent: ResourceState, live: Bag) =>
     readContext: buildReadCurrentStateContext({ ...after, resources: { ...after.resources, Parent: parent } }, 'Parent'),
   });
 
+const revert = (after: StackState, parent: ResourceState, desired: Bag, live: Bag): Bag =>
+  siblingOwnedRevertDesired(
+    parent.resourceType,
+    parent.physicalId,
+    desired,
+    live,
+    parent.properties,
+    buildReadCurrentStateContext({ ...after, resources: { ...after.resources, Parent: parent } }, 'Parent')
+  );
+
 const PLAIN = '198.51.100.20/32';
 const SECRET = '198.51.100.7/32';
 const DESCRIBED = 'secret-description';
@@ -97,7 +108,7 @@ interface Pair {
   /** The member the parent declares; `live` of a plain value unless the secret sits elsewhere. */
   declared: unknown;
   stranger?: unknown;
-  /** The record names the member for certain, so the declared one replaces the secret one. */
+  /** The record names the member for certain, whatever its hidden value. */
   certain: boolean;
 }
 const described = (way: 'Ingress' | 'Egress'): Pair => ({
@@ -112,6 +123,13 @@ const described = (way: 'Ingress' | 'Egress'): Pair => ({
   stranger: rule('10.0.0.0/8'),
   certain: true,
 });
+const SAME_NAME = [
+  'Policies',
+  'LifecycleHookSpecificationList',
+  'Instances.TaskInstanceGroups',
+  'Instances.TaskInstanceFleets',
+  'ArchiveRules',
+];
 const PAIRS: Record<string, Pair> = {
   ...Object.fromEntries(
     Object.entries(CASES).map(([name, c]) => {
@@ -128,7 +146,7 @@ const PAIRS: Record<string, Pair> = {
           live: c.live,
           declared: c.live(PLAIN),
           ...(c.stranger !== undefined && { stranger: c.stranger }),
-          certain: key === 'Policies' || c.stranger === undefined,
+          certain: c.stranger === undefined || SAME_NAME.includes(key),
         },
       ];
     })
@@ -185,9 +203,28 @@ describe.each(Object.entries(PAIRS))('%s', (_name, pair) => {
       expect(await drift(s.after, stored, s.bag(pair.live(SECRET)))).toEqual([]);
     }
     if (gone && pair.certain) {
-      expect(stored.observedProperties).toMatchObject(s.bag(pair.declared));
-      expect(await drift(s.after, stored, s.bag(pair.declared))).toEqual([]);
+      // Nor is the declared one stored in its place: it is not reported, and a revert keeps it.
+      const live = s.bag(pair.declared);
+      expect(await drift(s.after, stored, live)).toEqual([]);
+      const sent = revert(s.after, stored, stored.observedProperties!, live);
+      if (pair.stranger === undefined && pair.key !== 'Policy') expect(sent).toEqual(stored.observedProperties);
+      else expect(sent).toMatchObject(live);
     }
+  });
+
+  it('sends the member back as AWS holds it when both records name it', async () => {
+    if (!pair.certain || pair.stranger === undefined) return;
+    const s = setUp(pair, 'current');
+    const secret = pair.live(SECRET);
+    const parent = { ...s.after.resources['Parent']!, observedProperties: s.bag(pair.declared) };
+    const live = put(pair.key, [secret]);
+    const changes = await drift(s.after, parent, live);
+    expect(changes.length).toBeGreaterThan(0);
+    expect(JSON.stringify(changes)).not.toMatch(/198\.51\.100|secret-description/);
+    expect(revert(s.after, parent, parent.observedProperties, live)).toEqual(
+      put(pair.key, [pair.stranger, secret])
+    );
+    expect(await drift(s.after, parent, s.bag(secret))).toEqual([]);
   });
 
   it.each(['current', 'orphans', 'supersededResources'] as const)(
@@ -229,6 +266,7 @@ const MOVES = {
     first: policy('P', '*'),
     second: policy('Q', 'q'),
     other: policy('R', 'r'),
+    extra: policy('X', 'x'),
     hidden: policy('P', '***'),
     child: 'AWS::IAM::RolePolicy',
     removed: { ...policy('P', '***'), RoleName: PARENT },
@@ -240,6 +278,7 @@ const MOVES = {
     first: rule(PLAIN),
     second,
     other: { ...second, FromPort: 81, ToPort: 81 },
+    extra: { ...second, FromPort: 82, ToPort: 82 },
     hidden: rule(PLAIN, '***'),
     child: 'AWS::EC2::SecurityGroupIngress',
     removed: { ...rule(PLAIN, '***'), GroupId: PARENT },
@@ -267,21 +306,28 @@ describe.each(Object.entries(MOVES))('a member of a %s moved inline beside a new
     expect(listStacks).not.toHaveBeenCalled();
   });
 
-  it('is stored by the drain alone when the read still held the secret one', async () => {
+  it('is left out, not reported and not removed when the read still held the secret one', async () => {
     const secret = move.key === 'Policies' ? policy('P', SECRET) : rule(PLAIN, DESCRIBED);
     const before = stateOf({
       Parent: record(move.type, PARENT, {}, { observedProperties: { [move.key]: [] } }),
       Child: record(move.child, 'old-1', move.removed),
     });
     const live = { [move.key]: [secret, move.second, move.other] };
-    for (const [declared, stored] of [
-      [move.first, [move.second, move.other, move.first]],
-      // Its own secret is not known here, so no `***` stands in for it.
-      [move.hidden, [move.second, move.other]],
-    ]) {
+    for (const declared of [move.first, move.hidden]) {
       const after = stateOf({ Parent: record(move.type, PARENT, { [move.key]: [declared] }) });
       const parent = await drained(before, after, live);
-      expect(parent.observedProperties![move.key]).toEqual(stored);
+      expect(parent.observedProperties![move.key]).toEqual([move.second, move.other]);
+      const now = { [move.key]: [move.first, move.second, move.extra] };
+      logger.info.mockClear();
+      const changes = await drift(after, parent, now);
+      expect(changes.length).toBeGreaterThan(0);
+      expect(JSON.stringify(changes)).not.toContain(PLAIN);
+      expect(logger.info.mock.calls.flat().join()).toContain(`${move.key} is compared only in part`);
+      expect(revert(after, parent, parent.observedProperties!, now)[move.key]).toEqual([
+        move.second,
+        move.other,
+        move.first,
+      ]);
     }
   });
 });
@@ -320,5 +366,130 @@ it('tells the statements of an event bus policy apart', async () => {
     expect(await run(current, mine, added)).toEqual({ Policy: { Statement: [mine, added] } });
   }
   expect(await run(true, secret, added)).toEqual({ Policy: { Statement: [added] } });
-  expect(await run(false, secret, added)).toEqual({ Policy: { Statement: [added, mine] } });
+  expect(await run(false, secret, added)).toEqual({ Policy: { Statement: [added] } });
+});
+
+describe('an event bus whose snapshot left a declared statement out', () => {
+  const A = { Sid: 'A', Principal: 'a' };
+  const B = { Sid: 'B', Principal: 'b' };
+  const held = { ...B, Principal: 'changed outside' };
+  const after = stateOf({
+    Parent: record('AWS::Events::EventBus', PARENT, { Policy: { Statement: [A, B] } }),
+    Child: record('AWS::Events::EventBusPolicy', 'p', { EventBusName: PARENT, StatementId: 'A', Statement: '***' }),
+  });
+  const parentWith = (...Statement: Bag[]) => ({ ...after.resources['Parent']!, observedProperties: { Policy: { Statement } } });
+
+  it.each([
+    ['an object', (v: Bag): unknown => v],
+    ['text', (v: Bag): unknown => JSON.stringify(v)],
+  ])('is not reported, and a revert of another sends it (policy as %s)', async (_label, as) => {
+    const live = { Policy: as({ Statement: [A, held] }) };
+    const changes = await drift(after, parentWith(B), live);
+    expect(JSON.stringify(changes)).toContain('changed outside');
+    expect(JSON.stringify(changes)).not.toContain('"A"');
+    expect(revert(after, parentWith(B), parentWith(B).observedProperties, live)).toEqual({
+      Policy: { Statement: [B, A] },
+    });
+  });
+
+  it('still reports and removes a statement nobody declares', async () => {
+    const live = { Policy: { Statement: [A, B, { Sid: 'X', Principal: 'x' }] } };
+    expect(JSON.stringify(await drift(after, parentWith(B), live))).toContain('"X"');
+    expect(revert(after, parentWith(B), parentWith(B).observedProperties, live)).toEqual({
+      Policy: { Statement: [B, A] },
+    });
+  });
+
+  it('sends the separate statement of the same id as AWS holds it', async () => {
+    const secret = { Sid: 'A', Principal: SECRET };
+    const live = { Policy: { Statement: [secret, held] } };
+    const changes = await drift(after, parentWith(A, B), live);
+    expect(changes.length).toBeGreaterThan(0);
+    expect(JSON.stringify(changes)).not.toContain(SECRET);
+    expect(revert(after, parentWith(A, B), parentWith(A, B).observedProperties, live)).toEqual({
+      Policy: { Statement: [B, secret] },
+    });
+    expect(await drift(after, parentWith(A, B), { Policy: { Statement: [secret, B] } })).toEqual([]);
+  });
+});
+
+describe('a declared member AWS fills in', () => {
+  const hook = { LifecycleHookName: 'hook', LifecycleTransition: 't', HeartbeatTimeout: '60' };
+  const cases: Array<[string, string, string, Bag, unknown, unknown, unknown?]> = [
+    [
+      'a lifecycle hook',
+      'AWS::AutoScaling::LifecycleHook',
+      'AWS::AutoScaling::AutoScalingGroup',
+      { AutoScalingGroupName: PARENT, LifecycleHookName: 'hook', NotificationMetadata: '***' },
+      { LifecycleHookSpecificationList: [hook] },
+      { LifecycleHookSpecificationList: [{ ...hook, HeartbeatTimeout: 60, DefaultResult: 'ABANDON' }] },
+      { LifecycleHookSpecificationList: [{ ...hook, HeartbeatTimeout: 60, DefaultResult: 'ABANDON' }] },
+    ],
+    [
+      'a bucket notification',
+      'Custom::S3BucketNotifications',
+      'AWS::S3::Bucket',
+      { BucketName: PARENT, NotificationConfiguration: '***' },
+      { NotificationConfiguration: { TopicConfigurations: [{ Topic: 't' }] } },
+      { NotificationConfiguration: { TopicConfigurations: [{ Topic: 't', Id: 'x' }], EventBridgeConfiguration: false } },
+    ],
+  ];
+  it.each(cases)('is no drift after its separate record is gone: %s', async (_n, child, parent, hidden, own, live, sent) => {
+    const before = stateOf({
+      Parent: record(parent, PARENT, {}, { observedProperties: {} }),
+      Child: record(child, `${PARENT}|hook`, hidden),
+    });
+    const after = stateOf({ Parent: record(parent, PARENT, own as Bag) });
+    const stored = await deploy(before, after, live as Bag);
+    expect(await drift(after, stored, live as Bag)).toEqual([]);
+    expect(revert(after, stored, stored.observedProperties!, live as Bag)).toEqual(sent ?? stored.observedProperties);
+  });
+});
+
+it('reverts a live rule that may be a separate record’s to nothing but itself', () => {
+  const at = (Description: string): Bag => rule(PLAIN, Description);
+  const parent = record('AWS::EC2::SecurityGroup', PARENT, {}, { observedProperties: { SecurityGroupIngress: [at('old')] } });
+  const after = stateOf({
+    Parent: parent,
+    Child: record('AWS::EC2::SecurityGroupIngress', 'sgr-1', { GroupId: PARENT, ...rule('***') }),
+  });
+  expect(revert(after, parent, parent.observedProperties!, { SecurityGroupIngress: [at('new')] })).toEqual({
+    SecurityGroupIngress: [at('new')],
+  });
+});
+
+it('does not take a secret for a declared value that JSON reads as the same', async () => {
+  const hook = (NotificationMetadata: string): Bag => ({ LifecycleHookName: 'hook', NotificationMetadata });
+  for (const [declared, secret] of [['1', '1.0'], ['{"a":1}', '{"a": 1}']] as const) {
+    const after = stateOf({
+      Parent: record('AWS::AutoScaling::AutoScalingGroup', PARENT, { LifecycleHookSpecificationList: [hook(declared)] }),
+      Child: record('AWS::AutoScaling::LifecycleHook', `${PARENT}|hook`, { AutoScalingGroupName: PARENT, NotificationMetadata: '***' }),
+    });
+    const before = stateOf({ Parent: record('AWS::AutoScaling::AutoScalingGroup', PARENT, {}, { observedProperties: {} }) });
+    const stored = await deploy(before, after, { LifecycleHookSpecificationList: [hook(secret)] });
+    expect(stored.observedProperties).toEqual({ LifecycleHookSpecificationList: [] });
+  }
+});
+
+it('takes a number AWS returns for the string the parent declares', async () => {
+  const hook = (HeartbeatTimeout: unknown): Bag => ({ LifecycleHookName: 'hook', HeartbeatTimeout });
+  const after = stateOf({
+    Parent: record('AWS::AutoScaling::AutoScalingGroup', PARENT, { LifecycleHookSpecificationList: [hook('60')] }),
+    Child: record('AWS::AutoScaling::LifecycleHook', `${PARENT}|hook`, { AutoScalingGroupName: PARENT, NotificationMetadata: '***' }),
+  });
+  const before = stateOf({ Parent: record('AWS::AutoScaling::AutoScalingGroup', PARENT, {}, { observedProperties: {} }) });
+  const live = { LifecycleHookSpecificationList: [hook(60)] };
+  expect((await deploy(before, after, live)).observedProperties).toEqual(live);
+});
+
+it('takes a policy document for the JSON text the parent declares', async () => {
+  const move = MOVES.role;
+  const document = move.first['PolicyDocument'];
+  const after = stateOf({
+    Parent: record(move.type, PARENT, { Policies: [{ PolicyName: 'P', PolicyDocument: JSON.stringify(document, null, 2) }] }),
+    Child: record(move.child, 'child-1', move.removed),
+  });
+  const before = stateOf({ Parent: record(move.type, PARENT, {}, { observedProperties: {} }) });
+  const live = { Policies: [move.first] };
+  expect((await deploy(before, after, live)).observedProperties).toEqual(live);
 });

@@ -554,11 +554,11 @@ export function pruneMembersSiblingsStoppedWriting(
       ...Object.entries(next),
       ...Object.entries(droppedRedactedSiblings({ ...dropped.now, resources: {} })),
       ...Object.entries(droppedRedactedSiblings({ ...dropped.before, resources: {} })).map(
-        ([id, record]): [string, unknown] => [`${id} (before)`, { ...record, past: 'gone' }]
+        ([id, record]): [string, unknown] => [`${id} (before)`, record]
       ),
       ...Object.entries(previous).map(([id, record]): [string, unknown] => [
         `${id} (before)`,
-        record && { ...record, past: id in gone ? 'gone' : true },
+        id in gone ? record : record && { ...record, past: true },
       ]),
     ])
   );

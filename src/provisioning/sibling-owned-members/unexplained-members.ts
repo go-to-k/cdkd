@@ -101,7 +101,7 @@ function unexplainedStatement(
   writers: readonly Writers[]
 ): (statement: unknown) => boolean {
   const statements = statementsOf(declared)?.statements ?? [];
-  const own = new Set(statements.map(textOf));
+  const own = new Set(statements.map((s) => textOf(s)));
   const sids = new Set([
     ...statements.map((s) => (s as Bag | null)?.['Sid']),
     ...writers.flatMap(({ known }) => known.map((s) => s.properties![statementId])),
@@ -136,7 +136,8 @@ export function unexplainedKeys(
     const live = getAt(readback, path);
     if (isEmpty(live)) continue;
     const before = getAt(previous, path);
-    if (before !== undefined && textOf(before) === textOf(live)) continue;
+    const isDocument = forKey[0]!.statementId !== undefined;
+    if (before !== undefined && textOf(before, isDocument) === textOf(live, isDocument)) continue;
     const declared = getAt(properties, path);
     const writers = forKey.map((spec) => ({
       spec,
@@ -148,7 +149,7 @@ export function unexplainedKeys(
     }));
     const first = forKey[0]!;
     const recordedIn = (members: unknown): ((member: unknown) => boolean) => {
-      const recorded = new Set(Array.isArray(members) ? members.map(textOf) : []);
+      const recorded = new Set(Array.isArray(members) ? members.map((m) => textOf(m)) : []);
       return (member) => recorded.has(textOf(member));
     };
     if (first.fields !== undefined) {

@@ -83,13 +83,8 @@ const withMarksOf = (readback: Bag, kept: Bag): Bag =>
   kept === readback ? readback : carryRedactionMarks(readback, kept);
 
 /** The readback may predate the delete, so it can still hold what these wrote. */
-const asGone = (siblings: Siblings): Siblings =>
-  Object.fromEntries(
-    Object.entries(siblings).map(([id, sibling]) => [
-      `${id} (before)`,
-      { ...sibling, past: 'gone' as const },
-    ])
-  );
+const beforeCopies = (siblings: Siblings): Siblings =>
+  Object.fromEntries(Object.entries(siblings).map(([id, s]) => [`${id} (before)`, s]));
 
 /** `kept`: without what may be an own redacted record's. `left`: the keys then unexplained. */
 function explainedByOwn(reading: Omit<Reading, 'logicalId' | 'mask'>): {
@@ -175,7 +170,7 @@ export class OtherStackMembers {
           { ...dropped.before, resources: gone },
           logicalId
         );
-        return { ...asGone(past.siblings ?? {}), ...current.siblings };
+        return { ...beforeCopies(past.siblings ?? {}), ...current.siblings };
       },
       mask: (text) => masker()(text),
     });

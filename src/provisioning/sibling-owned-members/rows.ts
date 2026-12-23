@@ -86,14 +86,18 @@ export function canonicalJson(value: unknown): string | undefined {
   return JSON.stringify(sort(doc));
 }
 
-/** Unlike `canonicalJson`, tells two redacted values and two plain strings apart. */
-export function textOf(value: unknown): string {
+/**
+ * Unlike `canonicalJson`, tells two redacted values and two plain strings apart. A number and its
+ * string are one value; `document`: so are a JSON document and its text.
+ */
+export function textOf(value: unknown, document = false): string {
   let doc = value;
-  if (typeof doc === 'string') {
+  if (typeof doc === 'number' || typeof doc === 'boolean') doc = String(doc);
+  if (document && typeof doc === 'string') {
     try {
       doc = JSON.parse(doc) as unknown;
     } catch {
-      doc = value;
+      // Not a document: compared as it is.
     }
   }
   return JSON.stringify(doc, (_key, v: unknown) =>

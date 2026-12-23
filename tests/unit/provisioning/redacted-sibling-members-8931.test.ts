@@ -521,9 +521,9 @@ describe('members a sibling may own only by part of its record', () => {
       expect(stored.observedProperties).toEqual({ Policy: JSON.stringify({ Statement: [mine] }) });
     });
 
-    it('stores only the declared statement when the separate one hides its id', async () => {
+    it('leaves the whole policy out when the statement id is hidden', async () => {
       const c = bus('***', [mine, secret]);
-      expect(c.stored()).toEqual({ Policy: { Statement: [mine] } });
+      expect(c.stored()).toEqual({});
       expect(await c.reported({ Statement: [mine] })).toEqual([]);
     });
   });

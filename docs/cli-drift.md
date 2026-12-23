@@ -480,13 +480,21 @@ another stack's state cannot be read then, the snapshot leaves that member out,
 and cdkd names the stack: make its state readable (`cdkd state show <stack>`
 prints why it is not) and run `cdkd state refresh-observed`. A member another
 stack records as redacted is never stored, so each later update of a resource
-that declares no such list reads the other stacks again. A stack whose deploy
+that declares no such list, or whose snapshot of it differs from the template (a
+difference recorded by `--accept`), reads the other stacks again. A stack whose deploy
 is still running may have written its member before its record, so nothing
 recognizes the member at that moment; `cdkd state refresh-observed` afterwards
 removes it. A redacted resource in another region (IAM and Route 53 excepted)
 or another state bucket is not recognized. A rule or policy with a secret that
 left the template under a `Retain` policy, or by `cdkd state orphan`, is no
 longer known to cdkd, so its member is recorded and reported as AWS holds it.
+
+Two records can name one member: a policy the role declares and a separate one
+with the same name, or a rule that moved from a separate resource into its
+group. Where cdkd cannot tell whose value AWS held, the snapshot leaves the
+member out. Drift then does not compare it, `--revert` sends it back as AWS
+holds it, and the run names the property. `cdkd state refresh-observed` records
+it once only one of the two is left.
 
 ### Writers in other stacks
 
