@@ -33,15 +33,19 @@ export function journaledBaselines(
       continue;
     }
     for (const op of Array.isArray(segment.failedOperations) ? segment.failedOperations : []) {
-      if (
-        op.changeType !== 'UPDATE' ||
+      const oldDeleted =
         op.oldDeletedBeforeCreate === true ||
         op.replacedResourceDeleted === true ||
         op.pendingReplacementOf?.deleted === true ||
-        op.replacementOrphaned === 'delete-first'
-      ) {
+        op.replacementOrphaned === 'delete-first';
+      // The old resource is still there and unchanged: the bag went to the copy beside it.
+      const besideOld =
+        op.replacedPhysicalId !== undefined ||
+        op.pendingReplacementOf !== undefined ||
+        op.replacementOrphaned === 'create-first';
+      if (oldDeleted || (op.changeType !== 'UPDATE' && !besideOld)) {
         settled.add(op.logicalId);
-      } else if (!settled.has(op.logicalId)) {
+      } else if (!besideOld && !settled.has(op.logicalId)) {
         noteLater(op.logicalId, op.attemptedProperties);
       }
     }

@@ -683,6 +683,26 @@ describe('the baseline an unfinished deploy leaves in its journal', () => {
     expect(await heldAfter(failed, segments)).toBe(false);
   });
 
+  it.each([
+    [{ changeType: 'CREATE', physicalId: 'r-new', replacedPhysicalId: NAME, replacedResourceType: TYPE }],
+    [{ changeType: 'CREATE', pendingReplacementOf: { physicalId: NAME, resourceType: TYPE } }],
+    [{ replacementOrphaned: 'create-first' }],
+  ])('is kept across a failed replacement that left the old resource alone: %j', async (how) => {
+    const attemptedProperties = { ...v2, PublicAccessBlockConfiguration: blocked(false) };
+    const segments = [
+      segment(before, v2),
+      segment(failed[ID]!, v2, {
+        timestamp: 2,
+        runId: 'two',
+        operations: [],
+        failedOperations: [
+          { logicalId: ID, changeType: 'UPDATE', resourceType: TYPE, physicalId: NAME, attemptedProperties, ...how } as never,
+        ],
+      }),
+    ];
+    expect(await heldAfter(failed, segments)).toBe(true);
+  });
+
   it.each([true, false])('carries a key only drift reads unless a deploy in between set it (set: %s)', async (set) => {
     const accepted = { ...before, observedProperties: { ...v1, Monitoring: 'on' } };
     const middle = set ? { ...v2, Monitoring: 'on' } : v2;
