@@ -29,7 +29,6 @@ STACK="CdkdEcsServiceCrashLoopExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CLUSTER="cdkd-ecs-crash-loop-test"
-SERVICE="cdkd-ecs-crash-loop-svc"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -47,7 +46,7 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" >/dev/null 2>&1 || true
   fi
-  [ -n "${CRASH_LOG:-}" ] && rm -f "${CRASH_LOG}"
+  [ -n "${DEPLOY_LOG:-}" ] && rm -f "${DEPLOY_LOG}"
   set -eu
 }
 
@@ -73,39 +72,59 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-service_status() {
-  aws ecs describe-services --cluster "${CLUSTER}" --services "${SERVICE}" --region "${REGION}" \
+service_status() { # usage: service_status <service>
+  aws ecs describe-services --cluster "${CLUSTER}" --services "$1" --region "${REGION}" \
     --query 'services[0].[status, runningCount]' --output text | tr '\t' '|'
 }
 
-echo "==> Phase 1: a container that starts and exits must fail the deploy (about 10 minutes)"
-CRASH_LOG="$(mktemp -t cdkd-ecs-crash-loop.XXXXXX)"
+echo "==> Phase 1: an exiting container and a failing health check must fail the deploy (about 10 minutes)"
+DEPLOY_LOG="$(mktemp -t cdkd-ecs-crash-loop.XXXXXX)"
 set +e
-CDKD_TEST_CRASH=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback >"${CRASH_LOG}" 2>&1
+CDKD_TEST_BROKEN=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback >"${DEPLOY_LOG}" 2>&1
 RC=$?
 set -e
-cat "${CRASH_LOG}"
+cat "${DEPLOY_LOG}"
 if [ "${RC}" -eq 0 ]; then
-  echo "FAIL: the deploy succeeded although the container keeps exiting" >&2
+  echo "FAIL: the deploy succeeded although neither service can become healthy" >&2
   exit 1
 fi
-if ! grep -q 'its tasks start but keep stopping' "${CRASH_LOG}"; then
-  echo "FAIL: the deploy did not fail on the stopping tasks; the service may never have looked steady" >&2
+for NAME in exiting unhealthy; do
+  STATUS="$(service_status "cdkd-ecs-crash-loop-${NAME}")"
+  echo "    ${NAME}: ${STATUS}"
+  case "${STATUS}" in
+    DRAINING*|INACTIVE*) ;;
+    *) echo "FAIL: service ${NAME} is '${STATUS}' after the failed deploy, expected it deleted" >&2; exit 1 ;;
+  esac
+done
+# The waiter's own timeout reads differently, so this proves the rollout check failed one of them.
+if ! grep -q 'ECS never completed its rollout' "${DEPLOY_LOG}"; then
+  echo "FAIL: no service failed on its incomplete rollout" >&2
   exit 1
 fi
 
-echo "==> Phase 2: redeploy at once, while ECS may still drain the failed service"
-echo "    before the redeploy: $(service_status)"
-START="$(date +%s)"
+echo "==> Phase 2: redeploy at once, while ECS still drains the deleted services"
+set +e
 node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
-echo "    redeploy took $(($(date +%s) - START)) s"
-STATUS="$(service_status)"
-if [ "${STATUS}" != "ACTIVE|1" ]; then
-  echo "FAIL: service is '${STATUS}' after the redeploy, expected 'ACTIVE|1'" >&2
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DEPLOY_LOG}" 2>&1
+RC=$?
+set -e
+cat "${DEPLOY_LOG}"
+if [ "${RC}" -ne 0 ]; then
+  echo "FAIL: the immediate redeploy failed" >&2
   exit 1
 fi
+if ! grep -q 'is still draining; waiting until ECS releases the name' "${DEPLOY_LOG}"; then
+  echo "FAIL: no create met a draining service, so the wait was not exercised" >&2
+  exit 1
+fi
+for NAME in exiting unhealthy; do
+  STATUS="$(service_status "cdkd-ecs-crash-loop-${NAME}")"
+  if [ "${STATUS}" != "ACTIVE|1" ]; then
+    echo "FAIL: service ${NAME} is '${STATUS}' after the redeploy, expected 'ACTIVE|1'" >&2
+    exit 1
+  fi
+done
 
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -119,4 +138,4 @@ echo "    cluster ${CLUSTER} deleted (${STATUS})"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — a container that keeps exiting fails the deploy, and an immediate redeploy succeeds"
+echo "[verify] PASS — services that never become healthy fail the deploy, and an immediate redeploy succeeds"

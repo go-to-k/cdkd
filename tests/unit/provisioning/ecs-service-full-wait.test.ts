@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vite-plus/test';
-import { DeleteServiceCommand, DescribeServicesCommand, UpdateServiceCommand } from '@aws-sdk/client-ecs';
+import {
+  CreateServiceCommand,
+  DeleteServiceCommand,
+  DescribeServicesCommand,
+  UpdateServiceCommand,
+} from '@aws-sdk/client-ecs';
 
 // go-to-k/cdkd#5571: cdkd waits for ECS Service steady state by DEFAULT, as
 // CloudFormation does, and a circuit-breaker verdict (a FAILED deployment, or
@@ -69,6 +74,7 @@ ecsPrototype.serviceNameHeld = serviceNameHeldSpy;
 afterAll(() => {
   ecsPrototype.serviceNameHeld = realServiceNameHeld;
 });
+import { serviceInactiveWait } from '../../../src/provisioning/providers/ecs/shared.js';
 import {
   setResolvedResourceTimeouts,
   clearResolvedResourceTimeouts,
@@ -273,97 +279,120 @@ describe('ECS Service wait semantics (go-to-k/cdkd#5571)', () => {
       }
     });
 
-    it('warns and continues when the rollout stays IN_PROGRESS past the grace window', async () => {
-      vi.useFakeTimers();
+    describe('a rollout that has not completed when the service first looks steady', () => {
       const originalSleep = settleRolloutDelays.sleep;
-      settleRolloutDelays.sleep = () => {
-        vi.setSystemTime(Date.now() + 130_000);
-        return Promise.resolve();
-      };
-      try {
-        mockCreateOk();
-        mockSend.mockResolvedValue({
-          services: [{ deployments: [{ rolloutState: 'IN_PROGRESS' }] }],
-        });
-
-        await new ECSProvider().create('MySvc', 'AWS::ECS::Service', CREATE_PROPS);
-
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('rollout is still IN_PROGRESS'));
-      } finally {
-        settleRolloutDelays.sleep = originalSleep;
-        vi.useRealTimers();
-      }
-    });
-
-    describe('a container that starts and exits', () => {
-      const originalSleep = settleRolloutDelays.sleep;
-      const rollout = (runningCount: number, rolloutState = 'IN_PROGRESS') => ({
-        services: [{ deployments: [{ rolloutState, desiredCount: 1, runningCount }] }],
+      const rollout = (rolloutState: string) => ({
+        services: [{ deployments: [{ rolloutState, desiredCount: 1, runningCount: 1 }] }],
       });
+      const deleted = () => mockSend.mock.calls.some(([cmd]) => cmd instanceof DeleteServiceCommand);
+      const create = () => new ECSProvider().create('MySvc', 'AWS::ECS::Service', CREATE_PROPS);
       beforeEach(() => {
         vi.useFakeTimers();
         settleRolloutDelays.sleep = () => {
           vi.setSystemTime(Date.now() + 30_000);
           return Promise.resolve();
         };
+        mockCreateOk();
       });
       afterEach(() => {
         settleRolloutDelays.sleep = originalSleep;
         vi.useRealTimers();
       });
 
-      it('fails the create at the wait limit and deletes the service', async () => {
-        mockCreateOk();
-        let read = 0;
-        mockSend.mockImplementation(async () => rollout(read++ % 3 === 0 ? 1 : 0));
-
-        await expect(
-          new ECSProvider().create('MySvc', 'AWS::ECS::Service', CREATE_PROPS)
-        ).rejects.toThrow(/did not reach steady state: its tasks start but keep stopping/);
-        expect(mockSend.mock.calls.some(([cmd]) => cmd instanceof DeleteServiceCommand)).toBe(true);
-      });
-
-      it('takes the breaker verdict that comes after the first grace window', async () => {
-        mockCreateOk();
-        let read = 0;
-        mockSend.mockImplementation(async () =>
-          read++ < 8 ? rollout(0) : rollout(0, 'FAILED')
+      it('fails the create at the wait limit and deletes the service, though its tasks run', async () => {
+        const start = Date.now();
+        mockSend.mockImplementation(async () => rollout('IN_PROGRESS'));
+        await expect(create()).rejects.toThrow(
+          /did not reach steady state: ECS never completed its rollout/
         );
-        await expect(
-          new ECSProvider().create('MySvc', 'AWS::ECS::Service', CREATE_PROPS)
-        ).rejects.toThrow('circuit breaker failed the rollout');
+        expect(deleted()).toBe(true);
+        expect(Date.now() - start).toBe(600_000);
       });
 
-      it('passes a service that recovers', async () => {
-        mockCreateOk();
+      it.each([
+        ['COMPLETED', undefined],
+        ['FAILED', 'circuit breaker failed the rollout'],
+      ])('takes a %s that comes after two minutes', async (state, failure) => {
         let read = 0;
-        mockSend.mockImplementation(async () =>
-          read++ < 8 ? rollout(0) : rollout(1, 'COMPLETED')
-        );
-        await new ECSProvider().create('MySvc', 'AWS::ECS::Service', CREATE_PROPS);
-        expect(mockSend.mock.calls.some(([cmd]) => cmd instanceof DeleteServiceCommand)).toBe(false);
+        mockSend.mockImplementation(async () => rollout(read++ < 8 ? 'IN_PROGRESS' : state));
+        if (failure === undefined) await create();
+        else await expect(create()).rejects.toThrow(failure);
+        expect(deleted()).toBe(failure !== undefined);
       });
 
-      it('does not fail a service that turned steady just before the wait limit', async () => {
-        mockCreateOk();
+      it('gives a service that turned steady just before the limit two more minutes', async () => {
         waitUntilServicesStableMock.mockImplementation(async () => {
           vi.setSystemTime(Date.now() + 590_000);
           return { state: 'SUCCESS' };
         });
         let read = 0;
-        mockSend.mockImplementation(async () =>
-          read++ < 2 ? rollout(1) : rollout(1, 'COMPLETED')
-        );
-        await new ECSProvider().create('MySvc', 'AWS::ECS::Service', CREATE_PROPS);
-        expect(mockSend.mock.calls.some(([cmd]) => cmd instanceof DeleteServiceCommand)).toBe(false);
+        mockSend.mockImplementation(async () => rollout(read++ < 3 ? 'IN_PROGRESS' : 'COMPLETED'));
+        await create();
+        expect(deleted()).toBe(false);
+      });
+    });
+
+    describe('CreateService refused while a deleted service of the name drains', () => {
+      const originalSleep = serviceInactiveWait.sleep;
+      const draining = () =>
+        Object.assign(new Error('Unable to Start a service that is still Draining.'), {
+          name: 'InvalidParameterException',
+        });
+      const creates = () =>
+        mockSend.mock.calls.filter(([cmd]) => cmd instanceof CreateServiceCommand).length;
+      const answerCreates = (...errors: Array<Error | undefined>) =>
+        mockSend.mockImplementation(async (cmd: unknown) => {
+          if (cmd instanceof CreateServiceCommand) {
+            const error = errors.shift();
+            if (error) throw error;
+            return { service: { serviceArn: SERVICE_ARN, serviceName: 'my-service' } };
+          }
+          return { services: [{ deployments: [{ rolloutState: 'COMPLETED' }] }] };
+        });
+      const create = () => new ECSProvider().create('MySvc', 'AWS::ECS::Service', CREATE_PROPS);
+      beforeEach(() => {
+        serviceInactiveWait.sleep = vi.fn(async () => {});
+      });
+      afterEach(() => {
+        serviceInactiveWait.sleep = originalSleep;
       });
 
-      it('continues once the tasks have stayed up for a whole grace window', async () => {
-        mockCreateOk();
-        let read = 0;
-        mockSend.mockImplementation(async () => rollout(read++ < 2 ? 0 : 1));
-        await new ECSProvider().create('MySvc', 'AWS::ECS::Service', CREATE_PROPS);
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('rollout is still IN_PROGRESS'));
+      it('waits until the name is released, then creates', async () => {
+        answerCreates(draining());
+        serviceNameHeldSpy
+          .mockResolvedValueOnce(true)
+          .mockResolvedValueOnce(true)
+          .mockResolvedValueOnce(true)
+          .mockResolvedValueOnce(false);
+        await create();
+        expect(creates()).toBe(2);
+        expect(serviceInactiveWait.sleep).toHaveBeenCalledTimes(2);
+      });
+
+      it('deletes the new service when its own wait then fails', async () => {
+        answerCreates(draining());
+        serviceNameHeldSpy.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+        waitUntilServicesStableMock.mockRejectedValue(new Error('timed out'));
+        await expect(create()).rejects.toThrow('did not reach steady state');
+        expect(mockSend.mock.calls.some(([cmd]) => cmd instanceof DeleteServiceCommand)).toBe(true);
+      });
+
+      it('keeps the refusal when the name cannot be read', async () => {
+        answerCreates(draining());
+        serviceNameHeldSpy.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('denied'));
+        await expect(create()).rejects.toThrow('Failed to create ECS service');
+        expect(creates()).toBe(1);
+      });
+
+      it('does not wait on another refusal', async () => {
+        answerCreates(
+          Object.assign(new Error('Container instances not found.'), {
+            name: 'InvalidParameterException',
+          })
+        );
+        await expect(create()).rejects.toThrow('Failed to create ECS service');
+        expect(creates()).toBe(1);
+        expect(serviceNameHeldSpy).toHaveBeenCalledTimes(1);
       });
     });
 

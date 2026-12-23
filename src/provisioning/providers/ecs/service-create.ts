@@ -23,7 +23,11 @@ import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js'
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { commandHole } from '../../../utils/pasteable-command.js';
-import { resolvedResourceTimeoutMs } from '../../resource-timeout-registry.js';
+import {
+  sdkWaitCapMs,
+  sdkWaiterSeconds,
+  withinEnclosingDeadlineMs,
+} from '../../resource-timeout-registry.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import {
   hasErrorName,
@@ -41,9 +45,10 @@ import {
   failedRequestedDeployment,
   describeRollout,
   EcsCircuitBreakerVerdict,
-  EcsUnsteadyRolloutError,
+  EcsRolloutIncompleteError,
+  DRAIN_WAIT_MS,
+  serviceInactiveWait,
   ROLLOUT_GRACE_MS,
-  isShortOfTasks,
   wrapBreakerFailedError,
   controllerSkipsWait,
   rolloutSupersededBy,
@@ -124,14 +129,14 @@ export async function createService(
     const skipReason = controllerSkipsWait(properties);
     const heldBeforeMeasured =
       process.env['CDKD_NO_WAIT'] !== 'true' && skipReason === undefined && !replayingState;
-    const heldBefore: NameHeldBefore = heldBeforeMeasured
+    let heldBefore: NameHeldBefore = heldBeforeMeasured
       ? await nameHeldBefore(
           () => this.serviceNameHeld(properties['Cluster'] as string | undefined, serviceName),
           (error) => hasErrorName(error, ['ClusterNotFoundException'])
         )
       : 'free';
 
-    const sendCreate = async (command: CreateServiceCommand) => {
+    const sendCreateOnce = async (command: CreateServiceCommand) => {
       const attemptStartMs = Date.now();
       try {
         return await client.send(command);
@@ -153,6 +158,22 @@ export async function createService(
           reportCreatedResource(logicalId, resourceType, survivorArn);
         }
         throw createError;
+      }
+    };
+    const sendCreate = async (command: CreateServiceCommand) => {
+      try {
+        return await sendCreateOnce(command);
+      } catch (createError) {
+        if (!isDrainingRefusal(createError)) throw createError;
+        log.warn(
+          `ECS service ${logicalId}: a deleted service of the same name is still draining; waiting until ECS releases the name`
+        );
+        const released = await waitForNameReleased(() =>
+          this.serviceNameHeld(properties['Cluster'] as string | undefined, serviceName)
+        );
+        if (!released) throw createError;
+        heldBefore = 'free';
+        return await sendCreateOnce(command);
       }
     };
     const response = await sendCreate(
@@ -321,6 +342,30 @@ export async function createService(
   }
 }
 
+export function isDrainingRefusal(error: unknown): boolean {
+  return (
+    hasErrorName(error, ['InvalidParameterException']) &&
+    error instanceof Error &&
+    /service that is still draining/i.test(error.message)
+  );
+}
+
+/** False when the name is still held at the limit or cannot be read. */
+async function waitForNameReleased(held: () => Promise<boolean>): Promise<boolean> {
+  const deadline =
+    serviceInactiveWait.now() +
+    withinEnclosingDeadlineMs(sdkWaitCapMs('AWS::ECS::Service', DRAIN_WAIT_MS));
+  for (;;) {
+    try {
+      if (!(await held())) return true;
+    } catch {
+      return false;
+    }
+    if (serviceInactiveWait.now() >= deadline) return false;
+    await serviceInactiveWait.sleep(3_000);
+  }
+}
+
 export async function serviceNameHeld(
   this: ECSProvider,
   cluster: string | undefined,
@@ -419,7 +464,7 @@ export async function settleService(
     log.debug(`Waiting for ECS service ${logicalId} to reach steady state...`);
     // The 600s floor is deliberate (a crash loop must not hold a deploy 30m); --resource-timeout
     // only raises it.
-    const maxWaitTime = Math.max(600, (resolvedResourceTimeoutMs('AWS::ECS::Service') ?? 0) / 1000);
+    const maxWaitTime = sdkWaiterSeconds('AWS::ECS::Service', 600_000, 5);
     const waitEnds = Date.now() + maxWaitTime * 1000;
     const client = this.getClient();
     const breakerVerdict = new AbortController();
@@ -460,7 +505,8 @@ export async function settleService(
     }
     if (failedRollout !== undefined) throw wrapBreakerFailedError(failedRollout);
     // The waiter can succeed seconds before the PRIMARY deployment's rolloutState turns COMPLETED.
-    let graceEnds = Date.now() + ROLLOUT_GRACE_MS;
+    const rolloutEnds =
+      Date.now() + withinEnclosingDeadlineMs(Math.max(waitEnds - Date.now(), ROLLOUT_GRACE_MS));
     let settledDeployment: Deployment | undefined;
     for (;;) {
       throwIfReadinessAborted(signal);
@@ -479,18 +525,9 @@ export async function settleService(
         throw wrapBreakerFailedError(settledDeployment);
       }
       if (rolloutState === undefined || rolloutState === 'COMPLETED') break;
-      // A container that starts and exits looks steady for a moment, and ECS may never fail its
-      // rollout, so the grace window restarts whenever the deployment is short of tasks.
-      if (isShortOfTasks(settledDeployment)) {
-        if (Date.now() >= waitEnds) throw new EcsUnsteadyRolloutError();
-        graceEnds = Date.now() + ROLLOUT_GRACE_MS;
-      }
-      if (Date.now() >= graceEnds) {
-        log.warn(
-          `ECS service ${logicalId} is steady but its rollout is still ${rolloutState} after the post-stability grace window; continuing`
-        );
-        break;
-      }
+      // The waiter compares task counts only, so tasks that keep exiting or failing health checks
+      // can pass it. Only COMPLETED proves the rollout.
+      if (Date.now() >= rolloutEnds) throw new EcsRolloutIncompleteError();
       await abortableSleep(settleRolloutDelays.sleep, 3_000, signal);
     }
     const supersededBy = rolloutSupersededBy(requested, settledDeployment);

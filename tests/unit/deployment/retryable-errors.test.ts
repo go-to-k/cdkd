@@ -837,18 +837,17 @@ describe('isNameCooldownError', () => {
 
 describe('name cooldown — Step Functions + the sibling sweep (issue #2116)', () => {
   /** Spell entries out literally: a table driven off the constant would not notice a deleted entry. */
-  it('holds exactly the six swept spellings, and no more', () => {
+  it('holds exactly the five swept spellings, and no more', () => {
     expect([...NAME_COOLDOWN_ERROR_MESSAGE_PATTERNS].sort()).toEqual(
       [
         'QueueDeletedRecently',
-        'Unable to Start a service that is still Draining',
         'StateMachineDeleting',
         'State Machine is being deleted',
         'conflicting conditional operation',
         'wait 60 seconds',
       ].sort()
     );
-    expect(NAME_COOLDOWN_ERROR_MESSAGE_PATTERNS).toHaveLength(6);
+    expect(NAME_COOLDOWN_ERROR_MESSAGE_PATTERNS).toHaveLength(5);
   });
 
   /**
@@ -874,7 +873,6 @@ describe('name cooldown — Step Functions + the sibling sweep (issue #2116)', (
       true,
       'SFN error code alone',
     ],
-    ['Unable to Start a service that is still Draining.', true, true, 'ECS create while the old service drains'],
     ['AWS.SimpleQueueService.QueueDeletedRecently', true, true, 'SQS error code'],
     [
       'You must wait 60 seconds after deleting a queue before you can create another with the same name.',

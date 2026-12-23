@@ -217,19 +217,19 @@ export class EcsCircuitBreakerVerdict extends Error {
   }
 }
 
-/** The waiter saw enough running tasks once, but they kept stopping. */
-export class EcsUnsteadyRolloutError extends Error {
+export class EcsRolloutIncompleteError extends Error {
   constructor() {
-    super('its tasks start but keep stopping, so the rollout never completed');
-    this.name = 'EcsUnsteadyRolloutError';
+    super(
+      'ECS never completed its rollout, which usually means its tasks keep stopping or fail their health checks'
+    );
+    this.name = 'EcsRolloutIncompleteError';
   }
 }
 
+/** The least time a rollout gets to complete once the service is stable. */
 export const ROLLOUT_GRACE_MS = 120_000;
 
-export function isShortOfTasks(deployment: Deployment | undefined): boolean {
-  return (deployment?.runningCount ?? 0) < (deployment?.desiredCount ?? 0);
-}
+export const DRAIN_WAIT_MS = 600_000;
 
 export function wrapBreakerFailedError(failed: Deployment): EcsCircuitBreakerVerdict {
   return new EcsCircuitBreakerVerdict(

@@ -114,7 +114,7 @@ CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/SR late-apply/DR late-apply/DR-
 BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RecordTruthful late-apply/LA-fwd-prefix:RollbackRestores late-apply/DR-prefix:RecordTruthful late-apply/DR-add-prefix:RecordTruthful"
 # ecs-rollout-wait/CdkdEcsRolloutWait.tla (#9024, #9029).
 CI_CONFIGS="$CI_CONFIGS ecs-rollout-wait/E"
-BUG_CONFIGS="$BUG_CONFIGS ecs-rollout-wait/E-prefix:NoCrashLoopPassed ecs-rollout-wait/E-drain-prefix:DrainWaitedOut"
+BUG_CONFIGS="$BUG_CONFIGS ecs-rollout-wait/E-prefix:NoBrokenPassed ecs-rollout-wait/E-drain-prefix:DrainWaitedOut"
 
 # managed-stack-settle/CdkdManagedStackSettle.tla (#8173).
 CI_CONFIGS="$CI_CONFIGS managed-stack-settle/M"

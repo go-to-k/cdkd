@@ -7,7 +7,7 @@ export class EcsServiceCrashLoopStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    const crash = process.env.CDKD_TEST_CRASH === 'true';
+    const broken = process.env.CDKD_TEST_BROKEN === 'true';
 
     const vpc = new ec2.Vpc(this, 'Vpc', {
       maxAzs: 1,
@@ -18,24 +18,34 @@ export class EcsServiceCrashLoopStack extends cdk.Stack {
       vpc,
       clusterName: 'cdkd-ecs-crash-loop-test',
     });
-    const taskDefinition = new ecs.FargateTaskDefinition(this, 'TaskDef', {
-      cpu: 256,
-      memoryLimitMiB: 512,
-    });
-    // It runs long enough to be counted as running, so the service looks steady once.
-    taskDefinition.addContainer('App', {
-      image: ecs.ContainerImage.fromRegistry('public.ecr.aws/docker/library/busybox:latest'),
-      command: ['sh', '-c', crash ? 'sleep 30; exit 1' : 'sleep 3600'],
-    });
-    new ecs.FargateService(this, 'Svc', {
-      cluster,
-      taskDefinition,
-      serviceName: 'cdkd-ecs-crash-loop-svc',
-      desiredCount: 1,
-      assignPublicIp: true,
-      vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
-      minHealthyPercent: 0,
-      maxHealthyPercent: 200,
+    const addService = (id: string, container: Omit<ecs.ContainerDefinitionOptions, 'image'>) => {
+      const taskDefinition = new ecs.FargateTaskDefinition(this, `${id}TaskDef`, {
+        cpu: 256,
+        memoryLimitMiB: 512,
+      });
+      taskDefinition.addContainer('App', {
+        image: ecs.ContainerImage.fromRegistry('public.ecr.aws/docker/library/busybox:latest'),
+        ...container,
+      });
+      new ecs.FargateService(this, id, {
+        cluster,
+        taskDefinition,
+        serviceName: `cdkd-ecs-crash-loop-${id.toLowerCase()}`,
+        desiredCount: 1,
+        assignPublicIp: true,
+        vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
+        minHealthyPercent: 100,
+        maxHealthyPercent: 200,
+      });
+    };
+    addService('Exiting', { command: ['sh', '-c', broken ? 'exit 3' : 'sleep 3600'] });
+    addService('Unhealthy', {
+      command: ['sleep', '3600'],
+      healthCheck: {
+        command: ['CMD-SHELL', broken ? 'exit 1' : 'exit 0'],
+        interval: cdk.Duration.seconds(30),
+        retries: 5,
+      },
     });
   }
 }

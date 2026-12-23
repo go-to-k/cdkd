@@ -120,7 +120,6 @@ export const NAME_COOLDOWN_ERROR_MESSAGE_PATTERNS: readonly string[] = [
   'StateMachineDeleting',
   'State Machine is being deleted',
   'conflicting conditional operation',
-  'Unable to Start a service that is still Draining',
 ];
 
 export const RETRYABLE_ERROR_MESSAGE_PATTERNS: readonly string[] = [

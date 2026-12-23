@@ -395,6 +395,7 @@ gates:
       - "src/provisioning/slow-cc-operation-timeouts.ts"
       - "src/provisioning/cloud-control/managed-stack-settle.ts"
       - "src/provisioning/providers/ecs/service-create.ts"
+      - "src/provisioning/providers/ecs/shared.ts"
       - "src/provisioning/cloud-control/failed-create-recovery.ts"
       - "src/provisioning/cloud-control/wait.ts"
       - "src/provisioning/cloud-control-provider.ts"
