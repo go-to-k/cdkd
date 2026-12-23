@@ -404,6 +404,27 @@ it('stores what AWS holds at an undeclared property AWS moves with another one',
   expect(next[ID]!.observedProperties).toEqual(live);
 });
 
+it('keeps no secret of a sibling an earlier snapshot holds', async () => {
+  const hook = (LifecycleHookName: string, more: Bag = {}): Bag => ({ LifecycleHookName, LifecycleTransition: 'launch', ...more });
+  const own = { LifecycleHookSpecificationList: [hook('own')] };
+  const siblings: Records = {
+    Hook: record(
+      'AWS::AutoScaling::LifecycleHook',
+      { ...hook('theirs'), NotificationMetadata: '***', AutoScalingGroupName: NAME },
+      { physicalId: `${NAME}|theirs` }
+    ),
+  };
+  const state: Records = {
+    ...siblings,
+    [ID]: record('AWS::AutoScaling::AutoScalingGroup', { ...own, Cooldown: '1' }, {
+      observedProperties: { LifecycleHookSpecificationList: [hook('own'), hook('theirs', { NotificationMetadata: 'hunter2' })], Cooldown: '1' },
+    }),
+  };
+  const live = { LifecycleHookSpecificationList: [hook('own', { HeartbeatTimeout: 60 })], Cooldown: '2' };
+  const next = await deploy(state, { ...own, Cooldown: '2' }, live, siblings);
+  expect(next[ID]!.observedProperties).toEqual({ ...own, Cooldown: '2' });
+});
+
 it('stores the declared value where the resource holds exactly that again', async () => {
   const state: Records = {
     [ID]: record('AWS::Logs::LogGroup', { RetentionInDays: 7, Tags: [] }, { observedProperties: { RetentionInDays: 30, Tags: [] } }),

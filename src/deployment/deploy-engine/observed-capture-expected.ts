@@ -6,6 +6,7 @@ import { type SettleBaseline, baselineHoldingExpected } from '../expected-baseli
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
+import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 
@@ -30,7 +31,19 @@ export async function installExpectedBaseline(
   } catch {
     // No route: the seeder answers the read itself.
   }
-  const earlier = prior?.observedProperties;
+  const readContext = buildReadCurrentStateContext({ resources: stateResources }, logicalId);
+  const recorded = prior?.observedProperties;
+  // An older snapshot may hold a member with a sibling's secret.
+  const earlier =
+    recorded &&
+    withoutRedactedSiblingMembers(
+      target.resourceType,
+      target.physicalId,
+      recorded,
+      target.properties,
+      readContext.siblings,
+      { previous: recorded, context: { ...readContext, afterOwnWrite: true } }
+    );
   const resent = unsettledPropertiesOf(prior);
   const { unsettledProperties: _resent, ...settledPrior } = prior ?? {};
   const expected = await baselineHoldingExpected({
@@ -39,7 +52,7 @@ export async function installExpectedBaseline(
     read,
     settle,
     provider,
-    readContext: buildReadCurrentStateContext({ resources: stateResources }, logicalId),
+    readContext,
     ...(prior !== undefined && {
       against: 'template' as const,
       keys: keysReadDifferently(
