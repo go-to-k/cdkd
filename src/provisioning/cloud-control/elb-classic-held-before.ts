@@ -14,7 +14,7 @@ const POLICY_LIST_KEYS = ['Policies', 'LBCookieStickinessPolicy', 'AppCookieStic
  * that no record owned, one per key: a record keeps a path's items only while its key is unsettled.
  */
 export const CLASSIC_ELB_HELD_BEFORE_PATHS: readonly string[] = POLICY_LIST_KEYS.map(
-  (key) => `${key}${HELD_BEFORE_SUFFIX}`
+  (key) => key + HELD_BEFORE_SUFFIX
 );
 export const CLASSIC_ELB_HELD_BEFORE_PATH = 'Policies.heldBefore';
 
@@ -84,7 +84,7 @@ export function withoutHeldBefore(
   let out = previous;
   for (const key of POLICY_LIST_KEYS) {
     // Each key's own evidence: a rollback joins records whose keys settled at different updates.
-    const held = items?.get(`${key}${HELD_BEFORE_SUFFIX}`);
+    const held = items?.get(key + HELD_BEFORE_SUFFIX);
     if (held === undefined || held.size === 0) continue;
     if (!substituted.has(key) || !Array.isArray(previous[key])) continue;
     const list = previous[key] as unknown[];
