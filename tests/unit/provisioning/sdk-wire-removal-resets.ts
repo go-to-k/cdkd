@@ -451,6 +451,12 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::FSx::FileSystem': {
     Tags: '#7538',
   },
+  'AWS::FraudDetector::Detector': {
+    Description: '#9003',
+    DetectorVersionStatus: '#9003',
+    RuleExecutionMode: '#9003',
+    Tags: '#9003',
+  },
   'AWS::GameLift::GameServerGroup': {
     Tags: '#7549',
   },

@@ -732,6 +732,8 @@ describe("a destroy's kept-resource record (retained.json, go-to-k/cdkd#4705)", 
         ? { LastModified: new Date(Date.now()) }
         : realSend(cmd)
     );
+    // Every caller loads the record first; the save reuses that body, with no second GET.
+    await backend.loadRetainedRecord('App', 'us-east-1');
     client.send.mockClear();
     await backend.saveRetainedResources('App', 'us-east-1', [{ ...entry, logicalId: 'New' }]);
     expect(client.send.mock.calls.map((c) => (c[0] as object).constructor.name)).toEqual([
@@ -750,6 +752,8 @@ describe("a destroy's kept-resource record (retained.json, go-to-k/cdkd#4705)", 
       }
       return realSend(cmd);
     });
+    // Every caller loads the record first; the save reuses that body, with no second GET.
+    await backend.loadRetainedRecord('App', 'us-east-1');
     client.send.mockClear();
     await backend.saveRetainedResources('App', 'us-east-1', [{ ...entry, logicalId: 'New' }]);
     expect(client.send.mock.calls.map((c) => (c[0] as object).constructor.name)).toEqual([

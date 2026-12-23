@@ -145,6 +145,14 @@ describe('AWS managed replica keys on a template-bag baseline (go-to-k/cdkd#5790
     expect(kmsSend).not.toHaveBeenCalled();
   });
 
+  it.each([false, 'false'])('is no drift: encryption declared off (%s), which AWS leaves out', async (SSEEnabled) => {
+    const { SSESpecification: _sse, Replicas: _keys, ...off } = readback();
+    const bare = { ...off, Replicas: [{ Region: 'us-east-1' }, { Region: 'eu-west-1' }] };
+    expect(await driftPaths(templateBag({ SSEEnabled }), bare)).toEqual([]);
+    expect(await driftPaths(templateBag({ SSEEnabled }), readback()), 'turned on outside').toContain('SSESpecification.SSEEnabled');
+    expect(await driftPaths(templateBag(), bare), 'turned off outside').toContain('SSESpecification');
+  });
+
   it('a mixed table (one replica on a customer managed key) completes nothing', async () => {
     const declared = templateBag();
     declared.Replicas[1] = { Region: 'eu-west-1', SSESpecification: { KMSMasterKeyId: CMK_WEST } };

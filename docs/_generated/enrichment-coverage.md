@@ -16,12 +16,12 @@ Gap severity depends on the tier. A gap on an **SDK-backed** type (`sdk-fallback
 
 ## Summary
 
-- Classified types (cached schema): **155**
+- Classified types (cached schema): **156**
 - Fully enriched: **53**
 - No computed attribute (Ref == physicalId is correct): **19**
 - **Pure-CC latent gaps (unenriched-computed, blocks CI): 0**
-- SDK-fallback gaps (informational, #614 path only): **83**
-- Types with allow-listed (not-a-gap) attributes: **95**
+- SDK-fallback gaps (informational, #614 path only): **84**
+- Types with allow-listed (not-a-gap) attributes: **96**
 
 ## Pure-CC latent gaps
 
@@ -73,6 +73,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::Events::Archive` | `Arn` |
 | `AWS::Events::EventBus` | `Arn` |
 | `AWS::Events::Rule` | `RuleName` |
+| `AWS::FraudDetector::Detector` | `CreatedTime`, `DetectorVersionId`, `LastUpdatedTime` |
 | `AWS::FSx::FileSystem` | `DNSName`, `LustreMountName`, `OntapInterclusterIpAddresses`, `ResourceARN`, `RootVolumeId` |
 | `AWS::GameLift::GameServerGroup` | `AutoScalingGroupArn` |
 | `AWS::IAM::AccessKey` | `SecretAccessKey` |
@@ -202,6 +203,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::Events::Archive` | yes | sdk-fallback-gap | `Arn` (GAP) |
 | `AWS::Events::EventBus` | yes | sdk-fallback-gap | `Arn` (GAP) |
 | `AWS::Events::Rule` | yes | sdk-fallback-gap | `Arn` (allow), `RuleName` (GAP) |
+| `AWS::FraudDetector::Detector` | yes | sdk-fallback-gap | `Arn` (allow), `CreatedTime` (GAP), `DetectorVersionId` (GAP), `LastUpdatedTime` (GAP) |
 | `AWS::FSx::FileSystem` | yes | sdk-fallback-gap | `DNSName` (GAP), `Id` (allow), `LustreMountName` (GAP), `OntapInterclusterIpAddresses` (GAP), `ResourceARN` (GAP), `RootVolumeId` (GAP) |
 | `AWS::GameLift::GameServerGroup` | yes | sdk-fallback-gap | `AutoScalingGroupArn` (GAP), `GameServerGroupArn` (allow) |
 | `AWS::Glue::Connection` | yes | enriched | `Name` (allow) |

@@ -10,6 +10,7 @@
  * client and reads the thrown error through both `isDeleteStarted` and the
  * consumer, `replacedDeleteFailureVerdict`.
  */
+import { withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { NoSuchEntityException } from '@aws-sdk/client-iam';
 
@@ -285,9 +286,16 @@ describe('AWS::IAM::ManagedPolicy delete (go-to-k/cdkd#4946)', () => {
 });
 
 describe('AWS::IAM::User delete (go-to-k/cdkd#4946)', () => {
-  const del = () => new IAMUserGroupProvider().delete('U', 'alice', 'AWS::IAM::User');
+  const del = () =>
+    withStackAccessKeys(
+      false,
+      () => {
+        return new IAMUserGroupProvider().delete('U', 'alice', 'AWS::IAM::User');
+      },
+      async () => ({ records: [] })
+    );
   const empty: Record<string, Handler> = {
-    GetUserCommand: () => ({ User: { UserName: 'alice' } }),
+    GetUserCommand: () => ({ User: { UserName: 'alice', UserId: 'AIDAALICE' } }),
     ListGroupsForUserCommand: () => ({ Groups: [] }),
     ListAttachedUserPoliciesCommand: () => ({ AttachedPolicies: [] }),
     ListUserPoliciesCommand: () => ({ PolicyNames: [] }),
@@ -329,6 +337,7 @@ describe('AWS::IAM::User delete (go-to-k/cdkd#4946)', () => {
         GetUserCommand: () => ({
           User: {
             UserName: 'alice',
+            UserId: 'AIDAALICE',
             PermissionsBoundary: { PermissionsBoundaryArn: 'arn:aws:iam::123456789012:policy/b' },
           },
         }),
@@ -350,15 +359,16 @@ describe('AWS::IAM::User delete (go-to-k/cdkd#4946)', () => {
     expect(sent.at(-1)).toBe('DeleteUserCommand');
   });
 
-  it('the login profile deleted, then the access-key delete refused: unconfirmed', async () => {
+  it('a user with an access key no scan can check is refused before anything is stripped', async () => {
     drive({
       ...empty,
       DeleteLoginProfileCommand: () => ({}),
       ListAccessKeysCommand: () => ({ AccessKeyMetadata: [{ AccessKeyId: 'AKIAEXAMPLE' }] }),
-      DeleteAccessKeyCommand: refuse,
     });
-    await expectStripped(del());
-    expect(sent).not.toContain('DeleteUserCommand');
+    await expect(
+      withStackAccessKeys(false, () => new IAMUserGroupProvider().delete('U', 'alice', 'AWS::IAM::User'))
+    ).resolves.toMatchObject({ outcome: 'skipped' });
+    expect(sent).toEqual(['GetUserCommand', 'ListAccessKeysCommand']);
   });
 
   it('nothing to strip, DeleteUser refused: kept', async () => {

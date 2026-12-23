@@ -82,6 +82,7 @@
     "AWS::Events::EventBus",
     "AWS::Events::Rule",
     "AWS::FSx::FileSystem",
+    "AWS::FraudDetector::Detector",
     "AWS::GameLift::GameServerGroup",
     "AWS::Glue::Connection",
     "AWS::Glue::Crawler",
@@ -1960,6 +1961,7 @@
         "globaltable-stream-view-type",
         "globaltable-template-baseline-drift",
         "lambda",
+        "rollback-observed-baseline-refresh",
         "rollback-replay-effective-props",
         "tags-propagation"
       ],
@@ -2018,6 +2020,9 @@
           "literal"
         ],
         "lambda": [
+          "l2"
+        ],
+        "rollback-observed-baseline-refresh": [
           "l2"
         ],
         "rollback-replay-effective-props": [
@@ -5117,6 +5122,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "networkmanager-nat-gateway-removal",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -5515,6 +5521,9 @@
         ],
         "network-firewall-keep-nat-gateways": [
           "l1",
+          "literal"
+        ],
+        "networkmanager-nat-gateway-removal": [
           "literal"
         ],
         "nlb-quic-server-id": [
@@ -6349,6 +6358,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "networkmanager-nat-gateway-removal",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -6803,6 +6813,9 @@
         ],
         "network-firewall-keep-nat-gateways": [
           "l1",
+          "literal"
+        ],
+        "networkmanager-nat-gateway-removal": [
           "literal"
         ],
         "nlb-quic-server-id": [
@@ -8948,13 +8961,21 @@
       "resourceType": "AWS::IAM::AccessKey",
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
-        "iam-access-key"
+        "access-key-foreign-user",
+        "iam-access-key",
+        "schema-v18-to-v19-migration"
       ],
       "signals": {
         "access-key-cloudmap-fix-forward-orphan": [
           "l1"
         ],
+        "access-key-foreign-user": [
+          "l1"
+        ],
         "iam-access-key": [
+          "literal"
+        ],
+        "schema-v18-to-v19-migration": [
           "literal"
         ]
       }
@@ -9515,6 +9536,7 @@
         "s3-subconfig-removal",
         "sagemaker-domain-vpc",
         "scheduler-custom-group",
+        "schema-v18-to-v19-migration",
         "sdk-ccapi-crossref",
         "secret-derived-immutable-names",
         "secrets-array-nested",
@@ -10122,6 +10144,9 @@
         "scheduler-custom-group": [
           "l2"
         ],
+        "schema-v18-to-v19-migration": [
+          "l2"
+        ],
         "sdk-ccapi-crossref": [
           "l1"
         ],
@@ -10183,6 +10208,7 @@
       "resourceType": "AWS::IAM::User",
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
+        "access-key-foreign-user",
         "cc-model-dependent-deletes",
         "cc-readback-omitted-removal",
         "cc-to-sdk-reroute-common-types-2",
@@ -10201,10 +10227,14 @@
         "import-attribute-readback-misc",
         "import-heal-prefix-record",
         "infra-security",
-        "rollback-type-change-same-id"
+        "rollback-type-change-same-id",
+        "schema-v18-to-v19-migration"
       ],
       "signals": {
         "access-key-cloudmap-fix-forward-orphan": [
+          "l1"
+        ],
+        "access-key-foreign-user": [
           "l1"
         ],
         "cc-model-dependent-deletes": [
@@ -10269,6 +10299,10 @@
           "l2"
         ],
         "rollback-type-change-same-id": [
+          "l2",
+          "literal"
+        ],
+        "schema-v18-to-v19-migration": [
           "l2",
           "literal"
         ]
@@ -10933,6 +10967,7 @@
         "s3-event-notification",
         "scheduled-task",
         "schema-v10-to-v11-migration",
+        "schema-v18-to-v19-migration",
         "sdk-ccapi-crossref",
         "secrets-dynamic-ref",
         "secrets-rotation-schedule",
@@ -11470,6 +11505,10 @@
         ],
         "schema-v10-to-v11-migration": [
           "l2"
+        ],
+        "schema-v18-to-v19-migration": [
+          "l2",
+          "literal"
         ],
         "sdk-ccapi-crossref": [
           "l1"
@@ -15470,6 +15509,7 @@
         "rollback-recreated-connection-readers",
         "rollback-regenerated-secret",
         "schema-v17-to-v18-migration",
+        "schema-v18-to-v19-migration",
         "secret-substring-literal",
         "secrets-array-nested",
         "secrets-dynamic-ref",
@@ -15615,6 +15655,10 @@
           "l2"
         ],
         "schema-v17-to-v18-migration": [
+          "l2",
+          "literal"
+        ],
+        "schema-v18-to-v19-migration": [
           "l2",
           "literal"
         ],
@@ -15852,6 +15896,7 @@
   ],
   "orphans": [
     "AWS::CloudFormation::WaitCondition",
+    "AWS::FraudDetector::Detector",
     "AWS::LakeFormation::DataLakeSettings"
   ],
   "allowListed": [
@@ -16076,9 +16121,11 @@
     "AWS::NeptuneGraph::Graph",
     "AWS::NetworkFirewall::Firewall",
     "AWS::NetworkFirewall::FirewallPolicy",
+    "AWS::NetworkManager::CoreNetwork",
     "AWS::NetworkManager::Device",
     "AWS::NetworkManager::GlobalNetwork",
     "AWS::NetworkManager::Site",
+    "AWS::NetworkManager::VpcAttachment",
     "AWS::Omics::Workflow",
     "AWS::Omics::WorkflowVersion",
     "AWS::OpenSearchServerless::AccessPolicy",

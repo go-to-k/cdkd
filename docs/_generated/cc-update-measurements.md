@@ -23,12 +23,12 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
-- Population: **1864**
+- Population: **1863**
 - Measured: **342**
 - Excluded from measurement (see each row for the missing prerequisite): **10**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **0**
-- Not yet measured (baseline): **1171**
+- Not yet measured (baseline): **1170**
 
 <details><summary>No mutable property, read from the schema</summary>
 

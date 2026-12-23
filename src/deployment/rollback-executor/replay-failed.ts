@@ -30,6 +30,7 @@ import { nameGenerationOf, withNameGenerationReached } from '../../state/name-ge
 import { noteRolledBackCreate, replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import type { ResourceState } from '../../types/state.js';
+import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 import {
   createSecretMasker,
   maskedLeafCoordinatesOf,
@@ -97,6 +98,7 @@ import { deleteWithRollbackRetry, restoredOnUpdatedId } from './replay-retry.js'
 import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
+import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 
 export async function replayFailedOperationsUnbound(
   failedOps: FailedOperation[],
@@ -183,6 +185,14 @@ export async function replayFailedOperationsUnbound(
         }
 
         case 'skip-failed-superseded': {
+          // Left alone under Retain, it is still recorded: a later user delete strips
+          // unrecorded keys.
+          if (
+            effectiveDeletionPolicy(op.resourceType, op.deletionPolicy, op.attemptedProperties) ===
+            'Retain'
+          ) {
+            await keepRetainedAccessKeys(op.resourceType, op.logicalId, op.physicalId);
+          }
           logger.warn(
             safeMsg`  Rollback: Skipping failed CREATE of ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) — it created ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))} before failing, and a later deploy or rollback may own a resource under that id now; if it is not in use, delete it manually`
           );
@@ -245,11 +255,20 @@ export async function replayFailedOperationsUnbound(
           const failedCreateRecord = failedOpOwnRecord(op, stateResources);
           const orphanProvisionedBy = effectiveProvisionedBy(failedCreateRecord, op.provisionedBy);
           createRollbackRoute = orphanProvisionedBy;
-          if (failedCreateRecord) {
+          // A kept access key with no record still gets one: delete guards read only recorded keys.
+          const keptKey = failedCreateRecord === undefined ? keptAccessKeyRecord(op) : undefined;
+          await noteRetainedResource(
+            op.resourceType,
+            op.logicalId,
+            failedCreateRecord?.physicalId,
+            op.physicalId
+          );
+          const orphanRecord = failedCreateRecord ?? keptKey;
+          if (orphanRecord) {
             const orphaned = {
               logicalId: op.logicalId,
               orphanedAt: Date.now(),
-              state: failedCreateRecord,
+              state: orphanRecord,
             };
             result.orphaned.push(orphaned);
             options.onOrphan?.(orphaned);
@@ -258,11 +277,14 @@ export async function replayFailedOperationsUnbound(
             delete stateResources[op.logicalId];
             noteRolledBackCreate(rolledBack, op, failedCreateRecord);
           }
-          await noteRetainedResource(op.resourceType, op.logicalId);
           logger.info(
             `  Rollback: leaving partially-created ${safe(op.logicalId)} (${safe(op.resourceType)}) in AWS ` +
               `(DeletionPolicy: Retain)${op.physicalId ? safeMsg` as ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}` : ''}` +
-              (failedCreateRecord ? ' — removed from state' : ' — it was never in state')
+              (failedCreateRecord
+                ? ' — removed from state'
+                : keptKey
+                  ? ' — it was never in state; recorded as a rollback orphan'
+                  : ' — it was never in state')
           );
           await options.afterOp?.(op.logicalId);
           ctx.recordEvent?.({
@@ -834,11 +856,18 @@ export async function replayFailedOperationsUnbound(
           } else {
             logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully`);
           }
-          queueMovedIdCleanup(options.movedIdCleanups, skipScope, op, current, revertFailedResult, {
-            provider,
-            provisionedBy: revertVia,
-            secrets,
-          });
+          await queueMovedIdCleanup(
+            options.movedIdCleanups,
+            skipScope,
+            op,
+            current,
+            revertFailedResult,
+            {
+              provider,
+              provisionedBy: revertVia,
+              secrets,
+            }
+          );
           await options.afterOp?.(op.logicalId);
           ctx.recordEvent?.({
             eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
@@ -934,4 +963,15 @@ function classicElbOwnedAttempt<T extends Record<string, unknown> | undefined>(
   )
     return values;
   return ownedForwardSide(values, previous.properties ?? {}, undefined) as T;
+}
+
+function keptAccessKeyRecord(op: FailedOperation): ResourceState | undefined {
+  if (op.resourceType !== 'AWS::IAM::AccessKey') return undefined;
+  if (typeof op.physicalId !== 'string' || op.physicalId === '') return undefined;
+  return {
+    physicalId: op.physicalId,
+    resourceType: op.resourceType,
+    properties: {},
+    ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
+  };
 }

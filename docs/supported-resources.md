@@ -74,6 +74,7 @@ part of the type name.
 | ElasticLoadBalancingV2 on [AWS Emulator](aws-emulator.md#a-load-balancer-listener-rule-is-missing) only | `AWS::ElasticLoadBalancingV2::ListenerRule`. On real AWS it uses Cloud Control. |
 | EMR | `AWS::EMR::Cluster`, `AWS::EMR::InstanceFleetConfig`, `AWS::EMR::InstanceGroupConfig` |
 | Events | `AWS::Events::Archive`, `AWS::Events::EventBus`, `AWS::Events::Rule` |
+| Fraud Detector | `AWS::FraudDetector::Detector` |
 | FSx | `AWS::FSx::FileSystem` |
 | GameLift | `AWS::GameLift::GameServerGroup` |
 | Glue | `AWS::Glue::Connection`, `AWS::Glue::Crawler`, `AWS::Glue::Database`, `AWS::Glue::Job`, `AWS::Glue::SecurityConfiguration`, `AWS::Glue::Table`, `AWS::Glue::Trigger`, `AWS::Glue::Workflow` |
@@ -213,6 +214,7 @@ leave something behind on destroy. Each links to its note in
 | Type | What to know |
 | --- | --- |
 | `AWS::EFS::FileSystem` | [Automatic backups survive destroy](supported-resources-type-notes.md#efs-automatic-backups-survive-destroy). |
+| `AWS::FraudDetector::Detector` | [What it may not change, and what a destroy leaves](supported-resources-type-notes.md#fraud-detector-detectors). `cdkd export` refuses it: CloudFormation cannot read a detector to import it. |
 | `AWS::FSx::FileSystem` | [A final backup can outlive the stack](supported-resources-type-notes.md#fsx-final-backup-on-destroy). |
 | `AWS::Glue::Table` | [`IcebergTableInput` is refused](supported-resources-type-notes.md#glue-table-iceberg-support-icebergtableinput-is-refused). |
 | `AWS::Glue::Table`, `AWS::Glue::Database` | [`Parameters` that AWS writes survive an update](supported-resources-type-notes.md#glue-table-database-aws-managed-parameters-survive-an-update). A concurrent write to a database is not detected. |

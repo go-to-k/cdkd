@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "generatedAt": "2026-12-23T17:44:23.762Z",
   "summary": {
-    "tier2Count": 1714,
-    "schemasRead": 1714,
-    "withCreateOnly": 1503,
+    "tier2Count": 1713,
+    "schemasRead": 1713,
+    "withCreateOnly": 1502,
     "schemasWithNoProperties": 0,
     "candidateCount": 125,
     "guardedCount": 94,

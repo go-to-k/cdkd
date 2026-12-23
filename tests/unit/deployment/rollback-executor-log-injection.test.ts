@@ -853,7 +853,7 @@ describe('rollback-executor logs cannot forge a line from a planted journal (#30
     });
     expect(offenders).toEqual([]);
     const wrapped = /\$\{displaySafe\(describeAwsFailure\(\w+\)\.detail\)\}/g;
-    expect((src.match(wrapped) ?? []).length).toBe(3);
+    expect((src.match(wrapped) ?? []).length).toBe(5);
     expect(
       (src.match(/rollbackFailedLine\('(?:failed-op )?', op, (?:rollbackError|revertError), mask, ctx\)/g) ?? []).length
     ).toBe(2);

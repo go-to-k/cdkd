@@ -11,6 +11,7 @@ import type { PropertyDrift } from '../analyzer/drift-calculator.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import type { ResourceProvider } from '../types/resource.js';
+import { withMirroredMembers } from './mirrored-members.js';
 import { maskedLeafCoordinatesOf } from './secret-redaction.js';
 import {
   type ExpectedBaseline,
@@ -92,6 +93,55 @@ function shapeOf(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, member]) => [key, shapeOf(member)]));
 }
 
+/** Whether AWS holds `declared` there. It does not return every member. */
+function holds(live: unknown, declared: unknown): boolean {
+  if (Array.isArray(declared)) {
+    return (
+      Array.isArray(live) &&
+      live.length === declared.length &&
+      declared.every((own) => live.some((item) => holds(item, own)))
+    );
+  }
+  if (isBag(declared)) {
+    return (
+      isBag(live) &&
+      Object.keys(declared).every((key) => !hasOwnKey(live, key) || holds(live[key], declared[key]))
+    );
+  }
+  return !isBag(live) && !Array.isArray(live) && String(live) === String(declared);
+}
+
+/** The entry of `declared` that `entry` is: the one it agrees with best. */
+function declaredEntryOf(entry: Bag, declared: readonly unknown[]): unknown {
+  const scores = declared.map((own) =>
+    Object.entries(isBag(own) ? own : {})
+      .filter(([key]) => hasOwnKey(entry, key))
+      .reduce((sum, [key, value]) => sum + (holds(entry[key], value) ? 1 : -1), 0)
+  );
+  return declared[scores.indexOf(Math.max(...scores))];
+}
+
+/** Whether a member the template does not have changed in one entry, told apart by the template. */
+function changesEntry(item: unknown, ...lists: [unknown, unknown, unknown]): boolean {
+  if (!isBag(item)) return false;
+  const [live, earlier, declared] = lists.map((list) => (Array.isArray(list) ? list : [])) as [
+    unknown[],
+    unknown[],
+    unknown[],
+  ];
+  const own = declaredEntryOf(item, declared);
+  const entriesOf = (list: unknown[]): Bag[] =>
+    list.filter(isBag).filter((entry) => declaredEntryOf(entry, declared) === own);
+  const [was, ...others] = entriesOf(earlier);
+  if (own === undefined || was === undefined || others.length > 0 || entriesOf(live).length !== 1) {
+    return false;
+  }
+  // AWS may generate an entry's `Id` again when the update sends every property.
+  const { Id: _now, ...now } = item;
+  const { Id: _then, ...then } = was;
+  return addsMember(now, then, own);
+}
+
 function addsMember(live: unknown, earlier: unknown, declared: unknown): boolean {
   if (declared === undefined) return true;
   if (earlier === undefined) return false;
@@ -99,18 +149,21 @@ function addsMember(live: unknown, earlier: unknown, declared: unknown): boolean
     const known = new Set(
       [earlier, declared].flat(2).map((item) => keyOrderFreeJson(shapeOf(item)))
     );
-    return live.some((item) => !known.has(keyOrderFreeJson(shapeOf(item))));
+    return live.some(
+      (item) =>
+        !known.has(keyOrderFreeJson(shapeOf(item))) || changesEntry(item, live, earlier, declared)
+    );
   }
   if (!isBag(live) || !isBag(declared)) return false;
   const was = isBag(earlier) ? earlier : {};
-  return Object.keys(live).some((key) =>
+  return [...Object.keys(live), ...Object.keys(was)].some((key) =>
     hasOwnKey(declared, key)
       ? addsMember(live[key], hasOwnKey(was, key) ? was[key] : undefined, declared[key])
       : at(live, key) !== at(was, key)
   );
 }
 
-/** Whether a reported difference is a member the template does not have. */
+/** Whether a reported difference is at a member the template does not have. */
 function addsUndeclaredMember(change: PropertyDrift, declared: Bag): boolean {
   let expected: unknown = declared;
   for (const segment of change.keys ?? change.path.split('.')) {
@@ -163,9 +216,26 @@ type UnsentArgs = ExpectedBaselineArgs & { provider: ResourceProvider; unsent: B
 /** `record` carries the earlier baseline's markers, with the template's properties. */
 export async function keepUnsent(args: UnsentArgs): Promise<ExpectedBaseline> {
   const { read } = args;
-  const unsent = withMembersRevertKeeps(args.record.resourceType, args.unsent, read);
+  const { resourceType } = args.record;
+  const declared = args.record.properties ?? {};
+  const earlier = withMembersRevertKeeps(resourceType, args.unsent, read);
+  const mirrored =
+    (await args.provider.getMirroredMembers?.(resourceType, declared, args.sentFrom ?? [], read)) ??
+    [];
+  const unsent = withMirroredMembers(
+    earlier,
+    read,
+    mirrored,
+    new Set(
+      [...(args.keys ?? [])].filter(
+        (key) =>
+          args.byTemplate?.(key) !== true &&
+          !secretBearingKey(args.record, read, key) &&
+          !secretBearingKey(args.record, earlier, key)
+      )
+    )
+  );
   const record = { ...args.record, observedProperties: unsent };
-  const declared = record.properties ?? {};
   // A mask cannot be compared with AWS's value, so only the template decides there.
   const byTemplate = new Set(
     [...(args.keys ?? [])].filter(

@@ -12,8 +12,8 @@ Whether an in-place update moves each read-only `Fn::GetAtt` attribute (issue [#
 
 Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
 
-- SDK-provider types: **136**, pairs classified by hand: **403** (moving: **90**)
-- Cloud Control types: **1629**, pairs: **5870** — by rule: `no-in-place-update` 1005, `creation-timestamp` 401, `own-identity` 657, `primary-identifier` 584, `arn-template` 125, `update-timestamp` 390, `creator` 26, `owner-account` 31, `identifier-arn-member` 91, `update-marker` 146, `parent-fixed` 2, `operational-status` 677; by hand: **120**; in the baseline: **1615**
+- SDK-provider types: **137**, pairs classified by hand: **410** (moving: **93**)
+- Cloud Control types: **1628**, pairs: **5863** — by rule: `no-in-place-update` 1005, `creation-timestamp` 400, `own-identity` 657, `primary-identifier` 583, `arn-template` 125, `update-timestamp` 389, `creator` 26, `owner-account` 31, `identifier-arn-member` 91, `update-marker` 145, `parent-fixed` 2, `operational-status` 677; by hand: **120**; in the baseline: **1612**
 
 ## SDK-provider types (hand classification)
 
@@ -462,6 +462,16 @@ Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the liv
 - `OntapInterclusterIpAddresses`: moved by `OntapConfiguration` — adding HA pairs may add intercluster addresses for the new file servers
 - `ResourceARN`: never — derived from the file system id
 - `RootVolumeId`: never — created with the file system
+
+### `AWS::FraudDetector::Detector`
+
+- `Arn`: never — the ARN is built from create-only inputs
+- `CreatedTime`: never — the creation time
+- `DetectorVersionId`: moved by `AssociatedModels`, `Description`, `DetectorVersionStatus`, `RuleExecutionMode`, `Rules` — a detector version is not edited: a change of what it holds makes a new one (measured, #9003)
+- `EventType.Arn`: never — update() refuses another event type
+- `EventType.CreatedTime`: never — the creation time
+- `EventType.LastUpdatedTime`: moved by `EventType` — the time of the last PutEventType
+- `LastUpdatedTime`: moved by `AssociatedModels`, `Description`, `DetectorVersionStatus`, `RuleExecutionMode`, `Rules`, `Tags` — the time of the last write to the detector (measured, #9003)
 
 ### `AWS::GameLift::GameServerGroup`
 
@@ -1259,7 +1269,6 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::FSx::SnapmirrorRelationship` | `State` |
 | `AWS::FSx::StorageVirtualMachinePeer` | `State` |
 | `AWS::FinSpace::Environment` | `Status` |
-| `AWS::FraudDetector::Detector` | `DetectorVersionId`, `LastUpdatedTime` |
 | `AWS::FraudDetector::EntityType` | `LastUpdatedTime` |
 | `AWS::FraudDetector::EventType` | `LastUpdatedTime` |
 | `AWS::FraudDetector::Label` | `LastUpdatedTime` |
@@ -1956,7 +1965,6 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::FSx::StorageVirtualMachinePeer` | 2 |
 | `AWS::FSx::Volume` | 2 |
 | `AWS::FinSpace::Environment` | 3 |
-| `AWS::FraudDetector::Detector` | 3 |
 | `AWS::GameLift::Build` | 1 |
 | `AWS::GameLift::ContainerFleet` | 4 |
 | `AWS::GameLift::ContainerGroupDefinition` | 1 |

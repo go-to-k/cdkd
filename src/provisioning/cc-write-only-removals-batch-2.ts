@@ -1,5 +1,6 @@
 /** cfn-verdict: cc-write-only-removal-rows-2 (#8310) */
 import type { CcWriteOnlyRemovalMeasurement } from './cc-write-only-removals.js';
+import { NAT_GATEWAY_ATTACHMENT_TYPES } from './cc-switch-removals.js';
 
 const measurement = { measuredOn: '2026-12-15', evidence: '#8310' } as const;
 const NO_OP = { ...measurement, verdict: 'no-op-cfn-parity' } as const;
@@ -44,6 +45,21 @@ export const RDS_INSTANCE_OMISSIONS = {
 
 const DOCDB_8543 = { measuredOn: '2026-12-17', evidence: '#8543' } as const;
 const DOCDB_NO_OP = { ...DOCDB_8543, verdict: 'no-op-cfn-parity' } as const;
+
+// Allowed only with NatGatewaySupport: withNatGatewayRulesRemoved then sends the empty list.
+// cfn-verdict: cc-write-only-removal-rows-2
+const NAT_GATEWAY_RULES = {
+  NatGatewayRules: {
+    verdict: 'refuse',
+    measuredOn: '2026-12-23',
+    evidence: '#9041',
+    cause:
+      'CloudFormation rejects the removal while NatGatewaySupport stays ENABLE, and Cloud Control never reads the rules back',
+    nextStep:
+      'keep NatGatewayRules declared, or remove NatGatewaySupport in the same deploy to turn the NAT gateway off',
+    completesRemovedWith: ['NatGatewaySupport'],
+  },
+} satisfies Record<string, CcWriteOnlyRemovalMeasurement>;
 
 export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>][] = [
   [
@@ -620,4 +636,8 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
       ),
     },
   ],
+  ...NAT_GATEWAY_ATTACHMENT_TYPES.map((type): [string, typeof NAT_GATEWAY_RULES] => [
+    type,
+    NAT_GATEWAY_RULES,
+  ]),
 ];

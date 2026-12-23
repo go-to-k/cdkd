@@ -70,6 +70,18 @@ vi.mock('@aws-sdk/client-iam', async (importOriginal) => ({
   },
 }));
 
+const mockFraudSend = vi.hoisted(() => vi.fn());
+vi.mock('@aws-sdk/client-frauddetector', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  FraudDetectorClient: class FraudDetectorClient {
+    constructor(config: Record<string, unknown>) {
+      clientConfigs.push({ service: 'frauddetector', config });
+    }
+    send = mockFraudSend;
+    destroy = vi.fn();
+  },
+}));
+
 vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
   getAccountInfo: () =>
     Promise.resolve({ partition: 'aws', region: 'us-east-1', accountId: '123456789012' }),
@@ -95,10 +107,13 @@ import {
   disabledHookConfiguration,
   hookTypeArnOf,
 } from '../../../src/provisioning/cloud-control/model-dependent-deletes.js';
+import { FakeFraudDetector } from './fraud-detector-fake.js';
 import { WRITE_ONLY_DELETE_PARAMETERS } from '../../../src/provisioning/cloud-control/write-only-delete-parameters.js';
 
 const HOOK = 'AWS::CloudFormation::HookTypeConfig';
 const MFA = 'AWS::IAM::VirtualMFADevice';
+const EVENT_TYPE = 'AWS::FraudDetector::EventType';
+const fraudArn = (rest: string) => `arn:aws:frauddetector:us-east-1:123456789012:${rest}`;
 const CFG_ARN =
   'arn:aws:cloudformation:us-east-1:123456789012:type-configuration/hook/My-Org-Hook/default';
 const TYPE_ARN = 'arn:aws:cloudformation:us-east-1:123456789012:type/hook/My-Org-Hook';
@@ -452,12 +467,189 @@ describe('CloudControlProvider.delete: types whose delete handler needs the mode
     });
   });
 
+  describe('AWS::FraudDetector::EventType (#9003)', () => {
+    const ID = fraudArn('event-type/ev');
+    const record = {
+      Name: 'ev',
+      EventVariables: [
+        { Name: 'mine', Inline: true },
+        { Arn: fraudArn('variable/theirs'), Inline: false },
+      ],
+      EntityTypes: [{ Arn: fraudArn('entity-type/theirs') }],
+      Labels: [
+        { Name: 'mine', Inline: 'true' },
+        { Arn: fraudArn('label/theirs') },
+      ],
+    };
+    let fake: FakeFraudDetector;
+    const left = () => [...fake.entities.keys()].sort();
+    const run = (warn = vi.fn()) =>
+      MODEL_DEPENDENT_DELETES.get(EVENT_TYPE)!.run({
+        region: 'us-east-1',
+        physicalId: ID,
+        properties: record,
+        logger: { debug: vi.fn(), warn },
+        mask: (text) => (text === 'mine' ? '***' : text),
+      });
+    const fail = (command: string, name: string) => {
+      fake.before = (sent) => {
+        if (sent === command) throw awsError(name, 'no');
+      };
+    };
+
+    beforeEach(() => {
+      fake = new FakeFraudDetector();
+      mockFraudSend.mockReset();
+      mockFraudSend.mockImplementation(async (c) => fake.send(c.constructor.name, c.input));
+      fake.send('PutEntityTypeCommand', { name: 'theirs' });
+      for (const name of ['theirs', 'mine']) {
+        fake.send('CreateVariableCommand', { name });
+        fake.send('PutLabelCommand', { name });
+      }
+      fake.send('PutEventTypeCommand', {
+        name: 'ev',
+        eventVariables: ['mine', 'theirs'],
+        labels: ['mine', 'theirs'],
+        entityTypes: ['theirs'],
+      });
+    });
+
+    it('deletes the event type and its inline entities, never one it only references', async () => {
+      await provider.delete('Res', ID, EVENT_TYPE, record, undefined);
+      expect(left()).toEqual(['entity-type/theirs', 'label/theirs', 'variable/theirs']);
+      expect(callsOf(mockCloudControlSend, 'DeleteResourceCommand')).toHaveLength(0);
+    });
+
+    it('deletes an inline entity type, in the Region of the record', async () => {
+      const own = { ...record, EntityTypes: [{ Name: 'theirs', Inline: true }] };
+      fake.entities.get('entity-type/theirs')!['createdTime'] =
+        fake.entities.get('variable/mine')!['createdTime'];
+      await provider.delete('Res', ID, EVENT_TYPE, own, undefined);
+      expect(left()).not.toContain('entity-type/theirs');
+      expect(clientConfigs.map(({ config }) => config['region'])).toEqual(['us-east-1']);
+    });
+
+    it('leaves an inline entity another event type uses, and masks a short name in its warning', async () => {
+      fake.send('PutEventTypeCommand', { name: 'other', eventVariables: ['mine'] });
+      const warn = vi.fn();
+      await run(warn);
+      expect(left()).toContain('variable/mine');
+      expect(warn.mock.calls.join()).toContain('left 1 entity(s) with a secret name');
+    });
+
+    it('leaves an inline entity that existed before the event type, and names it', async () => {
+      const made = Date.parse(String(fake.entities.get('event-type/ev')!['createdTime']));
+      for (const key of ['label/mine', 'variable/mine']) {
+        fake.entities.get(key)!['createdTime'] = new Date(made - 60_000).toISOString();
+      }
+      const warn = vi.fn();
+      await run(warn);
+      expect(left()).toContain('label/mine');
+      expect(left()).toContain('variable/mine');
+      expect(warn.mock.calls.join()).toContain('left 2 entity(s) with a secret name');
+    });
+
+    it('leaves an event type made again before it is tried again, with its entities', async () => {
+      fail('DeleteEventTypeCommand', 'AccessDeniedException');
+      await expect(run()).rejects.toThrow();
+      fake.before = () => {};
+      fake.entities.get('event-type/ev')!['createdTime'] = '2027-01-01T00:00:00.000Z';
+      const before = left();
+      const warn = vi.fn();
+      await run(warn);
+      expect(left()).toEqual(before);
+      expect(warn.mock.calls.join()).toContain('event-type/ev');
+    });
+
+    it.each([
+      ['deletes a variable the last update made', '2027-01-01T00:00:01.000Z', false],
+      ['leaves a variable no update shows to be its own', '2027-01-01T00:00:09.000Z', true],
+    ])('%s, and leaves a label it may have taken over', async (_name, updated, stays) => {
+      for (const key of ['label/mine', 'variable/mine']) {
+        fake.entities.get(key)!['createdTime'] = '2027-01-01T00:00:00.000Z';
+      }
+      fake.entities.get('event-type/ev')!['lastUpdatedTime'] = updated;
+      const warn = vi.fn();
+      await run(warn);
+      expect(left()).toContain('label/mine');
+      expect(left().includes('variable/mine')).toBe(stays);
+      expect(warn.mock.calls.join()).toContain(`left ${stays ? 2 : 1} entity(s) with a secret name`);
+      expect(warn.mock.calls.join().includes('AWS refuses a create of this event type')).toBe(stays);
+    });
+
+    it('counts back from each entity of the create to the one before it, 3 s at most', async () => {
+      const made = Date.parse(String(fake.entities.get('event-type/ev')!['createdTime']));
+      const at = (key: string, before: number) =>
+        (fake.entities.get(key)!['createdTime'] = new Date(made - before).toISOString());
+      at('label/mine', 2_500);
+      at('variable/mine', 5_000);
+      await run();
+      expect(left()).toEqual(['entity-type/theirs', 'label/theirs', 'variable/theirs']);
+    });
+
+    it('leaves those made 4 s before the event type', async () => {
+      const made = Date.parse(String(fake.entities.get('event-type/ev')!['createdTime']));
+      for (const key of ['label/mine', 'variable/mine']) {
+        fake.entities.get(key)!['createdTime'] = new Date(made - 4_000).toISOString();
+      }
+      await run();
+      expect(left()).toContain('label/mine');
+      expect(left()).toContain('variable/mine');
+    });
+
+    it('deletes what is left when it is tried again', async () => {
+      fail('DeleteVariableCommand', 'AccessDeniedException');
+      await expect(run()).rejects.toThrow();
+      expect(left()).toContain('variable/mine');
+      fake.before = () => {};
+      await run();
+      expect(left()).toEqual(['entity-type/theirs', 'label/theirs', 'variable/theirs']);
+    });
+
+    it('leaves a label made again before it is tried again', async () => {
+      fail('DeleteVariableCommand', 'AccessDeniedException');
+      await expect(run()).rejects.toThrow();
+      expect(left()).not.toContain('label/mine');
+      fake.before = () => {};
+      fake.send('PutLabelCommand', { name: 'mine' });
+      const warn = vi.fn();
+      await run(warn);
+      expect(left()).toContain('label/mine');
+      expect(left()).not.toContain('variable/mine');
+      expect(warn.mock.calls.join()).toContain('left 1 entity(s) with a secret name');
+    });
+
+    it('leaves what a run before this one left, and names it', async () => {
+      fake.entities.delete('event-type/ev');
+      const warn = vi.fn();
+      await run(warn);
+      expect(left()).toContain('label/mine');
+      expect(left()).toContain('variable/mine');
+      expect(warn.mock.calls.join()).toContain('left 2 entity(s) with a secret name');
+    });
+
+    it('deletes no entity while a detector still uses the event type', async () => {
+      fake.send('PutDetectorCommand', { detectorId: 'd', eventTypeName: 'ev' });
+      const before = left();
+      await expect(provider.delete('Res', ID, EVENT_TYPE, record, undefined)).rejects.toThrow();
+      expect(left()).toEqual(before);
+      // The next test uses the same ARN.
+      fake.detectors.clear();
+      await run();
+    });
+  });
+
   describe('every MODEL_DEPENDENT_DELETES row (table-wide)', () => {
     const recordFor: Record<string, Record<string, unknown>> = {
       [HOOK]: { TypeArn: TYPE_ARN },
       [MFA]: { Users: ['alice'] },
+      [EVENT_TYPE]: { Name: 'ev' },
     };
-    const idFor: Record<string, string> = { [HOOK]: CFG_ARN, [MFA]: SERIAL };
+    const idFor: Record<string, string> = {
+      [HOOK]: CFG_ARN,
+      [MFA]: SERIAL,
+      [EVENT_TYPE]: fraudArn('event-type/ev'),
+    };
 
     it('every row has a record that applies here (a new row adds its own)', () => {
       for (const type of MODEL_DEPENDENT_DELETES.keys()) {
@@ -471,7 +663,9 @@ describe('CloudControlProvider.delete: types whose delete handler needs the mode
       async (type) => {
         await provider.delete('Res', idFor[type]!, type, recordFor[type], undefined);
         expect(callsOf(mockCloudControlSend, 'DeleteResourceCommand'), type).toHaveLength(0);
-        expect(mockCfnSend.mock.calls.length + mockIamSend.mock.calls.length).toBeGreaterThan(0);
+        expect(
+          [mockCfnSend, mockIamSend, mockFraudSend].flatMap((m) => m.mock.calls)
+        ).not.toHaveLength(0);
       }
     );
 

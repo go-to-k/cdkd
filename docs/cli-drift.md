@@ -102,8 +102,10 @@ a rollback, for the properties it did not send or that AWS reported done but
 did not apply), each property your app declares where AWS differs from what
 cdkd recorded keeps cdkd's value in the snapshot, so drift reports it and
 `--revert` restores it. That includes a member only AWS holds in a map or a list
-you declare, such as a Lambda environment variable. A deploy or a rollback also
-keeps what the snapshot had at an undeclared property that decides who has
+you declare, such as a Lambda environment variable. A value the same deploy or
+rollback moved is not kept that way where AWS shows it under a second property,
+as it shows a global table's table-level read limit under `Replicas`. A deploy or
+a rollback also keeps what the snapshot had at an undeclared property that decides who has
 access: the policies, permissions boundary and groups of an IAM role, user or
 group, a security group's rules, a resource policy, and the public access
 settings of a bucket, subnet or database. For any other property your app does
@@ -953,6 +955,7 @@ A type that neither route can read is reported as drift unknown.
 | `AWS::ElasticLoadBalancingV2` | `Listener`, `ListenerCertificate`, `LoadBalancer`, `TargetGroup` |
 | `AWS::EMR` | `Cluster`, `InstanceFleetConfig`, `InstanceGroupConfig` |
 | `AWS::Events` | `Archive`, `EventBus`, `Rule` |
+| `AWS::FraudDetector` | `Detector` |
 | `AWS::FSx` | `FileSystem` |
 | `AWS::GameLift` | `GameServerGroup` |
 | `AWS::Glue` | `Connection`, `Crawler`, `Database`, `Job`, `SecurityConfiguration`, `Table`, `Trigger`, `Workflow` |

@@ -31,6 +31,12 @@ import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS, keepsRemovedValue } from '../cc-top-level-removals.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { TOP_LEVEL_DEFAULTS } from '../top-level-required.generated.js';
+import {
+  CC_SWITCHES,
+  switchOwner,
+  switchWarning,
+  withSwitchStillRecorded,
+} from '../cc-switch-removals.js';
 import { showsRemovedHolder } from '../cc-nested-create-only-patch.js';
 import { showsMeasuredRemovedShape } from '../cc-read-only-removal-proof.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
@@ -207,6 +213,14 @@ export async function confirmLateApplyRevert(
   const removals = new Set(
     confirmableRemovals(input.resourceType, desired, context?.unsettledProperties)
   );
+  const kept = CC_SWITCHES.get(input.resourceType);
+  if (
+    kept !== undefined &&
+    switchOwner(input.resourceType, input.physicalId, input.previous ?? {}, desired, context) ===
+      'unknown'
+  ) {
+    removals.delete(kept.property);
+  }
   const names = [...(context?.unsettledProperties ?? [])].filter(
     (name) => desired[name] !== undefined || segmentTags(name) || removals.has(name)
   );
@@ -398,10 +412,10 @@ export async function confirmLateApplyRevert(
     input.warn(
       `${what}. cdkd keeps them unsettled and sends them again on the next deploy. ${advice}`
     );
-    const left = {
+    const left = withSwitchStillRecorded(input, context, {
       ...result,
       leftUnsettled: [...new Set([...(result.leftUnsettled ?? []), ...unheld])].sort(),
-    };
+    });
     const held = names.filter((name) => !unheld.includes(name));
     return withConfirmedLists(input.resourceType, left, held, lastLive);
   }
@@ -529,6 +543,8 @@ export async function confirmedUpdate(
       const left = unprovenTagsWarning(ids.logicalId, unproven, live, ids.context);
       if (left !== undefined) ids.log.warn(left);
     }
+    const switchNote = await switchWarning(ids, result, () => read(false));
+    if (switchNote !== undefined) ids.log.warn(switchNote);
     confirmed = elb !== undefined && !(result.leftUnsettled ?? []).includes('Policies');
     return result;
   } catch (error) {

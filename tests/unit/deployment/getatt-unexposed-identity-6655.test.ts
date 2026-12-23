@@ -53,6 +53,7 @@ const CFN_EXPOSES: Readonly<Record<string, readonly [string, boolean]>> = {
   'AWS::RDS::DBProxy': ['DBProxyArn', true],
   'AWS::RDS::DBProxyEndpoint': ['DBProxyEndpointArn', true],
   'AWS::Pipes::Pipe': ['CreationTime', true],
+  'AWS::FraudDetector::Detector': ['CreatedTime', true],
   'AWS::GameLift::GameServerGroup': ['AutoScalingGroupArn', true],
   'AWS::Lambda::MicrovmImage': ['CreatedAt', true],
   'AWS::Lambda::WebFunctionEndpoint': ['CreatedAt', true],

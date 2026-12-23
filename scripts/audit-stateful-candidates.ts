@@ -1012,6 +1012,11 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
     '(a) PolicyRuleNumber, MeteredAccount and the match criteria declare one metering rule.',
   ],
   [
+    'AWS::FraudDetector::Detector',
+    '(a) Rules, detector versions, outcomes and the inline event type with its variables, labels and ' +
+      'entity types are all declared in the template, so a recreate restores them.',
+  ],
+  [
     'AWS::EC2::TransitGatewayPolicyTable',
     '(a) The table carries only tags — the policy entries are ' +
       '`AWS::EC2::TransitGatewayPolicyTableEntry` resources in the template.',
@@ -1686,7 +1691,7 @@ const TOP_LEVEL_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-top-le
 export const UNREVIEWED_BASELINE = resolve(REPO_ROOT, 'scripts/stateful-unreviewed-baseline.txt');
 
 /** Ratchet ceiling: lower it when a baseline line leaves; never add a new type to the baseline. */
-export const MAX_UNREVIEWED_BASELINE = 1335;
+export const MAX_UNREVIEWED_BASELINE = 1334;
 
 export const MIN_REGISTRY_POPULATION = 1700;
 

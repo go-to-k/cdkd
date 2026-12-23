@@ -1,4 +1,5 @@
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
+import { markReaderStarted } from '../../rollback-executor/started-credential-readers.js';
 import { awaitCreationSignals, refuseUnservedSignalWait } from '../signal-receiver-run.js';
 import { replaceDeadIdentity } from '../../recorded-identity-attributes.js';
 import {
@@ -53,6 +54,12 @@ import { journaledUpdatePolicy } from '../update-policy.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import { failureToDiagnose } from '../../diagnosis/target.js';
 import { nameTakenCreateFields } from './name-taken-create.js';
+import { createOnlyCredentialAttributesOf } from '../../../provisioning/create-only-credential-attributes.js';
+import {
+  credentialReadsOf,
+  templateReadsCredentialOf,
+  outputsReadingCredentialOf,
+} from '../../credential-reads.js';
 
 export async function provisionCreateUpdateNode(
   run: DeployRun,
@@ -135,6 +142,7 @@ export async function provisionCreateUpdateNode(
     },
   };
   run.inFlightCreatedSinks.set(logicalId, createdSink);
+  markRotationsThisOpReads(run, logicalId);
   const signalWaitStart = Date.now();
   const physicalIdBefore = newResources[logicalId]?.physicalId;
   try {
@@ -387,7 +395,7 @@ export async function provisionCreateUpdateNode(
   }
 
   noteChildProgress(stackName, 'recorded');
-  completedOperations.push({
+  const completedOp: (typeof completedOperations)[number] = {
     logicalId,
     changeType: change.changeType as 'CREATE' | 'UPDATE',
     resourceType: change.resourceType,
@@ -438,7 +446,27 @@ export async function provisionCreateUpdateNode(
       newResources[logicalId]?.nameGeneration !== undefined && {
         nameGeneration: newResources[logicalId]!.nameGeneration,
       }),
-  });
+  };
+  completedOperations.push(completedOp);
+  // A rotation's rollback keeps the new copy when any later op of a reader started.
+  const evaluation = { conditions, parameters: parameterValues };
+  if (
+    change.changeType === 'UPDATE' &&
+    previousState !== undefined &&
+    completedOp.physicalId !== previousState.physicalId &&
+    createOnlyCredentialAttributesOf(change.resourceType).length > 0
+  ) {
+    const outputReads = outputsReadingCredentialOf(template, logicalId, evaluation);
+    if (outputReads.length > 0) completedOp.newCredentialOutputReads = outputReads;
+    completedOp.readersPresent =
+      outputReads.length > 0 ||
+      templateReadsCredentialOf(template, logicalId, evaluation) ||
+      Object.entries(currentState.resources).some(
+        ([id, record]) => id !== logicalId && record.dependencies?.includes(logicalId) === true
+      );
+    completedOp.readerStarted = false;
+    engine.replacementRun.rotatedCredentialProducers.set(logicalId, completedOp);
+  }
 
   engine.deferredReadiness.record(
     logicalId,
@@ -471,6 +499,25 @@ function journaledUpdatePolicyField(
     resolved
   );
   return updatePolicy !== undefined ? { updatePolicy } : {};
+}
+
+/**
+ * Before the op sends: marks each rotation it may read (any, when its reads are unknown). The mark
+ * rides the op's own journal write, and no later filter of the reader's entry loses it.
+ */
+function markRotationsThisOpReads(run: DeployRun, logicalId: string): void {
+  const rotated = run.engine.replacementRun.rotatedCredentialProducers;
+  if (rotated.size === 0 || rotated.has(logicalId)) return;
+  const reads = credentialReadsOf(run.template, logicalId, {
+    conditions: run.conditions,
+    parameters: run.parameterValues,
+  });
+  const producers = new Set(
+    reads === undefined
+      ? rotated.keys()
+      : reads.map((read) => read.producer).filter((p) => rotated.has(p))
+  );
+  if (producers.size > 0) markReaderStarted([...rotated.values()], logicalId, producers);
 }
 
 export async function awaitUpstreamDeferredReadiness(
@@ -524,7 +571,7 @@ function notInvokedError(
   );
 }
 
-function pendingReplacementOpFor(
+export function pendingReplacementOpFor(
   engine: DeployRun['engine'],
   template: CloudFormationTemplate,
   logicalId: string,

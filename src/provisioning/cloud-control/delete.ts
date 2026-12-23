@@ -1,3 +1,10 @@
+import {
+  userDeleteTracked,
+  trackCloudControlUserDelete,
+  userDeleteRequestMayRun,
+  withIamUserKeyLock,
+} from '../iam-user-key-lock.js';
+import { CloudControlOperationFailedError } from './shared.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { assertNoUnmeasuredProtection } from '../unmeasured-protection.js';
 import { DeleteResourceCommand } from '@aws-sdk/client-cloudcontrol';
@@ -53,6 +60,7 @@ import {
   deletesThroughSdkProvider,
   type ProtectedEc2Instance,
   ccDeleteMayHaveActed,
+  isCcConflict,
   removeProtectionDelegateComparesIdentity,
 } from './delete-guards.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
@@ -97,9 +105,15 @@ export async function deleteImpl(
   const mask = maskerOrIdentity(context?.maskSecrets);
   const idLog = new IdScrubLog(this.logger, mask, holdsSecretDerivedLeaf(properties, mask));
   idLog.addId(physicalId);
-  const result = await inIdLogScope(idLog, () =>
-    this.deleteInIdLogScope(logicalId, physicalId, resourceType, properties, context)
-  );
+  const deleteInScope = () =>
+    inIdLogScope(idLog, () =>
+      this.deleteInIdLogScope(logicalId, physicalId, resourceType, properties, context)
+    );
+  // From the key listing to the handler's delete, no stack of this run may create a key.
+  const result = await (resourceType === 'AWS::IAM::User'
+    ? // Noted under the lock, so no key create of this run can slip in before it.
+      withIamUserKeyLock(physicalId, () => trackCloudControlUserDelete(physicalId, deleteInScope))
+    : deleteInScope());
   // A guard or skip reason can name the id, and it is both printed and persisted.
   if (!idLog.withheld || !result) return result;
   return {
@@ -261,6 +275,23 @@ export async function deleteInIdLogScope(
       await asgProvider.delete(logicalId, physicalId, resourceType, properties, context),
       indeterminateGuard
     );
+  }
+
+  // Cloud Control's handler deletes every access key of the user: a user that may hold one goes to
+  // the SDK delete, which keeps a key a cdkd state records.
+  if (ccDeleteHandsOff('iam-user', resourceType, context)) {
+    const { IAMUserGroupProvider } = await import('../providers/iam-user-group-provider.js');
+    const users = new IAMUserGroupProvider();
+    try {
+      if (await users.mayHoldAccessKeys(physicalId)) {
+        return withIndeterminateGuard(
+          await users.delete(logicalId, physicalId, resourceType, properties, context),
+          indeterminateGuard
+        );
+      }
+    } finally {
+      users.forgetKeyListing(physicalId);
+    }
   }
 
   if (ccDeleteHandsOff('emr', resourceType, context)) {
@@ -577,6 +608,7 @@ export async function deleteThroughCloudControl(
             physicalId,
             properties,
             logger: this.logger,
+            mask: maskerOrIdentity(context?.maskSecrets),
           });
         } catch (error) {
           // A direct delete handles already-gone itself: a typed not-found it throws can name
@@ -593,12 +625,26 @@ export async function deleteThroughCloudControl(
 
       if (flip !== undefined) priorMayBeDeleting ||= flip.deleteAccepted;
       throwIfDeadlineExpired();
-      const deleteResponse = await this.cloudControlClient.send(
-        new DeleteResourceCommand({
-          TypeName: resourceType,
-          Identifier: physicalId,
-        })
-      );
+      if (resourceType === 'AWS::IAM::User' && !userDeleteTracked(physicalId)) {
+        // Untracked, a key create of this run could race the delete unnoted.
+        throw markNonRetryable(
+          new Error(
+            safeMsg`cdkd refused to send the Cloud Control delete of IAM user ${logicalId}: it ran outside the lock that keeps this run's access key creates of the user off it. Nothing was deleted.`
+          )
+        );
+      }
+      const mayRunBefore = userDeleteRequestMayRun();
+      const deleteResponse = await this.cloudControlClient
+        .send(
+          new DeleteResourceCommand({
+            TypeName: resourceType,
+            Identifier: physicalId,
+          })
+        )
+        .catch((error: unknown) => {
+          if (deleteRequestRefused(error)) userDeleteRequestMayRun(mayRunBefore);
+          throw error;
+        });
 
       if (!deleteResponse.ProgressEvent?.RequestToken) {
         throw new ProvisioningError(
@@ -624,11 +670,13 @@ export async function deleteThroughCloudControl(
         resourceType
       );
 
+      userDeleteRequestMayRun(false);
       this.logger.debug(`Deleted resource ${logicalId}`);
       forgetUnsettledDeleteBudget(resourceType, physicalId);
       return withIndeterminateGuard(undefined, indeterminateGuard);
     } catch (error) {
       lastAttemptError = error;
+      if (deleteRequestEnded(error)) userDeleteRequestMayRun(false);
       if (
         flip !== undefined &&
         (ccDeleteMayHaveActed(error, protectedEc2 !== undefined, priorMayBeDeleting) ||
@@ -789,4 +837,33 @@ export async function ec2ClientInCcRegion(
     );
   }
   return ec2;
+}
+
+/**
+ * Cloud Control refused the DeleteResource call's only attempt: no request of it runs. An SDK
+ * retry's refusal can follow an accepted attempt whose response was lost.
+ */
+function deleteRequestRefused(error: unknown): boolean {
+  const meta = (error as { $metadata?: { httpStatusCode?: unknown; attempts?: unknown } } | null)
+    ?.$metadata;
+  const status = meta?.httpStatusCode;
+  return (
+    meta?.attempts === 1 &&
+    typeof status === 'number' &&
+    status >= 400 &&
+    status < 500 &&
+    !isCcConflict(error)
+  );
+}
+
+/** The polled request reached FAILED or CANCEL_COMPLETE; a conflict names another one still running. */
+function deleteRequestEnded(error: unknown): boolean {
+  if ((error as { ccOperationCancelled?: unknown } | null)?.ccOperationCancelled === true) {
+    return true;
+  }
+  return (
+    error instanceof CloudControlOperationFailedError &&
+    error.ccOperation === 'DELETE' &&
+    !isCcConflict(error)
+  );
 }

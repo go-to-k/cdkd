@@ -14,7 +14,7 @@ names the guard that keeps the delete of either record from removing what the ot
 describes. Its last column says what CloudFormation does when the key is held by an
 object OUTSIDE the stack (go-to-k/cdkd#7433); where it refuses, so does cdkd.
 
-155 types: 88 refuses, 23 adopts-same-id, 7 upserts-other-id, 37 unique.
+156 types: 89 refuses, 23 adopts-same-id, 7 upserts-other-id, 37 unique.
 
 The `Sends` column is the SDK commands the create can send (reads and tagging left out),
 read from the provider's source: a create that sends another one fails CI until its verdict
@@ -103,6 +103,7 @@ is re-read (`scripts/held-key-create-sends.ts`, go-to-k/cdkd#8241).
 | `AWS::Events::Archive` | refuses | CreateArchive: a taken name is refused (already-exists) |  |  | CreateArchiveCommand, DeleteArchiveCommand |
 | `AWS::Events::EventBus` | refuses | CreateEventBus: a taken name is refused (already-exists) |  |  | CreateEventBusCommand, PutPermissionCommand |
 | `AWS::Events::Rule` | adopts-same-id | PutRule overwrites the rule of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) | DeleteRuleCommand, PutRuleCommand, PutTargetsCommand, RemoveTargetsCommand |
+| `AWS::FraudDetector::Detector` | refuses | PutDetector upserts, so create() reads the detector first and refuses a DetectorId that is taken, as CloudFormation does (measured, #9003) |  |  | CreateDetectorVersionCommand, CreateRuleCommand, CreateVariableCommand, DeleteDetectorCommand, DeleteDetectorVersionCommand, DeleteEntityTypeCommand, DeleteEventTypeCommand, DeleteLabelCommand, DeleteOutcomeCommand, DeleteRuleCommand, DeleteVariableCommand, PutDetectorCommand, PutEntityTypeCommand, PutEventTypeCommand, PutLabelCommand, PutOutcomeCommand, UpdateDetectorVersionStatusCommand, UpdateRuleVersionCommand, UpdateVariableCommand |
 | `AWS::FSx::FileSystem` | unique | an AWS-minted id per create (the client token carries the logical id) |  |  | CreateFileSystemCommand, CreateFileSystemFromBackupCommand, DeleteFileSystemCommand |
 | `AWS::GameLift::GameServerGroup` | refuses | CreateGameServerGroup: a taken name is refused (already-exists) (ConflictException) |  |  | CreateGameServerGroupCommand, DeleteGameServerGroupCommand |
 | `AWS::Glue::Connection` | refuses | CreateConnection: a taken name is refused (already-exists) |  |  | CreateConnectionCommand |
@@ -945,7 +946,7 @@ the create itself makes.
 | `AWS::Wisdom::MessageTemplate` | own-object | DeleteMessageTemplateAttachment act on the MessageTemplate its own create makes (inferred) | wisdom:DeleteMessageTemplateAttachment |
 | `AWS::WorkSpacesWeb::Portal` | own-object | AssociateBrowserSettings, AssociateDataProtectionSettings, AssociateIpAccessSettings, AssociateNetworkSettings, AssociateSessionLogger, AssociateTrustStore, AssociateUserAccessLoggingSettings, AssociateUserSettings act on the Portal its own create makes (inferred) | workspaces-web:AssociateBrowserSettings, workspaces-web:AssociateDataProtectionSettings, workspaces-web:AssociateIpAccessSettings, workspaces-web:AssociateNetworkSettings, workspaces-web:AssociateSessionLogger, workspaces-web:AssociateTrustStore, workspaces-web:AssociateUserAccessLoggingSettings, workspaces-web:AssociateUserSettings |
 
-Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which only shrinks): 224 types.
+Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which only shrinks): 223 types.
 
 - `AWS::APS::Scraper`
 - `AWS::APS::Workspace`
@@ -1054,7 +1055,6 @@ Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which on
 - `AWS::Events::Rule`
 - `AWS::EventsV2::EventSource`
 - `AWS::FSx::S3AccessPointAttachment`
-- `AWS::FraudDetector::Detector`
 - `AWS::FraudDetector::EventType`
 - `AWS::GameLift::GameSessionQueue`
 - `AWS::GameLiftStreams::Application`

@@ -143,7 +143,7 @@ describe('model-dependent delete population (#8172)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBe(488);
+    expect(baseline.length).toBe(486);
   });
 
   it('every row and reviewed entry names a type of the population (the classifier sees it)', () => {

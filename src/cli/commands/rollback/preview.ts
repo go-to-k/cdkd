@@ -21,6 +21,7 @@ import {
 } from '../../../deployment/rollback-executor.js';
 import { type ResourceState } from '../../../types/state.js';
 import { splitImportedOps } from '../../../types/rollback-journal.js';
+import { malformedJournalText, STATE_NOT_READ } from '../../../deployment/unsettled-key-holds.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { isPasteableIdent } from '../../../utils/display-safe.js';
 import type { StateSetup } from '../state.js';
@@ -163,9 +164,10 @@ export async function previewNestedChildRevert(
         `and the segment is kept)`,
     ]);
   }
+  const childStateRead = backend.getState(childStackName, region, { readOnly: true });
   try {
     const [childState, journal] = await Promise.all([
-      backend.getState(childStackName, region, { readOnly: true }),
+      childStateRead,
       backend.loadRollbackJournal(childStackName, region),
     ]);
     const segments = (journal?.segments ?? []).filter((s) => s.runId === runId);
@@ -181,16 +183,22 @@ export async function previewNestedChildRevert(
       const childOps = splitImportedOps(segments[s]!.operations, segments[s]!);
       for (const op of childOps.imported) lines.push(`    ${importedOpLabel(op)}`);
       for (const op of childOps.displaced) lines.push(`    ${displacedOpLabel(op, segments[s]!)}`);
-      const childPlan = planRollback(childOps.replay, view, new Set<string>());
+      const childPlan = planRollback(childOps.replay, view, new Set<string>(), undefined, {
+        outputsPublished: true,
+      });
       for (const item of childPlan) lines.push(`    ${actionLabel(item, skipFinalSnapshot)}`);
       applyPlanToPreview(childPlan, view, skipFinalSnapshot);
     }
     if (lines.length === 1) lines.push('        (nothing to undo)');
     return withPointer(lines);
   } catch (error) {
+    const childState = await childStateRead.then(
+      (read) => read?.state,
+      () => STATE_NOT_READ
+    );
     return withPointer([
       `      (${shown}: could not preview its revert: ` +
-        `${backendErrorText(error, childStackName, region)})`,
+        `${malformedJournalText(error, childState, backendErrorText(error, childStackName, region))})`,
     ]);
   }
 }

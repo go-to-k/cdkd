@@ -30,6 +30,7 @@ import {
 } from '../../../src/provisioning/register-providers.js';
 import { ASGProvider } from '../../../src/provisioning/providers/asg-provider.js';
 import { EMRClusterProvider } from '../../../src/provisioning/providers/emr-cluster-provider.js';
+import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import { LakeFormationDataLakeSettingsProvider } from '../../../src/provisioning/providers/lakeformation-data-lake-settings-provider.js';
 import type { DeleteContext } from '../../../src/provisioning/region-check.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
@@ -45,6 +46,7 @@ const OPENS: Record<CcDeleteHandOff, DeleteContext> = {
   'no-snapshot': { deletionPolicy: 'Delete' },
   'remove-protection': { deletionPolicy: 'Delete', removeProtection: true },
   'mrsc-global-table': { deletionPolicy: 'Delete' },
+  'iam-user': { deletionPolicy: 'Delete' },
   'shared-data-lake-settings': { deletionPolicy: 'Delete' },
 };
 
@@ -52,6 +54,7 @@ const OPENS: Record<CcDeleteHandOff, DeleteContext> = {
 async function delegateOf(branch: CcDeleteHandOff, type: string): Promise<ResourceProvider> {
   if (branch === 'asg') return new ASGProvider();
   if (branch === 'emr') return new EMRClusterProvider();
+  if (branch === 'iam-user') return new IAMUserGroupProvider();
   if (branch === 'shared-data-lake-settings') return new LakeFormationDataLakeSettingsProvider();
   return new CloudControlProvider().sdkDeleteDelegateInCcRegion(type, 'R', 'r-1');
 }
@@ -88,10 +91,18 @@ describe('Cloud Control delete hand-offs and their deadline floor (#8549)', () =
 
   it('no branch opens without its condition', () => {
     for (const [branch, type] of ROWS) {
+      // The user hand-off is unconditional: the handler would strip every key the user has.
+      if (branch === 'iam-user') continue;
       // Deleting the shared settings through Cloud Control empties them, whatever the policy.
       expect(ccDeleteMayHandOff(type, { deletionPolicy: 'Retain' }), type).toBe(
         branch === 'shared-data-lake-settings'
       );
+    }
+  });
+
+  it('the IAM user hand-off opens under any DeletionPolicy', () => {
+    for (const deletionPolicy of [undefined, 'Delete', 'Retain'] as const) {
+      expect(ccDeleteHandsOff('iam-user', 'AWS::IAM::User', { deletionPolicy })).toBe(true);
     }
   });
 

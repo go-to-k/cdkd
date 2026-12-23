@@ -84,8 +84,8 @@ export async function provisionDelete(
     deps.logger.info(
       safeMsg`Retaining ${logicalId} (${resourceType})${keptAs} - DeletionPolicy: ${deletionPolicy}`
     );
+    await noteRetainedResource(resourceType, logicalId, currentResource.physicalId);
     delete stateResources[logicalId];
-    await noteRetainedResource(resourceType, logicalId);
     // A stack without an instance id records only what a later create re-adopts: a wider record
     // would end the generated-name guard's history fallback.
     const recorded =

@@ -119,6 +119,7 @@ import {
   canonicalizeDriftPair,
   getDriftAbsentMeansDefaultKeys,
 } from './dynamodb-globaltable/drift.js';
+import { getMirroredMembers } from './dynamodb-globaltable/mirrored-reads.js';
 import {
   waitForTableActive,
   waitForTableActiveAfterUpdate,
@@ -661,6 +662,10 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
 
   readAutoScalingSettings(...args: Parameters<typeof readAutoScalingSettings>) {
     return readAutoScalingSettings.call(this, ...args);
+  }
+
+  getMirroredMembers(...args: Parameters<typeof getMirroredMembers>) {
+    return getMirroredMembers.call(this, ...args);
   }
 
   getDriftUnknownPaths(...args: Parameters<typeof getDriftUnknownPaths>) {

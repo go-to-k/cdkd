@@ -293,7 +293,9 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
     VersionId: staysUsable('a new bundle version beside the earlier ones'),
   },
   'AWS::FraudDetector::Detector': {
-    DetectorVersionId: staysUsable('earlier detector versions stay as their own resources'),
+    DetectorVersionId: takenAway('an update deletes the detector version it replaced (#9003)'),
+    LastUpdatedTime: UPDATE_TIME,
+    'EventType.LastUpdatedTime': UPDATE_TIME,
   },
   'AWS::MPA::ApprovalTeam': {
     VersionId: status("the team's version marker; readers hold the team ARN"),
