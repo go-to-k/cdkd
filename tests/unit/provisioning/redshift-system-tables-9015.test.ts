@@ -11,6 +11,7 @@ import {
 } from '../../../src/provisioning/interrupt-watch.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { getLogger } from '../../../src/utils/logger.js';
+import { stopSystemTablePublishing } from '../../../src/provisioning/cloud-control/redshift-system-tables.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 
 const cc = vi.fn();
@@ -56,6 +57,19 @@ const previous = { ...base, [PROPERTY]: { SystemTables: ['sys_query_history'] } 
 
 const yieldToEventLoop = setImmediate;
 let region: string | undefined;
+let regionDelay: number;
+const stopPublishing = () =>
+  stopSystemTablePublishing({
+    logicalId: 'Ns',
+    physicalId: 'ns',
+    context: undefined,
+    result: { physicalId: 'ns', wasReplaced: false },
+    region: async () => {
+      if (regionDelay > 0) await new Promise((r) => setTimeout(r, regionDelay));
+      return region;
+    },
+    debug: () => undefined,
+  });
 let live: Bag;
 /** The GetNamespace answers that still report the publishing. */
 let lag: number;
@@ -97,6 +111,9 @@ beforeEach(() => {
   };
   native.mockImplementation(async (cmd) => {
     if (cmd.constructor.name === 'UpdateNamespaceCommand' && cmd.input.s3TableAction === 'Enable') {
+      const all = (cmd.input.s3TableNames as string[]).includes('all');
+      const s3TableGranularity = cmd.input.s3TableGranularity;
+      publishing.push({ s3TableGranularity, ...(all ? { enabledAll: true } : { s3Tables: cmd.input.s3TableNames }) });
       return { namespace: { status: 'MODIFYING' } };
     }
     if (cmd.constructor.name === 'UpdateNamespaceCommand') {
@@ -189,14 +206,11 @@ describe('Redshift Serverless SystemTableIntegration removal', () => {
       if (expired && cmd.constructor.name === 'GetNamespaceCommand') readsAfter++;
       return respond(cmd);
     });
-    const respondCc = cc.getMockImplementation()!;
-    cc.mockImplementation(async (cmd) => {
-      if (when === 'before the call') await new Promise((r) => setTimeout(r, 60_000));
-      return respondCc(cmd);
-    });
+    // The region is the last answer awaited before the call.
+    regionDelay = when === 'before the call' ? 60_000 : 0;
     let settled = false;
     const done = withResourceDeadline(
-      () => provider.update('Ns', 'ns', TYPE, { ...base, LogExports: ['connectionlog'] }, previous),
+      () => stopPublishing(),
       {
         logicalId: 'Ns',
         resourceType: TYPE,
@@ -348,6 +362,43 @@ describe('Redshift Serverless SystemTableIntegration KmsKeyId', () => {
     expect(sentKey()).toBe(false);
   });
 
+  it.each([
+    ['a status still from before the call', two, [{ s3TableGranularity: 'namespace', s3Tables: one }], 2],
+    ['a list that only grew', ['ALL'], [{ s3TableGranularity: 'namespace', s3Tables: two }], 2],
+    ['another scope', two, [{ s3TableGranularity: 'account', s3Tables: two }], 2],
+    ['every table', ['all'], [], 1],
+  ])('waits past %s', async (_name, tables, stale, reads) => {
+    lag = 3;
+    publishing = [...stale];
+    const respondCc = cc.getMockImplementation()!;
+    let readsBefore = 0;
+    cc.mockImplementation(async (cmd) => {
+      if (cmd.constructor.name === 'UpdateResourceCommand') readsBefore = calls('GetNamespaceCommand').length;
+      return respondCc(cmd);
+    });
+    if (tables[0] === 'ALL') publishing.push({ s3TableGranularity: 'namespace', enabledAll: true });
+    const { error } = await update(integration(tables, 'k1'), integration(one, 'k1'));
+    expect(error).toBeUndefined();
+    expect(readsBefore).toBe(3 + reads);
+  });
+
+  it('enables the declared scope when only the granularity changes', async () => {
+    const scoped = (granularity?: string): Bag => ({
+      ...base,
+      [PROPERTY]: { SystemTables: one, KmsKeyId: 'k1', ...(granularity && { Granularity: granularity }) },
+    });
+    expect((await update(scoped('account'), scoped())).error).toBeUndefined();
+    expect(calls('UpdateNamespaceCommand').map((c) => c.input.s3TableGranularity)).toEqual(['account']);
+    native.mockClear();
+    expect((await update({ ...scoped('namespace'), LogExports: [] }, scoped())).error).toBeUndefined();
+    expect(native).not.toHaveBeenCalled();
+  });
+
+  it('leaves an empty list to Cloud Control', async () => {
+    await update(integration([], 'k1'), integration(one, 'k1'));
+    expect(native).not.toHaveBeenCalled();
+  });
+
   it('changes nothing when Redshift refuses the key', async () => {
     native.mockImplementation(async () => {
       throw Object.assign(new Error('key not accessible'), { name: 'ValidationException', $metadata: {} });
@@ -363,16 +414,20 @@ describe('Redshift Serverless SystemTableIntegration KmsKeyId', () => {
     expect(native).not.toHaveBeenCalled();
   });
 
-  it('takes an unchanged secret reference for the same key', async () => {
+  it.each([
+    ['unchanged', new Set(['LogExports']), false],
+    ['changed', new Set(['LogExports', PROPERTY]), true],
+    ['of unknown state', undefined, true],
+  ])('leaves out a key from a secret reference that is %s', async (_name, changedProperties, warned) => {
     const reference = '{{resolve:secretsmanager:s:SecretString:arn}}';
     const { error } = await update(
       { ...integration(one, 'k1'), LogExports: ['connectionlog'] },
       integration(one, reference),
-      { maskSecrets: (text: string) => text.replaceAll('k1', '***') }
+      { maskSecrets: (text: string) => text.replaceAll('k1', '***'), changedProperties }
     );
     expect(error).toBeUndefined();
     expect(sentKey()).toBe(false);
-    expect(warnings()).toEqual([]);
+    expect(warnings().some((text) => /could not confirm the key/.test(text))).toBe(warned);
   });
 
   it.each([
@@ -418,11 +473,25 @@ describe('Redshift Serverless SystemTableIntegration KmsKeyId', () => {
     expect(warnings()).toHaveLength(1);
   });
 
-  it('a replay of recorded state warns instead of refusing the removal', async () => {
-    const { error } = await update({ ...integration(one), LogExports: ['connectionlog'] }, integration(one, 'k1'), {
-      replayingState: true,
+  it.each([[true], [false]])('warns that a key no record holds may be in use: unsettled %s', async (unsettled) => {
+    const { error } = await update({ ...integration(one), LogExports: ['connectionlog'] }, live, {
+      unsettledProperties: new Set(unsettled ? [PROPERTY] : []),
     });
     expect(error).toBeUndefined();
+    expect(warnings().some((text) => /could not confirm the key/.test(text))).toBe(unsettled);
+  });
+
+  it('reverts without a warning when the attempt sent the same key', async () => {
+    const attempted = { ...integration(one, 'k1'), LogExports: ['connectionlog'] };
+    const { error } = await update(integration(one, 'k1'), attempted, { previousIsAttempted: true });
+    expect(error).toBeUndefined();
+    expect(warnings()).toEqual([]);
+  });
+
+  it('a replay of recorded state warns instead of refusing the removal', async () => {
+    const { error } = await update(integration(two), integration(one, 'k1'), { replayingState: true });
+    expect(error).toBeUndefined();
+    expect(native).not.toHaveBeenCalled();
     expect(warnings()[0]).toMatch(/KmsKeyId cannot be removed/);
   });
 

@@ -138,11 +138,24 @@ export async function settleSystemTableKey(
       : context?.unsettledRecordedValues?.[PROPERTY];
   const known = isPlainObject(recorded) && context?.previousIsAttempted === undefined;
   const held = isPlainObject(recorded) ? recorded['KmsKeyId'] : undefined;
+  const reference = known && onlySecretReferencesDiffer(key, held, context?.maskSecrets);
+  // A reference proves only that the key comes from a secret, not that its value stayed.
   const same =
-    known && (held === key || onlySecretReferencesDiffer(key, held, context?.maskSecrets));
+    known && (held === key || (reference && context?.changedProperties?.has(PROPERTY) === false));
+
+  const unconfirmed =
+    `${target.logicalId}: cdkd could not confirm the key of the system tables already published. ` +
+    `They keep the encryption they were created with, whatever ${PROPERTY} KmsKeyId the template ` +
+    `declares. Check them with "aws s3tables get-table-encryption".`;
 
   if (!declared(key)) {
-    if (!declared(held)) return;
+    if (!declared(held)) {
+      // A failed update may have turned the publishing on with a key no record holds.
+      if (recorded === undefined && context?.unsettledProperties?.has(PROPERTY) === true) {
+        warn(unconfirmed);
+      }
+      return;
+    }
     const message =
       `${target.logicalId}: ${PROPERTY} KmsKeyId cannot be removed after the S3 tables exist. ` +
       `Put it back. To stop using the key, remove ${PROPERTY}, delete the tables in S3 Tables, ` +
@@ -153,15 +166,11 @@ export async function settleSystemTableKey(
       );
     }
     warn(message);
-  } else if (!same && known) {
+  } else if (!same && known && !reference) {
     // AWS refuses the changed key and says how to change it.
     return;
   } else if (!same && held !== key) {
-    warn(
-      `${target.logicalId}: cdkd could not confirm the key of the system tables already published. ` +
-        `They keep the encryption they were created with, which may not be the declared ` +
-        `${PROPERTY} KmsKeyId. Check them with "aws s3tables get-table-encryption".`
-    );
+    warn(unconfirmed);
   }
   const { KmsKeyId: _next, ...nextRest } = next;
   const { KmsKeyId: _before, ...beforeRest } = before;
@@ -170,23 +179,32 @@ export async function settleSystemTableKey(
 
   const scope = (block: Record<string, unknown>): unknown => block['Granularity'] ?? 'namespace';
   const tables = next['SystemTables'];
+  // AWS takes an empty list for every table; Cloud Control refuses it.
   if (
     !declared(key) ||
+    !Array.isArray(tables) ||
+    tables.length === 0 ||
     (isDeepStrictEqual(tables, before['SystemTables']) && scope(next) === scope(before))
   ) {
     return;
   }
+  const names = tables.map((table) => String(table).toLowerCase());
   await updatePublishing({
     ...target,
     context,
     region,
     request: {
       s3TableAction: 'Enable',
-      s3TableNames: tables as string[] | undefined,
+      s3TableNames: tables as string[],
       s3TableGranularity: scope(next) as 'namespace' | 'account',
       s3TableKmsKeyId: key as string,
     },
-    settled: () => true,
+    // Cloud Control creates a table not yet published here without the key.
+    settled: ({ s3TablePublishStatus: status }) =>
+      status !== undefined &&
+      status.s3TableGranularity === scope(next) &&
+      (status.enabledAll === true ||
+        (!names.includes('all') && names.every((name) => status.s3Tables?.includes(name)))),
     doing: 'publishing the system tables with KmsKeyId',
   });
 }

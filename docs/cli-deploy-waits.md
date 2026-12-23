@@ -392,7 +392,9 @@ checks new rules against the old limit until then.
 
 Removing `SystemTableIntegration` from an `AWS::RedshiftServerless::Namespace`
 waits in every mode until the namespace stops publishing, usually a few
-seconds.
+seconds. Changing its tables or `Granularity` while it declares a `KmsKeyId`
+waits until the listed tables are published, so that AWS creates them with that
+key.
 
 An `AWS::AppSync::GraphQLSchema` waits in every mode as well. AppSync applies
 a schema asynchronously, so a create or a schema change returns only once
