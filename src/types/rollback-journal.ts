@@ -40,6 +40,22 @@ export interface RollbackJournalSegment {
   /** Must be saved in the same write that pops the newer segment (interrupt safety). */
   restoredMoves?: RestoredMoves;
   importedResources?: ImportedResourceMark[];
+  /** Set by a rollback before it decides to keep its started rotations' new keys. */
+  rotationHoldsDecided?: true;
+}
+
+/**
+ * Whether a rollback decided to keep this segment's started rotations: an automatic one writes its
+ * segment first, `cdkd rollback` and a nested revert mark it. Before that the new key is current.
+ */
+export function decidesRotationHolds(segment: unknown): boolean {
+  if (segment === null || typeof segment !== 'object') return false;
+  const s = segment as Record<string, unknown>;
+  return (
+    s['rotationHoldsDecided'] === true ||
+    s['reason'] === 'auto-rollback-started' ||
+    s['reason'] === 'auto-rollback-clean'
+  );
 }
 
 /** resourceType is part of identity: two types can share a name-based physical id. */

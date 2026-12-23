@@ -1,4 +1,7 @@
-import { holdStartedRotations } from '../../../deployment/rollback-executor/started-credential-readers.js';
+import {
+  holdStartedRotations,
+  needsRotationHoldMark,
+} from '../../../deployment/rollback-executor/started-credential-readers.js';
 import { refuseOrphanedHeldRotations } from '../../../deployment/rollback-executor/orphan-targets.js';
 import {
   recordsToReplay,
@@ -565,6 +568,10 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     ]);
     await snapshotSegmentSurvivors(ctx, journal.segments);
     const orphaned = orphanReaders(journal.segments, stateResources, orphanLogicalIds);
+    // Recorded before any hold, so a later operation never takes a kept key for a current one.
+    if (needsRotationHoldMark(journal.segments)) {
+      await setup.stateBackend.markRollbackJournalRotationHolds(stackName, region);
+    }
     // Before any pass of any segment, the failed-op passes included.
     holdStartedRotations(journal.segments.flatMap((segment) => segment.operations ?? []));
     try {

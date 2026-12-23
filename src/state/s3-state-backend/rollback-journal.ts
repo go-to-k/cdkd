@@ -7,6 +7,7 @@ import {
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import {
   ROLLBACK_JOURNAL_VERSION,
+  decidesRotationHolds,
   parseRollbackJournal,
   type ImportedResourceMark,
   type RollbackJournal,
@@ -27,6 +28,7 @@ import {
   type KeptKeyEntry,
 } from './kept-keys.js';
 import { journalKeyRows } from '../kept-access-keys.js';
+import { heldRotationKey } from '../../deployment/credential-rotation-marks.js';
 
 /** The access keys a journal keeps (its `Retain` failed creates and held rotations), by key id. */
 export function journalRetainedKeys(journal: unknown): Map<string, KeptKeyEntry> {
@@ -323,6 +325,32 @@ export async function markRollbackJournalSuperseded(
   const newest = journal?.segments[journal.segments.length - 1];
   if (!journal || !newest) return;
   addSupersededIds(newest, logicalIds);
+  await this.putRawObject(
+    this.getRollbackJournalKey(stackName, region),
+    JSON.stringify(journal, null, 2)
+  );
+}
+
+/**
+ * Marks the segments (of `runId` when given) holding a started rotation as decided to keep it,
+ * before the rollback holds any; throws when it cannot, so no rollback runs on an unmarked hold.
+ */
+export async function markRollbackJournalRotationHolds(
+  this: S3StateBackend,
+  stackName: string,
+  region: string,
+  runId?: string
+): Promise<void> {
+  const journal = await this.loadRollbackJournal(stackName, region);
+  if (!journal) return;
+  const marking = journal.segments.filter(
+    (segment) =>
+      (runId === undefined || segment.runId === runId) &&
+      !decidesRotationHolds(segment) &&
+      segment.operations.some((op) => heldRotationKey(op) !== undefined)
+  );
+  if (marking.length === 0) return;
+  for (const segment of marking) segment.rotationHoldsDecided = true;
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)

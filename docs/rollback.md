@@ -280,7 +280,8 @@ things are outside its reach:
   it was. `--dry-run` writes nothing. A
   destroy, export or rollback that removes a stack's state record or journal
   first moves the keys they keep (rollback orphans, keys kept for readers,
-  the journal's `Retain` failed creates and started rotations) to `retained.json`, a key kept for
+  the journal's `Retain` failed creates and the started rotations a rollback
+  decided to keep) to `retained.json`, a key kept for
   readers staying marked so. When it cannot write the keys, or cannot read a
   file that names `AWS::IAM::AccessKey`, it removes nothing and fails, naming
   `cdkd state show`; a file naming no access key is removed as before. A
@@ -299,7 +300,11 @@ things are outside its reach:
   start, naming the key and the `cdkd rollback` command, and change nothing.
   A journal that cannot be read refuses them the same way while the stack's
   state records an access key. Importing the key into the stack is refused
-  too.
+  too. Only a rollback's decision stops them: an automatic rollback records
+  it with its journal step, and `cdkd rollback` records it before its first
+  change, so a failed write stops that rollback. After a `--no-rollback` or
+  interrupted deploy no rollback has run, the new key is still the stack's
+  current key, and a fix-forward `cdkd deploy` goes ahead.
 
   `cdkd rollback --orphan <Key>` refuses, before it changes anything, when
   `<Key>` is such a rotation (or the journal cannot tell): orphaning would

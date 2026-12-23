@@ -1,4 +1,4 @@
-import { parseRollbackJournal } from '../types/rollback-journal.js';
+import { decidesRotationHolds, parseRollbackJournal } from '../types/rollback-journal.js';
 import { isReadableBag } from '../types/state.js';
 import { heldRotationKey } from '../deployment/credential-rotation-marks.js';
 
@@ -44,10 +44,10 @@ export function keyRecordsInFile(file: unknown, kind: KeyFile): FileKeyRecord[] 
   return kind === 'retained' ? retainedRecords(file) : stateRecords(file);
 }
 
-/** The records a removal must carry over: a state's kept rows, every other file's records. */
+/** The records a removal must carry over: kept and retained rows, every retained.json record. */
 export function keptKeysInFile(file: unknown, kind: KeyFile): FileKeyRecord[] | undefined {
   const records = keyRecordsInFile(file, kind);
-  if (kind !== 'state' || records === undefined) return records;
+  if (kind === 'retained' || records === undefined) return records;
   return records.filter((r) => r.kind === 'kept' || r.kind === 'retained');
 }
 
@@ -81,7 +81,7 @@ export function journalKeyRows(
   const segments = (journal as { segments?: unknown } | null | undefined)?.segments;
   if (!Array.isArray(segments)) return rows;
   for (const segment of segments as Array<Record<string, unknown> | null>) {
-    const operations = segment?.['operations'];
+    const operations = decidesRotationHolds(segment) ? segment?.['operations'] : undefined;
     for (const op of Array.isArray(operations) ? operations : []) {
       const id = heldRotationKey(op);
       if (id !== undefined && wellFormed(id)) {
@@ -109,7 +109,9 @@ function journalRecords(file: Record<string, unknown>): FileKeyRecord[] | undefi
   }
   const found: FileKeyRecord[] = [];
   for (const segment of file['segments'] as Array<Record<string, unknown>>) {
-    // A rotation whose reader started: the rollback keeps its new key, until it records the hold.
+    // A rotation whose reader started is kept once a rollback decided to keep it; before that its
+    // new key is still a record (the user-delete scan counts it), but no removal carries it over.
+    const decided = decidesRotationHolds(segment);
     for (const op of segment['operations'] as unknown[]) {
       const id = heldRotationKey(op);
       if (id === undefined) continue;
@@ -117,7 +119,7 @@ function journalRecords(file: Record<string, unknown>): FileKeyRecord[] | undefi
       const o = op as Record<string, unknown>;
       found.push({
         keyId: id,
-        kind: 'kept',
+        kind: decided ? 'kept' : 'current',
         logicalId: logicalIdOf(o),
         record: { physicalId: id },
         raw: op,

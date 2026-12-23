@@ -963,7 +963,9 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         startedReaders: ['Fn'],
         previousState: { physicalId: 'AKIAPRIOREXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
       };
-      const journal = { segments: [{ runId: 'r0', operations: [rotated], failedOperations: [] }] };
+      const journal = {
+        segments: [{ runId: 'r0', reason: 'auto-rollback-started', operations: [rotated], failedOperations: [] }],
+      };
       const before = saves.length;
       for (let run = 0; run < 2; run++) {
         expect(
@@ -999,9 +1001,33 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(
         await deploy([], {
           held: true,
-          journal: { segments: [{ runId: 'r0', operations: [rotated], failedOperations: [] }] },
+          journal: {
+            segments: [{ runId: 'r0', reason: 'auto-rollback-started', operations: [rotated], failedOperations: [] }],
+          },
         })
       ).toBeUndefined();
+    });
+
+    it.each([
+      ['--no-rollback failure', 'no-rollback-failure'],
+      ['interrupted deploy', 'interrupted'],
+    ])('a started rotation no rollback has decided on lets a fix-forward deploy after a %s run', async (_l, reason) => {
+      const rotated = {
+        logicalId: 'Key',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::IAM::AccessKey',
+        physicalId: 'AKIAOLDEXAMPLE',
+        readersPresent: true,
+        readerStarted: true,
+        startedReaders: ['Fn'],
+        previousState: { physicalId: 'AKIAPRIOREXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+      };
+      const segment = { runId: 'r0', reason, operations: [rotated], failedOperations: [] };
+      expect(await deploy([], { journal: { segments: [segment] } })).toBeUndefined();
+      // Once `cdkd rollback` marks the segment, the same journal stops the deploy.
+      expect(
+        await deploy([], { journal: { segments: [{ ...segment, rotationHoldsDecided: true }] } })
+      ).toMatchObject({ code: 'UNSETTLED_ACCESS_KEY_HOLD' });
     });
 
     it.each([
@@ -1113,7 +1139,9 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
 
     it('re-run after a rollback whose hold save was lost, it keeps the key held again and settles the journal', async () => {
       const { ops, failed, state } = await journaled(['Param']);
-      const journal = { segments: [{ timestamp: 1, operations: ops, failedOperations: failed }] };
+      const journal = {
+        segments: [{ timestamp: 1, reason: 'auto-rollback-started', operations: ops, failedOperations: failed }],
+      };
       expect(unsettledKeyHolds(journal, { resources: state } as never)).toEqual([
         { keyId: 'AKIANEWEXAMPLE', logicalId: 'Key' },
       ]);

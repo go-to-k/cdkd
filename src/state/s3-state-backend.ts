@@ -120,6 +120,7 @@ import {
   popRollbackJournalSegment,
   markRollbackJournalSuperseded,
   markRollbackJournalImported,
+  markRollbackJournalRotationHolds,
   dropRollbackJournalSegments,
   deleteRollbackJournal,
 } from './s3-state-backend/rollback-journal.js';
@@ -796,6 +797,14 @@ export class S3StateBackend {
     logicalIds: readonly string[]
   ): Promise<void> {
     return markRollbackJournalSuperseded.call(this, stackName, region, logicalIds);
+  }
+
+  markRollbackJournalRotationHolds(
+    stackName: string,
+    region: string,
+    runId?: string
+  ): Promise<void> {
+    return markRollbackJournalRotationHolds.call(this, stackName, region, runId);
   }
 
   markRollbackJournalImported(

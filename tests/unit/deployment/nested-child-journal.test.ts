@@ -209,6 +209,7 @@ function harness(opts: {
     stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
+    markRollbackJournalRotationHolds: vi.fn(async () => undefined),
   };
   const lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(true),
@@ -431,6 +432,39 @@ describe('revertNestedChildFromJournal (#3754)', () => {
       replay.duringReplay = undefined;
     }
     expect(seen).toEqual([false, false]);
+  });
+
+  it("marks the child's journal for the run before it holds a started rotation, and stops when it cannot", async () => {
+    const rotation = {
+      logicalId: 'Key',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::IAM::AccessKey',
+      physicalId: 'AKIANEWEXAMPLE',
+      wasReplaced: true,
+      readersPresent: true,
+      readerStarted: true,
+      startedReaders: ['Fn'],
+    };
+    const h = harness({ segments: [seg('run-1', [], { operations: [rotation] as never })] });
+    await h.run('run-1');
+    expect(h.stateBackend.markRollbackJournalRotationHolds).toHaveBeenCalledWith(CHILD, REGION, 'run-1');
+    const marked = h.stateBackend.markRollbackJournalRotationHolds.mock.invocationCallOrder[0]!;
+    expect(replay.calls).toHaveLength(1);
+    for (const at of h.stateBackend.saveState.mock.invocationCallOrder) expect(at).toBeGreaterThan(marked);
+
+    replay.calls.length = 0;
+    const failing = harness({ segments: [seg('run-1', [], { operations: [rotation] as never })] });
+    failing.stateBackend.markRollbackJournalRotationHolds.mockRejectedValue(new Error('SlowDown'));
+    await expect(failing.run('run-1')).rejects.toThrow();
+    expect(replay.calls).toHaveLength(0);
+    expect(failing.stateBackend.saveState).not.toHaveBeenCalled();
+    expect(failing.lockManager.releaseLock).toHaveBeenCalled();
+  });
+
+  it('marks nothing for a run with no started rotation', async () => {
+    const h = harness({ segments: [seg('run-1', ['Q'])] });
+    await h.run('run-1');
+    expect(h.stateBackend.markRollbackJournalRotationHolds).not.toHaveBeenCalled();
   });
 
   it('runs each replay as the child: its name, no templates, the same run', async () => {

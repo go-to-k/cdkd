@@ -110,8 +110,13 @@
                  then unsettled: its deploy, destroy, export and a parent's
                  removal of it refuse at their start (`refuseUnsettledKeyHolds`,
                  unsettled-key-holds.ts), so no owner action runs until
-                 `cdkd rollback` saves the hold into state (`Rollback`).  Another
-                 stack's user delete counts the journal's op as a record
+                 `cdkd rollback` saves the hold into state (`Rollback`).  Only a
+                 rollback's decision sets `holdIn`: the journal records it before
+                 any hold (an automatic rollback's `auto-rollback-started`
+                 segment, else the mark `cdkd rollback` and a nested revert write,
+                 `decidesRotationHolds`), so a `--no-rollback` or interrupted
+                 deploy's rotation stops nothing.  Another stack's user delete
+                 counts the journal's op as a record either way
                  (`journalKeyRows`, kept-access-keys.ts; access-key-records.ts).
 
    `OrphanHolds = FALSE` is main before #8469 (the `O-prefix` witness);

@@ -1,4 +1,7 @@
-import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
+import {
+  holdStartedRotations,
+  needsRotationHoldMark,
+} from './rollback-executor/started-credential-readers.js';
 /**
  * A child's journal segments match the parent's by runId, not position: a self-rolled-back child
  * leaves segments the parent never reverts.
@@ -675,6 +678,9 @@ async function revertNestedChildScoped(args: {
     const inlinePolicyWriters = new RollbackInlinePolicyWriters();
     const settledBelow: SettledNestedRows = new Map();
     await snapshotSegmentSurvivors(execCtx, segments);
+    if (needsRotationHoldMark(segments)) {
+      await ctx.stateBackend.markRollbackJournalRotationHolds(childStackName, region, runId);
+    }
     holdStartedRotations(
       segments.flatMap((segment) => segment.operations ?? []),
       true
