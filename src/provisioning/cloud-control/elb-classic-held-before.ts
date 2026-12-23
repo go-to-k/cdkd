@@ -124,11 +124,16 @@ export function heldBeforeAfterFailure(
   if (marks === undefined) return marks;
   const unsettled = unsettledPropertiesOf(record);
   if (!POLICY_LIST_KEYS.some((key) => unsettled.has(key))) return marks;
-  const before = unsettledItemsOf(record);
+  // One read wrote the same names under every key; the record kept only its unsettled keys' copies.
+  const before = new Set(
+    [...unsettledItemsOf(record)].flatMap(([path, names]) =>
+      isHeldBeforePath(path) ? [...names] : []
+    )
+  );
   return new Map(
     [...marks].map(([path, names]) =>
       isHeldBeforePath(path)
-        ? [path, new Set([...names].filter((n) => before.get(path)?.has(n) === true))]
+        ? [path, new Set([...names].filter((n) => before.has(n)))]
         : [path, names]
     )
   );

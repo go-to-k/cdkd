@@ -219,6 +219,17 @@ describe('the record keeps the mark only under an unsettled Policies', () => {
     expect(mark(noEvidence, ['st9'])).toBeUndefined();
   });
 
+  it('narrows a key the earlier record kept no evidence for by the evidence it kept (go-to-k/cdkd#8970)', () => {
+    const PATH = 'LBCookieStickinessPolicy.heldBefore';
+    const earlier = withUnsettledItems(
+      { ...base, unsettledProperties: ['Policies'] },
+      new Map([[CLASSIC_ELB_HELD_BEFORE_PATH, new Set(['p'])]])
+    );
+    const engine = { unsettledItemMarks: new Map(), unsettledMarks: new Map() };
+    unsettledMarkSinks(engine as never, 'Lb', {}, earlier).markAttempted(PATH, ['p', 'q']);
+    expect(engine.unsettledItemMarks.get('Lb')?.get(PATH)).toEqual(new Set(['p']));
+  });
+
   it('a rollback takes the held-before names from the newest record alone', () => {
     const current = { ...base, unsettledProperties: ['Policies', 'Tags'], unsettledItems: { Tags: ['t'] } };
     const prev = {
