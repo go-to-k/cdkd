@@ -56,6 +56,7 @@ export function replacementNameKeyMoves(input: {
   recorded: Record<string, unknown> | undefined;
   observed: Record<string, unknown> | undefined;
   physicalId: string;
+  oldVia?: ProvisionedBy | undefined;
 }): ReplacementNameChange | undefined {
   const key = nameKeyFor(input.resourceType);
   if (key === undefined) return undefined;
@@ -69,18 +70,17 @@ export function replacementNameKeyMoves(input: {
     if (held.unreadable || held.value === undefined) return undefined;
     const desired = fold(desiredName);
     if (fold(held.value) === desired) return undefined;
+    const byId = nestedNameIdNames(
+      input.resourceType,
+      input.physicalId,
+      desired,
+      input.recorded,
+      input.oldVia,
+      fold
+    );
     if (
       input.physicalId === '' ||
-      // The record names it, so only the bare id can say otherwise.
-      (nestedNameIdNames(
-        input.resourceType,
-        input.physicalId,
-        desired,
-        input.recorded,
-        'sdk',
-        fold
-      ) ??
-        physicalIdNames(fold(input.physicalId), desired))
+      (byId === undefined ? physicalIdNames(fold(input.physicalId), desired) : byId === true)
     ) {
       return undefined;
     }
@@ -164,9 +164,35 @@ export function holderIdNames(physicalId: string, name: string): boolean {
 }
 
 /**
- * A name in a block may hold `|`, so an id ending in `|<name>` can be another resource's. The SDK
- * route records the name itself (a table: `<database>|<name>`); only a Cloud Control id (`via`) may
- * carry the catalog in `scope` in front. `undefined`: not such a type.
+ * The physical id a resource named inside a block gets from the route that made it (no route: an old
+ * SDK record). `undefined`: the id does not carry the name, or `scope` does not say the rest of it.
+ */
+function nestedNameId(
+  resourceType: string,
+  name: string,
+  scope: Record<string, unknown> | undefined,
+  via: ProvisionedBy | undefined
+): string | undefined {
+  const cc = via === 'cc-api';
+  const under = (...keys: string[]): string | undefined => {
+    const parts = keys.map((key) => valueAt(scope, [key]));
+    return parts.includes(undefined) ? undefined : [...parts, name].join('|');
+  };
+  switch (resourceType) {
+    case 'AWS::Glue::Table':
+      return cc ? under('CatalogId', 'DatabaseName') : under('DatabaseName');
+    case 'AWS::Glue::Connection':
+      return cc ? under('CatalogId') : name;
+    case 'AWS::Budgets::Budget':
+      return cc ? undefined : name;
+    default:
+      return name;
+  }
+}
+
+/**
+ * Compares the whole id: a name in a block may hold `|`, so an id ending in `|<name>` can be another
+ * resource's. `undefined`: not such a type; `'unknown'`: the id cannot answer.
  */
 export function nestedNameIdNames(
   resourceType: string,
@@ -175,15 +201,10 @@ export function nestedNameIdNames(
   scope: Record<string, unknown> | undefined,
   via: ProvisionedBy | undefined,
   fold: (value: string) => string
-): boolean | undefined {
+): boolean | 'unknown' | undefined {
   if ((fallbackNamePathFor(resourceType)?.length ?? 0) <= 1) return undefined;
-  const catalog = via === 'cc-api' ? valueAt(scope, ['CatalogId']) : undefined;
-  const database =
-    resourceType === 'AWS::Glue::Table' ? valueAt(scope, ['DatabaseName']) : undefined;
-  const ids = [name, ...(database === undefined ? [] : [`${database}|${name}`])];
-  return [...ids, ...(catalog === undefined ? [] : ids.map((id) => `${catalog}|${id}`))].some(
-    (id) => fold(id) === fold(physicalId)
-  );
+  const id = nestedNameId(resourceType, name, scope, via);
+  return id === undefined ? 'unknown' : fold(id) === fold(physicalId);
 }
 
 export const dnsFold = (value: string): string => value.toLowerCase().replace(/\.$/, '');

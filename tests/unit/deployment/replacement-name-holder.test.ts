@@ -659,7 +659,10 @@ describe('replacementOldHoldsSentName', () => {
         // `1|<name>` is a whole name on the SDK route, the catalog and the name on the other.
         for (const holderVia of ['sdk', 'cc-api', undefined]) {
           const held = { ...filled, holderVia, physicalId: `1|${name}` };
-          expect(ask(type, held), type).toBe(holderVia === 'cc-api');
+          // A Cloud Control database id is the name alone.
+          expect(ask(type, held), type).toBe(
+            holderVia === 'cc-api' && type === 'AWS::Glue::Connection'
+          );
           const named = { CatalogId: '1', [block]: { Name: `1|${name}` } };
           expect(ask(type, { ...held, recorded: named }), type).toBe(false);
         }

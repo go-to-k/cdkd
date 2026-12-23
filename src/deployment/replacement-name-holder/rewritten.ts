@@ -229,17 +229,21 @@ export function replacementGeneratedNameMoves(input: {
         input.newResourceType === 'AWS::Glue::Database'
       ? (value: string): string => value.replace(/[A-Z]/g, (c) => c.toLowerCase())
       : (value: string): string => value;
+  const byId = nestedNameIdNames(
+    input.newResourceType,
+    input.physicalId,
+    generated.name,
+    input.desiredProperties,
+    input.oldVia,
+    fold
+  );
+  // The name may be the same one, so keep the order that always works.
+  if (byId === 'unknown' && getCurrentStackInstanceId() === undefined) return undefined;
   if (
     input.physicalId === '' ||
-    (nestedNameIdNames(
-      input.newResourceType,
-      input.physicalId,
-      generated.name,
-      input.desiredProperties,
-      input.oldVia,
-      fold
-    ) ??
-      holderIdNames(fold(input.physicalId), fold(generated.name)))
+    (byId === undefined
+      ? holderIdNames(fold(input.physicalId), fold(generated.name))
+      : byId === true)
   ) {
     return undefined;
   }

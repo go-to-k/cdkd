@@ -42,6 +42,11 @@ it('a refused create leaves the old un-named resource in place', () => {
           imported: 'imported',
         }[heldKind];
         const table = type === 'AWS::Glue::Table';
+        // A Cloud Control budget id does not show the name.
+        fc.pre(!(ccMade && type === 'AWS::Budgets::Budget'));
+        const catalog = ccMade && (table || type === 'AWS::Glue::Connection') ? '1|' : '';
+        const idOf = (n: string): string =>
+          `${catalog}${table ? 'db|' : ''}${n}`;
         const change = at(generation + 1, () =>
           replacementGeneratedNameMoves({
             oldResourceType: type,
@@ -53,7 +58,7 @@ it('a refused create leaves the old un-named resource in place', () => {
               ...(table && { DatabaseName: 'db' }),
               [fallbackNamePathFor(type)![0]!]: {},
             },
-            physicalId: `${ccMade ? '1|' : ''}${table ? 'db|' : ''}${held}`,
+            physicalId: idOf(held),
             logicalId,
           })
         );

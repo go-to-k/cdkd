@@ -112,7 +112,11 @@ async function checkReplacementNameChange(
     }) ??
     (adopts && typeChanged ? typeChangeNameQuestion(resourceType, input) : undefined) ??
     (input.recreate === true && !typeChanged
-      ? replacementNameKeyMoves({ ...question, resourceType })
+      ? replacementNameKeyMoves({
+          ...question,
+          resourceType,
+          oldVia: currentResource.provisionedBy,
+        })
       : undefined) ??
     generatedMove;
   if (change === undefined) return undefined;

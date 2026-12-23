@@ -340,21 +340,23 @@ function holderVerdict(
   }
   const haveName =
     namePathHeld === undefined ? undefined : heldAt(recorded, observed, namePathHeld).value;
+  const idAnswer = nestedNameIdNames(
+    newResourceType,
+    physicalId,
+    wantName,
+    recorded,
+    input.holderVia,
+    inCase
+  );
   const nameHeld =
     (haveName !== undefined && same(haveName, wantName)) ||
     (physicalId !== '' &&
       !NO_PHYSICAL_ID_NAME_PROOF.has(newResourceType) &&
       // In a block, a readable name decides over the id.
       !(nestedName && haveName !== undefined) &&
-      (nestedNameIdNames(
-        newResourceType,
-        physicalId,
-        wantName,
-        recorded,
-        input.holderVia,
-        inCase
-      ) ??
-        holderIdNames(inCase(physicalId), inCase(wantName))));
+      (idAnswer === undefined
+        ? holderIdNames(inCase(physicalId), inCase(wantName))
+        : idAnswer === true));
   if (!nameHeld) {
     return haveName !== undefined && !generatedName
       ? elsewhere(`${wanted}, while ${newResource} holds ${r.quoted(haveName)}`)

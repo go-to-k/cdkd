@@ -64,8 +64,9 @@ async function deploy(
   ceiling: boolean | 'certain',
   type = TYPE,
   desired: Bag = { DatabaseName: 'db', TableInput: { Name: { Ref: 'Late' }, Description: 'new' } },
-  replace = false
-): Promise<void> {
+  replace = false,
+  move?: { from: 'sdk' | 'cc-api'; to: 'sdk' | 'cc-api' }
+): Promise<Record<string, Bag>> {
   const block = Object.keys(desired).find((key) => key.endsWith('Input'))!;
   const engine = new DeployEngine(
     { getState: vi.fn(), saveState: vi.fn().mockResolvedValue('e') } as never,
@@ -75,12 +76,26 @@ async function deploy(
     {
       hasProvider: () => true,
       getProvider: () => provider,
-      getProviderFor: () => ({ provider, provisionedBy: 'sdk' as const }),
+      getProviderFor: (input: { forceCcApi?: boolean; provisionedBy?: 'sdk' | 'cc-api' }) => ({
+        provider,
+        provisionedBy: input.forceCcApi ? 'cc-api' : move === undefined ? 'sdk' : (input.provisionedBy ?? 'sdk'),
+      }),
+      ccRouteUnavailableReason: () => undefined,
       getRegisteredTypes: () => [],
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
     } as never,
-    { forceStatefulRecreation: true, replace },
+    {
+      forceStatefulRecreation: true,
+      replace,
+      ...(move && {
+        recreateTargets: {
+          stackName: 'S',
+          viaCcApi: new Set(move.to === 'cc-api' ? ['R'] : []),
+          viaSdkProvider: new Set(move.to === 'sdk' ? ['R'] : []),
+        },
+      }),
+    },
     'us-east-1'
   );
   const change: ResourceChange = {
@@ -101,13 +116,14 @@ async function deploy(
     ],
   };
   const state = {
-    R: { physicalId: id, resourceType: type, properties: recorded, attributes: {}, dependencies: [], provisionedBy: 'sdk' as const },
+    R: { physicalId: id, resourceType: type, properties: recorded, attributes: {}, dependencies: [], provisionedBy: move?.from ?? ('sdk' as const) },
   };
   await inStack(() =>
     provisionResource(engine, 'R', change, state as never, 'S', {
       Resources: { R: { Type: type, Properties: desired } },
     })
   );
+  return state as never;
 }
 
 beforeEach(() => {
@@ -202,6 +218,39 @@ describe('--replace after a refused create', () => {
   it('deletes the old connection that holds the name itself (control)', async () => {
     await collide('orders');
     expect(provider.delete).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('--recreate-via-* on a Glue connection', () => {
+  const calls = (): string[] => [
+    ...provider.create.mock.invocationCallOrder.map((at) => [at, 'create'] as const),
+    ...provider.delete.mock.invocationCallOrder.map((at) => [at, 'delete'] as const),
+  ]
+    .sort(([a], [b]) => a - b)
+    .map(([, what]) => what);
+  const move = (from: 'sdk' | 'cc-api', recorded: Bag, id: string, input: Bag) =>
+    deploy(
+      { CatalogId: '1', ConnectionInput: recorded },
+      id,
+      'certain',
+      'AWS::Glue::Connection',
+      { CatalogId: '1', ConnectionInput: { ...input, Description: 'new' } },
+      false,
+      { from, to: from === 'sdk' ? 'cc-api' : 'sdk' }
+    );
+
+  it('two connections that share an id across the routes are both handled', async () => {
+    // `1|orders` through the SDK, then `orders` in catalog 1 through Cloud Control.
+    provider.create.mockResolvedValue({ physicalId: '1|orders', attributes: {} });
+    const state = await move('sdk', { Name: '1|orders' }, '1|orders', { Name: 'orders' });
+    expect(calls()).toEqual(['create', 'delete']);
+    expect(state['R']).toMatchObject({ physicalId: '1|orders', provisionedBy: 'cc-api' });
+  });
+
+  it('reads the catalog in a Cloud Control id: the same generated name is deleted first', async () => {
+    provider.create.mockResolvedValue({ physicalId: 'R', attributes: {} });
+    await move('cc-api', {}, '1|R', {});
+    expect(calls()).toEqual(['delete', 'create']);
   });
 });
 

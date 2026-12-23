@@ -205,12 +205,15 @@ describe('replacementGeneratedNameMoves for a name inside a block (#9017)', () =
         });
       expect(at(`archive|${next}`)?.desiredName, type).toBe(next);
       expect(at(`1|archive|${next}`)?.desiredName, type).toBe(next);
-      const [whole, withCatalog] = (
-        type === 'AWS::Glue::Table' ? [`db|${next}`, `1|db|${next}`] : [next, `1|${next}`]
-      ) as [string, string];
+      const [whole, viaCc] = {
+        'AWS::Glue::Table': [`db|${next}`, `1|db|${next}`],
+        'AWS::Glue::Connection': [next, `1|${next}`],
+        'AWS::Glue::Database': [next, next],
+        'AWS::Budgets::Budget': [next, undefined],
+      }[type] as [string, string | undefined];
       expect(at(whole), type).toBeUndefined();
-      expect(at(withCatalog, 'cc-api'), type).toBeUndefined();
-      expect(at(withCatalog, 'sdk')?.desiredName, type).toBe(next);
+      if (viaCc !== undefined) expect(at(viaCc, 'cc-api'), type).toBeUndefined();
+      expect(at(`1|${whole}`, 'sdk')?.desiredName, type).toBe(next);
       // Glue folds database and table names.
       const folds = type === 'AWS::Glue::Table' || type === 'AWS::Glue::Database';
       expect(at(whole.toUpperCase()) === undefined, type).toBe(folds);
@@ -236,17 +239,23 @@ describe('replacementGeneratedNameMoves for a name inside a block (#9017)', () =
     for (const type of nested) {
       withStackScope(legacy, () => {
         const own = generatedNameFor(type, 'Thing');
-        const at = (physicalId: string) =>
+        const at = (physicalId: string, oldVia: 'sdk' | 'cc-api' = 'sdk') =>
           replacementGeneratedNameMoves({
             logicalId: 'Thing',
             oldResourceType: type,
             newResourceType: type,
             createdVia: 'sdk',
-            desiredProperties: { [block(type)]: {} },
+            oldVia,
+            desiredProperties: {
+              ...(type === 'AWS::Glue::Table' && { DatabaseName: 'db' }),
+              [block(type)]: {},
+            },
             physicalId,
           });
-        expect(at(own), type).toBeUndefined();
+        expect(at(type === 'AWS::Glue::Table' ? `db|${own}` : own), type).toBeUndefined();
         expect(at('imported')?.desiredName, type).toBe(own);
+        // A Cloud Control budget id does not show the name, so the order stays.
+        if (type === 'AWS::Budgets::Budget') expect(at('opaque', 'cc-api')).toBeUndefined();
       });
     }
   });

@@ -121,6 +121,15 @@ export function recordedIdsNameDifferentResources(
 }
 
 /**
+ * Cloud Control puts the catalog in front of the id the SDK route records, so an equal id from the
+ * two routes names two resources: `1|x` and, in catalog `1`, `x`.
+ */
+const LAYER_SPELLED_ID_TYPES: ReadonlySet<string> = new Set([
+  'AWS::Glue::Connection',
+  'AWS::Glue::Table',
+]);
+
+/**
  * Custom resources share one handler namespace (SDK layer only). Don't compare provider instances:
  * one serves types with disjoint namespaces.
  */
@@ -128,11 +137,20 @@ export function equalIdNamesSameResource(input: {
   oldType: string;
   newType: string;
   createLayer: 'sdk' | 'cc-api' | undefined;
+  oldLayer?: 'sdk' | 'cc-api' | undefined;
   oldProperties?: Record<string, unknown> | undefined;
   newProperties?: Record<string, unknown> | undefined;
   physicalId?: string | undefined;
 }): boolean {
   if (input.oldType === input.newType) {
+    if (
+      LAYER_SPELLED_ID_TYPES.has(input.oldType) &&
+      input.oldLayer !== undefined &&
+      input.createLayer !== undefined &&
+      input.oldLayer !== input.createLayer
+    ) {
+      return false;
+    }
     return !equalIdNamesDifferentResources({
       resourceType: input.oldType,
       physicalId: input.physicalId,

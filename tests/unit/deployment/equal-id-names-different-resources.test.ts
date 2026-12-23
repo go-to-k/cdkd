@@ -353,3 +353,17 @@ describe('recordedIdsNameDifferentResources (go-to-k/cdkd#7084)', () => {
     expect(recordedIdsNameDifferentResources(type, b, a)).toBe(false);
   });
 });
+
+describe('equalIdNamesSameResource across the routes (#9017)', () => {
+  const same = (type: string, oldLayer?: 'sdk' | 'cc-api', createLayer?: 'sdk' | 'cc-api') =>
+    equalIdNamesSameResource({ oldType: type, newType: type, oldLayer, createLayer });
+  it('a Glue connection or table id is spelled per route, a database id is not', () => {
+    for (const type of ['AWS::Glue::Connection', 'AWS::Glue::Table']) {
+      expect(same(type, 'sdk', 'cc-api')).toBe(false);
+      expect(same(type, 'cc-api', 'sdk')).toBe(false);
+      expect(same(type, 'cc-api', 'cc-api')).toBe(true);
+      expect(same(type, undefined, 'cc-api')).toBe(true);
+    }
+    expect(same('AWS::Glue::Database', 'sdk', 'cc-api')).toBe(true);
+  });
+});
