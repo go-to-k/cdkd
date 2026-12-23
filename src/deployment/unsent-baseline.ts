@@ -125,6 +125,10 @@ function addsUndeclaredTag(live: unknown, earlier: unknown, declared: unknown): 
   );
 }
 
+/** AWS upgrades the part of a version a template leaves open: `15` holds `15.5`. */
+const isWithinVersion = (live: unknown, declared: unknown): boolean =>
+  typeof live === 'string' && typeof declared === 'string' && live.startsWith(`${declared}.`);
+
 type UnsentArgs = ExpectedBaselineArgs & { provider: ResourceProvider; unsent: Bag };
 
 /** `record` carries the earlier baseline's markers, with the template's properties. */
@@ -159,6 +163,7 @@ export async function keepUnsent(args: UnsentArgs): Promise<ExpectedBaseline> {
       if (!hasOwnKey(declared, key)) return false;
       if (secretBearingKey(record, read, key) || secretBearingKey(record, unsent, key))
         return false;
+      if (key === 'EngineVersion' && isWithinVersion(read[key], declared[key])) return true;
       const against = differing.get(key);
       if (
         against !== undefined &&

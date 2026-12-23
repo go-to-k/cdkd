@@ -358,11 +358,19 @@ const CLEAN: Record<string, Clean> = {
       step(2, { Config: { A: 1, Moving: 2 } }, {}, { Config: { A: 1 } }),
     ],
   },
+  'an engine version AWS upgraded within the declared one': {
+    type: 'AWS::RDS::DBInstance',
+    steps: [
+      step(1, { EngineVersion: '15.4' }, {}, { EngineVersion: '15' }),
+      step(2, { EngineVersion: '15.5' }, {}, { EngineVersion: '15' }),
+      step(3, { EngineVersion: '15.6' }, {}, { EngineVersion: '15' }),
+    ],
+  },
   "a tag AWS's own service adds": {
     type: 'AWS::S3::Bucket',
     steps: [
       step(1, { Tags: [{ Key: 'a', Value: '1' }] }, {}, { Tags: [{ Key: 'a', Value: '1' }] }),
-      step(2, { Tags: [{ Key: 'a', Value: '1' }] }, {}, { Tags: [{ Key: 'a', Value: '1' }] }),
+      step(2, { Tags: [{ Key: 'aws:x', Value: 'y' }, { Key: 'a', Value: '1' }] }, {}, { Tags: [{ Key: 'a', Value: '1' }] }),
     ],
   },
   'a record that starts without a baseline': {
