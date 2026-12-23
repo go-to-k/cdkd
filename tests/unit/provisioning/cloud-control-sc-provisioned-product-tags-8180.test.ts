@@ -164,6 +164,14 @@ describe('CloudControlProvider.update on a provisioned product Tags change (go-t
     expect(result.leftUnsettled).toBeUndefined();
   });
 
+  it('marks only the other unapplied property unsettled when the tag change is refused too', async () => {
+    serve(Object.assign(new Error('Tag updates not permitted on ProvisionedProduct pp-1')));
+    const desired = { ...BASE, ProvisioningArtifactId: 'pa-2', Tags: K2 };
+    const result = await provider().update('Pp', PP, T, desired, { ...BASE, Tags: K1 });
+    expect(result.effectiveProperties).toEqual({ ...BASE, Tags: K1 });
+    expect(result.leftUnsettled).toEqual(['ProvisioningArtifactId']);
+  });
+
   it('a refused ADD records the provisioned product without Tags', async () => {
     serve(Object.assign(new Error('Tag updates not permitted on ProvisionedProduct pp-1')));
     const result = await provider().update('Pp', PP, T, { ...BASE, Tags: K2 }, BASE);

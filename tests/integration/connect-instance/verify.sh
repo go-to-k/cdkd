@@ -102,6 +102,10 @@ cleanup() {
   set -eu
 }
 
+unset CDKD_TEST_USER
+CDKD_TEST_PASSWORD="Aa1!$(openssl rand -hex 12)"
+export CDKD_TEST_PASSWORD
+
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
@@ -226,7 +230,7 @@ echo "    all four Connect resources CLEAN"
 
 echo "==> Phase 3: turn on contact-flow logs and move the transcript prefix"
 T0="$(date +%s)"
-env -u CDKD_TEST_ATTRS_REMOVED CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_ATTRS_REMOVED CDKD_TEST_UPDATE=true CDKD_TEST_USER=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 UPDATE_SECS=$(( $(date +%s) - T0 ))
 if [ "$(instance_id_by_alias)" != "${INSTANCE_ID}" ]; then
@@ -245,10 +249,20 @@ if [ "$(transcript_target)" != "1 ${ASSOCIATION_ID} ${BUCKET_NAME}/chat-v2" ]; t
   echo "FAIL: chat transcript storage is '$(transcript_target)' after the update, expected '1 ${ASSOCIATION_ID} ${BUCKET_NAME}/chat-v2'" >&2
   exit 1
 fi
+AGENT_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -er '.resources.Agent.physicalId')"
+agent_phone() { # -> "<auto accept>/<after contact work seconds>"
+  aws connect describe-user --instance-id "${INSTANCE_ID}" --user-id "${AGENT_ID##*/}" --region "${REGION}" \
+    --query 'join(`/`, [to_string(User.PhoneConfig.AutoAccept), to_string(User.PhoneConfig.AfterContactWorkTimeLimit)])' \
+    --output text || return 1
+}
+if [ "$(agent_phone)" != "true/30" ]; then
+  echo "FAIL: the agent's phone settings are '$(agent_phone)' after create, expected true/30" >&2
+  exit 1
+fi
 echo "    updated in place: flow logs on, transcripts -> chat-v2 (update took ${UPDATE_SECS}s)"
 
-echo "==> Phase 3b: drop ContactflowLogs and EarlyMedia from Attributes"
-CDKD_TEST_UPDATE=true CDKD_TEST_ATTRS_REMOVED=true node "${LOCAL_DIST}" deploy "${STACK}" \
+echo "==> Phase 3b: drop ContactflowLogs and EarlyMedia from Attributes, and PhoneConfig from the agent"
+CDKD_TEST_UPDATE=true CDKD_TEST_ATTRS_REMOVED=true CDKD_TEST_USER=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 if [ "$(instance_id_by_alias)" != "${INSTANCE_ID}" ]; then
   echo "FAIL: instance was REPLACED by the member removal (${INSTANCE_ID} -> $(instance_id_by_alias))" >&2
@@ -258,7 +272,11 @@ if [ "$(flow_logs)" != "false" ] || [ "$(early_media)" != "false" ]; then
   echo "FAIL: after removing them from Attributes, CONTACTFLOW_LOGS=$(flow_logs) EARLY_MEDIA=$(early_media), expected false false (#7901)" >&2
   exit 1
 fi
-echo "    removed members turned off: flow logs and early media false"
+if [ "$(agent_phone)" != "false/0" ]; then
+  echo "FAIL: after removing PhoneConfig the agent's phone settings are '$(agent_phone)', expected false/0 (#8876)" >&2
+  exit 1
+fi
+echo "    removed members turned off: flow logs and early media false, agent phone settings reset"
 
 echo "==> Phase 4: destroy"
 T0="$(date +%s)"
