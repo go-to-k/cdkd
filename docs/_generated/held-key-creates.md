@@ -218,11 +218,11 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::ApiGateway::Model` | member | Id is (API, model name); an API holds many models (inferred) |
 | `AWS::ApiGateway::RequestValidator` | minted-id | RequestValidatorId minted per create within RestApiId; many per parent, no shared slot (inferred) |
 | `AWS::ApiGatewayV2::ApiGatewayManagedOverrides` | same-id | Id is ApiId (the slot key); overrides patch the managed resources in place (inferred) |
-| `AWS::ApiGatewayV2::ApiMapping` | refuses | ApiMappingKey is unique per domain (empty key = root slot); a second mapping on the key is ConflictException (inferred) |
+| `AWS::ApiGatewayV2::ApiMapping` | refuses | a second mapping on the key (the empty root key too) answers AlreadyExists, for the same API or another (measured, #8924) |
 | `AWS::ApiGatewayV2::Deployment` | minted-id | DeploymentId minted per create within ApiId; many per parent, no shared slot (inferred) |
 | `AWS::ApiGatewayV2::IntegrationResponse` | member | Id minted per response key; an integration holds many keys (inferred) |
 | `AWS::ApiGatewayV2::Model` | minted-id | ModelId minted per create within ApiId; many per parent, no shared slot (inferred) |
-| `AWS::ApiGatewayV2::RouteResponse` | refuses | A WebSocket route has one route response ($default); a second create is refused (inferred) |
+| `AWS::ApiGatewayV2::RouteResponse` | refuses | a second create on the route and key answers AlreadyExists (measured, #8924) |
 | `AWS::APIPortal::DiscoveryConfiguration` | same-id | Arn is the fixed account singleton ARN (pattern ends :discoveryconfiguration) (inferred) |
 | `AWS::APIPortal::DiscoveryEnablement` | same-id | Id is the discovery configuration ARN the run starts for (inferred) |
 | `AWS::APIPortal::OrganizationDiscoveryConfiguration` | same-id | Arn is the fixed org singleton ARN (pattern ends :orgdiscoveryconfiguration) (inferred) |
@@ -233,7 +233,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::AppConfig::ConfigurationProfile` | minted-id | ConfigurationProfileId minted per create within ApplicationId; many per parent, no shared slot (inferred) |
 | `AWS::AppConfig::Deployment` | minted-id | each deployment gets a new number; the delete is StopDeployment, which stops only one in progress (inferred) |
 | `AWS::AppConfig::ExperimentDefinition` | minted-id | ApplicationId, Id minted per create; many per parent, no shared slot (inferred) |
-| `AWS::AppConfig::ExperimentRun` | refuses | One active run per experiment definition; a second StartExperimentRun is refused; delete re-deploys (inferred) |
+| `AWS::AppConfig::ExperimentRun` | refuses | a second run of a definition with one running answers AlreadyExists (measured, #8924) |
 | `AWS::AppConfig::HostedConfigurationVersion` | minted-id | VersionNumber minted per create within ApplicationId, ConfigurationProfileId; many per parent, no shared slot (inferred) |
 | `AWS::AppFlow::Connector` | same-id | Id is ConnectorLabel (the whole key) (inferred) |
 | `AWS::ApplicationAutoScaling::ScalableTarget` | same-id | Id is (resource, dimension, namespace), the slot key; RegisterScalableTarget upserts it (inferred) |
@@ -256,7 +256,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::AutoScaling::ScalingPolicy` | minted-id | Arn carries a minted policy id; an ASG holds many policies (inferred) |
 | `AWS::AutoScaling::ScheduledAction` | member | Action name minted; a group holds many scheduled actions (inferred) |
 | `AWS::AutoScaling::WarmPool` | same-id | Id is AutoScalingGroupName (the slot key); PutWarmPool upserts (inferred) |
-| `AWS::AutoScalingPlans::ScalingPlan` | refuses | A scalable resource can belong to only one scaling plan; a second plan on the same resources is refused (documented) |
+| `AWS::AutoScalingPlans::ScalingPlan` | refuses | the same application source answers AlreadyExists; the same resource through another source ends NotStabilized, leaving that second plan in CreationFailed under its own id (measured, #8924) |
 | `AWS::Backup::RestoreTestingSelection` | member | Id is (plan, selection name); many per plan (inferred) |
 | `AWS::BackupExternal::ApplianceNode` | member | NodeArn minted per instance; an appliance holds many nodes (inferred) |
 | `AWS::BackupExternal::ResourceTarget` | same-id | Id is Arn of the target (the slot key) (inferred) |
@@ -271,7 +271,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::Bedrock::GuardrailVersion` | minted-id | GuardrailId, Version minted per create; many per parent, no shared slot (inferred) |
 | `AWS::Bedrock::KnowledgeBasePolicy` | same-id | Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred) |
 | `AWS::Bedrock::ResourcePolicy` | same-id | Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred) |
-| `AWS::BedrockAgentCore::GatewayRateLimit` | refuses | RateLimitId minted if absent, but DimensionKeys unique per gateway: a second limit on them is refused (documented) |
+| `AWS::BedrockAgentCore::GatewayRateLimit` | refuses | a second limit on the DimensionKeys, or on the RateLimitId, answers AlreadyExists (measured, #8924) |
 | `AWS::BedrockAgentCore::GatewayRule` | minted-id | RuleId minted per create within GatewayIdentifier; many per parent, no shared slot (inferred) |
 | `AWS::BedrockAgentCore::GatewayTarget` | minted-id | TargetId minted per create within GatewayIdentifier; many per parent, no shared slot (inferred) |
 | `AWS::BedrockAgentCore::ResourcePolicy` | same-id | Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred) |
@@ -312,7 +312,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::CloudWatch::OTelEnrichment` | same-id | Id is the account id; a singleton per account (documented in the schema) |
 | `AWS::CodeBuild::SourceCredential` | same-id | Id is the ARN of the server type token (token/<server type>); one credential per server type (inferred) |
 | `AWS::CodeDeploy::DeploymentGroup` | member | Id is (application, group name); many per application (inferred) |
-| `AWS::CodeGuruReviewer::RepositoryAssociation` | refuses | a repository is associated once; a second AssociateRepository on it is a ConflictException (inferred) |
+| `AWS::CodeGuruReviewer::RepositoryAssociation` | refuses | a repository is associated once (not measurable: AWS closed AssociateRepository, so every create is refused) |
 | `AWS::CodePipeline::CustomActionType` | member | Id is (category, provider, version); many per account (inferred) |
 | `AWS::CodePipeline::Webhook` | minted-id | Id minted; PutWebhook upserts by a per-record Name (inferred) |
 | `AWS::CodeStarConnections::SyncConfiguration` | same-id | Id is (resource name, sync type), the slot key; one config per resource and type (inferred) |
@@ -320,11 +320,11 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::Cognito::IdentityPoolPrincipalTag` | same-id | Id is (pool, provider), the slot key; SetPrincipalTagAttributeMap upserts the one map (inferred) |
 | `AWS::Cognito::IdentityPoolRoleAttachment` | refuses | Id is the identity pool id; a second create on the pool answers AlreadyExists (measured, #8105) |
 | `AWS::Cognito::LogDeliveryConfiguration` | refuses | Id is the user pool id; a second create on the pool answers AlreadyExists (measured, #8105) |
-| `AWS::Cognito::ManagedLoginBranding` | refuses | One branding style per app client; create on a styled client fails ManagedLoginBrandingExistsException (documented) |
-| `AWS::Cognito::Terms` | refuses | Terms are one per app client; a second create on the client is refused (TermsExists) (inferred) |
+| `AWS::Cognito::ManagedLoginBranding` | refuses | a second style on the app client answers AlreadyExists (measured, #8924) |
+| `AWS::Cognito::Terms` | refuses | a second create of the TermsName on the client answers AlreadyExists; the other TermsName coexists under its own id (measured, #8924) |
 | `AWS::Cognito::UserPoolClient` | minted-id | ClientId minted per create within UserPoolId; many per parent, no shared slot (inferred) |
 | `AWS::Cognito::UserPoolClientSessionConfigurationAttachment` | same-id | Id is pool id plus client id (the slot key); settings update in place (inferred) |
-| `AWS::Cognito::UserPoolDomain` | refuses | A pool holds one prefix domain; CreateUserPoolDomain on a pool with a domain is refused (inferred) |
+| `AWS::Cognito::UserPoolDomain` | refuses | the same domain answers AlreadyExists; a second prefix domain on the pool answers InvalidRequest (measured, #8924) |
 | `AWS::Cognito::UserPoolGroup` | member | Id is (pool, group name); a pool holds many groups (inferred) |
 | `AWS::Cognito::UserPoolIdentityProvider` | member | Id is (pool, provider name); many per pool (inferred) |
 | `AWS::Cognito::UserPoolRegionalConfigurationAttachment` | same-id | Id is UserPoolId (the slot key) (inferred) |
@@ -338,7 +338,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::Config::AggregationAuthorization` | member | Id is (account, region); many authorizations per account (inferred) |
 | `AWS::Config::ConfigRule` | same-id | Id is the user-given name (the whole key); a second create on it targets one record (inferred) |
 | `AWS::Config::ConfigurationAggregator` | same-id | Id is the user-given name (the whole key); a second create on it targets one record (inferred) |
-| `AWS::Config::ConfigurationRecorder` | refuses | one customer recorder per region: a second under another name answers MaxNumberOfConfigurationRecordersExceeded (documented) |
+| `AWS::Config::ConfigurationRecorder` | refuses | the same name answers AlreadyExists; a second name answers ServiceLimitExceeded (one customer recorder per region) (measured, #8924) |
 | `AWS::Config::ConformancePack` | same-id | Id is the user-given name (the whole key); a second create on it targets one record (inferred) |
 | `AWS::Config::Connector` | minted-id | Arn minted per PutConnector (inferred) |
 | `AWS::Config::DeliveryChannel` | same-id | Id is Name; one channel per region, same props give one Name (inferred) |
@@ -360,7 +360,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::Connect::UserHierarchyStructure` | same-id | Arn is instance/.../user-hierarchy-structure, fixed per instance (inferred) |
 | `AWS::ConnectCampaignsV2::InstanceIntegration` | member | Id is (instance, integration ARN); many per instance (inferred) |
 | `AWS::ConnectCampaignsV2::InstanceOnboarding` | same-id | Id is the Connect instance id; one onboarding per instance (inferred) |
-| `AWS::ControlTower::EnabledBaseline` | refuses | one enabled baseline per (baseline, target); a second enable on the target is refused (inferred) |
+| `AWS::ControlTower::EnabledBaseline` | refuses | one enabled baseline per (baseline, target) (not measurable: needs an AWS organization with a Control Tower landing zone) |
 | `AWS::ControlTower::EnabledControl` | member | Id is (target, control); a target holds many controls (inferred) |
 | `AWS::CUR::ReportDefinition` | same-id | Id is the user-given name (the whole key); a second create on it targets one record (inferred) |
 | `AWS::CustomerProfiles::CalculatedAttributeDefinition` | member | Id is (domain, name); many per domain (inferred) |
@@ -403,7 +403,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::DevOpsGuru::NotificationChannel` | minted-id | AddNotificationChannel mints an id per channel; an account holds many (inferred) |
 | `AWS::DevOpsGuru::ResourceCollection` | same-id | Id is ResourceCollectionType, the account slot key (inferred) |
 | `AWS::DMS::Certificate` | minted-id | ImportCertificate mints an ARN per certificate; many per account (inferred) |
-| `AWS::EC2::ClientVpnAuthorizationRule` | refuses | an identical (endpoint, cidr, group) rule is refused as a duplicate; distinct rules coexist (inferred) |
+| `AWS::EC2::ClientVpnAuthorizationRule` | refuses | an identical (endpoint, cidr, group) rule answers AlreadyExists, under another description too (measured, #8924) |
 | `AWS::EC2::ClientVpnTargetNetworkAssociation` | minted-id | AssociationId minted; a second association for the same AZ/subnet refuses (DuplicateSubnet/limit) (inferred) |
 | `AWS::EC2::EIPAssociation` | refuses | a second create on the instance answers AlreadyExists, an address already associated too (measured, #7372, #8105) |
 | `AWS::EC2::EnclaveCertificateIamRoleAssociation` | member | Id is (certificate ARN, role ARN); a cert holds many role associations (inferred) |
@@ -416,7 +416,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::EC2::LocalGatewayRoute` | member | Id is (route table, CIDR); a table holds many routes, a taken CIDR refuses (inferred) |
 | `AWS::EC2::NetworkInsightsAccessScopeAnalysis` | minted-id | StartNetworkInsightsAccessScopeAnalysis mints an analysis id per run (inferred) |
 | `AWS::EC2::NetworkInsightsAnalysis` | minted-id | StartNetworkInsightsAnalysis mints an analysis id per run (inferred) |
-| `AWS::EC2::NetworkInterfaceAttachment` | refuses | an ENI attaches once and a device index holds one ENI; a second attach is refused (documented) |
+| `AWS::EC2::NetworkInterfaceAttachment` | refuses | an attached ENI, or a taken device index, answers AlreadyExists (measured, #8924) |
 | `AWS::EC2::NetworkPerformanceMetricSubscription` | member | Id is the full tuple (source, destination, metric, statistic) (inferred) |
 | `AWS::EC2::RouteServerAssociation` | member | Id is (route server, VPC); the VPC key is part of the id (inferred) |
 | `AWS::EC2::RouteServerPropagation` | member | Id is (route server, route table); many tables per server (inferred) |
@@ -424,19 +424,19 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::EC2::SecurityGroupVpcAssociation` | member | Id is (group, VPC); a group associates with many VPCs (inferred) |
 | `AWS::EC2::SnapshotBlockPublicAccess` | same-id | Id is the account (or region) singleton key; Put/Update upserts in place (inferred) |
 | `AWS::EC2::SqlHaStandbyDetectedInstance` | same-id | Id is InstanceId (the slot key) (inferred) |
-| `AWS::EC2::SubnetCidrBlock` | refuses | a subnet holds one IPv6 CIDR; a second AssociateSubnetCidrBlock is refused (documented) |
+| `AWS::EC2::SubnetCidrBlock` | refuses | the same CIDR answers AlreadyExists; a second CIDR on the subnet answers the limit of associated IPv6 CIDRs (measured, #8924) |
 | `AWS::EC2::SubnetCidrReservation` | member | Id minted per reservation; a subnet holds many reservations (inferred) |
 | `AWS::EC2::TransitGatewayAttachmentNatConfiguration` | same-id | Arn is synthetic from the attachment id (the slot key) (documented) |
 | `AWS::EC2::TransitGatewayMeteringPolicyEntry` | member | Id is (policy, rule number); many entries per policy (inferred) |
 | `AWS::EC2::TransitGatewayMulticastDomainAssociation` | member | Id is (domain, attachment, subnet); many subnets per domain (inferred) |
 | `AWS::EC2::TransitGatewayMulticastGroupMember` | member | Id is (domain, group IP, ENI); many members per group (inferred) |
 | `AWS::EC2::TransitGatewayMulticastGroupSource` | member | Id is (domain, group IP, ENI); many sources per group (inferred) |
-| `AWS::EC2::TransitGatewayPolicyTableAssociation` | refuses | Analogue of the RT association: attachment holds one policy table; id includes both (not read from API doc) (inferred) |
+| `AWS::EC2::TransitGatewayPolicyTableAssociation` | refuses | the same table answers AlreadyExists; another table for an associated attachment answers InvalidRequest (measured, #8924) |
 | `AWS::EC2::TransitGatewayPolicyTableEntry` | member | Id is (policy table, rule number); many entries per table (inferred) |
-| `AWS::EC2::TransitGatewayRoute` | member | Id is (route table, CIDR); many routes per table, a taken CIDR refuses (inferred) |
-| `AWS::EC2::TransitGatewayRouteTableAssociation` | refuses | API doc: "You can associate only one route table with an attachment"; id is (RT, attachment) so second create is refused, error code not documented (documented) |
+| `AWS::EC2::TransitGatewayRoute` | member | Id is (route table, CIDR); many routes per table, a taken CIDR answers AlreadyExists, for the same target or a blackhole (measured, #8924) |
+| `AWS::EC2::TransitGatewayRouteTableAssociation` | refuses | an associated attachment answers AlreadyExists, for the same route table or another (measured, #8924) |
 | `AWS::EC2::TransitGatewayRouteTablePropagation` | member | Id is (route table, attachment); an attachment propagates to many tables (inferred) |
-| `AWS::EC2::VolumeAttachment` | refuses | Id is (volume, instance); non-multi-attach volume in use is refused (VolumeInUse); instance holds many volumes (inferred) |
+| `AWS::EC2::VolumeAttachment` | refuses | an attached volume answers AlreadyExists, for the same instance or another; a taken device is refused (measured, #8924) |
 | `AWS::EC2::VPCBlockPublicAccessOptions` | same-id | Id is the account (or region) singleton key; Put/Update upserts in place (inferred) |
 | `AWS::EC2::VPCCidrBlock` | member | Id minted per CIDR; a VPC holds many CIDR blocks, a duplicate CIDR is refused (inferred) |
 | `AWS::EC2::VPCDHCPOptionsAssociation` | overwrites-slot | AssociateDhcpOptions replaces the one options set of the VPC; the delete of the old identifier puts the VPC on default (measured, #8076) |
@@ -455,7 +455,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::EKS::Addon` | member | Id is (cluster, addon name); many add-ons per cluster (inferred) |
 | `AWS::EKS::CertificateAuthority` | refuses | a cluster holds two CAs: a third create answers InvalidRequest; a new CA is not used until rotated, and its delete leaves the active one (measured, #8105) |
 | `AWS::EKS::FargateProfile` | member | Id is (cluster, profile name); many profiles per cluster (inferred) |
-| `AWS::EKS::IdentityProviderConfig` | refuses | One OIDC identity provider per cluster; a second AssociateIdentityProviderConfig is refused (documented) |
+| `AWS::EKS::IdentityProviderConfig` | refuses | the same name answers AlreadyExists; another name on the same issuer answers InvalidRequest (measured, #8924) |
 | `AWS::ElasticBeanstalk::ApplicationVersion` | minted-id | Id minted per create within ApplicationName; many per parent, no shared slot (inferred) |
 | `AWS::ElasticBeanstalk::ConfigurationTemplate` | minted-id | TemplateName minted per create within ApplicationName; many per parent, no shared slot (inferred) |
 | `AWS::ElasticLoadBalancingProxy::CertificateAssociation` | member | minted ARN per certificate association; a proxy holds many certificates (inferred) |
@@ -478,7 +478,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::Glue::ConnectionType` | same-id | Arn is derived from ConnectionType (the name) (inferred) |
 | `AWS::Glue::DataCatalogEncryptionSettings` | same-id | Id is CatalogId, the account catalog singleton (inferred) |
 | `AWS::Glue::Integration` | minted-id | IntegrationArn minted per create within IntegrationName; many per parent, no shared slot (inferred) |
-| `AWS::Glue::IntegrationResourceProperty` | refuses | One property record per ResourceArn; a second create on the same resource is refused (inferred) |
+| `AWS::Glue::IntegrationResourceProperty` | refuses | a second create on the ResourceArn answers AlreadyExists (measured, #8924) |
 | `AWS::Glue::Partition` | member | Id carries the partition values; a table holds many partitions, duplicate values AlreadyExists (inferred) |
 | `AWS::Glue::SchemaVersion` | same-id | RegisterSchemaVersion returns the existing VersionId for an identical definition (documented) |
 | `AWS::Glue::SchemaVersionMetadata` | member | Id is (schema version, key, value); many pairs per version (inferred) |
@@ -486,13 +486,13 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::GroundStation::MissionProfile` | minted-id | Id, Arn minted per create; many per parent, no shared slot (inferred) |
 | `AWS::GuardDuty::CustomDetectionRuleAssociation` | minted-id | AssociationId minted within a rule (inferred) |
 | `AWS::GuardDuty::Filter` | member | Id is (detector, filter name); many filters per detector (inferred) |
-| `AWS::GuardDuty::IPSet` | refuses | Trusted IP sets quota is 1 per detector; a second CreateIPSet is refused (inferred) |
-| `AWS::GuardDuty::Master` | refuses | A member account has one administrator; accepting a second while associated is refused (inferred) |
+| `AWS::GuardDuty::IPSet` | refuses | the same name answers AlreadyExists; another name is refused at the limit of 1 per detector (measured, #8924) |
+| `AWS::GuardDuty::Master` | refuses | a member account has one administrator (not measurable: needs a second AWS account to invite this one) |
 | `AWS::GuardDuty::Member` | member | Id is (detector, member account); many members per detector (inferred) |
-| `AWS::GuardDuty::PublishingDestination` | refuses | Detector exports findings to one destination; a second CreatePublishingDestination is refused (inferred) |
+| `AWS::GuardDuty::PublishingDestination` | refuses | a second destination of the DestinationType answers AlreadyExists (measured, #8924) |
 | `AWS::GuardDuty::ThreatEntitySet` | minted-id | Id minted per create within DetectorId; many per parent, no shared slot (inferred) |
 | `AWS::GuardDuty::ThreatIntelSet` | minted-id | Id minted per create within DetectorId; many per parent, no shared slot (inferred) |
-| `AWS::GuardDuty::TrustedEntitySet` | refuses | Trusted entity sets are 1 per detector like trusted IP sets; a second create is refused (inferred) |
+| `AWS::GuardDuty::TrustedEntitySet` | refuses | a second set on the detector, under the same name or another, answers InvalidRequest (maximum reached) (measured, #8924) |
 | `AWS::IAM::GroupPolicy` | member | Id is (group, policy name); a group holds many inline policies (inferred) |
 | `AWS::IAM::RolePolicy` | member | Id is (role, policy name); a role holds many inline policies (inferred) |
 | `AWS::IAM::ServerCertificate` | same-id | Id is the user-given name (the whole key); a second create on it targets one record (inferred) |
@@ -500,7 +500,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::IdentityStore::Group` | minted-id | GroupId minted per create within IdentityStoreId; many per parent, no shared slot (inferred) |
 | `AWS::IdentityStore::GroupMembership` | member | MembershipId minted per (group, member); a group holds many members (inferred) |
 | `AWS::IoT::AccountAuditConfiguration` | same-id | Id is the account (or region) singleton key; Put/Update upserts in place (inferred) |
-| `AWS::IoT::CACertificate` | refuses | registering the same CA PEM twice is refused ResourceAlreadyExists (inferred) |
+| `AWS::IoT::CACertificate` | refuses | registering the same CA PEM twice answers AlreadyExists (measured, #8924) |
 | `AWS::IoT::EncryptionConfiguration` | same-id | Id is the account (or region) singleton key; Put/Update upserts in place (inferred) |
 | `AWS::IoT::Logging` | same-id | Id is the account (or region) singleton key; Put/Update upserts in place (inferred) |
 | `AWS::IoT::PolicyPrincipalAttachment` | member | Id is (policy, principal); many principals per policy (inferred) |
@@ -529,7 +529,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::Lex::BotAlias` | minted-id | BotAliasId minted per create within BotId; many per parent, no shared slot (inferred) |
 | `AWS::Lex::BotVersion` | minted-id | BotVersion minted per create within BotId; many per parent, no shared slot (inferred) |
 | `AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider` | minted-id | Arn minted per RegisterSubscriptionProvider (inferred) |
-| `AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint` | refuses | One license server endpoint per identity provider; a second create is refused (inferred) |
+| `AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint` | refuses | a second RDS_SAL endpoint on the identity provider answers AlreadyExists (measured, #8924) |
 | `AWS::Lightsail::LoadBalancerTlsCertificate` | member | Id is (certificate, load balancer); a load balancer holds two certs and the delete of a detached one leaves the attached one (inferred) |
 | `AWS::Location::TrackerConsumer` | member | Id is (tracker, consumer ARN); many consumers per tracker (inferred) |
 | `AWS::Logs::AccountPolicy` | refuses | a second FIELD_INDEX_POLICY account policy under another name answers InvalidRequest (measured, #8105) |
@@ -593,10 +593,10 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::Polly::Lexicon` | same-id | Arn is derived from Name; PutLexicon upserts by name (inferred) |
 | `AWS::QBusiness::DataAccessor` | minted-id | DataAccessorId minted per create within ApplicationId; many per parent, no shared slot (inferred) |
 | `AWS::QBusiness::DataSource` | minted-id | DataSourceId minted per create within ApplicationId, IndexId; many per parent, no shared slot (inferred) |
-| `AWS::QBusiness::Index` | refuses | One index per Q Business application (quota 1); a second CreateIndex is refused (inferred) |
+| `AWS::QBusiness::Index` | refuses | an identical second create answers AlreadyExists; another name answers ServiceLimitExceeded (one index per application) (measured, #8924) |
 | `AWS::QBusiness::Permission` | member | Id is (application, statement id); many statements per application (inferred) |
 | `AWS::QBusiness::Plugin` | minted-id | PluginId minted per create within ApplicationId; many per parent, no shared slot (inferred) |
-| `AWS::QBusiness::Retriever` | refuses | One retriever per Q Business application; a second CreateRetriever is refused (inferred) |
+| `AWS::QBusiness::Retriever` | refuses | an identical second create answers AlreadyExists; another name answers ServiceLimitExceeded (one retriever per application) (measured, #8924) |
 | `AWS::QBusiness::WebExperience` | minted-id | WebExperienceId minted per create within ApplicationId; many per parent, no shared slot (inferred) |
 | `AWS::QLDB::Stream` | minted-id | Id minted per create within LedgerName; many per parent, no shared slot (inferred) |
 | `AWS::QuickSight::ActionConnector` | member | Id is (account, connector id); many per account (inferred) |
@@ -636,14 +636,14 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::Route53::KeySigningKey` | member | Id is (zone, KSK name); a zone holds up to two KSKs (inferred) |
 | `AWS::Route53::RecordSetProtection` | same-id | Id is (zone, record name, type), the slot key; one protection flag per record set (inferred) |
 | `AWS::Route53GlobalResolver::HostedZoneAssociation` | member | minted id per (zone, resource); many per resource (inferred) |
-| `AWS::Route53Profiles::ProfileAssociation` | refuses | a VPC can be associated with only one Profile; a second AssociateProfile is refused (documented) |
+| `AWS::Route53Profiles::ProfileAssociation` | refuses | the same Profile on the VPC answers AlreadyExists; another Profile is refused without a Priority of its own, and coexists under its own id with one (measured, #8924) |
 | `AWS::Route53Profiles::ProfileResourceAssociation` | member | a profile holds many resources; minted id per (profile, resource) (inferred) |
 | `AWS::Route53Resolver::FirewallConfig` | same-id | one config per VPC with a fixed id; Update edits it in place (inferred) |
-| `AWS::Route53Resolver::FirewallRuleGroupAssociation` | refuses | same group on a VPC, or same Priority on a VPC, is refused (inferred) |
+| `AWS::Route53Resolver::FirewallRuleGroupAssociation` | refuses | the same group on the VPC answers AlreadyExists; another group on a taken Priority answers InvalidRequest (measured, #8924) |
 | `AWS::Route53Resolver::ResolverConfig` | same-id | Id is ResourceId (the VPC, slot key) (inferred) |
 | `AWS::Route53Resolver::ResolverDNSSECConfig` | refuses | Id is minted per VPC config; a second create on the VPC answers AlreadyExists (measured, #8105) |
 | `AWS::Route53Resolver::ResolverQueryLoggingConfigAssociation` | refuses | a second association of another config with the VPC answers InvalidRequest (measured, #8105) |
-| `AWS::Route53Resolver::ResolverRuleAssociation` | refuses | the same rule on a VPC, or a second rule for one domain, is refused (inferred) |
+| `AWS::Route53Resolver::ResolverRuleAssociation` | refuses | the same rule on the VPC answers AlreadyExists; another rule for the domain answers InvalidRequest (measured, #8924) |
 | `AWS::S3::MultiRegionAccessPointPolicy` | same-id | Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred) |
 | `AWS::S3::StorageLens` | same-id | Id is the configuration id the template names; PutStorageLensConfiguration upserts it (inferred) |
 | `AWS::S3Express::BucketPolicy` | same-id | Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred) |
@@ -697,7 +697,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::SSM::DefaultHostManagementConfiguration` | same-id | Id is the account setting id; one per account and region (inferred) |
 | `AWS::SSM::MaintenanceWindowTarget` | minted-id | WindowTargetId minted per create within WindowId; many per parent, no shared slot (inferred) |
 | `AWS::SSM::MaintenanceWindowTask` | minted-id | WindowTaskId minted per create within WindowId; many per parent, no shared slot (inferred) |
-| `AWS::SSM::ResourcePolicy` | refuses | Only one policy can be attached to an OpsItemGroup (ResourcePolicyLimitExceededException); PolicyId minted (documented) |
+| `AWS::SSM::ResourcePolicy` | refuses | a second policy on a parameter is refused ("already exists", which the handler reports as GeneralServiceException) (measured, #8924) |
 | `AWS::SSM::ServiceSetting` | same-id | Arn is derived from SettingId (the slot key) (inferred) |
 | `AWS::SSMContacts::Plan` | same-id | Arn is the contact ARN (the slot key) (documented) |
 | `AWS::SSMGuiConnect::Preferences` | same-id | Id is the account (or region) singleton key; Put/Update upserts in place (inferred) |
@@ -714,7 +714,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::Transfer::HostKey` | minted-id | ImportHostKey mints a host key id; a server holds several (inferred) |
 | `AWS::Translate::Terminology` | same-id | Id is the terminology name; ImportTerminology overwrites it by name (inferred) |
 | `AWS::UXC::AccountCustomization` | same-id | Id is the account (or region) singleton key; Put/Update upserts in place (inferred) |
-| `AWS::VerifiedPermissions::IdentitySource` | refuses | A policy store holds one identity source (quota 1); a second create is refused (inferred) |
+| `AWS::VerifiedPermissions::IdentitySource` | refuses | the same source answers AlreadyExists; another answers ServiceLimitExceeded (one per policy store) (measured, #8924) |
 | `AWS::VerifiedPermissions::Policy` | minted-id | PolicyId minted per create within PolicyStoreId; many per parent, no shared slot (inferred) |
 | `AWS::VerifiedPermissions::PolicyTemplate` | minted-id | PolicyTemplateId minted per create within PolicyStoreId; many per parent, no shared slot (inferred) |
 | `AWS::VpcLattice::AuthPolicy` | same-id | Id is the parent ARN/name (the slot key); Put upserts the one policy in place (inferred) |
@@ -733,7 +733,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::Wisdom::AIPrompt` | minted-id | AIPromptId minted per create within AssistantId; many per parent, no shared slot (inferred) |
 | `AWS::Wisdom::AIPromptVersion` | minted-id | VersionNumber minted per create within AssistantId, AIPromptId; many per parent, no shared slot (inferred) |
 | `AWS::Wisdom::AssistantAssociation` | minted-id | Id minted within an assistant (inferred) |
-| `AWS::WorkSpaces::Directory` | refuses | RegisterWorkspaceDirectory refuses a directory already registered (inferred) |
+| `AWS::WorkSpaces::Directory` | refuses | a second POOLS directory of the WorkspaceDirectoryName answers AlreadyExists; DirectoryId is read-only, so a create cannot name a registered one (measured, #8924) |
 | `AWS::WorkspacesInstances::VolumeAssociation` | member | Id is (instance, volume, device) (inferred) |
 | `AWS::XRay::ResourcePolicy` | same-id | Id is PolicyName; Put upserts by name (inferred) |
 | `AWS::XRay::TransactionSearchConfig` | same-id | Id is the account id; one configuration per account (inferred) |

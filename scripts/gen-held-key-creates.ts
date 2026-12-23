@@ -36,6 +36,7 @@ export const CREATE_VERBS_FILE = 'tests/fixtures/cfn-create-handler-verbs.json';
 export const CREATE_ACTIONS_FILE = 'tests/fixtures/cfn-create-handler-actions.json';
 export const DELETE_ACTIONS_FILE = 'tests/fixtures/cfn-delete-handler-actions.json';
 export const UNREVIEWED_BASELINE_FILE = 'scripts/held-key-creates-unreviewed-baseline.txt';
+export const UNMEASURED_REFUSALS_FILE = 'scripts/held-key-unmeasured-refusals-baseline.txt';
 export const PARENT_SLOT_FILE = 'src/provisioning/cloud-control/parent-slot.ts';
 export const HOLDER_HELPERS = [
   'otherSurvivingRecordsOfType',
@@ -215,6 +216,32 @@ function writeProblems(
   return out;
 }
 
+/**
+ * A `refuses` row says no holder check is needed, so a wrong one deletes a live resource, and the
+ * service API's documentation does not say what the handler makes of the refusal (#8916).
+ */
+function refusalProblems(
+  tables: ReadonlyArray<Readonly<Record<string, readonly [ParentSlotVerdict, string, ...unknown[]]>>>,
+  baseline: readonly string[]
+): string[] {
+  const out: string[] = [];
+  const listed = new Set(baseline);
+  const unmeasured = new Set<string>();
+  for (const [type, [verdict, evidence]] of tables.flatMap((t) => Object.entries(t))) {
+    if (verdict !== 'refuses' || evidence.includes('(measured')) continue;
+    unmeasured.add(type);
+    if (!listed.has(type)) {
+      out.push(`${type}: a refuses row rests on a measurement (the same key created twice through Cloud Control), and names none`);
+    } else if (!evidence.includes('(not measurable: ')) {
+      out.push(`${type}: in ${UNMEASURED_REFUSALS_FILE}, and its evidence does not say why it is "(not measurable: ...)"`);
+    }
+  }
+  for (const type of listed) {
+    if (!unmeasured.has(type)) out.push(`${type}: in ${UNMEASURED_REFUSALS_FILE} but no unmeasured refuses row — delete the line`);
+  }
+  return out;
+}
+
 function sendsProblems(
   current: Readonly<Record<string, readonly string[]>>,
   pinned: Readonly<Record<string, readonly string[]>>
@@ -377,7 +404,10 @@ export function analyze(
     unguarded: [],
     brokenGuards: [],
     outside: outsideProblems(rows, foreign, host),
-    slots: slotProblems(slotPopulation, slots, parentSlotTypes(host(PARENT_SLOT_FILE)), writeRows),
+    slots: [
+      ...slotProblems(slotPopulation, slots, parentSlotTypes(host(PARENT_SLOT_FILE)), writeRows),
+      ...refusalProblems([slots, writeRows], baselineTypes(host(UNMEASURED_REFUSALS_FILE))),
+    ],
     writes: writeProblems(
       createWritePopulation(
         host(CREATE_ACTIONS_FILE),
