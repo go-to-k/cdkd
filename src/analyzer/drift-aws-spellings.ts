@@ -236,7 +236,9 @@ function alignUserPoolSchema(
       read.find((a) => a['Name'] === name) ??
       read.find((a) => typeof name === 'string' && a['Name'] === `${prefix}${name}`);
     if (live === undefined || !unmatched.delete(live)) return aws;
-    aligned.push(coversDeclared({ ...attribute, Name: live['Name'] }, live) ? attribute : live);
+    aligned.push(
+      coversDeclared({ Required: false, ...attribute, Name: live['Name'] }, live) ? attribute : live
+    );
   }
   for (const attribute of unmatched) {
     if (!isUntouchedStandardAttribute(attribute)) aligned.push(attribute);

@@ -319,6 +319,12 @@ describe('a user pool schema', () => {
     expect(compare(sent, [...read, standard('nickname', { Mutable: false })])).not.toEqual([]);
   });
 
+  it('reports a declared attribute AWS requires though the template does not say so', () => {
+    const email = (Required: boolean) => [read[0], standard('email', { Required })];
+    expect(compare([{ Name: 'email' }], email(false))).toEqual([]);
+    expect(compare([{ Name: 'email' }], email(true))).not.toEqual([]);
+  });
+
   it('matches a developer-only attribute by its own prefix', () => {
     const dev = { Name: 'level', DeveloperOnlyAttribute: true };
     const live = (name: string) => standard(name, { DeveloperOnlyAttribute: true });
