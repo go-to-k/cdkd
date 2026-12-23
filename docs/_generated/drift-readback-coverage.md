@@ -13,8 +13,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 ## Summary
 
 - SDK provider types: **154** (without a readback, reported as `drift unknown`: **1**)
-- Handled properties classified: **1636**
-- Named on the readback path: **1533**
+- Handled properties classified: **1637**
+- Named on the readback path: **1534**
 - Declared unreadable by `getDriftUnknownPaths`: **84**
 - In the committed baseline (does NOT block CI): **19**
 - Classified though the schema capture does not list them: **12**
@@ -105,7 +105,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::EC2::NetworkAclEntry` | `EC2Provider` | CidrBlock, Egress, Icmp, Ipv6CidrBlock, NetworkAclId, PortRange, Protocol, RuleAction, RuleNumber |  |
 | `AWS::EC2::Route` | `EC2Provider` | CarrierGatewayId, CoreNetworkArn, DestinationCidrBlock, DestinationIpv6CidrBlock, DestinationPrefixListId, EgressOnlyInternetGatewayId, GatewayId, InstanceId, LocalGatewayId, NatGatewayId, NetworkInterfaceId, OdbNetworkArn, RouteTableId, TransitGatewayId, VpcEndpointId, VpcPeeringConnectionId |  |
 | `AWS::EC2::RouteTable` | `EC2Provider` | Tags, VpcId |  |
-| `AWS::EC2::SecurityGroup` | `EC2Provider` | GroupDescription, GroupName, SecurityGroupEgress, SecurityGroupIngress, Tags, VpcId |  |
+| `AWS::EC2::SecurityGroup` | `EC2Provider` | GroupDescription, GroupName, MaxRules, SecurityGroupEgress, SecurityGroupIngress, Tags, VpcId |  |
 | `AWS::EC2::SecurityGroupIngress` | `EC2Provider` | CidrIp, CidrIpv6, Description, FromPort, GroupId, IpProtocol, SourcePrefixListId, SourceSecurityGroupId, SourceSecurityGroupOwnerId, ToPort |  |
 | `AWS::EC2::Subnet` | `EC2Provider` | AssignIpv6AddressOnCreation, AvailabilityZone, AvailabilityZoneId, CidrBlock, EnableDns64, Ipv4NetmaskLength, Ipv6CidrBlock, Ipv6Native, Ipv6NetmaskLength, MapPublicIpOnLaunch, PrivateDnsNameOptionsOnLaunch, Tags, VpcId | Ipv4IpamPoolId, Ipv6IpamPoolId |
 | `AWS::EC2::SubnetNetworkAclAssociation` | `EC2Provider` | NetworkAclId, SubnetId |  |

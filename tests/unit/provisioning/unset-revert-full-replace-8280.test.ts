@@ -89,6 +89,7 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
   'AWS::SNS::Subscription.FilterPolicy': { kind: 'partial', why: 'SetSubscriptionAttributes, one attribute per call' },
   'AWS::Lambda::Function.ReservedConcurrentExecutions': { kind: 'partial', why: 'DeleteFunctionConcurrency' },
   'AWS::ECR::Repository.LifecyclePolicy': { kind: 'partial', why: 'DeleteLifecyclePolicy' },
+  'AWS::EC2::SecurityGroup.MaxRules': { kind: 'partial', why: 'ResetSecurityGroupAttribute' },
   'AWS::EC2::SecurityGroup.Tags': { kind: 'partial', why: 'CreateTags / DeleteTags diff' },
   'AWS::IAM::User.Tags': { kind: 'partial', why: 'TagUser / UntagUser diff' },
   'AWS::EC2::VPC.Tags': { kind: 'partial', why: 'CreateTags / DeleteTags diff' },

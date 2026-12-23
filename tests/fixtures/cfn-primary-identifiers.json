@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-22",
+  "generatedAt": "2026-12-23",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],

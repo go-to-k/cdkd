@@ -93,7 +93,7 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
     expect({ measured: count('measured'), held: count('held'), unmeasured: count('unmeasured') }).toEqual({
       measured: 22,
       held: 26,
-      unmeasured: 41,
+      unmeasured: 42,
     });
   });
 

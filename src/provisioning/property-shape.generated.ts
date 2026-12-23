@@ -605,7 +605,7 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::APIPortal::Product',
-    '{"ApiSelectionConfiguration":{"$":"object"},"Tags":{"$":"array","[]":{"$":"object"}}}',
+    '{"ApiSelectionConfiguration":{"$":"object","RuleFilters":{"$":"array","[]":{"$":"object","Values":{"$":"array"}}}},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
   [
     'AWS::APIPortal::ProductApiPage',
@@ -4031,7 +4031,7 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::RedshiftServerless::Namespace',
-    '{"IamRoles":{"$":"array"},"LogExports":{"$":"array"},"Namespace":{"$":"object","IamRoles":{"$":"array"},"LogExports":{"$":"array"}},"NamespaceResourcePolicy":{"$":"object"},"SnapshotCopyConfigurations":{"$":"array","[]":{"$":"object"}},"Tags":{"$":"array","[]":{"$":"object"}}}',
+    '{"IamRoles":{"$":"array"},"LogExports":{"$":"array"},"Namespace":{"$":"object","IamRoles":{"$":"array"},"LogExports":{"$":"array"}},"NamespaceResourcePolicy":{"$":"object"},"SnapshotCopyConfigurations":{"$":"array","[]":{"$":"object"}},"SystemTableIntegration":{"$":"object","SystemTables":{"$":"array"}},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
   [
     'AWS::RedshiftServerless::Snapshot',
@@ -4747,7 +4747,7 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::Timestream::InfluxDBCluster',
-    '{"LogDeliveryConfiguration":{"$":"object","S3Configuration":{"$":"object"}},"MaintenanceSchedule":{"$":"object"},"MemberModeCounts":{"$":"array","[]":{"$":"object"}},"Tags":{"$":"array","[]":{"$":"object"}},"VpcSecurityGroupIds":{"$":"array"},"VpcSubnetIds":{"$":"array"}}',
+    '{"DeploymentConfiguration":{"$":"object","InfluxDBv3Enterprise":{"$":"object","NodeGroups":{"$":"array","[]":{"$":"object","InstanceModes":{"$":"array"}}}}},"LogDeliveryConfiguration":{"$":"object","S3Configuration":{"$":"object"}},"MaintenanceSchedule":{"$":"object"},"MemberModeCounts":{"$":"array","[]":{"$":"object"}},"Tags":{"$":"array","[]":{"$":"object"}},"VpcSecurityGroupIds":{"$":"array"},"VpcSubnetIds":{"$":"array"}}',
   ],
   [
     'AWS::Timestream::InfluxDBInstance',

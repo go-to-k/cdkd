@@ -2,8 +2,8 @@
   "summary": {
     "types": 154,
     "noReadback": 1,
-    "properties": 1636,
-    "read": 1533,
+    "properties": 1637,
+    "read": 1534,
     "unknown": 84,
     "baseline": 19,
     "gap": 0,
@@ -2786,6 +2786,10 @@
         },
         {
           "property": "GroupName",
+          "status": "read"
+        },
+        {
+          "property": "MaxRules",
           "status": "read"
         },
         {

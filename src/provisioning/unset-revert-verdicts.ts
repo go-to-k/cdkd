@@ -47,6 +47,9 @@ const EMR_CREATE_ONLY: UnsetRevertVerdict = {
     'EMR fixes it when the cluster is created and no EMR call changes or removes it afterwards; only a replacement puts the recorded value back',
 };
 
+const M_9015 = { measuredOn: '2026-12-23', evidence: '#9015' } as const;
+const SG_MAX_RULES: UnsetRevertVerdict = { ...M_9015, verdict: 'reset-by-operation' };
+
 const M_8878 = { measuredOn: '2026-12-22', evidence: '#8878' } as const;
 
 const M_8448 = { measuredOn: '2026-12-17', evidence: '#8448' } as const;
@@ -103,6 +106,7 @@ export const UNSET_REVERT_VERDICTS: Readonly<
   Record<UnsetRevertRoute, ReadonlyMap<string, Readonly<Record<string, UnsetRevertVerdict>>>>
 > = {
   'cc-api': new Map<string, Readonly<Record<string, UnsetRevertVerdict>>>([
+    ['AWS::EC2::SecurityGroup', { MaxRules: SG_MAX_RULES }],
     ['AWS::S3::Bucket', { VersioningConfiguration: S3_VERSIONING }],
   ]),
   sdk: new Map<string, Readonly<Record<string, UnsetRevertVerdict>>>([
@@ -198,7 +202,7 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     ['AWS::ECR::Repository', { LifecyclePolicy: BY_OPERATION }],
     ['AWS::CloudWatch::Alarm', { DatapointsToAlarm: BY_OPERATION }],
     ['AWS::Events::Rule', { Description: BY_OPERATION }],
-    ['AWS::EC2::SecurityGroup', { Tags: BY_OPERATION }],
+    ['AWS::EC2::SecurityGroup', { MaxRules: SG_MAX_RULES, Tags: BY_OPERATION }],
     ['AWS::IAM::User', { Tags: BY_OPERATION_8283 }],
     ['AWS::EC2::VPC', { Tags: BY_OPERATION_8283 }],
     ['AWS::EC2::Subnet', { Tags: BY_OPERATION_8283 }],
