@@ -14,8 +14,13 @@ import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import { isRefusedBeforeSend } from './update-live-read.js';
 import { holdsStandIn, sameUncutValue, showsDesired } from './unapplied-update.js';
-import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
-import { SERVICE_TAG_TYPES } from './service-tag-types.js';
+import { SEGMENT_TYPE, segmentTagsHeld } from './segment-tags.js';
+import { SERVICE_TAG_TYPES, withListedTags } from './service-tag-types.js';
+import {
+  serviceTagBaseline,
+  unprovenTagKeys,
+  unprovenTagsWarning,
+} from './rollback-tag-ownership.js';
 import { failedUpdate, serviceHolds } from './service-api-update.js';
 import { SERVICE_UPDATES } from './service-api-update-types.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
@@ -24,6 +29,7 @@ import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { TOP_LEVEL_DEFAULTS } from '../top-level-required.generated.js';
+import { showsRemovedHolder } from '../cc-nested-create-only-patch.js';
 import { showsMeasuredRemovedShape } from '../cc-read-only-removal-proof.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import {
@@ -118,6 +124,7 @@ export function showsRemoved(
 ): boolean {
   if (holdsNothing(live)) return true;
   if (showsMeasuredRemovedShape(resourceType, name, live)) return true;
+  if (showsRemovedHolder(resourceType, name, live)) return true;
   const defaults = TOP_LEVEL_DEFAULTS.get(resourceType);
   if (defaults !== undefined && Object.hasOwn(defaults, name)) {
     if (sameUncutValue(defaults[name], live)) return true;
@@ -247,7 +254,7 @@ export async function confirmLateApplyRevert(
     lastLive = live;
     const previous =
       live && serviceTagged
-        ? segmentTagBaseline(input.previous ?? {}, live, context)
+        ? serviceTagBaseline(input.previous ?? {}, desired, live, context)
         : live && omics
           ? omicsTagBaseline(input.previous ?? {}, live, desired, context)
           : undefined;
@@ -401,6 +408,14 @@ export async function confirmLateApplyRevert(
   );
 }
 
+function changesTagsByService(resourceType: string): boolean {
+  return (
+    resourceType === SEGMENT_TYPE ||
+    SERVICE_TAG_TYPES.has(resourceType) ||
+    OMICS_WORKFLOW_FIELDS.has(resourceType)
+  );
+}
+
 export async function confirmedUpdate(
   provider: {
     readCcResourceModel: (
@@ -480,17 +495,29 @@ export async function confirmedUpdate(
     return result;
   };
   let confirmed = false;
+  const read = async (listTags = ids.context?.unsettledProperties?.has('Tags')) => {
+    const model = await provider.readCcResourceModel(ids.resourceType, current, ids.log);
+    return listTags ? withListedTags(ids.resourceType, current, model) : model;
+  };
   try {
     const result = await confirmLateApplyRevert({
       ...ids,
       first: await tracked(),
-      read: () => provider.readCcResourceModel(ids.resourceType, current, ids.log),
+      read: () => read(),
       resend: tracked,
       sleep: (ms) => provider.sleep(ms),
       debug: (message) => ids.log.debug(message),
       warn: (message) => ids.log.warn(message),
       ...(attachmentsHeld === undefined ? {} : { attachmentsHeld }),
     });
+    const unproven = changesTagsByService(ids.resourceType)
+      ? unprovenTagKeys(ids.previous ?? {}, ids.desired, ids.context)
+      : [];
+    if (unproven.length > 0) {
+      const live = await read(true).catch(() => undefined);
+      const left = unprovenTagsWarning(ids.logicalId, unproven, live, ids.context);
+      if (left !== undefined) ids.log.warn(left);
+    }
     confirmed = elb !== undefined && !(result.leftUnsettled ?? []).includes('Policies');
     return result;
   } catch (error) {
