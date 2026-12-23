@@ -200,9 +200,21 @@ describe('an attribute name taken from a parameter (#8950)', () => {
     expect(still.changes.get('Topic')?.changeType).toBe('NO_CHANGE');
   });
 
-  it.each(['***', '{{resolve:ssm:/x}}'])('compares the reader when the name is %s', async (value) => {
-    const result = await diff(REF, { Default: value }, {}, 'String');
-    expect(result.changes.get('Topic')?.changeType).toBe('UPDATE');
+  // The resolver answers `v1` for every read, so only the promotion can mark the topic.
+  it.each([
+    ['Type', 'NO_CHANGE'],
+    ['Value', 'UPDATE'],
+    ['***', 'UPDATE'],
+    ['{{resolve:ssm:/x}}', 'UPDATE'],
+    ['', 'UPDATE'],
+  ])('plans the reader when the name resolves to "%s": %s', async (value, expected) => {
+    const resolve = async (input: unknown): Promise<unknown> => {
+      if (typeof input !== 'object' || input === null) return input;
+      if ('Ref' in input) return value;
+      return 'Fn::GetAtt' in input ? 'v1' : input;
+    };
+    const changes = await new DiffCalculator().calculateDiff(state(), template(REF), resolve);
+    expect(changes.get('Topic')?.changeType).toBe(expected);
   });
 
   it.each(['Value', 'Type'])('does not show which attribute a parent-fed NoEcho name reads (%s)', async (value) => {
