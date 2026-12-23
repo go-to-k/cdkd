@@ -429,4 +429,32 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
     expect((await moved.securityDiff!()).broadening).toBe(true);
     expect(moved.destructiveChanges.map((c) => c.logicalId)).toEqual(['Sub']);
   });
+
+  it("shows a reader of a NoEcho custom resource's value, masked, only when the parent updates it", async () => {
+    const child = write('noecho.json', paramReaderTemplate);
+    const run = (version: string) =>
+      walk(
+        {
+          Resources: {
+            Cr: { Type: 'Custom::Thing', Properties: { ServiceToken: 'arn:x', Version: version } },
+            Kid: nestedRow('noecho.json', { In: { 'Fn::GetAtt': ['Cr', 'Value'] } }),
+          },
+        } as never,
+        {
+          P: stateOf('P', {
+            Cr: {
+              ...record('Custom::Thing', { ServiceToken: 'arn:x', Version: '1' }, { Value: '***' }),
+              noEchoAttributeNames: ['Value'],
+            } as unknown as ResourceState,
+            Kid: nestedRecord({ In: '***' }),
+          }),
+          'P~Kid': stateOf('P~Kid', { Reader: record('AWS::SQS::Queue', { QueueName: '***' }) }),
+        },
+        { Kid: child }
+      );
+    expect(moves(childOf(await run('1'), 'P~Kid'), 'Reader')).toBe(false);
+    const moved = childOf(await run('2'), 'P~Kid').changes.get('Reader')!;
+    expect(moved.changeType).toBe('UPDATE');
+    expect(moved.propertyChanges![0]).toMatchObject({ oldValue: '***', newValue: { Ref: '***' } });
+  });
 });

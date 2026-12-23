@@ -329,7 +329,19 @@ function matchesPattern(pattern: TextPattern, text: string): boolean {
 
 export function looselyEqual(desired: unknown, recorded: unknown): boolean {
   if (isIntrinsic(desired)) {
+    const [fn, args] = Object.entries(desired as Record<string, unknown>)[0]!;
+    if (fn === 'Fn::If' && Array.isArray(args) && args.length === 3) {
+      return looselyEqual(args[1], recorded) || looselyEqual(args[2], recorded);
+    }
     if (typeof recorded !== 'string' || recorded.includes(SECRET_MASK)) return true;
+    if (fn === 'Fn::Base64') {
+      const text = Buffer.from(recorded, 'base64').toString('utf8');
+      // Not readable text: nothing to compare the argument with.
+      if (Buffer.from(text, 'utf8').toString('base64') !== recorded) return true;
+      if (text.includes(SECRET_MASK)) return true;
+      const inner = stringPattern(args);
+      return inner === undefined || matchesPattern(inner, text);
+    }
     const pattern = stringPattern(desired);
     return pattern === undefined || matchesPattern(pattern, recorded);
   }

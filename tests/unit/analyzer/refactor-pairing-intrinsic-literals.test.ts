@@ -98,4 +98,41 @@ describe('looselyEqual over Fn::Join / Fn::Sub literal text (#7389)', () => {
     }
     expect(refused).toBeGreaterThan(40);
   });
+
+  const base64 = (text: string): string => Buffer.from(text, 'utf8').toString('base64');
+  const other = { Ref: 'Elsewhere' };
+
+  // go-to-k/cdkd#9033: an intrinsic that only wraps or selects a readable value.
+  it('reads through Fn::Base64 and Fn::If exactly as it reads the value itself', () => {
+    let refused = 0;
+    for (const parts of sequences) {
+      for (const [text, wrongDelimiter] of [
+        [asJoin(parts, '/'), '/'],
+        [asSub(parts), ''],
+      ] as const) {
+        const right = render(parts, wrongDelimiter);
+        expect(looselyEqual({ 'Fn::Base64': text }, base64(right))).toBe(true);
+        expect(looselyEqual({ 'Fn::If': ['C', text, 'zz'] }, right)).toBe(true);
+        expect(looselyEqual({ 'Fn::If': ['C', 'zz', text] }, right)).toBe(true);
+        expect(looselyEqual({ 'Fn::If': ['C', { K: [text] }, 'zz'] }, { K: [right] })).toBe(true);
+        const wrong = mutated(parts, wrongDelimiter);
+        if (wrong === undefined || looselyEqual(text, wrong)) continue;
+        expect(looselyEqual({ 'Fn::Base64': text }, base64(wrong))).toBe(false);
+        expect(looselyEqual({ 'Fn::If': ['C', text, 'zz'] }, wrong)).toBe(false);
+        expect(looselyEqual({ 'Fn::If': ['C', { K: [text] }, 'zz'] }, { K: [wrong] })).toBe(false);
+        refused++;
+      }
+    }
+    expect(refused).toBeGreaterThan(100);
+  });
+
+  it('keeps matching what cannot be compared: a masked, unreadable or referenced value', () => {
+    expect(looselyEqual({ 'Fn::Base64': 'a' }, '***')).toBe(true);
+    expect(looselyEqual({ 'Fn::Base64': 'pw=x' }, base64('pw=***'))).toBe(true);
+    expect(looselyEqual({ 'Fn::Base64': 'a' }, 'not base64!')).toBe(true);
+    expect(looselyEqual({ 'Fn::Base64': 'a' }, '/w==')).toBe(true);
+    expect(looselyEqual({ 'Fn::Base64': other }, base64('anything'))).toBe(true);
+    expect(looselyEqual({ 'Fn::Base64': 'x{{resolve:ssm:p}}' }, base64('xsecret'))).toBe(true);
+    expect(looselyEqual({ 'Fn::If': ['C', other, 'b'] }, 'anything')).toBe(true);
+  });
 });
