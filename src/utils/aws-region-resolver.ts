@@ -23,7 +23,7 @@ function regionKey(bucketName: string): string {
   return JSON.stringify([awsEndpointOverrideUrl() ?? '', bucketName]);
 }
 
-/** Only for a region S3 itself reported for the bucket (`x-amz-bucket-region`). */
+/** SECURITY: only from a 200; a 301 is not owner-checked and can be another account's bucket. */
 export function recordBucketRegion(bucketName: string, region: string | undefined): void {
   if (awsEndpointOverrideUrl() !== undefined) return;
   if (region === undefined || !/^[a-z]{2,}(?:-[a-z]+)+-\d+$/.test(region)) return;

@@ -275,7 +275,7 @@ export async function resolveAccountIdentity(identityKey: string): Promise<Cache
 
   const lookup = knownAccountIdOf(stsClient);
   const known = lookup && (await lookup);
-  if (known !== undefined) {
+  if (known) {
     const resolved: CachedAccountIdentity = { accountId: known };
     if (stillCurrent()) cachedAccountIdentities.set(identityKey, resolved);
     return resolved;

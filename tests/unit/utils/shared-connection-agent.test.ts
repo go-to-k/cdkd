@@ -1,9 +1,10 @@
 import { once } from 'node:events';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http';
 import { createServer, request, type RequestOptions, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
 import { NodeHttpHandler } from '@smithy/node-http-handler';
-import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { awsClientDefaults, PROXY_ENV_VARS } from '../../../src/utils/aws-client-defaults.ts';
 import {
@@ -48,29 +49,57 @@ afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
 });
 
-function call(agent: SharedConnectionAgent, host = S3): Promise<string> {
+function send(
+  agent: SharedConnectionAgent,
+  host = S3,
+  onResponse: (res: IncomingMessage) => void = (res) => void res.resume(),
+  tls: Record<string, unknown> = {}
+): ClientRequest {
+  const req = request(
+    {
+      host,
+      family: 4,
+      port: (server.address() as AddressInfo).port,
+      agent,
+      ciphers: 'PSK',
+      maxVersion: 'TLSv1.2',
+      pskCallback,
+      rejectUnauthorized: false,
+      ...tls,
+    } as RequestOptions,
+    onResponse
+  );
+  req.end();
+  return req;
+}
+
+function bodyOf(res: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
-    const req = request(
-      {
-        host,
-        family: 4,
-        port: (server.address() as AddressInfo).port,
-        agent,
-        ciphers: 'PSK',
-        maxVersion: 'TLSv1.2',
-        pskCallback,
-        rejectUnauthorized: false,
-      } as RequestOptions,
-      (res) => {
-        let body = '';
-        res.on('data', (chunk) => (body += String(chunk)));
-        res.on('end', () => setImmediate(() => resolve(body)));
-        res.on('error', reject);
-      }
-    );
-    req.on('error', reject);
-    req.end();
+    let body = '';
+    res.on('data', (chunk) => (body += String(chunk)));
+    res.once('end', () => resolve(body));
+    res.once('error', reject);
+    res.once('close', () => reject(new Error('the response closed before its end')));
   });
+}
+
+/** Settles once the request is over and its connection is back in the pool. */
+async function call(
+  agent: SharedConnectionAgent,
+  host = S3,
+  tls: Record<string, unknown> = {}
+): Promise<string> {
+  let body: Promise<string> | undefined;
+  const req = send(agent, host, (res) => (body = bodyOf(res)), tls);
+  await new Promise<void>((resolve, reject) => {
+    req.once('error', reject);
+    req.once('close', () =>
+      body ? resolve() : reject(new Error('the request closed without an answer'))
+    );
+  });
+  const text = await body!;
+  await new Promise((resolve) => setImmediate(resolve));
+  return text;
 }
 
 describe('SharedConnectionAgent', () => {
@@ -102,23 +131,79 @@ describe('SharedConnectionAgent', () => {
       (error: NodeJS.ErrnoException) => error.code
     );
     const kept = call(second);
-    while (waiting.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
     first.destroy();
     expect(await aborted).toBe('ECONNRESET');
     for (const res of waiting) res.end('late');
     expect(await kept).toBe('late');
   });
 
-  it('drops an idle connection before S3 does, but never cuts a slow answer', async () => {
-    expect(SHARED_IDLE_MS).toBeLessThan(5_000);
-    const agent = newAgent();
-    handle = (_req, res) => void setTimeout(() => res.end('slow'), SHARED_IDLE_MS + 500);
-    expect(await call(agent)).toBe('slow');
-    handle = (_req, res) => res.end('ok');
-    await new Promise((resolve) => setTimeout(resolve, SHARED_IDLE_MS + 500));
-    await call(agent);
+  it('never lends a connection idle past the limit, even when no timer could run', async () => {
+    await call(newAgent());
+    // A synchronous stretch (synthesis, hashing) holds back every timer.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SHARED_IDLE_MS + 300);
+    await call(newAgent());
     expect(connections).toBe(2);
   }, 20_000);
+
+  it('never cuts a slow answer, and does not lend its connection again', async () => {
+    // The answer may have arrived long before this process read it.
+    handle = (_req, res) => void setTimeout(() => res.end('slow'), SHARED_IDLE_MS + 300);
+    expect(await call(newAgent())).toBe('slow');
+    handle = (_req, res) => res.end('ok');
+    await call(newAgent());
+    expect(connections).toBe(2);
+  }, 20_000);
+
+  it('leaves an answer that has arrived readable after destroy', async () => {
+    const agent = newAgent();
+    const res = await new Promise<IncomingMessage>((resolve) => send(agent, S3, resolve));
+    await vi.waitFor(() => expect(res.complete).toBe(true));
+    agent.destroy();
+    // Read later: a dumped response is only empty once it has drained.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(await bodyOf(res)).toBe('ok');
+  });
+
+  it.each(['end', 'close'] as const)(
+    'keeps the connection for others when destroyed at the response %s',
+    async (event) => {
+      const agent = newAgent();
+      const req = send(agent, S3, (res) => {
+        res.once(event, () => agent.destroy());
+        res.resume();
+      });
+      await once(req, 'close');
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(await call(newAgent())).toBe('ok');
+      expect(connections).toBe(1);
+    }
+  );
+
+  it('does not touch a connection lent on to another client', async () => {
+    const first = newAgent();
+    await call(first);
+    let answer!: ServerResponse;
+    handle = (_req, res) => void (answer = res);
+    const kept = call(newAgent());
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    first.destroy();
+    answer.end('second');
+    expect(await kept).toBe('second');
+    expect(connections).toBe(1);
+  });
+
+  it('aborts a request that has no connection yet', async () => {
+    const agent = newAgent();
+    const answered = call(agent);
+    agent.destroy();
+    await expect(answered).rejects.toMatchObject({ code: 'ECONNRESET' });
+  });
+
+  it('reports a failed TLS handshake', async () => {
+    const wrongKey = { pskCallback: () => ({ psk: Buffer.alloc(16, 1), identity: 'test' }) };
+    await expect(call(newAgent(), S3, wrongKey)).rejects.toThrow();
+  });
 });
 
 describe('sharesConnections', () => {
@@ -159,5 +244,36 @@ describe('awsClientDefaults', () => {
     expect(handler).toBeInstanceOf(NodeHttpHandler);
     expect((await handler.configProvider).httpsAgent).toBeInstanceOf(SharedConnectionAgent);
     expect(handler.externalAgent).toBe(false);
+  });
+
+  it('withholds an Expect: 100-continue body the server refuses', async () => {
+    let received = 0;
+    const refusing = createHttpServer();
+    refusing.on('checkContinue', (req: IncomingMessage, res: ServerResponse) => {
+      req.on('data', (chunk: Buffer) => (received += chunk.length));
+      setTimeout(() => res.writeHead(403, { connection: 'close' }).end(), 100);
+    });
+    refusing.listen(0, '127.0.0.1');
+    await once(refusing, 'listening');
+    const handler = awsClientDefaults().requestHandler as NodeHttpHandler;
+    try {
+      const { response } = await handler.handle(
+        {
+          protocol: 'http:',
+          hostname: '127.0.0.1',
+          port: (refusing.address() as AddressInfo).port,
+          method: 'PUT',
+          path: '/',
+          headers: { expect: '100-continue', 'content-length': '4' },
+          body: 'body',
+        } as unknown as Parameters<NodeHttpHandler['handle']>[0]
+      );
+      expect(response.statusCode).toBe(403);
+      expect(received).toBe(0);
+    } finally {
+      handler.destroy();
+      refusing.closeAllConnections();
+      refusing.close();
+    }
   });
 });

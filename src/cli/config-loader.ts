@@ -406,14 +406,12 @@ async function probeBucket(
       name?: string;
       $metadata?: { httpStatusCode?: number };
       message?: string;
-      $response?: { headers?: Record<string, string> };
     };
     const status = err.$metadata?.httpStatusCode;
     if (err.name === 'NotFound' || err.name === 'NoSuchBucket' || status === 404) {
       return 'missing';
     }
     if (status === 301) {
-      recordBucketRegion(bucketName, err.$response?.headers?.['x-amz-bucket-region']);
       return 'ok';
     }
     if (status === 403) {

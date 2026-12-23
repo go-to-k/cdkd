@@ -284,6 +284,19 @@ describe('verifyAssetStorageExists', () => {
     await expect(verified).resolves.toBeUndefined();
   });
 
+  it('ends the repository request when the bucket refuses, so nothing retries it', async () => {
+    let signal: AbortSignal | undefined;
+    mockEcrSend.mockImplementationOnce((_cmd: unknown, opts?: { abortSignal?: AbortSignal }) => {
+      signal = opts?.abortSignal;
+      return new Promise(() => undefined);
+    });
+    mockS3Send.mockRejectedValueOnce(awsError('NotFound', 404));
+    await expect(verifyAssetStorageExists(validMarker(), ACCOUNT, REGION)).rejects.toMatchObject({
+      code: 'ASSET_STORAGE_MISSING',
+    });
+    expect(signal?.aborted).toBe(true);
+  });
+
   it('reports the bucket when both checks refuse, whichever answers first', async () => {
     mockEcrSend.mockRejectedValueOnce(awsError('RepositoryNotFoundException'));
     mockS3Send.mockImplementationOnce(async () => {

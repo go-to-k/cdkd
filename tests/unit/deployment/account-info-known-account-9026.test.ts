@@ -6,6 +6,7 @@ import {
 import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
 import {
   clearExpectedBucketOwnerCache,
+  expectedOwnerParam,
   recordResolvedAccountId,
 } from '../../../src/utils/expected-bucket-owner.js';
 
@@ -18,6 +19,13 @@ const sts = vi.hoisted(() => ({
   },
 }));
 vi.mock('../../../src/utils/aws-clients.js', () => ({ getAwsClients: () => ({ sts }) }));
+
+/** The client the bucket-owner lookup builds for itself. */
+const ownerSend = vi.hoisted(() => vi.fn());
+vi.mock('@aws-sdk/client-sts', async () => ({
+  ...(await vi.importActual<Record<string, unknown>>('@aws-sdk/client-sts')),
+  STSClient: vi.fn(() => ({ send: ownerSend, destroy: () => undefined })),
+}));
 
 function reset(): void {
   sts.accessKeyId = 'AKIAFIRST';
@@ -45,6 +53,13 @@ describe('getAccountInfo reuses the account the state bucket lookup got (issue #
     sts.accessKeyId = 'AKIASECOND';
     expect((await getAccountInfo()).accountId).toBe('222222222222');
     expect(sts.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks STS when the known answer is empty', async () => {
+    ownerSend.mockResolvedValue({ Account: '' });
+    expect(await expectedOwnerParam(sts as never)).toEqual({});
+    expect(ownerSend).toHaveBeenCalledTimes(1);
+    expect((await getAccountInfo()).accountId).toBe('222222222222');
   });
 
   it('asks real STS when the known answer came from an emulator', async () => {

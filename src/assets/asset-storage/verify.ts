@@ -35,8 +35,10 @@ export async function verifyAssetStorageExists(
     ...clientOpts,
   });
   // Beside the bucket check, not after it; the bucket's refusal still wins.
+  const abort = new AbortController();
   const repository = ecrClient.send(
-    new DescribeRepositoriesCommand({ repositoryNames: [marker.containerRepo] })
+    new DescribeRepositoriesCommand({ repositoryNames: [marker.containerRepo] }),
+    { abortSignal: abort.signal }
   );
   repository.catch(() => undefined);
   try {
@@ -88,6 +90,8 @@ export async function verifyAssetStorageExists(
       throw error;
     }
   } finally {
+    // A destroyed client reconnects and retries; only the signal ends an unanswered request.
+    abort.abort();
     s3Client.destroy();
     ecrClient.destroy();
   }
