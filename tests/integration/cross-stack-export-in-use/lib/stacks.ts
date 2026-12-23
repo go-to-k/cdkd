@@ -145,3 +145,36 @@ export class CrConsumerStack extends cdk.Stack {
     });
   }
 }
+
+/**
+ * go-to-k/cdkd#8949: the exported queue is named from a parameter's value, so
+ * only the deploy learns that the queue is replaced. `CDKD_TEST_LATE_NAME`
+ * renames it without phase 2.
+ */
+export class LateProducerStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props: PhaseProps) {
+    super(scope, id, props);
+    const name = new ssm.StringParameter(this, 'Name', {
+      parameterName: '/cdkd-integ/export-in-use/late-name',
+      stringValue:
+        process.env.CDKD_TEST_LATE_NAME ??
+        (props.updated ? 'cdkd-integ-export-in-use-late2' : 'cdkd-integ-export-in-use-late1'),
+    });
+    const queue = new sqs.Queue(this, 'Queue', { queueName: name.stringValue });
+    new cdk.CfnOutput(this, 'Arn', {
+      value: queue.queueArn,
+      exportName: 'CdkdExportInUseLateArn',
+    });
+  }
+}
+
+/** Imports the late-named queue's ARN into an SSM parameter. */
+export class LateConsumerStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props: cdk.StackProps) {
+    super(scope, id, props);
+    new ssm.StringParameter(this, 'LateArn', {
+      parameterName: '/cdkd-integ/export-in-use/late-arn',
+      stringValue: cdk.Fn.importValue('CdkdExportInUseLateArn'),
+    });
+  }
+}

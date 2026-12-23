@@ -711,9 +711,11 @@ describe('every type deleted by a user-chosen id', () => {
     expect(Object.keys(NO_ROW).filter((type) => !known.has(type))).toEqual([]);
   });
 
-  it('every row outside the rollback table has a case above', () => {
+  // recorded-identity-cc-types-8926.test.ts covers the types only Cloud Control handles.
+  it('every row of a type with a provider, outside the rollback table, has a case above', () => {
+    const sdkTypes = new Set(SDK_PHYSICAL_ID_CLASSES.map(([type]) => type));
     const added = Object.keys(DELETE_IDENTITY_ATTRIBUTES).filter(
-      (type) => !Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, type)
+      (type) => !Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, type) && sdkTypes.has(type)
     );
     const cased = CASES.map((c) => c.type);
     expect(added.filter((type) => !cased.includes(type))).toEqual([]);

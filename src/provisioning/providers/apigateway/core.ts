@@ -222,7 +222,8 @@ export async function update(
         properties,
         previousProperties,
         log,
-        context?.desiredFromAwsReadback === true
+        context?.desiredFromAwsReadback === true,
+        context?.beforeReplace
       );
     case 'AWS::ApiGateway::Deployment':
       return this.updateDeployment(

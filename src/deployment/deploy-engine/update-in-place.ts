@@ -77,6 +77,7 @@ import { carriedNoEchoMacs, noEchoUpdateContext, noEchoPositionSources } from '.
 import { deleteOldIdAfterDeploy } from './replacement/cleanup-old-id.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import { replaceFallbackFor } from './update-in-place/replace-fallback.js';
+import { clearExportsForReplacement } from './late-export-check.js';
 import { markReplacedFromInPlaceRow } from './update-in-place/replaced-readers-mark.js';
 import {
   isNotUpdatableError,
@@ -183,6 +184,14 @@ export async function updateInPlace(
           )
         )
       : resolvedProps;
+  const clearExports = () =>
+    clearExportsForReplacement(engine, {
+      stackName,
+      logicalId,
+      template,
+      stateResources,
+      conditions,
+    });
   // In-memory only: only for paths AWS confirmed hold the NoEcho value, use the sent value, or
   // providers see *** as a create-only change and re-create or patch.
   const previousWithNoEchoHeld =
@@ -334,6 +343,7 @@ export async function updateInPlace(
               maskSecrets: createSecretMasker(updateSecrets),
               maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
               expectedRegion: engine.stackRegion,
+              beforeReplace: async () => void (await clearExports()),
               recordedAttributes: currentResource.attributes,
               recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
               ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
@@ -419,6 +429,7 @@ export async function updateInPlace(
       );
     }
     if (ccUnsupported || replaceOptIn) {
+      const exportClearance = await clearExports();
       const fallbackStackInstanceId = getCurrentStackInstanceId();
       const fallbackGeneration =
         fallbackStackInstanceId === undefined
@@ -429,6 +440,7 @@ export async function updateInPlace(
       }
       const replaceFallback = () =>
         replaceFallbackFor(engine, {
+          exportClearance,
           currentProps,
           currentResource,
           logicalId,
