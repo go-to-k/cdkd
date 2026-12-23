@@ -64,7 +64,9 @@ cdkd local start-alb MyStack/MyAlb --from-state --watch
 ```
 
 Docker is required. [Local Execution](local-emulation.md) lists the
-requirements.
+requirements. cdkd also runs the metadata sidecar that
+[`start-service`](local-start-service.md#images) describes, and Docker pulls its
+image even with `--no-pull` if it is not cached.
 
 ## Options
 
