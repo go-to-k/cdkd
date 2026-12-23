@@ -64,6 +64,7 @@ export class RollbackObservedBaselineStack extends cdk.Stack {
       failing.node.addDependency(bucket);
       failing.node.addDependency(record);
       failing.node.addDependency(logGroup);
+      failing.node.addDependency(role);
     }
   }
 }

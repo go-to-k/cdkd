@@ -4,11 +4,15 @@ import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
 import { keptUndeclaredKeys } from '../../../src/deployment/unsent-baseline.js';
+import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 /**
  * go-to-k/cdkd#8969: the read after a deploy or a rollback may hold a change made outside cdkd at a
  * key neither of them sent. `cdkd drift` keeps reporting it, and an ordinary deploy adds no report.
+ *
+ * go-to-k/cdkd#8986: a deploy that fails after its update leaves the earlier baseline in the journal
+ * only, and the next deploy keeps it from there, whether or not it updates the resource itself.
  *
  * Property twin of `CdkdCaptureBaseline.tla:217` (NoLaunderedDeclared).
  */
@@ -38,11 +42,8 @@ const providerOf = (live: Bag) => ({
   getDriftUnknownPaths: () => unknownPaths,
 });
 
-/** An in-place update to `properties`, after which AWS answers `live`. */
-async function deploy(state: Records, properties: Bag, live: Bag, siblings: Records = {}, extra: Partial<ResourceState> = {}): Promise<Records> {
-  const before = state[ID]!;
-  const provider = providerOf(live);
-  const capture = new ObservedCapture({
+const captureOf = (provider: ReturnType<typeof providerOf>): ObservedCapture =>
+  new ObservedCapture({
     logger,
     options: { captureObservedState: true, dryRun: false },
     resolver: {} as never,
@@ -51,6 +52,12 @@ async function deploy(state: Records, properties: Bag, live: Bag, siblings: Reco
     fingerprintNoEchoValues: () => undefined,
     provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
   });
+
+/** An in-place update to `properties`, after which AWS answers `live`. */
+async function deploy(state: Records, properties: Bag, live: Bag, siblings: Records = {}, extra: Partial<ResourceState> = {}): Promise<Records> {
+  const before = state[ID]!;
+  const provider = providerOf(live);
+  const capture = captureOf(provider);
   const { observedProperties: _was, ...rest } = before;
   const now: Records = { ...structuredClone(siblings), [ID]: { ...structuredClone(rest), properties, ...extra } };
   capture.kickOffObservedCapture(
@@ -61,6 +68,56 @@ async function deploy(state: Records, properties: Bag, live: Bag, siblings: Reco
   expect(provider.readCurrentState).toHaveBeenCalledTimes(1);
   return now;
 }
+
+const segment = (before: ResourceState, properties: Bag, more: Partial<RollbackJournalSegment> = {}): RollbackJournalSegment => ({
+  timestamp: 1,
+  runId: 'one',
+  reason: 'no-rollback-failure',
+  initialDeploy: false,
+  operations: [
+    { logicalId: ID, changeType: 'UPDATE', resourceType: before.resourceType, physicalId: before.physicalId, previousState: structuredClone(before), properties },
+  ],
+  ...more,
+});
+
+/** What a deploy that failed after an in-place update to `properties` saves. */
+function unfinished(state: Records, properties: Bag): Records {
+  const { observedProperties: _was, ...rest } = structuredClone(state[ID]!);
+  return { ...state, [ID]: { ...rest, properties, observedCaptureMissed: true } };
+}
+
+/** The deploy after it: `updated` when it updates the resource again. */
+async function deployAfter(state: Records, segments: RollbackJournalSegment[], live: Bag, siblings: Records = {}, updated?: Bag, extra: Bag = {}): Promise<Records> {
+  const provider = providerOf(live);
+  const capture = captureOf(provider);
+  // A sibling keeps its own baseline, so only the resource is refreshed.
+  const others = Object.fromEntries(
+    Object.entries(siblings).map(([id, other]) => [id, { ...structuredClone(other), observedProperties: structuredClone(other.properties) }])
+  );
+  const now: Records = { ...others, [ID]: structuredClone(state[ID]!) };
+  capture.kickOffAutoRefreshObservedProperties(now, extra, segments);
+  const next: Records = updated === undefined ? now : { ...now, [ID]: { ...now[ID]!, properties: updated } };
+  if (updated !== undefined) {
+    capture.kickOffObservedCapture(
+      provider as never, ID, NAME, state[ID]!.resourceType, updated,
+      { afterOwnWrite: true }, undefined, undefined, { sent: [], inPlace: true }
+    );
+  }
+  await capture.drainObservedCaptures(next, structuredClone(state));
+  return next;
+}
+
+const failThenDeploy = (state: Records, properties: Bag, live: Bag, siblings: Records = {}): Promise<Records> =>
+  deployAfter(unfinished(state, properties), [segment(state[ID]!, properties)], live, siblings);
+
+const failTwiceThenUpdate = (state: Records, properties: Bag, live: Bag, siblings: Records = {}): Promise<Records> => {
+  const middle = { ...state[ID]!.properties, Description: 'between' };
+  const once = unfinished(state, middle);
+  const last = { ...middle, Description: 'again' };
+  const twice = unfinished(once, last);
+  const segments = [segment(state[ID]!, middle), segment(once[ID]!, last, { timestamp: 2, runId: 'two' })];
+  return deployAfter(twice, segments, live, siblings, properties);
+};
 
 /** The rollback of a deploy that had sent `forward`, after which AWS answers `live`. */
 async function rollBack(state: Records, forward: Bag, live: Bag, siblings: Records = {}, routedTo?: 'sdk' | 'cc-api'): Promise<Records> {
@@ -200,7 +257,12 @@ const OUTSIDE: Record<string, Outside> = {
   'a subnet that hands out public addresses': undeclared('AWS::EC2::Subnet', 'MapPublicIpOnLaunch', false, true),
 };
 
-const WRITERS = { deploy, rollback: rollBack };
+const WRITERS = {
+  deploy,
+  rollback: rollBack,
+  'failed deploy, then one with nothing to update,': failThenDeploy,
+  'deploy after two failed ones': failTwiceThenUpdate,
+};
 
 describe.each(Object.entries(WRITERS))('a change made outside cdkd before a %s of another property', (writer, write) => {
   it.each(Object.entries(OUTSIDE))('stays reported: %s', async (_name, c) => {
@@ -208,13 +270,13 @@ describe.each(Object.entries(WRITERS))('a change made outside cdkd before a %s o
     const start: Records = {
       [ID]: record(c.type, { ...c.declared, ...from }, { observedProperties: { ...c.snapshot, ...from } }),
     };
-    const after = writer === 'deploy' ? to : from;
+    const after = writer === 'rollback' ? from : to;
     const live = JSON.parse(JSON.stringify({ ...c.live, ...after })) as Bag;
     expect(await drift(start, { ...live, ...from }), 'before').toEqual(c.reported);
     const once = await write(start, { ...c.declared, ...to }, live);
     expect(once[ID]!.observedProperties).toEqual({ ...c.snapshot, ...after });
     expect(await drift(once, live)).toEqual(c.reported);
-    const later = writer === 'deploy' ? { ...live, Description: 'three' } : live;
+    const later = writer === 'rollback' ? live : { ...live, Description: 'three' };
     const twice = await write(once, { ...c.declared, Description: 'three' }, later);
     expect(await drift(twice, later), 'after another').toEqual(c.reported);
     // What was accepted, or restored, clears it.
@@ -415,14 +477,21 @@ const CLEAN: Record<string, Clean> = {
   },
 };
 
-describe.each(['sdk', 'cc-api'] as const)('consecutive deploys with no change made outside cdkd, routed to %s', (provisionedBy) => {
+const ROUTES = [
+  ['sdk', deploy],
+  ['cc-api', deploy],
+  ['sdk after a failed one', failThenDeploy],
+  ['sdk after two failed ones', failTwiceThenUpdate],
+] as const;
+describe.each(ROUTES)('consecutive deploys with no change made outside cdkd, routed to %s', (route, write) => {
+  const provisionedBy = route === 'cc-api' ? 'cc-api' : 'sdk';
   it.each(Object.entries(CLEAN))('report nothing, and store what AWS holds: %s', async (_name, c) => {
     unknownPaths = c.unknown ?? [];
     let state: Records = {
       [ID]: record(c.type, { Description: '0' }, { provisionedBy, observedProperties: { Description: '0' }, ...c.start }),
     };
     for (const [n, { properties, live, siblings, elsewhere }] of c.steps.entries()) {
-      state = await deploy(state, properties, live, siblings);
+      state = await write(state, properties, live, siblings);
       expect(await drift({ ...state, ...elsewhere }, live), `step ${n + 1}`).toEqual([]);
     }
     // Cloud Control may keep a removed property, which the capture names.
@@ -538,5 +607,56 @@ describe('an earlier baseline that cannot be compared with what AWS holds now', 
     expect(next[ID]!.observedProperties).toEqual({ ...other, ...to });
     const back = await rollBack(state, { Config, ...to }, { ...other, ...from }, {}, 'cc-api');
     expect(back[ID]!.observedProperties).toEqual({ ...other, ...from });
+  });
+});
+
+describe('the baseline an unfinished deploy leaves in its journal', () => {
+  const TYPE = 'AWS::S3::Bucket';
+  const [v1, v2] = [{ Description: 'one' }, { Description: 'two' }];
+  const was = blocked(true);
+  const start: Records = {
+    [ID]: record(TYPE, v1, { observedProperties: { ...v1, PublicAccessBlockConfiguration: was } }),
+  };
+  const live = { ...v2, PublicAccessBlockConfiguration: blocked(false) };
+  const failed = unfinished(start, v2);
+  const before = start[ID]!;
+  const op = segment(before, v2).operations[0]!;
+  const heldAfter = async (state: Records, segments: RollbackJournalSegment[], extra: Bag = {}): Promise<boolean> => {
+    const next = await deployAfter(state, segments, live, {}, undefined, extra);
+    const held = next[ID]!.observedProperties?.['PublicAccessBlockConfiguration'];
+    expect([was, blocked(false)]).toContainEqual(held);
+    return JSON.stringify(held) === JSON.stringify(was);
+  };
+
+  it('is kept', async () => {
+    expect(await heldAfter(failed, [segment(before, v2)])).toBe(true);
+    expect(await heldAfter(failed, [segment(before, v2, { reason: 'interrupted' })])).toBe(true);
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining('1 resource(s) an earlier deploy left without one'));
+  });
+
+  it.each<[string, Records, RollbackJournalSegment[], Bag?]>([
+    ['no journal', failed, []],
+    ['a journal a later success superseded', failed, [segment(before, v2)], { supersededJournalSegments: [{ timestamp: 1, runId: 'one' }] }],
+    ['another physical id', failed, [segment({ ...before, physicalId: 'old' }, v2)]],
+    ['another type', failed, [segment({ ...before, resourceType: 'AWS::SQS::Queue' }, v2)]],
+    ['a create', failed, [segment(before, v2, { operations: [{ ...op, changeType: 'CREATE' }] })]],
+    ['a create after the update', failed, [segment(before, v2), segment(before, v2, { timestamp: 2, operations: [{ ...op, changeType: 'CREATE', previousState: undefined }] })]],
+    ['an import after the update', failed, [segment(before, v2, { importedResources: [{ logicalId: ID, physicalId: NAME, resourceType: TYPE }] })]],
+    ['a baseline an import refused', failed, [segment({ ...before, observedBaselineRefused: true }, v2)]],
+    ['a malformed segment', failed, [{ ...segment(before, v2), operations: undefined as never }]],
+  ])('is not taken from %s', async (_name, state, segments, extra) => {
+    expect(await heldAfter(state, segments, extra)).toBe(false);
+  });
+
+  it('gives way to the one the record itself holds', async () => {
+    const own = { ...failed, [ID]: { ...failed[ID]!, observedProperties: { ...v2, PublicAccessBlockConfiguration: blocked(false) } } };
+    expect(await heldAfter(own, [segment(before, v2)])).toBe(false);
+  });
+
+  it('gives way at a property the failed deploy sent', async () => {
+    const sent = { ...v2, PublicAccessBlockConfiguration: blocked(false) };
+    const next = await deployAfter(unfinished(start, sent), [segment(before, sent)], live);
+    expect(next[ID]!.observedProperties).toEqual(live);
   });
 });

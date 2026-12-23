@@ -11,7 +11,9 @@ automatic rollback and from `cdkd rollback`; and for
 cdkd that the rollback did not send keeps its earlier value in the baseline, so
 `cdkd drift` still reports it; and for
 [#8969](https://github.com/go-to-k/cdkd/issues/8969): so does a policy attached
-outside cdkd to a role after a successful deploy of another of its properties.
+outside cdkd to a role after a successful deploy of another of its properties;
+and for [#8986](https://github.com/go-to-k/cdkd/issues/8986): so do changes made
+outside cdkd before a failed `--no-rollback` deploy, after the next successful one.
 
 ## Fixture
 
@@ -65,7 +67,13 @@ Env: `AWS_REGION` (default `us-east-1`), `STATE_BUCKET` (required).
    description (it succeeds). Assert `cdkd drift` exits 1 naming the policy
    (before #8969 it was clean), `cdkd drift --revert --yes` detaches it, and
    drift is clean.
-7. `cdkd destroy --force`; assert the bucket, the hosted zone, the log group, the
+7. Attach the policy again and delete the bucket's public access block, then
+   deploy v2 under `--no-rollback` (assert it fails, having updated both, and
+   leaves both records without a baseline) and v1 (it succeeds, updating the
+   bucket but not the role). Assert `cdkd drift` exits 1 naming both changes
+   (before #8986 it was clean), `cdkd drift --revert --yes` undoes them, and
+   drift is clean.
+8. `cdkd destroy --force`; assert the bucket, the hosted zone, the log group, the
    role and state are gone, then sweep the state prefix's object versions.
 
 Run it via `/run-integ rollback-observed-baseline-refresh`.

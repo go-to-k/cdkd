@@ -1,13 +1,19 @@
 import type { DeployEngineOptions } from './options.js';
 import { stampRemovalShownKeys } from './removal-shown-keys.js';
 import { withCarriedKeys } from '../../provisioning/drift-only-read-keys.js';
-import { settleOwnWriteRead, type OwnWriteRead } from '../observed-capture-missed.js';
+import {
+  captureMissedOf,
+  settleOwnWriteRead,
+  type OwnWriteRead,
+} from '../observed-capture-missed.js';
+import type { RollbackJournalSegment } from '../../types/rollback-journal.js';
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
 import { markUnappliedSentKeys } from './observed-capture-unapplied.js';
 import { warnHeldRemovals } from './observed-capture-held-removals.js';
 import { installExpectedBaseline } from './observed-capture-expected.js';
+import { journaledBaselines } from './journaled-baseline.js';
 import { keptInAws, listedAsKept } from '../outside-members.js';
 import {
   stampCcUnsetKeysAtCapture,
@@ -130,6 +136,8 @@ export class ObservedCapture {
   readonly recapturedBaselines = new WeakMap<object, object>();
 
   private readonly deps: ObservedCaptureDeps;
+  /** The records whose earlier baseline only the journal of an unfinished deploy holds. */
+  private journaled: ReadonlyMap<string, ResourceState> = new Map();
 
   constructor(deps: ObservedCaptureDeps) {
     this.deps = deps;
@@ -251,7 +259,9 @@ export class ObservedCapture {
         const mark = ownWrites.get(logicalId);
         const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
         const prior = sent?.inPlace === true ? previous[logicalId] : undefined;
-        const carried = withCarriedKeys(this.deps, target, observed, !recapturedFrom && prior);
+        const journaled = this.journaled.get(logicalId);
+        const since = prior?.observedProperties === undefined ? (journaled ?? prior) : prior;
+        const carried = withCarriedKeys(this.deps, target, observed, !recapturedFrom && since);
         const refresh = refreshes.get(logicalId) === entries[i]![1];
         const before = { ...target };
         const { otherStacks } = this.deps;
@@ -279,7 +289,8 @@ export class ObservedCapture {
             stateResources,
             prior,
             settle,
-            kept
+            kept,
+            journaled
           );
         } else {
           const read = settle ? await settle(carried) : carried;
@@ -301,7 +312,7 @@ export class ObservedCapture {
           stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
           stampUndeclaredWrittenKeys(
             target,
-            undeclaredWrittenKeysOf(target.observedProperties!, target, prior)
+            undeclaredWrittenKeysOf(target.observedProperties!, target, since)
           );
           await markUnappliedSentKeys(this.deps.logger, route, logicalId, target, prior, observed);
           const mask = createUnionSecretMasker([
@@ -317,11 +328,18 @@ export class ObservedCapture {
 
   kickOffAutoRefreshObservedProperties(
     stateResources: Record<string, ResourceState>,
-    crossStackReads: Pick<StackState, 'imports' | 'outputReads'>
+    recorded: Pick<StackState, 'imports' | 'outputReads' | 'supersededJournalSegments'>,
+    journalSegments?: readonly RollbackJournalSegment[] | null
   ): void {
+    this.journaled = new Map();
     if (this.deps.options.captureObservedState !== true) return;
     if (this.deps.options.dryRun === true) return;
+    this.journaled = journaledBaselines(
+      { ...recorded, resources: stateResources },
+      journalSegments
+    );
     let toRefresh = 0;
+    let unfinished = 0;
     let refused = 0;
     const candidates: Array<{
       logicalId: string;
@@ -394,9 +412,15 @@ export class ObservedCapture {
       );
       const task = this.observedCaptureTasks.get(logicalId);
       if (task !== undefined) this.refreshTasks.set(logicalId, task);
-      toRefresh++;
+      if (captureMissedOf(resource)) unfinished++;
+      else toRefresh++;
     }
 
+    if (unfinished > 0) {
+      this.deps.logger.debug(
+        safeMsg`Reading the drift baseline of ${unfinished} resource(s) an earlier deploy left without one (runs in parallel with deploy)`
+      );
+    }
     if (toRefresh > 0) {
       this.deps.logger.warn(
         safeMsg`cdkd state schema upgrade detected — refreshing observed-properties baseline for ${toRefresh} resource(s) (one-time, runs in parallel with deploy)`
@@ -406,7 +430,7 @@ export class ObservedCapture {
     let producerRegions: readonly string[] = [];
     if (masked.length > 0) {
       try {
-        producerRegions = producerRegionsFromState(crossStackReads);
+        producerRegions = producerRegionsFromState(recorded);
       } catch {
         this.deps.logger.debug(
           safeMsg`Masked observed baseline re-capture skipped for ${masked.length} resource(s): the record's cross-stack reads could not be read.`
