@@ -11,7 +11,7 @@ TARGET="${STACK_NAME}/Alb"
 HOST_PORT=8080
 REGION="${AWS_REGION:-us-east-1}"
 STATE_BUCKET="${STATE_BUCKET:?STATE_BUCKET env var required}"
-SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-$(docker version --format '{{.Server.Arch}}')"
+SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-amd64"
 BUSYBOX_IMAGE="public.ecr.aws/docker/library/busybox:1.36"
 LAMBDA_IMAGE="public.ecr.aws/lambda/nodejs:20"
 

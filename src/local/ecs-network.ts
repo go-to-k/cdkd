@@ -27,14 +27,21 @@ export const TASK_ROLE_CREDENTIALS_PATH = '/creds';
 
 const DEFAULT_METADATA_ENDPOINT_SUBNET = '169.254.170.0/24';
 
-let metadataEndpointImage: Promise<string> | undefined;
+export interface MetadataEndpointImage {
+  image: string;
+  /** Pass to every pull and run: the image is single-platform, and `DOCKER_DEFAULT_PLATFORM` may name another. */
+  platform: string;
+}
+
+let metadataEndpointImage: Promise<MetadataEndpointImage> | undefined;
 
 /** The sidecar image matching the container engine's architecture, probed once per process. */
-export function resolveMetadataEndpointImage(): Promise<string> {
+export function resolveMetadataEndpointImage(): Promise<MetadataEndpointImage> {
   // The published `latest` tag is amd64-only, so the architecture must be in the tag.
-  metadataEndpointImage ??= detectEngineArch().then(
-    (arch) => `${METADATA_ENDPOINT_REPOSITORY}:latest-${arch}`
-  );
+  metadataEndpointImage ??= detectEngineArch().then((arch) => ({
+    image: `${METADATA_ENDPOINT_REPOSITORY}:latest-${arch}`,
+    platform: `linux/${arch}`,
+  }));
   return metadataEndpointImage;
 }
 
@@ -104,8 +111,8 @@ async function createNetworkAndSidecar(args: {
   const logger = getLogger().child('ecs-network');
   const { networkName, cidr, sidecarIp, credentials, cluster, skipPull } = args;
 
-  const image = await resolveMetadataEndpointImage();
-  await pullImage(image, skipPull);
+  const { image, platform } = await resolveMetadataEndpointImage();
+  await pullImage(image, skipPull, platform);
 
   logger.info(`Creating docker network ${networkName} (subnet ${cidr})...`);
   const createArgs = [
@@ -137,6 +144,8 @@ async function createNetworkAndSidecar(args: {
     'run',
     '-d',
     '--rm',
+    '--platform',
+    platform,
     ...taskLabels(args.taskId),
     '--name',
     taskSidecarName(networkName),

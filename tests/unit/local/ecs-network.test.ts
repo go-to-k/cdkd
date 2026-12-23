@@ -14,17 +14,21 @@ import { getLogger } from '../../../src/utils/logger.js';
 const AMD64_IMAGE = 'amazon/amazon-ecs-local-container-endpoints:latest-amd64';
 const ARM64_IMAGE = 'amazon/amazon-ecs-local-container-endpoints:latest-arm64';
 
+const AMD64_SIDECAR = { image: AMD64_IMAGE, platform: 'linux/amd64' };
+const ARM64_SIDECAR = { image: ARM64_IMAGE, platform: 'linux/arm64' };
+
 // The mock must handle BOTH 3-arg (execFile(cmd, args, cb)) AND 4-arg
 // (execFile(cmd, args, opts, cb)) forms because promisify(execFile) uses
 // the 3-arg form internally. See memory: mock_execfile_3and4arg.
 const captured = vi.hoisted<{
   engineArch: string;
+  spawned: string[][];
   calls: { cmd: string; args: string[]; opts?: { env?: NodeJS.ProcessEnv } }[];
   // Issue #2440: per-test failure injection. Invoked with the REAL
   // `(cmd, args)` so a fixture can build Node's actual execFile message
   // from the argv the code under test really produced.
   failFor?: (cmd: string, args: string[]) => (Error & { stderr?: string }) | undefined;
-}>(() => ({ engineArch: 'amd64', calls: [] }));
+}>(() => ({ engineArch: 'amd64', spawned: [], calls: [] }));
 
 vi.mock('node:child_process', async () => {
   const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process');
@@ -58,7 +62,8 @@ vi.mock('node:child_process', async () => {
       cb(null, { stdout, stderr: '' });
       return { kill: (): void => {} } as unknown as ReturnType<typeof actual.execFile>;
     },
-    spawn: (_cmd: string, _args: string[]) => {
+    spawn: (_cmd: string, args: string[]) => {
+      captured.spawned.push(args);
       // pullImage falls through to spawn for runCaptured. Return a fake
       // proc that fires close(0) on next tick.
       const handlers: Record<string, ((arg?: unknown) => void)[]> = {};
@@ -66,6 +71,7 @@ vi.mock('node:child_process', async () => {
         stdout: { on: (e: string, h: (chunk: Buffer) => void) => { (handlers['stdout-' + e] = handlers['stdout-' + e] || []).push(h as unknown as typeof handlers[string][number]); } },
         stderr: { on: (e: string, h: (chunk: Buffer) => void) => { (handlers['stderr-' + e] = handlers['stderr-' + e] || []).push(h as unknown as typeof handlers[string][number]); } },
         on: (e: string, h: (arg?: unknown) => void) => { (handlers[e] = handlers[e] || []).push(h); },
+        once: (e: string, h: (arg?: unknown) => void) => { (handlers[e] = handlers[e] || []).push(h); },
       };
       setImmediate(() => handlers['close']?.forEach((h) => h(0)));
       return proc as never;
@@ -75,6 +81,7 @@ vi.mock('node:child_process', async () => {
 
 beforeEach(() => {
   captured.calls = [];
+  captured.spawned = [];
   captured.failFor = undefined;
   captured.engineArch = 'amd64';
 });
@@ -96,33 +103,35 @@ describe('resolveMetadataEndpointImage', () => {
   });
 
   it.each([
-    ['arm64', 'x64', ARM64_IMAGE],
-    ['aarch64', 'x64', ARM64_IMAGE],
-    ['amd64', 'arm64', AMD64_IMAGE],
-    ['x86_64', 'arm64', AMD64_IMAGE],
+    ['arm64', 'x64', ARM64_SIDECAR],
+    ['aarch64', 'x64', ARM64_SIDECAR],
+    ['amd64', 'arm64', AMD64_SIDECAR],
+    ['x86_64', 'arm64', AMD64_SIDECAR],
   ])('follows the engine (%s) over the host (%s)', async (engineArch, hostArch, expected) => {
     captured.engineArch = engineArch;
     setHostArch(hostArch);
-    expect(await (await freshEcsNetwork()).resolveMetadataEndpointImage()).toBe(expected);
+    expect(await (await freshEcsNetwork()).resolveMetadataEndpointImage()).toEqual(expected);
   });
 
   it.each([
-    ['arm64', ARM64_IMAGE],
-    ['x64', AMD64_IMAGE],
+    ['arm64', ARM64_SIDECAR],
+    ['x64', AMD64_SIDECAR],
   ])('falls back to the host (%s) when the engine does not report it', async (hostArch, expected) => {
     setHostArch(hostArch);
     captured.engineArch = '<no value>';
-    expect(await (await freshEcsNetwork()).resolveMetadataEndpointImage()).toBe(expected);
+    expect(await (await freshEcsNetwork()).resolveMetadataEndpointImage()).toEqual(expected);
 
     captured.failFor = () => new Error("can't evaluate field Arch");
-    expect(await (await freshEcsNetwork()).resolveMetadataEndpointImage()).toBe(expected);
+    expect(await (await freshEcsNetwork()).resolveMetadataEndpointImage()).toEqual(expected);
   });
 
   it('probes the engine once per process', async () => {
     const { resolveMetadataEndpointImage } = await freshEcsNetwork();
     await Promise.all([resolveMetadataEndpointImage(), resolveMetadataEndpointImage()]);
     await resolveMetadataEndpointImage();
-    expect(captured.calls).toHaveLength(1);
+    expect(captured.calls.map((c) => c.args)).toEqual([
+      ['version', '--format', '{{.Server.Arch}}'],
+    ]);
   });
 });
 
@@ -215,11 +224,21 @@ describe('createTaskNetwork / destroyTaskNetwork', () => {
     }
   });
 
-  it('runs the arm64 sidecar on an arm64 engine', async () => {
-    captured.engineArch = 'arm64';
-    await (await freshEcsNetwork()).createTaskNetwork({ skipPull: true });
-    const runCall = captured.calls.find((c) => c.args[0] === 'run');
-    expect(runCall!.args.at(-1)).toBe(ARM64_IMAGE);
+  it.each([
+    ['arm64', ARM64_SIDECAR],
+    ['amd64', AMD64_SIDECAR],
+  ])('pulls and runs the %s sidecar with a matching --platform', async (arch, expected) => {
+    captured.engineArch = arch;
+    await (await freshEcsNetwork()).createTaskNetwork({ skipPull: false });
+    const runArgs = captured.calls.find((c) => c.args[0] === 'run')!.args;
+    expect(runArgs.at(-1)).toBe(expected.image);
+    expect(runArgs[runArgs.indexOf('--platform') + 1]).toBe(expected.platform);
+    expect(captured.spawned).toContainEqual([
+      'pull',
+      '--platform',
+      expected.platform,
+      expected.image,
+    ]);
   });
 
   it('creates the network and starts the sidecar with cred env vars', async () => {
@@ -291,6 +310,7 @@ describe('createTaskNetwork / destroyTaskNetwork', () => {
 
   it('destroyTaskNetwork runs docker rm and docker network rm', async () => {
     captured.calls = [];
+  captured.spawned = [];
     await destroyTaskNetwork({
       networkName: 'cdkd-local-task-abc',
       sidecarContainerId: 'sid',

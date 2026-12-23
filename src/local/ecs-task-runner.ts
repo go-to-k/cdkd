@@ -239,7 +239,8 @@ export async function runEcsTask(
     state.network = { ...options.existingNetwork, ownedByCaller: true };
   } else {
     const networkName = newTaskNetworkName(options.cluster);
-    await pullImage(await resolveMetadataEndpointImage(), options.skipPull);
+    const sidecar = await resolveMetadataEndpointImage();
+    await pullImage(sidecar.image, options.skipPull, sidecar.platform);
     const netCreateOpts: Parameters<typeof createTaskNetwork>[0] = {
       prefix: options.cluster,
       networkName,
