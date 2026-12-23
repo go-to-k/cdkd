@@ -30,6 +30,8 @@ import {
   recordedNoEchoValuesOf,
   unionOfSecretBags,
 } from '../../../deployment/secret-redaction.js';
+import { isMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
 import {
   noEchoComparisonForTemplate,
   noEchoParameterNamesOf,
@@ -85,9 +87,9 @@ import { previewNoEchoMacChanges } from './noecho-macs.js';
 import {
   markProducerTaint,
   type MovedInputs,
-  type MovedNestedOutputs,
   type MovedValueInput,
   movedValueReader,
+  namesCondition,
   previewProducerValues,
   readsUnknownPreviewValue,
   recordProducerPreview,
@@ -95,6 +97,9 @@ import {
 import { producerReadsSecretFedName } from './cross-stack-taint.js';
 import { previewReplaceResourcePlan, withoutWarnings } from './replace-resource-preview.js';
 import { prefixRenameIdsForPlan } from '../prefix-migration-check.js';
+
+const printable = (value: unknown): string =>
+  typeof value === 'object' ? JSON.stringify(value) : String(value);
 
 export async function computeStackDiff(
   loadedState: StackState,
@@ -154,6 +159,11 @@ export async function computeStackDiff(
     ...(producerLookup && { producerLookup }),
     ...(consumerAccount && { consumerAccount }),
   });
+  const recordedValueResolver = new IntrinsicFunctionResolver(region, {
+    cfnFallback: false,
+    ...(producerLookup && { producerLookup }),
+    ...(consumerAccount && { consumerAccount }),
+  });
 
   // Deep-copy before parameter binding or resolution, matching the deploy engine's snapshot so
   // digests agree.
@@ -195,7 +205,7 @@ export async function computeStackDiff(
           conditions: unknownConditionNames(template, parentMovedParameters),
         }
       : undefined;
-  if (movedInputs !== undefined) {
+  if (movedInputs !== undefined && Object.keys(currentState.resources ?? {}).length > 0) {
     warnMovedConditions(template, movedInputs.conditions, stackName);
   }
 
@@ -205,6 +215,8 @@ export async function computeStackDiff(
   // Separate bags for `splitPieces`/`derivedNames`: the corpus is inherited by nested children and
   // must exclude them.
   const derivedNames: RecordedSecretValues = credentialAttributeNeedles(currentState);
+  // The resolver registers the encoded or split form only of a needle its sink already holds.
+  if (inheritedDerivedNames) carryLogOnlyValues(inheritedDerivedNames, derivedNames);
   const scalarConversion = diffScalarConversion(
     [diffSecrets, inheritedSecrets, splitPieces, derivedNames],
     template,
@@ -310,8 +322,8 @@ export async function computeStackDiff(
       redactedAttributeReads?: RedactedAttributeRead[],
       backend: S3StateBackend = stateBackend
     ) =>
-    (value: unknown): Promise<unknown> =>
-      intrinsicResolver.resolve(value, {
+    async (value: unknown): Promise<unknown> => {
+      const context: ResolverContext = {
         recordedSecretValues: bag,
         ...(redactedAttributeReads && { redactedAttributeReads }),
         ...(printingSecrets && { printingSecrets }),
@@ -341,7 +353,39 @@ export async function computeStackDiff(
         // resolving would print plaintext.
         skipDynamicReferences: true,
         ...(attributeHealer && { attributeHealer }),
+      };
+      try {
+        return await intrinsicResolver.resolve(value, context);
+      } catch (error) {
+        if (movedInputs !== undefined || crossStackPreview?.holdsAnyUnknown() === true) {
+          await recordRecordedValueNeedles(value, context);
+        }
+        throw error;
+      }
+    };
+  /**
+   * An unknown value stops the resolve before `Fn::Base64` / `Fn::Split` record their form of a
+   * secret beside it, and the recorded side still prints that form.
+   */
+  const recordRecordedValueNeedles = async (
+    value: unknown,
+    {
+      movedInputs: _moved,
+      crossStackPreview: _preview,
+      crossStackReads: _reads,
+      redactedAttributeReads: _redacted,
+      ...recorded
+    }: ResolverContext
+  ): Promise<void> => {
+    try {
+      await recordedValueResolver.resolve(value, {
+        ...recorded,
+        ...(crossStackPreview && { crossStackTaint: crossStackPreview }),
       });
+    } catch {
+      // Unresolvable from the record too: it holds no form of this value to mask.
+    }
+  };
   const crossStackReads = new Map<string, CrossStackRead>();
   const resolveFn = resolveRecordingInto(diffSecrets, undefined, crossStackReads);
   const conditionScope: ConditionScope = { template: effectiveTemplate, conditions, stillUnknown };
@@ -678,10 +722,11 @@ export async function computeStackDiff(
     template: effectiveTemplate,
     state: stateForDiff,
     ...(knownConditions !== undefined && { conditions: knownConditions }),
+    ...(settledConditions !== undefined && { settledConditions }),
     ...(movedInputs && { movedInputs }),
   };
-  const movedOutputs = (nestedOutputs: MovedNestedOutputs): ReadonlySet<string> =>
-    new Set(
+  const movedOutputs: StackDiffResult['movedOutputs'] = (nestedOutputs, parentRow) => {
+    const moved = new Set(
       previewProducerValues({
         ...plannedMoves,
         nestedOutputs,
@@ -696,6 +741,32 @@ export async function computeStackDiff(
         }),
       }).outputs.keys()
     );
+    const readsChangedParameter = movedValueReader({
+      changes: new Map(),
+      template: effectiveTemplate,
+      movedInputs: {
+        parameters: parentRow.changedParameters,
+        conditions: unknownConditionNames(template, parentRow.changedParameters),
+      },
+    });
+    for (const [name, value] of Object.entries(outputTemplateValues)) {
+      const stored = currentState.outputs?.[name];
+      // A masked output cannot be compared, so ask whether what feeds it changes.
+      if (isMaskLeaf(stored) && readsChangedParameter(value)) moved.add(name);
+      // A killed deploy can leave the nested stack's record ahead of the parent's.
+      const recorded = parentRow.recordedAttributes?.[`Outputs.${name}`];
+      if (
+        stored !== undefined &&
+        recorded !== undefined &&
+        !isMaskLeaf(stored) &&
+        !isMaskLeaf(recorded) &&
+        printable(stored) !== printable(recorded)
+      ) {
+        moved.add(name);
+      }
+    }
+    return moved;
+  };
 
   const readsSecretFed = producerReadsSecretFedName(secretFedNames);
   const producer = {
@@ -711,6 +782,7 @@ export async function computeStackDiff(
       changes,
       state: stateForDiff,
       ...(knownConditions !== undefined && { conditions: knownConditions }),
+      ...(settledConditions !== undefined && { settledConditions }),
       holdsSecret: (text) => printing.mask(text) !== text,
     });
   } else if (crossStackPreview && readsSecretFed) {
@@ -755,7 +827,8 @@ export async function computeStackDiff(
       printing.mask,
       resolved,
       knownConditions,
-      options.replaceResources
+      options.replaceResources,
+      movedInputs && ((value) => namesCondition(value, movedInputs.conditions))
     ),
     outputChanges: shownOutputChanges,
     adoptedOrphans,

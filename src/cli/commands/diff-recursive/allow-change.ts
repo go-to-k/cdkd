@@ -27,10 +27,11 @@ export function changeChecks(
   mask: (text: string) => string,
   resolved: { resolutionFailed: boolean; exportNames: ReadonlySet<string> },
   conditions: Readonly<Record<string, boolean>> | undefined,
-  replaceResources?: ReadonlySet<string>
+  replaceResources?: ReadonlySet<string>,
+  undecidedValue?: (value: unknown) => boolean
 ): Pick<StackDiffResult, 'securityDiff' | 'constructPath' | 'checkChanges'> {
   const { resources: records } = state;
-  const securityInputs = { stackName, records, template, secretMask: () => mask };
+  const securityInputs = { stackName, records, template, secretMask: () => mask, undecidedValue };
   const project = (allowance: ChangeAllowance, check: Exclude<DiffFailOn, 'never'>) =>
     allowance.filter({
       stackName,

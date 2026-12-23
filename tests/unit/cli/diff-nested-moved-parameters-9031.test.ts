@@ -7,8 +7,10 @@
  * The invariant: a value read by a nested stack is previewed as changing
  * exactly when a reader of the same value in the parent stack is. It is
  * generated over every upstream type and attribute the in-place and sibling
- * tables name, every changed property, the way the upstream changes, and the
- * shape of the read, and drives the whole walk (`buildDiffTree`).
+ * tables name, every changed property, an in-place change or a replacement, and
+ * the shape of the read, and drives the whole walk (`buildDiffTree`). A value
+ * moved by another resource, a condition or another nested stack has its own
+ * case below.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import fc from 'fast-check';
@@ -49,6 +51,22 @@ vi.mock('@aws-sdk/client-sts', async (importOriginal) => {
       send: vi.fn().mockResolvedValue({
         Account: '123456789012',
         Arn: 'arn:aws:iam::123456789012:user/test',
+      }),
+      destroy: vi.fn(),
+    })),
+  };
+});
+
+// The live read behind `Fn::GetAtt` of an instance's public address.
+vi.mock('@aws-sdk/client-ec2', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-ec2')>();
+  return {
+    ...actual,
+    EC2Client: vi.fn(() => ({
+      send: async () => ({
+        Reservations: [
+          { Instances: [{ InstanceId: 'physical-id', PublicIpAddress: 'v1', State: { Name: 'running' } }] },
+        ],
       }),
       destroy: vi.fn(),
     })),
@@ -112,7 +130,8 @@ async function walk(
   crossStackPreview = new CrossStackPreview()
 ): Promise<DiffTreeNode> {
   const backend = {
-    listStacks: async () => [],
+    listStacks: async () =>
+      Object.values(states).map((s) => ({ stackName: s.stackName, region: REGION })),
     getState: async (name: string) =>
       Object.hasOwn(states, name)
         ? { state: structuredClone(states[name]), etag: 'e' }
@@ -456,5 +475,390 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
     const moved = childOf(await run('2'), 'P~Kid').changes.get('Reader')!;
     expect(moved.changeType).toBe('UPDATE');
     expect(moved.propertyChanges![0]).toMatchObject({ oldValue: '***', newValue: { Ref: '***' } });
+  });
+
+  /** One nested stack `Kid` fed `parameters`, with the parent's other resources and records. */
+  const oneChild = async (args: {
+    child: unknown;
+    parameters: Bag;
+    recordedParameters: Bag;
+    childRecords: Record<string, ResourceState>;
+    parent?: Bag;
+    parentRecords?: Record<string, ResourceState>;
+    conditions?: Bag;
+  }): Promise<DiffTreeNode> => {
+    const file = write('one.json', args.child as CloudFormationTemplate);
+    return walk(
+      {
+        ...(args.conditions && { Conditions: args.conditions }),
+        Resources: { ...args.parent, Kid: nestedRow('one.json', args.parameters) },
+      } as never,
+      {
+        P: stateOf('P', { ...args.parentRecords, Kid: nestedRecord(args.recordedParameters) }),
+        'P~Kid': stateOf('P~Kid', args.childRecords),
+      },
+      { Kid: file }
+    );
+  };
+  const childReader = async (
+    parent: Bag,
+    parentRecords: Record<string, ResourceState>,
+    value: unknown,
+    conditions?: Bag
+  ): Promise<boolean> =>
+    moves(
+      childOf(
+        await oneChild({
+          child: paramReaderTemplate,
+          parameters: { In: value },
+          recordedParameters: { In: 'v1' },
+          childRecords: { Reader: readerRecord },
+          parent,
+          parentRecords,
+          ...(conditions && { conditions }),
+        }),
+        'P~Kid'
+      ),
+      'Reader'
+    );
+
+  it('follows an attribute another resource of the parent moves', async () => {
+    const instance = { Type: 'AWS::EC2::Instance', Properties: { ImageId: 'ami-1' } };
+    const instanceRecord = record('AWS::EC2::Instance', { ImageId: 'ami-1' }, { PublicIp: 'v1' });
+    const read = { 'Fn::GetAtt': ['Host', 'PublicIp'] };
+    const eip = {
+      Type: 'AWS::EC2::EIPAssociation',
+      Properties: { InstanceId: { Ref: 'Host' }, AllocationId: 'eipalloc-1' },
+    };
+    const records = { Host: instanceRecord };
+    expect(await childReader({ Host: instance }, records, read)).toBe(false);
+    expect(await childReader({ Host: instance, Eip: eip }, records, read)).toBe(true);
+  });
+
+  it('follows the name of a record set its provider replaces', async () => {
+    const zone = { HostedZoneId: 'Z1', Type: 'A', TTL: '60', ResourceRecords: ['1.1.1.1'] };
+    const run = (Name: string) =>
+      childReader(
+        { Rec: { Type: 'AWS::Route53::RecordSet', Properties: { ...zone, Name } } },
+        {
+          Rec: {
+            ...record('AWS::Route53::RecordSet', { ...zone, Name: 'a.example.com' }),
+            physicalId: 'v1',
+          },
+        },
+        { Ref: 'Rec' }
+      );
+    expect(await run('a.example.com')).toBe(false);
+    expect(await run('b.example.com')).toBe(true);
+  });
+
+  it('ignores a moved value in the branch the parent does not take', async () => {
+    const value = { 'Fn::If': ['Off', val, 'v1'] };
+    const conditions = { Off: { 'Fn::Equals': ['a', 'b'] } };
+    expect(await childReader({ Up: ssm('v2') }, { Up: ssmRecord }, value, conditions)).toBe(false);
+  });
+
+  it('follows a computed attribute name of a changed resource', async () => {
+    const value = { 'Fn::GetAtt': ['Up', { Ref: 'AWS::Region' }] };
+    const records = { Up: { ...ssmRecord, attributes: { [REGION]: 'v1' } } };
+    expect(await childReader({ Up: ssm('v1') }, records, value)).toBe(false);
+    expect(await childReader({ Up: ssm('v2') }, records, value)).toBe(true);
+  });
+
+  /** Nested A's output `O` feeds nested B, and nothing else moves B. */
+  const intoSibling = async (args: {
+    output: unknown;
+    aParameters?: Bag;
+    aRecordedParameters?: Bag;
+    aDeclares?: Bag;
+    aConditions?: Bag;
+    aStored?: unknown;
+    parentStored?: unknown;
+    aNote?: string;
+    preview?: CrossStackPreview;
+  }): Promise<boolean> => {
+    const stored = args.aStored ?? 'v1';
+    const parentStored = args.parentStored ?? stored;
+    const a = write('out-a.json', {
+      Parameters: args.aDeclares ?? { In: { Type: 'String' } },
+      ...(args.aConditions && { Conditions: args.aConditions }),
+      Resources: { Note: ssm(args.aNote ?? 'n1') },
+      Outputs: { O: { Value: args.output } },
+    } as unknown as CloudFormationTemplate);
+    const b = write('out-b.json', paramReaderTemplate);
+    const row = nestedRow('out-a.json', args.aParameters ?? { In: val });
+    const node = await walk(
+      {
+        Resources: {
+          B: nestedRow('out-b.json', { In: { 'Fn::GetAtt': ['A', 'Outputs.O'] } }),
+          A: {
+            ...row,
+            Properties: { ...row.Properties, TemplateURL: 'https://example.com/new.json' },
+          },
+          Up: ssm('v2'),
+        },
+      } as never,
+      {
+        P: stateOf('P', {
+          Up: ssmRecord,
+          A: nestedRecord(args.aRecordedParameters ?? { In: 'v1' }, { 'Outputs.O': parentStored }),
+          B: nestedRecord({ In: parentStored }),
+        }),
+        'P~A': stateOf(
+          'P~A',
+          { Note: record('AWS::SSM::Parameter', { Type: 'String', Value: 'n1' }) },
+          { O: stored }
+        ),
+        'P~B': stateOf('P~B', { Reader: record('AWS::SQS::Queue', { QueueName: parentStored }) }),
+      },
+      { A: a, B: b },
+      args.preview
+    );
+    return moves(childOf(node, 'P~B'), 'Reader');
+  };
+
+  it('follows a nested output chosen by a condition over a moved value', async () => {
+    const aConditions = { C: { 'Fn::Equals': [{ Ref: 'In' }, 'v1'] } };
+    const output = { 'Fn::If': ['C', 'v1', 'other'] };
+    expect(await intoSibling({ output, aConditions })).toBe(true);
+    expect(await intoSibling({ output, aConditions, aParameters: { In: 'v1' } })).toBe(false);
+  });
+
+  it('follows a nested output that imports an export this run cannot preview', async () => {
+    const preview = new CrossStackPreview();
+    preview.record(REGION, 'Producer', {
+      exports: new Map([['x', { kind: 'unknown', producerStack: 'Producer' }]]),
+      outputs: new Map(),
+    });
+    expect(await intoSibling({ output: { 'Fn::ImportValue': 'x' }, preview })).toBe(true);
+  });
+
+  it('follows a masked nested output only when what feeds it changes', async () => {
+    const masked = {
+      output: { Ref: 'In' },
+      aDeclares: { In: { Type: 'String', NoEcho: true }, Other: { Type: 'String', Default: 'o' } },
+      aStored: '***',
+    };
+    expect(await intoSibling({ ...masked, aParameters: { In: 'v2' } })).toBe(true);
+    expect(await intoSibling({ ...masked, aParameters: { In: 'v1' }, aNote: 'n2' })).toBe(false);
+    expect(
+      await intoSibling({
+        ...masked,
+        aParameters: { In: 'v1', Other: 'p' },
+        aRecordedParameters: { In: 'v1', Other: 'o' },
+      })
+    ).toBe(false);
+  });
+
+  it("follows a nested output a killed deploy left ahead of the parent's record", async () => {
+    const args = { output: 'fixed2', aStored: 'fixed2', aParameters: { In: 'v1' } };
+    expect(await intoSibling({ ...args, parentStored: 'fixed' })).toBe(true);
+    expect(await intoSibling(args)).toBe(false);
+  });
+
+  describe('--fail-on=broadening over a value only the deploy decides', () => {
+    const OPEN = { IpProtocol: 'tcp', FromPort: 22, ToPort: 22, CidrIp: '0.0.0.0/0' };
+    const NARROW = { ...OPEN, CidrIp: '10.0.0.0/8' };
+    const none = { Ref: 'AWS::NoValue' };
+    const statement = (Resource: string) => ({ Effect: 'Allow', Action: 's3:*', Resource });
+    const document = (Statement: unknown) => ({ Version: '2012-10-17', Statement });
+    const either = (a: unknown, b: unknown) => ({ 'Fn::If': ['C', a, b] });
+    const sg = (rules: unknown) => ({
+      Type: 'AWS::EC2::SecurityGroup',
+      Properties: { GroupDescription: 'd', SecurityGroupIngress: rules },
+    });
+    const managed = (Statement: unknown) => ({
+      Type: 'AWS::IAM::ManagedPolicy',
+      Properties: { PolicyDocument: document(Statement) },
+    });
+    const SHAPES: Record<string, [unknown, { Type: string; Properties: Bag }]> = {
+      'one rule of a list': [sg([NARROW, either(none, OPEN)]), sg([NARROW])],
+      'the whole rule list': [sg(either([NARROW], [OPEN])), sg([NARROW])],
+      'one CIDR': [sg([{ ...OPEN, CidrIp: either('10.0.0.0/8', '0.0.0.0/0') }]), sg([NARROW])],
+      'one statement': [
+        managed([statement('a'), either(none, statement('*'))]),
+        managed([statement('a')]),
+      ],
+      'the statement list': [
+        managed(either([statement('a')], [statement('*')])),
+        managed([statement('a')]),
+      ],
+      'the CIDR through Fn::Sub, Fn::Split and Fn::Select': [
+        sg([
+          {
+            ...OPEN,
+            CidrIp: {
+              'Fn::Select': [1, { 'Fn::Split': [',', { 'Fn::Sub': '${In},10.0.0.0/8' }] }],
+            },
+          },
+        ]),
+        sg([NARROW]),
+      ],
+    };
+    for (const [name, [desired, recorded]] of Object.entries(SHAPES)) {
+      it(`counts ${name}, and only when the value moves`, async () => {
+        const run = async (up: string) => {
+          const node = await oneChild({
+            child: {
+              Parameters: { In: { Type: 'String' } },
+              Conditions: { C: { 'Fn::Equals': [{ Ref: 'In' }, 'v1'] } },
+              Resources: { Target: desired },
+            },
+            parameters: { In: val },
+            recordedParameters: { In: 'v1' },
+            childRecords: {
+              Target: record(
+                (recorded as { Type: string }).Type,
+                (recorded as { Properties: Bag }).Properties
+              ),
+            },
+            parent: { Up: ssm(up) },
+            parentRecords: { Up: ssmRecord },
+          });
+          return (await childOf(node, 'P~Kid').securityDiff!()).broadening;
+        };
+        expect(await run('v2')).toBe(true);
+        expect(await run('v1')).toBe(false);
+      });
+    }
+  });
+
+  it('warns about a gated output, and not on a first deploy', async () => {
+    const child = write('gated.json', {
+      Parameters: { In: { Type: 'String' } },
+      Conditions: { C: { 'Fn::Equals': [{ Ref: 'In' }, 'v1'] } },
+      Resources: { Note: ssm('n1') },
+      Outputs: { GatedOut: { Condition: 'C', Value: 'x' } },
+    } as unknown as CloudFormationTemplate);
+    const template = {
+      Resources: { Up: ssm('v2'), Kid: nestedRow('gated.json', { In: val }) },
+    } as never;
+    const states = {
+      P: stateOf('P', { Up: ssmRecord, Kid: nestedRecord({ In: 'v1' }) }),
+      'P~Kid': stateOf('P~Kid', {
+        Note: record('AWS::SSM::Parameter', { Type: 'String', Value: 'n1' }),
+      }),
+    };
+    warn.mockClear();
+    await walk(template, states, { Kid: child });
+    expect(warn.mock.calls.flat().join('\n')).toContain('GatedOut depend on a condition');
+    warn.mockClear();
+    await walk(template, {}, { Kid: child });
+    expect(warn.mock.calls.flat().join('\n')).not.toContain('depend on a condition');
+  });
+
+  describe('a credential beside a moved value', () => {
+    const SECRET = 'q7Zk2mVx9Lw4-Tn8Rb3Yc6Hd1';
+    const b64 = (text: string) => Buffer.from(text).toString('base64');
+    const joined = { 'Fn::Join': ['', [{ Ref: 'Q' }, '|', { Ref: 'P' }]] };
+    const SHAPES: Record<string, [unknown, string]> = {
+      'Base64 of a Join': [{ 'Fn::Base64': joined }, b64(`v1|${SECRET}`)],
+      'Base64 of a Sub': [{ 'Fn::Base64': { 'Fn::Sub': '${Q}|${P}' } }, b64(`v1|${SECRET}`)],
+      'Base64 of an If': [{ 'Fn::Base64': { 'Fn::If': ['C', { Ref: 'P' }, 'n'] } }, b64(SECRET)],
+      'a Join': [joined, `v1|${SECRET}`],
+      'a piece of a Split': [
+        {
+          'Fn::If': ['C', { 'Fn::Select': [0, { 'Fn::Split': ['-', { Ref: 'P' }] }] }, 'n'],
+        },
+        SECRET.split('-')[0]!,
+      ],
+    };
+    const client = (attributes: Bag) =>
+      record('AWS::Cognito::UserPoolClient', { UserPoolId: 'u' }, attributes);
+
+    for (const [name, [value, recorded]] of Object.entries(SHAPES)) {
+      it(`keeps ${name} masked on the recorded side`, async () => {
+        const node = await oneChild({
+          child: {
+            Parameters: { P: { Type: 'String' }, Q: { Type: 'String' } },
+            Conditions: { C: { 'Fn::Equals': [{ Ref: 'Q' }, 'v1'] } },
+            Resources: {
+              Host: { Type: 'AWS::EC2::Instance', Properties: { ImageId: 'ami-1', UserData: value } },
+            },
+          },
+          parameters: { P: { 'Fn::GetAtt': ['Client', 'ClientSecret'] }, Q: val },
+          recordedParameters: { P: SECRET, Q: 'v1' },
+          childRecords: {
+            Host: record('AWS::EC2::Instance', { ImageId: 'ami-1', UserData: recorded }),
+          },
+          parent: {
+            Up: ssm('v2'),
+            Client: { Type: 'AWS::Cognito::UserPoolClient', Properties: { UserPoolId: 'u' } },
+          },
+          parentRecords: { Up: ssmRecord, Client: client({ ClientSecret: SECRET }) },
+        });
+        const change = childOf(node, 'P~Kid').changes.get('Host')!;
+        expect(change.changeType).toBe('UPDATE');
+        const shown = JSON.stringify(change.propertyChanges);
+        expect(shown.includes(SECRET)).toBe(false);
+        expect(shown.includes(b64(SECRET))).toBe(false);
+        expect(shown.includes(recorded)).toBe(false);
+      });
+    }
+
+    it('keeps the Base64 of a passed credential masked when only the text beside it changes', async () => {
+      const node = await oneChild({
+        child: {
+          Parameters: { P: { Type: 'String' } },
+          Resources: {
+            Host: {
+              Type: 'AWS::EC2::Instance',
+              Properties: {
+                ImageId: 'ami-1',
+                UserData: { 'Fn::Base64': { 'Fn::Join': ['', ['new', { Ref: 'P' }]] } },
+              },
+            },
+          },
+        },
+        parameters: { P: { 'Fn::GetAtt': ['Client', 'ClientSecret'] } },
+        recordedParameters: { P: SECRET },
+        childRecords: {
+          Host: record('AWS::EC2::Instance', { ImageId: 'ami-1', UserData: b64('old') }),
+        },
+        parent: {
+          Client: { Type: 'AWS::Cognito::UserPoolClient', Properties: { UserPoolId: 'u' } },
+        },
+        parentRecords: { Client: client({ ClientSecret: SECRET }) },
+      });
+      const change = childOf(node, 'P~Kid').changes.get('Host')!;
+      expect(change.changeType).toBe('UPDATE');
+      expect(JSON.stringify(change.propertyChanges).includes(b64(SECRET))).toBe(false);
+    });
+
+    for (const [name, value, recorded] of [
+      ['Base64', { 'Fn::Base64': { 'Fn::ImportValue': 'x' } }, b64(SECRET)],
+      ['a Join', { 'Fn::Join': ['', ['p|', { 'Fn::ImportValue': 'x' }]] }, `p|${SECRET}`],
+      ['the value itself', { 'Fn::ImportValue': 'x' }, SECRET],
+    ] as const) {
+      it(`keeps ${name} of an export another stack moves masked`, async () => {
+        const preview = new CrossStackPreview();
+        preview.record(REGION, 'Prod', {
+          exports: new Map([['x', { kind: 'unknown', producerStack: 'Prod' }]]),
+          outputs: new Map(),
+        });
+        const producer = {
+          ...stateOf('Prod', { Client: client({ ClientSecret: SECRET }) }, { O: SECRET, x: SECRET }),
+          exportNames: ['x'],
+        } as StackState;
+        const node = await walk(
+          {
+            Resources: {
+              Host: { Type: 'AWS::EC2::Instance', Properties: { ImageId: 'ami-1', UserData: value } },
+            },
+          } as never,
+          {
+            Prod: producer,
+            P: stateOf('P', {
+              Host: record('AWS::EC2::Instance', { ImageId: 'ami-1', UserData: recorded }),
+            }),
+          },
+          {},
+          preview
+        );
+        const shown = JSON.stringify(node.changes.get('Host')!.propertyChanges);
+        expect(node.changes.get('Host')!.changeType).toBe('UPDATE');
+        expect(shown.includes(SECRET) || shown.includes(b64(SECRET))).toBe(false);
+      });
+    }
   });
 });

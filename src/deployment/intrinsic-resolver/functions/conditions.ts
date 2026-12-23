@@ -3,6 +3,7 @@ import { displayMasked, logOperand, logRender, maskValueLeaves } from '../maskin
 import { resolveDynamicReferencesWithLogTwin } from '../dynamic-refs.js';
 import { recordLeafResolution } from '../masking.js';
 import { markNonRetryable } from '../../retryable-errors.js';
+import { IntrinsicResolutionRefusalError } from '../../../utils/error-handler.js';
 import { type ResolverContext } from '../support.js';
 import { recordTakenIfBranchIn } from '../parameter-secrets.js';
 import { recordIntrinsicLeafResolutionAs } from '../../secret-redaction.js';
@@ -36,7 +37,7 @@ export async function resolveIf(
 
   if (context.movedInputs?.conditions.has(conditionName)) {
     throw markNonRetryable(
-      new Error(
+      new IntrinsicResolutionRefusalError(
         `Condition ${displayMasked(resolver, conditionName, context)} reads a parameter whose value is known only after the parent stack deploys`
       )
     );

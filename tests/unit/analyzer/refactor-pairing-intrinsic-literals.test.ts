@@ -126,6 +126,13 @@ describe('looselyEqual over Fn::Join / Fn::Sub literal text (#7389)', () => {
     expect(refused).toBeGreaterThan(100);
   });
 
+  it('compares both branches of an Fn::If inside Fn::Base64', () => {
+    const value = { 'Fn::Base64': { 'Fn::If': ['C', 'new-a', { 'Fn::Sub': 'new-${X}' }] } };
+    expect(looselyEqual(value, base64('new-a'))).toBe(true);
+    expect(looselyEqual(value, base64('new-zz'))).toBe(true);
+    expect(looselyEqual(value, base64('old'))).toBe(false);
+  });
+
   it('keeps matching what cannot be compared: a masked, unreadable or referenced value', () => {
     expect(looselyEqual({ 'Fn::Base64': 'a' }, '***')).toBe(true);
     expect(looselyEqual({ 'Fn::Base64': 'pw=x' }, base64('pw=***'))).toBe(true);
@@ -134,5 +141,6 @@ describe('looselyEqual over Fn::Join / Fn::Sub literal text (#7389)', () => {
     expect(looselyEqual({ 'Fn::Base64': other }, base64('anything'))).toBe(true);
     expect(looselyEqual({ 'Fn::Base64': 'x{{resolve:ssm:p}}' }, base64('xsecret'))).toBe(true);
     expect(looselyEqual({ 'Fn::If': ['C', other, 'b'] }, 'anything')).toBe(true);
+    expect(looselyEqual({ 'Fn::If': ['C', '{{resolve:ssm:p}}', 'b'] }, 'anything')).toBe(true);
   });
 });

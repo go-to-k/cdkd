@@ -327,11 +327,26 @@ function matchesPattern(pattern: TextPattern, text: string): boolean {
   return true;
 }
 
+function textMatches(desired: unknown, text: string): boolean {
+  const fnIf = isIntrinsic(desired) && (desired as Record<string, unknown>)['Fn::If'];
+  if (Array.isArray(fnIf) && fnIf.length === 3) {
+    return textMatches(fnIf[1], text) || textMatches(fnIf[2], text);
+  }
+  const pattern = stringPattern(desired);
+  return pattern === undefined || matchesPattern(pattern, text);
+}
+
 export function looselyEqual(desired: unknown, recorded: unknown): boolean {
   if (isIntrinsic(desired)) {
     const [fn, args] = Object.entries(desired as Record<string, unknown>)[0]!;
     if (fn === 'Fn::If' && Array.isArray(args) && args.length === 3) {
-      return looselyEqual(args[1], recorded) || looselyEqual(args[2], recorded);
+      return args
+        .slice(1)
+        .some(
+          (arm: unknown) =>
+            looselyEqual(arm, recorded) ||
+            (typeof arm === 'string' && typeof recorded === 'string' && textMatches(arm, recorded))
+        );
     }
     if (typeof recorded !== 'string' || recorded.includes(SECRET_MASK)) return true;
     if (fn === 'Fn::Base64') {
@@ -339,11 +354,9 @@ export function looselyEqual(desired: unknown, recorded: unknown): boolean {
       // Not readable text: nothing to compare the argument with.
       if (Buffer.from(text, 'utf8').toString('base64') !== recorded) return true;
       if (text.includes(SECRET_MASK)) return true;
-      const inner = stringPattern(args);
-      return inner === undefined || matchesPattern(inner, text);
+      return textMatches(args, text);
     }
-    const pattern = stringPattern(desired);
-    return pattern === undefined || matchesPattern(pattern, recorded);
+    return textMatches(desired, recorded);
   }
   if (Array.isArray(desired)) {
     return (

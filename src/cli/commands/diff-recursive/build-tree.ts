@@ -55,6 +55,7 @@ import type { ReferenceProvenance } from '../../../types/state.js';
 import { inheritedProvenanceForChildDiff } from '../../../deployment/read-provenance-sources.js';
 import type {
   DiffTreeNode,
+  ParentRowInputs,
   CcRouteUnavailableReason,
   StackDiffResult,
   SecretTokensByParameter,
@@ -87,6 +88,7 @@ import {
 import { TemplateParser } from '../../../analyzer/template-parser.js';
 import {
   noEchoFedChildParameters,
+  changedChildParameters,
   movedChildParameters,
   resolveChildStackParameters,
   recordedTemplateResources,
@@ -118,6 +120,7 @@ export async function buildDiffTree(args: {
   parentMovedParameters?: ReadonlySet<string>;
   /** Receives the names of the outputs this stack's deploy moves, once its subtree is walked. */
   onMovedOutputs?: (names: ReadonlySet<string>) => void;
+  parentRow?: ParentRowInputs;
   mayWriteSsm?: MayWriteSsm;
   canonicalizeProperties?: CanonicalizePropertiesFn;
   ccRouteUnavailableReason?: CcRouteUnavailableReason;
@@ -177,6 +180,7 @@ export async function buildDiffTree(args: {
     parentUnresolvedParameters,
     parentMovedParameters,
     onMovedOutputs,
+    parentRow,
     mayWriteSsm,
     canonicalizeProperties,
     ccRouteUnavailableReason,
@@ -553,6 +557,12 @@ export async function buildDiffTree(args: {
         parentUnresolvedParameters: childUnresolvedParameters,
         ...(childMovedParameters.size > 0 && { parentMovedParameters: childMovedParameters }),
         onMovedOutputs: (names) => movedNestedOutputs.set(logicalId, names),
+        parentRow: {
+          changedParameters: changedChildParameters(changes.get(logicalId)),
+          recordedAttributes: Object.hasOwn(stateAfterAdoption.resources, logicalId)
+            ? stateAfterAdoption.resources[logicalId]?.attributes
+            : undefined,
+        },
         mayWriteSsm: (path) => mayWriteSsm?.(path) === true || rowsBesideMayWriteSsm(path),
         ...(canonicalizeProperties && { canonicalizeProperties }),
         ...(ccRouteUnavailableReason && { ccRouteUnavailableReason }),
@@ -603,7 +613,9 @@ export async function buildDiffTree(args: {
     );
   }
   for (const logicalId of templateChildIds) node.children.push(childNodes.get(logicalId)!);
-  onMovedOutputs?.(stackDiff.movedOutputs(movedNestedOutputs));
+  onMovedOutputs?.(
+    stackDiff.movedOutputs(movedNestedOutputs, parentRow ?? { changedParameters: new Set() })
+  );
 
   // This raw-row walk catches cycles through condition-false rows; keep it after the loop so the
   // per-row check reports first.

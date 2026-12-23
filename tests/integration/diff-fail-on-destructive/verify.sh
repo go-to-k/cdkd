@@ -73,7 +73,12 @@ cleanup() {
     done
   fi
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  node "${LOCAL_DIST}" state destroy "${NESTED}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  if [ "${NESTED_STARTED:-0}" = 1 ] &&
+    ! node "${LOCAL_DIST}" state destroy "${NESTED}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >"${LOG}" 2>&1; then
+    echo "WARN: cleanup could not destroy ${NESTED}; its IAM role and SSM parameters may remain" >&2
+    tail -20 "${LOG}" >&2
+  fi
+  rm -f "${LOG}"
   for p in "${P_INPLACE}" "${P_RENAMED_A}" "${P_RENAMED_B}" "${P_KEPT}"; do
     aws ssm delete-parameter --name "${p}" --region "${REGION}" >/dev/null 2>&1 || true
   done
@@ -286,6 +291,7 @@ echo "==> Phase 5: a nested stack fed by values the parent's deploy changes"
 nested_reader_log() { # the block of the nested stack that reads the values
   sed -n '/Nested stack: .*Reader/,$p' "${LOG}"
 }
+NESTED_STARTED=1
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${NESTED}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 CDKD_TEST_UPDATE= run_cdkd diff "${NESTED}" --recursive --fail
@@ -328,8 +334,12 @@ for suffix in a b; do
   assert_gone "nested queue ${suffix} still exists after destroy" \
     aws sqs get-queue-url --queue-name "${NESTED_PREFIX}-${suffix}" --region "${REGION}"
 done
-assert_gone "nested example state still exists after destroy" \
-  aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${NESTED}/${REGION}/state.json"
+LEFT_STATE="$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "cdkd/${NESTED}" \
+  --query "Contents[?ends_with(Key, '/state.json')].Key" --output text)"
+if [ -n "${LEFT_STATE}" ] && [ "${LEFT_STATE}" != "None" ]; then
+  echo "FAIL: nested example state still exists after destroy: ${LEFT_STATE}" >&2
+  exit 1
+fi
 CDKD_TEST_UPDATE=queues-remove node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 for suffix in updated original; do

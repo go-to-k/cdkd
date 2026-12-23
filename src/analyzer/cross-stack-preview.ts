@@ -134,6 +134,7 @@ export interface ProducerPreviewInput {
   /** Values the parent stack's own deploy moves before this nested stack runs. */
   movedInputs?: MovedInputs;
   nestedOutputs?: MovedNestedOutputs;
+  settledConditions?: Readonly<Record<string, boolean>>;
 }
 
 export interface MovedInputs {
@@ -149,11 +150,13 @@ export interface MovedValueInput {
   template: CloudFormationTemplate;
   state?: StackState;
   conditions?: Readonly<Record<string, boolean>>;
+  /** Only verdicts the deploy cannot change: an `Fn::If` on any other keeps both branches. */
+  settledConditions?: Readonly<Record<string, boolean>>;
   movedInputs?: MovedInputs;
   nestedOutputs?: MovedNestedOutputs;
 }
 
-function namesCondition(value: unknown, names: ReadonlySet<string>): boolean {
+export function namesCondition(value: unknown, names: ReadonlySet<string>): boolean {
   if (value === null || typeof value !== 'object') return false;
   if (Array.isArray(value)) return value.some((item) => namesCondition(item, names));
   const fnIf = (value as Record<string, unknown>)['Fn::If'];
@@ -171,7 +174,10 @@ export function movedValueReader(input: MovedValueInput): (value: unknown) => bo
   for (const change of input.changes.values()) {
     if (change.changeType === 'CREATE') renewed.add(change.logicalId);
     if (change.changeType !== 'UPDATE') continue;
-    if ((change.propertyChanges ?? []).some((p) => p.requiresReplacement)) {
+    if (
+      change.providerReplacement !== undefined ||
+      (change.propertyChanges ?? []).some((p) => p.requiresReplacement)
+    ) {
       renewed.add(change.logicalId);
     } else if (change.resourceType === 'AWS::CloudFormation::Stack') {
       if (input.nestedOutputs?.has(change.logicalId)) previewedStacks.add(change.logicalId);
@@ -188,9 +194,9 @@ export function movedValueReader(input: MovedValueInput): (value: unknown) => bo
       : siblingMovedValueReader(input.changes, input.template, input.state);
   const movedConditions = input.movedInputs?.conditions ?? new Set<string>();
   const settled =
-    input.conditions &&
+    input.settledConditions &&
     Object.fromEntries(
-      Object.entries(input.conditions).filter(([name]) => !movedConditions.has(name))
+      Object.entries(input.settledConditions).filter(([name]) => !movedConditions.has(name))
     );
   const readsMovedNestedOutput = (value: unknown): boolean => {
     if (previewedStacks.size === 0) return false;

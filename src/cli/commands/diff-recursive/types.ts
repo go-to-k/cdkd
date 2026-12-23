@@ -58,6 +58,12 @@ export type CcRouteUnavailableReason = (resourceType: string) => string | undefi
 
 export type UnreadableContainer = 'resources' | 'orphans';
 
+/** What the parent's record and plan say about the row of the nested stack being diffed. */
+export interface ParentRowInputs {
+  changedParameters: ReadonlySet<string>;
+  recordedAttributes?: Readonly<Record<string, unknown>> | undefined;
+}
+
 export interface StackDiffResult {
   changes: Map<string, ResourceChange>;
   constructPath: (logicalId: string) => string | undefined;
@@ -73,7 +79,10 @@ export interface StackDiffResult {
   };
   childStackTags?: ReadonlyMap<string, Record<string, string> | undefined>;
   readsMoved: (nestedOutputs: MovedNestedOutputs) => (value: unknown) => boolean;
-  movedOutputs: (nestedOutputs: MovedNestedOutputs) => ReadonlySet<string>;
+  movedOutputs: (
+    nestedOutputs: MovedNestedOutputs,
+    parentRow: ParentRowInputs
+  ) => ReadonlySet<string>;
   /** Reads UNMASKED changes; nothing unmasked may leave except through this node's printing mask. */
   securityDiff: (allowance?: ChangeAllowance) => Promise<SecurityDiff>;
   outputChanges: OutputChange[];

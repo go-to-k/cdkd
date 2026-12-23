@@ -68,10 +68,17 @@ A `Condition` of a nested stack can compare a parameter whose value the same
 deploy changes. The diff then does not know which way the condition will go:
 
 - A property that uses the condition in an `Fn::If` is listed as a change, with
-  its new value `(known after deploy)`.
+  the `Fn::If` itself as its new value. In a property that grants access, such
+  as a security group's rules or a policy document, `--fail-on=broadening`
+  counts it, because the diff cannot tell which branch the deploy takes.
 - A resource or an output with that `Condition` is compared as if the condition
   kept its current result. The diff prints a warning that names them, because
-  the deploy may create or delete them.
+  the deploy may create or delete them. A nested stack not deployed yet gets no
+  warning.
+
+The diff still compares the `Tags` of an `AWS::CloudFormation::Stack` resource
+with the values recorded for the parent, so a tag the same deploy changes is
+listed on that resource, not on the nested stack's own resources.
 
 ## Cyclic nested templates are refused
 

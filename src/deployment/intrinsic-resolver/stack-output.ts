@@ -30,6 +30,7 @@ import {
   quotedRender,
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
+import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import {
   type CdkCrossAccountRefVerdict,
@@ -200,7 +201,7 @@ export async function resolveGetStackOutput(
   if (previewed) {
     if (previewed.kind === 'unknown') {
       throw markNonRetryable(
-        new Error(
+        new IntrinsicResolutionRefusalError(
           `Fn::GetStackOutput: StackName=${loggedStackName}, OutputName=${loggedOutputName}: ` +
             `the stack, diffed in this run, publishes a new value only when it deploys`
         )

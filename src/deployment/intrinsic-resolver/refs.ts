@@ -118,7 +118,7 @@ export async function resolveRef(
 ): Promise<unknown> {
   if (context.movedInputs?.parameters.has(logicalId)) {
     throw markNonRetryable(
-      new Error(
+      new IntrinsicResolutionRefusalError(
         `Cannot resolve Ref ${displayMasked(resolver, logicalId, context)}: the parent stack's deploy moves this parameter's value`
       )
     );
