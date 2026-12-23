@@ -119,6 +119,35 @@ const CASES: Case[] = [
   ),
 ];
 
+/** The read an SDK provider identifies the resource with; Cloud Control uses GetResource. */
+const IDENTITY_READ: Record<string, string> = {
+  'AWS::AutoScaling::AutoScalingGroup': 'DescribeAutoScalingGroups',
+  'AWS::CodeCommit::Repository': 'GetRepository',
+  'AWS::DocDB::DBCluster': 'DescribeDBClusters',
+  'AWS::DynamoDB::GlobalTable': 'DescribeTable',
+  'AWS::DynamoDB::Table': 'DescribeTable',
+  'AWS::ECR::Repository': 'DescribeRepositories',
+  'AWS::GameLift::GameServerGroup': 'DescribeGameServerGroup',
+  'AWS::IAM::Group': 'GetGroup',
+  'AWS::IAM::InstanceProfile': 'GetInstanceProfile',
+  'AWS::IAM::ManagedPolicy': 'GetPolicy',
+  'AWS::IAM::Role': 'GetRole',
+  'AWS::IAM::User': 'GetUser',
+  'AWS::Lambda::MicrovmImage': 'GetMicrovmImage',
+  'AWS::Lambda::WebFunctionEndpoint': 'GetWebFunctionEndpoint',
+  'AWS::Logs::LogGroup': 'DescribeLogGroups',
+  'AWS::Neptune::DBCluster': 'DescribeDBClusters',
+  'AWS::Pipes::Pipe': 'DescribePipe',
+  'AWS::RDS::DBCluster': 'DescribeDBClusters',
+  'AWS::RDS::DBInstance': 'DescribeDBInstances',
+  'AWS::RDS::DBProxy': 'DescribeDBProxies',
+  'AWS::RDS::DBProxyEndpoint': 'DescribeDBProxyEndpoints',
+  'AWS::S3Tables::Table': 'GetTable',
+  'AWS::S3Vectors::VectorBucket': 'GetVectorBucket',
+  'AWS::Scheduler::Schedule': 'GetSchedule',
+  'AWS::StepFunctions::StateMachine': 'DescribeStateMachine',
+};
+
 const sent: string[] = [];
 
 beforeEach(() => {
@@ -171,7 +200,8 @@ describe.each(CASES)('$type through $route', (c) => {
     const outcome = await destroy(c, removeProtection);
     expect(outcome).toBeInstanceOf(Error);
     expect((outcome as Error).message).toMatch(/Allow [a-z0-9-]+:[A-Z]\w+|AccessDeniedException/);
-    expect(sent[0]).toMatch(/^(Get|Describe)/);
+    const own = `${IDENTITY_READ[c.type]}Command`;
+    expect(c.route === 'Cloud Control' ? ['GetResourceCommand', own] : [own]).toContain(sent[0]);
     expect([...new Set(sent)]).toEqual([sent[0]]);
   });
 });

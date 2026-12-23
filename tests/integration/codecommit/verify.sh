@@ -298,7 +298,7 @@ echo "${DENIED_OUT//${ACCOUNT_ID}/<account>}" | tail -20
 grep -qF "Allow codecommit:GetRepository" <<<"${DENIED_OUT}" || { echo "FAIL: the refusal does not name codecommit:GetRepository" >&2; exit 1; }
 [ "$(repo_field "${REPO_RENAMED}" repositoryId)" = "${FOREIGN_ID}" ] || { echo "FAIL: destroy without codecommit:GetRepository deleted the foreign repository" >&2; exit 1; }
 KEPT_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)" || { echo "FAIL: the denied destroy dropped the state holding the record" >&2; exit 1; }
-grep -qF "${REPO_ID2}" <<<"${KEPT_STATE}" || { echo "FAIL: the denied destroy dropped the repository's record" >&2; exit 1; }
+node -e 'const r=JSON.parse(process.argv[1]).resources??{};process.exit(Object.values(r).some((x)=>x.resourceType==="AWS::CodeCommit::Repository"&&x.attributes?.RepositoryId===process.argv[2])?0:1)' "${KEPT_STATE}" "${REPO_ID2}" || { echo "FAIL: the denied destroy dropped the repository's record" >&2; exit 1; }
 unset DENY_AK DENY_SK DENY_ST
 aws iam delete-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}"
 aws iam delete-role --role-name "${DENY_ROLE}"

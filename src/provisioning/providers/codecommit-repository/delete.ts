@@ -127,6 +127,10 @@ export async function confirmDeleteTarget(
   try {
     holder = await this.getRepositoryMetadata(physicalId);
   } catch (error) {
+    const failure = describeAwsFailure(error);
+    this.logger.debug(
+      safeMsg`GetRepository failed while confirming CodeCommit Repository ${logicalId}: ${mask(failure.detail)}`
+    );
     if (!(error instanceof Error && BROKEN_KEY_ERRORS.has(error.name))) {
       throw (
         deniedIdentityReadRefusal(error, {
@@ -139,10 +143,6 @@ export async function confirmDeleteTarget(
         }) ?? error
       );
     }
-    const failure = describeAwsFailure(error);
-    this.logger.debug(
-      safeMsg`GetRepository failed while confirming CodeCommit Repository ${logicalId}: ${mask(failure.detail)}`
-    );
     return this.proceedUnconfirmed(
       logicalId,
       `the repository could not be read to compare its id with the recorded one: ${mask(failure.summary)}`
