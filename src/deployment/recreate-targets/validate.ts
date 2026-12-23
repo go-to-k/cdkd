@@ -5,7 +5,10 @@ import {
   MULTI_REGION_RECREATE_BLOCKED_TYPES,
   type StatefulReason,
 } from '../../provisioning/stateful-types.js';
-import { findActionableSdkUnwired } from '../../provisioning/property-coverage.js';
+import {
+  ccRefusesValueReason,
+  findActionableSdkUnwired,
+} from '../../provisioning/property-coverage.js';
 import { recordedProtectionEvidence } from '../../provisioning/recorded-protection.js';
 import {
   closedCloudControlRouteReason,
@@ -161,7 +164,8 @@ export function validateRecreateTargets(input: {
     if (direction === 'to-cc-api') {
       const noCcRoute = nestedStackRow
         ? undefined
-        : ccRouteUnavailableReason(templateResource.Type);
+        : (ccRouteUnavailableReason(templateResource.Type) ??
+          ccRefusesValueReason(templateResource.Type, templateResource.Properties));
       if (noCcRoute !== undefined) {
         blockedNoCcRoute.push({
           ...target,

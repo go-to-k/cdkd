@@ -34,6 +34,8 @@ export const IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS: readonly string[] = [
   'does not have required permissions',
   'Trusted Entity',
   'Invalid principal in policy',
+  // Lake Formation, for about 9 s after an IAM role is created.
+  'Invalid principal, arn',
   'Verify in IAM that the role has adequate trust relationships',
   'The user with name',
   'Policy Error: PrincipalNotFound',

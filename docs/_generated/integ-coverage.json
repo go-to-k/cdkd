@@ -104,6 +104,7 @@
     "AWS::Kinesis::Stream",
     "AWS::Kinesis::StreamConsumer",
     "AWS::KinesisFirehose::DeliveryStream",
+    "AWS::LakeFormation::DataLakeSettings",
     "AWS::Lambda::EventInvokeConfig",
     "AWS::Lambda::EventSourceMapping",
     "AWS::Lambda::Function",
@@ -15659,7 +15660,8 @@
     }
   ],
   "orphans": [
-    "AWS::CloudFormation::WaitCondition"
+    "AWS::CloudFormation::WaitCondition",
+    "AWS::LakeFormation::DataLakeSettings"
   ],
   "allowListed": [
     {

@@ -1184,6 +1184,18 @@ export const NESTED_REQUIRED: ReadonlyMap<string, ReadonlyMap<string, readonly s
   ],
   ['AWS::KMS::Key', new Map<string, readonly string[]>([['Tags', ['Key', 'Value']]])],
   [
+    'AWS::LakeFormation::DataLakeSettings',
+    new Map<string, readonly string[]>([
+      ['Admins', ['DataLakePrincipalIdentifier']],
+      ['CreateDatabaseDefaultPermissions', ['Permissions', 'Principal']],
+      ['CreateDatabaseDefaultPermissions.Principal', ['DataLakePrincipalIdentifier']],
+      ['CreateTableDefaultPermissions', ['Permissions', 'Principal']],
+      ['CreateTableDefaultPermissions.Principal', ['DataLakePrincipalIdentifier']],
+      ['ExternalDataFilteringAllowList', ['DataLakePrincipalIdentifier']],
+      ['ReadOnlyAdmins', ['DataLakePrincipalIdentifier']],
+    ]),
+  ],
+  [
     'AWS::Lambda::EventInvokeConfig',
     new Map<string, readonly string[]>([
       ['DestinationConfig.OnFailure', ['Destination']],

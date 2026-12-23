@@ -322,6 +322,11 @@ export const SDK_PHYSICAL_ID_CLASSES: ReadonlyArray<readonly [string, IdClass, s
   ],
   ['AWS::SQS::Queue', 'name', 'queue URL with account, region and name; unique'],
   [
+    'AWS::LakeFormation::DataLakeSettings',
+    'minted',
+    'account id and a UUID cdkd makes, or `main` for the resource that declares a boolean',
+  ],
+  [
     'AWS::SQS::QueuePolicy',
     'no-create-only',
     'first queue URL; snapshot lists no create-only properties',
