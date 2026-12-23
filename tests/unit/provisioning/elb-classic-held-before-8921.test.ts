@@ -30,6 +30,7 @@ import {
   unsettledItemsOf,
 } from '../../../src/state/unsettled-properties.js';
 import { recordUnsettledMarks } from '../../../src/deployment/deploy-engine/execute/helpers.js';
+import { unsettledMarkSinks } from '../../../src/deployment/deploy-engine/update-in-place/unsettled-marks.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -183,15 +184,15 @@ describe('the record keeps the mark only under an unsettled Policies', () => {
   });
 
   it('a failure after an earlier one only narrows its marks', () => {
+    // The sink narrows, so the record and this deploy's rollback read the same marks.
     const mark = (record: ResourceState, names: string[]) => {
-      const engine = {
-        noEchoRun: { noEchoMacSent: new Map() },
-        unsettledMarks: new Map([['Lb', new Set(['Policies'])]]),
-        unsettledItemMarks: new Map([['Lb', new Map([[CLASSIC_ELB_HELD_BEFORE_PATH, new Set(names)]])]]),
-      };
-      const resources: Record<string, ResourceState> = { Lb: record };
-      recordUnsettledMarks(engine as never, resources);
-      return unsettledItemsOf(resources['Lb']).get(CLASSIC_ELB_HELD_BEFORE_PATH);
+      const engine = { unsettledItemMarks: new Map(), unsettledMarks: new Map() };
+      unsettledMarkSinks(engine as never, 'Lb', {}, record).markAttempted(
+        CLASSIC_ELB_HELD_BEFORE_PATH,
+        names
+      );
+      const marked = engine.unsettledItemMarks.get('Lb')?.get(CLASSIC_ELB_HELD_BEFORE_PATH);
+      return marked?.size === 0 ? undefined : marked;
     };
     // From a settled record, the read is the evidence.
     expect(mark(base, ['oob-pp', 'st9'])).toEqual(new Set(['oob-pp', 'st9']));
