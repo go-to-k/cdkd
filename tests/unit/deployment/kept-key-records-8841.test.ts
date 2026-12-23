@@ -71,15 +71,23 @@ describe("a later keep of the same logical id never erases an earlier kept key's
       'q2',
     ]);
     const b = backend(null);
-    const keep = displacedKeyRecorder(b, 'S', 'us-east-1', logger());
-    await keep(previous, newly);
-    expect(b.entries).toEqual([{ logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' }]);
-    // Each save of the rollback asks again; a key already written is not written twice.
-    await keep(previous, newly);
-    expect(b.saves).toBe(1);
+    const inScope = <T>(fn: () => Promise<T>): Promise<T> =>
+      withStackAccessKeys(false, fn, undefined, keptAccessKeyWriter(b, 'S', 'us-east-1'));
+    const keep = displacedKeyRecorder('S', logger());
+    await inScope(async () => {
+      await keep(previous, newly);
+      expect(b.entries).toEqual([{ logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' }]);
+      // Each save of the rollback asks again; a key already written is not written twice.
+      await keep(previous, newly);
+      expect(b.saves).toBe(1);
+      // Through the choke point: the operation's later deletes see it at once.
+      expect(stackRecordsAccessKey('AKIAK1EXAMPLE')).toBe(true);
+    });
     // Nothing displaced, nothing written: no extra S3 call on an ordinary rollback.
     const quiet = backend();
-    await displacedKeyRecorder(quiet, 'S', 'us-east-1', logger())({ orphans: [orphan('Key', 'AKIAK1EXAMPLE')] }, [orphan('Key', 'AKIAK1EXAMPLE')]);
+    await withStackAccessKeys(false, () =>
+      displacedKeyRecorder('S', logger())({ orphans: [orphan('Key', 'AKIAK1EXAMPLE')] }, [orphan('Key', 'AKIAK1EXAMPLE')]),
+      undefined, keptAccessKeyWriter(quiet, 'S', 'us-east-1'));
     expect(quiet.saves).toBe(0);
   });
 
@@ -92,13 +100,15 @@ describe("a later keep of the same logical id never erases an earlier kept key's
       return save(...args);
     };
     const lines = logger();
-    const keep = displacedKeyRecorder(b, 'S', 'us-east-1', lines);
+    const keep = displacedKeyRecorder('S', lines);
     const previous = { orphans: [orphan('Key', 'AKIAK1EXAMPLE')] };
-    // A failed write answers false: the caller does not save the state that drops the row.
-    expect(await keep(previous, [orphan('Key', 'AKIAK2EXAMPLE')])).toBe(false);
-    expect(lines.join('\n')).toMatch(/AKIAK1EXAMPLE.*state is not saved/s);
-    fail = false;
-    expect(await keep(previous, [orphan('Key', 'AKIAK2EXAMPLE')])).toBe(true);
+    await withStackAccessKeys(false, async () => {
+      // A failed write answers false: the caller does not save the state that drops the row.
+      expect(await keep(previous, [orphan('Key', 'AKIAK2EXAMPLE')])).toBe(false);
+      expect(lines.join('\n')).toMatch(/AKIAK1EXAMPLE.*state is not saved/s);
+      fail = false;
+      expect(await keep(previous, [orphan('Key', 'AKIAK2EXAMPLE')])).toBe(true);
+    }, undefined, keptAccessKeyWriter(b, 'S', 'us-east-1'));
     expect(b.entries!.map((e) => e.physicalId)).toEqual(['AKIAK1EXAMPLE']);
   });
 
@@ -107,8 +117,36 @@ describe("a later keep of the same logical id never erases an earlier kept key's
     b.saveRetainedResources = async () => {
       throw new RetainedTimeUnconfirmedError(new Error('SlowDown'));
     };
-    const keep = displacedKeyRecorder(b, 'S', 'us-east-1', logger());
-    expect(await keep({ orphans: [orphan('Key', 'AKIAK1EXAMPLE')] }, [orphan('Key', 'AKIAK2EXAMPLE')])).toBe(true);
+    const keep = displacedKeyRecorder('S', logger());
+    await withStackAccessKeys(false, async () => {
+      expect(await keep({ orphans: [orphan('Key', 'AKIAK1EXAMPLE')] }, [orphan('Key', 'AKIAK2EXAMPLE')])).toBe(true);
+    }, undefined, keptAccessKeyWriter(b, 'S', 'us-east-1'));
+  });
+
+  // Codex M95: with no writer bound nothing durable is written, so the save that drops the row
+  // is refused rather than let through.
+  it('with no writer in scope it refuses the save', async () => {
+    const lines = logger();
+    const keep = displacedKeyRecorder('S', lines);
+    const previous = { orphans: [orphan('Key', 'AKIAK1EXAMPLE')] };
+    expect(await keep(previous, [orphan('Key', 'AKIAK2EXAMPLE')])).toBe(false);
+    expect(await withStackAccessKeys(false, () => keep(previous, [orphan('Key', 'AKIAK2EXAMPLE')]))).toBe(false);
+    expect(lines.join('\n')).toMatch(/state is not saved/);
+  });
+
+  // Codex M94: appending a kept key keeps every other entry, a same-logical-id one of another
+  // type included.
+  it('the key writer appends and keeps every other entry', async () => {
+    const b = backend([{ logicalId: 'Q', resourceType: 'AWS::SQS::Queue', physicalId: 'q-url' }]);
+    const write = keptAccessKeyWriter(b, 'S', 'us-east-1');
+    await write({ logicalId: 'Q', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' });
+    expect(b.entries).toEqual([
+      { logicalId: 'Q', resourceType: 'AWS::SQS::Queue', physicalId: 'q-url' },
+      { logicalId: 'Q', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' },
+    ]);
+    // A key already listed is not written again.
+    await write({ logicalId: 'Q', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' });
+    expect(b.saves).toBe(1);
   });
 
   it('a later orphan of another type under the same id string still displaces the kept key', () => {

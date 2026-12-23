@@ -753,8 +753,8 @@ export class S3StateBackend {
     return dropRollbackJournalSegments.call(this, stackName, region, drop);
   }
 
-  deleteRollbackJournal(stackName: string, region: string): Promise<boolean> {
-    return deleteRollbackJournal.call(this, stackName, region);
+  deleteRollbackJournal(stackName: string, region: string, keysKept?: boolean): Promise<boolean> {
+    return deleteRollbackJournal.call(this, stackName, region, keysKept);
   }
 
   /** @internal Body in `./s3-state-backend/`; formerly `private` (go-to-k/cdkd#5835). */

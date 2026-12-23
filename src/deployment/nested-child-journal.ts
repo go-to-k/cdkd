@@ -607,12 +607,7 @@ async function revertNestedChildScoped(args: {
       logicalId,
       logger,
     });
-    const keepDisplacedKeys = displacedKeyRecorder(
-      ctx.stateBackend,
-      childStackName,
-      region,
-      logger
-    );
+    const keepDisplacedKeys = displacedKeyRecorder(childStackName, logger);
     let displacedUnsaved = false;
     const save = async (): Promise<void> => {
       displacedUnsaved = !(await keepDisplacedKeys(base, mintedOrphans));

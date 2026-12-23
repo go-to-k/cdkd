@@ -204,7 +204,8 @@ things are outside its reach:
   stack's deploy that removes the nested stack holding the key: the child's
   state is kept and the deploy exits 2. The kept key is not listed by
   `cdkd diff` as a pending delete, and a deploy that keeps nothing makes no
-  extra AWS call. Only `cdkd destroy` or `cdkd state destroy` of the stack
+  extra AWS call; deleting an IAM user that still has access keys reads the
+  state bucket first (see below). Only `cdkd destroy` or `cdkd state destroy` of the stack
   holding the key (its nested stacks included) deletes it, as CloudFormation
   deletes every resource of a deleted stack. It deletes the key under the user
   that holds it now, a renamed owner included; when it cannot find that user
@@ -218,10 +219,10 @@ things are outside its reach:
   CloudFormation's handler deletes an `AWS::IAM::User`'s remaining access
   keys with it; cdkd does the same except for keys a cdkd state records, which
   refuse the delete. cdkd lists the user's keys in full first and, only when it
-  finds one, reads every state and `retained.json` in the bucket, under any
-  state prefix. A key any stack records as a resource, as a replaced copy,
-  kept for readers, or left in AWS under a `Retain` policy (by a rollback or
-  a destroy) makes cdkd keep the user: it warns with each such key's
+  finds one, reads every state, `retained.json` and rollback journal in the
+  bucket, under any state prefix. A key any stack records as a resource, as a
+  replaced copy, kept for readers, or left in AWS under a `Retain` policy (by
+  a rollback, a destroy, or a journaled failed create) makes cdkd keep the user: it warns with each such key's
   `aws iam delete-access-key` command, keeps the record and exits 2. So does a
   state it cannot read (a record whose type or key id is blank or carries
   whitespace included), naming the `cdkd state show` command; a key listing
@@ -262,7 +263,11 @@ things are outside its reach:
   never deletes the key once it decides to keep it, even if that write fails;
   the step then fails and the record (or journal entry) stays. A rollback
   journal's failed CREATE of a key under `DeletionPolicy: Retain` keeps the
-  key from every delete of the next deploy. `--dry-run` writes nothing. A rollback orphan or a deploy
+  key from every delete of the next deploy, and any change that drops that
+  journal entry writes the key to `retained.json` first; when that write
+  fails, the journal is left as it was. `--dry-run` writes nothing. A
+  whole-stack `cdkd state orphan` forgets the stack's kept keys along with
+  its record and `retained.json`. A rollback orphan or a deploy
   that would drop an earlier kept key's orphan row writes the key there first,
   and saves no state over the row when it cannot; importing a stack's own
   orphan moves its record instead. A delete of an access key that another

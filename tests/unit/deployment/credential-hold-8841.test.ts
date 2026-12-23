@@ -175,7 +175,9 @@ describe('heldCopyRemedy (go-to-k/cdkd#8841)', () => {
 
   it('names the four steps, the pasteable IAM delete and the two-key limit', () => {
     const text = heldCopyRemedy(key);
-    expect(text).toContain('cdkd never deletes it; it drops the record only once IAM reports the key gone');
+    expect(text).toContain(
+      'no cdkd delete but an explicit destroy of the stack removes it; it drops the record only once IAM reports the key gone'
+    );
     expect(text).toContain('(1) change each reader named so it no longer reads the kept key, or remove it');
     expect(text).toContain(
       '(2) delete the kept key: aws iam delete-access-key --user-name app-user --access-key-id AKIAKEPT0000000000'

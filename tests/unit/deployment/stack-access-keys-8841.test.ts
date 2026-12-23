@@ -339,6 +339,41 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
     expect(scan.unreadable?.stacks.map((r) => [r.stackName, r.retained])).toEqual([['A', true]]);
   });
 
+  // Codex M87: a Retain op of a failed create in any stack's journal is a record; one AWS gave no
+  // id is skipped; a malformed journal is unreadable, never empty.
+  it("names a key a journal's Retain failed create keeps, in any stack", async () => {
+    const op = (physicalId: unknown, deletionPolicy = 'Retain') => ({
+      logicalId: 'K3',
+      changeType: 'CREATE',
+      resourceType: 'AWS::IAM::AccessKey',
+      deletionPolicy,
+      ...(physicalId !== undefined && { physicalId }),
+    });
+    const scan = await reader({
+      'cdkd/C/us-east-1/rollback-journal.json': {
+        segments: [
+          { operations: [], failedOperations: [op('AKIAJOURNALEXAMPLE'), op(undefined)] },
+          { operations: [], failedOperations: [op('AKIAOTHER', 'Delete')] },
+        ],
+      },
+    })(new Set(['AKIAJOURNALEXAMPLE', 'AKIAOTHER']));
+    expect(scan.unreadable).toBeUndefined();
+    expect(scan.records.map((r) => [r.keyId, r.kind, r.ref.stackName, r.ref.journal, r.logicalId])).toEqual([
+      ['AKIAJOURNALEXAMPLE', 'retained', 'C', true, 'K3'],
+    ]);
+  });
+
+  it.each([
+    ['no segment list', { segments: {} }],
+    ['a segment that is no object', { segments: [null] }],
+    ['a failed-op list that is no list', { segments: [{ failedOperations: {} }] }],
+    ['an op with a blank key id', { segments: [{ failedOperations: [{ resourceType: 'AWS::IAM::AccessKey', physicalId: ' ' }] }] }],
+    ['not JSON', '{oops'],
+  ])('a journal with %s is unreadable', async (_l, body) => {
+    const scan = await reader({ 'cdkd/A/us-east-1/rollback-journal.json': body })(new Set(['AKIAOTHER']));
+    expect(scan.unreadable?.stacks.map((r) => [r.stackName, r.journal])).toEqual([['A', true]]);
+  });
+
   it('a failed first read is read again at the next ask; a complete one is not', async () => {
     let lists = 0;
     let fail = true;

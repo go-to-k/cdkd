@@ -131,7 +131,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, number]> = [
   ['markRollbackJournalSuperseded', 'rollback-journal', 3],
   ['markRollbackJournalImported', 'rollback-journal', 3],
   ['dropRollbackJournalSegments', 'rollback-journal', 3],
-  ['deleteRollbackJournal', 'rollback-journal', 2],
+  ['deleteRollbackJournal', 'rollback-journal', 3],
   ['adoptKeyRegion', 'legacy', 4],
   ['probeLegacyState', 'legacy', 1],
   ['readLegacyRegion', 'legacy', 1],

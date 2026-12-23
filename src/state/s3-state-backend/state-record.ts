@@ -497,9 +497,10 @@ export async function deleteState(
     );
   } finally {
     // finally: the journal (may hold secrets) is swept even if a state delete throws. Not earlier,
-    // or state could outlive its journal.
+    // or state could outlive its journal. Its kept keys are the caller's: a destroy records them
+    // first, a whole-stack `state orphan` forgets them with the stack.
     await Promise.all([
-      this.deleteRollbackJournal(stackName, region),
+      this.deleteRollbackJournal(stackName, region, true),
       this.purgeNoncurrentVersions([this.getStackInstanceKey(stackName, region)], {
         objectDescription: STACK_INSTANCE_OBJECT_DESCRIPTION,
       }),

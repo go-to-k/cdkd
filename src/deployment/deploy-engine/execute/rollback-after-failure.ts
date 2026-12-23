@@ -258,12 +258,10 @@ export async function rollbackFailedDeploy(
   // If rollback deleted resources, state must reflect it, or the next deploy thinks they still
   // exist.
   recordUnsettledMarks(engine, newResources);
-  const keptKeysRecorded = await displacedKeyRecorder(
-    engine.stateBackend,
-    stackName,
-    engine.stackRegion,
-    engine.logger
-  )(currentState, rollbackOrphans);
+  const keptKeysRecorded = await displacedKeyRecorder(stackName, engine.logger)(
+    currentState,
+    rollbackOrphans
+  );
   if (!keptKeysRecorded) {
     engine.logger.warn(
       'State was not saved after the rollback; it still records the deploy before the rollback. ' +

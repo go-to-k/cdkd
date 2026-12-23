@@ -28,6 +28,20 @@ import type { ReplayOpScope } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
+import { keepRetainedAccessKeys } from '../stack-access-keys.js';
+
+/** Each id under its own type: the record may hold another type than the op created. */
+async function keepLetGo(
+  op: ReplayOpScope['op'],
+  record: { resourceType: string; physicalId: unknown } | undefined
+): Promise<void> {
+  if (record === undefined) {
+    await noteRetainedResource(op.resourceType, op.logicalId, op.physicalId);
+    return;
+  }
+  await noteRetainedResource(record.resourceType, op.logicalId, record.physicalId);
+  await keepRetainedAccessKeys(op.resourceType, op.logicalId, op.physicalId);
+}
 
 export async function replayOrphanFlag(s: ReplayOpScope): Promise<void> {
   const { op, stateResources, stackName, ctx, afterOp, logger, mask } = s;
@@ -39,7 +53,7 @@ export async function replayOrphanFlag(s: ReplayOpScope): Promise<void> {
     s.createRollbackRoute = orphanFlagProvisionedBy;
     // Mints no orphan record on purpose: `--orphan` means leave it alone, so the next deploy must
     // not re-adopt it.
-    await noteRetainedResource(op.resourceType, op.logicalId, record?.physicalId, op.physicalId);
+    await keepLetGo(op, record);
     if (record) getStackRecords()?.ccCreateKeys?.retain(op.logicalId, record);
     delete stateResources[op.logicalId];
     if (record) noteRolledBackCreate(s, op, record);
@@ -75,7 +89,7 @@ export async function replayOrphanRetain(s: ReplayOpScope): Promise<void> {
   s.createRollbackRoute = orphanProvisionedBy;
   // Keep the state record, not an AWS readback: readback-only keys would diff as create-only
   // removals and REPLACE the resource.
-  await noteRetainedResource(op.resourceType, op.logicalId, record?.physicalId, op.physicalId);
+  await keepLetGo(op, record);
   if (record) {
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, record);
     const orphaned = { logicalId: op.logicalId, orphanedAt: Date.now(), state: record };

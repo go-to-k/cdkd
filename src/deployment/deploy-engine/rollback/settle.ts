@@ -1,3 +1,5 @@
+import { recordStackAccessKeys, withStackAccessKeys } from '../../stack-access-keys.js';
+import { keptAccessKeyWriter } from '../../retained-readoption.js';
 import { movesRecord } from '../../rollback-executor/revision-readers.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { withoutPendingRequest } from '../../cc-pending-requests.js';
@@ -138,7 +140,10 @@ export async function settleJournalAfterSuccess(
         retiredNameGenerations: previousState.retiredNameGenerations,
         newerOperations: completedOperations,
         ...(deployRunId !== undefined && { deployRunId }),
-        foreignHolder: foreignHolderFor({ stackName, region: deps.stackRegion }),
+        foreignHolder: foreignHolderFor({
+          stackName,
+          region: deps.stackRegion,
+        }),
         ctx: rollbackExecutorContext(deps, previousState, stackName),
         isInterrupted: () => deps.interrupted(),
         logger: deps.logger,
@@ -164,29 +169,41 @@ export async function settleJournalAfterSuccess(
         // An unreadable orphans container may own the resource, so then delete nothing.
         const childState =
           childRecord !== undefined && hasReadableOrphans(childRecord) ? childRecord : undefined;
-        const settled = await settleJournaledOrphansOnSuccess({
-          stateBackend: deps.stateBackend,
-          stackName: child,
-          stackInstanceId: stackInstanceIdOf(childState, displayStackName(child)),
-          region: deps.stackRegion,
-          stateResources: childState?.resources,
-          rollbackOrphans: childState?.orphans,
-          retiredNameGenerations: childState?.retiredNameGenerations,
-          newerOperations: [],
-          ...(deployRunId !== undefined && { deployRunId }),
-          foreignHolder: foreignHolderFor({ stackName: child, region: deps.stackRegion }),
-          isInterrupted: () => deps.interrupted(),
-          ctx: {
-            ...rollbackExecutorContext(deps, childState ?? previousState, child),
-            // The child's record lacks its parent's reads.
-            producerRegionsIncomplete: true,
-            nestedChildStack: child,
+        // The child's own scope and kept-key record: never the parent's.
+        const settled = await withStackAccessKeys(
+          false,
+          () => {
+            recordStackAccessKeys(childState);
+            return settleJournaledOrphansOnSuccess({
+              stateBackend: deps.stateBackend,
+              stackName: child,
+              stackInstanceId: stackInstanceIdOf(childState, displayStackName(child)),
+              region: deps.stackRegion,
+              stateResources: childState?.resources,
+              rollbackOrphans: childState?.orphans,
+              retiredNameGenerations: childState?.retiredNameGenerations,
+              newerOperations: [],
+              ...(deployRunId !== undefined && { deployRunId }),
+              foreignHolder: foreignHolderFor({
+                stackName: child,
+                region: deps.stackRegion,
+              }),
+              isInterrupted: () => deps.interrupted(),
+              ctx: {
+                ...rollbackExecutorContext(deps, childState ?? previousState, child),
+                // The child's record lacks its parent's reads.
+                producerRegionsIncomplete: true,
+                nestedChildStack: child,
+              },
+              logger: deps.logger,
+              onSegments: (segments) => {
+                childSegments = segments;
+              },
+            });
           },
-          logger: deps.logger,
-          onSegments: (segments) => {
-            childSegments = segments;
-          },
-        });
+          undefined,
+          keptAccessKeyWriter(deps.stateBackend, child, deps.stackRegion)
+        );
         if (childState !== undefined && childEtag !== undefined) {
           await recordChildTemplateDependencies({
             stateBackend: deps.stateBackend,

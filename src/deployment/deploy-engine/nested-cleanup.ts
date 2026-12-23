@@ -1,4 +1,5 @@
 import { recordStackAccessKeys, withStackAccessKeys } from '../stack-access-keys.js';
+import { keptAccessKeyWriter } from '../retained-readoption.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { stackInstanceIdCarriedFrom } from '../../types/state/helpers.js';
@@ -424,10 +425,15 @@ async function runQueuedNestedCleanup(
       };
       const refusedBefore = run.refusedOldCopies;
       // Its own scope from the state re-read under its lock: the caller's may be another stack's.
-      await withStackAccessKeys(false, () => {
-        recordStackAccessKeys(read.state);
-        return pass(stillOwed, counts, queued);
-      });
+      await withStackAccessKeys(
+        false,
+        () => {
+          recordStackAccessKeys(read.state);
+          return pass(stillOwed, counts, queued);
+        },
+        undefined,
+        keptAccessKeyWriter(engine.stateBackend, stackName, region)
+      );
       counts.deleteSkipped += run.refusedOldCopies - refusedBefore;
       // Compare by key, not identity: a delete that failed may swap its row for one without the
       // owed snapshot.

@@ -669,7 +669,7 @@ async function recordKeptAccessKeys(
     try {
       await keepRetainedAccessKeys(entry.resourceType, entry.logicalId, entry.physicalId);
     } catch (error) {
-      logger.error(safeMsg`  ✗ ${error instanceof Error ? error.message : String(error)}`);
+      logger.error(safeMsg`  ✗ ${describeAwsFailure(error).detail}`);
       result.errorCount++;
       return false;
     }

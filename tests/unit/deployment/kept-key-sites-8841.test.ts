@@ -21,7 +21,57 @@ function sourceFiles(): string[] {
 
 const rel = (path: string): string => relative(repoRoot, path).split(sep).join('/');
 const RETAIN_DECISION =
-  /=== 'Retain'|shouldRetainResource\(|rollbackRetainsNewResource\(|effectiveDeletionPolicy\(|retainOld|retainedOldOnReplacement/;
+  /=== 'Retain'|case 'Retain':|"Retain"|!== 'Delete'|shouldRetainResource\(|rollbackRetainsNewResource\(|effectiveDeletionPolicy\(|retainOld|retainedOldOnReplacement/g;
+
+// Retain decisions per file: a new arm in a covered file changes its count. Review the arm (keep
+// its key through the choke point, or record why it drops no key record), then update the count.
+const DECISIONS: Record<string, number> = {
+  'src/analyzer/destructive-changes.ts': 2,
+  'src/cli/commands/destroy-runner/child-records.ts': 1,
+  'src/cli/commands/destroy-runner/delete-resource.ts': 2,
+  'src/cli/commands/destroy-runner/helpers.ts': 2,
+  'src/cli/commands/destroy-runner/ledger-only-creates.ts': 1,
+  'src/cli/commands/destroy-runner/run.ts': 2,
+  'src/cli/commands/import/deployed-only.ts': 3,
+  'src/deployment/cc-create-keys.ts': 1,
+  'src/deployment/deploy-engine/delete.ts': 2,
+  'src/deployment/deploy-engine/deploy-flow/change-summary.ts': 1,
+  'src/deployment/deploy-engine/deploy-flow/plan-checks.ts': 1,
+  'src/deployment/deploy-engine/execute/force-quit-flush.ts': 1,
+  'src/deployment/deploy-engine/execute/helpers.ts': 2,
+  'src/deployment/deploy-engine/execute/provision-node.ts': 1,
+  'src/deployment/deploy-engine/observed-capture.ts': 2,
+  'src/deployment/deploy-engine/replacement/cleanup-old-id.ts': 2,
+  'src/deployment/deploy-engine/replacement/create-first.ts': 8,
+  'src/deployment/deploy-engine/replacement/delete-replaced.ts': 1,
+  'src/deployment/deploy-engine/replacement/run-state.ts': 2,
+  'src/deployment/deploy-engine/update-in-place.ts': 1,
+  'src/deployment/deploy-engine/update-in-place/replace-fallback.ts': 13,
+  'src/deployment/deploy-engine/update-replace.ts': 5,
+  'src/deployment/deploy-engine/update-replace/create-first.ts': 7,
+  'src/deployment/deploy-engine/update-replace/recreate.ts': 3,
+  'src/deployment/kept-in-history.ts': 1,
+  'src/deployment/recreate-target-readers.ts': 1,
+  'src/deployment/replace-resource-targets.ts': 1,
+  'src/deployment/rollback-executor/messages.ts': 2,
+  'src/deployment/rollback-executor/orphan-identity.ts': 1,
+  'src/deployment/rollback-executor/plan.ts': 1,
+  'src/deployment/rollback-executor/plan/classify.ts': 4,
+  'src/deployment/rollback-executor/plan/failed-ops.ts': 4,
+  'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts': 1,
+  'src/deployment/rollback-executor/replay-failed.ts': 1,
+  'src/deployment/rollback-executor/replay-moved-id-cleanup.ts': 1,
+  'src/deployment/rollback-executor/replay-reverse-replacement.ts': 7,
+  'src/deployment/rollback-executor/replay-reverse-replacement/failures.ts': 1,
+  'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts': 2,
+  'src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts': 2,
+  'src/deployment/rollback-executor/replay-revert.ts': 5,
+  'src/deployment/stack-access-keys.ts': 1,
+  'src/deployment/stack-records-scope.ts': 5,
+  'src/provisioning/providers/ecs/service-removal-keep.ts': 1,
+  'src/provisioning/providers/pipes/key-referent-detach.ts': 1,
+  'src/types/state/helpers.ts': 2,
+};
 const CHOKE_POINT = /keepRetainedAccessKeys\(|noteRetainedResource\(/;
 
 // Every src file deciding to keep a resource either keeps access keys through the choke point,
@@ -57,6 +107,8 @@ const REVIEWED: Record<string, string> = {
   'src/deployment/rollback-executor/plan.ts': 'planning only',
   'src/deployment/rollback-executor/plan/classify.ts': 'planning only',
   'src/deployment/rollback-executor/plan/failed-ops.ts': 'planning only',
+  'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts':
+    'hands the policy to deleteMarkedRecreate, which keeps the made key',
   'src/deployment/rollback-executor/replay-reverse-replacement.ts':
     'refuses a Retain-pinned delete; recreate.ts keeps the key',
   'src/deployment/stack-records-scope.ts': 'survivor reads',
@@ -77,8 +129,18 @@ const RETAINED_WRITERS = new Set([
 describe('kept access key sites (#8841)', () => {
   const files = sourceFiles().map((path) => ({ path: rel(path), text: readFileSync(path, 'utf8') }));
 
+  it('pins the count of Retain decisions in every deciding file', () => {
+    const counted = Object.fromEntries(
+      files
+        .map((f) => [f.path, f.text.match(RETAIN_DECISION)?.length ?? 0] as const)
+        .filter(([, n]) => n > 0)
+    );
+    expect(counted).toEqual(DECISIONS);
+  });
+
   it('every Retain decision keeps keys through the choke point or is reviewed', () => {
-    const deciding = files.filter((f) => RETAIN_DECISION.test(f.text));
+    const decides = (text: string): boolean => (text.match(RETAIN_DECISION)?.length ?? 0) > 0;
+    const deciding = files.filter((f) => decides(f.text));
     expect(deciding.length).toBeGreaterThan(40);
     const unreviewed = deciding
       .filter((f) => !CHOKE_POINT.test(f.text) && REVIEWED[f.path] === undefined)
@@ -86,7 +148,7 @@ describe('kept access key sites (#8841)', () => {
     expect(unreviewed).toEqual([]);
     const stale = Object.keys(REVIEWED).filter((path) => {
       const f = files.find((x) => x.path === path);
-      return f === undefined || !RETAIN_DECISION.test(f.text) || CHOKE_POINT.test(f.text);
+      return f === undefined || !decides(f.text) || CHOKE_POINT.test(f.text);
     });
     expect(stale).toEqual([]);
   });

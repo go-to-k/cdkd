@@ -18,7 +18,11 @@ import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
 import { displayStackName, safeMsg } from '../utils/display-safe.js';
 import { CdkdError } from '../utils/error-handler.js';
 import { markNonRetryable } from './retryable-errors.js';
-import type { KeptKeyWriter } from './stack-access-keys.js';
+import {
+  keepRetainedAccessKeys,
+  keptKeyWriterBound,
+  type KeptKeyWriter,
+} from './stack-access-keys.js';
 
 type RetainedBackend = Pick<
   S3StateBackend,
@@ -87,11 +91,11 @@ export function keptAccessKeyWriter(
     serialRetained(backend, stackName, region, async () => {
       try {
         const before = (await backend.loadRetainedRecord(stackName, region)) ?? [];
-        await backend.saveRetainedResources(
-          stackName,
-          region,
-          latestPerLogicalId([...before, entry], (e) => e)
+        const listed = before.some(
+          (e) => e.resourceType === entry.resourceType && e.physicalId === entry.physicalId
         );
+        // Appends: every other entry, of any type or logical id, stays.
+        if (!listed) await backend.saveRetainedResources(stackName, region, [...before, entry]);
       } catch (error) {
         if (error instanceof RetainedTimeUnconfirmedError) return;
         throw markNonRetryable(
@@ -219,47 +223,36 @@ export async function recordRetainedForReadoption(
 }
 
 /**
- * Records in `retained.json`, before the save that drops them, the kept access keys a rollback's
- * later orphan of the same logical id displaces; each key is written once.
+ * Keeps, through `keepRetainedAccessKeys`, the access keys a rollback's later orphan of the same
+ * logical id displaces, before the save that drops them; `false` when one could not be recorded.
  */
 export function displacedKeyRecorder(
-  backend: Pick<
-    S3StateBackend,
-    'loadRetainedRecord' | 'saveRetainedResources' | 'ensureRetainedTombstone'
-  >,
   stackName: string,
-  region: string,
   logger: { warn(message: string): void }
 ): (
   previous: Pick<StackState, 'orphans'>,
   newly: readonly StackOrphanRecord[]
 ) => Promise<boolean> {
-  const written = new Set<string>();
   return async (previous, newly) => {
-    const displaced = displacedOrphanKeys(previous, newly).filter(
-      (entry) => !written.has(entry.physicalId)
-    );
+    const displaced = displacedOrphanKeys(previous, newly);
     if (displaced.length === 0) return true;
-    try {
-      await serialRetained(backend, stackName, region, async () => {
-        const before = (await backend.loadRetainedRecord(stackName, region)) ?? [];
-        await backend.saveRetainedResources(
-          stackName,
-          region,
-          latestPerLogicalId([...before, ...displaced], (e) => e)
-        );
-      });
-    } catch (error) {
-      if (!(error instanceof RetainedTimeUnconfirmedError)) {
-        logger.warn(
-          safeMsg`Could not record the kept access key(s) ${displaced.map((e) => String(displayPhysicalId(e.resourceType, e.physicalId))).join(', ')} ` +
-            safeMsg`of ${displayStackName(stackName)} (${describeAwsFailure(error).summary}), so the ` +
-            `state is not saved over the record that still names them.`
-        );
-        return false;
-      }
+    if (!keptKeyWriterBound()) {
+      logger.warn(
+        safeMsg`No kept-resource record of ${displayStackName(stackName)} can be written here, so ` +
+          `the state is not saved over the record that still names its kept access key(s).`
+      );
+      return false;
     }
-    for (const entry of displaced) written.add(entry.physicalId);
+    try {
+      for (const e of displaced)
+        await keepRetainedAccessKeys(e.resourceType, e.logicalId, e.physicalId);
+    } catch (error) {
+      logger.warn(
+        safeMsg`${describeAwsFailure(error).detail} The state is not saved over the record that ` +
+          `still names it.`
+      );
+      return false;
+    }
     return true;
   };
 }

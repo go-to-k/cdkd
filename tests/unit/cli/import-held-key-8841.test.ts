@@ -209,9 +209,15 @@ describe('cdkd import of an access key another stack records', () => {
   it("imports a key a destroy kept in retained.json, never reading that file, but refuses another state's rollback orphan", async () => {
     const b = backend({ A: currentIn('A') });
     b.getRawObject.mockImplementation(async () => JSON.stringify({ ...currentIn('A'), resources: {} }));
-    b.listRawKeys.mockResolvedValue(['cdkd/A/us-east-1/state.json', 'cdkd/C/us-east-1/retained.json']);
+    b.listRawKeys.mockResolvedValue([
+      'cdkd/A/us-east-1/state.json',
+      'cdkd/C/us-east-1/retained.json',
+      'cdkd/D/us-east-1/rollback-journal.json',
+    ]);
     expect(await run(b)).toBeUndefined();
     expect(b.getRawObject.mock.calls.map(([k]) => k)).not.toContain('cdkd/C/us-east-1/retained.json');
+    // A journal's Retain key, like a destroy's kept one, is taken back by an import: never read.
+    expect(b.getRawObject.mock.calls.map(([k]) => k)).not.toContain('cdkd/D/us-east-1/rollback-journal.json');
 
     const orphaned = { ...currentIn('A'), resources: {}, orphans: [{ logicalId: 'OldKey', state: { physicalId: 'AKIAHELDEXAMPLE', resourceType: KEY, properties: {} } }] };
     const err = await run(backend({ A: orphaned as unknown as StackState }));

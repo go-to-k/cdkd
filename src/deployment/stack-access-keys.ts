@@ -133,12 +133,24 @@ export async function keepRetainedAccessKeys(
   const found = ids.flatMap((physicalId) => keyIdOf({ resourceType, physicalId }) ?? []);
   if (keys === undefined || found.length === 0) return;
   for (const id of found) keys.retained.add(id);
+  // Only a `--dry-run` scope has no writer: it saves no state that could drop a record.
   if (keys.keep === undefined) return;
   for (const id of found) {
     if (keys.kept.has(id)) continue;
     await keys.keep({ logicalId, resourceType: ACCESS_KEY, physicalId: id });
     keys.kept.add(id);
   }
+}
+
+/** Whether a kept key would be written: a scope with a writer (none under `--dry-run`). */
+export function keptKeyWriterBound(): boolean {
+  return scope.getStore()?.keep !== undefined;
+}
+
+/** Notes kept keys in memory only; the caller has made their durable record. */
+export function noteKeptAccessKeys(ids: readonly string[]): void {
+  const keys = scope.getStore();
+  for (const id of ids) keys?.retained.add(id);
 }
 
 /** Journal-only Retain keys: protected before the operation's first delete. */

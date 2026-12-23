@@ -258,6 +258,13 @@ export function orderReplaySteps(
     if (Object.hasOwn(stateResources, id)) scoped[id] = stateResources[id]!;
   }
   for (const { before: first, after: then } of computeImplicitDeleteEdges(scoped, stateResources)) {
+    // Only the key-before-user edge: every other implicit edge keeps main's replay order.
+    if (
+      stateResources[first]?.resourceType !== 'AWS::IAM::AccessKey' ||
+      stateResources[then]?.resourceType !== 'AWS::IAM::User'
+    ) {
+      continue;
+    }
     const from = leaveNewOf(first);
     for (const node of nodesOf(then)) {
       const at = indexOf.get(node)!;

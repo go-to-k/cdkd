@@ -21,6 +21,52 @@ import {
   addSupersededIds,
 } from './shared.js';
 
+const ACCESS_KEY = 'AWS::IAM::AccessKey';
+
+/** The access keys a journal keeps under a Retain policy (its failed ops), by key id. */
+export function journalRetainedKeys(journal: unknown): Map<string, string> {
+  const held = new Map<string, string>();
+  const segments = (journal as { segments?: unknown } | null | undefined)?.segments;
+  if (!Array.isArray(segments)) return held;
+  for (const segment of segments as Array<{ failedOperations?: unknown } | null>) {
+    const ops = segment?.failedOperations;
+    if (!Array.isArray(ops)) continue;
+    for (const op of ops as Array<Record<string, unknown> | null>) {
+      const id = op?.['physicalId'];
+      if (op?.['resourceType'] !== ACCESS_KEY || op['deletionPolicy'] !== 'Retain') continue;
+      if (typeof id === 'string' && id !== '') held.set(id, String(op['logicalId']));
+    }
+  }
+  return held;
+}
+
+/**
+ * Before a journal write that drops a Retain key op, records the key in this stack's
+ * `retained.json`; throws when it cannot, so the journal keeps its record.
+ */
+async function keepLeavingKeys(
+  backend: S3StateBackend,
+  stackName: string,
+  region: string,
+  held: ReadonlyMap<string, string>,
+  after: RollbackJournal | null
+): Promise<void> {
+  if (held.size === 0) return;
+  const now = journalRetainedKeys(after);
+  const leaving = [...held].filter(([id]) => !now.has(id));
+  if (leaving.length === 0) return;
+  // Loaded here: the deployment layer imports this backend.
+  const [{ keptAccessKeyWriter }, { noteKeptAccessKeys }] = await Promise.all([
+    import('../../deployment/retained-readoption.js'),
+    import('../../deployment/stack-access-keys.js'),
+  ]);
+  noteKeptAccessKeys(leaving.map(([id]) => id));
+  const write = keptAccessKeyWriter(backend, stackName, region);
+  for (const [physicalId, logicalId] of leaving) {
+    await write({ logicalId, resourceType: ACCESS_KEY, physicalId });
+  }
+}
+
 export async function loadRollbackJournal(
   this: S3StateBackend,
   stackName: string,
@@ -82,8 +128,10 @@ export async function setRollbackJournalFailedOperations(
     throw new Error('the rollback journal no longer ends with the expected segment');
   }
   if (!journal || !newest || (segmentMatch === undefined && !newest.failedOperations)) return;
+  const held = journalRetainedKeys(journal);
   if (remaining.length === 0) delete newest.failedOperations;
   else newest.failedOperations = remaining;
+  await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)
@@ -98,6 +146,7 @@ export async function dropRollbackJournalFailedOperations(
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return 0;
+  const held = journalRetainedKeys(journal);
   let removed = 0;
   for (const segment of journal.segments) {
     if (!segment.failedOperations) continue;
@@ -107,6 +156,7 @@ export async function dropRollbackJournalFailedOperations(
     else segment.failedOperations = kept;
   }
   if (removed === 0) return 0;
+  await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)
@@ -122,6 +172,7 @@ export async function rewriteRollbackJournalFailedOperations(
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return 0;
+  const held = journalRetainedKeys(journal);
   let changed = 0;
   for (const segment of journal.segments) {
     if (!segment.failedOperations) continue;
@@ -135,6 +186,7 @@ export async function rewriteRollbackJournalFailedOperations(
     else segment.failedOperations = next;
   }
   if (changed === 0) return 0;
+  await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)
@@ -152,6 +204,7 @@ export async function reduceRollbackJournalToFailedOperations(
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return 0;
+  const held = journalRetainedKeys(journal);
   const carried = new Set(supersededLogicalIds);
   const kept: RollbackJournalSegment[] = [];
   let count = 0;
@@ -187,11 +240,12 @@ export async function reduceRollbackJournalToFailedOperations(
     kept.unshift(reduced);
     count += failed.length;
   }
+  journal.segments = kept;
+  await keepLeavingKeys(this, stackName, region, held, journal);
   if (kept.length === 0) {
-    await this.deleteRollbackJournal(stackName, region);
+    await this.deleteRollbackJournal(stackName, region, true);
     return 0;
   }
-  journal.segments = kept;
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)
@@ -208,9 +262,10 @@ export async function popRollbackJournalSegment(
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
-    await this.deleteRollbackJournal(stackName, region);
+    await this.deleteRollbackJournal(stackName, region, journal !== null);
     return 0;
   }
+  const held = journalRetainedKeys(journal);
   const popped = journal.segments.pop()!;
   carrySupersededIds(popped, journal.segments[journal.segments.length - 1]);
   const older = journal.segments[journal.segments.length - 1];
@@ -233,8 +288,9 @@ export async function popRollbackJournalSegment(
       );
     }
   }
+  await keepLeavingKeys(this, stackName, region, held, journal);
   if (journal.segments.length === 0) {
-    await this.deleteRollbackJournal(stackName, region);
+    await this.deleteRollbackJournal(stackName, region, true);
     return 0;
   }
   await this.putRawObject(
@@ -304,6 +360,7 @@ export async function dropRollbackJournalSegments(
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return 0;
+  const held = journalRetainedKeys(journal);
   const kept: RollbackJournalSegment[] = [];
   for (const segment of journal.segments) {
     if (!drop(segment)) kept.push(segment);
@@ -311,11 +368,12 @@ export async function dropRollbackJournalSegments(
   }
   const removed = journal.segments.length - kept.length;
   if (removed === 0) return 0;
+  journal.segments = kept;
+  await keepLeavingKeys(this, stackName, region, held, journal);
   if (kept.length === 0) {
-    await this.deleteRollbackJournal(stackName, region);
+    await this.deleteRollbackJournal(stackName, region, true);
     return removed;
   }
-  journal.segments = kept;
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)
@@ -330,8 +388,20 @@ export async function dropRollbackJournalSegments(
 export async function deleteRollbackJournal(
   this: S3StateBackend,
   stackName: string,
-  region: string
+  region: string,
+  /** The caller already kept the journal's Retain keys. */
+  keysKept = false
 ): Promise<boolean> {
+  if (!keysKept && !this.rollbackJournalReadAbsent(stackName, region)) {
+    const body = await this.getRawObject(this.rollbackJournalKey(stackName, region));
+    let journal: unknown = null;
+    try {
+      journal = body === null ? null : JSON.parse(body);
+    } catch {
+      // Not JSON: it records nothing a reader could find.
+    }
+    await keepLeavingKeys(this, stackName, region, journalRetainedKeys(journal), null);
+  }
   await this.ensureClientForBucket();
   const key = this.getRollbackJournalKey(stackName, region);
   let gone = true;

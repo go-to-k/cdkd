@@ -36,9 +36,11 @@ export async function refuseImportOfKeysHeldElsewhere(
   const scan = await readAccessKeyRecords(
     backend,
     ids,
-    // A destroy's `retained.json` key is no stack's any more: importing it is how it is taken back.
+    // A key a destroy's `retained.json` or a journal's Retain op kept is no stack's any more:
+    // importing it is how it is taken back.
     (ref) =>
       ref.retained === true ||
+      ref.journal === true ||
       (ref.ownPrefix && ref.stackName === self.stackName && ref.region === self.region)
   );
   const hit = scan.records[0];

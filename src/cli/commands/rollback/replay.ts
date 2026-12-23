@@ -466,7 +466,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     // rollback, so its journal segment stays for the re-run.
     let savedHolds = heldKeyIdsOf(baseState);
     let holdUnsaved = false;
-    const keepDisplacedKeys = displacedKeyRecorder(setup.stateBackend, stackName, region, logger);
+    const keepDisplacedKeys = displacedKeyRecorder(stackName, logger);
     const saveState = async (): Promise<void> => {
       if (declinedRewrite) return;
       if (!(await keepDisplacedKeys(baseState, mintedOrphans))) {

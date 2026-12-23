@@ -69,7 +69,8 @@ export function heldCopyRemedy(
         'unless the template still declares it'
       : '';
   return (
-    'cdkd never deletes it; it drops the record only once IAM reports the key gone. ' +
+    'no cdkd delete but an explicit destroy of the stack removes it; it drops the record only ' +
+    'once IAM reports the key gone. ' +
     'To retire it: (1) change each reader named so it no longer reads the kept key, or remove ' +
     `it; (2) delete the kept key: ${deleteKeptKeyCommand(key)}; (3) the next ${deploy} drops ` +
     `the record${user}; (4) only then rotate the key again: IAM allows two access keys per ` +

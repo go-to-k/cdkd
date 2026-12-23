@@ -49,6 +49,8 @@ import {
   withMovedDependencyValues,
   type RevisionMoves,
 } from './revision-readers.js';
+import { deleteMarkedRecreate } from './replay-reverse-replacement/failures.js';
+import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 
 export interface ReplacedDeletedScope {
   op: FailedOperation;
@@ -202,34 +204,56 @@ export async function recreateFailedReplacedDeleted(
       : sentPrevProps),
   });
   await awaitPendingLambdaFunctionsReferencedBy(op.logicalId, oldType, createProps());
-  const createResult = await createWithRollbackRetry(
-    provider,
-    () =>
-      inOriginalPrefix(() =>
-        withCurrentResourceSecrets(secrets, () =>
-          provider.create(
-            op.logicalId,
-            oldType,
-            createProps(),
-            replayingStateCreateContext(
-              secrets,
-              prev.typedPayloadLeaves,
-              prev.customResourceStackId,
-              prev.observedProperties
+  let createResult: Awaited<ReturnType<typeof provider.create>>;
+  try {
+    createResult = await createWithRollbackRetry(
+      provider,
+      () =>
+        inOriginalPrefix(() =>
+          withCurrentResourceSecrets(secrets, () =>
+            provider.create(
+              op.logicalId,
+              oldType,
+              createProps(),
+              replayingStateCreateContext(
+                secrets,
+                prev.typedPayloadLeaves,
+                prev.customResourceStackId,
+                prev.observedProperties
+              )
             )
           )
-        )
-      ),
-    op.logicalId,
-    logger,
-    s.options.isInterrupted,
-    mask,
-    {
-      isRetryable: isRecreateRetryableError,
-      interruptedMessage: 'Rollback interrupted while re-creating the deleted old resource',
-      resourceType: oldType,
+        ),
+      op.logicalId,
+      logger,
+      s.options.isInterrupted,
+      mask,
+      {
+        isRetryable: isRecreateRetryableError,
+        interruptedMessage: 'Rollback interrupted while re-creating the deleted old resource',
+        resourceType: oldType,
+      }
+    );
+  } catch (createError) {
+    // A key the failed create made is kept or deleted by its policy, never left unrecorded.
+    if (oldType === 'AWS::IAM::AccessKey') {
+      await deleteMarkedRecreate(createError, {
+        op,
+        oldType,
+        provider,
+        properties: prev.properties,
+        deletionPolicy: effectiveDeletionPolicy(oldType, prev.deletionPolicy, prev.properties),
+        stateResources,
+        region: ctx.region,
+        logger,
+        mask,
+        isInterrupted: s.options.isInterrupted,
+        ctx,
+        secrets,
+      });
     }
-  );
+    throw createError;
+  }
   const createDeclaredNoEcho = recordNoEchoAttributeValues(
     createResult,
     secrets,

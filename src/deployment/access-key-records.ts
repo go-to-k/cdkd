@@ -8,6 +8,7 @@ import { isReadableBag } from '../types/state.js';
 const ACCESS_KEY = 'AWS::IAM::AccessKey';
 const READ_CONCURRENCY = 8;
 const RETAINED_FILE_SUFFIX = '/retained.json';
+const JOURNAL_FILE_SUFFIX = '/rollback-journal.json';
 
 export type KeyRecordsBackend = Pick<S3StateBackend, 'listRawKeys' | 'getRawObject'> & {
   config: { prefix: string };
@@ -23,6 +24,8 @@ export interface StateRef {
   ownPrefix: boolean;
   /** `retained.json`: what a delete or destroy of the stack kept in AWS. */
   retained?: true;
+  /** `rollback-journal.json`: a failed create it keeps under a Retain policy. */
+  journal?: true;
 }
 
 /**
@@ -45,7 +48,12 @@ export interface KeyRecordsScan {
 
 function refOf(key: string, ownPrefix: string): StateRef {
   const retained = key.endsWith(RETAINED_FILE_SUFFIX);
-  const suffix = retained ? RETAINED_FILE_SUFFIX : STATE_FILE_SUFFIX;
+  const journal = key.endsWith(JOURNAL_FILE_SUFFIX);
+  const suffix = retained
+    ? RETAINED_FILE_SUFFIX
+    : journal
+      ? JOURNAL_FILE_SUFFIX
+      : STATE_FILE_SUFFIX;
   const { stack, region } = parseStateKey(key, suffix, ownPrefix);
   const tail = region === undefined ? `/${stack}${suffix}` : `/${stack}/${region}${suffix}`;
   const prefix = key.endsWith(tail) ? key.slice(0, -tail.length) : '';
@@ -56,6 +64,7 @@ function refOf(key: string, ownPrefix: string): StateRef {
     region,
     ownPrefix: prefix === ownPrefix,
     ...(retained && { retained: true as const }),
+    ...(journal && { journal: true as const }),
   };
 }
 
@@ -65,7 +74,10 @@ export interface BucketStates {
   listingFailure?: unknown;
 }
 
-/** Lists and reads every `state.json` and `retained.json` in the bucket, at any prefix depth. */
+/**
+ * Lists and reads every `state.json`, `retained.json` and `rollback-journal.json` in the bucket, at
+ * any prefix depth.
+ */
 export async function loadBucketStates(
   backend: KeyRecordsBackend,
   skip?: (ref: StateRef) => boolean
@@ -74,7 +86,9 @@ export async function loadBucketStates(
   let refs: StateRef[];
   try {
     refs = (await backend.listRawKeys(''))
-      .filter((key) => key.endsWith(STATE_FILE_SUFFIX) || key.endsWith(RETAINED_FILE_SUFFIX))
+      .filter((key) =>
+        [STATE_FILE_SUFFIX, RETAINED_FILE_SUFFIX, JOURNAL_FILE_SUFFIX].some((s) => key.endsWith(s))
+      )
       .map((key) => refOf(key, ownPrefix))
       .filter((ref) => skip?.(ref) !== true);
   } catch (error) {
@@ -168,7 +182,40 @@ function recordsIn(
   keyIds: ReadonlySet<string>
 ): KeyRecord[] | undefined {
   if (!isObject(file)) return undefined;
+  if (ref.journal === true) return journalIn(file, ref, keyIds);
   return ref.retained === true ? retainedIn(file, ref, keyIds) : stateRecordsIn(file, ref, keyIds);
+}
+
+/** A journal's failed ops kept under a Retain policy; a malformed segment or op is unreadable. */
+function journalIn(
+  file: Record<string, unknown>,
+  ref: StateRef,
+  keyIds: ReadonlySet<string>
+): KeyRecord[] | undefined {
+  if (!Array.isArray(file['segments'])) return undefined;
+  const found: KeyRecord[] = [];
+  for (const segment of file['segments'] as unknown[]) {
+    if (!isObject(segment)) return undefined;
+    const ops = segment['failedOperations'];
+    if (ops === undefined) continue;
+    if (!Array.isArray(ops)) return undefined;
+    for (const op of ops as unknown[]) {
+      // A failed create AWS gave no id to made no key.
+      if (isObject(op) && op['physicalId'] === undefined) continue;
+      const id = keyIdIn(op);
+      if (id === undefined) return undefined;
+      const o = op as Record<string, unknown>;
+      if (id === null || !keyIds.has(id) || o['deletionPolicy'] !== 'Retain') continue;
+      found.push({
+        keyId: id,
+        ref,
+        kind: 'retained',
+        logicalId: typeof o['logicalId'] === 'string' ? o['logicalId'] : '(unnamed)',
+        record: { physicalId: id },
+      });
+    }
+  }
+  return found;
 }
 
 function retainedIn(
