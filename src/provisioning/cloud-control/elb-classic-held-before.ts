@@ -68,18 +68,24 @@ export function withoutHeldBefore(
   items: ReadonlyMap<string, ReadonlySet<string>> | undefined
 ): Bag {
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return previous;
-  const held = new Set(
-    CLASSIC_ELB_HELD_BEFORE_PATHS.flatMap((path) => [...(items?.get(path) ?? [])])
-  );
-  if (held.size === 0) return previous;
   let out = previous;
   for (const key of POLICY_LIST_KEYS) {
+    // Each key's own evidence: a rollback joins records whose keys settled at different updates.
+    const held = items?.get(`${key}${HELD_BEFORE_SUFFIX}`);
+    if (held === undefined || held.size === 0) continue;
     if (!substituted.has(key) || !Array.isArray(previous[key])) continue;
     const list = previous[key] as unknown[];
     const kept = list.filter((entry) => !held.has(policyName(entry) ?? ''));
     if (kept.length !== list.length) out = { ...out, [key]: kept };
   }
   return out;
+}
+
+/** Every policy a record names as held before its key's latest failed update. */
+export function heldBeforeNamesOf(
+  items: ReadonlyMap<string, ReadonlySet<string>> | undefined
+): ReadonlySet<string> {
+  return new Set(CLASSIC_ELB_HELD_BEFORE_PATHS.flatMap((path) => [...(items?.get(path) ?? [])]));
 }
 
 /** `drift --revert` restores the baseline, not the template, so a held-before policy is drift to it. */

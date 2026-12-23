@@ -227,24 +227,24 @@ expect_settled Lb "Phase 1c"
 
 # A failed update leaves Policies unsettled (--no-rollback), and the fix-forward deploy takes the
 # previous Policies from AWS's read. oobpp, created out of band (unattached: a backend port takes
-# one ProxyProtocol policy), must stay: only st9, which the failed update added, may go.
+# one ProxyProtocol policy), must stay: only extra, which the failed update added, may go.
 echo "==> Phase 1d: an out-of-band policy through a failed update and the converging deploy (go-to-k/cdkd#8921)"
 aws elb create-load-balancer-policy --region "${REGION}" --load-balancer-name "${LB}" \
   --policy-name oobpp --policy-type-name ProxyProtocolPolicyType \
   --policy-attributes AttributeName=ProxyProtocol,AttributeValue=true
 expect_attachments "pp|st|oobpp,pp|st=60" "Phase 1d (premise: oobpp created out of band)"
 BAD_LOG="$(mktemp)"
-if CDKD_TEST_PHASE=badadd node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+if CDKD_TEST_PHASE=badref node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --yes --no-rollback >"${BAD_LOG}" 2>&1; then
   sed 's/^/    | /' "${BAD_LOG}"
-  echo "FAIL: Phase 1d: deploy of CDKD_TEST_PHASE=badadd succeeded; it must fail attaching nopolicy" >&2
+  echo "FAIL: Phase 1d: deploy of CDKD_TEST_PHASE=badref succeeded; it must fail attaching nopolicy" >&2
   exit 1
 fi
 sed 's/^/    | /' "${BAD_LOG}"
 rm -f "${BAD_LOG}"
 case "$(attachments)" in
-  *"st9=120"*) echo "    ok: Phase 1d: the failed update created st9" ;;
-  *) echo "FAIL: Phase 1d: premise: the failed update did not create st9 ($(attachments))" >&2; exit 1 ;;
+  *"|extra,oobpp,pp|"*) echo "    ok: Phase 1d: the failed update created extra" ;;
+  *) echo "FAIL: Phase 1d: premise: the failed update did not create extra ($(attachments))" >&2; exit 1 ;;
 esac
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
 MARKS="$(jq -r '(.resources.Lb.unsettledProperties // [] | join(",")) + "|" +
@@ -254,7 +254,7 @@ case "${MARKS}" in
   *) echo "FAIL: Phase 1d: state marks are '${MARKS}', want Policies unsettled and oobpp held before" >&2; exit 1 ;;
 esac
 deploy_phase v1
-expect_attachments "pp|st|oobpp,pp|st=60" "Phase 1d (after the converging deploy; oobpp kept, st9 gone)"
+expect_attachments "pp|st|oobpp,pp|st=60" "Phase 1d (after the converging deploy; oobpp kept, extra gone)"
 expect_settled Lb "Phase 1d"
 aws elb delete-load-balancer-policy --region "${REGION}" --load-balancer-name "${LB}" --policy-name oobpp
 expect_attachments "pp|st|pp|st=60" "Phase 1d (oobpp removed by the fixture)"

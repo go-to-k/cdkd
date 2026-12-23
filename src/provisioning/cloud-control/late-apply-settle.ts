@@ -2,6 +2,7 @@
  * Writes can become visible after SUCCESS, making a revert sent meanwhile a no-op; poll until
  * stable, re-sending.
  */
+import { heldBeforeNamesOf } from './elb-classic-held-before.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
@@ -215,10 +216,9 @@ export async function confirmLateApplyRevert(
   const elbListeners = (name: string) =>
     name === 'Listeners' && input.resourceType === CLASSIC_ELB_RESOURCE_TYPE;
   // A live policy the previous sides never named is kept by the update too (out-of-band).
-  const previouslyManaged = previouslyManagedNames(
-    classicElbPreviousSides(input.previous, context),
-    { ...desired },
-    false
+  const previouslyManaged = withoutHeldBeforeNames(
+    previouslyManagedNames(classicElbPreviousSides(input.previous, context), { ...desired }, false),
+    context
   );
   const bound = boundMs(input.resourceType, replaying);
   const now = input.now ?? Date.now;
@@ -531,10 +531,13 @@ export async function confirmedUpdate(
       provider.noteClassicElbAttachmentsHeld?.(current, confirmed ? { ...ids.desired } : undefined);
       provider.noteClassicElbManagedNames?.(
         current,
-        previouslyManagedNames(
-          classicElbPreviousSides(ids.previous, ids.context),
-          { ...ids.desired },
-          false
+        withoutHeldBeforeNames(
+          previouslyManagedNames(
+            classicElbPreviousSides(ids.previous, ids.context),
+            { ...ids.desired },
+            false
+          ),
+          ids.context
         ),
         ids.context?.classicElbAttachedPorts
       );
@@ -550,12 +553,20 @@ export function classicElbPoliciesHeld(
   previous: Readonly<Record<string, unknown>> | undefined,
   context: UpdateContext | undefined
 ): boolean {
-  const managed = previouslyManagedNames(
-    classicElbPreviousSides(previous, context),
-    { ...desired },
-    false
+  const managed = withoutHeldBeforeNames(
+    previouslyManagedNames(classicElbPreviousSides(previous, context), { ...desired }, false),
+    context
   );
   return classicElbPoliciesShown({ ...desired }, live, (n) => !managed.has(n), managed);
+}
+
+/** The update keeps a policy held before its failed predecessor, so its confirmation does too. */
+function withoutHeldBeforeNames(
+  managed: ReadonlySet<string>,
+  context: UpdateContext | undefined
+): Set<string> {
+  const held = heldBeforeNamesOf(context?.unsettledItems);
+  return new Set([...managed].filter((name) => !held.has(name)));
 }
 
 /**

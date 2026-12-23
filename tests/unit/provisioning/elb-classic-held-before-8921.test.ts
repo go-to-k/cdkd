@@ -20,6 +20,7 @@ import {
   type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
+import { classicElbPoliciesHeld } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 import {
   withUnsettledItems,
   unsettledContextOf,
@@ -248,3 +249,36 @@ describe('the converge leaves an out-of-band policy alone (go-to-k/cdkd#8921)', 
     expect(withoutHeldBefore(TYPE, bag, new Set(['Listeners']), held)).toBe(bag);
   });
 });
+
+describe('each key keeps its own evidence; the confirmation agrees with the patch (go-to-k/cdkd#8921)', () => {
+  const TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
+  it('strips a name only from the key whose path names it', () => {
+    const previous = { LBCookieStickinessPolicy: [{ PolicyName: 'p', CookieExpirationPeriod: '9' }] };
+    const keys = new Set(['LBCookieStickinessPolicy']);
+    expect(
+      withoutHeldBefore(TYPE, previous, keys, new Map([['Policies.heldBefore', new Set(['p'])]]))
+    ).toEqual(previous);
+    expect(
+      withoutHeldBefore(
+        TYPE,
+        previous,
+        keys,
+        new Map([['LBCookieStickinessPolicy.heldBefore', new Set(['p'])]])
+      )
+    ).toEqual({ LBCookieStickinessPolicy: [] });
+  });
+
+  it('a held-before policy the previous listener attached is not expected gone', () => {
+    const previous = { Listeners: [{ ...LISTENER, PolicyNames: ['oob-pp'] }], Policies: [ST] };
+    const desired = { Listeners: [LISTENER], Policies: [ST] };
+    const context = { unsettledProperties: new Set(['Policies']) };
+    expect(classicElbPoliciesHeld(desired, READ_MODEL, previous, context)).toBe(false);
+    expect(
+      classicElbPoliciesHeld(desired, READ_MODEL, previous, {
+        ...context,
+        unsettledItems: new Map([['Policies.heldBefore', new Set(['oob-pp'])]]),
+      })
+    ).toBe(true);
+  });
+});
+
