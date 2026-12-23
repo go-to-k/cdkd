@@ -523,6 +523,44 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
       expect(sent(DescribeVpcEndpointsCommand)).toHaveLength(2);
     });
 
+    describe('a failed create’s leftover (go-to-k/cdkd#8968)', () => {
+      const run = async (reads: unknown[], failedCreateOrphan = true): Promise<string[]> => {
+        const order: string[] = [];
+        mockSend.mockImplementation((cmd: unknown) => {
+          if (cmd instanceof DeleteVpcEndpointsCommand) {
+            order.push('delete');
+            return Promise.resolve({ Unsuccessful: [] });
+          }
+          order.push('read');
+          return order.includes('delete') ? Promise.reject(notFound()) : reads.shift();
+        });
+        await provider().delete('Endpoint', ID, TYPE, undefined, { failedCreateOrphan });
+        return order;
+      };
+      const pending = (PrivateDnsEnabled: boolean): Promise<unknown> =>
+        Promise.resolve(described({ State: 'pending', PrivateDnsEnabled }));
+
+      it('is deleted only once it left pending, so AWS releases its private DNS name', async () => {
+        const settled = Promise.resolve(described({ State: 'available', PrivateDnsEnabled: true }));
+        expect(await run([pending(true), pending(true), settled])).toEqual([
+          'read',
+          'read',
+          'read',
+          'delete',
+          'read',
+        ]);
+      });
+
+      it('is deleted at once without private DNS, or when it cannot be read', async () => {
+        expect(await run([pending(false)])).toEqual(['read', 'delete', 'read']);
+        expect(await run([Promise.reject(new Error('denied'))])).toEqual(['read', 'delete', 'read']);
+      });
+
+      it('does not delay any other delete', async () => {
+        expect(await run([], false)).toEqual(['delete', 'read']);
+      });
+    });
+
     it('treats an Unsuccessful not-found item as already deleted, after the region check', async () => {
       mockSend.mockResolvedValueOnce({
         Unsuccessful: [

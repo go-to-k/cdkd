@@ -70,7 +70,7 @@ import type {
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { deadlineSleep, rethrowIfDeadlineStopped } from '../../deployment/resource-deadline.js';
 
 const READBACK_KEYS: readonly string[] = [
   'IpAddressType',
@@ -142,6 +142,7 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     timeoutMs: 900_000,
     deletePollIntervalMs: 5_000,
     deleteTimeoutMs: 900_000,
+    pendingBeforeDeleteMs: 300_000,
     sleep: (ms: number): Promise<void> => deadlineSleep(ms),
   };
 
@@ -403,6 +404,35 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     }
   }
 
+  /**
+   * AWS keeps the private DNS name of an endpoint deleted while `pending` for many minutes after the
+   * endpoint is gone, and refuses the next endpoint that asks for it. Best effort.
+   */
+  private async waitWhilePendingPrivateDns(
+    endpointId: string,
+    logicalId: string,
+    mask: MaskerFn
+  ): Promise<void> {
+    const watch = startInterruptWatch(`VPC endpoint ${logicalId} pending wait`);
+    const giveUpAt = Date.now() + this.endpointWait.pendingBeforeDeleteMs;
+    try {
+      while (!watch.isInterrupted() && Date.now() < giveUpAt) {
+        const endpoint = await this.describe(endpointId);
+        if (endpointState(endpoint) !== 'pending' || endpoint?.PrivateDnsEnabled !== true) return;
+        await this.endpointWait.sleep(this.endpointWait.pollIntervalMs);
+      }
+    } catch (error) {
+      rethrowIfDeadlineStopped(error);
+      this.logger.debug(
+        mask(
+          `VPC endpoint ${endpointId}: not readable before its delete (${describeAwsFailure(error).summary})`
+        )
+      );
+    } finally {
+      watch.dispose();
+    }
+  }
+
   async update(
     logicalId: string,
     physicalId: string,
@@ -630,6 +660,9 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
       );
       this.logger.debug(mask(`VPC endpoint ${physicalId} does not exist, skipping deletion`));
     };
+    if (context?.failedCreateOrphan === true) {
+      await this.waitWhilePendingPrivateDns(physicalId, logicalId, mask);
+    }
     let response;
     try {
       response = await this.ec2Client.send(
