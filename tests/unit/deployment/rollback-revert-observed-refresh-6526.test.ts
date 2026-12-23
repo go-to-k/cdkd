@@ -133,7 +133,7 @@ async function restore(
 ): Promise<ResourceState | undefined> {
   const state: Record<string, ResourceState> = {
     // The failed deploy's record, which the replay holds until it restores.
-    Bkt: res(V2, previous.observedProperties && { BucketName: 'bkt-6526' }, { attributes: { Arn: 'arn-v2' } }),
+    Bkt: res(V2, { BucketName: 'bkt-6526' }, { attributes: { Arn: 'arn-v2' } }),
     // A sibling, so the readback's state-built context has one to carry.
     Queue: { ...res({}, undefined), physicalId: 'q-url', resourceType: 'AWS::SQS::Queue' },
   };

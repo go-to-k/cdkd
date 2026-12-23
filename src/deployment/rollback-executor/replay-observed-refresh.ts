@@ -18,6 +18,7 @@ import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
+import { baselineHoldingExpected } from '../expected-baseline.js';
 import { unchangedKeys } from '../deploy-engine/observed-capture-expected.js';
 import { baselineAfterRevert } from './replay-revert-unapplied.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
@@ -66,7 +67,7 @@ export async function withRefreshedObservedBaseline(
   refresh: ObservedBaselineRefresh
 ): Promise<ResourceState> {
   const { provider, restored } = refresh;
-  const record = withNewestSnapshot(replayed, refresh);
+  const record = await withNewestSnapshot(replayed, refresh);
   // Without a read, a snapshot of only some keys would report every other one.
   const unreadRecord = replayed.observedProperties === undefined ? replayed : record;
   if (refresh.capture === false) return unread(unreadRecord, refresh);
@@ -217,10 +218,10 @@ export async function withRefreshedObservedBaseline(
  * `record` with what the current record's snapshot holds at the declared keys no reverted bag
  * changed: that one is newer where `--accept` or `state refresh-observed` ran in between.
  */
-function withNewestSnapshot(
+async function withNewestSnapshot(
   record: ResourceState,
   refresh: ObservedBaselineRefresh
-): ResourceState {
+): Promise<ResourceState> {
   const current = forwardRecordOf(refresh);
   const [before, now] = [record.observedProperties, current?.observedProperties];
   if (
@@ -235,11 +236,27 @@ function withNewestSnapshot(
     return record;
   }
   const bags = revertedBags(refresh);
+  const leftAlone = Object.keys(record.properties ?? {}).filter(
+    (key) =>
+      !refresh.sent?.names.has(key) &&
+      bags.every((bag) => unchangedKeys(bag, record.properties, undefined, {}).has(key))
+  );
+  if (before === undefined) {
+    // Such a record is not read, unless that would lose a value recorded since.
+    const { seeded } = await baselineHoldingExpected({
+      logicalId: refresh.op.logicalId,
+      record,
+      read: now,
+      provider: refresh.provider,
+      against: 'template',
+      keys: new Set(leftAlone),
+    });
+    if (seeded.length === 0) return record;
+  }
   const observed = { ...before };
-  for (const key of Object.keys(record.properties ?? {})) {
-    if (refresh.sent?.names.has(key)) continue;
-    if (bags.some((bag) => !unchangedKeys(bag, record.properties, undefined, {}).has(key)))
-      continue;
+  for (const key of leftAlone) {
+    // A block the revert keeps for Cloud Control was not declared before: no read model is copied.
+    if (before !== undefined && !Object.hasOwn(before, key)) continue;
     // The record lists masked positions by path, so a key with one stays as the journal has it.
     if (maskedLeafCoordinatesOf([before?.[key], now[key]]).length > 0) continue;
     if (Object.hasOwn(now, key)) observed[key] = now[key];

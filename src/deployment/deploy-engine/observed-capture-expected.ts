@@ -29,8 +29,6 @@ export async function installExpectedBaseline(
   } catch {
     // No route: the seeder answers the read itself.
   }
-  const keys =
-    prior && unchangedKeys(prior.properties, target.properties, prior.observedProperties, read);
   const expected = await baselineHoldingExpected({
     logicalId,
     record: target,
@@ -40,7 +38,7 @@ export async function installExpectedBaseline(
     readContext: buildReadCurrentStateContext({ resources: stateResources }, logicalId),
     ...(prior !== undefined && {
       against: 'template' as const,
-      keys: keys!,
+      keys: unchangedKeys(prior.properties, target.properties, prior.observedProperties, read),
       ...(prior.observedProperties !== undefined && {
         proof: prior.observedProperties,
         unsent: prior.observedProperties,
