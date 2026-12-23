@@ -175,6 +175,16 @@ describe('CloudControlProvider.update on a Classic ELB (go-to-k/cdkd#8080)', () 
     readExtra = { Policies: [PP] };
     const markAttempted = vi.fn();
     await provider().update('Lb', LB, T, { ...V1, Policies: [PP, st9] }, V1, { markAttempted });
-    expect(markAttempted).toHaveBeenCalledWith('Policies.stickinessSent', ['st9']);
+    expect(markAttempted).toHaveBeenCalledWith('Policies.stickinessSent', ['st9|CookieExpirationPeriod=120']);
+  });
+
+  it('carries an earlier sent stickiness policy the read still shows (go-to-k/cdkd#8972)', async () => {
+    readExtra = { Policies: [PP], LBCookieStickinessPolicy: [{ PolicyName: 'st9', CookieExpirationPeriod: '120' }] };
+    const markAttempted = vi.fn();
+    await provider().update('Lb', LB, T, { ...V1, CrossZone: true }, V1, {
+      markAttempted,
+      unsettledItems: new Map([['Policies.stickinessSent', new Set(['st9|CookieExpirationPeriod=120'])]]),
+    });
+    expect(markAttempted).toHaveBeenCalledWith('Policies.stickinessSent', ['st9|CookieExpirationPeriod=120']);
   });
 });

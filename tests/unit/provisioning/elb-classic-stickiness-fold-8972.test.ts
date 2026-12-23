@@ -9,6 +9,10 @@ import {
   markClassicElbEvidence,
 } from '../../../src/provisioning/cloud-control/elb-classic-held-before.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
+import { unsettledMarkSinks } from '../../../src/deployment/deploy-engine/update-in-place/unsettled-marks.js';
+import { recordUnsettledMarks } from '../../../src/deployment/deploy-engine/execute/helpers.js';
+import { unsettledItemsOf } from '../../../src/state/unsettled-properties.js';
 
 const TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
 const LISTENER = { LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP' };
@@ -20,6 +24,8 @@ const sticky = (name: string, value: string) => ({
 });
 const ST = sticky('st', '60');
 const RECORD = { Listeners: [LISTENER], Policies: [PP, ST] };
+const VALUES: Record<string, string> = { st9: 'CookieExpirationPeriod=120', ap: 'CookieName=c', st: 'CookieExpirationPeriod=60' };
+const item = (name: string) => (name.includes('|') ? name : `${name}|${VALUES[name] ?? 'x=y'}`);
 const names = (bag: Record<string, unknown>) =>
   (bag['Policies'] as Array<{ PolicyName: string }>).map((p) => p.PolicyName);
 
@@ -53,25 +59,42 @@ const settle = (
     previous: opts.previous ?? RECORD,
     desired: opts.desired ?? RECORD,
     ...(opts.sent !== undefined && {
-      attemptedItems: new Map([[CLASSIC_ELB_STICKINESS_SENT_PATH, new Set(opts.sent)]]),
+      attemptedItems: new Map([[CLASSIC_ELB_STICKINESS_SENT_PATH, new Set(opts.sent.map(item))]]),
     }),
   });
 
 describe('the forward update records the stickiness policies it creates (go-to-k/cdkd#8972)', () => {
-  const mark = (held: Record<string, unknown> | undefined, properties: Record<string, unknown>) => {
+  const mark = (
+    held: Record<string, unknown> | undefined,
+    properties: Record<string, unknown>,
+    before?: string[]
+  ) => {
     const marks = new Map<string, readonly string[]>();
-    markClassicElbEvidence((path, items) => marks.set(path, items), held, [RECORD], properties);
+    markClassicElbEvidence(
+      {
+        markAttempted: (path, items) => marks.set(path, items),
+        ...(before !== undefined && { stickinessSentBefore: new Set(before) }),
+      },
+      held,
+      [RECORD],
+      properties
+    );
     return marks.get(CLASSIC_ELB_STICKINESS_SENT_PATH);
   };
 
-  it('names a stickiness policy sent under Policies that the read did not hold', () => {
+  it('names, with its definition, a stickiness policy sent under Policies that the read did not hold', () => {
     const properties = { ...RECORD, Policies: [PP, ST, sticky('st9', '120'), sticky('old', '5')] };
     const held = { ...LIVE, LBCookieStickinessPolicy: [{ PolicyName: 'old', CookieExpirationPeriod: '5' }] };
-    expect(mark(held, properties)).toEqual(['st', 'st9']);
+    expect(mark(held, properties)).toEqual(['st|CookieExpirationPeriod=60', 'st9|CookieExpirationPeriod=120']);
   });
 
-  it('names nothing on an unread load balancer', () => {
-    expect(mark(undefined, { ...RECORD, Policies: [sticky('st9', '120')] })).toBeUndefined();
+  it('keeps an earlier entry only while the read shows it unchanged', () => {
+    const before = ['st9|CookieExpirationPeriod=120', 'gone|CookieExpirationPeriod=1', 'st|CookieExpirationPeriod=5'];
+    expect(mark(LIVE, RECORD, before)).toEqual(['st9|CookieExpirationPeriod=120']);
+  });
+
+  it('names nothing, and keeps the earlier entries, on an unread load balancer', () => {
+    expect(mark(undefined, { ...RECORD, Policies: [sticky('st9', '120')] }, ['x|y=z'])).toBeUndefined();
   });
 });
 
@@ -96,6 +119,10 @@ describe('the converge reads a sent stickiness policy under Policies (go-to-k/cd
     expect(names(await settle(LIVE, { sent: ['other'] }))).toEqual(['pp']);
   });
 
+  it('never folds a same-named policy whose definition changed since it was sent', async () => {
+    expect(names(await settle(LIVE, { sent: ['st9|CookieExpirationPeriod=60'] }))).toEqual(['pp']);
+  });
+
   it('leaves out one the template still names', async () => {
     const desired = { ...RECORD, LBCookieStickinessPolicy: [{ PolicyName: 'st9', CookieExpirationPeriod: '120' }] };
     expect(names(await settle(LIVE, { desired, sent: ['st9'] }))).toEqual(['pp']);
@@ -115,5 +142,35 @@ describe('the converge reads a sent stickiness policy under Policies (go-to-k/cd
   it('folds nothing when Policies is not substituted, or for another type', async () => {
     expect((await settle(LIVE, { names: ['Listeners'], sent: ['st9'] }))['Policies']).toEqual(RECORD.Policies);
     expect((await settle(LIVE, { type: 'AWS::Some::Type', sent: ['st9'] }))['Policies']).toEqual(LIVE.Policies);
+  });
+});
+
+describe('each pre-write read replaces the sent evidence (go-to-k/cdkd#8972)', () => {
+  const PATH = CLASSIC_ELB_STICKINESS_SENT_PATH;
+  const record = {
+    physicalId: 'lb-1',
+    resourceType: TYPE,
+    properties: RECORD,
+    unsettledProperties: ['Policies'],
+    unsettledItems: { [PATH]: ['st9|CookieExpirationPeriod=120'] },
+  } as unknown as ResourceState;
+
+  it('a retried attempt replaces the first attempt in the sink', () => {
+    const engine = { unsettledItemMarks: new Map(), unsettledMarks: new Map() };
+    const sink = unsettledMarkSinks(engine as never, 'Lb', {}, record);
+    sink.markAttempted(PATH, ['a|x=1']);
+    sink.markAttempted(PATH, []);
+    expect(engine.unsettledItemMarks.get('Lb')?.get(PATH)).toEqual(new Set());
+  });
+
+  it("a later failure's empty read clears the record's earlier entries", () => {
+    const engine = {
+      noEchoRun: { noEchoMacSent: new Map() },
+      unsettledMarks: new Map([['Lb', new Set(['Policies'])]]),
+      unsettledItemMarks: new Map([['Lb', new Map([[PATH, new Set<string>()]])]]),
+    };
+    const resources: Record<string, ResourceState> = { Lb: record };
+    recordUnsettledMarks(engine as never, resources);
+    expect(unsettledItemsOf(resources['Lb']).has(PATH)).toBe(false);
   });
 });
