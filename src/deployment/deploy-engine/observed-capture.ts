@@ -14,6 +14,7 @@ import { markUnappliedSentKeys } from './observed-capture-unapplied.js';
 import { warnHeldRemovals } from './observed-capture-held-removals.js';
 import { installExpectedBaseline } from './observed-capture-expected.js';
 import { type JournaledBaseline, journaledBaselines } from './journaled-baseline.js';
+import { versionedBaselines } from './versioned-baseline.js';
 import { keptInAws, listedAsKept } from '../outside-members.js';
 import {
   stampCcUnsetKeysAtCapture,
@@ -138,6 +139,8 @@ export class ObservedCapture {
   private readonly deps: ObservedCaptureDeps;
   /** The records whose earlier baseline only the journal of an unfinished deploy holds. */
   private journaled: ReadonlyMap<string, JournaledBaseline> = new Map();
+  /** Those whose earlier baseline only an earlier version of the state holds. Never rejects. */
+  private versioned: Promise<ReadonlyMap<string, JournaledBaseline>> = Promise.resolve(new Map());
 
   private readonly rereads = new WeakMap<Promise<unknown>, Reread>();
 
@@ -238,7 +241,10 @@ export class ObservedCapture {
     this.ownWriteReads.clear();
     const refreshes = new Map(this.refreshTasks);
     this.refreshTasks.clear();
-    const resolved = await Promise.all(entries.map(([, p]) => p));
+    const [versioned, ...resolved] = await Promise.all([
+      this.versioned,
+      ...entries.map(([, p]) => p),
+    ]);
     /** The record or journal entry whose baseline the read stored for `logicalId` is held to. */
     const earlierOf = (
       logicalId: string,
@@ -248,7 +254,7 @@ export class ObservedCapture {
       const prior =
         own?.task === task && own.own.inPlace === true ? previous[logicalId] : undefined;
       if (prior === undefined && refreshes.get(logicalId) !== task) return {};
-      return { prior, journaled: this.journaled.get(logicalId) };
+      return { prior, journaled: this.journaled.get(logicalId) ?? versioned.get(logicalId) };
     };
     // After a success the earlier baseline is gone, and the next read would absorb what changed.
     await Promise.all(
@@ -367,16 +373,27 @@ export class ObservedCapture {
 
   kickOffAutoRefreshObservedProperties(
     stateResources: Record<string, ResourceState>,
-    recorded: Pick<StackState, 'imports' | 'outputReads' | 'supersededJournalSegments'>,
-    journalSegments?: readonly RollbackJournalSegment[] | null
+    recorded: Pick<
+      StackState,
+      'imports' | 'outputReads' | 'supersededJournalSegments' | 'stackInstanceId'
+    >,
+    journalSegments?: readonly RollbackJournalSegment[] | null,
+    earlierVersions?: () => AsyncIterable<unknown>
   ): void {
     this.journaled = new Map();
+    this.versioned = Promise.resolve(new Map());
     if (this.deps.options.captureObservedState !== true) return;
     if (this.deps.options.dryRun === true) return;
-    this.journaled = journaledBaselines(
-      { ...recorded, resources: stateResources },
-      journalSegments
-    );
+    const state = { ...recorded, resources: stateResources };
+    const journal = journaledBaselines(state, journalSegments);
+    this.journaled = journal.found;
+    if (earlierVersions !== undefined) {
+      this.versioned = versionedBaselines(state, journal, earlierVersions, (error) =>
+        this.deps.logger.debug(
+          safeMsg`The earlier versions of the state could not all be read (${describeAwsFailure(error).summary}): a drift baseline only they hold is read from AWS instead.`
+        )
+      );
+    }
     let toRefresh = 0;
     let unfinished = 0;
     let refused = 0;

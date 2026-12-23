@@ -14,6 +14,10 @@ import type { ResourceState } from '../../../src/types/state.js';
  * go-to-k/cdkd#8986: a deploy that fails after its update leaves the earlier baseline in the journal
  * only, and the next deploy keeps it from there, whether or not it updates the resource itself.
  *
+ * go-to-k/cdkd#9001: a killed deploy writes no journal, and a success deletes it, so the next deploy
+ * keeps the earlier baseline from the versions of the state. `versioned-baseline-9001.test.ts` holds
+ * the cases that must take none.
+ *
  * Property twin of `CdkdCaptureBaseline.tla:249` (NoLaunderedDeclared).
  */
 
@@ -87,7 +91,7 @@ function unfinished(state: Records, properties: Bag): Records {
 }
 
 /** The deploy after it: `updated` when it updates the resource again. */
-async function deployAfter(state: Records, segments: RollbackJournalSegment[], live: Bag, siblings: Records = {}, updated?: Bag, extra: Bag = {}): Promise<Records> {
+async function deployAfter(state: Records, segments: RollbackJournalSegment[], live: Bag, siblings: Records = {}, updated?: Bag, extra: Bag = {}, versions: Records[] = []): Promise<Records> {
   const provider = providerOf(live);
   const capture = captureOf(provider);
   // A sibling keeps its own baseline, so only the resource is refreshed.
@@ -95,7 +99,9 @@ async function deployAfter(state: Records, segments: RollbackJournalSegment[], l
     Object.entries(siblings).map(([id, other]) => [id, { ...structuredClone(other), observedProperties: structuredClone(other.properties) }])
   );
   const now: Records = { ...others, [ID]: structuredClone(state[ID]!) };
-  capture.kickOffAutoRefreshObservedProperties(now, extra, segments);
+  capture.kickOffAutoRefreshObservedProperties(now, { stackInstanceId: 'i', ...extra }, segments, async function* () {
+    for (const resources of versions) yield structuredClone({ stackInstanceId: 'i', resources });
+  });
   const next: Records = updated === undefined ? now : { ...now, [ID]: { ...now[ID]!, properties: updated } };
   if (updated !== undefined) {
     capture.kickOffObservedCapture(
@@ -117,6 +123,22 @@ const failTwiceThenUpdate = (state: Records, properties: Bag, live: Bag, sibling
   const twice = unfinished(once, last);
   const segments = [segment(state[ID]!, middle), segment(once[ID]!, last, { timestamp: 2, runId: 'two' })];
   return deployAfter(twice, segments, live, siblings, properties);
+};
+
+const killThenDeploy = (state: Records, properties: Bag, live: Bag, siblings: Records = {}): Promise<Records> =>
+  deployAfter(unfinished(state, properties), [], live, siblings, undefined, {}, [state]);
+
+const killTwiceThenUpdate = (state: Records, properties: Bag, live: Bag, siblings: Records = {}): Promise<Records> => {
+  const middle = { ...state[ID]!.properties, Description: 'between' };
+  const once = unfinished(state, middle);
+  const twice = unfinished(once, { ...middle, Description: 'again' });
+  return deployAfter(twice, [], live, siblings, properties, {}, [twice, once, once, state, state]);
+};
+
+/** The journal of the second holds a record without a baseline; the first left only versions. */
+const killThenFailThenDeploy = (state: Records, properties: Bag, live: Bag, siblings: Records = {}): Promise<Records> => {
+  const once = unfinished(state, { ...state[ID]!.properties, Description: 'between' });
+  return deployAfter(unfinished(once, properties), [segment(once[ID]!, properties)], live, siblings, undefined, {}, [once, state]);
 };
 
 /** The rollback of a deploy that had sent `forward`, after which AWS answers `live`. */
@@ -262,6 +284,9 @@ const WRITERS = {
   rollback: rollBack,
   'failed deploy, then one with nothing to update,': failThenDeploy,
   'deploy after two failed ones': failTwiceThenUpdate,
+  'killed deploy, then one with nothing to update,': killThenDeploy,
+  'deploy after two killed ones': killTwiceThenUpdate,
+  'killed deploy, a failed one, then one with nothing to update,': killThenFailThenDeploy,
 };
 
 describe.each(Object.entries(WRITERS))('a change made outside cdkd before a %s of another property', (writer, write) => {
@@ -482,6 +507,9 @@ const ROUTES = [
   ['cc-api', deploy],
   ['sdk after a failed one', failThenDeploy],
   ['sdk after two failed ones', failTwiceThenUpdate],
+  ['sdk after a killed one', killThenDeploy],
+  ['sdk after two killed ones', killTwiceThenUpdate],
+  ['sdk after a killed and a failed one', killThenFailThenDeploy],
 ] as const;
 describe.each(ROUTES)('consecutive deploys with no change made outside cdkd, routed to %s', (route, write) => {
   const provisionedBy = route === 'cc-api' ? 'cc-api' : 'sdk';

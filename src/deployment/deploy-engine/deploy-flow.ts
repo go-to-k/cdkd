@@ -283,7 +283,10 @@ export async function doDeployWithPrefetch(
     engine.observedCapture.kickOffAutoRefreshObservedProperties(
       currentState.resources,
       currentState,
-      engine.replacementRun.ccCreateSegments
+      engine.replacementRun.ccCreateSegments,
+      currentEtag === undefined
+        ? undefined
+        : () => engine.stateBackend.stateVersionsBefore(stackName, engine.stackRegion, currentEtag)
     );
 
     engine.logger.debug(

@@ -50,6 +50,67 @@ export async function readEarlierStateResources(
   return read.filter((r): r is EarlierStateRecord => r !== undefined);
 }
 
+/** Versions and bytes one walk reads at most. A deploy writes about one version per resource. */
+export const STATE_VERSION_WALK_MAX = 200;
+export const STATE_VERSION_WALK_MAX_BYTES = 64 * 1024 * 1024;
+const STATE_VERSION_WALK_BATCH = 8;
+
+/**
+ * The bodies written before the one with `etag`, newest first, with none left out: it ends at a
+ * deletion, at a write S3 kept no version of, and at the caps, and rejects on an unreadable one.
+ */
+export async function* stateVersionsBefore(
+  s3: S3Client,
+  bucket: string,
+  owner: { ExpectedBucketOwner?: string },
+  key: string,
+  etag: string
+): AsyncGenerator<unknown, void, undefined> {
+  const listed = await s3.send(
+    new ListObjectVersionsCommand({
+      Bucket: bucket,
+      ...owner,
+      Prefix: key,
+      EncodingType: LISTING_ENCODING_TYPE,
+    })
+  );
+  // S3 lists newest first; `LastModified` has whole seconds only, so sorting by it loses the order.
+  const written = (listed.Versions ?? []).filter((v) => decodeListingKey(v.Key) === key);
+  const deletedAt = Math.max(
+    -Infinity,
+    ...(listed.DeleteMarkers ?? [])
+      .filter((m) => decodeListingKey(m.Key) === key)
+      .map((m) => m.LastModified?.getTime() ?? Infinity)
+  );
+  const from = written.findIndex((v) => v.ETag === etag);
+  // A suspended bucket overwrites its `null` version, so what was before it is not all there.
+  const isKept = (id: string | undefined): boolean => id !== undefined && id !== 'null';
+  if (from < 0 || !isKept(written[from]!.VersionId)) return;
+  const versions: string[] = [];
+  let bytes = 0;
+  for (const v of written.slice(from + 1, from + 1 + STATE_VERSION_WALK_MAX)) {
+    bytes += v.Size ?? 0;
+    if (
+      !isKept(v.VersionId) ||
+      (v.LastModified?.getTime() ?? -Infinity) <= deletedAt ||
+      bytes > STATE_VERSION_WALK_MAX_BYTES
+    ) {
+      break;
+    }
+    versions.push(v.VersionId!);
+  }
+  for (let at = 0; at < versions.length; at += STATE_VERSION_WALK_BATCH) {
+    yield* await Promise.all(
+      versions.slice(at, at + STATE_VERSION_WALK_BATCH).map(async (VersionId): Promise<unknown> => {
+        const got = await s3.send(
+          new GetObjectCommand({ Bucket: bucket, ...owner, Key: key, VersionId })
+        );
+        return JSON.parse((await got.Body?.transformToString()) ?? '');
+      })
+    );
+  }
+}
+
 /** A failed listing answers true, so a denial never suppresses the kept-versions warning. */
 export async function keyMayHaveVersions(
   s3: S3Client,

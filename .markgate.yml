@@ -274,6 +274,8 @@ gates:
       - "src/deployment/resource-deadline.ts"
       - "src/deployment/deploy-engine/create.ts"
       - "src/deployment/deploy-engine/journaled-baseline.ts"
+      - "src/deployment/deploy-engine/versioned-baseline.ts"
+      - "src/state/earlier-state-versions.ts"
       - "src/deployment/deploy-engine/observed-capture-expected.ts"
       - "src/deployment/expected-baseline.ts"
       - "src/deployment/unsent-baseline.ts"

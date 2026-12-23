@@ -12,6 +12,15 @@ export interface JournaledBaseline {
   later: readonly Record<string, unknown>[];
 }
 
+export interface JournalVerdicts {
+  found: Map<string, JournaledBaseline>;
+  /** Ids the journal decided, `found` or not: no other source may answer for them. */
+  settled: ReadonlySet<string>;
+  later: ReadonlyMap<string, readonly Record<string, unknown>[]>;
+  /** Whether every segment could be read. If not, an id outside `settled` is undecided too. */
+  complete: boolean;
+}
+
 /**
  * A deploy that did not finish saved the records it updated without a baseline: the earlier one is
  * only in its journal. A fresh read cannot stand in for it, as it holds what changed outside cdkd.
@@ -19,20 +28,28 @@ export interface JournaledBaseline {
 export function journaledBaselines(
   state: Pick<StackState, 'resources' | 'supersededJournalSegments'>,
   segments: readonly RollbackJournalSegment[] | null | undefined
-): Map<string, JournaledBaseline> {
+): JournalVerdicts {
   const found = new Map<string, JournaledBaseline>();
-  if (!Array.isArray(segments)) return found;
-  const stamp = supersededJournalSegmentsOf(state);
   const settled = new Set<string>();
   const laterOf = new Map<string, Record<string, unknown>[]>();
+  const verdicts = { found, settled, later: laterOf };
+  // `undefined`: there is no journal. `null`: it could not be read.
+  if (!Array.isArray(segments)) return { ...verdicts, complete: segments === undefined };
+  const stamp = supersededJournalSegmentsOf(state);
+  let complete = true;
   const noteLater = (logicalId: string, bag: Record<string, unknown> | undefined): void => {
     if (bag !== undefined) laterOf.set(logicalId, [...(laterOf.get(logicalId) ?? []), bag]);
   };
   for (const segment of [...(segments as readonly RollbackJournalSegment[])].reverse()) {
-    if (isSegmentSupersededBySuccess(stamp, segment) || !Array.isArray(segment.operations)) {
+    if (isSegmentSupersededBySuccess(stamp, segment)) continue;
+    if (!Array.isArray(segment.operations)) {
+      complete = false;
       continue;
     }
     const failedOps = Array.isArray(segment.failedOperations) ? segment.failedOperations : [];
+    if (segment.failedOperations !== undefined && failedOps !== segment.failedOperations) {
+      complete = false;
+    }
     // A failed replacement journals both; settling its create can drop the marks below.
     const failedAs = (changeType: 'CREATE' | 'UPDATE'): Set<string> =>
       new Set(failedOps.filter((op) => op.changeType === changeType).map((op) => op.logicalId));
@@ -84,5 +101,5 @@ export function journaledBaselines(
       }
     }
   }
-  return found;
+  return { ...verdicts, complete };
 }

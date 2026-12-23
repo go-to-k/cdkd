@@ -1,0 +1,344 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
+import { REPLACED_BY_PROVIDER_TYPES } from '../../../src/deployment/deploy-engine/versioned-baseline.js';
+import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+/**
+ * go-to-k/cdkd#9001: which earlier baseline a deploy may take from the versions of the state, after
+ * a deploy that left none and no journal. `unsent-baseline-8969.test.ts` runs the class over them.
+ */
+
+type Bag = Record<string, unknown>;
+type Records = Record<string, ResourceState>;
+const ID = 'R';
+const BUCKET = 'AWS::S3::Bucket';
+const ROLE = 'AWS::IAM::Role';
+const KEY = 'PublicAccessBlockConfiguration';
+const blocked = (on: boolean): Bag => ({ BlockPublicAcls: on });
+const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+beforeEach(() => vi.clearAllMocks());
+
+interface Version {
+  resources: unknown;
+  stackInstanceId?: string | undefined;
+}
+interface Setup {
+  now: ResourceState;
+  others?: Records;
+  /** Newest first; the version the deploy loaded is not among them. */
+  versions: unknown[];
+  instance?: string | undefined;
+  segments?: RollbackJournalSegment[] | null | undefined;
+  live?: Bag;
+  driftOnly?: string[];
+  /** The template of a deploy that updates the resource too. */
+  updated?: Bag;
+}
+
+const base = (extra: Partial<ResourceState> = {}): ResourceState => ({
+  physicalId: 'r-1',
+  resourceType: BUCKET,
+  properties: { Description: 'one' },
+  attributes: {},
+  dependencies: [],
+  provisionedBy: 'sdk',
+  ...extra,
+});
+const held = (extra: Partial<ResourceState> = {}): ResourceState =>
+  base({ observedProperties: { Description: 'one', [KEY]: blocked(true) }, ...extra });
+const missed = (extra: Partial<ResourceState> = {}): ResourceState =>
+  base({ properties: { Description: 'two' }, observedCaptureMissed: true, ...extra });
+const at = (record: unknown, more: Partial<Version> = {}, others: Records = {}): Version => ({
+  stackInstanceId: 'i',
+  resources: { ...others, ...(record !== undefined && { [ID]: record }) },
+  ...more,
+});
+
+/** The deploy after it, with nothing to update; `reads` counts the versions it asked for. */
+async function nextDeploy(setup: Setup): Promise<{ record: ResourceState; reads: number; asked: number }> {
+  const live = setup.live ?? { Description: 'two', [KEY]: blocked(false) };
+  const provider = {
+    readCurrentState: vi.fn(async () => structuredClone(live)),
+    getDriftUnknownPaths: () => [],
+    getDriftOnlyReadKeys: (_type: string, bag: Bag) => (setup.driftOnly ?? []).filter((key) => !(key in bag)),
+  };
+  const capture = new ObservedCapture({
+    logger,
+    options: { captureObservedState: true, dryRun: false },
+    resolver: {} as never,
+    providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) } as never,
+    printingSecretsFor: () => undefined,
+    fingerprintNoEchoValues: () => undefined,
+    provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+  });
+  const resources: Records = structuredClone({ ...setup.others, [ID]: setup.now });
+  let [reads, asked] = [0, 0];
+  capture.kickOffAutoRefreshObservedProperties(
+    resources,
+    { stackInstanceId: 'instance' in setup ? setup.instance : 'i' } as never,
+    'segments' in setup ? setup.segments : undefined,
+    () => {
+      asked++;
+      return (async function* () {
+        for (const version of setup.versions) {
+          reads++;
+          if (version instanceof Error) throw version;
+          yield structuredClone(version);
+        }
+      })();
+    }
+  );
+  const loaded = structuredClone(resources);
+  if (setup.updated !== undefined) {
+    const { unsettledProperties: _settled, ...record } = resources[ID]!;
+    resources[ID] = { ...record, properties: setup.updated };
+    capture.kickOffObservedCapture(
+      provider as never, ID, 'r-1', BUCKET, setup.updated,
+      { afterOwnWrite: true }, undefined, undefined, { sent: [], inPlace: true }
+    );
+  }
+  await capture.drainObservedCaptures(resources, loaded);
+  return { record: resources[ID]!, reads, asked };
+}
+
+async function isKept(setup: Setup, key = KEY): Promise<boolean> {
+  const { record } = await nextDeploy(setup);
+  expect(record).not.toHaveProperty('observedCaptureMissed');
+  const [now, was] = [blocked(false), blocked(true)].map((v) => JSON.stringify(v));
+  const got = JSON.stringify(record.observedProperties?.[key]);
+  if (key === KEY) expect([now, was]).toContain(got);
+  return got === was;
+}
+
+describe('the earlier baseline is taken', () => {
+  it.each<[string, Setup]>([
+    ['past versions the resource did not change in', { now: missed(), versions: [at(missed()), at(missed()), at(held())] }],
+    ['past a second unfinished deploy', { now: missed(), versions: [at(missed({ properties: { Description: 'x' } })), at(held())] }],
+    ['at one name generation', { now: missed({ nameGeneration: 2 }), versions: [at(held({ nameGeneration: 2 }))] }],
+    ['on a stack without an instance id, by an id AWS assigned to the resource', {
+      now: missed({ resourceType: ROLE, attributes: { RoleId: 'AROA1' } }),
+      versions: [at(held({ resourceType: ROLE, attributes: { RoleId: 'AROA1' } }), { stackInstanceId: undefined })],
+      instance: undefined,
+    }],
+    ['on a stack without an instance id, by a physical id AWS assigned', {
+      now: missed({ resourceType: 'AWS::EC2::Subnet', physicalId: 'subnet-1' }),
+      versions: [at(held({ resourceType: 'AWS::EC2::Subnet', physicalId: 'subnet-1' }), { stackInstanceId: undefined })],
+      instance: undefined,
+    }],
+    ['beside a secret of another resource', {
+      now: missed(),
+      others: { S: base({ physicalId: 's', properties: { P: '{{resolve:ssm:p}}' }, observedProperties: {} }) },
+      versions: [at(held(), {}, { S: base({ physicalId: 's', properties: { P: '***' } }) })],
+    }],
+    ['at a value that spells no text, of a resource with a secret', {
+      now: missed({ properties: { Description: 'two', P: '***' } }),
+      versions: [at(held({ properties: { Description: 'one', P: '***' } }))],
+      live: { Description: 'two', P: '***', [KEY]: blocked(false) },
+    }],
+  ])('%s', async (_name, setup) => {
+    expect(await isKept(setup)).toBe(true);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+});
+
+const operation = (changeType: string, previousState: ResourceState): RollbackJournalSegment =>
+  ({
+    timestamp: 1, runId: 'one', reason: 'no-rollback-failure', initialDeploy: false,
+    operations: [{ logicalId: ID, changeType, resourceType: BUCKET, physicalId: 'r-1', previousState, properties: {} }],
+  }) as never;
+
+describe('no earlier baseline is taken', () => {
+  const roleWith = (RoleId?: string): Partial<ResourceState> => ({ resourceType: ROLE, attributes: RoleId === undefined ? {} : { RoleId } });
+  const typed = (resourceType: string): Setup => ({ now: missed({ resourceType }), versions: [at(held({ resourceType }))] });
+  it.each<[string, Setup]>([
+    ['with no earlier version', { now: missed(), versions: [] }],
+    // Another resource.
+    ['another physical id', { now: missed(), versions: [at(held({ physicalId: 'old' }))] }],
+    ['another type', { now: missed(), versions: [at(held({ resourceType: 'AWS::SQS::Queue' }))] }],
+    ['another route', { now: missed({ provisionedBy: 'cc-api' }), versions: [at(held())] }],
+    ['another route in between', { now: missed(), versions: [at(missed({ provisionedBy: 'cc-api' })), at(held())] }],
+    ['a version without the resource in between', { now: missed(), versions: [at(undefined), at(held())] }],
+    ['another id in between', { now: missed(), versions: [at(missed({ physicalId: 'r-2' })), at(held())] }],
+    ['an earlier stack of the same name', { now: missed(), versions: [at(held(), { stackInstanceId: 'before' })] }],
+    // Created again under the same id.
+    ['a replacement under the same id', { now: missed({ nameGeneration: 1 }), versions: [at(held())] }],
+    ['a rollback that re-created it', { now: missed({ nameGenerationHigh: 1 }), versions: [at(held())] }],
+    ['another id assigned by AWS', { now: missed(roleWith('B')), versions: [at(held(roleWith('A')))] }],
+    ['an id assigned by AWS only one of them records', { now: missed(roleWith('B')), versions: [at(held(roleWith()))] }],
+    ['an id assigned by AWS only the earlier one records', { now: missed(roleWith()), versions: [at(held(roleWith('A')))] }],
+    ['no evidence, on a stack without an instance id', { now: missed(), versions: [at(held(), { stackInstanceId: undefined })], instance: undefined }],
+    ['a type its provider replaces by itself', typed('AWS::EC2::Route')],
+    ['a type that goes with its parent', typed('AWS::S3::BucketPolicy')],
+    // Not cdkd's own unfinished write.
+    ['a baseline an import refused', { now: missed(), versions: [at(held({ observedBaselineRefused: true }))] }],
+    ['a refused record in between', { now: missed(), versions: [at(missed({ observedBaselineRefused: true })), at(held())] }],
+    ['an import that left no baseline', { now: missed({ awsReadRecordedKeys: [] }), versions: [at(held())] }],
+    ['an import that left no baseline, in between', { now: missed(), versions: [at(missed({ awsReadRecordedKeys: [] })), at(held())] }],
+    ['a record without the marker in between', { now: missed(), versions: [at(base()), at(held())] }],
+    // The journal has the last word.
+    ['a create the journal records', { now: missed(), versions: [at(held())], segments: [operation('CREATE', held())] }],
+    ['an unreadable journal', { now: missed(), versions: [at(held())], segments: null }],
+    ['a malformed segment', { now: missed(), versions: [at(held())], segments: [{ ...operation('UPDATE', held()), operations: undefined as never }] }],
+    ['malformed failed operations', { now: missed(), versions: [at(held())], segments: [{ ...operation('UPDATE', held()), operations: [], failedOperations: {} as never }] }],
+    // Unreadable versions.
+    ['a version that cannot be read', { now: missed(), versions: [new Error('AccessDenied'), at(held())] }],
+    ['a malformed body', { now: missed(), versions: [null, at(held())] }],
+    ['a malformed record', { now: missed(), versions: [at(null), at(held())] }],
+    ['malformed properties', { now: missed(), versions: [at(missed({ properties: null as never })), at(held())] }],
+    ['a malformed snapshot', { now: missed(), versions: [at(held({ observedProperties: [] as never }))] }],
+  ])('%s', async (_name, setup) => {
+    expect(await isKept(setup)).toBe(false);
+  });
+
+  it.each<[string, Partial<Setup>]>([
+    ['set by a deploy in between, then withdrawn', { versions: [at(missed({ properties: { Description: 'x', [KEY]: blocked(false) } })), at(held())] }],
+    ['a deploy in between left unsettled', { versions: [at(missed({ unsettledProperties: [KEY] })), at(held())] }],
+    ['the last deploy left unsettled, sent again by an update', {
+      now: missed({ unsettledProperties: [KEY] }), versions: [at(held())], updated: { Description: 'three' },
+    }],
+    ['the last deploy left unsettled', { now: missed({ unsettledProperties: [KEY] }), versions: [at(held())] }],
+    ['a failed update attempted', {
+      versions: [at(held())],
+      segments: [{
+        ...operation('UPDATE', missed()),
+        operations: [],
+        failedOperations: [{ logicalId: ID, changeType: 'UPDATE', resourceType: BUCKET, physicalId: 'r-1', attemptedProperties: { [KEY]: blocked(false) } }],
+      } as never],
+    }],
+  ])('at a property %s', async (_name, setup) => {
+    expect(await isKept({ now: missed(), versions: [], ...setup })).toBe(false);
+  });
+});
+
+describe('a secret an earlier version holds', () => {
+  const SECRET = 'hunter2';
+  const said = (): string => JSON.stringify([logger.debug, logger.warn, logger.info].map((f) => f.mock.calls));
+  const type = 'AWS::KMS::Key';
+  const document = (Principal: string): Bag => ({ Statement: [{ Principal }] });
+  const live = { Description: 'two', KeyPolicy: document('now') };
+  const older = (properties: Bag, extra: Partial<ResourceState> = {}): ResourceState =>
+    held({ resourceType: type, properties: { Description: 'one', ...properties }, observedProperties: { Description: 'one', KeyPolicy: document(SECRET) }, ...extra });
+  const now = (properties: Bag = {}, extra: Partial<ResourceState> = {}): ResourceState =>
+    missed({ resourceType: type, properties: { Description: 'two', ...properties }, ...extra });
+  const run = async (setup: Setup): Promise<void> => {
+    const { record } = await nextDeploy({ live, ...setup });
+    expect(JSON.stringify(record) + said()).not.toContain(SECRET);
+    expect(record.observedProperties?.['KeyPolicy']).toEqual(document('now'));
+  };
+
+  it('is the premise: the same value of a resource without one is kept', async () => {
+    const { record } = await nextDeploy({ live, now: now(), versions: [at(older({}))] });
+    expect(record.observedProperties?.['KeyPolicy']).toEqual(document(SECRET));
+  });
+
+  it.each(['***', '{{resolve:ssm-secure:p}}'])('does not come back once scrubbed to %s', async (mask) => {
+    await run({ now: now({ P: mask }), versions: [at(older({ P: SECRET }))] });
+  });
+
+  it('does not come back when another resource was scrubbed', async () => {
+    const other = (P: string): Records => ({ S: base({ physicalId: 's', properties: { P }, observedProperties: {} }) });
+    await run({ now: now(), others: other('***'), versions: [at(older({}), {}, other(SECRET))] });
+  });
+
+  it('does not come back when only a version in between holds the mask', async () => {
+    const other = (P: string): Records => ({ S: base({ physicalId: 's', properties: { P }, observedProperties: {} }) });
+    await run({ now: now(), versions: [at(now(), {}, other('***')), at(older({}), {}, other(SECRET))] });
+  });
+
+  it.each<[string, Partial<ResourceState>, Bag]>([
+    ['a mask', {}, { P: '***' }],
+    ['a reference', {}, { P: '{{resolve:secretsmanager:s}}' }],
+    ['a position', { noEchoLeaves: [['P']] }, { P: 'x' }],
+  ])('is not taken at a key that may echo %s of the same record', async (_name, extra, properties) => {
+    await run({ now: now(properties, extra), versions: [at(older(properties, extra))] });
+  });
+
+  it('is not carried at a key only drift reads', async () => {
+    const carried = async (P: Bag): Promise<unknown> => {
+      const setup = { now: now(P), versions: [at(older(P))], live: { Description: 'two', ...P }, driftOnly: ['KeyPolicy'] };
+      return (await nextDeploy(setup)).record.observedProperties?.['KeyPolicy'];
+    };
+    expect(await carried({})).toEqual(document(SECRET));
+    expect(await carried({ P: '***' })).toBeUndefined();
+  });
+
+  it('is not taken from a sibling that has gone since', async () => {
+    const own = { LifecycleHookName: 'own', LifecycleTransition: 'launch' };
+    const group = { resourceType: 'AWS::AutoScaling::AutoScalingGroup', properties: { LifecycleHookSpecificationList: [own], Cooldown: '1' } };
+    const hook: Records = {
+      Hook: base({
+        resourceType: 'AWS::AutoScaling::LifecycleHook', physicalId: 'r-1|theirs',
+        properties: { LifecycleHookName: 'theirs', LifecycleTransition: 'launch', NotificationMetadata: '***', AutoScalingGroupName: 'r-1' },
+      }),
+    };
+    const theirs = { LifecycleHookName: 'theirs', LifecycleTransition: 'launch', NotificationMetadata: SECRET };
+    const { record } = await nextDeploy({
+      now: missed(group),
+      versions: [at(held({ ...group, observedProperties: { LifecycleHookSpecificationList: [own, theirs], Cooldown: '1' } }), {}, hook)],
+      live: { LifecycleHookSpecificationList: [{ ...own, HeartbeatTimeout: 60 }], Cooldown: '1' },
+    });
+    expect(record.observedProperties).toEqual({ LifecycleHookSpecificationList: [own], Cooldown: '1' });
+  });
+});
+
+describe('the versions are read', () => {
+  it('for no record that holds a baseline, had none to hold, or was refused one', async () => {
+    for (const now of [held(), base(), missed({ observedBaselineRefused: true })]) {
+      expect((await nextDeploy({ now, versions: [at(held())] })).asked).toBe(0);
+    }
+  });
+
+  it('not when the journal answers', async () => {
+    const setup = { now: missed(), versions: [at(held())], segments: [operation('UPDATE', held())] };
+    expect((await nextDeploy(setup)).asked).toBe(0);
+  });
+
+  it('past a malformed snapshot, for the other records', async () => {
+    const { reads } = await nextDeploy({
+      now: missed(),
+      others: { Other: missed({ physicalId: 'o' }) },
+      versions: [at(held({ observedProperties: null as never }), {}, { Other: missed({ physicalId: 'o' }) }), at(held(), {}, { Other: held({ physicalId: 'o' }) })],
+    });
+    expect(reads).toBe(2);
+    expect(logger.debug).not.toHaveBeenCalledWith(expect.stringContaining('earlier versions of the state'));
+  });
+
+  it('only until every baseline is found', async () => {
+    expect((await nextDeploy({ now: missed(), versions: [at(held()), at(held()), at(held())] })).reads).toBe(1);
+  });
+
+  it('with a failure that is logged without stopping the deploy', async () => {
+    const { record } = await nextDeploy({ now: missed(), versions: [new Error('no')] });
+    expect(record.observedProperties).toBeDefined();
+    expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining('earlier versions of the state'));
+  });
+});
+
+it('names every type whose provider replaces a resource by itself without an id AWS assigns', () => {
+  const root = fileURLToPath(new URL('../../../src/provisioning/providers/', import.meta.url));
+  const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts'));
+  const replacing = files
+    .filter((f) => /wasReplaced(?:: (?!false|boolean)|,)/.test(readFileSync(join(root, f), 'utf8')))
+    .sort();
+  // A new entry needs a type in REPLACED_BY_PROVIDER_TYPES unless a replacement changes its
+  // physical id or an attribute of DELETE_IDENTITY_ATTRIBUTES.
+  expect(replacing).toEqual([
+    'acm-certificate/update.ts',
+    'apigateway/resource-deployment.ts',
+    'custom-resource/create-update.ts',
+    'ec2/route.ts',
+    'ec2/sg-ingress-update.ts',
+    'iam-managed-policy/update.ts',
+    'iam-role/update.ts',
+    'route53/record-set.ts',
+    'sns-subscription-provider.ts',
+    'wait-condition-handle-provider.ts',
+  ]);
+  expect([...REPLACED_BY_PROVIDER_TYPES].sort()).toEqual([
+    'AWS::EC2::Route', 'AWS::EC2::SecurityGroupIngress', 'AWS::Route53::RecordSet',
+  ]);
+});

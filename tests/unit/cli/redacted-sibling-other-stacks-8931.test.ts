@@ -174,6 +174,8 @@ describe('import', () => {
     await capture(target, false, args(state));
     expect(state.resources['Topic']).not.toHaveProperty('observedProperties');
     expect(state.resources['Topic']!.observedCaptureMissed).toBe(true);
+    // So a deploy takes no baseline from before the import (go-to-k/cdkd#9001).
+    expect(state.resources['Topic']!.awsReadRecordedKeys).toEqual([]);
     expect(JSON.stringify(state) + said()).not.toContain(SECRET);
   });
 
