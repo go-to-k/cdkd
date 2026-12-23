@@ -2363,6 +2363,7 @@
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
+        "diagnose-failed-deploy",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -2550,6 +2551,9 @@
           "l2"
         ],
         "destroy-interrupt": [
+          "l2"
+        ],
+        "diagnose-failed-deploy": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -2904,6 +2908,7 @@
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
+        "diagnose-failed-deploy",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -3084,6 +3089,9 @@
           "l2"
         ],
         "destroy-interrupt": [
+          "l2"
+        ],
+        "diagnose-failed-deploy": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -3468,6 +3476,7 @@
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
+        "diagnose-failed-deploy",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -3644,6 +3653,9 @@
           "l2"
         ],
         "destroy-interrupt": [
+          "l2"
+        ],
+        "diagnose-failed-deploy": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -3985,6 +3997,7 @@
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
+        "diagnose-failed-deploy",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -4166,6 +4179,9 @@
           "l2"
         ],
         "destroy-interrupt": [
+          "l2"
+        ],
+        "diagnose-failed-deploy": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -4954,6 +4970,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "destroy-network-gaps",
+        "diagnose-failed-deploy",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -5184,6 +5201,9 @@
         ],
         "destroy-network-gaps": [
           "l1"
+        ],
+        "diagnose-failed-deploy": [
+          "l2"
         ],
         "docdb-fix-forward-orphan": [
           "l2"
@@ -5620,6 +5640,7 @@
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
+        "diagnose-failed-deploy",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -5793,6 +5814,9 @@
           "l2"
         ],
         "destroy-interrupt": [
+          "l2"
+        ],
+        "diagnose-failed-deploy": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -6149,6 +6173,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "destroy-network-gaps",
+        "diagnose-failed-deploy",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -6405,6 +6430,9 @@
         "destroy-network-gaps": [
           "l1",
           "literal"
+        ],
+        "diagnose-failed-deploy": [
+          "l2"
         ],
         "docdb-fix-forward-orphan": [
           "l2"
@@ -6896,6 +6924,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "destroy-network-gaps",
+        "diagnose-failed-deploy",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -7083,6 +7112,9 @@
         "destroy-network-gaps": [
           "l1",
           "literal"
+        ],
+        "diagnose-failed-deploy": [
+          "l2"
         ],
         "docdb-fix-forward-orphan": [
           "l2"
@@ -7513,6 +7545,7 @@
       "resourceType": "AWS::ECS::Cluster",
       "integs": [
         "cc-to-sdk-reroute-ecs-service",
+        "diagnose-failed-deploy",
         "drift-ecs-capacity-association",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
@@ -7542,6 +7575,9 @@
       "signals": {
         "cc-to-sdk-reroute-ecs-service": [
           "l1"
+        ],
+        "diagnose-failed-deploy": [
+          "l2"
         ],
         "drift-ecs-capacity-association": [
           "l1",
@@ -7632,6 +7668,7 @@
       "resourceType": "AWS::ECS::Service",
       "integs": [
         "cc-to-sdk-reroute-ecs-service",
+        "diagnose-failed-deploy",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-autoscaling",
@@ -7655,6 +7692,9 @@
         "cc-to-sdk-reroute-ecs-service": [
           "l1",
           "literal"
+        ],
+        "diagnose-failed-deploy": [
+          "l2"
         ],
         "drift-nested-unset-members": [
           "l2",
@@ -7727,6 +7767,7 @@
       "resourceType": "AWS::ECS::TaskDefinition",
       "integs": [
         "cc-to-sdk-reroute-ecs-service",
+        "diagnose-failed-deploy",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-autoscaling",
@@ -7760,6 +7801,9 @@
       "signals": {
         "cc-to-sdk-reroute-ecs-service": [
           "l1"
+        ],
+        "diagnose-failed-deploy": [
+          "l2"
         ],
         "drift-nested-unset-members": [
           "l2"
@@ -10601,6 +10645,7 @@
         "deploy-force-quit-rollback",
         "destroy-cr-provider-log-group",
         "destroy-interrupt",
+        "diagnose-failed-deploy",
         "docker-image-asset",
         "drift-no-snapshot-spellings",
         "drift-revert",
@@ -10870,6 +10915,9 @@
           "literal"
         ],
         "destroy-interrupt": [
+          "l2"
+        ],
+        "diagnose-failed-deploy": [
           "l2"
         ],
         "docker-image-asset": [
@@ -11645,6 +11693,7 @@
         "cross-region-concurrent-stacks",
         "custom-resource-payload-types",
         "destroy-cr-provider-log-group",
+        "diagnose-failed-deploy",
         "drift-nested-unset-members",
         "drift-revert",
         "drift-revert-firehose",
@@ -11761,6 +11810,9 @@
         "destroy-cr-provider-log-group": [
           "l2",
           "literal"
+        ],
+        "diagnose-failed-deploy": [
+          "l2"
         ],
         "drift-nested-unset-members": [
           "l2"

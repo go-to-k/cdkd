@@ -174,7 +174,7 @@ Also verify the stack outputs, the critical AWS resource state, and an applicati
 
 For an interrupted or failed deployment:
 
-1. Read the original error and `cdkd events '<stack>'`.
+1. Read the original error and `cdkd events '<stack>'`. `cdkd diagnose '<stack>'` looks up the logs behind it.
 2. Inspect `cdkd state show '<stack>'` before retrying.
 3. Re-run the same command when the failure is safely retryable.
 4. Use `cdkd rollback '<stack>'` for a failed `--no-rollback` or interrupted deployment when rollback is appropriate.

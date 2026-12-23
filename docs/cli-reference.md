@@ -42,6 +42,7 @@ two commands are explained in
 | **Recover** | [`cdkd rollback`](cli-rollback.md) | Revert a deploy that failed or was interrupted. |
 | | [`cdkd force-unlock`](cli-force-unlock.md) | Delete a lock that a crashed or cancelled run left behind. |
 | **Inspect** | [`cdkd events`](cli-events.md) | Read what past deploys and destroys did. |
+| | [`cdkd diagnose`](cli-diagnose.md) | Find out why the last run failed: task, container and handler logs, and CloudTrail. Experimental. |
 | | [`cdkd state`](cli-state.md) | Read and operate on the state bucket, with no CDK app. |
 | | [`cdkd drift`](cli-drift.md) | Compare recorded state against live AWS resources. |
 | **Maintain** | [`cdkd refactor`](cli-refactor.md) | Keep a resource whose logical ID a construct rename changed. Experimental. |

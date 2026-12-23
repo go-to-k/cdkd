@@ -1394,6 +1394,11 @@
       ]
     },
     {
+      "name": "diagnose-failed-deploy",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "diff-fail-on-destructive",
       "annotated": false,
       "scenarios": []
@@ -5327,6 +5332,7 @@
     "destroy-failed-delete-keeps-dependencies",
     "destroy-nested-cross-region",
     "destroy-network-gaps",
+    "diagnose-failed-deploy",
     "diff-fail-on-destructive",
     "diff-orphan-retained-removal",
     "diff-prefix-migration",

@@ -3,6 +3,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../types/state.js';
 import type { phaseScopeForStack } from '../../../utils/phase-timings.js';
 import type { DeployEngine, ProvisionCounts } from '../../deploy-engine.js';
+import type { FailureToDiagnose } from '../../diagnosis/target.js';
 import type { CompletedOperation, FailedOperation } from '../../rollback-executor.js';
 import type { InFlightWrite } from '../../stack-records-scope.js';
 import type { ReportedCreateToSettle } from './helpers.js';
@@ -22,6 +23,7 @@ export interface DeployRun {
   readonly actualCounts: ProvisionCounts;
   readonly completedOperations: CompletedOperation[];
   readonly failedOperations: FailedOperation[];
+  readonly failuresToDiagnose: FailureToDiagnose[];
   readonly reportedCreatesToSettle: ReportedCreateToSettle[];
   readonly phaseScope: ReturnType<typeof phaseScopeForStack>;
   readonly saveStateAfterResource: (logicalId: string) => void;
