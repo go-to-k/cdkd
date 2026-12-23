@@ -37,7 +37,7 @@ export function plannableNameParameter(
   return declaresNoEcho(template.Parameters?.[parameter]) ? undefined : parameter;
 }
 
-/** One message per resource read through an attribute name CloudFormation's validation rejects. */
+/** One message per resource read through an attribute name in a form that is not allowed. */
 export function invalidGetAttAttributeNames(template: CloudFormationTemplate): string[] {
   const owners = new Set<string>();
   const check = (ownerId: string, name: unknown): void => {
@@ -55,6 +55,7 @@ export function invalidGetAttAttributeNames(template: CloudFormationTemplate): s
   };
   visitComputedGetAtts(template.Resources, check);
   visitComputedGetAtts(template.Outputs, check);
+  // cfn-verdict: getatt-attribute-name-form
   return [...owners].map(
     (ownerId) =>
       `The attribute name in a Fn::GetAtt of ${displayIdent(ownerId)} must be a string or a Ref to a ` +
