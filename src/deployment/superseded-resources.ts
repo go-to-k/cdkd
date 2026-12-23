@@ -135,6 +135,8 @@ export function namesSameResource(a: ResourceState, b: ResourceState): boolean {
     physicalId: a.physicalId,
     oldProperties: a.properties,
     newProperties: b.properties,
+    oldLayer: a.provisionedBy,
+    newLayer: b.provisionedBy,
   });
 }
 

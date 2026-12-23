@@ -344,6 +344,7 @@ export async function updateByReplacement(
       newPhysicalId: createResult.physicalId,
       oldRecord: currentResource,
       resolvedProperties: resolvedProps,
+      newLayer: replaceDecision.provisionedBy,
     });
   }
 

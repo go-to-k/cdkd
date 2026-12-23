@@ -10,6 +10,7 @@ export function markReplacedFromInPlaceRow(
     newPhysicalId: string;
     oldRecord: ResourceState;
     resolvedProperties: Record<string, unknown> | undefined;
+    newLayer?: 'sdk' | 'cc-api' | undefined;
   }
 ): void {
   if (run.recreatedUnderSameId.has(input.logicalId)) return;
@@ -20,6 +21,8 @@ export function markReplacedFromInPlaceRow(
       physicalId: input.oldRecord.physicalId,
       oldProperties: input.oldRecord.properties,
       newProperties: input.resolvedProperties,
+      oldLayer: input.oldRecord.provisionedBy,
+      newLayer: input.newLayer,
     });
   if (otherResource) run.replacedFromInPlaceRow.add(input.logicalId);
 }

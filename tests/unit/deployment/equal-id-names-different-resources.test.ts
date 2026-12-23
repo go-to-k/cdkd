@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vite-plus/test';
 import {
+  isReplacementOp,
+  recordNamesOldCopy,
+} from '../../../src/deployment/rollback-executor/plan/classify.js';
+import { namesSameResource } from '../../../src/deployment/superseded-resources.js';
+import {
   equalIdNamesDifferentResources,
   equalIdNamesSameResource,
   recordedIdsNameDifferentResources,
@@ -365,5 +370,47 @@ describe('equalIdNamesSameResource across the routes (#9017)', () => {
       expect(same(type, undefined, 'cc-api')).toBe(true);
     }
     expect(same('AWS::Glue::Database', 'sdk', 'cc-api')).toBe(true);
+  });
+});
+
+describe('an id two Glue connections share across the routes, at every reader (#9017)', () => {
+  type Route = 'sdk' | 'cc-api';
+  const row = (route: Route, name: string, physicalId = '1|orders') => ({
+    physicalId,
+    resourceType: 'AWS::Glue::Connection',
+    properties: { CatalogId: '1', ConnectionInput: { Name: name } },
+    attributes: {},
+    dependencies: [],
+    provisionedBy: route,
+  });
+  const sdk = row('sdk', '1|orders');
+  const cc = row('cc-api', 'orders');
+  const op = (from: typeof sdk, to: typeof sdk) => ({
+    logicalId: 'Conn',
+    changeType: 'UPDATE' as const,
+    resourceType: to.resourceType,
+    physicalId: to.physicalId,
+    properties: to.properties,
+    provisionedBy: to.provisionedBy,
+    previousState: from,
+  });
+
+  it.each([
+    ['sdk to cc', sdk, cc],
+    ['cc to sdk', cc, sdk],
+  ])('%s: rollback reads a replacement and the old copy is not held by the new', (_t, from, to) => {
+    expect(isReplacementOp(op(from, to))).toBe(true);
+    expect(recordNamesOldCopy(op(from, to), to)).toBe(false);
+    expect(namesSameResource(from, to)).toBe(false);
+  });
+
+  it.each([
+    ['an in-place update that only changed the route', row('sdk', 'orders', 'orders'), row('cc-api', 'orders', 'orders')],
+    ['the same with a bar in the name', sdk, row('cc-api', '1|orders')],
+    ['one route', cc, cc],
+  ])('%s stays one resource', (_t, from, to) => {
+    expect(isReplacementOp(op(from, to))).toBe(false);
+    expect(recordNamesOldCopy(op(from, to), to)).toBe(true);
+    expect(namesSameResource(from, to)).toBe(true);
   });
 });

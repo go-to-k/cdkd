@@ -28,7 +28,11 @@ export function equalIdNamesDifferentResources(input: {
   physicalId: string | undefined;
   oldProperties: Record<string, unknown> | undefined;
   newProperties: Record<string, unknown> | undefined;
+  oldLayer?: 'sdk' | 'cc-api' | undefined;
+  newLayer?: 'sdk' | 'cc-api' | undefined;
 }): boolean {
+  // Within one route its id is the name, so it is not a hook type.
+  if (input.resourceType === 'AWS::Glue::Connection') return connectionsOfTwoRoutes(input);
   if (!EQUAL_ID_HOOK_TYPES.has(input.resourceType)) return false;
   if (input.resourceType === 'AWS::Lambda::Permission') {
     return permissionsOnDifferentFunctions(input.oldProperties, input.newProperties);
@@ -55,6 +59,34 @@ export function equalIdNamesDifferentResources(input: {
     return false;
   }
   return oldDb !== newDb;
+}
+
+/**
+ * `1|x` is the SDK id of the connection `1|x`, and the Cloud Control id of `x` in catalog `1`. The
+ * routes alone prove nothing: an in-place update can change the route and keep the recorded id.
+ */
+function connectionsOfTwoRoutes(input: {
+  physicalId: string | undefined;
+  oldProperties: Record<string, unknown> | undefined;
+  newProperties: Record<string, unknown> | undefined;
+  oldLayer?: 'sdk' | 'cc-api' | undefined;
+  newLayer?: 'sdk' | 'cc-api' | undefined;
+}): boolean {
+  const oldIsCc = input.oldLayer === 'cc-api';
+  if (oldIsCc === (input.newLayer === 'cc-api')) return false;
+  const [cc, sdk] = oldIsCc
+    ? [input.oldProperties, input.newProperties]
+    : [input.newProperties, input.oldProperties];
+  const nameIn = (props: Record<string, unknown> | undefined): unknown =>
+    (props?.['ConnectionInput'] as Record<string, unknown> | null | undefined)?.['Name'];
+  const catalog = cc?.['CatalogId'];
+  const ccName = nameIn(cc);
+  return (
+    typeof catalog === 'string' &&
+    typeof ccName === 'string' &&
+    nameIn(sdk) === input.physicalId &&
+    `${catalog}|${ccName}` === input.physicalId
+  );
 }
 
 function permissionsOnDifferentFunctions(
@@ -156,6 +188,8 @@ export function equalIdNamesSameResource(input: {
       physicalId: input.physicalId,
       oldProperties: input.oldProperties,
       newProperties: input.newProperties,
+      oldLayer: input.oldLayer,
+      newLayer: input.createLayer,
     });
   }
   return (
