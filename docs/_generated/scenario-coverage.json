@@ -408,6 +408,11 @@
       "scenarios": []
     },
     {
+      "name": "access-key-foreign-user",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "acm-certificate",
       "annotated": false,
       "scenarios": []
@@ -3964,6 +3969,13 @@
       ]
     },
     {
+      "name": "schema-v18-to-v19-migration",
+      "annotated": true,
+      "scenarios": [
+        "state-schema-migration"
+      ]
+    },
+    {
       "name": "schema-v5-to-v6-migration",
       "annotated": true,
       "scenarios": [
@@ -5200,6 +5212,7 @@
         "schema-v15-to-v16-migration",
         "schema-v16-to-v17-migration",
         "schema-v17-to-v18-migration",
+        "schema-v18-to-v19-migration",
         "schema-v5-to-v6-migration",
         "schema-v8-to-v9-migration",
         "schema-v9-to-v10-migration"
@@ -5265,6 +5278,7 @@
   ],
   "unannotatedFixtures": [
     "access-key-cloudmap-fix-forward-orphan",
+    "access-key-foreign-user",
     "acm-certificate",
     "agentcore-gateway-role-propagation",
     "alb-listener-rule-update",

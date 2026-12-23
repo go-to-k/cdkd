@@ -93,6 +93,7 @@ function makeState(userName: string): StackState {
 function makeCtx(providerDelete: ReturnType<typeof vi.fn>) {
   return {
     stateBackend: {
+      loadRollbackJournal: vi.fn(async () => null),
       saveState: vi.fn().mockResolvedValue('"etag"'),
       deleteState: vi.fn().mockResolvedValue(undefined),
       getState: vi.fn(async () =>

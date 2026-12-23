@@ -1,0 +1,107 @@
+/** Which create-only credentials of other resources a template reads: names, never values. */
+import { createOnlyCredentialAttributesOf } from '../provisioning/create-only-credential-attributes.js';
+import type { CloudFormationTemplate } from '../types/resource.js';
+import { credentialReadSites } from './create-only-credential-reads.js';
+
+export interface CredentialRead {
+  producer: string;
+  attribute: string;
+}
+
+interface TemplateEvaluation {
+  conditions?: Readonly<Record<string, boolean>> | undefined;
+  parameters?: Readonly<Record<string, unknown>> | undefined;
+}
+
+function resourcesOf(
+  template: CloudFormationTemplate | undefined
+): Record<string, unknown> | undefined {
+  const resources = template?.Resources as Record<string, unknown> | undefined;
+  return resources !== null && typeof resources === 'object' ? resources : undefined;
+}
+
+function credentialsOf(
+  template: CloudFormationTemplate | undefined,
+  logicalId: string
+): readonly string[] {
+  const resources = resourcesOf(template);
+  if (resources === undefined || !Object.hasOwn(resources, logicalId)) return [];
+  const type = (resources[logicalId] as { Type?: unknown } | null)?.Type;
+  return createOnlyCredentialAttributesOf(typeof type === 'string' ? type : undefined);
+}
+
+function readsIn(
+  template: CloudFormationTemplate | undefined,
+  value: unknown,
+  evaluation: TemplateEvaluation
+): CredentialRead[] {
+  const seen = new Set<string>();
+  const reads: CredentialRead[] = [];
+  for (const site of credentialReadSites(value, {
+    conditions: evaluation.conditions,
+    parameters: evaluation.parameters,
+    credentialsOf: (id) => credentialsOf(template, id),
+  })) {
+    const key = JSON.stringify([site.producer, site.attribute]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    reads.push({ producer: site.producer, attribute: site.attribute });
+  }
+  return reads;
+}
+
+/** `logicalId`'s credential reads (empty for none); `undefined` without its definition. */
+export function credentialReadsOf(
+  template: CloudFormationTemplate | undefined,
+  logicalId: string,
+  evaluation: TemplateEvaluation = {}
+): CredentialRead[] | undefined {
+  const resources = resourcesOf(template);
+  if (resources === undefined || !Object.hasOwn(resources, logicalId)) return undefined;
+  const definition = resources[logicalId] as { Properties?: unknown } | null;
+  return readsIn(template, definition?.Properties, evaluation);
+}
+
+/** A `Condition` the evaluation proves false: such an Output is not provisioned. */
+function conditionedOff(entry: unknown, evaluation: TemplateEvaluation): boolean {
+  const condition = (entry as { Condition?: unknown } | null)?.Condition;
+  return typeof condition === 'string' && evaluation.conditions?.[condition] === false;
+}
+
+/** The names of `template`'s Outputs that read a create-only credential of `producer`. */
+export function outputsReadingCredentialOf(
+  template: CloudFormationTemplate | undefined,
+  producer: string,
+  evaluation: TemplateEvaluation = {}
+): string[] {
+  const outputs = (template as { Outputs?: unknown } | undefined)?.Outputs;
+  if (outputs === null || typeof outputs !== 'object') return [];
+  return Object.entries(outputs as Record<string, unknown>)
+    .filter(
+      ([, output]) =>
+        !conditionedOff(output, evaluation) &&
+        readsIn(
+          template,
+          { Value: (output as { Value?: unknown } | null)?.Value },
+          evaluation
+        ).some((r) => r.producer === producer)
+    )
+    .map(([name]) => name)
+    .sort();
+}
+
+/** Whether any resource of `template` reads `producer`'s create-only credential. */
+export function templateReadsCredentialOf(
+  template: CloudFormationTemplate | undefined,
+  producer: string,
+  evaluation: TemplateEvaluation = {}
+): boolean {
+  const resources = resourcesOf(template);
+  if (resources === undefined) return false;
+  return Object.keys(resources).some(
+    (id) =>
+      id !== producer &&
+      (credentialReadsOf(template, id, evaluation)?.some((read) => read.producer === producer) ??
+        false)
+  );
+}

@@ -134,7 +134,16 @@ A destroy that exits `0` can still leave these behind:
 - **Resources an earlier rollback kept.** A rollback leaves a
   `DeletionPolicy: Retain` resource in AWS and notes it in the state record.
   The destroy lists these resources before the prompt and then stops tracking
-  them. Delete them in AWS.
+  them. Delete them in AWS. An access key among them stays recorded in the
+  stack's `retained.json`, so no IAM user delete removes it. When that file
+  cannot be written, or a state record or rollback journal that names
+  `AWS::IAM::AccessKey` cannot be read, the destroy keeps the state and fails
+  ([what a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
+  The removal reuses the reads the destroy already makes under the stack's
+  lock, so a stack with no access key costs no extra S3 read, in the legacy
+  layout too. One whose files name `AWS::IAM::AccessKey` (as a type or as any
+  value) costs one more read of each such file. A stack whose last rollback
+  kept a rotated key but could not save it refuses until `cdkd rollback` does.
 - **Stacks inside a CDK Stage, when you passed `--all`.** `--all` selects
   top-level stacks only. Use `cdkd destroy 'MyStage/*'` or `'**'`.
 
@@ -237,6 +246,15 @@ carried a suffix, its absence sends the next deploy to the stack's earlier
 `state.json` versions and deployment history instead. Leave the file alone;
 [One stack name per account and region, internals](state-store-internals.md)
 has the full rules.
+
+A destroy that keeps an access key under `DeletionPolicy: Retain`, as a
+rollback orphan in the state, or as a failed create in the rollback journal,
+writes it to `retained.json` before it deletes that record, so a later delete of
+its IAM user keeps the key. If that write fails, the destroy keeps the state,
+names the key and exits non-zero: run it again once the state bucket is
+writable. A deploy or rollback that keeps an access key writes it there too,
+which ends the older-cdkd history license for that stack the same way a
+destroy does.
 
 A destroy by an older cdkd wrote no `retained.json`; the next deploy creates
 beside what it kept in the same way.

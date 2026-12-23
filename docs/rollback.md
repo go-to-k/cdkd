@@ -148,8 +148,210 @@ things are outside its reach:
   ([An access key's secret](state-management-secrets.md#an-access-key-s-secret)),
   so the rollback sends nothing, reports a failure, and keeps the new copy
   and the resources reading it as the deploy left them. A re-run refuses the same
-  way: finish the rotation with `cdkd deploy`, which then deletes the old
-  copy, or leave the resource as it is with `--orphan`.
+  way: leave the resource as it is with `--orphan`, then retire the kept key
+  with the steps below.
+  The rollback never deletes the new copy of a rotated access key once any
+  resource or Output reading its secret started an operation in the failed
+  deploy: completed, failed or interrupted, whatever its revert does. AWS can
+  apply an update and then report it failed, for example after a timeout, and
+  no read can prove a reader does not hold the secret. The deploy journals
+  which resources read the key (never a value). A journal without that record,
+  from an older cdkd, cannot tell, so the rollback keeps the new key.
+  The rollback also keeps an IAM user the failed deploy created or replaced
+  that owns the kept key: a user delete never removes a key a cdkd state
+  records (see below).
+  `UpdateReplacePolicy: Retain` on the key does not let it go either: the
+  kept key is recorded and warned about like any other, and when cdkd cannot
+  record it the rollback refuses (`ROLLBACK_NEW_COPY_IN_USE`).
+  When AWS refuses the revert of a resource that read the new key, the new key
+  stays the stack's current key: finish the rotation with `cdkd deploy`, or
+  re-run with `--orphan <Reader>` (once per such reader) to restore the old key
+  and keep the new one for its readers.
+
+  A kept key stays in state with the names of the readers that may hold it.
+  cdkd never deletes it: a reader moved off it or deleted does not release it,
+  because cdkd cannot see a copy of the secret made elsewhere. Every
+  `cdkd deploy` of the stack reads each kept key in IAM once, beside its other
+  work, and warns for every key IAM still has (or that it could not read),
+  naming the stack, the kept key's logical id and access key ID, and each
+  reader; the warning prints even when the deploy then fails. To retire the
+  key:
+
+  1. Change each named reader so it no longer reads the kept key, or remove it.
+  2. Delete the kept key:
+     `aws iam delete-access-key --user-name <user> --access-key-id <id>`
+     (the warning prints the command with both values filled in).
+  3. Run `cdkd deploy`. It finds the key gone in IAM (two reads) and drops the
+     record, sending no delete. A key counts as gone when IAM reports its id
+     unknown, or when its owner's complete `iam:ListAccessKeys` listing lacks
+     it, or when its owner no longer exists. A listing with an entry that names
+     no key id is incomplete. The owner is the IAM user ID
+     cdkd records once that user's key listing is seen to hold the key: when
+     the rollback keeps it, or at the first later deploy that sees it. A new
+     user given the old name never counts; a renamed owner is read under its
+     new name. A failed or partial read never counts as gone. Until an owner
+     is recorded, the warning says so and prints the `aws iam get-user` and
+     `aws iam list-access-keys` commands to check by hand: deleting the key or
+     its user then leaves the record until the stack is destroyed. The IAM
+     user it kept for the key is deleted by the deploy after that, unless the
+     template still declares it.
+  4. Rotate the key again only then: IAM allows two access keys per user, so a
+     rotation fails while the kept key exists.
+
+  No delete of a deploy or rollback reaches the kept key, by any route: deleting
+  the key itself is skipped with the same warning and the record stays, and so
+  is deleting the IAM user that owns it (see below). That includes a parent
+  stack's deploy that removes the nested stack holding the key: the child's
+  state is kept and the deploy exits 2. The kept key is not listed by
+  `cdkd diff` as a pending delete, and a deploy that keeps nothing makes no
+  extra AWS call; deleting an IAM user that still has access keys reads the
+  state bucket first (see below). Only `cdkd destroy` or `cdkd state destroy` of the stack
+  holding the key (its nested stacks included) deletes it, as CloudFormation
+  deletes every resource of a deleted stack. It deletes the key under the user
+  that holds it now, a renamed owner included; when it cannot find that user
+  and IAM answers that the key is not on the user it addressed, it keeps the
+  record and prints the commands to check. Once the key is deleted, drop the
+  stack's remaining state with `cdkd state orphan <stack> --stack-region <region>`,
+  never with `--resource`, which drops the current record, not the kept copy. A stack holding such a key writes
+  state schema version 19, which an older cdkd refuses (`Upgrade cdkd`) until
+  the key is gone.
+
+  CloudFormation's handler deletes an `AWS::IAM::User`'s remaining access
+  keys with it; cdkd does the same except for keys a cdkd state records, which
+  refuse the delete. cdkd lists the user's keys in full first and, only when it
+  finds one, reads every state, `retained.json` and rollback journal in the
+  bucket, under any state prefix. A key any stack records as a resource, as a
+  replaced copy, kept for readers (a rollback journal's rotation whose reader
+  started included), or left in AWS under a `Retain` policy (by a rollback, a
+  destroy, or a journaled failed create) makes cdkd keep the user: it warns with each such key's
+  `aws iam delete-access-key` command, keeps the record and exits 2. So does a
+  state it cannot read (a record whose type or key id is blank or carries
+  whitespace included), naming the `cdkd state show` command; a key listing
+  that fails, or an incomplete bucket listing, stops the delete with an
+  error. A key no state records (one made outside cdkd) is deleted with the
+  user, after its groups, policies and login profile are removed. After the
+  bucket read, and again before the keys and before the user itself, cdkd
+  reads the user again and stops if the name now names another user (or IAM
+  returns no user id); just before the keys it also lists them and reads the
+  bucket again, keeping any key a state now records. A file deleted after
+  the listing, by another stack's destroy for example, makes cdkd list the
+  bucket again, since that destroy first moves its kept keys to
+  `retained.json`; after three listings that each lose a file, the delete
+  refuses the same way, and so does a file that
+  holds invalid JSON or a record cdkd cannot read (a missing or malformed
+  resource map included) when its text names `AWS::IAM::AccessKey`; one that
+  never names it records no access key. A user whose full listing shows no
+  key is deleted as before, through Cloud Control when it routes there. The scan needs `s3:ListBucket` and `s3:GetObject` on the whole
+  bucket, so credentials scoped to one `--state-prefix` make such a delete
+  refuse.
+
+  Within one cdkd run (`cdkd deploy --all` included), a key create waits
+  while another stack deletes the same user, and a key the run created counts
+  as recorded, even before its stack saves it or IAM lists it, until the run
+  deletes it, and a user holding such a key never goes to Cloud Control's
+  delete, whatever IAM's listing answers. When cdkd sent a Cloud Control
+  delete of the user but saw no final status for it (`--resource-timeout`
+  expired, the response was lost or incomplete, or any other failure), a
+  later key create on that user in the same run refuses, since the delete
+  may still remove it.
+
+  > [!NOTE]
+  > One window stays open between separate cdkd processes: a key another
+  > process creates on the same user before cdkd's first key listing but
+  > records in its state only after cdkd's last bucket read is deleted with
+  > the user. On the SDK route a key created after the first listing is never
+  > deleted: the user delete fails instead. On the Cloud Control route, a key
+  > another process creates between the empty listing and Cloud Control's
+  > delete is deleted with the user, as before.
+
+  When a stack deletes its own key and a same-stack user in one
+  operation, the key goes first whenever its recorded `UserName` is that
+  user's name: a `Ref`, a literal, or any expression (`Ref` to a parameter,
+  `Fn::Sub`, `Fn::Join`) that resolved to it. A create is ordered after the
+  user only for a `Ref`, `Fn::GetAtt` or literal, as in CloudFormation. A
+  recorded key the operation does not delete first refuses the user delete:
+  another stack's (an `Fn::ImportValue` included), or one kept for readers.
+  A key kept for readers is refused by every delete but that
+  stack's explicit destroy, and no delete outside a stack's deploy, rollback
+  or destroy removes a key.
+
+  A key a deploy or rollback leaves in AWS under a `Retain` policy is written
+  to the stack's `retained.json` before its record goes, so no later step or
+  operation deletes it with its user or as another record; a replacement or
+  re-create writes it before it creates the successor. The operation itself
+  never deletes the key once it decides to keep it, even if that write fails;
+  the step then fails and the record (or journal entry) stays. A rollback
+  journal's failed CREATE of a key under `DeletionPolicy: Retain` keeps the
+  key from every delete of the next deploy but the stack's explicit destroy.
+  Any change that drops such a journal entry, or a rotation a rollback
+  decided to keep, writes the key to `retained.json` first, unless the stack's state
+  already keeps it for readers; when that write fails, the journal is left as
+  it was. `--dry-run` writes nothing. A
+  destroy, export or rollback that removes a stack's state record or journal
+  first moves the keys they keep (rollback orphans, keys kept for readers,
+  the journal's `Retain` failed creates and the started rotations a rollback
+  decided to keep) to `retained.json`, a key kept for
+  readers staying marked so. When it cannot write the keys, or cannot read a
+  file that names `AWS::IAM::AccessKey`, it removes nothing and fails, naming
+  `cdkd state show`; a file naming no access key is removed as before. A
+  whole-stack `cdkd state orphan` forgets the stack's kept keys along with
+  its record and `retained.json`. A rollback orphan or a deploy
+  that would drop an earlier kept key's orphan row writes the key there first,
+  and saves no state over the row when it cannot; importing a stack's own
+  orphan moves its record instead. A delete of an access key that another
+  record of the same stack also holds is refused (exit 2) with the
+  `cdkd state orphan` command for the record.
+
+  When a rollback keeps such a key but cannot save the state that records
+  it, the journal alone still records the rotation. Until `cdkd rollback`
+  saves the kept key into the state, `cdkd deploy`, `cdkd destroy`,
+  `cdkd export` and a parent's removal of the nested stack refuse at their
+  start, naming the key and the `cdkd rollback` command, and change nothing.
+  A journal that cannot be read refuses them the same way while the stack's
+  state records an access key. Importing the key into the stack is refused
+  too. Only a rollback's decision to keep the key stops them: every rollback
+  marks the rotation in the journal just before the save that keeps the key,
+  and warns when that mark fails. After a `--no-rollback` or interrupted
+  deploy, or a rollback that refused to revert a reader and left the new key
+  as the stack's current key, nothing is kept, and a fix-forward
+  `cdkd deploy` (or `cdkd destroy`) goes ahead.
+
+  `cdkd rollback --orphan <Key>` refuses, before it changes anything, when
+  `<Key>` is such a rotation (or the journal cannot tell): orphaning would
+  leave the new key recorded as the current one, where a later deploy could
+  delete it. Run the rollback without `--orphan` for the key: it restores the
+  old key and keeps the new one as the kept copy above, re-creating the old
+  key beside the new one even when the deploy deleted the old key first.
+  `cdkd rollback` of a nested stack (`Parent~Child`) refuses the same way.
+  A rollback that saves a new kept key fails, keeping its journal step, when
+  that save does not land.
+
+  A rollback that re-creates an old key first lists the user's keys, before it
+  deletes the new key when the deploy deleted the old key first. When the
+  user has a key created since the reverted deploy that no state in the
+  bucket records, an
+  earlier attempt of the rollback may have created it and then failed to save
+  state (its secret is then lost), or another process may have created it.
+  The rollback refuses to create another key and prints the
+  `aws iam list-access-keys` command to check the user's keys and each such
+  key's `aws iam delete-access-key` command: confirm the key is not used
+  elsewhere, move every reader off it, delete it, then run the rollback again.
+  A key another stack records is left to that stack. When the bucket cannot
+  be read, the rollback refuses without naming a delete command.
+
+  `cdkd import` refuses an access key that another stack in the same state
+  bucket records, under any state prefix: as a resource, as a replaced copy,
+  or kept for readers. It names that stack, reads the other stacks' state only
+  when an access key is imported, and refuses when one of them cannot be read,
+  naming it and the `cdkd state show` command to inspect it. A key a
+  stack's rollback left in AWS under a `Retain` policy refuses too, since
+  that stack may adopt it again, and so does another stack's journaled
+  `Retain` failed create or a `retained.json` key kept for readers; one a
+  destroy kept (its `retained.json`) can be imported: that is how it is
+  taken back. A key the importing stack
+  already records under another logical id, as a replaced copy, or as
+  another logical id's rollback orphan refuses as well, in the same import or
+  across imports. Stacks recorded in another state bucket are not checked.
 
 ### Resources with a `DeletionPolicy`
 
@@ -369,6 +571,148 @@ nothing uses it.
 
 [`cdkd rollback`](cli-rollback.md) covers the remaining cases, and
 `--drop-failed` for a journal entry cdkd cannot act on.
+
+### An unreadable rollback journal
+
+When the stack's state records an access key and cdkd cannot read the
+stack's `rollback-journal.json`, `cdkd deploy`, `cdkd destroy` and
+`cdkd export` refuse with `UNREADABLE_ACCESS_KEY_JOURNAL` and change nothing.
+Do not delete the journal: it may be the only record of an access key a
+rollback kept for its readers.
+
+| Cause | What to do |
+| --- | --- |
+| A throttle or a dropped connection | Re-run the command. |
+| No `s3:GetObject` on the journal | Fix the credentials' permissions, then re-run. |
+| Invalid JSON, or a structure cdkd cannot read | Put back the version just before it, as below. |
+
+A state bucket created by `cdkd bootstrap` keeps every version. Only the
+version directly before the unreadable one is safe to put back: an older one
+can predate a segment a later run appended or removed, and `cdkd rollback`
+would then replay a stale journal. Versions from before an earlier
+successful deploy are gone, since that deploy's journal delete removes them.
+
+::: steps
+1. List the journal's versions
+
+   ```bash
+   aws s3api list-object-versions \
+     --bucket cdkd-state-123456789012 \
+     --prefix cdkd/MyStack/us-east-1/rollback-journal.json \
+     --query 'Versions[].{VersionId:VersionId,LastModified:LastModified,IsLatest:IsLatest}'
+   ```
+
+   The newest (`IsLatest`) is the unreadable one. Take the one just before it.
+
+2. Download that version and check its structure
+
+   ```bash
+   aws s3api get-object \
+     --bucket cdkd-state-123456789012 \
+     --key cdkd/MyStack/us-east-1/rollback-journal.json \
+     --version-id def456 \
+     journal-backup.json
+   jq -e '(.journalVersion | type == "number") and (.segments | type == "array")
+     and all(.segments[]; type == "object" and (.operations | type == "array")
+       and ((.failedOperations // []) | type == "array"))' \
+     journal-backup.json
+   ```
+
+   `jq .` alone passes a journal cdkd cannot read. This checks the outer
+   shape only; `cdkd rollback` checks every operation in the next step.
+
+3. Put it back and run `cdkd rollback` without `--force`
+
+   ```bash
+   aws s3 cp journal-backup.json \
+     s3://cdkd-state-123456789012/cdkd/MyStack/us-east-1/rollback-journal.json
+   cdkd rollback MyStack --stack-region us-east-1
+   ```
+
+   `cdkd rollback` reads the whole journal before its confirmation prompt and
+   changes nothing when it cannot. Answer `y` once it lists the operations.
+   If it refuses the journal, this version is not safe either: go to
+   [When no earlier version passes](#when-no-earlier-version-passes).
+
+4. Delete the downloaded copy
+
+   ```bash
+   rm journal-backup.json
+   ```
+
+   It holds resolved resource properties, as `state.json` does.
+:::
+
+#### When no earlier version passes
+
+If the version before the unreadable one is missing, or fails step 2 or 3,
+no version is safe to put back. Leave the journal in place and settle each
+access key the stack's files may name by hand. Every command below names
+the stack's region: the same stack name in another region is another record.
+
+::: steps
+1. Find the keys and their users
+
+   ```bash
+   cdkd state resources MyStack --stack-region us-east-1   # the AWS::IAM::AccessKey rows
+   (
+     d=$(mktemp -d) || { echo "STOP: no temporary directory"; exit 1; }
+     trap 'rm -rf "$d"' EXIT
+     cd "$d" || { echo "STOP: cannot enter $d"; exit 1; }
+     b=cdkd-state-123456789012 p=cdkd/MyStack/us-east-1 got=()
+     for f in state.json retained.json rollback-journal.json; do
+       if err=$(aws s3api get-object --bucket "$b" --key "$p/$f" "$f" 2>&1 >/dev/null); then
+         got+=("$f")
+       elif [ "$f" = retained.json ] && grep -q NoSuchKey <<<"$err"; then
+         echo "retained.json: none"
+       else
+         echo "STOP: $f could not be read: $err"
+       fi
+     done
+     grep -ohE 'AKIA[A-Z0-9]{16}|"UserName": *"[^"]*"' "${got[@]}" </dev/null | sort -u
+   )
+   ```
+
+   If any line starts with `STOP`, do not go on, and never run
+   `cdkd state orphan`: a file you could not read (access denied, a network
+   failure, a missing `state.json` or journal) may hold the only record of a
+   key. Fix the access and run the step again. Only `retained.json` may be
+   absent. The grep covers what `cdkd state resources` does not list:
+   replaced copies and rollback orphans in `state.json`, keys kept in
+   `retained.json`, and the journal's own records. The downloaded files hold
+   the stack's resolved properties, so the step runs in a subshell inside a
+   private temporary directory, stops before any download if that directory
+   cannot be made or entered, and removes it on every exit.
+
+2. Confirm each key with IAM
+
+   ```bash
+   aws iam list-access-keys --user-name my-user
+   aws iam get-access-key-last-used --access-key-id AKIAIOSFODNN7EXAMPLE
+   ```
+
+3. Settle each key before cdkd forgets it
+
+   The next step makes cdkd forget these keys. A key cdkd no longer records
+   is deleted together with its IAM user by any later cdkd delete of that
+   user, from any stack in the bucket. So, for each key:
+
+   - nothing uses it: delete it with
+     `aws iam delete-access-key --user-name my-user --access-key-id ...`;
+   - something still uses it and its user is one a cdkd stack manages:
+     create a key on an IAM user no cdkd stack manages, move its readers to
+     that key, then delete this one.
+
+4. Drop the stack's record in that region
+
+   ```bash
+   cdkd state orphan MyStack --stack-region us-east-1
+   ```
+
+   This removes the stack's state record and journal in `us-east-1` only and
+   leaves every AWS resource in place; cdkd no longer tracks them. Bring the
+   stack back under cdkd with [`cdkd import`](import.md) when you need to.
+:::
 
 ## Related
 

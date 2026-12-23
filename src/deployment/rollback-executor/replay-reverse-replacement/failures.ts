@@ -4,7 +4,7 @@ import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import { createdBeforeFailure } from '../../../provisioning/auxiliary-failure.js';
 import { deleteSkipReason } from '../../delete-outcome.js';
-import { safeMsg } from '../../../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure, VERBOSE_POINTER } from '../../../utils/aws-failure-text.js';
 import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
@@ -12,6 +12,9 @@ import { markRedactedCause } from '../../retryable-errors.js';
 import { refusalResourceType, shownLogicalId } from '../messages.js';
 import type { ReplayOpScope } from '../replay-scope.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
+import { keepRetainedAccessKeys, keptKeyWriterBound } from '../../stack-access-keys.js';
+import { CdkdError } from '../../../utils/error-handler.js';
+import { markNonRetryable } from '../../retryable-errors.js';
 
 export interface MarkedRecreateScope {
   op: ReplayOpScope['op'];
@@ -59,7 +62,8 @@ export function stampRedacted(error: Error, redacted: boolean): Error {
 
 /**
  * Never record as an orphan: the next deploy would adopt it. Delete it unless DeletionPolicy is
- * Retain/Snapshot or a state record holds the id. Never throws.
+ * Retain/Snapshot or a state record holds the id. Throws only when a kept access key could not be
+ * recorded.
  */
 export async function deleteMarkedRecreate(
   error: unknown,
@@ -80,9 +84,30 @@ export async function deleteMarkedRecreate(
     return false;
   }
   if (s.deletionPolicy === 'Retain' || s.deletionPolicy === 'Snapshot') {
+    const key = s.oldType === 'AWS::IAM::AccessKey' && keptKeyWriterBound();
+    try {
+      await keepRetainedAccessKeys(s.oldType, s.op.logicalId, madeId);
+    } catch (keepError) {
+      // Nothing else names the key: failing the op keeps the rollback from reporting it settled.
+      throw markNonRetryable(
+        new CdkdError(
+          s.mask(
+            safeMsg`Rollback: the failed re-create of ${shown} made ${id} before failing ` +
+              safeMsg`(${displaySafe(describeAwsFailure(error).detail)}) and it is left in AWS ` +
+              safeMsg`(DeletionPolicy: ${s.deletionPolicy}), but it could not be recorded ` +
+              safeMsg`(${displaySafe(describeAwsFailure(keepError).detail)}). No record holds it: delete it yourself if ` +
+              `it is not needed.`
+          ),
+          'KEPT_ACCESS_KEY_UNRECORDED'
+        )
+      );
+    }
     s.logger.warn(
       safeMsg`  Rollback: the failed re-create of ${shown} made ${id} before failing; ` +
-        safeMsg`it is left in AWS (DeletionPolicy: ${s.deletionPolicy}) and no record holds it — delete it yourself if it is not needed`
+        safeMsg`it is left in AWS (DeletionPolicy: ${s.deletionPolicy}) and ` +
+        (key
+          ? `the stack's kept-resource record holds it — delete it yourself if it is not needed`
+          : `no record holds it — delete it yourself if it is not needed`)
     );
     return false;
   }

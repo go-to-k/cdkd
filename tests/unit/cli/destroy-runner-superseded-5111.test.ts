@@ -176,6 +176,27 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
     expect(mockDeleteState).toHaveBeenCalledTimes(1);
   });
 
+  it('deletes an entry held for credential readers too (go-to-k/cdkd#8841), reading none of them', async () => {
+    const deleted: string[] = [];
+    mockProviderDelete.mockImplementation(async (_logicalId: string, physicalId: string) => {
+      deleted.push(physicalId);
+    });
+    const held = {
+      ...entry,
+      heldForCredentialReaders: {
+        macs: {},
+        holders: [{ logicalId: 'Param', attribute: 'SecretAccessKey' }],
+      },
+    };
+    const state = makeState({}, { supersededResources: [held] });
+
+    const result = await runDestroyForStack('TestStack', state, makeCtx(state));
+
+    expect(deleted).toEqual([OLD_TG]);
+    expect(result.errorCount).toBe(0);
+    expect(mockDeleteState).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the state, and the entry, when its delete fails', async () => {
     supersededInUseRetry.attempts = 2;
     mockProviderDelete.mockImplementation(async (_logicalId: string, physicalId: string) => {

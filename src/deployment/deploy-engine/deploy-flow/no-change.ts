@@ -48,6 +48,7 @@ import { withTemplateDependencies } from '../record-shape.js';
 import { type LoadedRecordSnapshot, recordRewrittenSinceLoad } from './record-rewrites.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import { heldKeyOwnerRecorded } from '../credential-held-superseded.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
 import type { DeployResult } from '../options.js';
 import type { buildConditionVerdictRecord } from '../../condition-verdicts.js';
@@ -173,7 +174,8 @@ export async function deployWithoutChanges(
         asked.valuesChanged || (asked.exportSetChanged && currentState.exportNames !== undefined),
     });
     const unmarked = supersededResourcesOf(currentState).some((e) => e.heldForConsumers !== true);
-    const supersededChanged = queueNestedCleanup(
+    const rowsBefore = supersededResourcesOf(currentState);
+    const retriedChanged = queueNestedCleanup(
       engine,
       stackName,
       currentState,
@@ -185,7 +187,8 @@ export async function deployWithoutChanges(
             engine,
             stackName,
             supersededResourcesOf(currentState).filter(stillOwed),
-            currentState.resources
+            currentState.resources,
+            currentState
           ),
           currentState.resources
         );
@@ -199,10 +202,17 @@ export async function deployWithoutChanges(
             engine,
             stackName,
             supersededResourcesOf(currentState),
-            currentState.resources
+            currentState.resources,
+            currentState
           ),
           currentState.resources
         );
+    // The held-credential check may drop a row without a delete.
+    const rowsAfter = supersededResourcesOf(currentState);
+    const supersededChanged =
+      retriedChanged ||
+      rowsAfter.length !== rowsBefore.length ||
+      rowsAfter.some((row, i) => row !== rowsBefore[i]);
     // Must run after the old-copy retry, which may drop a superseded record.
     const carriedNoEchoPending = carriedRecordsHoldNoEchoPlaintext(
       engine,
@@ -341,7 +351,8 @@ export async function deployWithoutChanges(
       healedAttributesPending ||
       readsAdded ||
       journalStampPending ||
-      holdsPlaintextCreateOnlyCredential(currentState)
+      holdsPlaintextCreateOnlyCredential(currentState) ||
+      (await heldKeyOwnerRecorded(engine))
     ) {
       await resolveStackInstanceId();
       try {
@@ -458,7 +469,7 @@ export async function deployWithoutChanges(
     created: 0,
     updated: 0,
     deleted: 0,
-    deleteSkipped: journaledOrphansLeft,
+    deleteSkipped: journaledOrphansLeft + engine.replacementRun.refusedOldCopies,
     updatePartial: 0,
     ...(owedCopies > 0 && { queuedRemovals: owedCopies }),
     unchanged: Object.keys(currentState.resources).length,

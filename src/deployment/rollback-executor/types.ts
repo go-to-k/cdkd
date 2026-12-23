@@ -56,6 +56,22 @@ export interface CompletedOperation {
    */
   oldDeletedBeforeCreate?: boolean | undefined;
   nameGeneration?: number | undefined;
+  /**
+   * On a credential rotation: whether anything may read the new copy's credential. ADDITIVE, no
+   * `journalVersion` bump: absent is an older journal, whose rollback keeps the new copy.
+   */
+  readersPresent?: boolean | undefined;
+  /**
+   * Written `false` with `readersPresent`, set `true` (never cleared) when an op reading the new
+   * copy's credential starts.
+   */
+  readerStarted?: boolean | undefined;
+  /** The logical ids of those ops, for display only. */
+  startedReaders?: string[] | undefined;
+  /** Set in the journal before a rollback saves this rotation's new key as held for readers. */
+  rotationHoldDecided?: true | undefined;
+  /** This stack's Outputs that read the new copy's credential (a parent stack may hold it). */
+  newCredentialOutputReads?: string[] | undefined;
 }
 
 export interface PendingCloudControlRequest {
@@ -190,6 +206,10 @@ export interface RollbackPlanItem extends PlannedRoute {
   action: RollbackActionKind;
   replacement: boolean;
   retainsNewResource: boolean;
+  /** Set when a reader's op of the failed deploy started: the new key is kept, never deleted. */
+  keptNewKeyCommand?: string;
+  /** Readers whose revert is refused for the new key's secret: the new key stays the record. */
+  keyStaysForReaders?: string[];
 }
 
 /**

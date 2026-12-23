@@ -5,6 +5,7 @@ import { explicitNamePropertyFor } from '../../../src/provisioning/resource-name
 import { makeSiblingClaimReader } from '../../../src/deployment/orphan-adoption.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState, StackOrphanRecord } from '../../../src/types/state.js';
+import { withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 
 vi.mock('../../../src/utils/logger.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/utils/logger.js')>();
@@ -353,5 +354,49 @@ describe('readSiblingPhysicalIds (#2934)', () => {
     for (let i = 0; i < 5; i++) expect(said).toContain(`Torn${i}`);
     expect(said).not.toContain('Torn5');
     expect(said).toContain('and 3 more');
+  });
+});
+
+describe('a dropped orphan row naming a kept access key is recorded first', () => {
+  const KEY = 'AWS::IAM::AccessKey';
+  const keyOrphan = (physicalId: string): StackOrphanRecord => ({
+    logicalId: 'Key',
+    orphanedAt: 1,
+    state: { physicalId, resourceType: KEY, properties: {} },
+  });
+  const managed = (state: StackState, physicalId: string): StackState => ({
+    ...state,
+    resources: { Key: { physicalId, resourceType: KEY, properties: {} } },
+  });
+
+  it.each([
+    ['another key of the managed logical id is written before its row goes', 'AKIANEWEXAMPLE', ['AKIAOLDEXAMPLE']],
+    ['the managed key itself is not', 'AKIAOLDEXAMPLE', []],
+  ])('%s', async (_l, current, expected) => {
+    const written: string[] = [];
+    const state = managed(stackState([keyOrphan('AKIAOLDEXAMPLE')]), current);
+    await withStackAccessKeys(
+      false,
+      () => adopt(makeEngine(), state),
+      undefined,
+      async (e) => void written.push(e.physicalId)
+    );
+    expect(written).toEqual(expected);
+    expect(state.orphans).toEqual([]);
+  });
+
+  it('a failed write fails the deploy and keeps the row', async () => {
+    const state = managed(stackState([keyOrphan('AKIAOLDEXAMPLE')]), 'AKIANEWEXAMPLE');
+    await expect(
+      withStackAccessKeys(
+        false,
+        () => adopt(makeEngine(), state),
+        undefined,
+        async () => {
+          throw new Error('SlowDown');
+        }
+      )
+    ).rejects.toThrow('SlowDown');
+    expect(state.orphans?.map((o) => o.state.physicalId)).toEqual(['AKIAOLDEXAMPLE']);
   });
 });

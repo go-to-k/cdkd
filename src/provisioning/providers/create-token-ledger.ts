@@ -10,6 +10,7 @@ import { getLogger } from '../../utils/logger.js';
 import { displayIdent, displayStackName, safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { stackScopedCreateToken, type StackScopedCreateTokenOptions } from './idempotency-token.js';
+import { keepRetainedAccessKeys } from '../../deployment/stack-access-keys.js';
 
 export interface CreateTokenLedgerStore {
   load(): Promise<CreateTokenLedgerDoc | null>;
@@ -486,7 +487,14 @@ export const LEDGER_TOKEN_RESOURCE_TYPES: ReadonlySet<string> = new Set([
   'AWS::CloudFront::CloudFrontOriginAccessIdentity',
 ]);
 
-export async function noteRetainedResource(resourceType: string, logicalId: string): Promise<void> {
+/** Every arm keeping a resource in AWS calls this, naming every id the kept resource may hold. */
+export async function noteRetainedResource(
+  resourceType: string,
+  logicalId: string,
+  physicalId: unknown,
+  ...otherIds: unknown[]
+): Promise<void> {
+  await keepRetainedAccessKeys(resourceType, logicalId, physicalId, ...otherIds);
   if (!LEDGER_TOKEN_RESOURCE_TYPES.has(resourceType)) return;
   await ledgerStore.getStore()?.rotate(logicalId);
 }

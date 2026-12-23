@@ -49,7 +49,9 @@ vi.mock('../../../src/utils/aws-clients.ts', () => {
 });
 
 const mockStateExists = vi.fn<(stackName: string, region: string) => Promise<boolean>>();
-const mockDeleteState = vi.fn<(stackName: string, region: string) => Promise<void>>();
+// Whole-stack `state orphan` forgets the stack's kept access keys with its record.
+const FORGET = { forgetKeptKeys: true };
+const mockDeleteState = vi.fn<(stackName: string, region: string, options?: object) => Promise<void>>();
 const mockListStacks =
   vi.fn<() => Promise<Array<{ stackName: string; region?: string }>>>();
 const mockVerifyBucketExists = vi.fn<() => Promise<void>>();
@@ -220,7 +222,7 @@ describe('cdkd state orphan', () => {
     await runStateOrphan(['orphan', 'MyStack', '--yes']);
 
     expect(readlineQuestion).not.toHaveBeenCalled();
-    expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1');
+    expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1', FORGET);
     expect(mockForceReleaseLock).toHaveBeenCalledWith('MyStack', 'us-east-1');
   });
 
@@ -233,8 +235,8 @@ describe('cdkd state orphan', () => {
 
     await runStateOrphan(['orphan', 'MyStack', '--yes']);
 
-    expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1');
-    expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-west-2');
+    expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1', FORGET);
+    expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-west-2', FORGET);
     expect(mockForceReleaseLock).toHaveBeenCalledWith('MyStack', 'us-east-1');
     expect(mockForceReleaseLock).toHaveBeenCalledWith('MyStack', 'us-west-2');
   });
@@ -248,8 +250,8 @@ describe('cdkd state orphan', () => {
 
     await runStateOrphan(['orphan', 'MyStack', '--yes', '--stack-region', 'us-east-1']);
 
-    expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1');
-    expect(mockDeleteState).not.toHaveBeenCalledWith('MyStack', 'us-west-2');
+    expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1', FORGET);
+    expect(mockDeleteState.mock.calls.filter((c) => c[0] === 'MyStack' && c[1] === 'us-west-2')).toEqual([]);
   });
 
   it('refuses to remove a locked stack without --force', async () => {
@@ -335,7 +337,7 @@ describe('cdkd state orphan', () => {
     // --force bypasses both the lock check and the prompt.
     expect(mockIsLocked).not.toHaveBeenCalled();
     expect(readlineQuestion).not.toHaveBeenCalled();
-    expect(mockDeleteState).toHaveBeenCalledWith('LockedStack', 'us-east-1');
+    expect(mockDeleteState).toHaveBeenCalledWith('LockedStack', 'us-east-1', FORGET);
     expect(mockForceReleaseLock).toHaveBeenCalledWith('LockedStack', 'us-east-1');
   });
 
@@ -371,7 +373,7 @@ describe('cdkd state orphan', () => {
     expect(readlineQuestion).toHaveBeenCalledTimes(1);
     expect(out).toMatch(/AWS resources will NOT be deleted/);
     expect(out).toMatch(/^Destroy with: cdkd destroy MyStack --state-bucket test-bucket$/m);
-    expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1');
+    expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1', FORGET);
   });
 
   it('holds a NON-PLAIN name out of the `Destroy with:` line, and says why (go-to-k/cdkd#3696)', async () => {
@@ -438,7 +440,7 @@ describe('cdkd state orphan', () => {
 
     await runStateOrphan(['orphan', 'MyStack']);
 
-    expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1');
+    expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1', FORGET);
   });
 
   it('iterates over multiple stacks, each with its own confirmation', async () => {
@@ -452,8 +454,8 @@ describe('cdkd state orphan', () => {
     await runStateOrphan(['orphan', 'A', 'B']);
 
     expect(readlineQuestion).toHaveBeenCalledTimes(2);
-    expect(mockDeleteState).toHaveBeenCalledWith('A', 'us-east-1');
-    expect(mockDeleteState).not.toHaveBeenCalledWith('B', 'us-east-1');
+    expect(mockDeleteState).toHaveBeenCalledWith('A', 'us-east-1', FORGET);
+    expect(mockDeleteState.mock.calls.filter((c) => c[0] === 'B')).toEqual([]);
     expect(mockForceReleaseLock).toHaveBeenCalledWith('A', 'us-east-1');
     expect(mockForceReleaseLock).not.toHaveBeenCalledWith('B', 'us-east-1');
   });
@@ -514,7 +516,7 @@ describe('cdkd state orphan', () => {
       // The removal the user asked for still happens — this is a warning, not
       // a refusal.
       expect(mockForceReleaseLock).toHaveBeenCalledWith('MyStack', 'us-east-1');
-      expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1');
+      expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1', FORGET);
     });
 
     it('passes a plain holder through unchanged', async () => {
@@ -700,7 +702,7 @@ describe('cdkd state orphan', () => {
 
       await runStateOrphan(['orphan', 'MyStack', '--yes']);
 
-      expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1');
+      expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1', FORGET);
       expect(mockForceReleaseLock).toHaveBeenCalledWith('MyStack', 'us-east-1');
     });
   });
@@ -807,7 +809,7 @@ describe('cdkd state orphan', () => {
       expect(mockDeleteLegacyState).toHaveBeenCalledTimes(1);
       expect(mockDeleteLegacyState).toHaveBeenCalledWith('LegacyStack');
       expect(mockDeleteState).toHaveBeenCalledTimes(1);
-      expect(mockDeleteState).toHaveBeenCalledWith('ModernStack', 'us-east-1');
+      expect(mockDeleteState).toHaveBeenCalledWith('ModernStack', 'us-east-1', FORGET);
     });
 
     it('--stack-region excludes a region-less record rather than matching it', async () => {
@@ -901,7 +903,7 @@ describe('cdkd state orphan', () => {
 
       await runStateOrphan(['orphan', 'LegacyStack', '--yes']);
 
-      expect(mockDeleteState).toHaveBeenCalledWith('LegacyStack', 'eu-west-1');
+      expect(mockDeleteState).toHaveBeenCalledWith('LegacyStack', 'eu-west-1', FORGET);
       expect(mockDeleteLegacyState).not.toHaveBeenCalled();
     });
   });

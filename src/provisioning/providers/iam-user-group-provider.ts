@@ -43,9 +43,10 @@ import {
 } from './iam-user-group/user-update.js';
 import {
   deleteUser,
+  mayHoldAccessKeys,
+  forgetKeyListing,
   readLiveGroups,
   removeUserFromAllGroups,
-  deleteAllAccessKeys,
   detachAllUserPolicies,
   deleteAllUserInlinePolicies,
 } from './iam-user-group/user-delete.js';
@@ -231,8 +232,16 @@ export class IAMUserGroupProvider implements ResourceProvider {
     physicalId: string,
     resourceType: string,
     context?: DeleteContext
-  ): Promise<void> {
+  ): Promise<void | ResourceDeleteResult> {
     return deleteUser.call(this, logicalId, physicalId, resourceType, context);
+  }
+
+  mayHoldAccessKeys(userName: string): Promise<boolean> {
+    return mayHoldAccessKeys.call(this, userName);
+  }
+
+  forgetKeyListing(userName: string): void {
+    return forgetKeyListing.call(this, userName);
   }
 
   readLiveGroups(userName: string): Promise<string[]> {
@@ -245,14 +254,6 @@ export class IAMUserGroupProvider implements ResourceProvider {
     progress?: DeleteProgress
   ): Promise<void> {
     return removeUserFromAllGroups.call(this, userName, log, progress);
-  }
-
-  deleteAllAccessKeys(
-    userName: string,
-    log: MaskedLogSinks,
-    progress?: DeleteProgress
-  ): Promise<void> {
-    return deleteAllAccessKeys.call(this, userName, log, progress);
   }
 
   detachAllUserPolicies(

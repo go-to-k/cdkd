@@ -1,3 +1,4 @@
+import { literalUsersOfAccessKeyRecord } from '../../../analyzer/access-key-user-edge.js';
 import type { DagBuilder } from '../../../analyzer/dag-builder.js';
 import {
   namesRetainedTarget,
@@ -79,6 +80,15 @@ export function scheduleSupersededDeletes(
     if (Array.isArray(deps)) {
       for (const dep of deps) {
         if (typeof dep === 'string' && dep !== row.logicalId && retained.has(dep)) after.add(dep);
+      }
+    }
+    if (row.state.resourceType === 'AWS::IAM::AccessKey') {
+      const rowKey = '\u0000row';
+      for (const user of literalUsersOfAccessKeyRecord(
+        { ...resources, [rowKey]: row.state },
+        rowKey
+      )) {
+        after.add(user);
       }
     }
     const mustFollow = mustDeleteBefore(row.state.resourceType);

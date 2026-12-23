@@ -179,6 +179,7 @@ const SITES: Site[] = [
     command: 'DeleteUserCommand',
     action: 'iam:DeleteUser',
     prefix: 'Failed to delete IAM user Res: ',
+    answers: { ListAccessKeysCommand: { AccessKeyMetadata: [] } },
     run: (m) => ug().delete('Res', 'u', USER, undefined, ctx(m)),
   },
   {

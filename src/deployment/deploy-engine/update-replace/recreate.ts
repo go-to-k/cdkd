@@ -107,7 +107,7 @@ export async function recreateDestroyThenCreate(
     : '--recreate-via-sdk-provider';
   if (updateReplacePolicy === 'Retain') {
     engine.replacementRun.retainedOldOnReplacement.add(logicalId);
-    await noteRetainedResource(oldResourceType, logicalId);
+    await noteRetainedResource(oldResourceType, logicalId, currentResource.physicalId);
     engine.logger.warn(
       safeMsg`  ⚠ ${logicalId} has UpdateReplacePolicy: Retain — ${recreateFlagName} will ` +
         safeMsg`leak the old physical resource (${displayPhysicalId(currentResource.resourceType, currentResource.physicalId)}). The new ` +
