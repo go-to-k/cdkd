@@ -63,7 +63,7 @@ unlisted: true
 
 `AWS::StepFunctions::StateMachine` is clean, except that a declared `DefinitionS3Location` is reported: no read returns it ([docs](../cli-drift.md)).
 
-## Measured: no drift (379 types)
+## Measured: no drift (380 types)
 
 - **AccessAnalyzer**: `Analyzer`, `ArchiveRule`
 - **Amplify**: `App`
@@ -152,7 +152,7 @@ unlisted: true
 - **ResilienceHub**: `ResiliencyPolicy`
 - **ResourceGroups**: `Group`
 - **Route53**: `CidrCollection`, `HealthCheck`, `RecordSetGroup`
-- **Route53Resolver**: `FirewallDomainList`, `FirewallRuleGroup`
+- **Route53Resolver**: `FirewallDomainList`, `FirewallRuleGroup`, `FirewallRuleGroupAssociation`
 - **S3**: `AccessPoint`, `Bucket`, `BucketPolicy`, `StorageLens`
 - **S3Express**: `DirectoryBucket`
 - **S3Files**: `FileSystem`
@@ -195,7 +195,7 @@ unlisted: true
 - `AWS::WorkspacesInstances::VolumeAssociation`: needs a service-linked role of an enrolled account.
 - `AWS::WorkspacesInstances::WorkspaceInstance`: needs a service-linked role of an enrolled account.
 
-## Not measured, though a fixture declares the type (19 types)
+## Not measured, though a fixture declares the type (18 types)
 
 - `AWS::CloudFormation::HookTypeConfig`: needs a registered hook type.
 - `AWS::ConnectCampaignsV2::InstanceIntegration`: its fixture was not part of the run.
@@ -212,7 +212,6 @@ unlisted: true
 - `AWS::Lambda::WebFunctionEndpoint`: CREATE refused the revision.
 - `AWS::Lambda::WebFunctionRevision`: CREATE refused the revision.
 - `AWS::Route53::QueryLoggingConfig`: takes a log group in us-east-1 only.
-- `AWS::Route53Resolver::FirewallRuleGroupAssociation`: its fixture was not part of the run.
 - `AWS::SageMaker::Domain`: its fixture was not part of the run.
 - `AWS::ServiceCatalog::CloudFormationProvisionedProduct`: its fixture was not part of the run.
 - `AWS::ServiceCatalog::ResourceUpdateConstraint`: its fixture was not part of the run.
