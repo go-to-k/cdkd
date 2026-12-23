@@ -448,6 +448,11 @@ export async function deleteSupersededEntry(
             ? entry.supersededAt
             : Date.now(),
           stop: input.stop,
+          recorded: {
+            supersededCopy: true,
+            ...(input.stackDestroy === true && { stackDestroy: true }),
+            recordedAttributes: record.attributes,
+          },
         }
       );
     } catch (error) {

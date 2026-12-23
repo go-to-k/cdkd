@@ -26,6 +26,7 @@ import {
   finalSnapshotMechanism,
   unsupportedFinalSnapshotError,
 } from '../../provisioning/final-snapshot.js';
+import type { DeleteContext } from '../../provisioning/region-check.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { displayIdent } from '../../utils/display-safe.js';
@@ -343,7 +344,8 @@ export async function prepareCreateRollbackFinalSnapshot(
   provisionedBy: 'sdk' | 'cc-api' | undefined,
   ctx: RollbackExecutorContext,
   mask: MaskerFn,
-  properties?: Record<string, unknown>
+  properties: Record<string, unknown> | undefined,
+  recorded: DeleteContext | undefined
 ): Promise<string | undefined> {
   const attemptStartedAt = Date.now();
   const { logicalId, resourceType } = op;
@@ -363,7 +365,7 @@ export async function prepareCreateRollbackFinalSnapshot(
           info: (message) => ctx.logger.info(mask(message)),
           debug: (message) => ctx.logger.debug(mask(message)),
         },
-        { attemptStartedAt }
+        { attemptStartedAt, recorded }
       );
       return undefined;
     case 'cc-sdk-provider':

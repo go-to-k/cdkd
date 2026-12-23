@@ -241,7 +241,7 @@ describe('rollback of a CREATE: prepareCreateRollbackFinalSnapshot', () => {
   it('a cc-api live replica: no identifier, no refusal', async () => {
     liveInstance({ ReadReplicaSourceDBInstanceIdentifier: 'source-db' });
     await expect(
-      prepareCreateRollbackFinalSnapshot(op, 'cc-api', ctx(), identity)
+      prepareCreateRollbackFinalSnapshot(op, 'cc-api', ctx(), identity, undefined, undefined)
     ).resolves.toBeUndefined();
     expect(sentIdentifier()).toBe('db-1');
   });
@@ -249,14 +249,14 @@ describe('rollback of a CREATE: prepareCreateRollbackFinalSnapshot', () => {
   it('go-to-k/cdkd#7906: a cc-api standalone instance gets the identifier', async () => {
     liveInstance({});
     await expect(
-      prepareCreateRollbackFinalSnapshot(op, 'cc-api', ctx(), identity)
+      prepareCreateRollbackFinalSnapshot(op, 'cc-api', ctx(), identity, undefined, undefined)
     ).resolves.toMatch(/^db-1-final-/);
   });
 
   it('a cc-api instance whose read fails: the identifier', async () => {
     mockSend.mockRejectedValue(new Error('throttled'));
     await expect(
-      prepareCreateRollbackFinalSnapshot(op, 'cc-api', ctx(), identity)
+      prepareCreateRollbackFinalSnapshot(op, 'cc-api', ctx(), identity, undefined, undefined)
     ).resolves.toMatch(/^db-1-final-/);
   });
 
@@ -266,7 +266,9 @@ describe('rollback of a CREATE: prepareCreateRollbackFinalSnapshot', () => {
         { ...op, resourceType: 'AWS::DocDB::DBCluster' },
         'cc-api',
         ctx(),
-        identity
+        identity,
+        undefined,
+        undefined
       )
     ).resolves.toMatch(/^db-1-final-/);
     expect(mockSend).not.toHaveBeenCalled();
@@ -279,7 +281,8 @@ describe('rollback of a CREATE: prepareCreateRollbackFinalSnapshot', () => {
         'cc-api',
         ctx(),
         identity,
-        { GlobalClusterIdentifier: 'g1' }
+        { GlobalClusterIdentifier: 'g1' },
+        undefined
       )
     ).rejects.toMatchObject({ code: 'FINAL_SNAPSHOT_UNSUPPORTED' });
     expect(mockSend).not.toHaveBeenCalled();

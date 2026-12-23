@@ -37,7 +37,7 @@ asset-bootstrap	2026-12-21T17:28:37Z	PASS	168	verify.sh	367184c94 eu-west-2; rc 
 asset-bucket-kms	2026-12-22T09:52:38Z	PASS	105	verify.sh	306436374 us-east-1; rc ok, orph clean
 asset-migration	2026-12-21T17:28:37Z	PASS	566	verify.sh	367184c94 eu-west-2; rc ok, orph clean
 athena-workgroup-recursive-delete	2026-12-01T13:29:05Z	PASS	111	verify.sh	rc ok, orph clean
-athena-workgroup-update	2026-12-23T05:08:24Z	PASS	175	verify.sh	PR 8978 at 7e151573; rc ok, orph clean; own bucket
+athena-workgroup-update	2026-12-23T09:03:47Z	PASS	195	verify.sh	PR 8995 at 77aa84cc76; rc ok, orph clean; own bucket
 aws-custom-resource	2026-12-03T15:38:23Z	PASS	126	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 backup	2026-12-17T05:34:19Z	PASS	155	verify.sh	rc ok, orph clean; #8485 1g LockDate arm; at 2ad2845
 basic	2026-12-11T14:52:55Z	PASS	30	standard	rc ok, orph clean; #8061 SSM::Document SDK provider
@@ -175,7 +175,7 @@ deep-getatt-chains	2026-12-22T07:04:54Z	PASS	77	verify.sh	rc ok, orph clean
 deletion-ordering-complex	2026-11-29T11:18:33Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 deletion-policy-retain	2026-11-29T13:02:16Z	PASS	32	verify.sh	rc ok, orph clean; #7208 full sweep
 deletion-policy-snapshot	2026-11-28T19:04:50Z	PASS	281	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
-deletion-policy-snapshot-heavy	2026-12-09T11:20:00Z	PASS	782	verify.sh	rc ok, orph clean; PR #7937 at 29eaefc48 (us-east-1); earlier FAIL at b88d93d69 = RG join shape; probe with pre-delete.ts reverted to origin/main FAILs at Phase 2 (#7933 message)
+deletion-policy-snapshot-heavy	2026-12-23T11:34:58Z	PASS	1077	verify.sh	PR 9009 at 809cd23f1e; rc ok, orph clean; own bucket; new another-cluster arm
 depends-on-flip	2026-11-29T12:47:23Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 deploy-first-force-quit	2026-12-23T03:37:51Z	PASS	165	verify.sh	rc ok, orph clean, #8971
 deploy-force-quit-rollback	2026-12-23T03:37:51Z	PASS	220	verify.sh	rc ok, orph clean, #8971
@@ -290,7 +290,7 @@ emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; 
 esm-replacement-rollback	2026-12-22T04:29:21Z	PASS	136	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 event-driven	2026-11-29T13:00:33Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
 eventbridge	2026-12-16T17:16:05Z	PASS	325	verify.sh	rc ok, orph clean; Phase 1.1 #8454 ok
-eventbridge-api-destination	2026-12-22T17:46:29Z	PASS	80	verify.sh	#8874 rc ok, orph clean
+eventbridge-api-destination	2026-12-23T10:55:00Z	PASS	90	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
 eventbridge-archive	2026-12-22T17:46:29Z	PASS	176	verify.sh	#8874 rc ok, orph clean
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-pipes	2026-12-20T14:45:39Z	PASS	416	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
@@ -387,7 +387,7 @@ intrinsics-torture-2	2026-11-29T13:01:42Z	PASS	53	verify.sh	rc ok, orph clean; #
 iot-topic-rule-role	2026-12-21T09:00:31Z	PASS	1052	verify.sh	rc ok, orph clean; #8799 Phase 4 + §8-d probe RED
 kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 kinesis-stream-mode-switch	2026-12-22T09:53:30Z	PASS	380	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
-kinesisvideo-empty-tags-update	2026-12-21T11:28:50Z	PASS	227	verify.sh	rc ok, orph clean; #8817 regression
+kinesisvideo-empty-tags-update	2026-12-23T10:55:00Z	PASS	206	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
 kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 kms-pending-deletion	2026-12-21T04:28:46Z	PASS	85	verify.sh	rc ok, orph clean
 kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
@@ -422,7 +422,7 @@ launchtemplate-asg-inplace	2026-12-22T09:58:17Z	PASS	266	verify.sh	us-east-1, PR
 legacy-bucket-name-fallback	2026-11-29T13:02:39Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
 legacy-state-migration	2026-11-29T13:02:31Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
 legacy-synthesizer-assets	2026-11-29T13:39:48Z	PASS	107	verify.sh	rc ok, orph clean; #7208 full sweep
-lightsail-alarm-throttle	2026-12-03T15:38:23Z	PASS	341	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
+lightsail-alarm-throttle	2026-12-23T10:55:00Z	PASS	246	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
 list-parameters	2026-11-29T12:50:54Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 listener-cert-vgw-propagation	2026-12-22T09:54:21Z	PASS	455	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 local-aws-emulator	2026-12-21T17:33:32Z	PASS	176	verify.sh	367184c94; image built from AWS official Dockerfile; rc ok, orph clean, docker sweep clean
@@ -556,7 +556,7 @@ recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean
 recreate-via-cc-api	2026-12-22T20:58:57Z	PASS	175	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
-redshift-cluster-getatt	2026-12-21T13:07:21Z	PASS	714	verify.sh	rc ok, orph clean; #8823 regression through readRequired
+redshift-cluster-getatt	2026-12-23T10:55:00Z	PASS	717	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
 redshift-serverless-snapshot-copy	2026-12-18T01:37:04Z	PASS	1703	verify.sh	PR head 97489455d; run2
 ref-shape-compound-cc-ids	2026-11-29T14:31:21Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 ref-shape-vector-namespace-attachment	2026-11-29T12:47:01Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -628,7 +628,7 @@ s3-replication-and-filter	2026-12-08T17:45:54Z	PASS	135	verify.sh	rc ok, orph cl
 s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-subconfig-removal	2026-12-03T15:02:26Z	PASS	350	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-tables	2026-12-18T13:03:26Z	PASS	378	verify.sh	rc ok, orph clean; #8601 replication Metrics
-s3-vectors	2026-12-22T23:49:53Z	PASS	256	verify.sh	PR 8948 at 53a2866e5: rc ok, orph clean, hand-made resources removed
+s3-vectors	2026-12-23T09:03:47Z	PASS	280	verify.sh	PR 8995 at 77aa84cc76; rc ok, orph clean; own bucket
 sagemaker-domain-vpc	2026-12-21T10:11:09Z	PASS	666	verify.sh	rc ok, orph clean; 2d removal + destroy order SubnetDomain before StackSubnet (#8040 batch 13)
 schedule-group-rename-rollback	2026-12-15T16:19:30Z	PASS	225	verify.sh	rc ok, orph clean, us-east-1
 scheduled-task	2026-11-29T13:01:35Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep

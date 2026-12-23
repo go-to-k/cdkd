@@ -2477,6 +2477,7 @@ describe('replayRollback — DeletionPolicy: Snapshot on a rolled-back CREATE (#
     const { ctx } = makeCtx({ delete: del });
     ctx.finalSnapshotClients = fakeClients;
     const state = snapshotState('AWS::ElastiCache::ReplicationGroup', 'cc-api');
+    state['Res']!.attributes = { FromTheRecord: 'x' };
     const result = await replayRollback(
       [snapshotOp('AWS::ElastiCache::ReplicationGroup')],
       state,
@@ -2490,7 +2491,7 @@ describe('replayRollback — DeletionPolicy: Snapshot on a rolled-back CREATE (#
       'Res',
       fakeClients,
       expect.anything(),
-      { attemptStartedAt: expect.any(Number) }
+      { attemptStartedAt: expect.any(Number), recorded: { recordedAttributes: { FromTheRecord: 'x' } } }
     );
     // go-to-k/cdkd#6473: the attempt start this delete began at.
     const attempt = (vi.mocked(createPreDeleteFinalSnapshot).mock.calls[0]![5] as { attemptStartedAt: number })
@@ -2864,6 +2865,7 @@ describe('replayFailedOperations — DeletionPolicy on a FAILED CREATE (#1362)',
     const { ctx } = makeCtx({ delete: del });
     ctx.finalSnapshotClients = fakeClients;
     const state = stateWithPolicy('AWS::EC2::Volume', 'Snapshot', 'cc-api');
+    state['Res']!.attributes = { FromTheRecord: 'x' };
     const result = await replayFailedOperations(
       [failedCreate('AWS::EC2::Volume')],
       state,
@@ -2877,7 +2879,7 @@ describe('replayFailedOperations — DeletionPolicy on a FAILED CREATE (#1362)',
       'Res',
       fakeClients,
       expect.anything(),
-      { attemptStartedAt: expect.any(Number) }
+      { attemptStartedAt: expect.any(Number), recorded: { recordedAttributes: { FromTheRecord: 'x' } } }
     );
     // go-to-k/cdkd#6473: the attempt start this delete began at.
     const attempt = (vi.mocked(createPreDeleteFinalSnapshot).mock.calls[0]![5] as { attemptStartedAt: number })

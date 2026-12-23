@@ -1,7 +1,6 @@
 import {
   ATOMIC_FINAL_SNAPSHOT_TYPES,
   PRE_DELETE_SNAPSHOT_TYPES,
-  type PreDeleteSnapshotOptions,
   buildFinalSnapshotIdentifier,
   ccRoutedFinalSnapshotIdentifier,
   createPreDeleteFinalSnapshot,
@@ -35,6 +34,7 @@ export async function prepareFinalSnapshotForDelete(
     physicalId: string;
     provisionedBy?: 'sdk' | 'cc-api' | undefined;
     properties?: Record<string, unknown> | undefined;
+    attributes?: Record<string, unknown> | undefined;
   },
   policy: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate' | undefined,
   mask?: (text: string) => string
@@ -60,6 +60,7 @@ export async function prepareFinalSnapshotForDelete(
     // An EBS snapshot completed before this delete began misses later writes; never reuse it.
     await takePreDeleteSnapshot(deps, logicalId, resourceType, currentResource.physicalId, mask, {
       attemptStartedAt,
+      recorded: { recordedAttributes: currentResource.attributes },
     });
     return undefined;
   }
@@ -78,6 +79,7 @@ export async function prepareCreateFirstFinalSnapshot(
     physicalId: string;
     provisionedBy?: 'sdk' | 'cc-api' | undefined;
     properties?: Record<string, unknown> | undefined;
+    attributes?: Record<string, unknown> | undefined;
   },
   policy: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate' | undefined,
   mask?: (text: string) => string
@@ -112,7 +114,7 @@ export async function takePreDeleteSnapshot(
   resourceType: string,
   physicalId: string,
   mask: ((text: string) => string) | undefined,
-  options: PreDeleteSnapshotOptions
+  options: Parameters<typeof createPreDeleteFinalSnapshot>[5]
 ): Promise<void> {
   // Use region-pinned clients: a concurrent stack can repoint getAwsClients(), and a NotFound
   // would skip the snapshot.
