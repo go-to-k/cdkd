@@ -867,6 +867,26 @@ describe('who owns an entry over several writes', () => {
     expect(live['Parameters']).toMatchObject({ SET_CONTEXT: 'OTHER' });
   });
 
+  it('gives up an entry that somebody removed right after the write', async () => {
+    const one = await created({ Admins: who('a') });
+    afterPut = () => {
+      afterPut = undefined;
+      console_.remove('a');
+    };
+    const two = await updated(one, { Admins: who('b') });
+    console_.add('a');
+    const three = await updated(two, { Admins: who('a', 'b') });
+    await destroyed(three);
+    expect(admins()).toEqual(['human', 'a']);
+  });
+
+  it('warns about a boolean it turned off that came on during a conflict', async () => {
+    conflictWith(() => setFull(true));
+    await created({ [FULL]: false, Admins: who('a') });
+    expect(live[FULL]).toBe(false);
+    expect(warned()).toContain(`turned off ${FULL}`);
+  });
+
   it('a delete keeps an entry removed and added again during two conflicts', async () => {
     const one = await created({ Admins: who('a', 'b') });
     conflictWith(() => console_.add('a'));

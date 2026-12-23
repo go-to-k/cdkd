@@ -287,14 +287,12 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     dropDead: (arn: string) => boolean,
     undoOnFailure = false
   ): Promise<{
-    first: DataLakeSettings;
     last: DataLakeSettings;
     added: AddedSettings;
     scalars: WrittenScalars;
   }> {
     const { maxAttempts, conflictDelayMs, verifyDelayMs, sleep } = this.writeLoop;
     const lock = `${this.providerRegion ?? ''}|${catalogId}`;
-    let first: DataLakeSettings | undefined;
     let added: AddedSettings = {};
     let unanswered: AddedSettings = {};
     const scalars = new Map<string, WrittenScalar>();
@@ -314,7 +312,6 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
             lastError = error;
             return { wait: 'conflict' };
           }
-          first ??= live;
           // A write whose answer was lost: what it added is there now.
           added = unionAdded(added, presentIn(live, unanswered));
           for (const [name, scalar] of unansweredScalars) {
@@ -353,7 +350,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         });
         if (step.done !== undefined) {
           throwIfDeadlineExpired(lastError);
-          return { first: first!, last: step.done, added, scalars };
+          return { last: step.done, added, scalars };
         }
         if (step.wait === 'verify') await sleep(verifyDelayMs);
         if (step.wait === 'conflict') {
@@ -462,7 +459,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     try {
       const region = this.providerRegion ?? (await this.getClient().config.region());
       const { accountId } = await getAccountInfo(region);
-      const { first, last, added, scalars } = await this.converge(
+      const { last, added, scalars } = await this.converge(
         accountId,
         (live) => planSettings(live, properties, removalOf({}), {}),
         (arn) => {
@@ -472,7 +469,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         true
       );
       this.warnNotAdded(logicalId, properties, {}, last, added, mask);
-      this.warnTurnedOff(logicalId, properties, {}, first);
+      this.warnTurnedOff(logicalId, {}, scalars);
       this.warnEmptyPermissions(logicalId, properties, last);
       const unique = declaresBoolean(properties) ? BOOLEAN_OWNER_ID : randomUUID();
       const physicalId = `${accountId}|${unique}`;
@@ -544,18 +541,13 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
   }
 
   /** One switch serves the Region, so `false` also ends what another stack turned on. */
-  private warnTurnedOff(
-    logicalId: string,
-    properties: Record<string, unknown>,
-    owned: AddedSettings,
-    before: DataLakeSettings
-  ): void {
-    const off = BOOLEAN_KEYS.filter(
-      (key) =>
-        declaredBoolean(properties, key) === false &&
-        before[key] === true &&
-        owned.Booleans?.includes(key) !== true
-    );
+  private warnTurnedOff(logicalId: string, owned: AddedSettings, written: WrittenScalars): void {
+    const off = BOOLEAN_KEYS.filter((key) => {
+      const write = written.get(key);
+      return (
+        write?.value === false && write.before === true && owned.Booleans?.includes(key) !== true
+      );
+    });
     if (off.length === 0) return;
     this.logger.warn(
       safeMsg`Data lake settings ${logicalId}: turned off ${off.join(' and ')}, which this resource had not turned on. Destroying it does not turn it on again.`
@@ -657,7 +649,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       claim = { owned, takeBack, ...split };
     };
     try {
-      const { first, last, added, scalars } = await this.converge(
+      const { last, added, scalars } = await this.converge(
         catalogOf(physicalId),
         (live, wrote) => {
           claimAt(live, wrote);
@@ -691,21 +683,16 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       );
       const { owned, takeBack, shares } = claim!;
       handOver(stillIn(last, shares), logicalId);
-      // A boolean this resource holds off belongs to whoever turns it on next, and one a rollback
+      // What is gone or off by now belongs to whoever brings it back, and a boolean a rollback
       // turned on again belongs to whoever had it on before.
-      const all = withoutDeclaredBooleans(
-        unionAdded(
-          withoutRemoved(owned, removalOf(unionAdded(takeBack, dead))),
-          rollback ? withoutForeign(added, reverted?.changed ?? {}) : added
-        ),
-        properties,
-        false
-      );
+      const kept = withoutRemoved(owned, removalOf(unionAdded(takeBack, dead)));
+      const claimed = rollback ? withoutForeign(added, reverted?.changed ?? {}) : added;
+      const all = presentIn(last, unionAdded(kept, claimed));
       if (rollback) {
         this.warnNotPutBack(logicalId, properties, last, mask);
       } else {
         this.warnNotAdded(logicalId, properties, previousProperties, last, all, mask);
-        this.warnTurnedOff(logicalId, properties, owned, first);
+        this.warnTurnedOff(logicalId, owned, scalars);
         this.warnAddedAgain(logicalId, previousProperties, added, mask);
         this.warnEmptyPermissions(logicalId, properties, last);
       }
