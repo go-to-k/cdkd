@@ -852,6 +852,10 @@ const NOT_A_MESSAGE_FACTORY: ReadonlyMap<string, string> = new Map([
     'marks an EXISTING delete failure as not proving the resource gone (#7977); its argument is that error, never a message',
   ],
   [
+    'markIfMisreadAsGone',
+    'markNotGone behind a test of the texts (#8981); its arguments are the wrapped error and the caught one, never a message',
+  ],
+  [
     'markNameTaken',
     'marks an EXISTING refusal as proof that another resource holds the name; its argument is that error, never a message',
   ],
