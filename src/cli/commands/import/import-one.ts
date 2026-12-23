@@ -167,12 +167,18 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       };
     }
     if (!result) return notFoundRow(logicalId, resource.Type);
-    if (override !== undefined && overrideFromCloudFormation !== true) {
+    // Cloud Control later addresses by the id itself, whose format differs too.
+    if (
+      override !== undefined &&
+      overrideFromCloudFormation !== true &&
+      route.provisionedBy !== 'cc-api'
+    ) {
       refuseIdOfAnotherAddress({
         resourceType: resource.Type,
         givenId: override,
         physicalId: result.physicalId,
         properties,
+        conditions: task.conditions,
         sibling: (id) => task.siblings?.(id),
       });
     }

@@ -312,11 +312,15 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         overrides: refValues,
         overrideFromCloudFormation: !userOverrideIds.has(logicalId),
         siblings: (id) => {
+          const entry = dispatchResources.find((r) => r.logicalId === id);
           const physicalId = refValues.get(id);
-          const type = dispatchResources.find((r) => r.logicalId === id)?.resource.Type;
-          return physicalId !== undefined && type !== undefined
-            ? { resourceType: type, physicalId }
-            : existingState?.resources?.[id];
+          // A sibling still to be looked up can get another id than its old record has.
+          if (physicalId === undefined) {
+            return entry !== undefined && !selectiveMode
+              ? undefined
+              : existingState?.resources?.[id];
+          }
+          return entry && { resourceType: entry.resource.Type, physicalId };
         },
         ...(deployedTemplate !== undefined && {
           cloudFormationDeployedProperties: deployedPropertiesOf(deployedTemplate, logicalId),

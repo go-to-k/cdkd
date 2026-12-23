@@ -406,8 +406,10 @@ correct.
 
 This covers rules, ECS services, Lambda event invoke configs and permissions,
 AppSync schemas, Route 53 record sets, S3 bucket policies, SQS queue policies,
-SNS topic policies and security group ingress rules. A property that the
-import cannot resolve yet is not compared.
+SNS topic policies and security group ingress rules. cdkd does not
+compare a property that the import cannot resolve yet, a record set that
+names its zone with `HostedZoneName`, or a resource that Cloud Control
+manages.
 
 ### Several resources, or a mapping file
 

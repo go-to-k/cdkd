@@ -14,6 +14,8 @@ const PARTNER = 'aws.partner/example.com/acct/1';
 interface Sample {
   /** An id that names the part `name`. */
   id: (name: string) => string;
+  /** Other forms of that id. */
+  alsoId?: (name: string) => string[];
   /** Two different parts, and every spelling the template can use for one. */
   names: readonly [string, string];
   spell: (name: string) => unknown[];
@@ -55,18 +57,25 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
         ...(cluster === 'default' ? [undefined, ''] : []),
       ],
       parentId: (cluster) => cluster,
+      alsoId: (cluster) => [`arn:aws:ecs:${AWS}:cluster/${cluster}|svc`],
       silent: [`arn:aws:ecs:${AWS}:service/svc`, 'svc'],
     },
   },
   'AWS::Lambda::EventInvokeConfig': {
-    FunctionName: { id: (f) => `${f}|$LATEST`, names: ['a', 'b'], spell: fn, parentId: (f) => f, silent: ['x'] },
-    Qualifier: { id: (q) => `f|${q}`, names: ['$LATEST', 'live'], spell: (q) => [q], silent: ['x'] },
+    FunctionName: { id: (f) => `${f}|$LATEST`, names: ['a', 'b'], spell: fn, parentId: (f) => f, silent: [] },
+    Qualifier: {
+      id: (q) => `f|${q}`,
+      names: ['4', '5'],
+      spell: (q) => [q],
+      parentId: (q) => `arn:aws:lambda:${AWS}:function:f:${q}`,
+      silent: [],
+    },
   },
   'AWS::Lambda::Permission': {
     FunctionName: {
       id: (f) => `arn:aws:lambda:${AWS}:function:${f}|sid`,
       names: ['a', 'b'],
-      spell: fn,
+      spell: (f) => fn(f).slice(0, 3),
       parentId: (f) => f,
       silent: ['sid'],
     },
@@ -86,6 +95,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
       names: ['ZPRIVATE', 'ZPUBLIC'],
       spell: (zone) => [zone, `/hostedzone/${zone}`],
       parentId: (zone) => zone,
+      alsoId: (zone) => [`/hostedzone/${zone}|app.example.com.|A`],
       silent: ['app.example.com'],
     },
   },
@@ -101,12 +111,17 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
         [`https://queue.amazonaws.com/123456789012/${q}`, 'https://sqs.us-east-1.amazonaws.com/123456789012/c'],
       ],
       parentId: (q) => `https://sqs.us-east-1.amazonaws.com/123456789012/${q}`,
+      alsoId: (q) => [
+        `https://sqs.us-east-1.amazonaws.com/123456789012/${q},https://sqs.us-east-1.amazonaws.com/123456789012/d`,
+      ],
       silent: ['generated-name'],
     },
   },
   'AWS::SNS::TopicPolicy': {
     Topics: {
-      id: (t) => `arn:aws:sns:${AWS}:shared,arn:aws:sns:${AWS}:${t}`,
+      id: (t) => `arn:aws:sns:${AWS}:${t}`,
+      // An update resets a topic that only the id lists.
+      alsoId: (t) => [`arn:aws:sns:${AWS}:dropped,arn:aws:sns:${AWS}:${t}`],
       names: ['a', 'b'],
       spell: (t) => [[`arn:aws:sns:${AWS}:${t}`, `arn:aws:sns:${AWS}:shared`]],
       silent: ['generated-name'],
@@ -129,13 +144,15 @@ const check = (
   property: string,
   declared: unknown,
   siblings: Record<string, { resourceType: string; physicalId: string }> = {},
-  givenId = physicalId
+  givenId = physicalId,
+  conditions?: Record<string, boolean>
 ) => () =>
   refuseIdOfAnotherAddress({
     resourceType,
     givenId,
     physicalId,
     properties: declared === undefined ? {} : { [property]: declared },
+    conditions,
     sibling: (id) => siblings[id],
   });
 
@@ -162,7 +179,14 @@ describe('an imported id against the address the template declares', () => {
             };
             for (const spelling of sample.spell(declared)) {
               it(`${same ? 'imports' : 'refuses'} ${actual} for ${JSON.stringify(spelling)}`, () => {
-                judge(check(type, sample.id(actual), property, spelling));
+                for (const id of [sample.id(actual), ...(sample.alsoId?.(actual) ?? [])]) {
+                  judge(check(type, id, property, spelling));
+                  // The given id counts too, when the provider answers with the template's resource.
+                  judge(check(type, sample.id(declared), property, spelling, {}, id));
+                  const either = { 'Fn::If': ['Use', spelling ?? { Ref: 'AWS::NoValue' }, { Ref: 'Other' }] };
+                  judge(check(type, id, property, either, {}, id, { Use: true }));
+                  expect(check(type, id, property, either, {}, id, { Another: true })).not.toThrow();
+                }
               });
             }
             if (parentType === undefined || sample.parentId === undefined) continue;
@@ -206,7 +230,7 @@ describe('an imported id against the address the template declares', () => {
           }
           expect(message).not.toBe('');
           expect(message).not.toContain(sample.id(actual));
-          for (const name of sample.names.filter((n) => n.length > 3)) expect(message).not.toContain(`'${name}'`);
+          for (const name of sample.names.filter((n) => n.length > 3 && n !== 'default')) expect(message).not.toContain(name);
         });
       });
     }
@@ -216,6 +240,34 @@ describe('an imported id against the address the template declares', () => {
     const args = ['AWS::Events::Rule', `${RULE}/r`, 'EventBusName', { Ref: 'Missing' }, {}] as const;
     expect(check(...args, 'r')).toThrow("Pass the resource's ARN");
     expect(check(...args)).not.toThrow();
+  });
+
+  it('reads a condition that leaves the bus out as the default bus', () => {
+    const bus = { 'Fn::If': ['Custom', 'mine', { Ref: 'AWS::NoValue' }] };
+    const run = (id: string, custom: boolean) =>
+      check('AWS::Events::Rule', id, 'EventBusName', bus, {}, id, { Custom: custom });
+    expect(run(`${RULE}/r`, false)).not.toThrow();
+    expect(run(`${RULE}/mine/r`, true)).not.toThrow();
+    expect(run(`${RULE}/r`, true)).toThrow('another EventBusName');
+    expect(run(`${RULE}/mine/r`, false)).toThrow('another EventBusName');
+  });
+
+  it('reads a bare function name as $LATEST', () => {
+    const type = 'AWS::Lambda::EventInvokeConfig';
+    expect(check(type, 'f', 'Qualifier', '$LATEST')).not.toThrow();
+    expect(check(type, 'f', 'Qualifier', 'live')).toThrow('another Qualifier');
+    expect(check(type, 'f', 'FunctionName', 'g')).toThrow('another FunctionName');
+  });
+
+  it('keeps apart the aliases a permission is on, and the Regions a queue is in', () => {
+    const type = 'AWS::Lambda::Permission';
+    expect(check(type, 'f:blue|sid', 'FunctionName', 'f:green')).toThrow('another FunctionName');
+    expect(check(type, 'f:blue|sid', 'FunctionName', 'f')).toThrow('another FunctionName');
+    expect(check(type, 'f:blue|sid', 'FunctionName', `arn:aws:lambda:${AWS}:function:f:blue`)).not.toThrow();
+    const queue = (region: string) => `https://sqs.${region}.amazonaws.com/123456789012/q`;
+    expect(
+      check('AWS::SQS::QueuePolicy', queue('us-east-1'), 'Queues', [queue('us-west-2')])
+    ).toThrow('another Queues');
   });
 
   it('ignores a type outside the table', () => {

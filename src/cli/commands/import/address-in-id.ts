@@ -12,7 +12,7 @@ interface AddressPart {
   /** The type whose physical id is this part, so a `Ref` / `Fn::GetAtt` to one can be compared. */
   parentType?: string;
   /** `undefined`: an id in this form does not name the part. */
-  inId: (physicalId: string) => string | readonly string[] | undefined;
+  inId: (physicalId: string) => string | readonly (string | undefined)[] | undefined;
   nameOf?: (declared: string) => string | undefined;
   /** What AWS uses when the template leaves the property out. */
   whenAbsent?: string;
@@ -20,19 +20,33 @@ interface AddressPart {
 
 const beforePipe = (id: string): string | undefined =>
   id.includes('|') ? id.slice(0, id.indexOf('|')) : undefined;
-const afterPipe = (id: string): string | undefined =>
-  id.includes('|') ? id.slice(id.indexOf('|') + 1) : undefined;
-const functionInId = (id: string): string | undefined => {
-  const name = beforePipe(id);
-  return name === undefined ? undefined : lambdaFunctionNameForMask(name);
+/** A bare function name means `$LATEST`. */
+const invokeConfigParts = (id: string): [string, string] => {
+  const pipe = id.indexOf('|');
+  return pipe < 0 ? [id, '$LATEST'] : [id.slice(0, pipe), id.slice(pipe + 1)];
 };
+/** Keeps the qualifier: a permission on an alias is not on the function's own policy. */
+const qualifiedFunction = (ref: string): string => {
+  const name = lambdaFunctionNameForMask(ref);
+  const qualifier = /^(?:(?:arn:[^:]+:lambda:[^:]+:)?\d{12}:function:)?[^:]+:([^:]+)$/.exec(
+    ref
+  )?.[1];
+  return qualifier === undefined || qualifier === '$LATEST' ? name : `${name}:${qualifier}`;
+};
+const zoneId = (zone: string): string => zone.replace(/^\/?hostedzone\//, '');
 // A partner bus name holds slashes; a rule name cannot.
 const rulePath = (id: string): string[] | undefined =>
   id.startsWith('arn:') ? id.split('/').slice(1) : undefined;
-
-// The host and scheme of a queue URL have several spellings.
-const queueOfUrl = (url: string): string | undefined =>
-  /^https?:\/\/[^/]+\/(\d+\/[^/]+)$/.exec(url)?.[1];
+// One queue has several host names, so compare Region, account and name.
+const queueOfUrl = (url: string): string | undefined => {
+  const parts = /^https?:\/\/([^/]+)\/(\d+\/[^/]+)$/.exec(url);
+  const host = parts?.[1];
+  const region =
+    host === 'queue.amazonaws.com'
+      ? 'us-east-1'
+      : host?.match(/(?:^|\.)([a-z]{2}(?:-[a-z]+)+-\d)\./)?.[1];
+  return region === undefined ? undefined : `${region}/${parts![2]!}`;
+};
 
 /**
  * Types whose id names the parent (or another address part) while a later update or delete takes
@@ -65,17 +79,25 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
     {
       property: 'FunctionName',
       parentType: 'AWS::Lambda::Function',
-      inId: functionInId,
+      inId: (id) => lambdaFunctionNameForMask(invokeConfigParts(id)[0]),
       nameOf: lambdaFunctionNameForMask,
     },
-    { property: 'Qualifier', inId: afterPipe },
+    {
+      property: 'Qualifier',
+      parentType: 'AWS::Lambda::Version',
+      inId: (id) => invokeConfigParts(id)[1],
+      nameOf: (qualifier) => qualifier.split(':').at(-1),
+    },
   ],
   'AWS::Lambda::Permission': [
     {
       property: 'FunctionName',
       parentType: 'AWS::Lambda::Function',
-      inId: functionInId,
-      nameOf: lambdaFunctionNameForMask,
+      inId: (id) => {
+        const name = beforePipe(id);
+        return name === undefined ? undefined : qualifiedFunction(name);
+      },
+      nameOf: qualifiedFunction,
     },
   ],
   'AWS::AppSync::GraphQLSchema': [
@@ -90,8 +112,11 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
     {
       property: 'HostedZoneId',
       parentType: 'AWS::Route53::HostedZone',
-      inId: (id) => parseRecordSetCompositeId(id)?.hostedZoneId,
-      nameOf: (zone) => zone.replace(/^\/?hostedzone\//, ''),
+      inId: (id) => {
+        const zone = parseRecordSetCompositeId(id)?.hostedZoneId;
+        return zone === undefined ? undefined : zoneId(zone);
+      },
+      nameOf: zoneId,
     },
   ],
   'AWS::S3::BucketPolicy': [
@@ -106,7 +131,7 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
     {
       property: 'Queues',
       parentType: 'AWS::SQS::Queue',
-      inId: queueOfUrl,
+      inId: (id) => id.split(',').map(queueOfUrl),
       nameOf: queueOfUrl,
     },
   ],
@@ -132,6 +157,27 @@ export type SiblingLookup = (
   logicalId: string
 ) => { resourceType: string; physicalId: string } | undefined;
 
+const ABSENT = Symbol('AWS::NoValue');
+
+/** An undecided `Fn::If` stays as written, which reads as a value that is not known. */
+function takeBranches(
+  value: unknown,
+  conditions: Readonly<Record<string, boolean>> | undefined
+): unknown {
+  if (Array.isArray(value)) {
+    return value.flatMap((item): unknown[] => {
+      const taken = takeBranches(item, conditions);
+      return taken === ABSENT ? [] : [taken].flat();
+    });
+  }
+  if (typeof value !== 'object' || value === null) return value;
+  const { Ref: ref, 'Fn::If': branches } = value as Record<string, unknown>;
+  if (ref === 'AWS::NoValue') return ABSENT;
+  if (!Array.isArray(branches) || typeof branches[0] !== 'string') return value;
+  if (conditions === undefined || !Object.hasOwn(conditions, branches[0])) return value;
+  return takeBranches(conditions[branches[0]] ? branches[1] : branches[2], conditions);
+}
+
 function declaredPart(
   value: unknown,
   part: AddressPart,
@@ -156,36 +202,40 @@ function declaredPart(
  */
 export function refuseIdOfAnotherAddress(input: {
   resourceType: string;
-  /** As the user wrote it. */
+  /** As the user wrote it: a provider can answer it with another resource's id. */
   givenId: string;
   physicalId: string;
   properties: Record<string, unknown>;
+  conditions?: Readonly<Record<string, boolean>> | undefined;
   sibling: SiblingLookup;
 }): void {
-  const { resourceType, physicalId, properties, sibling } = input;
+  const { resourceType, givenId, physicalId, properties, conditions, sibling } = input;
   if (!Object.hasOwn(ADDRESS_IN_ID, resourceType)) return;
   for (const part of ADDRESS_IN_ID[resourceType]!) {
-    const inId = part.inId(physicalId);
-    if (inId === undefined || isRedactedRecordedValue(inId)) continue;
-    const raw = properties[part.property] || part.whenAbsent;
+    const taken = takeBranches(properties[part.property], conditions);
+    const raw = (taken === ABSENT ? undefined : taken) || part.whenAbsent;
     if (raw === undefined || raw === null || raw === '') continue;
-    const declared = (Array.isArray(raw) ? raw : [raw]).map((v) => declaredPart(v, part, sibling));
-    const missing = [inId].flat().filter((name) => !declared.includes(name));
-    if (missing.length === 0) continue;
-    if (declared.includes(undefined)) {
+    const declared = [raw].flat().map((value) => declaredPart(value, part, sibling));
+    for (const id of new Set([givenId, physicalId])) {
+      const inId = [part.inId(id)].flat();
+      if (inId.some((name) => name === undefined || isRedactedRecordedValue(name))) continue;
+      if (inId.some((name) => declared.includes(name))) continue;
+      if (!declared.includes(undefined)) {
+        throw new Error(
+          `the ID names a resource with another ${part.property} than the template declares. A ` +
+            `later deploy or destroy would act on the template's and leave the named resource ` +
+            `behind. Correct ${part.property} in the CDK code, or pass the ID of the resource the ` +
+            `template describes.`
+        );
+      }
       // A bare rule name is looked up on the default bus, whatever the template's bus turns out to
       // be.
-      if (part.whenAbsent === undefined || input.givenId === physicalId) continue;
-      throw new Error(
-        `the ID does not say which ${part.property} the resource has, and the one the template ` +
-          `declares is not known yet. Pass the resource's ARN.`
-      );
+      if (resourceType === 'AWS::Events::Rule' && !givenId.startsWith('arn:')) {
+        throw new Error(
+          `the ID does not say which ${part.property} the resource has, and the one the template ` +
+            `declares is not known yet. Pass the resource's ARN.`
+        );
+      }
     }
-    throw new Error(
-      `the ID names a resource with another ${part.property} than the template declares. A later ` +
-        `deploy or destroy would act on the template's and leave the named resource behind. ` +
-        `Correct ${part.property} in the CDK code, or pass the ID of the resource the template ` +
-        `describes.`
-    );
   }
 }
