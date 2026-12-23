@@ -280,6 +280,22 @@ describe('concurrent writers', () => {
     expect(warned()).toBe('');
   });
 
+  it('reads again when the read after an accepted put fails for a moment', async () => {
+    const answer = mockSend.getMockImplementation()!;
+    let failed = false;
+    mockSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+      if (command.constructor.name === 'GetDataLakeSettingsCommand' && puts.length === 1 && !failed) {
+        failed = true;
+        throw awsError('InternalServiceException', 'try later', 500);
+      }
+      return answer(command);
+    });
+    const record = await provider().create('S', TYPE, { Admins: who('a') });
+    expect(failed).toBe(true);
+    expect(admins()).toEqual(['human', 'a']);
+    expect(record.attributes?.[ADDED_SETTINGS_KEY]).toContain(role('a'));
+  });
+
   it('runs the writes of one process one at a time', async () => {
     await Promise.all(['a', 'b', 'c', 'd'].map((name) => created({ Admins: who(name) }, name)));
     expect(admins()).toHaveLength(5);

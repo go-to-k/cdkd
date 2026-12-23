@@ -173,6 +173,7 @@ const CLASSIFIED: Readonly<Record<string, readonly [number, string]>> = {
   'src/provisioning/providers/iam-create-client.ts': [1, 'an SDK client retry setting, not a wait'],
   'src/provisioning/providers/iam-role/delete.ts': [1, 'name-hold stability polls before a delete, not the operation itself'],
   'src/provisioning/providers/iam-user-group/group.ts': [1, 'name-hold stability polls before a delete, not the operation itself'],
+  'src/provisioning/providers/lakeformation-data-lake-settings-provider.ts': [1, 'a small bounded retry of a read-merge-write, not a wait on the operation'],
   'src/provisioning/providers/lambda-eventsource/delete.ts': [1, 'the no-flag branch of a budget sized from half the explicit value'],
   'src/provisioning/providers/lambda-eventsource/settle-wait.ts': [1, 'a settle poll after the operation returned; callers pass their own count'],
   'src/provisioning/providers/lambda-function/update.ts': [1, 'the soft wait before a delete, kept at its own cap so the delete runs inside the deadline'],

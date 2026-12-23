@@ -43,6 +43,10 @@ export const VERDICTS: Record<string, Verdict> = {
     'the state read before the terminate shows TERMINATING, so only the wait runs',
     undefined
   ),
+  'AWS::LakeFormation::DataLakeSettings': {
+    second: 'accepted',
+    why: 'a second delete reads the settings again and writes only when an entry of its own is still there',
+  },
   'AWS::AutoScaling::AutoScalingGroup': {
     second: 'accepted',
     why: 'measured: DeleteAutoScalingGroup succeeds on "Delete in progress", with or without ForceDelete',

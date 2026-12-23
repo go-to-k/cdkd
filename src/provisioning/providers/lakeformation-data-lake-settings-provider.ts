@@ -27,6 +27,7 @@ import {
 import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { errorNamed } from '../resource-absence.js';
+import { readsStatusAgain } from '../status-read-again.js';
 import { otherSurvivingRecordsOfType, recordSurvivorMovedId } from '../surviving-holders.js';
 import type {
   CreateContext,
@@ -187,7 +188,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     return settings;
   }
 
-  private refusal(logicalId: string, what: string, physicalId?: string): ProvisioningError {
+  private settingsRefusal(logicalId: string, what: string, physicalId?: string): ProvisioningError {
     return markNonRetryable(
       new ProvisioningError(
         safeMsg`Data lake settings ${logicalId}: ${what}. Nothing was changed.`,
@@ -198,7 +199,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     );
   }
 
-  private wrap(
+  private wrapSettingsError(
     mask: MaskerFn,
     error: unknown,
     verb: string,
@@ -239,7 +240,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
   ): void {
     const mode = properties['MutationType'];
     if (mode != null && mode !== 'APPEND') {
-      throw this.refusal(
+      throw this.settingsRefusal(
         logicalId,
         isReplaceMode(properties)
           ? 'MutationType REPLACE is written through Cloud Control only; drop --prefer-sdk-route for it'
@@ -249,7 +250,11 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     }
     const malformed = malformedProperty(properties);
     if (malformed !== undefined) {
-      throw this.refusal(logicalId, `${malformed} does not have the shape it needs`, physicalId);
+      throw this.settingsRefusal(
+        logicalId,
+        `${malformed} does not have the shape it needs`,
+        physicalId
+      );
     }
   }
 
@@ -274,13 +279,22 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         throwIfDeadlineExpired(lastError);
         const step = await serialized(lock, async () => {
-          const live = await this.read(catalogId);
+          let live: DataLakeSettings;
+          try {
+            live = await this.read(catalogId);
+          } catch (error) {
+            // Failing here would report a write that landed as one that did not.
+            if (!wrote || !readsStatusAgain(error, this.logger, 'data lake settings')) throw error;
+            lastError = error;
+            return { wait: 'conflict' };
+          }
           first ??= live;
           // A write whose answer was lost: what it added is there now.
           added = unionAdded(added, presentIn(live, unanswered));
           unanswered = {};
           const planned = plan(live, added);
           if (!planned.changed) return { done: live };
+          throwIfDeadlineExpired(lastError);
           try {
             await this.getClient().send(
               new PutDataLakeSettingsCommand({
@@ -357,7 +371,10 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         await sleep(verifyDelayMs);
       } catch (error) {
         lastError = error;
-        if (!errorNamed(error, 'ConcurrentModificationException') && !isTransientServerError(error))
+        if (
+          !errorNamed(error, 'ConcurrentModificationException') &&
+          !readsStatusAgain(error, this.logger, 'data lake settings')
+        )
           break;
         await sleep(conflictDelayMs * attempt * (0.5 + Math.random()));
       }
@@ -415,7 +432,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       };
     } catch (error) {
       if (error instanceof ProvisioningError) throw error;
-      throw this.wrap(mask, error, 'create', logicalId, undefined);
+      throw this.wrapSettingsError(mask, error, 'create', logicalId, undefined);
     }
   }
 
@@ -474,7 +491,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     const mask = maskerOrIdentity(context?.maskSecrets);
     await this.assertRegion(logicalId, physicalId, context?.expectedRegion, 'pre-update');
     if (isReplaceMode(properties) !== isReplaceMode(previousProperties)) {
-      throw this.refusal(
+      throw this.settingsRefusal(
         logicalId,
         'MutationType cannot change on an existing resource, as in CloudFormation. Keep the mode, or remove the resource, deploy, and declare it again with the other mode',
         physicalId
@@ -486,7 +503,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       !declaresBoolean(previousProperties) &&
       !physicalId.endsWith(`|${BOOLEAN_OWNER_ID}`)
     ) {
-      throw this.refusal(
+      throw this.settingsRefusal(
         logicalId,
         `${BOOLEAN_KEYS.filter((key) => properties[key] != null).join(' and ')} cannot be added to a resource created without a boolean, as in CloudFormation: one resource per Region manages them. Declare them on a new resource (a new logical id)`,
         physicalId
@@ -530,7 +547,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       };
     } catch (error) {
       if (error instanceof ProvisioningError) throw error;
-      throw this.wrap(mask, error, 'update', logicalId, physicalId);
+      throw this.wrapSettingsError(mask, error, 'update', logicalId, physicalId);
     }
   }
 
@@ -605,7 +622,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       ));
     } catch (error) {
       if (error instanceof ProvisioningError) throw error;
-      throw this.wrap(mask, error, 'delete', logicalId, physicalId);
+      throw this.wrapSettingsError(mask, error, 'delete', logicalId, physicalId);
     }
     handOver(shares);
     const passedOn = shares.map(({ share }) => share).reduce(unionAdded, {});
