@@ -33,6 +33,7 @@ import {
   FRESH_PRINCIPAL_OPAQUE_WINDOW_MS,
   isOpaqueHandlerFailure,
   isFreshPrincipalRefusal,
+  isRequestShapeRefusal,
   mayHaveMadeUnnamed,
   speaksOfPermission,
 } from './retryable-errors/fresh-principal-provenance.js';
@@ -195,10 +196,12 @@ export async function withRetry<T>(
         throw settle(error);
       }
 
+      const shapeRefused = isRequestShapeRefusal(error);
       const wordingRetryable =
         (opts.isRetryable
           ? opts.isRetryable(classifyText, error)
-          : isRetryableTransientError(error, classifyText)) ||
+          : // The refusal quotes the refused value, which can hold a retryable wording.
+            !shapeRefused && isRetryableTransientError(error, classifyText)) ||
         (opts.replayAmbiguousSocketError === true && isAmbiguousSocketError(error));
       const isFresh = (options: Parameters<FreshPrincipalAtMs>[0]): boolean => {
         const atMs = opts.freshPrincipalAtMs?.(options);
@@ -214,6 +217,7 @@ export async function withRetry<T>(
         // Opaque handler failures are excluded so they keep their own schedule.
         !isOpaqueHandlerFailure(error) &&
         isFreshPrincipalRefusal(error) &&
+        !shapeRefused &&
         (isFresh({ createdOnly: true }) ||
           (speaksOfPermission(error) && isFresh({ createdOnly: true, indirect: true })));
       const retryable = wordingRetryable || freshPrincipalRefused;

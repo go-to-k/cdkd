@@ -220,7 +220,8 @@ schedule whatever it says. The wording table missed one service sentence per
 audit (Ground Station's `Unable to validate provided Kinesis Data Stream.` was
 the third). The cost: a create that is genuinely broken and references such a
 role fails after that budget, not at once. Never retried this way: a message
-naming an explicit deny or an `ExternalId`, a name collision, cdkd's own
+naming an explicit deny or an `ExternalId`, a request AWS refused on its shape
+(`N validation error(s) detected: ... Member must ...`), a name collision, cdkd's own
 refusals and server faults, an operation whose wait cdkd abandoned, and a
 Cloud Control create that may have made a resource (no remnant identifier and a code other than `InvalidRequest`,
 `AccessDenied`, `InvalidCredentials` or `NotFound`). The same scope applies:
