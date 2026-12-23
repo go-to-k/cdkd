@@ -337,6 +337,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`ecs-gateway-role-propagation`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-gateway-role-propagation/)
 - [`ecs-schedule-targets`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-schedule-targets/)
 - [`ecs-service-circuit-breaker-rollback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-service-circuit-breaker-rollback/)
+- [`ecs-service-crash-loop`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-service-crash-loop/)
 - [`ecs-service-default-desired-count`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-service-default-desired-count/)
 - [`ecs-service-gateway-connectors`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-service-gateway-connectors/)
 - [`ecs-taskdef-tags-launch-type`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-taskdef-tags-launch-type/)
