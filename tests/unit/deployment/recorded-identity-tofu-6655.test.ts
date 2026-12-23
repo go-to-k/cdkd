@@ -160,6 +160,7 @@ describe('an in-place update never replaces a recorded identity id (go-to-k/cdkd
     warn.mockClear();
     expect(keepRecordedIdentity(type, { CreatedAt: 1 }, { X: 1 }, warn)).toEqual({ CreatedAt: 1, X: 1 });
     expect(keepRecordedIdentity(type, { CreatedAt: 1 }, { CreatedAt: 1 }, warn)).toEqual({ CreatedAt: 1 });
+    expect(keepRecordedIdentity(type, { CreatedAt: '1' }, { CreatedAt: 1 }, warn)).toEqual({ CreatedAt: '1' });
     expect(warn).not.toHaveBeenCalled();
   });
 
