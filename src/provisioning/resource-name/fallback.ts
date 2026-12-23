@@ -184,7 +184,7 @@ export function withoutGeneratedFallbackName(
   const rule = FALLBACK_NAME_RULES[resourceType];
   if (rule?.nestedIn !== undefined) {
     const outer = rule.nestedIn;
-    const resolvedInner = nameContainer(rule, resolvedProps);
+    const resolvedInner = nameContainer(rule, withoutEmptyNestedName(resourceType, resolvedProps));
     const preparedInner = nameContainer(rule, prepared);
     if (resolvedInner === undefined || preparedInner === undefined) return prepared;
     const inner = withoutGeneratedFallbackNameAt(rule.nameProperty, resolvedInner, preparedInner);
@@ -193,6 +193,29 @@ export function withoutGeneratedFallbackName(
   const nameProperty = fallbackNamePropertyFor(resourceType);
   if (nameProperty === undefined) return prepared;
   return withoutGeneratedFallbackNameAt(nameProperty, resolvedProps, prepared);
+}
+
+/**
+ * CloudFormation generates a nested name for `''` as for an omitted one (measured for Glue
+ * databases and tables), so compare and update both as omitted.
+ */
+export function withoutEmptyNestedName(
+  resourceType: string,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  const rule = FALLBACK_NAME_RULES[resourceType];
+  if (rule?.nestedIn === undefined) return properties;
+  let out = properties;
+  const container = nameContainer(rule, properties);
+  if (container?.[rule.nameProperty] === '') {
+    const { [rule.nameProperty]: _empty, ...rest } = container;
+    out = { ...out, [rule.nestedIn]: rest };
+  }
+  if (rule.topLevelName !== undefined && out[rule.topLevelName] === '') {
+    const { [rule.topLevelName]: _empty, ...rest } = out;
+    out = rest;
+  }
+  return out;
 }
 
 function withoutGeneratedFallbackNameAt(

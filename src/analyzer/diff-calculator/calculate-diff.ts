@@ -43,7 +43,11 @@ import type { LockRecoveryContext } from '../../state/lock-contention-message.js
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import type { ReadProvenanceSources } from '../read-provenance-promotion.js';
 import { DiffCalculator } from '../diff-calculator.js';
-import { generatedNameInScope, withStackScope } from '../../provisioning/resource-name.js';
+import {
+  generatedNameInScope,
+  withoutEmptyNestedName,
+  withStackScope,
+} from '../../provisioning/resource-name.js';
 import { nameScopeOf } from '../../state/name-generation.js';
 import { stackInstanceIdOf } from '../../state/stack-instance-id.js';
 import { convertScalars, type DiffScalarConversion } from '../../deployment/scalar-coerce.js';
@@ -220,7 +224,8 @@ export async function calculateDiff(
       // Narrow both sides (not cc-api records), or dropped keys read as removed. SDK-unwired:
       // record drops all but accepted create-only keys, desired only accepted.
       const sdkRouted = currentResource.provisionedBy !== 'cc-api';
-      const desiredAfterDrops =
+      const desiredAfterDrops = withoutEmptyNestedName(
+        desiredResource.Type,
         sdkRouted && allowedUnsupportedProperties
           ? withoutAcceptedSdkUnwiredProperties(
               desiredResource.Type,
@@ -228,16 +233,20 @@ export async function calculateDiff(
               allowedUnsupportedProperties,
               recordedForCompare
             )
-          : resolvedDesiredProps;
-      const currentAfterDrops = sdkRouted
-        ? withoutUnwrittenSdkUnwiredProperties(
-            desiredResource.Type,
-            recordedForCompare,
-            resolvedDesiredProps,
-            allowedUnsupportedProperties ?? new Set<string>(),
-            acceptedCreateOnlyDropsOf(currentResource)
-          )
-        : recordedForCompare;
+          : resolvedDesiredProps
+      );
+      const currentAfterDrops = withoutEmptyNestedName(
+        desiredResource.Type,
+        sdkRouted
+          ? withoutUnwrittenSdkUnwiredProperties(
+              desiredResource.Type,
+              recordedForCompare,
+              resolvedDesiredProps,
+              allowedUnsupportedProperties ?? new Set<string>(),
+              acceptedCreateOnlyDropsOf(currentResource)
+            )
+          : recordedForCompare
+      );
 
       const desiredPropsForCompare = canonicalizeProperties
         ? canonicalizeProperties(desiredResource.Type, desiredAfterDrops)

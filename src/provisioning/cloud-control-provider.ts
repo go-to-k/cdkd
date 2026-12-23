@@ -115,6 +115,7 @@ import {
   readResourceAbsence,
   maskDeployedNonAttributeKeys,
 } from './cloud-control/read.js';
+import { withoutEmptyNestedName } from './resource-name.js';
 import { registryDriftUnorderedPaths } from './registry-unordered-paths.js';
 import { alignCidrSpellings } from './providers/ec2/cidr-spelling.js';
 import { projectInstanceEbsBag } from './providers/ec2/instance-drift-ebs.js';
@@ -776,6 +777,13 @@ export class CloudControlProvider implements ResourceProvider {
 
   getDriftUnorderedPaths(resourceType: string): string[] {
     return [...registryDriftUnorderedPaths(resourceType)];
+  }
+
+  canonicalizeDriftProperties(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return withoutEmptyNestedName(resourceType, properties);
   }
 
   getDriftUnknownPaths(resourceType: string): string[] {

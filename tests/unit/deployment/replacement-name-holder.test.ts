@@ -621,6 +621,40 @@ describe('replacementOldHoldsSentName', () => {
     expect(schedule.holds).toBe(false);
   });
 
+  it('a generated Glue name proves its holder only in the same catalog, by the name read back (#9017)', () => {
+    const ask = (type: string, over: Record<string, unknown>, inner: Record<string, unknown> = {}) => {
+      const block = type === 'AWS::Glue::Database' ? 'DatabaseInput' : 'ConnectionInput';
+      const legacy = { stackName: 'MyStack', stackInstanceId: undefined, nameGenerations: undefined };
+      return withStackScope(legacy, () =>
+        holds({
+          createType: type,
+          holderType: type,
+          requested: { CatalogId: '1', [block]: inner },
+          recorded: { CatalogId: '1', [block]: {} },
+          physicalId: type === 'AWS::Glue::Database' ? 'mystack-thing' : 'Thing',
+          logicalId: 'Thing',
+          createdVia: 'sdk',
+          ...over,
+        }).holds
+      );
+    };
+    for (const type of ['AWS::Glue::Database', 'AWS::Glue::Connection']) {
+      expect(ask(type, {}), type).toBe(true);
+      // An empty name is generated too.
+      expect(ask(type, {}, { Name: '' }), type).toBe(true);
+      expect(ask(type, { recorded: { CatalogId: '2' } }), type).toBe(false);
+    }
+    // A name may hold `|`: an id that only ends in the generated name is another resource's.
+    for (const [type, block, name] of [
+      ['AWS::Glue::Database', 'DatabaseInput', 'mystack-thing'],
+      ['AWS::Glue::Connection', 'ConnectionInput', 'Thing'],
+    ] as const) {
+      const physicalId = `x|${name}`;
+      expect(ask(type, { physicalId }), type).toBe(false);
+      expect(ask(type, { physicalId, observed: { [block]: { Name: physicalId } } }), type).toBe(false);
+    }
+  });
+
   it("each derived name keeps its provider's length cap once the logical id overflows it", () => {
     // The cap is what a truncated name differs on, and a short id never
     // reaches it: the lengths are the providers' own maxLength (plus the wrap).

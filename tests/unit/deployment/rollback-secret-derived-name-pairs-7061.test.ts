@@ -33,4 +33,20 @@ describe('secretDerivedNamePairs (go-to-k/cdkd#7061)', () => {
     });
     expect(pairs).toEqual([]);
   });
+
+  it.each([
+    ['AWS::Glue::Connection', 'ConnectionInput', 'Name'],
+    ['AWS::Glue::Database', 'DatabaseInput', 'Name'],
+    ['AWS::Glue::Table', 'TableInput', 'Name'],
+    ['AWS::Budgets::Budget', 'Budget', 'BudgetName'],
+  ])('pairs the nested name of %s with its physical id (#9017)', (resourceType, block, key) => {
+    const physicalId = 'cat|My-Secret-Name';
+    const pairsOf = (properties: Record<string, unknown>) =>
+      secretDerivedNamePairs({ resourceType, properties, logicalId: 'Thing', physicalIds: [physicalId] });
+    expect(pairsOf({ [block]: { [key]: 'My-Secret-Name' } })).toContainEqual([
+      'My-Secret-Name',
+      physicalId,
+    ]);
+    for (const block_ of [{}, { [key]: '' }, 'x']) expect(pairsOf({ [block]: block_ })).toEqual([]);
+  });
 });

@@ -354,8 +354,8 @@ removal.
 - **Declaring in `TableInput.Name` the name a table already has**, on a table
   whose recorded template declared none, updates it in place. CloudFormation tries to replace the table
   and fails.
-- **Removing a `TableInput.Name` that equals the name cdkd would generate**
-  updates the table in place, because the new table would get the same name.
+- **Removing a `TableInput.Name` that equals the table's current generated
+  name** updates it in place: the table already has the name cdkd gives it.
 - **Another table holds the new name.** The replacement creates the renamed
   table first, so the create fails and nothing is deleted, with or without
   `--replace`. Pick a free name.

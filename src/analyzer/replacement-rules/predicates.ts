@@ -176,7 +176,8 @@ export function budgetNameChanged(oldValue: unknown, newValue: unknown): boolean
   const nameOf = (value: unknown): string | undefined => {
     if (value === null || typeof value !== 'object') return undefined;
     const name = (value as Record<string, unknown>)['BudgetName'];
-    return typeof name === 'string' ? name : undefined;
+    // The provider generates a name for an empty one.
+    return typeof name === 'string' && name !== '' ? name : undefined;
   };
   const oldName = nameOf(oldValue);
   const newName = nameOf(newValue);

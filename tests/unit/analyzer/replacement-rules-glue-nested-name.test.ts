@@ -28,7 +28,8 @@ import {
 } from '../../../src/analyzer/replacement-rules/predicates.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import type { StackState } from '../../../src/types/state.js';
+import { generatedNameFor, withStackScope } from '../../../src/provisioning/resource-name.js';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 describe('glueTableNameChanged (issue #3750)', () => {
   it.each([
@@ -267,14 +268,24 @@ describe('Glue nested-name rename through the diff (issue #3750)', () => {
     type: string,
     recorded: Record<string, unknown>,
     desired: Record<string, unknown>,
-    physicalId = 'p'
+    physicalId = 'p',
+    over: { record?: Partial<ResourceState>; state?: Partial<StackState> } = {}
   ) => {
     const state: StackState = {
       version: 1,
       stackName: 'S',
-      resources: { R: { physicalId, resourceType: type, properties: recorded, attributes: {} } },
+      resources: {
+        R: {
+          physicalId,
+          resourceType: type,
+          properties: recorded,
+          attributes: {},
+          ...over.record,
+        },
+      },
       outputs: {},
       lastModified: 0,
+      ...over.state,
     };
     const template: CloudFormationTemplate = { Resources: { R: { Type: type, Properties: desired } } };
     return (await new DiffCalculator().calculateDiff(state, template)).get('R');
@@ -329,6 +340,40 @@ describe('Glue nested-name rename through the diff (issue #3750)', () => {
     expect(same?.changeType).toBe('UPDATE');
     expect(replaces(same)).toBe(false);
     expect(replaces(await diffOf('AWS::Glue::Table', table('orders'), nameless, 'db|orders'))).toBe(true);
+  });
+
+  it('removing the name of the current generation stays in place, an older one replaces (#9017)', async () => {
+    const nameless = { ...table('x'), TableInput: { TableType: 'EXTERNAL_TABLE' } };
+    const state = { stackInstanceId: '3f2c1d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f' };
+    const record = { nameGeneration: 2 };
+    const nameAt = (generation: number): string =>
+      withStackScope(
+        { stackName: 'S', stackInstanceId: state.stackInstanceId, nameGenerations: new Map([['R', generation]]) },
+        () => generatedNameFor('AWS::Glue::Table', 'R')
+      );
+    const removed = async (name: string) =>
+      replaces(await diffOf('AWS::Glue::Table', table(name), nameless, `db|${name}`, { state, record }));
+    expect(nameAt(1)).not.toBe(nameAt(2));
+    expect(await removed(nameAt(2))).toBe(false);
+    expect(await removed(nameAt(1))).toBe(true);
+  });
+
+  it.each(
+    (
+      [
+        ['AWS::Glue::Table', 'TableInput', 'Name'],
+        ['AWS::Glue::Database', 'DatabaseInput', 'Name'],
+        ['AWS::Glue::Connection', 'ConnectionInput', 'Name'],
+        ['AWS::Budgets::Budget', 'Budget', 'BudgetName'],
+      ] as const
+    ).flatMap((row) => (['sdk', 'cc-api'] as const).map((via) => [...row, via] as const))
+  )('%s: an empty %s.%s is the omitted one, on both sides (%s, #9017)', async (type, block, key, via) => {
+    const empty = { [block]: { [key]: '', Description: 'd' } };
+    const omitted = { [block]: { Description: 'd' } };
+    for (const [from, to] of [[empty, empty], [empty, omitted], [omitted, empty]] as const) {
+      const change = await diffOf(type, from, to, 'p', { record: { provisionedBy: via } });
+      expect(change?.changeType).toBe('NO_CHANGE');
+    }
   });
 
   it('a TableInput that cannot resolve yet plans no replacement', async () => {

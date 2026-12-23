@@ -27,8 +27,8 @@ import {
   redactedDeleteAddressFields,
   redactedDeleteAddressSkip,
 } from '../../redacted-delete-address.js';
-import { generatedNameFor } from '../../resource-name.js';
-import { declaredName, withoutEmptyName } from './declared-name.js';
+import { generatedNameFor, withoutEmptyNestedName } from '../../resource-name.js';
+import { declaredName } from './declared-name.js';
 import type { GlueConnectionProvider } from '../glue-provider.js';
 import {
   wrapGlueError,
@@ -524,9 +524,9 @@ export const connectionMethods = {
   getDriftReadbackKeys: (): readonly string[] => CONNECTION_KEYS,
   getDriftUnknownPaths: connectionDriftUnknownPaths,
   getDriftSendOnlyPaths: (): readonly string[] => CONNECTION_PASSWORD_PATHS,
-  canonicalizeDesiredProperties: withoutEmptyName,
+  canonicalizeDesiredProperties: withoutEmptyNestedName,
   canonicalizeDriftProperties: (resourceType: string, properties: Record<string, unknown>) =>
-    withoutConnectionCredentials(withoutEmptyName(resourceType, properties)),
+    withoutConnectionCredentials(withoutEmptyNestedName(resourceType, properties)),
   getDriftLateReadPaths: (): readonly string[] => CONNECTION_LATE_READ_PATHS,
   refuseCreate: connectionCreatePreflight,
 };

@@ -118,6 +118,9 @@ function stackRecordHoldingSentName(input: {
     const held = recorded.present ? recorded.value : scoped ? undefined : record.physicalId;
     if (typeof held !== 'string' || !samePhysicalId(input.resourceType, held, sent)) return false;
     return (key.scope ?? []).every((path, i) => {
+      const absent = (bag: Record<string, unknown> | undefined): boolean =>
+        !rawAt(bag, path).present;
+      if (absent(input.attemptedProperties) && absent(record.properties)) return true;
       const fallback = key.scopeDefaults?.[i];
       const want = scopeAt(input.attemptedProperties, path, fallback);
       const got = scopeAt(record.properties, path, fallback);

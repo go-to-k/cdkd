@@ -520,11 +520,13 @@ describe("a Glue connection's nested name on the Cloud Control route (#5095)", (
     const resolved = { ConnectionInput: input };
     const prepared = v13(() => applyDefaultNameForFallback('Resource', TYPE, resolved, 'omit'));
     expect(withoutGeneratedFallbackName(TYPE, resolved, prepared)).toEqual({ ConnectionInput: input });
-    // The template's own falsy value comes back, as at the top level.
+    // An empty name is generated like an omitted one, so it is not sent back (#9017).
     const empty = { ConnectionInput: { ...input, Name: '' } };
     const preparedEmpty = v13(() => applyDefaultNameForFallback('Resource', TYPE, empty, 'omit'));
     expect((preparedEmpty['ConnectionInput'] as Record<string, unknown>)['Name']).not.toBe('');
-    expect(withoutGeneratedFallbackName(TYPE, empty, preparedEmpty)).toEqual(empty);
+    expect(withoutGeneratedFallbackName(TYPE, empty, preparedEmpty)).toEqual({
+      ConnectionInput: input,
+    });
     // A declared name is kept, by identity.
     const declared = { ConnectionInput: { ...input, Name: 'mine' } };
     expect(withoutGeneratedFallbackName(TYPE, declared, declared)).toBe(declared);

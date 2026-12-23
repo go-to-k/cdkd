@@ -1025,6 +1025,10 @@ name_drop_deploy() { # usage: name_drop_deploy <empty|omit> [deploy flags...]
 name_drop_id() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet | jq -r '.resources.NameDropTable.physicalId // empty'
 }
+name_drop_recorded() { # the recorded TableInput.Name as JSON, or "omitted"
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet \
+    | jq -r '.resources.NameDropTable.properties.TableInput | if has("Name") then (.Name | tojson) else "omitted" end'
+}
 if NAME_DROP_OUT="$(name_drop_deploy empty)"; then
   echo "FAIL: removing TableInput.Name replaced a stateful table without consent (issue #9017)" >&2
   printf '%s\n' "${NAME_DROP_OUT}" >&2
@@ -1050,8 +1054,8 @@ NAME_DROP_OUT="$(name_drop_deploy empty --force-stateful-recreation)" || {
 }
 NAME_DROP_ID="$(name_drop_id)"
 NAME_DROP_TO="${NAME_DROP_ID#"${UNNAMED_DB_NAME}|"}"
-case "${NAME_DROP_TO}" in
-  "${LOWER}-namedroptable"?*) ;;
+case "${NAME_DROP_ID}" in
+  "${UNNAMED_DB_NAME}|${LOWER}-namedroptable"?*) ;;
   *)
     echo "FAIL: the replacement is recorded as '${NAME_DROP_ID}', not under a generated name (issue #9017)" >&2
     exit 1
@@ -1059,6 +1063,15 @@ case "${NAME_DROP_TO}" in
 esac
 NAME_DROP_CREATED=$(aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${NAME_DROP_TO}" --region "${REGION}" \
   --query 'Table.CreateTime' --output text) || { echo "FAIL: the generated table ${NAME_DROP_TO} is not live (issue #9017)" >&2; exit 1; }
+if [ -z "${NAME_DROP_CREATED}" ] || [ "${NAME_DROP_CREATED}" = "None" ]; then
+  echo "FAIL: the generated table ${NAME_DROP_TO} has no CreateTime (issue #9017)" >&2
+  exit 1
+fi
+NAME_DROP_RECORDED="$(name_drop_recorded)"
+if [ "${NAME_DROP_RECORDED}" != '""' ]; then
+  echo "FAIL: the record holds the table name ${NAME_DROP_RECORDED}, not the empty one it was sent (issue #9017)" >&2
+  exit 1
+fi
 assert_gone "table ${NAME_DROP_FROM} survived its replacement (issue #9017)" \
   aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${NAME_DROP_FROM}" --region "${REGION}"
 
@@ -1072,6 +1085,11 @@ NAME_DROP_AFTER=$(aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name
   --query 'Table.CreateTime' --output text) || { echo "FAIL: table ${NAME_DROP_TO} is gone after an omitted name (issue #9017)" >&2; exit 1; }
 if [ "${NAME_DROP_AFTER}" != "${NAME_DROP_CREATED}" ] || [ "$(name_drop_id)" != "${NAME_DROP_ID}" ]; then
   echo "FAIL: an empty name moving to an omitted one replaced ${NAME_DROP_TO} (issue #9017)" >&2
+  exit 1
+fi
+# The two spellings compare equal, so the record keeps the empty one; the template shows the move.
+if [ "$(jq -r '.Resources.NameDropTable.Properties.TableInput | has("Name")' "cdk.out/${STACK}.template.json")" != "false" ]; then
+  echo "FAIL: the omit phase did not synthesize NameDropTable without a TableInput.Name (issue #9017)" >&2
   exit 1
 fi
 echo "    OK: the removed name was refused, then replaced '${NAME_DROP_FROM}' with '${NAME_DROP_TO}' (issue #9017)"

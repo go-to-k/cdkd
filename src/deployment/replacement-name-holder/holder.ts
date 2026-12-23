@@ -1,4 +1,7 @@
-import { alternateNamePropertiesFor } from '../../provisioning/resource-name.js';
+import {
+  alternateNamePropertiesFor,
+  fallbackNamePathFor,
+} from '../../provisioning/resource-name.js';
 import type { ProvisionedBy } from '../../provisioning/provider-registry.js';
 import { generateResourceNameWithFallback } from '../../provisioning/resource-name.js';
 import { displayIdent, STACK_REF_MAX_CODE_POINTS } from '../../utils/display-safe.js';
@@ -244,7 +247,11 @@ function holderVerdict(
     );
   }
   const labels = oldKey.name.map((p) => r.shown(p.join('.'))).join(' / ');
-  const unreadable = oldKey.name.find((path) => unreadableAt(requested, path));
+  // The create generates a name in place of an empty one.
+  const nestedName = (fallbackNamePathFor(oldResourceType)?.length ?? 0) > 1;
+  const unreadable = oldKey.name.find(
+    (path) => unreadableAt(requested, path) && !(nestedName && pathValue(requested, path) === '')
+  );
   if (unreadable !== undefined) {
     return unproven(
       `the name ${v.create} asked for is ` +
@@ -336,7 +343,10 @@ function holderVerdict(
     (haveName !== undefined && same(haveName, wantName)) ||
     (physicalId !== '' &&
       !NO_PHYSICAL_ID_NAME_PROOF.has(newResourceType) &&
-      holderIdNames(inCase(physicalId), inCase(wantName)));
+      // A nested name may hold `|`, so an id ending in `|<name>` can be another resource's.
+      (generatedName && nestedName
+        ? same(physicalId, wantName)
+        : holderIdNames(inCase(physicalId), inCase(wantName))));
   if (!nameHeld) {
     return haveName !== undefined && !generatedName
       ? elsewhere(`${wanted}, while ${newResource} holds ${r.quoted(haveName)}`)

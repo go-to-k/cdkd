@@ -9,9 +9,11 @@ import {
 } from '../replacement-name-holder.js';
 import {
   explicitNamePropertyFor,
+  fallbackNamePathFor,
   withNameGeneration,
   withSkipPrefix,
 } from '../../provisioning/resource-name.js';
+import { valueAtPath } from '../../provisioning/create-only-properties.js';
 import {
   createMaskedLogSinks,
   withDerivedNameMasks,
@@ -266,6 +268,12 @@ export function secretDerivedNamePairs(record: {
         ? rewrittenNameSpellings(resourceType, value, logicalId)
         : [];
     for (const spelling of [...idSpellings, ...derived]) pairs.push([value, spelling]);
+  }
+  const nestedPath = fallbackNamePathFor(resourceType) ?? [];
+  if (nestedPath.length > 1) {
+    const { value } = valueAtPath(properties, nestedPath);
+    if (typeof value === 'string' && value !== '')
+      for (const spelling of idSpellings) pairs.push([value, spelling]);
   }
   return pairs;
 }
