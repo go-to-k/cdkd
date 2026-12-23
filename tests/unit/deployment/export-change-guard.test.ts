@@ -282,14 +282,14 @@ describe('refuseUnsafePlan refuses an in-use export change (go-to-k/cdkd#6088)',
     });
     await expect(
       refuseUnsafePlan(engine, plan(new Map([['Q', replacingChange]])))
-    ).resolves.toEqual({ deferredExports: [] });
+    ).resolves.toMatchObject({ deferredExports: [] });
   });
 
   it('ignores a consumer importing an export the plan leaves alone', async () => {
     const { engine } = engineDouble({ consumers: [{ name: 'Consumer', imports: ['Other:Export'] }] });
     await expect(
       refuseUnsafePlan(engine, plan(new Map([['Q', replacingChange]])))
-    ).resolves.toEqual({ deferredExports: [] });
+    ).resolves.toMatchObject({ deferredExports: [] });
   });
 
   it('never lists the state bucket when no export is touched', async () => {

@@ -260,7 +260,7 @@ export function readsInPlaceMovedValue(
   return false;
 }
 
-function computedGetAttOwners(value: unknown): string[] {
+export function computedGetAttOwners(value: unknown): string[] {
   const owners: string[] = [];
   const walk = (v: unknown): void => {
     if (v === null || typeof v !== 'object') return;

@@ -101,6 +101,7 @@ export async function update(
         `its ${changedImmutable} differs from the live certificate's and cannot change in place`
       );
     }
+    await context?.beforeReplace?.();
     this.logger.debug(`${changedImmutable} changed, replacing ACM certificate: ${physicalId}`);
     const createResult = await this.create(
       logicalId,

@@ -327,6 +327,8 @@ describe('DeployEngine - provider calls carry a working secret masker (issue #19
     const updateContext = mockProvider.update.mock.calls[0]![5] as UpdateContext | undefined;
     expect(updateContext).toBeDefined();
     expect(Object.keys(updateContext ?? {}).sort()).toEqual([
+      // go-to-k/cdkd#8949: the engine's export check before a replacement inside the call.
+      'beforeReplace',
       'changedProperties',
       'expectedRegion',
       // go-to-k/cdkd#6146: the engine's sink for a NoEcho-only key left unsent.

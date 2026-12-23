@@ -381,7 +381,8 @@ export class ApiGatewayProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     previousProperties: Record<string, unknown>,
     log: MaskedLogSinks,
-    driftRevert = false
+    driftRevert = false,
+    beforeReplace?: UpdateContext['beforeReplace']
   ): Promise<ResourceUpdateResult> {
     return updateResource.call(
       this,
@@ -391,7 +392,8 @@ export class ApiGatewayProvider implements ResourceProvider {
       properties,
       previousProperties,
       log,
-      driftRevert
+      driftRevert,
+      beforeReplace
     );
   }
 
