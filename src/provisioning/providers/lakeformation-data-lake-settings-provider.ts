@@ -7,6 +7,7 @@ import {
 } from '@aws-sdk/client-lakeformation';
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -28,7 +29,6 @@ import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { errorNamed } from '../resource-absence.js';
 import { readsStatusAgain } from '../status-read-again.js';
-import { otherSurvivingRecordsOfType, recordSurvivorMovedId } from '../surviving-holders.js';
 import type {
   CreateContext,
   ResourceCreateResult,
@@ -46,7 +46,6 @@ import {
   LIST_KEYS,
   commonAdded,
   declaredBoolean,
-  declaredParameters,
   declaredProjection,
   isReplaceMode,
   liveEntries,
@@ -59,12 +58,29 @@ import {
   unionAdded,
   withoutRemoved,
   type AddedSettings,
-  type BooleanKey,
   type LastWrite,
-  type ListKey,
   type OwnershipRecord,
   type Plan,
 } from './lakeformation-data-lake-settings/settings-merge.js';
+import {
+  catalogOf,
+  presentIn,
+  declaredPart,
+  withoutDeclared,
+  declares,
+  deadEntry,
+  parametersOf,
+  priorScalars,
+  type HolderShare,
+  splitByHolder,
+  stillIn,
+  handOver,
+  changedBy,
+  scalarsToRestore,
+  withoutDeclaredBooleans,
+  withoutForeign,
+  withoutSecrets,
+} from './lakeformation-data-lake-settings/ownership.js';
 
 /** The id CloudFormation gives the one stack that may manage the booleans. */
 const BOOLEAN_OWNER_ID = 'main';
@@ -82,10 +98,6 @@ async function serialized<T>(key: string, run: () => Promise<T>): Promise<T> {
     turn.catch(() => undefined)
   );
   return turn;
-}
-
-function catalogOf(physicalId: string): string {
-  return physicalId.split('|')[0]!;
 }
 
 function idAttributes(physicalId: string): Record<string, string> {
@@ -723,7 +735,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     ].join('; ');
     this.logger.warn(
       mask(
-        safeMsg`Data lake settings ${logicalId}: the Region's settings differ from the restored template: ${parts}. The reverted deploy did not cause that, so the rollback left it. "cdkd drift --revert" applies the template.`
+        safeMsg`Data lake settings ${logicalId}: the Region's settings differ from the restored template: ${parts}. The reverted deploy did not cause that, so the rollback left it. ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} applies the template.`
       )
     );
   }
@@ -931,194 +943,4 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     const physicalId = `${catalog}|${id}`;
     return { physicalId, attributes: idAttributes(physicalId) };
   }
-}
-
-function presentIn(live: DataLakeSettings, added: AddedSettings): AddedSettings {
-  const out: Partial<Record<ListKey | 'Booleans', readonly string[]>> = {};
-  for (const key of LIST_KEYS) {
-    const held = new Set(liveEntries(live, key).map((entry) => entry.id));
-    const ids = (added[key] ?? []).filter((id) => held.has(id));
-    if (ids.length > 0) out[key] = ids;
-  }
-  const on = (added.Booleans ?? []).filter((key) => live[key as BooleanKey] === true);
-  if (on.length > 0) out.Booleans = on;
-  return out;
-}
-
-/** The part of `added` that `properties` still names; a boolean counts only while it is on. */
-function declaredPart(
-  added: AddedSettings,
-  properties: Readonly<Record<string, unknown>> | undefined
-): AddedSettings {
-  const out: Partial<Record<ListKey | 'Booleans', readonly string[]>> = {};
-  for (const key of LIST_KEYS) {
-    const named = recordedIds(properties, key);
-    const ids = (added[key] ?? []).filter((id) => named.has(id));
-    if (ids.length > 0) out[key] = ids;
-  }
-  const on = (added.Booleans ?? []).filter(
-    (key) => declaredBoolean(properties, key as BooleanKey) === true
-  );
-  if (on.length > 0) out.Booleans = on;
-  return out;
-}
-
-function withoutDeclared(
-  added: AddedSettings,
-  properties: Readonly<Record<string, unknown>>
-): AddedSettings {
-  return withoutRemoved(added, removalOf(declaredPart(added, properties)));
-}
-
-function declares(properties: Readonly<Record<string, unknown>>, arn: string): boolean {
-  return LIST_KEYS.some((key) => recordedIds(properties, key).has(arn));
-}
-
-function deadEntry(owned: AddedSettings, arn: string): AddedSettings {
-  return Object.fromEntries(
-    LIST_KEYS.filter((key) => owned[key]?.includes(arn)).map((key) => [key, [arn]])
-  );
-}
-
-function parametersOf(
-  properties: Readonly<Record<string, unknown>> | undefined
-): Record<string, string> {
-  const parameters = declaredParameters(properties);
-  return typeof parameters === 'object' ? parameters : {};
-}
-
-/** The booleans and Parameters a write set, at the values they had before it. */
-function priorScalars(
-  first: DataLakeSettings,
-  live: DataLakeSettings,
-  declared: Readonly<Record<string, unknown>>
-): Record<string, unknown> {
-  const prior: Record<string, unknown> = {};
-  for (const key of BOOLEAN_KEYS) {
-    const want = declaredBoolean(declared, key);
-    const before = first[key] ?? false;
-    if (want !== undefined && want !== before && (live[key] ?? false) === want) prior[key] = before;
-  }
-  const parameters = Object.entries(parametersOf(declared)).flatMap(([name, value]) => {
-    const before = first.Parameters?.[name];
-    return before !== undefined && before !== value && live.Parameters?.[name] === value
-      ? [[name, before] as const]
-      : [];
-  });
-  if (parameters.length > 0) prior['Parameters'] = Object.fromEntries(parameters);
-  return prior;
-}
-
-interface HolderShare {
-  readonly holder: string;
-  readonly share: AddedSettings;
-}
-
-/** Splits off what another record of this stack still declares; that record then answers for it. */
-function splitByHolder(
-  added: AddedSettings,
-  logicalId: string,
-  physicalId: string
-): { mine: AddedSettings; shares: HolderShare[] } {
-  let mine = added;
-  const shares: HolderShare[] = [];
-  for (const [holder, record] of otherSurvivingRecordsOfType(DATA_LAKE_SETTINGS_TYPE, logicalId)) {
-    if (catalogOf(record.physicalId) !== catalogOf(physicalId)) continue;
-    const share = declaredPart(mine, record.properties);
-    if (Object.keys(share).length === 0) continue;
-    shares.push({ holder, share });
-    mine = withoutRemoved(mine, removalOf(share));
-  }
-  return { mine, shares };
-}
-
-/** An entry gone from the settings is nobody's, so its next holder must not get it. */
-function stillIn(live: DataLakeSettings, shares: readonly HolderShare[]): HolderShare[] {
-  return shares.map(({ holder, share }) => ({ holder, share: presentIn(live, share) }));
-}
-
-function handOver(shares: readonly HolderShare[], logicalId: string): void {
-  for (const { holder, share } of shares) {
-    // Read now: another delete of this run may have handed over since the shares were split.
-    const record = otherSurvivingRecordsOfType(DATA_LAKE_SETTINGS_TYPE, logicalId).find(
-      ([name]) => name === holder
-    )?.[1];
-    if (record === undefined) continue;
-    const theirs = readOwnership(record.attributes);
-    recordSurvivorMovedId(
-      holder,
-      record.physicalId,
-      ownershipAttributes({
-        all: unionAdded(theirs?.all ?? {}, share),
-        untracked: theirs?.untracked ?? [],
-      })
-    );
-  }
-}
-
-/** What a write changed, by name; `true` for a boolean cdkd had turned on before it. */
-function changedBy(names: ReadonlySet<string>, owned: AddedSettings): Record<string, boolean> {
-  return Object.fromEntries(
-    [...names].map((name) => [name, owned.Booleans?.includes(name) === true])
-  );
-}
-
-/**
- * The booleans and Parameters a reverted update changed, at their values before it. One that now
- * holds another value than that update wrote was changed since, and stays, as does a boolean that
- * another resource of the stack declares.
- */
-function scalarsToRestore(
-  live: DataLakeSettings,
-  properties: Readonly<Record<string, unknown>>,
-  reverted: Readonly<Record<string, unknown>>,
-  changed: Readonly<Record<string, boolean>>,
-  shares: readonly HolderShare[]
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const key of BOOLEAN_KEYS) {
-    const wrote = declaredBoolean(reverted, key);
-    if (!Object.hasOwn(changed, key) || wrote === undefined) continue;
-    if (shares.some(({ share }) => share.Booleans?.includes(key))) continue;
-    // The restored template says the same: the update being reverted is not the recorded one.
-    if (declaredBoolean(properties, key) === wrote || (live[key] ?? false) !== wrote) continue;
-    out[key] = !wrote;
-  }
-  const wrote = parametersOf(reverted);
-  const parameters = Object.entries(parametersOf(properties)).filter(
-    ([name, value]) =>
-      Object.hasOwn(changed, `Parameters.${name}`) &&
-      wrote[name] !== undefined &&
-      wrote[name] !== value &&
-      live.Parameters?.[name] === wrote[name]
-  );
-  if (parameters.length > 0) out['Parameters'] = Object.fromEntries(parameters);
-  return out;
-}
-
-/** Without the booleans that `properties` declares as `value`. */
-function withoutDeclaredBooleans(
-  added: AddedSettings,
-  properties: Readonly<Record<string, unknown>>,
-  value: boolean
-): AddedSettings {
-  const gone = BOOLEAN_KEYS.filter((key) => declaredBoolean(properties, key) === value);
-  return withoutRemoved(added, removalOf({ Booleans: gone }));
-}
-
-function withoutForeign(
-  added: AddedSettings,
-  changed: Readonly<Record<string, boolean>>
-): AddedSettings {
-  const foreign = (added.Booleans ?? []).filter((key) => changed[key] !== true);
-  return withoutRemoved(added, removalOf({ Booleans: foreign }));
-}
-
-function withoutSecrets(added: AddedSettings, mask: MaskerFn): AddedSettings {
-  return Object.fromEntries(
-    Object.entries(added).flatMap(([key, ids]) => {
-      const kept = ids.filter((id) => mask(id) === id);
-      return kept.length > 0 ? [[key, kept]] : [];
-    })
-  );
 }
