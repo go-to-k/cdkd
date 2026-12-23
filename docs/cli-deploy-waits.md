@@ -407,6 +407,31 @@ is in the `--verbose` output). The wait polls up to 15 minutes (an explicit
 `--resource-timeout` below 30 minutes lowers it to half of that value), and
 honors Ctrl-C.
 
+### `AWS::PCS::Cluster`: one create at a time
+
+AWS PCS creates one cluster at a time per account and Region, and refuses a
+second create meanwhile. cdkd therefore waits before it sends one, in every mode:
+
+- Clusters of one `cdkd` command, in one stack or several, are created one after
+  another. The time in line does not count against `--resource-timeout`.
+- cdkd also lists the clusters first, and waits while one that another process
+  started is still `CREATING`. This time does count.
+
+A cluster takes about 6 minutes, so two take about 12, as with CloudFormation.
+A waiting cluster keeps its place under `--concurrency`.
+
+**A cluster stuck in `CREATING`.** By default cdkd waits up to its usual limit
+for a cluster create, then sends the create anyway if enough time is left. With an explicit
+`--resource-timeout`, the deploy fails shortly before that timeout instead, and
+nothing was sent.
+
+**What still fails.** If another process starts a cluster in the moment between
+the list and the create, AWS refuses the create. Run the deploy again.
+
+**Permissions.** The list needs `cloudformation:ListResources` and
+`pcs:ListClusters`. Without them cdkd cannot see other processes: it sends the
+create, and says so if that create fails.
+
 ### `AWS::Lambda::NetworkConnector`
 
 A Lambda network connector also waits in every mode. Its create returns only

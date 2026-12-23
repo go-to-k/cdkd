@@ -492,6 +492,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`opensearch-domain-removal-replace`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/opensearch-domain-removal-replace/)
 - [`orphan-getatt-takeover`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/orphan-getatt-takeover/)
 - [`partial-create-handback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/partial-create-handback/)
+- [`pcs-cluster-serial-create`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/pcs-cluster-serial-create/)
 - [`perf-cross-backend-check`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/perf-cross-backend-check/)
 - [`pipes-fix-forward-orphan`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/pipes-fix-forward-orphan/)
 - [`pipes-input-template-removal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/pipes-input-template-removal/)

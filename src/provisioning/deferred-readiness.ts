@@ -55,6 +55,8 @@ export interface DeferredReadinessScope {
   readonly awaitUpstreamReadiness: () => Promise<void>;
   readonly awaitUpstreamReadinessRaw: () => Promise<void>;
   readonly awaitDeferredResource: (physicalId: string, reason: string) => Promise<void> | undefined;
+  /** Why the deploy starts nothing more, or undefined while it goes on. */
+  readonly stoppedBy?: () => 'user' | 'sibling-failure' | undefined;
 }
 
 const storage = new AsyncLocalStorage<DeferredReadinessScope>();
@@ -101,6 +103,17 @@ export function awaitDeferredResource(
   reason: string
 ): Promise<void> | undefined {
   return anchoredScope(logicalId, resourceType)?.awaitDeferredResource(physicalId, reason);
+}
+
+/**
+ * Anchored: a nested stack's rollback runs inside its parent's scope, and must go on after the
+ * failure that stopped the deploy.
+ */
+export function deployStopCause(
+  logicalId: string,
+  resourceType: string
+): 'user' | 'sibling-failure' | undefined {
+  return anchoredScope(logicalId, resourceType)?.stoppedBy?.();
 }
 
 export function currentDeferredReadinessScope(): DeferredReadinessScope | undefined {
