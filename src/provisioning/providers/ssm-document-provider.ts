@@ -18,6 +18,7 @@ import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure, verbosePointerTail } from '../../utils/aws-failure-text.js';
+import { getCurrentResourceSecrets } from '../../deployment/resource-secrets-scope.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { clientDefaultsFor, type CredentialConfig } from '../../utils/ambient-client-defaults.js';
 import { withoutServerErrorRetries } from './ambiguous-create.js';
@@ -552,6 +553,21 @@ export class SSMDocumentProvider implements ResourceProvider {
         )
       );
     }
+    if (
+      versionChanges.length > 0 &&
+      context?.desiredFromAwsReadback === true &&
+      context.declaredSetProperties?.has('Attachments') === true &&
+      isUnset(properties['Attachments'])
+    ) {
+      throw markNonRetryable(
+        new ProvisioningError(
+          safeMsg`SSM document ${logicalId}: Systems Manager does not return the source of Attachments, so a version made from what it returns would have none. Make the version the last deploy left the default again: aws ssm update-document-default-version`,
+          RESOURCE_TYPE,
+          logicalId,
+          physicalId
+        )
+      );
+    }
     if (inPlace && changed('Requires')) {
       this.logger.warn(
         mask(
@@ -685,16 +701,23 @@ export class SSMDocumentProvider implements ResourceProvider {
         throw error;
       }
       if (latest?.DocumentVersion === undefined) throw error;
-      if (latest.DocumentVersion === latest.DefaultVersion) {
-        if (holdsSentContent(latest, input) !== false && defaultIsEnough(latest))
-          return 'unchanged';
-        return this.takeNamedVersion(error, input, properties, logicalId, mask);
-      }
-      if (
-        latest.VersionName !== input.VersionName ||
-        versionMismatches(latest, input, holdsSentContent(latest, input) === true).length > 0
-      ) {
-        return this.takeNamedVersion(error, input, properties, logicalId, mask);
+      const isDefault = latest.DocumentVersion === latest.DefaultVersion;
+      const sameContent = holdsSentContent(latest, input);
+      if (isDefault && sameContent !== false && defaultIsEnough(latest)) return 'unchanged';
+      const mismatches = versionMismatches(latest, input, sameContent === true);
+      if (isDefault || latest.VersionName !== input.VersionName || mismatches.length > 0) {
+        if (!isDefault && input.VersionName === undefined && mismatches.length > 0) {
+          throw markNonRetryable(
+            new ProvisioningError(
+              safeMsg`SSM document ${logicalId}: version ${latest.DocumentVersion}, which is not the default, already has this Content, but cdkd cannot confirm it is the version being deployed (${mismatches.join(', ')}). Change Content, or make that version the default.`,
+              RESOURCE_TYPE,
+              logicalId,
+              input.Name,
+              error instanceof Error ? error : undefined
+            )
+          );
+        }
+        return this.takeNamedVersion(error, input, properties, logicalId, mask, latest);
       }
       this.logger.debug(
         mask(
@@ -714,9 +737,19 @@ export class SSMDocumentProvider implements ResourceProvider {
     input: UpdateDocumentCommandInput,
     properties: Record<string, unknown>,
     logicalId: string,
-    mask: MaskerFn
+    mask: MaskerFn,
+    latest?: DocumentDescription
   ): Promise<DocumentDescription> {
     if (input.VersionName === undefined) throw refusal;
+    // The masker matches a very short secret only as a whole value, so one inside a longer text
+    // shows only here. AWS's own text quotes the name.
+    const secretFed =
+      (getCurrentResourceSecrets()?.size ?? 0) > 0 ||
+      holdsSecret(
+        NEW_VERSION_PROPERTIES.map((key) => properties[key]),
+        mask
+      );
+    const shownName = secretFed ? 'its VersionName' : safeMsg`VersionName ${input.VersionName}`;
     let named: DocumentDescription | undefined;
     let sameContent = false;
     try {
@@ -732,42 +765,40 @@ export class SSMDocumentProvider implements ResourceProvider {
         holdsSentContent(named, input) === true ||
         (await this.versionReadsAs(input.Name, named.DocumentVersion, properties['Content']));
     } catch {
-      throw refusal;
+      if (!secretFed) throw refusal;
+      throw new ProvisioningError(
+        safeMsg`SSM document ${logicalId}: Systems Manager refused the update (${refusal instanceof Error ? refusal.name : 'unknown error'}), and cdkd could not read the version that has ${shownName}. Allow ssm:DescribeDocument and ssm:GetDocument, or declare another VersionName and Content.`,
+        RESOURCE_TYPE,
+        logicalId,
+        input.Name
+      );
     }
-    // Alone: the masker matches a very short secret only as a whole value.
-    const shownName = mask(input.VersionName);
     const mismatches = versionMismatches(named, input, sameContent);
     if (mismatches.length > 0) {
-      const wayOut = errorNamed(refusal, 'DuplicateDocumentContent')
-        ? 'The latest version already has this Content, so another VersionName alone is refused too: change Content as well' +
-          (named.DocumentVersion === named.LatestVersion
-            ? '.'
-            : ", or declare that version's own VersionName.")
-        : 'Systems Manager never reuses a version name: declare another VersionName.';
+      const wayOut =
+        latest === undefined
+          ? 'Systems Manager never reuses a version name: declare another VersionName.'
+          : 'The latest version already has this Content, so another VersionName alone is refused too: change Content as well' +
+            (latest.VersionName === undefined || named.DocumentVersion === latest.DocumentVersion
+              ? '.'
+              : ", or declare that version's own VersionName.");
       const error = markNonRetryable(
         new ProvisioningError(
           mask(
-            safeMsg`SSM document ${logicalId}: VersionName ${shownName} is already used by version ${named.DocumentVersion}, which cdkd cannot confirm is the version being deployed (${mismatches.join(', ')}). ${wayOut}`
+            safeMsg`SSM document ${logicalId}: ${shownName} is already used by version ${named.DocumentVersion}, which cdkd cannot confirm is the version being deployed (${mismatches.join(', ')}). ${wayOut}`
           ),
           RESOURCE_TYPE,
           logicalId,
           input.Name,
-          // AWS's text quotes the name.
-          refusal instanceof Error && shownName === input.VersionName ? refusal : undefined
+          refusal instanceof Error && !secretFed ? refusal : undefined
         )
       );
       // A re-run may read the recorded version of a referenced secret, or find the version gone.
-      throw named.Status === 'Deleting' ||
-        holdsSecret(
-          NEW_VERSION_PROPERTIES.map((key) => properties[key]),
-          mask
-        )
-        ? error
-        : markRefusedForGood(error);
+      throw named.Status === 'Deleting' || secretFed ? error : markRefusedForGood(error);
     }
     this.logger.debug(
       mask(
-        safeMsg`SSM document ${logicalId}: version ${named.DocumentVersion} already has VersionName ${shownName} and this content; making it the default`
+        safeMsg`SSM document ${logicalId}: version ${named.DocumentVersion} already has ${shownName} and this content; making it the default`
       )
     );
     return named;

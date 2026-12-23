@@ -42,6 +42,7 @@ import type { DriftOutcome } from '../../../../src/cli/commands/drift/outcome.js
 import { revertDriftedOutcome } from '../../../../src/cli/commands/drift/revert-outcome.js';
 import type { RevertDriftedOutcomeArgs } from '../../../../src/cli/commands/drift/revert.js';
 import { DriftSecretResolvers } from '../../../../src/cli/commands/drift/secret-resolution.js';
+import { withCurrentResourceSecrets } from '../../../../src/deployment/resource-secrets-scope.js';
 import { createSecretMasker } from '../../../../src/deployment/secret-redaction.js';
 import type { ResourceState } from '../../../../src/types/state.js';
 
@@ -482,17 +483,75 @@ describe('a VersionName too short to mask inside a longer text', () => {
   it('is masked when its version is promoted', async () => {
     await masked({ ...REL_ONE, VersionName: 'zq' });
     expect(aws.defaultVersion).toBe(1);
-    expect(printed()).toMatch(/already has VersionName \*\*\*/);
+    expect(printed()).toMatch(/already has its VersionName/);
     expect(printed()).not.toContain('zq');
   });
 
   it('is masked when its version is refused, in the message and in its cause', async () => {
     const error = await failureOf(masked({ ...REL_ONE, VersionName: 'zq', Content: content('v9') }));
-    expect(error.message).toMatch(/VersionName \*\*\* is already used/);
+    expect(error.message).toMatch(/: its VersionName is already used/);
     for (let link: unknown = error; link instanceof Error; link = link.cause) {
       expect(link.message).not.toContain('zq');
     }
     expect(printed()).not.toContain('zq');
+  });
+});
+
+describe('a secret under four characters inside a longer text', () => {
+  const secrets = new Map([['zq', '{{resolve:ssm-secure:/part}}']]);
+  const scoped = (properties: Record<string, unknown>): Promise<Error> =>
+    failureOf(
+      withCurrentResourceSecrets(secrets, () =>
+        provider.update('Doc', DOC, TYPE, properties, REL_TWO, { maskSecrets: createSecretMasker(secrets) })
+      )
+    );
+  const chain = (error: unknown): string =>
+    error instanceof Error ? `${error.message}\n${chain(error.cause)}` : '';
+
+  it('in Content leaves the re-run open: it may read the recorded version', async () => {
+    const error = await scoped({ ...REL_ONE, Content: content('echo zq') });
+    expect(isMarkedNonRetryable(error)).toBe(true);
+    expect(isMarkedRefusedForGood(error)).toBe(false);
+  });
+
+  it.each(['zq', 'release-zq'])('in the VersionName %s is not shown, whether the version reads or not', async (name) => {
+    aws.versions[0]!.name = name;
+    const refused = await scoped({ ...REL_ONE, VersionName: name, Content: content('v9') });
+    expect(refused.message).toMatch(/its VersionName is already used by version 1/);
+    aws.describeByNameFails = Object.assign(new Error('no'), { name: 'AccessDeniedException' });
+    const unread = await scoped({ ...REL_ONE, VersionName: name });
+    expect(unread.message).toMatch(/refused the update \(DuplicateDocumentVersionName\)/);
+    const logged = ['debug', 'info', 'warn', 'error']
+      .flatMap((level) => vi.mocked(logger[level as 'debug']).mock.calls.flat())
+      .join('\n');
+    expect(chain(refused) + chain(unread) + logged).not.toContain('zq');
+  });
+});
+
+describe('a document with Attachments', () => {
+  const ATTACHED = { ...REL_ONE, Attachments: [{ Key: 'SourceUrl', Values: ['s3://b/k'] }] };
+
+  it.each(['Replace', 'NewVersion'])('is not reverted by drift to a version without them (%s)', async (method) => {
+    const { VersionName: _name, ...unnamed } = ATTACHED;
+    aws.versions = [
+      { text: pretty('v1'), format: 'JSON', attachments: ['k'] },
+      { text: pretty('v2'), format: 'JSON' },
+    ];
+    expect(await driftRevert({ ...unnamed, UpdateMethod: method })).toMatchObject({ totalFailed: 1, totalSucceeded: 0 });
+    expect(sent().filter((name) => /^(Update|Add|Remove)/.test(name))).toEqual([]);
+    expect(aws.defaultVersion).toBe(2);
+  });
+
+  it('names a way out when an earlier deploy stopped before it promoted the version', async () => {
+    const { VersionName: _name, ...unnamed } = ATTACHED;
+    const { VersionName: _two, ...two } = REL_TWO;
+    aws.versions = [
+      { text: pretty('v2'), format: 'JSON' },
+      { text: pretty('v1'), format: 'JSON', attachments: ['k'] },
+    ];
+    aws.defaultVersion = 1;
+    const error = await failureOf(update(unnamed, two));
+    expect(error.message).toMatch(/version 2, which is not the default, already has this Content.*\(Attachments\)\. Change Content/);
   });
 });
 
