@@ -255,6 +255,15 @@ describe('deleteState keeps the kept keys of the record and journal it removes',
     expect(w.retained()).toEqual([expect.objectContaining({ physicalId: 'AKIARACEEXAMPLE' })]);
   });
 
+  it('a delete after this process wrote a key-less journal reads nothing more', async () => {
+    const w = world();
+    await w.backend.appendRollbackJournalSegment(STACK, REGION, journal().segments[0] as never);
+    w.sent.length = 0;
+    await w.backend.deleteRollbackJournal(STACK, REGION);
+    expect(w.sent.filter((c) => c.startsWith(GetObjectCommand.name))).toEqual([]);
+    expect(w.s3.body(JOURNAL)).toBeUndefined();
+  });
+
   it('a journal write whose outcome is unknown leaves no verdict for the delete to trust', async () => {
     const w = world(undefined, 'rollback-journal.json');
     w.seed(STATE, state());
