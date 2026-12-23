@@ -251,7 +251,7 @@ describe('cdkd state orphan', () => {
     await runStateOrphan(['orphan', 'MyStack', '--yes', '--stack-region', 'us-east-1']);
 
     expect(mockDeleteState).toHaveBeenCalledWith('MyStack', 'us-east-1', FORGET);
-    expect(mockDeleteState).not.toHaveBeenCalledWith('MyStack', 'us-west-2', FORGET);
+    expect(mockDeleteState.mock.calls.filter((c) => c[0] === 'MyStack' && c[1] === 'us-west-2')).toEqual([]);
   });
 
   it('refuses to remove a locked stack without --force', async () => {
@@ -455,7 +455,7 @@ describe('cdkd state orphan', () => {
 
     expect(readlineQuestion).toHaveBeenCalledTimes(2);
     expect(mockDeleteState).toHaveBeenCalledWith('A', 'us-east-1', FORGET);
-    expect(mockDeleteState).not.toHaveBeenCalledWith('B', 'us-east-1', FORGET);
+    expect(mockDeleteState.mock.calls.filter((c) => c[0] === 'B')).toEqual([]);
     expect(mockForceReleaseLock).toHaveBeenCalledWith('A', 'us-east-1');
     expect(mockForceReleaseLock).not.toHaveBeenCalledWith('B', 'us-east-1');
   });

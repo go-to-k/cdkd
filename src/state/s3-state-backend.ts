@@ -9,6 +9,7 @@ import type {
 } from '../types/rollback-journal.js';
 import type { CreateTokenLedgerDoc } from './create-token-ledger.js';
 import { bodyVerdict, type BodyVerdict } from './kept-access-keys.js';
+import { stackLockEpoch } from './stack-lock-epochs.js';
 import { STACK_INSTANCE_SIBLING_FILE, type StackInstanceIdentity } from './stack-instance-id.js';
 import type { FailedOperation } from '../deployment/rollback-executor.js';
 import { getLogger } from '../utils/logger.js';
@@ -169,7 +170,7 @@ export class S3StateBackend {
    *
    * @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835).
    */
-  readonly bodyVerdicts = new Map<string, BodyVerdict>();
+  readonly bodyVerdicts = new Map<string, { verdict: BodyVerdict; lockEpoch: number }>();
   /** Bumped by every change of a key's verdict, so a read never overwrites a later change. */
   private readonly bodyGenerations = new Map<string, number>();
 
@@ -186,7 +187,10 @@ export class S3StateBackend {
     if (readAt !== undefined && readAt !== this.bodyGeneration(key)) return;
     this.bodyGenerations.set(key, this.bodyGeneration(key) + 1);
     if (body === undefined) this.bodyVerdicts.delete(key);
-    else this.bodyVerdicts.set(key, bodyVerdict(body));
+    else {
+      const lockEpoch = stackLockEpoch(this.config.bucket, key);
+      this.bodyVerdicts.set(key, { verdict: bodyVerdict(body), lockEpoch });
+    }
   }
 
   /** @internal One GET of a stack file, noting its verdict. */
@@ -201,10 +205,11 @@ export class S3StateBackend {
    * @internal The body to read kept keys from: none when the last body this process saw there
    * named no access key (or was absent), else a fresh GET.
    */
-  async keyBearingBody(key: string, readAbsent = false): Promise<string | null> {
-    const verdict = this.bodyVerdicts.get(key);
-    if (verdict === 'absent' || verdict === 'keyless') return null;
-    if (verdict === undefined && readAbsent) return null;
+  async keyBearingBody(key: string): Promise<string | null> {
+    const known = this.bodyVerdicts.get(key);
+    // Recorded before this process last took the stack's lock: another writer may have run since.
+    const current = known?.lockEpoch === stackLockEpoch(this.config.bucket, key);
+    if (current && (known.verdict === 'absent' || known.verdict === 'keyless')) return null;
     return this.readStackFile(key);
   }
   /**

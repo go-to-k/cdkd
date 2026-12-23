@@ -457,11 +457,7 @@ export async function deleteState(
       region,
       await keptKeysOfFiles(this, stackName, region, [
         { key: this.getStateKey(stackName, region), kind: 'state' },
-        {
-          key: this.rollbackJournalKey(stackName, region),
-          kind: 'journal',
-          absent: this.rollbackJournalReadAbsent(stackName, region),
-        },
+        { key: this.rollbackJournalKey(stackName, region), kind: 'journal' },
       ])
     );
   }

@@ -391,12 +391,11 @@ export async function deleteRollbackJournal(
 ): Promise<boolean> {
   if (options.keysKept !== true) {
     const key = this.rollbackJournalKey(stackName, region);
-    const absent = this.rollbackJournalReadAbsent(stackName, region);
     await keepKeyEntries(
       this,
       stackName,
       region,
-      await keptKeysOfFiles(this, stackName, region, [{ key, kind: 'journal', absent }])
+      await keptKeysOfFiles(this, stackName, region, [{ key, kind: 'journal' }])
     );
   }
   await this.ensureClientForBucket();

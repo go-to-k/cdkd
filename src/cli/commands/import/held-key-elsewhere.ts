@@ -36,7 +36,12 @@ export async function refuseImportOfKeysHeldElsewhere(
   const read = await readAccessKeyRecords(
     backend,
     ids,
-    (ref) => ref.ownPrefix && ref.stackName === self.stackName && ref.region === self.region
+    // The stack's own retained.json is read like any other: an export moves its kept keys there.
+    (ref) =>
+      ref.ownPrefix &&
+      ref.retained !== true &&
+      ref.stackName === self.stackName &&
+      ref.region === self.region
   );
   // A key a destroy's `retained.json` kept is no stack's any more: importing it is how it is
   // taken back. One kept there for readers, or in a journal (its rollback orphans it), is held.

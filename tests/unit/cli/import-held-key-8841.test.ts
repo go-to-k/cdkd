@@ -212,6 +212,24 @@ describe('cdkd import of an access key another stack records', () => {
     expect(isMarkedNonRetryable(err)).toBe(true);
   });
 
+  it("reads the importing stack's own retained.json: an export moved its held key there", async () => {
+    const files: Record<string, unknown> = {
+      'cdkd/B/us-east-1/retained.json': {
+        retainedVersion: 1,
+        resources: [{ logicalId: 'K', resourceType: KEY, physicalId: 'AKIAHELDEXAMPLE', heldForCredentialReaders: true }],
+      },
+    };
+    const b = backend({});
+    b.listRawKeys.mockImplementation(async () => Object.keys(files));
+    b.getRawObject.mockImplementation(async (k: string) => JSON.stringify(files[k]));
+    expect(String(await run(b))).toContain('for resources that may still read it');
+    files['cdkd/B/us-east-1/retained.json'] = {
+      retainedVersion: 1,
+      resources: [{ logicalId: 'K', resourceType: KEY, physicalId: 'AKIAHELDEXAMPLE' }],
+    };
+    expect(await run(b)).toBeUndefined();
+  });
+
   it("imports a key a destroy kept in retained.json, but refuses one kept for readers, another journal's Retain op, and another state's rollback orphan", async () => {
     const files: Record<string, unknown> = {
       'cdkd/A/us-east-1/state.json': { ...currentIn('A'), resources: {} },

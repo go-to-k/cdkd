@@ -231,7 +231,8 @@ failure before that point leaves the record intact. An access key the record
 or its rollback journal keeps in AWS (a rollback's `Retain` orphan or a key
 kept for readers) moves to the stack's `retained.json` first; when that write
 fails, or a record naming `AWS::IAM::AccessKey` cannot be read, the export
-keeps the record and fails. A stack naming no access key costs no extra read.
+keeps the record and fails. Since the export reads the record and journal
+before it takes the stack's lock, it reads both once more before removing them.
 
 ### Stack tags
 

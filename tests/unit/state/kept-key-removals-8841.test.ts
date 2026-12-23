@@ -6,6 +6,7 @@
 import { GetObjectCommand, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { LockManager } from '../../../src/state/lock-manager.js';
 import {
   keptAccessKeyWriter,
   recordRetainedForReadoption,
@@ -75,17 +76,16 @@ function world(failPutOf?: string, landThenFailPutOf?: string) {
     );
     return gate.then(() => answer).then((r) => ('e' in r ? Promise.reject(r.e) : r.v));
   };
-  const backend = new S3StateBackend(client as S3Client, {
-    bucket: `kept-${Math.random().toString(36).slice(2)}`,
-    prefix: 'cdkd',
-  });
+  const config = { bucket: `kept-${Math.random().toString(36).slice(2)}`, prefix: 'cdkd' };
+  const backend = new S3StateBackend(client as S3Client, config);
+  const lockManager = new LockManager(client as S3Client, config);
   const seed = (key: string, body: unknown) =>
     s3.objects.set(key, { body: typeof body === 'string' ? body : JSON.stringify(body), etag: 900, lastModified: 1 });
   const retained = () => {
     const body = s3.body(RETAINED);
     return body === undefined ? undefined : (JSON.parse(body) as { resources: Array<Record<string, unknown>> }).resources;
   };
-  return { s3, backend, sent, seed, retained, holdNextGetOf };
+  return { s3, backend, sent, seed, retained, holdNextGetOf, lockManager };
 }
 
 const state = (extra: Record<string, unknown> = {}) => ({
@@ -199,6 +199,36 @@ describe('deleteState keeps the kept keys of the record and journal it removes',
     expect(w.sent.filter((c) => c.startsWith(GetObjectCommand.name))).toEqual([
       `${GetObjectCommand.name}:cdkd/${STACK}/state.json`,
     ]);
+  });
+
+  it('a verdict recorded before this process took the lock forces a fresh read', async () => {
+    const w = world();
+    w.seed(STATE, state());
+    w.seed(JOURNAL, journal());
+    await w.backend.getState(STACK, REGION);
+    await w.backend.loadRollbackJournal(STACK, REGION);
+    // Another process journals a kept key before this one takes the lock.
+    w.seed(JOURNAL, journal(['K', 'AKIAPRELOCKEXAMPLE']));
+    expect(await w.lockManager.acquireLock(STACK, REGION)).toBe(true);
+    w.sent.length = 0;
+    await w.backend.deleteState(STACK, REGION);
+    expect(w.sent.filter((c) => c === `${GetObjectCommand.name}:${JOURNAL}`)).toHaveLength(1);
+    expect(w.sent.filter((c) => c === `${GetObjectCommand.name}:${STATE}`)).toHaveLength(1);
+    expect(w.retained()).toEqual([expect.objectContaining({ physicalId: 'AKIAPRELOCKEXAMPLE' })]);
+    await w.lockManager.releaseLock(STACK, REGION);
+  });
+
+  it('a verdict recorded under the lock is trusted: a key-less locked stack costs no extra GET', async () => {
+    const w = world();
+    w.seed(STATE, state());
+    w.seed(JOURNAL, journal());
+    expect(await w.lockManager.acquireLock(STACK, REGION)).toBe(true);
+    await w.backend.getState(STACK, REGION);
+    await w.backend.loadRollbackJournal(STACK, REGION);
+    w.sent.length = 0;
+    await w.backend.deleteState(STACK, REGION);
+    expect(w.sent.filter((c) => c.startsWith(`${GetObjectCommand.name}:cdkd/${STACK}/${REGION}/`))).toEqual([]);
+    await w.lockManager.releaseLock(STACK, REGION);
   });
 
   it('a stack whose loaded body named a key is read afresh: that read may predate the lock', async () => {

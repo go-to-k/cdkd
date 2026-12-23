@@ -39,11 +39,9 @@ export async function keptKeysOfFiles(
   backend: S3StateBackend,
   stackName: string,
   region: string,
-  files: ReadonlyArray<{ key: string; kind: KeyFile; absent?: boolean }>
+  files: ReadonlyArray<{ key: string; kind: KeyFile }>
 ): Promise<KeptKeyEntry[]> {
-  const bodies = await Promise.all(
-    files.map((f) => backend.keyBearingBody(f.key, f.absent === true))
-  );
+  const bodies = await Promise.all(files.map((f) => backend.keyBearingBody(f.key)));
   const out: KeptKeyEntry[] = [];
   for (const [i, file] of files.entries()) {
     const body = bodies[i] ?? null;

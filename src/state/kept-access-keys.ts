@@ -50,13 +50,13 @@ export function keptKeysInFile(file: unknown, kind: KeyFile): FileKeyRecord[] | 
   return records.filter((r) => r.kind === 'kept' || r.kind === 'retained');
 }
 
-/** A body as stored; `null` is an absent file. */
 /** Whether a body could record an access key: a body that never names the type cannot. */
 export type BodyVerdict = 'absent' | 'keyless' | 'keyed';
 export function bodyVerdict(body: string | null): BodyVerdict {
   return body === null ? 'absent' : body.includes(ACCESS_KEY) ? 'keyed' : 'keyless';
 }
 
+/** A body as stored; `null` is an absent file. */
 export function keptKeysInBody(body: string | null, kind: KeyFile): FileKeyRecord[] | undefined {
   if (body === null) return [];
   let file: unknown;
