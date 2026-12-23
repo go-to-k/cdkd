@@ -170,7 +170,7 @@ describe('removal guards defer to a measured completing row (go-to-k/cdkd#8672)'
         ).toEqual({ refused: false, why: 'completes-without-sibling' });
       }
     }
-    expect(conditioned).toBe(1);
+    expect(conditioned).toBe(5);
   });
 
   it('refuses the Cognito EnabledMfas removal unless MfaConfiguration is removed with it (the measured shape)', () => {
