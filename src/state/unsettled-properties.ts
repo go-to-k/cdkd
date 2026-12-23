@@ -62,6 +62,15 @@ export function unsettledItemsOf(record: unknown): ReadonlyMap<string, ReadonlyS
   return out;
 }
 
+export function withoutItemPath<R extends ResourceState>(record: R, path: string): R {
+  const items = (record as { unsettledItems?: unknown }).unsettledItems;
+  if (items === null || typeof items !== 'object' || !Object.hasOwn(items, path)) return record;
+  const rest = Object.fromEntries(Object.entries(items).filter(([key]) => key !== path));
+  if (Object.keys(rest).length > 0) return { ...record, unsettledItems: rest };
+  const { unsettledItems: _dropped, ...without } = record;
+  return without as R;
+}
+
 export function isUsableAttemptedName(name: string): boolean {
   return !mentionsDynamicReference(name) && !mentionsMask(name);
 }

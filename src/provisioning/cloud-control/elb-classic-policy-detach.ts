@@ -16,7 +16,7 @@ import {
 
 import {
   arrayOf,
-  CLASSIC_ELB_HELD_BEFORE_PATH,
+  CLASSIC_ELB_HELD_BEFORE_PATHS,
   CLASSIC_ELB_RESOURCE_TYPE,
   heldBeforeNames,
   isObject,
@@ -859,13 +859,13 @@ export async function prepareClassicElbUpdate(
   // Read before any write, so a throttled read refuses the update with nothing changed.
   if (patch !== undefined && liveModel !== undefined && patch.length > 0) {
     const held = await liveModel.readRequired(purpose);
-    const owned = previousManagedNames(
-      previousProperties,
-      properties,
-      input.previousPoliciesReadBack
-    );
+    const owned = new Set([
+      ...previousManagedNames(previousProperties, properties, input.previousPoliciesReadBack),
+      ...managedNames(properties),
+    ]);
     if (input.replaying !== true)
-      input.markAttempted?.(CLASSIC_ELB_HELD_BEFORE_PATH, heldBeforeNames(held, owned));
+      for (const path of CLASSIC_ELB_HELD_BEFORE_PATHS)
+        input.markAttempted?.(path, heldBeforeNames(held, owned));
   }
   const sides = (input.previousPoliciesReadBack ?? []).map((side) => ({
     ...previousProperties,

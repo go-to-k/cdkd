@@ -7,8 +7,10 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   CLASSIC_ELB_HELD_BEFORE_PATH,
+  CLASSIC_ELB_HELD_BEFORE_PATHS,
   heldBeforeNames,
   withoutHeldBefore,
+  withoutHeldBeforeItems,
 } from '../../../src/provisioning/cloud-control/elb-classic-held-before.js';
 import {
   keepUndeclaredLivePolicies,
@@ -19,6 +21,7 @@ import {
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
 import { withUnsettledItems, unsettledItemsOf } from '../../../src/state/unsettled-properties.js';
+import { recordUnsettledMarks } from '../../../src/deployment/deploy-engine/execute/helpers.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -46,10 +49,11 @@ const ST = {
 };
 const RECORD = { Listeners: [LISTENER], Policies: [ST] };
 const DESIRED = { Listeners: [{ ...LISTENER, PolicyNames: ['nopolicy'] }], Policies: [ST] };
-/** Cloud Control's read of the load balancer: both policies, and the stickiness list. */
+/** As Cloud Control reads the load balancer: no ports, stickiness only in its own list. */
+const OOB_READ = { ...OOB, InstancePorts: [], LoadBalancerPorts: [] };
 const READ_MODEL = {
   Listeners: [{ ...LISTENER, PolicyNames: ['st'] }],
-  Policies: [OOB, ST],
+  Policies: [OOB_READ],
   LBCookieStickinessPolicy: [{ PolicyName: 'st', CookieExpirationPeriod: '60' }],
 };
 const LIVE: ClassicElbAttachments = {
@@ -76,7 +80,7 @@ describe('heldBeforeNames (go-to-k/cdkd#8921)', () => {
 });
 
 describe('prepareClassicElbUpdate records what the load balancer held (go-to-k/cdkd#8921)', () => {
-  const run = async (replaying: boolean) => {
+  const run = async (replaying: boolean, desired: Record<string, unknown> = DESIRED) => {
     const markAttempted = vi.fn();
     const client: ClassicElbPolicyClient = {
       describe: vi.fn(async () => LIVE),
@@ -92,7 +96,7 @@ describe('prepareClassicElbUpdate records what the load balancer held (go-to-k/c
         logicalId: 'Lb',
         physicalId: PID,
         resourceType: TYPE,
-        properties: DESIRED,
+        properties: desired,
         previousProperties: RECORD,
         replaying,
         markAttempted,
@@ -106,9 +110,17 @@ describe('prepareClassicElbUpdate records what the load balancer held (go-to-k/c
     return markAttempted;
   };
 
-  it('a forward update marks the policies its record does not own', async () => {
+  it('a forward update marks, under each policy key, the policies its record does not own', async () => {
     const marked = await run(false);
-    expect(marked).toHaveBeenCalledWith(CLASSIC_ELB_HELD_BEFORE_PATH, ['oob-pp']);
+    for (const path of CLASSIC_ELB_HELD_BEFORE_PATHS) {
+      expect(marked).toHaveBeenCalledWith(path, ['oob-pp']);
+    }
+  });
+
+  it('a policy the forward template declares belongs to the template, not held before', async () => {
+    // Also what a retry of the same update reads back after its first attempt created the policy.
+    const marked = await run(false, { ...DESIRED, Policies: [ST, OOB] });
+    expect(marked).toHaveBeenCalledWith(CLASSIC_ELB_HELD_BEFORE_PATH, []);
   });
 
   it('a revert marks nothing', async () => {
@@ -123,6 +135,19 @@ describe('the record keeps the mark only under an unsettled Policies', () => {
   it('round-trips through the state record', () => {
     const record = withUnsettledItems({ ...base, unsettledProperties: ['Policies'] }, items);
     expect(unsettledItemsOf(record).get(CLASSIC_ELB_HELD_BEFORE_PATH)).toEqual(new Set(['oob-pp']));
+  });
+
+  it('a later failed update replaces the earlier read, even with none held', () => {
+    const earlier = withUnsettledItems({ ...base, unsettledProperties: ['Policies'] }, items);
+    const engine = {
+      noEchoRun: { noEchoMacSent: new Map() },
+      unsettledMarks: new Map([['Lb', new Set(['Policies'])]]),
+      unsettledItemMarks: new Map([['Lb', new Map([[CLASSIC_ELB_HELD_BEFORE_PATH, new Set<string>()]])]]),
+    };
+    const resources: Record<string, ResourceState> = { Lb: earlier };
+    recordUnsettledMarks(engine as never, resources);
+    expect(unsettledItemsOf(resources['Lb']).has(CLASSIC_ELB_HELD_BEFORE_PATH)).toBe(false);
+    expect(resources['Lb']!.unsettledProperties).toEqual(['Policies']);
   });
 
   it('is dropped when Policies was not left unsettled', () => {
@@ -151,9 +176,9 @@ describe('the converge leaves an out-of-band policy alone (go-to-k/cdkd#8921)', 
   const sides = [{ Policies: [ST] }];
 
   it('takes the policy out of the read-back previous side', async () => {
-    expect((await settle(held))['Policies']).toEqual([ST]);
+    expect((await settle(held))['Policies']).toEqual([]);
     // Without the forward update's evidence, the read-back is kept as AWS returned it.
-    expect((await settle())['Policies']).toEqual([OOB, ST]);
+    expect((await settle())['Policies']).toEqual([OOB_READ]);
   });
 
   it('then neither detaches it nor leaves it out of the patch', async () => {
@@ -163,6 +188,7 @@ describe('the converge leaves an out-of-band policy alone (go-to-k/cdkd#8921)', 
     const patch = [{ op: 'replace', path: '/Policies', value: [ST] }];
     const kept = keepUndeclaredLivePolicies(patch, previous, DESIRED, READ_MODEL, options);
     expect(kept?.kept).toEqual(['oob-pp']);
+    expect(kept?.patch.find((op) => op.path === '/Policies')?.value).toEqual([ST, OOB_READ]);
   });
 
   it('without the evidence the converge detaches and drops it, as before', async () => {
@@ -173,6 +199,13 @@ describe('the converge leaves an out-of-band policy alone (go-to-k/cdkd#8921)', 
     ]);
     const patch = [{ op: 'replace', path: '/Policies', value: [ST] }];
     expect(keepUndeclaredLivePolicies(patch, previous, DESIRED, READ_MODEL, options)).toBeUndefined();
+  });
+
+  it('drift --revert does not take the evidence: the revert restores the baseline', () => {
+    const items = new Map([...held, ['Tags', new Set(['k'])]]);
+    expect([...withoutHeldBeforeItems(items).keys()]).toEqual(['Tags']);
+    const other = new Map([['Tags', new Set(['k'])]]);
+    expect(withoutHeldBeforeItems(other)).toBe(other);
   });
 
   it('leaves another type and an unsubstituted key alone', () => {

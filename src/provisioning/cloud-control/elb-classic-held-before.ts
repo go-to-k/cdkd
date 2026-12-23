@@ -2,13 +2,16 @@ import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
 
 export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
 
-/**
- * `unsettledItems` path naming the policies the load balancer held before a failed update wrote
- * that no record owned. Its top key must stay `Policies`: only an unsettled name keeps its items.
- */
-export const CLASSIC_ELB_HELD_BEFORE_PATH = 'Policies.heldBefore';
-
 const POLICY_LIST_KEYS = ['Policies', 'LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'];
+
+/**
+ * `unsettledItems` paths naming the policies the load balancer held before a failed update wrote
+ * that no record owned, one per key: a record keeps a path's items only while its key is unsettled.
+ */
+export const CLASSIC_ELB_HELD_BEFORE_PATHS: readonly string[] = POLICY_LIST_KEYS.map(
+  (key) => `${key}.heldBefore`
+);
+export const CLASSIC_ELB_HELD_BEFORE_PATH = 'Policies.heldBefore';
 
 type Bag = Record<string, unknown>;
 
@@ -49,8 +52,10 @@ export function withoutHeldBefore(
   items: ReadonlyMap<string, ReadonlySet<string>> | undefined
 ): Bag {
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return previous;
-  const held = items?.get(CLASSIC_ELB_HELD_BEFORE_PATH);
-  if (held === undefined || held.size === 0) return previous;
+  const held = new Set(
+    CLASSIC_ELB_HELD_BEFORE_PATHS.flatMap((path) => [...(items?.get(path) ?? [])])
+  );
+  if (held.size === 0) return previous;
   let out = previous;
   for (const key of POLICY_LIST_KEYS) {
     if (!substituted.has(key) || !Array.isArray(previous[key])) continue;
@@ -59,4 +64,12 @@ export function withoutHeldBefore(
     if (kept.length !== list.length) out = { ...out, [key]: kept };
   }
   return out;
+}
+
+/** `drift --revert` restores the baseline, not the template, so a held-before policy is drift to it. */
+export function withoutHeldBeforeItems(
+  items: ReadonlyMap<string, ReadonlySet<string>>
+): ReadonlyMap<string, ReadonlySet<string>> {
+  if (!CLASSIC_ELB_HELD_BEFORE_PATHS.some((path) => items.has(path))) return items;
+  return new Map([...items].filter(([path]) => !CLASSIC_ELB_HELD_BEFORE_PATHS.includes(path)));
 }

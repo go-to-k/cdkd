@@ -90,7 +90,8 @@ export interface UpdateContext extends SecretMaskingContext {
 
   /**
    * Call only after the add succeeds, naming items AWS lacked before: convergence may remove them.
-   * Name removed items only if `readUnsettled` expects them.
+   * Name removed items only if `readUnsettled` expects them. A `*.heldBefore` path instead names
+   * what AWS held BEFORE the update that no record owned (Classic ELB): convergence keeps them.
    */
   markAttempted?: ((path: string, items: readonly string[]) => void) | undefined;
 

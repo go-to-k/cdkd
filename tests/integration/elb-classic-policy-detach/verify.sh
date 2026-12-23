@@ -244,6 +244,10 @@ if CDKD_TEST_PHASE=badadd node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket 
 fi
 sed 's/^/    | /' "${BAD_LOG}"
 rm -f "${BAD_LOG}"
+case "$(attachments)" in
+  *"st9=120"*) echo "    ok: Phase 1d: the failed update created st9" ;;
+  *) echo "FAIL: Phase 1d: premise: the failed update did not create st9 ($(attachments))" >&2; exit 1 ;;
+esac
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
 MARKS="$(jq -r '(.resources.Lb.unsettledProperties // [] | join(",")) + "|" +
   (.resources.Lb.unsettledItems["Policies.heldBefore"] // [] | join(","))' <<<"${STATE_JSON}")"
