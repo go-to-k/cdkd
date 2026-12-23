@@ -159,7 +159,14 @@ describe('DynamoDB table ACTIVE waits rise with a raised value (#8742)', () => {
     vi.useFakeTimers();
     const { self } = provider(100);
     const r = await settle(
-      (waitForTableActiveAfterUpdate as (this: unknown, t: string, n: number) => Promise<void>).call(self, 't', 60),
+      (
+        waitForTableActiveAfterUpdate as unknown as (
+          this: unknown,
+          t: string,
+          mask: (text: string) => string,
+          n: number
+        ) => Promise<void>
+      ).call(self, 't', (text) => text, 60),
       600_000
     );
     expect(r).toMatchObject({ error: expect.any(Error) });
@@ -170,7 +177,14 @@ describe('DynamoDB table ACTIVE waits rise with a raised value (#8742)', () => {
     setResolvedResourceTimeouts({ perTypeMs: { 'AWS::DynamoDB::Table': 2 * HOUR_MS } });
     const { self } = provider(100);
     const r = await settle(
-      (waitForTableActiveAfterUpdate as (this: unknown, t: string, n: number) => Promise<void>).call(self, 't', 60),
+      (
+        waitForTableActiveAfterUpdate as unknown as (
+          this: unknown,
+          t: string,
+          mask: (text: string) => string,
+          n: number
+        ) => Promise<void>
+      ).call(self, 't', (text) => text, 60),
       600_000
     );
     expect(r).toEqual({ ok: undefined });

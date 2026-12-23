@@ -79,9 +79,8 @@ export async function update(
     if (table?.TableStatus === 'UPDATING' || hasUpdatingTableIndex(table)) {
       await this.waitForTableActiveAfterUpdate(
         physicalId,
-        BILLING_FLIP_ACTIVE_WAIT_ATTEMPTS,
-        undefined,
-        maskSecrets
+        maskSecrets,
+        BILLING_FLIP_ACTIVE_WAIT_ATTEMPTS
       );
       table = await readTable();
     }

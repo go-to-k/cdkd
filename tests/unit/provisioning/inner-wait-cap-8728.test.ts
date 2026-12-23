@@ -145,7 +145,6 @@ const CLASSIFIED: Readonly<Record<string, readonly [number, string]>> = {
   'src/provisioning/providers/dynamodb-globaltable/waits.ts': [3, 'passes or defaults a cap that beginDeleteWait / sdkWaitPolls / halfTimeoutWaitCapMs raise at its wait under an explicit --resource-timeout (#8742)'],
   'src/provisioning/providers/dynamodb-settle-waits.ts': [4, "a settle poll or busy retry after the operation returned, not the table's own operation"],
   'src/provisioning/providers/dynamodb-table-provider.ts': [1, "the delete's minimum outer deadline (getMinResourceTimeoutMs)"],
-  'src/provisioning/providers/dynamodb-table/delete.ts': [1, 'passes or defaults a cap that beginDeleteWait / sdkWaitPolls / halfTimeoutWaitCapMs raise at its wait under an explicit --resource-timeout (#8742)'],
   'src/provisioning/providers/dynamodb-table/kinesis.ts': [3, "a settle poll or busy retry after the operation returned, not the table's own operation"],
   'src/provisioning/providers/dynamodb-table/table-helpers.ts': [2, 'passes or defaults a cap that beginDeleteWait / sdkWaitPolls / halfTimeoutWaitCapMs raise at its wait under an explicit --resource-timeout (#8742)'],
   'src/provisioning/providers/dynamodb-table/table-settings.ts': [1, "a settle poll or busy retry after the operation returned, not the table's own operation"],

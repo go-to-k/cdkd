@@ -70,9 +70,9 @@ export async function waitForTableActive(
 export async function waitForTableActiveAfterUpdate(
   this: DynamoDBTableProvider,
   tableName: string,
+  maskSecrets: SecretMasker,
   maxAttempts = TABLE_ACTIVE_WAIT_ATTEMPTS,
-  budget?: ElapsedBudget,
-  maskSecrets: SecretMasker = (text) => text
+  budget?: ElapsedBudget
 ): Promise<void> {
   const wait = beginDeleteWait(maxAttempts, budget, 'AWS::DynamoDB::Table');
   let tableReachedActive = false;

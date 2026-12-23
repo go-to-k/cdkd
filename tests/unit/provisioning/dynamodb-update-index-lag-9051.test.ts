@@ -346,7 +346,7 @@ describe('a table class change beside another table change (go-to-k/cdkd#9051)',
         polls++ === 0 ? table(busy) : table({ ...busy, TableStatus: 'UPDATING' })
       );
       await expect(
-        settle(new DynamoDBTableProvider().waitForTableActiveAfterUpdate(TABLE))
+        settle(new DynamoDBTableProvider().waitForTableActiveAfterUpdate(TABLE, mask))
       ).rejects.toThrow('did not reach ACTIVE');
       polls = 0;
       await expect(
