@@ -7,9 +7,14 @@ import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
+import * as elasticache from 'aws-cdk-lib/aws-elasticache';
+import * as glue from 'aws-cdk-lib/aws-glue';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as logs from 'aws-cdk-lib/aws-logs';
+import * as rds from 'aws-cdk-lib/aws-rds';
+import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as scheduler from 'aws-cdk-lib/aws-scheduler';
 import * as ses from 'aws-cdk-lib/aws-ses';
@@ -17,6 +22,7 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
+import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import type { Construct } from 'constructs';
 
 const NAME = 'CdkdDriftNoSnapshotSpellings';
@@ -39,6 +45,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     const role = new iam.Role(this, 'Role', {
       assumedBy: new iam.CompositePrincipal(
         new iam.ServicePrincipal('codebuild.amazonaws.com'),
+        new iam.ServicePrincipal('glue.amazonaws.com'),
         new iam.ServicePrincipal('lambda.amazonaws.com'),
         new iam.ServicePrincipal('scheduler.amazonaws.com')
       ),
@@ -76,6 +83,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     this.addCompute(role);
     this.addCognito();
     this.addPolicies();
+    this.addData(role);
   }
 
   private addCompute(role: iam.Role): void {
@@ -163,6 +171,16 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       targetGroupAttributes: [{ key: 'deregistration_delay.timeout_seconds', value: '5' }],
     });
 
+    new route53.CfnHostedZone(this, 'Zone', {
+      name: 'cdkd-drift-no-snapshot.example.internal',
+      vpcs: [{ vpcId: vpc.vpcId, vpcRegion: this.region }],
+    });
+    new elasticache.CfnSubnetGroup(this, 'CacheSubnets', {
+      cacheSubnetGroupName: `${NAME}-Cache`,
+      description: 'd',
+      subnetIds: subnets,
+    });
+
     new batch.CfnComputeEnvironment(this, 'BatchEnv', {
       type: 'managed',
       state: 'enabled',
@@ -172,6 +190,75 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
         subnets,
         securityGroupIds: [group.securityGroupId],
       },
+    });
+  }
+
+  private addData(role: iam.Role): void {
+    new rds.CfnDBParameterGroup(this, 'Parameters', {
+      family: 'postgres16',
+      description: 'd',
+      // The engine default of postgres16, which the read leaves out.
+      parameters: { 'rds.force_ssl': '1', log_statement: 'ddl' },
+    });
+    new rds.CfnOptionGroup(this, 'Options', {
+      engineName: 'mariadb',
+      majorEngineVersion: '10.11',
+      optionGroupDescription: 'd',
+      optionConfigurations: [
+        {
+          optionName: 'MARIADB_AUDIT_PLUGIN',
+          optionSettings: [{ name: 'SERVER_AUDIT_EVENTS', value: 'CONNECT' }],
+        },
+      ],
+    });
+    new glue.CfnJob(this, 'Job', {
+      role: role.roleArn,
+      command: { name: 'pythonshell', scriptLocation: 's3://none/none.py', pythonVersion: '3.9' },
+      tags: { team: 'a', stage: 'b' },
+    });
+    new glue.CfnCrawler(this, 'Crawler', {
+      role: role.roleName,
+      databaseName: 'none',
+      targets: { s3Targets: [{ path: 's3://none/none' }] },
+      tags: { team: 'a' },
+    });
+    new wafv2.CfnIPSet(this, 'Addresses', {
+      scope: 'REGIONAL',
+      ipAddressVersion: 'IPV4',
+      addresses: ['203.0.113.0/24', '192.0.2.0/24', '198.51.100.0/24'],
+    });
+    new batch.CfnJobDefinition(this, 'BatchJob', {
+      type: 'container',
+      ecsProperties: {
+        taskProperties: [
+          {
+            containers: [
+              {
+                name: 'main',
+                image: 'public.ecr.aws/docker/library/busybox:latest',
+                resourceRequirements: [
+                  { type: 'VCPU', value: '1' },
+                  { type: 'MEMORY', value: '128' },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    new logs.CfnResourcePolicy(this, 'LogsPolicy', {
+      policyName: NAME,
+      policyDocument: JSON.stringify({
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { Service: ['route53.amazonaws.com'] },
+            Action: ['logs:PutLogEvents', 'logs:CreateLogStream'],
+            Resource: `arn:aws:logs:${this.region}:${this.account}:log-group:/${NAME}/*`,
+          },
+        ],
+      }),
     });
   }
 
