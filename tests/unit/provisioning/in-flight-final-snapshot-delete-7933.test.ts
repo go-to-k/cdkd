@@ -13,6 +13,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import type { DeleteContext } from '../../../src/provisioning/region-check.js';
 
 const handlers = vi.hoisted(() => ({ current: undefined as undefined | ((service: string, name: string, input: Record<string, unknown>) => unknown) }));
 
@@ -827,7 +828,7 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
     options?: {
       refuseUnsnapshottableState?: boolean;
       stop?: () => boolean;
-      recorded?: { attributes: Record<string, unknown> };
+      recorded?: DeleteContext;
     }
   ) => createPreDeleteFinalSnapshot(d.type, ID, 'Res', c, logger, { recorded: undefined, ...options });
 
@@ -841,7 +842,7 @@ describe.each(preDelete)('%s: a pre-delete snapshot refused on a source already 
         snapshots: [{ id: EARLIER, status: 'available', createdAt: AFTER }],
       });
       await expect(
-        run(world.clients, { recorded: { attributes: { ClusterNamespaceArn: NAMESPACE_ARN } } })
+        run(world.clients, { recorded: { recordedAttributes: { ClusterNamespaceArn: NAMESPACE_ARN } } })
       ).resolves.toBe(EARLIER);
       expect(world.creates()).toBe(1);
     }

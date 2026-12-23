@@ -104,6 +104,24 @@ describe('a pre-delete final snapshot of a resource whose name another one took 
   it('a cluster that is gone is not snapshotted, whatever takes the name next', async () => {
     const gone = Object.assign(new Error('Cluster my-cluster not found.'), { name: 'ClusterNotFoundFault' });
     expect(await run(clients(gone, OTHER), { ClusterNamespaceArn: MINE })).toBeNull();
-    expect(sent).toEqual(['DescribeClustersCommand']);
+    expect(sent).toEqual(['DescribeClustersCommand', 'DescribeClusterSnapshotsCommand']);
+  });
+
+  it('a snapshot an earlier attempt started is still waited for once the cluster is gone', async () => {
+    const id = 'my-cluster-final-20261223-010101';
+    const gone = Object.assign(new Error('Cluster my-cluster not found.'), { name: 'ClusterNotFoundFault' });
+    const c = clients(gone);
+    const states = ['creating', 'creating', 'available'];
+    const send = vi.mocked(c.redshift.send) as unknown as ReturnType<typeof vi.fn>;
+    const base = send.getMockImplementation()!;
+    send.mockImplementation(async (command: { constructor: { name: string } }) => {
+      const answer: unknown = await base(command);
+      return command.constructor.name === 'DescribeClusterSnapshotsCommand'
+        ? { Snapshots: [{ SnapshotIdentifier: id, Status: states.shift() ?? 'available' }] }
+        : answer;
+    });
+    expect(await run(c, { ClusterNamespaceArn: MINE })).toBe(id);
+    expect(states).toEqual([]);
+    expect(sent).not.toContain('CreateClusterSnapshotCommand');
   });
 });

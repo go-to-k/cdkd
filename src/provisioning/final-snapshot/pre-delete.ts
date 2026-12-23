@@ -66,8 +66,8 @@ export const SNAPSHOT_SOURCE_IDENTITY_READERS: Readonly<
 };
 
 /**
- * The provider's delete compares too, but only after the snapshot is made and billed. 'gone' ends
- * the snapshot step: whatever takes the name next was never compared.
+ * The provider's delete compares too, but only after the snapshot is made and billed. After 'gone'
+ * no snapshot may be started: whatever takes the name next was never compared.
  */
 async function confirmSnapshotSource(
   resourceType: string,
@@ -93,12 +93,7 @@ async function confirmSnapshotSource(
     }
   };
   const liveId = await read();
-  if (liveId === null) {
-    logger.debug(
-      `${resourceType} ${physicalId} no longer exists — skipping final snapshot for ${logicalId}`
-    );
-    return 'gone';
-  }
+  if (liveId === null) return 'gone';
   await assertRecordedIdentity({
     label: resourceType,
     resourceType,
@@ -130,12 +125,14 @@ export async function createPreDeleteFinalSnapshot(
     logger,
     options.recorded
   );
-  if (source === 'gone') return null;
   switch (resourceType) {
     case 'AWS::EC2::Volume':
       return createEbsFinalSnapshot(clients.ec2, physicalId, logicalId, logger, options);
     case 'AWS::Redshift::Cluster':
-      return createRedshiftFinalSnapshot(clients.redshift, physicalId, logicalId, logger, options);
+      return createRedshiftFinalSnapshot(clients.redshift, physicalId, logicalId, logger, {
+        ...options,
+        sourceGone: source === 'gone',
+      });
     case 'AWS::ElastiCache::ReplicationGroup':
       return createReplicationGroupFinalSnapshot(
         clients.elastiCache,
@@ -239,7 +236,10 @@ export async function createRedshiftFinalSnapshot(
   clusterId: string,
   logicalId: string,
   logger: InfoLogger,
-  options: PreDeleteSnapshotOptions = {}
+  options: PreDeleteSnapshotOptions & {
+    /** Start none; still wait for one an earlier attempt started. */
+    sourceGone?: boolean;
+  } = {}
 ): Promise<string | null> {
   const matches = generatedFinalSnapshotName(clusterId, 'AWS::Redshift::Cluster');
   let snapshotId: string | undefined;
@@ -273,6 +273,12 @@ export async function createRedshiftFinalSnapshot(
   }
 
   const reused = snapshotId !== undefined;
+  if (!snapshotId && options.sourceGone === true) {
+    logger.debug(
+      `Redshift cluster ${clusterId} no longer exists — skipping final snapshot for ${logicalId}`
+    );
+    return null;
+  }
   if (!snapshotId) {
     const newId = buildFinalSnapshotIdentifier(clusterId, 'AWS::Redshift::Cluster');
     try {
