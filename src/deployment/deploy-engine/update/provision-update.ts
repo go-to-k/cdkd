@@ -46,6 +46,7 @@ import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
 import { lateReplacementApproval } from './late-approval.js';
 import {
   emptiedKeys,
+  filledInByDeploy,
   nestedCeilingMoved,
   raiseResolvedCreateOnlyReplacements,
   readersReplacedWith,
@@ -266,23 +267,6 @@ export async function provisionUpdate(
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
   );
-  // The plan read an empty string that this deploy filled in: a rule that replaces on emptying
-  // judges the resolved value, NoEcho or not.
-  const emptyOnlyBeforeDeploy = (pc: PropertyChange): boolean => {
-    const value = resolvedProps[pc.path];
-    return (
-      pc.newValue === '' &&
-      typeof value === 'string' &&
-      value !== '' &&
-      engine.diffCalculator.conditionalReplacementVerdict?.(
-        resourceType,
-        pc.path,
-        currentPropsAsWritten[pc.path],
-        value,
-        { oldProperties: currentPropsAsWritten, newProperties: resolvedProps }
-      ) === false
-    );
-  };
   if (change.propertyChanges?.some((pc) => pc.requiresReplacement) === true) {
     const lowered: PropertyChange[] = [];
     for (const pc of change.propertyChanges) {
@@ -290,7 +274,7 @@ export async function provisionUpdate(
         lowered.push(pc);
         continue;
       }
-      if (!typeChanged && emptyOnlyBeforeDeploy(pc)) {
+      if (!typeChanged && filledInByDeploy(createOnlyInputs, pc, resolvedProps)) {
         lowered.push({ ...pc, requiresReplacement: false });
         continue;
       }

@@ -168,7 +168,7 @@ describe('a secret field read by a dynamic reference, over a recorded plain name
   });
 });
 
-describe('other types whose rule reads the value', () => {
+describe('other types whose rule reads the value act as before', () => {
   // As before the rule for ad configurations: an empty tenancy was not measured to replace. A VPC
   // is replaced by the plan, which sees only the mask.
   it.each([
@@ -179,12 +179,11 @@ describe('other types whose rule reads the value', () => {
     expect(calls).toEqual(expected);
   });
 
-  it.each([false, true])('an address respelled after reading empty is in place (NoEcho: %s)', async (noEcho) => {
+  it.each([false, true])('an address respelled after reading empty is replaced (NoEcho: %s)', async (noEcho) => {
     const arn = 'arn:aws:lambda:us-east-1:123456789012:function:fn';
     const row = { type: 'AWS::Lambda::EventInvokeConfig', key: 'FunctionName', noEcho };
     const read = { 'Fn::GetAtt': ['Config', 'Value'] };
-    expect(await deploy(arn, 'fn', read, '', row)).toEqual([`update Ad "${arn}"`]);
-    expect(await deploy('other', 'fn', read, '', row)).toEqual(['create Ad "other"', 'delete Ad']);
+    expect(await deploy(arn, 'fn', read, '', row)).toEqual([`create Ad "${arn}"`, 'delete Ad']);
   });
 });
 

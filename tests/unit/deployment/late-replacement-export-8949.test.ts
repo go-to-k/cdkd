@@ -353,6 +353,18 @@ describe('a replacement found during the deploy, of a resource an imported expor
     expect(run.calls).not.toContain('delete A');
   });
 
+  it('still refuses a stateful type in the plan, before the resource it reads is updated', async () => {
+    const group = ad('STANDARD');
+    group.resources['A'] = {
+      type: 'AWS::Logs::LogGroup',
+      old: { LogGroupName: 'g', LogGroupClass: 'INFREQUENT_ACCESS' },
+      next: { LogGroupName: 'g', LogGroupClass: VALUE },
+    };
+    const run = await deploy({ ...group, imported: false });
+    expect(String((run.thrown as Error | undefined)?.message)).toContain('--force-stateful-recreation');
+    expect(run.calls).toEqual([]);
+  });
+
   it('refuses a name the template empties before anything is sent', async () => {
     const run = await deploy(ad('beta', ''));
     refusedNaming(run.thrown);

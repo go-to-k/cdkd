@@ -593,7 +593,7 @@ export function markNewValueKnownAfterDeploy(
   path: string,
   rules: ReplacementRulesRegistry
 ): void {
-  const judgedByValue = rules.rules.get(change.resourceType)?.conditionalReplacements?.has(path);
+  const replacedWhenEmptied = rules.rules.get(change.resourceType)?.replacedWhenEmptied?.has(path);
   for (const pc of change.propertyChanges ?? []) {
     if (
       pc.path !== path ||
@@ -608,7 +608,7 @@ export function markNewValueKnownAfterDeploy(
     pc.newValueKnownAfterDeploy = true;
     pc.newValueTemplate = change.desiredProperties?.[path];
     // The empty string may become text in this deploy, which the rule may keep in place.
-    if (judgedByValue === true && pc.requiresReplacement && pc.newValue === '') {
+    if (replacedWhenEmptied === true && pc.requiresReplacement && pc.newValue === '') {
       pc.provisionalReplacement = true;
     }
   }

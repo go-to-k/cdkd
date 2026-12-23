@@ -55,6 +55,30 @@ export function emptiedKeys(
   );
 }
 
+/**
+ * The plan read an empty string that this deploy filled in, so a rule that replaces on emptying
+ * judges the resolved value, NoEcho or not.
+ */
+export function filledInByDeploy(
+  inputs: ResolvedCreateOnlyInputs,
+  pc: PropertyChange,
+  resolved: Readonly<Record<string, unknown>>
+): boolean {
+  const { resourceType, current } = inputs;
+  const value = resolved[pc.path];
+  const rules = rulesOf(inputs.engine);
+  return (
+    rules.rules.get(resourceType)?.replacedWhenEmptied?.has(pc.path) === true &&
+    pc.newValue === '' &&
+    typeof value === 'string' &&
+    value !== '' &&
+    !rules.requiresReplacement(resourceType, pc.path, current[pc.path], value, {
+      oldProperties: current,
+      newProperties: resolved,
+    })
+  );
+}
+
 async function verdictOf(inputs: ResolvedCreateOnlyInputs, key: string) {
   const { engine, resourceType, logicalId } = inputs;
   const { current, desired } = canonicalBagsOf(inputs);
