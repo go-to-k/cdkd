@@ -35,8 +35,8 @@ interface ServiceTagType {
   /** For a type whose Cloud Control read answers `Tags: []` whatever AWS holds, or fails. */
   readonly list?: (arn: string) => Promise<unknown[]>;
   /**
-   * Where the read itself fails with `refusal` on a healthy resource: what stands in for the model,
-   * over the record, and what the other properties need.
+   * Where the read itself fails with `refusal` on a healthy resource: what stands in for the model
+   * (never a recorded value, which would pass for AWS's), and what the other properties need.
    */
   readonly unread?: { readonly model: (arn: string) => Model; readonly others: string };
 }
@@ -148,7 +148,8 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       service: 'Detective',
       evidence:
         '`AWSOrganizationsNotInUseException` from the read handler, in an account outside an AWS Organization',
-      refusal: 'AWSOrganizationsNotInUseException',
+      // Not the bare name: an ARN or a logical id in another error can hold that.
+      refusal: '[AWSOrganizationsNotInUseException (Service: AmazonDetective',
       unread: {
         model: (Arn) => ({ Arn }),
         others: 'To change another property, the account must be in an AWS Organization.',
@@ -319,7 +320,7 @@ export async function applyTypeTags(
   };
   const before =
     type.unread && type.refusal && (await live.failedWith?.(type.refusal))
-      ? { ...input.previous, ...type.unread.model(physicalId) }
+      ? type.unread.model(physicalId)
       : await live.readRequired(`find the current ${type.noun} tags`, true);
   const region = canonicalizeRegion((await input.region())?.trim());
   if (!before || !region || !physicalId.startsWith('arn:')) {

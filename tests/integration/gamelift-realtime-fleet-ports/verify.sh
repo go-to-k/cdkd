@@ -35,6 +35,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 [ -f "${LOCAL_DIST}" ] || { echo "FAIL: build dist first (vp run build)" >&2; exit 1; }
 [ -d node_modules ] || npm install
 
+assert_gone "state of an earlier run exists; destroy ${STACK} first" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 STARTED=0
 FLEET=""
 cleanup() {
@@ -42,7 +43,7 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -n "${FLEET}" ] || FLEET="$(recorded_id Fleet 2>/dev/null)"
-  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  node "${LOCAL_DIST}" state destroy "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   case "${FLEET}" in
     fleet-?*) aws gamelift delete-fleet --fleet-id "${FLEET}" --region "${REGION}" >/dev/null 2>&1 ;;
     *) ;;

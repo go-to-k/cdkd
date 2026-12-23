@@ -19,7 +19,10 @@ import {
   unappliedUpdatePaths,
 } from '../../../src/provisioning/cloud-control/unapplied-update.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
-import type { UpdateContext } from '../../../src/types/resource.js';
+import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
+import { withUnsettledRecordChanges } from '../../../src/cli/commands/drift/unsettled-changes.js';
+import type { ResourceState } from '../../../src/types/state.js';
+import type { ResourceProvider, UpdateContext } from '../../../src/types/resource.js';
 
 type Bag = Record<string, unknown>;
 const FLEET = 'AWS::GameLift::Fleet';
@@ -178,6 +181,37 @@ describe('what AWS shows after the update (#9006)', () => {
       warn: () => undefined,
     });
     expect(sent > 0).toBe(resends);
+  });
+});
+
+describe('the engine and drift, which compare again after the provider (#9006)', () => {
+  const provider = (live: Bag) =>
+    ({ readCurrentState: () => Promise.resolve(live) }) as unknown as ResourceProvider;
+  const cases: Array<[string, Bag[], Bag, string[]]> = [
+    ['AWS holds it beside the rules of GameLift', [A, ...SERVICE], { ScriptId: 's' }, []],
+    ['a leftover stayed too', [A, B, ...SERVICE], { ScriptId: 's' }, [KEY]],
+    ['AWS does not hold it', [B, ...SERVICE], { ScriptId: 's' }, [KEY]],
+    ['the fleet runs a build', [A, ...SERVICE], { BuildId: 'b' }, [KEY]],
+  ];
+
+  it.each(cases)('an update is settled only if %s', async (_, live, fleet, unsettled) => {
+    const recordedProperties = bag([B], fleet);
+    const identity = { logicalId: 'R', physicalId: 'fleet-1', resourceType: FLEET, recordedProperties };
+    const names = new Set([KEY]);
+    const args = { ...identity, provider: provider(bag(live, fleet)), names, desired: bag([A], fleet) };
+    expect(await unsettledAfterUpdate(args)).toEqual(unsettled);
+  });
+
+  it.each(cases)('drift reports an unsettled list unless %s', async (_, live, fleet, changed) => {
+    const aws = bag(live, fleet);
+    const resource = {
+      ...{ physicalId: 'fleet-1', resourceType: FLEET, properties: bag([A], fleet) },
+      ...{ observedProperties: aws, unsettledProperties: [KEY] },
+    } as unknown as ResourceState;
+    const changes = await withUnsettledRecordChanges({
+      ...{ resource, aws, provider: provider(aws), changes: [] },
+    });
+    expect(changes.map(({ path }) => path)).toEqual(changed);
   });
 });
 

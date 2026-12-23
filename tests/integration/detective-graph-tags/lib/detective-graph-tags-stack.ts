@@ -11,8 +11,9 @@ export class DetectiveGraphTagsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const phase = Number(process.env.CDKD_TEST_PHASE ?? '1');
+    const run = process.env.CDKD_TEST_RUN ?? 'local';
     const graph = new detective.CfnGraph(this, 'Graph', {
-      tags: phase === 3 ? undefined : [{ key: 'cdkd-integ', value: `phase-${phase}` }],
+      tags: phase === 3 ? undefined : [{ key: 'cdkd-integ', value: `${run}-${phase}` }],
     });
     new cdk.CfnOutput(this, 'GraphArn', { value: graph.attrArn });
   }

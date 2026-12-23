@@ -43,23 +43,27 @@ if [ -n "${EXISTING}" ] && [ "${EXISTING}" != "None" ]; then
   exit 1
 fi
 
+assert_gone "state of an earlier run exists; destroy ${STACK} first" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 STARTED=0
 GRAPH=""
+export CDKD_TEST_RUN="r$(date +%s)-$$"
 cleanup() {
   [ "${STARTED}" = 1 ] || return 0
   echo "==> Cleanup"
   set +eu
-  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  node "${LOCAL_DIST}" state destroy "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   local arn
   arn="$(graph_arns)"
   case "${arn}" in
     arn:*:detective:*)
-      if [ -n "${GRAPH}" ] && [ "${arn}" != "${GRAPH}" ]; then
-        echo "WARN: the Detective graph in ${REGION} is not the one this run made; left as is" >&2
+      # Only the graph of this run: another one can have been made since the check above.
+      if ! aws detective list-tags-for-resource --resource-arn "${arn}" --region "${REGION}" --output json |
+        jq -e --arg run "${CDKD_TEST_RUN}-" '(.Tags["cdkd-integ"] // "") | startswith($run)' >/dev/null &&
+        [ "${arn}" != "${GRAPH}" ]; then
+        echo "WARN: the Detective graph in ${REGION} does not carry this run's tag; left as is" >&2
         set -eu
         return 0
       fi
-      # No graph existed when this run started.
       aws detective delete-graph --graph-arn "${arn}" --region "${REGION}" || echo "WARN: a Detective graph may remain in ${REGION}" >&2
       ;;
     *) ;;
@@ -91,10 +95,16 @@ expect_tags() { # usage: expect_tags <json> <phase>
 
 deploy 1
 GRAPH="$(recorded_id Graph)"
-expect_tags '{"cdkd-integ":"phase-1"}' 1
+expect_tags "{\"cdkd-integ\":\"${CDKD_TEST_RUN}-1\"}" 1
+# The premise: where Cloud Control can read the graph, it updates the tags without the fix too.
+READ_OUT="$(aws cloudcontrol get-resource --type-name AWS::Detective::Graph --identifier "${GRAPH}" --region "${REGION}" 2>&1 || true)"
+if ! grep -q '\[AWSOrganizationsNotInUseException (Service: AmazonDetective' <<<"${READ_OUT}"; then
+  echo "FAIL: Cloud Control did not fail to read the graph as measured; run this in an account outside an AWS Organization" >&2
+  exit 1
+fi
 # Load-bearing: Cloud Control refuses both updates outside an AWS Organization.
 deploy 2
-expect_tags '{"cdkd-integ":"phase-2"}' 2
+expect_tags "{\"cdkd-integ\":\"${CDKD_TEST_RUN}-2\"}" 2
 deploy 3
 expect_tags '{}' 3
 

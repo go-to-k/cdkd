@@ -224,10 +224,11 @@ describe('a Detective graph Cloud Control cannot read outside an AWS Organizatio
     'AWS::Detective::Graph Handler returned status FAILED: ERROR when describing the organization ' +
     'configuration for Graph g [AWSOrganizationsNotInUseException (Service: AmazonDetective)]';
 
-  it('changes and removes tags by the service, and reports the record as the model', async () => {
+  it('changes and removes tags by the service, and reports no recorded value as the model', async () => {
     const previous = { AutoEnableMembers: false, Tags: list({ keep: '1', change: 'old', drop: 'x' }) };
     const result = await run(GRAPH, { previous, unreadable: FAILED });
-    expect(result).toMatchObject({ sent: true, model: { Arn: ARN, AutoEnableMembers: false } });
+    expect(result).toMatchObject({ sent: true, model: { Arn: ARN } });
+    expect(result).not.toHaveProperty('model.AutoEnableMembers');
     expect(Object.fromEntries(tags)).toEqual({
       ...{ keep: '1', change: 'new', add: 'y', other: 'o', [SYSTEM]: 'S' },
     });
@@ -242,7 +243,9 @@ describe('a Detective graph Cloud Control cannot read outside an AWS Organizatio
   });
 
   it('refuses any other failed read, and any failed read of another type', async () => {
-    await expect(run(GRAPH, { unreadable: 'AccessDenied' })).rejects.toThrow('AccessDenied');
+    const named = 'AccessDenied for role/AWSOrganizationsNotInUseExceptionReader';
+    for (const unreadable of ['AccessDenied', named])
+      await expect(run(GRAPH, { unreadable })).rejects.toThrow('AccessDenied');
     await expect(run('AWS::SCN::Dataset', { unreadable: FAILED })).rejects.toThrow(FAILED);
     expect(calls).toEqual([]);
   });
