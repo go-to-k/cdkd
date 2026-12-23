@@ -78,14 +78,16 @@ it.each(Object.entries(K))('an ordinary deploy adds no report: %s', async (type,
     };
     const sent: string[] = [];
     for (const [key, declared, forms] of keys) {
-      const change = declared === undefined ? 'none' : (['added', 'removed', 'none', 'none', 'none'] as const)[pick(5)];
+      const change = declared === undefined ? 'none' : (['added', 'removed', 'none', 'none', 'none', 'edited'] as const)[pick(6)];
+      const edited = change === 'edited' && Array.isArray(declared);
       let was = pick(forms.length);
       const now = pick(forms.length);
       // An undeclared value may appear, but nobody removes one.
       if (declared === undefined && was > now) was = now;
-      if (change !== 'added') { set(before, key, declared); set(earlier, key, forms[was]); }
+      if (edited) { const [, ...rest] = declared; set(before, key, rest); set(earlier, key, rest); }
+      else if (change !== 'added') { set(before, key, declared); set(earlier, key, forms[was]); }
       if (change !== 'removed') { set(after, key, declared); set(read, key, forms[now]); }
-      if (change !== 'none') sent.push(key);
+      if (edited || change === 'added' || change === 'removed') sent.push(key);
     }
     const siblings: Bag = {};
     if (type === 'AWS::IAM::Role' && pick(2) === 1) {

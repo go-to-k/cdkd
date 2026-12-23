@@ -13,6 +13,7 @@
      src/deployment/deploy-engine/create.ts
      src/deployment/expected-baseline.ts
      src/deployment/unsent-baseline.ts
+     src/deployment/unexplained-members.ts
      src/deployment/deploy-engine/observed-capture-expected.ts
      src/deployment/rollback-executor/replay-revert-unapplied.ts
      src/cli/commands/import/observed-capture.ts
@@ -47,7 +48,9 @@
      Kept      unsent-baseline.ts#keepUnsent, for the Update and the Revert: a
                key not sent keeps the earlier baseline where drift reports a
                difference, a declared key and an undeclared one that grants
-               access alike (UndeclaredKept)
+               access alike (UndeclaredKept).  A list of grants the write did
+               send drops a member nothing accounts for
+               (unexplained-members.ts), which has the same effect on `absorbed`
      Import    import/observed-capture.ts#captureObservedForImportedResources a migrated row's deployed
                properties (and a plain row's kept keys, a kept record's
                earlier baseline) against the import's read

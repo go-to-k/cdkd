@@ -108,8 +108,19 @@ access: the policies, permissions boundary and groups of an IAM role, user or
 group, a security group's rules, a resource policy, and the public access
 settings of a bucket, subnet or database. For any other property your app does
 not declare, it takes what AWS holds then, because AWS moves some of them itself
-(an Auto Scaling group's `DesiredCapacity`). So does a rollback under `--no-wait` for a property it sent, including a member added to
-that list outside cdkd. If a comparison fails and cdkd has no earlier value to
+(an Auto Scaling group's `DesiredCapacity`). So does a rollback under
+`--no-wait` for a property it sent.
+
+A deploy or a rollback that changes a list of managed policies, inline policies,
+groups or security group rules sends only its own changes, so a member added
+outside cdkd is still attached afterwards. Such a member stays out of the
+snapshot, whatever was sent: drift reports it, and `--revert` removes it. A
+member that your template, the earlier snapshot or another resource accounts for
+is not reported. A member a newer cdkd starts to read inside a block you declare
+looks the same as one added by hand, so it stays reported until `--accept` or
+`cdkd state refresh-observed`.
+
+If a comparison fails and cdkd has no earlier value to
 keep, it warns with the resource's name.
 [`cdkd state refresh-observed`](cli-state-writing.md#cdkd-state-refresh-observed)
 and `--accept` are the exceptions: they take what AWS holds. A value recorded

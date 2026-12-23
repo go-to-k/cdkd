@@ -187,8 +187,9 @@ describe.each([
       const stillThere = { ...attempted, [parent.key]: [added, parent.theirs] };
       const next = await rollBack(parent, record, attempted, stillThere);
       // The other record's rule may be on any port, so the group's added one is left out too.
-      expect(next.observedProperties![parent.key]).toEqual(parent === GROUP ? [] : [added]);
-      expect(listStacks).toHaveBeenCalledTimes(1);
+      expect(next.observedProperties![parent.key]).toEqual([]);
+      // No template, snapshot or sibling accounts for the role's two, so there is nothing to ask.
+      expect(listStacks).toHaveBeenCalledTimes(parent === GROUP ? 1 : 0);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -217,7 +218,7 @@ it('leaves out a hidden member of a list the rollback sent, beside a value it ke
     const live = { ...properties, Description: 'outside', Policies: [ROLE.own, ROLE.theirs] };
     const next = await rollBack(ROLE, described, attempted, live);
     expect(next.observedProperties).toMatchObject({ Description: 'd', Policies: [ROLE.own] });
-    expect(listStacks).toHaveBeenCalledTimes(1);
+    expect(listStacks).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllEnvs();
   }
