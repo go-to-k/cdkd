@@ -21,6 +21,10 @@ import { DBProxyEndpointNotFoundFault, DBProxyNotFoundFault, RDSClient } from '@
 import { NotFoundException as PipeGone, PipesClient } from '@aws-sdk/client-pipes';
 import { GameLiftClient, NotFoundException as GroupGone } from '@aws-sdk/client-gamelift';
 import {
+  FraudDetectorClient,
+  ResourceNotFoundException as DetectorGone,
+} from '@aws-sdk/client-frauddetector';
+import {
   LambdaMicrovmsClient,
   ResourceNotFoundException as ImageGone,
 } from '@aws-sdk/client-lambda-microvms';
@@ -137,6 +141,21 @@ const CASES: Case[] = [
       DBProxyEndpoints: [{ DBProxyEndpointName: 'ep', DBProxyEndpointArn: id }],
     }),
     gone: () => new DBProxyEndpointNotFoundFault(gone),
+  },
+  {
+    type: 'AWS::FraudDetector::Detector',
+    client: FraudDetectorClient,
+    physicalId: `arn:aws:frauddetector:${ACCT}:detector/d`,
+    read: 'GetDetectorsCommand',
+    del: 'DeleteDetectorCommand',
+    mine: '2026-12-22T18:15:15.123Z',
+    other: '2026-12-22T18:19:15.456Z',
+    answer: (id) => ({
+      detectors: [
+        { detectorId: 'd', arn: `arn:aws:frauddetector:${ACCT}:detector/d`, createdTime: id },
+      ],
+    }),
+    gone: () => new DetectorGone(gone),
   },
   {
     type: 'AWS::GameLift::GameServerGroup',
@@ -283,7 +302,7 @@ describe.each(CASES)('$type is deleted by name only when it is the recorded one'
     answer(c, [Object.assign(new Error('denied'), { name: 'AccessDeniedException' })]);
     const error = await run(c, { [key]: c.mine });
     expect(error).toBeInstanceOf(RecordedIdentityError);
-    expect((error as Error).message).toMatch(/\b(?:rds|s3tables|s3vectors|pipes|lambda|gamelift|scheduler):/);
+    expect((error as Error).message).toMatch(/\b(?:rds|frauddetector|s3tables|s3vectors|pipes|lambda|gamelift|scheduler):/);
     expect(writes()).toEqual([]);
   });
 

@@ -1,3 +1,4 @@
+import { literalUsersOfAccessKeyRecord } from '../analyzer/access-key-user-edge.js';
 import type { DeleteContext } from '../provisioning/region-check.js';
 import { owedDeleteContext } from '../state/unsettled-properties.js';
 import { computeRetainedReferenceEdges } from '../analyzer/implicit-delete-deps.js';
@@ -74,7 +75,30 @@ export function supersededDeleteDependencies<T extends SupersededResourceRecord>
   for (const { before, after } of computeRetainedReferenceEdges(records)) {
     dependencies.get(entries[Number(before)]!)!.add(entries[Number(after)]!);
   }
+  entries.forEach((entry, index) => {
+    if (entry.state.resourceType !== 'AWS::IAM::AccessKey') return;
+    for (const userIndex of literalUsersOfAccessKeyRecord(records, String(index))) {
+      const user = entries[Number(userIndex)]!;
+      // Recorded dependencies win: never add an edge closing a cycle through them.
+      if (!reaches(dependencies, user, entry)) dependencies.get(entry)!.add(user);
+    }
+  });
   return dependencies;
+}
+
+function reaches<T>(dependencies: Map<T, Set<T>>, from: T, to: T): boolean {
+  const seen = new Set<T>([from]);
+  const pending = [from];
+  while (pending.length > 0) {
+    for (const next of dependencies.get(pending.pop()!) ?? []) {
+      if (next === to) return true;
+      if (!seen.has(next)) {
+        seen.add(next);
+        pending.push(next);
+      }
+    }
+  }
+  return false;
 }
 
 export function supersededDependentsFirst<T extends SupersededResourceRecord>(
@@ -155,6 +179,9 @@ export function supersededHolderOf(
   entry: SupersededResourceRecord,
   resources: Record<string, ResourceState>
 ): ResourceState | undefined {
+  // A row kept for credential readers is never another record's copy:
+  // only IAM or a destroy drops it.
+  if (entry.heldForCredentialReaders !== undefined) return undefined;
   const holders = Object.entries(resources)
     .filter(
       ([logicalId, record]) =>
@@ -174,6 +201,7 @@ export function isSupersededHeldBySameType(
   entry: SupersededResourceRecord,
   resources: Record<string, ResourceState>
 ): boolean {
+  if (entry.heldForCredentialReaders !== undefined) return false;
   return Object.values(resources).some(
     (record) => isRecord(record) && namesSameResource(entry.state, record)
   );
@@ -271,6 +299,8 @@ export function dropHeldSuperseded(
   resources: Record<string, ResourceState>
 ): void {
   for (const entry of supersededResourcesOf(host)) {
+    // A key kept for readers goes only when IAM reports it gone or its stack is destroyed.
+    if (entry.heldForCredentialReaders !== undefined) continue;
     if (isSupersededHeldBySameType(entry, resources)) removeSuperseded(host, entry);
   }
 }

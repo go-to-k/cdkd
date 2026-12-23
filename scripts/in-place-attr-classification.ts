@@ -646,6 +646,21 @@ const HAND_CLASSIFICATION: Classification = {
     DNSName: FIXED_ENDPOINT,
     LustreMountName: never('assigned at create'),
   },
+  'AWS::FraudDetector::Detector': {
+    Arn: ARN,
+    CreatedTime: CREATED,
+    DetectorVersionId: movedBy(
+      ['AssociatedModels', 'Description', 'DetectorVersionStatus', 'RuleExecutionMode', 'Rules'],
+      'a detector version is not edited: a change of what it holds makes a new one (measured, #9003)'
+    ),
+    LastUpdatedTime: movedBy(
+      ['AssociatedModels', 'Description', 'DetectorVersionStatus', 'RuleExecutionMode', 'Rules', 'Tags'],
+      'the time of the last write to the detector (measured, #9003)'
+    ),
+    'EventType.Arn': never('update() refuses another event type'),
+    'EventType.CreatedTime': CREATED,
+    'EventType.LastUpdatedTime': movedBy(['EventType'], 'the time of the last PutEventType'),
+  },
   'AWS::GameLift::GameServerGroup': {
     GameServerGroupArn: never('built from the name, which update() refuses to change'),
     AutoScalingGroupArn: never(

@@ -26,6 +26,7 @@ import { safe, shownLogicalId, throwIfDeleteSkipped } from './messages.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import type { RollbackExecutorContext, RollbackReplayResult } from './types.js';
+import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 
 interface MovedIdCleanup {
   readonly logicalId: string;
@@ -92,7 +93,7 @@ export function segmentCleanupOptions(
  * Retain (and Snapshot without --skip-final-snapshot) keeps the old id; else record it superseded
  * BEFORE the delete.
  */
-export function queueMovedIdCleanup(
+export async function queueMovedIdCleanup(
   queue: MovedIdCleanupQueue | undefined,
   scope: {
     ctx: Pick<RollbackExecutorContext, 'logger' | 'skipFinalSnapshot'>;
@@ -108,7 +109,7 @@ export function queueMovedIdCleanup(
     provisionedBy: 'sdk' | 'cc-api' | undefined;
     secrets: RecordedSecretValues;
   }
-): void {
+): Promise<void> {
   const { logicalId } = op;
   const { mask } = scope;
   if (queue === undefined || answer?.oldPhysicalIdLeftForCleanup !== true) return;
@@ -116,6 +117,7 @@ export function queueMovedIdCleanup(
   const shown = displaySafe(mask(String(displayPhysicalId(sent.resourceType, sent.physicalId))));
   const policy = sent.updateReplacePolicy;
   if (policy === 'Retain') {
+    await keepRetainedAccessKeys(sent.resourceType, logicalId, sent.physicalId);
     scope.ctx.logger.info(
       mask(
         `  Rollback: ${safe(logicalId)} has UpdateReplacePolicy: Retain — the physical id it ` +

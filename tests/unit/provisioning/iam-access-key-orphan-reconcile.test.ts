@@ -35,6 +35,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-access-key-provider.js';
 import { withRetry } from '../../../src/deployment/retry.js';
+import { noteHeldAccessKey, withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import { markReplayFollowedAmbiguous } from '../../../src/provisioning/providers/ambiguous-create.js';
 
 const transient500 = (): Error =>
@@ -158,7 +159,8 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
     vi.useRealTimers();
   });
 
-  it('leaves exactly ONE access key alive when a lost-response create is retried', async () => {
+  // Another process may have minted a key no response names: never deleted, only reported.
+  it('leaves the key a lost response minted in place, naming its delete command', async () => {
     aws.loseNextCreateResponse = true;
 
     const result = await withRetry(
@@ -167,11 +169,14 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
       { sleep: advancingSleep }
     );
 
-    expect([...aws.keys.keys()]).toEqual([result.physicalId]);
-    expect(aws.keys.size).toBe(1);
+    expect([...aws.keys.keys()].sort()).toEqual(['AKIA0001', result.physicalId].sort());
+    const warnings = warnSpy.mock.calls.map(([m]) => String(m)).join('\n');
+    expect(warnings).toContain('cannot prove this attempt created it');
+    expect(warnings).toContain('aws iam delete-access-key --user-name ci-user --access-key-id AKIA0001');
+    expect(mockSend.mock.calls.some(([c]) => c.constructor.name === 'DeleteAccessKeyCommand')).toBe(false);
   });
 
-  it('names the deleted orphan so the operator can audit it', async () => {
+  it('names the orphan it leaves in place so the operator can audit it', async () => {
     aws.loseNextCreateResponse = true;
 
     await withRetry(
@@ -193,7 +198,9 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
       { sleep: advancingSleep }
     );
 
-    expect([...aws.keys.keys()].sort()).toEqual(['AKIA-PRE-EXISTING', result.physicalId].sort());
+    expect([...aws.keys.keys()].sort()).toEqual(
+      ['AKIA-PRE-EXISTING', 'AKIA0001', result.physicalId].sort()
+    );
   });
 
   it('degrades to the pre-fix behaviour, without failing, when ListAccessKeys is denied', async () => {
@@ -222,8 +229,9 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
     const keyB = provider.create('KeyB', 'AWS::IAM::AccessKey', { UserName: 'ci-user' });
     const [resultA, resultB] = await Promise.all([keyA, keyB]);
 
-    expect([...aws.keys.keys()].sort()).toEqual([resultA.physicalId, resultB.physicalId].sort());
+    expect(aws.keys.has(resultA.physicalId)).toBe(true);
     expect(aws.keys.has(resultB.physicalId)).toBe(true);
+    expect(mockSend.mock.calls.some(([c]) => c.constructor.name === 'DeleteAccessKeyCommand')).toBe(false);
   });
 
   it('does not delete a sibling key that is still IN FLIGHT when its reconcile runs', async () => {
@@ -239,8 +247,9 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
     const keyB = provider.create('KeyB', 'AWS::IAM::AccessKey', { UserName: 'ci-user' });
     const [resultA, resultB] = await Promise.all([keyA, keyB]);
 
+    expect(aws.keys.has(resultA.physicalId)).toBe(true);
     expect(aws.keys.has(resultB.physicalId)).toBe(true);
-    expect([...aws.keys.keys()].sort()).toEqual([resultA.physicalId, resultB.physicalId].sort());
+    expect(mockSend.mock.calls.some(([c]) => c.constructor.name === 'DeleteAccessKeyCommand')).toBe(false);
   });
 
   it('never deletes a key cdkd itself created, even when the baseline read missed it', async () => {
@@ -333,7 +342,9 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
       { sleep: advancingSleep }
     );
 
-    expect([...aws.keys.keys()].sort()).toEqual([first.physicalId, second.physicalId].sort());
+    expect([...aws.keys.keys()].sort()).toEqual(
+      [first.physicalId, 'AKIA0002', second.physicalId].sort()
+    );
   });
 
   describe('a CreateAccessKey the SDK replayed inside its send (issue #4687)', () => {
@@ -347,24 +358,31 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
     const calls = (): string[] =>
       mockSend.mock.calls.map(([c]) => (c as { constructor: { name: string } }).constructor.name);
 
-    it('deletes the key the first attempt minted and keeps the one the replay returned', async () => {
+    it('reports the key the lost first attempt may have minted and keeps the one the replay returned', async () => {
       aws.replayNextCreate = true;
 
       const result = await create();
 
       expect(result.physicalId).toBe('AKIA0002');
-      expect([...aws.keys.keys()]).toEqual(['AKIA0002']);
+      expect([...aws.keys.keys()].sort()).toEqual(['AKIA0001', 'AKIA0002']);
       expect(calls()).toEqual([
         'ListAccessKeysCommand',
         'CreateAccessKeyCommand',
         'ListAccessKeysCommand',
-        'DeleteAccessKeyCommand',
       ]);
-      const deleted = mockSend.mock.calls
-        .filter(([c]) => (c as { constructor: { name: string } }).constructor.name === 'DeleteAccessKeyCommand')
-        .map(([c]) => (c as { input: Record<string, unknown> }).input['AccessKeyId']);
-      expect(deleted).toEqual(['AKIA0001']);
-      expect(warnings()).toContain('AKIA0001 was minted on user ci-user by the CreateAccessKey attempt for Key that the AWS SDK then sent again');
+      expect(warnings()).toContain('the AWS SDK sent CreateAccessKey again');
+      expect(warnings()).toContain('aws iam delete-access-key --user-name ci-user --access-key-id AKIA0001');
+    });
+
+    it('never deletes a minted key the operating stack records as its own', async () => {
+      aws.replayNextCreate = true;
+      const result = await withStackAccessKeys(false, () => {
+        noteHeldAccessKey('AKIA0001');
+        return create();
+      });
+      expect(result.physicalId).toBe('AKIA0002');
+      expect([...aws.keys.keys()].sort()).toEqual(['AKIA0001', 'AKIA0002']);
+      expect(calls()).not.toContain('DeleteAccessKeyCommand');
     });
 
     it('never logs the returned key\'s secret nor the deleted key\'s, on any channel', async () => {
@@ -372,7 +390,7 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
 
       const result = await create();
 
-      expect(aws.keys.has('AKIA0001')).toBe(false);
+      expect(aws.keys.has('AKIA0001')).toBe(true);
       const everything = [debugSpy, infoSpy, warnSpy, errorSpy]
         .flatMap((spy) => spy.mock.calls.flat())
         .map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg)))
@@ -420,7 +438,7 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
       const result = await create();
 
       expect([...aws.keys.keys()].sort()).toEqual(
-        ['AKIA-PRE-EXISTING', planted, result.physicalId].sort()
+        ['AKIA-PRE-EXISTING', 'AKIA0001', planted, result.physicalId].sort()
       );
       expect(warnings()).toContain('cannot attribute it to this attempt');
       expect(warnings()).toContain(

@@ -44,6 +44,7 @@ export { EventBridgeBusProvider } from './providers/eventbridge-bus-provider.js'
 export { EventBridgeArchiveProvider } from './providers/eventbridge-archive-provider.js';
 export { ConnectInstanceProvider } from './providers/connect-instance-provider.js';
 export { GameLiftGameServerGroupProvider } from './providers/gamelift-game-server-group-provider.js';
+export { FraudDetectorDetectorProvider } from './providers/frauddetector-detector-provider.js';
 export { EC2Provider } from './providers/ec2-provider.js';
 export { EC2VPCEndpointProvider } from './providers/ec2-vpc-endpoint-provider.js';
 export { LakeFormationDataLakeSettingsProvider } from './providers/lakeformation-data-lake-settings-provider.js';

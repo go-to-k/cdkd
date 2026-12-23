@@ -415,15 +415,48 @@ function kind(v: unknown): string {
   return v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
 }
 
+/** `reason` is the message without its remedy, for a caller whose remedy must differ. */
+export class MalformedRollbackJournalError extends Error {
+  readonly reason: string;
+  constructor(reason: string) {
+    super(
+      `${reason} Remove the stack's rollback-journal.json (next to its state.json) to discard it.`
+    );
+    this.reason = reason;
+    this.name = 'MalformedRollbackJournalError';
+  }
+}
+
 /** `detail` must never contain a journal value. */
 function refuseMalformed(shownStack: string, detail: string): never {
-  throw new Error(
-    `Rollback journal for '${shownStack}' is malformed: ${detail} ` +
-      `Remove the stack's rollback-journal.json (next to its state.json) to discard it.`
+  throw new MalformedRollbackJournalError(
+    `Rollback journal for '${shownStack}' is malformed: ${detail}`
   );
 }
 
+// Every error the parser threw, mapped to whether the refused text names an access key.
+const parseFailures = new WeakMap<object, { namesAccessKey: boolean }>();
+
+/** The parser's verdict on an error it threw (`undefined` for any other error). */
+export function rollbackJournalParseFailure(
+  error: unknown
+): { namesAccessKey: boolean } | undefined {
+  return typeof error === 'object' && error !== null ? parseFailures.get(error) : undefined;
+}
+
 export function parseRollbackJournal(bodyString: string, stackName: string): RollbackJournal {
+  try {
+    return parseRollbackJournalBody(bodyString, stackName);
+  } catch (error) {
+    // A newer cdkd's journal is readable once upgraded; its error already says so.
+    if (error instanceof Error && !(error instanceof UnknownRollbackJournalVersionError)) {
+      parseFailures.set(error, { namesAccessKey: bodyString.includes('AWS::IAM::AccessKey') });
+    }
+    throw error;
+  }
+}
+
+function parseRollbackJournalBody(bodyString: string, stackName: string): RollbackJournal {
   const shownStack = safeJournalText(stackName);
   let parsed: unknown;
   try {

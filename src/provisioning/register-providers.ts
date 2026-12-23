@@ -64,6 +64,7 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
     EventBridgeArchiveProvider,
     ConnectInstanceProvider,
     GameLiftGameServerGroupProvider,
+    FraudDetectorDetectorProvider,
     EC2Provider,
     EC2VPCEndpointProvider,
     LakeFormationDataLakeSettingsProvider,
@@ -231,6 +232,8 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
     'AWS::EC2::TransitGatewayMeteringPolicy',
     new EC2TransitGatewayMeteringPolicyProvider()
   );
+
+  registry.register('AWS::FraudDetector::Detector', new FraudDetectorDetectorProvider());
 
   const apigwProvider = new ApiGatewayProvider();
   registry.register('AWS::ApiGateway::Account', apigwProvider);

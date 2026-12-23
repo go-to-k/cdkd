@@ -16,6 +16,7 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import { replayRevert } from '../../../src/deployment/rollback-executor/replay-revert.js';
+import { withCreateTokenLedger } from '../../../src/provisioning/providers/create-token-ledger.js';
 import type { ReplayOpScope } from '../../../src/deployment/rollback-executor/replay-scope.js';
 import type { DeploymentEvent } from '../../../src/types/deployment-events.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -445,6 +446,24 @@ describe('replayFailedOperations records a ROLLBACK_RESOURCE_SKIPPED event per d
     expectOneSkip(events, 'F', 'CREATE', 'may own a resource under that id now');
     expect(JSON.stringify(skips(events))).not.toContain('phys-orphan');
     expect(warns.join('\n')).toContain('it created phys-orphan before failing');
+  });
+
+  it("skip-failed-superseded under Retain leaves a later operation's create token alone", async () => {
+    const { ctx } = makeCtx({ delete: vi.fn() });
+    const rotate = vi.fn();
+    const op: FailedOperation = {
+      logicalId: 'F',
+      changeType: 'CREATE',
+      resourceType: 'AWS::EFS::FileSystem',
+      provisionedBy: 'sdk',
+      physicalId: 'fs-orphan',
+      physicalIdRecoveredFromError: false,
+      deletionPolicy: 'Retain',
+    };
+    await withCreateTokenLedger({ rotate } as never, () =>
+      replayFailedOperations([op], {}, 'S', ctx)
+    );
+    expect(rotate).not.toHaveBeenCalled();
   });
 
   it('control: a failed CREATE whose record is already gone stays a silent no-op', async () => {

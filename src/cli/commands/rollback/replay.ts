@@ -1,3 +1,7 @@
+import { holdStartedRotations } from '../../../deployment/rollback-executor/started-credential-readers.js';
+import { heldKeyIdsOf, rotationHoldMarker } from '../../../deployment/rotation-hold-marks.js';
+import { refuseKeyJournalParseFailure } from '../../../deployment/unsettled-key-holds.js';
+import { refuseOrphanedHeldRotations } from '../../../deployment/rollback-executor/orphan-targets.js';
 import {
   recordsToReplay,
   supersededAfterRollback,
@@ -5,6 +9,12 @@ import {
   supersededResourcesOf,
   withoutSuperseded,
 } from '../../../deployment/superseded-resources.js';
+import {
+  recordStackAccessKeys,
+  bucketKeyRecords,
+  withStackAccessKeys,
+  withReplaySegmentStart,
+} from '../../../deployment/stack-access-keys.js';
 import { applyCrossPrefixScan } from '../../../state/cross-prefix-stack-scan.js';
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
 import { isIamRoleArn } from '../../../utils/role-arn.js';
@@ -124,6 +134,10 @@ import {
   stripFailedOpsJournal,
   type FailedOpsJournal,
 } from './deferred-readers.js';
+import {
+  displacedKeyRecorder,
+  keptAccessKeyWriter,
+} from '../../../deployment/retained-readoption.js';
 
 export interface RollbackReplayContext {
   providerClasses: Awaited<ReturnType<typeof loadProviderClasses>>;
@@ -137,7 +151,17 @@ export interface RollbackReplayContext {
   skipConfirmation: boolean;
 }
 
-export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<void> {
+/** A user delete strips only keys no cdkd state in the bucket records; a kept one never. */
+export function runRollbackReplay(ctx: RollbackReplayContext): Promise<void> {
+  return withStackAccessKeys(
+    false,
+    () => runRollbackReplayScoped(ctx),
+    bucketKeyRecords(ctx.setup.stateBackend),
+    keptAccessKeyWriter(ctx.setup.stateBackend, ctx.stackName, ctx.region)
+  );
+}
+
+async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void> {
   const {
     providerClasses,
     setup,
@@ -183,9 +207,17 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
 
   try {
     const stateData = await setup.stateBackend.getState(stackName, region);
+    recordStackAccessKeys(stateData?.state);
     const stackInstanceId = stackInstanceIdOf(stateData?.state, displayStackName(stackName));
-    let journal = await setup.stateBackend.loadRollbackJournal(stackName, region);
+    const loadJournal = () =>
+      setup.stateBackend.loadRollbackJournal(stackName, region).catch((error: unknown) => {
+        refuseKeyJournalParseFailure(stackName, error, stateData?.state, 'cdkd rollback');
+        throw error;
+      });
+    let journal = await loadJournal();
     if (interrupted) throw interruptedError();
+    // Before the first write: resolving pending Cloud Control requests rewrites the journal.
+    if (journal) refuseOrphanedHeldRotations(journal.segments, new Set(options.orphan ?? []));
     if (
       await resolvePendingCloudControlRequests({
         journal: setup.stateBackend,
@@ -207,7 +239,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         throw isInterruptedWaitError(error) ? interruptedError() : error;
       })
     ) {
-      journal = await setup.stateBackend.loadRollbackJournal(stackName, region);
+      journal = await loadJournal();
     }
     const orphanedPending = journal
       ? await judgeNestedPendingRecords(setup, stackName, region, journal.segments)
@@ -307,6 +339,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     const revisionMoves: RevisionMoves = new Map();
     const supersededHost: { supersededResources?: SupersededResourceRecord[] } = {};
     const orphanLogicalIds = new Set(options.orphan ?? []);
+    recordStackAccessKeys({ resources: stateResources });
+    recordStackAccessKeys(supersededHost);
 
     const newestSegment = journal.segments[journal.segments.length - 1];
     if (newestSegment?.roleArn && !options.roleArn) {
@@ -443,23 +477,42 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     // A state-save failure must not count as a rollback failure (AWS is already reverted): afterOp
     // never throws.
     let currentEtag = record.etag;
+    // A credential hold is what keeps its key from every later delete: an unsaved one fails the
+    // rollback, so its journal segment stays for the re-run.
+    let savedHolds = heldKeyIdsOf(baseState);
+    let holdUnsaved = false;
+    const keepDisplacedKeys = displacedKeyRecorder(stackName, logger);
+    const markHolds = rotationHoldMarker({
+      backend: setup.stateBackend,
+      stackName,
+      region,
+      ops: journal.segments.flatMap((segment) => segment.operations ?? []),
+      logger,
+    });
     const saveState = async (): Promise<void> => {
       if (declinedRewrite) return;
+      if (!(await keepDisplacedKeys(baseState, mintedOrphans))) {
+        holdUnsaved = true;
+        return;
+      }
       // Drop `skippedOutputs`: the replay can add attributes that make a skipped output resolve
       // while the diff still reports NO_CHANGE.
       const { skippedOutputs: _droppedByRollback, ...carriedState } = withoutSuperseded(baseState);
-      const next = (): StackState => ({
-        ...carriedState,
-        ...stackInstanceIdCarriedFrom(withoutSuperseded(baseState)),
-        ...supersededAfterRollback(baseState, supersededHost, stateResources),
-        version: STATE_SCHEMA_VERSION_CURRENT,
-        region,
-        resources: { ...stateResources },
-        outputs: movedOutputs(baseState, revisionMoves, stackName, logger, 'rollback'),
-        ...orphansAfterRollback(baseState, mintedOrphans),
-        ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),
-        lastModified: Date.now(),
-      });
+      // The bag each save sends, for the holds it records.
+      let sent: StackState | undefined;
+      const next = (): StackState =>
+        (sent = {
+          ...carriedState,
+          ...stackInstanceIdCarriedFrom(withoutSuperseded(baseState)),
+          ...supersededAfterRollback(baseState, supersededHost, stateResources),
+          version: STATE_SCHEMA_VERSION_CURRENT,
+          region,
+          resources: { ...stateResources },
+          outputs: movedOutputs(baseState, revisionMoves, stackName, logger, 'rollback'),
+          ...orphansAfterRollback(baseState, mintedOrphans),
+          ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),
+          lastModified: Date.now(),
+        });
       const letGoRolledBackCreates = async (): Promise<void> => {
         ledgerLetGo = await letGoTakenBackCreates(
           createTokenLedger,
@@ -467,10 +520,21 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
           ledgerLetGo
         );
       };
+      // One bag per save: the holds it marks are the holds it saves.
+      let bag: StackState | undefined;
+      const markedBag = async (): Promise<StackState> => {
+        if (bag === undefined) {
+          bag = next();
+          await markHolds(bag);
+        }
+        return bag;
+      };
       try {
-        currentEtag = await setup.stateBackend.saveState(stackName, region, next(), {
+        currentEtag = await setup.stateBackend.saveState(stackName, region, await markedBag(), {
           ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
         });
+        savedHolds = heldKeyIdsOf(sent ?? {});
+        holdUnsaved = false;
         await letGoRolledBackCreates();
       } catch {
         try {
@@ -478,10 +542,16 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
             setup.stateBackend,
             stackName,
             region,
-            next()
+            await markedBag()
           );
+          savedHolds = heldKeyIdsOf(sent ?? {});
+          holdUnsaved = false;
           await letGoRolledBackCreates();
         } catch (retryError) {
+          // A bag that could not even be built may carry a hold: count it unsaved.
+          if (sent === undefined || [...heldKeyIdsOf(sent)].some((id) => !savedHolds.has(id))) {
+            holdUnsaved = true;
+          }
           if (retryError instanceof StateOverwriteRefusedError) {
             declinedRewrite = true;
             ({ reason: declinedRewriteReason, remedy: declinedRewriteRemedy } =
@@ -518,6 +588,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     ]);
     await snapshotSegmentSurvivors(ctx, journal.segments);
     const orphaned = orphanReaders(journal.segments, stateResources, orphanLogicalIds);
+    // Before any pass of any segment, the failed-op passes included.
+    holdStartedRotations(journal.segments.flatMap((segment) => segment.operations ?? []));
     try {
       while (journal.segments.length > 0) {
         if (interrupted) break;
@@ -556,129 +628,143 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
           () =>
             withNestedRevertRun(segment.runId, (run) => {
               nestedRun = run;
-              return inSegmentScope(segment, async () => {
-                let failedOpFailures = 0;
-                let failedOpWarnings = 0;
-                let movedByFailedOps: string[] = [];
-                let firstPassNewCopyOf: FailedOpReplayResult['newCopyOf'];
-                const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
-                // Captured before the replay below strips the failed ops.
-                const failedForGuard = segment.failedOperations ?? [];
-                const {
-                  now: failedToReplay,
-                  deferred: deferredReaders,
-                  late: lateRecreates,
-                } = splitDeferredReaders(
-                  failedOpsToReplay(failedOps.replay, options.revertFailed === true),
-                  stateResources,
-                  completedOps
-                );
-                const journal: FailedOpsJournal = {
-                  segment,
-                  writable: () => !declinedRewrite,
-                  set: (ops) =>
-                    setup.stateBackend.setRollbackJournalFailedOperations(stackName, region, ops),
-                  logger,
-                  stackName,
-                  region,
-                };
-                const failedOpScope = {
-                  stateResources,
-                  stackName,
-                  ctx,
-                  printing: failedOpsPrinting,
-                  journal,
-                };
-                const failedOpOptions = {
-                  afterOp: saveState,
-                  isInterrupted: () => interrupted,
-                  ...cleanup,
-                  onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
-                  onRolledBackCreate: (create: RolledBackCreate) => rolledBackCreates.push(create),
-                  inlinePolicyWriters,
-                  revisionMoves,
-                };
-                if (failedToReplay.length > 0) {
-                  const failedResult = await firstFailedOpPass(
-                    failedToReplay,
-                    failedOpScope,
-                    failedOpOptions,
-                    completedOps.length === 0
+              return withReplaySegmentStart(segment.timestamp, () =>
+                inSegmentScope(segment, async () => {
+                  let failedOpFailures = 0;
+                  let failedOpWarnings = 0;
+                  let movedByFailedOps: string[] = [];
+                  let firstPassNewCopyOf: FailedOpReplayResult['newCopyOf'];
+                  const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
+                  // Captured before the replay below strips the failed ops.
+                  const failedForGuard = segment.failedOperations ?? [];
+                  const {
+                    now: failedToReplay,
+                    deferred: deferredReaders,
+                    late: lateRecreates,
+                  } = splitDeferredReaders(
+                    failedOpsToReplay(failedOps.replay, options.revertFailed === true),
+                    stateResources,
+                    completedOps
                   );
-                  movedByFailedOps = failedResult.movedUpstreams ?? [];
-                  firstPassNewCopyOf = failedResult.newCopyOf;
-                  failedOpFailures = failedResult.failures;
-                  failedOpWarnings = failedResult.warnings;
-                  for (const op of failedResult.remainingFailedOps) {
-                    if (isJournaledOrphan(op) && op.physicalIdRecoveredFromError === true) {
-                      failedOrphanIds.push(op.logicalId);
+                  const journal: FailedOpsJournal = {
+                    segment,
+                    writable: () => !declinedRewrite,
+                    set: (ops) =>
+                      setup.stateBackend.setRollbackJournalFailedOperations(stackName, region, ops),
+                    logger,
+                    stackName,
+                    region,
+                  };
+                  const failedOpScope = {
+                    stateResources,
+                    stackName,
+                    ctx,
+                    printing: failedOpsPrinting,
+                    journal,
+                  };
+                  const failedOpOptions = {
+                    afterOp: saveState,
+                    isInterrupted: () => interrupted,
+                    ...cleanup,
+                    onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
+                    onRolledBackCreate: (create: RolledBackCreate) =>
+                      rolledBackCreates.push(create),
+                    inlinePolicyWriters,
+                    revisionMoves,
+                  };
+                  if (failedToReplay.length > 0) {
+                    const failedResult = await firstFailedOpPass(
+                      failedToReplay,
+                      failedOpScope,
+                      failedOpOptions,
+                      completedOps.length === 0
+                    );
+                    movedByFailedOps = failedResult.movedUpstreams ?? [];
+                    firstPassNewCopyOf = failedResult.newCopyOf;
+                    failedOpFailures = failedResult.failures;
+                    failedOpWarnings = failedResult.warnings;
+                    for (const op of failedResult.remainingFailedOps) {
+                      if (isJournaledOrphan(op) && op.physicalIdRecoveredFromError === true) {
+                        failedOrphanIds.push(op.logicalId);
+                      }
+                    }
+
+                    await stripFailedOpsJournal(
+                      journal,
+                      remainingAfterFailedReplay(
+                        failedOps,
+                        failedToReplay,
+                        failedResult,
+                        completedOps
+                      )
+                    );
+                    if (failedResult.interrupted) {
+                      return {
+                        failures: failedOpFailures,
+                        warnings: failedOpWarnings,
+                        interrupted: true,
+                      };
                     }
                   }
-
-                  await stripFailedOpsJournal(
-                    journal,
-                    remainingAfterFailedReplay(
-                      failedOps,
-                      failedToReplay,
-                      failedResult,
-                      completedOps
-                    )
+                  const passes = laterFailedOpPasses(
+                    failedOpScope,
+                    { ...failedOpOptions, newCopyOf: firstPassNewCopyOf },
+                    completedOps.length > 0,
+                    (counts) => {
+                      failedOpFailures += counts.failures;
+                      failedOpWarnings += counts.warnings;
+                    }
                   );
-                  if (failedResult.interrupted) {
+                  const replayResult = await withPrintingSecrets(
+                    journaledOrphanPrintingBag(
+                      completedReplayEntries(completedOps),
+                      stateResources
+                    ),
+                    () =>
+                      replayRollback(completedOps, stateResources, stackName, ctx, {
+                        ...failedOpOptions,
+                        orphanLogicalIds,
+                        orphanedReaders: orphaned,
+                        failedOperations: failedForGuard,
+                        reversalUpstreams: movedByFailedOps,
+                        heldReaders: heldFromSweep(
+                          [...deferredReaders, ...lateRecreates],
+                          failedForGuard,
+                          stateResources
+                        ),
+                        ...(lateRecreates.length > 0 && {
+                          lateFailedOps: { ops: lateRecreates, run: passes.late },
+                        }),
+                      })
+                  );
+                  if (
+                    deferredReaders.length > 0 &&
+                    !replayResult.interrupted &&
+                    (await passes.deferred(deferredReaders, replayResult))
+                  ) {
                     return {
-                      failures: failedOpFailures,
-                      warnings: failedOpWarnings,
+                      failures: replayResult.failures + failedOpFailures,
+                      warnings: replayResult.warnings + failedOpWarnings,
                       interrupted: true,
                     };
                   }
-                }
-                const passes = laterFailedOpPasses(
-                  failedOpScope,
-                  { ...failedOpOptions, newCopyOf: firstPassNewCopyOf },
-                  completedOps.length > 0,
-                  (counts) => {
-                    failedOpFailures += counts.failures;
-                    failedOpWarnings += counts.warnings;
-                  }
-                );
-                const replayResult = await withPrintingSecrets(
-                  journaledOrphanPrintingBag(completedReplayEntries(completedOps), stateResources),
-                  () =>
-                    replayRollback(completedOps, stateResources, stackName, ctx, {
-                      ...failedOpOptions,
-                      orphanLogicalIds,
-                      orphanedReaders: orphaned,
-                      failedOperations: failedForGuard,
-                      reversalUpstreams: movedByFailedOps,
-                      heldReaders: heldFromSweep(
-                        [...deferredReaders, ...lateRecreates],
-                        failedForGuard,
-                        stateResources
-                      ),
-                      ...(lateRecreates.length > 0 && {
-                        lateFailedOps: { ops: lateRecreates, run: passes.late },
-                      }),
-                    })
-                );
-                if (
-                  deferredReaders.length > 0 &&
-                  !replayResult.interrupted &&
-                  (await passes.deferred(deferredReaders, replayResult))
-                ) {
                   return {
                     failures: replayResult.failures + failedOpFailures,
                     warnings: replayResult.warnings + failedOpWarnings,
-                    interrupted: true,
+                    interrupted: replayResult.interrupted,
                   };
-                }
-                return {
-                  failures: replayResult.failures + failedOpFailures,
-                  warnings: replayResult.warnings + failedOpWarnings,
-                  interrupted: replayResult.interrupted,
-                };
-              });
+                })
+              );
             })
         );
+        if (holdUnsaved && !result.interrupted) {
+          result.failures++;
+          logger.error(
+            'The rollback kept an access key for resources that may still read it, but could not ' +
+              'save that in state, so the rollback journal keeps this step.'
+          );
+          logger.error(rerunRollback(stackName));
+        }
         totalFailures += result.failures;
         totalWarnings += result.warnings + (nestedRun?.warnings ?? 0) + displaced.length;
         if (declinedRewrite) break;
@@ -760,3 +846,5 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     }
   }
 }
+
+/** The access key ids `state` keeps for readers. */

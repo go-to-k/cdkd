@@ -138,6 +138,14 @@ describe('runDestroyForStack and the signal receiver (go-to-k/cdkd#6705)', () =>
     expect(deleteSignalReceiver).not.toHaveBeenCalled();
   });
 
+  // go-to-k/cdkd#8841: deleteState refuses when it cannot keep a kept access key; the destroy fails.
+  it('a deleteState refusal fails the destroy and reports the state kept', async () => {
+    const state = makeState(false);
+    const { ctx, deleteState } = makeCtx(state, vi.fn().mockResolvedValue(undefined));
+    deleteState.mockImplementation(() => Promise.reject(new Error('nothing was removed')));
+    await expect(runDestroyForStack('TestStack', state, ctx)).rejects.toThrow(/nothing was removed/);
+  });
+
   it('a destroy that preserves the state keeps the receiver', async () => {
     const state = makeState(true);
     const { ctx, deleteState } = makeCtx(state, vi.fn().mockRejectedValue(new Error('delete blew up')));

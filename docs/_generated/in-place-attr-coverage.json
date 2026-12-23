@@ -1,27 +1,27 @@
 {
   "specVersion": "0.1.242",
   "summary": {
-    "sdkTypes": 136,
-    "sdkPairs": 403,
-    "sdkMoving": 90,
-    "ccTypes": 1629,
-    "ccPairs": 5870,
+    "sdkTypes": 137,
+    "sdkPairs": 410,
+    "sdkMoving": 93,
+    "ccTypes": 1628,
+    "ccPairs": 5863,
     "ccByRule": {
       "no-in-place-update": 1005,
-      "creation-timestamp": 401,
+      "creation-timestamp": 400,
       "own-identity": 657,
-      "primary-identifier": 584,
+      "primary-identifier": 583,
       "arn-template": 125,
-      "update-timestamp": 390,
+      "update-timestamp": 389,
       "creator": 26,
       "owner-account": 31,
       "identifier-arn-member": 91,
-      "update-marker": 146,
+      "update-marker": 145,
       "parent-fixed": 2,
       "operational-status": 677
     },
     "ccByHand": 120,
-    "ccBaseline": 1615
+    "ccBaseline": 1612
   },
   "sdk": [
     {
@@ -1380,6 +1380,66 @@
       "attribute": "RootVolumeId",
       "verdict": "never",
       "reason": "created with the file system"
+    },
+    {
+      "type": "AWS::FraudDetector::Detector",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "the ARN is built from create-only inputs"
+    },
+    {
+      "type": "AWS::FraudDetector::Detector",
+      "attribute": "CreatedTime",
+      "verdict": "never",
+      "reason": "the creation time"
+    },
+    {
+      "type": "AWS::FraudDetector::Detector",
+      "attribute": "DetectorVersionId",
+      "verdict": "moved-by",
+      "properties": [
+        "AssociatedModels",
+        "Description",
+        "DetectorVersionStatus",
+        "RuleExecutionMode",
+        "Rules"
+      ],
+      "reason": "a detector version is not edited: a change of what it holds makes a new one (measured, #9003)"
+    },
+    {
+      "type": "AWS::FraudDetector::Detector",
+      "attribute": "EventType.Arn",
+      "verdict": "never",
+      "reason": "update() refuses another event type"
+    },
+    {
+      "type": "AWS::FraudDetector::Detector",
+      "attribute": "EventType.CreatedTime",
+      "verdict": "never",
+      "reason": "the creation time"
+    },
+    {
+      "type": "AWS::FraudDetector::Detector",
+      "attribute": "EventType.LastUpdatedTime",
+      "verdict": "moved-by",
+      "properties": [
+        "EventType"
+      ],
+      "reason": "the time of the last PutEventType"
+    },
+    {
+      "type": "AWS::FraudDetector::Detector",
+      "attribute": "LastUpdatedTime",
+      "verdict": "moved-by",
+      "properties": [
+        "AssociatedModels",
+        "Description",
+        "DetectorVersionStatus",
+        "RuleExecutionMode",
+        "Rules",
+        "Tags"
+      ],
+      "reason": "the time of the last write to the detector (measured, #9003)"
     },
     {
       "type": "AWS::GameLift::GameServerGroup",
@@ -4603,10 +4663,6 @@
     "AWS::FinSpace::Environment": [
       "Status"
     ],
-    "AWS::FraudDetector::Detector": [
-      "DetectorVersionId",
-      "LastUpdatedTime"
-    ],
     "AWS::FraudDetector::EntityType": [
       "LastUpdatedTime"
     ],
@@ -7350,11 +7406,6 @@
       "DedicatedServiceAccountId",
       "EnvironmentUrl",
       "SageMakerStudioDomainUrl"
-    ],
-    "AWS::FraudDetector::Detector": [
-      "EventType.Arn",
-      "EventType.CreatedTime",
-      "EventType.LastUpdatedTime"
     ],
     "AWS::GameLift::Build": [
       "BuildArn"

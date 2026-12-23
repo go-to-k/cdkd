@@ -99,7 +99,11 @@ without one reads all of them:
   now owns) and `cdkd rollback` of a first deploy. The empty list is a
   tombstone, never deleted. One destroy (or orphan) by this
   cdkd therefore ends the older-cdkd history license below for that stack and
-  region for good;
+  region for good. So does a deploy or rollback that keeps an access key
+  under a `Retain` policy, since it writes the key to `retained.json` before
+  the key's record goes: on a stack without a `stackInstanceId`, a later
+  re-create of a resource an older cdkd kept is then refused with the
+  `cdkd import` remedy;
 - only when this prefix has NO `retained.json` for the stack (it was last
   destroyed by an older cdkd), this prefix's own history: one of the newest 10
   earlier versions of the stack's record that names the resource with a

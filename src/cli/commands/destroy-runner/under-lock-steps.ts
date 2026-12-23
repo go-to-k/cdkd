@@ -41,6 +41,8 @@ import {
   createUnionSecretMasker,
 } from '../../../deployment/secret-redaction.js';
 import type { DestroyRunnerContext, DestroyRunnerResult, DestroyLogger } from './types.js';
+import { refuseUnsettledKeyHolds } from '../../../deployment/unsettled-key-holds.js';
+import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import {
   SKIPPED_REMEDY,
   holdsSameResourcesAs,
@@ -189,12 +191,14 @@ export async function reReadJournaledOrphansUnderLock({
   logger,
 }: JournalReReadFrame): Promise<Awaited<ReturnType<typeof loadJournaledOrphans>>> {
   // Refuse on a changed set, not just a changed size: never delete an orphan nobody confirmed.
+  let segmentsUnderLock: readonly RollbackJournalSegment[] | undefined;
   const journaledUnderLock = await loadJournaledOrphans(
     ctx.stateBackend,
     stackName,
     regionForState,
     state.orphans,
-    journaledOrphans.unreadable === true ? { warn: () => undefined } : logger
+    journaledOrphans.unreadable === true ? { warn: () => undefined } : logger,
+    { onSegments: (segments) => (segmentsUnderLock = segments) }
   );
   if (journaledUnderLock.unreadable === true && journaledOrphans.unreadable !== true) {
     throw new Error(
@@ -203,6 +207,11 @@ export async function reReadJournaledOrphansUnderLock({
         `Nothing was deleted; re-run the destroy once it can be read.`
     );
   }
+  // A hold another process left while this run waited for the lock stops it here.
+  const segments = { segments: segmentsUnderLock ?? [] };
+  if (ctx.stateDestroy === true)
+    refuseUnsettledKeyHolds(stackName, segments, state, 'cdkd state destroy');
+  else refuseUnsettledKeyHolds(stackName, segments, state, 'cdkd destroy');
   refuseNewPendingRequests(journaledUnderLock, stackName, regionForState);
   if (!sameJournaledOrphans(journaledUnderLock, journaledOrphans)) {
     throw new Error(

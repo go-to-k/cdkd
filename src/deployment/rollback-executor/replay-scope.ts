@@ -1,4 +1,6 @@
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type {
+  HeldCredentialReaders,
   ResourceState,
   StackOrphanRecord,
   SupersededResourceRecord,
@@ -54,15 +56,39 @@ export interface NewCopyReaders {
   readonly settled: readonly string[];
   readonly settledLost?: readonly string[] | undefined;
   readonly settledOrphaned?: readonly string[] | undefined;
+  /** Readers whose op started after a rotated credential's new copy existed: never deleted. */
+  readonly settledStarted?: readonly string[] | undefined;
+  /** Kept rotated keys owned by this IAM user, which its delete refuses over. */
+  readonly settledHeldKeys?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
+  /** What a kept credential copy's entry must carry. */
+  readonly credentialHold?: (() => HeldCredentialReaders | undefined) | undefined;
 }
 
 export function settledReadersWhy(readers: NewCopyReaders): string {
   const lost = new Set(readers.settledLost ?? []);
   const orphaned = new Set(readers.settledOrphaned ?? []);
+  const started = new Set(readers.settledStarted ?? []);
+  const heldKeys = new Set(readers.settledHeldKeys ?? []);
   const kinds = new Set(
-    readers.settled.map((id) => (orphaned.has(id) ? 'orphaned' : lost.has(id) ? 'lost' : 'later'))
+    readers.settled.map((id) =>
+      orphaned.has(id)
+        ? 'orphaned'
+        : heldKeys.has(id)
+          ? 'held'
+          : started.has(id)
+            ? 'started'
+            : lost.has(id)
+              ? 'lost'
+              : 'later'
+    )
   );
+  if (kinds.size === 1 && kinds.has('started')) {
+    return 'whose operation in the failed deploy may have read its new credential';
+  }
+  if (kinds.size === 1 && kinds.has('held')) {
+    return 'a rotated access key cdkd keeps for its readers';
+  }
   if (kinds.size === 1 && kinds.has('lost')) {
     return 'whose previous configuration names a copy lost before this deploy';
   }
@@ -71,6 +97,8 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   }
   return [
     ...(kinds.has('orphaned') ? ['left in place by --orphan'] : []),
+    ...(kinds.has('started') ? ['maybe holding its new credential from the failed deploy'] : []),
+    ...(kinds.has('held') ? ['a kept rotated access key'] : []),
     ...(kinds.has('later') ? ["left as a later attempt's"] : []),
     ...(kinds.has('lost') ? ['naming a copy lost before this deploy'] : []),
   ].join(' or ');
@@ -81,7 +109,10 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
  * the new resource.
  */
 export interface ReplayDeferral {
-  defer(finish: () => Promise<void>, keep?: (reason: string) => void): void;
+  defer(
+    finish: () => Promise<void>,
+    keep?: (reason: string, held?: HeldCredentialReaders) => Promise<void>
+  ): void;
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   onSupersededSettled?: ((entry: SupersededResourceRecord) => void) | undefined;
   postpone?: (() => void) | undefined;
@@ -136,19 +167,28 @@ export function refuseRemovingOrphanReadersCopy(
   current: ResourceState,
   deletedFirst: boolean
 ): void {
-  const readers = s.orphanLogicalIds.size === 0 ? undefined : s.readersOnNewCopy?.(true);
-  const orphaned = readers?.settledOrphaned ?? [];
-  if (orphaned.length === 0) return;
-  const keepable = readers?.recordSuperseded !== undefined && canRecordSuperseded(current, {});
+  const readers = s.readersOnNewCopy?.(true);
+  const holders = [
+    ...new Set([
+      ...(readers?.settledOrphaned ?? []),
+      ...(readers?.settledStarted ?? []),
+      ...(readers?.settledHeldKeys ?? []),
+    ]),
+  ].sort();
+  if (readers === undefined || holders.length === 0) return;
+  const keepable = readers.recordSuperseded !== undefined && canRecordSuperseded(current, {});
   if (!deletedFirst && keepable) return;
-  const one = orphaned.length === 1;
+  const one = holders.length === 1;
   throw markNonRetryable(
     new CdkdError(
       safeMsg`Not reversing the replacement of ${shownLogicalId(s.op.logicalId)}: ` +
-        safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, ` +
+        safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...readers, settled: holders })}, ` +
         safeMsg`still ${one ? 'uses' : 'use'} its new resource (${s.mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), ` +
         `which this reversal cannot keep. State and the rollback journal keep the new resource: ` +
-        safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`,
+        ((readers.settledStarted?.length ?? 0) > 0
+          ? // `--orphan` of such a rotation is refused: deploying again keeps the new key.
+            safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} to go forward with it.`
+          : safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`),
       'ROLLBACK_NEW_COPY_IN_USE'
     )
   );

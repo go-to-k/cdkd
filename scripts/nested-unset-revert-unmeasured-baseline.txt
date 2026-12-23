@@ -1557,6 +1557,7 @@ sdk AWS::ElasticLoadBalancingV2::LoadBalancer 10 5cd8889db366c0ca
 sdk AWS::ElasticLoadBalancingV2::TargetGroup 8 f45e57fbe2ab0f49
 sdk AWS::Events::EventBus 5 53016df3c66d8d63
 sdk AWS::Events::Rule 73 d5cf909abb13fb3a
+sdk AWS::FraudDetector::Detector 48 61edbe3c113895f8
 sdk AWS::GameLift::GameServerGroup 8 3d66ac3eaf63c8e9
 sdk AWS::Glue::Connection 31 aa627d20adb8b059
 sdk AWS::Glue::Crawler 41 182a951468c28d4c

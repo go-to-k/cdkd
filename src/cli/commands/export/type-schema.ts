@@ -134,6 +134,10 @@ const PHYSICAL_ID_NOT_IMPORT_IDENTIFIER: ReadonlyMap<string, string> = new Map([
     "its physicalId is a metric descriptor cdkd derives, not the registry's primaryIdentifier, " +
       'and a record written before cdkd recorded the AWS detector id holds none',
   ],
+  [
+    'AWS::FraudDetector::Detector',
+    "the registry's read handler for it fails with `'NoneType' object is not iterable`",
+  ],
 ]);
 
 export function physicalIdIsNotImportIdentifier(resourceType: string): string | undefined {

@@ -484,7 +484,7 @@ describe('an old copy using a removed resource is deleted before it (go-to-k/cdk
       expect(order).not.toContain('delete Alias-old');
       expect(result.state.resources['OldVersion']?.physicalId).toBe('OldVersion-old');
       expect(result.actualCounts['deleteSkipped']).toBe(1);
-      expect(printed.warn.join('\n')).toContain('but the old Alias still uses it and waits');
+      expect(printed.warn.join('\n')).toContain('but the old Alias still uses it and is kept');
     });
 
     it('holds by type the removal a kept row naming no dependency uses', async () => {

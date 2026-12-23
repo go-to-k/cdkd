@@ -227,6 +227,8 @@ const ALLOWED: ReadonlyMap<string, string> = new Map<string, string>([
   ['providers/ec2-transit-gateway-metering-policy-provider.ts:policy.State === \'deleted\'', STATUS],
   ['providers/ec2-transit-gateway-metering-policy-provider.ts:policy.State === \'deleting\'', STATUS],
   ['providers/ec2/sg-max-rules.ts:group.MaxRulesUpdate?.Status === \'modify-in-progress\'', IN_MOTION],
+  ['providers/frauddetector-detector/versions.ts:own.status !== \'INACTIVE\'', STATUS],
+  ['providers/frauddetector-detector/versions.ts:v.status === \'ACTIVE\'', STATUS],
   ['providers/gamelift-game-server-group-provider.ts:group.Status === \'DELETED\'', STATUS],
   ['providers/rds-dbproxy-targetgroup-provider.ts:target.Type === \'TRACKED_CLUSTER\'', 'files each target under the CFn member naming it (DBClusterIdentifiers / DBInstanceIdentifiers); the SDK\'s third value, a serverless endpoint, has no CFn member'],
   ['providers/rds-dbproxy-targetgroup-provider.ts:target.Type === \'RDS_INSTANCE\'', 'files each target under the CFn member naming it (DBClusterIdentifiers / DBInstanceIdentifiers); the SDK\'s third value, a serverless endpoint, has no CFn member'],

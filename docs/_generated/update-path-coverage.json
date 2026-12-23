@@ -1,9 +1,9 @@
 {
   "summary": {
-    "types": 155,
-    "properties": 1639,
-    "update": 1198,
-    "replacement": 418,
+    "types": 156,
+    "properties": 1647,
+    "update": 1205,
+    "replacement": 419,
     "allowListed": 23,
     "gap": 0,
     "outsideSchema": 13
@@ -4462,6 +4462,48 @@
         },
         {
           "property": "Targets",
+          "status": "update"
+        }
+      ],
+      "outsideSchema": [],
+      "unresolved": []
+    },
+    {
+      "resourceType": "AWS::FraudDetector::Detector",
+      "file": "src/provisioning/providers/frauddetector-detector-provider.ts",
+      "className": "FraudDetectorDetectorProvider",
+      "properties": [
+        {
+          "property": "AssociatedModels",
+          "status": "update"
+        },
+        {
+          "property": "Description",
+          "status": "update"
+        },
+        {
+          "property": "DetectorId",
+          "status": "replacement",
+          "via": "create-only"
+        },
+        {
+          "property": "DetectorVersionStatus",
+          "status": "update"
+        },
+        {
+          "property": "EventType",
+          "status": "update"
+        },
+        {
+          "property": "RuleExecutionMode",
+          "status": "update"
+        },
+        {
+          "property": "Rules",
+          "status": "update"
+        },
+        {
+          "property": "Tags",
           "status": "update"
         }
       ],

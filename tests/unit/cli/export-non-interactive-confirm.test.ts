@@ -206,6 +206,67 @@ describe('cdkd export prompts REFUSE a non-interactive stdin (issue #2275)', () 
       expect(mockDeleteState).not.toHaveBeenCalled();
     });
 
+    it('refuses a journal keeping an access key its state never recorded, even with --yes (#8841)', async () => {
+      mockLoadRollbackJournal.mockResolvedValue({
+        journalVersion: 1,
+        stackName: STACK,
+        region: REGION,
+        segments: [
+          {
+            timestamp: 1,
+            reason: 'auto-rollback-started',
+            initialDeploy: false,
+            operations: [
+              {
+                logicalId: 'Key',
+                changeType: 'UPDATE',
+                resourceType: 'AWS::IAM::AccessKey',
+                physicalId: 'AKIANEWEXAMPLE',
+                readersPresent: true,
+                readerStarted: true,
+                startedReaders: ['Fn'],
+                rotationHoldDecided: true,
+                previousState: { physicalId: 'AKIAOLDEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+              },
+            ],
+          },
+        ],
+      });
+
+      const message = await runExport([...baseArgs(), '--yes']);
+
+      expect(exitSpy).toHaveBeenCalled();
+      expect(message).toContain('Not running cdkd export');
+      expect(message).toContain('AKIANEWEXAMPLE (Key)');
+      expect(mockAcquireLock).not.toHaveBeenCalled();
+      expect(mockDeleteState).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['refuses cleanly while the state records an access key', true],
+      ['fails as before on a key-less stack', false],
+    ])('a journal it cannot read %s (#8841)', async (_l, keyed) => {
+      const record = stateRecord();
+      if (keyed) {
+        (record.state['resources'] as Record<string, unknown>)['Key'] = {
+          physicalId: 'AKIANEWEXAMPLE',
+          resourceType: 'AWS::IAM::AccessKey',
+          properties: {},
+        };
+      }
+      mockGetState.mockResolvedValue(record);
+      mockLoadRollbackJournal.mockRejectedValue(new Error('SlowDown'));
+
+      const message = await runExport([...baseArgs(), '--yes']);
+
+      expect(exitSpy).toHaveBeenCalled();
+      expect(message).toContain('SlowDown');
+      if (keyed) expect(message).toContain('could not read its rollback journal');
+      else expect(message).not.toContain('could not read its rollback journal');
+      expect(mockAcquireLock).not.toHaveBeenCalled();
+      expect(mockDeleteState).not.toHaveBeenCalled();
+    });
+
     it('still PROMPTS on a TTY, and a decline stops the export', async () => {
       withJournal();
       readlineQuestion.mockResolvedValue('n');

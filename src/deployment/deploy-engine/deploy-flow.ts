@@ -49,6 +49,8 @@ import { secretNamedRecordNeedles } from '../secret-name-needles.js';
 import { isKnownTokenFreeState } from '../../state/token-free-state.js';
 import { executeDeployment } from './execute.js';
 import { refuseUnreadableLoadedState } from './deploy-flow/load-checks.js';
+import { settleHeldCredentialCopies } from './credential-held-superseded.js';
+import { recordStackAccessKeys } from '../stack-access-keys.js';
 import { settleJournalAtStart } from './deploy-flow/journal-at-start.js';
 import { refuseInvalidAttributeNames } from './deploy-flow/attribute-names.js';
 import { resolveDeployParameters } from './deploy-flow/parameters.js';
@@ -125,6 +127,7 @@ export async function doDeployWithPrefetch(
   let firstDeployStateGate: Promise<void> | undefined;
   let exportsPrefetch: Promise<void> | undefined;
   let finalSaveCleanup: Promise<void> | undefined;
+  let heldKeyRead: Promise<unknown> | undefined;
   let firstDeploy = false;
   let failed = false;
   try {
@@ -231,6 +234,8 @@ export async function doDeployWithPrefetch(
       currentStateData,
       refactorMarker,
     });
+    heldKeyRead = settleHeldCredentialCopies(engine, stackName, currentState);
+    recordStackAccessKeys(currentState);
     const migrationPending = currentStateData?.migrationPending ?? false;
 
     engine.logger.debug(
@@ -660,7 +665,12 @@ export async function doDeployWithPrefetch(
     }
     // These must finish before the lock is released and the caller destroys the client, on every
     // path.
-    await Promise.all([engine.absentJournalVersionPurge, exportsPrefetch, finalSaveCleanup]);
+    await Promise.all([
+      engine.absentJournalVersionPurge,
+      exportsPrefetch,
+      finalSaveCleanup,
+      heldKeyRead,
+    ]);
 
     // A failed first deploy that can own nothing releases its registry marker, under the lock; a
     // failed read keeps it (fail closed).
