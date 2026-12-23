@@ -30,7 +30,12 @@ import {
   replaceResourceIdsFor,
 } from '../../replace-resource-targets.js';
 import { markNonRetryable } from '../../retryable-errors.js';
-import { legacyIpv6EgressGroups, legacyIpv6EgressWarning } from '../../sg-ipv6-egress-advisory.js';
+import {
+  legacyIpv6EgressGroups,
+  legacyIpv6EgressWarning,
+  legacySeparateEgressGroups,
+  legacySeparateEgressWarning,
+} from '../../sg-ipv6-egress-advisory.js';
 import {
   CC_TOP_LEVEL_REMOVAL_REFUSED,
   findCcTopLevelRemovalRefusals,
@@ -69,6 +74,8 @@ import {
   findChangedDeferredExports,
   inRunStackKey,
   type AffectedExport,
+  type LateExportWatch,
+  type UnmovedExport,
 } from '../../export-change-guard.js';
 import { scanActiveConsumers } from '../../../state/active-import-consumers.js';
 import { ExportInUseError } from '../../../utils/error-handler.js';
@@ -103,9 +110,12 @@ export async function refuseUnsafePlan(
     changes: Map<string, ResourceChange>;
     diffResolverContext: ResolverContext;
   }
-): Promise<{ deferredExports: AffectedExport[] }> {
+): Promise<{ deferredExports: AffectedExport[]; lateExports: LateExportWatch }> {
   for (const id of legacyIpv6EgressGroups(currentState)) {
     engine.logger.warn(legacyIpv6EgressWarning(id, stackName, currentState.resources[id]));
+  }
+  for (const id of legacySeparateEgressGroups(currentState)) {
+    engine.logger.warn(legacySeparateEgressWarning(id, stackName, currentState.resources[id]));
   }
   // Must run first: later checks, the summary and `--require-approval` must see replace targets as
   // replacements.
@@ -223,7 +233,7 @@ export async function refuseUnsafePlan(
 
   // Must precede any provider call and the `--dry-run` return: a replacement deletes the old
   // resource at once.
-  const deferredExports = await refuseInUseExportChanges(engine, {
+  const { deferred: deferredExports, late: lateExports } = await refuseInUseExportChanges(engine, {
     stackName,
     ssmNameHeals,
     legacyMaskedReads,
@@ -366,7 +376,7 @@ export async function refuseUnsafePlan(
       throw markNonRetryable(new CdkdError(refusals.join('\n'), 'STATEFUL_REPLACE_BLOCKED'));
     }
   }
-  return { deferredExports };
+  return { deferredExports, lateExports };
 }
 
 export function findStatefulTemplateReplacementRefusals(input: {
@@ -457,7 +467,7 @@ async function refuseInUseExportChanges(
     changes: Map<string, ResourceChange>;
     diffResolverContext: ResolverContext;
   }
-): Promise<AffectedExport[]> {
+): Promise<{ deferred: AffectedExport[]; late: LateExportWatch }> {
   const replaces = (logicalId: string): boolean => {
     const change = changes.get(logicalId);
     const record = currentState.resources[logicalId];
@@ -469,11 +479,14 @@ async function refuseInUseExportChanges(
         ((change.propertyChanges ?? []).some(
           (pc) => pc.requiresReplacement && pc.inPlacePropagated !== true
         ) ||
-          record.resourceType !== change.resourceType)) ||
+          record.resourceType !== change.resourceType ||
+          change.providerReplacement !== undefined)) ||
       recreateTargetIdsFor(engine.options.recreateTargets, stackName)?.has(logicalId) === true
     );
   };
+  const unmoved: UnmovedExport[] = [];
   const found = await findAffectedExports({
+    unmoved,
     template: effectiveTemplate,
     conditions,
     changes,
@@ -502,7 +515,14 @@ async function refuseInUseExportChanges(
     if (error instanceof ExportInUseError && hint !== undefined) engine.logger.warn(hint);
     throw error;
   }
-  return deferred;
+  return {
+    deferred,
+    late: {
+      unmoved,
+      planned: new Set([...changes.keys()].filter(replaces)),
+      replacedLate: false,
+    },
+  };
 }
 
 /**
@@ -545,7 +565,7 @@ export async function refuseDeferredExportChanges(
   await refuseInUseExports(engine, stackName, changed, { afterProvisioning: true });
 }
 
-async function refuseInUseExports(
+export async function refuseInUseExports(
   engine: DeployEngine,
   stackName: string,
   affected: readonly AffectedExport[],

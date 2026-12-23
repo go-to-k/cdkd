@@ -167,6 +167,20 @@ export function withKeptRemovals(
 
 const ACCESS_LOG_MEMBERS = ['DestinationArn', 'Format'] as const;
 
+export function accessLogFormatClears(
+  mode: KeepMode,
+  accessLog: Readonly<Record<string, unknown>>,
+  prevAccessLog: unknown
+): boolean {
+  return (
+    mode.kind === 'readback' &&
+    typeof accessLog['DestinationArn'] === 'string' &&
+    accessLog['Format'] === undefined &&
+    isPlainObjectBlock(prevAccessLog) &&
+    prevAccessLog['Format'] !== undefined
+  );
+}
+
 /**
  * CloudFormation keeps a dropped access-log member while the block stays, and API Gateway accepts
  * no empty value, so never send a reset.
@@ -184,6 +198,7 @@ export function withKeptAccessLogMembers(
     mode.kind === 'replay' ? mode.restoredObservedProperties?.['AccessLogSetting'] : undefined;
   for (const member of ACCESS_LOG_MEMBERS) {
     if (held[member] !== undefined || prevAccessLog[member] === undefined) continue;
+    if (member === 'Format' && accessLogFormatClears(mode, accessLog, prevAccessLog)) continue;
     held[member] = prevAccessLog[member];
     if (mode.kind === 'template') continue;
     const observed = isPlainObjectBlock(snapshotLog) ? snapshotLog[member] : undefined;

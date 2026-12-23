@@ -17,6 +17,7 @@ import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import {
   legacyIpv6EgressGroups,
   legacyIpv6EgressWarning,
+  legacySeparateEgressWarning,
 } from '../../../src/deployment/sg-ipv6-egress-advisory.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -87,6 +88,15 @@ const CASES: Array<{ name: string; rec: ResourceState; named: boolean }> = [
   { name: 'declared ::/0 rule', rec: record([NO_TRAFFIC, DUAL_V6], [NO_TRAFFIC, DUAL_V6]), named: false },
   { name: 'no baseline', rec: record([NO_TRAFFIC]), named: false },
   { name: 'IPv4-only baseline', rec: record([NO_TRAFFIC], [NO_TRAFFIC, V4_DEFAULT]), named: false },
+  { name: 'all-traffic IPv4 declared, where AWS adds ::/0 itself', rec: record([V4_DEFAULT], [V4_DEFAULT, V6_DEFAULT]), named: false },
+  {
+    name: 'all-traffic IPv4 beside a narrower IPv6 rule',
+    rec: record(
+      [V4_DEFAULT, { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIpv6: '::/0' }],
+      [V4_DEFAULT, V6_DEFAULT]
+    ),
+    named: true,
+  },
   { name: 'no egress declared', rec: record(undefined, [V4_DEFAULT, V6_DEFAULT]), named: false },
   {
     name: 'a described ::/0 rule (accepted out of band, not the default)',
@@ -181,6 +191,29 @@ describe('a Cloud Control group (go-to-k/cdkd#8533)', () => {
     expect(warned).toEqual([legacyIpv6EgressWarning('Sg', STACK, rec)]);
     expect(warned[0]).toContain('revoke-security-group-egress');
   });
+});
+
+it('a deploy warns about a default its separate egress rules replace (go-to-k/cdkd#8915)', async () => {
+  const { getLogger } = await import('../../../src/utils/logger.js');
+  const warn = getLogger().warn as ReturnType<typeof vi.fn>;
+  const Sg = record(undefined, [V4_DEFAULT]);
+  const rule = { GroupId: 'sg-1', IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' };
+  const Https = {
+    ...record(),
+    resourceType: 'AWS::EC2::SecurityGroupEgress',
+    physicalId: 'sgr-1',
+    properties: rule,
+  } as ResourceState;
+  const { engine } = makeEngine({ Sg, Https });
+  await engine.deploy(STACK, {
+    Resources: {
+      Sg: { Type: SG, Properties: Sg.properties },
+      Https: { Type: 'AWS::EC2::SecurityGroupEgress', Properties: rule },
+    },
+  });
+  expect(warn.mock.calls.map((c) => String(c[0]))).toContain(
+    legacySeparateEgressWarning('Sg', STACK, Sg)
+  );
 });
 
 describe('a deploy warns, and writes nothing (go-to-k/cdkd#8533)', () => {

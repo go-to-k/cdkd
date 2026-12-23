@@ -1,7 +1,7 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-14b (dated in scripts/cfn-verdicts.ts) */
 import { KEPT_8874, RESET_8874, keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
-import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
+import { KEPT_14, RESET_14, RESET_8876, refused14 } from './cc-top-level-removals-batch-14.js';
 
 export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
@@ -96,6 +96,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
     'AWS::MSK::Cluster',
     {
       ConfigurationInfo: KEPT_14,
+      EncryptionInfo: RESET_8876,
       EnhancedMonitoring: RESET_14,
       LoggingInfo: RESET_14,
       OpenMonitoring: RESET_14,
@@ -320,6 +321,19 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
     { DataExport: RESET_14, Exclude: RESET_14, Include: RESET_14, Tags: RESET_14 },
   ],
   ['AWS::SCN::DataIntegrationFlow', { Tags: RESET_14 }],
+  [
+    'AWS::SCN::Dataset',
+    {
+      Description: {
+        ...refused14(
+          'CloudFormation sends no description, and Supply Chain rejects an update without one',
+          'keep Description in the template, with another text'
+        ),
+        evidence: '#8934',
+      },
+      Tags: { ...RESET_14, evidence: '#8934' },
+    },
+  ],
   ['AWS::SCN::Instance', { InstanceDescription: KEPT_14, InstanceName: KEPT_14 }],
   [
     'AWS::SCN::Namespace',

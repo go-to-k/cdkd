@@ -1,3 +1,4 @@
+import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import { describeAwsFailure, safeStringify } from '../../../utils/aws-failure-text.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
@@ -394,6 +395,7 @@ export async function deleteStackResource(
                         recordedNoEchoLeaves: resource.noEchoLeaves,
                         recordedTypedPayloadLeaves: resource.typedPayloadLeaves,
                         recordedCustomResourceStackId: resource.customResourceStackId,
+                        ...owedDeleteContext(resource),
                         ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
                         ...(ctx.noEchoReresolver !== undefined && {
                           noEchoReresolver: ctx.noEchoReresolver,

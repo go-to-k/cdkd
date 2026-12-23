@@ -839,6 +839,17 @@ sending another SDK command fails CI until its row is re-read (issue
 | Cloud Control | SNS Subscription | a subscription ARN a surviving record of either route carries ([#7394](https://github.com/go-to-k/cdkd/issues/7394)) |
 | Cloud Control, parent slot | VPC DHCP options association, WAFv2 web ACL association | a parent slot holding another value (a replacement wrote it under a new identifier); a rollback re-creates an old record whose slot moved on rather than re-adopting it. The table's [parent-slot sections](_generated/held-key-creates.md) classify every Cloud Control type with a composite identifier, a create handler that sends no create action of its own service, or one that also puts, sets, associates or otherwise writes something that may exist ([#8076](https://github.com/go-to-k/cdkd/issues/8076), [#8105](https://github.com/go-to-k/cdkd/issues/8105), [#8241](https://github.com/go-to-k/cdkd/issues/8241)) |
 
+A separate child resource and a property of its parent can also describe one
+object (`AWS::SNS::Subscription` and the topic's `Subscription`). The child's
+delete runs after the parent's update, so it leaves an object a surviving
+parent declares; the parent's update leaves an object a surviving child record
+holds, which a rolled-back move needs. Such a delete answers `handedOver`, and a
+rollback then re-adopts the old child, before it reverts the parent, instead of
+re-creating it. `src/provisioning/inline-parent-holders.ts`
+has one rule per child type, and `inline-parent-pairs-8920.test.ts` requires a
+verdict for every pair in `SIBLING_WRITE_PAIRS` whose child writes the parent
+(issue [#8920](https://github.com/go-to-k/cdkd/issues/8920)).
+
 `S3BucketProvider.assertExistingBucketRegion` is the create-side twin of
 `assertRegionMatch`. It reads the bucket's region from the
 `x-amz-bucket-region` header on the 409 itself — no extra call, no extra IAM —
@@ -1710,7 +1721,9 @@ refuses only while a sibling is unchanged, where a change to it gives the
 handler something to send (an OpenSearch Serverless policy's `Description`
 beside an unchanged `Policy`). `onlyWhileMemberDeclared`
 refuses only while a sibling object declares a member (Lambda `Runtime`
-beside `Code.ZipFile`, #8673); any other row whose outcome depends on a
+beside `Code.ZipFile`, #8673), and `onlyWhileRecordedMember` only while the
+recorded value holds a member value (an on-demand Kinesis stream's
+`StreamModeDetails`, #8876); any other row whose outcome depends on a
 sibling's VALUE (a policy type, a destination kind) is not recorded and
 stays in the baseline.
 A `refuse-cc-cannot` row is refused the same way where CloudFormation applies
@@ -1722,7 +1735,8 @@ does. Cloud Control may reject the removal (SSM Association `Name` or an
 EKS nodegroup block sent as an empty call, #8169; S3 `ObjectLockEnabled`,
 VPC endpoint `DnsOptions`, an AppSync merged API's
 `MergedApiExecutionRoleArn`, an RDS cluster's or DB instance's
-`MasterUserSecret`, #8040) or clear the value. An RDS cluster's `StorageType`
+`MasterUserSecret`, #8040), clear the value, or publish a new version (SSM
+Document `VersionName`, #8876). An RDS cluster's `StorageType`
 is kept only while `Iops` and `AllocatedStorage` are undeclared, and an EC2
 capacity reservation's `EndDate` only while `EndDateType` is undeclared. A Cognito user pool's
 `WebAuthnRelyingPartyID` is kept only while the template omits

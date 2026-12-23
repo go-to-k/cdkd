@@ -1,3 +1,4 @@
+import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import {
   refuseCreateAfterReadsBeforeDelete,
   refuseCreateBeforeDelete,
@@ -31,6 +32,7 @@ import {
 import { convertDeleteBag } from '../../scalar-coerce.js';
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
+import { recreatedAsContext } from '../../../provisioning/inline-parent-holders.js';
 import { verifyRestoreSourceIdentity } from '../../restore-source-identity.js';
 import type { ReplacementArmInput } from './arm-input.js';
 
@@ -148,11 +150,13 @@ export async function recreateDestroyThenCreate(
             }),
             ...replacementDeleteContext(engine.replacementDeps(), updateReplacePolicy),
             stackHoldersStillAttached: true,
+            ...recreatedAsContext(oldResourceType, replaceProps),
             recordedAttributes: currentResource.attributes,
             recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
             recordedNoEchoLeaves: currentResource.noEchoLeaves,
             recordedTypedPayloadLeaves: currentResource.typedPayloadLeaves,
             recordedCustomResourceStackId: currentResource.customResourceStackId,
+            ...owedDeleteContext(currentResource),
             ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
             maskSecrets: createUnionSecretMasker([
               updateSecrets,
@@ -228,17 +232,18 @@ export async function recreateDestroyThenCreate(
         )
       );
     }
-    engine.logger.info(safeMsg`  ${green('✓')} Old resource deleted`);
-    engine.replacementRun.oldDeletedBeforeCreate.add(logicalId);
-    await oldDeleteProvider.waitForNameReleased?.(
-      logicalId,
-      currentResource.physicalId,
-      oldResourceType,
-      {
-        isInterrupted: () => engine.userInterrupted,
-        maskSecrets: createSecretMasker(updateSecrets),
-      }
-    );
+    if (engine.replacementRun.noteOldDeleted(logicalId, recreateDeleteResult)) {
+      engine.logger.info(safeMsg`  ${green('✓')} Old resource deleted`);
+      await oldDeleteProvider.waitForNameReleased?.(
+        logicalId,
+        currentResource.physicalId,
+        oldResourceType,
+        {
+          isInterrupted: () => engine.userInterrupted,
+          maskSecrets: createSecretMasker(updateSecrets),
+        }
+      );
+    }
   }
 
   engine.logger.info(safeMsg`  Creating new ${logicalId}...`);

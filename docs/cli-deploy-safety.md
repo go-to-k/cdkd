@@ -293,6 +293,9 @@ keys Cloud Control never reads back), the refusal names them instead of saying
 CloudFormation replaces the resource, since the handler may have refused one of
 them; it offers `--replace-resource` only for the case where CloudFormation does.
 
+It also does not say so for a property that holds create-only members when the
+template changes none of them: CloudFormation may apply such a change in place.
+
 `--replace-resource <LogicalId>` (repeatable, one logical id per flag) plans
 that resource's update as a replacement, exactly as a template change to a
 create-only property is planned:

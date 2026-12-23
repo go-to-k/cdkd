@@ -304,7 +304,7 @@ export class ExportInUseError extends CdkdError {
         unreadableBlock +
         respelledBlock +
         (opts.afterProvisioning === true
-          ? `The new value was known only after the custom resources it reads were updated,\n` +
+          ? `The change was known only while this deploy was updating its resources,\n` +
             `so this deploy fails and is rolled back (with --no-rollback, run ${
               pasteableCommand('cdkd rollback', [
                 {

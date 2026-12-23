@@ -5,7 +5,7 @@
   When the tags are the only change, cdkd sends the difference through the service's own tagging API in the stack's region and reads the
   result back; tags added outside the template stay. It re-sends no other property, so the credential provider's write-only secret is
   neither sent nor rotated. A rollback restores the tags the same way. Where Cloud Control refuses an update that changes
-  another property too, no tag changes (an environment: see #8908), and the error now says that tags can be changed on their own. For `AWS::SageMaker::App` the error says to remove the app
+  another property too, no tag changes (four of the types can take one: see #8908 and #8934), and the error now says that tags can be changed on their own. For `AWS::SageMaker::App` the error says to remove the app
   and add it back. Four AWS SDK clients are new dependencies, loaded only when such a tag changes.
   Two re-send confirmations no longer wait about three minutes and warn when AWS already holds the change: ELB Proxy and ELBv2 attribute
   lists, which AWS reads back whole with their defaults, and tag lists such as an Auto Scaling group's, whose `aws:` tags have more than two members.

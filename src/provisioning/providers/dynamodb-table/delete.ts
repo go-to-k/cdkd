@@ -8,7 +8,6 @@ import {
 import { halfTimeoutWaitCapMs, sdkWaitPolls } from '../../resource-timeout-registry.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { deniedIdentityReadRefusal } from '../../identity-read-denied.js';
 import { markNotGone } from '../../not-gone.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import {
@@ -42,11 +41,8 @@ import {
   isTransientServerError,
   markNonRetryable,
 } from '../../../deployment/retryable-errors.js';
-import {
-  assertRecordedIdentity,
-  recordedIdentityId,
-  RecordedIdentityError,
-} from '../../recorded-identity.js';
+import { RecordedIdentityError } from '../../recorded-identity.js';
+import { readRecordedTable } from '../dynamodb-recorded-table.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import {
   TABLE_ACTIVE_WAIT_ATTEMPTS,
@@ -388,44 +384,18 @@ export async function deleteTableResource(
   }
 }
 
-/** With a recorded TableId, a failed identity read must never fall through to a by-name delete. */
-export async function readRecordedTableIdentity(
+export function readRecordedTableIdentity(
   this: DynamoDBTableProvider,
   logicalId: string,
   physicalId: string,
   resourceType: string,
   context: DeleteContext | undefined
 ): Promise<DescribeTableCommandOutput | undefined> {
-  if (recordedIdentityId(resourceType, context) === undefined) return undefined;
-  const describe = async (): Promise<DescribeTableCommandOutput> => {
-    try {
-      return await this.dynamoDBClient.send(new DescribeTableCommand({ TableName: physicalId }));
-    } catch (error) {
-      throw (
-        deniedIdentityReadRefusal(error, {
-          label: 'DynamoDB table',
-          permission: 'dynamodb:DescribeTable',
-          resourceType,
-          logicalId,
-          physicalId,
-          context,
-        }) ?? error
-      );
-    }
-  };
-  let latest = await describe();
-  await assertRecordedIdentity({
+  return readRecordedTable(this.dynamoDBClient, {
     label: 'DynamoDB table',
-    replacedBy: 'a restore from a backup or to a point in time under the same table name',
-    resourceType,
     logicalId,
     physicalId,
-    liveId: latest.Table?.TableId,
-    reread: async () => {
-      latest = await describe();
-      return latest.Table?.TableId;
-    },
+    resourceType,
     context,
   });
-  return latest;
 }

@@ -21,6 +21,12 @@ export interface UpdateContext extends SecretMaskingContext {
   maskStackSecretNames?: ((text: string) => string) | undefined;
   desiredFromAwsReadback?: boolean;
 
+  /**
+   * An `update()` that replaces the resource itself must await this before it creates or deletes
+   * anything. It throws when another stack still imports an export that reads the resource.
+   */
+  beforeReplace?: (() => Promise<void>) | undefined;
+
   declaredEmptyProperties?: ReadonlySet<string> | undefined;
 
   declaredTrueProperties?: ReadonlySet<string> | undefined;
@@ -90,10 +96,13 @@ export interface UpdateContext extends SecretMaskingContext {
 
   unsettledItems?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
 
-  unsettledProperties?: ReadonlySet<string> | undefined;
+  /**
+   * The previous side is what a failed update meant to send, not what AWS took. `marks-lost`: that
+   * update may have changed AWS, and a force quit saved no record of what.
+   */
+  previousIsAttempted?: true | 'marks-lost' | undefined;
 
-  /** Unsettled only through an earlier failed update: the template still asks for the recorded value. */
-  unmovedUnsettledProperties?: ReadonlySet<string> | undefined;
+  unsettledProperties?: ReadonlySet<string> | undefined;
 
   unsettledRecordedValues?: Readonly<Record<string, unknown>> | undefined;
 

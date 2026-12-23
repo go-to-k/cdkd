@@ -982,9 +982,21 @@ automatic rollback re-sends each custom resource's previous properties and
 `--no-rollback` journals the update. This is CloudFormation's order, measured:
 update the custom resource, compare the export, roll back on a change.
 
-Not seen: a replacement decided only while provisioning (an update AWS
-refuses, replaced instead), and a change inside a dynamic reference's text,
-which the check never resolves.
+A replacement the plan did not judge is checked when the deploy decides it
+([#8949](https://github.com/go-to-k/cdkd/issues/8949)): a value settled during
+the deploy, an update AWS refuses and `--replace` replaces instead, or a
+provider that replaces inside `update()` (it awaits `UpdateContext.beforeReplace`
+first). `clearExportsForReplacement` (`deploy-engine/late-export-check.ts`)
+refuses before the resource is touched if an imported export reads it, or reads
+a child AWS deletes with it. The other exports the plan left alone are then
+compared after the create / update phase, as a deferred one is, unless the
+published value is masked or holds a dynamic reference. Without such a
+replacement neither step resolves or reads anything. CloudFormation creates
+the new resource first and then refuses; both roll back to the old one.
+
+Not seen: a change inside a dynamic reference's text, which the check never
+resolves, and an export name that is itself computed from a resource
+(CloudFormation rejects one).
 
 ## Source map
 

@@ -68,9 +68,15 @@ import {
 import type { ReplayOpScope } from './replay-scope.js';
 import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from './replaced-survivor.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
-import { recordedUnsettledValues, unsettledContextOf } from '../../state/unsettled-properties.js';
+import {
+  itemsNotReported,
+  owedMarks,
+  recordedUnsettledValues,
+  unsettledContextOf,
+  owedDeleteContext,
+} from '../../state/unsettled-properties.js';
 import { withForwardRemovals } from './forward-removals.js';
-import { namesToConfirm, unmovedInReplay } from '../confirmed-lists.js';
+import { namesToConfirm } from '../confirmed-lists.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 
 /**
@@ -309,6 +315,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
             recordedNoEchoLeaves: current.noEchoLeaves,
             recordedTypedPayloadLeaves: current.typedPayloadLeaves,
             recordedCustomResourceStackId: current.customResourceStackId,
+            ...owedDeleteContext(current),
             maskSecrets: mask,
           }
         )
@@ -530,6 +537,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     revertVia === 'cc-api' && current.provisionedBy !== 'cc-api'
       ? await ccIdentifierFromSdkRecord(current)
       : current.physicalId;
+  const owed = owedMarks();
   const revertResult = await inOriginalPrefix(() =>
     updateWithRollbackRetry(
       provider,
@@ -548,6 +556,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           maskStackSecretNames: replayStackMask(s),
           expectedRegion: ctx.region,
           replayingState: true,
+          markAttempted: owed.markAttempted,
           restoredObservedProperties: restored.observedProperties,
           ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
           recordedAttributes: current.attributes,
@@ -556,7 +565,6 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           // What either record names unsettled is converged against AWS, since the record built
           // below clears it.
           ...converge,
-          ...unmovedInReplay(converge.unsettledProperties, currentProps, desiredProps),
           unsettledRecordedValues: recordedUnsettledValues(current.properties, converge.unsettledProperties, current.awsReadRecordedKeys), // prettier-ignore
           unsettledForwardValues: op.forwardUnsettledValues,
           typedPayloadLeaves: restored.typedPayloadLeaves,
@@ -572,7 +580,10 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       mask,
       ctx.logOnlyNeedlesFor?.(op.logicalId)
     )
-  );
+  ).catch((error: unknown) => {
+    stateResources[op.logicalId] = owed.keptOn(stateResources[op.logicalId]!);
+    throw error;
+  });
   // `NoEcho` returned attributes must become needles BEFORE the redaction below, or they persist
   // in the clear.
   if (revertResult) recordNoEchoAttributeValues(revertResult, secrets, desiredProps);
@@ -622,7 +633,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       names: namesToConfirm(converge.unsettledProperties, revertResult),
       desired: desiredProps ?? {},
       ...(converge.unsettledItems !== undefined && {
-        attemptedItems: converge.unsettledItems,
+        attemptedItems: itemsNotReported(converge.unsettledItems, revertResult),
       }),
       restoredObserved: restored.observedProperties,
       forwardProperties: current.properties,

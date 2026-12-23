@@ -87,7 +87,6 @@ describe('ECS cluster <- ClusterCapacityProviderAssociations (whole key)', () =>
   it.each([
     ['no association', {}],
     ['an association naming another cluster', { Assoc: association('other') }],
-    ['a redacted association target', { Assoc: association('{{resolve:ssm:/c}}') }],
   ])('keeps comparing the lists with %s', (_l, siblings) => {
     const baseline = clusterBag(['FARGATE']);
     const aws = clusterBag(['FARGATE', 'FARGATE_SPOT']);
@@ -101,6 +100,19 @@ describe('ECS cluster <- ClusterCapacityProviderAssociations (whole key)', () =>
     );
     expect(out.baseline).toBe(baseline);
     expect(out.aws).toBe(aws);
+  });
+
+  it('leaves both lists out when a redacted association target may be this cluster', () => {
+    const out = stripSiblingOwnedParentMembers(
+      'AWS::ECS::Cluster',
+      CLUSTER,
+      clusterBag(['FARGATE']),
+      clusterBag(['FARGATE', 'FARGATE_SPOT']),
+      { ClusterName: CLUSTER },
+      ctx({ Assoc: association('{{resolve:ssm:/c}}') })
+    );
+    expect(out.baseline).toEqual({ ClusterName: CLUSTER, ClusterSettings: [] });
+    expect(out.aws).toEqual({ ClusterName: CLUSTER, ClusterSettings: [] });
   });
 
   it('keeps comparing a list the cluster template declares itself', () => {
@@ -150,7 +162,6 @@ describe('SNS topic <- AWS::SNS::Subscription (members by Protocol + Endpoint)',
   it.each([
     ['a subscription on another topic', { Sub: subscription(SIB, `${TOPIC}-other`) }],
     ['a subscription with another endpoint', { Sub: subscription({ ...SIB, Endpoint: 'x' }) }],
-    ['a redacted endpoint', { Sub: subscription({ ...SIB, Endpoint: '***' }) }],
     ['no sibling at all', {}],
   ])('keeps the subscription compared with %s', (_l, siblings) => {
     const aws = { Subscription: [INLINE, SIB] };
@@ -163,6 +174,18 @@ describe('SNS topic <- AWS::SNS::Subscription (members by Protocol + Endpoint)',
       ctx(siblings as Siblings)
     );
     expect(out.aws).toBe(aws);
+  });
+
+  it('leaves out a subscription that may be the one with a redacted endpoint', () => {
+    const out = stripSiblingOwnedParentMembers(
+      'AWS::SNS::Topic',
+      TOPIC,
+      { Subscription: [INLINE] },
+      { Subscription: [INLINE, SIB] },
+      { Subscription: [INLINE] },
+      ctx({ Sub: subscription({ ...SIB, Endpoint: '***' }) })
+    );
+    expect(out.aws).toEqual({ Subscription: [INLINE] });
   });
 
   it('keeps a subscription the topic template ALSO declares inline', () => {
@@ -876,6 +899,12 @@ describe('review round 4 (go-to-k/cdkd#6614)', () => {
     it.each([
       ['a mask', '***'],
       ['a dynamic reference', { Statement: [{ Resource: '{{resolve:ssm:/arn}}' }] }],
+    ])('a sibling whose recorded document is %s owns the policy of its name', (_l, doc) => {
+      const aws = { Policies: [policy('X'), policy('Y')] };
+      expect(stripSiblingOwnedParentMembers('AWS::IAM::Role', ROLE, aws, aws, {}, ctx({ Pol: polSibling(doc) })).aws).toEqual({ Policies: [policy('Y')] });
+    });
+
+    it.each([
       ['unparsable JSON', '{not json'],
     ])('a sibling whose recorded document is %s owns nothing', (_l, doc) => {
       const aws = { Policies: [policy('X')] };

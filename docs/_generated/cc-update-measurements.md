@@ -13,8 +13,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 ## Summary
 
 - Types: **352**
-- clean: **260**
-- refuses: **39**
+- clean: **259**
+- refuses: **40**
 - no-mutable-property: **43**
 - not-measured: **0**
 - excluded: **10**
@@ -691,7 +691,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::SNS::Subscription | clean | RawMessageDelivery (SetSubscriptionAttributes) |  | #8310 | 2026-12-15 |  |
 | AWS::SNS::Topic | clean | DisplayName (SetTopicAttributes) |  | #8310 | 2026-12-15 |  |
 | AWS::SQS::Queue | clean | VisibilityTimeout (SetQueueAttributes) |  | #8310 | 2026-12-15 |  |
-| AWS::SSM::Document | clean | Content (drift --revert) (UpdateDocument, UpdateMethod NewVersion) |  | #7212 | 2026-11-28 |  |
+| AWS::SSM::Document | refuses | Content after VersionName left the template (UpdateDocument) | `cc-read-back-default-paths` | #8876 | 2026-12-22 | AWS keeps the old VersionName, and a new version cannot reuse it ("Document version name vn1 has already been used for another version of this document"); with remove /VersionName the update publishes an unnamed version, as CloudFormation does. A Content change on a document without a name is clean, also through drift --revert (go-to-k/cdkd#7212) |
 | AWS::SSM::MaintenanceWindow | clean | Duration (UpdateMaintenanceWindow) |  | #6676 | 2026-11-20 |  |
 | AWS::SSM::MaintenanceWindowTarget | clean | Targets values (UpdateMaintenanceWindowTarget) |  | #6676 | 2026-11-20 |  |
 | AWS::SSM::MaintenanceWindowTask | clean | MaxConcurrency (UpdateMaintenanceWindowTask) |  | #6676 | 2026-11-20 |  |

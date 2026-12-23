@@ -201,6 +201,7 @@ export async function update(
   }
 
   if (needsReplacement) {
+    await context?.beforeReplace?.();
     log.debug(
       `RoleName changed, replacing role: ${v(physicalId)} (RoleName: from ${v(physicalId)} to ${v(newRoleName)})`
     );

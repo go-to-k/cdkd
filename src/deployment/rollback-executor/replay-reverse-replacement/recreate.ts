@@ -1,3 +1,4 @@
+import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import { getStackRecords } from '../../stack-records-scope.js';
 import {
   refuseCreateAfterReadsBeforeDelete,
@@ -50,6 +51,7 @@ import {
 import type { ReplayOpScope } from '../replay-scope.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
+import { recreatedAsContext } from '../../../provisioning/inline-parent-holders.js';
 import { deleteMarkedRecreate, embeddedFailureText, stampRedacted } from './failures.js';
 import type { ReverseReplacementScope } from './scope.js';
 import { awaitPendingLambdaFunctionsReferencedBy } from '../../../provisioning/lambda-pending-functions.js';
@@ -109,6 +111,7 @@ export async function recreateOldResource(
             ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
             deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
             stackHoldersStillAttached: true,
+            ...recreatedAsContext(op.resourceType, replayCreateProps()),
             recordedAttributes: newCopyDeleteAttributes(
               op.resourceType,
               current.attributes,
@@ -119,6 +122,7 @@ export async function recreateOldResource(
             recordedNoEchoLeaves: current.noEchoLeaves,
             recordedTypedPayloadLeaves: current.typedPayloadLeaves,
             recordedCustomResourceStackId: current.customResourceStackId,
+            ...owedDeleteContext(current),
             maskSecrets: mask,
           }
         )

@@ -6,6 +6,7 @@ import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
 import { markUnappliedSentKeys } from './observed-capture-unapplied.js';
+import { warnHeldRemovals } from './observed-capture-held-removals.js';
 import { installExpectedBaseline } from './observed-capture-expected.js';
 import {
   stampCcUnsetKeysAtCapture,
@@ -70,6 +71,11 @@ import {
   type NoEchoCoordinate,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
+import { resourcesWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
+import {
+  redactedSiblingsAmong,
+  withoutRedactedSiblingMembers,
+} from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 
 /**
  * `fingerprintNoEchoValues` and `provenanceCapture` are getters because deploy() reassigns both
@@ -143,17 +149,31 @@ export class ObservedCapture {
     const missed = { value: false };
     const read = (): Promise<Record<string, unknown> | undefined> =>
       readCurrentState(physicalId, logicalId, resourceType, resolvedProps, context).then(
-        (observed) =>
-          observed === RESOURCE_NOT_FOUND
-            ? ((missed.value = true), undefined)
-            : maskAt === undefined || observed === undefined || maskAt.coordinates.length === 0
-              ? observed
-              : maskReadbackAtCoordinates(
-                  observed,
-                  maskAt.properties,
-                  maskAt.coordinates,
-                  resourceType
-                ),
+        (readback) => {
+          if (readback === RESOURCE_NOT_FOUND) {
+            missed.value = true;
+            return undefined;
+          }
+          // Now, not only at the save, which cannot tell a rule moved to another port.
+          const observed =
+            readback &&
+            withoutRedactedSiblingMembers(
+              resourceType,
+              physicalId,
+              readback,
+              resolvedProps,
+              context?.siblings,
+              { previous: context?.previousBaseline ?? context?.driftBaseline, context }
+            );
+          return maskAt === undefined || observed === undefined || maskAt.coordinates.length === 0
+            ? observed
+            : maskReadbackAtCoordinates(
+                observed,
+                maskAt.properties,
+                maskAt.coordinates,
+                resourceType
+              );
+        },
         (err: unknown) => {
           missed.value = true;
           const mask = createUnionSecretMasker([
@@ -236,6 +256,11 @@ export class ObservedCapture {
           stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
           stampUndeclaredWrittenKeys(target, undeclaredWrittenKeysOf(read, target, prior));
           await markUnappliedSentKeys(this.deps.logger, route, logicalId, target, prior, observed);
+          const mask = createUnionSecretMasker([
+            this.deps.printingSecretsFor(logicalId),
+            this.deps.fingerprintNoEchoValues(),
+          ]);
+          await warnHeldRemovals(this.deps.logger, route, logicalId, target, prior, observed, mask);
         }
       }
     }
@@ -486,6 +511,18 @@ export function pruneMembersSiblingsStoppedWriting(
       ...record,
       observedProperties: carryRedactionMarks(observed, pruned),
     };
+    changed++;
+  }
+  // A capture can hold the member of a redacted sibling this deploy then deleted.
+  const healed = resourcesWithoutRedactedSiblingMembers(
+    next,
+    redactedSiblingsAmong(
+      Object.entries(previous).map(([id, record]) => [id, record && { ...record, past: true }])
+    )
+  );
+  for (const [logicalId, record] of Object.entries(healed)) {
+    if (record === next[logicalId]) continue;
+    next[logicalId] = record;
     changed++;
   }
   return changed;

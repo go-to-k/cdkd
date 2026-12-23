@@ -238,6 +238,7 @@
         "apigw-stage-throttling",
         "apigw-vpclink-integration-target",
         "cc-to-sdk-reroute-common-types-7",
+        "drift-nested-unset-members",
         "sdk-to-cc-identifier",
         "superseded-stage-equal-id"
       ],
@@ -283,6 +284,9 @@
         "cc-to-sdk-reroute-common-types-7": [
           "l1"
         ],
+        "drift-nested-unset-members": [
+          "l1"
+        ],
         "sdk-to-cc-identifier": [
           "l1",
           "literal"
@@ -309,6 +313,7 @@
         "cc-failed-update-revert",
         "cc-to-sdk-reroute-common-types-7",
         "cc-to-sdk-reroute-rest-api",
+        "drift-nested-unset-members",
         "local-start-api-user-pool-authorizer",
         "sdk-to-cc-identifier",
         "superseded-stage-equal-id"
@@ -357,6 +362,9 @@
           "literal"
         ],
         "cc-to-sdk-reroute-rest-api": [
+          "l1"
+        ],
+        "drift-nested-unset-members": [
           "l1"
         ],
         "local-start-api-user-pool-authorizer": [
@@ -418,6 +426,7 @@
         "cc-to-sdk-reroute-common-types-7",
         "cc-to-sdk-reroute-rest-api",
         "destroy-nested-cross-region",
+        "drift-nested-unset-members",
         "local-invoke-nested-stack-from-state",
         "local-start-api-user-pool-authorizer",
         "noecho-restapi-body-mac",
@@ -477,6 +486,9 @@
           "l1",
           "literal"
         ],
+        "drift-nested-unset-members": [
+          "l1"
+        ],
         "local-invoke-nested-stack-from-state": [
           "literal"
         ],
@@ -522,6 +534,7 @@
         "apigw-stage-throttling",
         "apigw-vpclink-integration-target",
         "cc-to-sdk-reroute-common-types-7",
+        "drift-nested-unset-members",
         "superseded-stage-equal-id"
       ],
       "signals": {
@@ -562,6 +575,10 @@
           "l1",
           "literal"
         ],
+        "drift-nested-unset-members": [
+          "l1",
+          "literal"
+        ],
         "superseded-stage-equal-id": [
           "l1",
           "literal"
@@ -577,6 +594,7 @@
         "cc-api-fallback",
         "cc-api-fallback-transitions",
         "cc-to-sdk-reroute-common-types-8",
+        "drift-nested-unset-members",
         "drift-revert",
         "drift-sdk-unset-keys",
         "export",
@@ -614,6 +632,10 @@
         ],
         "cc-to-sdk-reroute-common-types-8": [
           "l1"
+        ],
+        "drift-nested-unset-members": [
+          "l1",
+          "literal"
         ],
         "drift-revert": [
           "l1"
@@ -703,6 +725,7 @@
         "api-gateway-retained-references",
         "apigatewayv2-update-removal",
         "cc-to-sdk-reroute-common-types-8",
+        "drift-nested-unset-members",
         "export",
         "export-common-shapes",
         "local-aws-emulator",
@@ -723,6 +746,10 @@
           "l1"
         ],
         "cc-to-sdk-reroute-common-types-8": [
+          "l1",
+          "literal"
+        ],
+        "drift-nested-unset-members": [
           "l1",
           "literal"
         ],
@@ -767,6 +794,7 @@
         "api-gateway-retained-references",
         "apigatewayv2-update-removal",
         "cc-to-sdk-reroute-common-types-8",
+        "drift-nested-unset-members",
         "drift-sdk-unset-keys",
         "export",
         "export-common-shapes",
@@ -790,6 +818,9 @@
         "cc-to-sdk-reroute-common-types-8": [
           "l1",
           "literal"
+        ],
+        "drift-nested-unset-members": [
+          "l1"
         ],
         "drift-sdk-unset-keys": [
           "l1"
@@ -835,6 +866,7 @@
         "apigatewayv2-update-removal",
         "apigw-stage-api-replacement",
         "cc-to-sdk-reroute-common-types-8",
+        "drift-nested-unset-members",
         "drift-revert",
         "export",
         "export-common-shapes",
@@ -858,6 +890,10 @@
           "literal"
         ],
         "cc-to-sdk-reroute-common-types-8": [
+          "l1",
+          "literal"
+        ],
+        "drift-nested-unset-members": [
           "l1",
           "literal"
         ],
@@ -1095,6 +1131,7 @@
         "asg-update-policy",
         "cc-scheduled-action-rhp-revert",
         "cc-update-read-back-defaults",
+        "drift-nested-unset-members",
         "drift-revert-vpc",
         "getatt-asg-arn-rule-name",
         "launchtemplate-asg-inplace",
@@ -1118,6 +1155,10 @@
           "l2"
         ],
         "cc-update-read-back-defaults": [
+          "l1",
+          "literal"
+        ],
+        "drift-nested-unset-members": [
           "l1",
           "literal"
         ],
@@ -1496,6 +1537,7 @@
         "composite-stack",
         "deep-getatt-chains",
         "drift-cc-unset-keys",
+        "drift-nested-unset-members",
         "drift-sdk-unset-keys",
         "ecs-service-update-props",
         "full-stack-demo",
@@ -1523,6 +1565,9 @@
           "l1"
         ],
         "drift-cc-unset-keys": [
+          "l1"
+        ],
+        "drift-nested-unset-members": [
           "l1"
         ],
         "drift-sdk-unset-keys": [
@@ -2166,6 +2211,7 @@
         "ec2-eip-instance-association",
         "ec2-vpc",
         "export",
+        "inline-parent-move",
         "network-firewall-keep-nat-gateways",
         "vpc-nat-gateway"
       ],
@@ -2185,6 +2231,9 @@
           "l1"
         ],
         "export": [
+          "l1"
+        ],
+        "inline-parent-move": [
           "l1"
         ],
         "network-firewall-keep-nat-gateways": [
@@ -2210,6 +2259,7 @@
         "ec2-route-targets",
         "getatt-cache-kinesis-lambda-ec2",
         "import-migrate-vpc",
+        "inline-parent-move",
         "propagation-races-2",
         "remove-protection",
         "remove-protection-compensation",
@@ -2253,6 +2303,9 @@
         ],
         "import-migrate-vpc": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "propagation-races-2": [
           "l1"
@@ -2307,6 +2360,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-nested-unset-members",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -2347,6 +2401,7 @@
         "getatt-vpc-managed-policy",
         "import-migrate-vpc",
         "infra-security",
+        "inline-parent-move",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -2503,6 +2558,9 @@
         "drift-cross-stack-writers": [
           "l2"
         ],
+        "drift-nested-unset-members": [
+          "l2"
+        ],
         "drift-revert-arrays": [
           "l2"
         ],
@@ -2624,6 +2682,9 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "lambda-accelerator-config": [
           "l2"
@@ -2836,6 +2897,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-nested-unset-members",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -3024,6 +3086,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-nested-unset-members": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -3392,6 +3457,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-nested-unset-members",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -3576,6 +3642,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-nested-unset-members": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -3901,6 +3970,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-nested-unset-members",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -4090,6 +4160,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-nested-unset-members": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -4415,6 +4488,7 @@
         "ec2-instance",
         "ec2-instance-fanout",
         "ec2-sg-ipv6-default-egress",
+        "ec2-sg-separate-egress",
         "ec2-sg-source-group-name",
         "ec2-vpc",
         "ec2-vpc-endpoint",
@@ -4560,6 +4634,11 @@
           "l2"
         ],
         "ec2-sg-ipv6-default-egress": [
+          "l1",
+          "l2",
+          "literal"
+        ],
+        "ec2-sg-separate-egress": [
           "l1",
           "l2",
           "literal"
@@ -4777,6 +4856,7 @@
           "l1"
         ],
         "drift-sg-sibling-rules": [
+          "l1",
           "literal"
         ],
         "export": [
@@ -4851,6 +4931,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-nested-unset-members",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -4900,6 +4981,7 @@
         "import-attribute-readback-network",
         "import-migrate-vpc",
         "infra-security",
+        "inline-parent-move",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -5089,6 +5171,9 @@
         "drift-cross-stack-writers": [
           "l2"
         ],
+        "drift-nested-unset-members": [
+          "l2"
+        ],
         "drift-revert-arrays": [
           "l2"
         ],
@@ -5243,6 +5328,9 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "lambda-accelerator-config": [
           "l2"
@@ -5505,6 +5593,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-nested-unset-members",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -5686,6 +5775,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-nested-unset-members": [
           "l2"
         ],
         "drift-revert-arrays": [
@@ -6027,6 +6119,7 @@
         "docdb-restore",
         "drift-cross-stack-writers",
         "drift-firewall-rule-group",
+        "drift-nested-unset-members",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -6043,6 +6136,7 @@
         "ec2-instance-volume-attachment-drift",
         "ec2-route-targets",
         "ec2-sg-ipv6-default-egress",
+        "ec2-sg-separate-egress",
         "ec2-subnet-dns64",
         "ec2-transit-gateway-metering-policy",
         "ec2-vpc",
@@ -6082,6 +6176,7 @@
         "import-attribute-readback-network",
         "import-migrate-vpc",
         "infra-security",
+        "inline-parent-move",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -6293,6 +6388,9 @@
           "l1",
           "literal"
         ],
+        "drift-nested-unset-members": [
+          "l2"
+        ],
         "drift-revert-arrays": [
           "l2"
         ],
@@ -6345,6 +6443,9 @@
         "ec2-sg-ipv6-default-egress": [
           "l1",
           "literal"
+        ],
+        "ec2-sg-separate-egress": [
+          "l1"
         ],
         "ec2-subnet-dns64": [
           "l1"
@@ -6474,6 +6575,9 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "lambda-accelerator-config": [
           "l2"
@@ -6757,6 +6861,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-nested-unset-members",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -6797,6 +6902,7 @@
         "getatt-vpc-managed-policy",
         "import-migrate-vpc",
         "infra-security",
+        "inline-parent-move",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -6952,6 +7058,9 @@
         "drift-cross-stack-writers": [
           "l2"
         ],
+        "drift-nested-unset-members": [
+          "l2"
+        ],
         "drift-revert-arrays": [
           "l2"
         ],
@@ -7074,6 +7183,9 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "lambda-accelerator-config": [
           "l2"
@@ -7358,6 +7470,7 @@
       "integs": [
         "cc-to-sdk-reroute-ecs-service",
         "drift-ecs-capacity-association",
+        "drift-nested-unset-members",
         "drift-revert",
         "drift-revert-autoscaling",
         "drift-sdk-unset-keys",
@@ -7388,6 +7501,9 @@
         "drift-ecs-capacity-association": [
           "l1",
           "literal"
+        ],
+        "drift-nested-unset-members": [
+          "l2"
         ],
         "drift-revert": [
           "l1"
@@ -7468,6 +7584,7 @@
       "resourceType": "AWS::ECS::Service",
       "integs": [
         "cc-to-sdk-reroute-ecs-service",
+        "drift-nested-unset-members",
         "drift-revert-autoscaling",
         "ecs-bluegreen",
         "ecs-fargate",
@@ -7488,6 +7605,10 @@
       "signals": {
         "cc-to-sdk-reroute-ecs-service": [
           "l1",
+          "literal"
+        ],
+        "drift-nested-unset-members": [
+          "l2",
           "literal"
         ],
         "drift-revert-autoscaling": [
@@ -7554,6 +7675,7 @@
       "resourceType": "AWS::ECS::TaskDefinition",
       "integs": [
         "cc-to-sdk-reroute-ecs-service",
+        "drift-nested-unset-members",
         "drift-revert-autoscaling",
         "ecs-bluegreen",
         "ecs-fargate",
@@ -7585,6 +7707,9 @@
       "signals": {
         "cc-to-sdk-reroute-ecs-service": [
           "l1"
+        ],
+        "drift-nested-unset-members": [
+          "l2"
         ],
         "drift-revert-autoscaling": [
           "l2"
@@ -8997,6 +9122,7 @@
         "dlm-lifecycle-policy",
         "docdb-neptune",
         "drift-cross-stack-writers",
+        "drift-nested-unset-members",
         "drift-revert",
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
@@ -9306,6 +9432,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-nested-unset-members": [
           "l2"
         ],
         "drift-revert": [
@@ -10110,6 +10239,7 @@
       "resourceType": "AWS::Kinesis::Stream",
       "integs": [
         "cache-streaming",
+        "cc-removal-end-states",
         "cc-write-only-create-only",
         "create-only-resolved-move",
         "destroy-nested-cross-region",
@@ -10133,6 +10263,9 @@
       "signals": {
         "cache-streaming": [
           "l2"
+        ],
+        "cc-removal-end-states": [
+          "literal"
         ],
         "cc-write-only-create-only": [
           "l2"
@@ -10217,6 +10350,7 @@
         "cc-read-back-resends",
         "cloudwatch-metric-stream-default-name",
         "create-only-resolved-move",
+        "drift-nested-unset-members",
         "drift-revert-firehose",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
@@ -10233,6 +10367,10 @@
         ],
         "create-only-resolved-move": [
           "l1"
+        ],
+        "drift-nested-unset-members": [
+          "l1",
+          "literal"
         ],
         "drift-revert-firehose": [
           "l1"
@@ -11411,6 +11549,7 @@
         "cross-region-concurrent-stacks",
         "custom-resource-payload-types",
         "destroy-cr-provider-log-group",
+        "drift-nested-unset-members",
         "drift-revert",
         "drift-revert-firehose",
         "drift-rotation-schedule-revert",
@@ -11525,6 +11664,9 @@
         "destroy-cr-provider-log-group": [
           "l2",
           "literal"
+        ],
+        "drift-nested-unset-members": [
+          "l2"
         ],
         "drift-revert": [
           "l1"
@@ -12226,6 +12368,7 @@
         "destroy-failed-delete-keeps-dependencies",
         "diff-intrinsic-target-change",
         "drift-cc-unset-keys",
+        "drift-nested-unset-members",
         "drift-revert",
         "drift-revert-arrays",
         "drift-revert-cloudfront-dependents",
@@ -12393,6 +12536,9 @@
         ],
         "drift-cc-unset-keys": [
           "l1"
+        ],
+        "drift-nested-unset-members": [
+          "l2"
         ],
         "drift-revert": [
           "l2"
@@ -12786,6 +12932,7 @@
         "drift-sns-sibling-subscription",
         "export-common-shapes",
         "import-migrate-removed-resource",
+        "inline-parent-move",
         "noecho-named-producer",
         "recreate-sns-topic-subscriptions",
         "replace-resource-flag",
@@ -12818,6 +12965,10 @@
           "literal"
         ],
         "import-migrate-removed-resource": [
+          "literal"
+        ],
+        "inline-parent-move": [
+          "l1",
           "literal"
         ],
         "noecho-named-producer": [
@@ -12906,6 +13057,7 @@
         "import-attribute-readback",
         "import-migrate-removed-resource",
         "importvalue-chain",
+        "inline-parent-move",
         "intrinsics-torture",
         "intrinsics-torture-2",
         "launchtemplate-asg-inplace",
@@ -13075,6 +13227,9 @@
         ],
         "importvalue-chain": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "intrinsics-torture": [
           "l2"
@@ -13356,6 +13511,7 @@
         "diff-prefix-migration",
         "diff-superseded-old-copy",
         "drift-cross-stack-writers",
+        "drift-nested-unset-members",
         "drift-revert-arrays",
         "drift-revert-create-only",
         "drift-s3-fresh-bucket-baseline",
@@ -13364,6 +13520,7 @@
         "drift-verbatim-readback",
         "dynamodb-globaltable",
         "dynamodb-stream-filter",
+        "ec2-sg-separate-egress",
         "ecr-scanning",
         "ecs-cluster-capacity-settings",
         "ecs-service-circuit-breaker-rollback",
@@ -13392,6 +13549,7 @@
         "import-migrate-removed-resource",
         "import-pending-change",
         "import-retain-destroy",
+        "inline-parent-move",
         "intrinsics-torture",
         "iot-topic-rule-role",
         "kinesis-stream-mode-switch",
@@ -13614,6 +13772,9 @@
         "drift-cross-stack-writers": [
           "l2"
         ],
+        "drift-nested-unset-members": [
+          "l2"
+        ],
         "drift-revert-arrays": [
           "l2"
         ],
@@ -13638,6 +13799,9 @@
         ],
         "dynamodb-stream-filter": [
           "l2"
+        ],
+        "ec2-sg-separate-egress": [
+          "l1"
         ],
         "ecr-scanning": [
           "l1"
@@ -13734,6 +13898,9 @@
           "literal"
         ],
         "import-retain-destroy": [
+          "l1"
+        ],
+        "inline-parent-move": [
           "l1"
         ],
         "intrinsics-torture": [
@@ -14113,6 +14280,7 @@
       "integs": [
         "basic",
         "bench-ccapi",
+        "cc-removal-end-states",
         "migrate-from-cfn",
         "ssm-document-replace",
         "wide-independent"
@@ -14122,6 +14290,9 @@
           "l1"
         ],
         "bench-ccapi": [
+          "literal"
+        ],
+        "cc-removal-end-states": [
           "literal"
         ],
         "migrate-from-cfn": [
@@ -15345,8 +15516,10 @@
     "AWS::CloudFormation::CustomResource",
     "AWS::CloudFormation::HookTypeConfig",
     "AWS::CloudFormation::StackSet",
+    "AWS::CloudFront::CachePolicy",
     "AWS::CloudFront::Function",
     "AWS::CloudFront::KeyValueStore",
+    "AWS::CloudFront::ResponseHeadersPolicy",
     "AWS::CloudWatch::CompositeAlarm",
     "AWS::CloudWatch::Dashboard",
     "AWS::CloudWatch::MetricStream",
@@ -15364,8 +15537,13 @@
     "AWS::Cognito::UserPoolUser",
     "AWS::Cognito::UserPoolUserToGroupAttachment",
     "AWS::Connect::ContactFlow",
+    "AWS::Connect::HoursOfOperation",
     "AWS::Connect::InstanceStorageConfig",
     "AWS::Connect::IntegrationAssociation",
+    "AWS::Connect::Queue",
+    "AWS::Connect::RoutingProfile",
+    "AWS::Connect::SecurityProfile",
+    "AWS::Connect::User",
     "AWS::ConnectCampaignsV2::Campaign",
     "AWS::ConnectCampaignsV2::InstanceIntegration",
     "AWS::ConnectCampaignsV2::InstanceOnboarding",
@@ -15438,6 +15616,7 @@
     "AWS::Events::ApiDestination",
     "AWS::Events::Connection",
     "AWS::Events::EventBusPolicy",
+    "AWS::GlobalAccelerator::CrossAccountAttachment",
     "AWS::Glue::DataCatalogEncryptionSettings",
     "AWS::Glue::DataQualityRuleset",
     "AWS::Glue::Registry",
@@ -15523,7 +15702,9 @@
     "AWS::S3::StorageLens",
     "AWS::S3Files::FileSystem",
     "AWS::S3Vectors::Index",
+    "AWS::SCN::Dataset",
     "AWS::SCN::Instance",
+    "AWS::SCN::Namespace",
     "AWS::SES::ConfigurationSet",
     "AWS::SES::EmailIdentity",
     "AWS::SMSVOICE::OptOutList",
@@ -15536,6 +15717,7 @@
     "AWS::SSM::ParameterStrategy",
     "AWS::SSM::PatchBaseline",
     "AWS::SageMaker::Domain",
+    "AWS::SageMaker::FeatureGroup",
     "AWS::SageMaker::ModelPackage",
     "AWS::SageMaker::ModelPackageGroup",
     "AWS::Scheduler::ScheduleGroup",

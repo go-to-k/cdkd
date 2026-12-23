@@ -1036,6 +1036,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'derives needle spellings from a usable recorded name: a wider `masked` would derive fewer needles and mask LESS',
   },
+  'src/provisioning/providers/ec2/sg-rule-by-id.ts#redactedRuleDecidedById#redacted.some(isMaskLeaf)': {
+    count: 1,
+    why: 'asks WHICH marker the rule holds: a mask the record does not mark cannot be compared, a reference can; the record\'s own marks are read beside it',
+  },
   'src/deployment/secret-redaction/redact-path/baseline-mask.ts#isUncertifiedBaselineMaskPosition#isMaskLeaf(cursor)': {
     count: 1,
     why: 'classifies a baseline position by WHICH marker it holds (a reference, not the mask); `recordedSecrecyOf` merges the two',

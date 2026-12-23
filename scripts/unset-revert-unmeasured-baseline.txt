@@ -277,7 +277,7 @@ cc-api AWS::CE::AnomalySubscription Frequency MonitorArnList ResourceTags Subscr
 cc-api AWS::CE::CostCategory Name RuleVersion Rules
 cc-api AWS::CertificateManager::Account ExpiryEventsConfiguration
 cc-api AWS::CertificateManager::AcmeDomainValidation AcmeEndpointArn DomainName PrevalidationOptions Tags
-cc-api AWS::CertificateManager::AcmeEndpoint AuthorizationBehavior CertificateAuthority CertificateTags Contact Tags
+cc-api AWS::CertificateManager::AcmeEndpoint AuthorizationBehavior CertificateAuthority CertificateTags Contact
 cc-api AWS::CertificateManager::AcmeExternalAccountBinding AcmeEndpointArn RoleArn
 cc-api AWS::CertificateManager::Certificate CertificateAuthorityArn CertificateExport CertificateTransparencyLoggingPreference CertificateUsage DomainName DomainValidationOptions KeyAlgorithm RootHierarchyType SubjectAlternativeNames Tags
 cc-api AWS::Chatbot::CustomAction ActionName AliasName Definition
@@ -470,7 +470,7 @@ cc-api AWS::Connect::TaskTemplate ClientToken Constraints ContactFlowArn Default
 cc-api AWS::Connect::TestCase Content Description EntryPoint InitializationData InstanceArn Name Status
 cc-api AWS::Connect::TrafficDistributionGroup Description InstanceArn Name Tags
 cc-api AWS::Connect::UseCase InstanceId IntegrationAssociationId UseCaseType
-cc-api AWS::Connect::User AfterContactWorkConfigs AutoAcceptConfigs DirectoryUserId IdentityInfo InstanceArn PersistentConnectionConfigs PhoneConfig PhoneNumberConfigs RoutingProfileArn SecurityProfileArns Username VoiceEnhancementConfigs
+cc-api AWS::Connect::User AfterContactWorkConfigs AutoAcceptConfigs DirectoryUserId IdentityInfo InstanceArn PersistentConnectionConfigs PhoneNumberConfigs RoutingProfileArn SecurityProfileArns Username VoiceEnhancementConfigs
 cc-api AWS::Connect::UserHierarchyGroup InstanceArn Name ParentGroupArn
 cc-api AWS::Connect::UserHierarchyStructure InstanceArn
 cc-api AWS::Connect::View Actions Description InstanceArn Name Template
@@ -478,13 +478,13 @@ cc-api AWS::Connect::ViewVersion VersionDescription ViewArn ViewContentSha256
 cc-api AWS::Connect::Vocabulary Content InstanceId LanguageCode VocabularyName
 cc-api AWS::Connect::Workspace Description InstanceArn Media Name Theme Title Visibility
 cc-api AWS::ConnectCampaigns::Campaign ConnectInstanceArn DialerConfig Name OutboundCallConfig
-cc-api AWS::ConnectCampaignsV2::Campaign ChannelSubtypeConfig CommunicationTimeConfig ConnectCampaignFlowArn ConnectInstanceId EntryLimitsConfig Name Schedule Source Type
+cc-api AWS::ConnectCampaignsV2::Campaign ChannelSubtypeConfig ConnectCampaignFlowArn ConnectInstanceId EntryLimitsConfig Name Schedule Source Type
 cc-api AWS::ConnectCampaignsV2::InstanceIntegration ConnectInstanceId IntegrationArn IntegrationType ObjectTypeNames
 cc-api AWS::ConnectCampaignsV2::InstanceOnboarding ConnectInstanceId EncryptionConfig
 cc-api AWS::ControlTower::EnabledBaseline BaselineIdentifier BaselineVersion Parameters Tags TargetIdentifier
 cc-api AWS::ControlTower::EnabledControl ControlIdentifier Parameters Tags TargetIdentifier
 cc-api AWS::ControlTower::LandingZone Manifest RemediationTypes Tags Version
-cc-api AWS::CredentialBroker::CredentialProvider CredentialProviderPoolIdentifier Name Tags
+cc-api AWS::CredentialBroker::CredentialProvider CredentialProviderPoolIdentifier Name
 cc-api AWS::CredentialBroker::CredentialProviderPool EncryptionConfiguration IdentityCenterConfiguration Name
 cc-api AWS::CUR::ReportDefinition AdditionalSchemaElements BillingViewArn Compression Format RefreshClosedReports ReportName ReportVersioning S3Bucket S3Prefix S3Region TimeUnit
 cc-api AWS::CustomerProfiles::CalculatedAttributeDefinition AttributeDetails CalculatedAttributeName Conditions Description DisplayName DomainName Filter Statistic UseHistoricalData
@@ -883,7 +883,7 @@ cc-api AWS::GameLift::Script Name NodeJsVersion StorageLocation Version
 cc-api AWS::GameLiftStreams::Application ApplicationLogOutputUri ApplicationLogPaths ApplicationSourceUri Description ExecutablePath RuntimeEnvironment Tags
 cc-api AWS::GameLiftStreams::StreamGroup DefaultApplication Description LocationConfigurations StreamClass Tags
 cc-api AWS::GlobalAccelerator::Accelerator Enabled FlowLogsS3Bucket FlowLogsS3Prefix IpAddressType IpAddresses Name
-cc-api AWS::GlobalAccelerator::CrossAccountAttachment Name Principals Resources Tags
+cc-api AWS::GlobalAccelerator::CrossAccountAttachment Name Principals Resources
 cc-api AWS::GlobalAccelerator::EndpointGroup EndpointConfigurations EndpointGroupRegion HealthCheckPath HealthCheckPort HealthCheckProtocol ListenerArn ThresholdCount
 cc-api AWS::GlobalAccelerator::Listener AcceleratorArn ClientAffinity PortRanges Protocol
 cc-api AWS::Glue::Blueprint BlueprintLocation Name
@@ -1282,7 +1282,7 @@ cc-api AWS::MPA::ApprovalTeam ApprovalStrategy Approvers Description Name Polici
 cc-api AWS::MPA::IdentitySource IdentitySourceParameters Tags
 cc-api AWS::MSK::BatchScramSecret ClusterArn SecretArnList
 cc-api AWS::MSK::Channel ChannelName EncryptionConfiguration IcebergDestinationConfiguration LoggingInfo S3DestinationConfiguration TopicConfigurationList
-cc-api AWS::MSK::Cluster BrokerNodeGroupInfo ClientAuthentication ClusterName ConfigurationInfo EncryptionInfo KafkaVersion NumberOfBrokerNodes Rebalancing StorageMode
+cc-api AWS::MSK::Cluster BrokerNodeGroupInfo ClientAuthentication ClusterName ConfigurationInfo KafkaVersion NumberOfBrokerNodes Rebalancing StorageMode
 cc-api AWS::MSK::ClusterPolicy ClusterArn Policy
 cc-api AWS::MSK::Configuration Description KafkaVersionsList LatestRevision Name
 cc-api AWS::MSK::Replicator Description KafkaClusters LogDelivery ReplicationInfoList ReplicatorName ServiceExecutionRoleArn
@@ -1702,7 +1702,7 @@ cc-api AWS::SageMaker::Workteam Description MemberDefinitions NotificationConfig
 cc-api AWS::Scheduler::Schedule Description EndDate FlexibleTimeWindow GroupName KmsKeyArn Name ScheduleExpression ScheduleExpressionTimezone StartDate State Target
 cc-api AWS::Scheduler::ScheduleGroup Name
 cc-api AWS::SCN::DataIntegrationFlow InstanceId Name Sources Target Transformation
-cc-api AWS::SCN::Dataset Description InstanceId Name Namespace PartitionSpec Schema Tags
+cc-api AWS::SCN::Dataset Description InstanceId Name Namespace PartitionSpec Schema
 cc-api AWS::SCN::Instance InstanceDescription InstanceName Tags WebAppDnsDomain
 cc-api AWS::SCN::Namespace Description InstanceId Name
 cc-api AWS::SDB::Domain Description

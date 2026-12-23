@@ -25,6 +25,8 @@ import {
   stillUnsettledFields,
   unsettledItemsOf,
   unsettledPropertiesOf,
+  leftUnsettledItemsOf,
+  withoutReportedItems,
   withLeftUnsettled,
 } from '../../state/unsettled-properties.js';
 import {
@@ -75,6 +77,7 @@ import { carriedNoEchoMacs, noEchoUpdateContext, noEchoPositionSources } from '.
 import { deleteOldIdAfterDeploy } from './replacement/cleanup-old-id.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import { replaceFallbackFor } from './update-in-place/replace-fallback.js';
+import { clearExportsForReplacement } from './late-export-check.js';
 import { markReplacedFromInPlaceRow } from './update-in-place/replaced-readers-mark.js';
 import {
   isNotUpdatableError,
@@ -90,7 +93,6 @@ export async function updateInPlace(
   {
     changedProperties,
     noEchoOnlyChangedProperties,
-    unmovedUnsettledProperties,
     conditions,
     counts,
     currentProps,
@@ -114,7 +116,6 @@ export async function updateInPlace(
   }: {
     changedProperties: ReadonlySet<string>;
     noEchoOnlyChangedProperties?: ReadonlySet<string>;
-    unmovedUnsettledProperties?: ReadonlySet<string>;
     conditions: Record<string, boolean> | undefined;
     counts: ProvisionCounts | undefined;
     currentProps: Record<string, unknown>;
@@ -183,6 +184,14 @@ export async function updateInPlace(
           )
         )
       : resolvedProps;
+  const clearExports = () =>
+    clearExportsForReplacement(engine, {
+      stackName,
+      logicalId,
+      template,
+      stateResources,
+      conditions,
+    });
   // In-memory only: only for paths AWS confirmed hold the NoEcho value, use the sent value, or
   // providers see *** as a create-only change and re-create or patch.
   const previousWithNoEchoHeld =
@@ -217,7 +226,6 @@ export async function updateInPlace(
   const previousForUpdate = reattached?.previous ?? previousWithSecretsDropped;
   const changedForProvider = new Set(changedProperties);
   const noEchoOnlyForProvider = new Set(noEchoOnlyChangedProperties ?? []);
-  const unmovedForProvider = new Set(unmovedUnsettledProperties ?? []);
   for (const key of new Set([
     ...Object.keys(previousWithNoEchoHeld),
     ...Object.keys(previousForUpdate),
@@ -227,7 +235,6 @@ export async function updateInPlace(
     ) {
       changedForProvider.add(key);
       noEchoOnlyForProvider.delete(key);
-      unmovedForProvider.delete(key);
     }
   }
   // prettier-ignore
@@ -336,6 +343,7 @@ export async function updateInPlace(
               maskSecrets: createSecretMasker(updateSecrets),
               maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
               expectedRegion: engine.stackRegion,
+              beforeReplace: async () => void (await clearExports()),
               recordedAttributes: currentResource.attributes,
               recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
               ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
@@ -351,9 +359,6 @@ export async function updateInPlace(
               ...noEchoUpdateContext(engine, logicalId, noEchoOnlyForProvider, changedForProvider),
               ...unsettledMarkSinks(engine, logicalId, resolvedProps, currentResource),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
-              ...(unmovedForProvider.size > 0 && {
-                unmovedUnsettledProperties: unmovedForProvider,
-              }),
               ...recordObservedContext(unsettled, currentResource),
               ...removedReferentsContext(engine.stackRecordsView, currentResource),
               ...(unsettledItems.size > 0 && { unsettledItems }),
@@ -424,6 +429,7 @@ export async function updateInPlace(
       );
     }
     if (ccUnsupported || replaceOptIn) {
+      const exportClearance = await clearExports();
       const fallbackStackInstanceId = getCurrentStackInstanceId();
       const fallbackGeneration =
         fallbackStackInstanceId === undefined
@@ -434,6 +440,7 @@ export async function updateInPlace(
       }
       const replaceFallback = () =>
         replaceFallbackFor(engine, {
+          exportClearance,
           currentProps,
           currentResource,
           logicalId,
@@ -480,6 +487,9 @@ export async function updateInPlace(
             changedProperties,
             touchedKeys: refusedKeysOr(updateError, engine.unsettledMarks.get(logicalId)),
             providerChanged: changedForProvider,
+            createOnlyPaths: await cachedCreateOnlyPropertyPaths(resourceType)?.catch(
+              () => undefined
+            ),
             record: currentResource,
             desiredProperties: resolvedProps,
             updatePolicy: template?.Resources[logicalId]?.UpdatePolicy,
@@ -645,7 +655,11 @@ export async function updateInPlace(
     ...customResourceStackIdField(currentResource.customResourceStackId),
     ...(recordedUnsettled.length > 0 && {
       unsettledProperties: recordedUnsettled,
-      ...stillUnsettledFields(currentResource, recordedUnsettled, heldItems),
+      ...stillUnsettledFields(
+        withoutReportedItems(currentResource, result),
+        recordedUnsettled,
+        new Map<string, Iterable<string>>([...heldItems, ...leftUnsettledItemsOf(result)])
+      ),
     }),
     ...(keepsParameterRefusal && {
       observedBaselineRefused: true as const,
@@ -691,7 +705,13 @@ export async function updateInPlace(
       result.physicalId,
       resourceType,
       resolvedProps,
-      { ...updateCaptureSiblings, afterOwnWrite: true },
+      {
+        ...updateCaptureSiblings,
+        afterOwnWrite: true,
+        ...(currentResource.observedProperties !== undefined && {
+          previousBaseline: currentResource.observedProperties,
+        }),
+      },
       updateSecrets,
       undefined,
       ownWriteSentOf(result, currentResource)

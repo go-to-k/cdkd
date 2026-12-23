@@ -255,6 +255,54 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     expect(seg.operations.map((o: { logicalId: string }) => o.logicalId)).toEqual(['A']);
   });
 
+  it('journals no secret an older cdkd stored from a redacted sibling (go-to-k/cdkd#8931)', async () => {
+    const rule = { IpProtocol: 'tcp', FromPort: 443, ToPort: 443 };
+    const group = {
+      physicalId: 'sg-1',
+      resourceType: 'AWS::EC2::SecurityGroup',
+      properties: { GroupDescription: 'a' },
+      observedProperties: {
+        GroupDescription: 'a',
+        SecurityGroupIngress: [{ ...rule, CidrIp: '198.51.100.7/32' }],
+      },
+    } as unknown as ResourceState;
+    const sibling = {
+      physicalId: 'sg-1|tcp|443|443',
+      resourceType: 'AWS::EC2::SecurityGroupIngress',
+      properties: { ...rule, GroupId: 'sg-1', CidrIp: '***' },
+    } as unknown as ResourceState;
+    const update = {
+      logicalId: 'A',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::EC2::SecurityGroup',
+      currentProperties: { GroupDescription: 'a' },
+      desiredProperties: { GroupDescription: 'a', Tags: [{ Key: 'k', Value: 'v' }] },
+      propertyChanges: [{ path: 'Tags', requiresReplacement: false }],
+    } as unknown as ResourceChange;
+    const engine = buildEngine({
+      changes: new Map([
+        ['A', update],
+        ['B', makeChange('B')],
+      ]),
+      deps: { A: [], B: ['A'] },
+      failOn: new Set(['B']),
+      noRollback: true,
+      currentEtag: 'e0',
+      currentResources: { A: group, Sibling: sibling },
+    });
+    await expect(
+      engine.deploy(stackName, {
+        Resources: {
+          A: { Type: 'AWS::EC2::SecurityGroup', Properties: {} },
+          B: { Type: 'AWS::S3::Bucket', Properties: {} },
+        },
+      })
+    ).rejects.toThrow();
+    const text = JSON.stringify(journal.appendRollbackJournalSegment.mock.calls);
+    expect(text).toContain('"physicalId":"sg-1"');
+    expect(text).not.toContain('198.51.100.7');
+  });
+
   // Issue #4018: `cdkd rollback` replays the segment under the prefix flag the
   // deploy's providers derived names with, so the segment must carry the flag
   // of the deploy's OWN scope -- both values, since either default would pass
