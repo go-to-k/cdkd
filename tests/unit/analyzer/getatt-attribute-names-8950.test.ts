@@ -4,7 +4,10 @@
  * intrinsic (measured 2026-12-23).
  */
 import { describe, it, expect } from 'vite-plus/test';
-import { invalidGetAttAttributeNames } from '../../../src/analyzer/getatt-attribute-names.js';
+import {
+  invalidGetAttAttributeNames,
+  plannableNameParameter,
+} from '../../../src/analyzer/getatt-attribute-names.js';
 import { siblingMovedValueReader } from '../../../src/analyzer/diff-calculator/sibling-moved-attrs.js';
 import { TemplateParser } from '../../../src/analyzer/template-parser.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
@@ -42,6 +45,7 @@ describe('invalidGetAttAttributeNames (#8950)', () => {
     ['Fn::If', { 'Fn::If': ['C', 'Value', 'Type'] }, undefined],
     ['a Ref to a resource', { Ref: 'Src' }, undefined],
     ['a list parameter', REF, { Type: 'CommaDelimitedList' }],
+    ['an SSM list value', REF, { Type: 'AWS::SSM::Parameter::Value<List<String>>' }],
   ])('refuses %s, as CloudFormation does', (_label, name, parameter) => {
     const refusals = invalidGetAttAttributeNames(template(name, parameter));
     expect(refusals).toHaveLength(1);
@@ -52,6 +56,17 @@ describe('invalidGetAttAttributeNames (#8950)', () => {
     const source = template({ 'Fn::Sub': 'Value' });
     delete source.Resources['Reader'];
     expect(invalidGetAttAttributeNames(source)).toHaveLength(1);
+  });
+});
+
+describe('plannableNameParameter (#8950)', () => {
+  it.each([
+    ['an ordinary parameter', REF, { Type: 'String' }, [], 'Attr'],
+    ['a NoEcho parameter', REF, { Type: 'String', NoEcho: 'true' }, [], undefined],
+    ['a parameter fed a NoEcho value', REF, { Type: 'String' }, ['Attr'], undefined],
+    ['an undeclared name', { Ref: 'AWS::Region' }, { Type: 'String' }, [], undefined],
+  ])('answers for %s', (_label, name, parameter, withheld, expected) => {
+    expect(plannableNameParameter(name, template(name, parameter), new Set(withheld))).toBe(expected);
   });
 });
 

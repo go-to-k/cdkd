@@ -200,6 +200,22 @@ describe('an attribute name taken from a parameter (#8950)', () => {
     expect(still.changes.get('Topic')?.changeType).toBe('NO_CHANGE');
   });
 
+  it.each(['***', '{{resolve:ssm:/x}}'])('compares the reader when the name is %s', async (value) => {
+    const result = await diff(REF, { Default: value }, {}, 'String');
+    expect(result.changes.get('Topic')?.changeType).toBe('UPDATE');
+  });
+
+  it.each(['Value', 'Type'])('does not show which attribute a parent-fed NoEcho name reads (%s)', async (value) => {
+    const recorded = value === 'Type' ? 'String' : 'v1';
+    const result = await diff(
+      REF,
+      { Default: value },
+      { inheritedNoEchoParameters: new Set(['Attr']) },
+      recorded
+    );
+    expect(result.changes.get('Topic')?.changeType).toBe('UPDATE');
+  });
+
   it('reports a rejected attribute name as blocking in the diff', async () => {
     const result = await diff(JOIN, undefined, { preflight: { registry: new ProviderRegistry() } });
     expect(JSON.stringify(result.blocking)).toContain('The attribute name in a Fn::GetAtt of Src');

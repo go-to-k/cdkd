@@ -110,7 +110,9 @@ export async function calculateDiff(
   forcedNestedChildRuns?: ReadonlySet<string>,
   updatePolicy?: boolean,
   prefixRenames?: ReadonlyMap<string, PrefixRenameDirection>,
-  scalarConversion?: DiffScalarConversion
+  scalarConversion?: DiffScalarConversion,
+  /** Parameters a parent feeds from NoEcho values, for a caller that passes no `freshParameters`. */
+  withheldNames?: ReadonlySet<string>
 ): Promise<Map<string, ResourceChange>> {
   const changes = new Map<string, ResourceChange>();
 
@@ -128,7 +130,11 @@ export async function calculateDiff(
 
   const processedLogicalIds = new Set<string>();
 
-  const nameOf = await attributeNameLookup(desiredTemplate, resolveFn, freshParameters);
+  const nameOf = await attributeNameLookup(
+    desiredTemplate,
+    resolveFn,
+    new Set([...(freshParameters ?? []), ...(withheldNames ?? [])])
+  );
   const rawGetAttRefs = new Map<string, Map<string, Map<string, Set<string>>>>();
   for (const [logicalId, desiredResource] of Object.entries(desiredResources)) {
     if (desiredResource.Type === 'AWS::CDK::Metadata') continue;

@@ -1,6 +1,6 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { displayIdent } from '../utils/display-safe.js';
-import { isListParameterType } from '../utils/parameter-types.js';
+import { isListParameterType, ssmResolvedValueType } from '../utils/parameter-types.js';
 import { declaresNoEcho } from '../deployment/noecho-declared.js';
 
 function parameterRef(name: unknown): string | undefined {
@@ -50,7 +50,7 @@ export function invalidGetAttAttributeNames(template: CloudFormationTemplate): s
       ref === undefined
         ? name !== null && typeof name === 'object'
         : Object.hasOwn(template.Resources ?? {}, ref) ||
-          (typeof type === 'string' && isListParameterType(type));
+          (typeof type === 'string' && isListParameterType(ssmResolvedValueType(type) ?? type));
     if (rejected) owners.add(ownerId);
   };
   visitComputedGetAtts(template.Resources, check);
