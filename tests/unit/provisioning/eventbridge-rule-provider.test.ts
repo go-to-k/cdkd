@@ -679,6 +679,54 @@ describe('EventBridgeRuleProvider', () => {
       expect(call.input).toEqual({ Name: 'adopted' });
     });
 
+    // go-to-k/cdkd#9034: a rule's update addresses the template's bus, so
+    // adopting a rule from another bus made the next deploy write a second one.
+    describe('explicit override (ARN) against the bus the template declares', () => {
+      const ruleOn = (bus?: string) =>
+        `arn:aws:events:us-east-1:123456789012:rule/${bus === undefined ? '' : `${bus}/`}r`;
+      const busArn = (bus: string) => `arn:aws:events:us-east-1:123456789012:event-bus/${bus}`;
+      const PARTNER = 'aws.partner/example.com/acct/1';
+
+      const declaredSpellings = (bus: string | undefined): unknown[] =>
+        bus === undefined
+          ? [undefined, '', 'default', busArn('default')]
+          : [bus, busArn(bus)];
+
+      for (const actual of [undefined, 'my-bus', PARTNER]) {
+        for (const declaredBus of [undefined, 'my-bus', 'other', PARTNER]) {
+          for (const declared of declaredSpellings(declaredBus)) {
+            const same = actual === declaredBus;
+            it(`${same ? 'imports' : 'refuses'} ${ruleOn(actual)} for EventBusName ${JSON.stringify(declared)}`, async () => {
+              mockSend.mockResolvedValueOnce({ Arn: ruleOn(actual) });
+              const run = provider.import(
+                makeInput({
+                  knownPhysicalId: ruleOn(actual),
+                  properties: declared === undefined ? {} : { EventBusName: declared },
+                })
+              );
+              if (same) {
+                expect((await run)?.physicalId).toBe(ruleOn(actual));
+                return;
+              }
+              await expect(run).rejects.toThrow(
+                `names a rule on event bus ${actual ?? 'default'}, but the template declares this rule on event bus ${declaredBus ?? 'default'}`
+              );
+              expect(mockSend).not.toHaveBeenCalled();
+            });
+          }
+        }
+      }
+
+      it('imports when the declared bus is still an intrinsic, or the id is not an ARN', async () => {
+        mockSend.mockResolvedValue({ Arn: ruleOn('my-bus') });
+        await provider.import(
+          makeInput({ knownPhysicalId: ruleOn('my-bus'), properties: { EventBusName: { Ref: 'B' } } })
+        );
+        await provider.import(makeInput({ knownPhysicalId: 'r' }));
+        expect(mockSend).toHaveBeenCalledTimes(2);
+      });
+    });
+
     it('template Name lookup: DescribeRule verifies and returns the rule ARN', async () => {
       const arn = 'arn:aws:events:us-east-1:123456789012:rule/named-rule';
       mockSend.mockResolvedValueOnce({ Arn: arn, Name: 'named-rule' });

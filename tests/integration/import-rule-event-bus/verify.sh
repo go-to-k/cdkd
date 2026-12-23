@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+
+cd "$(dirname "$0")"
+
+STACK="CdkdImportRuleEventBusExample"
+REGION="${AWS_REGION:-us-east-1}"
+STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+LOG="${TMPDIR:-/tmp}/cdkd-9034-import-rule.$$.log"
+
+if [ -z "${STATE_BUCKET:-}" ]; then
+  echo "FAIL: STATE_BUCKET must be set" >&2
+  exit 1
+fi
+if [ ! -f "${LOCAL_DIST}" ]; then
+  echo "FAIL: ${LOCAL_DIST} not found; run 'vp run build' first" >&2
+  exit 1
+fi
+
+export CDKD_TEST_NAME="cdkd-9034-$(date +%s)-$$"
+
+cleanup() {
+  if [ "${CLEANED_UP:-0}" = "1" ]; then
+    return 0
+  fi
+  CLEANED_UP=1
+  echo "==> Cleanup: dropping any leftover state + AWS resources"
+  set +eu
+  rm -f "${LOG}"
+  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  aws events delete-rule --name "${CDKD_TEST_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws events delete-rule --name "${CDKD_TEST_NAME}" --event-bus-name "${CDKD_TEST_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws events delete-event-bus --name "${CDKD_TEST_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
+  aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+  set -eu
+}
+
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+run_cdkd() {
+  RC=0
+  node "${LOCAL_DIST}" "$@" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+    </dev/null >"${LOG}" 2>&1 || RC=$?
+}
+fail() {
+  echo "FAIL: $1" >&2
+  cat "${LOG}" >&2
+  exit 1
+}
+
+echo "==> Phase 1: a bus and a rule on it, made outside cdkd"
+aws events create-event-bus --name "${CDKD_TEST_NAME}" --region "${REGION}" >/dev/null
+RULE_ARN="$(aws events put-rule --name "${CDKD_TEST_NAME}" --event-bus-name "${CDKD_TEST_NAME}" \
+  --description 'by hand' --event-pattern '{"source":["cdkd.9034"]}' --state DISABLED \
+  --region "${REGION}" --query RuleArn --output text)"
+
+echo "==> Phase 2: a template that declares no event bus refuses the rule"
+run_cdkd import "${STACK}" --yes --resource "Bus=${CDKD_TEST_NAME}" --resource "Rule=${RULE_ARN}"
+[ "${RC}" -ne 0 ] || fail "import of a rule on another event bus exited 0"
+grep -qF "names a rule on event bus ${CDKD_TEST_NAME}, but the template declares this rule on event bus default" "${LOG}" ||
+  fail "the refusal does not name both event buses"
+if aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" 2>/dev/null | jq -e '.resources | has("Rule")' >/dev/null; then
+  fail "the refused rule was written to state"
+fi
+
+echo "==> Phase 3: with the event bus declared, the rule is adopted and updated in place"
+export CDKD_TEST_BUS=declared
+run_cdkd import "${STACK}" --yes --force --resource "Bus=${CDKD_TEST_NAME}" --resource "Rule=${RULE_ARN}"
+[ "${RC}" -eq 0 ] || fail "import with the event bus declared exited ${RC}"
+CDKD_TEST_UPDATE=updated run_cdkd deploy "${STACK}" --yes
+[ "${RC}" -eq 0 ] || fail "deploy after the import exited ${RC}"
+DESCRIPTION="$(aws events describe-rule --name "${CDKD_TEST_NAME}" --event-bus-name "${CDKD_TEST_NAME}" \
+  --region "${REGION}" --query Description --output text)"
+[ "${DESCRIPTION}" = "updated" ] || fail "the adopted rule was not updated (Description: ${DESCRIPTION})"
+assert_gone "a second rule was created on the default event bus" \
+  aws events describe-rule --name "${CDKD_TEST_NAME}" --region "${REGION}"
+
+echo "==> Phase 4: destroy"
+CDKD_TEST_UPDATE=updated run_cdkd destroy "${STACK}" --force
+[ "${RC}" -eq 0 ] || fail "destroy exited ${RC}"
+assert_gone "the event bus still exists after destroy" \
+  aws events describe-event-bus --name "${CDKD_TEST_NAME}" --region "${REGION}"
+assert_gone "state file ${STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+
+trap - EXIT INT TERM
+rm -f "${LOG}"
+echo "[verify] PASS — import refuses a rule on another event bus"

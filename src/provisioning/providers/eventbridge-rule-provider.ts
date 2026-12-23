@@ -14,7 +14,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { type DeleteContext } from '../region-check.js';
 import { generatedNameFor } from '../resource-name.js';
 import { lookupEachName } from '../name-lookup.js';
-import { normalizeAwsTagsToCfn } from '../import-helpers.js';
+import { isPlainImportValue, normalizeAwsTagsToCfn, VALUE_NOT_SHOWN } from '../import-helpers.js';
 import type {
   ResourceProvider,
   ResourceCreateResult,
@@ -409,6 +409,7 @@ export class EventBridgeRuleProvider implements ResourceProvider {
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const eventBusName = input.properties['EventBusName'] as string | undefined;
     if (input.knownPhysicalId) {
+      this.refuseRuleOnAnotherBus(input.knownPhysicalId, input.properties['EventBusName']);
       try {
         const ruleName = this.extractRuleNameFromArn(input.knownPhysicalId);
         // Take the bus from an ARN override: the template property may still be an unresolved
@@ -490,6 +491,26 @@ export class EventBridgeRuleProvider implements ResourceProvider {
       return resp.Arn === physicalId ? false : undefined;
     };
     return readAbsenceInRegion(client, context.expectedRegion, probe, isResourceNotFound);
+  }
+
+  /** A later update addresses the template's bus, so it would write a second rule there. */
+  private refuseRuleOnAnotherBus(physicalId: string, declared: unknown): void {
+    const actual = this.extractBusNameFromArn(physicalId);
+    // An unresolved intrinsic names no bus to compare with.
+    if (actual === undefined || (declared !== undefined && typeof declared !== 'string')) return;
+    const bus = !declared
+      ? 'default'
+      : declared.startsWith('arn:')
+        ? declared.slice(declared.indexOf('/') + 1)
+        : declared;
+    if (bus === actual) return;
+    const shown = (name: string): string => (isPlainImportValue(name) ? name : VALUE_NOT_SHOWN);
+    throw new Error(
+      `the ARN names a rule on event bus ${shown(actual)}, but the template declares this rule on ` +
+        `event bus ${shown(bus)}, so a deploy would create or overwrite a rule there and leave the ` +
+        `named one behind. Declare the rule's event bus in the CDK code (eventBus), or pass the ` +
+        `ARN of the rule on the bus the template names.`
+    );
   }
 
   extractRuleNameFromArn(arn: string): string {
