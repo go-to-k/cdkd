@@ -991,6 +991,7 @@
         "appsync",
         "cc-patch-read-back-paths",
         "cc-read-back-resends",
+        "drift-no-snapshot-spellings",
         "import-migrate-appsync",
         "secret-derived-immutable-names"
       ],
@@ -1003,6 +1004,9 @@
           "literal"
         ],
         "cc-read-back-resends": [
+          "l1"
+        ],
+        "drift-no-snapshot-spellings": [
           "l1"
         ],
         "import-migrate-appsync": [
@@ -1022,6 +1026,7 @@
         "cc-patch-read-back-paths",
         "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-8",
+        "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
         "export",
         "getatt-appsync-s3express-s3tables",
@@ -1048,6 +1053,9 @@
         "cc-to-sdk-reroute-common-types-8": [
           "l1",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert-readback-placeholders": [
           "l1"
@@ -1082,6 +1090,7 @@
         "appsync",
         "appsync-schema-update-drift",
         "cc-read-back-resends",
+        "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
         "import-migrate-appsync"
       ],
@@ -1093,6 +1102,9 @@
           "l1"
         ],
         "cc-read-back-resends": [
+          "l1"
+        ],
+        "drift-no-snapshot-spellings": [
           "l1"
         ],
         "drift-revert-readback-placeholders": [
@@ -1108,6 +1120,7 @@
       "integs": [
         "appsync",
         "cc-read-back-resends",
+        "drift-no-snapshot-spellings",
         "import-migrate-appsync"
       ],
       "signals": {
@@ -1117,6 +1130,9 @@
         "cc-read-back-resends": [
           "l1",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "import-migrate-appsync": [
           "l1"
@@ -3394,6 +3410,7 @@
       "resourceType": "AWS::EC2::NetworkAcl",
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
+        "drift-no-snapshot-spellings",
         "ec2-route-targets",
         "ec2-vpc",
         "foreign-holder-creates",
@@ -3405,6 +3422,9 @@
         "cc-to-sdk-reroute-common-types-2": [
           "l1",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "ec2-route-targets": [
           "l1",
@@ -3430,11 +3450,15 @@
     {
       "resourceType": "AWS::EC2::NetworkAclEntry",
       "integs": [
+        "drift-no-snapshot-spellings",
         "ec2-route-targets",
         "ec2-vpc",
         "getatt-vpc-managed-policy"
       ],
       "signals": {
+        "drift-no-snapshot-spellings": [
+          "l1"
+        ],
         "ec2-route-targets": [
           "l1",
           "literal"
@@ -4658,6 +4682,7 @@
           "l2"
         ],
         "drift-no-snapshot-spellings": [
+          "l1",
           "l2"
         ],
         "drift-revert-arrays": [
@@ -5601,11 +5626,15 @@
     {
       "resourceType": "AWS::EC2::SubnetNetworkAclAssociation",
       "integs": [
+        "drift-no-snapshot-spellings",
         "ec2-vpc",
         "foreign-holder-creates",
         "held-key-rename"
       ],
       "signals": {
+        "drift-no-snapshot-spellings": [
+          "l1"
+        ],
         "ec2-vpc": [
           "literal"
         ],
@@ -8102,6 +8131,7 @@
       "integs": [
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "drift-no-snapshot-spellings",
         "elasticache-replicationgroup-getatt",
         "elasticache-snapshot-arns",
         "getatt-cache-kinesis-lambda-ec2"
@@ -8112,6 +8142,10 @@
           "l2"
         ],
         "cc-final-snapshot-handlers": [
+          "l1",
+          "l2"
+        ],
+        "drift-no-snapshot-spellings": [
           "l1",
           "l2"
         ],
@@ -8663,12 +8697,16 @@
       "resourceType": "AWS::Glue::Crawler",
       "integs": [
         "cc-to-sdk-reroute-common-types-4",
+        "drift-no-snapshot-spellings",
         "glue-update-hardening"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-4": [
           "l1",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "glue-update-hardening": [
           "l1"
@@ -8717,6 +8755,7 @@
       "integs": [
         "cc-removal-read-back-groups",
         "cc-to-sdk-reroute-common-types-3",
+        "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
         "glue-update-hardening"
       ],
@@ -8728,6 +8767,9 @@
         "cc-to-sdk-reroute-common-types-3": [
           "l1",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert-readback-placeholders": [
           "l1"
@@ -11709,6 +11751,7 @@
         "destroy-cr-provider-log-group",
         "diagnose-failed-deploy",
         "drift-nested-unset-members",
+        "drift-no-snapshot-spellings",
         "drift-revert",
         "drift-revert-firehose",
         "drift-rotation-schedule-revert",
@@ -11830,6 +11873,9 @@
         ],
         "drift-nested-unset-members": [
           "l2"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "drift-revert": [
           "l1"
@@ -12417,6 +12463,7 @@
       "integs": [
         "cc-to-sdk-reroute-hosted-zone",
         "cc-write-only-reapplied-inputs",
+        "drift-no-snapshot-spellings",
         "drift-sibling-query-logging-archive-rule",
         "ec2-vpc",
         "rollback-observed-baseline-refresh",
@@ -12431,6 +12478,9 @@
           "literal"
         ],
         "cc-write-only-reapplied-inputs": [
+          "l1"
+        ],
+        "drift-no-snapshot-spellings": [
           "l1"
         ],
         "drift-sibling-query-logging-archive-rule": [
@@ -12488,10 +12538,14 @@
     {
       "resourceType": "AWS::Route53::RecordSetGroup",
       "integs": [
+        "drift-no-snapshot-spellings",
         "route53",
         "route53-drift-import"
       ],
       "signals": {
+        "drift-no-snapshot-spellings": [
+          "l1"
+        ],
         "route53": [
           "l1"
         ],
@@ -15767,6 +15821,7 @@
     "AWS::EC2::DHCPOptions",
     "AWS::EC2::EIPAssociation",
     "AWS::EC2::EgressOnlyInternetGateway",
+    "AWS::EC2::FlowLog",
     "AWS::EC2::Host",
     "AWS::EC2::IPAM",
     "AWS::EC2::IPAMPool",
@@ -15888,6 +15943,7 @@
     "AWS::RDS::DBClusterParameterGroup",
     "AWS::RDS::DBParameterGroup",
     "AWS::RDS::GlobalCluster",
+    "AWS::RDS::OptionGroup",
     "AWS::RedshiftServerless::Namespace",
     "AWS::RedshiftServerless::Workgroup",
     "AWS::ResilienceHub::App",

@@ -4,8 +4,8 @@
     "noReadback": 1,
     "properties": 1637,
     "read": 1534,
-    "unknown": 84,
-    "baseline": 19,
+    "unknown": 85,
+    "baseline": 18,
     "gap": 0,
     "outsideSchema": 12
   },
@@ -2038,8 +2038,7 @@
         },
         {
           "property": "MasterUserPassword",
-          "status": "baseline",
-          "reason": "a password: DescribeDBClusters never returns it"
+          "status": "unknown"
         },
         {
           "property": "MasterUserSecretKmsKeyId",
