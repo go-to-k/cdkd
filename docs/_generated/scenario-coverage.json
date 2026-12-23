@@ -542,6 +542,11 @@
       "scenarios": []
     },
     {
+      "name": "asg-singular-notification",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "asg-update-policy",
       "annotated": false,
       "scenarios": []
@@ -5273,6 +5278,7 @@
     "appsync-schema-update-drift",
     "asg-destroy-running-instances",
     "asg-rolling-signals",
+    "asg-singular-notification",
     "asg-update-policy",
     "athena-workgroup-recursive-delete",
     "athena-workgroup-update",
