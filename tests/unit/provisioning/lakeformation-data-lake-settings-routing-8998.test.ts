@@ -229,6 +229,18 @@ describe('AWS::LakeFormation::DataLakeSettings routing (#8998)', () => {
     expect(replayCreateBags('AWS::SNS::Topic', { DisplayName: 'x' })).toEqual({});
   });
 
+  it('a replayed REPLACE create stays on Cloud Control under --prefer-sdk-route', () => {
+    const preferring = new ProviderRegistry();
+    registerAllProviders(preferring, classes);
+    preferring.allowUnsupportedProperties([`${TYPE}:MutationType`]);
+    const route = (bags: object) =>
+      preferring.getProviderFor({ resourceType: TYPE, provisionedBy: 'cc-api', quiet: true, ...bags })
+        .provisionedBy;
+    // Control: with the previous side too, the override moves the record.
+    expect(route({ properties: REPLACE, previousProperties: REPLACE })).toBe('sdk');
+    expect(route(replayCreateBags(TYPE, REPLACE))).toBe('cc-api');
+  });
+
   it('state orphan --force does not splice the ownership record into another resource', async () => {
     const orphan = {
       physicalId: '1|main',

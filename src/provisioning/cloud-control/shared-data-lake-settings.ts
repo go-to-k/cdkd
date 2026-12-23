@@ -41,7 +41,9 @@ export function replayCreateBags(
   resourceType: string,
   properties: Record<string, unknown>
 ): Pick<GetProviderForInput, 'properties' | 'previousProperties'> {
-  return resourceType === DATA_LAKE_SETTINGS_TYPE
-    ? { properties, previousProperties: properties }
-    : {};
+  if (resourceType !== DATA_LAKE_SETTINGS_TYPE) return {};
+  // Without the previous side a REPLACE record stays on Cloud Control even under --prefer-sdk-route.
+  return isReplaceMode(properties)
+    ? { properties }
+    : { properties, previousProperties: properties };
 }
