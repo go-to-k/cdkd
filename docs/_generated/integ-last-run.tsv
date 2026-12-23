@@ -200,13 +200,13 @@ docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 f
 docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
 drift-cc-unset-keys	2026-12-22T17:19:01Z	PASS	226	verify.sh	rc ok, orph clean
-drift-cross-stack-writers	2026-12-23T01:15:34Z	PASS	404	verify.sh	PR #8962 (#8941) 70c01d342 us-east-1; rc ok, orph clean
+drift-cross-stack-writers	2026-12-23T03:59:09Z	PASS	334	verify.sh	PR #8973 (#8963, #8969) fbd165895 us-east-1; rc ok, orph clean
 drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
 drift-nested-unset-members	2026-12-22T21:30:14Z	PASS	401	verify.sh	rc ok, orph clean
-drift-revert	2026-12-23T01:20:09Z	PASS	725	verify.sh	PR #8962 (#8941) 09242faa3 us-east-1; rc ok, orph clean
-drift-revert-arrays	2026-12-23T01:28:17Z	PASS	237	verify.sh	PR #8962 (#8941) 70c01d342 us-east-1; rc ok, orph clean
+drift-revert	2026-12-23T03:29:45Z	PASS	709	verify.sh	PR #8973 (#8963, #8969) 6ef8955b6 us-east-1; rc ok, orph clean
+drift-revert-arrays	2026-12-23T03:42:04Z	PASS	234	verify.sh	PR #8973 (#8963, #8969) 230b763d9 us-east-1; rc ok, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-cloudfront-dependents	2026-11-29T09:56:18Z	PASS	558	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -220,12 +220,12 @@ drift-revert-vpc	2026-12-22T10:49:05Z	PASS	446	verify.sh	us-east-1, PR #8839 f19
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-s3-fresh-bucket-baseline	2026-12-22T22:19:02Z	PASS	133	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 drift-sdk-unset-keys	2026-12-22T17:27:30Z	PASS	511	verify.sh	rc ok, orph clean
-drift-sg-sibling-rules	2026-12-23T01:24:20Z	PASS	526	verify.sh	PR #8962 (#8941) 70c01d342 us-east-1; rc ok, orph clean
+drift-sg-sibling-rules	2026-12-23T03:50:11Z	PASS	518	verify.sh	PR #8973 (#8963, #8969) 230b763d9 us-east-1; rc ok, orph clean
 drift-sibling-query-logging-archive-rule	2026-12-22T22:22:59Z	PASS	241	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 drift-sibling-recapture-subnet-ipv6	2026-12-22T20:47:44Z	PASS	207	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 drift-sns-sibling-subscription	2026-12-22T22:06:34Z	PASS	263	verify.sh	PR #8936 (#8931) 03382adbf us-east-1; rc ok, orph clean
 drift-unapplied-update	2026-12-22T15:22:12Z	PASS	215	verify.sh	PR 8895 at 5ce1993a9, us-east-1; rc ok, orph clean
-drift-verbatim-readback	2026-12-22T11:07:37Z	PASS	2153	verify.sh	rc ok, orph clean
+drift-verbatim-readback	2026-12-23T03:58:08Z	PASS	1877	verify.sh	PR #8973 (#8963, #8969) 230b763d9 us-east-1; rc ok, orph clean
 dsql	2026-12-19T10:58:09Z	PASS	431	verify.sh	rc ok, orph clean; multi-Region Tags-only patch arm (#8629)
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 dynamodb-autoscaling	2026-12-18T12:22:06Z	PASS	155	verify.sh	rc ok, orph clean
@@ -495,7 +495,7 @@ nested-stack	2026-12-04T19:47:19Z	PASS	85	verify.sh	rc ok, orph clean (PR #7696)
 nested-stack-3level	2026-12-22T11:13:07Z	PASS	500	verify.sh	#8872 5b73b5517 rc ok, orph clean, us-east-1
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-replace-guard	2026-12-22T05:46:07Z	PASS	56	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
-nested-stack-rollback	2026-12-23T01:23:36Z	PASS	94	verify.sh	PR #8962 (#8941) 09242faa3 us-east-1; rc ok, orph clean
+nested-stack-rollback	2026-12-23T03:38:10Z	PASS	95	verify.sh	PR #8973 (#8963, #8969) 230b763d9 us-east-1; rc ok, orph clean
 nested-stack-secret	2026-12-22T06:39:57Z	PASS	335	verify.sh	98530eb82 us-east-1; orph clean
 nested-stack-transform	2026-11-29T14:51:17Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
@@ -586,7 +586,7 @@ retain-orphan-redeploy	2026-12-15T08:36:31Z	PASS	323	verify.sh	rc ok, orph clean
 retain-orphan-secret	2026-12-15T08:36:31Z	PASS	88	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
 rollback-attribute-only-revert	2026-11-29T17:44:20Z	PASS	70	verify.sh	rc ok, orph clean (#7298)
-rollback-command	2026-12-23T01:38:15Z	PASS	879	verify.sh	PR #8962 (#8941) 09242faa3 us-east-1; rc ok, orph clean
+rollback-command	2026-12-23T03:41:33Z	PASS	882	verify.sh	PR #8973 (#8963, #8969) 230b763d9 us-east-1; rc ok, orph clean
 rollback-cross-region-secret	2026-11-30T18:48:08Z	PASS	290	verify.sh	rc ok, orph clean, own bucket (#7441)
 rollback-deferred-old-gone	2026-12-22T03:57:25Z	PASS	211	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-deletion-policy-snapshot	2026-11-29T12:44:39Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -597,7 +597,7 @@ rollback-invalid-refusal	2026-12-17T01:13:00Z	PASS	751	verify.sh	rc ok, orph cle
 rollback-lost-copy-settle	2026-12-22T03:59:51Z	PASS	166	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-minted-id-survivor	2026-12-22T03:57:35Z	PASS	63	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-nested-cross-region-secret	2026-11-29T14:44:54Z	PASS	469	verify.sh	rc ok, orph clean; #7208 full sweep
-rollback-observed-baseline-refresh	2026-12-23T01:22:02Z	PASS	113	verify.sh	PR #8962 (#8941) 09242faa3 us-east-1; rc ok, orph clean
+rollback-observed-baseline-refresh	2026-12-23T03:53:35Z	PASS	249	verify.sh	PR #8973 (#8963, #8969) fbd165895 us-east-1; rc ok, orph clean
 rollback-orphan-reader-keep	2026-12-22T04:01:54Z	PASS	100	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-recreated-connection-readers	2026-12-22T04:00:14Z	PASS	159	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-regenerated-secret	2026-12-02T02:44:27Z	PASS	191	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
