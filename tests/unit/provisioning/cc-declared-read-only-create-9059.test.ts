@@ -38,6 +38,7 @@ import {
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
 import { switchLakeFormationOffServiceLinkedRole } from '../../../src/provisioning/cloud-control/lakeformation-role-switch.js';
 import { dropDeclaredReadOnlyPaths } from '../../../src/provisioning/cc-declared-read-only-paths.js';
+import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors/marks.js';
@@ -311,13 +312,15 @@ describe('a Region that accepts read-only values', () => {
 });
 
 describe('the Lake Formation register', () => {
-  beforeEach(() => mockCcSend.mockReset());
+  beforeEach(() => {
+    mockCcSend.mockReset();
+  });
 
   it('leaves a declared read-only Id out as a create does', async () => {
     const type = 'AWS::LakeFormation::Resource';
     const desired: Bag[] = [];
     mockCcSend.mockImplementation(async (command: { constructor: { name: string }; input: { DesiredState?: string } }) => {
-      if (command?.constructor.name === 'GetResourceCommand') {
+      if (command.constructor.name === 'GetResourceCommand') {
         throw Object.assign(new Error('gone'), { name: 'ResourceNotFoundException' });
       }
       desired.push(JSON.parse(command.input.DesiredState!) as Bag);
@@ -355,7 +358,29 @@ describe('a later deploy that changes only the read-only value', () => {
     }
   });
 
+  it('CloudControlProvider.update sends no read-only value inside a changed list', async () => {
+    clearReadOnlyPropertiesCache();
+    let patch = '';
+    mockCcSend.mockImplementation(async (command: { input: { PatchDocument?: string } }) => {
+      if (command.input.PatchDocument === undefined) {
+        return { ResourceDescription: { Properties: '{"FirewallRules":[{"Priority":1}]}' } };
+      }
+      patch = command.input.PatchDocument;
+      throw new Error('stop after UpdateResource');
+    });
+    const rules = (Priority: number) => ({
+      FirewallRules: [{ Priority, FirewallThreatProtectionId: SECRET }],
+    });
+    const type = 'AWS::Route53Resolver::FirewallRuleGroup';
+    await expect(
+      new CloudControlProvider().update('R', 'rg-1', type, rules(2), rules(1))
+    ).rejects.toThrow('stop after UpdateResource');
+    expect(patch).toContain('"Priority":2');
+    expect(patch).not.toContain(SECRET);
+  });
+
   it('marks nothing unsettled, though AWS never shows the declared value', async () => {
+    clearReadOnlyPropertiesCache();
     const provider = new CloudControlProvider();
     let checked = 0;
     for (const [type, segments] of rows) {
