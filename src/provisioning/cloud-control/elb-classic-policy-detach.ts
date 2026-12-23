@@ -14,11 +14,18 @@ import {
   takePreWriteAttachments,
 } from './elb-classic-pre-write.js';
 
-/**
- * ELB refuses deleting an attached policy and Cloud Control cannot detach (read model shows
- * InstancePorts []), so detach via ELB first.
- */
-export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
+import {
+  arrayOf,
+  CLASSIC_ELB_HELD_BEFORE_PATH,
+  CLASSIC_ELB_RESOURCE_TYPE,
+  heldBeforeNames,
+  isObject,
+  policyName,
+} from './elb-classic-held-before.js';
+
+// ELB refuses deleting an attached policy and Cloud Control cannot detach (its read model shows
+// InstancePorts []), so detach via ELB first.
+export { arrayOf, CLASSIC_ELB_RESOURCE_TYPE, isObject, policyName };
 
 export type { ClassicElbAttachments };
 
@@ -33,24 +40,10 @@ export interface ClassicElbDetach {
 
 type Bag = Record<string, unknown>;
 
-export function isObject(value: unknown): value is Bag {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-export function arrayOf(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
 export function portKey(value: unknown): string | undefined {
   if (typeof value === 'number' && Number.isInteger(value)) return String(value);
   if (typeof value === 'string' && /^\s*\d+\s*$/.test(value)) return String(Number(value));
   return undefined;
-}
-
-export function policyName(policy: unknown): string | undefined {
-  if (!isObject(policy)) return undefined;
-  const name = policy['PolicyName'];
-  return typeof name === 'string' && name !== '' ? name : undefined;
 }
 
 function canonical(value: unknown): unknown {
@@ -806,6 +799,7 @@ export interface ClassicElbDetachInput {
   classicElbAttachedPorts?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
   /** A revert: it reads the forward update's pre-write attachments, never records its own. */
   replaying?: boolean | undefined;
+  markAttempted?: ((path: string, items: readonly string[]) => void) | undefined;
   log: IdLogSink;
   patch?: PatchOp[] | undefined;
   live?: UpdateLiveModel | undefined;
@@ -864,7 +858,14 @@ export async function prepareClassicElbUpdate(
   };
   // Read before any write, so a throttled read refuses the update with nothing changed.
   if (patch !== undefined && liveModel !== undefined && patch.length > 0) {
-    await liveModel.readRequired(purpose);
+    const held = await liveModel.readRequired(purpose);
+    const owned = previousManagedNames(
+      previousProperties,
+      properties,
+      input.previousPoliciesReadBack
+    );
+    if (input.replaying !== true)
+      input.markAttempted?.(CLASSIC_ELB_HELD_BEFORE_PATH, heldBeforeNames(held, owned));
   }
   const sides = (input.previousPoliciesReadBack ?? []).map((side) => ({
     ...previousProperties,

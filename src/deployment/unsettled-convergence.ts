@@ -19,6 +19,7 @@ import {
 } from '../state/unsettled-properties.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { withGuardReadRetry } from './guard-read-retry.js';
+import { withoutHeldBefore } from '../provisioning/cloud-control/elb-classic-held-before.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
 import { deadlineSleep } from './resource-deadline.js';
 
@@ -138,11 +139,12 @@ export async function settleUnsettledPrevious(
     if (substituted.size === 0) return previous;
     throw refusal(args, substituted, 'the resource could not be read to converge it');
   }
-  const out = { ...previous };
+  let out = { ...previous };
   for (const name of substituted) {
     if (Object.hasOwn(live, name) && live[name] !== undefined) out[name] = live[name];
     else delete out[name];
   }
+  out = withoutHeldBefore(args.resourceType, out, substituted, args.attemptedItems);
   if (mergeNeedsLive) {
     const withAttempted = withAttemptedTags(
       out['Tags'],

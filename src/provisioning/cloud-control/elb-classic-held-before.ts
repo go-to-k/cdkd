@@ -1,0 +1,62 @@
+import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
+
+export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
+
+/**
+ * `unsettledItems` path naming the policies the load balancer held before a failed update wrote
+ * that no record owned. Its top key must stay `Policies`: only an unsettled name keeps its items.
+ */
+export const CLASSIC_ELB_HELD_BEFORE_PATH = 'Policies.heldBefore';
+
+const POLICY_LIST_KEYS = ['Policies', 'LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'];
+
+type Bag = Record<string, unknown>;
+
+export function isObject(value: unknown): value is Bag {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function arrayOf(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+export function policyName(policy: unknown): string | undefined {
+  if (!isObject(policy)) return undefined;
+  const name = policy['PolicyName'];
+  return typeof name === 'string' && name !== '' ? name : undefined;
+}
+
+/** The policies a pre-write read of the load balancer holds that `owned` does not name. */
+export function heldBeforeNames(model: Bag | undefined, owned: ReadonlySet<string>): string[] {
+  const out = new Set<string>();
+  for (const key of POLICY_LIST_KEYS) {
+    for (const entry of arrayOf(model?.[key])) {
+      const name = policyName(entry);
+      if (name !== undefined && !owned.has(name) && isUsableAttemptedName(name)) out.add(name);
+    }
+  }
+  return [...out].sort();
+}
+
+/**
+ * A converged previous side read from AWS lists every policy the load balancer holds; one held
+ * before the failed update and owned by no record is not cdkd's, so it leaves that side.
+ */
+export function withoutHeldBefore(
+  resourceType: string,
+  previous: Bag,
+  substituted: ReadonlySet<string>,
+  items: ReadonlyMap<string, ReadonlySet<string>> | undefined
+): Bag {
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return previous;
+  const held = items?.get(CLASSIC_ELB_HELD_BEFORE_PATH);
+  if (held === undefined || held.size === 0) return previous;
+  let out = previous;
+  for (const key of POLICY_LIST_KEYS) {
+    if (!substituted.has(key) || !Array.isArray(previous[key])) continue;
+    const list = previous[key] as unknown[];
+    const kept = list.filter((entry) => !held.has(policyName(entry) ?? ''));
+    if (kept.length !== list.length) out = { ...out, [key]: kept };
+  }
+  return out;
+}

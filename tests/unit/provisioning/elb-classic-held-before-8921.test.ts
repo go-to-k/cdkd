@@ -1,0 +1,183 @@
+/**
+ * go-to-k/cdkd#8921: a Classic ELB update that failed left `Policies` unsettled, and the next
+ * deploy took the previous `Policies` from AWS's read. A policy the load balancer held out of band
+ * then read as cdkd's own, so the converge dropped it from the patch and detached it. The forward
+ * update now records those names, and the converge leaves them out of the previous side.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import {
+  CLASSIC_ELB_HELD_BEFORE_PATH,
+  heldBeforeNames,
+  withoutHeldBefore,
+} from '../../../src/provisioning/cloud-control/elb-classic-held-before.js';
+import {
+  keepUndeclaredLivePolicies,
+  planClassicElbDetaches,
+  prepareClassicElbUpdate,
+  type ClassicElbAttachments,
+  type ClassicElbPolicyClient,
+} from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
+import { withUnsettledItems, unsettledItemsOf } from '../../../src/state/unsettled-properties.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({ tag: 'process-global' }),
+  setAwsClients: vi.fn(),
+  AwsClients: vi.fn(),
+}));
+
+const TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
+const PID = 'lb-1';
+const LISTENER = { LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP' };
+/** Created outside the template; ELB attaches it to backend port 80. */
+const OOB = {
+  PolicyName: 'oob-pp',
+  PolicyType: 'ProxyProtocolPolicyType',
+  Attributes: [{ Name: 'ProxyProtocol', Value: 'true' }],
+  InstancePorts: ['80'],
+};
+const ST = {
+  PolicyName: 'st',
+  PolicyType: 'LBCookieStickinessPolicyType',
+  Attributes: [{ Name: 'CookieExpirationPeriod', Value: '60' }],
+  LoadBalancerPorts: ['80'],
+};
+const RECORD = { Listeners: [LISTENER], Policies: [ST] };
+const DESIRED = { Listeners: [{ ...LISTENER, PolicyNames: ['nopolicy'] }], Policies: [ST] };
+/** Cloud Control's read of the load balancer: both policies, and the stickiness list. */
+const READ_MODEL = {
+  Listeners: [{ ...LISTENER, PolicyNames: ['st'] }],
+  Policies: [OOB, ST],
+  LBCookieStickinessPolicy: [{ PolicyName: 'st', CookieExpirationPeriod: '60' }],
+};
+const LIVE: ClassicElbAttachments = {
+  backend: new Map([['80', ['oob-pp']]]),
+  listener: new Map([['80', ['st']]]),
+};
+const log = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
+
+describe('heldBeforeNames (go-to-k/cdkd#8921)', () => {
+  it('names every policy the read lists that no record owns', () => {
+    const model = {
+      ...READ_MODEL,
+      AppCookieStickinessPolicy: [{ PolicyName: 'oob-app', CookieName: 'c' }],
+    };
+    expect(heldBeforeNames(model, new Set(['st']))).toEqual(['oob-app', 'oob-pp']);
+    expect(heldBeforeNames(model, new Set(['st', 'oob-pp', 'oob-app']))).toEqual([]);
+    expect(heldBeforeNames(undefined, new Set())).toEqual([]);
+  });
+
+  it('never records a name that spells a secret reference or a mask', () => {
+    const model = { Policies: [{ PolicyName: '{{resolve:ssm:p}}' }, { PolicyName: '***' }] };
+    expect(heldBeforeNames(model, new Set())).toEqual([]);
+  });
+});
+
+describe('prepareClassicElbUpdate records what the load balancer held (go-to-k/cdkd#8921)', () => {
+  const run = async (replaying: boolean) => {
+    const markAttempted = vi.fn();
+    const client: ClassicElbPolicyClient = {
+      describe: vi.fn(async () => LIVE),
+      setBackend: vi.fn(),
+      setListener: vi.fn(),
+      deletePolicy: vi.fn(),
+      referencePolicyAttributes: vi.fn(),
+      destroy: vi.fn(),
+    } as unknown as ClassicElbPolicyClient;
+    const finish = await prepareClassicElbUpdate(
+      { cloudControlClient: { config: { region: async () => 'us-east-1' } } } as never,
+      {
+        logicalId: 'Lb',
+        physicalId: PID,
+        resourceType: TYPE,
+        properties: DESIRED,
+        previousProperties: RECORD,
+        replaying,
+        markAttempted,
+        log: log(),
+        patch: [{ op: 'replace', path: '/Listeners', value: DESIRED.Listeners }],
+        live: { readRequired: async () => READ_MODEL, invalidate: () => undefined } as never,
+      },
+      async () => client
+    );
+    finish?.destroy();
+    return markAttempted;
+  };
+
+  it('a forward update marks the policies its record does not own', async () => {
+    const marked = await run(false);
+    expect(marked).toHaveBeenCalledWith(CLASSIC_ELB_HELD_BEFORE_PATH, ['oob-pp']);
+  });
+
+  it('a revert marks nothing', async () => {
+    expect(await run(true)).not.toHaveBeenCalled();
+  });
+});
+
+describe('the record keeps the mark only under an unsettled Policies', () => {
+  const base = { physicalId: PID, resourceType: TYPE, properties: RECORD } as ResourceState;
+  const items = new Map([[CLASSIC_ELB_HELD_BEFORE_PATH, ['oob-pp']]]);
+
+  it('round-trips through the state record', () => {
+    const record = withUnsettledItems({ ...base, unsettledProperties: ['Policies'] }, items);
+    expect(unsettledItemsOf(record).get(CLASSIC_ELB_HELD_BEFORE_PATH)).toEqual(new Set(['oob-pp']));
+  });
+
+  it('is dropped when Policies was not left unsettled', () => {
+    const record = withUnsettledItems({ ...base, unsettledProperties: ['Listeners'] }, items);
+    expect(unsettledItemsOf(record).size).toBe(0);
+  });
+});
+
+describe('the converge leaves an out-of-band policy alone (go-to-k/cdkd#8921)', () => {
+  const provider = {
+    readCurrentState: vi.fn(async () => READ_MODEL),
+  } as unknown as ResourceProvider;
+  const settle = (attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>) =>
+    settleUnsettledPrevious({
+      provider,
+      logicalId: 'Lb',
+      physicalId: PID,
+      resourceType: TYPE,
+      recordedProperties: RECORD,
+      names: new Set(['Policies']),
+      previous: RECORD,
+      desired: DESIRED,
+      ...(attemptedItems !== undefined && { attemptedItems }),
+    });
+  const held = new Map([[CLASSIC_ELB_HELD_BEFORE_PATH, new Set(['oob-pp'])]]);
+  const sides = [{ Policies: [ST] }];
+
+  it('takes the policy out of the read-back previous side', async () => {
+    expect((await settle(held))['Policies']).toEqual([ST]);
+    // Without the forward update's evidence, the read-back is kept as AWS returned it.
+    expect((await settle())['Policies']).toEqual([OOB, ST]);
+  });
+
+  it('then neither detaches it nor leaves it out of the patch', async () => {
+    const previous = await settle(held);
+    const options = { previousPoliciesReadBack: sides };
+    expect(planClassicElbDetaches(previous, DESIRED, LIVE, options)).toEqual([]);
+    const patch = [{ op: 'replace', path: '/Policies', value: [ST] }];
+    const kept = keepUndeclaredLivePolicies(patch, previous, DESIRED, READ_MODEL, options);
+    expect(kept?.kept).toEqual(['oob-pp']);
+  });
+
+  it('without the evidence the converge detaches and drops it, as before', async () => {
+    const previous = await settle();
+    const options = { previousPoliciesReadBack: sides };
+    expect(planClassicElbDetaches(previous, DESIRED, LIVE, options)).toEqual([
+      { kind: 'backend', port: '80', keep: [], drop: ['oob-pp'] },
+    ]);
+    const patch = [{ op: 'replace', path: '/Policies', value: [ST] }];
+    expect(keepUndeclaredLivePolicies(patch, previous, DESIRED, READ_MODEL, options)).toBeUndefined();
+  });
+
+  it('leaves another type and an unsubstituted key alone', () => {
+    const bag = { Policies: [OOB, ST] };
+    expect(withoutHeldBefore('AWS::S3::Bucket', bag, new Set(['Policies']), held)).toBe(bag);
+    expect(withoutHeldBefore(TYPE, bag, new Set(['Listeners']), held)).toBe(bag);
+  });
+});
