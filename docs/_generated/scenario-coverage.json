@@ -2215,6 +2215,11 @@
       "scenarios": []
     },
     {
+      "name": "healthlake-datastore-create-rate",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "held-key-rename",
       "annotated": false,
       "scenarios": []
@@ -5499,6 +5504,7 @@
     "groundstation-telemetry-sink",
     "guardduty-detector-update",
     "healthimaging-stateful-update-fallback",
+    "healthlake-datastore-create-rate",
     "held-key-rename",
     "iam-managed-policy",
     "iam-managed-policy-outside-principal",
