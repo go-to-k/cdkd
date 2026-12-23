@@ -67,6 +67,11 @@ What counts as a partial failure depends on the command:
   delete then failed. Under
   [`--allow-unaddressed`](cli-deploy-safety-ci-flags.md#allow-unaddressed-deploy) the
   deploy exits `0` in that case.
+- **`cdkd import`.** A resource failed to import, or one named with
+  `--resource` / `--resource-mapping` was not found or cannot be imported. The
+  others are written to state. Fix and import the rest before the next deploy,
+  which would create a new resource for each. A resource that automatic mode
+  does not find is not a failure, and answering `n` to the prompt exits `0`.
 - **`cdkd publish-assets`.** The assets of one or more stacks failed to
   publish.
 - **`cdkd rollback`.** An operation failed or was skipped, or a reverted
