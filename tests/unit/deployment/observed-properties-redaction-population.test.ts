@@ -212,6 +212,12 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'redacted bag to the cdkd-generated parameter name (go-to-k/cdkd#6274); the ' +
       "record then persists through the deploy's redacting choke point.",
   },
+  'src/deployment/unsent-baseline.ts': {
+    sites: 1,
+    why:
+      'NOT a write: `keepUnsent` (go-to-k/cdkd#8969) hands the comparator an in-memory copy of ' +
+      'the record with its earlier baseline, which was redacted when it was written.',
+  },
   'src/provisioning/stateful-types.ts': {
     sites: 3,
     why:
@@ -289,8 +295,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(38);
-    expect(Object.keys(EXPECTED)).toHaveLength(26);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(39);
+    expect(Object.keys(EXPECTED)).toHaveLength(27);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {

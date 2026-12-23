@@ -25,6 +25,7 @@ import type { PropertyDrift } from '../analyzer/drift-calculator.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
+import { keepUnsent } from './unsent-baseline.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -39,7 +40,7 @@ export interface ExpectedBaseline {
   unseeded: { key: string; reason: UnseededReason }[];
 }
 
-interface ExpectedBaselineArgs {
+export interface ExpectedBaselineArgs {
   logicalId: string;
   record: ResourceState;
   read: Record<string, unknown>;
@@ -49,11 +50,10 @@ interface ExpectedBaselineArgs {
   against?: 'drift-baseline' | 'template';
   keys?: ReadonlySet<string>;
   proof?: Record<string, unknown>;
-  /**
-   * The earlier baseline, for `keys` nothing was sent at: one stays as it has it where the
-   * comparison fails, but never where AWS holds the declared value.
-   */
+  /** The earlier baseline, for `keys` nothing was sent at (`unsent-baseline.ts`). */
   unsent?: Record<string, unknown> | undefined;
+  /** Of those, the ones to compare with the template only. */
+  byTemplate?: ((key: string) => boolean) | undefined;
   /** Asked last, about what is really stored: a seeded key no longer holds what AWS added. */
   settle?: SettleBaseline | undefined;
 }
@@ -76,7 +76,10 @@ async function expectedBaselineOf(args: ExpectedBaselineArgs): Promise<ExpectedB
   }
   if (args.provider === undefined) return uncompared(args);
   try {
-    return await seedExpected({ ...args, provider: args.provider });
+    const { provider, unsent } = args;
+    return unsent === undefined
+      ? await seedExpected({ ...args, provider })
+      : await keepUnsent({ ...args, provider, unsent });
   } catch {
     return uncompared(args);
   }
@@ -100,7 +103,7 @@ function uncompared({ read, unsent, keys }: ExpectedBaselineArgs): ExpectedBasel
   };
 }
 
-async function seedExpected(
+export async function seedExpected(
   args: ExpectedBaselineArgs & { provider: ResourceProvider }
 ): Promise<ExpectedBaseline> {
   const { record, read } = args;
@@ -124,15 +127,6 @@ async function seedExpected(
         seedKey(structuredClone(proof), proof, declared, key, against, record.resourceType) !==
           'same'
       ) {
-        byKey.delete(key);
-      }
-    }
-  }
-  if (byKey.size > 0 && args.unsent !== undefined && prior !== undefined) {
-    // A write of every property may have put the declared value back. A reference proves nothing.
-    const differing = groupByKey(await compare(args, declared, true), args.keys, declared, read);
-    for (const key of [...byKey.keys()]) {
-      if (!differing.has(key) && !secretBearingKey(record, read, key)) {
         byKey.delete(key);
       }
     }
@@ -599,7 +593,7 @@ function readsKeyWhenSet(
   return readbackKeysOf(provider, record.resourceType, read)?.includes(key) === true;
 }
 
-function groupByKey(
+export function groupByKey(
   changes: readonly PropertyDrift[],
   keys: ReadonlySet<string> | undefined,
   ...bags: Record<string, unknown>[]
@@ -613,7 +607,7 @@ function groupByKey(
   return out;
 }
 
-function seedKey(
+export function seedKey(
   baseline: Record<string, unknown>,
   live: Record<string, unknown>,
   declared: Record<string, unknown>,
@@ -643,7 +637,7 @@ function seedKey(
   return wrote ? 'wrote' : 'same';
 }
 
-function compare(
+export function compare(
   args: ExpectedBaselineArgs & { provider: ResourceProvider },
   baseline: Record<string, unknown>,
   againstTemplate: boolean,
@@ -669,7 +663,7 @@ function compare(
   );
 }
 
-function keysNeverSeeded(record: ResourceState, read: Record<string, unknown>): Set<string> {
+export function keysNeverSeeded(record: ResourceState, read: Record<string, unknown>): Set<string> {
   const out = new Set<string>([
     ...unsettledPropertiesOf(record),
     ...acceptedCreateOnlyDropsOf(record),
@@ -906,7 +900,7 @@ function isContainerFor(node: unknown, seg: string | number): boolean {
   return Array.isArray(node) === (typeof seg === 'number');
 }
 
-function setOwn(
+export function setOwn(
   target: Record<string | number, unknown>,
   key: string | number,
   value: unknown

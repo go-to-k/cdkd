@@ -6,7 +6,8 @@ import { type SettleBaseline, baselineHoldingExpected } from '../expected-baseli
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
-import { keyOrderFreeJson } from '../deploy-value-equality.js';
+import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
+import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 
 export async function installExpectedBaseline(
   deps: {
@@ -29,20 +30,26 @@ export async function installExpectedBaseline(
   } catch {
     // No route: the seeder answers the read itself.
   }
+  const earlier = prior?.observedProperties;
+  const resent = unsettledPropertiesOf(prior);
+  const { unsettledProperties: _resent, ...settledPrior } = prior ?? {};
   const expected = await baselineHoldingExpected({
     logicalId,
-    record: target,
+    record: earlier === undefined ? target : { ...settledPrior, ...target },
     read,
     settle,
     provider,
     readContext: buildReadCurrentStateContext({ resources: stateResources }, logicalId),
     ...(prior !== undefined && {
       against: 'template' as const,
-      keys: unchangedKeys(prior.properties, target.properties, prior.observedProperties, read),
-      ...(prior.observedProperties !== undefined && {
-        proof: prior.observedProperties,
-        unsent: prior.observedProperties,
-      }),
+      keys: keysReadDifferently(
+        unsentKeys(target.resourceType, prior.properties, target.properties),
+        earlier,
+        read
+      ),
+      unsent: earlier,
+      // The two routes spell a resource differently, and an unsettled key was sent again.
+      byTemplate: (key: string) => prior.provisionedBy !== target.provisionedBy || resent.has(key),
     }),
   });
   const baseline = expected.baseline;
@@ -71,32 +78,4 @@ export function warnUncompared(
     logger,
     safeMsg`${displaySafe(logicalId)} (${displaySafe(resourceType)}): cdkd could not compare what AWS holds with the record, so 'cdkd drift' does not report a property AWS holds differently now. Check the resource against its template.`
   );
-}
-
-/** The declared keys an update left alone, where AWS no longer holds what the baseline does. */
-export function unchangedKeys(
-  before: Record<string, unknown> | undefined,
-  after: Record<string, unknown> | undefined,
-  earlier: Record<string, unknown> | undefined,
-  read: Record<string, unknown>
-): Set<string> {
-  const out = new Set<string>();
-  if (before === undefined || after === undefined) return out;
-  for (const key of Object.keys(after)) {
-    if (
-      !Object.hasOwn(before, key) ||
-      keyOrderFreeJson(before[key]) !== keyOrderFreeJson(after[key])
-    ) {
-      continue;
-    }
-    if (
-      earlier !== undefined &&
-      Object.hasOwn(earlier, key) === Object.hasOwn(read, key) &&
-      keyOrderFreeJson(earlier[key]) === keyOrderFreeJson(read[key])
-    ) {
-      continue;
-    }
-    out.add(key);
-  }
-  return out;
 }

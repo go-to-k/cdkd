@@ -8,6 +8,7 @@ import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-
 import { REDACTED_SIBLING_SPECS } from '../../../src/provisioning/sibling-owned-members/redacted-siblings.js';
 import { SIBLING_WRITE_PAIRS } from '../../../src/provisioning/sibling-owned-members.js';
 import { isSameGenerationBag, markSameGenerationBag } from '../../../src/deployment/secret-redaction.js';
+import { keptUndeclaredKeys } from '../../../src/deployment/unsent-baseline.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { DECLARED_MEMBERS } from '../provisioning/_declared-member-cases.js';
 import { CASES, PARENT, put, withHiddenParent } from '../provisioning/_redacted-sibling-cases.js';
@@ -137,9 +138,14 @@ const PATHS: Record<string, Path> = {
 };
 
 describe.each(Object.entries(PATHS))('%s', (label, run) => {
-  // A rollback stores a declared list it left alone as the snapshot has it: nothing to ask.
-  const looksUp = (pair: string): boolean =>
-    label !== 'a rollback' || CASES[pair]!.parentProperties === undefined;
+  // A rollback keeps a declared list, and a grant, it left alone as the snapshot has it.
+  const looksUp = (pair: string): boolean => {
+    const [, type, key] = pair.split('|') as [string, string, string];
+    // Drift compares no `Policy` of an event bus that declares none.
+    const grant = keptUndeclaredKeys(type, {}).includes(key) && type !== 'AWS::Events::EventBus';
+    const kept = CASES[pair]!.parentProperties !== undefined || grant;
+    return label !== 'a rollback' || !kept;
+  };
 
   it.each(Object.keys(CASES))('stores no secret of another stack: %s', async (pair) => {
     const s = scenario(pair);

@@ -313,13 +313,13 @@ const CELLS: Record<string, Cell> = {
     stored: group(7, 'old', { Mode: 'x-accepted' }),
     drift: ['Mode'],
   },
-  'a grant added outside cdkd at an undeclared property: as after a deploy': {
+  'a grant added outside cdkd at an undeclared property': {
     type: 'AWS::IAM::Role',
     declared: { Description: 'old' },
     forward: { Description: 'new' },
     live: { Description: 'old', ManagedPolicyArns: ['arn:aws:iam::aws:policy/AdministratorAccess'] },
-    stored: { Description: 'old', ManagedPolicyArns: ['arn:aws:iam::aws:policy/AdministratorAccess'] },
-    drift: [],
+    stored: { Description: 'old' },
+    drift: ['ManagedPolicyArns'],
   },
   'a capacity a scaler in the stack moves': {
     type: 'AWS::ECS::Service',

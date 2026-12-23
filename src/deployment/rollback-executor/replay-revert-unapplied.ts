@@ -2,7 +2,8 @@ import type { Logger } from '../../types/config.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import { type SettleBaseline, baselineHoldingExpected } from '../expected-baseline.js';
-import { unchangedKeys, warnUncompared } from '../deploy-engine/observed-capture-expected.js';
+import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
+import { warnUncompared } from '../deploy-engine/observed-capture-expected.js';
 import { notInTransition } from '../deploy-engine/observed-capture-unapplied.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
@@ -26,7 +27,7 @@ export function revertSentKeys(
 
 /**
  * The baseline after an in-place revert: AWS's value, but the restored one where AWS did not take
- * the revert, and the earlier one (`kept`) at a declared key it did not send where drift differs.
+ * the revert, and the earlier one (`kept`) at a key it did not send where drift differs.
  */
 export async function baselineAfterRevert(args: {
   logicalId: string;
@@ -40,6 +41,8 @@ export async function baselineAfterRevert(args: {
   /** Keys AWS may still be changing. */
   converged: ReadonlySet<string>;
   read: Record<string, unknown>;
+  /** The revert ran through another route than the earlier baseline's, which spells it otherwise. */
+  otherRoute?: boolean | undefined;
   provider: ResourceProvider;
   readContext?: ReadCurrentStateContext;
   settle?: SettleBaseline | undefined;
@@ -79,29 +82,21 @@ export async function baselineAfterRevert(args: {
   }
   if (!first.compared || !expected.compared)
     warnUncompared(args.logger, logicalId, record.resourceType);
-  const untouched = untouchedKeys(args, expected.baseline);
   const kept = await baselineHoldingExpected({
     ...common,
     record: earlier ?? record,
     read: expected.baseline,
-    against: 'drift-baseline',
-    keys: untouched,
+    keys: untouchedKeys(args, expected.baseline),
     unsent: earlier?.observedProperties,
+    byTemplate: () => args.otherRoute === true,
   });
-  const before = earlier?.observedProperties ?? {};
-  // A key with a secret cannot be compared here. The snapshot holds it as state does.
-  const secret = kept.unseeded.flatMap(({ key }) => (Object.hasOwn(before, key) ? [key] : []));
-  const names = [...kept.seeded, ...secret].sort();
+  const names = kept.seeded;
   if (names.length > 0) {
     args.logger.debug(
       safeMsg`Rollback: ${displaySafe(logicalId)}: the drift baseline keeps its earlier value at ${displaySafe(names.join(', '))}, which the revert did not send.`
     );
   }
-  const baseline = {
-    ...kept.baseline,
-    ...Object.fromEntries(secret.map((key) => [key, structuredClone(before[key])])),
-  };
-  return { baseline: args.settle ? await args.settle(baseline) : baseline, kept: names };
+  return { baseline: args.settle ? await args.settle(kept.baseline) : kept.baseline, kept: names };
 }
 
 /** What a deploy that left these keys alone keeps too. With no bag, what was sent is unknown. */
@@ -111,11 +106,12 @@ function untouchedKeys(
 ): Set<string> {
   const before = earlier?.observedProperties;
   if (before === undefined) return new Set();
-  const unchanged = reverted.flatMap((bag) =>
-    bag === undefined ? [] : [unchangedKeys(bag, record.properties, before, read)]
+  const unsent = reverted.flatMap((bag) =>
+    bag === undefined ? [] : [unsentKeys(record.resourceType, bag, record.properties)]
   );
-  const [first = new Set<string>(), ...others] = unchanged;
-  return new Set(
-    [...first].filter((key) => !converged.has(key) && others.every((keys) => keys.has(key)))
+  const [first = new Set<string>(), ...others] = unsent;
+  const alone = [...first].filter(
+    (key) => !converged.has(key) && others.every((keys) => keys.has(key))
   );
+  return keysReadDifferently(new Set(alone), before, read);
 }

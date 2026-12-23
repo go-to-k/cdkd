@@ -19,7 +19,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { baselineHoldingExpected } from '../expected-baseline.js';
-import { unchangedKeys } from '../deploy-engine/observed-capture-expected.js';
+import { keptUndeclaredKeys, unsentKeys } from '../unsent-baseline.js';
 import { baselineAfterRevert } from './replay-revert-unapplied.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import {
@@ -179,6 +179,10 @@ export async function withRefreshedObservedBaseline(
     sent: refresh.sent?.names,
     converged: unsettledPropertiesOf(forward),
     read: held,
+    otherRoute:
+      refresh.routedTo !== undefined &&
+      record.provisionedBy !== undefined &&
+      refresh.routedTo !== record.provisionedBy,
     provider,
     readContext,
     settle,
@@ -236,10 +240,11 @@ async function withNewestSnapshot(
     return record;
   }
   const bags = revertedBags(refresh);
-  const leftAlone = Object.keys(record.properties ?? {}).filter(
+  const undeclared = keptUndeclaredKeys(record.resourceType, record.properties);
+  const leftAlone = [...Object.keys(record.properties ?? {}), ...undeclared].filter(
     (key) =>
       !refresh.sent?.names.has(key) &&
-      bags.every((bag) => unchangedKeys(bag, record.properties, undefined, {}).has(key))
+      bags.every((bag) => unsentKeys(record.resourceType, bag, record.properties).has(key))
   );
   if (before === undefined) {
     // Such a record is not read, unless that would lose a value recorded since.
@@ -248,6 +253,10 @@ async function withNewestSnapshot(
       record,
       read: now,
       provider: refresh.provider,
+      readContext: buildReadCurrentStateContext(
+        { resources: refresh.stateResources },
+        refresh.op.logicalId
+      ),
       against: 'template',
       keys: new Set(leftAlone),
     });
@@ -256,7 +265,7 @@ async function withNewestSnapshot(
   const observed = { ...before };
   for (const key of leftAlone) {
     // A block the revert keeps for Cloud Control was not declared before: no read model is copied.
-    if (before !== undefined && !Object.hasOwn(before, key)) continue;
+    if (before !== undefined && !Object.hasOwn(before, key) && !undeclared.includes(key)) continue;
     // The record lists masked positions by path, so a key with one stays as the journal has it.
     if (maskedLeafCoordinatesOf([before?.[key], now[key]]).length > 0) continue;
     if (Object.hasOwn(now, key)) observed[key] = now[key];
