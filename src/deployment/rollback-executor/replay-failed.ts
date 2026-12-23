@@ -1,3 +1,4 @@
+import { createMayReturnTokenHolder } from './orphan-identity.js';
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -293,6 +294,19 @@ export async function replayFailedOperationsUnbound(
             break;
           }
           if (await keptForAnotherHolder(skipScope, logger, op, op.physicalId!)) {
+            pending.add(op);
+            break;
+          }
+          if (ctx.foreignHolder === undefined && createMayReturnTokenHolder(op)) {
+            logger.warn(
+              safeMsg`  Rollback: Keeping created resource ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) ` +
+                safeMsg`\u2014 the template declares a ClientToken, so AWS may have returned ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}, which existed before this deploy. If this deploy created it and it is not in use, delete it by hand; the rollback journal keeps it.`
+            );
+            recordRollbackSkip(
+              skipScope,
+              op,
+              'The template declares a ClientToken, so AWS may have returned an existing resource, and the rollback did not delete it.'
+            );
             pending.add(op);
             break;
           }

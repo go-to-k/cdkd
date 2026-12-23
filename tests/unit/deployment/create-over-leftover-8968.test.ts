@@ -176,6 +176,10 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
     ['a missing permission', refusal(awsError('AccessDenied', 403))],
     ['a throttle', refusal(awsError('ThrottlingException', 400))],
     ['an error AWS did not write', new Error('local')],
+    [
+      'credentials that could not be read, so nothing was sent',
+      refusal(Object.assign(new Error('no credentials'), { name: 'CredentialsProviderError' })),
+    ],
     ['a failed step after the create', markAuxiliaryFailure(refusal(), 'Vpce')],
     ['a failure a second send cannot pass', markNonRetryable(refusal())],
     [

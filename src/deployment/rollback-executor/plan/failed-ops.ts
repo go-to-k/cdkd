@@ -10,7 +10,12 @@ import {
 import { effectiveProvisionedBy, shownLogicalId } from '../messages.js';
 import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { mintedRecordDiffers, RESOURCE_IDENTITY_TIMEOUT_MS } from '../orphan-identity.js';
+import {
+  mintedRecordDiffers,
+  recordHoldsId,
+  RESOURCE_IDENTITY_TIMEOUT_MS,
+  sameResourceId,
+} from '../orphan-identity.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
 import { deepEqual, isReplacementOp, isTypeChangeOp } from './classify.js';
 import { withMovedDependencyValues, type RevisionMoves } from '../revision-readers.js';
@@ -267,12 +272,7 @@ function stateHoldsPhysicalId(
   resourceType: string,
   physicalId: string
 ): boolean {
-  return Object.values(stateResources).some(
-    (r) =>
-      r?.resourceType === resourceType &&
-      typeof r.physicalId === 'string' &&
-      samePhysicalId(resourceType, r.physicalId, physicalId)
-  );
+  return Object.values(stateResources).some((r) => recordHoldsId(r, resourceType, physicalId));
 }
 
 /** A newer segment merely existing must not demote: a retry that collides on the name owns nothing. */
@@ -330,7 +330,7 @@ function mayOwn(o: SupersedeCandidate, orphan: FailedOperation, completed: boole
 
 function holdsSameId(resourceType: string, held: unknown, orphanId: string | undefined): boolean {
   if (typeof held !== 'string' || typeof orphanId !== 'string') return held === orphanId;
-  return samePhysicalId(resourceType, held, orphanId);
+  return sameResourceId(resourceType, held, orphanId);
 }
 
 /**

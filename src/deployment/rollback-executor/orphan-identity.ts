@@ -55,7 +55,7 @@ function mintedIdIsProof(resourceType: string, physicalId: string | undefined): 
   );
 }
 
-function mayHaveDeclaredToken(op: CreatedIdOp): boolean {
+export function createMayReturnTokenHolder(op: CreatedIdOp): boolean {
   if (!Object.hasOwn(DECLARED_CREATE_TOKEN, op.resourceType)) return false;
   const sent = op.attemptedProperties;
   return sent === undefined || Object.hasOwn(sent, DECLARED_CREATE_TOKEN[op.resourceType]!);
@@ -65,7 +65,7 @@ function mayHaveDeclaredToken(op: CreatedIdOp): boolean {
 export function createdIdIsProof(op: CreatedIdOp): boolean {
   return op.provisionedBy === 'cc-api'
     ? op.createdIdentifierUnique === true
-    : mintedIdIsProof(op.resourceType, op.physicalId) && !mayHaveDeclaredToken(op);
+    : mintedIdIsProof(op.resourceType, op.physicalId) && !createMayReturnTokenHolder(op);
 }
 
 export function orphanDeleteNeedsIdentity(
@@ -80,7 +80,7 @@ export function orphanDeleteNeedsIdentity(
 }
 
 export function orphanNeedsIdentity(op: CreatedIdOp): boolean {
-  if (op.provisionedBy === 'cc-api' || mayHaveDeclaredToken(op)) return !createdIdIsProof(op);
+  if (op.provisionedBy === 'cc-api' || createMayReturnTokenHolder(op)) return !createdIdIsProof(op);
   return orphanDeleteNeedsIdentity(op.resourceType, op.physicalId);
 }
 
@@ -248,15 +248,19 @@ export function mintedRecordDiffers(op: CreatedIdOp, record: ResourceState): boo
   );
 }
 
+/** `samePhysicalId`, where an ARN and its bare AWS-assigned id are also one resource. */
+export function sameResourceId(resourceType: string, a: string, b: string): boolean {
+  return samePhysicalId(resourceType, mintedIdPart(resourceType, a), mintedIdPart(resourceType, b));
+}
+
 export function recordHoldsId(
   record: ResourceState | undefined,
   resourceType: string,
   physicalId: string
 ): boolean {
-  if (record?.resourceType !== resourceType || typeof record.physicalId !== 'string') return false;
-  return samePhysicalId(
-    resourceType,
-    mintedIdPart(resourceType, record.physicalId),
-    mintedIdPart(resourceType, physicalId)
+  return (
+    record?.resourceType === resourceType &&
+    typeof record.physicalId === 'string' &&
+    sameResourceId(resourceType, record.physicalId, physicalId)
   );
 }

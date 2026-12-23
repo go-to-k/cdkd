@@ -70,7 +70,11 @@ import type {
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
-import { deadlineSleep, rethrowIfDeadlineStopped } from '../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  rethrowIfDeadlineStopped,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 
 const READBACK_KEYS: readonly string[] = [
   'IpAddressType',
@@ -405,8 +409,8 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
   }
 
   /**
-   * AWS keeps the private DNS name of an endpoint deleted while `pending` for many minutes after the
-   * endpoint is gone, and refuses the next endpoint that asks for it. Best effort.
+   * AWS can keep the private DNS name of an endpoint deleted while `pending` for many minutes after
+   * the endpoint is gone, and refuses the next endpoint that asks for it. Best effort.
    */
   private async waitWhilePendingPrivateDns(
     endpointId: string,
@@ -416,13 +420,17 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     const watch = startInterruptWatch(`VPC endpoint ${logicalId} pending wait`);
     const giveUpAt = Date.now() + this.endpointWait.pendingBeforeDeleteMs;
     try {
-      while (!watch.isInterrupted() && Date.now() < giveUpAt) {
+      while (Date.now() < giveUpAt) {
+        if (watch.isInterrupted()) throw watch.onInterrupted();
         const endpoint = await this.describe(endpointId);
+        if (watch.isInterrupted()) throw watch.onInterrupted();
+        throwIfDeadlineExpired();
         if (endpointState(endpoint) !== 'pending' || endpoint?.PrivateDnsEnabled !== true) return;
         await this.endpointWait.sleep(this.endpointWait.pollIntervalMs);
       }
     } catch (error) {
       rethrowIfDeadlineStopped(error);
+      if (isInterruptedWaitError(error)) throw error;
       this.logger.debug(
         mask(
           `VPC endpoint ${endpointId}: not readable before its delete (${describeAwsFailure(error).summary})`

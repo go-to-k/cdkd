@@ -135,6 +135,35 @@ describe('replay of a kept fix-forward orphan (go-to-k/cdkd#4754)', () => {
     expect(Object.keys(state)).toEqual(['Orphan']);
   });
 
+  it.each([
+    ['AWS::KMS::Key', '1234abcd-12ab-34cd-56ef-1234567890ab', 'arn:aws:kms:us-east-1:123456789012:key/'],
+    ['AWS::BedrockAgentCore::Runtime', 'rt-AbCdEf1234', 'arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/'],
+  ])('keeps a %s another logical id of the stack records under its ARN', async (type, id, arn) => {
+    const p = provider({ verdict: 'absent' });
+    const left = orphan({ resourceType: type, physicalId: id, createdResourceIdentity: undefined, attemptedProperties: {} });
+    const state = { Renamed: { ...fixForwardRecord(), resourceType: type, physicalId: arn + id } };
+    await replayFailedOperations([left], state, 'S', ctxFor(p), {});
+    expect(p.delete).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['keeps', { ClientToken: 'token-of-a-shared-runtime-0123456789' }, 0],
+    ['deletes', {}, 1],
+  ])('%s a runtime the automatic rollback meets, by whether a token was declared', async (_w, attemptedProperties, deletes) => {
+    const p = provider({ verdict: 'absent' });
+    const left = orphan({
+      resourceType: 'AWS::BedrockAgentCore::Runtime',
+      physicalId: 'rt-AbCdEf1234',
+      createdResourceIdentity: undefined,
+      attemptedProperties,
+    });
+    const ctx = ctxFor(p, { earlierRun: false });
+    const result = await replayFailedOperations([left], {}, 'S', ctx, {});
+    expect(p.delete).toHaveBeenCalledTimes(deletes);
+    expect(warned(ctx).includes('declares a ClientToken')).toBe(deletes === 0);
+    expect(result.remainingFailedOps.length).toBe(deletes === 0 ? 1 : 0);
+  });
+
   it('settles a GONE orphan with no delete, no skip and no "manual attention"', async () => {
     const p = provider({ identity: RESOURCE_NOT_FOUND });
     const state: Record<string, ResourceState> = { Orphan: fixForwardRecord() };

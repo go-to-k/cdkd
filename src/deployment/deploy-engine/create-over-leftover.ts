@@ -8,6 +8,7 @@ import { createdIdIsProof, recordHoldsId } from '../rollback-executor/orphan-ide
 import type { FailedOperation } from '../rollback-executor.js';
 import { isAmbiguousOutcomeError } from '../retryable-errors/transient.js';
 import { isAccessDeniedError } from '../../provisioning/name-lookup.js';
+import { neverReachedAws } from '../../provisioning/never-reached-aws.js';
 import { isMarkedNonRetryable, isThrottlingError } from '../retryable-errors/marks.js';
 import { hasReplayMayCollide } from '../retryable-errors/name-collision.js';
 import { createdBeforeFailure, isAuxiliaryFailure } from '../../provisioning/auxiliary-failure.js';
@@ -120,7 +121,7 @@ function refusedWithNothingMade(error: unknown, input: LeftoverCreate): boolean 
   if (isThrottlingError(error)) return false;
   let link: unknown = error;
   for (let depth = 0; depth < 10 && link instanceof Error; depth++) {
-    if (isAccessDeniedError(link)) return false;
+    if (isAccessDeniedError(link) || neverReachedAws(link)) return false;
     if (isAwsAuthoredFailure(link)) return true;
     link = link.cause;
   }
@@ -173,7 +174,9 @@ async function deleteOwnLeftover(engine: DeployEngine, input: LeftoverCreate): P
       retiredNameGenerations: previousState.retiredNameGenerations,
     }
   );
-  engine.leftoverRun.cleared.push(...outcome.handled);
+  if (outcome.skipped === 0 && outcome.leftInPlace === 0) {
+    engine.leftoverRun.cleared.push(...outcome.handled);
+  }
   return (
     outcome.failures === 0 &&
     outcome.skipped === 0 &&

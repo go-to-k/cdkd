@@ -900,6 +900,23 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
         delete interruptWatchTestSeam.commandOwnsInterrupts;
       });
 
+      it('sends no delete when Ctrl-C ends a leftover’s wait to leave pending', async () => {
+        mockSend.mockImplementation(() =>
+          Promise.resolve(described({ State: 'pending', PrivateDnsEnabled: true }))
+        );
+        const p = provider();
+        p.endpointWait.pendingBeforeDeleteMs = 1_000;
+        p.endpointWait.sleep = () => {
+          process.emit('SIGINT');
+          return Promise.resolve();
+        };
+        const error = await p
+          .delete('Endpoint', ID, TYPE, undefined, { failedCreateOrphan: true })
+          .catch((e: unknown) => e);
+        expect(isInterruptedWaitError(error)).toBe(true);
+        expect(sent(DeleteVpcEndpointsCommand)).toHaveLength(0);
+      });
+
       it('stops the available wait on Ctrl-C, the endpoint marked as created', async () => {
         mockSend.mockImplementation((cmd: unknown) =>
           cmd instanceof CreateVpcEndpointCommand

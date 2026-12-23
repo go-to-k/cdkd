@@ -99,8 +99,8 @@ cleanup() {
     wait "${DEPLOY_PID}" 2>/dev/null
   fi
   # The interrupted create's endpoint would hold the VPC if the destroy under test left it.
-  case "${LEFT_ID:-}" in
-    vpce-?*) aws ec2 delete-vpc-endpoints --vpc-endpoint-ids "${LEFT_ID}" --region "${REGION}" >/dev/null 2>&1 ;;
+  case "${JOURNALED_ID:-}" in
+    vpce-?*) aws ec2 delete-vpc-endpoints --vpc-endpoint-ids "${JOURNALED_ID}" --region "${REGION}" >/dev/null 2>&1 ;;
   esac
   if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >/dev/null 2>&1
@@ -265,11 +265,11 @@ DESTROY_SECS=$(( $(date +%s) - T0 ))
 assert_endpoint_gone() { # usage: assert_endpoint_gone <id> <label>
   local attempt state
   for attempt in $(seq 1 24); do
-    if gone_probe aws ec2 describe-vpc-endpoints --vpc-endpoint-ids "$1" --region "${REGION}"; then
-      return 0
-    fi
-    state="$(aws ec2 describe-vpc-endpoints --vpc-endpoint-ids "$1" --region "${REGION}" \
+    # One listing, not a probe and then a read: the endpoint can vanish between the two.
+    state="$(aws ec2 describe-vpc-endpoints --region "${REGION}" \
+      --filters "Name=vpc-endpoint-id,Values=$1" \
       --query 'VpcEndpoints[0].State' --output text)" || return 1
+    [ "${state}" != "None" ] || return 0
     case "${state}" in deleted | Deleted) return 0 ;; esac
     echo "    $2 endpoint $1 is ${state} (attempt ${attempt}/24)"
     sleep 5
@@ -353,6 +353,7 @@ interrupt_during_endpoint_create() { # sets LEFT_VPC and LEFT_ID
     echo "FAIL: the rollback journal does not record ${LEFT_ID}" >&2
     exit 1
   fi
+  JOURNALED_ID="${LEFT_ID}"
   recorded="$(state_field '.resources.StsEndpoint.physicalId')" || exit 1
   if [ -n "${recorded}" ]; then
     echo "FAIL: the interrupted endpoint is in the state record: nothing to test" >&2

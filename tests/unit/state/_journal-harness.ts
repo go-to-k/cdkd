@@ -284,8 +284,21 @@ export class World {
     }
   }
 
+  private isUnrecordedLeftover(pid: string): boolean {
+    const state = this.json<{ resources?: Record<string, { physicalId?: string }> }>(this.keys.state);
+    if (Object.values(state?.resources ?? {}).some((r) => r.physicalId === pid)) return false;
+    return this.segments().some((seg) =>
+      (seg.failedOperations ?? []).some(
+        (op) => op['physicalId'] === pid && op['physicalIdRecoveredFromError'] === true
+      )
+    );
+  }
+
   /** A rollback's AWS effect: which segment ordered it, and is it stale? */
   checkRollbackAct(kind: 'delete' | 'update', pid: string, gen?: number): void {
+    // As in the model, a stale replay acts on a recorded resource. A failed create's own leftover,
+    // which no record holds, is deleted whenever a rollback meets it.
+    if (kind === 'delete' && this.isUnrecordedLeftover(pid)) return;
     let newest: number | undefined;
     for (const seg of this.segments()) {
       const orders = [...(seg.operations ?? []), ...(seg.failedOperations ?? [])].some((op) =>
