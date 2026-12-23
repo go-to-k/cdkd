@@ -282,9 +282,10 @@ function withQualifierApart(
   if (typeof sent !== 'string' || typeof read !== 'string') return aws;
   if (typeof qualifier !== 'string' || qualifier === '' || holds(aws, 'Qualifier')) return aws;
   const suffix = `:${qualifier}`;
-  const alreadyQualified = read === sent || read.endsWith(`:function:${sent}`);
-  if (alreadyQualified || !read.endsWith(suffix)) return aws;
-  return { ...aws, TargetFunctionArn: read.slice(0, -suffix.length), Qualifier: qualifier };
+  if (!read.endsWith(suffix)) return aws;
+  const qualified = read === sent || read.endsWith(`:function:${sent}`);
+  const target = qualified ? read : read.slice(0, -suffix.length);
+  return { ...aws, TargetFunctionArn: target, Qualifier: qualifier };
 }
 
 /**

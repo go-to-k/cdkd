@@ -186,7 +186,7 @@ DELAY="$(aws elbv2 describe-target-group-attributes --region "${REGION}" \
   --query "Attributes[?Key=='deregistration_delay.timeout_seconds'].Value | [0]" --output text)"
 aws iam get-login-profile --user-name "${USER_NAME}" >/dev/null
 FORCE_SSL="$(aws rds describe-db-parameters --region "${REGION}" --db-parameter-group-name "${PARAMETERS}" \
-  --query "Parameters[?ParameterName=='rds.force_ssl'].ParameterValue | [0]" --output text)"
+  --output json | jq -r '.Parameters[] | select(.ParameterName == "rds.force_ssl") | .ParameterValue')"
 TEAM="$(aws glue get-tags --region "${REGION}" --resource-arn "${JOB_ARN}" --query Tags.team --output text)"
 ADDRESSES="$(aws wafv2 get-ip-set --region "${REGION}" --scope REGIONAL --name "${IP_SET_NAME}" \
   --id "${IP_SET_ID}" --query 'length(IPSet.Addresses)' --output text)"
