@@ -40,6 +40,13 @@ const DB_INSTANCE: Case = {
   attribute: 'DbiResourceId',
 };
 
+const PIPE: Case = {
+  logicalId: 'KeptPipe',
+  resourceType: 'AWS::Pipes::Pipe',
+  physicalId: 'cdkd-sandbox-KeptPipe',
+  attribute: 'CreationTime',
+};
+
 const RECORDED = 'RECORDED-ID-0001';
 const STRANGER = 'STRANGER-ID-9999';
 
@@ -82,7 +89,7 @@ function plan(
     getProvider: () => provider,
     nameProperties: (t) => {
       const real = explicitNamePropertyFor(t);
-      return real === undefined ? [] : [real];
+      return real === undefined ? (t === PIPE.resourceType ? ['Name'] : []) : [real];
     },
     readSiblingClaims: async () => new Set<string>(),
     logger: { debug: vi.fn() },
@@ -90,7 +97,7 @@ function plan(
 }
 
 describe('planOrphanAdoption identity compare (#6655)', () => {
-  for (const c of [ROLE, TABLE, DB_INSTANCE]) {
+  for (const c of [ROLE, TABLE, DB_INSTANCE, PIPE]) {
     describe(c.resourceType, () => {
       it('adopts when import() returns the recorded id, with no identity read', async () => {
         const resourceIdentity = vi.fn(async () => STRANGER);
@@ -127,6 +134,17 @@ describe('planOrphanAdoption identity compare (#6655)', () => {
       });
     });
   }
+
+  it('a pipe whose import returns no time adopts as before, without comparing its token', async () => {
+    const resourceIdentity = vi.fn(async () => STRANGER);
+    const outcome = await plan(PIPE, {
+      recorded: { CreationTime: RECORDED },
+      imported: {},
+      resourceIdentity,
+    });
+    expect(Object.keys(outcome.adopted)).toEqual(['KeptPipe']);
+    expect(resourceIdentity).not.toHaveBeenCalled();
+  });
 
   it('a legacy record without the id adopts as before and acquires the imported one', async () => {
     const resourceIdentity = vi.fn(async () => STRANGER);

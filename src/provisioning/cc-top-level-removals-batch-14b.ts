@@ -320,6 +320,19 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
     { DataExport: RESET_14, Exclude: RESET_14, Include: RESET_14, Tags: RESET_14 },
   ],
   ['AWS::SCN::DataIntegrationFlow', { Tags: RESET_14 }],
+  [
+    'AWS::SCN::Dataset',
+    {
+      Description: {
+        ...refused14(
+          'CloudFormation sends no description, and Supply Chain rejects an update without one',
+          'keep Description in the template, with another text'
+        ),
+        evidence: '#8934',
+      },
+      Tags: { ...RESET_14, evidence: '#8934' },
+    },
+  ],
   ['AWS::SCN::Instance', { InstanceDescription: KEPT_14, InstanceName: KEPT_14 }],
   [
     'AWS::SCN::Namespace',

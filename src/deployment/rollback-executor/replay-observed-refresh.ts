@@ -1,3 +1,4 @@
+import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { withDriftOnlyKeysCarried } from '../../provisioning/drift-only-read-keys.js';
 import { stampObservedCaptureMissed } from '../observed-capture-missed.js';
 import { RESOURCE_NOT_FOUND, type ResourceProvider } from '../../types/resource.js';
@@ -99,6 +100,18 @@ export async function withRefreshedObservedBaseline(
   if (observed === undefined || observed === RESOURCE_NOT_FOUND) {
     return unread(record, refresh, observed === RESOURCE_NOT_FOUND);
   }
+  // Now, not only at the save: this rollback may delete the sibling's record before it.
+  observed = withoutRedactedSiblingMembers(
+    refresh.op.resourceType,
+    record.physicalId,
+    observed,
+    refresh.desiredProps,
+    readContext.siblings,
+    {
+      previous: record.observedProperties,
+      context: { ...readContext, afterOwnWrite: true },
+    }
+  );
   // Only a completed forward op's bag is evidence AWS holds a key; a failed op's attempted bag is
   // not.
   if (refresh.recreated !== true && !isReplacedByRevert(record)) {

@@ -80,6 +80,13 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'at load or per op. Drop-only is pinned in removed-referents-7538.test.ts and ' +
       'ecs-service-referent-detach-7538.test.ts.',
   },
+  'src/deployment/sibling-redacted-baselines.ts': {
+    sites: 1,
+    why:
+      'A `:`-form WRITE in `recordWithoutRedactedSiblingMembers`: the record\'s own ' +
+      '`observedProperties` with the members a redacted sibling may own taken OUT. ' +
+      'Removal only, so it adds no leaf to redact.',
+  },
   'src/provisioning/providers/elbv2/oidc-secret.ts': {
     sites: 1,
     why:
@@ -279,8 +286,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(35);
-    expect(Object.keys(EXPECTED)).toHaveLength(25);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(36);
+    expect(Object.keys(EXPECTED)).toHaveLength(26);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {

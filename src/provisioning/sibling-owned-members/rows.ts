@@ -40,8 +40,11 @@ export function plainString(value: unknown): string | undefined {
 function clusterWrites(properties: Record<string, unknown>): SiblingWrite[] {
   const cluster = plainString(properties['Cluster']);
   if (cluster === undefined) return [];
-  const arn = /^arn:[^:]+:ecs:[^:]*:[^:]*:cluster\/(.+)$/.exec(cluster);
-  return [{ parent: arn ? arn[1]! : cluster }];
+  return [{ parent: ecsClusterNameOf(cluster) }];
+}
+
+export function ecsClusterNameOf(cluster: string): string {
+  return /^arn:[^:]+:ecs:[^:]*:[^:]*:cluster\/(.+)$/.exec(cluster)?.[1] ?? cluster;
 }
 
 function snsSubscriptionIdentity(element: unknown): string | undefined {
@@ -59,7 +62,7 @@ function snsSubscriptionWrites(properties: Record<string, unknown>): SiblingWrit
   return topic === undefined || member === undefined ? [] : [{ parent: topic, member }];
 }
 
-function canonicalJson(value: unknown): string | undefined {
+export function canonicalJson(value: unknown): string | undefined {
   let doc = value;
   if (typeof doc === 'string') {
     try {
@@ -190,7 +193,7 @@ function instanceAttachmentIdentity(idField: 'VolumeId' | 'NetworkInterfaceId') 
     isPlainRecord(element) ? plainString(element[idField]) : undefined;
 }
 
-function bareZoneId(id: string): string {
+export function bareZoneId(id: string): string {
   return id.replace(/^\/hostedzone\//, '');
 }
 
@@ -199,7 +202,7 @@ function queryLoggingConfigWrites(properties: Record<string, unknown>): SiblingW
   return zone === undefined ? [] : [{ parent: bareZoneId(zone) }];
 }
 
-function analyzerName(ref: string): string {
+export function analyzerName(ref: string): string {
   const at = ref.indexOf(':analyzer/');
   return at < 0 ? ref : ref.slice(at + ':analyzer/'.length);
 }

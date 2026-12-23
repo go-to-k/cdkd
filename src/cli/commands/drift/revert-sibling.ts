@@ -5,7 +5,7 @@ import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
 import { reportHeading, reportResource } from './report.js';
-import { isWritableParentType } from './cross-stack-writers.js';
+import { isWritableParentType, unreadableStacksFor } from './cross-stack-writers.js';
 import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,
@@ -89,10 +89,11 @@ export function unreadableWriterRevertRefusal(
   outcome: Pick<DriftedOutcome, 'resourceType'>,
   report: Pick<StackDriftReport, 'crossStackWriters'>
 ): string | undefined {
-  const unreadable = report.crossStackWriters?.unreadableWriterStacks ?? [];
+  const writers = report.crossStackWriters;
+  const unreadable = writers ? unreadableStacksFor(writers, outcome.resourceType) : [];
   if (unreadable.length === 0 || !isWritableParentType(outcome.resourceType)) return undefined;
   return (
-    `the state of ${unreadable.length} other stack(s) in this region could not be read, ` +
+    `the state of ${unreadable.length} other stack(s) could not be read, ` +
     'and a resource there may manage a member of this resource. ' +
     'Re-run when every stack can be read (any cdkd write to a legacy record with no region ' +
     'migrates it), or use --accept to keep the live value.'

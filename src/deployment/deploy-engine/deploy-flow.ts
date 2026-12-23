@@ -56,6 +56,7 @@ import { evaluateDeployConditions } from './deploy-flow/conditions.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
 import { snapshotLoadedRecord } from './deploy-flow/record-rewrites.js';
+import { stateWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
 import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';
 import {
   checkNestedSsmNames,
@@ -156,6 +157,8 @@ export async function doDeployWithPrefetch(
     };
     const currentEtag = currentStateData?.etag;
     const loadedRecord = snapshotLoadedRecord(currentState, currentStateData?.bodyText);
+    // Before the journal copies any record: an older cdkd may have stored a sibling's secret.
+    currentState.resources = stateWithoutRedactedSiblingMembers(currentState).resources;
     // The raw body may hold pre-scrub plaintext: keep it only in the snapshot.
     if (currentStateData) delete currentStateData.bodyText;
     if (!engine.options.parentStackInfo) {
