@@ -275,7 +275,7 @@ importers:
         specifier: ^3.1189.0
         version: 3.1189.0
       '@aws-sdk/client-detective':
-        specifier: ^3.1189.0
+        specifier: ^3.1195.0
         version: 3.1195.0
       '@aws-sdk/client-dlm':
         specifier: ^3.1189.0

@@ -48,7 +48,7 @@ cleanup() {
   [ "${STARTED}" = 1 ] || return 0
   echo "==> Cleanup"
   set +eu
-  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >/dev/null 2>&1
+  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   local arn
   arn="$(graph_arns)"
   case "${arn}" in
@@ -66,7 +66,7 @@ deploy() { # usage: deploy <phase>
   echo "==> Phase $1: deploy"
   STARTED=1
   CDKD_TEST_PHASE="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
-    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+    --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
 }
 recorded_id() { # usage: recorded_id <logical id>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -er --arg id "$1" '.resources[$id].physicalId'
@@ -91,7 +91,7 @@ deploy 3
 expect_tags '{}' 3
 
 echo "==> Destroy"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force
 LEFT="$(graph_arns)"
 [ -z "${LEFT}" ] || [ "${LEFT}" = "None" ] || { echo "FAIL: a Detective graph remains after destroy" >&2; exit 1; }
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
