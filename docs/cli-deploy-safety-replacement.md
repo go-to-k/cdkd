@@ -350,8 +350,8 @@ removal.
 
 - **A table name that differs only in letter case** is the same table, because
   Glue lowercases table names. It updates in place.
-- **Declaring the name a table already has**, on a table whose recorded template
-  declared none, updates it in place. CloudFormation tries to replace the table
+- **Declaring in `TableInput.Name` the name a table already has**, on a table
+  whose recorded template declared none, updates it in place. CloudFormation tries to replace the table
   and fails.
 - **Another table holds the new name.** The replacement creates the renamed
   table first, so the create fails and nothing is deleted, with or without

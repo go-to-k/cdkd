@@ -66,9 +66,25 @@ describe('glueTableNameChanged (issue #3750)', () => {
     ['the name the table has', 'Orders', false],
     ['another name', 'sales', true],
     ['a suffix of the name', 'ders', true],
+    ['a masked name', '***', false],
+    ['a dynamic reference', '{{resolve:ssm:/table}}', false],
   ])('declaring %s on a nameless record -> %s', (_label, name, expected) => {
-    const siblings = { oldProperties: {}, newProperties: {}, physicalId: 'db|orders' };
+    const siblings = {
+      oldProperties: { DatabaseName: 'DB' },
+      newProperties: {},
+      physicalId: 'db|orders',
+    };
     expect(glueTableNameChanged({}, { Name: name }, siblings)).toBe(expected);
+  });
+
+  it.each([
+    ['a table whose name holds a pipe', 'db', 'db|archive|orders', true],
+    ['a Cloud Control id', 'db', '111111111111|db|orders', false],
+    ['a hidden database name', '***', 'db|orders', false],
+    ['no recorded id', 'db', undefined, true],
+  ])('declaring `orders` on %s -> %s', (_label, database, physicalId, expected) => {
+    const siblings = { oldProperties: { DatabaseName: database }, newProperties: {}, physicalId };
+    expect(glueTableNameChanged({}, { Name: 'orders' }, siblings)).toBe(expected);
   });
 
   it('is the registry rule for AWS::Glue::Table TableInput, and only TableInput is classified', () => {

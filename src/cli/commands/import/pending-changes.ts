@@ -15,6 +15,7 @@ import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/r
 import type { ResourceState } from '../../../types/state.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
+import { withoutGeneratedFallbackName } from '../../../provisioning/resource-name.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { withDeclaredAtMaskedPlaceholders } from '../../../provisioning/cloud-control/read-masked-members.js';
 import type { getLogger } from '../../../utils/logger.js';
@@ -65,7 +66,7 @@ export async function reconcileImportedProperties(args: {
     else if (key !== undefined) differing.add(key);
   }
   const unrecorded: PendingChangeOutcome['unrecorded'] = [];
-  const candidate: Record<string, unknown> = structuredClone(declared);
+  let candidate: Record<string, unknown> = structuredClone(declared);
   const recordable = withDeclaredAtMaskedPlaceholders(resourceType, observed, declared);
   const pending: string[] = [];
   for (const key of [...differing].sort()) {
@@ -77,6 +78,8 @@ export async function reconcileImportedProperties(args: {
     else delete candidate[key];
     pending.push(key);
   }
+  // A recorded name the template does not declare would read as a removed name: a replacement.
+  candidate = withoutGeneratedFallbackName(resourceType, declared, candidate);
   if (hasOwnKey(declared, TAGS) && (hasOwnKey(observed, TAGS) || tagsCompared)) {
     const tags = mergedTags(declared[TAGS], hasOwnKey(observed, TAGS) ? observed[TAGS] : undefined);
     if (tags === 'shape') {
@@ -100,7 +103,13 @@ export async function reconcileImportedProperties(args: {
   if (pending.length > 0) {
     const diff = new DiffCalculator();
     for (;;) {
-      const verdicts = await diff.compareProperties(resourceType, candidate, declared);
+      const verdicts = await diff.compareProperties(
+        resourceType,
+        candidate,
+        declared,
+        undefined,
+        resource.physicalId
+      );
       const replacing = verdicts
         .filter((v) => v.requiresReplacement && pending.includes(v.path))
         .map((v) => v.path);

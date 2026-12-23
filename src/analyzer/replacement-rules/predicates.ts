@@ -1,5 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
+import {
+  mentionsDynamicReference,
+  mentionsMask,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { sameLambdaFunctionAddress } from '../../utils/lambda-function-name.js';
 import type { ReplacementSiblings } from './types.js';
 
@@ -189,6 +193,19 @@ export function iamRolePathChanged(oldValue: unknown, newValue: unknown): boolea
   return !isDeepStrictEqual(oldPath, newPath);
 }
 
+const isHiddenText = (text: string): boolean =>
+  mentionsMask(text) || mentionsDynamicReference(text);
+
+/** The recorded id is `<database>|<table>`, after `<catalog>|` on the Cloud Control route. */
+function glueTableIsNamed(name: string, siblings: ReplacementSiblings | undefined): boolean {
+  const database = siblings?.oldProperties['DatabaseName'];
+  const tail =
+    typeof database === 'string' && !isHiddenText(database)
+      ? `${database.toLowerCase()}|${name}`
+      : name;
+  return `|${siblings?.physicalId?.toLowerCase() ?? ''}`.endsWith(`|${tail}`);
+}
+
 /**
  * Glue lowercases table names. CloudFormation also replaces the table when the name is added or
  * removed. Any doubt must answer false: a wrong true plans a DELETE of a table nobody renamed.
@@ -210,9 +227,10 @@ export function glueTableNameChanged(
   const oldName = nameOf(oldValue, siblings?.oldProperties['Name']);
   const newName = nameOf(newValue, siblings?.newProperties['Name']);
   if (oldName === undefined || newName === undefined) return false;
-  // Declaring the name the table already has (`<database>|<table>`) renames nothing.
   if (oldName === null && newName !== null) {
-    return siblings?.physicalId?.toLowerCase().endsWith(`|${newName}`) !== true;
+    // A hidden name may be the current one. The provider refuses a real rename before any write.
+    if (isHiddenText(newName)) return false;
+    return !glueTableIsNamed(newName, siblings);
   }
   return oldName !== newName;
 }

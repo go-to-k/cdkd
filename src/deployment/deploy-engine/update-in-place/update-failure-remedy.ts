@@ -142,6 +142,7 @@ function inPlaceByRule(
   const siblings = {
     oldProperties: input.record.properties,
     newProperties: input.desiredProperties,
+    physicalId: input.record.physicalId,
   };
   return properties.every(
     (p) =>
