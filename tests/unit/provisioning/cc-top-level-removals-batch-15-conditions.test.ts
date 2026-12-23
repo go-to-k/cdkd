@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { retainedReferences } from '../../../src/analyzer/implicit-delete-deps.js';
 import { stampRemovalShownKeys } from '../../../src/deployment/deploy-engine/removal-shown-keys.js';
+import { confirmableRemovals } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 import { findCcTopLevelRemovalRefusals } from '../../../src/provisioning/cc-top-level-removals.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
@@ -128,6 +129,7 @@ describe('batch 15 refusals that a sibling lifts (go-to-k/cdkd#8040)', () => {
     const target: ResourceState = { ...record };
     stampRemovalShownKeys(target, { ...record, properties: { ...record.properties, [property]: arn } }, { [property]: arn });
     expect(target.ccRemovalShownKeys).toBeUndefined();
+    expect(confirmableRemovals(type, record.properties, new Set([property]))).toEqual([]);
     expect([...retainedReferences({ ...record, observedProperties: { [property]: arn } })]).toEqual([arn]);
   });
 });
