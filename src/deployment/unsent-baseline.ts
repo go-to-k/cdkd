@@ -156,14 +156,14 @@ function addsMember(live: unknown, earlier: unknown, declared: unknown): boolean
   }
   if (!isBag(live) || !isBag(declared)) return false;
   const was = isBag(earlier) ? earlier : {};
-  return Object.keys(live).some((key) =>
+  return [...Object.keys(live), ...Object.keys(was)].some((key) =>
     hasOwnKey(declared, key)
       ? addsMember(live[key], hasOwnKey(was, key) ? was[key] : undefined, declared[key])
       : at(live, key) !== at(was, key)
   );
 }
 
-/** Whether a reported difference is a member the template does not have. */
+/** Whether a reported difference is at a member the template does not have. */
 function addsUndeclaredMember(change: PropertyDrift, declared: Bag): boolean {
   let expected: unknown = declared;
   for (const segment of change.keys ?? change.path.split('.')) {

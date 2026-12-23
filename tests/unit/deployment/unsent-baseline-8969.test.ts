@@ -650,6 +650,60 @@ describe.each(Object.entries(WRITERS))('a list a %s did not send', (writer, writ
   });
 });
 
+/**
+ * The class of #8969, #9060 and #9063: which side the baseline takes at one member of an unsent
+ * property. Every container by member by change by writer; one rule for all, the change is reported.
+ */
+const CONTAINERS: Record<string, (member: Bag) => Bag[string]> = {
+  'a map': (member) => ({ Name: 'a', ...member }),
+  'a map in a map': (member) => ({ Name: 'a', In: { Name: 'b', ...member } }),
+  'an entry of a list': (member) => [{ Name: 'a', ...member }, { Name: 'b', V: 1 }],
+  'the only entry of a list': (member) => [{ Name: 'a', ...member }],
+  'a map in an entry': (member) => [{ Name: 'a', In: { Name: 'c', ...member } }, { Name: 'b', V: 1 }],
+  'a list in an entry': (member) => [{ Name: 'a', In: [{ Name: 'c', ...member }, { Name: 'd', V: 1 }] }, { Name: 'b', V: 1 }],
+  'a list of maps in a map': (member) => ({ Name: 'a', In: [{ Name: 'c', ...member }, { Name: 'd', V: 1 }] }),
+};
+const VALUES: Record<string, [Bag[string], Bag[string]]> = {
+  scalar: ['old', 'new'],
+  flag: [true, false],
+  list: [['x'], ['x', 'y']],
+  map: [{ K: 'old' }, { K: 'new' }],
+};
+const CHANGES: Record<string, (old: Bag, now: Bag) => [Bag, Bag]> = {
+  'another value': (old, now) => [old, now],
+  added: (_old, now) => [{}, now],
+  removed: (old) => [old, {}],
+};
+const TABLE = Object.entries(CONTAINERS).flatMap(([container, wrap]) =>
+  Object.entries(VALUES).flatMap(([kind, [old, now]]) =>
+    Object.entries(CHANGES).flatMap(([change, apply]) =>
+      ['left out of the template', 'declared']
+        // The template's own value coming back is no change to report.
+        .filter((member) => member !== 'declared' || change !== 'added')
+        .map((member) => {
+          const [was, live] = apply({ M: old }, { M: now });
+          const own = member === 'declared' ? { M: old } : {};
+          return [`${kind} ${member}, ${change}, in ${container}`, wrap(own), wrap(was), wrap(live)] as const;
+        })
+    )
+  )
+);
+
+describe.each(Object.entries(WRITERS))('an outside change a %s did not send', (writer, write) => {
+  it.each(TABLE)('stays reported: %s', async (_name, own, was, now) => {
+    const [old, next] = writer === 'rollback' ? ['new', 'old'] : ['old', 'new'];
+    const go = async (live: Bag[string]): Promise<string[]> => {
+      const earlier = { Box: was, Name: writer === 'rollback' ? 'old' : old };
+      const start: Records = { [ID]: record('AWS::Custom::Box', { Box: own, Name: old }, { observedProperties: earlier }) };
+      const [to, read] = [{ Box: own, Name: next }, { Box: live, Name: next }];
+      const after = writer === 'rollback' ? await rollBack(start, to, read, {}, undefined, earlier) : await write(start, to, read);
+      return (await drift(after, read)).map((path) => path.split(/[.[]/)[0]!);
+    };
+    expect(await go(was), 'nothing changed').toEqual([]);
+    expect([...new Set(await go(now))]).toEqual(['Box']);
+  });
+});
+
 describe('a member that only looks mirrored', () => {
   // `completeLegacyLocalReplica` completes a baseline without the replica; a partial entry stops it.
   it('makes no replica entry of its own', async () => {
