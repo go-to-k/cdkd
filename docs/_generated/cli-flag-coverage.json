@@ -138,6 +138,7 @@
         "cross-stack-replace-consumer-rollback",
         "cross-stack-secret-import",
         "custom-resource-noecho-nested",
+        "elasticsearch-domain-removal-replace",
         "importvalue-chain",
         "noecho-named-producer",
         "outputs-only-export",
