@@ -273,6 +273,17 @@ describe('the stack scope', () => {
     expect(reads).toBe(2);
   });
 
+  it('the bucket reader asks for the whole listing, so a partial page refuses', async () => {
+    const asked: unknown[] = [];
+    const backend = {
+      config: { prefix: 'cdkd' },
+      listRawKeys: async (_p: string, complete?: boolean) => (asked.push(complete), []),
+      getRawObject: async () => '{}',
+    };
+    await bucketKeyRecords(backend)(new Set(['AKIAOTHER']));
+    expect(asked).toEqual([true]);
+  });
+
   it("the bucket reader reads every state at any prefix depth, the operating stack's own included", async () => {
     const backend = {
       config: { prefix: 'cdkd' },

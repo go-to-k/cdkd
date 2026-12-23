@@ -392,9 +392,11 @@ function withoutReimportedOrphans(
   if (!Array.isArray(orphans)) return existingState;
   const taken = (entry: unknown): boolean => {
     const row = entry as { logicalId?: unknown; state?: ResourceState } | null;
+    // Access keys only: a duplicate record of any other type stays as on main.
     return rows.some(
       (r) =>
         r.outcome === 'imported' &&
+        r.resourceType === 'AWS::IAM::AccessKey' &&
         r.logicalId === row?.logicalId &&
         r.resourceType === row?.state?.resourceType &&
         typeof r.physicalId === 'string' &&

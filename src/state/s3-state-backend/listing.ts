@@ -259,7 +259,11 @@ export async function getRawObject(this: S3StateBackend, key: string): Promise<s
   }
 }
 
-export async function listRawKeys(this: S3StateBackend, keyPrefix: string): Promise<string[]> {
+export async function listRawKeys(
+  this: S3StateBackend,
+  keyPrefix: string,
+  complete = false
+): Promise<string[]> {
   await this.ensureClientForBucket();
   const keys: string[] = [];
   let continuationToken: string | undefined;
@@ -275,8 +279,12 @@ export async function listRawKeys(this: S3StateBackend, keyPrefix: string): Prom
       })
     );
     const contents = response.Contents ?? [];
-    // A partial listing read as whole hides keys from every caller that sweeps or checks it.
-    if (typeof response.KeyCount === 'number' && response.KeyCount !== contents.length) {
+    // `complete`: a partial listing read as whole would hide a record a refusal depends on.
+    if (
+      complete &&
+      typeof response.KeyCount === 'number' &&
+      response.KeyCount !== contents.length
+    ) {
       throw new Error(
         `S3 returned a listing page of the state bucket whose KeyCount does not match its entries`
       );
@@ -284,11 +292,12 @@ export async function listRawKeys(this: S3StateBackend, keyPrefix: string): Prom
     for (const obj of contents) {
       const decoded = decodeListingKey(obj.Key);
       if (!decoded) {
+        if (!complete) continue;
         throw new Error(`S3 returned a listing entry of the state bucket with no key`);
       }
       keys.push(decoded);
     }
-    if (response.IsTruncated === true && !response.NextContinuationToken) {
+    if (complete && response.IsTruncated === true && !response.NextContinuationToken) {
       throw new Error(
         `S3 returned a truncated listing of the state bucket with no continuation token`
       );

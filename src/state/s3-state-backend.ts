@@ -539,8 +539,8 @@ export class S3StateBackend {
     return getRawObject.call(this, key);
   }
 
-  listRawKeys(keyPrefix: string): Promise<string[]> {
-    return listRawKeys.call(this, keyPrefix);
+  listRawKeys(keyPrefix: string, complete?: boolean): Promise<string[]> {
+    return listRawKeys.call(this, keyPrefix, complete);
   }
 
   listRawObjects(

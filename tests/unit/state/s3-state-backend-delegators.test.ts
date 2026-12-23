@@ -95,7 +95,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, number]> = [
   ['earlierStateResources', 'listing', 3],
   ['lockUnderPrefix', 'listing', 3],
   ['getRawObject', 'listing', 1],
-  ['listRawKeys', 'listing', 1],
+  ['listRawKeys', 'listing', 2],
   ['listRawObjects', 'listing', 2],
   ['deleteRawObjects', 'listing', 1],
   ['purgeNoncurrentVersions', 'listing', 2],

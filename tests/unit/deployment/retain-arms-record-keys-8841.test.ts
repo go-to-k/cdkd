@@ -92,16 +92,19 @@ describe('Retain arms record the access key they keep', () => {
     const out = await recorded(() => deleteMarkedRecreate(error, scope));
     expect(out).toEqual({ written: ['AKIAKEPTEXAMPLE'], refused: true });
     expect(provider.delete).not.toHaveBeenCalled();
-    // It was never recorded, so a failed write only warns: the arm still never throws.
-    const logger = quiet();
+    // A failed write fails the op, naming the key it leaves, and still deletes nothing.
     await withStackAccessKeys(
       false,
-      () => expect(deleteMarkedRecreate(error, { ...(scope as object), logger } as never)).resolves.toBe(false),
+      () =>
+        expect(deleteMarkedRecreate(error, scope)).rejects.toMatchObject({
+          code: 'KEPT_ACCESS_KEY_UNRECORDED',
+          message: expect.stringMatching(/AKIAKEPTEXAMPLE[\s\S]*SlowDown/),
+        }),
       undefined,
       async () => {
         throw new Error('SlowDown');
       }
     );
-    expect(logger.warn.mock.calls.flat().join('\n')).toMatch(/SlowDown/);
+    expect(provider.delete).not.toHaveBeenCalled();
   });
 });

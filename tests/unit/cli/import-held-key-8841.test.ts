@@ -114,6 +114,12 @@ describe('cdkd import of a kept access key', () => {
     const kept = buildStackState('S', 'us-east-1', [row], new TemplateParser(), template,
       ({ version: 19, stackName: 'S', region: 'us-east-1', resources: {}, outputs: {}, lastModified: 0, orphans: [sameIdOtherType] }) as unknown as StackState, true);
     expect(kept.orphans).toEqual([sameIdOtherType]);
+    // Any other type's own orphan stays, as on main.
+    const queue = { logicalId: 'Q', orphanedAt: 0, state: { physicalId: 'q', resourceType: 'AWS::SQS::Queue', properties: {} } };
+    const queueRow = { logicalId: 'Q', resourceType: 'AWS::SQS::Queue', outcome: 'imported' as never, physicalId: 'q' };
+    const queueKept = buildStackState('S', 'us-east-1', [queueRow], new TemplateParser(), template,
+      ({ version: 19, stackName: 'S', region: 'us-east-1', resources: {}, outputs: {}, lastModified: 0, orphans: [queue] }) as unknown as StackState, true);
+    expect(queueKept.orphans).toEqual([queue]);
   });
 
   it('imports another type whose physical id equals a held key id', () => {

@@ -85,7 +85,7 @@ export async function loadBucketStates(
   const ownPrefix = backend.config.prefix;
   let refs: StateRef[];
   try {
-    refs = (await backend.listRawKeys(''))
+    refs = (await backend.listRawKeys('', true))
       .filter((key) =>
         [STATE_FILE_SUFFIX, RETAINED_FILE_SUFFIX, JOURNAL_FILE_SUFFIX].some((s) => key.endsWith(s))
       )
