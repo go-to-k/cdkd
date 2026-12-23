@@ -548,6 +548,7 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
   it.each([
     ['an empty state prefix', '/A/us-east-1/state.json', '/A/us-east-1/retained.json', '/A/'],
     ['a deeper state prefix', 'org/team/cdkd/A/us-east-1/state.json', 'org/team/cdkd/A/us-east-1/retained.json', 'org/team/cdkd/A/'],
+    ['an EU Sovereign Cloud region', 'cdkd/A/eusc-de-east-1/state.json', 'cdkd/A/eusc-de-east-1/retained.json', 'cdkd/A/'],
     ['a nested child beside its parent', 'cdkd/A~X/us-east-1/state.json', 'cdkd/A~X/us-east-1/retained.json', 'cdkd/A~X/'],
   ])('re-lists the directory of the raw key under %s and finds the moved key', async (_l, from, to, dir) => {
     const bucket = churningBucket(
