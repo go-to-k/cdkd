@@ -40,18 +40,18 @@ import type {
   ResourceUpdateResult,
   UpdateContext,
 } from '../../types/resource.js';
-import type { ResourceState } from '../../types/state.js';
 import {
   BOOLEAN_KEYS,
   DATA_LAKE_SETTINGS_TYPE,
   LIST_KEYS,
+  commonAdded,
   declaredBoolean,
   declaredParameters,
   declaredProjection,
   isReplaceMode,
   liveEntries,
   malformedProperty,
-  ownershipAttribute,
+  ownershipAttributes,
   planSettings,
   readOwnership,
   recordedIds,
@@ -69,7 +69,7 @@ import {
 const BOOLEAN_OWNER_ID = 'main';
 
 export const DATA_LAKE_SETTINGS_KEPT_REASON =
-  'data lake settings that this resource declares but cdkd did not add stay in place';
+  'data lake settings that cdkd did not add, or that the template had dropped, stay in place';
 
 /** One write at a time per Region: the API replaces the whole object and takes no version. */
 const regionWrites = new Map<string, Promise<unknown>>();
@@ -164,7 +164,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
    * ends the loop sees whether that write dropped this one.
    */
   writeLoop = {
-    maxAttempts: 8,
+    maxAttempts: 12,
     conflictDelayMs: 300,
     verifyDelayMs: 1_000,
     sleep: (ms: number): Promise<void> => deadlineSleep(ms),
@@ -316,6 +316,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
           }
           added = unionAdded(added, planned.added);
           wrote = true;
+          lastError = undefined;
           return { wait: 'verify' };
         });
         if (step.done !== undefined) {
@@ -326,6 +327,9 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         if (step.wait === 'conflict') {
           await sleep(conflictDelayMs * attempt * (0.5 + Math.random()));
         }
+      }
+      if (lastError !== undefined && !errorNamed(lastError, 'ConcurrentModificationException')) {
+        throw lastError;
       }
       throw markNonRetryable(
         new Error(
@@ -387,10 +391,17 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     );
   }
 
-  private deadPrincipalError(logicalId: string, arn: string, physicalId?: string): Error {
+  private deadPrincipalError(
+    mask: MaskerFn,
+    logicalId: string,
+    arn: string,
+    physicalId?: string
+  ): Error {
     return markNonRetryable(
       new ProvisioningError(
-        safeMsg`Data lake settings ${logicalId}: the settings of this Region name ${arn}, which no longer exists in IAM, and Lake Formation refuses every change until that entry is gone. This resource did not add it, so cdkd leaves it: remove it (Lake Formation console, "Administrative roles and tasks"), then run the command again.`,
+        mask(
+          safeMsg`Data lake settings ${logicalId}: the settings of this Region name ${arn}, which no longer exists in IAM, and Lake Formation refuses every change until that entry is gone. This resource did not add that entry, so cdkd leaves it: remove it (Lake Formation console, "Administrative roles and tasks"), then run the command again.`
+        ),
         DATA_LAKE_SETTINGS_TYPE,
         logicalId,
         physicalId
@@ -415,11 +426,12 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         (live) => planSettings(live, properties, removalOf({}), {}),
         (arn) => {
           if (declares(properties, arn)) return false;
-          throw this.deadPrincipalError(logicalId, arn);
+          throw this.deadPrincipalError(mask, logicalId, arn);
         },
         properties
       );
-      this.warnAlreadyThere(logicalId, properties, first, added, mask);
+      this.warnNotAdded(logicalId, properties, {}, last, added, mask);
+      this.warnTurnedOff(logicalId, properties, {}, first);
       this.warnEmptyPermissions(logicalId, properties, last);
       const unique = declaresBoolean(properties) ? BOOLEAN_OWNER_ID : randomUUID();
       const physicalId = `${accountId}|${unique}`;
@@ -427,7 +439,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         physicalId,
         attributes: {
           ...idAttributes(physicalId),
-          ...ownershipAttribute(withoutSecrets({ all: added, last: added }, mask)),
+          ...ownershipAttributes(this.recordable(logicalId, { all: added, last: added }, mask)),
         },
       };
     } catch (error) {
@@ -436,30 +448,76 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     }
   }
 
-  private warnAlreadyThere(
+  /** `owned` holds what this write and earlier ones added. */
+  private warnNotAdded(
     logicalId: string,
     properties: Record<string, unknown>,
-    before: DataLakeSettings,
-    added: AddedSettings,
+    previous: Record<string, unknown>,
+    live: DataLakeSettings,
+    owned: AddedSettings,
     mask: MaskerFn
   ): void {
-    const there = LIST_KEYS.flatMap((key) => {
-      const live = new Set(liveEntries(before, key).map((entry) => entry.id));
+    const there: Array<readonly [string, readonly string[]]> = LIST_KEYS.flatMap((key) => {
+      const held = new Set(liveEntries(live, key).map((entry) => entry.id));
+      const before = recordedIds(previous, key);
       const ids = [...recordedIds(properties, key)].filter(
-        (id) => live.has(id) && added[key]?.includes(id) !== true
+        (id) => held.has(id) && !before.has(id) && owned[key]?.includes(id) !== true
       );
       return ids.length > 0 ? [[key, ids] as const] : [];
     });
     const booleans = BOOLEAN_KEYS.filter(
-      (key) => declaredBoolean(properties, key) === true && before[key] === true
+      (key) =>
+        declaredBoolean(properties, key) === true &&
+        declaredBoolean(previous, key) !== true &&
+        live[key] === true &&
+        owned.Booleans?.includes(key) !== true
     );
-    if (booleans.length > 0) there.push(['already on' as ListKey, booleans]);
+    if (booleans.length > 0) there.push(['already on', booleans]);
     if (there.length === 0) return;
     this.logger.warn(
       mask(
         safeMsg`Data lake settings ${logicalId}: the Region already had ${describeIds(there)}. This resource did not add them, so destroying it leaves them. If an interrupted deploy of this stack added them, remove them yourself after the destroy.`
       )
     );
+  }
+
+  /** One switch serves the Region, so `false` also ends what another stack turned on. */
+  private warnTurnedOff(
+    logicalId: string,
+    properties: Record<string, unknown>,
+    owned: AddedSettings,
+    before: DataLakeSettings
+  ): void {
+    const off = BOOLEAN_KEYS.filter(
+      (key) =>
+        declaredBoolean(properties, key) === false &&
+        before[key] === true &&
+        owned.Booleans?.includes(key) !== true
+    );
+    if (off.length === 0) return;
+    this.logger.warn(
+      safeMsg`Data lake settings ${logicalId}: turned off ${off.join(' and ')}, which this resource had not turned on. Destroying it does not turn it on again.`
+    );
+  }
+
+  /** A record names no secret, so an entry built from one cannot be claimed. */
+  private recordable(
+    logicalId: string,
+    record: { readonly all: AddedSettings; readonly last?: AddedSettings },
+    mask: MaskerFn,
+    untrackedBefore: readonly string[] = []
+  ): Parameters<typeof ownershipAttributes>[0] {
+    const secret = LIST_KEYS.filter((key) => record.all[key]?.some((id) => mask(id) !== id));
+    if (secret.length > 0) {
+      this.logger.warn(
+        safeMsg`Data lake settings ${logicalId}: an entry of ${secret.join(' and ')} is built from a secret, so cdkd does not record that it added it. Destroying or rolling back leaves it: remove it in Lake Formation.`
+      );
+    }
+    return {
+      all: withoutSecrets(record.all, mask),
+      ...(record.last !== undefined && { last: withoutSecrets(record.last, mask) }),
+      untracked: [...new Set([...untrackedBefore, ...secret])],
+    };
   }
 
   /** APPEND only adds, so an empty list cannot turn off "Use only IAM access control". */
@@ -510,38 +568,70 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       );
     }
     const recorded = readOwnership(context?.recordedAttributes);
-    let owned = recorded?.all ?? {};
-    // A rollback takes back what the write it reverts added, and nothing older.
-    const takeBack =
-      context?.replayingState === true && context.desiredFromAwsReadback !== true
-        ? withoutDeclared(recorded?.last ?? {}, properties)
+    const replay = context?.replayingState === true;
+    const rollback = replay && context.desiredFromAwsReadback !== true;
+    // APPEND removed nothing, so an entry a rollback misses was taken out by somebody else.
+    const desired = rollback ? changedScalars(properties, previousProperties) : properties;
+    let dead: AddedSettings = {};
+    let claim:
+      | {
+          owned: AddedSettings;
+          takeBack: AddedSettings;
+          mine: AddedSettings;
+          shares: HolderShare[];
+        }
+      | undefined;
+    // An entry gone from the settings by now is no longer cdkd's, whoever adds it next.
+    const claimAt = (live: DataLakeSettings): NonNullable<typeof claim> => {
+      if (claim !== undefined) return claim;
+      const owned = presentIn(live, recorded?.all ?? {});
+      const takeBack = rollback
+        ? withoutDeclared(commonAdded(recorded?.last ?? {}, owned), properties)
         : {};
-    const { mine, shares } = splitByHolder(takeBack, logicalId, physicalId);
-    let removal = mine;
+      return (claim = { owned, takeBack, ...splitByHolder(takeBack, logicalId, physicalId) });
+    };
     try {
-      const { last, added } = await this.converge(
+      const { first, last, added } = await this.converge(
         catalogOf(physicalId),
-        (live) => planSettings(live, properties, removalOf(removal), owned),
+        (live) => {
+          const { owned, mine } = claimAt(live);
+          return planSettings(live, desired, removalOf(unionAdded(mine, dead)), owned);
+        },
         (arn) => {
           if (declares(properties, arn)) return false;
-          if (!principalIn(owned, arn)) throw this.deadPrincipalError(logicalId, arn, physicalId);
+          const owned = claim?.owned ?? {};
+          if (!principalIn(owned, arn) || principalIn(dead, arn)) {
+            throw this.deadPrincipalError(mask, logicalId, arn, physicalId);
+          }
           this.warnDead(logicalId, arn, mask);
-          removal = unionAdded(removal, deadEntry(owned, arn));
+          dead = unionAdded(dead, deadEntry(owned, arn));
           return true;
         },
-        properties
+        desired
       );
-      owned = withoutRemoved(owned, removalOf(unionAdded(removal, takeBack)));
-      handOver(shares);
+      const { owned, takeBack, shares } = claimAt(first);
+      handOver(shares, logicalId);
+      const all = unionAdded(withoutRemoved(owned, removalOf(unionAdded(takeBack, dead))), added);
+      if (rollback) {
+        this.warnNotPutBack(logicalId, properties, last, mask);
+      } else {
+        this.warnNotAdded(logicalId, properties, previousProperties, last, all, mask);
+        this.warnTurnedOff(logicalId, properties, owned, first);
+        this.warnEmptyPermissions(logicalId, properties, last);
+      }
       this.warnKeptAfterRemoval(logicalId, properties, previousProperties, last, mask);
-      this.warnEmptyPermissions(logicalId, properties, last);
       return {
         physicalId,
         wasReplaced: false,
         attributes: {
           ...idAttributes(physicalId),
-          ...ownershipAttribute(
-            withoutSecrets({ all: unionAdded(owned, added), last: added }, mask)
+          ...ownershipAttributes(
+            this.recordable(
+              logicalId,
+              { all, ...(!replay && { last: added }) },
+              mask,
+              recorded?.untracked
+            )
           ),
         },
       };
@@ -549,6 +639,24 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       if (error instanceof ProvisioningError) throw error;
       throw this.wrapSettingsError(mask, error, 'update', logicalId, physicalId);
     }
+  }
+
+  private warnNotPutBack(
+    logicalId: string,
+    properties: Record<string, unknown>,
+    live: DataLakeSettings,
+    mask: MaskerFn
+  ): void {
+    const declared = Object.fromEntries(
+      LIST_KEYS.map((key) => [key, [...recordedIds(properties, key)]])
+    );
+    const missing = withoutRemoved(declared, removalOf(presentIn(live, declared)));
+    if (Object.keys(missing).length === 0) return;
+    this.logger.warn(
+      mask(
+        safeMsg`Data lake settings ${logicalId}: not in the Region's settings: ${describeIds(Object.entries(missing))}. Something other than cdkd removed them, so the rollback did not add them again. "cdkd drift --revert" adds them.`
+      )
+    );
   }
 
   private warnDead(logicalId: string, arn: string, mask: MaskerFn): void {
@@ -602,21 +710,35 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     const recorded = readOwnership(context?.recordedAttributes);
     const owned = recorded?.all ?? {};
     const { mine, shares } = splitByHolder(declaredPart(owned, properties), logicalId, physicalId);
-    let removal = mine;
+    // What the template dropped stays; a record of this stack that declares it takes it over.
+    const dropped = splitByHolder(
+      withoutDeclared(owned, properties ?? {}),
+      logicalId,
+      physicalId
+    ).shares;
+    const passedOn = [...shares, ...dropped].map(({ share }) => share).reduce(unionAdded, {});
+    let dead: AddedSettings = {};
     let keptAllowList = false;
     let live: DataLakeSettings;
     try {
       ({ last: live } = await this.converge(
         catalogOf(physicalId),
         (current) => {
-          const plan = planSettings(current, undefined, removalOf(removal), owned);
+          const plan = planSettings(
+            current,
+            undefined,
+            removalOf(unionAdded(mine, dead)),
+            withoutRemoved(owned, removalOf(passedOn))
+          );
           keptAllowList = plan.keptAllowList;
           return plan;
         },
         (arn) => {
-          if (!principalIn(owned, arn)) throw this.deadPrincipalError(logicalId, arn, physicalId);
+          if (!principalIn(owned, arn) || principalIn(dead, arn)) {
+            throw this.deadPrincipalError(mask, logicalId, arn, physicalId);
+          }
           this.warnDead(logicalId, arn, mask);
-          removal = unionAdded(removal, deadEntry(owned, arn));
+          dead = unionAdded(dead, deadEntry(owned, arn));
           return true;
         }
       ));
@@ -624,8 +746,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       if (error instanceof ProvisioningError) throw error;
       throw this.wrapSettingsError(mask, error, 'delete', logicalId, physicalId);
     }
-    handOver(shares);
-    const passedOn = shares.map(({ share }) => share).reduce(unionAdded, {});
+    handOver([...shares, ...dropped], logicalId);
     const left = this.warnLeft(logicalId, properties, owned, recorded, passedOn, live, mask);
     if (!left && !keptAllowList) return;
     return { outcome: 'deleted', leftInPlace: DATA_LAKE_SETTINGS_KEPT_REASON };
@@ -662,7 +783,10 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         safeMsg`Data lake settings ${logicalId}: the Parameters ${parameters.join(', ')} keep their values, as in CloudFormation.`
       );
     }
-    const dropped = presentIn(live, withoutDeclared(owned, properties ?? {}));
+    const dropped = presentIn(
+      live,
+      withoutRemoved(withoutDeclared(owned, properties ?? {}), removalOf(passedOn))
+    );
     if (Object.keys(dropped).length > 0) {
       this.logger.warn(
         mask(
@@ -670,7 +794,15 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         )
       );
     }
-    return Object.keys(declaredLeft).length > 0 || Object.keys(dropped).length > 0;
+    const untracked = recorded?.untracked ?? [];
+    if (untracked.length > 0) {
+      this.logger.warn(
+        safeMsg`Data lake settings ${logicalId}: an entry of ${untracked.join(' and ')} that was built from a secret may still be there, because cdkd does not record such an entry. Remove it in Lake Formation if nothing needs it.`
+      );
+    }
+    return (
+      [declaredLeft, dropped].some((left) => Object.keys(left).length > 0) || untracked.length > 0
+    );
   }
 
   private async assertRegion(
@@ -807,7 +939,6 @@ function priorScalars(
 
 interface HolderShare {
   readonly holder: string;
-  readonly record: ResourceState;
   readonly share: AddedSettings;
 }
 
@@ -823,31 +954,55 @@ function splitByHolder(
     if (catalogOf(record.physicalId) !== catalogOf(physicalId)) continue;
     const share = declaredPart(mine, record.properties);
     if (Object.keys(share).length === 0) continue;
-    shares.push({ holder, record, share });
+    shares.push({ holder, share });
     mine = withoutRemoved(mine, removalOf(share));
   }
   return { mine, shares };
 }
 
-function handOver(shares: readonly HolderShare[]): void {
-  for (const { holder, record, share } of shares) {
-    const theirs = readOwnership(record.attributes) ?? { all: {}, last: {} };
+function handOver(shares: readonly HolderShare[], logicalId: string): void {
+  for (const { holder, share } of shares) {
+    // Read now: another delete of this run may have handed over since the shares were split.
+    const record = otherSurvivingRecordsOfType(DATA_LAKE_SETTINGS_TYPE, logicalId).find(
+      ([name]) => name === holder
+    )?.[1];
+    if (record === undefined) continue;
+    const theirs = readOwnership(record.attributes);
     recordSurvivorMovedId(
       holder,
       record.physicalId,
-      ownershipAttribute({ all: unionAdded(theirs.all, share), last: theirs.last })
+      ownershipAttributes({
+        all: unionAdded(theirs?.all ?? {}, share),
+        untracked: theirs?.untracked ?? [],
+      })
     );
   }
 }
 
-/** State holds no secret: an entry built from one is left out and so reads as not cdkd's. */
-function withoutSecrets(record: OwnershipRecord, mask: MaskerFn): OwnershipRecord {
-  const clear = (added: AddedSettings): AddedSettings =>
-    Object.fromEntries(
-      Object.entries(added).flatMap(([key, ids]) => {
-        const kept = ids.filter((id) => mask(id) === id);
-        return kept.length > 0 ? [[key, kept]] : [];
-      })
-    );
-  return { all: clear(record.all), last: clear(record.last) };
+/** The booleans and Parameters both templates declare and the reverted update changed. */
+function changedScalars(
+  properties: Readonly<Record<string, unknown>>,
+  reverted: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of BOOLEAN_KEYS) {
+    const want = declaredBoolean(properties, key);
+    const had = declaredBoolean(reverted, key);
+    if (want !== undefined && had !== undefined && want !== had) out[key] = want;
+  }
+  const had = parametersOf(reverted);
+  const parameters = Object.entries(parametersOf(properties)).filter(
+    ([name, value]) => had[name] !== undefined && had[name] !== value
+  );
+  if (parameters.length > 0) out['Parameters'] = Object.fromEntries(parameters);
+  return out;
+}
+
+function withoutSecrets(added: AddedSettings, mask: MaskerFn): AddedSettings {
+  return Object.fromEntries(
+    Object.entries(added).flatMap(([key, ids]) => {
+      const kept = ids.filter((id) => mask(id) === id);
+      return kept.length > 0 ? [[key, kept]] : [];
+    })
+  );
 }

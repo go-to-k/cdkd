@@ -47,26 +47,31 @@ own_roles() {
   for suffix in pre extra failed; do echo "${STACK}-${suffix}"; done
 }
 # Takes this fixture's roles out of the settings before IAM forgets them: Lake Formation refuses
-# every write while a deleted role is listed.
+# every write while a deleted role is listed. Fails when a role may still be listed.
 restore_settings() { (
   set +eu
-  current="$(settings 2>/dev/null)"
-  [ -n "${current}" ] || return 0
   if [ -n "${SAVED}" ]; then
     wanted="${SAVED}"
   else
-    wanted="$(jq --arg stack "/${STACK}-" \
-      'if any(.DataLakeAdmins[]?; .DataLakePrincipalIdentifier | contains($stack))
-       then .DataLakeAdmins |= map(select(.DataLakePrincipalIdentifier | contains($stack) | not))
-            | .AllowFullTableExternalDataAccess = false
-       else . end' <<<"${current}")"
+    # Left by an earlier run: only this fixture's own roles go, and the boolean only with them.
+    current="$(settings)"
+    if [ -z "${current}" ]; then
+      echo "WARN: could not read the data lake settings of ${REGION}" >&2
+      return 1
+    fi
+    wanted="$(jq --arg own ":role/${STACK}-(pre|extra|failed|AdminRole-[A-Za-z0-9]+)$" '
+      def own: .DataLakePrincipalIdentifier | test($own);
+      if any(.DataLakeAdmins[]?; own)
+      then .DataLakeAdmins |= map(select(own | not)) | .AllowFullTableExternalDataAccess = false
+      else . end' <<<"${current}")"
+    [ "$(jq -S . <<<"${wanted}")" = "${current}" ] && return 0
   fi
-  [ "$(jq -S . <<<"${wanted}")" = "${current}" ] && return 0
   for _ in 1 2 3 4 5; do
     put_settings "${wanted}" && return 0
     sleep 3
   done
   echo "WARN: the data lake settings of ${REGION} were not restored; expected: ${wanted}" >&2
+  return 1
 ) }
 
 cleanup() {
@@ -77,10 +82,13 @@ cleanup() {
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  restore_settings
-  for role in $(own_roles); do
-    aws iam delete-role --role-name "${role}" >/dev/null 2>&1
-  done
+  if restore_settings; then
+    for role in $(own_roles); do
+      aws iam delete-role --role-name "${role}" >/dev/null 2>&1
+    done
+  else
+    echo "WARN: the roles $(own_roles | tr '\n' ' ')stay, because the settings may still list them" >&2
+  fi
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -126,8 +134,10 @@ deploy_phase() { # usage: deploy_phase <initial|update|failing|removal>
 # The administrators this run did not find at its start, sorted: `role` is the stack's own role.
 admins() {
   settings | jq -r --arg stack "${STACK}" --arg own "${OWN_ROLE:-none}" --argjson saved "${SAVED}" '
-    [.DataLakeAdmins[].DataLakePrincipalIdentifier]
-    - [$saved.DataLakeAdmins[]?.DataLakePrincipalIdentifier]
+    [.DataLakeAdmins[].DataLakePrincipalIdentifier] as $now
+    | [$saved.DataLakeAdmins[]?.DataLakePrincipalIdentifier] as $before
+    | if ($before - $now) != [] then error("an administrator from before the run is gone") else . end
+    | $now - $before
     | map(if . == $own then "role" else (split("/") | last | ltrimstr($stack + "-")) end)
     | sort | join(",")'
 }
@@ -200,9 +210,16 @@ expect "the administrators after the removal" "$(admins)" extra,pre,role
 grep -q 'no longer declared but still in the Region' "${RUN_LOG}" ||
   { echo "FAIL: the deploy did not warn about the administrator it kept" >&2; exit 1; }
 
+echo "==> Phase 4b: replacing the resource keeps every administrator the new copy declares"
+CDKD_TEST_PHASE=removal node "${LOCAL_DIST}" deploy "${STACK}" --replace-resource Settings \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+expect "the administrators after the replacement" "$(admins)" extra,pre,role
+
 echo "==> Phase 5: destroy keeps the administrator that was there before the stack"
 CDKD_TEST_PHASE=removal node "${LOCAL_DIST}" destroy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${RUN_LOG}"
+grep -q "left in the Region's settings: Admins: .*-pre" "${RUN_LOG}" ||
+  { echo "FAIL: the destroy did not warn about the administrator it kept" >&2; exit 1; }
 expect "the administrators after the destroy" "$(admins)" extra,pre
 expect "AllowFullTableExternalDataAccess after the destroy" "$(full_access)" "$(jq -r '.AllowFullTableExternalDataAccess // false' <<<"${SAVED}")"
 expect "the other settings after the destroy" "$(settings | others)" "$(others <<<"${SAVED}")"

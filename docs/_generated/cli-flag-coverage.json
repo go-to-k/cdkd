@@ -2624,6 +2624,7 @@
       "integs": [
         "cc-abandoned-create-resume",
         "cc-required-write-only-create-only",
+        "lakeformation-data-lake-settings",
         "replace-resource-flag"
       ]
     },

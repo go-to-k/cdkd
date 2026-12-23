@@ -4,6 +4,8 @@ import * as classes from '../../../src/provisioning/provider-classes.js';
 import { registerAllProviders } from '../../../src/provisioning/register-providers.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { validateRecreateTargets } from '../../../src/deployment/recreate-targets.js';
+import { replacesDeleteFirst } from '../../../src/deployment/delete-first-replacement-types.js';
+import { AttributeFetcher } from '../../../src/analyzer/orphan-rewriter/attribute-fetcher.js';
 import type { StackState } from '../../../src/types/state.js';
 
 const TYPE = 'AWS::LakeFormation::DataLakeSettings';
@@ -20,6 +22,8 @@ describe('AWS::LakeFormation::DataLakeSettings routing (#8998)', () => {
     ['REPLACE recorded on Cloud Control', REPLACE, REPLACE, 'cc-api', 'cc-api'],
     ['REPLACE to APPEND stays where the record is', {}, REPLACE, 'cc-api', 'cc-api'],
     ['APPEND to REPLACE stays on the provider that refuses it', REPLACE, {}, 'sdk', 'sdk'],
+    ['the same with only Parameters', REPLACE, { Parameters: { A: 'b' } }, 'sdk', 'sdk'],
+    ['REPLACE where the logical id was another type', REPLACE, { RoleName: 'r' }, undefined, 'cc-api'],
   ] as const)('%s', (_name, properties, previousProperties, provisionedBy, expected) => {
     const decision = registry.getProviderFor({
       resourceType: TYPE,
@@ -70,5 +74,22 @@ describe('AWS::LakeFormation::DataLakeSettings routing (#8998)', () => {
     expect(await get('UniqueId')).toBe('main');
     const read = await get('cdkd:AddedSettings').catch((error: Error) => error.message);
     expect(String(read)).not.toContain('Admins');
+  });
+
+  it('state orphan --force does not splice the ownership record into another resource', async () => {
+    const orphan = {
+      physicalId: '1|main',
+      resourceType: TYPE,
+      properties: {},
+      attributes: { UniqueId: 'main', 'cdkd:AddedSettings': '{"all":{}}' },
+    };
+    const none = { getProviderFor: () => ({ provider: {} }) } as never;
+    const fetcher = new AttributeFetcher({ R: orphan } as never, none, { force: true });
+    expect(await fetcher.getAtt('R', 'UniqueId')).toMatchObject({ ok: true, value: 'main' });
+    expect(await fetcher.getAtt('R', 'cdkd:AddedSettings')).toMatchObject({ ok: false });
+  });
+
+  it('a replacement deletes first, or the old copy would take out what the new one declares', () => {
+    expect(replacesDeleteFirst(TYPE, TYPE)).toBe(true);
   });
 });

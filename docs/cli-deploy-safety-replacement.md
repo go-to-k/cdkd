@@ -97,7 +97,9 @@ is created. An `AWS::EC2::VPCGatewayAttachment`,
 `AWS::EC2::SubnetRouteTableAssociation` or `AWS::EC2::EIPAssociation` is
 deleted before its replacement is created, as CloudFormation does: AWS refuses
 a second gateway on a VPC, a second route table on a subnet, or a second
-association of an Elastic IP. Such a replacement happens when a VPC's CIDR
+association of an Elastic IP. An `AWS::LakeFormation::DataLakeSettings` is
+replaced in the same order, because the old and the new one share the Region's
+settings. Such a replacement happens when a VPC's CIDR
 changes, a subnet moves to another route table, or an instance holding an
 Elastic IP is replaced (a new AMI, or changed user data with
 `userDataCausesReplacement`); until the new association exists, the Elastic IP

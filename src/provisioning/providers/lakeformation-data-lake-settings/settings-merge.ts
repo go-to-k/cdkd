@@ -5,6 +5,8 @@ export const DATA_LAKE_SETTINGS_TYPE = 'AWS::LakeFormation::DataLakeSettings';
 
 /** Not a CloudFormation attribute; the ':' keeps any template Fn::GetAtt from colliding with it. */
 export const ADDED_SETTINGS_KEY = 'cdkd:AddedSettings';
+/** Apart from the rest, so a rollback's own record leaves the reverted deploy's predecessor's in place. */
+export const LAST_ADDED_KEY = 'cdkd:LastAddedSettings';
 
 const WIRE_FIELDS = {
   Admins: 'DataLakeAdmins',
@@ -59,8 +61,10 @@ export type AddedSettings = Partial<Record<ListKey | 'Booleans', readonly string
 export interface OwnershipRecord {
   /** Everything this resource's writes added and nothing removed since. */
   readonly all: AddedSettings;
-  /** What the latest write alone added: the part a rollback of that write takes back. */
+  /** What the latest deploy's write alone added: the part a rollback of it takes back. */
   readonly last: AddedSettings;
+  /** Lists where cdkd added an entry built from a secret, which a record must not name. */
+  readonly untracked: readonly string[];
 }
 
 function text(value: unknown): string | undefined {
@@ -263,6 +267,11 @@ export function withoutRemoved(a: AddedSettings, removal: Removal): AddedSetting
   return out;
 }
 
+/** The part of `a` that `b` holds too. */
+export function commonAdded(a: AddedSettings, b: AddedSettings): AddedSettings {
+  return withoutRemoved(a, removalOf(withoutRemoved(a, removalOf(b))));
+}
+
 export function removalOf(added: AddedSettings): Removal {
   return {
     entries: new Map(LIST_KEYS.map((key) => [key, new Set(added[key] ?? [])])),
@@ -282,23 +291,40 @@ function readAdded(value: unknown): AddedSettings {
   return out;
 }
 
-/** `undefined`: an imported or unreadable record, whose entries cdkd cannot claim. */
-export function readOwnership(
-  attributes: Readonly<Record<string, unknown>> | undefined
-): OwnershipRecord | undefined {
-  const recorded = attributes?.[ADDED_SETTINGS_KEY];
-  if (typeof recorded !== 'string') return undefined;
+function parsedObject(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== 'string') return undefined;
   try {
-    const parsed: unknown = JSON.parse(recorded);
-    if (!isPlainObject(parsed)) return undefined;
-    return { all: readAdded(parsed['all']), last: readAdded(parsed['last']) };
+    const parsed: unknown = JSON.parse(value);
+    return isPlainObject(parsed) ? parsed : undefined;
   } catch {
     return undefined;
   }
 }
 
-export function ownershipAttribute(record: OwnershipRecord): Record<string, string> {
-  return { [ADDED_SETTINGS_KEY]: JSON.stringify(record) };
+/** `undefined`: an imported or unreadable record, whose entries cdkd cannot claim. */
+export function readOwnership(
+  attributes: Readonly<Record<string, unknown>> | undefined
+): OwnershipRecord | undefined {
+  const recorded = parsedObject(attributes?.[ADDED_SETTINGS_KEY]);
+  if (recorded === undefined) return undefined;
+  const untracked = recorded['untracked'];
+  return {
+    all: readAdded(recorded['all']),
+    last: readAdded(parsedObject(attributes?.[LAST_ADDED_KEY])),
+    untracked: Array.isArray(untracked)
+      ? untracked.filter((key): key is string => typeof key === 'string')
+      : [],
+  };
+}
+
+export function ownershipAttributes(
+  record: Omit<OwnershipRecord, 'last'> & { readonly last?: AddedSettings }
+): Record<string, string> {
+  const { all, last, untracked } = record;
+  return {
+    [ADDED_SETTINGS_KEY]: JSON.stringify({ all, ...(untracked.length > 0 && { untracked }) }),
+    ...(last !== undefined && { [LAST_ADDED_KEY]: JSON.stringify(last) }),
+  };
 }
 
 /** The declared part of the live settings: what other stacks put there is not this record's drift. */
@@ -313,7 +339,8 @@ export function declaredProjection(
     const held = new Set(liveEntries(live, key).map((entry) => entry.id));
     out[key] = (value as unknown[]).filter((raw) => {
       const entry = entryOf(key, raw);
-      return entry !== undefined && held.has(entry.id);
+      // An entry built from a secret is recorded as its reference, which no live entry spells.
+      return entry !== undefined && (held.has(entry.id) || entry.id.includes('{{resolve:'));
     });
   }
   for (const key of BOOLEAN_KEYS) if (properties[key] != null) out[key] = live[key] ?? false;

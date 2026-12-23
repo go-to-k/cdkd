@@ -99,8 +99,10 @@ A queue updated through Cloud Control, for example one pinned with
 A Region has one Lake Formation settings object. An
 `AWS::LakeFormation::DataLakeSettings` without `MutationType: REPLACE` (what
 CDK generates) adds its administrators and other entries to that object, beside
-those of other stacks. Creates and updates match CloudFormation: they only add,
-and an entry you remove from the template stays, with a warning from cdkd.
+those of other stacks. Creates and updates match CloudFormation for the lists:
+they only add, and an entry you remove from the template stays, with a warning
+from cdkd. The two booleans and `Parameters` have one value per Region, so a
+declared value replaces the current one.
 
 A **destroy differs**, to keep an administrator the stack did not add:
 
@@ -115,6 +117,19 @@ A **destroy differs**, to keep an administrator the stack did not add:
   removes it on destroy, even while the other still declares it. Deploying the
   other does not add it again unless its settings change; `cdkd drift --revert`
   puts it back. Destroying the other stack first leaves the administrator.
+- **A boolean that another stack set:** CloudFormation lets one stack per Region
+  declare `AllowExternalDataFiltering` or `AllowFullTableExternalDataAccess`.
+  cdkd cannot see other stacks, so it writes the declared value, with a warning
+  when that turns off what this resource had not turned on.
+- **A change by another tool at the same moment** can be lost, as with
+  CloudFormation: the API replaces the whole object and has no version to check.
+  cdkd reads the settings right before it writes, and reads them again
+  afterwards, so its own entries are added again if another writer dropped them.
+- **A rollback** takes back what the failed deploy added. It does not add an
+  administrator again that somebody removed in the meantime; it warns instead.
+- **The last account of the external data filtering allow list** cannot go while
+  filtering is on. A destroy turns filtering off if this resource had turned it
+  on, and otherwise keeps the account.
 - **An imported resource**, or a deploy that was interrupted before it saved its
   state: cdkd does not know who added the entries, so a destroy keeps them, with
   a warning. Remove them in the Lake Formation console.

@@ -5,6 +5,11 @@ import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js'
 import { sameRegion } from '../utils/aws-partition.js';
 import { ambientRegion } from '../utils/stack-aws-scope.js';
 import { findSdkUnmodelledNestedProperties } from './sdk-unmodelled-nested-paths.js';
+import {
+  BOOLEAN_KEYS,
+  DATA_LAKE_SETTINGS_TYPE,
+  LIST_KEYS,
+} from './providers/lakeformation-data-lake-settings/settings-merge.js';
 import { isCfnIgnoredProperty } from './cfn-ignored-registry.js';
 
 export { PROPERTY_COVERAGE_BY_TYPE };
@@ -97,8 +102,6 @@ export function findValueRoutedProperties(
   return [...nested, { property, rationale: AWS_CN_CROSS_REGION_REPLICA_RATIONALE }];
 }
 
-const DATA_LAKE_SETTINGS_TYPE = 'AWS::LakeFormation::DataLakeSettings';
-
 const DATA_LAKE_REPLACE_RATIONALE =
   "Cloud Control's handler writes REPLACE mode as CloudFormation does; cdkd's SDK provider writes APPEND";
 
@@ -111,7 +114,16 @@ function replacesDataLakeSettings(
   recorded: Record<string, unknown> | undefined
 ): boolean {
   if (properties?.['MutationType'] !== 'REPLACE') return false;
-  return recorded === undefined || recorded['MutationType'] === 'REPLACE';
+  if (recorded === undefined || recorded['MutationType'] === 'REPLACE') return true;
+  // A record that only names other properties is of another type: the logical id changed its type.
+  const own: ReadonlySet<string> = new Set([
+    ...LIST_KEYS,
+    ...BOOLEAN_KEYS,
+    'Parameters',
+    'MutationType',
+  ]);
+  const names = Object.keys(recorded);
+  return names.length > 0 && !names.some((name) => own.has(name));
 }
 
 /** Why Cloud Control cannot write this bag of a type it otherwise takes. */
