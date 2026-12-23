@@ -887,6 +887,59 @@ describe('who owns an entry over several writes', () => {
     expect(warned()).toContain(`turned off ${FULL}`);
   });
 
+  it('a lost answer then a denied read puts the Parameter back', async () => {
+    denyReadAfterPut(1, awsError('InternalServiceException', 'x', 500));
+    await expect(created({ Parameters: { SET_CONTEXT: 'FALSE' } })).rejects.toThrow(/AccessDenied/);
+    expect(live['Parameters']).toMatchObject({ SET_CONTEXT: 'TRUE' });
+  });
+  it('a delete hands over nothing removed after its write', async () => {
+    const x = await created({ Admins: who('a', 'b') }, 'X');
+    const records = { X: x, New: await created({ Admins: who('a') }, 'New') };
+    afterPut = () => { afterPut = undefined; console_.remove('a'); };
+    await withStackRecords(
+      deployStackRecordsView(records, records, new Set(['X']), () => false, undefined, () => true),
+      () => destroyed(x, 'X')
+    );
+    console_.add('a');
+    await destroyed(records.New, 'New');
+    expect(admins()).toEqual(['human', 'a']);
+  });
+  it('a rollback whose write was overwritten takes the entry back again', async () => {
+    const one = await created({ Admins: who('a') });
+    const two = await updated(one, { Admins: who('a', 'b') });
+    afterPut = () => { afterPut = undefined; console_.add('b'); };
+    await rolledBack(two, one);
+    expect(admins()).toEqual(['human', 'a']);
+  });
+  it('the undo leaves a Parameter changed and changed back during its own conflict', async () => {
+    const setP = (v: string) => { live = { ...live, Parameters: { ...(live['Parameters'] as object), SET_CONTEXT: v } }; };
+    afterPut = () => { afterPut = undefined; setP('OTHER'); };
+    putErrors = [undefined, conflict()];
+    const respond = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation(async (c: { constructor: { name: string } }) => {
+      const had = putErrors.length;
+      try { return await respond(c); } catch (e) { if (had === 1) setP('FALSE'); throw e; }
+    });
+    denyReadAfterPut();
+    await expect(created({ Admins: who('a'), Parameters: { SET_CONTEXT: 'FALSE' } })).rejects.toThrow(/AccessDenied/);
+    expect(live['Parameters']).toMatchObject({ SET_CONTEXT: 'FALSE' });
+  });
+  it('a retried rollback keeps an entry removed and added again during two conflicts', async () => {
+    const one = await created({ Admins: who('a') });
+    const two = await updated(one, { Admins: who('a', 'b', 'c') });
+    const respond = mockSend.getMockImplementation()!;
+    const steps = [() => console_.remove('b'), () => console_.add('b')];
+    mockSend.mockImplementation(async (c: { constructor: { name: string } }) => {
+      if (c.constructor.name === 'PutDataLakeSettingsCommand' && steps.length > 0) {
+        steps.shift()!();
+        throw conflict();
+      }
+      return respond(c);
+    });
+    await rolledBack(two, one);
+    expect(admins()).toEqual(['human', 'a', 'b']);
+  });
+
   it('a delete keeps an entry removed and added again during two conflicts', async () => {
     const one = await created({ Admins: who('a', 'b') });
     conflictWith(() => console_.add('a'));
