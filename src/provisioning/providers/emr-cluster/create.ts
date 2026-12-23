@@ -171,7 +171,10 @@ export function createPreflight(
       Tags: tags?.map((t) => ({ Key: t.Key, Value: t.Value })),
       Instances: this.toJobFlowInstancesConfig(
         properties['Instances'] as Record<string, unknown> | undefined,
-        observedKeepAlive(context)
+        // Without steps, `false` would end the cluster during this create.
+        Array.isArray(properties['Steps']) && properties['Steps'].length > 0
+          ? observedKeepAlive(context)
+          : undefined
       ),
     };
   } catch (error) {

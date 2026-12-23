@@ -616,11 +616,19 @@ describe('EMRClusterProvider update', () => {
           SetKeepJobFlowAliveWhenNoStepsCommand: {},
           DescribeClusterCommand: clusterOf(state),
         });
-        const err = await run(true, undefined).catch((e: unknown) => e);
+        const err = await newProvider()
+          .update(
+            'MyCluster',
+            CLUSTER_ID,
+            RESOURCE_TYPE,
+            { ...withKeepAlive(true), Tags: [{ Key: 'env', Value: 'new' }] },
+            withKeepAlive()
+          )
+          .catch((e: unknown) => e);
         expect(err).toBeInstanceOf(ResourceUpdateNotSupportedError);
         expect((err as Error).message).toContain('has already ended');
         expect((err as Error).message).toContain('--replace');
-        expect(callsOf(SetKeepJobFlowAliveWhenNoStepsCommand)).toEqual([]);
+        expect(mockSend).toHaveBeenCalledTimes(1);
       }
     );
 
@@ -629,64 +637,109 @@ describe('EMRClusterProvider update', () => {
       restoredObservedProperties: { Instances: { KeepJobFlowAliveWhenNoSteps: observed } },
     });
 
+    // `false` ends an idle cluster at once, and the recorded reading can be stale.
     it.each([
-      [false, [false]],
-      [true, []],
-      [undefined, []],
-    ])('a rollback of an added true, observed %s before, sends %j', async (observed, sent) => {
+      [false, 1],
+      [true, 0],
+      [undefined, 0],
+    ])(
+      'a rollback of an added true, observed %s before, never sends false and warns %i times',
+      async (observed, count) => {
+        const kept = () =>
+          providerWarn().filter((line) => line.includes('--auto-terminate')).length;
+        const before = kept();
+        routeSend({
+          SetKeepJobFlowAliveWhenNoStepsCommand: {},
+          AddTagsCommand: {},
+          DescribeClusterCommand: clusterOf('WAITING'),
+        });
+        for (const Tags of [undefined, [{ Key: 'env', Value: 'old' }]]) {
+          await newProvider().update(
+            'MyCluster',
+            CLUSTER_ID,
+            RESOURCE_TYPE,
+            { ...withKeepAlive(), ...(Tags && { Tags }) },
+            withKeepAlive(true),
+            replaying(observed)
+          );
+        }
+        expect(callsOf(SetKeepJobFlowAliveWhenNoStepsCommand)).toEqual([]);
+        expect(kept() - before).toBe(count * 2);
+      }
+    );
+
+    const steps = [{ Name: 'one', HadoopJarStep: { Jar: 'command-runner.jar' } }];
+
+    it.each([
+      [false, steps, false],
+      [false, undefined, true],
+      [false, [], true],
+      [true, steps, true],
+      [undefined, steps, true],
+    ])('a rollback re-create, observed %s before with steps %j, sends %s', async (observed, Steps, sent) => {
+      routeSend({
+        RunJobFlowCommand: { JobFlowId: CLUSTER_ID },
+        DescribeClusterCommand: clusterOf('RUNNING'),
+      });
+      await newProvider().create(
+        'MyCluster',
+        RESOURCE_TYPE,
+        { ...withKeepAlive(), ...(Steps && { Steps }) },
+        replaying(observed)
+      );
+      const instances = callsOf(RunJobFlowCommand)[0]!.input['Instances'] as Record<string, unknown>;
+      expect(instances['KeepJobFlowAliveWhenNoSteps']).toBe(sent);
+    });
+
+    it('a rollback that restores a declared true is not refused on an ended cluster', async () => {
       routeSend({
         SetKeepJobFlowAliveWhenNoStepsCommand: {},
-        DescribeClusterCommand: clusterOf('RUNNING'),
+        DescribeClusterCommand: clusterOf('TERMINATED'),
       });
       const result = await newProvider().update(
         'MyCluster',
         CLUSTER_ID,
         RESOURCE_TYPE,
-        withKeepAlive(),
         withKeepAlive(true),
-        replaying(observed)
+        withKeepAlive(),
+        replaying()
       );
       expect(result.wasReplaced).toBe(false);
-      expect(
-        callsOf(SetKeepJobFlowAliveWhenNoStepsCommand).map(
-          (c) => c.input['KeepJobFlowAliveWhenNoSteps']
-        )
-      ).toEqual(sent);
     });
 
-    it('turns auto-termination back on after every other rollback call', async () => {
+    it('a cluster that ends between the check and the setter fails the update', async () => {
       routeSend({
         SetKeepJobFlowAliveWhenNoStepsCommand: {},
-        AddTagsCommand: {},
-        DescribeClusterCommand: clusterOf('RUNNING'),
+        DescribeClusterCommand: [clusterOf('RUNNING'), clusterOf('TERMINATING')],
       });
-      await newProvider().update(
-        'MyCluster',
-        CLUSTER_ID,
-        RESOURCE_TYPE,
-        { ...withKeepAlive(), Tags: [{ Key: 'env', Value: 'old' }] },
-        withKeepAlive(true),
-        replaying(false)
-      );
-      const names = mockSend.mock.calls.map((c) => (c[0] as object).constructor.name);
-      expect(names.indexOf('SetKeepJobFlowAliveWhenNoStepsCommand')).toBeGreaterThan(
-        names.indexOf('AddTagsCommand')
-      );
-      expect(names).toContain('AddTagsCommand');
+      await expect(run(true, undefined)).rejects.toThrow('ended during this update');
+      expect(callsOf(SetKeepJobFlowAliveWhenNoStepsCommand)).toHaveLength(1);
     });
 
-    it.each([
-      [false, false],
-      [true, true],
-      [undefined, true],
-    ])('a rollback re-create, observed %s before, sends %s', async (observed, sent) => {
+    it('a cluster the describe cannot find is not called ended', async () => {
       routeSend({
-        RunJobFlowCommand: { JobFlowId: CLUSTER_ID },
-        DescribeClusterCommand: clusterOf('RUNNING'),
+        SetKeepJobFlowAliveWhenNoStepsCommand: new Error('Cluster id is not valid.'),
+        DescribeClusterCommand: new InvalidRequestException({
+          message: 'Cluster id is not valid.',
+          $metadata: {},
+        }),
       });
-      await newProvider().create('MyCluster', RESOURCE_TYPE, withKeepAlive(), replaying(observed));
-      const instances = callsOf(RunJobFlowCommand)[0]!.input['Instances'] as Record<string, unknown>;
-      expect(instances['KeepJobFlowAliveWhenNoSteps']).toBe(sent);
+      const err = await run(true, undefined).catch((e: unknown) => e);
+      expect((err as Error).message).toContain('Cluster id is not valid.');
+      expect(err).not.toBeInstanceOf(ResourceUpdateNotSupportedError);
+    });
+
+    it('an ended cluster recorded as protected still gets the plain replacement command', async () => {
+      routeSend({ DescribeClusterCommand: clusterOf('TERMINATED') });
+      const protect = (p: Record<string, unknown>) => ({
+        ...p,
+        Instances: { ...(p['Instances'] as object), TerminationProtected: true },
+      });
+      const err = await newProvider()
+        .update('MyCluster', CLUSTER_ID, RESOURCE_TYPE, protect(withKeepAlive(true)), protect(withKeepAlive()))
+        .catch((e: unknown) => e);
+      expect((err as Error).message).toContain('--replace');
+      expect((err as Error).message).not.toContain('modify-cluster-attributes');
     });
 
     it('a null member is created as omitted', async () => {
