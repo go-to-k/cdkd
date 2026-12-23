@@ -35,6 +35,17 @@ export interface CreatedVersions {
 const ruleRef = (rule: Pick<Rule, 'ruleId' | 'ruleVersion'>): string =>
   `${rule.ruleId}/${rule.ruleVersion}`;
 
+/** An id that is a secret value is not recorded: its rule then stays until the destroy. */
+export function ownRules(
+  owned: Owned,
+  rules: readonly Rule[],
+  mask: (text: string) => string
+): void {
+  for (const rule of rules) {
+    if (mask(String(rule.ruleId)) === rule.ruleId) owned.rules.add(ruleRef(rule));
+  }
+}
+
 const byNumber = (a: string | undefined, b: string | undefined): number => Number(a) - Number(b);
 
 function matches(rule: RuleModel, live: RuleDetail): boolean {
@@ -146,9 +157,9 @@ export async function settleVersion(
   model: DetectorModel,
   rules: readonly Rule[],
   current: GetDetectorVersionResult | undefined,
-  previousTags: unknown,
-  resendTags: boolean,
   created: CreatedVersions,
+  /** For a version that is used again. */
+  retag: (current: GetDetectorVersionResult) => Promise<void> = async () => {},
   /** Before AWS may hold the version in that state. */
   onVersion: (id: string, activates: boolean) => void = () => {}
 ): Promise<string> {
@@ -163,7 +174,7 @@ export async function settleVersion(
   ) {
     id = current.detectorVersionId;
     status = current.status;
-    await applyTags(api, current.arn, previousTags, model.tags, resendTags);
+    await retag(current);
   } else {
     const made = await api.creator.send(
       new CreateDetectorVersionCommand({
@@ -200,14 +211,16 @@ export const setStatus = async (
   );
 };
 
-/** One that another detector version uses stays. */
-async function deleteRuleVersion({ client }: FraudApi, rule: Rule): Promise<void> {
+/** `false`: another detector version uses it, so it stays. */
+async function deleteRuleVersion({ client }: FraudApi, rule: Rule): Promise<boolean> {
   throwIfDeadlineExpired();
   try {
     await client.send(new DeleteRuleCommand({ rule }));
   } catch (error) {
-    if (!isInUse(error) && !isMissing(error)) throw error;
+    if (isInUse(error)) return false;
+    if (!isMissing(error)) throw error;
   }
+  return true;
 }
 
 async function deleteVersion(api: FraudApi, detectorId: string, id: string): Promise<void> {
@@ -229,17 +242,15 @@ export async function takeBack(
 }
 
 /**
- * Deletes the versions in `superseded` that serve no traffic, with the rule versions only they
- * used, and drops from `recorded` what is gone. An ACTIVE one stays, as with CloudFormation. The
+ * Deletes the versions in `superseded` that serve no traffic, with the rule versions cdkd made
+ * that only they used, and drops from `owned` what is gone. An ACTIVE one stays, as with CloudFormation. The
  * destroy deletes a rule version left here: it deletes every one of the detector.
  */
 export async function retireVersions(
   api: FraudApi,
   detectorId: string,
   superseded: readonly string[],
-  /** Rule ids a template names or named: a version may also use one made by hand. */
-  ruleIds: ReadonlySet<string | undefined>,
-  recorded: Owned['versions']
+  owned: Owned
 ): Promise<void> {
   const live = superseded.length === 0 ? [] : await listVersions(api, detectorId);
   for (const id of superseded) {
@@ -247,9 +258,10 @@ export async function retireVersions(
     if (status === 'ACTIVE') continue;
     const { rules } = status === undefined ? {} : await readVersion(api, detectorId, id);
     if (status !== undefined) await deleteVersion(api, detectorId, id);
-    recorded.delete(id);
+    owned.versions.delete(id);
     for (const rule of rules ?? []) {
-      if (ruleIds.has(rule.ruleId)) await deleteRuleVersion(api, rule);
+      const ref = ruleRef(rule);
+      if (owned.rules.has(ref) && (await deleteRuleVersion(api, rule))) owned.rules.delete(ref);
     }
   }
 }

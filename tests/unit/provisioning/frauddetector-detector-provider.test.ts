@@ -672,13 +672,18 @@ describe('AWS::FraudDetector::Detector read and import (#9003)', () => {
     expect(entities()).toEqual(ALL);
   });
 
-  it('owns what the CloudFormation stack it migrates created', async () => {
+  it('owns what the CloudFormation stack it migrates created, by its deployed template only', async () => {
     await create(template());
+    const from = { knownPhysicalId: ID, knownPhysicalIdFromCloudFormation: true };
     const migrated = await provider.import(
-      importInput({ knownPhysicalId: ID, knownPhysicalIdFromCloudFormation: true })
+      importInput({ ...from, cloudFormationDeployedProperties: template() })
     );
     expect(Object.keys(ownedOf(migrated?.attributes).entities)).toEqual(ALL);
     expect(ownedOf(migrated?.attributes).versions).toEqual({});
+    // The deployed template could not be read.
+    const unread = await provider.import(importInput(from));
+    expect(ownedOf(unread?.attributes).entities).toEqual({});
+    expect(state.warnings.join()).toContain('were not created by cdkd');
   });
 
   it('imports nothing for a missing detector or an ARN of another account', async () => {
@@ -1352,6 +1357,7 @@ describe('what an update that failed made, over the deploys after it (#9003)', (
     ).rejects.toThrow();
     expect(Math.max(...calls)).toBe(99);
     expect(items[0]).toMatch(/^0:label\/n0\|/);
+    expect(state.warnings.filter((w) => w.includes('so 31 more are not recorded'))).toHaveLength(1);
   });
 });
 
@@ -1517,6 +1523,33 @@ describe('versions beside each other (#9003)', () => {
     expect([...fake.rules.values()].map((rule) => rule['ruleId'])).toContain('manual');
     await destroy(draft, after);
     expect(fake.rules.size).toBe(0);
+  });
+
+  it('leaves a version made by hand of its own rule', async () => {
+    const draft = template({ DetectorVersionStatus: 'DRAFT' });
+    const { attributes } = await create(draft);
+    fake.send('UpdateRuleVersionCommand', {
+      rule: { detectorId: 'd', ruleId: 'r', ruleVersion: '1' },
+      ...{ language: 'DETECTORPL', expression: '$v == "m"', outcomes: ['o'] },
+    });
+    const version = fake.versions.get('detector-version/d/1') as Bag;
+    version['rules'] = [{ detectorId: 'd', ruleId: 'r', ruleVersion: '2' }];
+    await update({ ...draft, Description: 'x' }, draft, attributes);
+    expect(statuses()).toEqual({ 2: 'DRAFT' });
+    expect([...fake.rules.values()].map((rule) => rule['ruleVersion'])).toContain('2');
+  });
+
+  it('leaves the tags of a version the record does not own, and says so', async () => {
+    await create(template());
+    const imported = await provider.import(importInput());
+    fake.calls.length = 0;
+    const tagged = template({ Tags: [{ Key: 'k', Value: '1' }] });
+    await update(tagged, template(), imported?.attributes);
+    expect(statuses()).toEqual({ 1: 'ACTIVE' });
+    expect(JSON.stringify(fake.calls.filter(({ name }) => name === 'TagResourceCommand'))).not.toContain(
+      'detector-version'
+    );
+    expect(state.warnings.join()).toContain('detector version 1 keeps its tags');
   });
 
   it('leaves a rule whose delete failed to the destroy', async () => {

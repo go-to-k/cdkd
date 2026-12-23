@@ -76,7 +76,9 @@ or outcome) only when this detector created it:
   cdkd says so in a warning, and no later update, rollback or destroy deletes it.
 - **`cdkd import --resource`** does not record who created the inline
   entities, so a later destroy leaves them, with a warning.
-  `cdkd import --migrate-from-cloudformation` does record it. Either way the
+  `cdkd import --migrate-from-cloudformation` does record it. An import that
+  takes the id from a CloudFormation stack records it only when that stack's
+  deployed template can be read. Either way the
   imported detector version stays until the destroy.
 - **A detector from an earlier cdkd version or from CloudFormation** has no
   such record. cdkd then goes by the creation times: an inline entity counts as
@@ -118,9 +120,11 @@ deletes one only when its creation time shows that it was made in the create of
 the event type, and leaves the others, with a warning. An inline variable that
 the last update of the event type added is deleted too. One that an earlier
 update added stays: delete it yourself before you deploy the event type again,
-because Fraud Detector refuses to create a variable that exists. A destroy that is run again after the event type is gone
-leaves the rest. Creation times cannot tell an entity that somebody else made
-within the same few seconds.
+because Fraud Detector refuses to create a variable that exists. An update that
+takes more than 3 seconds between the variable and the event type leaves the
+variable too. A destroy that is run again after the event type is gone leaves the rest.
+Creation times cannot tell an entity that somebody else made within the same few
+seconds: a variable made that shortly before the last update is deleted.
 
 ## FSx final backup on destroy
 

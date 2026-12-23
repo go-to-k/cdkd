@@ -36,6 +36,8 @@ export interface Owned {
    * activated holds what served before it: a version id or {@link NONE_SERVED}.
    */
   versions: Map<string, string | null>;
+  /** Rule versions cdkd made, as `id/version`: a version may also use one made by hand. */
+  rules: Set<string>;
 }
 
 export const NONE_SERVED = 'none';
@@ -44,6 +46,7 @@ export const noneOwned = (): Owned => ({
   generation: 0,
   entities: new Map(),
   versions: new Map(),
+  rules: new Set(),
 });
 
 const VERSION = 'version/';
@@ -60,6 +63,7 @@ export function ownedText(owned: Owned): string {
     generation: owned.generation,
     entities: sorted(owned.entities),
     versions: sorted(owned.versions),
+    rules: [...owned.rules].sort(),
   });
 }
 
@@ -78,6 +82,9 @@ export function recordedOwned(
     }
     for (const [id, served] of Object.entries((parsed.versions ?? {}) as object)) {
       owned.versions.set(id, typeof served === 'string' ? served : null);
+    }
+    for (const rule of Array.isArray(parsed.rules) ? parsed.rules : []) {
+      if (typeof rule === 'string') owned.rules.add(rule);
     }
   } catch {
     // Unreadable: nothing is proven to be cdkd's.

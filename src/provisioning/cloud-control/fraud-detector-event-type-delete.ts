@@ -80,9 +80,12 @@ export const fraudDetectorEventTypeDelete: DirectDelete = {
       kept.push(...(await unprovenAmong(api, inline, seen.members)));
       seenBeforeDelete.delete(physicalId);
       if (kept.length > 0) {
+        const blocks = kept.some((key) => key.startsWith('variable/'))
+          ? '. AWS refuses a create of this event type that declares such a variable Inline: true while the variable exists'
+          : '';
         logger.warn(
           safeMsg`Fraud Detector event type ${mask(name)}: left ${shownKeys(kept, mask)} in place: ` +
-            `another resource uses it, or cdkd cannot show that it created it. Delete it yourself if nothing needs it`
+            `another resource uses it, or cdkd cannot show that it created it. Delete it yourself if nothing needs it${blocks}`
         );
       }
     } finally {

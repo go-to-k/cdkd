@@ -20,6 +20,7 @@ import { namedEntities, type DetectorModel } from './model.js';
 import { deleteOwned, NONE_SERVED, shownKeys, versionKey, type Owned } from './ownership.js';
 import {
   currentVersionId,
+  ownRules,
   retireVersions,
   setStatus,
   settleRules,
@@ -124,15 +125,23 @@ export async function updateDetector(
     rules,
     // A rollback could not take back the activation of a version that no record holds.
     isOwn(currentId) || current?.status === model.status ? current : undefined,
-    previous.tags,
-    resend.tags,
     created,
+    async ({ arn }) => {
+      if (isOwn(currentId)) {
+        await applyTags(api, arn, previous.tags, model.tags, resend.tags);
+      } else if (resend.tags || !isDeepStrictEqual(model.tags, previous.tags)) {
+        steps.warn(
+          `detector version ${currentId} keeps its tags: the record does not show that cdkd made it`
+        );
+      }
+    },
     (id, activates) => {
       tookOver = activates ? (earlier(serving) ?? serving ?? NONE_SERVED) : null;
       steps.onMade(versionKey(id), tookOver);
     }
   );
   // Taking the new version back after its predecessor is deleted would leave the detector empty.
+  ownRules(owned, created.rules, steps.mask);
   created.rules = [];
   created.detectorVersionId = undefined;
   if (steps.replaying && model.status === 'DRAFT' && serving !== undefined) {
@@ -152,7 +161,7 @@ export async function updateDetector(
   if (versionId !== currentId || isOwn(versionId)) owned.versions.set(versionId, tookOver);
   // A rollback to a draft needs the version that served beside the draft.
   const kept = steps.settledStatus === 'DRAFT' ? tookOver : null;
-  await retire(api, model, previous, [versionId, kept], dropped, owned, steps);
+  await retire(api, model, [versionId, kept], dropped, owned, steps);
   return versionId;
 }
 
@@ -160,7 +169,6 @@ export async function updateDetector(
 async function retire(
   api: FraudApi,
   model: DetectorModel,
-  previous: DetectorModel,
   keptVersions: ReadonlyArray<string | null>,
   dropped: readonly string[],
   owned: Owned,
@@ -175,9 +183,8 @@ async function retire(
     );
   }
   try {
-    const ruleIds = new Set([...model.rules, ...previous.rules].map((rule) => rule.id));
     const superseded = [...owned.versions.keys()].filter((id) => !keptVersions.includes(id));
-    await retireVersions(api, model.detectorId, superseded, ruleIds, owned.versions);
+    await retireVersions(api, model.detectorId, superseded, owned);
     const unused = [...owned.entities].filter(
       ([key]) => !named.has(key) && !key.startsWith('event-type/') && !dropped.includes(key)
     );

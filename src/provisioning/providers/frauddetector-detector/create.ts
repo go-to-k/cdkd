@@ -11,7 +11,13 @@ import {
   type Attempts,
   type Owned,
 } from './ownership.js';
-import { removeDetector, settleRules, settleVersion } from './versions.js';
+import {
+  ownRules,
+  removeDetector,
+  settleRules,
+  settleVersion,
+  type CreatedVersions,
+} from './versions.js';
 
 export interface CreateSteps extends Pick<
   EntityChange,
@@ -78,10 +84,11 @@ export async function createDetector(
   if (unproven.includes(key)) steps.refuseDetector(false);
   if (arn === undefined) throw new Error('Fraud Detector returned no ARN for the detector');
   steps.onDetector(arn);
-  const created = { rules: [] };
+  const created: CreatedVersions = { rules: [] };
   const rules = await settleRules(api, model, [], undefined, false, created);
-  const versionId = await settleVersion(api, model, rules, undefined, undefined, false, created);
+  const versionId = await settleVersion(api, model, rules, undefined, created);
   owned.versions.set(versionId, null);
+  ownRules(owned, created.rules, steps.mask);
   return steps.finish(arn, versionId, owned);
 }
 

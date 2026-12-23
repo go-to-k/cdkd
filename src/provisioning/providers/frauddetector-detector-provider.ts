@@ -454,10 +454,12 @@ export class FraudDetectorDetectorProvider implements ResourceProvider {
     const given = context?.unsettledItems?.get(CREATED_PATH) ?? new Set<string>();
     const recordedOwner = recordedOwned(context?.recordedAttributes);
     const generation = recordedOwner?.generation ?? 0;
+    let unmarked = 0;
     const marked = (): void => {
       const items = [...unfinished].filter((item) => !given.has(item));
       const room = Math.max(0, UNSETTLED_ITEMS_PER_PATH_CAP - given.size);
       if (items.length === 0) return;
+      unmarked = Math.max(0, items.length - room);
       context?.markUnsettled?.('EventType');
       context?.markAttempted?.(CREATED_PATH, items.slice(0, room));
     };
@@ -549,6 +551,11 @@ export class FraudDetectorDetectorProvider implements ResourceProvider {
       if (left.length > 0) {
         warn(
           `${shownKeys(left, mask)} may exist after a failed request, and the record does not show that cdkd made it`
+        );
+      }
+      if (unmarked > 0) {
+        warn(
+          `the record holds no more than ${UNSETTLED_ITEMS_PER_PATH_CAP} of the entities a failed update made, so ${unmarked} more are not recorded as cdkd's: no later deploy or destroy deletes them`
         );
       }
       try {
@@ -737,8 +744,11 @@ export class FraudDetectorDetectorProvider implements ResourceProvider {
         'imported'
       );
     }
+    // Without the deployed template, `model` is only what the local one declares.
     const fromCloudFormation =
-      input.knownPhysicalIdFromCloudFormation === true && typeof model !== 'string';
+      input.knownPhysicalIdFromCloudFormation === true &&
+      input.cloudFormationDeployedProperties !== undefined &&
+      typeof model !== 'string';
     const owned = fromCloudFormation ? await ownedByCreationTimes(api, model) : noneOwned();
     const versionId = currentVersionId(
       await listVersions(api, nameOfArn(detector.arn)),

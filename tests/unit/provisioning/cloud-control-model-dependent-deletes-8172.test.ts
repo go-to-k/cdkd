@@ -574,6 +574,7 @@ describe('CloudControlProvider.delete: types whose delete handler needs the mode
       expect(left()).toContain('label/mine');
       expect(left().includes('variable/mine')).toBe(stays);
       expect(warn.mock.calls.join()).toContain(`left ${stays ? 2 : 1} entity(s) with a secret name`);
+      expect(warn.mock.calls.join().includes('AWS refuses a create of this event type')).toBe(stays);
     });
 
     it('counts back from each entity of the create to the one before it, 3 s at most', async () => {
