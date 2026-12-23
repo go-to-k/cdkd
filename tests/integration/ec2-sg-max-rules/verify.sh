@@ -31,6 +31,10 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 unset CDKD_TEST_PHASE
 
+# Before the traps: cleanup without a bucket would sweep a peer run's group.
+[ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
+[ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
+
 fixture_vpcs() { # usage: fixture_vpcs -- ids, one per line, or a hard failure
   aws ec2 describe-vpcs --region "${REGION}" \
     --filters "Name=tag:cdkd-integ,Values=${FIXTURE_TAG}" \
@@ -64,8 +68,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-[ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
-[ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
@@ -109,10 +111,11 @@ deploy() { # usage: deploy <stack phase>
   CDKD_TEST_PHASE="$1" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 }
 expect_same_group() { # usage: expect_same_group <phase>
-  [ "$(state_field '.resources.Group.physicalId // ""')" = "${SG}" ] || {
-    echo "FAIL: $1: the group was replaced" >&2; return 1; }
-  [ "$(state_field '.resources.Group.provisionedBy // "sdk"')" != "cc-api" ] || {
-    echo "FAIL: $1: the group moved to Cloud Control" >&2; return 1; }
+  local id route
+  id="$(state_field '.resources.Group.physicalId // ""')" || return 1
+  route="$(state_field '.resources.Group.provisionedBy // "sdk"')" || return 1
+  [ "${id}" = "${SG}" ] || { echo "FAIL: $1: the group was replaced" >&2; return 1; }
+  [ "${route}" = "sdk" ] || { echo "FAIL: $1: the group is recorded on '${route}', expected sdk" >&2; return 1; }
 }
 expect_drift() { # usage: expect_drift <phase> <want exit code> [extra drift flags...]
   local phase="$1" want="$2" rc out
@@ -127,7 +130,8 @@ expect_drift() { # usage: expect_drift <phase> <want exit code> [extra drift fla
     return 1
   }
   if [ "${want}" = "1" ]; then
-    grep -q 'MaxRules' <<<"${out}" || {
+    # The stack name holds "MaxRules" too.
+    grep -qE '(^|[^A-Za-z])MaxRules([^A-Za-z]|$)' <<<"${out}" || {
       printf '%s\n' "${out}" >&2
       echo "FAIL: ${phase}: the drift report does not name MaxRules" >&2
       return 1
@@ -176,9 +180,23 @@ expect_drift "phase 6" 1
 expect_drift "phase 6 (--revert)" 0 --revert -y
 expect_group "phase 6" unset 3
 
-echo "==> Phase 7: destroy"
+echo "==> Phase 7: MaxRules removed for a prefix list, which counts as its size and exceeds the old limit"
+CDKD_TEST_PREFIX_LIST="$(aws ec2 describe-managed-prefix-lists --region "${REGION}" \
+  --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing \
+  --query 'PrefixLists[0].PrefixListId' --output text)"
+case "${CDKD_TEST_PREFIX_LIST}" in pl-?*) ;; *) echo "FAIL: phase 7: no CloudFront prefix list" >&2; exit 1 ;; esac
+export CDKD_TEST_PREFIX_LIST
+deploy few
+expect_group "phase 7 (few)" 5 3
+deploy prefix
+expect_same_group "phase 7"
+expect_group "phase 7" unset 1
+deploy few
+expect_group "phase 7 (back)" 5 3
+
+echo "==> Phase 8: destroy"
 VPC_ID="$(state_field '.resources.Vpc.physicalId // ""')"
-case "${VPC_ID}" in vpc-?*) ;; *) echo "FAIL: phase 7: the VPC recorded '${VPC_ID}'" >&2; exit 1 ;; esac
+case "${VPC_ID}" in vpc-?*) ;; *) echo "FAIL: phase 8: the VPC recorded '${VPC_ID}'" >&2; exit 1 ;; esac
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "group ${SG} still exists after destroy" \
   aws ec2 describe-security-groups --group-ids "${SG}" --region "${REGION}"

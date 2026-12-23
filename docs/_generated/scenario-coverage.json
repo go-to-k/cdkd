@@ -3441,6 +3441,11 @@
       "scenarios": []
     },
     {
+      "name": "redshift-serverless-system-tables",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ref-shape-compound-cc-ids",
       "annotated": false,
       "scenarios": []
@@ -5573,6 +5578,7 @@
     "recreate-via-cc-api",
     "recreate-via-sdk-provider",
     "redshift-serverless-snapshot-copy",
+    "redshift-serverless-system-tables",
     "ref-shape-compound-cc-ids",
     "ref-shape-vector-namespace-attachment",
     "refactor-command",

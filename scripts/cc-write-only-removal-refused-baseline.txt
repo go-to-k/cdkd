@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 461
+# Ceiling: 460
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -208,7 +208,7 @@ AWS::Rbin::Rule LockConfiguration
 AWS::Redshift::Cluster Classic DeferMaintenance DeferMaintenanceDuration ManageMasterPassword
 AWS::Redshift::RedshiftIdcApplication ServiceIntegrations
 AWS::RedshiftServerless::ExpressConfiguration LoggingConfiguration
-AWS::RedshiftServerless::Namespace ManageAdminPassword RedshiftIdcApplicationArn SystemTableIntegration
+AWS::RedshiftServerless::Namespace ManageAdminPassword RedshiftIdcApplicationArn
 AWS::RedshiftServerless::Workgroup ConfigParameters RecoveryPointId SecurityGroupIds SnapshotArn SnapshotName SnapshotOwnerAccount SubnetIds
 AWS::RefactorSpaces::Route DefaultRoute UriPathRoute
 AWS::RoboMaker::RobotApplication Sources

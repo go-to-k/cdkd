@@ -38,7 +38,7 @@ import {
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { updateSgRuleDescription } from './sg-rule-description.js';
 import { refuseRevertRevokingSiblingRules, sgRuleDiffKey } from './sg-revert-guard.js';
-import { declaredMaxRules, maxRulesChangeOrder } from './sg-max-rules.js';
+import { declaredMaxRules } from './sg-max-rules.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
@@ -299,15 +299,14 @@ export async function updateSecurityGroup(
       maskerOrIdentity(context?.maskSecrets)
     );
 
-    const maxRulesOrder = maxRulesChangeOrder(properties, previousProperties);
-    if (maxRulesOrder === 'before-rules') {
-      await this.applySecurityGroupMaxRules(
-        logicalId,
-        physicalId,
-        resourceType,
-        declaredMaxRules(properties)
-      );
-    }
+    const lowerMaxRules = await this.startSecurityGroupMaxRulesChange(
+      logicalId,
+      physicalId,
+      resourceType,
+      properties,
+      previousProperties,
+      context
+    );
 
     await this.applySecurityGroupRuleDiff(
       physicalId,
@@ -356,14 +355,7 @@ export async function updateSecurityGroup(
       logicalId
     );
 
-    if (maxRulesOrder === 'after-rules') {
-      await this.applySecurityGroupMaxRules(
-        logicalId,
-        physicalId,
-        resourceType,
-        declaredMaxRules(properties)
-      );
-    }
+    await lowerMaxRules?.();
 
     this.logger.debug(`Successfully updated SecurityGroup ${logicalId}`);
 

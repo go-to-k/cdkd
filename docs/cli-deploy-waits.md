@@ -386,6 +386,14 @@ tag-only change returns at once. RDS refuses the next modify or delete
 of a proxy or endpoint that is still `modifying`. That includes the call a
 rollback replays, so returning early would only move the failure later.
 
+Changing or removing `MaxRules` on an `AWS::EC2::SecurityGroup` waits in every
+mode, usually about 10 seconds. EC2 applies the limit asynchronously, and it
+checks new rules against the old limit until then.
+
+Removing `SystemTableIntegration` from an `AWS::RedshiftServerless::Namespace`
+waits in every mode until the namespace stops publishing, usually a few
+seconds.
+
 An `AWS::AppSync::GraphQLSchema` waits in every mode as well. AppSync applies
 a schema asynchronously, so a create or a schema change returns only once
 `GetSchemaCreationStatus` leaves `PROCESSING`; the rollback of a schema change

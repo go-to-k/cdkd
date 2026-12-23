@@ -13,18 +13,24 @@ import {
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import { maskerOrIdentity } from '../../masked-retry-logger.js';
+import type { UpdateContext } from '../../../types/resource.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
 const POLL_ATTEMPTS = 120;
 const POLL_INTERVAL_MS = 2000;
+/** AWS raises the rules-per-group quota on request, never below this. */
+const DEFAULT_QUOTA = 60;
+
+type Properties = Record<string, unknown>;
 
 /** Undefined when the group uses the account quota. */
-export function declaredMaxRules(properties: Record<string, unknown>): number | undefined {
+export function declaredMaxRules(properties: Properties): number | undefined {
   const value = properties['MaxRules'];
   return value === undefined || value === null ? undefined : Number(value);
 }
 
-function inlineRuleCount(properties: Record<string, unknown>): number {
+function inlineRuleCount(properties: Properties): number {
   const count = (key: string): number => {
     const rules = properties[key];
     return Array.isArray(rules) ? rules.length : 0;
@@ -33,34 +39,43 @@ function inlineRuleCount(properties: Record<string, unknown>): number {
 }
 
 /**
- * EC2 refuses a limit below the rules the group holds, and a rule above its limit. So a limit that
- * must admit the new rules changes before them, and one the old rules exceed changes after them.
+ * EC2 refuses a limit below the rules the group holds, and a rule above its limit, so a raise goes
+ * before the rule changes and a lowering after them. Rule counts are only a fallback: EC2 counts
+ * IPv4 and IPv6 apart, a prefix list by its size, and rules declared outside the group.
  */
 export function maxRulesChangeOrder(
-  properties: Record<string, unknown>,
-  previousProperties: Record<string, unknown>
-): 'none' | 'before-rules' | 'after-rules' {
-  const next = declaredMaxRules(properties);
-  const previous = declaredMaxRules(previousProperties);
-  if (next === previous) return 'none';
-  if (previous !== undefined) {
-    return inlineRuleCount(properties) > previous || (next !== undefined && next > previous)
-      ? 'before-rules'
-      : 'after-rules';
+  live: number | undefined,
+  next: number | undefined,
+  properties: Properties,
+  previousProperties: Properties
+): 'before-rules' | 'after-rules' {
+  const from = live ?? DEFAULT_QUOTA;
+  const to = next ?? DEFAULT_QUOTA;
+  // Against a raised quota, the default says nothing about which side is higher.
+  if (live === undefined && to > DEFAULT_QUOTA && inlineRuleCount(previousProperties) > to) {
+    return 'after-rules';
   }
-  return next !== undefined && inlineRuleCount(previousProperties) > next
-    ? 'after-rules'
-    : 'before-rules';
+  if (next === undefined && from > DEFAULT_QUOTA && inlineRuleCount(properties) > from) {
+    return 'before-rules';
+  }
+  return to >= from ? 'before-rules' : 'after-rules';
 }
 
-/** The change is asynchronous, and EC2 refuses a second one while the first is in progress. */
-export async function applySecurityGroupMaxRules(
+/**
+ * Applies a raise now and returns the lowering to run after the rule changes. Reads nothing when
+ * the declared value is unchanged.
+ */
+export async function startSecurityGroupMaxRulesChange(
   this: EC2Provider,
   logicalId: string,
   physicalId: string,
   resourceType: string,
-  next: number | undefined
-): Promise<void> {
+  properties: Properties,
+  previousProperties: Properties,
+  context: UpdateContext | undefined
+): Promise<(() => Promise<void>) | undefined> {
+  const next = declaredMaxRules(properties);
+  if (next === declaredMaxRules(previousProperties)) return undefined;
   const current = await this.waitForSecurityGroupMaxRules(
     logicalId,
     physicalId,
@@ -68,8 +83,33 @@ export async function applySecurityGroupMaxRules(
     (group) => group.MaxRulesUpdate?.Status !== 'modify-in-progress'
   );
   // EC2 refuses a modify to the value the group already has.
-  if (current.MaxRules === next) return;
+  if (current.MaxRules === next) return undefined;
+  const apply = (): Promise<void> =>
+    this.applySecurityGroupMaxRules(
+      logicalId,
+      physicalId,
+      resourceType,
+      next,
+      current.MaxRulesUpdate?.Status === 'modify-failed',
+      context
+    );
+  if (maxRulesChangeOrder(current.MaxRules, next, properties, previousProperties) === 'after-rules')
+    return apply;
+  await apply();
+  return undefined;
+}
+
+export async function applySecurityGroupMaxRules(
+  this: EC2Provider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  next: number | undefined,
+  failedBefore: boolean,
+  context: UpdateContext | undefined
+): Promise<void> {
   throwIfDeadlineExpired();
+  context?.markUnsettled?.('MaxRules');
   if (next === undefined) {
     await this.ec2Client.send(
       new ResetSecurityGroupAttributeCommand({ GroupId: physicalId, Attribute: 'maxRules' })
@@ -79,16 +119,24 @@ export async function applySecurityGroupMaxRules(
       new ModifySecurityGroupAttributeCommand({ GroupId: physicalId, MaxRules: next })
     );
   }
+  // An earlier update's failure stays readable, so the first such answer may not be this update's.
+  let failureIsOurs = !failedBefore;
   await this.waitForSecurityGroupMaxRules(logicalId, physicalId, resourceType, (group) => {
     const update = group.MaxRulesUpdate;
-    if (update?.Status === 'modify-failed' && update.Value === next) {
+    if (update?.Status === 'modify-failed') {
+      if (!failureIsOurs) {
+        failureIsOurs = true;
+        return false;
+      }
+      const reason = maskerOrIdentity(context?.maskSecrets)(update.Message ?? 'no reason given');
       throw new ProvisioningError(
-        `EC2 could not ${next === undefined ? 'remove MaxRules from' : `set MaxRules to ${next} on`} SecurityGroup ${logicalId}: ${update.Message ?? 'no reason given'}`,
+        `EC2 could not ${next === undefined ? 'remove' : 'change'} MaxRules on SecurityGroup ${logicalId}: ${reason}`,
         resourceType,
         logicalId,
         physicalId
       );
     }
+    if (update?.Status === 'modify-in-progress') failureIsOurs = true;
     return update?.Status !== 'modify-in-progress' && group.MaxRules === next;
   });
 }
@@ -131,6 +179,7 @@ export async function waitForSecurityGroupMaxRules(
 }
 
 export const securityGroupMaxRulesMethods = {
+  startSecurityGroupMaxRulesChange,
   applySecurityGroupMaxRules,
   waitForSecurityGroupMaxRules,
 };

@@ -91,6 +91,10 @@ import { serviceStepOf } from './service-steps.js';
 import { applyRefusedUpdate, explainRefusedUpdate } from './service-tag-types.js';
 import { applyOmicsWorkflowUpdate, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
 import { moveReceiptRuleToHead, removesReceiptRuleAfter } from './ses-receipt-rule-position.js';
+import {
+  removesSystemTableIntegration,
+  stopSystemTablePublishing,
+} from './redshift-system-tables.js';
 import { confirmNatClear } from './nat-clear.js';
 import { classicElbPoliciesHeld, confirmedUpdate } from './late-apply-settle.js';
 import { CLASSIC_ELB_RESOURCE_TYPE } from './elb-classic-policy-detach.js';
@@ -200,8 +204,18 @@ export async function update(
           context,
           idLog
         );
+        if (removesSystemTableIntegration(resourceType, previous, properties, context)) {
+          return stopSystemTablePublishing({
+            logicalId,
+            physicalId: id,
+            context,
+            result,
+            region: () => this.cloudControlClient.config.region(),
+            debug: (message) => idLog.debug(message),
+          });
+        }
         if (!removesReceiptRuleAfter(resourceType, previous, properties, context)) return result;
-        // Outside updateInIdLogScope, which returns early when only `After` changed.
+        // Outside updateInIdLogScope, which returns early when only the removed key changed.
         return moveReceiptRuleToHead({
           logicalId,
           physicalId: id,

@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
+  AuthorizeSecurityGroupEgressCommand,
   AuthorizeSecurityGroupIngressCommand,
   CreateSecurityGroupCommand,
   DescribeSecurityGroupsCommand,
   ModifySecurityGroupAttributeCommand,
   ResetSecurityGroupAttributeCommand,
+  RevokeSecurityGroupEgressCommand,
   RevokeSecurityGroupIngressCommand,
 } from '@aws-sdk/client-ec2';
 
@@ -19,6 +21,13 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import { maxRulesChangeOrder } from '../../../src/provisioning/providers/ec2/sg-max-rules.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import {
+  beginCommandInterruptScope,
+  endCommandInterruptScope,
+  isInterruptedWaitError,
+} from '../../../src/provisioning/interrupt-watch.js';
 
 const TYPE = 'AWS::EC2::SecurityGroup';
 const GROUP_ID = 'sg-0123456789abcdef0';
@@ -30,6 +39,9 @@ const rules = (n: number) =>
     ToPort: 1000 + i,
     CidrIp: '10.0.0.0/16',
   }));
+const prefixRule = { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, SourcePrefixListId: 'pl-1' };
+const toPermissions = (bag: { SecurityGroupIngress: Array<Record<string, unknown>> }) =>
+  bag.SecurityGroupIngress.map((r) => ('SourcePrefixListId' in r ? { PrefixListIds: [r] } : {}));
 const group = (n: number, max?: number | string) => ({
   GroupDescription: 'd',
   VpcId: 'vpc-1',
@@ -37,15 +49,30 @@ const group = (n: number, max?: number | string) => ({
   ...(max !== undefined && { MaxRules: max }),
 });
 
+type Limit = { Value?: number | undefined; Status: string; Message?: string };
+type Permission = { PrefixListIds?: unknown[] };
+/** The CloudFront list, which EC2 counts by its size. */
+const PREFIX_LIST_WEIGHT = 55;
+const weigh = (permissions: unknown): number =>
+  (permissions as Permission[]).reduce((n, p) => n + (p.PrefixListIds?.length ? PREFIX_LIST_WEIGHT : 1), 0);
+let update: Limit | undefined;
+
 /** EC2 as measured: an update stays in progress for `lag` reads, and a limit below the rules fails. */
-function fakeEc2(live: { max?: number | undefined; count: number }, lag = 2) {
-  let update: { Value?: number | undefined; Status: string; Message?: string } | undefined;
-  let left = 0;
+function fakeEc2(
+  live: { max?: number | undefined; count: number; egress?: number },
+  { lag = 2, inProgress, stale }: { lag?: number; inProgress?: Limit; stale?: Limit } = {}
+) {
+  update = inProgress ?? stale;
+  let left = lag;
+  let staleReads = 0;
   mockSend.mockImplementation(async (command: { input: Record<string, unknown> }) => {
     if (command instanceof DescribeSecurityGroupsCommand) {
+      if (staleReads > 0) {
+        staleReads--;
+        return { SecurityGroups: [{ GroupId: GROUP_ID, MaxRules: live.max, MaxRulesUpdate: stale }] };
+      }
       if (update?.Status === 'modify-in-progress' && left-- <= 0) {
-        const quota = update.Value ?? 60;
-        if (live.count > quota) {
+        if (Math.max(live.count, live.egress ?? 0) > (update.Value ?? 60)) {
           update = { ...update, Status: 'modify-failed', Message: 'less than the current rule count' };
         } else {
           live.max = update.Value;
@@ -65,14 +92,24 @@ function fakeEc2(live: { max?: number | undefined; count: number }, lag = 2) {
       if (value !== undefined && value === live.max) throw new Error('already set');
       update = { Value: value, Status: 'modify-in-progress' };
       left = lag;
+      if (stale) staleReads = 1;
       return { MaxRulesUpdate: update };
     }
+    const allowed = live.max ?? 60;
     if (command instanceof AuthorizeSecurityGroupIngressCommand) {
-      const added = (command.input['IpPermissions'] as unknown[]).length;
-      if (live.count + added > (live.max ?? 60)) throw new Error('RulesPerSecurityGroupLimitExceeded');
+      const added = weigh(command.input['IpPermissions']);
+      if (live.count + added > allowed) throw new Error('RulesPerSecurityGroupLimitExceeded');
       live.count += added;
     }
-    if (command instanceof RevokeSecurityGroupIngressCommand) live.count--;
+    if (command instanceof AuthorizeSecurityGroupEgressCommand) {
+      const added = weigh(command.input['IpPermissions']);
+      if ((live.egress ?? 0) + added > allowed) throw new Error('RulesPerSecurityGroupLimitExceeded');
+      live.egress = (live.egress ?? 0) + added;
+    }
+    if (command instanceof RevokeSecurityGroupIngressCommand) live.count -= weigh(command.input['IpPermissions']);
+    if (command instanceof RevokeSecurityGroupEgressCommand) {
+      live.egress = (live.egress ?? 0) - weigh(command.input['IpPermissions']);
+    }
     return { Return: true, GroupId: GROUP_ID };
   });
   return live;
@@ -129,11 +166,133 @@ describe('SecurityGroup MaxRules', () => {
     ]);
   });
 
+  it.each([
+    // What the group holds beyond its inline rules cannot be counted from the template.
+    ['removed for a prefix list', 5, group(1), { SecurityGroupIngress: [prefixRule] }, undefined],
+    ['declared below a prefix list held before', undefined, { SecurityGroupIngress: [prefixRule] }, group(3), 5],
+  ])('update: %s', async (_name, max, before, after, next) => {
+    const bag = (rulesOf: object, limit: number | undefined) => ({
+      ...group(0),
+      ...rulesOf,
+      ...(limit !== undefined && { MaxRules: limit }),
+    });
+    const live = fakeEc2({ count: weigh(before === undefined ? [] : toPermissions(before)), max });
+    await provider.update('Sg', GROUP_ID, TYPE, bag(after, next), bag(before, max));
+    expect(live.max).toBe(next);
+  });
+
+  it('counts the egress rules', async () => {
+    const egress = (n: number, max: number) => ({
+      GroupDescription: 'd',
+      VpcId: 'vpc-1',
+      SecurityGroupEgress: rules(n),
+      MaxRules: max,
+    });
+    const live = fakeEc2({ count: 0, egress: 65, max: 80 });
+    await provider.update('Sg', GROUP_ID, TYPE, egress(3, 5), egress(65, 80));
+    expect(live).toMatchObject({ egress: 3, max: 5 });
+    await provider.update('Sg', GROUP_ID, TYPE, egress(65, 80), egress(3, 5));
+    expect(live).toMatchObject({ egress: 65, max: 80 });
+  });
+
+  it.each([
+    [80, undefined, 90, 10, 'before-rules'],
+    [undefined, 80, 10, 100, 'after-rules'],
+    [80, undefined, 10, 65, 'after-rules'],
+    [undefined, 80, 65, 10, 'before-rules'],
+  ] as const)('against an unknown quota, %s to %s with %s after %s rules goes %s', (live, next, now, before, want) => {
+    expect(maxRulesChangeOrder(live, next, group(now), group(before))).toBe(want);
+  });
+
+  it('orders by the live value when the recorded one is unreadable', async () => {
+    const live = fakeEc2({ count: 3, max: 5 });
+    await provider.update('Sg', GROUP_ID, TYPE, group(65, 80), group(3, '***'));
+    expect(live).toEqual({ count: 65, max: 80 });
+  });
+
+  it('waits for an update already in progress before it sends its own', async () => {
+    const live = fakeEc2({ count: 1, max: 5 }, { inProgress: { Value: 9, Status: 'modify-in-progress' } });
+    await provider.update('Sg', GROUP_ID, TYPE, group(1, 7), group(1, 5));
+    expect(live.max).toBe(7);
+  });
+
+  it('does not take an earlier failure for its own', async () => {
+    const stale = { Value: 5, Status: 'modify-failed', Message: 'old' };
+    const live = fakeEc2({ count: 1, max: 80 }, { stale });
+    await provider.update('Sg', GROUP_ID, TYPE, group(1, 5), group(1, 80));
+    expect(live.max).toBe(5);
+  });
+
+  it('a failed raise and a failed rule change both revert to where they started', async () => {
+    const live = fakeEc2({ count: 3, max: 5 });
+    const marked: string[] = [];
+    const context = { markUnsettled: (key: string) => void marked.push(key) };
+    await expect(
+      provider.update('Sg', GROUP_ID, TYPE, group(90, 80), group(3, 5), context as never)
+    ).rejects.toThrow(/RulesPerSecurityGroupLimitExceeded/);
+    expect(live.max).toBe(80);
+    expect(marked).toEqual(['MaxRules']);
+    live.count = 3;
+    await provider.update('Sg', GROUP_ID, TYPE, group(3, 5), group(90, 80));
+    expect(live.max).toBe(5);
+  });
+
+  it('gives up, without a retry, on an update that never settles', async () => {
+    fakeEc2({ count: 1, max: 80 }, { lag: Infinity });
+    const error = await provider.update('Sg', GROUP_ID, TYPE, group(1, 5), group(1, 80)).catch((e: unknown) => e);
+    expect((error as Error).message).toMatch(/^Timed out waiting for the MaxRules update/);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+  });
+
+  it('sends nothing past the resource deadline', async () => {
+    fakeEc2({ count: 1, max: 5 }, { lag: Infinity, inProgress: { Value: 9, Status: 'modify-in-progress' } });
+    provider.sleep = vi.fn(() => new Promise<void>((r) => setTimeout(r, 5)));
+    await expect(
+      withResourceDeadline(() => provider.update('Sg', GROUP_ID, TYPE, group(1, 7), group(1, 5)), {
+        logicalId: 'Sg',
+        resourceType: TYPE,
+        region: 'us-east-1',
+        elapsedMs: 0,
+        warnAfterMs: 20,
+        timeoutMs: 30,
+        onWarn: () => undefined,
+        onTimeout: () => new Error('deadline'),
+        operation: 'UPDATE',
+      } as never)
+    ).rejects.toThrow();
+    expect(limitCalls()).toEqual([]);
+  });
+
+  it('stops waiting on Ctrl-C', async () => {
+    fakeEc2({ count: 1, max: 80 }, { lag: Infinity });
+    const other = () => undefined;
+    process.on('SIGINT', other);
+    beginCommandInterruptScope();
+    try {
+      let naps = 0;
+      provider.sleep = vi.fn(async () => {
+        if (++naps === 2) process.emit('SIGINT');
+      });
+      const error = await provider.update('Sg', GROUP_ID, TYPE, group(1, 5), group(1, 80)).catch((e: Error) => e);
+      expect(isInterruptedWaitError((error as Error).cause ?? error)).toBe(true);
+      expect(naps).toBe(2);
+    } finally {
+      endCommandInterruptScope();
+      process.removeListener('SIGINT', other);
+    }
+  });
+
   it('an unchanged value makes no limit call, whichever way it is spelled', async () => {
     fakeEc2({ count: 1, max: 80 });
     await provider.update('Sg', GROUP_ID, TYPE, group(2, '80'), group(1, 80));
     expect(limitCalls()).toEqual([]);
-    expect(maxRulesChangeOrder(group(1), group(1))).toBe('none');
+    mockSend.mockClear();
+    await provider.update('Sg', GROUP_ID, TYPE, group(2), group(1));
+    // One describe reads the VpcId attribute, as before MaxRules.
+    expect(sent().map((c) => c.constructor.name)).toEqual([
+      'AuthorizeSecurityGroupIngressCommand',
+      'DescribeSecurityGroupsCommand',
+    ]);
   });
 
   it('a value the group already has is not sent again, which EC2 refuses', async () => {
@@ -145,8 +304,16 @@ describe('SecurityGroup MaxRules', () => {
   it('fails with the reason EC2 gives when the update fails', async () => {
     fakeEc2({ count: 30, max: 80 });
     await expect(provider.update('Sg', GROUP_ID, TYPE, group(1, 5), group(1, 80))).rejects.toThrow(
-      /could not set MaxRules to 5 on SecurityGroup Sg: less than the current rule count/
+      /^EC2 could not change MaxRules on SecurityGroup Sg: less than the current rule count$/
     );
+  });
+
+  it('masks the reason EC2 gives', async () => {
+    fakeEc2({ count: 30, max: 80 });
+    const context = { maskSecrets: (text: string) => text.replaceAll('rule count', '***') };
+    await expect(
+      provider.update('Sg', GROUP_ID, TYPE, group(1, 5), group(1, 80), context as never)
+    ).rejects.toThrow(/less than the current \*\*\*$/);
   });
 
   it('the drift read returns it only when the group has one', async () => {
