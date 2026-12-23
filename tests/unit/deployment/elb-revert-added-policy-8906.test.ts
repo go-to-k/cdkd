@@ -437,9 +437,16 @@ describe('the automatic rollback hands the failed update values to the revert (g
     return update.mock.calls[0]![5] as UpdateContext;
   }
 
-  it('restores an earlier record\'s held-before marks less what the rolled-back update defined (go-to-k/cdkd#8970)', async () => {
-    await replay(ATTEMPTED, { lateSuccess: true, earlier: ['Policies'], heldBefore: ['st9', 'zz'] });
-    expect(unsettledItemsOf(resources['Lb']).get('Policies.heldBefore')).toEqual(new Set(['zz']));
+  it('restores an earlier record\'s held-before marks less what the rolled-back update created (go-to-k/cdkd#8970)', async () => {
+    const held = () => unsettledItemsOf(resources['Lb']).get('Policies.heldBefore');
+    const c = { lateSuccess: true, earlier: ['Policies'], heldBefore: ['st9', 'zz'] };
+    await replay(ATTEMPTED, c);
+    expect(held()).toEqual(new Set(['zz']));
+    // Held before the update wrote: it only re-sent the definition, so the policy stays out of band.
+    await replay(ATTEMPTED, { ...c, preWrite: PRE_ST9 });
+    expect(held()).toEqual(new Set(['st9', 'zz']));
+    await replay(ATTEMPTED, { ...c, preWrite: null });
+    expect(held()).toEqual(new Set(['st9', 'zz']));
   });
 
   it('passes what the failed update sent for its unsettled names', async () => {

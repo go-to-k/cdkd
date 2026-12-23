@@ -6,6 +6,7 @@ import {
   unsettledItemsTopKey,
   unsettledPropertiesOf,
 } from '../../state/unsettled-properties.js';
+import type { ClassicElbAttachments } from './elb-classic-pre-write.js';
 
 export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
 
@@ -115,18 +116,24 @@ export function withoutKeptHeldBefore(
   return withoutHeldBefore(resourceType, live, keys, kept);
 }
 
-/** An older record's held-before marks a rollback restores, less what a rolled-back update defined. */
-export function withoutDefinedHeldBefore(
+/**
+ * An older record's held-before marks a rollback restores, less what the rolled-back update created:
+ * defined by it and absent from ELB's read just before it wrote (no read proves none).
+ */
+export function withoutCreatedHeldBefore(
   resourceType: string,
   items: ReadonlyMap<string, ReadonlySet<string>>,
-  forward: readonly (Bag | undefined)[]
+  forward: Bag | undefined,
+  preWrite: ClassicElbAttachments | undefined
 ): ReadonlyMap<string, ReadonlySet<string>> {
-  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return items;
-  const defined = definedPolicyNames(forward.filter((bag): bag is Bag => bag !== undefined));
+  const held = preWrite?.policies;
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || forward === undefined || held === undefined)
+    return items;
+  const created = [...definedPolicyNames([forward])].filter((name) => !held.has(name));
   return new Map(
     [...items].map(([path, names]) =>
       isHeldBeforePath(path)
-        ? [path, new Set([...names].filter((n) => !defined.has(n)))]
+        ? [path, new Set([...names].filter((n) => !created.includes(n)))]
         : [path, names]
     )
   );

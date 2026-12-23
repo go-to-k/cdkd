@@ -16,8 +16,11 @@ import {
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
 import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
-import { takePreWriteAttachments } from '../../provisioning/cloud-control/elb-classic-pre-write.js';
-import { withoutDefinedHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
+import {
+  takePreWriteAttachments,
+  type ClassicElbAttachments,
+} from '../../provisioning/cloud-control/elb-classic-pre-write.js';
+import { withoutCreatedHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import {
   attachedOnlyPorts,
   ownedForwardSide,
@@ -536,13 +539,20 @@ export async function replayFailedOperationsUnbound(
           const own = options.previousFromRecord?.get(op.logicalId);
           const fromRecord = own !== undefined;
           const attemptedBag = fromRecord ? undefined : op.attemptedProperties;
+          // Ownership needs ELB's read just before the update wrote: a saved observation can be stale.
+          const preWrite =
+            fromRecord &&
+            op.resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
+            op.physicalId !== undefined
+              ? takePreWriteAttachments(ctx.region, op.physicalId)
+              : undefined;
           const revertUnsettled = fromRecord
             ? own.names.size === 0
               ? {}
               : {
                   unsettledProperties: own.names,
                   ...(own.items.size > 0 && { unsettledItems: own.items }),
-                  ...classicElbForwardValues(op, own, ctx.region),
+                  ...classicElbForwardValues(op, own, preWrite),
                 }
             : unsettledContextOf(current, prev);
           logger.info(
@@ -760,10 +770,12 @@ export async function replayFailedOperationsUnbound(
           if (fromRecord) {
             stateResources[op.logicalId] = withUnsettledItems(
               withUnsettledProperties(stateResources[op.logicalId]!, unsettledPropertiesOf(prev)),
-              withoutDefinedHeldBefore(op.resourceType, unsettledItemsOf(prev), [
+              withoutCreatedHeldBefore(
+                op.resourceType,
+                unsettledItemsOf(prev),
                 op.attemptedProperties,
-                current.properties,
-              ])
+                preWrite
+              )
             );
           }
           getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
@@ -854,7 +866,7 @@ export async function replayFailedOperationsUnbound(
 function classicElbForwardValues(
   op: FailedOperation,
   own: OwnUnsettled,
-  region: string
+  preWrite: ClassicElbAttachments | undefined
 ): {
   unsettledForwardValues?: Record<string, unknown>;
   classicElbAttachedPorts?: Map<string, Set<string>>;
@@ -868,9 +880,6 @@ function classicElbForwardValues(
   ).unsettledForwardValues;
   if (sent === undefined) return {};
   const recorded = op.previousState?.properties ?? {};
-  // Ownership needs ELB's read just before the update wrote: a saved observation can be stale.
-  const preWrite =
-    op.physicalId === undefined ? undefined : takePreWriteAttachments(region, op.physicalId);
   const ports = attachedOnlyPorts(sent, recorded, preWrite);
   return {
     unsettledForwardValues: ownedForwardSide(sent, recorded, preWrite),
