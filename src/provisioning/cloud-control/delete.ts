@@ -38,7 +38,7 @@ import { withSnsClientInCcRegion } from './sns-topic-subscriptions.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import type { DeleteContext } from '../region-check.js';
-import { UNKNOWN_SETTINGS_SKIP } from './shared-data-lake-settings.js';
+import { UNKNOWN_SETTINGS_SKIP_REASON } from './shared-data-lake-settings.js';
 import { ccProtectionProperty, ccProtectionSite } from '../cc-protection-properties.js';
 import { innerWaitCapMs } from '../slow-cc-operation-timeouts.js';
 import type { ResourceDeleteResult, IndeterminateGuard } from '../../types/resource.js';
@@ -284,7 +284,9 @@ export async function deleteInIdLogScope(
     ccDeleteHandsOff('shared-data-lake-settings', resourceType, context) &&
     !isReplaceMode(properties)
   ) {
-    if (properties === undefined) return UNKNOWN_SETTINGS_SKIP;
+    if (properties === undefined) {
+      return { outcome: 'skipped', reason: UNKNOWN_SETTINGS_SKIP_REASON };
+    }
     const { LakeFormationDataLakeSettingsProvider } =
       await import('../providers/lakeformation-data-lake-settings-provider.js');
     return withIndeterminateGuard(

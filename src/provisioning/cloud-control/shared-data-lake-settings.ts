@@ -1,8 +1,4 @@
-import type {
-  ResourceDeleteResult,
-  ResourceProvider,
-  UpdateContext,
-} from '../../types/resource.js';
+import type { ResourceProvider, UpdateContext } from '../../types/resource.js';
 import type { GetProviderForInput } from '../provider-registry.js';
 import {
   DATA_LAKE_SETTINGS_TYPE,
@@ -34,11 +30,8 @@ export async function appendSettingsUpdater(
  * from APPEND, nor which entries are this resource's. DeleteResource would empty the Region's
  * settings.
  */
-export const UNKNOWN_SETTINGS_SKIP: ResourceDeleteResult = {
-  outcome: 'skipped',
-  reason:
-    "cdkd does not know what this resource wrote, and deleting it would empty the Region's Lake Formation settings for every stack. Check the data lake settings in the Lake Formation console and remove what this resource added",
-};
+export const UNKNOWN_SETTINGS_SKIP_REASON =
+  'cdkd does not know what this resource wrote, and deleting it would empty the Lake Formation settings of the whole Region. Check the data lake settings in the Lake Formation console and remove what this resource added';
 
 /**
  * Lets a replayed create leave a Cloud Control record's route: its handler creates REPLACE only.
