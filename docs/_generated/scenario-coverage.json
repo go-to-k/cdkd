@@ -1394,6 +1394,11 @@
       ]
     },
     {
+      "name": "detective-graph-tags",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "diagnose-failed-deploy",
       "annotated": false,
       "scenarios": []
@@ -2064,6 +2069,11 @@
     },
     {
       "name": "gamelift-game-server-group",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "gamelift-realtime-fleet-ports",
       "annotated": false,
       "scenarios": []
     },
@@ -5342,6 +5352,7 @@
     "destroy-failed-delete-keeps-dependencies",
     "destroy-nested-cross-region",
     "destroy-network-gaps",
+    "detective-graph-tags",
     "diagnose-failed-deploy",
     "diff-fail-on-destructive",
     "diff-orphan-retained-removal",
@@ -5436,6 +5447,7 @@
     "force-delete-options",
     "foreign-holder-creates",
     "gamelift-game-server-group",
+    "gamelift-realtime-fleet-ports",
     "generated-name-security-group",
     "getatt-appsync-s3express-s3tables",
     "getatt-asg-arn-rule-name",
