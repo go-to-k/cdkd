@@ -140,8 +140,10 @@ A **destroy differs**, to keep an administrator the stack did not add:
   filtering is on. A destroy turns filtering off if this resource had turned it
   on, and otherwise keeps the account.
 - **A resource imported by an older cdkd** is recorded on Cloud Control, whose
-  delete empties the whole object. The next deploy moves it to the provider
-  described here, and a destroy before that uses this provider too.
+  delete empties the whole object and whose update drops other stacks' entries. cdkd
+  sends both through the provider described here, and the next deploy that changes
+  the resource moves the record. Until then `cdkd drift` also lists what other
+  stacks added.
 - **An imported resource**, or a deploy that was interrupted before it saved its
   state: cdkd does not know who added the entries, so a destroy keeps them, with
   a warning. Remove them in the Lake Formation console.

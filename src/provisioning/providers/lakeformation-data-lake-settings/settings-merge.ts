@@ -18,7 +18,7 @@ const WIRE_FIELDS = {
   CreateTableDefaultPermissions: 'CreateTableDefaultPermissions',
 } as const satisfies Record<string, keyof DataLakeSettings>;
 
-const STRING_LISTS: ReadonlySet<string> = new Set([
+export const STRING_LISTS: ReadonlySet<string> = new Set([
   'AuthorizedSessionTagValueList',
   'TrustedResourceOwners',
 ]);
@@ -371,6 +371,10 @@ export function ownershipAttributes(
   };
 }
 
+export function isSecretMark(id: string): boolean {
+  return ['{{resolve:', '***'].some((mark) => id.includes(mark));
+}
+
 /** The declared part of the live settings: what other stacks put there is not this record's drift. */
 export function declaredProjection(
   live: DataLakeSettings,
@@ -386,7 +390,7 @@ export function declaredProjection(
       if (entry === undefined) return false;
       // An entry built from a secret is recorded as its reference or as the redaction mask, which
       // no live entry spells.
-      return held.has(entry.id) || ['{{resolve:', '***'].some((mark) => entry.id.includes(mark));
+      return held.has(entry.id) || isSecretMark(entry.id);
     });
   }
   for (const key of BOOLEAN_KEYS) if (properties[key] != null) out[key] = live[key] ?? false;

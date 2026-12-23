@@ -8,6 +8,7 @@ import {
   BOOLEAN_KEYS,
   DATA_LAKE_SETTINGS_TYPE,
   LIST_KEYS,
+  STRING_LISTS,
   declaredBoolean,
   declaredParameters,
   liveEntries,
@@ -69,16 +70,19 @@ export function withoutDeclared(
   return withoutRemoved(added, removalOf(declaredPart(added, properties)));
 }
 
+/** Lake Formation checks these against IAM; a tag value or an owner id can spell an ARN too. */
+const PRINCIPAL_KEYS = LIST_KEYS.filter((key) => !STRING_LISTS.has(key));
+
 export function declares(properties: Readonly<Record<string, unknown>>, arn: string): boolean {
-  return LIST_KEYS.some((key) =>
+  return PRINCIPAL_KEYS.some((key) =>
     [...recordedIds(properties, key)].some((id) => namesPrincipal(id, arn))
   );
 }
 
-/** Every entry of `owned` that names `arn`. */
+/** Every entry of `owned` that names `arn` as a principal. */
 export function entriesOf(owned: AddedSettings, arn: string): AddedSettings {
   return Object.fromEntries(
-    LIST_KEYS.flatMap((key) => {
+    PRINCIPAL_KEYS.flatMap((key) => {
       const ids = (owned[key] ?? []).filter((id) => namesPrincipal(id, arn));
       return ids.length > 0 ? [[key, ids]] : [];
     })
@@ -159,6 +163,14 @@ export function priorScalars(
 export interface HolderShare {
   readonly holder: string;
   readonly share: AddedSettings;
+  readonly untracked?: readonly string[];
+  readonly changed?: Readonly<Record<string, boolean>>;
+}
+
+export interface UndoTarget {
+  readonly logicalId: string;
+  readonly physicalId: string;
+  readonly mask: MaskerFn;
 }
 
 /** The records of this stack that stay; with `superseded`, also the copy that replaced this one. */
@@ -208,30 +220,47 @@ export function declaredByLeaving(
     .reduce(unionAdded, {});
 }
 
-/** `written` without what another record of this stack declares at the value it wrote. */
-export function withoutHeldScalars(
+function holdsScalar(
+  properties: Readonly<Record<string, unknown>> | undefined,
+  name: string,
+  value: unknown
+): boolean {
+  return name.startsWith(PARAMETER)
+    ? parametersOf(properties)[name.slice(PARAMETER.length)] === value
+    : declaredBoolean(properties, name as BooleanKey) === value;
+}
+
+/**
+ * What an undo has to leave, because a settled record of this stack declares it: that record found
+ * it there and wrote nothing, so it takes over the entries and the changed names.
+ */
+export function heldBySiblings(
+  added: AddedSettings,
   written: WrittenScalars,
-  logicalId: string,
-  physicalId: string
-): WrittenScalars {
-  const held = holders(logicalId, false).filter(
-    ([, record]) => catalogOf(record.physicalId) === catalogOf(physicalId)
-  );
-  return new Map(
-    [...written].filter(
-      ([name, { value }]) =>
-        !held.some(([, { properties }]) =>
-          name.startsWith(PARAMETER)
-            ? parametersOf(properties)[name.slice(PARAMETER.length)] === value
-            : declaredBoolean(properties, name as BooleanKey) === value
-        )
-    )
-  );
+  { logicalId, physicalId, mask }: UndoTarget
+): { mine: AddedSettings; own: WrittenScalars; shares: HolderShare[] } {
+  const { mine, shares } = splitByHolder(added, logicalId, physicalId);
+  const own = new Map(written);
+  const out: HolderShare[] = [];
+  for (const [holder, { physicalId: id, properties }] of holders(logicalId, false)) {
+    if (catalogOf(id) !== catalogOf(physicalId)) continue;
+    const names = [...written].filter(([name, { value }]) => holdsScalar(properties, name, value));
+    for (const [name] of names) own.delete(name);
+    const whole = shares.find((entry) => entry.holder === holder)?.share ?? {};
+    // A record names no secret.
+    const share = withoutSecrets(whole, mask);
+    const untracked = LIST_KEYS.filter((key) => share[key]?.length !== whole[key]?.length);
+    const changed = Object.fromEntries(names.map(([name]) => [name, false]));
+    if (names.length > 0 || Object.keys(whole).length > 0) {
+      out.push({ holder, share, untracked, changed });
+    }
+  }
+  return { mine, own, shares: out };
 }
 
 /** An entry gone from the settings is nobody's, so its next holder must not get it. */
 export function stillIn(live: DataLakeSettings, shares: readonly HolderShare[]): HolderShare[] {
-  return shares.map(({ holder, share }) => ({ holder, share: presentIn(live, share) }));
+  return shares.map((entry) => ({ ...entry, share: presentIn(live, entry.share) }));
 }
 
 /** The holder's latest write gets it too: a rollback of that write then takes it back. */
@@ -240,7 +269,7 @@ export function handOver(
   logicalId: string,
   superseded = false
 ): void {
-  for (const { holder, share } of shares) {
+  for (const { holder, share, untracked = [], changed = {} } of shares) {
     // Read now: another delete of this run may have handed over since the shares were split.
     const record = holders(logicalId, superseded).find(([name]) => name === holder)?.[1];
     if (record === undefined) continue;
@@ -250,10 +279,10 @@ export function handOver(
       record.physicalId,
       ownershipAttributes({
         all: unionAdded(theirs?.all ?? {}, share),
-        untracked: theirs?.untracked ?? [],
+        untracked: [...new Set([...(theirs?.untracked ?? []), ...untracked])],
         last: {
           added: unionAdded(theirs?.last.added ?? {}, share),
-          changed: theirs?.last.changed ?? {},
+          changed: { ...changed, ...theirs?.last.changed },
         },
       })
     );
@@ -317,6 +346,29 @@ export function unrestoredParameters(
     live.Parameters?.[name] === value
       ? [`${PARAMETER}${name}`]
       : []
+  );
+}
+
+/** The names a failed write made that had no value before, so there is none to put back. */
+export function leftNew(live: DataLakeSettings, written: WrittenScalars): string[] {
+  return [...written].flatMap(([name, { value, before }]) =>
+    before === undefined && scalarIn(live, name) === value ? [name] : []
+  );
+}
+
+/** Parameters the template dropped that still have a value, except those `named` already. */
+export function keptParameters(
+  properties: Readonly<Record<string, unknown>>,
+  previous: Readonly<Record<string, unknown>>,
+  live: DataLakeSettings,
+  named: readonly string[]
+): string[] {
+  const declared = parametersOf(properties);
+  return Object.keys(parametersOf(previous)).filter(
+    (name) =>
+      declared[name] === undefined &&
+      live.Parameters?.[name] !== undefined &&
+      !named.includes(`${PARAMETER}${name}`)
   );
 }
 

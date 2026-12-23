@@ -1,3 +1,4 @@
+import { appendSettingsUpdater } from './shared-data-lake-settings.js';
 import { CLASSIC_ELB_STICKINESS_SENT_PATH } from './elb-classic-held-before.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { UpdateResourceCommand } from '@aws-sdk/client-cloudcontrol';
@@ -137,6 +138,10 @@ export async function update(
   recordedPrevious: Record<string, unknown>,
   recordedContext?: UpdateContext
 ): Promise<ResourceUpdateResult> {
+  const updater = await appendSettingsUpdater(resourceType, [declared, recordedPrevious]);
+  if (updater !== undefined) {
+    return updater.update(logicalId, physicalId, resourceType, declared, recordedPrevious, recordedContext); // prettier-ignore
+  }
   await awaitRefusalEdgeTarget(logicalId, resourceType, declared);
   // Every line that can name the identifier, and the thrown error, must go through `idLog`.
   const mask = maskerOrIdentity(recordedContext?.maskSecrets);

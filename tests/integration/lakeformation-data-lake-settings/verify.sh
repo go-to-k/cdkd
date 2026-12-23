@@ -61,9 +61,9 @@ restore_settings() { (
     fi
     wanted="$(jq --arg own ":role/${STACK}-(pre|extra|failed|AdminRole-[A-Za-z0-9]+)$" '
       def own: .DataLakePrincipalIdentifier | test($own);
-      .DataLakeAdmins |= map(select(own | not))' <<<"${current}")"
+      if .DataLakeAdmins then .DataLakeAdmins |= map(select(own | not)) else . end' <<<"${current}")"
     if [ "$(jq -r '.AllowFullTableExternalDataAccess // false' <<<"${current}")" = true ]; then
-      echo "WARN: AllowFullTableExternalDataAccess is on in ${REGION}. A killed run of this fixture may have left it on, or it was on before that run, so it stays: turn it off yourself if nothing needs it" >&2
+      echo "WARN: AllowFullTableExternalDataAccess is on in ${REGION}. A killed run of this fixture may have left it on, or it was on before that run, so only a destroy of that run's own state turns it off: do it yourself if nothing needs it" >&2
     fi
     [ "$(jq -S . <<<"${wanted}")" = "${current}" ] && return 0
   fi
@@ -128,7 +128,8 @@ record() { # usage: record <jq path under the Settings record>
 expect() { # usage: expect <what> <actual> <expected>
   [ "$2" = "$3" ] || { echo "FAIL: $1 is '$2', expected '$3'" >&2; exit 1; }
 }
-# Makes the record what an import by a cdkd without the SDK provider left: one on Cloud Control.
+# Puts the record on Cloud Control, where a cdkd without the SDK provider imported it. An import
+# records no ownership; this keeps it, because the later phases check what the stack takes out.
 set_cc_layer() {
   local state
   state="$(state_json | jq '.resources.Settings.provisionedBy = "cc-api"')"

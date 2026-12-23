@@ -48,6 +48,7 @@ import {
   declaresBoolean,
   declaredProjection,
   isReplaceMode,
+  isSecretMark,
   liveEntries,
   malformedProperty,
   ownershipAttributes,
@@ -71,12 +72,15 @@ import {
   declares,
   entriesOf,
   idAttributes,
+  keptParameters,
+  leftNew,
   ignoredEmptyPermissions,
   turnedOffForeign,
   isNamed,
   declaredByLeaving,
   unrestoredParameters,
-  withoutHeldScalars,
+  heldBySiblings,
+  type UndoTarget,
   parametersOf,
   priorScalars,
   type HolderShare,
@@ -266,7 +270,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     catalogId: string,
     plan: (live: DataLakeSettings, wrote: boolean) => Plan,
     dropDead: (arn: string) => boolean,
-    undoFor?: { readonly logicalId: string; readonly physicalId: string }
+    undoFor?: UndoTarget
   ): Promise<{
     last: DataLakeSettings;
     added: AddedSettings;
@@ -370,7 +374,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
    * another resource of the stack declares: that one found it there and added nothing.
    */
   private async undo(
-    { logicalId, physicalId }: { readonly logicalId: string; readonly physicalId: string },
+    target: UndoTarget,
     lock: string,
     written: Map<string, WrittenScalar>,
     added: AddedSettings
@@ -378,7 +382,8 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     const { maxAttempts, conflictDelayMs, verifyDelayMs, sleep } = this.writeLoop;
     let lastError: unknown;
     let undone = false;
-    const catalogId = catalogOf(physicalId);
+    const { logicalId } = target;
+    const catalogId = catalogOf(target.physicalId);
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const settled = await serialized(lock, async () => {
@@ -389,8 +394,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
               if (scalarIn(live, name) !== value) written.delete(name);
             }
           }
-          const { mine, shares } = splitByHolder(added, logicalId, physicalId);
-          const own = withoutHeldScalars(written, logicalId, physicalId);
+          const { mine, own, shares } = heldBySiblings(added, written, target);
           const { next, changed } = planSettings(
             live,
             priorScalars(live, own),
@@ -399,12 +403,10 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
           );
           if (!changed) {
             handOver(stillIn(live, shares), logicalId);
-            const stuck = [...own].filter(
-              ([name, { value, before }]) => before === undefined && scalarIn(live, name) === value
-            );
+            const stuck = leftNew(live, own);
             if (stuck.length > 0) {
               this.logger.warn(
-                safeMsg`Data lake settings ${logicalId}: a failed write set ${stuck.map(([name]) => name).join(', ')}, which the Region did not have before, and cdkd does not take it out. Review it in Lake Formation.`
+                safeMsg`Data lake settings ${logicalId}: a failed write set ${stuck.join(', ')}, which the Region did not have before, and cdkd does not take it out. Review it in Lake Formation.`
               );
             }
             return true;
@@ -472,7 +474,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
           if (declares(properties, arn)) return false;
           throw this.deadPrincipalError(mask, logicalId, arn);
         },
-        { logicalId, physicalId: accountId }
+        { logicalId, physicalId: accountId, mask }
       );
       this.warnNotAdded(logicalId, properties, {}, last, added, mask);
       this.warnTurnedOff(logicalId, {}, scalars);
@@ -690,7 +692,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
           dead = unionAdded(dead, entriesOf(owned, arn));
           return true;
         },
-        { logicalId, physicalId }
+        { logicalId, physicalId, mask }
       );
       const { owned, takeBack, shares } = claim!;
       handOver(stillIn(last, shares), logicalId);
@@ -699,19 +701,19 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
       const kept = withoutRemoved(owned, removalOf(unionAdded(takeBack, dead)));
       const claimed = rollback ? withoutForeign(added, reverted?.changed ?? {}) : added;
       const all = presentIn(last, unionAdded(kept, claimed));
+      const unrestored = rollback
+        ? unrestoredParameters(last, properties, previousProperties, reverted?.changed ?? {})
+        : [];
       if (rollback) {
         this.warnNotPutBack(logicalId, properties, last, mask);
-        this.warnUnrestored(
-          logicalId,
-          unrestoredParameters(last, properties, previousProperties, reverted?.changed ?? {})
-        );
+        this.warnUnrestored(logicalId, unrestored);
       } else {
         this.warnNotAdded(logicalId, properties, previousProperties, last, all, mask);
         this.warnTurnedOff(logicalId, owned, scalars);
         this.warnAddedAgain(logicalId, previousProperties, added, mask);
         this.warnEmptyPermissions(logicalId, properties, last);
       }
-      this.warnKeptAfterRemoval(logicalId, properties, previousProperties, last, mask);
+      this.warnKeptAfterRemoval(logicalId, properties, previousProperties, last, mask, unrestored);
       // A drift revert is no deploy, so it leaves the last one's part alone.
       const deployed = !replay && context?.desiredFromAwsReadback !== true;
       return {
@@ -786,7 +788,8 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     previous: Record<string, unknown>,
     live: DataLakeSettings,
-    mask: MaskerFn
+    mask: MaskerFn,
+    named: readonly string[]
   ): void {
     const kept: Array<readonly [string, readonly string[]]> = LIST_KEYS.flatMap((key) => {
       const now = recordedIds(properties, key);
@@ -799,10 +802,7 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         declaredBoolean(previous, key) === true && properties[key] == null && live[key] === true
     );
     if (booleans.length > 0) kept.push(['still on', booleans]);
-    const parameters = Object.keys(parametersOf(previous)).filter(
-      (name) =>
-        parametersOf(properties)[name] === undefined && live.Parameters?.[name] !== undefined
-    );
+    const parameters = keptParameters(properties, previous, live, named);
     if (parameters.length > 0) kept.push(['Parameters', parameters]);
     if (kept.length === 0) return;
     this.logger.warn(
@@ -931,7 +931,10 @@ export class LakeFormationDataLakeSettingsProvider implements ResourceProvider {
         )
       );
     }
-    const untracked = recorded?.untracked ?? [];
+    // Without a record, a declared entry spelled as a reference or the mask cannot be looked up.
+    const untracked =
+      recorded?.untracked ??
+      LIST_KEYS.filter((key) => [...recordedIds(properties, key)].some(isSecretMark));
     if (untracked.length > 0) {
       this.logger.warn(
         safeMsg`Data lake settings ${logicalId}: an entry of ${untracked.join(' and ')} that was built from a secret may still be there, because cdkd does not record such an entry. Remove it in Lake Formation if nothing needs it.`

@@ -1445,8 +1445,13 @@ describe('entries that several copies or resources declare', () => {
   it('a deploy that removes both takes it out too', async () => {
     const b = await created({ Admins: who('x') }, 'B');
     const a = { ...b, properties: { Admins: who('y') } };
-    const records = { A: a, B: { ...b, attributes: {} } };
-    await inDeploy(records, () => destroyed(a, 'A'), ['A', 'B']);
+    const before = { A: a, B: { ...b, attributes: {} } };
+    // The deploy has already deleted B, and dropped its record.
+    const records = { A: a };
+    await withStackRecords(
+      deployStackRecordsView(records, before, new Set(['A', 'B']), () => false),
+      () => destroyed(a, 'A')
+    );
     expect(admins()).toEqual(['human']);
   });
 
@@ -1525,5 +1530,123 @@ describe('entries that several copies or resources declare', () => {
       Admins: [role('x')],
       Booleans: ['AllowFullTableExternalDataAccess'],
     });
+  });
+});
+
+describe('hand-over details', () => {
+  it('a hand-over keeps the scalars the holder can roll back', async () => {
+    const x = await created({ Admins: who('a') }, 'X');
+    const one = await created({ Parameters: { SET_CONTEXT: 'FALSE' } }, 'S');
+    const two = await updated(one, { Parameters: { SET_CONTEXT: 'TRUE' }, Admins: who('a') });
+    const records: Record<string, ResourceState> = { X: x, S: two };
+    await inDeploy(records, () => destroyed(x, 'X'), ['X']);
+    await rolledBack(records['S']!, one);
+    expect(live['Parameters']).toMatchObject({ SET_CONTEXT: 'FALSE' });
+  });
+  it('the added-again warning masks a short secret', async () => {
+    const maskSecrets = (s: string) => (s === '123123123123' ? '***' : s);
+    const properties = { TrustedResourceOwners: ['123123123123'] };
+    const made = await provider().create('S', TYPE, properties, { maskSecrets } as never);
+    live = { ...live, TrustedResourceOwners: [] };
+    mockWarn.mockReset();
+    await provider().update('S', made.physicalId, TYPE, { ...properties, Admins: who('a') }, properties, { maskSecrets, recordedAttributes: made.attributes } as never);
+    expect(warned()).toContain('added again');
+    expect(warned()).not.toContain('123123123123');
+  });
+  it('an undo leaves filtering a sibling declares when the last account goes', async () => {
+    const records: Record<string, ResourceState> = {};
+    denyReadAfterPut();
+    afterPut = () => { afterPut = undefined; records['Two'] = recordOf({ AllowExternalDataFiltering: true }, { physicalId: `${ACCOUNT}|main` }); };
+    await expect(inDeploy(records, () => provider().create('One', TYPE, {
+      AllowExternalDataFiltering: true, ExternalDataFilteringAllowList: [{ DataLakePrincipalIdentifier: '444455556666' }],
+    }))).rejects.toThrow();
+    expect(live['AllowExternalDataFiltering']).toBe(true);
+  });
+  it('a rollback says nothing false about a Parameter somebody changed since', async () => {
+    const one = await created({ Admins: who('a') });
+    const two = await updated(one, { Admins: who('a'), Parameters: { SET_CONTEXT: 'FALSE' } });
+    live = { ...live, Parameters: { SET_CONTEXT: 'OTHER' } };
+    mockWarn.mockReset();
+    await rolledBack(two, one);
+    expect(warned()).not.toContain('the reverted deploy changed');
+  });
+  it('a superseded copy hands a dropped entry to the restored one', async () => {
+    const made = await created({ Admins: who('x', 'y') });
+    const old = await updated(made, { Admins: who('y') });
+    const records = { S: { ...(await created({ Admins: who('x') })) } };
+    await withStackRecords(replayStackRecordsView(records), () => provider().delete('S', old.physicalId, TYPE, old.properties, { recordedAttributes: old.attributes, supersededCopy: true } as never));
+    expect(ownership(records.S).all).toEqual({ Admins: [role('x')] });
+  });
+
+  it('an undo hands a sibling the changed names, so its own rollback puts them back', async () => {
+    const one = await created({ Admins: who('a') }, 'S');
+    const declared = { Admins: who('a'), Parameters: { CROSS_ACCOUNT_VERSION: '5' } };
+    const before = { ...one, properties: { Admins: who('a'), Parameters: { CROSS_ACCOUNT_VERSION: '4' } } };
+    const records: Record<string, ResourceState> = {};
+    denyReadAfterPut();
+    afterPut = () => {
+      afterPut = undefined;
+      records['S'] = { ...one, properties: declared };
+    };
+    await expect(
+      inDeploy(records, () =>
+        provider().create('One', TYPE, { Parameters: { CROSS_ACCOUNT_VERSION: '5' } })
+      )
+    ).rejects.toThrow();
+    expect(live['Parameters']).toMatchObject({ CROSS_ACCOUNT_VERSION: '5' });
+    await rolledBack(records['S']!, before);
+    expect(live['Parameters']).toMatchObject({ CROSS_ACCOUNT_VERSION: '4' });
+  });
+
+  it('an undo hands over no secret, but says at the destroy that one may be left', async () => {
+    const maskSecrets = (text: string) => (text === 'abc' ? '***' : text);
+    const properties = { AuthorizedSessionTagValueList: ['abc'] };
+    const records: Record<string, ResourceState> = {};
+    denyReadAfterPut();
+    afterPut = () => {
+      afterPut = undefined;
+      records['Two'] = recordOf(properties, { physicalId: `${ACCOUNT}|main` });
+    };
+    await expect(
+      inDeploy(records, () => provider().create('One', TYPE, properties, { maskSecrets } as never))
+    ).rejects.toThrow();
+    expect(live['AuthorizedSessionTagValueList']).toEqual(['abc']);
+    expect(JSON.stringify(records['Two']!.attributes)).not.toContain('abc');
+    await destroyed(records['Two']!, 'Two');
+    expect(warned()).toContain('an entry of AuthorizedSessionTagValueList that was built from a secret');
+  });
+
+  it('a tag value that spells a dead role is neither a principal nor removed with it', async () => {
+    const tags = { AuthorizedSessionTagValueList: [role('gone')] };
+    const record = await created({ ...tags, Admins: who('gone') });
+    const dropped = await updated(record, tags);
+    // Only the lists that name principals are checked against IAM.
+    const respond = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation(async (command: { input: Settings }) => {
+      const sent = command.input['DataLakeSettings'] as Settings | undefined;
+      const names = JSON.stringify(sent?.['DataLakeAdmins'] ?? []);
+      if (names.includes(role('gone'))) {
+        throw awsError('InvalidInputException', `Invalid principal, arn: ${role('gone')}`);
+      }
+      return respond(command);
+    });
+    await updated(dropped, { ...tags, Admins: who('a') });
+    expect(admins()).toEqual(['human', 'a']);
+    expect(live['AuthorizedSessionTagValueList']).toEqual([role('gone')]);
+  });
+
+  it.each(['***', '{{resolve:ssm:x}}'])('a destroy without a record says that %s may be left', async (spelled) => {
+    const properties = { Admins: [{ DataLakePrincipalIdentifier: spelled }] };
+    const result = await provider().delete('S', `${ACCOUNT}|main`, TYPE, properties, {} as never);
+    expect(result).toMatchObject({ leftInPlace: expect.any(String) });
+    expect(warned()).toContain('an entry of Admins that was built from a secret');
+  });
+
+  it('a rollback names a Parameter it cannot put back once', async () => {
+    const one = await created({ Admins: who('a') });
+    const two = await updated(one, { ...one.properties, Parameters: { SET_CONTEXT: 'FALSE' } });
+    mockWarn.mockReset();
+    await rolledBack(two, one);
+    expect(warned().match(/SET_CONTEXT/g)).toHaveLength(1);
   });
 });

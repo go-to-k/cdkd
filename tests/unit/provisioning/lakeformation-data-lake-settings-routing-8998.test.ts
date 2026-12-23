@@ -29,7 +29,6 @@ describe('AWS::LakeFormation::DataLakeSettings routing (#8998)', () => {
     ['REPLACE to APPEND stays where the record is', {}, REPLACE, 'cc-api', 'cc-api'],
     ['APPEND to REPLACE stays on the provider that refuses it', REPLACE, {}, 'sdk', 'sdk'],
     ['an imported APPEND record returns from Cloud Control', {}, { Admins: [] }, 'cc-api', 'sdk'],
-    ['an imported APPEND record to REPLACE goes where it is refused', REPLACE, { Admins: [] }, 'cc-api', 'sdk'],
     ['the same with only Parameters', REPLACE, { Parameters: { A: 'b' } }, 'sdk', 'sdk'],
     ['REPLACE where the logical id was another type', REPLACE, { RoleName: 'r' }, undefined, 'cc-api'],
   ] as const)('%s', (_name, properties, previousProperties, provisionedBy, expected) => {
@@ -72,7 +71,7 @@ describe('AWS::LakeFormation::DataLakeSettings routing (#8998)', () => {
           physicalId: '123456789012|main',
           resourceType: TYPE,
           properties: {},
-          attributes: { UniqueId: 'main', 'cdkd:AddedSettings': '{"all":{"Admins":["x"]}}' },
+          attributes: { UniqueId: 'main', 'cdkd:AddedSettings': '{"all":{"Admins":["x"]}}', 'cdkd:LastWriteSettings': '{"added":{"Admins":["x"]}}' },
           dependencies: [],
         },
       },
@@ -80,8 +79,10 @@ describe('AWS::LakeFormation::DataLakeSettings routing (#8998)', () => {
     const get = (name: string) =>
       new IntrinsicFunctionResolver().resolve({ 'Fn::GetAtt': ['R', name] }, context);
     expect(await get('UniqueId')).toBe('main');
-    const read = await get('cdkd:AddedSettings').catch((error: Error) => error.message);
-    expect(String(read)).not.toContain('Admins');
+    for (const key of ['cdkd:AddedSettings', 'cdkd:LastWriteSettings']) {
+      const read = await get(key).catch((error: Error) => error.message);
+      expect(String(read), key).not.toContain('Admins');
+    }
   });
 
   it('another type keeps an attribute whose name starts with cdkd:', async () => {
@@ -122,6 +123,27 @@ describe('AWS::LakeFormation::DataLakeSettings routing (#8998)', () => {
     expect(own).toHaveBeenCalledTimes(1);
     await remove(REPLACE).catch(() => undefined);
     expect(own).toHaveBeenCalledTimes(1);
+    own.mockRestore();
+  });
+
+  it.each([
+    ['APPEND, with or without a pinned route', {}, {}, 1],
+    ['a change to REPLACE, which it refuses', REPLACE, {}, 1],
+    ['a change from REPLACE, which it refuses', {}, REPLACE, 1],
+    ['REPLACE on both sides stays on Cloud Control', REPLACE, REPLACE, 0],
+  ])('Cloud Control hands an update over: %s', async (_name, desired, previous, calls) => {
+    const own = vi
+      .spyOn(classes.LakeFormationDataLakeSettingsProvider.prototype, 'update')
+      .mockResolvedValue({ physicalId: '1|main', wasReplaced: false });
+    const context = { recordedAttributes: { UniqueId: 'main' } };
+    const cloudControl = new CloudControlProvider();
+    vi.spyOn(cloudControl, 'updateInIdLogScope').mockResolvedValue({
+      physicalId: '1|main',
+      wasReplaced: false,
+    });
+    await cloudControl.update('R', '1|main', TYPE, desired, previous, context);
+    expect(own).toHaveBeenCalledTimes(calls);
+    if (calls > 0) expect(own).toHaveBeenCalledWith('R', '1|main', TYPE, desired, previous, context);
     own.mockRestore();
   });
 

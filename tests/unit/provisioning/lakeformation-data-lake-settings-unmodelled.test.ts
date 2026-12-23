@@ -22,6 +22,7 @@ const admin = (name: string) => ({
   DataLakePrincipalIdentifier: `arn:aws:iam::123456789012:role/${name}`,
 });
 let live: Record<string, unknown>;
+let writes: number;
 
 /** The real SDK client over a fake endpoint, so what it drops is what the SDK drops. */
 function provider(): LakeFormationDataLakeSettingsProvider {
@@ -35,6 +36,8 @@ function provider(): LakeFormationDataLakeSettingsProvider {
         const get = request.path.includes('GetDataLakeSettings');
         if (!get) {
           live = (JSON.parse(request.body) as { DataLakeSettings: typeof live }).DataLakeSettings;
+          // Another writer drops the entry once, so the provider writes a second time.
+          if (++writes === 1) live = { DataLakeAdmins: [admin('human')], NewerMember: 'hush' };
         }
         const body = get ? JSON.stringify({ DataLakeSettings: live }) : '{}';
         return {
@@ -50,7 +53,10 @@ function provider(): LakeFormationDataLakeSettingsProvider {
   return made;
 }
 
-beforeEach(() => mockWarn.mockReset());
+beforeEach(() => {
+  mockWarn.mockReset();
+  writes = 0;
+});
 
 describe('members of the settings the SDK does not model (#8998)', () => {
   it('warns by name, once, before the write that loses them', async () => {
@@ -62,7 +68,8 @@ describe('members of the settings the SDK does not model (#8998)', () => {
       NewerEmpty: [],
     };
     await provider().create('S', TYPE, { Admins: [admin('a')] });
-    expect(live).toEqual({ DataLakeAdmins: [admin('human'), admin('a')] });
+    expect(live).toMatchObject({ DataLakeAdmins: [admin('human'), admin('a')] });
+    expect(writes).toBe(2);
     expect(mockWarn).toHaveBeenCalledTimes(1);
     const text = String(mockWarn.mock.calls[0]![0]);
     expect(text).toContain('hold DataLakeAdmins.NewerNested, NewerMember, which');
@@ -74,6 +81,7 @@ describe('members of the settings the SDK does not model (#8998)', () => {
     live = { DataLakeAdmins: [admin('human')], NewerMember: 'x' };
     await provider().create('S', TYPE, { Parameters: {} });
     expect(mockWarn).not.toHaveBeenCalled();
+    writes = 1;
     live = { DataLakeAdmins: [admin('human')], Parameters: { SET_CONTEXT: 'TRUE' } };
     await provider().create('S', TYPE, { Admins: [admin('a')] });
     expect(mockWarn).not.toHaveBeenCalled();
