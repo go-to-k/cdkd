@@ -6,7 +6,12 @@ import {
   isMaskLeaf,
   mentionsDynamicReference,
 } from '../deployment/secret-redaction/recorded-secrecy.js';
-import { readsInPlaceMovedValue } from './diff-calculator/in-place-promotion.js';
+import {
+  computedGetAttOwners,
+  extractGetAttRefs,
+  readsInPlaceMovedValue,
+} from './diff-calculator/in-place-promotion.js';
+import { takenFnIfArms } from '../deployment/recreate-target-readers.js';
 import { siblingMovedValueReader } from './diff-calculator/sibling-moved-attrs.js';
 import { referencedLogicalIds } from './refactor-pairing.js';
 
@@ -126,6 +131,99 @@ export interface ProducerPreviewInput {
   holdsSecret: (text: string) => boolean;
   readsUnknownPreview?: (value: unknown) => boolean;
   state?: StackState;
+  /** Values the parent stack's own deploy moves before this nested stack runs. */
+  movedInputs?: MovedInputs;
+  nestedOutputs?: MovedNestedOutputs;
+}
+
+export interface MovedInputs {
+  readonly parameters: ReadonlySet<string>;
+  readonly conditions: ReadonlySet<string>;
+}
+
+/** The outputs each already previewed nested stack moves, by the row's logical ID. */
+export type MovedNestedOutputs = ReadonlyMap<string, ReadonlySet<string>>;
+
+export interface MovedValueInput {
+  changes: ReadonlyMap<string, ResourceChange>;
+  template: CloudFormationTemplate;
+  state?: StackState;
+  conditions?: Readonly<Record<string, boolean>>;
+  movedInputs?: MovedInputs;
+  nestedOutputs?: MovedNestedOutputs;
+}
+
+function namesCondition(value: unknown, names: ReadonlySet<string>): boolean {
+  if (value === null || typeof value !== 'object') return false;
+  if (Array.isArray(value)) return value.some((item) => namesCondition(item, names));
+  const fnIf = (value as Record<string, unknown>)['Fn::If'];
+  if (Array.isArray(fnIf) && typeof fnIf[0] === 'string' && names.has(fnIf[0])) return true;
+  return Object.values(value).some((item) => namesCondition(item, names));
+}
+
+/**
+ * Whether the plan moves what a value reads, so only the deploy knows it. Every reader outside the
+ * stack's own resources (an export, a nested stack's parameter) must decide through this.
+ */
+export function movedValueReader(input: MovedValueInput): (value: unknown) => boolean {
+  const renewed = new Set<string>(input.movedInputs?.parameters);
+  const previewedStacks = new Set<string>();
+  for (const change of input.changes.values()) {
+    if (change.changeType === 'CREATE') renewed.add(change.logicalId);
+    if (change.changeType !== 'UPDATE') continue;
+    if ((change.propertyChanges ?? []).some((p) => p.requiresReplacement)) {
+      renewed.add(change.logicalId);
+    } else if (change.resourceType === 'AWS::CloudFormation::Stack') {
+      if (input.nestedOutputs?.has(change.logicalId)) previewedStacks.add(change.logicalId);
+      else renewed.add(change.logicalId);
+    }
+  }
+  const inPlace =
+    previewedStacks.size === 0
+      ? input.changes
+      : new Map([...input.changes].filter(([id]) => !previewedStacks.has(id)));
+  const siblingMoved =
+    input.state === undefined
+      ? undefined
+      : siblingMovedValueReader(input.changes, input.template, input.state);
+  const movedConditions = input.movedInputs?.conditions ?? new Set<string>();
+  const settled =
+    input.conditions &&
+    Object.fromEntries(
+      Object.entries(input.conditions).filter(([name]) => !movedConditions.has(name))
+    );
+  const readsMovedNestedOutput = (value: unknown): boolean => {
+    if (previewedStacks.size === 0) return false;
+    if (computedGetAttOwners(value).some((id) => previewedStacks.has(id))) return true;
+    for (const [id, attributes] of extractGetAttRefs(value)) {
+      if (!previewedStacks.has(id)) continue;
+      const moved = input.nestedOutputs!.get(id)!;
+      for (const attribute of attributes) {
+        if (attribute.startsWith('Outputs.') && moved.has(attribute.slice('Outputs.'.length))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  return (raw) => {
+    const value = settled === undefined ? raw : takenFnIfArms(raw, settled);
+    const refs = referencedLogicalIds(
+      { Resources: { read: { Type: 'Read', Properties: { value } } } },
+      'read'
+    );
+    return (
+      [...refs].some((id) => renewed.has(id)) ||
+      namesCondition(value, movedConditions) ||
+      readsMovedNestedOutput(value) ||
+      readsInPlaceMovedValue(value, inPlace, input.conditions, (id) =>
+        input.state && Object.hasOwn(input.state.resources, id)
+          ? input.state.resources[id]?.attributes
+          : undefined
+      ) ||
+      siblingMoved?.(value) === true
+    );
+  };
 }
 
 type Scalar = string | number | boolean;
@@ -137,22 +235,7 @@ function isScalar(value: unknown): value is Scalar {
 export function previewProducerValues(input: ProducerPreviewInput): ProducerPreview {
   const exports = new Map<string, PreviewedValue>();
   const outputs = new Map<string, PreviewedValue>();
-  const renewed = new Set<string>();
-  const siblingMoved =
-    input.state === undefined
-      ? undefined
-      : siblingMovedValueReader(input.changes, input.template, input.state);
-  const readsSiblingMoved = (value: unknown): boolean => siblingMoved?.(value) === true;
-  for (const change of input.changes.values()) {
-    if (
-      change.changeType === 'CREATE' ||
-      (change.changeType === 'UPDATE' &&
-        (change.resourceType === 'AWS::CloudFormation::Stack' ||
-          (change.propertyChanges ?? []).some((p) => p.requiresReplacement)))
-    ) {
-      renewed.add(change.logicalId);
-    }
-  }
+  const readsMoved = movedValueReader(input);
   const producerStack = input.stackName;
   const stored = input.storedOutputs ?? {};
   const verdict = (desired: unknown): PreviewedValue =>
@@ -167,20 +250,8 @@ export function previewProducerValues(input: ProducerPreviewInput): ProducerPrev
     if (typeof condition === 'string' && input.conditions?.[condition] === false) continue;
     const value = (definition as { Value?: unknown } | undefined)?.Value;
     const exportName = input.exportNameOf.get(outputName);
-    const refs = referencedLogicalIds(
-      { Resources: { output: { Type: 'Output', Properties: { value } } } },
-      'output'
-    );
     let previewed: PreviewedValue | undefined;
-    if (
-      [...refs].some((id) => renewed.has(id)) ||
-      readsInPlaceMovedValue(value, input.changes, input.conditions, (id) =>
-        input.state && Object.hasOwn(input.state.resources, id)
-          ? input.state.resources[id]?.attributes
-          : undefined
-      ) ||
-      readsSiblingMoved(value)
-    ) {
+    if (readsMoved(value)) {
       previewed = { kind: 'unknown', producerStack };
     } else if (Object.hasOwn(input.desiredOutputs, outputName)) {
       const desired = input.desiredOutputs[outputName];

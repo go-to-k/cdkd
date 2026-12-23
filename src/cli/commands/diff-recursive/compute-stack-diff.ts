@@ -71,14 +71,27 @@ import {
   maskResourceChangeForDisplay,
   maskOutputChangeForDisplay,
 } from './printing.js';
-import { bindParametersAndConditions } from './parameters-conditions.js';
+import {
+  bindParametersAndConditions,
+  unknownConditionNames,
+  warnMovedConditions,
+} from './parameters-conditions.js';
 import { previewOrphanSplice } from './orphan-splice.js';
 import { outputChangesAfterResolutionFailure } from './outputs-failure.js';
 import { trustedResourceNames } from './trust.js';
 import { healerUnderRecordPrintingBag } from './child-parameters.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { previewNoEchoMacChanges } from './noecho-macs.js';
-import { markProducerTaint, recordProducerPreview } from '../../../analyzer/cross-stack-preview.js';
+import {
+  markProducerTaint,
+  type MovedInputs,
+  type MovedNestedOutputs,
+  type MovedValueInput,
+  movedValueReader,
+  previewProducerValues,
+  readsUnknownPreviewValue,
+  recordProducerPreview,
+} from '../../../analyzer/cross-stack-preview.js';
 import { producerReadsSecretFedName } from './cross-stack-taint.js';
 import { previewReplaceResourcePlan, withoutWarnings } from './replace-resource-preview.js';
 import { prefixRenameIdsForPlan } from '../prefix-migration-check.js';
@@ -108,6 +121,7 @@ export async function computeStackDiff(
     attributeHealer: unboundAttributeHealer,
     readLiveDbInstanceZone,
     parentUnresolvedParameters,
+    parentMovedParameters,
     mayWriteSsm,
     inheritedNoEchoParameters,
     inheritedNoEchoParametersAnyVerdict,
@@ -173,6 +187,17 @@ export async function computeStackDiff(
     deployBinds: deployRunsPreflight({ ...options, ssmNameHeal }),
     mayWriteSsm,
   });
+
+  const movedInputs: MovedInputs | undefined =
+    parentMovedParameters !== undefined && parentMovedParameters.size > 0
+      ? {
+          parameters: parentMovedParameters,
+          conditions: unknownConditionNames(template, parentMovedParameters),
+        }
+      : undefined;
+  if (movedInputs !== undefined) {
+    warnMovedConditions(template, movedInputs.conditions, stackName);
+  }
 
   // `diffSecrets` log-only needles are for printing only and must not drive decisions.
   const diffSecrets: RecordedSecretValues = new Map();
@@ -304,6 +329,7 @@ export async function computeStackDiff(
         stateBackend: backend,
         stackName,
         ...(crossStackPreview && { crossStackPreview }),
+        ...(movedInputs && { movedInputs }),
         stackIdTail: () => stackIdTailOf(currentState, stackName),
         stackIdOverride: () => currentState?.signalReceiverStackId,
         bestEffort: true,
@@ -647,6 +673,30 @@ export async function computeStackDiff(
     });
   }
 
+  const plannedMoves: MovedValueInput = {
+    changes,
+    template: effectiveTemplate,
+    state: stateForDiff,
+    ...(knownConditions !== undefined && { conditions: knownConditions }),
+    ...(movedInputs && { movedInputs }),
+  };
+  const movedOutputs = (nestedOutputs: MovedNestedOutputs): ReadonlySet<string> =>
+    new Set(
+      previewProducerValues({
+        ...plannedMoves,
+        nestedOutputs,
+        stackName,
+        desiredOutputs: resolved.outputs,
+        storedOutputs: currentState.outputs,
+        exportNameOf: new Map(),
+        holdsSecret: () => false,
+        ...(crossStackPreview && {
+          readsUnknownPreview: (value: unknown) =>
+            readsUnknownPreviewValue(crossStackPreview, region, value),
+        }),
+      }).outputs.keys()
+    );
+
   const readsSecretFed = producerReadsSecretFedName(secretFedNames);
   const producer = {
     stackName,
@@ -695,6 +745,8 @@ export async function computeStackDiff(
   return {
     changes: shownChanges,
     childStackTags,
+    readsMoved: (nestedOutputs) => movedValueReader({ ...plannedMoves, nestedOutputs }),
+    movedOutputs,
     ...changeChecks(
       stackName,
       changes,

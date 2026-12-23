@@ -12,7 +12,7 @@ import {
   templateIdentity,
 } from '../../../utils/nested-template-cycle.js';
 import * as path from 'node:path';
-import type { CloudFormationTemplate } from '../../../types/resource.js';
+import type { CloudFormationTemplate, TemplateResource } from '../../../types/resource.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
 import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
 import type { CanonicalizePropertiesFn } from '../../../analyzer/diff-calculator.js';
@@ -80,9 +80,14 @@ import {
 } from './passed-secret-display.js';
 import { subtreeTaintedNames } from './cross-stack-taint.js';
 import { computeStackDiff } from './compute-stack-diff.js';
-import type { CrossStackPreview } from '../../../analyzer/cross-stack-preview.js';
+import {
+  type CrossStackPreview,
+  orderProducersFirst,
+} from '../../../analyzer/cross-stack-preview.js';
+import { TemplateParser } from '../../../analyzer/template-parser.js';
 import {
   noEchoFedChildParameters,
+  movedChildParameters,
   resolveChildStackParameters,
   recordedTemplateResources,
   healerUnderRecordPrintingBag,
@@ -110,6 +115,9 @@ export async function buildDiffTree(args: {
   diffCalculator: DiffCalculator;
   parameters?: Record<string, unknown>;
   parentUnresolvedParameters?: ReadonlySet<string>;
+  parentMovedParameters?: ReadonlySet<string>;
+  /** Receives the names of the outputs this stack's deploy moves, once its subtree is walked. */
+  onMovedOutputs?: (names: ReadonlySet<string>) => void;
   mayWriteSsm?: MayWriteSsm;
   canonicalizeProperties?: CanonicalizePropertiesFn;
   ccRouteUnavailableReason?: CcRouteUnavailableReason;
@@ -167,6 +175,8 @@ export async function buildDiffTree(args: {
     parentHasSecretReference,
     parameters,
     parentUnresolvedParameters,
+    parentMovedParameters,
+    onMovedOutputs,
     mayWriteSsm,
     canonicalizeProperties,
     ccRouteUnavailableReason,
@@ -262,6 +272,7 @@ export async function buildDiffTree(args: {
         {
           ...(parameters && { parameters }),
           ...(parentUnresolvedParameters && { parentUnresolvedParameters }),
+          ...(parentMovedParameters && { parentMovedParameters }),
           ...(mayWriteSsm && { mayWriteSsm }),
           ...(canonicalizeProperties && { canonicalizeProperties }),
           ...(ccRouteUnavailableReason && { ccRouteUnavailableReason }),
@@ -396,10 +407,13 @@ export async function buildDiffTree(args: {
   }
   if (!recursive) return node;
 
-  const templateChildIds = new Set<string>();
-  for (const [logicalId, resource] of Object.entries(effectiveTemplate.Resources ?? {})) {
-    if (resource?.Type !== NESTED_STACK_RESOURCE_TYPE) continue;
-    templateChildIds.add(logicalId);
+  const templateRows = Object.entries(effectiveTemplate.Resources ?? {}).filter(
+    ([, resource]) => resource?.Type === NESTED_STACK_RESOURCE_TYPE
+  );
+  const templateChildIds = new Set(templateRows.map(([logicalId]) => logicalId));
+  const childNodes = new Map<string, DiffTreeNode>();
+  const movedNestedOutputs = new Map<string, ReadonlySet<string>>();
+  for (const [logicalId, resource] of producersFirst(templateRows)) {
     const childTemplatePath = nestedTemplates[logicalId];
     if (!childTemplatePath) {
       throw new Error(
@@ -450,6 +464,10 @@ export async function buildDiffTree(args: {
       undefined,
       stateAfterAdoption.resources
     );
+    const childMovedParameters = movedChildParameters(
+      resource,
+      stackDiff.readsMoved(movedNestedOutputs)
+    );
     // Mask-only needles: never add them to the child's `inheritedSecrets`.
     const rowDerivedNames: RecordedSecretValues = new Map();
     const childSecretTokens = new Map<string, ReadonlySet<string>>();
@@ -479,7 +497,8 @@ export async function buildDiffTree(args: {
         producerLookup,
         consumerAccount,
         { inherited: inheritedSecretTokens, child: childSecretTokens },
-        crossStackPreview
+        crossStackPreview,
+        childMovedParameters
       )
     );
     const childMixedSecretParameters = mixedSecretRowKeys(
@@ -532,6 +551,8 @@ export async function buildDiffTree(args: {
         diffCalculator,
         parameters: childParameters,
         parentUnresolvedParameters: childUnresolvedParameters,
+        ...(childMovedParameters.size > 0 && { parentMovedParameters: childMovedParameters }),
+        onMovedOutputs: (names) => movedNestedOutputs.set(logicalId, names),
         mayWriteSsm: (path) => mayWriteSsm?.(path) === true || rowsBesideMayWriteSsm(path),
         ...(canonicalizeProperties && { canonicalizeProperties }),
         ...(ccRouteUnavailableReason && { ccRouteUnavailableReason }),
@@ -574,12 +595,15 @@ export async function buildDiffTree(args: {
           inheritedMixedSecretTagKeys: childMixedSecretTagKeys,
         }),
       });
-    node.children.push(
+    childNodes.set(
+      logicalId,
       await (hasMaskableValues(childDerivedNames)
         ? withPrintingSecrets(childDerivedNames, buildChild)
         : buildChild())
     );
   }
+  for (const logicalId of templateChildIds) node.children.push(childNodes.get(logicalId)!);
+  onMovedOutputs?.(stackDiff.movedOutputs(movedNestedOutputs));
 
   // This raw-row walk catches cycles through condition-false rows; keep it after the loop so the
   // per-row check reports first.
@@ -606,6 +630,19 @@ export async function buildDiffTree(args: {
   }
 
   return node;
+}
+
+/** A nested stack whose parameters read another's outputs is previewed after it. */
+function producersFirst(
+  rows: ReadonlyArray<[string, TemplateResource]>
+): Array<[string, TemplateResource]> {
+  const parser = new TemplateParser();
+  const readIds = ([, resource]: [string, TemplateResource]): Set<string> =>
+    parser.extractReferences(resource.Properties?.['Parameters']);
+  return orderProducersFirst(rows, (row) => {
+    const read = readIds(row);
+    return rows.filter(([id]) => read.has(id));
+  });
 }
 
 async function buildDeletedSubtree(

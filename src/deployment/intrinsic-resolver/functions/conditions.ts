@@ -34,6 +34,14 @@ export async function resolveIf(
     return resolved;
   };
 
+  if (context.movedInputs?.conditions.has(conditionName)) {
+    throw markNonRetryable(
+      new Error(
+        `Condition ${displayMasked(resolver, conditionName, context)} reads a parameter whose value is known only after the parent stack deploys`
+      )
+    );
+  }
+
   // `Object.hasOwn`, not `in`: the template-controlled name could match an `Object.prototype`
   // member.
   if (!context.conditions || !Object.hasOwn(context.conditions, conditionName)) {

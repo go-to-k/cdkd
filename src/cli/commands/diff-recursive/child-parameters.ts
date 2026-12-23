@@ -55,6 +55,20 @@ export function noEchoFedChildParameters(
   return fed;
 }
 
+/** The row's parameters whose value the parent's own deploy moves before the child runs. */
+export function movedChildParameters(
+  parentStackRow: TemplateResource,
+  readsMoved: (value: unknown) => boolean
+): Set<string> {
+  const rawParams = parentStackRow.Properties?.['Parameters'];
+  if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) return new Set();
+  return new Set(
+    Object.entries(rawParams as Record<string, unknown>)
+      .filter(([, value]) => readsMoved(value))
+      .map(([name]) => name)
+  );
+}
+
 /** List values are joined on `,`; must stay in sync with NestedStackProvider.extractParameters. */
 export async function resolveChildStackParameters(
   parentStackRow: TemplateResource,
@@ -77,7 +91,8 @@ export async function resolveChildStackParameters(
     inherited: SecretTokensByParameter | undefined;
     child: Map<string, ReadonlySet<string>>;
   },
-  crossStackPreview?: CrossStackPreview
+  crossStackPreview?: CrossStackPreview,
+  failedKeys?: Set<string>
 ): Promise<Record<string, unknown>> {
   const rawParams = parentStackRow.Properties?.['Parameters'];
   if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) {
@@ -143,6 +158,7 @@ export async function resolveChildStackParameters(
       }
     } catch {
       unresolvedKeys?.add(name);
+      failedKeys?.add(name);
     }
   }
   return resolved;
