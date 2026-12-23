@@ -194,7 +194,6 @@ diagnose-failed-deploy	2026-12-23T13:43:38Z	PASS	800	verify.sh	us-east-1, PR 902
 diff-fail-on-destructive	2026-12-23T18:21:15Z	PASS	267	verify.sh	#9050 shared diff walk, orph clean
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-12-23T21:14:58Z	PASS	60	verify.sh	construct-path anchors: rc ok, orph clean
-diff-orphan-retained-removal	2026-12-23T16:02:00Z	FAIL	55	verify.sh	PR 8892 at 547d562112: stale fixture premise (verify.sh anchors predate the #8314 construct-path suffix); a copy with both anchors relaxed passed
 diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
 diff-superseded-old-copy	2026-12-23T18:09:27Z	PASS	188	verify.sh	rc ok, orph clean, own bucket (#9055)
 dlm-lifecycle-policy	2026-12-18T03:21:30Z	PASS	236	verify.sh	rc ok, orph clean; multi-AZ policy + 2 copy rules (#8474)
