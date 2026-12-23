@@ -1648,11 +1648,14 @@ aws application-autoscaling register-scalable-target \
   --scalable-dimension dynamodb:index:WriteCapacityUnits \
   --suspended-state DynamicScalingInSuspended=true \
   --region "${REGION}" >/dev/null
-aws dynamodb update-table \
-  --table-name "${GSI_PROV_RECOVERY_TABLE}" \
-  --global-secondary-index-updates \
-  '[{"Update":{"IndexName":"autoProvIdx","ProvisionedThroughput":{"ReadCapacityUnits":7,"WriteCapacityUnits":7}}}]' \
-  --region "${REGION}" >/dev/null
+raise_auto_prov_idx() {
+  aws dynamodb update-table \
+    --table-name "${GSI_PROV_RECOVERY_TABLE}" \
+    --global-secondary-index-updates \
+    '[{"Update":{"IndexName":"autoProvIdx","ProvisionedThroughput":{"ReadCapacityUnits":7,"WriteCapacityUnits":7}}}]' \
+    --region "${REGION}" >/dev/null
+}
+raise_auto_prov_idx
 RAISED=0
 for i in $(seq 1 60); do
   RAISED_STATUS="$(gsi_field "${GSI_PROV_RECOVERY_TABLE}" autoProvIdx IndexStatus)"
@@ -1662,6 +1665,10 @@ for i in $(seq 1 60); do
     RAISED=1
     echo "    autoProvIdx raised to 7/7 and ACTIVE after ~$((i * 10))s"
     break
+  fi
+  # The suspension can take a moment to reach the scaler: raise again after one late scale-in.
+  if [ "${RAISED_STATUS}" = "ACTIVE" ]; then
+    raise_auto_prov_idx || echo "    autoProvIdx is at ${RAISED_READ}/${RAISED_WRITE}; the repeated raise was refused, polling on" >&2
   fi
   sleep 10
 done
