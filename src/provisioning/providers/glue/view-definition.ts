@@ -126,7 +126,7 @@ function isRedactedText(
   masked: ReadonlyArray<ReadonlyArray<string | number>> | undefined
 ): boolean {
   if (typeof text !== 'string') return false;
-  if (mentionsDynamicReference(text)) return true;
+  if (text === SECRET_MASK || mentionsDynamicReference(text)) return true;
   if (masked === undefined) return text.includes(SECRET_MASK);
   const path = ['TableInput', 'ViewDefinition', 'Representations', index, key];
   return masked.some(

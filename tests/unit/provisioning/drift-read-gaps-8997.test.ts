@@ -353,6 +353,13 @@ describe('the SQL of a Glue SPARK view', () => {
     expect(await at([[...leaf.slice(0, 3), 1, 'ViewOriginalText']])).toBe(true);
     expect(await at([[...leaf, 'ViewOriginalText']])).toBe(false);
     expect(await at(undefined)).toBe(false);
+
+    const whole = table([rep({ ViewOriginalText: SECRET_MASK })]);
+    const provider = new GlueProvider();
+    const { baseline } = await provider.canonicalizeDriftPair(type, table([rep()]), table([rep(sql)]), whole, {
+      noEchoLeaves: [],
+    });
+    expect(JSON.stringify(baseline)).not.toContain(SECRET_MASK);
   });
 
   it('completes only the side that lacks it', async () => {
