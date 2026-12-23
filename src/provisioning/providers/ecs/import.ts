@@ -8,10 +8,18 @@ import {
 import { verbosePointerTail } from '../../../utils/aws-failure-text.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { chunks, withApiLimit } from '../../name-lookup.js';
-import { resolveExplicitPhysicalId } from '../../import-helpers.js';
+import {
+  isPlainImportValue,
+  resolveExplicitPhysicalId,
+  VALUE_NOT_SHOWN,
+} from '../../import-helpers.js';
 import type { ResourceImportInput, ResourceImportResult } from '../../../types/resource.js';
 import { displaySafe } from '../../../utils/display-safe.js';
-import { isDeregisteredTaskDefinitionStatus } from './shared.js';
+import {
+  clusterNameOfRef,
+  isDeregisteredTaskDefinitionStatus,
+  recordedServiceNames,
+} from './shared.js';
 
 export function generatedCreateName(
   this: ECSProvider,
@@ -119,9 +127,27 @@ export async function importService(
   input: ResourceImportInput
 ): Promise<ResourceImportResult | null> {
   if (input.knownPhysicalId) {
+    refuseServiceOnAnotherCluster(input.knownPhysicalId, input.properties['Cluster']);
     return { physicalId: input.knownPhysicalId, attributes: {} };
   }
   return null;
+}
+
+/** Every later call addresses the template's cluster, where this service is not. */
+function refuseServiceOnAnotherCluster(physicalId: string, declared: unknown): void {
+  // An ARN in the old format names no cluster.
+  const actual = recordedServiceNames(physicalId).cluster;
+  // An unresolved intrinsic names no cluster to compare with.
+  if (actual === undefined || (declared !== undefined && typeof declared !== 'string')) return;
+  const cluster = declared ? clusterNameOfRef(declared) : 'default';
+  if (cluster === actual) return;
+  const shown = (name: string): string => (isPlainImportValue(name) ? name : VALUE_NOT_SHOWN);
+  throw new Error(
+    `the ID names a service in cluster ${shown(actual)}, but the template declares this service in ` +
+      `cluster ${shown(cluster ?? '')}, so a later deploy or destroy would look for it there. Declare the ` +
+      `service's cluster in the CDK code (cluster), or pass the ARN of the service in the cluster ` +
+      `the template names.`
+  );
 }
 
 export async function importTaskDefinition(

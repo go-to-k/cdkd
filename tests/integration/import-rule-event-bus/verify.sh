@@ -79,13 +79,19 @@ RULE_ARN="$(aws events put-rule --name "${CDKD_TEST_NAME}" --event-bus-name "${C
   --description 'by hand' --event-pattern '{"source":["cdkd.9034"]}' --state DISABLED \
   --region "${REGION}" --query RuleArn --output text)"
 
-echo "==> Phase 2: a template that declares no event bus refuses the rule"
-run_cdkd import "${STACK}" --yes --resource "Bus=${CDKD_TEST_NAME}" --resource "Rule=${RULE_ARN}"
-[ "${RC}" -ne 0 ] || fail "import of a rule on another event bus exited 0"
+echo "==> Phase 2: a rule on another event bus and a service in another cluster are refused"
+# The refusal reads the ID alone, so the service need not exist.
+SERVICE_ARN="${RULE_ARN%%:rule/*}:service/${CDKD_TEST_NAME}-actual/svc"
+SERVICE_ARN="${SERVICE_ARN/:events:/:ecs:}"
+CDKD_TEST_SERVICE=true run_cdkd import "${STACK}" --yes --resource "Bus=${CDKD_TEST_NAME}" \
+  --resource "Rule=${RULE_ARN}" --resource "Svc=${SERVICE_ARN}"
+[ "${RC}" -eq 2 ] || fail "import with two refused resources exited ${RC}, not 2"
 grep -qF "names a rule on event bus ${CDKD_TEST_NAME}, but the template declares this rule on event bus default" "${LOG}" ||
   fail "the refusal does not name both event buses"
-if aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" 2>/dev/null | jq -e '.resources | has("Rule")' >/dev/null; then
-  fail "the refused rule was written to state"
+grep -qF "names a service in cluster ${CDKD_TEST_NAME}-actual, but the template declares this service in cluster ${CDKD_TEST_NAME}-declared" "${LOG}" ||
+  fail "the refusal does not name both ECS clusters"
+if aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" 2>/dev/null | jq -e '.resources | has("Rule") or has("Svc")' >/dev/null; then
+  fail "a refused resource was written to state"
 fi
 
 echo "==> Phase 3: with the event bus declared, the rule is adopted and updated in place"

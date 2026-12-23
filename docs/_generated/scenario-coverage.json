@@ -2418,6 +2418,11 @@
       ]
     },
     {
+      "name": "import-rule-event-bus",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "import-secret-observed",
       "annotated": false,
       "scenarios": []
@@ -5472,6 +5477,7 @@
     "import-noecho-parameter",
     "import-pending-change",
     "import-reimport-masked-attrs",
+    "import-rule-event-bus",
     "import-secret-observed",
     "inline-parent-move",
     "inplace-attr-propagation",

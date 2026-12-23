@@ -116,6 +116,10 @@ Summary: 1 imported, 0 not found, 0 unsupported, 1 out of scope, 0 failed
 | `-` | out of scope | You listed other resources and not this one. Add it, or pass `--auto`. |
 | `✗` | failed | Looking the resource up or verifying it raised an error. The row gives the reason. |
 
+The command exits `2` when a row failed, or when a resource you named with
+`--resource` or `--resource-mapping` was not imported. This also applies to
+`--dry-run`.
+
 A `--migrate-from-cloudformation` run also lists each resource your code
 removed after the last `cdk deploy`, with a note saying what the next deploy
 does with it; see

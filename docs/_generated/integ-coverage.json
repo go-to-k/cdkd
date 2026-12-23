@@ -7689,6 +7689,7 @@
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
+        "import-rule-event-bus",
         "local-ecs-service-connect",
         "local-engine-role-identity",
         "local-run-task-wait",
@@ -7739,6 +7740,9 @@
         "ecs-taskdef-tags-launch-type": [
           "l1",
           "literal"
+        ],
+        "import-rule-event-bus": [
+          "l1"
         ],
         "local-ecs-service-connect": [
           "l1",
@@ -8458,6 +8462,7 @@
         "eventbridge-archive",
         "eventbus-policy",
         "getatt-asg-arn-rule-name",
+        "import-rule-event-bus",
         "local-aws-emulator",
         "logs-delivery",
         "recreate-renamed-logs-delivery",
@@ -8505,6 +8510,10 @@
         "getatt-asg-arn-rule-name": [
           "l2"
         ],
+        "import-rule-event-bus": [
+          "l1",
+          "literal"
+        ],
         "local-aws-emulator": [
           "l1",
           "literal"
@@ -8534,6 +8543,7 @@
         "generated-name-lifecycle",
         "getatt-asg-arn-rule-name",
         "iam-propagation-stress",
+        "import-rule-event-bus",
         "nested-stack-secret",
         "partial-create-handback",
         "perf-cross-backend-check",
@@ -8572,6 +8582,10 @@
         ],
         "iam-propagation-stress": [
           "l2"
+        ],
+        "import-rule-event-bus": [
+          "l1",
+          "literal"
         ],
         "nested-stack-secret": [
           "l1",

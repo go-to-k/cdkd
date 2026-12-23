@@ -308,6 +308,11 @@ async function runImport(args: string[]): Promise<string> {
   return cap.output.join('');
 }
 
+async function runPartialImport(args: string[]): Promise<void> {
+  await expect(runImport(args)).rejects.toThrow('process.exit-mock');
+  expect(vi.mocked(process.exit)).toHaveBeenLastCalledWith(2);
+}
+
 function template(resources: CloudFormationTemplate['Resources']): CloudFormationTemplate {
   return {
     AWSTemplateFormatVersion: '2010-09-09',
@@ -1432,7 +1437,10 @@ describe('cdkd import', () => {
           : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
       );
 
-      await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+      await runPartialImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+      expect(errorSpy.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(
+        /were not imported: \w+ in P~Child\./
+      );
 
       const child = (
         mockSaveState.mock.calls as unknown as [string, string, { resources: Record<string, Record<string, unknown>> }][]
@@ -1477,7 +1485,7 @@ describe('cdkd import', () => {
       });
       mockReadDeployedTemplate.mockResolvedValue({ Resources: deployedRows });
 
-      await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+      await runPartialImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
 
       expect(printed()).toContain('Failed to import Gone');
       expect(printed()).not.toContain(SECRET_NAME);
@@ -1523,7 +1531,7 @@ describe('cdkd import', () => {
             : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
         );
 
-        await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        await runPartialImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
 
         expect(printed()).toContain('Failed to import Gone');
         expect(printed()).not.toContain(SECRET_NAME);
@@ -1640,7 +1648,7 @@ describe('cdkd import', () => {
           : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
       );
 
-      await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+      await runPartialImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
 
       const child = (
         mockSaveState.mock.calls as unknown as [string, string, { resources: Record<string, Record<string, unknown>> }][]
@@ -1997,7 +2005,7 @@ describe('cdkd import', () => {
       const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7449-fails-'));
       try {
         setup(dir, { Ref: 'Pw' }, { goneFails: true });
-        await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        await runPartialImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
         const child = lastSaved('P~Child');
         expect(JSON.stringify(child)).not.toContain(SECRET);
         expect(child['Sink']!['properties']).toEqual({ Name: '/n', Type: 'String', Value: '***' });
@@ -2876,7 +2884,7 @@ describe('cdkd import', () => {
       return {};
     });
 
-    await runImport(['import', '--app', 'x', '--yes']);
+    await runPartialImport(['import', '--app', 'x', '--yes']);
 
     const lookups = elbv2Send.mock.calls
       .map(([c]) => c as { constructor: { name: string }; input: Record<string, unknown> })
@@ -3765,6 +3773,48 @@ describe('cdkd import', () => {
     expect(errorSpy.mock.calls[0]?.[0]).toMatch(/expects 'logicalId=physicalId'/);
   });
 
+  // go-to-k/cdkd#9045: `cdkd import ... && cdkd deploy` went on after a failed import.
+  describe('the exit code counts every resource the run was told to import', () => {
+    const OUTCOMES = {
+      imported: async () => ({ physicalId: 'found', attributes: {} }),
+      failed: async () => {
+        throw new Error('lookup denied');
+      },
+      missing: async () => null,
+    };
+    for (const outcome of ['imported', 'failed', 'missing'] as const) {
+      for (const sibling of [true, false]) {
+        for (const named of [true, false]) {
+          for (const dryRun of [true, false]) {
+            const partial = outcome === 'failed' || (named && outcome === 'missing');
+            it(`${partial ? 2 : 0}: ${outcome}, ${named ? 'named' : 'automatic'}, ${sibling ? 'beside an imported one' : 'alone'}${dryRun ? ', --dry-run' : ''}`, async () => {
+              const bucket = { Type: 'AWS::S3::Bucket', Properties: {} };
+              mockSynthesize.mockResolvedValue({
+                stacks: [stackInfo('S', template({ It: bucket, ...(sibling && { Good: bucket }) }))],
+              });
+              mockHasProvider.mockReturnValue(true);
+              mockGetProvider.mockReturnValue({
+                import: vi.fn(async (input: { logicalId: string }) =>
+                  OUTCOMES[input.logicalId === 'It' ? outcome : 'imported']()
+                ),
+              });
+              const args = ['import', '--app', 'x', '--yes'];
+              if (named) args.push('--resource', 'It=it');
+              if (named && sibling) args.push('--resource', 'Good=good');
+              if (dryRun) args.push('--dry-run');
+              await (partial ? runPartialImport(args) : runImport(args));
+              const written = !dryRun && (sibling || outcome === 'imported');
+              expect(mockSaveState.mock.calls.length > 0).toBe(written);
+              expect(mockReleaseLock).toHaveBeenCalled();
+              const told = errorSpy.mock.calls.some((c) => /were not imported: It\./.test(String(c[0])));
+              expect(told).toBe(partial);
+            });
+          }
+        }
+      }
+    }
+  });
+
   it('lock is released even when the import fails mid-flight', async () => {
     const tmpl = template({
       MyBucket: {
@@ -3781,7 +3831,7 @@ describe('cdkd import', () => {
       }),
     });
 
-    await runImport(['import', '--app', 'x', '--yes']);
+    await runPartialImport(['import', '--app', 'x', '--yes']);
 
     expect(mockReleaseLock).toHaveBeenCalledTimes(1);
     expect(mockSaveState).not.toHaveBeenCalled();
@@ -3805,7 +3855,7 @@ describe('cdkd import', () => {
           return null;
         }),
       });
-      await runImport(['import', '--app', 'x', '--yes']);
+      await runPartialImport(['import', '--app', 'x', '--yes']);
       const lines = [...errorSpy.mock.calls, ...infoSpy.mock.calls].map((c) => String(c[0]));
       const failed = lines.find((l) => l.startsWith('Failed to import '));
       expect(failed, value).toContain('Failed to import a logical id that is not a plain identifier (AWS::S3::Bucket)');
@@ -3940,7 +3990,7 @@ describe('cdkd import', () => {
           return null;
         }),
       });
-      await runImport(['import', '--app', 'x', '--yes']);
+      await runPartialImport(['import', '--app', 'x', '--yes']);
       const lines = [...errorSpy.mock.calls, ...infoSpy.mock.calls].map((c) => String(c[0]));
       const failed = lines.find((l) => l.startsWith('Failed to import '));
       expect(failed, value).toContain('Failed to import Failed (a resource type that is not a plain identifier)');
@@ -6901,7 +6951,7 @@ describe('cdkd import', () => {
           } as never)
         );
 
-        await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        await runPartialImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
 
         expect(saved()['RemovedTopic']).toMatchObject({ dependencies: [] });
       });
@@ -6953,7 +7003,7 @@ describe('cdkd import', () => {
         );
         readlineQuestion.mockResolvedValue('y');
 
-        await runImport(['import', '--app', 'x', '--migrate-from-cloudformation']);
+        await runPartialImport(['import', '--app', 'x', '--migrate-from-cloudformation']);
 
         const warnLines = warnSpy.mock.calls.map((c) => String(c[0]));
         const named = warnLines.filter((l) => l.includes('was removed from the code'));
@@ -7114,7 +7164,7 @@ describe('cdkd import', () => {
           })
         );
 
-        await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        await runPartialImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
 
         const resources = saved();
         expect(Object.keys(resources)).toEqual(['Sub']);
@@ -7948,7 +7998,7 @@ describe('cdkd import', () => {
               : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
           );
 
-          await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+          await runPartialImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
 
           const child = (
             mockSaveState.mock.calls as unknown as [string, string, { resources: Record<string, unknown> }][]

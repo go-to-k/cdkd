@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as events from 'aws-cdk-lib/aws-events';
 import type { Construct } from 'constructs';
 
@@ -15,5 +16,9 @@ export class ImportRuleEventBusStack extends cdk.Stack {
       state: 'DISABLED',
       ...(process.env.CDKD_TEST_BUS === 'declared' && { eventBusName: bus.ref }),
     });
+    // Only for the refused import: never deployed.
+    if (process.env.CDKD_TEST_SERVICE === 'true') {
+      new ecs.CfnService(this, 'Svc', { cluster: `${name}-declared`, taskDefinition: name });
+    }
   }
 }

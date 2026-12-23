@@ -1,6 +1,7 @@
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { PartialFailureError } from '../../../utils/error-handler/deploy-errors.js';
 import { confirmOrRefuse } from '../confirm-prompt.js';
 import {
   hasMaskableValues,
@@ -317,4 +318,23 @@ export async function confirmPrompt(prompt: string): Promise<boolean> {
       'environment. Pass -y / --yes to confirm the state write, or run the command ' +
       'from a real terminal.',
   });
+}
+
+/** A row the automatic mode does not find is a resource the deploy will create, not a failure. */
+export function refuseIncompleteImport(
+  rows: readonly ImportRow[],
+  named: ReadonlySet<string>,
+  failedInChildren: readonly string[] = []
+): void {
+  const missed = rows
+    .filter((r) => r.outcome === 'failed' || (named.has(r.logicalId) && r.outcome !== 'imported'))
+    .map((r) => logicalIdShown(r.logicalId))
+    .concat(failedInChildren);
+  if (missed.length === 0) return;
+  throw new PartialFailureError(
+    `${missed.length} resource(s) were not imported: ` +
+      `${missed.join(', ')}. The output above gives each ` +
+      `reason. Fix it and import them again before the next deploy, which creates each one the ` +
+      `template still declares as a new resource.`
+  );
 }
