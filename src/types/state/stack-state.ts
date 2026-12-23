@@ -154,6 +154,22 @@ export interface StackOrphanRecord {
   state: ResourceState;
 }
 
+/** Who may still hold a kept rotated key's secret: names only, never a value or a hash. */
+export interface HeldCredentialReaders {
+  /** Informational: the readers whose operation started in the failed deploy. */
+  holders: HeldCredentialHolder[];
+  /** The IAM user a rollback kept because it owns this key: deleted only once the key is gone. */
+  user?: { logicalId: string; userName: string };
+  /** The key's owner's IAM UserId when held: only that user's listing proves the key deleted. */
+  ownerUserId?: string;
+}
+
+export interface HeldCredentialHolder {
+  logicalId: string;
+  resourceType?: string;
+  physicalId?: string;
+}
+
 export interface SupersededResourceRecord {
   logicalId: string;
 
@@ -173,6 +189,12 @@ export interface SupersededResourceRecord {
 
   /** Delete only once no stack importing this stack's outputs names it in its records. */
   heldForConsumers?: true;
+
+  /**
+   * v19+: a rotated access key a reader of the failed deploy may hold. Never deleted by cdkd but
+   * by `cdkd destroy`; dropped once IAM reports the key gone. An older binary would delete it.
+   */
+  heldForCredentialReaders?: HeldCredentialReaders;
 
   forceDataDelete?: true;
 

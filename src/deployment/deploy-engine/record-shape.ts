@@ -1,3 +1,5 @@
+import { literalUsersOfAccessKey } from '../../analyzer/access-key-user-edge.js';
+import { DagBuilder } from '../../analyzer/dag-builder.js';
 import { TemplateParser } from '../../analyzer/template-parser.js';
 import { findUnrewrittenAssetReferences } from '../../assets/asset-redirect.js';
 import {
@@ -52,7 +54,35 @@ export function extractAllDependencies(
   const resource = parser.getResource(template, logicalId);
   if (!resource) return undefined;
   const deps = parser.resourceDependencies(template, resource);
+  for (const userId of acceptedAccessKeyUsers(template, logicalId)) {
+    if (!deps.includes(userId)) deps.push(userId);
+  }
   return deps.length > 0 ? deps : undefined;
+}
+
+const keyUserGraphs = new WeakMap<
+  CloudFormationTemplate,
+  ReturnType<DagBuilder['buildGraph']> | null
+>();
+
+/**
+ * The literal-name users the creation DAG actually ordered the key after: an edge it skipped as a
+ * cycle must never be recorded, or the delete graph closes that cycle. The graph takes every
+ * optional reference, so an edge recorded here is one every deploy DAG accepts.
+ */
+function acceptedAccessKeyUsers(template: CloudFormationTemplate, logicalId: string): string[] {
+  const literal = literalUsersOfAccessKey(template, logicalId);
+  if (literal.length === 0) return [];
+  let graph = keyUserGraphs.get(template);
+  if (graph === undefined) {
+    try {
+      graph = new DagBuilder({ updatePolicyReferences: true, quiet: true }).buildGraph(template);
+    } catch {
+      graph = null;
+    }
+    keyUserGraphs.set(template, graph);
+  }
+  return graph === null ? [] : literal.filter((userId) => graph.hasEdge(userId, logicalId));
 }
 
 /**

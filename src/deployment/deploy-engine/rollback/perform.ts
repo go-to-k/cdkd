@@ -1,3 +1,5 @@
+import { holdStartedRotations } from '../../rollback-executor/started-credential-readers.js';
+import { recordStackAccessKeys, withReplaySegmentStart } from '../../stack-access-keys.js';
 import {
   attemptUsesCompletedCreate,
   readsRegeneratingSecret,
@@ -64,7 +66,10 @@ export async function performRollback(
 ): Promise<PerformRollbackResult> {
   // Run outside enclosing deadlines: a timed-out parent row must not stop the rollback's own
   // retries.
-  return outsideEnclosingDeadlines(() => performRollbackBody(...args));
+  // Every key this rollback re-creates is newer than this instant.
+  return withReplaySegmentStart(Date.now(), () =>
+    outsideEnclosingDeadlines(() => performRollbackBody(...args))
+  );
 }
 
 async function performRollbackBody(
@@ -139,6 +144,10 @@ async function performRollbackBody(
   // records.
   dropHeldSuperseded(previousState, stateResources);
   const cleanup = segmentCleanupOptions(true, supersededHost, previousState);
+  // stateResources is the deploy's live bag, already a source; rows this rollback adds are not.
+  recordStackAccessKeys(supersededHost);
+  // Before the failed-op pass, which may reach a rotated key's user first.
+  holdStartedRotations(completedOperations);
   const runId = deps.options.eventRecorder?.runId;
   // Must run before any revert writes.
   await snapshotSurvivorIdentities(ctx, completedOperations);

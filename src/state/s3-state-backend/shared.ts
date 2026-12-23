@@ -77,6 +77,8 @@ export interface RetainedResource {
   physicalId: string;
   /** Epoch ms. An entry without it is trusted by name alone. */
   keptAt?: number;
+  /** An access key kept for readers when its stack's record went (an export). */
+  heldForCredentialReaders?: true;
 }
 
 export function parseRetainedResources(body: string): RetainedResource[] | undefined {
@@ -103,6 +105,7 @@ export function parseRetainedResources(body: string): RetainedResource[] | undef
         resourceType: e.resourceType,
         physicalId: e.physicalId,
         ...(typeof e.keptAt === 'number' && Number.isFinite(e.keptAt) && { keptAt: e.keptAt }),
+        ...(e.heldForCredentialReaders === true && { heldForCredentialReaders: true as const }),
       });
     }
   }

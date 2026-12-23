@@ -20,6 +20,53 @@ import {
   carrySupersededIds,
   addSupersededIds,
 } from './shared.js';
+import {
+  keepKeyEntries,
+  keptKeysOfFiles,
+  withoutSettledHolds,
+  type KeptKeyEntry,
+} from './kept-keys.js';
+import { journalKeyRows } from '../kept-access-keys.js';
+import { heldRotationKey } from '../../deployment/credential-rotation-marks.js';
+
+/** The access keys a journal keeps (its `Retain` failed creates and held rotations), by key id. */
+export function journalRetainedKeys(journal: unknown): Map<string, KeptKeyEntry> {
+  const held = new Map<string, KeptKeyEntry>();
+  for (const row of journalKeyRows(journal)) {
+    const known = held.get(row.keyId);
+    if (known !== undefined && (known.heldForCredentialReaders === true || !row.held)) continue;
+    held.set(row.keyId, {
+      logicalId: row.logicalId,
+      physicalId: row.keyId,
+      ...(row.held && { heldForCredentialReaders: true as const }),
+    });
+  }
+  return held;
+}
+
+/**
+ * Before a journal write that drops a key it keeps, records the key in this stack's
+ * `retained.json`; throws when it cannot, so the journal keeps its record. A held rotation the
+ * stack's state records has its record already.
+ */
+async function keepLeavingKeys(
+  backend: S3StateBackend,
+  stackName: string,
+  region: string,
+  held: ReadonlyMap<string, KeptKeyEntry>,
+  after: RollbackJournal | null
+): Promise<void> {
+  if (held.size === 0) return;
+  const now = journalRetainedKeys(after);
+  const leaving = [...held.values()].filter((e) => !now.has(e.physicalId));
+  if (leaving.length === 0) return;
+  await keepKeyEntries(
+    backend,
+    stackName,
+    region,
+    await withoutSettledHolds(backend, stackName, region, leaving)
+  );
+}
 
 export async function loadRollbackJournal(
   this: S3StateBackend,
@@ -29,7 +76,7 @@ export async function loadRollbackJournal(
   const key = this.rollbackJournalKey(stackName, region);
   const touches = this.journalTouches.get(key) ?? 0;
   this.journalsReadAbsent.delete(key);
-  const body = await this.getRawObject(key);
+  const body = await this.readStackFile(key);
   if (body === null) {
     if ((this.journalTouches.get(key) ?? 0) === touches) this.journalsReadAbsent.add(key);
     return null;
@@ -53,6 +100,7 @@ export async function appendRollbackJournalSegment(
   settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean
 ): Promise<void> {
   const existing = await this.loadRollbackJournal(stackName, region);
+  const held = journalRetainedKeys(existing);
   if (existing && settled) dropFailedOperations(existing, settled);
   const journal: RollbackJournal = existing ?? {
     journalVersion: ROLLBACK_JOURNAL_VERSION,
@@ -61,6 +109,7 @@ export async function appendRollbackJournalSegment(
     segments: [],
   };
   journal.segments.push(segment);
+  await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)
@@ -84,8 +133,10 @@ export async function setRollbackJournalFailedOperations(
     throw new Error('the rollback journal no longer ends with the expected segment');
   }
   if (!journal || !newest || (segmentMatch === undefined && !newest.failedOperations)) return;
+  const held = journalRetainedKeys(journal);
   if (remaining.length === 0) delete newest.failedOperations;
   else newest.failedOperations = remaining;
+  await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)
@@ -115,8 +166,10 @@ export async function dropRollbackJournalFailedOperations(
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return 0;
+  const held = journalRetainedKeys(journal);
   const removed = dropFailedOperations(journal, drop);
   if (removed === 0) return 0;
+  await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)
@@ -132,6 +185,7 @@ export async function rewriteRollbackJournalFailedOperations(
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return 0;
+  const held = journalRetainedKeys(journal);
   let changed = 0;
   for (const segment of journal.segments) {
     if (!segment.failedOperations) continue;
@@ -145,6 +199,7 @@ export async function rewriteRollbackJournalFailedOperations(
     else segment.failedOperations = next;
   }
   if (changed === 0) return 0;
+  await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)
@@ -162,6 +217,7 @@ export async function reduceRollbackJournalToFailedOperations(
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return 0;
+  const held = journalRetainedKeys(journal);
   const carried = new Set(supersededLogicalIds);
   const kept: RollbackJournalSegment[] = [];
   let count = 0;
@@ -197,11 +253,12 @@ export async function reduceRollbackJournalToFailedOperations(
     kept.unshift(reduced);
     count += failed.length;
   }
+  journal.segments = kept;
+  await keepLeavingKeys(this, stackName, region, held, journal);
   if (kept.length === 0) {
-    await this.deleteRollbackJournal(stackName, region);
+    await this.deleteRollbackJournal(stackName, region, { keysKept: true });
     return 0;
   }
-  journal.segments = kept;
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)
@@ -218,9 +275,10 @@ export async function popRollbackJournalSegment(
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
-    await this.deleteRollbackJournal(stackName, region);
+    await this.deleteRollbackJournal(stackName, region, { keysKept: journal !== null });
     return 0;
   }
+  const held = journalRetainedKeys(journal);
   const popped = journal.segments.pop()!;
   carrySupersededIds(popped, journal.segments[journal.segments.length - 1]);
   const older = journal.segments[journal.segments.length - 1];
@@ -243,8 +301,9 @@ export async function popRollbackJournalSegment(
       );
     }
   }
+  await keepLeavingKeys(this, stackName, region, held, journal);
   if (journal.segments.length === 0) {
-    await this.deleteRollbackJournal(stackName, region);
+    await this.deleteRollbackJournal(stackName, region, { keysKept: true });
     return 0;
   }
   await this.putRawObject(
@@ -265,6 +324,29 @@ export async function markRollbackJournalSuperseded(
   const newest = journal?.segments[journal.segments.length - 1];
   if (!journal || !newest) return;
   addSupersededIds(newest, logicalIds);
+  await this.putRawObject(
+    this.getRollbackJournalKey(stackName, region),
+    JSON.stringify(journal, null, 2)
+  );
+}
+
+/** Marks each journaled started rotation of `keyIds` as kept for readers by the rollback. */
+export async function markRollbackJournalRotationHolds(
+  this: S3StateBackend,
+  stackName: string,
+  region: string,
+  keyIds: readonly string[]
+): Promise<void> {
+  const journal = await this.loadRollbackJournal(stackName, region);
+  if (!journal) return;
+  const marking = journal.segments
+    .flatMap((segment) => segment.operations)
+    .filter((op) => {
+      const id = heldRotationKey(op);
+      return id !== undefined && keyIds.includes(id) && op.rotationHoldDecided !== true;
+    });
+  if (marking.length === 0) return;
+  for (const op of marking) op.rotationHoldDecided = true;
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)
@@ -314,6 +396,7 @@ export async function dropRollbackJournalSegments(
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return 0;
+  const held = journalRetainedKeys(journal);
   const kept: RollbackJournalSegment[] = [];
   for (const segment of journal.segments) {
     if (!drop(segment)) kept.push(segment);
@@ -321,11 +404,12 @@ export async function dropRollbackJournalSegments(
   }
   const removed = journal.segments.length - kept.length;
   if (removed === 0) return 0;
+  journal.segments = kept;
+  await keepLeavingKeys(this, stackName, region, held, journal);
   if (kept.length === 0) {
-    await this.deleteRollbackJournal(stackName, region);
+    await this.deleteRollbackJournal(stackName, region, { keysKept: true });
     return removed;
   }
-  journal.segments = kept;
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)
@@ -340,8 +424,19 @@ export async function dropRollbackJournalSegments(
 export async function deleteRollbackJournal(
   this: S3StateBackend,
   stackName: string,
-  region: string
+  region: string,
+  /** `keysKept`: the caller already kept the journal's Retain keys. */
+  options: { keysKept?: boolean } = {}
 ): Promise<boolean> {
+  if (options.keysKept !== true) {
+    const key = this.rollbackJournalKey(stackName, region);
+    await keepKeyEntries(
+      this,
+      stackName,
+      region,
+      await keptKeysOfFiles(this, stackName, region, [{ key, kind: 'journal' }])
+    );
+  }
   await this.ensureClientForBucket();
   const key = this.getRollbackJournalKey(stackName, region);
   let gone = true;
@@ -357,11 +452,13 @@ export async function deleteRollbackJournal(
     // No early return: noncurrent versions can survive even when the current object is not found.
     if (!isNoSuchKey(error) && (error as { name?: string }).name !== 'NotFound') {
       gone = false;
+      this.noteBody(key, undefined);
       this.logger.warn(
         `Failed to delete rollback journal for ${this.stackRef(stackName, region)}: ${errorDetail(error)}`
       );
     }
   }
+  if (gone) this.noteBody(key, null);
   await this.purgeNoncurrentVersions([key], {
     objectDescription: ROLLBACK_JOURNAL_OBJECT_DESCRIPTION,
   });

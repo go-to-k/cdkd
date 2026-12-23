@@ -8,6 +8,8 @@ import type {
   RestoredMoves,
 } from '../types/rollback-journal.js';
 import type { CreateTokenLedgerDoc } from './create-token-ledger.js';
+import { bodyVerdict, type BodyVerdict } from './kept-access-keys.js';
+import { stackLockEpoch } from './stack-lock-epochs.js';
 import { STACK_INSTANCE_SIBLING_FILE, type StackInstanceIdentity } from './stack-instance-id.js';
 import type { FailedOperation } from '../deployment/rollback-executor.js';
 import { getLogger } from '../utils/logger.js';
@@ -119,6 +121,7 @@ import {
   popRollbackJournalSegment,
   markRollbackJournalSuperseded,
   markRollbackJournalImported,
+  markRollbackJournalRotationHolds,
   dropRollbackJournalSegments,
   deleteRollbackJournal,
 } from './s3-state-backend/rollback-journal.js';
@@ -164,6 +167,54 @@ export class S3StateBackend {
   readonly journalsReadAbsent = new Set<string>();
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   readonly journalTouches = new Map<string, number>();
+  /**
+   * Per stack file this process last read or wrote through its own stack's methods, whether that
+   * body could record an access key; no body is kept. An unknown write outcome forgets it.
+   *
+   * @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835).
+   */
+  readonly bodyVerdicts = new Map<string, { verdict: BodyVerdict; lockEpoch: number }>();
+  /** Bumped by every change of a key's verdict, so a read never overwrites a later change. */
+  private readonly bodyGenerations = new Map<string, number>();
+
+  /** @internal The generation a read of `key` passes back to {@link noteBody}. */
+  bodyGeneration(key: string): number {
+    return this.bodyGenerations.get(key) ?? 0;
+  }
+
+  /**
+   * @internal Records `body`'s verdict at `key` (`undefined` forgets it). A read passes the
+   * generation it began at and is dropped when anything changed the key since.
+   */
+  noteBody(key: string, body: string | null | undefined, readAt?: number): void {
+    if (readAt !== undefined && readAt !== this.bodyGeneration(key)) return;
+    this.bodyGenerations.set(key, this.bodyGeneration(key) + 1);
+    if (body === undefined) this.bodyVerdicts.delete(key);
+    else {
+      const lockEpoch = stackLockEpoch(this.config.bucket, key);
+      this.bodyVerdicts.set(key, { verdict: bodyVerdict(body), lockEpoch });
+    }
+  }
+
+  /** @internal One GET of a stack file, noting its verdict. */
+  async readStackFile(key: string): Promise<string | null> {
+    const readAt = this.bodyGeneration(key);
+    const body = await this.getRawObject(key);
+    this.noteBody(key, body, readAt);
+    return body;
+  }
+
+  /**
+   * @internal The body to read kept keys from: none when the last body this process saw there
+   * named no access key (or was absent), else a fresh GET.
+   */
+  async keyBearingBody(key: string): Promise<string | null> {
+    const known = this.bodyVerdicts.get(key);
+    // Recorded before this process last took the stack's lock: another writer may have run since.
+    const current = known?.lockEpoch === stackLockEpoch(this.config.bucket, key);
+    if (current && (known.verdict === 'absent' || known.verdict === 'keyless')) return null;
+    return this.readStackFile(key);
+  }
   /**
    * go-to-k/cdkd#5064: by sibling key, the id a `stack-instance.json` this
    * process read or wrote holds, until a state save carrying it deletes it.
@@ -340,8 +391,12 @@ export class S3StateBackend {
     return readOwnStateWrite.call(this, stackName, region);
   }
 
-  deleteState(stackName: string, region: string): Promise<void> {
-    return deleteState.call(this, stackName, region);
+  deleteState(
+    stackName: string,
+    region: string,
+    options?: { forgetKeptKeys?: boolean }
+  ): Promise<void> {
+    return deleteState.call(this, stackName, region, options);
   }
 
   purgeDeletedStateHistory(stackName: string, region: string): Promise<void> {
@@ -494,9 +549,10 @@ export class S3StateBackend {
   saveRetainedResources(
     stackName: string,
     region: string,
-    entries: readonly RetainedResource[]
+    entries: readonly RetainedResource[],
+    options?: { forgetKeptKeys?: boolean }
   ): Promise<void> {
-    return saveRetainedResources.call(this, stackName, region, entries);
+    return saveRetainedResources.call(this, stackName, region, entries, options);
   }
 
   /**
@@ -553,8 +609,8 @@ export class S3StateBackend {
     return getRawObject.call(this, key);
   }
 
-  listRawKeys(keyPrefix: string): Promise<string[]> {
-    return listRawKeys.call(this, keyPrefix);
+  listRawKeys(keyPrefix: string, complete?: boolean): Promise<string[]> {
+    return listRawKeys.call(this, keyPrefix, complete);
   }
 
   listRawObjects(
@@ -752,6 +808,14 @@ export class S3StateBackend {
     return markRollbackJournalSuperseded.call(this, stackName, region, logicalIds);
   }
 
+  markRollbackJournalRotationHolds(
+    stackName: string,
+    region: string,
+    keyIds: readonly string[]
+  ): Promise<void> {
+    return markRollbackJournalRotationHolds.call(this, stackName, region, keyIds);
+  }
+
   markRollbackJournalImported(
     stackName: string,
     region: string,
@@ -768,8 +832,12 @@ export class S3StateBackend {
     return dropRollbackJournalSegments.call(this, stackName, region, drop);
   }
 
-  deleteRollbackJournal(stackName: string, region: string): Promise<boolean> {
-    return deleteRollbackJournal.call(this, stackName, region);
+  deleteRollbackJournal(
+    stackName: string,
+    region: string,
+    options?: { keysKept?: boolean }
+  ): Promise<boolean> {
+    return deleteRollbackJournal.call(this, stackName, region, options);
   }
 
   /** @internal Body in `./s3-state-backend/`; formerly `private` (go-to-k/cdkd#5835). */

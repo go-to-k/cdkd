@@ -23,6 +23,7 @@ import {
   supersededHolderOf,
 } from '../superseded-resources.js';
 import { secretNameBagFor, stackSecretNameMasker } from './masking.js';
+import { ACCESS_KEY_REFUSED_SKIP_REASON, isAccessKeySkipReason } from '../stack-access-keys.js';
 
 /**
  * Run after creates/updates/deletes so users of the old resource have moved off. MUTATES
@@ -154,6 +155,12 @@ export function carriedSupersededRetrier(
           engine.logger.warn(
             safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(resourceType, physicalId)}): ${detail}. ${supersededKeptRemedy({ error: outcome.error, resourceType, physicalId })}.`
           );
+          return;
+        }
+        // The guard warned: the row stays recorded; a refusal is an unaddressed delete.
+        if (outcome.kind === 'notDeleted' && isAccessKeySkipReason(outcome.reason)) {
+          if (outcome.reason === ACCESS_KEY_REFUSED_SKIP_REASON)
+            engine.replacementRun.refusedOldCopies++;
           return;
         }
         removeSuperseded(host, entry);

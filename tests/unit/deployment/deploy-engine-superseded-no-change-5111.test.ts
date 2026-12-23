@@ -12,6 +12,10 @@ import type { DeploymentApprovalRequest } from '../../../src/deployment/deploy-e
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import {
+  ACCESS_KEY_HELD_SKIP_REASON,
+  ACCESS_KEY_REFUSED_SKIP_REASON,
+} from '../../../src/deployment/stack-access-keys.js';
+import {
   NestedCleanupQueue,
   withNestedCleanupQueue,
 } from '../../../src/deployment/nested-cleanup-scope.js';
@@ -58,8 +62,25 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
   const saveState = vi.fn();
   const getState = vi.fn();
 
-  function makeEngine(dryRun = false, approval: Record<string, unknown> = {}) {
-    const provider = { create: vi.fn(), update: vi.fn(), delete: del, getAttribute: vi.fn() };
+  function makeEngine(dryRun = false, approval: Record<string, unknown> = {}, changed = false) {
+    const update = vi.fn(async () => ({ physicalId: NEW, wasReplaced: false }));
+    const provider = { create: vi.fn(), update, delete: del, getAttribute: vi.fn() };
+    const change: ResourceChange = changed
+      ? {
+          logicalId: 'Tg',
+          changeType: 'UPDATE',
+          resourceType: TG,
+          currentProperties: { Port: 9090 },
+          desiredProperties: { Port: 9091 },
+          propertyChanges: [{ path: 'Port', oldValue: 9090, newValue: 9091, requiresReplacement: false }],
+        }
+      : {
+          logicalId: 'Tg',
+          changeType: 'NO_CHANGE',
+          resourceType: TG,
+          currentProperties: { Port: 9090 },
+          desiredProperties: { Port: 9090 },
+        };
     return new DeployEngine(
       {
         getState,
@@ -76,26 +97,17 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
       } as never,
       {
         buildGraph: vi.fn().mockReturnValue({}),
-        getExecutionLevels: vi.fn().mockReturnValue([]),
+        getExecutionLevels: vi.fn().mockReturnValue(changed ? [['Tg']] : []),
         getDirectDependencies: vi.fn().mockReturnValue([]),
       } as never,
       {
-        calculateDiff: vi.fn().mockResolvedValue(
-          new Map<string, ResourceChange>([
-            [
-              'Tg',
-              {
-                logicalId: 'Tg',
-                changeType: 'NO_CHANGE',
-                resourceType: TG,
-                currentProperties: { Port: 9090 },
-                desiredProperties: { Port: 9090 },
-              },
-            ],
-          ])
-        ),
-        hasChanges: vi.fn().mockReturnValue(false),
-        filterByType: vi.fn().mockReturnValue([]),
+        calculateDiff: vi.fn().mockResolvedValue(new Map<string, ResourceChange>([['Tg', change]])),
+        hasChanges: vi.fn().mockReturnValue(changed),
+        filterByType: vi
+          .fn()
+          .mockImplementation((changes: Map<string, ResourceChange>, type: string) =>
+            [...changes.values()].filter((c) => c.changeType === type)
+          ),
       } as never,
       {
         getProvider: vi.fn().mockReturnValue(provider),
@@ -266,6 +278,19 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
       expect(result.queuedRemovals).toBe(1);
     });
 
+    it("counts a refused old copy its queued pass skipped as the root's skip", async () => {
+      del.mockResolvedValue({ outcome: 'skipped', reason: ACCESS_KEY_REFUSED_SKIP_REASON });
+      const queue = new NestedCleanupQueue();
+      await withNestedCleanupQueue(queue, () => makeEngine(false, nested).deploy(STACK_NAME, template));
+      const outcome = await queue.runAll({ interrupted: () => false }, {
+        debug: vi.fn(),
+        info: vi.fn(),
+        warn: vi.fn(),
+      } as never);
+      expect(del.mock.calls.map((c) => c[1])).toEqual([OLD]);
+      expect(outcome.deleteSkipped).toBe(1);
+    });
+
     it('reports the one its own retry kept, and none once it deleted it', async () => {
       del.mockRejectedValueOnce(
         Object.assign(new Error('Cannot delete entity'), { name: 'DeleteConflict' })
@@ -287,6 +312,19 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
       expect(del).toHaveBeenCalledTimes(1);
       expect(result.queuedRemovals).toBeUndefined();
     });
+  });
+
+  // A refused old copy is an unaddressed delete (exit 2); the intended hold is not.
+  it.each([
+    ['refused', ACCESS_KEY_REFUSED_SKIP_REASON, 1],
+    ['held', ACCESS_KEY_HELD_SKIP_REASON, 0],
+  ])('counts an access-key %s skip of the old copy as skipped: %s', async (_l, reason, skipped) => {
+    for (const changed of [false, true]) {
+      del.mockReset().mockResolvedValue({ outcome: 'skipped', reason });
+      const result = await makeEngine(false, {}, changed).deploy(STACK_NAME, template);
+      expect(del.mock.calls.map((c) => c[1]), `changed: ${changed}`).toEqual([OLD]);
+      expect(result.deleteSkipped, `changed: ${changed}`).toBe(skipped);
+    }
   });
 
   it('--dry-run sends nothing', async () => {

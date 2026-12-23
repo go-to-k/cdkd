@@ -358,7 +358,7 @@ describe('rollback of a failed access key rotation (#8832)', () => {
     expect(refusal).toContain('of the top-level stack');
     expect(refusal).not.toContain('--orphan');
   });
-  it('--revert-failed: a failed reader update AWS rejected is re-sent what AWS holds, and the rotation reverses', async () => {
+  it('--revert-failed: a failed reader update AWS rejected is re-sent what AWS holds; its start keeps the new key (#8841)', async () => {
     const OLD = 'previousSecretValueEXAMPLEonlyForTests002';
     provider.update.mockImplementation((logicalId: string, physicalId: string) =>
       logicalId === 'Param' && provider.update.mock.calls.length === 1
@@ -382,12 +382,14 @@ describe('rollback of a failed access key rotation (#8832)', () => {
     const ctx = replayCtx({});
     const failedResult = await replayFailedOperations(failed, state, STACK, ctx);
     const completed = await replayRollback(ops, state, STACK, ctx);
-    expect(failedResult.failures + completed.failures).toBe(0);
+    expect(failedResult.failures).toBe(0);
+    // Nowhere to record the kept key here: the reversal refuses rather than delete it.
+    expect(completed.failures).toBe(1);
     const sent = provider.update.mock.calls.at(-1)!;
     expect(sent[0]).toBe('Param');
     expect((sent[3] as Record<string, unknown>)['Value']).toBe(OLD);
-    expect(deletedNewKey()).toBe(true);
-    expect(state['Key']!.physicalId).toBe('AKIAOLDEXAMPLE');
+    expect(deletedNewKey()).toBe(false);
+    expect(state['Key']!.physicalId).toBe('AKIANEWEXAMPLE');
     expect(state['Param']!.properties['Value']).toBe(SECRET_MASK);
     expect(JSON.stringify(state)).not.toContain(OLD);
   });

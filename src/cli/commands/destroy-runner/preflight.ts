@@ -1,3 +1,7 @@
+import {
+  refuseUnreadableKeyJournal,
+  refuseUnsettledKeyHolds,
+} from '../../../deployment/unsettled-key-holds.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { refusePendingMovesOut } from '../../../state/pending-moves.js';
 import { readRefactorMarker, refuseRefactorMarker } from '../../../state/refactor-marker.js';
@@ -93,6 +97,12 @@ export async function refuseMalformedRecordAndLoadJournaledOrphans({
   } catch (error) {
     journalAtEntry = { error };
   }
+  const refuseKeyJournal = (at: typeof journalAtEntry, command: string): void => {
+    if ('journal' in at) refuseUnsettledKeyHolds(stackName, at.journal, state, command);
+    else refuseUnreadableKeyJournal(stackName, at.error, state, command);
+  };
+  if (ctx.stateDestroy === true) refuseKeyJournal(journalAtEntry, 'cdkd state destroy');
+  else refuseKeyJournal(journalAtEntry, 'cdkd destroy');
   // Refuse, don't guess: a request token read in the wrong region answers "not found" and would be
   // dropped.
   if (

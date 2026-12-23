@@ -22,7 +22,7 @@ up and secure the bucket. The authority for everything here is
 | [Which region a record belongs to](#which-region-a-record-belongs-to) | The key decides; when a destroy or rollback refuses |
 | [Sidecar objects in the state bucket](#sidecar-objects-in-the-state-bucket) | Response placeholders, the create-token ledger, the rollback journal, the bootstrap marker |
 | [Bucket name and region resolution](#bucket-name-and-region-resolution) | The legacy-name fallback and the `GetBucketLocation` probe |
-| [Schema version history](#schema-version-history) | `version: 1` through `version: 18` |
+| [Schema version history](#schema-version-history) | `version: 1` through `version: 19` |
 | [Fields added without a version bump](#fields-added-without-a-version-bump) | `skippedOutputs`, `conditionVerdicts`, the masked-property fingerprints |
 | [Schema reference](#schema-reference) | `StackState`, `ResourceState`, `LockInfo`, malformed-record handling, physical ids |
 | [Lock implementation](#lock-implementation) | Acquire, release, retry, renewal |
@@ -276,7 +276,25 @@ re-create. A failed UPDATE whose own call reached AWS and marked keys
 unsettled records `ownUpdateMarked: true` (additive, no bump; #8662), so a
 later `--revert-failed` that finds its resource gone re-creates it, as the
 automatic rollback does on the run's marks. An absent value (an older binary's
-journal) leaves the record's unsettled names to decide. It is deliberately **not** part of the state
+journal) leaves the record's unsettled names to decide. A create-first
+replacement of a resource with a create-only credential (an access key rotated
+by `Serial`) records `readersPresent` (whether anything in the template or
+state reads it), and its Outputs reading the credential as
+`newCredentialOutputReads`. Before any op that reads the credential is sent,
+the rotation op is marked `readerStarted: true` and the reader's logical id
+added to `startedReaders` (names only, never a value). The mark is in memory
+until the failure-time journal write, which records it. The rotation itself
+writes `readerStarted: false` with `readersPresent`. The mark sits on the
+rotation op, so filtering or dropping the reader's own entry loses nothing.
+The rollback keeps the new copy when the mark is set, or when either field is
+absent, malformed or contradicts `startedReaders` (an older binary's
+journal). All additive, no `journalVersion` bump: a bump makes an older binary
+refuse every journal; that binary instead ignores these fields and deletes the
+new copy as it did before. Every rollback driver sets `rotationHoldDecided: true`
+on the rotation op just before the state save that keeps its new key held, so
+only that mark makes the journal-only hold stop a later deploy, destroy or
+export; an older binary ignores it.
+It is deliberately **not** part of the state
 schema (its own `journalVersion` field, no `StackState.version` bump) and
 **not** under the `deployments/` prefix (that layer survives destroy by
 design; the journal must not). Lifecycle: created on a failed / interrupted
@@ -454,9 +472,10 @@ region the CDK app declares.
 ## Schema version history
 
 
-Writers emit `stateSchemaVersionFor(state)`: `version: 18` for a state that
-holds a `versionsSent` attestation, else `version: 17` for one that holds a
-`noEchoValueMacs` entry, `version: 16` otherwise. Readers accept every
+Writers emit `stateSchemaVersionFor(state)`: `version: 19` for a state with a
+`supersededResources` entry held for credential readers, else `version: 18`
+for one that holds a `versionsSent` attestation, else `version: 17` for one
+that holds a `noEchoValueMacs` entry, `version: 16` otherwise. Readers accept every
 earlier version and upgrade it in memory; the next write persists the current
 shape. A binary that meets a version newer than it knows refuses the record
 with an "Upgrade cdkd" error, unless the record names a `minReaderVersion` it
@@ -482,6 +501,7 @@ reads ([below](#minreaderversion-reading-a-newer-record-read-only)).
 | 16 | `stackIdFromInstance` on the stack |
 | 17 | `noEchoValueMacs` on each resource; written only for a state that holds one, else 16 |
 | 18 | `referenceProvenance[token].versionsSent`; written only for a state that holds one, else 17 or 16 |
+| 19 | `heldForCredentialReaders` on a superseded entry; written only for a state that holds one, else 18, 17 or 16 |
 
 `version: 2` and `version: 4` have no section of their own below: the first is
 the key layout every later section assumes, and the second is described with
@@ -1864,6 +1884,39 @@ only when some record carries an attestation, so a stack holding no
 secret-referenced measured write-only key stays at 17 or 16 and readable by
 older binaries. A v17 document is read unchanged (nothing attested: the first
 deploy re-sends and attests).
+
+### `version: 19` adds `heldForCredentialReaders` (written only with a hold)
+
+Schema `version: 19` adds `SupersededResourceRecord.heldForCredentialReaders`
+(issue [#8841](https://github.com/go-to-k/cdkd/issues/8841)). A held key is
+only ever such an old copy: `cdkd rollback --orphan` refuses a rotation a
+reader may hold, so no current record carries a hold. A rollback keeps
+a rotated access key's new copy when any reader's operation in the failed
+deploy started ([What a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
+The entry names those readers (`holders`: logical id, type, physical id) and,
+when the rollback also kept the IAM user owning the key, that user (`user`:
+logical id and user name). It never holds a value or a hash. The holders are
+informational: they name the readers in the warning and release nothing.
+
+No deploy deletes such an entry. Each later deploy reads the key once, at its
+start and beside its other work, through its recorded route (SDK or Cloud
+Control, concurrently, only when such an entry exists), and warns for every key
+not reported gone, even when the deploy then fails. Only two reads reporting it
+gone let the cleanup drop the entry, with no delete sent and no further read;
+any other answer keeps it. No other writer drops it: a rename, re-import or
+rollback keeps it, and `cdkd import` refuses its key id. An old copy of the IAM user owning a kept key is not deleted, and a
+removed user owning one is held, until the key is gone. `cdkd diff` does not
+list the entry as a pending delete. `cdkd destroy` deletes it like any
+superseded entry.
+
+A bump, because the field is a protection flag: an older binary ignores it and
+deletes the copy a reader may still use. Conditional like 17 and 18, and with
+no `minReaderVersion`, since even an older binary's read-only consumer is
+refused rather than trusted to skip the entry. A v18 document is read
+unchanged.
+
+The `heldForConsumers` mark (#7017) was added without a bump although it is
+also a protection flag; it is unchanged here.
 ### `skippedOutputs` (informational, no version bump)
 
 An Output the deploy could NOT resolve is SKIPPED — warned about when the

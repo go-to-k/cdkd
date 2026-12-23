@@ -228,7 +228,7 @@ export async function updateByReplacement(
       : '--recreate-via-sdk-provider';
     if (retainOld) {
       engine.replacementRun.retainedOldOnReplacement.add(logicalId);
-      await noteRetainedResource(oldResourceType, logicalId);
+      await noteRetainedResource(oldResourceType, logicalId, currentResource.physicalId);
       engine.logger.warn(
         safeMsg`  ⚠ ${logicalId} has UpdateReplacePolicy: Retain — ${recreateFlagName} leaves the old physical resource (${displayPhysicalId(currentResource.resourceType, currentResource.physicalId)}) in place, no longer tracked by cdkd.`
       );

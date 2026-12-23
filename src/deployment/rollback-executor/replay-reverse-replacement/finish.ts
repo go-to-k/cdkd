@@ -7,7 +7,7 @@ import {
 import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
-import { replayStackMask, withReplayDeletePrinting } from '../replay-scope.js';
+import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from '../replay-scope.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { withNameGenerationReached } from '../../../state/name-generation.js';
@@ -36,12 +36,14 @@ import {
   retainedSurvivorId,
 } from '../messages.js';
 import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from '../replaced-survivor.js';
+import { holdRetainedNewKey } from '../readopt-keep.js';
+import { heldCopyRemedy, mergeHolds } from '../credential-hold.js';
 import { maskedFailureText } from '../failed-line.js';
 import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import type { ReplayOpScope } from '../replay-scope.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
-import type { SupersededResourceRecord } from '../../../types/state.js';
+import type { HeldCredentialReaders, SupersededResourceRecord } from '../../../types/state.js';
 import {
   canRecordSuperseded,
   supersededHolderOf,
@@ -268,18 +270,40 @@ export async function finishReverseReplacement(
       finalSnapshotIdentifier: supersededFinalSnapshot,
     }),
   };
+  // On the entry from its first save: a force quit before the deferred keep must still hold it.
+  const readersNow = deletesNew ? s.readersOnNewCopy?.(true) : undefined;
+  const firstHold = readersNow?.credentialHold?.();
+  if (firstHold !== undefined) superseded.heldForCredentialReaders = firstHold;
+  // A rotated key a reader may hold is never deleted here; a user owning a kept key is refused
+  // before this point when it cannot be recorded, and its provider delete skips it.
+  const mustKeep = (readersNow?.settledStarted?.length ?? 0) > 0;
   const hooks = deferral ?? s.movedIdCleanups;
   const canKeep =
     deletesNew && hooks?.onSuperseded !== undefined && canRecordSuperseded(current, {});
   const recordSuperseded = canKeep && verifiable;
   if (recordSuperseded) hooks?.onSuperseded?.(superseded);
+  // A Retain-kept key a reader may hold is recorded before the first save persists the re-create.
+  const heldLine = retained
+    ? await holdRetainedNewKey(ctx, s.readersOnNewCopy?.(true), op.logicalId, current)
+    : undefined;
+  if (retained) {
+    await noteRetainedResource(
+      op.resourceType,
+      op.logicalId,
+      retainedSurvivorId(current, op),
+      current.physicalId
+    );
+  }
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await afterOp?.(op.logicalId);
 
   const finish = async (): Promise<boolean> => {
     let survivorReason: string | undefined;
     const survivorId = retainedSurvivorId(current, op);
-    if (retained) {
+    if (heldLine !== undefined) {
+      logger.warn(mask(heldLine));
+      result.warnings++;
+    } else if (retained) {
       const survivorMessages = retainedSurvivorMessages(
         op.logicalId,
         op.resourceType,
@@ -293,7 +317,6 @@ export async function finishReverseReplacement(
       logger.warn(survivorMessages.warn);
       survivorReason = survivorMessages.reason;
       result.warnings++;
-      await noteRetainedResource(op.resourceType, op.logicalId);
     } else if (!deletedNewFirst && !adoptedLiveNewResource) {
       try {
         const finalSnapshotIdentifier = rollbackFinalSnapshotId(
@@ -423,8 +446,20 @@ export async function finishReverseReplacement(
     });
     return survivorReason === undefined;
   };
-  const keptRemedy = recordSuperseded ? supersededKeptRemedy('not-sent') : UNVERIFIED_COPY_REMEDY;
-  const keep = (reason: string): void => {
+  const keptRemedyPlain = recordSuperseded
+    ? supersededKeptRemedy('not-sent')
+    : UNVERIFIED_COPY_REMEDY;
+  let entryRecorded = recordSuperseded;
+  const keep = async (reason: string, held?: HeldCredentialReaders): Promise<void> => {
+    if (held !== undefined) {
+      superseded.heldForCredentialReaders = mergeHolds(superseded.heldForCredentialReaders, held);
+      // A changed hold is persisted before anything else runs.
+      if (recordSuperseded) await afterOp?.(op.logicalId);
+    }
+    const keptRemedy =
+      entryRecorded && superseded.heldForCredentialReaders !== undefined
+        ? heldCopyRemedy(current, superseded.heldForCredentialReaders)
+        : keptRemedyPlain;
     logger.warn(
       mask(
         `  Rollback: old ${safe(op.logicalId)} re-created, but the new resource ` +
@@ -508,24 +543,29 @@ export async function finishReverseReplacement(
         // A failed delete keeps the superseded entry so the next deploy retries it.
         if (gone) await settle();
       },
-      canKeep ? keep : undefined
+      canKeep || mustKeep ? keep : undefined
     );
     return;
   }
-  const leftByOrphan =
-    retained || deletedNewFirst || adoptedLiveNewResource || s.orphanLogicalIds.size === 0
-      ? undefined
-      : s.readersOnNewCopy?.(true);
-  if (
-    leftByOrphan?.recordSuperseded !== undefined &&
-    (leftByOrphan.settledOrphaned?.length ?? 0) > 0 &&
-    canRecordSuperseded(current, {})
-  ) {
-    if (verifiable) leftByOrphan.recordSuperseded(superseded);
+  const leftInUse =
+    retained || deletedNewFirst || adoptedLiveNewResource ? undefined : s.readersOnNewCopy?.(true);
+  const holders = [
+    ...new Set([
+      ...(leftInUse?.settledOrphaned ?? []),
+      ...(leftInUse?.settledStarted ?? []),
+      ...(leftInUse?.settledHeldKeys ?? []),
+    ]),
+  ].sort();
+  const recordable = leftInUse?.recordSuperseded !== undefined && canRecordSuperseded(current, {});
+  if (leftInUse !== undefined && holders.length > 0 && (recordable || mustKeep)) {
+    if (recordable && verifiable) {
+      leftInUse.recordSuperseded!(superseded);
+      entryRecorded = true;
+    }
     // Save before anything else runs, so a kill leaves it recorded.
     await afterOp?.(op.logicalId);
-    keep(
-      safeMsg`${leftByOrphan.settledOrphaned!.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${leftByOrphan.settledOrphaned!.length === 1 ? 'uses' : 'use'} it`
+    await keep(
+      safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...leftInUse, settled: holders })}, still ${holders.length === 1 ? 'uses' : 'use'} it`
     );
     return;
   }

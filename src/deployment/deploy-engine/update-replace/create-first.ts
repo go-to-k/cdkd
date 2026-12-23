@@ -50,6 +50,7 @@ import { replacesDeleteFirst } from '../../delete-first-replacement-types.js';
 import type { ReplacementArmInput } from './arm-input.js';
 import { ownNameHolderAdvice } from '../../own-name-holder.js';
 import { refusedBeforeApplyingUnlessReplayed } from '../../own-name-holder.js';
+import { keepRetainedAccessKeys } from '../../stack-access-keys.js';
 
 export async function replaceCreateFirst(
   engine: DeployEngine,
@@ -151,6 +152,10 @@ export async function replaceCreateFirst(
     engine.logger.info(
       safeMsg`  ${logicalId} went with ${lostWithParent}, which was destroyed and re-created under the same id: re-creating it`
     );
+  }
+  // A kept key is recorded before its successor exists, so a failed write strands no new key.
+  if (lostWithParent === undefined && updateReplacePolicy === 'Retain') {
+    await keepRetainedAccessKeys(oldResourceType, logicalId, currentResource.physicalId);
   }
   try {
     createResult = await guardedReplacementCreate(
@@ -454,7 +459,7 @@ export async function replaceCreateFirst(
     // Old resource is already gone (delete-first fallback above).
   } else if (updateReplacePolicy === 'Retain') {
     engine.replacementRun.retainedOldOnReplacement.add(logicalId);
-    await noteRetainedResource(oldResourceType, logicalId);
+    await noteRetainedResource(oldResourceType, logicalId, currentResource.physicalId);
     engine.logger.info(
       safeMsg`  Retaining old ${logicalId} (${displayPhysicalId(currentResource.resourceType, currentResource.physicalId)}) - UpdateReplacePolicy: Retain`
     );

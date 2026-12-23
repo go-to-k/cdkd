@@ -126,14 +126,15 @@ const CASES: TypeCase[] = [
       ListUserPoliciesCommand: () => ({ PolicyNames: [] }),
       ListAccessKeysCommand: () => ({ AccessKeyMetadata: [] }),
     }),
+    // The access key listing precedes every strip: a key the stack does not own refuses first.
     ordinary: [
       'GetUserCommand',
+      'ListAccessKeysCommand',
       'ListGroupsForUserCommand',
       'RemoveUserFromGroupCommand',
       'ListAttachedUserPoliciesCommand',
       'ListUserPoliciesCommand',
       'DeleteLoginProfileCommand',
-      'ListAccessKeysCommand',
       'DeleteUserPermissionsBoundaryCommand',
       'DeleteUserCommand',
     ],

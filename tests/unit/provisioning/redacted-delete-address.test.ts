@@ -559,8 +559,13 @@ describe('sites with a second source fall back to it instead of skipping', () =>
 
   it('AWS::IAM::AccessKey looks the owning user up instead of sending the mask', async () => {
     send.mockResolvedValueOnce({ UserName: 'real-user' }).mockResolvedValueOnce({});
-    await new IAMAccessKeyProvider().delete('R', 'AKIAEXAMPLE', 'AWS::IAM::AccessKey', {
-      UserName: SECRET_MASK,
+    const { withStackAccessKeys } = await import(
+      '../../../src/deployment/stack-access-keys.js'
+    );
+    await withStackAccessKeys(false, () => {
+      return new IAMAccessKeyProvider().delete('R', 'AKIAEXAMPLE', 'AWS::IAM::AccessKey', {
+        UserName: SECRET_MASK,
+      });
     });
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[0]![0].input).toEqual({ AccessKeyId: 'AKIAEXAMPLE' });

@@ -113,7 +113,7 @@ describe('a replacement rollback honours UpdateReplacePolicy: Retain on the NEW 
 
       expect(create).toHaveBeenCalledTimes(1);
       expect(del).not.toHaveBeenCalled();
-      expect(noteRetained).toHaveBeenCalledWith('AWS::SQS::Queue', 'B');
+      expect(noteRetained).toHaveBeenCalledWith('AWS::SQS::Queue', 'B', 'phys-new', 'phys-new');
       expect(state.B!.physicalId).toBe('phys-old-2');
       expect(result.failures).toBe(0);
       expect(result.warnings).toBe(1);
