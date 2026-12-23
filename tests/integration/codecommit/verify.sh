@@ -33,6 +33,8 @@ REPO_FRESH="cdkdcodecommitexample-repo-fresh"
 TOPIC="cdkdcodecommitexample-triggers"
 CLONE_URL_PARAM="/cdkdcodecommitexample/clone-url-http"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
+DENY_ROLE="${STACK}-no-get"
+DENY_POLICY_NAME="delete-without-get-repository"
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -43,6 +45,8 @@ cleanup() {
   aws codecommit delete-repository --repository-name "${REPO}" --region "${REGION}" >/dev/null 2>&1 || true
   aws codecommit delete-repository --repository-name "${REPO_RENAMED}" --region "${REGION}" >/dev/null 2>&1 || true
   aws codecommit delete-repository --repository-name "${REPO_FRESH}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws iam delete-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" >/dev/null 2>&1 || true
+  aws iam delete-role --role-name "${DENY_ROLE}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${CLONE_URL_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
   local acct
   acct="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"
@@ -235,6 +239,60 @@ grep -qF "cdkd did not delete it" <<<"${DESTROY_OUT}" || { echo "FAIL: the destr
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null || { echo "FAIL: destroy dropped the state holding the refused record" >&2; exit 1; }
 echo "    destroy refused; the foreign repository survived and the record was kept"
 
+echo "==> Phase 2b: destroy by a role that may delete the repository but not read it must refuse too (#8981)"
+ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+CALLER_USERID="$(aws sts get-caller-identity --query UserId --output text)"
+TRUST="$(node -e 'process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Principal:{AWS:`arn:aws:iam::${process.argv[1]}:root`},Action:"sts:AssumeRole",Condition:{StringEquals:{"aws:userid":process.argv[2]}}}]}))' "${ACCOUNT_ID}" "${CALLER_USERID}")"
+DENY_POLICY="$(node -e 'const [bucket,repo,topic,acct]=process.argv.slice(1);const allow=(Action,Resource)=>({Effect:"Allow",Action,Resource});process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[allow(["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],`arn:aws:s3:::${bucket}`),allow(["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],`arn:aws:s3:::${bucket}/*`),{...allow(["kms:Decrypt","kms:GenerateDataKey"],`arn:aws:kms:*:${acct}:key/*`),Condition:{StringLike:{"kms:ViaService":"s3.*.amazonaws.com"}}},allow(["ssm:GetParameter","ssm:GetParameters"],`arn:aws:ssm:*:${acct}:parameter/cdk-bootstrap/*`),allow(["cloudformation:Describe*","cloudformation:List*","sts:GetCallerIdentity"],"*"),allow(["codecommit:DeleteRepository"],`arn:aws:codecommit:*:${acct}:${repo}`),allow(["sns:GetTopicAttributes","sns:SetTopicAttributes","sns:ListSubscriptionsByTopic","sns:DeleteTopic"],`arn:aws:sns:*:${acct}:${topic}`),{Effect:"Deny",Action:"codecommit:GetRepository",Resource:"*"}]}))' "${STATE_BUCKET}" "${REPO_RENAMED}" "${TOPIC}" "${ACCOUNT_ID}")"
+aws iam create-role --role-name "${DENY_ROLE}" --assume-role-policy-document "${TRUST}" \
+  --tags Key=cdkd-integ,Value=codecommit >/dev/null
+aws iam put-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" --policy-document "${DENY_POLICY}"
+DENY_CREDS=""
+for _ in $(seq 1 24); do
+  if DENY_CREDS="$(aws sts assume-role --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${DENY_ROLE}" \
+    --role-session-name cdkd-codecommit \
+    --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text 2>/dev/null)"; then
+    break
+  fi
+  DENY_CREDS=""
+  sleep 5
+done
+[ -n "${DENY_CREDS}" ] || { echo "FAIL: precondition: could not assume ${DENY_ROLE} within 2 minutes" >&2; exit 1; }
+# Process substitution, not a here-string: bash 3.2 backs a here-string with a temp file, and
+# these are live credentials.
+read -r DENY_AK DENY_SK DENY_ST < <(printf '%s\n' "${DENY_CREDS}")
+unset DENY_CREDS
+# Drop the profile, which would win over the key variables.
+as_deny_role() {
+  (
+    unset AWS_PROFILE AWS_DEFAULT_PROFILE
+    export AWS_ACCESS_KEY_ID="${DENY_AK}" AWS_SECRET_ACCESS_KEY="${DENY_SK}" AWS_SESSION_TOKEN="${DENY_ST}"
+    exec "$@"
+  )
+}
+# Wait for the EXPLICIT deny: until the policy propagates, the delete would be denied as well.
+DENY_PROBE=""
+for _ in $(seq 1 24); do
+  if DENY_PROBE="$(as_deny_role aws codecommit get-repository --repository-name "${REPO_RENAMED}" --region "${REGION}" 2>&1)"; then
+    echo "FAIL: precondition: ${DENY_ROLE} read the repository" >&2; exit 1
+  fi
+  if grep -qi 'explicit deny' <<<"${DENY_PROBE}"; then break; fi
+  sleep 5
+done
+grep -qi 'explicit deny' <<<"${DENY_PROBE}" || { echo "FAIL: precondition: the deny on GetRepository never took effect within 2 minutes" >&2; exit 1; }
+
+denied_rc=0
+DENIED_OUT="$(as_deny_role env CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)" || denied_rc=$?
+echo "${DENIED_OUT//${ACCOUNT_ID}/<account>}" | tail -20
+[ "${denied_rc}" -ne 0 ] || { echo "FAIL: destroy without codecommit:GetRepository exited 0" >&2; exit 1; }
+grep -qF "Allow codecommit:GetRepository" <<<"${DENIED_OUT}" || { echo "FAIL: the refusal does not name codecommit:GetRepository" >&2; exit 1; }
+[ "$(repo_field "${REPO_RENAMED}" repositoryId)" = "${FOREIGN_ID}" ] || { echo "FAIL: destroy without codecommit:GetRepository deleted the foreign repository" >&2; exit 1; }
+aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null || { echo "FAIL: the denied destroy dropped the state holding the record" >&2; exit 1; }
+unset DENY_AK DENY_SK DENY_ST
+aws iam delete-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}"
+aws iam delete-role --role-name "${DENY_ROLE}"
+echo "    destroy refused without the read; the foreign repository survived"
+
 echo "==> Phase 2b: the remedy — orphan the record, then deploy under a free name"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" orphan "${STACK}/Repo" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -266,4 +324,4 @@ echo "    clone-URL reader parameter deleted"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — CodeCommit repository create (desc+tags+Ref id parity+Code seed+SNS trigger), in-place rename + tag untag + trigger add on update, clone-URL reader followed the rename (#7001), foreign holder refused on update + destroy with a working orphan remedy (#4157), clean destroy, 4 phases passed"
+echo "[verify] PASS — CodeCommit repository create (desc+tags+Ref id parity+Code seed+SNS trigger), in-place rename + tag untag + trigger add on update, clone-URL reader followed the rename (#7001), foreign holder refused on update + destroy with a working orphan remedy (#4157), and on destroy without codecommit:GetRepository (#8981), clean destroy, 4 phases passed"

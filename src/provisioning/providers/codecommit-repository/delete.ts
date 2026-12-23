@@ -8,6 +8,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNameTaken } from '../../name-taken.js';
+import { deniedIdentityReadRefusal } from '../../identity-read-denied.js';
 import { recordNamesAnother } from '../../state-orphan-remedy.js';
 import { markNotGone } from '../../not-gone.js';
 import type { IndeterminateGuard, ResourceDeleteResult } from '../../../types/resource.js';
@@ -115,8 +116,9 @@ export async function deleteImpl(
 }
 
 /**
- * Throttle, 5xx or ambiguous socket errors rethrow; other read failures proceed with the delete so
- * a destroy never wedges.
+ * A denied read refuses: without it cdkd cannot tell whose repository holds the name. Throttle, 5xx
+ * or ambiguous socket errors rethrow. Credential and KMS key failures proceed, as the delete meets
+ * them too.
  */
 export async function confirmDeleteTarget(
   this: CodeCommitRepositoryProvider,
@@ -138,6 +140,15 @@ export async function confirmDeleteTarget(
     ) {
       throw error;
     }
+    const denied = deniedIdentityReadRefusal(error, {
+      label: 'CodeCommit Repository',
+      permission: 'codecommit:GetRepository',
+      resourceType,
+      logicalId,
+      physicalId,
+      context,
+    });
+    if (denied !== undefined) throw denied;
     const failure = describeAwsFailure(error);
     this.logger.debug(
       safeMsg`GetRepository failed while confirming CodeCommit Repository ${logicalId}: ${mask(failure.detail)}`

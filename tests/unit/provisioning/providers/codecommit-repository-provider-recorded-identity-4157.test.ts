@@ -392,22 +392,28 @@ describe('CodeCommitRepositoryProvider — recorded RepositoryId before DeleteRe
     expect(writesSent()).toEqual([]);
   });
 
-  it('a denied read proceeds and reports the guard, without AWS text in the reason', async () => {
+  it('a denied read refuses: no delete, the permission named, no AWS text', async () => {
     const denial =
       'User: arn:aws:sts::123456789012:assumed-role/role/session is not authorized to perform: codecommit:GetRepository';
-    primeAccount({ holderId: RECORDED_ID, getFails: awsSdkError(denial, 'AccessDeniedException') });
+    primeAccount({ holderId: FOREIGN_ID, getFails: awsSdkError(denial, 'AccessDeniedException') });
     const provider = new CodeCommitRepositoryProvider();
-    const result = await provider.delete('Repo', NAME, TYPE, RECORDED, {
-      recordedAttributes: { RepositoryId: RECORDED_ID },
-    });
-    expect(sentNames()).toEqual(['GetRepositoryCommand', 'DeleteRepositoryCommand']);
-    expect(result?.indeterminateGuards).toHaveLength(1);
-    const guard = result!.indeterminateGuards![0]!;
-    expect(guard.guard).toBe(RECORDED_IDENTITY_DELETE_GUARD);
-    expect(guard.reason).not.toContain('assumed-role');
-    const warned = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
-    expect(warned).toContain('Proceeding with the delete');
-    expect(warned).not.toContain('assumed-role');
+    for (const supersededCopy of [false, true]) {
+      mockSend.mockClear();
+      const error = await caught(
+        provider.delete('Repo', NAME, TYPE, RECORDED, {
+          recordedAttributes: { RepositoryId: RECORDED_ID },
+          ...(supersededCopy && { supersededCopy }),
+        })
+      );
+      expect(sentNames()).toEqual(['GetRepositoryCommand']);
+      expect(isMarkedNonRetryable(error)).toBe(true);
+      expect(error.message).toContain('Allow codecommit:GetRepository');
+      expect(error.message).toContain('sent no delete and kept the record');
+      expect(error.message).not.toContain('assumed-role');
+      // For an old copy the logical id names the live resource, so its record must stay.
+      expect(error.message.includes('--resource Repo')).toBe(!supersededCopy);
+      for (const needle of GONE_NEEDLES) expect(error.message).not.toContain(needle);
+    }
   });
 
   it('a read returning no id proceeds and reports the guard', async () => {
@@ -463,13 +469,13 @@ describe('CodeCommitRepositoryProvider — delete: region, transient reads, guar
   it('the guard reason names what could not be answered', async () => {
     primeAccount({
       holderId: RECORDED_ID,
-      getFails: awsSdkError('denied', 'AccessDeniedException'),
+      getFails: awsSdkError('no key', 'EncryptionKeyAccessDeniedException'),
     });
     const provider = new CodeCommitRepositoryProvider();
     const result = await provider.delete('Repo', NAME, TYPE, RECORDED, context);
     const reason = result?.indeterminateGuards?.[0]?.reason ?? '';
     expect(reason).toContain('could not be read to compare its id');
-    expect(reason).toContain('AccessDeniedException');
+    expect(reason).toContain('EncryptionKeyAccessDeniedException');
   });
 
   const nonTransient: Array<[string, () => unknown]> = [
@@ -477,6 +483,7 @@ describe('CodeCommitRepositoryProvider — delete: region, transient reads, guar
       'an unavailable KMS key',
       () => awsSdkError('The encryption key is not available', 'EncryptionKeyUnavailableException'),
     ],
+    ['an expired token', () => awsSdkError('expired', 'ExpiredTokenException')],
     ['an unexpected error', () => new Error('something unexpected')],
   ];
   for (const [label, make] of nonTransient) {
@@ -502,7 +509,7 @@ describe('CodeCommitRepositoryProvider — delete: region, transient reads, guar
   it('the guard survives a delete that found the repository already gone (a null id)', async () => {
     primeAccount({
       holderId: RECORDED_ID,
-      getFails: awsSdkError('denied', 'AccessDeniedException'),
+      getFails: awsSdkError('no key', 'EncryptionKeyAccessDeniedException'),
       deleteReturnsNullId: true,
     });
     const provider = new CodeCommitRepositoryProvider();
@@ -513,7 +520,7 @@ describe('CodeCommitRepositoryProvider — delete: region, transient reads, guar
   it('the guard survives a delete that found the repository already gone (an exception)', async () => {
     primeAccount({
       holderId: RECORDED_ID,
-      getFails: awsSdkError('denied', 'AccessDeniedException'),
+      getFails: awsSdkError('no key', 'EncryptionKeyAccessDeniedException'),
       deleteGone: true,
     });
     const provider = new CodeCommitRepositoryProvider();
