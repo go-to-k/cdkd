@@ -5,6 +5,7 @@ import {
   askForeignHolder,
   createdResourceStillThere,
   mintedRecordDiffers,
+  recordHidesItsId,
   recordHoldsId,
 } from '../orphan-identity.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
@@ -48,6 +49,15 @@ export async function applySuccessRule(
       const opId = op.physicalId;
       if (Object.values(stateResources).some((r) => recordHoldsId(r, op.resourceType, opId))) {
         tracked.add(op);
+        continue;
+      }
+      if (Object.values(stateResources).some((r) => recordHidesItsId(r, op.resourceType))) {
+        logger.warn(
+          safeMsg`${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}), which a failed deploy ` +
+            safeMsg`of stack ${stack} created, is not deleted: a record of this stack names one of that type by an ` +
+            'alias or address, so whether it is this one is unknown.'
+        );
+        op.physicalIdRecoveredFromError = false;
         continue;
       }
       const hasRecord = Object.prototype.hasOwnProperty.call(stateResources, op.logicalId);

@@ -1,10 +1,14 @@
-import type { DeployEngine } from '../deploy-engine.js';
+import { InterruptedError, type DeployEngine } from '../deploy-engine.js';
 import type { ResourceState, StackState } from '../../types/state.js';
 import {
   loadJournaledOrphans,
   deleteJournaledOrphans,
 } from '../rollback-executor/journaled-orphans.js';
-import { createdIdIsProof, recordHoldsId } from '../rollback-executor/orphan-identity.js';
+import {
+  createdIdIsProof,
+  recordHidesItsId,
+  recordHoldsId,
+} from '../rollback-executor/orphan-identity.js';
 import type { FailedOperation } from '../rollback-executor.js';
 import { isAmbiguousOutcomeError } from '../retryable-errors/transient.js';
 import { isAccessDeniedError } from '../../provisioning/name-lookup.js';
@@ -59,6 +63,8 @@ export async function createOverOwnLeftover<T>(
         safeMsg`Could not look for a leftover of ${logicalIdShown(input.logicalId)}: ${describeAwsFailure(clearError).summary}`
       );
     }
+    // The caller deletes a replacement's old resource on some refusals, never after a Ctrl-C.
+    if (engine.userInterrupted) throw new InterruptedError('user');
     if (!cleared || engine.interrupted) throw error;
     return createOnceReleased(engine, input, create);
   }
@@ -150,7 +156,9 @@ async function deleteOwnLeftover(engine: DeployEngine, input: LeftoverCreate): P
       op.deletionPolicy === 'Delete' ||
       op.deletionPolicy === 'RetainExceptOnCreate') &&
     createdIdIsProof(op) &&
-    !recorded.some((r) => recordHoldsId(r, resourceType, op.physicalId!));
+    !recorded.some(
+      (r) => recordHoldsId(r, resourceType, op.physicalId!) || recordHidesItsId(r, resourceType)
+    );
   const segments = all.segments
     .map(({ segment, ops }) => ({ segment, ops: ops.filter(mine) }))
     .filter(({ ops }) => ops.length > 0);

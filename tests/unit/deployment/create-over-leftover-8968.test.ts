@@ -13,7 +13,7 @@ import { createOverOwnLeftover, LeftoverRun } from '../../../src/deployment/depl
 import { guardedReplacementCreate } from '../../../src/deployment/deploy-engine/create.js';
 import { writeRollbackJournalSegment } from '../../../src/deployment/deploy-engine/rollback/journal-write.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
-import type { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { InterruptedError, type DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
@@ -186,6 +186,17 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
     });
     await expect(createOverOwnLeftover(engine, input, refusedOnce())).rejects.toThrow();
     expect(del).not.toHaveBeenCalled();
+  });
+
+  it('reports the Ctrl-C, not the refusal, when it comes while the journal is read', async () => {
+    const { engine, loadRollbackJournal } = engineWith({ failed: [] });
+    loadRollbackJournal.mockImplementation(async () => {
+      Object.assign(engine, { interrupted: true, userInterrupted: true });
+      return { segments: [] };
+    });
+    await expect(createOverOwnLeftover(engine, input, refusedOnce())).rejects.toThrow(
+      InterruptedError
+    );
   });
 
   it('keeps a leftover whose id is a name', async () => {

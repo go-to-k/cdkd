@@ -13,6 +13,7 @@ import {
   DECLARED_CREATE_TOKEN,
   createdIdIsProof,
   mintedRecordDiffers,
+  recordHidesItsId,
   recordHoldsId,
   createdResourceStillThere,
   orphanDeleteNeedsIdentity,
@@ -23,6 +24,7 @@ import {
   SDK_PHYSICAL_ID_CLASSES,
   sdkMintedIdsDiffer,
 } from '../../../src/deployment/physical-id-classes.js';
+import { classifyFailedOp } from '../../../src/deployment/rollback-executor/plan/failed-ops.js';
 import type { RollbackExecutorContext } from '../../../src/deployment/rollback-executor.js';
 import type { ForeignHolding } from '../../../src/deployment/rollback-executor/journaled-orphans.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
@@ -506,6 +508,12 @@ describe('a redeploy beside its leftover (go-to-k/cdkd#8968)', () => {
     }
   );
 
+  it('keeps a key, and counts it as left, when this stack records one by an alias', async () => {
+    const r = await settle('AWS::KMS::Key', KEY, 'alias/app');
+    expect(deleted(r)).toBe(0);
+    expect(r.out.unaddressed).toBe(1);
+  });
+
   it('keeps a key this stack records under its ARN', async () => {
     const r = await settle('AWS::KMS::Key', KEY, KEY_ARN);
     expect(deleted(r)).toBe(0);
@@ -535,14 +543,28 @@ it('tells apart two stream consumers that share a name and a second, on two stre
   const record = { resourceType: type, physicalId: arn('one') } as never;
   expect(recordHoldsId(record, type, arn('one'))).toBe(true);
   expect(recordHoldsId(record, type, arn('two'))).toBe(false);
+  expect(sdkMintedIdsDiffer(type, arn('one'), arn('two'))).toBe(true);
+  expect(sdkMintedIdsDiffer(type, arn('one'), arn('one'))).toBe(false);
 });
 
-it('may hold any key when it records one by an alias', () => {
+it('hides which key it holds when it records one by an alias', () => {
   const type = 'AWS::KMS::Key';
   const id = '1234abcd-12ab-34cd-56ef-1234567890ab';
-  const record = (physicalId: string) => ({ resourceType: type, physicalId }) as never;
-  expect(recordHoldsId(record('alias/app'), type, id)).toBe(true);
-  expect(recordHoldsId(record('9999abcd-12ab-34cd-56ef-1234567890ab'), type, id)).toBe(false);
+  const record = (physicalId: string) => ({ resourceType: type, physicalId, properties: {} }) as never;
+  expect(recordHidesItsId(record('alias/app'), type)).toBe(true);
+  expect(recordHidesItsId(record(id), type)).toBe(false);
+  expect(recordHidesItsId(record(`arn:aws:kms:us-east-1:123456789012:key/${id}`), type)).toBe(false);
+  const left = {
+    logicalId: 'New',
+    changeType: 'CREATE',
+    resourceType: type,
+    physicalId: id,
+    physicalIdRecoveredFromError: true,
+    deletionPolicy: 'Delete',
+    attemptedProperties: {},
+  } as never;
+  expect(classifyFailedOp(left, { Old: record('alias/app') })).toBe('skip-failed-mismatch');
+  expect(classifyFailedOp(left, {})).toBe('delete-failed-create');
 });
 
 it('cannot tell whether another stack holds the key it records by an alias', async () => {

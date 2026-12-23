@@ -399,7 +399,9 @@ export function sdkMintedIdsDiffer(resourceType: string, a: string, b: string): 
   }
   if (a.startsWith('arn:') !== b.startsWith('arn:')) return false;
   const tail = (id: string): string =>
-    id.slice(Math.max(id.lastIndexOf('/'), id.lastIndexOf('|')) + 1);
+    TAIL_NOT_UNIQUE.has(resourceType)
+      ? id
+      : id.slice(Math.max(id.lastIndexOf('/'), id.lastIndexOf('|')) + 1);
   const [x, y] = [tail(a), tail(b)];
   return x !== '' && y !== '' && !x.startsWith(y) && !y.startsWith(x);
 }

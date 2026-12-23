@@ -8,10 +8,10 @@ import {
   type FailedOpPlanItem,
 } from '../types.js';
 import { effectiveProvisionedBy, shownLogicalId } from '../messages.js';
-import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
   mintedRecordDiffers,
+  recordHidesItsId,
   recordHoldsId,
   RESOURCE_IDENTITY_TIMEOUT_MS,
   sameResourceId,
@@ -65,7 +65,7 @@ export function classifyFailedOp(
           current.physicalId === op.physicalId ||
           (current.resourceType === op.resourceType &&
             typeof current.physicalId === 'string' &&
-            samePhysicalId(op.resourceType, current.physicalId, op.physicalId))
+            sameResourceId(op.resourceType, current.physicalId, op.physicalId))
         ) {
           return 'skip-failed-noop';
         }
@@ -75,6 +75,9 @@ export function classifyFailedOp(
       }
       if (stateHoldsPhysicalId(stateResources, op.resourceType, op.physicalId)) {
         return 'skip-failed-noop';
+      }
+      if (Object.values(stateResources).some((r) => recordHidesItsId(r, op.resourceType))) {
+        return 'skip-failed-mismatch';
       }
       const orphanPolicy = effectiveDeletionPolicy(
         op.resourceType,
@@ -299,6 +302,7 @@ export function demoteSupersededOrphans(
         orphans.some(
           (o) =>
             o?.logicalId === op.logicalId ||
+            recordHidesItsId(o?.state, op.resourceType) ||
             (o?.state?.resourceType === op.resourceType &&
               holdsSameId(op.resourceType, o.state?.physicalId, op.physicalId))
         );

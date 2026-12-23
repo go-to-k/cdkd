@@ -438,6 +438,18 @@ describe('demoteSupersededOrphans (go-to-k/cdkd#1710)', () => {
   const proven = (): FailedOperation =>
     failedCreate({ physicalId: 's-1', physicalIdRecoveredFromError: true });
 
+  it('demotes a key while a kept record names one by an alias', () => {
+    const type = 'AWS::KMS::Key';
+    const op = failedCreate({
+      resourceType: type,
+      physicalId: '1234abcd-12ab-34cd-56ef-1234567890ab',
+      physicalIdRecoveredFromError: true,
+    });
+    const kept = { logicalId: 'Other', state: { resourceType: type, physicalId: 'alias/app' } };
+    demoteSupersededOrphans([{ failedOperations: [op] }], [kept]);
+    expect(op.physicalIdRecoveredFromError).toBe(false);
+  });
+
   it('demotes an orphan a later deploy completed under its ARN', () => {
     const type = 'AWS::KMS::Key';
     const id = '1234abcd-12ab-34cd-56ef-1234567890ab';

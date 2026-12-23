@@ -254,15 +254,9 @@ export function mintedRecordDiffers(op: CreatedIdOp, record: ResourceState): boo
   );
 }
 
-/**
- * `samePhysicalId`, where an ARN and its bare AWS-assigned id are also one resource, and an id that
- * hides the one it names (a KMS alias) may be any.
- */
+/** `samePhysicalId`, where an ARN and its bare AWS-assigned id are also one resource. */
 export function sameResourceId(resourceType: string, a: string, b: string): boolean {
-  return (
-    idHidesMintedId(resourceType, a) !== idHidesMintedId(resourceType, b) ||
-    samePhysicalId(resourceType, mintedIdPart(resourceType, a), mintedIdPart(resourceType, b))
-  );
+  return samePhysicalId(resourceType, mintedIdPart(resourceType, a), mintedIdPart(resourceType, b));
 }
 
 export function recordHoldsId(
@@ -274,5 +268,17 @@ export function recordHoldsId(
     record?.resourceType === resourceType &&
     typeof record.physicalId === 'string' &&
     sameResourceId(resourceType, record.physicalId, physicalId)
+  );
+}
+
+/** A record naming its resource by a KMS alias or the like: which resource it holds is unknown. */
+export function recordHidesItsId(
+  record: Partial<ResourceState> | undefined,
+  resourceType: string
+): boolean {
+  return (
+    record?.resourceType === resourceType &&
+    typeof record.physicalId === 'string' &&
+    idHidesMintedId(resourceType, record.physicalId)
   );
 }
