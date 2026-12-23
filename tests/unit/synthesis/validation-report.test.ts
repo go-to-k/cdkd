@@ -8,7 +8,8 @@ import {
   validationReportStamp,
 } from '../../../src/synthesis/validation-report.js';
 
-const stack = (displayName: string): StackInfo => ({ displayName }) as StackInfo;
+const stack = (displayName: string, stagePath?: string): StackInfo =>
+  ({ displayName, stagePath }) as StackInfo;
 
 describe('readPluginFindings', () => {
   let dir: string;
@@ -81,7 +82,7 @@ describe('readPluginFindings', () => {
     ['a construct beside the stacks of another Stage', 'T/Helper', 'warning'],
   ])('judges an error on %s', (_what, path, level) => {
     write(plugin('failure', [violation('error', path)]));
-    const found = readPluginFindings(dir, [stack('S/A')], [stack('S/A'), stack('T/B')]);
+    const found = readPluginFindings(dir, [stack('S/A', 'S')], [stack('S/A', 'S'), stack('T/B', 'T')]);
     expect(found.map((finding) => finding.level)).toEqual([level]);
   });
 
@@ -125,12 +126,42 @@ describe('readPluginFindings', () => {
 
   it('counts an unselected stack holding a selected nested Stage as another stack', () => {
     write(plugin('failure', [violation('error', 'Pipeline'), violation('error', 'Pipeline/Prod/Helper')]));
-    const all = [stack('Pipeline'), stack('Pipeline/Prod/Api')];
+    const all = [stack('Pipeline'), stack('Pipeline/Prod/Api', 'Pipeline/Prod')];
     const found = readPluginFindings(dir, [all[1]!], all);
     expect(found.map(({ level, constructs }) => [level, ...constructs])).toEqual([
       ['error', 'Pipeline/Prod/Helper'],
       ['warning'],
     ]);
+  });
+
+  it.each([
+    ['Pipeline', 'error'],
+    ['Pipeline/Group/Prod/Api', 'warning'],
+  ])('leaves a construct grouping a Stage to the stack around it, selecting %s', (id, level) => {
+    write(plugin('failure', [violation('error', 'Pipeline/Group/Helper')]));
+    const all = [stack('Pipeline'), stack('Pipeline/Group/Prod/Api', 'Pipeline/Group/Prod')];
+    const selected = all.filter(({ displayName }) => displayName === id);
+    expect(readPluginFindings(dir, selected, all).map((found) => found.level)).toEqual([level]);
+  });
+
+  it.each([
+    [['Pipeline/Prod/Api'], ['Pipeline/Prod/Helper']],
+    [['Pipeline', 'Pipeline/Prod/Api'], undefined],
+  ])('gives a Stage annotation that no manifest of %j holds', (ids, constructs) => {
+    write({
+      pluginReports: [
+        {
+          pluginName: 'Construct Annotations',
+          conclusion: 'failure',
+          violations: [violation('error', 'Pipeline/Prod/Helper')],
+        },
+      ],
+    });
+    const all = [stack('Pipeline'), stack('Pipeline/Prod/Api', 'Pipeline/Prod')];
+    const selected = all.filter(({ displayName }) => ids.includes(displayName));
+    expect(readPluginFindings(dir, selected, all).map((found) => found.constructs)).toEqual(
+      constructs ? [constructs] : []
+    );
   });
 
   it('warns about an annotated error of an unselected stack, which stops the synthesis', () => {

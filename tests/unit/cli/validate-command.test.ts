@@ -40,10 +40,11 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 vi.mock('../../../src/utils/role-arn.js', () => ({ applyRoleArnIfSet: async () => undefined }));
 
-const states = vi.hoisted(() => ({ getState: vi.fn() }));
+const states = vi.hoisted(() => ({ getState: vi.fn(), stateExistsOwnedBy: vi.fn() }));
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: class {
     getState = states.getState;
+    stateExistsOwnedBy = states.stateExistsOwnedBy;
     listStacks = async () => [];
     destroyClient(): void {}
   },
@@ -87,7 +88,9 @@ describe('cdkd validate', () => {
     assemblyDir = mkdtempSync(join(tmpdir(), 'cdkd-validate-'));
     resolveBucket.mockResolvedValue('test-bucket');
     states.getState.mockResolvedValue(null);
+    states.stateExistsOwnedBy.mockResolvedValue(false);
   });
+  afterEach(() => vi.unstubAllEnvs());
   afterEach(() => rmSync(assemblyDir, { recursive: true, force: true }));
 
   const app = (...stacks: object[]): void => {
@@ -320,7 +323,43 @@ describe('cdkd validate', () => {
     );
     const { code, said } = await run('S1/A');
     expect(code).toBe(1);
+    expect(said.match(/share the physical stack name/g)).toHaveLength(1);
+  });
+
+  it('reports a name that a stack the selected one depends on shares', async () => {
+    app(
+      stack('Main', { Q: QUEUE }, { dependencyNames: ['A'] }),
+      stack('A', { Q: QUEUE }, { displayName: 'S1/A' }),
+      stack('A', { Q: QUEUE }, { displayName: 'S2/A' })
+    );
+    expect((await run('Main')).said).toContain('share the physical stack name');
+  });
+
+  it('resolves the region of a shared name when every selected stack has a macro', async () => {
+    const template = { Transform: 'X', Resources: { Q: QUEUE } };
+    app(
+      stack('A', {}, { displayName: 'S1/A', region: undefined, template }),
+      stack('A', {}, { displayName: 'S2/A', region: 'us-west-2', template })
+    );
+    const { code, said } = await run('--region', 'us-west-2');
+    expect(code).toBe(1);
     expect(said).toContain('share the physical stack name');
+    expect(states.getState).not.toHaveBeenCalled();
+  });
+
+  it('checks the other stacks when the region of a shared name cannot be resolved', async () => {
+    vi.stubEnv('AWS_REGION', undefined);
+    vi.stubEnv('AWS_DEFAULT_REGION', 'us-west-2');
+    states.stateExistsOwnedBy.mockRejectedValue(new Error('unreadable record'));
+    app(
+      stack('A', { Q: QUEUE }, { displayName: 'S1/A', region: undefined }),
+      stack('A', { Q: QUEUE }, { displayName: 'S2/A', region: 'us-west-2' }),
+      stack('B', { Q: BAD_SHAPE })
+    );
+    const { code, said } = await run();
+    expect(code).toBe(1);
+    expect(said).toContain('could not be checked: unreadable record');
+    expect(said).toMatch(/✗ B: .*Tags/);
   });
 
   it('reports a shared name once the region of an env-agnostic stack is known', async () => {

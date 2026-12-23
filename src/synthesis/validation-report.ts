@@ -73,41 +73,44 @@ export function readPluginFindings(
   if (!isRecord(report) || !Array.isArray(report['pluginReports'])) {
     throw new SynthesisError(`${VALIDATION_REPORT_FILE} has no "pluginReports" list.`);
   }
-  const selected = stacks.map((stack) => stack.displayName);
-  const all = allStacks.map((stack) => stack.displayName);
-  return report['pluginReports'].flatMap((entry) => findingsOf(entry, selected, all));
+  const selection: Selection = {
+    selected: stacks.map((stack) => stack.displayName),
+    stacks: allStacks.map((stack) => stack.displayName),
+    stages: allStacks.flatMap(({ stagePath }) => stagePath ?? []),
+  };
+  return report['pluginReports'].flatMap((entry) => findingsOf(entry, selection));
 }
 
 const isUnder = (path: string, id: string): boolean => path === id || path.startsWith(`${id}/`);
 
-/** A finding on no stack belongs to its Stage, and counts when a stack of that Stage is selected. */
-function concernsSelection(
-  path: string,
-  selected: readonly string[],
-  all: readonly string[]
-): boolean {
-  const stages = all.flatMap((id) => {
-    const parts = id.split('/');
-    return parts.slice(1).map((_, i) => parts.slice(0, i + 1).join('/'));
-  });
-  const owner = [...all, ...stages]
-    .filter((id) => isUnder(path, id))
-    .sort((a, b) => b.length - a.length)[0];
-  if (owner === undefined || selected.includes(owner)) return true;
-  return !all.includes(owner) && selected.some((id) => isUnder(id, owner));
+const deepestAbove = (path: string, ids: readonly string[]): string | undefined =>
+  ids.filter((id) => isUnder(path, id)).sort((a, b) => b.length - a.length)[0];
+
+interface Selection {
+  selected: readonly string[];
+  stacks: readonly string[];
+  stages: readonly string[];
 }
 
-function findingsOf(
-  entry: unknown,
-  selected: readonly string[],
-  all: readonly string[]
-): PluginFinding[] {
+/** A finding on no stack belongs to its Stage, and counts when a stack of that Stage is selected. */
+function concernsSelection(path: string, { selected, stacks, stages }: Selection): boolean {
+  const owner = deepestAbove(path, [...stacks, ...stages]);
+  if (owner === undefined || selected.includes(owner)) return true;
+  return !stacks.includes(owner) && selected.some((id) => isUnder(id, owner));
+}
+
+function findingsOf(entry: unknown, selection: Selection): PluginFinding[] {
   if (!isRecord(entry)) {
     throw new SynthesisError(`${VALIDATION_REPORT_FILE} holds a plugin report that is no object.`);
   }
   const plugin = text(entry['pluginName']) ?? 'unnamed plugin';
   const annotations = plugin === ANNOTATION_PLUGIN_NAME;
-  const concerns = (path: string): boolean => concernsSelection(path, selected, all);
+  const concerns = (path: string): boolean => concernsSelection(path, selection);
+  // The manifest of the innermost stack around a construct holds its annotations.
+  const inSelectedManifest = (path: string): boolean => {
+    const stack = deepestAbove(path, selection.stacks);
+    return stack !== undefined && selection.selected.includes(stack);
+  };
   const failed = entry['conclusion'] === 'failure';
   const violations = Array.isArray(entry['violations']) ? entry['violations'].filter(isRecord) : [];
   if (failed && violations.length === 0) {
@@ -124,17 +127,11 @@ function findingsOf(
           isRecord(c) ? text(c['constructPath']) : undefined
         )
       : [];
-    // The manifest already gave the annotations of every stack.
     const own = annotations
-      ? paths.filter((path) => path === undefined || !all.some((id) => isUnder(path, id)))
+      ? paths.filter((path) => path === undefined || !inSelectedManifest(path))
       : paths;
     const level = levelOf(violation['severity'], failed);
-    if (annotations && own.length === 0) {
-      if (level === 'error' && !paths.some((path) => path !== undefined && concerns(path))) {
-        errorsElsewhere++;
-      }
-      continue;
-    }
+    if (annotations && own.length === 0) continue;
     const kept = own.filter((path) => path === undefined || concerns(path));
     if (paths.length > 0 && kept.length === 0) {
       if (level === 'error') errorsElsewhere++;

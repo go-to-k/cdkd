@@ -34,6 +34,14 @@ describe('reorderArgs', () => {
       ['import', 'A', '--migrate-from-cloudformation', 'validate'],
     ],
     [
+      ['--migrate-from-cloudformation', 'validate', 'deploy'],
+      ['validate', 'deploy', '--migrate-from-cloudformation'],
+    ],
+    [
+      ['--migrate-from-cloudformation', 'import', 'import'],
+      ['import', 'import', '--migrate-from-cloudformation'],
+    ],
+    [
       ['--migrate-from-cloudformation', 'import', 'validate'],
       ['import', 'validate', '--migrate-from-cloudformation'],
     ],

@@ -10,7 +10,7 @@ import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
-import { withWarningSink } from '../../../src/utils/log-warning-sink.js';
+import { withWarningSink, type CollectedWarning } from '../../../src/utils/log-warning-sink.js';
 
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('../deployment/_inert-cloudformation-client.js')).withInertCloudFormationClient(
@@ -29,7 +29,8 @@ const LIFTED = '--force-stateful-recreation';
 
 async function diff(
   options: ComputeStackDiffOptions,
-  resources: object = { SecretTable: { Type: TABLE, Properties: table('b') } }
+  resources: object = { SecretTable: { Type: TABLE, Properties: table('b') } },
+  recorded: object = {}
 ) {
   const registry = new ProviderRegistry();
   registerAllProviders(registry, providerClasses);
@@ -46,18 +47,22 @@ async function diff(
         dependencies: [],
         provisionedBy: 'sdk',
       },
+      ...recorded,
     },
     outputs: {},
     lastModified: 0,
   } as unknown as StackState;
   const template = {
-    Parameters: { Flag: { Type: 'String' } },
+    Parameters: {
+      Flag: { Type: 'String' },
+      Pin: { Type: 'String', NoEcho: true, Default: 'pin-1234' },
+    },
     Conditions: { Gate: { 'Fn::Equals': [{ Ref: 'Flag' }, 'on'] } },
     Resources: resources,
   } as unknown as CloudFormationTemplate;
-  const warnings: string[] = [];
+  const collected: CollectedWarning[] = [];
   const { blocking } = await withWarningSink(
-    ({ message }) => warnings.push(message),
+    (warning) => collected.push(warning),
     () =>
       computeStackDiff(
         state,
@@ -73,7 +78,8 @@ async function diff(
         }
       )
   );
-  return { blocking: blocking.join('\n'), warnings: warnings.join('\n') };
+  const warnings = collected.map(({ message }) => message).join('\n');
+  return { blocking: blocking.join('\n'), warnings, collected };
 }
 const without = (extra: object = {}) =>
   ({ preflight: { withoutFlags: true, ...extra } }) as unknown as ComputeStackDiffOptions;
@@ -103,18 +109,30 @@ describe('a refusal only a flag lifts, judged without flags', () => {
     expect(warnings).toContain(LIFTED);
   });
 
-  it('masks a scope-bound value that holds a control character', async () => {
+  it('masks a scope-bound value that the display would break up', async () => {
+    const id = 'Tab\u0007cd';
     const run = () =>
-      diff(without(), {
-        SecretTable: { Type: TABLE, Properties: { ...table('b'), TableName: 'ab\ncd' } },
-        Reader: {
-          Type: 'Custom::Probe',
-          Properties: { ServiceToken: 't', Password: '{{resolve:secretsmanager:s}}' },
+      diff(
+        without(),
+        {
+          SecretTable: { Type: TABLE, Properties: table('a') },
+          [id]: { Type: TABLE, Properties: { ...table('b'), TableName: 'two' } },
+          Reader: { Type: 'Custom::Probe', Properties: { ServiceToken: 't', P: { Ref: 'Pin' } } },
         },
-      });
-    const { blocking } = await withPrintingSecrets(new Map([['ab\ncd', '***']]), run);
+        {
+          [id]: {
+            physicalId: 'two',
+            resourceType: TABLE,
+            properties: { ...table('a'), TableName: 'two' },
+            attributes: {},
+            dependencies: [],
+            provisionedBy: 'sdk',
+          },
+        }
+      );
+    const { blocking } = await withPrintingSecrets(new Map([[id, '***']]), run);
     expect(blocking).toContain(LIFTED);
-    expect(blocking).not.toMatch(/ab\s?cd/);
+    expect(blocking).not.toMatch(/Tab.?cd/);
   });
 
   it.each([
@@ -127,4 +145,39 @@ describe('a refusal only a flag lifts, judged without flags', () => {
     expect(text).toContain('***');
     expect(text).not.toContain('SecretTable');
   });
+});
+
+it('logs a member that an update sends again as a note, not as a possible refusal', async () => {
+  const VPN = 'AWS::EC2::ClientVpnEndpoint';
+  const endpoint = (Description: string) => ({
+    ClientCidrBlock: '10.0.0.0/22',
+    ServerCertificateArn: 'arn',
+    AuthenticationOptions: [{ Type: 'certificate-authentication' }],
+    ConnectionLogOptions: { Enabled: false },
+    DevicePostureOptions: { Enabled: true, TrustProviders: ['tp'] },
+    Description,
+  });
+  const routes = new ProviderRegistry();
+  registerAllProviders(routes, providerClasses);
+  const { blocking, collected } = await diff(
+    { createRouteOf: (input) => routes.getProviderFor(input) } as ComputeStackDiffOptions,
+    {
+      SecretTable: { Type: TABLE, Properties: table('a') },
+      Vpn: { Type: VPN, Properties: endpoint('b') },
+    },
+    {
+      Vpn: {
+        physicalId: 'cvpn-endpoint-1',
+        resourceType: VPN,
+        properties: endpoint('a'),
+        attributes: {},
+        dependencies: [],
+        provisionedBy: 'cc-api',
+      },
+    }
+  );
+  expect(blocking).toBe('');
+  const resent = collected.filter(({ message }) => message.includes('DevicePostureOptions'));
+  expect(resent).toHaveLength(1);
+  expect(resent[0]).not.toHaveProperty('refusalOf');
 });

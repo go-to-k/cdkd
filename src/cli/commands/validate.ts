@@ -207,27 +207,37 @@ function nameCollisionFindings(
   allStacks: readonly StackInfo[]
 ): {
   findings: Finding[];
-  resolved: (regionOf: (stack: StackInfo) => Promise<string>) => Promise<Finding[]>;
+  /** Unset when the declared regions already decide it. */
+  resolved?: (regionOf: (stack: StackInfo) => Promise<string>) => Promise<Finding[]>;
 } {
   const deployed = new Set(withDependencyStacks(stacks, allStacks));
   const names = new Set([...deployed].map(({ stackName }) => stackName));
   const candidates = allStacks.filter(
     (stack) => deployed.has(stack) || (names.has(stack.stackName) && stack.region !== undefined)
   );
-  const check = (regionOf: (stack: StackInfo) => string | undefined): Finding[] =>
-    refusalFindings(() => refuseStackNameRegionCollisions(candidates, regionOf, deployed));
-  const findings = check((stack) => stack.region);
+  const check = (
+    among: StackInfo[],
+    regionOf: (stack: StackInfo) => string | undefined
+  ): Finding[] => refusalFindings(() => refuseStackNameRegionCollisions(among, regionOf, deployed));
+  const findings = check(candidates, (stack) => stack.region);
+  const shared = candidates.filter((stack) =>
+    candidates.some((other) => other !== stack && other.stackName === stack.stackName)
+  );
+  if (findings.length > 0 || shared.every(({ region }) => region !== undefined)) {
+    return { findings };
+  }
   return {
     findings,
     resolved: async (regionOf) => {
-      const shared = candidates.filter(
-        ({ stackName }, i) => candidates.findIndex((s) => s.stackName === stackName) !== i
-      );
-      if (findings.length > 0 || shared.length === 0) return [];
-      const regions = new Map(
-        await Promise.all(candidates.map(async (s) => [s, await regionOf(s)] as const))
-      );
-      return check((stack) => regions.get(stack));
+      try {
+        const regions = new Map(
+          await Promise.all(shared.map(async (s) => [s, await regionOf(s)] as const))
+        );
+        return check(shared, (stack) => regions.get(stack));
+      } catch (error) {
+        const message = `Whether stacks share a name in one region could not be checked: ${errorText(error)}`;
+        return [{ level: 'error', message }];
+      }
     },
   };
 }
@@ -270,7 +280,7 @@ async function deployCheckFindings(
     findings.push(...nested);
     if (nested.length === 0) checkable.add(stack);
   }
-  if (checkable.size === 0) return findings;
+  if (checkable.size === 0 && !collisions.resolved) return findings;
   await withWarningSink(collect, () =>
     checkStacks(
       stacks,
@@ -324,7 +334,7 @@ async function checkStacks(
       announce: false,
       withoutFlags: true,
     });
-    findings.push(...(await collisions(reader.regionOf)));
+    if (collisions) findings.push(...(await collisions(reader.regionOf)));
     for (const stack of reader.ordered) {
       const subject = reader.shownName(stack);
       if (!checksStack(subject, stack)) continue;
