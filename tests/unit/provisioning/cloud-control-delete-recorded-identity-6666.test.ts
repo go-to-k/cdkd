@@ -58,6 +58,7 @@ import {
   RecordedIdentityError,
 } from '../../../src/provisioning/recorded-identity.js';
 import { DELETE_IDENTITY_ATTRIBUTES } from '../../../src/deployment/recorded-identity-attributes.js';
+import { SDK_PHYSICAL_ID_CLASSES } from '../../../src/deployment/physical-id-classes.js';
 
 const REGION = 'us-east-1';
 const ROLE = 'AWS::IAM::Role';
@@ -566,7 +567,10 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
   });
 
   it('the identity table names only ids the Cloud Control schemas return', () => {
-    expect([...CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES]).toEqual([
+    // recorded-identity-cc-types-8926.test.ts checks the types without a provider.
+    const sdkTypes = new Set(SDK_PHYSICAL_ID_CLASSES.map(([type]) => type));
+    const rows = [...CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES].filter(([type]) => sdkTypes.has(type));
+    expect(rows).toEqual([
       ['AWS::IAM::Role', 'RoleId'],
       ['AWS::IAM::ManagedPolicy', 'PolicyId'],
       ['AWS::DynamoDB::GlobalTable', 'TableId'],
@@ -591,7 +595,7 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
           )
         ) as { readOnlyProperties: string[] }
       ).readOnlyProperties;
-    for (const [type, attribute] of CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES) {
+    for (const [type, attribute] of rows) {
       expect(readOnly(type)).toContain(attribute);
     }
     // Left out because Cloud Control's model does not return them.

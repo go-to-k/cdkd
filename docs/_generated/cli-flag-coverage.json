@@ -4632,6 +4632,7 @@
     "--include-planned-deletion",
     "--includes",
     "--indent",
+    "--index-arn",
     "--index-name",
     "--infrastructure-configuration-arn",
     "--input",

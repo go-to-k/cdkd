@@ -40,6 +40,25 @@ export const DELETE_IDENTITY_ATTRIBUTES: Readonly<Record<string, string>> = {
   'AWS::Lambda::MicrovmImage': 'CreatedAt',
   'AWS::Lambda::WebFunctionEndpoint': 'CreatedAt',
   'AWS::Scheduler::Schedule': 'cdkd:CreationDate',
+  // Only Cloud Control handles these: a create records them from the read a delete compares with.
+  'AWS::Athena::WorkGroup': 'CreationTime',
+  'AWS::CloudFront::KeyValueStore': 'Id',
+  'AWS::CustomerProfiles::Domain': 'CreatedAt',
+  'AWS::CustomerProfiles::ObjectType': 'CreatedAt',
+  'AWS::IoTTwinMaker::Entity': 'CreationDateTime',
+  'AWS::IoTTwinMaker::Workspace': 'CreationDateTime',
+  'AWS::KinesisAnalyticsV2::Snapshot': 'SnapshotCreationTimestamp',
+  'AWS::Lightsail::DiskSnapshot': 'CreatedAt',
+  'AWS::Location::GeofenceCollection': 'CreateTime',
+  'AWS::Location::Tracker': 'CreateTime',
+  'AWS::RDS::ClusterSnapshot': 'SnapshotCreateTime',
+  'AWS::RDS::DBSnapshot': 'SnapshotCreateTime',
+  'AWS::RUM::AppMonitor': 'Id',
+  'AWS::Redshift::Snapshot': 'SnapshotCreateTime',
+  'AWS::S3Vectors::Index': 'CreationTime',
+  'AWS::SageMaker::FeatureGroup': 'CreationTime',
+  'AWS::SageMaker::ModelPackage': 'CreationTime',
+  'AWS::SageMaker::ModelPackageGroup': 'CreationTime',
 };
 
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/;
