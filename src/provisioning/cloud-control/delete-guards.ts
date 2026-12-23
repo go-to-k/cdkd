@@ -148,7 +148,7 @@ export const CC_DELETE_HAND_OFFS = {
   // keeps MutationType REPLACE on Cloud Control.
   'shared-data-lake-settings': {
     types: new Set([DATA_LAKE_SETTINGS_TYPE]),
-    when: (c: DeleteContext | undefined) => c?.deletionPolicy !== 'Retain',
+    when: () => true,
   },
   'final-snapshot': {
     types: new Set(SNAPSHOT_SDK_DELETE_FAMILIES.keys()),

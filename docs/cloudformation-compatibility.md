@@ -127,7 +127,9 @@ A **destroy differs**, to keep an administrator the stack did not add:
   afterwards, so its own entries are added again if another writer dropped them.
 - **An administrator moved between two resources of one stack** goes when both are
   destroyed together. If the first one is removed from the template earlier, the
-  second takes the entry over, and its destroy removes it.
+  second takes the entry over, and its destroy removes it. The entry stays, with a
+  warning, when the destroy stops between the two, or when the resource is an old
+  copy that a replacement left behind.
 - **A setting newer than this cdkd** can be reset by a write, because the API
   replaces the whole object and the AWS SDK drops what it does not know. cdkd
   names it in a warning before it writes.
@@ -142,8 +144,10 @@ A **destroy differs**, to keep an administrator the stack did not add:
 - **A resource imported by an older cdkd** is recorded on Cloud Control, whose
   delete empties the whole object and whose update drops other stacks' entries. cdkd
   sends both through the provider described here, and the next deploy that changes
-  the resource moves the record (not with `--pin-cc-api`). Until then `cdkd drift` also lists what other
-  stacks added.
+  the resource moves the record (not with `--pin-cc-api`). Until then `cdkd drift`
+  also lists what other stacks added.
+- **An entry built from a secret** is masked in the state, so `cdkd drift` cannot
+  see that somebody removed it outside cdkd.
 - **An imported resource**, or a deploy that was interrupted before it saved its
   state: cdkd does not know who added the entries, so a destroy keeps them, with
   a warning. Remove them in the Lake Formation console.

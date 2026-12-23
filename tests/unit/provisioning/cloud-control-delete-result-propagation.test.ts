@@ -204,6 +204,21 @@ describe('CloudControlProvider failed-create remnant cleanup reports a skipped s
     expect(mockCloudControlSend).not.toHaveBeenCalled();
   });
 
+  it('leaves the remnant of a failed data lake settings create, whose delete empties the Region (#8998)', async () => {
+    const error = await runFailedCreate('AWS::LakeFormation::DataLakeSettings', {
+      MutationType: 'REPLACE',
+      Admins: [],
+    });
+    expect(error).toBeInstanceOf(Error);
+    const sent = mockCloudControlSend.mock.calls.map(([cmd]) => cmd.constructor.name);
+    expect(sent).toContain('CreateResourceCommand');
+    expect(sent).not.toContain('DeleteResourceCommand');
+    const skipped = warnings().filter((m) => m.includes('Skipped deleting the remnant'));
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0]).toContain('does not know what this resource wrote');
+    expect(debugLines().some((m) => m.includes('Removed failed-create remnant'))).toBe(false);
+  });
+
   it('warns that the remnant is still there instead of claiming it was removed', async () => {
     const deleteSpy = vi
       .spyOn(provider, 'delete')

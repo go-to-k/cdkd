@@ -87,8 +87,11 @@ describe('Cloud Control delete hand-offs and their deadline floor (#8549)', () =
   });
 
   it('no branch opens without its condition', () => {
-    for (const [, type] of ROWS) {
-      expect(ccDeleteMayHandOff(type, { deletionPolicy: 'Retain' }), type).toBe(false);
+    for (const [branch, type] of ROWS) {
+      // Deleting the shared settings through Cloud Control empties them, whatever the policy.
+      expect(ccDeleteMayHandOff(type, { deletionPolicy: 'Retain' }), type).toBe(
+        branch === 'shared-data-lake-settings'
+      );
     }
   });
 

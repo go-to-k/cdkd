@@ -12,6 +12,9 @@ import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-fun
 import { validateRecreateTargets } from '../../../src/deployment/recreate-targets.js';
 import { replacesDeleteFirst } from '../../../src/deployment/delete-first-replacement-types.js';
 import { AttributeFetcher } from '../../../src/analyzer/orphan-rewriter/attribute-fetcher.js';
+import { replayCreateBags } from '../../../src/provisioning/cloud-control/shared-data-lake-settings.js';
+import { replayRollback } from '../../../src/deployment/rollback-executor.js';
+import { replayReplacedDeleted } from '../../../src/deployment/rollback-executor/replay-failed-replaced-deleted.js';
 import type { StackState } from '../../../src/types/state.js';
 
 const TYPE = 'AWS::LakeFormation::DataLakeSettings';
@@ -123,6 +126,13 @@ describe('AWS::LakeFormation::DataLakeSettings routing (#8998)', () => {
     expect(own).toHaveBeenCalledTimes(1);
     await remove(REPLACE).catch(() => undefined);
     expect(own).toHaveBeenCalledTimes(1);
+    await cloudControl.delete('R', '1|main', TYPE, { Admins: [] }, { deletionPolicy: 'Retain' });
+    expect(own).toHaveBeenCalledTimes(2);
+    // Without a property bag the mode is unknown, so neither provider may run.
+    expect(await cloudControl.delete('R', '1|main', TYPE, undefined, {})).toMatchObject({
+      outcome: 'skipped',
+    });
+    expect(own).toHaveBeenCalledTimes(2);
     own.mockRestore();
   });
 
@@ -158,6 +168,65 @@ describe('AWS::LakeFormation::DataLakeSettings routing (#8998)', () => {
     expect(isFreshRoleRefusalError(text)).toBe(true);
     expect(isIamPropagationError(text)).toBe(false);
     expect(isRetryableTransientError(new Error('x'), 'Invalid principal, arn is malformed')).toBe(false);
+  });
+
+  it.each([
+    ['APPEND', { Admins: [] }, 'sdk'],
+    ['REPLACE', REPLACE, 'cc-api'],
+  ])('a replayed create of a Cloud Control record goes where %s can be created', async (_mode, properties, route) => {
+    const create = vi.fn().mockResolvedValue({ physicalId: '1|main' });
+    const routes: unknown[] = [];
+    const providerRegistry = {
+      getProviderFor: (input: Parameters<typeof registry.getProviderFor>[0]) => {
+        const { provisionedBy } = registry.getProviderFor(input);
+        routes.push(provisionedBy);
+        return { provider: { create, delete: vi.fn() }, provisionedBy };
+      },
+    };
+    const logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn(), child: () => logger };
+    const old = {
+      physicalId: '1|main',
+      resourceType: TYPE,
+      properties,
+      attributes: {},
+      dependencies: [],
+      provisionedBy: 'cc-api',
+    };
+    const op = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: TYPE,
+      physicalId: '1|main',
+      oldDeletedBeforeCreate: true,
+      previousState: old,
+    };
+    const ctx = { logger, recordEvent: vi.fn(), providerRegistry, region: 'us-east-1' };
+    const failed = { R: { ...old } };
+    await replayReplacedDeleted('recreate-failed-replaced-deleted', {
+      op,
+      stateResources: failed,
+      stackName: 'S',
+      ctx,
+      result: { failures: 0, warnings: 0, skipped: 0 },
+      mask: (text: string) => text,
+      secrets: new Map(),
+      resolver: {},
+      options: {},
+    } as never).catch(() => undefined);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(routes[0]).toBe(route);
+    expect(failed.R.provisionedBy).toBe(route);
+
+    routes.length = 0;
+    const state = { R: { ...old, physicalId: '1|new', provisionedBy: 'sdk' } };
+    const reversed = { ...op, physicalId: '1|new', provisionedBy: 'sdk', oldResourceRetained: false };
+    await replayRollback([reversed] as never, state as never, 'S', ctx as never);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(state.R.provisionedBy).toBe(route);
+  });
+
+  it('a replayed create of another type keeps the recorded route', () => {
+    expect(replayCreateBags('AWS::SNS::Topic', { DisplayName: 'x' })).toEqual({});
   });
 
   it('state orphan --force does not splice the ownership record into another resource', async () => {
