@@ -98,16 +98,18 @@ export function mayRepeatFromJournal(
   if (later.every((bag) => [...secretsIn(bag)].every((s) => then.has(s)))) return [];
   const hidden = keysNotInTheOpen(before, now);
   if (before.properties === undefined) return hidden;
-  const today = scalarsOf(now.properties);
-  const gone = [...scalarsOf(before.properties)].filter((text) => !today.has(text));
+  const today = [...scalarsOf(now.properties)];
+  const holds = (text: string, part: string): boolean =>
+    text === part || (part.length >= MIN_NEEDLE_LENGTH && text.includes(part));
+  const gone = [...scalarsOf(before.properties)].filter(
+    (g) => !today.some((text) => holds(text, g))
+  );
   const observed = before.observedProperties ?? {};
   return hidden.filter(
     (key) =>
       secretBearingKey(before, observed, key) ||
       secretBearingKey(now, observed, key) ||
-      [...scalarsOf(observed[key])].some((text) =>
-        gone.some((g) => text === g || (g.length >= MIN_NEEDLE_LENGTH && text.includes(g)))
-      )
+      [...scalarsOf(observed[key])].some((text) => gone.some((g) => holds(text, g)))
   );
 }
 

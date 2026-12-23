@@ -437,6 +437,15 @@ describe('a secret an earlier version holds', () => {
     expect(record.observedProperties?.['KeyPolicy']).toEqual(['A', 'B']);
   });
 
+  it('does not hide a text that is still in the open inside another one', async () => {
+    const accepted = held({ resourceType: type, properties: { Description: 'production' }, observedProperties: { KeyPolicy: document('role/production-app') } });
+    const is = { Description: '*** production ***' };
+    const { record } = await nextDeploy({
+      live: { ...is, KeyPolicy: document('*') }, now: missed({ resourceType: type, properties: is }), versions: [], segments: [operation('UPDATE', accepted, is)],
+    });
+    expect(record.observedProperties?.['KeyPolicy']).toEqual(document('role/production-app'));
+  });
+
   it('is no reason to report text AWS still answers', async () => {
     const others = { S: base({ physicalId: 's', properties: { P: '***' }, observedProperties: {} }) };
     const accepted = { Description: 'two', KeyPolicy: document(SECRET) };
