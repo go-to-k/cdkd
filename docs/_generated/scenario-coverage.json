@@ -4362,6 +4362,11 @@
       ]
     },
     {
+      "name": "validate-command",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "verified-access-endpoint-policy",
       "annotated": false,
       "scenarios": []
@@ -5736,6 +5741,7 @@
     "termination-protection",
     "unrecognized-key-autoroute",
     "update-deleted-outside",
+    "validate-command",
     "verified-access-endpoint-policy",
     "vpclattice-default-name",
     "vpclattice-rule-update",

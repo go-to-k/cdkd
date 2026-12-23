@@ -634,7 +634,8 @@ describe('ASG delete of a group with running instances (#6466)', () => {
           supersededAt: 1,
           state: { physicalId: ASG, resourceType: RESOURCE_TYPE, properties: {}, attributes: {}, dependencies: [] },
         },
-        { provider: new ASGProvider(), region: 'us-east-1', maskSecrets: (t) => t, secretCorpora: [], stop: () => false }
+        { provider: new ASGProvider(), region: 'us-east-1', maskSecrets: (t) => t, secretCorpora: [],
+      withDeadline: <T>(_c: unknown, send: () => Promise<T>): Promise<T> => send(), stop: () => false }
       );
       expect(outcome.kind).toBe('failed');
       expect(supersededInUseRetry.attempts).toBeGreaterThan(1);

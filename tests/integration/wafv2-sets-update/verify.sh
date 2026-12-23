@@ -54,7 +54,7 @@ deploy_phase() { # CDKD_TEST_UPDATE
   CDKD_TEST_UPDATE="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 }
-record_field() { # IpSet|RegexSet|RuleGroup, jq field
+record_field() { # IpSet|RegexSet|RuleGroup|Acl, jq field
   local vals
   vals=$(state_json | jq -c --arg p "${STACK}/$1" --arg f "$2" \
     '[.resources | to_entries[] | select(.value.constructPath == $p) | if $f == "key" then .key else .value[$f] end]') || return 1
@@ -164,6 +164,32 @@ expect_live IpSet "${IP_SET}" "192.0.2.0/24,198.51.100.0/24" "IP set after the d
 [ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after the description removal: $(drifted_ids)" >&2; exit 1; }
 echo "    OK: the removed description is gone and drift is clean"
 
+echo "==> Raise the rule group's capacity: it is replaced and the web ACL follows (#9049)"
+ACL=$(record_field Acl physicalId) || exit 1 # an ARN: .../webacl/<name>/<id>
+OLD_RULE_GROUP="${RULE_GROUP}"
+RULE_GROUP_ID=$(record_field RuleGroup key) || exit 1
+# The preview must mark the replacement, so the destructive gate sees it.
+DIFF_RC=0
+DIFF_OUT=$(CDKD_TEST_UPDATE=capacity node "${LOCAL_DIST}" diff "${STACK}" --fail-on destructive \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || DIFF_RC=$?
+[ "${DIFF_RC}" = 1 ] || { echo "FAIL: diff --fail-on destructive exited ${DIFF_RC}: ${DIFF_OUT}" >&2; exit 1; }
+grep -q 'Capacity: \[requires replacement\]' <<<"${DIFF_OUT}" || { echo "FAIL: the diff shows no replacement of ${RULE_GROUP_ID}: ${DIFF_OUT}" >&2; exit 1; }
+deploy_phase capacity
+RULE_GROUP=$(record_field RuleGroup physicalId) || exit 1
+[ "$(id_of "${RULE_GROUP}")" != "$(id_of "${OLD_RULE_GROUP}")" ] || { echo "FAIL: the rule group was not replaced" >&2; exit 1; }
+CAPACITY=$(aws wafv2 get-rule-group --scope REGIONAL --region "${REGION}" --name "$(name_of "${RULE_GROUP}")" \
+  --id "$(id_of "${RULE_GROUP}")" --query RuleGroup.Capacity --output text)
+[ "${CAPACITY}" = 50 ] || { echo "FAIL: live capacity is '${CAPACITY}', expected 50" >&2; exit 1; }
+expect_live RuleGroup "${RULE_GROUP}" "IR,KP" "rule group after the replacement"
+assert_gone "replaced rule group still exists" aws wafv2 get-rule-group --scope REGIONAL --region "${REGION}" \
+  --name "$(name_of "${OLD_RULE_GROUP}")" --id "$(id_of "${OLD_RULE_GROUP}")"
+[ "$(record_field Acl physicalId)" = "${ACL}" ] || { echo "FAIL: the web ACL was replaced" >&2; exit 1; }
+ACL_GROUP=$(aws wafv2 get-web-acl --scope REGIONAL --region "${REGION}" --name "$(cut -d/ -f3 <<<"${ACL}")" --id "${ACL##*/}" \
+  --query 'WebACL.Rules[0].Statement.RuleGroupReferenceStatement.ARN' --output text)
+case "${ACL_GROUP}" in */"$(id_of "${RULE_GROUP}")") ;; *) echo "FAIL: the web ACL reads '${ACL_GROUP}'" >&2; exit 1 ;; esac
+[ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after the replacement: $(drifted_ids)" >&2; exit 1; }
+echo "    OK: the group was replaced and the web ACL uses the new one"
+
 echo "==> Destroy and verify resources and state are gone"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
@@ -173,7 +199,9 @@ assert_gone "regex pattern set still exists" aws wafv2 get-regex-pattern-set --s
   --name "$(name_of "${REGEX_SET}")" --id "$(id_of "${REGEX_SET}")"
 assert_gone "rule group still exists" aws wafv2 get-rule-group --scope REGIONAL --region "${REGION}" \
   --name "$(name_of "${RULE_GROUP}")" --id "$(id_of "${RULE_GROUP}")"
+assert_gone "web ACL still exists" aws wafv2 get-web-acl --scope REGIONAL --region "${REGION}" \
+  --name "$(cut -d/ -f3 <<<"${ACL}")" --id "${ACL##*/}"
 assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 CLEANED_UP=1
 trap - EXIT INT TERM
-echo "[verify] PASS: description-less WAFv2 IP set, regex set and rule group updated in place, drift --revert restored an out-of-band change, clean destroy (#7262)"
+echo "[verify] PASS: description-less WAFv2 IP set, regex set and rule group updated in place, drift --revert restored an out-of-band change, a capacity change replaced the rule group (#9049), clean destroy (#7262)"

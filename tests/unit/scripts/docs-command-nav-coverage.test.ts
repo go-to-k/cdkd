@@ -41,6 +41,7 @@ const COMMAND_REFERENCE_PAGES: Readonly<Record<string, string>> = {
   drift: '/cli-drift',
   events: '/cli-events',
   diagnose: '/cli-diagnose',
+  validate: '/cli-validate',
   export: '/cli-export',
   'force-unlock': '/cli-force-unlock',
   gc: '/cli-gc',
@@ -119,6 +120,7 @@ const REGISTERED_COMMANDS: readonly string[] = [
   'scrub',
   'state',
   'synth',
+  'validate',
 ];
 
 const MIN_REFERENCE_PAGES = 8;

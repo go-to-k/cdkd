@@ -1,6 +1,9 @@
 import { DescribeTableCommand, type TableDescription } from '@aws-sdk/client-dynamodb';
 import { sdkWaitPolls } from '../../resource-timeout-registry.js';
-import { INDEX_SETTLE_POLL_INTERVAL_MS } from '../../dynamodb-index-busy-delete.js';
+import {
+  hasUpdatingTableIndex,
+  INDEX_SETTLE_POLL_INTERVAL_MS,
+} from '../../dynamodb-index-busy-delete.js';
 import { beginDeleteWait, DYNAMODB_DELETE_POLL_COST_MS } from '../dynamodb-delete-budget.js';
 import { ElapsedBudget } from '../../../utils/elapsed-budget.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
@@ -11,6 +14,7 @@ import {
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import { vectorIndexesSettled } from '../../dynamodb-vector-indexes.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
@@ -66,23 +70,33 @@ export async function waitForTableActive(
 export async function waitForTableActiveAfterUpdate(
   this: DynamoDBTableProvider,
   tableName: string,
+  maskSecrets: SecretMasker,
   maxAttempts = TABLE_ACTIVE_WAIT_ATTEMPTS,
   budget?: ElapsedBudget
 ): Promise<void> {
   const wait = beginDeleteWait(maxAttempts, budget, 'AWS::DynamoDB::Table');
+  let tableReachedActive = false;
   while (wait.nextPoll()) {
     const response = await this.dynamoDBClient.send(
       new DescribeTableCommand({ TableName: tableName })
     );
     const status = response.Table?.TableStatus;
-    if (status === 'ACTIVE') {
-      return;
+    tableReachedActive = status === 'ACTIVE';
+    if (tableReachedActive) {
+      // The delete path passes a budget and waits for the indexes itself.
+      if (budget !== undefined || !hasUpdatingTableIndex(response.Table)) return;
     }
     // Must use the shared poll interval: the delete path's deadline arithmetic is based on it.
     await deadlineSleep(INDEX_SETTLE_POLL_INTERVAL_MS);
   }
+  if (tableReachedActive) {
+    this.logger.warn(
+      safeMsg`The table's indexes were still being updated after ${wait.pollsRun}s. Proceeding; AWS may refuse the next change to the table.`
+    );
+    return;
+  }
   throw new Error(
-    `Table ${tableName} did not reach ACTIVE status within ${wait.pollsRun} seconds after ` +
+    `Table ${maskSecrets(tableName)} did not reach ACTIVE status within ${wait.pollsRun} seconds after ` +
       `UpdateTable${wait.note()}`
   );
 }

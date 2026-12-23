@@ -77,6 +77,19 @@ export function hasTransitionalTableIndex(
   );
 }
 
+/**
+ * An UpdateTable moves the table and its indexes to UPDATING, and the table can turn ACTIVE up to a
+ * second before them; AWS refuses the next UpdateTable in between. A CREATING index is not waited
+ * for: a backfill can take hours.
+ */
+export function hasUpdatingTableIndex(
+  table: Parameters<typeof hasTransitionalTableIndex>[0]
+): boolean {
+  return [...(table?.GlobalSecondaryIndexes ?? []), ...(table?.VectorIndexes ?? [])].some(
+    (index) => index.IndexStatus === 'UPDATING'
+  );
+}
+
 export const GSI_INDEX_NOUN = 'a global secondary index';
 export const TABLE_INDEX_NOUN = 'a global secondary index or vector index';
 

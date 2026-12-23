@@ -1,3 +1,4 @@
+import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { settleStackTagChildRuns } from '../../../deployment/nested-stack-tags.js';
 import { diffScalarConversion } from '../../../deployment/scalar-coerce.js';
 import { stripControlChars, stripForDisplay } from '../../../utils/regexp.js';
@@ -63,6 +64,7 @@ import {
   previewZonelessDbInstanceHeal,
 } from './preview-record-heals.js';
 import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
+import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
 import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
 import {
@@ -416,7 +418,8 @@ export async function computeStackDiff(
   );
   noteAdoptedSsmNameHeals(currentState, adoptedRecords, template, stackName);
   let { blocking } = orphanSplice;
-  for (const warning of orphanSplice.refusalWarnings) logger.warn(printing.mask(warning));
+  for (const warning of orphanSplice.refusalWarnings)
+    warnOfRefusal(logger, stackName, printing.mask(warning));
 
   let maskedInputs: Parameters<DiffCalculator['calculateDiff']>[8];
   if (options.previewMaskedInputs === true) {
@@ -522,7 +525,7 @@ export async function computeStackDiff(
     template: effectiveTemplate,
     conditions: namingConditions ?? {},
     scope: conditionScope,
-    warn: (message) => logger.warn(printing.mask(message)),
+    warn: (message) => warnOfRefusal(logger, stackName, printing.mask(message)),
   });
   const { changes, settled: childStackTags } = planned;
   blocking = [...blocking, ...planned.blocking];
@@ -562,10 +565,14 @@ export async function computeStackDiff(
       : Object.fromEntries(
           Object.entries(conditions).filter(([name]) => !stillUnknown.includes(name))
         );
+  const undecidedConditions = new Set([
+    ...unsettledConditions,
+    ...(options.preflight?.withoutFlags ? (movedInputs?.conditions ?? []) : []),
+  ]);
   const settledConditions =
     knownConditions &&
     Object.fromEntries(
-      Object.entries(knownConditions).filter(([name]) => !unsettledConditions.has(name))
+      Object.entries(knownConditions).filter(([name]) => !undecidedConditions.has(name))
     );
   const noEchoReaders = Object.keys(effectiveTemplate.Resources ?? {}).filter(
     (logicalId) =>
@@ -588,16 +595,24 @@ export async function computeStackDiff(
     template: effectiveTemplate,
     knownConditions: settledConditions,
     maskForLog,
-    scope: { ...conditionScope, stillUnknown: [...unsettledConditions] },
+    scope: { ...conditionScope, stillUnknown: [...undecidedConditions] },
     options: { ...options, ssmNameHeal },
   });
   const binding = underNodeCondition(bindingRefusals, options.preflight);
   blocking = [...binding.blocking, ...blocking, ...refused.blocking];
   for (const warning of [...binding.warnings, ...refused.warnings]) {
-    logger.warn(printing.mask(warning));
+    if (refused.notes.includes(warning)) logger.warn(printing.mask(warning));
+    else warnOfRefusal(logger, stackName, printing.mask(warning));
   }
 
+  const flagRefusalsBlock =
+    options.preflight?.withoutFlags === true && deployRunsPreflight({ ...options, ssmNameHeal });
+  const uncertainRefusals = new Set<string>();
   for (const reason of await deployRefusalWarnings(changes, stateForDiff.resources, {
+    ...(flagRefusalsBlock && {
+      uncertain: uncertainRefusals,
+      unsettledConditions: undecidedConditions,
+    }),
     template: effectiveTemplate,
     ccRouteUnavailableReason,
     conditionSettled: conditionSettledIn(conditions, stillUnknown),
@@ -615,7 +630,13 @@ export async function computeStackDiff(
         producerStatesFrom(crossStackReads, stateBackend)
       )(node),
   })) {
-    logger.warn(printing.mask(reason));
+    const certain = flagRefusalsBlock && !uncertainRefusals.has(reason);
+    const flagged = certain
+      ? underNodeCondition([reason], options.preflight)
+      : { blocking: [], warnings: [reason] };
+    blocking = [...blocking, ...flagged.blocking];
+    for (const warning of flagged.warnings)
+      warnOfRefusal(logger, stackName, printing.mask(warning));
   }
 
   // Must be decided after `changes`: an output referencing a resource being changed must not bind
@@ -806,13 +827,17 @@ export async function computeStackDiff(
   let shownOutputChanges = outputChanges;
   let shownBlocking = blocking;
   let shownDeployRefusals = deployRefusals;
+  // The logger would mask the refusals that otherwise warn; its needles are gone once they print.
+  const maskLine = options.preflight?.withoutFlags ? currentLogLineMasker() : undefined;
+  // Before the sanitizing below, which can break a needle, and again after it.
+  if (maskLine) shownBlocking = shownBlocking.map(maskLine);
   if (hasMaskableValues(printing.maskCorpus())) {
     const mask: MaskerFn = printing.mask;
     // Mask after each sanitizing step: stripping can assemble a secret that was not matchable
     // before.
     const maskReason = (reason: string): string =>
       mask(stripForDisplay(mask(stripControlChars(mask(reason)))));
-    shownBlocking = blocking.map(maskReason);
+    shownBlocking = shownBlocking.map(maskReason);
     shownDeployRefusals = deployRefusals.map(maskReason);
     shownChanges = new Map(
       [...changes].map(([logicalId, change]) => [
@@ -825,6 +850,8 @@ export async function computeStackDiff(
       maskOutputChangeForDisplay(change, mask, nameCorpus)
     );
   }
+
+  if (maskLine) shownBlocking = shownBlocking.map(maskLine);
 
   return {
     changes: shownChanges,

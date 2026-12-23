@@ -257,9 +257,9 @@ describe('cdkd diff carries the account flags on its malformed-record warnings (
     });
   });
 
-  it('diff.ts builds the context from --profile, the RESOLVED bucket and --state-prefix, and hands it over', () => {
+  it('stack-trees.ts builds the context from --profile, the RESOLVED bucket and --state-prefix, and hands it over', () => {
     const source = readFileSync(
-      new URL('../../../src/cli/commands/diff.ts', import.meta.url),
+      new URL('../../../src/cli/commands/diff-recursive/stack-trees.ts', import.meta.url),
       'utf8'
     );
     expect(source).toMatch(
@@ -268,6 +268,6 @@ describe('cdkd diff carries the account flags on its malformed-record warnings (
     const call = source.slice(source.indexOf('await buildDiffTree({'));
     // The call's own closing line, not the first `})` (a conditional spread
     // inside the argument object closes one too).
-    expect(call.slice(0, call.indexOf('\n        })'))).toMatch(/^\s*refusalRecovery,$/m);
+    expect(call.slice(0, call.indexOf('\n    });'))).toMatch(/^\s*refusalRecovery,$/m);
   });
 });

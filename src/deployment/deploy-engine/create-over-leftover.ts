@@ -184,6 +184,7 @@ async function deleteOwnLeftover(engine: DeployEngine, input: LeftoverCreate): P
     },
     {
       pointAtDrop: false,
+      ownDeadline: false,
       isInterrupted: () => deps.interrupted() || enclosingDeadlineExpired(),
       retiredNameGenerations: previousState.retiredNameGenerations,
     }
