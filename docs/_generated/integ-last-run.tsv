@@ -34,7 +34,7 @@ asg-destroy-running-instances	2026-12-23T01:10:12Z	PASS	230	verify.sh	PR 8955 at
 asg-rolling-signals	2026-12-08T13:54:16Z	PASS	1132	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-west-2
 asg-update-policy	2026-12-22T09:26:18Z	PASS	926	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 asset-auto-create	2026-12-21T17:28:37Z	PASS	176	verify.sh	367184c94 ca-central-1; rc ok, orph clean
-asset-bootstrap	2026-12-21T17:28:37Z	PASS	168	verify.sh	367184c94 eu-west-2; rc ok, orph clean
+asset-bootstrap	2026-12-23T14:25:31Z	PASS	228	verify.sh	#9026 eu-west-2; rc 0, orph clean
 asset-bucket-kms	2026-12-22T09:52:38Z	PASS	105	verify.sh	306436374 us-east-1; rc ok, orph clean
 asset-migration	2026-12-21T17:28:37Z	PASS	566	verify.sh	367184c94 eu-west-2; rc ok, orph clean
 athena-workgroup-recursive-delete	2026-12-01T13:29:05Z	PASS	111	verify.sh	rc ok, orph clean
@@ -91,7 +91,7 @@ cc-read-only-block-removals	2026-12-23T01:59:44Z	PASS	902	verify.sh	PR 8958 at 3
 cc-readback-omitted-removal	2026-12-22T17:46:29Z	PASS	145	verify.sh	#8874 rc ok, orph clean
 cc-removal-cfn-completes	2026-12-23T02:55:49Z	PASS	921	verify.sh	rc ok, orph clean; main at cb443022c; own bucket
 cc-removal-end-states	2026-12-23T00:09:22Z	PASS	386	verify.sh	rc ok, orph clean; #8928 at 5fd89d8bb; own bucket
-cc-removal-lifted-refusals	2026-12-22T12:59:16Z	PASS	180	verify.sh	PR 8887 at 798795954, us-east-1; rc ok, orph clean
+cc-removal-lifted-refusals	2026-12-23T15:26:25Z	PASS	282	verify.sh	PR 9042 batch 15 audit arm: rc ok, orph clean
 cc-removal-read-back-groups	2026-12-19T17:44:29Z	PASS	758	verify.sh	rc ok, orph clean (#8677)
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-required-write-only-create-only	2026-12-22T05:46:07Z	PASS	110	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
@@ -154,7 +154,7 @@ creation-policy-cfn-init	2026-11-29T09:46:48Z	PASS	335	verify.sh	rc ok, orph cle
 cross-backend-same-stack	2026-12-15T08:36:31Z	PASS	328	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 cross-backend-same-stack-migration	2026-12-15T08:36:31Z	PASS	249	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 cross-region-concurrent-stacks	2026-11-29T11:22:37Z	PASS	174	verify.sh	rc ok, orph clean; #7208 full sweep
-cross-region-state-bucket	2026-11-29T13:01:40Z	PASS	33	verify.sh	rc ok, orph clean; #7208 full sweep
+cross-region-state-bucket	2026-12-23T14:25:31Z	PASS	35	verify.sh	#9026 us-east-1; rc 0, orph clean
 cross-stack-cfn-fallback	2026-11-29T12:37:40Z	PASS	116	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-stack-early-delete-consumer	2026-11-29T11:42:12Z	PASS	177	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-stack-export-in-use	2026-12-23T01:39:42Z	PASS	216	verify.sh	PR #8965 at f7e469483, us-east-1; 0 leftovers
@@ -200,7 +200,7 @@ docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph cl
 docdb-global-cluster	2026-12-22T20:35:41Z	PASS	290	verify.sh	rc ok, orph clean; #8939 at 01bb122f5; own bucket
 docdb-neptune	2026-12-23T01:40:37Z	PASS	4819	verify.sh	rc ok, orph clean; #8955 at 496e3071a; own bucket
 docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 full sweep
-docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
+docker-image-asset	2026-12-23T14:25:31Z	PASS	152	verify.sh	#9026 us-east-1; rc 0, orph clean
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
 drift-cc-unset-keys	2026-12-22T17:19:01Z	PASS	226	verify.sh	rc ok, orph clean
 drift-cross-stack-writers	2026-12-23T03:59:09Z	PASS	334	verify.sh	PR #8973 (#8963, #8969) fbd165895 us-east-1; rc ok, orph clean
@@ -487,7 +487,7 @@ monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5
 multi-asset	2026-11-29T12:48:37Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
 multi-resource	2026-12-22T13:37:18Z	PASS	96	standard	sha 0606e1969; rc ok, orph clean
-multi-stack-deps	2026-12-22T10:02:55Z	PASS	115	standard	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
+multi-stack-deps	2026-12-23T14:25:31Z	PASS	110	standard	#9026 us-east-1; rc 0, orph clean
 neptune-cluster-port	2026-12-03T13:10:28Z	PASS	301	verify.sh	rc ok, orph clean (#7640 b3)
 neptune-fix-forward-orphan	2026-11-29T08:10:17Z	PASS	2287	verify.sh	rc ok, orph clean; #7208 full sweep
 neptune-restore	2026-11-29T09:01:26Z	PASS	1991	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -619,7 +619,7 @@ route53	2026-12-22T09:30:05Z	PASS	1377	verify.sh	us-east-1, PR #8839 f194a14bb; 
 route53-drift-import	2026-12-22T22:18:58Z	PASS	142	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean (#7649 bucket preflight)
-s3-asset-deploy	2026-12-15T00:41:45Z	PASS	105	verify.sh	Issue 8319: Lambda asset approval and masked sibling refusal; destroy clean and dedicated bucket removed
+s3-asset-deploy	2026-12-23T14:25:31Z	PASS	177	verify.sh	#9026 us-east-1; rc 0, orph clean
 s3-autodelete-objects-disable	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 s3-bucket-policy-existing	2026-12-15T16:57:23Z	PASS	146	verify.sh	rc ok, orph clean, us-east-1
 s3-cloudfront	2026-12-17T04:12:58Z	PASS	401	verify.sh	rc ok, orph clean
@@ -695,7 +695,7 @@ ssm-secure-dynamic-ref	2026-11-29T20:15:47Z	PASS	185	verify.sh	#7330 2e217ae71 r
 ssm-typed-parameter-not-found	2026-12-22T17:01:48Z	PASS	351	verify.sh	rc ok, orph clean, #8912
 stack-copy-create-tokens	2026-12-05T01:35:45Z	PASS	1664	verify.sh	rc ok, orph clean (#7710 destroy ledger)
 stack-id-uuid	2026-11-29T12:51:56Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-stack-lock-renewal	2026-11-29T10:36:06Z	PASS	262	verify.sh	rc ok, orph clean; #7208 full sweep
+stack-lock-renewal	2026-12-23T14:25:31Z	PASS	271	verify.sh	#9026 us-east-1; rc 0, orph clean
 stage-assets	2026-11-29T13:43:27Z	PASS	198	verify.sh	rc ok, orph clean; #7208 full sweep
 stale-attribute-heal	2026-11-29T13:00:45Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 state-bucket-kms	2026-12-22T09:55:29Z	PASS	125	verify.sh	306436374 us-east-1; rc ok, orph clean

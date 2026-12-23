@@ -15,6 +15,22 @@ export interface ResolveBucketRegionOptions {
   region?: string;
 }
 
+/**
+ * Keyed by endpoint too: AWS Emulator mixed mode can read one bucket name in both real AWS and the
+ * emulator.
+ */
+function regionKey(bucketName: string): string {
+  return JSON.stringify([awsEndpointOverrideUrl() ?? '', bucketName]);
+}
+
+/** SECURITY: only from a 200; a 301 is not owner-checked and can be another account's bucket. */
+export function recordBucketRegion(bucketName: string, region: string | undefined): void {
+  if (awsEndpointOverrideUrl() !== undefined) return;
+  if (region === undefined || !/^[a-z]{2,}(?:-[a-z]+)+-\d+$/.test(region)) return;
+  const key = regionKey(bucketName);
+  if (!cache.has(key)) cache.set(key, Promise.resolve(region));
+}
+
 async function readClientRegion(client: S3Client): Promise<string | undefined> {
   try {
     const config = (client as { config?: { region?: unknown } }).config;
@@ -34,9 +50,7 @@ export async function resolveBucketRegion(
   bucketName: string,
   opts: ResolveBucketRegionOptions = {}
 ): Promise<string> {
-  // Keyed by endpoint too: AWS Emulator mixed mode can read one bucket name in both real AWS and
-  // the emulator.
-  const key = JSON.stringify([awsEndpointOverrideUrl() ?? '', bucketName]);
+  const key = regionKey(bucketName);
   const cached = cache.get(key);
   if (cached) return cached;
 

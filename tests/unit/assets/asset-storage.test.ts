@@ -275,6 +275,39 @@ describe('verifyAssetStorageExists', () => {
     });
   });
 
+  it('asks for the repository while the bucket check is still in flight (issue #9026)', async () => {
+    let answerBucket!: (value: unknown) => void;
+    mockS3Send.mockReturnValueOnce(new Promise((resolve) => (answerBucket = resolve)));
+    const verified = verifyAssetStorageExists(validMarker(), ACCOUNT, REGION);
+    await vi.waitFor(() => expect(mockEcrSend).toHaveBeenCalledTimes(1));
+    answerBucket({});
+    await expect(verified).resolves.toBeUndefined();
+  });
+
+  it('ends the repository request when the bucket refuses, so nothing retries it', async () => {
+    let signal: AbortSignal | undefined;
+    mockEcrSend.mockImplementationOnce((_cmd: unknown, opts?: { abortSignal?: AbortSignal }) => {
+      signal = opts?.abortSignal;
+      return new Promise(() => undefined);
+    });
+    mockS3Send.mockRejectedValueOnce(awsError('NotFound', 404));
+    await expect(verifyAssetStorageExists(validMarker(), ACCOUNT, REGION)).rejects.toMatchObject({
+      code: 'ASSET_STORAGE_MISSING',
+    });
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('reports the bucket when both checks refuse, whichever answers first', async () => {
+    mockEcrSend.mockRejectedValueOnce(awsError('RepositoryNotFoundException'));
+    mockS3Send.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      throw awsError('NotFound', 404);
+    });
+    await expect(verifyAssetStorageExists(validMarker(), ACCOUNT, REGION)).rejects.toMatchObject({
+      message: expect.stringContaining('cdkd-assets-123456789012-us-east-1'),
+    });
+  });
+
   it('threads --profile into the verification clients', async () => {
     await verifyAssetStorageExists(validMarker(), ACCOUNT, REGION, { profile: 'dev' });
     expect(vi.mocked(S3Client)).toHaveBeenCalledWith({ ...PLAIN_HANDLER, region: REGION, profile: 'dev' });
@@ -1128,7 +1161,9 @@ describe('cross-region asset-bucket adoption (issue #2240)', () => {
     ).rejects.toThrow(
       new RegExp(`'${validMarker().assetBucket}'.*resolves to a bucket in ${FOREIGN}.*targets ${REGION}`, 's')
     );
-    expect(mockEcrSend).not.toHaveBeenCalled();
+    // Both checks run at once (issue #9026), so ECR is asked, but only to read.
+    const ecrCommands = mockEcrSend.mock.calls.map((call) => call[0]._type);
+    expect(new Set(ecrCommands)).toEqual(new Set(['DescribeRepositories']));
   });
 });
 

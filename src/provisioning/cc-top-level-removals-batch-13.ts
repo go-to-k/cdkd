@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-13 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_15, RESET_15, refused15, refusedViaCc15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_8874, keptWithReadOnly8874, unlessChanged8874 } from './cc-lifted-removal-rows.js';
 import { KEPT_14, RESET_14, RESET_8876, refused14 } from './cc-top-level-removals-batch-14.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -81,6 +82,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::AppStream::Application',
     {
+      Tags: RESET_15,
       Description: KEPT_13,
       DisplayName: KEPT_13,
       LaunchParameters: KEPT_13,
@@ -91,6 +93,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::AppStream::Fleet',
     {
+      ComputeCapacity: KEPT_15,
+      DomainJoinInfo: KEPT_15,
+      ImageArn: KEPT_15,
+      ImageName: KEPT_15,
+      MaxConcurrentSessions: KEPT_15,
+      MaxSessionsPerInstance: KEPT_15,
+      Platform: KEPT_15,
+      RootVolumeConfig: KEPT_15,
+      SessionScriptS3Location: KEPT_15,
+      UsbDeviceFilterStrings: KEPT_15,
       Description: KEPT_13,
       DisableIMDSV1: KEPT_13,
       DisconnectTimeoutInSeconds: KEPT_13,
@@ -106,7 +118,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   ],
   [
     'AWS::AppStream::ImageBuilder',
-    { Description: RESET_13, DisplayName: RESET_13, Tags: RESET_13 },
+    { AgentAccessConfig: RESET_15, Description: RESET_13, DisplayName: RESET_13, Tags: RESET_13 },
   ],
   [
     'AWS::Bedrock::DataSource',
@@ -149,6 +161,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::BedrockAgentCore::Harness',
     {
+      EnvironmentArtifact: RESET_15,
       Memory: keptWithReadOnly8874('Memory.ManagedMemoryConfiguration.Arn'),
       Hooks: KEPT_14,
       Skills: KEPT_14,
@@ -173,6 +186,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::BedrockAgentCore::Runtime',
     {
+      CapacityProviderConfiguration: refusedViaCc15(
+        'AgentCore cannot add or remove the capacity provider configuration of an existing runtime',
+        'keep CapacityProviderConfiguration in the template'
+      ),
+      PlatformVersion: KEPT_15,
+      ProtocolConfiguration: RESET_15,
       FilesystemConfigurations: RESET_14,
       HooksConfiguration: RESET_14,
       ResourceConfigurations: RESET_14,
@@ -339,7 +358,23 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   ],
   [
     'AWS::GameLift::Fleet',
-    { AnywhereConfiguration: KEPT_13, Description: KEPT_13, MetricGroups: KEPT_13 },
+    {
+      DesiredEC2Instances: KEPT_15,
+      Locations: RESET_15,
+      MaxSize: KEPT_15,
+      MinSize: KEPT_15,
+      NewGameSessionProtectionPolicy: KEPT_15,
+      ResourceCreationLimitPolicy: KEPT_15,
+      RuntimeConfiguration: refused15(
+        'the GameLift handler rejects an update without RuntimeConfiguration',
+        'keep RuntimeConfiguration in the template'
+      ),
+      ScalingPolicies: RESET_15,
+      Tags: RESET_15,
+      AnywhereConfiguration: KEPT_13,
+      Description: KEPT_13,
+      MetricGroups: KEPT_13,
+    },
   ],
   ['AWS::GameLift::Script', { Name: KEPT_13, Tags: RESET_13, Version: KEPT_13 }],
   [
@@ -357,6 +392,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::GroundStation::MissionProfile',
     {
+      Name: refused15('CloudFormation requires Name on update', 'keep Name in the template'),
       ContactPostPassDurationSeconds: KEPT_13,
       ContactPrePassDurationSeconds: KEPT_13,
       DataflowEdges: refused13(
@@ -494,6 +530,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::MediaConnect::FlowSource',
     {
+      GatewayBridgeSource: KEPT_15,
       RtmpPushSettings: KEPT_14,
       VpcInterfaceName: KEPT_14,
       Decryption: RESET_13,
@@ -539,6 +576,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::NetworkFirewall::Firewall',
     {
+      ProxySettings: RESET_15,
+      VpcEndpoint: refused15(
+        'a firewall needs at least one subnet mapping, and Cloud Control reports success without removing it',
+        'keep VpcEndpoint in the template',
+        { onlyWhileUndeclared: ['SubnetMappings', 'AvailabilityZoneMappings'] }
+      ),
       AvailabilityZoneChangeProtection: RESET_14,
       AvailabilityZoneMappings: refused14(
         'a transit gateway-attached firewall needs its Availability Zones',
@@ -621,6 +664,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::Redshift::Cluster',
     {
+      AvailabilityZoneRelocationStatus: KEPT_15,
+      DeferMaintenanceEndTime: KEPT_15,
+      DeferMaintenanceStartTime: KEPT_15,
+      DestinationRegion: RESET_15,
+      SnapshotCopyGrantName: KEPT_15,
+      SnapshotCopyRetentionPeriod: KEPT_15,
       AvailabilityZone: KEPT_14,
       AvailabilityZoneRelocation: KEPT_8874,
       ElasticIp: KEPT_14,
@@ -683,6 +732,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::Route53GlobalResolver::DnsView',
     {
+      DnssecValidation: KEPT_15,
       Description: KEPT_13,
       EdnsClientSubnet: KEPT_13,
       FirewallRulesFailOpen: KEPT_13,
@@ -692,7 +742,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   ['AWS::Route53GlobalResolver::FirewallDomainList', { Tags: RESET_13 }],
   [
     'AWS::Route53GlobalResolver::GlobalResolver',
-    { Description: KEPT_13, IpAddressType: KEPT_13, ObservabilityRegion: KEPT_13, Tags: RESET_13 },
+    {
+      PublicIpStatus: KEPT_15,
+      Description: KEPT_13,
+      IpAddressType: KEPT_13,
+      ObservabilityRegion: KEPT_13,
+      Tags: RESET_13,
+    },
   ],
   [
     'AWS::Route53Resolver::ResolverEndpoint',
@@ -719,6 +775,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::SMSVOICE::RcsAgent',
     {
+      TwoWayEnabled: RESET_15,
       DeletionProtectionEnabled: RESET_13,
       OptOutListName: refused13(
         'An RCS agent cannot be disassociated from its opt-out list',
@@ -815,6 +872,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::StorageGateway::SMBFileShare',
     {
+      AdminUserList: RESET_15,
+      InvalidUserList: RESET_15,
+      ValidUserList: RESET_15,
       AuditDestinationARN: RESET_14,
       AccessBasedEnumeration: RESET_13,
       CacheAttributes: KEPT_13,

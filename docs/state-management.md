@@ -143,9 +143,10 @@ cdkd/{parentStack}~{childLogicalId}/{region}/state.json
 ### The bucket can be in any region
 
 The state bucket does not have to be in your profile's region or in a region
-you deploy stacks into. cdkd looks up the bucket's region with
-`GetBucketLocation` and addresses the bucket there. Resources are still
-created in the region the CDK app declares.
+you deploy stacks into. cdkd takes the bucket's region from S3's answer to the
+default bucket's existence check, or looks it up with `GetBucketLocation`, and
+addresses the bucket there. Resources are still created in the region the CDK
+app declares.
 
 ### Move off the old bucket name with `cdkd state migrate`
 
