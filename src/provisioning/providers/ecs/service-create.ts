@@ -538,17 +538,16 @@ export async function settleService(
     const rolloutEnds =
       Date.now() + withinEnclosingDeadlineMs(Math.max(waitEnds - Date.now(), ROLLOUT_GRACE_MS));
     let settledDeployment: Deployment | undefined;
-    let baking = false;
+    let settled: DescribeServicesCommandOutput | undefined;
     for (;;) {
       throwIfReadinessAborted(signal);
-      let settled: DescribeServicesCommandOutput | undefined;
       let readError: unknown;
       try {
         settled = await this.getClient().send(
           new DescribeServicesCommand({ cluster, services: [serviceRef] })
         );
       } catch (error) {
-        // Failing here deletes a new service that may be healthy.
+        // Failing here deletes a new service that may be healthy; judge by the last answer instead.
         if (!readsStatusAgain(error, log, `ECS service ${logicalId}`)) throw error;
         readError = error;
       }
@@ -561,7 +560,6 @@ export async function settleService(
       if (settledDeployment !== undefined && rolloutState === 'FAILED') {
         throw wrapBreakerFailedError(settledDeployment);
       }
-      if (service !== undefined) baking = rolloutBakes(service);
       const unsettled =
         readError !== undefined ||
         (settled?.failures?.length ?? 0) > 0 ||
@@ -571,7 +569,7 @@ export async function settleService(
       // The waiter compares task counts only, so tasks that keep exiting or failing health checks
       // can pass it. Only COMPLETED proves the rollout.
       const now = Date.now();
-      if (now >= Math.min(graceEnds, rolloutEnds) && baking) {
+      if (now >= Math.min(graceEnds, rolloutEnds) && rolloutBakes(service)) {
         log.warn(
           `ECS service ${logicalId} is steady but its rollout is still baking (${rolloutState ?? 'IN_PROGRESS'}); continuing without its verdict`
         );

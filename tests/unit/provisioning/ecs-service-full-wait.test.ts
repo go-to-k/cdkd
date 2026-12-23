@@ -400,6 +400,53 @@ describe('ECS Service wait semantics (go-to-k/cdkd#5571)', () => {
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('still baking'));
       });
 
+      it('still sees a rolled-back update when the last read is throttled', async () => {
+        mockSend.mockReset();
+        mockUpdateStartingRollout();
+        const answer = {
+          services: [
+            {
+              deployments: [
+                { id: 'ecs-svc/1111', status: 'PRIMARY', taskDefinition: TD_V1, rolloutState: 'IN_PROGRESS' },
+              ],
+              deploymentConfiguration: { bakeTimeInMinutes: 5 },
+            },
+          ],
+        };
+        let read = 0;
+        mockSend.mockImplementation(async (cmd: unknown) => {
+          if (!(cmd instanceof DescribeServicesCommand)) return {};
+          if (read++ < 4) return answer;
+          throw Object.assign(new Error('slow'), { name: 'ThrottlingException' });
+        });
+        await expect(
+          new ECSProvider().update(
+            'MySvc',
+            SERVICE_ARN,
+            'AWS::ECS::Service',
+            { ...CREATE_PROPS, TaskDefinition: TD_V2 },
+            { ...CREATE_PROPS, TaskDefinition: TD_V1 }
+          )
+        ).rejects.toThrow('the service settled on deployment ecs-svc/1111');
+        expect(read).toBeGreaterThanOrEqual(5);
+      });
+
+      it('fails a service that baked and then went missing', async () => {
+        const answer = {
+          services: [
+            {
+              ...rollout('IN_PROGRESS').services[0],
+              deploymentConfiguration: { bakeTimeInMinutes: 5 },
+            },
+          ],
+        };
+        let read = 0;
+        mockSend.mockImplementation(async () =>
+          read++ < 3 ? answer : { services: [], failures: [{ reason: 'MISSING' }] }
+        );
+        await expect(create()).rejects.toThrow('ECS never completed its rollout');
+      });
+
       it('stops at the limit when every read is throttled', async () => {
         const start = Date.now();
         mockSend.mockImplementation(async (cmd: unknown) => {
