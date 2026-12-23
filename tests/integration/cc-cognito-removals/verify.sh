@@ -211,9 +211,6 @@ assert_factor_only
 state | jq -e '.properties | (has("MfaConfiguration") or has("EnabledMfas")) | not' >/dev/null ||
   fail "removed MFA settings still declared"
 
-hand_mfa() { # usage: hand_mfa <set-user-pool-mfa-config flags...>
-  aws cognito-idp set-user-pool-mfa-config --user-pool-id "${POOL}" --region "${REGION}" "$@" >/dev/null
-}
 pool_mfa() {
   aws cognito-idp get-user-pool-mfa-config --user-pool-id "${POOL}" --region "${REGION}" \
     --query MfaConfiguration --output text
@@ -232,7 +229,9 @@ assert_mfa_left_on() { # usage: assert_mfa_left_on <output>
 echo "==> #9041: MFA turned on by hand after a failed update stays on"
 [ "$(pool_mfa)" = OFF ] || fail "MFA is on before the failed update"
 fail_mfa_update
-hand_mfa --mfa-configuration OPTIONAL --software-token-mfa-configuration Enabled=true
+# The call replaces the whole MFA configuration, so it repeats the WebAuthn factor.
+aws cognito-idp set-user-pool-mfa-config --user-pool-id "${POOL}" --region "${REGION}" --mfa-configuration OPTIONAL \
+  --software-token-mfa-configuration Enabled=true --web-authn-configuration FactorConfiguration=SINGLE_FACTOR >/dev/null
 out="$(update_pool factor 2>&1)" || fail "removing the failed MFA settings failed: ${out}"
 assert_mfa_left_on "${out}"
 
@@ -241,9 +240,12 @@ fail_mfa_update
 out="$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force --revert-failed 2>&1)" || fail "rollback failed: ${out}"
 assert_mfa_left_on "${out}"
-hand_mfa --mfa-configuration OFF
-[ "$(pool_mfa)" = OFF ] || fail "cannot turn MFA off by hand"
-assert_pool
+
+echo "==> #9041: once the template declares it, removing it turns it off"
+update_pool mfa
+update_pool factor
+[ "$(pool_mfa)" = OFF ] || fail "#9041: MFA the template had declared is still on"
+assert_factor_only
 
 echo "==> Revert an out-of-band subject to the captured unset baseline"
 aws cognito-idp update-user-pool --user-pool-id "${POOL}" --region "${REGION}" --user-pool-tier ESSENTIALS \
