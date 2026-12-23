@@ -11,7 +11,7 @@ import {
   formatUnappliedPath,
   resender,
   unappliedTopLevelNames,
-  unappliedUpdatePaths,
+  unappliedDeclaredPaths,
   withPreviousAtPaths,
 } from './unapplied-update.js';
 import {
@@ -26,10 +26,7 @@ import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { withGuardDutyDetectorReadBackOps } from '../guardduty-detector-patch.js';
-import {
-  comparedWithoutServiceAdded,
-  withServiceAddedEntriesKept,
-} from '../cc-service-added-entries.js';
+import { withServiceAddedEntriesKept } from '../cc-service-added-entries.js';
 import { withListenerRuleConditionOps } from '../elbv2-listener-rule-patch.js';
 import { withChangedElbv2Attributes } from '../elbv2-attributes-patch.js';
 import {
@@ -829,15 +826,12 @@ export async function applyUpdateInIdLogScope(
           result.attributes = cleared;
         }
       }
-      const compared = {
+      let unapplied = unappliedDeclaredPaths(resourceType, context, {
         previous: cleanPreviousProperties,
         desired: cleanProperties,
         live: withoutMaskedPlaceholders(resourceType, result.attributes),
         writeOnly: writeOnlyProperties,
-      };
-      let unapplied = unappliedUpdatePaths(
-        comparedWithoutServiceAdded(resourceType, compared, context)
-      );
+      });
       // The read model spells Classic ELB policies apart from the template; the settle confirms their ports with ELB.
       if (
         resourceType === CLASSIC_ELB_RESOURCE_TYPE &&

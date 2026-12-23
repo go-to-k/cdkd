@@ -7,7 +7,6 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vite-plus/test';
 import {
   CC_SERVICE_ADDED_ENTRIES,
-  comparedWithoutServiceAdded,
   withoutServiceAddedEntries,
   withServiceAddedEntriesKept,
 } from '../../../src/provisioning/cc-service-added-entries.js';
@@ -15,7 +14,10 @@ import { confirmLateApplyRevert } from '../../../src/provisioning/cloud-control/
 import { appliedModel } from '../../../src/provisioning/cc-patch-model.js';
 import { JsonPatchGenerator } from '../../../src/provisioning/json-patch-generator.js';
 import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
-import { unappliedUpdatePaths } from '../../../src/provisioning/cloud-control/unapplied-update.js';
+import {
+  unappliedDeclaredPaths,
+  unappliedUpdatePaths,
+} from '../../../src/provisioning/cloud-control/unapplied-update.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
 
@@ -137,11 +139,11 @@ describe('what AWS shows after the update (#9006)', () => {
   it('a retry of an applied update is not taken for one AWS ignored', () => {
     const live = [A, B, ...SERVICE];
     const sides = { previous: bag(live), desired: bag([A, B]), live: bag(live) };
-    const paths = (s: typeof sides) => unappliedUpdatePaths({ ...s, writeOnly: new Set<string>() });
-    expect(paths(sides)).not.toEqual([]);
-    expect(paths(comparedWithoutServiceAdded(FLEET, sides, undefined))).toEqual([]);
+    const args = (s: typeof sides) => ({ ...s, writeOnly: new Set<string>() });
+    expect(unappliedUpdatePaths(args(sides))).not.toEqual([]);
+    expect(unappliedDeclaredPaths(FLEET, undefined, args(sides))).toEqual([]);
     const ignored = { ...sides, desired: bag([A]) };
-    expect(paths(comparedWithoutServiceAdded(FLEET, ignored, undefined))).toEqual([[KEY]]);
+    expect(unappliedDeclaredPaths(FLEET, undefined, args(ignored))).toEqual([[KEY]]);
   });
 
   it.each<[string, Bag[] | undefined, Bag[], boolean]>([
