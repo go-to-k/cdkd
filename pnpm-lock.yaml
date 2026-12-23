@@ -322,6 +322,9 @@ importers:
       '@aws-sdk/client-firehose':
         specifier: ^3.1189.0
         version: 3.1189.0
+      '@aws-sdk/client-frauddetector':
+        specifier: ^3.1195.0
+        version: 3.1195.0
       '@aws-sdk/client-fsx':
         specifier: ^3.1189.0
         version: 3.1189.0
@@ -855,6 +858,10 @@ packages:
 
   '@aws-sdk/client-firehose@3.1189.0':
     resolution: {integrity: sha512-xpAL9JEvNoK8sMId/O7MEPiiKRjU0RYvvMrY7z8Sv/RWK4oS1+9Gx6vU+m7G/t7BqcBsz+WZwDb6OgsxIsCwBA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-frauddetector@3.1195.0':
+    resolution: {integrity: sha512-jT2onFbIQqrtNmcwFUxQq0ypqiVhiKONRAv88miucps3O3N1jHQuZKBv6maEtboE2I+4mRO+MaRQEJt9P+Gc9w==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-fsx@3.1189.0':
@@ -5414,6 +5421,17 @@ snapshots:
       tslib: 2.8.1
 
   '@aws-sdk/client-firehose@3.1189.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/credential-provider-node': 3.973.2
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-frauddetector@3.1195.0':
     dependencies:
       '@aws-sdk/core': 3.982.2
       '@aws-sdk/credential-provider-node': 3.973.2

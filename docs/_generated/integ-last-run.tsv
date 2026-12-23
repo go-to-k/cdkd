@@ -314,6 +314,7 @@ firehose-kinesis-source-replace	2026-12-20T14:45:39Z	PASS	256	verify.sh	PR #8744
 firehose-msk-source	2026-11-28T22:30:29Z	PASS	511	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 force-delete-options	2026-12-19T18:34:26Z	PASS	295	verify.sh	rc ok, orph clean (#8675 5679dd72a)
 foreign-holder-creates	2026-12-13T14:49:59Z	PASS	315	verify.sh	us-west-2; #8236 PR #8239
+frauddetector-detector	2026-12-23T20:20:26Z	PASS	343	verify.sh	PR 9030 at 12da8f401: rc ok, orph clean
 fsx-lustre	2026-12-23T01:05:02Z	PASS	2655	verify.sh	rc ok, orph clean; #8955 at 496e3071a; own bucket
 fsx-ontap	2026-11-28T23:09:48Z	PASS	1444	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 fsx-openzfs	2026-12-17T08:29:00Z	PASS	1763	verify.sh	rc ok, orph clean, final backup removed

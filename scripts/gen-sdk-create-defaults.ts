@@ -77,6 +77,7 @@ export const CREATE_OPERATION_OVERRIDES: ReadonlyMap<string, CreateOperationOver
 export const EXTRA_CREATE_OPERATIONS: ReadonlyMap<string, { readonly operations: readonly string[]; readonly reason: string }> = new Map([
   ['AWS::CloudFront::Distribution', { operations: ['CreateDistributionWithTags'], reason: 'the create when Tags are declared' }],
   ['AWS::DocDB::DBCluster', { operations: ['RestoreDBClusterFromSnapshot', 'RestoreDBClusterToPointInTime'], reason: 'SnapshotIdentifier / RestoreType' }],
+  ['AWS::FraudDetector::Detector', { operations: ['CreateDetectorVersion', 'CreateRule', 'CreateVariable'], reason: 'the version, rules and inline variables of the detector' }],
   ['AWS::FSx::FileSystem', { operations: ['CreateFileSystemFromBackup'], reason: 'BackupId' }],
   ['AWS::Neptune::DBCluster', { operations: ['RestoreDBClusterFromSnapshot', 'RestoreDBClusterToPointInTime'], reason: 'SnapshotIdentifier / RestoreType' }],
   ['AWS::RDS::DBCluster', { operations: ['RestoreDBClusterFromSnapshot', 'RestoreDBClusterToPointInTime'], reason: 'SnapshotIdentifier / RestoreType' }],
@@ -162,6 +163,42 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   [
     'AWS::GameLift::GameServerGroup CreateGameServerGroup.MinSize',
     { kind: 'constant', evidence: 'const DEFAULT_MIN_SIZE = 0;', note: '0, what CloudFormation creates the group with when MinSize is omitted: its Auto Scaling group read MinSize 0 (CloudFormation A/B 2026-12-02, us-east-1, #7549)' },
+  ],
+  [
+    'AWS::FraudDetector::Detector CreateRule.expression',
+    { kind: 'cfn-refuses', evidence: 'expression: rule.expression,', note: 'refused before any call; CloudFormation refuses the omission too: "Missing required parameter in input: \"expression\"" (CloudFormation A/B 2026-12-23, us-east-1)' },
+  ],
+  [
+    'AWS::FraudDetector::Detector CreateRule.language',
+    { kind: 'cfn-refuses', evidence: 'language: rule.language as \'DETECTORPL\'', note: 'cdkd sends DETECTORPL, the only language; CloudFormation refuses the omission: "Missing required parameter in input: \"language\"" (CloudFormation A/B 2026-12-23, us-east-1)' },
+  ],
+  [
+    'AWS::FraudDetector::Detector CreateRule.outcomes',
+    { kind: 'cfn-refuses', evidence: 'outcomes: rule.outcomes.map((o) => o.name)', note: 'refused before any call; CloudFormation refuses the omission too: "NoneType object is not iterable" (CloudFormation A/B 2026-12-23, us-east-1)' },
+  ],
+  [
+    'AWS::FraudDetector::Detector CreateRule.ruleId',
+    { kind: 'cfn-refuses', evidence: 'ruleId: rule.id, ...content', note: 'refused before any call; CloudFormation refuses the omission too: "Missing required parameter in input: \"ruleId\"" (CloudFormation A/B 2026-12-23, us-east-1)' },
+  ],
+  [
+    'AWS::FraudDetector::Detector CreateVariable.dataSource',
+    { kind: 'cfn-refuses', evidence: 'dataSource: declared[\'DataSource\']', note: 'sent as declared, and the API refuses its absence; CloudFormation refuses the omission too: "Missing required parameter in input: \"dataSource\"" (CloudFormation A/B 2026-12-23, us-east-1)' },
+  ],
+  [
+    'AWS::FraudDetector::Detector CreateVariable.dataType',
+    { kind: 'cfn-refuses', evidence: 'dataType: declared[\'DataType\']', note: 'sent as declared, and the API refuses its absence; CloudFormation refuses the omission too: "Missing required parameter in input: \"dataType\"" (CloudFormation A/B 2026-12-23, us-east-1)' },
+  ],
+  [
+    'AWS::FraudDetector::Detector CreateVariable.defaultValue',
+    { kind: 'cfn-refuses', evidence: 'defaultValue: textOf(declared[\'DefaultValue\'])', note: 'sent as declared, and the API refuses its absence; CloudFormation refuses the omission too: "Missing required parameter in input: \"defaultValue\"" (CloudFormation A/B 2026-12-23, us-east-1)' },
+  ],
+  [
+    'AWS::FraudDetector::Detector CreateVariable.name',
+    { kind: 'cfn-refuses', evidence: 'name: entity.name', note: 'refused before any call; CloudFormation refuses the omission too: "inline event variables must include Name!" (CloudFormation A/B 2026-12-23, us-east-1)' },
+  ],
+  [
+    'AWS::FraudDetector::Detector PutDetector.eventTypeName',
+    { kind: 'cfn-refuses', evidence: 'eventTypeName: model.eventType.name', note: 'refused before any call; CloudFormation refuses the omission too: "Missing required parameter in input: \"name\"" (CloudFormation A/B 2026-12-23, us-east-1)' },
   ],
   [
     'AWS::FSx::FileSystem CreateFileSystemFromBackup.BackupId',

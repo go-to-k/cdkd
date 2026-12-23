@@ -547,7 +547,6 @@ AWS::FSx::StorageVirtualMachinePeer
 AWS::FinSpace::Environment
 AWS::Forecast::Dataset
 AWS::Forecast::DatasetGroup
-AWS::FraudDetector::Detector
 AWS::FraudDetector::EntityType
 AWS::FraudDetector::EventType
 AWS::FraudDetector::Label

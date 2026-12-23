@@ -2051,6 +2051,11 @@
       "scenarios": []
     },
     {
+      "name": "frauddetector-detector",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "fsx-lustre",
       "annotated": true,
       "scenarios": []
@@ -5496,6 +5501,7 @@
     "firehose-msk-source",
     "force-delete-options",
     "foreign-holder-creates",
+    "frauddetector-detector",
     "gamelift-game-server-group",
     "gamelift-realtime-fleet-ports",
     "generated-name-security-group",

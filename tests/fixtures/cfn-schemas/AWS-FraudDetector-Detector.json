@@ -1,0 +1,565 @@
+{
+  "resourceType": "AWS::FraudDetector::Detector",
+  "generatedAt": "2026-12-23",
+  "properties": [
+    "Arn",
+    "AssociatedModels",
+    "CreatedTime",
+    "Description",
+    "DetectorId",
+    "DetectorVersionId",
+    "DetectorVersionStatus",
+    "EventType",
+    "LastUpdatedTime",
+    "RuleExecutionMode",
+    "Rules",
+    "Tags"
+  ],
+  "readOnlyProperties": [
+    "Arn",
+    "CreatedTime",
+    "DetectorVersionId",
+    "LastUpdatedTime"
+  ],
+  "createOnlyProperties": [
+    "DetectorId"
+  ],
+  "createOnlyPropertyPaths": [
+    [
+      "DetectorId"
+    ]
+  ],
+  "primaryIdentifier": [
+    "Arn"
+  ],
+  "nestedProperties": {
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "Rules": [
+      "Arn",
+      "CreatedTime",
+      "Description",
+      "DetectorId",
+      "Expression",
+      "Inline",
+      "Key",
+      "Language",
+      "LastUpdatedTime",
+      "Name",
+      "Outcomes",
+      "RuleId",
+      "RuleVersion",
+      "Tags",
+      "Value"
+    ],
+    "EventType": [
+      "Arn",
+      "CreatedTime",
+      "DataSource",
+      "DataType",
+      "DefaultValue",
+      "Description",
+      "EntityTypes",
+      "EventVariables",
+      "Inline",
+      "Key",
+      "Labels",
+      "LastUpdatedTime",
+      "Name",
+      "Tags",
+      "Value",
+      "VariableType"
+    ],
+    "AssociatedModels": [
+      "Arn"
+    ]
+  },
+  "nestedPropertyPaths": {
+    "Tags": [
+      "Key",
+      "Value"
+    ],
+    "Rules": [
+      "Arn",
+      "CreatedTime",
+      "Description",
+      "DetectorId",
+      "Expression",
+      "Language",
+      "LastUpdatedTime",
+      "Outcomes",
+      "Outcomes.Arn",
+      "Outcomes.CreatedTime",
+      "Outcomes.Description",
+      "Outcomes.Inline",
+      "Outcomes.LastUpdatedTime",
+      "Outcomes.Name",
+      "Outcomes.Tags",
+      "Outcomes.Tags.Key",
+      "Outcomes.Tags.Value",
+      "RuleId",
+      "RuleVersion",
+      "Tags",
+      "Tags.Key",
+      "Tags.Value"
+    ],
+    "EventType": [
+      "Arn",
+      "CreatedTime",
+      "Description",
+      "EntityTypes",
+      "EntityTypes.Arn",
+      "EntityTypes.CreatedTime",
+      "EntityTypes.Description",
+      "EntityTypes.Inline",
+      "EntityTypes.LastUpdatedTime",
+      "EntityTypes.Name",
+      "EntityTypes.Tags",
+      "EntityTypes.Tags.Key",
+      "EntityTypes.Tags.Value",
+      "EventVariables",
+      "EventVariables.Arn",
+      "EventVariables.CreatedTime",
+      "EventVariables.DataSource",
+      "EventVariables.DataType",
+      "EventVariables.DefaultValue",
+      "EventVariables.Description",
+      "EventVariables.Inline",
+      "EventVariables.LastUpdatedTime",
+      "EventVariables.Name",
+      "EventVariables.Tags",
+      "EventVariables.Tags.Key",
+      "EventVariables.Tags.Value",
+      "EventVariables.VariableType",
+      "Inline",
+      "Labels",
+      "Labels.Arn",
+      "Labels.CreatedTime",
+      "Labels.Description",
+      "Labels.Inline",
+      "Labels.LastUpdatedTime",
+      "Labels.Name",
+      "Labels.Tags",
+      "Labels.Tags.Key",
+      "Labels.Tags.Value",
+      "LastUpdatedTime",
+      "Name",
+      "Tags",
+      "Tags.Key",
+      "Tags.Value"
+    ],
+    "AssociatedModels": [
+      "Arn"
+    ]
+  },
+  "definitionShapes": {
+    "#top": {
+      "DetectorId": "scalar",
+      "DetectorVersionStatus": "scalar",
+      "DetectorVersionId": "scalar",
+      "RuleExecutionMode": "scalar",
+      "Tags": "array",
+      "Description": "scalar",
+      "Rules": "array",
+      "EventType": "object",
+      "Arn": "scalar",
+      "CreatedTime": "scalar",
+      "LastUpdatedTime": "scalar",
+      "AssociatedModels": "array"
+    },
+    "Tag": {
+      "Key": "scalar",
+      "Value": "scalar"
+    },
+    "EventVariable": {
+      "Arn": "scalar",
+      "Inline": "scalar",
+      "Name": "scalar",
+      "DataSource": "scalar",
+      "DataType": "scalar",
+      "DefaultValue": "scalar",
+      "VariableType": "scalar",
+      "Description": "scalar",
+      "Tags": "array",
+      "CreatedTime": "scalar",
+      "LastUpdatedTime": "scalar"
+    },
+    "Label": {
+      "Arn": "scalar",
+      "Inline": "scalar",
+      "Name": "scalar",
+      "Description": "scalar",
+      "Tags": "array",
+      "CreatedTime": "scalar",
+      "LastUpdatedTime": "scalar"
+    },
+    "Outcome": {
+      "Arn": "scalar",
+      "Inline": "scalar",
+      "Name": "scalar",
+      "Description": "scalar",
+      "Tags": "array",
+      "CreatedTime": "scalar",
+      "LastUpdatedTime": "scalar"
+    },
+    "Rule": {
+      "RuleId": "scalar",
+      "RuleVersion": "scalar",
+      "DetectorId": "scalar",
+      "Expression": "scalar",
+      "Language": "scalar",
+      "Outcomes": "array",
+      "Arn": "scalar",
+      "Description": "scalar",
+      "Tags": "array",
+      "CreatedTime": "scalar",
+      "LastUpdatedTime": "scalar"
+    },
+    "EntityType": {
+      "Arn": "scalar",
+      "Inline": "scalar",
+      "Name": "scalar",
+      "Description": "scalar",
+      "Tags": "array",
+      "CreatedTime": "scalar",
+      "LastUpdatedTime": "scalar"
+    },
+    "EventType": {
+      "Name": "scalar",
+      "Inline": "scalar",
+      "Tags": "array",
+      "Description": "scalar",
+      "EventVariables": "array",
+      "Labels": "array",
+      "EntityTypes": "array",
+      "Arn": "scalar",
+      "CreatedTime": "scalar",
+      "LastUpdatedTime": "scalar"
+    },
+    "Model": {
+      "Arn": "scalar"
+    }
+  },
+  "definitionRequired": {
+    "#top": [
+      "DetectorId",
+      "EventType",
+      "Rules"
+    ],
+    "Tag": [
+      "Key",
+      "Value"
+    ]
+  },
+  "nestedRequired": {
+    "EventType.EntityTypes.Tags": [
+      "Key",
+      "Value"
+    ],
+    "EventType.EventVariables.Tags": [
+      "Key",
+      "Value"
+    ],
+    "EventType.Labels.Tags": [
+      "Key",
+      "Value"
+    ],
+    "EventType.Tags": [
+      "Key",
+      "Value"
+    ],
+    "Rules.Outcomes.Tags": [
+      "Key",
+      "Value"
+    ],
+    "Rules.Tags": [
+      "Key",
+      "Value"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
+  },
+  "propertyShapes": {
+    "AssociatedModels": "array",
+    "AssociatedModels[]": "object",
+    "EventType": "object",
+    "EventType.EntityTypes": "array",
+    "EventType.EntityTypes[]": "object",
+    "EventType.EntityTypes[].Tags": "array",
+    "EventType.EntityTypes[].Tags[]": "object",
+    "EventType.EventVariables": "array",
+    "EventType.EventVariables[]": "object",
+    "EventType.EventVariables[].Tags": "array",
+    "EventType.EventVariables[].Tags[]": "object",
+    "EventType.Labels": "array",
+    "EventType.Labels[]": "object",
+    "EventType.Labels[].Tags": "array",
+    "EventType.Labels[].Tags[]": "object",
+    "EventType.Tags": "array",
+    "EventType.Tags[]": "object",
+    "Rules": "array",
+    "Rules[]": "object",
+    "Rules[].Outcomes": "array",
+    "Rules[].Outcomes[]": "object",
+    "Rules[].Outcomes[].Tags": "array",
+    "Rules[].Outcomes[].Tags[]": "object",
+    "Rules[].Tags": "array",
+    "Rules[].Tags[]": "object",
+    "Tags": "array",
+    "Tags[]": "object"
+  },
+  "propertyTypes": {
+    "Arn": "string",
+    "AssociatedModels": "array",
+    "AssociatedModels[]": "object",
+    "AssociatedModels[].Arn": "string",
+    "CreatedTime": "string",
+    "Description": "string",
+    "DetectorId": "string",
+    "DetectorVersionId": "string",
+    "DetectorVersionStatus": "string",
+    "EventType": "object",
+    "EventType.Arn": "string",
+    "EventType.CreatedTime": "string",
+    "EventType.Description": "string",
+    "EventType.EntityTypes": "array",
+    "EventType.EntityTypes[]": "object",
+    "EventType.EntityTypes[].Arn": "string",
+    "EventType.EntityTypes[].CreatedTime": "string",
+    "EventType.EntityTypes[].Description": "string",
+    "EventType.EntityTypes[].Inline": "boolean",
+    "EventType.EntityTypes[].LastUpdatedTime": "string",
+    "EventType.EntityTypes[].Name": "string",
+    "EventType.EntityTypes[].Tags": "array",
+    "EventType.EntityTypes[].Tags[]": "object",
+    "EventType.EntityTypes[].Tags[].Key": "string",
+    "EventType.EntityTypes[].Tags[].Value": "string",
+    "EventType.EventVariables": "array",
+    "EventType.EventVariables[]": "object",
+    "EventType.EventVariables[].Arn": "string",
+    "EventType.EventVariables[].CreatedTime": "string",
+    "EventType.EventVariables[].DataSource": "string",
+    "EventType.EventVariables[].DataType": "string",
+    "EventType.EventVariables[].DefaultValue": "string",
+    "EventType.EventVariables[].Description": "string",
+    "EventType.EventVariables[].Inline": "boolean",
+    "EventType.EventVariables[].LastUpdatedTime": "string",
+    "EventType.EventVariables[].Name": "string",
+    "EventType.EventVariables[].Tags": "array",
+    "EventType.EventVariables[].Tags[]": "object",
+    "EventType.EventVariables[].Tags[].Key": "string",
+    "EventType.EventVariables[].Tags[].Value": "string",
+    "EventType.EventVariables[].VariableType": "string",
+    "EventType.Inline": "boolean",
+    "EventType.Labels": "array",
+    "EventType.Labels[]": "object",
+    "EventType.Labels[].Arn": "string",
+    "EventType.Labels[].CreatedTime": "string",
+    "EventType.Labels[].Description": "string",
+    "EventType.Labels[].Inline": "boolean",
+    "EventType.Labels[].LastUpdatedTime": "string",
+    "EventType.Labels[].Name": "string",
+    "EventType.Labels[].Tags": "array",
+    "EventType.Labels[].Tags[]": "object",
+    "EventType.Labels[].Tags[].Key": "string",
+    "EventType.Labels[].Tags[].Value": "string",
+    "EventType.LastUpdatedTime": "string",
+    "EventType.Name": "string",
+    "EventType.Tags": "array",
+    "EventType.Tags[]": "object",
+    "EventType.Tags[].Key": "string",
+    "EventType.Tags[].Value": "string",
+    "LastUpdatedTime": "string",
+    "RuleExecutionMode": "string",
+    "Rules": "array",
+    "Rules[]": "object",
+    "Rules[].Arn": "string",
+    "Rules[].CreatedTime": "string",
+    "Rules[].Description": "string",
+    "Rules[].DetectorId": "string",
+    "Rules[].Expression": "string",
+    "Rules[].Language": "string",
+    "Rules[].LastUpdatedTime": "string",
+    "Rules[].Outcomes": "array",
+    "Rules[].Outcomes[]": "object",
+    "Rules[].Outcomes[].Arn": "string",
+    "Rules[].Outcomes[].CreatedTime": "string",
+    "Rules[].Outcomes[].Description": "string",
+    "Rules[].Outcomes[].Inline": "boolean",
+    "Rules[].Outcomes[].LastUpdatedTime": "string",
+    "Rules[].Outcomes[].Name": "string",
+    "Rules[].Outcomes[].Tags": "array",
+    "Rules[].Outcomes[].Tags[]": "object",
+    "Rules[].Outcomes[].Tags[].Key": "string",
+    "Rules[].Outcomes[].Tags[].Value": "string",
+    "Rules[].RuleId": "string",
+    "Rules[].RuleVersion": "string",
+    "Rules[].Tags": "array",
+    "Rules[].Tags[]": "object",
+    "Rules[].Tags[].Key": "string",
+    "Rules[].Tags[].Value": "string",
+    "Tags": "array",
+    "Tags[]": "object",
+    "Tags[].Key": "string",
+    "Tags[].Value": "string"
+  },
+  "propertyEnums": {
+    "DetectorVersionStatus": [
+      "ACTIVE",
+      "DRAFT"
+    ],
+    "EventType.EventVariables[].DataSource": [
+      "EVENT"
+    ],
+    "EventType.EventVariables[].DataType": [
+      "BOOLEAN",
+      "FLOAT",
+      "INTEGER",
+      "STRING"
+    ],
+    "EventType.EventVariables[].VariableType": [
+      "AUTH_CODE",
+      "AVS",
+      "BILLING_ADDRESS_L1",
+      "BILLING_ADDRESS_L2",
+      "BILLING_CITY",
+      "BILLING_COUNTRY",
+      "BILLING_NAME",
+      "BILLING_PHONE",
+      "BILLING_STATE",
+      "BILLING_ZIP",
+      "CARD_BIN",
+      "CATEGORICAL",
+      "CURRENCY_CODE",
+      "EMAIL_ADDRESS",
+      "FINGERPRINT",
+      "FRAUD_LABEL",
+      "FREE_FORM_TEXT",
+      "IP_ADDRESS",
+      "NUMERIC",
+      "ORDER_ID",
+      "PAYMENT_TYPE",
+      "PHONE_NUMBER",
+      "PRICE",
+      "PRODUCT_CATEGORY",
+      "SHIPPING_ADDRESS_L1",
+      "SHIPPING_ADDRESS_L2",
+      "SHIPPING_CITY",
+      "SHIPPING_COUNTRY",
+      "SHIPPING_NAME",
+      "SHIPPING_PHONE",
+      "SHIPPING_STATE",
+      "SHIPPING_ZIP",
+      "USERAGENT"
+    ],
+    "RuleExecutionMode": [
+      "ALL_MATCHED",
+      "FIRST_MATCHED"
+    ],
+    "Rules[].Language": [
+      "DETECTORPL"
+    ]
+  },
+  "closedObjectMembers": {
+    "AssociatedModels": [
+      "Arn"
+    ],
+    "EventType": [
+      "Arn",
+      "CreatedTime",
+      "Description",
+      "EntityTypes",
+      "EventVariables",
+      "Inline",
+      "Labels",
+      "LastUpdatedTime",
+      "Name",
+      "Tags"
+    ],
+    "EventType.EntityTypes": [
+      "Arn",
+      "CreatedTime",
+      "Description",
+      "Inline",
+      "LastUpdatedTime",
+      "Name",
+      "Tags"
+    ],
+    "EventType.EntityTypes.Tags": [
+      "Key",
+      "Value"
+    ],
+    "EventType.EventVariables": [
+      "Arn",
+      "CreatedTime",
+      "DataSource",
+      "DataType",
+      "DefaultValue",
+      "Description",
+      "Inline",
+      "LastUpdatedTime",
+      "Name",
+      "Tags",
+      "VariableType"
+    ],
+    "EventType.EventVariables.Tags": [
+      "Key",
+      "Value"
+    ],
+    "EventType.Labels": [
+      "Arn",
+      "CreatedTime",
+      "Description",
+      "Inline",
+      "LastUpdatedTime",
+      "Name",
+      "Tags"
+    ],
+    "EventType.Labels.Tags": [
+      "Key",
+      "Value"
+    ],
+    "EventType.Tags": [
+      "Key",
+      "Value"
+    ],
+    "Rules": [
+      "Arn",
+      "CreatedTime",
+      "Description",
+      "DetectorId",
+      "Expression",
+      "Language",
+      "LastUpdatedTime",
+      "Outcomes",
+      "RuleId",
+      "RuleVersion",
+      "Tags"
+    ],
+    "Rules.Outcomes": [
+      "Arn",
+      "CreatedTime",
+      "Description",
+      "Inline",
+      "LastUpdatedTime",
+      "Name",
+      "Tags"
+    ],
+    "Rules.Outcomes.Tags": [
+      "Key",
+      "Value"
+    ],
+    "Rules.Tags": [
+      "Key",
+      "Value"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
+  }
+}

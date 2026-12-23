@@ -18,10 +18,10 @@ showed the same result), or `unmeasured` (the provider sends nothing and only a 
 can say what CloudFormation sends).
 `vp run audit:sdk-create-defaults:check` fails on an unmapped one.
 
-- Types: 155 (5 without an SDK create call)
-- Create operations audited: 166
-- Required members CloudFormation also requires: 179
-- Sites: 140 (constant 14, derived 88, cfn-required 22, cfn-refuses 15, cfn-same 1, unmeasured 0, unmapped 0)
+- Types: 156 (5 without an SDK create call)
+- Create operations audited: 170
+- Required members CloudFormation also requires: 183
+- Sites: 149 (constant 14, derived 88, cfn-required 22, cfn-refuses 24, cfn-same 1, unmeasured 0, unmapped 0)
 - Measured-half candidates: 250
 
 ## Sites
@@ -87,6 +87,15 @@ can say what CloudFormation sends).
 | AWS::Events::Archive | `CreateArchive.ArchiveName` | ArchiveName | derived | a generated physical name when the template names none |
 | AWS::Events::Archive | `CreateArchive.EventSourceArn` | (none) | cfn-required | from the CFn-required SourceArn |
 | AWS::Events::Rule | `PutRule.Name` | Name | derived | a generated physical name when the template names none |
+| AWS::FraudDetector::Detector | `CreateRule.expression` | (none) | cfn-refuses | refused before any call; CloudFormation refuses the omission too: "Missing required parameter in input: "expression"" (CloudFormation A/B 2026-12-23, us-east-1) |
+| AWS::FraudDetector::Detector | `CreateRule.language` | (none) | cfn-refuses | cdkd sends DETECTORPL, the only language; CloudFormation refuses the omission: "Missing required parameter in input: "language"" (CloudFormation A/B 2026-12-23, us-east-1) |
+| AWS::FraudDetector::Detector | `CreateRule.outcomes` | (none) | cfn-refuses | refused before any call; CloudFormation refuses the omission too: "NoneType object is not iterable" (CloudFormation A/B 2026-12-23, us-east-1) |
+| AWS::FraudDetector::Detector | `CreateRule.ruleId` | (none) | cfn-refuses | refused before any call; CloudFormation refuses the omission too: "Missing required parameter in input: "ruleId"" (CloudFormation A/B 2026-12-23, us-east-1) |
+| AWS::FraudDetector::Detector | `CreateVariable.dataSource` | (none) | cfn-refuses | sent as declared, and the API refuses its absence; CloudFormation refuses the omission too: "Missing required parameter in input: "dataSource"" (CloudFormation A/B 2026-12-23, us-east-1) |
+| AWS::FraudDetector::Detector | `CreateVariable.dataType` | (none) | cfn-refuses | sent as declared, and the API refuses its absence; CloudFormation refuses the omission too: "Missing required parameter in input: "dataType"" (CloudFormation A/B 2026-12-23, us-east-1) |
+| AWS::FraudDetector::Detector | `CreateVariable.defaultValue` | (none) | cfn-refuses | sent as declared, and the API refuses its absence; CloudFormation refuses the omission too: "Missing required parameter in input: "defaultValue"" (CloudFormation A/B 2026-12-23, us-east-1) |
+| AWS::FraudDetector::Detector | `CreateVariable.name` | (none) | cfn-refuses | refused before any call; CloudFormation refuses the omission too: "inline event variables must include Name!" (CloudFormation A/B 2026-12-23, us-east-1) |
+| AWS::FraudDetector::Detector | `PutDetector.eventTypeName` | (none) | cfn-refuses | refused before any call; CloudFormation refuses the omission too: "Missing required parameter in input: "name"" (CloudFormation A/B 2026-12-23, us-east-1) |
 | AWS::FSx::FileSystem | `CreateFileSystemFromBackup.BackupId` | BackupId | derived | the path runs only when BackupId is set |
 | AWS::GameLift::GameServerGroup | `CreateGameServerGroup.LaunchTemplate` | LaunchTemplate | cfn-refuses | refused before any call; CloudFormation refuses the omission too: "Cannot invoke "software.amazon.gamelift.gameservergroup.LaunchTemplate.getLaunchTemplateId()" because "launchTemplate" is null" (HandlerErrorCode: InternalFailure; CloudFormation A/B 2026-12-02, us-east-1, #7549) |
 | AWS::GameLift::GameServerGroup | `CreateGameServerGroup.MaxSize` | MaxSize | constant | 1, what CloudFormation creates the group with when MaxSize is omitted: its Auto Scaling group read MaxSize 1 (CloudFormation A/B 2026-12-02, us-east-1, #7549) |
@@ -517,6 +526,7 @@ reading is listed unreviewed: an empty `Settled` cell is no evidence it was read
 | AWS::Events::Archive | auto | eventbridge:CreateArchive |  |
 | AWS::Events::EventBus | auto | eventbridge:CreateEventBus |  |
 | AWS::Events::Rule | auto | eventbridge:PutRule |  |
+| AWS::FraudDetector::Detector | auto | frauddetector:PutDetector, frauddetector:CreateDetectorVersion, frauddetector:CreateRule, frauddetector:CreateVariable | extra: the version, rules and inline variables of the detector |
 | AWS::FSx::FileSystem | auto | fsx:CreateFileSystem, fsx:CreateFileSystemFromBackup | extra: BackupId |
 | AWS::GameLift::GameServerGroup | auto | gamelift:CreateGameServerGroup |  |
 | AWS::Glue::Connection | auto | glue:CreateConnection |  |

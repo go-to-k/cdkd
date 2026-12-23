@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "classifiedCount": 155,
+    "classifiedCount": 156,
     "enriched": 53,
     "noComputedAttr": 19,
     "unenrichedGap": 0,
-    "sdkFallbackGap": 83,
-    "allowListedTypes": 95
+    "sdkFallbackGap": 84,
+    "allowListedTypes": 96
   },
   "types": [
     {
@@ -1978,6 +1978,42 @@
       ],
       "gaps": [
         "RuleName"
+      ]
+    },
+    {
+      "resourceType": "AWS::FraudDetector::Detector",
+      "bucket": "sdk-fallback-gap",
+      "sdkBacked": true,
+      "readOnlyProperties": [
+        "Arn",
+        "CreatedTime",
+        "DetectorVersionId",
+        "LastUpdatedTime"
+      ],
+      "enrichedKeys": [],
+      "attributes": [
+        {
+          "name": "Arn",
+          "status": "allow-listed",
+          "rationale": "primaryIdentifier == physicalId; resolves via the resolver physicalId fallback"
+        },
+        {
+          "name": "CreatedTime",
+          "status": "gap"
+        },
+        {
+          "name": "DetectorVersionId",
+          "status": "gap"
+        },
+        {
+          "name": "LastUpdatedTime",
+          "status": "gap"
+        }
+      ],
+      "gaps": [
+        "CreatedTime",
+        "DetectorVersionId",
+        "LastUpdatedTime"
       ]
     },
     {

@@ -82,6 +82,7 @@
     "AWS::Events::EventBus",
     "AWS::Events::Rule",
     "AWS::FSx::FileSystem",
+    "AWS::FraudDetector::Detector",
     "AWS::GameLift::GameServerGroup",
     "AWS::Glue::Connection",
     "AWS::Glue::Crawler",
@@ -15883,6 +15884,7 @@
   ],
   "orphans": [
     "AWS::CloudFormation::WaitCondition",
+    "AWS::FraudDetector::Detector",
     "AWS::LakeFormation::DataLakeSettings"
   ],
   "allowListed": [

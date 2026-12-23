@@ -350,6 +350,9 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
   'AWS::SSM::Document': released(
     `${API}systems-manager/latest/APIReference/API_DeleteDocument.html (DescribeDocument reads InvalidDocument at once and CreateDocument takes the name right after the delete; measured in #8052)`
   ),
+  'AWS::FraudDetector::Detector': released(
+    'measured, us-east-1 (#9003): GetDetectors reads ResourceNotFoundException right after DeleteDetector, and a create of the same DetectorId right after a destroy succeeded'
+  ),
   'AWS::Events::Rule': released(
     `${API}eventbridge/latest/APIReference/API_DeleteRule.html (synchronous)`
   ),

@@ -211,6 +211,24 @@ export const IN_PLACE_UPDATE_ATTRS_MOVED_BY: Readonly<
   'AWS::EC2::TransitGatewayMeteringPolicy': Object.freeze({
     UpdateEffectiveAt: new Set(['MiddleboxAttachmentIds']),
   }),
+  'AWS::FraudDetector::Detector': Object.freeze({
+    DetectorVersionId: new Set([
+      'AssociatedModels',
+      'Description',
+      'DetectorVersionStatus',
+      'RuleExecutionMode',
+      'Rules',
+    ]),
+    LastUpdatedTime: new Set([
+      'AssociatedModels',
+      'Description',
+      'DetectorVersionStatus',
+      'RuleExecutionMode',
+      'Rules',
+      'Tags',
+    ]),
+    'EventType.LastUpdatedTime': new Set(['EventType']),
+  }),
   'AWS::EC2::VPCEndpoint': Object.freeze({
     NetworkInterfaceIds: new Set(['SubnetIds']),
     DnsEntries: new Set(['SubnetIds', 'PrivateDnsEnabled', 'DnsOptions', 'IpAddressType']),

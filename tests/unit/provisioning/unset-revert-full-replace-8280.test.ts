@@ -102,6 +102,15 @@ const DATA_LAKE_KEYS = [
   'TrustedResourceOwners',
 ];
 
+/** An update makes a detector version from the request alone. */
+const FRAUD_DETECTOR_VERSION: Shape = {
+  kind: 'full-replace',
+  pkg: '@aws-sdk/client-frauddetector',
+  input: 'CreateDetectorVersionRequest',
+  // AssociatedModels is read from the last two.
+  identity: ['DetectorId', 'ExternalModelEndpoints', 'ModelVersions'],
+};
+
 const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
   ...Object.fromEntries(
     DATA_LAKE_KEYS.map((key) => [`AWS::LakeFormation::DataLakeSettings.${key}`, DATA_LAKE_MERGE])
@@ -123,6 +132,10 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
   'AWS::EC2::TransitGatewayMeteringPolicy.MiddleboxAttachmentIds': { kind: 'partial', why: 'ModifyTransitGatewayMeteringPolicy adds and removes only the ids given' },
   'AWS::EC2::TransitGatewayMeteringPolicy.Tags': { kind: 'partial', why: 'CreateTags / DeleteTags diff' },
   'AWS::EC2::TransitGatewayMeteringPolicy.TransitGatewayId': { kind: 'partial', why: 'no update writes it' },
+  'AWS::FraudDetector::Detector.Description': FRAUD_DETECTOR_VERSION,
+  'AWS::FraudDetector::Detector.DetectorVersionStatus': { kind: 'partial', why: 'an unset status makes a new DRAFT version; nothing is overwritten' },
+  'AWS::FraudDetector::Detector.RuleExecutionMode': FRAUD_DETECTOR_VERSION,
+  'AWS::FraudDetector::Detector.Tags': { kind: 'partial', why: 'TagResource / UntagResource diff' },
   'AWS::ApiGateway::RestApi.Description': { kind: 'partial', why: 'UpdateRestApi patch operations' },
   'AWS::ApiGateway::RestApi.MinimumCompressionSize': {
     kind: 'partial',

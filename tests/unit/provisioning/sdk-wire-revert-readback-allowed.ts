@@ -56,6 +56,7 @@ export const REVERT_NO_PLACEHOLDERS: Record<string, string> = {
   'AWS::CloudFront::OriginAccessControl': ONLY_REPORTED,
   'AWS::CloudWatch::AnomalyDetector': ONLY_REPORTED,
   'AWS::EC2::EIP': ONLY_REPORTED,
+  'AWS::FraudDetector::Detector': ONLY_REPORTED,
   'AWS::EC2::NetworkAcl': ONLY_REPORTED,
   'AWS::EC2::NetworkAclEntry': ONLY_REPORTED,
   'AWS::ElasticLoadBalancingV2::ListenerCertificate': ONLY_REPORTED,

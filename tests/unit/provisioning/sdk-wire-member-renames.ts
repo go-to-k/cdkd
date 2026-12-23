@@ -377,6 +377,38 @@ export const MEMBER_RENAMES: Record<string, TypeRenames> = {
   'AWS::LakeFormation::DataLakeSettings': {
     containers: { Admins: ['DataLakeAdmins'] },
   },
+  // go-to-k/cdkd#9003: every entity is written by a call of its own, and named by its owner's.
+  'AWS::FraudDetector::Detector': {
+    members: {
+      'EventType.Arn': ['eventTypeName'],
+      'EventType.EntityTypes.Arn': ['entityTypes'],
+      'EventType.EventVariables.Arn': ['eventVariables'],
+      'EventType.Labels.Arn': ['labels'],
+    },
+    containers: {
+      EventType: ['PutEventTypeCommand', 'PutDetectorCommand', 'TagResourceCommand:event-type'],
+      'EventType.EntityTypes': [
+        'PutEntityTypeCommand',
+        'PutEventTypeCommand',
+        'TagResourceCommand:entity-type',
+      ],
+      'EventType.EventVariables': [
+        'CreateVariableCommand',
+        'PutEventTypeCommand',
+        'TagResourceCommand:variable',
+      ],
+      'EventType.Labels': ['PutLabelCommand', 'PutEventTypeCommand', 'TagResourceCommand:label'],
+      Rules: ['CreateRuleCommand', 'TagResourceCommand:rule'],
+      'Rules.Outcomes': ['PutOutcomeCommand', 'TagResourceCommand:outcome'],
+    },
+    transformed: {
+      DetectorVersionStatus: 'ACTIVE is a call of its own, and no value sends none',
+      'EventType.Inline': 'decides whether the event type is written at all',
+      'EventType.EntityTypes.Inline': 'decides whether the entity type is written at all',
+      'EventType.EventVariables.Inline': 'decides whether the variable is written at all',
+      'EventType.Labels.Inline': 'decides whether the label is written at all',
+    },
+  },
   'AWS::EC2::TransitGatewayMeteringPolicy': {
     members: { MiddleboxAttachmentIds: ['AddMiddleboxAttachmentIds'] },
   },

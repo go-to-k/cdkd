@@ -796,6 +796,14 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'WindowsConfiguration.FsrmConfiguration': '#7683',
     'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration': '#7683',
   },
+  'AWS::FraudDetector::Detector': {
+    'EventType': '#9003',
+    'EventType.EntityTypes.*': '#9003',
+    'EventType.EventVariables.*': '#9003',
+    'EventType.Labels.*': '#9003',
+    'Rules.*': '#9003',
+    'Rules.*.Outcomes.*': '#9003',
+  },
   'AWS::GameLift::GameServerGroup': {
     'AutoScalingPolicy': '#7683',
     'AutoScalingPolicy.TargetTrackingConfiguration': REQUIRED_MEMBERS_ONLY,

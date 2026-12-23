@@ -244,8 +244,6 @@ AWS::EventsV2::EventSource
 AWS::Evidently::Project
 AWS::FSx::FileCache
 AWS::FSx::S3AccessPointAttachment
-AWS::FraudDetector::Detector
-AWS::FraudDetector::EventType
 AWS::GameLift::Fleet
 AWS::GameLift::GameServerGroup
 AWS::GameLift::GameSessionQueue

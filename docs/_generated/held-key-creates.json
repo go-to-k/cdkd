@@ -1,6 +1,6 @@
 {
   "counts": {
-    "refuses": 88,
+    "refuses": 89,
     "adopts-same-id": 23,
     "upserts-other-id": 7,
     "unique": 37
@@ -921,6 +921,34 @@
         "PutRuleCommand",
         "PutTargetsCommand",
         "RemoveTargetsCommand"
+      ]
+    },
+    {
+      "type": "AWS::FraudDetector::Detector",
+      "verdict": "refuses",
+      "create": "PutDetector upserts, so create() reads the detector first and refuses a DetectorId that is taken, as CloudFormation does (measured, #9003)",
+      "guard": "",
+      "outside": "",
+      "sends": [
+        "CreateDetectorVersionCommand",
+        "CreateRuleCommand",
+        "CreateVariableCommand",
+        "DeleteDetectorCommand",
+        "DeleteDetectorVersionCommand",
+        "DeleteEntityTypeCommand",
+        "DeleteEventTypeCommand",
+        "DeleteLabelCommand",
+        "DeleteOutcomeCommand",
+        "DeleteRuleCommand",
+        "DeleteVariableCommand",
+        "PutDetectorCommand",
+        "PutEntityTypeCommand",
+        "PutEventTypeCommand",
+        "PutLabelCommand",
+        "PutOutcomeCommand",
+        "UpdateDetectorVersionStatusCommand",
+        "UpdateRuleVersionCommand",
+        "UpdateVariableCommand"
       ]
     },
     {
@@ -6243,7 +6271,6 @@
     "AWS::Events::Rule",
     "AWS::EventsV2::EventSource",
     "AWS::FSx::S3AccessPointAttachment",
-    "AWS::FraudDetector::Detector",
     "AWS::FraudDetector::EventType",
     "AWS::GameLift::GameSessionQueue",
     "AWS::GameLiftStreams::Application",

@@ -87,6 +87,7 @@ import { EMRInstanceGroupConfigProvider } from '../../../src/provisioning/provid
 import { EventBridgeArchiveProvider } from '../../../src/provisioning/providers/eventbridge-archive-provider.js';
 import { EventBridgeBusProvider } from '../../../src/provisioning/providers/eventbridge-bus-provider.js';
 import { EventBridgeRuleProvider } from '../../../src/provisioning/providers/eventbridge-rule-provider.js';
+import { FraudDetectorDetectorProvider } from '../../../src/provisioning/providers/frauddetector-detector-provider.js';
 import { GameLiftGameServerGroupProvider } from '../../../src/provisioning/providers/gamelift-game-server-group-provider.js';
 import { LightsailAlarmProvider } from '../../../src/provisioning/providers/lightsail-alarm-provider.js';
 import { PipesPipeProvider } from '../../../src/provisioning/providers/pipes-provider.js';
@@ -1157,6 +1158,13 @@ export const REFUSE_CREATE_CASES: RefuseCreateCase[] = [
     why: 'no JobFlowId',
     refused: {},
     says: /is missing JobFlowId/,
+  },
+  {
+    resourceType: 'AWS::FraudDetector::Detector',
+    provider: () => new FraudDetectorDetectorProvider(),
+    why: 'no DetectorId',
+    refused: {},
+    says: /DetectorId/,
   },
   {
     resourceType: 'AWS::GameLift::GameServerGroup',
