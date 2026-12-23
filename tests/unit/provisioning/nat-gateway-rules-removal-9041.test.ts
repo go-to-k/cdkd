@@ -104,7 +104,6 @@ describe('withNatGatewayRulesRemoved (go-to-k/cdkd#9041)', () => {
     ['the rules stay', RECORDED, { NatGatewayRules: RECORDED.NatGatewayRules }],
     ['the support stays', RECORDED, { NatGatewaySupport: 'DISABLE' }],
     ['the support was off with no rules', { NatGatewaySupport: 'DISABLE' }, {}],
-    ['AWS reads the support off', { NatGatewaySupport: 'DISABLED' }, {}],
     ['no support was recorded', { NatGatewayRules: RECORDED.NatGatewayRules }, {}],
   ])('adds nothing when %s', (_label, previous, desired) => {
     expect(send(previous, desired)).toBe(patch);
@@ -113,7 +112,7 @@ describe('withNatGatewayRulesRemoved (go-to-k/cdkd#9041)', () => {
   it.each<[string, Record<string, unknown>]>([
     ['rules the plan guard accepts in any shape', { NatGatewaySupport: 'ENABLE', NatGatewayRules: '***' }],
     ['rules kept while the support is off', { ...RECORDED, NatGatewaySupport: 'DISABLE' }],
-    ['a support AWS reads on, with no rules in the record', { NatGatewaySupport: 'ENABLED' }],
+    ['a support that is on with no rules in the record', { NatGatewaySupport: 'ENABLE' }],
   ])('sends the empty rule list for %s', (_label, previous) => {
     expect(send(previous, {})).toEqual([
       ...patch,

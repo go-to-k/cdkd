@@ -114,7 +114,7 @@ const REMOVED_VALUES: ReadonlyMap<string, Readonly<Record<string, string>>> = ne
   ['AWS::Cognito::UserPool', { MfaConfiguration: 'OFF' }],
   ...NAT_GATEWAY_ATTACHMENT_TYPES.map((type): [string, Record<string, string>] => [
     type,
-    { NatGatewaySupport: 'DISABLED' },
+    { NatGatewaySupport: 'DISABLE' },
   ]),
 ]);
 

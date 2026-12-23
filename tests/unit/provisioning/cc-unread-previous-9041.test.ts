@@ -87,7 +87,7 @@ const nat = (type: string): Feature => ({
   base: { CoreNetworkId: 'core-network-1' },
   on: { NatGatewaySupport: 'ENABLE', NatGatewayRules: RULES },
   writeOnly: 'NatGatewayRules',
-  model: (on) => ({ NatGatewaySupport: on ? 'ENABLED' : 'DISABLED' }),
+  model: (on) => ({ NatGatewaySupport: on ? 'ENABLE' : 'DISABLE' }),
   effect: (ops) => {
     if (sends(ops, '/NatGatewaySupport', 'ENABLE')) return true;
     return removes(ops, '/NatGatewaySupport') && isEmptyWrite(ops, '/NatGatewayRules')
@@ -492,7 +492,7 @@ describe('the other steps that read a key AWS never returns', () => {
   }
 
   it('a NAT gateway switched off with its rules kept loses them on the retried removal', async () => {
-    const patches = serve({ NatGatewaySupport: 'DISABLED' }, ['/properties/NatGatewayRules']);
+    const patches = serve({ NatGatewaySupport: 'DISABLE' }, ['/properties/NatGatewayRules']);
     const recorded = { NatGatewaySupport: 'DISABLE', NatGatewayRules: RULES };
     await resend('AWS::NetworkManager::VpcAttachment', recorded, {}, Object.keys(recorded));
     expect(patches[0]).toEqual(FEATURES[0]!.off);

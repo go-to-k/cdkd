@@ -10,8 +10,6 @@ export const NAT_GATEWAY_ATTACHMENT_TYPES = [
 ] as const;
 
 const TYPES: ReadonlySet<string> = new Set(NAT_GATEWAY_ATTACHMENT_TYPES);
-/** The template's spelling, then Cloud Control's. */
-const OFF: ReadonlySet<unknown> = new Set(['DISABLE', 'DISABLED']);
 
 /**
  * Cloud Control's `remove /NatGatewaySupport` alone reports success and leaves the NAT gateway on:
@@ -33,7 +31,10 @@ export function withNatGatewayRulesRemoved(
     return patch;
   }
   // AWS enables the gateway only with rules, so an enabled one always has rules to remove.
-  if (OFF.has(previous['NatGatewaySupport']) && !mayBeHeld('NatGatewayRules', previous, context)) {
+  if (
+    previous['NatGatewaySupport'] === 'DISABLE' &&
+    !mayBeHeld('NatGatewayRules', previous, context)
+  ) {
     return patch;
   }
   return [...patch, { op: 'add', path: '/NatGatewayRules', value: [] }];
