@@ -59,7 +59,14 @@ export async function update(
   );
   this.logger.debug(`Updating CloudTrail Trail ${logicalId}: ${physicalId}`);
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
-  refuseGlobalEventsRevert(logicalId, resourceType, properties, previousProperties, context);
+  refuseGlobalEventsRevert(
+    logicalId,
+    physicalId,
+    resourceType,
+    properties,
+    previousProperties,
+    context
+  );
 
   // UpdateTrail keeps omitted fields, but CFn resets most removed ones ('' clears the strings).
   // CFn retains the CloudWatch Logs pair, so do not reset it.

@@ -166,6 +166,9 @@ export async function create(
     const trailArn = result.TrailARN!;
     createdTrailArn = result.TrailARN;
     if (createdTrailArn) reportCreatedResource(logicalId, resourceType, createdTrailArn);
+    if (createRestoresOff(properties, context)) {
+      this.logger.warn(globalEventsTurnedOffWarning(logicalId));
+    }
 
     const basicForCreate =
       eventSelectors && eventSelectors.length > 0
@@ -211,9 +214,6 @@ export async function create(
     }
 
     this.logger.debug(`Successfully created CloudTrail Trail ${logicalId}: ${trailArn}`);
-    if (createRestoresOff(properties, context)) {
-      this.logger.warn(globalEventsTurnedOffWarning(logicalId));
-    }
 
     return {
       physicalId: trailArn,

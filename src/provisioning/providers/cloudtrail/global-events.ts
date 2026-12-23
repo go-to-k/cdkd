@@ -1,10 +1,9 @@
 import { GetTrailCommand } from '@aws-sdk/client-cloudtrail';
 import type { CloudTrailProvider } from '../cloudtrail-provider.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { ResourceUpdateNotSupportedError } from '../../../utils/error-handler.js';
-import { cdkdRemedy } from '../../../utils/pasteable-command.js';
+import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { CreateContext, UpdateContext } from '../../../types/resource.js';
-import { markRevertOwnedRefusal } from '../../revert-no-replace.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { trailBoolean } from './shared.js';
 
 const KEY = 'IncludeGlobalServiceEvents';
@@ -46,10 +45,12 @@ export function createRestoresOff(
 
 /**
  * AWS refuses false on a multi-region trail. A drift revert can still ask for it: the template
- * declares false, and both flags were turned on outside cdkd with no recorded reading.
+ * declares false, and both flags were turned on outside cdkd. A recorded reading rules this out,
+ * since it restores IsMultiRegionTrail: false as well.
  */
 export function refuseGlobalEventsRevert(
   logicalId: string,
+  physicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
@@ -63,11 +64,13 @@ export function refuseGlobalEventsRevert(
   ) {
     return;
   }
-  throw markRevertOwnedRefusal(
-    new ResourceUpdateNotSupportedError(
+  // Not ResourceUpdateNotSupportedError: that one makes the revert summary advise a re-create.
+  throw markNonRetryable(
+    new ProvisioningError(
+      `CloudTrail Trail ${logicalId}: drift --revert not sent: the template declares ${KEY}: false, but the live trail is multi-region, where AWS allows only true, and cdkd has no recorded IsMultiRegionTrail to restore. Declare IsMultiRegionTrail: false and deploy to turn both off, or declare both as true and deploy to keep the live values`,
       resourceType,
       logicalId,
-      `the template declares ${KEY}: false, but the live trail is multi-region, where AWS allows only true. The template does not declare IsMultiRegionTrail, and cdkd has no recorded value to restore it to, so nothing was changed. Declare IsMultiRegionTrail: false and deploy, or run ${cdkdRemedy('cdkd drift', '--accept')} to keep the live value`
+      physicalId
     )
   );
 }

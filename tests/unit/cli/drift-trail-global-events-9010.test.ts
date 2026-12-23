@@ -252,9 +252,11 @@ describe('cdkd drift --revert on a trail that declares IncludeGlobalServiceEvent
   it('refuses when multi-region was also turned on by hand and nothing recorded it', async () => {
     live = { multiRegion: true, globalEvents: true };
     const text = await reverted({ IncludeGlobalServiceEvents: false });
-    expect(text).toContain('could not revert');
+    expect(text).toContain('drift --revert not sent');
     expect(text).toContain('the live trail is multi-region');
-    expect(text).toContain('IsMultiRegionTrail: false');
+    expect(text).toContain('Declare IsMultiRegionTrail: false and deploy');
+    // The template edit fixes this, so nothing may advise a re-create.
+    expect(text).not.toMatch(/re-create|destroy/);
     expect(updates()).toEqual([]);
   });
 

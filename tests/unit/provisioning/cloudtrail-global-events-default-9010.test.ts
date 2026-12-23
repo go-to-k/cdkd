@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { CreateTrailCommand, GetTrailCommand, UpdateTrailCommand } from '@aws-sdk/client-cloudtrail';
+import {
+  CreateTrailCommand,
+  GetTrailCommand,
+  StartLoggingCommand,
+  UpdateTrailCommand,
+} from '@aws-sdk/client-cloudtrail';
 
 // go-to-k/cdkd#9010, measured on CloudFormation (us-west-2, 2026-12-23): it sends
 // false for an omitted IncludeGlobalServiceEvents on create and update, and
@@ -108,6 +113,21 @@ describe('create', () => {
       )
     ).toBe(value);
     expect(warnings().map((l) => l.includes(TURNED_OFF))).toEqual(value ? [] : [true]);
+  });
+
+  it('warns of a restored false even when a later call of the re-create fails', async () => {
+    const answer = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof StartLoggingCommand) throw new Error('denied');
+      return answer(command);
+    });
+    await expect(
+      created(
+        { IsLogging: true },
+        { replayingState: true, restoredObservedProperties: { IncludeGlobalServiceEvents: false } }
+      )
+    ).rejects.toThrow('denied');
+    expect(warnings().map((l) => l.includes(TURNED_OFF))).toEqual([true]);
   });
 
   it.each<[string, Bag, CreateContext | undefined]>([
