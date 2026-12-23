@@ -1824,6 +1824,11 @@
       "scenarios": []
     },
     {
+      "name": "ecs-service-crash-loop",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ecs-service-default-desired-count",
       "annotated": false,
       "scenarios": []
@@ -5424,6 +5429,7 @@
     "ecs-gateway-role-propagation",
     "ecs-schedule-targets",
     "ecs-service-circuit-breaker-rollback",
+    "ecs-service-crash-loop",
     "ecs-service-default-desired-count",
     "ecs-service-gateway-connectors",
     "ecs-taskdef-tags-launch-type",

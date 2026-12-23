@@ -9,7 +9,7 @@ unlisted: true
 
 Run `vp run scenario-coverage` to regenerate.
 
-**99 / 100 canonical scenarios** have at least one integ fixture exercising them. **241 / 733 integ fixtures** carry a `.scenarios.json` sidecar (with 0+ tags); the rest are un-annotated and contributor-reviewed below.
+**99 / 100 canonical scenarios** have at least one integ fixture exercising them. **241 / 731 integ fixtures** carry a `.scenarios.json` sidecar (with 0+ tags); the rest are un-annotated and contributor-reviewed below.
 
 ## How this is computed
 
@@ -140,7 +140,7 @@ These canonical scenarios have NO integ fixture tagged with them. Each is a real
 | `warn-arm-effective-properties` | A provider warn arm that SKIPS or SUBSTITUTES a malformed DECLARED value must record what it actually SENT (`effectiveProperties`), not the declared value. The deploy SUCCEEDS, so recording the declared bag makes state describe something AWS does not hold: `readCurrentState` can never match it, every later `cdkd drift` re-reports the same difference, and `drift --revert` re-issues the same skipped call (issues #1591 / #1612 / #1653 / #1654). Only a real deploy can produce the record and only a real read-side run can prove it converges, so a mocked client agrees with whatever wire assumption the author had. Covered arms: the DynamoDB GlobalTable `StreamSpecification` warn-and-SKIP (retains the PREVIOUS value; drops it when the previous side is malformed too) and the Lambda URL `AuthType` warn-and-SUBSTITUTE (records the previous value on the substituted arm, drops the key on the OMITTED arm) — each asserting the recorded value, the untouched LIVE resource, and that the corrected template then diffs clean against that record (a `cdkd drift` assertion would be vacuous here: drift prefers the `observedProperties` baseline, which is a live read and therefore matches AWS either way). The Lambda arm additionally asserts the security consequence directly (the URL is still IAM-guarded) and that a reverse-replacement replay of a record with no `AuthType` ANNOUNCES the PUBLIC default it falls back to. | [`dynamodb-globaltable`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/dynamodb-globaltable/)<br>[`lambda-url-authtype-replay`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lambda-url-authtype-replay/) |
 | `wide-dag-throttle-retry` | Wide (~100-resource: 80 SSM Parameters + 10 IAM Roles + 10 SNS Topics, 10-deep SSM Fn::Sub chain) single-stack burst deployed under a HIGH `--concurrency` to stress the concurrency limiter + event-driven DAG executor + throttle/retry classifier: a `TooManyRequests` / `Rate exceeded` / HTTP 429 during the burst must be RETRIED (deploy still succeeds) not fatal, the chained subset proves strict DAG ordering, and the destroy burst absorbs ~100 deletes with 0 orphans. | [`throttle-wide-dag`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/throttle-wide-dag/) |
 
-## Un-annotated fixtures (492)
+## Un-annotated fixtures (490)
 
 These integ fixtures have no `.scenarios.json` sidecar. They may or may not exercise a canonical scenario — contributor review needed. To opt out (per-service smoke tests with no canonical pattern), add a sidecar with `{ "scenarios": [] }`.
 
@@ -272,7 +272,6 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`destroy-failed-delete-keeps-dependencies`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/destroy-failed-delete-keeps-dependencies/)
 - [`destroy-nested-cross-region`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/destroy-nested-cross-region/)
 - [`destroy-network-gaps`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/destroy-network-gaps/)
-- [`detective-graph-tags`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/detective-graph-tags/)
 - [`diagnose-failed-deploy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diagnose-failed-deploy/)
 - [`diff-fail-on-destructive`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-fail-on-destructive/)
 - [`diff-orphan-retained-removal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-orphan-retained-removal/)
@@ -339,6 +338,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`ecs-gateway-role-propagation`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-gateway-role-propagation/)
 - [`ecs-schedule-targets`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-schedule-targets/)
 - [`ecs-service-circuit-breaker-rollback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-service-circuit-breaker-rollback/)
+- [`ecs-service-crash-loop`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-service-crash-loop/)
 - [`ecs-service-default-desired-count`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-service-default-desired-count/)
 - [`ecs-service-gateway-connectors`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-service-gateway-connectors/)
 - [`ecs-taskdef-tags-launch-type`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-taskdef-tags-launch-type/)
@@ -367,7 +367,6 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`force-delete-options`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/force-delete-options/)
 - [`foreign-holder-creates`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/foreign-holder-creates/)
 - [`gamelift-game-server-group`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/gamelift-game-server-group/)
-- [`gamelift-realtime-fleet-ports`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/gamelift-realtime-fleet-ports/)
 - [`generated-name-security-group`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/generated-name-security-group/)
 - [`getatt-appsync-s3express-s3tables`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/getatt-appsync-s3express-s3tables/)
 - [`getatt-asg-arn-rule-name`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/getatt-asg-arn-rule-name/)
@@ -413,7 +412,6 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`kinesisvideo-empty-tags-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/kinesisvideo-empty-tags-update/)
 - [`kms-pending-deletion`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/kms-pending-deletion/)
 - [`kvs-import-source-replace`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/kvs-import-source-replace/)
-- [`lakeformation-data-lake-settings`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lakeformation-data-lake-settings/)
 - [`lakeformation-role-switch`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lakeformation-role-switch/)
 - [`lambda-accelerator-config`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lambda-accelerator-config/)
 - [`lambda-alias-provisioned-concurrency`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lambda-alias-provisioned-concurrency/)

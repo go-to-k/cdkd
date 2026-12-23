@@ -162,7 +162,6 @@ const CLASSIFIED: Readonly<Record<string, readonly [number, string]>> = {
   'src/provisioning/providers/ec2/subnet-attributes.ts': [2, 'a small bounded retry of one call, not a wait on the operation'],
   'src/provisioning/providers/ec2/vpc.ts': [1, 'a small bounded retry of one call, not a wait on the operation'],
   'src/provisioning/providers/ecs/cluster-attachments.ts': [1, 'a settle poll after the operation returned; callers pass their own count'],
-  'src/provisioning/providers/ecs/service-create.ts': [1, 'a short rollout poll after the steady-state wait, which honours the flag'],
   'src/provisioning/providers/efs/core.ts': [1, 'a small bounded retry of one call, not a wait on the operation'],
   'src/provisioning/providers/efs/settle-waits.ts': [1, 'a settle poll after the operation returned; callers pass their own count'],
   'src/provisioning/providers/emr-cluster-provider.ts': [2, 'the constructor default and the outer deadline it lifts (getMinResourceTimeoutMs); its waits read it through sdkWaitCapMs, and the scaling-policy budget is sized from it'],
