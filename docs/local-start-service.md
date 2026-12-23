@@ -121,6 +121,10 @@ comes from the task definition's `RuntimePlatform.CpuArchitecture`.
 
 `--no-pull` also covers the metadata sidecar, the helper container described
 under [Networking and service discovery](#networking-and-service-discovery).
+That container runs `amazon/amazon-ecs-local-container-endpoints`: the
+`latest-arm64` tag when the Docker engine is arm64 (such as on Apple silicon),
+`latest-amd64` otherwise, whatever `--platform` says. Docker pulls the tag even
+with `--no-pull` if it is not cached, so cache it before working offline.
 `--no-build` reports an error when the image is not in the local registry.
 `--ecr-role-arn` is for a registry in another account. The override flags are
 explained in
