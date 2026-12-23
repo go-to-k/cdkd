@@ -366,12 +366,14 @@ export function sdkPhysicalIdIsMinted(resourceType: string, physicalId: string):
   return shape === undefined || shape.test(physicalId);
 }
 
+/** Whether a record of this type may name its resource by an alias or address. */
+export function typeHasHiddenIds(resourceType: string): boolean {
+  return Object.hasOwn(MINTED_ID_SHAPES, resourceType);
+}
+
 /** Whether the id is another form of a shaped type's id (a KMS alias), which hides the one it names. */
 export function idHidesMintedId(resourceType: string, physicalId: string): boolean {
-  return (
-    Object.hasOwn(MINTED_ID_SHAPES, resourceType) &&
-    !sdkPhysicalIdIsMinted(resourceType, physicalId)
-  );
+  return typeHasHiddenIds(resourceType) && !sdkPhysicalIdIsMinted(resourceType, physicalId);
 }
 
 /** The last part of these ARNs is unique only within the parent the ARN names. */

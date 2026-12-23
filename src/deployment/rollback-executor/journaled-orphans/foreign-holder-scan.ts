@@ -10,7 +10,7 @@ import { displayIdent, displaySafe, safeMsg } from '../../../utils/display-safe.
 
 export type ForeignHolding =
   | { kind: 'held'; by: string }
-  | { kind: 'unreadable'; what: string; retryable?: true }
+  | { kind: 'unreadable'; what: string; retryable?: true; byAlias?: true }
   | undefined;
 
 /** Fail closed: any record that cannot be read, listed or located makes every answer `unreadable`. */
@@ -96,10 +96,14 @@ export function makeForeignHolderScan(
         by: safeMsg`the state record of stack ${displayIdent(other.stackName)} (${displaySafe(other.region)})`,
       };
     }
-    const maybe = (hidden.get(resourceType) ?? []).find(foreign);
-    if (maybe) {
+    // An alias or an address names a resource of its own region only.
+    const maybe = (hidden.get(resourceType) ?? []).find(
+      (h) => foreign(h) && h.region === self.region
+    );
+    if (maybe && unreadable === undefined) {
       return {
         kind: 'unreadable',
+        byAlias: true,
         what: safeMsg`the state record of stack ${displayIdent(maybe.stackName)} (${displaySafe(maybe.region)}) names one by an alias or address`,
       };
     }

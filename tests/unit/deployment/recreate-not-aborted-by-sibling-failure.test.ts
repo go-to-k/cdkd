@@ -115,6 +115,12 @@ describe('a delete-first re-create is not aborted by a sibling failure (A5)', ()
     expect(tableExists).toBe(true);
   }, 20_000);
 
+  it('keeps the old table when the user already pressed Ctrl-C', async () => {
+    engine.userInterrupted = true;
+    await expect(recreate()).rejects.toThrow(/interrupted by user/);
+    expect(provider.delete).not.toHaveBeenCalled();
+  });
+
   // go-to-k/cdkd#8770: an abandoned Cloud Control CREATE of the re-create is
   // noted, so the failed row journals its token beside the replaced record.
   it('notes the request token of a re-create whose Cloud Control wait was abandoned', async () => {

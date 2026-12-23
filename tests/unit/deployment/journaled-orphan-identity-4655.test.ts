@@ -509,9 +509,33 @@ describe('a redeploy beside its leftover (go-to-k/cdkd#8968)', () => {
   );
 
   it('keeps a key, and counts it as left, when this stack records one by an alias', async () => {
-    const r = await settle('AWS::KMS::Key', KEY, 'alias/app');
+    const type = 'AWS::KMS::Key';
+    const records = { Other: { resourceType: type, physicalId: 'alias/app', properties: {} } };
+    const r = await settle(type, KEY, 'alias/app', { records });
     expect(deleted(r)).toBe(0);
     expect(r.out.unaddressed).toBe(1);
+    expect(r.warned).toContain('names one of that type by an alias or address');
+  });
+
+  it('says nothing about an alias for a key its policy retains', async () => {
+    const type = 'AWS::KMS::Key';
+    const r = await run({
+      ops: [orphan({ resourceType: type, physicalId: KEY, deletionPolicy: 'Retain' })],
+      live: 'absent',
+      records: { Other: { resourceType: type, physicalId: 'alias/app', properties: {} } },
+    });
+    expect(deleted(r)).toBe(0);
+    expect(r.warned).not.toContain('alias');
+  });
+
+  it('settles a key another stack may name by an alias, instead of asking again', async () => {
+    const r = await run({
+      ops: [orphan({ resourceType: 'AWS::KMS::Key', physicalId: KEY, createdResourceIdentity: undefined })],
+      live: 'absent',
+      holding: { kind: 'unreadable', byAlias: true, what: 'the state record of stack Other names one' },
+    });
+    expect(deleted(r)).toBe(0);
+    expect(r.out).toMatchObject({ unaddressed: 1, keepJournal: false });
   });
 
   it('keeps a key this stack records under its ARN', async () => {
@@ -565,6 +589,8 @@ it('hides which key it holds when it records one by an alias', () => {
   } as never;
   expect(classifyFailedOp(left, { Old: record('alias/app') })).toBe('skip-failed-mismatch');
   expect(classifyFailedOp(left, {})).toBe('delete-failed-create');
+  const retained = { ...(left as object), deletionPolicy: 'Retain' } as never;
+  expect(classifyFailedOp(retained, { Old: record('alias/app') })).toBe('orphan-failed-create-retain');
 });
 
 it('cannot tell whether another stack holds the key it records by an alias', async () => {
@@ -580,6 +606,17 @@ it('cannot tell whether another stack holds the key it records by an alias', asy
     what: expect.stringContaining('Other'),
   });
   expect(await scan('AWS::EC2::VPCEndpoint', 'vpce-0aaaaaaaaaaaaaaaa')).toBeUndefined();
+});
+
+it('reads an alias another Region records as another key', async () => {
+  const type = 'AWS::KMS::Key';
+  const scan = makeForeignHolderScan({
+    listStacks: async () => [{ stackName: 'Other', region: 'eu-west-1' }],
+    getState: async () => ({
+      state: { resources: { K: { resourceType: type, physicalId: 'alias/app' } }, outputs: {} },
+    }),
+  } as never)({ stackName: 'App', region: 'us-east-1' });
+  expect(await scan(type, '1234abcd-12ab-34cd-56ef-1234567890ab')).toBeUndefined();
 });
 
 it('proves no difference where Cloud Control made either side', () => {

@@ -9,6 +9,7 @@ import {
   recordHoldsId,
 } from '../orphan-identity.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
+import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
   type FailedOperation,
@@ -51,7 +52,13 @@ export async function applySuccessRule(
         tracked.add(op);
         continue;
       }
-      if (Object.values(stateResources).some((r) => recordHidesItsId(r, op.resourceType))) {
+      const retained =
+        effectiveDeletionPolicy(op.resourceType, op.deletionPolicy, op.attemptedProperties) ===
+        'Retain';
+      if (
+        !retained &&
+        Object.values(stateResources).some((r) => recordHidesItsId(r, op.resourceType))
+      ) {
         logger.warn(
           safeMsg`${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}), which a failed deploy ` +
             safeMsg`of stack ${stack} created, is not deleted: a record of this stack names one of that type by an ` +
@@ -119,7 +126,9 @@ export async function applySuccessRule(
         safeMsg`${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}), which a failed deploy ` +
           safeMsg`of stack ${stack} created, is not deleted: ${holding.what}, so whether another stack holds it is unknown.`
       );
-      unreadable.add(op);
+      // Its record reads the same next time, so waiting for a readable one never ends.
+      if (holding.byAlias === true) op.physicalIdRecoveredFromError = false;
+      else unreadable.add(op);
     }
   }
   return { unreadable, tracked, proven };

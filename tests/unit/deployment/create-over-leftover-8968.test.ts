@@ -12,6 +12,7 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
 import { createOverOwnLeftover, LeftoverRun } from '../../../src/deployment/deploy-engine/create-over-leftover.js';
 import { guardedReplacementCreate } from '../../../src/deployment/deploy-engine/create.js';
 import { writeRollbackJournalSegment } from '../../../src/deployment/deploy-engine/rollback/journal-write.js';
+import { ResourceDeadlineStoppedError, withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import { InterruptedError, type DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
@@ -160,6 +161,54 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
     await expect(createOverOwnLeftover(engine, input, create)).rejects.toBe(error);
     expect(create).toHaveBeenCalledOnce();
     expect(del).not.toHaveBeenCalled();
+  });
+
+  it('deletes nothing when only a record this deploy wrote holds it', async () => {
+    const { engine } = engineWith();
+    Object.assign(engine, { deployStateResources: { Adopted: tracked } });
+    await expect(createOverOwnLeftover(engine, input, refusedOnce())).rejects.toThrow('Failed to create');
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['at the start', 'alias/app', false],
+    ['since the start', 'alias/app', true],
+  ])('keeps a leftover key when a record names one by an alias %s', async (_when, physicalId, live) => {
+    const type = 'AWS::KMS::Key';
+    const records = { Other: { resourceType: type, physicalId, properties: {} } };
+    const key = failedCreate({ resourceType: type, physicalId: '1234abcd-12ab-34cd-56ef-1234567890ab' });
+    const { engine } = engineWith({ failed: [key], own: live ? {} : records });
+    if (live) Object.assign(engine, { deployStateResources: records });
+    const refused = new ProvisioningError('Failed to create key', type, 'Vpce', undefined, awsError());
+    await expect(
+      createOverOwnLeftover(engine, { ...input, resourceType: type }, refusedOnce(refused))
+    ).rejects.toBe(refused);
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('deletes a leftover key when no record names one by an alias', async () => {
+    const type = 'AWS::KMS::Key';
+    const key = failedCreate({ resourceType: type, physicalId: '1234abcd-12ab-34cd-56ef-1234567890ab' });
+    const { engine } = engineWith({ failed: [key] });
+    const refused = new ProvisioningError('Failed to create key', type, 'Vpce', undefined, awsError());
+    await createOverOwnLeftover(engine, { ...input, resourceType: type }, refusedOnce(refused));
+    expect(del).toHaveBeenCalledOnce();
+  });
+
+  it('reports the expired deadline, not the refusal', async () => {
+    const { engine } = engineWith({ failed: [] });
+    let settled: unknown;
+    const run = withResourceDeadline(
+      async () => {
+        settled = await createOverOwnLeftover(engine, input, async () => {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          throw refusal();
+        }).catch((error: unknown) => error);
+      },
+      { warnAfterMs: 1, timeoutMs: 20, onTimeout: () => new Error('deadline fired') }
+    );
+    await run.catch(() => undefined);
+    await vi.waitFor(() => expect(settled).toBeInstanceOf(ResourceDeadlineStoppedError));
   });
 
   it('covers the create of a replacement, leaving the resource it replaces', async () => {

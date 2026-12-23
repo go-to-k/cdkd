@@ -408,7 +408,7 @@ describe('DeployEngine — create-first when a replacement moves its name (#3931
       expect(err!.code).toBe('NAMED_REPLACEMENT_COLLISION');
       expect(err!.message).toContain('created the new resource first because its name differs');
       expect(err!.message).toContain('held by ANOTHER existing resource');
-      expect(err!.message).toContain('Nothing was deleted');
+      expect(err!.message).toContain('The old resource was not deleted');
       expect(err!.message).not.toContain('is now gone');
       expect(isMarkedNonRetryable(err)).toBe(true);
       expect((err!.cause as Error).message).toContain('Function already exist: taken-name');
@@ -689,7 +689,7 @@ describe('DeployEngine — create-first when a replacement moves its name (#3931
 
       expect(err!.code).toBe('NAMED_REPLACEMENT_COLLISION');
       expect(err!.message).toContain('(--recreate-via-sdk-provider)');
-      expect(err!.message).toContain('Nothing was deleted');
+      expect(err!.message).toContain('The old resource was not deleted');
       expect(isMarkedNonRetryable(err)).toBe(true);
       // Once: the recreate's name-release retry is not run on a name the old
       // resource never held.
@@ -755,7 +755,7 @@ describe('DeployEngine — create-first when a replacement moves its name (#3931
       expect(err!.code).toBe('NAMED_REPLACEMENT_COLLISION');
       expect(isMarkedNonRetryable(err)).toBe(true);
       expect(err!.message).toContain(
-        'Nothing was deleted (UpdateReplacePolicy: Retain keeps the old resource in place)'
+        'The old resource was not deleted (UpdateReplacePolicy: Retain keeps the old resource in place)'
       );
       expect(h.callOrder).toEqual(['create']);
     });

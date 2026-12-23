@@ -18,7 +18,11 @@ import { hasReplayMayCollide } from '../retryable-errors/name-collision.js';
 import { createdBeforeFailure, isAuxiliaryFailure } from '../../provisioning/auxiliary-failure.js';
 import { reportedCreatedResource } from '../../provisioning/created-resource-sink.js';
 import { logicalIdShown, resourceTypeShown } from '../../provisioning/composite-id.js';
-import { enclosingDeadlineExpired, sleepWithinDeadline } from '../resource-deadline.js';
+import {
+  enclosingDeadlineExpired,
+  sleepWithinDeadline,
+  throwIfDeadlineExpired,
+} from '../resource-deadline.js';
 import { stackInstanceIdOf } from '../../state/stack-instance-id.js';
 import { describeAwsFailure, isAwsAuthoredFailure } from '../../utils/aws-failure-text.js';
 import { displayStackName, safeMsg } from '../../utils/display-safe.js';
@@ -63,8 +67,9 @@ export async function createOverOwnLeftover<T>(
         safeMsg`Could not look for a leftover of ${logicalIdShown(input.logicalId)}: ${describeAwsFailure(clearError).summary}`
       );
     }
-    // The caller deletes a replacement's old resource on some refusals, never after a Ctrl-C.
+    // The caller deletes a replacement's old resource on some refusals, never after a stop.
     if (engine.userInterrupted) throw new InterruptedError('user');
+    throwIfDeadlineExpired();
     if (!cleared || engine.interrupted) throw error;
     return createOnceReleased(engine, input, create);
   }

@@ -77,15 +77,15 @@ export function classifyFailedOp(
       if (stateHoldsPhysicalId(stateResources, op.resourceType, op.physicalId)) {
         return 'skip-failed-noop';
       }
-      if (Object.values(stateResources).some((r) => recordHidesItsId(r, op.resourceType))) {
-        return 'skip-failed-mismatch';
-      }
       const orphanPolicy = effectiveDeletionPolicy(
         op.resourceType,
         op.deletionPolicy,
         op.attemptedProperties
       );
       if (orphanPolicy === 'Retain') return 'orphan-failed-create-retain';
+      if (Object.values(stateResources).some((r) => recordHidesItsId(r, op.resourceType))) {
+        return 'skip-failed-mismatch';
+      }
       if (orphanPolicy === 'Snapshot') return 'delete-failed-create-with-final-snapshot';
       return 'delete-failed-create';
     }
