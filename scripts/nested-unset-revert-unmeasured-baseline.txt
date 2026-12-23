@@ -1572,7 +1572,6 @@ sdk AWS::KMS::Key 2 071d413b8856d3e8
 sdk AWS::Kinesis::Stream 5 fee5d90e74db6453
 sdk AWS::Kinesis::StreamConsumer 2 071d413b8856d3e8
 sdk AWS::KinesisFirehose::DeliveryStream 482 7a2d140cc47556ce
-sdk AWS::LakeFormation::DataLakeSettings 9 b8ad4bd71c7b2695
 sdk AWS::Lambda::EventInvokeConfig 4 224763b34d6c3e75
 sdk AWS::Lambda::EventSourceMapping 35 e9552649710095c1
 sdk AWS::Lambda::Function 33 4419b768d9120a63
