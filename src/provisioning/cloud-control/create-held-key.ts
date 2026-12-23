@@ -33,6 +33,31 @@ export function declaredCreateKey(
 }
 
 /**
+ * Types whose create refuses these declared values when they are already in use. Add a type only
+ * after measuring that refusal: a wrong row makes a second, untracked resource, and a wholly
+ * declared identifier is no proof (AWS::M2::Deployment's is its application alone).
+ */
+const REFUSED_TAKEN_NAME: ReadonlyMap<string, readonly string[]> = new Map([
+  // AlreadyExists, "A target with name 'x' already exists in this gateway" (measured, #9025).
+  ['AWS::BedrockAgentCore::GatewayTarget', ['GatewayIdentifier', 'Name']],
+]);
+
+/** Whether re-sending this create can never make a second resource. */
+export function unnamedReplayCollides(
+  resourceType: string,
+  properties: Record<string, unknown>
+): boolean {
+  const fields = REFUSED_TAKEN_NAME.get(resourceType);
+  return (
+    fields !== undefined &&
+    fields.every((field) => {
+      const value = Object.hasOwn(properties, field) ? properties[field] : undefined;
+      return typeof value === 'string' && value !== '';
+    })
+  );
+}
+
+/**
  * A create handler may update an existing resource and return its id on SUCCESS or FAILED: neither
  * proves ownership.
  */

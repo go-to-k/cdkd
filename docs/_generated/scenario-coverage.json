@@ -413,6 +413,11 @@
       "scenarios": []
     },
     {
+      "name": "agentcore-gateway-role-propagation",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "agentcore-tools",
       "annotated": true,
       "scenarios": []
@@ -5201,6 +5206,7 @@
   "unannotatedFixtures": [
     "access-key-cloudmap-fix-forward-orphan",
     "acm-certificate",
+    "agentcore-gateway-role-propagation",
     "alb-listener-rule-update",
     "api-gateway-retained-references",
     "apigatewayv2-update-removal",

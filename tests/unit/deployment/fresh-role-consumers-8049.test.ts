@@ -735,7 +735,7 @@ describe('fresh-role consumer ledger (#8049)', () => {
         return 'created';
       });
       await withRetry(op, 'R', {
-        ...(writtenAtMs !== undefined && { freshPrincipalWrittenAtMs: writtenAtMs }),
+        freshPrincipalAtMs: ({ createdOnly }) => (createdOnly === true ? undefined : writtenAtMs),
         now: () => 1_000_000,
         sleep: () => Promise.resolve(),
       }).catch(() => undefined);

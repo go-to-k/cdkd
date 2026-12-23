@@ -150,6 +150,7 @@
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
         "acm-certificate",
+        "agentcore-gateway-role-propagation",
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
@@ -1053,6 +1054,7 @@
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
         "acm-certificate",
+        "agentcore-gateway-role-propagation",
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
@@ -1896,6 +1898,7 @@
       "flag": "--region",
       "integs": [
         "acm-certificate",
+        "agentcore-gateway-role-propagation",
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
@@ -2761,6 +2764,7 @@
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
         "acm-certificate",
+        "agentcore-gateway-role-propagation",
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
@@ -3524,6 +3528,7 @@
     {
       "flag": "--verbose",
       "integs": [
+        "agentcore-gateway-role-propagation",
         "agentcore-tools",
         "api-gateway-retained-references",
         "appsync-schema-update-drift",
@@ -3671,6 +3676,7 @@
       "flag": "--yes",
       "integs": [
         "acm-certificate",
+        "agentcore-gateway-role-propagation",
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
