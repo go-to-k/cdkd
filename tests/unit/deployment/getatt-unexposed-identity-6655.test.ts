@@ -4,6 +4,7 @@ import {
   type ResolverContext,
 } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { DELETE_IDENTITY_ATTRIBUTES } from '../../../src/deployment/recorded-identity-attributes.js';
+import { SDK_PHYSICAL_ID_CLASSES } from '../../../src/deployment/physical-id-classes.js';
 import { getPropertyCoverage } from '../../../src/provisioning/property-coverage.js';
 import { WRITABLE_GETATT_ATTRIBUTES } from '../../../src/provisioning/getatt-attributes.generated.js';
 import { IntrinsicResolutionRefusalError } from '../../../src/utils/error-handler.js';
@@ -88,7 +89,10 @@ const committedLists = (type: string, attribute: string): boolean =>
 
 describe('Fn::GetAtt of a recorded identity id CloudFormation does not expose (#6655)', () => {
   it('every recorded identity attribute is classified, and the committed schema agrees', () => {
+    // recorded-identity-cc-types-8926.test.ts checks the types without a provider.
+    const sdkTypes = new Set(SDK_PHYSICAL_ID_CLASSES.map(([type]) => type));
     for (const [type, attribute] of Object.entries(DELETE_IDENTITY_ATTRIBUTES)) {
+      if (!sdkTypes.has(type)) continue;
       expect(CFN_EXPOSES[type]?.[0], type).toBe(attribute);
     }
     for (const [type, [attribute, exposed]] of Object.entries(CFN_EXPOSES)) {

@@ -160,6 +160,7 @@ export async function update(
   }
 
   if (needsReplacement) {
+    await context?.beforeReplace?.();
     const reason =
       newPolicyName !== oldPolicyName ? 'ManagedPolicyName' : pathChanged ? 'Path' : 'Description';
     log.debug(`${reason} changed, replacing managed policy: ${v(physicalId)} (${reason} mutation)`);

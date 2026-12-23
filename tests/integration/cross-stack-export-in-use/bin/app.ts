@@ -6,6 +6,8 @@ import {
   CrProducerStack,
   EmbraceConsumerStack,
   EmbraceProducerStack,
+  LateConsumerStack,
+  LateProducerStack,
   ProducerStack,
 } from '../lib/stacks.ts';
 
@@ -33,3 +35,6 @@ new EmbraceConsumerStack(app, 'CdkdExportInUseEmbraceCons', {
 // alone; `addDependency` keeps `--all`'s order.
 const crProducer = new CrProducerStack(app, 'CdkdExportInUseCrProd', { env });
 new CrConsumerStack(app, 'CdkdExportInUseCrCons', { env }).addDependency(crProducer);
+
+const lateProducer = new LateProducerStack(app, 'CdkdExportInUseLateProd', { env, updated });
+new LateConsumerStack(app, 'CdkdExportInUseLateCons', { env }).addDependency(lateProducer);
