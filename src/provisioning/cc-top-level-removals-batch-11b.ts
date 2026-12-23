@@ -146,8 +146,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
       SourceIds: {
         ...refused14(
           'the Neptune handler fails to remove the source ids, under CloudFormation too ("The security token included in the request is invalid")',
-          'keep SourceIds in the template, or change SubscriptionName in the same deploy to replace the subscription',
-          { onlyWhileDeclared: ['SourceType'] }
+          'keep SourceIds in the template, or replace the subscription: change SubscriptionName in the same deploy and pass --force-stateful-recreation',
+          { onlyWhileDeclared: ['SourceType'], onlyWhileSetUnchanged: 'SourceType' }
         ),
         measuredOn: '2026-12-23',
       },
