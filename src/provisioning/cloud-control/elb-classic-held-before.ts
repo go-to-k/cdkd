@@ -35,11 +35,8 @@ export function policyName(policy: unknown): string | undefined {
   return typeof name === 'string' && name !== '' ? name : undefined;
 }
 
-const definitions = (bag: Bag): Bag =>
-  Object.fromEntries(POLICY_LIST_KEYS.map((key) => [key, bag[key]]));
-
-/** The policies `bags` define or attach to a listener, as the plan and the patch count them. */
-export function namedPolicyNames(bags: readonly Bag[]): Set<string> {
+/** The policies `bags` define; a listener attaching one owns only the attachment, as in CloudFormation. */
+export function definedPolicyNames(bags: readonly Bag[]): Set<string> {
   const out = new Set<string>();
   for (const bag of bags) {
     for (const key of POLICY_LIST_KEYS) {
@@ -48,18 +45,8 @@ export function namedPolicyNames(bags: readonly Bag[]): Set<string> {
         if (name !== undefined) out.add(name);
       }
     }
-    for (const listener of arrayOf(bag['Listeners'])) {
-      if (!isObject(listener)) continue;
-      for (const name of arrayOf(listener['PolicyNames']))
-        if (typeof name === 'string' && name !== '') out.add(name);
-    }
   }
   return out;
-}
-
-/** The policies `bags` define; a listener attaching one owns only the attachment, as in CloudFormation. */
-export function definedPolicyNames(bags: readonly Bag[]): Set<string> {
-  return namedPolicyNames(bags.map(definitions));
 }
 
 /** The policies a pre-write read of the load balancer holds that no `owners` bag defines. */
@@ -211,7 +198,7 @@ export function markClassicElbEvidence(
   for (const path of CLASSIC_ELB_HELD_BEFORE_PATHS)
     markAttempted?.(path, heldBeforeNames(held, owners));
   if (held === undefined) return;
-  const present = namedPolicyNames([definitions(held)]);
+  const present = definedPolicyNames([held]);
   const shown = liveStickinessItems(held);
   const sent = new Set([...sentBefore].filter((item) => shown.has(item)));
   for (const policy of arrayOf(properties['Policies'])) {
@@ -245,9 +232,7 @@ export function withStickinessReadUnderPolicies(
   const sent = items?.get(CLASSIC_ELB_STICKINESS_SENT_PATH);
   if (sent === undefined) return settled;
   // A listener's attachment is no definition: the read lists one the failed update made.
-  const skip = namedPolicyNames(
-    [settled, ...(desired !== undefined ? [desired] : [])].map(definitions)
-  );
+  const skip = definedPolicyNames([settled, ...(desired !== undefined ? [desired] : [])]);
   const folded: Bag[] = [];
   for (const [key, [attribute, type]] of Object.entries(STICKINESS_KEYS)) {
     for (const entry of arrayOf(live[key])) {
