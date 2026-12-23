@@ -915,6 +915,7 @@
         "cc-elbv2-attributes",
         "drift-no-snapshot-spellings",
         "drift-revert-firehose",
+        "gamelift-realtime-fleet-ports",
         "loggroup-never-expire-guard",
         "s3-object-lock",
         "secrets-array-nested"

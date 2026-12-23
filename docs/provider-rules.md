@@ -1976,10 +1976,10 @@ alone also drops what the service added, where CloudFormation keeps it.
 `CC_SERVICE_ADDED_ENTRIES` (`src/provisioning/cc-service-added-entries.ts`)
 names the exact entries measured on AWS and the resources that get them. Never
 infer one from a record that lacks it: it can be one a failed deploy sent, and
-keeping it can leave a port open. `cdkd drift` reports one of these entries
-only when it is closed while the recorded snapshot holds it: opening it again
-after `drift --accept` recorded it closed, or closing it when no snapshot holds
-it, is not reported.
+keeping it can leave a port open. `cdkd drift` compares one of these entries
+only when its baseline holds it: the recorded snapshot, or without one the
+template. So opening one again after `drift --accept` recorded it closed, or
+closing one the baseline lacks, is not reported.
 
 **A required write-only nested member is re-sent on every Cloud Control
 update (#8111, #8140).** Where the read model returns the member's object

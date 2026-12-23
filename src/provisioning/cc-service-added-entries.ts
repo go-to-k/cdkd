@@ -6,8 +6,8 @@ type Bag = Readonly<Record<string, unknown>>;
 interface ServiceAddedList {
   readonly identity: (entry: Bag) => string;
   readonly entries: readonly Bag[];
-  /** Whether the service adds them to a resource declared like this. */
-  readonly when: (desired: Bag) => boolean;
+  /** The service adds them only to a resource that declares this property. */
+  readonly onlyWith: string;
 }
 
 /**
@@ -31,10 +31,12 @@ export const CC_SERVICE_ADDED_ENTRIES: Readonly<
         { FromPort: 33400, ToPort: 33500, IpRange: '0.0.0.0/0', Protocol: 'UDP' },
         { FromPort: 1900, ToPort: 2000, IpRange: '0.0.0.0/0', Protocol: 'TCP' },
       ],
-      when: (desired) => typeof desired['ScriptId'] === 'string' && desired['ScriptId'] !== '',
+      onlyWith: 'ScriptId',
     },
   },
 };
+
+const names = (bag: Bag, key: string): boolean => typeof bag[key] === 'string' && bag[key] !== '';
 
 const entriesOf = (bag: Bag, key: string): Bag[] => {
   const list = bag[key];
@@ -43,7 +45,9 @@ const entriesOf = (bag: Bag, key: string): Bag[] => {
 
 const listsOf = (resourceType: string, desired: Bag): Array<[string, ServiceAddedList]> =>
   Object.hasOwn(CC_SERVICE_ADDED_ENTRIES, resourceType)
-    ? Object.entries(CC_SERVICE_ADDED_ENTRIES[resourceType]!).filter(([, row]) => row.when(desired))
+    ? Object.entries(CC_SERVICE_ADDED_ENTRIES[resourceType]!).filter(([, row]) =>
+        names(desired, row.onlyWith)
+      )
     : [];
 
 function serviceAdded(key: string, row: ServiceAddedList, live: Bag, desired: Bag): Bag[] {
@@ -73,6 +77,22 @@ export function withoutServiceAddedEntries<T extends Bag | undefined>(
     result = list.length === 0 && desired[key] === undefined ? others : { ...others, [key]: list };
   }
   return result as T;
+}
+
+/**
+ * A revert starts from what AWS shows, which can lack the property that decides the row. Put the
+ * recorded one on both sides, so the patch does not change.
+ */
+export function withServiceAddedDeciders(
+  resourceType: string,
+  sides: { readonly desired: Record<string, unknown>; readonly previous: Record<string, unknown> },
+  recorded: Bag
+): { desired: Record<string, unknown>; previous: Record<string, unknown> } {
+  const missing = listsOf(resourceType, recorded)
+    .map(([, row]) => row.onlyWith)
+    .filter((key) => sides.desired[key] === undefined && sides.previous[key] === undefined);
+  const added = Object.fromEntries(missing.map((key) => [key, recorded[key]]));
+  return { desired: { ...sides.desired, ...added }, previous: { ...sides.previous, ...added } };
 }
 
 /** Both sides of a read-back comparison without the entries the service added. */

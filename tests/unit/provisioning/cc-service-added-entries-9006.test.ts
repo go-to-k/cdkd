@@ -4,7 +4,7 @@
  * CloudFormation keeps. Only those exact rules are kept: any other can be one cdkd sent.
  */
 import * as fc from 'fast-check';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   CC_SERVICE_ADDED_ENTRIES,
   withoutServiceAddedEntries,
@@ -23,6 +23,8 @@ import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-converge
 import { heldRemovedKeys } from '../../../src/deployment/deploy-engine/observed-capture-held-removals.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { withUnsettledRecordChanges } from '../../../src/cli/commands/drift/unsettled-changes.js';
+import { applyRevertUpdate } from '../../../src/cli/commands/drift/revert-apply.js';
+import type { ApplyRevertUpdateArgs } from '../../../src/cli/commands/drift/revert-outcome.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
@@ -113,7 +115,15 @@ describe('an update of the ports of a Realtime fleet (#9006)', () => {
   });
 
   it('reads nothing for another property', async () => {
-    expect((await after({ previous: [A], desired: [A], live: [A] })).reads).toBe(0);
+    let reads = 0;
+    const desired = bag([A], { ScriptId: 'script-1', Description: 'new' });
+    const patch = new JsonPatchGenerator().generatePatch(bag([A]), desired);
+    const out = await withServiceAddedEntriesKept(FLEET, patch, desired, () => {
+      reads++;
+      return Promise.resolve(bag([A, ...SERVICE]));
+    });
+    expect(out.map((op) => op.path)).toEqual(['/Description']);
+    expect(reads).toBe(0);
   });
 
   it('sends nothing when the model cannot be read', async () => {
@@ -241,6 +251,7 @@ describe('cdkd drift and its revert (#9006)', () => {
     ['another rule was opened', [A, B, ...SERVICE], undefined, true],
     ['a rule of GameLift was closed', [A, UDP], [A, ...SERVICE], true],
     ['one was closed with no snapshot', [A, UDP], undefined, false],
+    ['one the template declares was closed', [A], [A, UDP], true],
     ['a closing was accepted and it was opened again', [A, ...SERVICE], [A, UDP], false],
   ])('compares the ports when %s', async (_name, aws, observed, drifted) => {
     expect((await drift(aws, observed)).length > 0).toBe(drifted);
@@ -282,6 +293,44 @@ describe('cdkd drift and its revert (#9006)', () => {
     expect(await compare([B, ...SERVICE])).toHaveLength(1);
   });
 
+  it('a revert keeps them when neither the read nor the snapshot shows the script', async () => {
+    const live = bag([B, ...SERVICE], {});
+    const snapshot = bag([A], {});
+    const revert = async (recorded: Bag): Promise<unknown> => {
+      const update = vi.fn<ResourceProvider['update']>(() =>
+        Promise.resolve({ physicalId: 'fleet-1', wasReplaced: false, attributes: {} })
+      );
+      await applyRevertUpdate({
+        logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+        tally: { reverted: [] },
+        report: { stackName: 'S', region: 'us-east-1', state: { resources: {} } },
+        narrowedByLogicalId: new Map(),
+        reRecordedByLogicalId: new Map(),
+        settledByRevert: new Map(),
+        outcome: {
+          ...{ kind: 'drifted', logicalId: 'R', resourceType: FLEET },
+          ...{ changes: [], awsProperties: live, uncertifiedPaths: [] },
+        },
+        stateResource: {
+          ...{ physicalId: 'fleet-1', resourceType: FLEET, provisionedBy: 'cc-api' },
+          ...{ properties: recorded, observedProperties: snapshot, attributes: {}, dependencies: [] },
+        },
+        provider: { update },
+        secrets: new Map(),
+        revertBaseline: snapshot,
+        newProperties: snapshot,
+        routedThroughCloudControl: true,
+      } as unknown as ApplyRevertUpdateArgs);
+      const [, , , desired, previous] = update.mock.calls[0]!;
+      const patch = new JsonPatchGenerator().generatePatch(previous, desired);
+      expect(patch.map((op) => op.path)).toEqual([`/${KEY}`]);
+      const sent = await withServiceAddedEntriesKept(FLEET, patch, desired, () => Promise.resolve(live));
+      return appliedModel(live, sent)?.[KEY];
+    };
+    expect(sorted(await revert(bag([A])))).toEqual(sorted([A, ...SERVICE]));
+    expect(sorted(await revert(bag([A], { BuildId: 'build-1' })))).toEqual(sorted([A]));
+  });
+
   it('a revert to a baseline without them keeps them', async () => {
     const { list } = await after({ previous: [B, ...SERVICE], desired: [A], live: [B, ...SERVICE] });
     expect(sorted(list)).toEqual(sorted([A, ...SERVICE]));
@@ -291,8 +340,9 @@ describe('cdkd drift and its revert (#9006)', () => {
 describe('every list in the table', () => {
   it('names a real property, and entries of distinct identity', () => {
     for (const [type, lists] of Object.entries(CC_SERVICE_ADDED_ENTRIES))
-      for (const [key, { entries, identity }] of Object.entries(lists)) {
+      for (const [key, { entries, identity, onlyWith }] of Object.entries(lists)) {
         expect(TOP_LEVEL_PROPERTIES.get(type)).toContain(key);
+        expect(TOP_LEVEL_PROPERTIES.get(type)).toContain(onlyWith);
         expect(new Set(entries.map(identity)).size).toBe(entries.length);
       }
   });

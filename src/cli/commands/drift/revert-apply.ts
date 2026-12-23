@@ -1,3 +1,4 @@
+import { withServiceAddedDeciders } from '../../../provisioning/cc-service-added-entries.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
 import {
   isHeldBeforePath,
@@ -174,6 +175,11 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         stateResource.properties
       ));
     }
+    ({ desired: sentProperties, previous: previousSent } = withServiceAddedDeciders(
+      outcome.resourceType,
+      { desired: sentProperties, previous: previousSent },
+      stateResource.properties ?? {}
+    ));
     // A write-only graft or a re-read unsettled key can change lists outside the planned paths.
     const refusal = siblingRevertRefusal(
       outcome,

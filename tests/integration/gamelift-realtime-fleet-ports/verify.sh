@@ -57,14 +57,22 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-deploy() { # usage: deploy <phase>
-  echo "==> Phase $1: deploy"
+deploy() { # usage: deploy <phase> [deploy options...]
+  local phase="$1"
+  shift
+  echo "==> Phase ${phase}: deploy"
   STARTED=1
-  CDKD_TEST_PHASE="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
-    --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
+  CDKD_TEST_PHASE="${phase}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes "$@"
+}
+record() { # usage: record <logical id>
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -e --arg id "$1" '.resources[$id]'
 }
 recorded_id() { # usage: recorded_id <logical id>
-  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -er --arg id "$1" '.resources[$id].physicalId'
+  record "$1" | jq -er '.physicalId'
+}
+drift_report() {
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --stack-region "${REGION}" --json
 }
 
 ports() {
@@ -92,22 +100,27 @@ expect_ports '["33600-33610/UDP 10.0.0.0/8","33620-33625/UDP 10.0.0.0/8"]' 1
 # Load-bearing: writing or removing the declared list alone closes GameLift's own ports.
 deploy 2
 expect_ports '["33600-33610/UDP 10.0.0.0/8"]' 2
-echo "==> Drift after phase 2"
+echo "==> Drift after phase 2, against the snapshot"
 DRIFT_RC=0
-DRIFT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || DRIFT_RC=$?
-if [ "${DRIFT_RC}" != 0 ]; then
-  echo "FAIL: cdkd drift exited ${DRIFT_RC} on an unchanged fleet: ${DRIFT} (go-to-k/cdkd#9006)" >&2
+DRIFT="$(drift_report)" || DRIFT_RC=$?
+if [ "${DRIFT_RC}" != 0 ] || ! jq -e 'length == 1 and .[0].drifted == [] and ([.[0].clean[] | select(.logicalId == "Fleet")] | length) == 1' <<<"${DRIFT}" >/dev/null; then
+  echo "FAIL: cdkd drift (exit ${DRIFT_RC}) did not find the unchanged fleet clean: ${DRIFT} (go-to-k/cdkd#9006)" >&2
   exit 1
 fi
-if ! jq -e --arg stack "${STACK}" '[.[] | select(.stack == $stack)] | length == 1 and .[0].drifted == [] and ([.[0].notCompared[]?.logicalId] | index("Fleet") == null)' <<<"${DRIFT}" >/dev/null; then
-  echo "FAIL: cdkd drift did not compare the fleet, or reported drift: ${DRIFT} (go-to-k/cdkd#9006)" >&2
-  exit 1
-fi
-echo "    OK: no drift is reported"
+echo "    OK: the fleet is clean"
 deploy 3
 expect_ports '[]' 3
-deploy 4
+deploy 4 --no-capture-observed-state
 expect_ports '["33630-33635/UDP 10.0.0.0/8"]' 4
+echo "==> Drift after phase 4, against the template alone"
+record Fleet | jq -e 'has("observedProperties") | not' >/dev/null || { echo "FAIL: premise: phase 4 recorded a snapshot" >&2; exit 1; }
+# Load-bearing: the template does not declare GameLift's own ports.
+DRIFT="$(drift_report)" || true
+if ! jq -e 'length == 1 and ([.[0] | .clean[], .drifted[] | select(.logicalId == "Fleet")] | length) == 1 and ([.[0].drifted[].changes[].path | select(startswith("EC2InboundPermissions"))] | length) == 0' <<<"${DRIFT}" >/dev/null; then
+  echo "FAIL: cdkd drift reported the ports GameLift opened, or did not compare the fleet: ${DRIFT} (go-to-k/cdkd#9006)" >&2
+  exit 1
+fi
+echo "    OK: GameLift's own ports are not drift"
 
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force
