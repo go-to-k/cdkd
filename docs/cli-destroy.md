@@ -139,9 +139,9 @@ A destroy that exits `0` can still leave these behind:
   cannot be written, or a state record or rollback journal that names
   `AWS::IAM::AccessKey` cannot be read, the destroy keeps the state and fails
   ([what a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
-  Before removing the record, cdkd reads the rollback journal again under the
-  stack's lock (one more read, as it was first read before the lock); a stack
-  that names an access key costs one more read of each file that names it.
+  The removal reuses the reads the destroy already makes under the stack's
+  lock, so a stack with no access key costs no extra S3 read. One that names
+  an access key costs one more read of each file that names it.
 - **Stacks inside a CDK Stage, when you passed `--all`.** `--all` selects
   top-level stacks only. Use `cdkd destroy 'MyStage/*'` or `'**'`.
 
