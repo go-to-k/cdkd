@@ -208,8 +208,8 @@ drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
 drift-nested-unset-members	2026-12-22T21:30:14Z	PASS	401	verify.sh	rc ok, orph clean
-drift-no-snapshot-spellings	2026-12-23T09:34:32Z	PASS	401	verify.sh	rc ok, orph clean
-drift-revert	2026-12-23T03:29:45Z	PASS	709	verify.sh	PR #8973 (#8963, #8969) 6ef8955b6 us-east-1; rc ok, orph clean
+drift-no-snapshot-spellings	2026-12-23T15:54:35Z	PASS	617	verify.sh	rc ok, orph clean
+drift-revert	2026-12-23T15:44:17Z	PASS	716	verify.sh	rc ok, orph clean
 drift-revert-arrays	2026-12-23T03:42:04Z	PASS	234	verify.sh	PR #8973 (#8963, #8969) 230b763d9 us-east-1; rc ok, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -339,12 +339,12 @@ globaltable-keyschema-replace	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d7
 globaltable-stream-view-type	2026-12-22T21:43:02Z	PASS	1347	verify.sh	PR 8935 at 51468962d; rc ok, orph clean; own bucket
 globaltable-template-baseline-drift	2026-12-23T09:34:32Z	PASS	90	verify.sh	rc ok, orph clean
 glue-securityconfig-replace	2026-12-03T13:10:28Z	PASS	60	verify.sh	rc ok, orph clean (#7640 b3)
-glue-update-hardening	2026-12-22T09:49:10Z	PASS	486	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
+glue-update-hardening	2026-12-23T15:52:19Z	PASS	481	verify.sh	rc ok, orph clean
 groundstation-telemetry-sink	2026-12-21T09:16:15Z	PASS	81	verify.sh	rc ok, orph clean; #8803 provenance retry (§8-d: RED with retry + row reverted, GREEN with row only removed)
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
 healthimaging-stateful-update-fallback	2026-12-11T01:01:50Z	PASS	312	verify.sh	rc ok, orph clean; #8019 07f4601d5
 held-key-rename	2026-12-22T09:59:30Z	PASS	151	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
-iam-access-key	2026-12-22T09:37:36Z	PASS	636	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
+iam-access-key	2026-12-23T15:03:15Z	PASS	757	verify.sh	rc ok, orph clean
 iam-managed-policy	2026-12-22T10:00:11Z	PASS	241	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 iam-managed-policy-outside-principal	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 iam-oidc-provider	2026-11-28T20:12:42Z	PASS	127	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
@@ -396,7 +396,7 @@ kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orp
 kms-pending-deletion	2026-12-21T04:28:46Z	PASS	85	verify.sh	rc ok, orph clean
 kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 lakeformation-role-switch	2026-12-22T10:03:16Z	PASS	201	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
-lambda	2026-12-23T14:38:58Z	PASS	170	verify.sh	PR 9015 at eed6400d5c: rc ok, orph clean
+lambda	2026-12-23T14:52:42Z	PASS	130	verify.sh	rc ok, orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep

@@ -3,6 +3,12 @@
  * ValidationConnection. REDSHIFT is unmeasured.
  */
 import { asRecord } from './shared.js';
+import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
+import { noEchoLeavesOf } from '../../../deployment/secret-redaction/noecho-leaves.js';
+import {
+  mentionsDynamicReference,
+  type RecordedProvenanceFields,
+} from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 
 type Bag = Record<string, unknown>;
@@ -78,6 +84,89 @@ export function canonicalizeViewDefinitionForDrift(properties: Bag): Bag {
 }
 
 /**
+ * GetTable leaves the SQL out for a caller Lake Formation does not make an administrator, so a text
+ * only one side holds says nothing about the view. The other side takes it: --revert sends the SQL.
+ * A snapshot captured without it first takes the text last deployed (`properties`), unless that text
+ * holds a dynamic reference or a mask: neither is the SQL that was sent.
+ */
+export function withUnreadViewText(
+  baseline: Bag,
+  aws: Bag,
+  properties: Bag = {},
+  provenance: RecordedProvenanceFields = {}
+): { baseline: Bag; aws: Bag } {
+  const [sent, read] = [representationsOf(baseline), representationsOf(aws)];
+  if (sent === undefined || read === undefined) return { baseline, aws };
+  const holdsText = (rep: Bag): boolean => TEXT_MEMBERS.some((key) => present(rep[key]));
+  const complete = (own: Bag[], others: Bag[]): Bag[] =>
+    own.map((rep) => {
+      if (rep['Dialect'] !== ROUND_TRIP_DIALECT || holdsText(rep)) return rep;
+      const same = others.filter((item) => byDialect(item, rep) === 0);
+      if (same.length !== 1 || !holdsText(same[0]!)) return rep;
+      const out = { ...rep };
+      for (const key of TEXT_MEMBERS) if (present(same[0]![key])) out[key] = same[0]![key];
+      return out;
+    });
+  const masked = noEchoLeavesOf(provenance);
+  const deployed = (representationsOf(properties) ?? []).filter(
+    (rep, index) => !TEXT_MEMBERS.some((key) => isRedactedText(rep[key], index, key, masked))
+  );
+  const known = complete(sent, deployed);
+  return {
+    baseline: withRepresentations(baseline, sent, complete(known, read)),
+    aws: withRepresentations(aws, read, complete(read, known)),
+  };
+}
+
+/** A record that does not say where it holds a mask is judged by its text. */
+function isRedactedText(
+  text: unknown,
+  index: number,
+  key: string,
+  masked: ReadonlyArray<ReadonlyArray<string | number>> | undefined
+): boolean {
+  if (typeof text !== 'string') return false;
+  if (text === SECRET_MASK || mentionsDynamicReference(text)) return true;
+  if (masked === undefined) return text.includes(SECRET_MASK);
+  const path = ['TableInput', 'ViewDefinition', 'Representations', index, key];
+  return masked.some(
+    (leaf) => leaf.length <= path.length && leaf.every((part, at) => part === path[at])
+  );
+}
+
+const viewOf = (properties: Bag): unknown => asRecord(properties['TableInput'])?.['ViewDefinition'];
+
+function holdsUnreadText(view: unknown): boolean {
+  const reps = asRecord(view)?.['Representations'];
+  return (
+    Array.isArray(reps) &&
+    reps.some((item) => {
+      const rep = asRecord(item);
+      return (
+        rep?.['Dialect'] === ROUND_TRIP_DIALECT && !TEXT_MEMBERS.some((key) => present(rep[key]))
+      );
+    })
+  );
+}
+
+function representationsOf(properties: Bag): Bag[] | undefined {
+  const view = asRecord(asRecord(properties['TableInput'])?.['ViewDefinition']);
+  const reps = view?.['Representations'];
+  if (!Array.isArray(reps) || reps.some((rep) => asRecord(rep) === undefined)) return undefined;
+  return reps as Bag[];
+}
+
+function withRepresentations(properties: Bag, before: Bag[], after: Bag[]): Bag {
+  if (after.every((rep, index) => rep === before[index])) return properties;
+  const input = asRecord(properties['TableInput'])!;
+  const view = asRecord(input['ViewDefinition'])!;
+  return {
+    ...properties,
+    TableInput: { ...input, ViewDefinition: { ...view, Representations: after } },
+  };
+}
+
+/**
  * UpdateTable refuses StorageDescriptor and SubObjects on a validated view without SPARK; a view
  * with a SPARK representation needs both.
  */
@@ -140,13 +229,25 @@ export function viewRevertPlan(desired: unknown, previous: unknown): ViewRevertP
     Array.isArray(reps) &&
     reps.length > 0 &&
     reps.every((rep) => asRecord(rep)?.['Dialect'] === ROUND_TRIP_DIALECT);
-  if (comparableView(want) === comparableView(live)) {
+  const sendSpark: ViewRevertPlan = holdsUnreadText(live)
+    ? {
+        kind: 'refuse',
+        why:
+          `GetTable returns the view's SQL only to a Lake Formation administrator, so an SQL ` +
+          `changed outside cdkd would be overwritten unseen. Apply the template with ${deploy}`,
+      }
+    : { kind: 'send' };
+  const read = withUnreadViewText(
+    { TableInput: { ViewDefinition: want } },
+    { TableInput: { ViewDefinition: live } }
+  );
+  if (comparableView(viewOf(read.baseline)) === comparableView(viewOf(read.aws))) {
     if (
       sameJson(asRecord(desired)?.['StorageDescriptor'], asRecord(previous)?.['StorageDescriptor'])
     ) {
       return { kind: 'keep-live-view' };
     }
-    if (sparkOnly) return { kind: 'send' };
+    if (sparkOnly) return sendSpark;
     return {
       kind: 'refuse',
       why:
@@ -154,7 +255,7 @@ export function viewRevertPlan(desired: unknown, previous: unknown): ViewRevertP
         `Record the live value with ${accept}, or apply the template with ${deploy}`,
     };
   }
-  if (sparkOnly) return { kind: 'send' };
+  if (sparkOnly) return sendSpark;
   return {
     kind: 'refuse',
     why:

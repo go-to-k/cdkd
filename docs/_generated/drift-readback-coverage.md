@@ -15,8 +15,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 - SDK provider types: **154** (without a readback, reported as `drift unknown`: **1**)
 - Handled properties classified: **1637**
 - Named on the readback path: **1534**
-- Declared unreadable by `getDriftUnknownPaths`: **84**
-- In the committed baseline (does NOT block CI): **19**
+- Declared unreadable by `getDriftUnknownPaths`: **85**
+- In the committed baseline (does NOT block CI): **18**
 - Classified though the schema capture does not list them: **12**
 - **Gaps (blocks CI): 0**
 
@@ -31,7 +31,6 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::CloudFormation::WaitCondition` | `Handle` | baseline |  | cdkd-side input to the S3 signal poll: no AWS resource holds it |
 | `AWS::CloudFormation::WaitCondition` | `Timeout` | baseline |  | cdkd-side input to the S3 signal poll: no AWS resource holds it |
 | `AWS::Connect::Instance` | `DirectoryId` | baseline |  | write-only in the CloudFormation registry schema: AWS never returns it |
-| `AWS::DocDB::DBCluster` | `MasterUserPassword` | baseline |  | a password: DescribeDBClusters never returns it |
 | `AWS::EFS::FileSystem` | `BypassPolicyLockoutSafetyCheck` | baseline |  | write-only in the CloudFormation registry schema: AWS never returns it |
 | `AWS::Events::EventBus` | `EventSourceName` | baseline |  | write-only in the CloudFormation registry schema: AWS never returns it |
 | `AWS::Glue::Trigger` | `StartOnCreation` | baseline |  | write-only in the CloudFormation registry schema: AWS never returns it |
@@ -92,7 +91,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::Cognito::UserPool` | `CognitoUserPoolProvider` | AccountRecoverySetting, AcrConfiguration, AdminCreateUserConfig, AliasAttributes, AutoVerifiedAttributes, DcrConfiguration, DeletionProtection, DeviceConfiguration, EmailAuthenticationMessage, EmailAuthenticationSubject, EmailConfiguration, EmailVerificationMessage, EmailVerificationSubject, EnabledMfas, IssuerConfiguration, KeyConfiguration, LambdaConfig, MfaConfiguration, Policies, Schema, SmsAuthenticationMessage, SmsConfiguration, SmsVerificationMessage, UserAttributeUpdateSettings, UsernameAttributes, UsernameConfiguration, UserPoolAddOns, UserPoolName, UserPoolTags, UserPoolTier, VerificationMessageTemplate, WebAuthnFactorConfiguration, WebAuthnRelyingPartyID, WebAuthnUserVerification |  |
 | `AWS::Connect::Instance` | `ConnectInstanceProvider` | Attributes, IdentityManagementType, InstanceAlias, Tags |  |
 | `AWS::DLM::LifecyclePolicy` | `DLMLifecyclePolicyProvider` | CopyTags, CreateInterval, CrossRegionCopyConfiguration, CrossRegionCopyTargets, DefaultPolicy, Description, Exclusions, ExecutionRoleArn, ExtendDeletion, PolicyClass, PolicyDetails, RetainInterval, State, Tags |  |
-| `AWS::DocDB::DBCluster` | `DocDBProvider` | AvailabilityZones, BackupRetentionPeriod, CopyTagsToSnapshot, DBClusterIdentifier, DBClusterParameterGroupName, DBSubnetGroupName, DeletionProtection, EnableCloudwatchLogsExports, EngineVersion, GlobalClusterIdentifier, KmsKeyId, ManageMasterUserPassword, MasterUsername, MasterUserSecretKmsKeyId, NetworkType, Port, PreferredBackupWindow, PreferredMaintenanceWindow, RestoreToTime, RestoreType, ServerlessV2ScalingConfiguration, SnapshotIdentifier, SourceDBClusterIdentifier, StorageEncrypted, StorageType, Tags, UseLatestRestorableTime, VpcSecurityGroupIds | RotateMasterUserPassword |
+| `AWS::DocDB::DBCluster` | `DocDBProvider` | AvailabilityZones, BackupRetentionPeriod, CopyTagsToSnapshot, DBClusterIdentifier, DBClusterParameterGroupName, DBSubnetGroupName, DeletionProtection, EnableCloudwatchLogsExports, EngineVersion, GlobalClusterIdentifier, KmsKeyId, ManageMasterUserPassword, MasterUsername, MasterUserSecretKmsKeyId, NetworkType, Port, PreferredBackupWindow, PreferredMaintenanceWindow, RestoreToTime, RestoreType, ServerlessV2ScalingConfiguration, SnapshotIdentifier, SourceDBClusterIdentifier, StorageEncrypted, StorageType, Tags, UseLatestRestorableTime, VpcSecurityGroupIds | MasterUserPassword, RotateMasterUserPassword |
 | `AWS::DocDB::DBInstance` | `DocDBProvider` | AutoMinorVersionUpgrade, AvailabilityZone, CACertificateIdentifier, DBClusterIdentifier, DBInstanceClass, DBInstanceIdentifier, EnablePerformanceInsights, PreferredMaintenanceWindow, Tags | CertificateRotationRestart |
 | `AWS::DocDB::DBSubnetGroup` | `DocDBSubnetGroupProvider` | DBSubnetGroupDescription, DBSubnetGroupName, SubnetIds, Tags |  |
 | `AWS::DynamoDB::GlobalTable` | `DynamoDBGlobalTableProvider` | AttributeDefinitions, BillingMode, DeletionProtectionEnabled, GlobalSecondaryIndexes, KeySchema, LocalSecondaryIndexes, ReadOnDemandThroughputSettings, ReadProvisionedThroughputSettings, Replicas, SSESpecification, StreamSpecification, TableClass, TableName, TimeToLiveSpecification, VectorIndexes, WarmThroughput, WriteOnDemandThroughputSettings, WriteProvisionedThroughputSettings | TableType |
