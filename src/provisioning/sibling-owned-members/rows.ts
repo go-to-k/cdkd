@@ -1,3 +1,4 @@
+import { hasOwnKey } from '../../utils/own-keys.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { scalarText } from '../comparable-scalars.js';
 
@@ -83,6 +84,56 @@ export function canonicalJson(value: unknown): string | undefined {
           )
         : v;
   return JSON.stringify(sort(doc));
+}
+
+/**
+ * Unlike `canonicalJson`, tells two redacted values and two plain strings apart. A number and its
+ * string are one value; `document`: so are a JSON document and its text.
+ */
+export function textOf(value: unknown, document = false): string {
+  let doc = value;
+  if (typeof doc === 'number' || typeof doc === 'boolean') doc = String(doc);
+  if (document && typeof doc === 'string') {
+    try {
+      doc = JSON.parse(doc) as unknown;
+    } catch {
+      // Not a document: compared as it is.
+    }
+  }
+  return JSON.stringify(doc, (_key, v: unknown) =>
+    isPlainRecord(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v
+  );
+}
+
+export function getAt(bag: unknown, path: readonly string[]): unknown {
+  let node: unknown = bag;
+  for (const segment of path) {
+    if (!isPlainRecord(node) || !hasOwnKey(node, segment)) return undefined;
+    node = node[segment];
+  }
+  return node;
+}
+
+export function withAt(
+  bag: Record<string, unknown>,
+  path: readonly string[],
+  value: unknown
+): Record<string, unknown> {
+  const [head, ...rest] = path;
+  if (head === undefined) return bag;
+  if (rest.length > 0) {
+    const child = bag[head];
+    if (isPlainRecord(child)) return { ...bag, [head]: withAt(child, rest, value) };
+    if (value === undefined) return bag;
+    if (child !== undefined)
+      throw new Error(`${head} is not an object, so its members cannot be kept`);
+    return { ...bag, [head]: withAt({}, rest, value) };
+  }
+  if (value !== undefined) return { ...bag, [head]: value };
+  const { [head]: _removed, ...kept } = bag;
+  return kept;
 }
 
 function inlinePolicyName(element: unknown): string | undefined {

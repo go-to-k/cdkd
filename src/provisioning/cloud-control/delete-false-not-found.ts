@@ -19,10 +19,19 @@ export async function confirmDeleteNotFound(
   resourceType: string,
   logicalId: string,
   physicalId: string,
-  resendsSoFar: number
+  resendsSoFar: number,
+  /** From `refusedBuiltInObjectType`. */
+  builtIn: string | undefined
 ): Promise<'gone' | 'resend'> {
   const outcome = await readCcResourceModelOutcome.call(this, resourceType, physicalId);
   if (!('model' in outcome)) return 'gone';
+  if (builtIn !== undefined) {
+    this.logger.info(
+      safeMsg`  ${logicalId}: ${builtIn} is built in to Amazon Connect Customer Profiles, which does not delete it on its own; ` +
+        `it stays in its domain until the domain is deleted, as under CloudFormation`
+    );
+    return 'gone';
+  }
   if (resendsSoFar < FALSE_NOT_FOUND_RESENDS) {
     this.logger.info(
       safeMsg`The delete of ${logicalId} (${resourceType}) was answered NotFound, but Cloud Control still reads ${physicalId}; ` +

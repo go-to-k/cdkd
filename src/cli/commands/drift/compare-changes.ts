@@ -44,7 +44,7 @@ import {
   stripSiblingOwnedParentMembers,
   withoutLostUndeclaredMembers,
 } from '../../../provisioning/sibling-owned-members.js';
-import { writerLabel } from './cross-stack-writers.js';
+import { writerLabel } from '../../../deployment/cross-stack-writers.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { hasOwnKey, ownValue, nullPrototypeRecord } from '../../../utils/own-keys.js';
 import { unknownListPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';

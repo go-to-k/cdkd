@@ -36,7 +36,7 @@ import {
   withDerivedNameMasks,
 } from '../../masked-retry-logger.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { markNotGone } from '../../not-gone.js';
+import { markIfMisreadAsGone } from '../../already-deleted-message.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import { planTagDiff, tagPlanWarning } from '../../tag-list.js';
 import type { UpdateContext } from '../../../types/resource.js';
@@ -106,18 +106,14 @@ export function wrapCaughtError(
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
 }
 
-/**
- * Delete classifiers read `NotFound` as already deleted, so another object's not-found must be
- * marked `markNotGone`.
- */
+/** Callers handle the resource being gone first, so no "not found" left in the text is proof of it. */
 export function wrapDeleteError(
   this: RDSProvider,
   mask: ((text: string) => string) | undefined,
   error: unknown,
   build: (text: string) => ProvisioningError
 ): ProvisioningError {
-  const thrown = this.wrapCaughtError(mask, error, build);
-  return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
+  return markIfMisreadAsGone(this.wrapCaughtError(mask, error, build), error);
 }
 
 /** Call `warn` only after the ModifyDB* is accepted; the physical id may be secret-derived. */

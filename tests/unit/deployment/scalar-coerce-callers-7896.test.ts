@@ -397,7 +397,7 @@ describe('every bag sent to a provider is converted through the one helper (go-t
       /diffScalarConversion\(\s*\[diffSecrets, inheritedSecrets, splitPieces, derivedNames\],\s*template,/
     );
     expect(diff).toMatch(/createDiffPrintingMasker\([\s\S]{0,400}splitPieces/);
-    expect(diff).toMatch(/prefixRenameIdsForPlan\(stackName, stateForDiff\),[\s\S]{0,120}scalarConversion\n/);
+    expect(diff).toMatch(/prefixRenameIdsForPlan\(stackName, stateForDiff\),[\s\S]{0,120}scalarConversion,\s*inheritedNoEchoParameters\s*\)/);
   });
 
   // A replay converts with every bag the op's masker reads (`createOpMasker`

@@ -86,15 +86,45 @@ const DOCUMENT_NAME = /^[a-zA-Z0-9_\-.]{3,128}$/;
 const userTags = <T extends { Key: string }>(tags: T[]): T[] =>
   tags.filter((t) => !t.Key.startsWith('aws:'));
 
-function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommandInput): boolean {
+const isUnset = (value: unknown): boolean => value === undefined || value === null || value === '';
+
+/** Not Attachments: whether AWS compares them, or keeps removed ones, was not measured. */
+const VERSION_METADATA = ['DocumentFormat', 'TargetType', 'VersionName'] as const;
+
+/** Only version metadata changed, and the live version has every declared value of it. */
+function holdsVersionChanges(
+  live: DocumentDescription,
+  changes: readonly string[],
+  properties: Record<string, unknown>
+): boolean {
+  return (
+    changes.every((change) => VERSION_METADATA.some((known) => known === change)) &&
+    VERSION_METADATA.every(
+      (key) => isUnset(properties[key]) || live[key] === String(properties[key])
+    )
+  );
+}
+
+/** Undefined when AWS gives no SHA-256: an old document can have a Sha1 hash. */
+function holdsSentContent(
+  live: DocumentDescription,
+  input: UpdateDocumentCommandInput
+): boolean | undefined {
+  if (live.Hash === undefined || (live.HashType ?? 'Sha256') !== 'Sha256') return undefined;
   const hash = createHash('sha256')
     .update(input.Content ?? '')
     .digest('hex');
+  return live.Hash === hash;
+}
+
+function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommandInput): boolean {
   return (
-    (latest.HashType === undefined || latest.HashType === 'Sha256') &&
-    latest.Hash === hash &&
+    holdsSentContent(latest, input) === true &&
     // An omitted TargetType keeps the previous one, so compare only a sent one.
     (input.TargetType === undefined || latest.TargetType === input.TargetType) &&
+    (input.DocumentFormat === undefined ||
+      latest.DocumentFormat === undefined ||
+      latest.DocumentFormat === input.DocumentFormat) &&
     latest.VersionName === input.VersionName
   );
 }
@@ -478,9 +508,20 @@ export class SSMDocumentProvider implements ResourceProvider {
         : immutablePropertyChange(spec, properties, previousProperties, context) !== undefined
     ).map((spec) => spec.key);
     const newVersion = isNewVersionUpdate(properties);
-    const versionChanges = (newVersion ? NEW_VERSION_PROPERTIES : REPLACE_METHOD_PROPERTIES).filter(
+    let versionChanges = (newVersion ? NEW_VERSION_PROPERTIES : REPLACE_METHOD_PROPERTIES).filter(
       changed
     );
+    // A rollback to UpdateMethod Replace of a removal AWS kept: the live document has the values.
+    if (
+      !newVersion &&
+      isNewVersionUpdate(previousProperties) &&
+      createOnly.length === 0 &&
+      versionChanges.length > 0 &&
+      versionChanges.every((key) => isUnset(previousProperties[key])) &&
+      (await this.defaultVersionHolds(physicalId, versionChanges, properties))
+    ) {
+      versionChanges = [];
+    }
     if (createOnly.length > 0 || (!newVersion && versionChanges.length > 0)) {
       throw markNonRetryable(
         new ProvisioningError(
@@ -544,13 +585,25 @@ export class SSMDocumentProvider implements ResourceProvider {
         };
         for (const key of ['DocumentFormat', 'TargetType', 'VersionName'] as const) {
           const value = properties[key];
-          if (value !== undefined && value !== null && value !== '') {
-            input[key] = String(value) as never;
-          }
+          if (!isUnset(value)) input[key] = String(value) as never;
         }
         const attachments = attachmentsParameter(properties['Attachments']);
         if (attachments !== undefined) input.Attachments = attachments;
-        const description = await this.sendNewVersion(input, logicalId, mask);
+        const removed = versionChanges.filter((key) => isUnset(properties[key]));
+        const sent = await this.sendNewVersion(input, logicalId, mask, (latest) =>
+          holdsVersionChanges(latest, versionChanges, properties)
+        );
+        if (sent === 'unchanged') {
+          if (removed.length > 0) {
+            this.logger.warn(
+              mask(
+                safeMsg`SSM document ${logicalId}: the removal of ${removed.join(', ')} changed nothing: Systems Manager makes no new version when nothing else changes, so the live document keeps the previous values, as CloudFormation leaves it. Change Content in the same deploy to make a version without a removed VersionName.`
+              )
+            );
+          }
+          return { physicalId, wasReplaced: false };
+        }
+        const description = sent;
         const version = description?.DocumentVersion;
         if (description?.Status !== 'Active') {
           // With no version in the answer, wait on $LATEST, never the (already Active) default.
@@ -582,16 +635,35 @@ export class SSMDocumentProvider implements ResourceProvider {
     }
   }
 
+  private async defaultVersionHolds(
+    physicalId: string,
+    changes: readonly string[],
+    properties: Record<string, unknown>
+  ): Promise<boolean> {
+    if (!changes.every((key) => VERSION_METADATA.some((known) => known === key))) return false;
+    try {
+      const { Document } = await this.ssmClient.send(
+        new DescribeDocumentCommand({ Name: physicalId })
+      );
+      return Document !== undefined && holdsVersionChanges(Document, changes, properties);
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * DuplicateDocumentContent compares with $LATEST: if it is not the default, an earlier attempt
-   * failed to promote it, so take it up.
+   * failed to promote it, so take it up. 'unchanged': the default version has the sent content, as
+   * far as its hash tells, and every declared value, or only a removal is missing, which
+   * CloudFormation completes with the values kept
    * (cfn-verdict: ssm-document-new-version-removal).
    */
   private async sendNewVersion(
     input: UpdateDocumentCommandInput,
     logicalId: string,
-    mask: MaskerFn
-  ): Promise<DocumentDescription | undefined> {
+    mask: MaskerFn,
+    defaultIsEnough: (latest: DocumentDescription) => boolean
+  ): Promise<DocumentDescription | undefined | 'unchanged'> {
     try {
       return (await this.ssmClient.send(new UpdateDocumentCommand(input))).DocumentDescription;
     } catch (error) {
@@ -606,13 +678,13 @@ export class SSMDocumentProvider implements ResourceProvider {
       } catch {
         throw error;
       }
-      if (
-        latest?.DocumentVersion === undefined ||
-        latest.DocumentVersion === latest.DefaultVersion ||
-        !isSentVersion(latest, input)
-      ) {
+      if (latest?.DocumentVersion === undefined) throw error;
+      if (latest.DocumentVersion === latest.DefaultVersion) {
+        if (holdsSentContent(latest, input) !== false && defaultIsEnough(latest))
+          return 'unchanged';
         throw error;
       }
+      if (!isSentVersion(latest, input)) throw error;
       this.logger.debug(
         mask(
           `SSM document ${logicalId}: version ${latest.DocumentVersion} already holds this content and is not the default; promoting it (an earlier update stopped before it did)`

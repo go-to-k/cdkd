@@ -4,7 +4,7 @@ import type { Logger } from '../../../types/config.js';
 import { PartialFailureError } from '../../../utils/error-handler.js';
 import { S3StateBackend, type StackStateRef } from '../../../state/s3-state-backend.js';
 import { producerRecordKey } from '../../../state/record-keys.js';
-import { createCrossStackWriterLoader } from './cross-stack-writers.js';
+import { createCrossStackWriterLoader } from '../../../deployment/cross-stack-writers.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { AwsClients, setAwsClients, runWithStackAwsClients } from '../../../utils/aws-clients.js';
 import { describeAwsFailure, verboseAwareText } from '../../../utils/aws-failure-text.js';

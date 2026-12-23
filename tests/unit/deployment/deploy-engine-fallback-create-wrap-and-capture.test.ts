@@ -158,10 +158,11 @@ describe('the UPDATE-not-supported replacement fallback: create-failure wrap + o
 
   async function invokeProvision(
     engine: InstanceType<typeof DeployEngine>,
-    updateReplacePolicy?: 'Retain'
+    updateReplacePolicy?: 'Retain',
+    ids = { logical: 'MyResource', physical: 'old-pid' }
   ): Promise<Record<string, { physicalId: string; provisionedBy?: string }>> {
     const change: ResourceChange = {
-      logicalId: 'MyResource',
+      logicalId: ids.logical,
       changeType: 'UPDATE',
       resourceType: TYPE,
       currentProperties: { Mode: 'a' },
@@ -171,8 +172,8 @@ describe('the UPDATE-not-supported replacement fallback: create-failure wrap + o
       ],
     };
     const stateResources = {
-      MyResource: {
-        physicalId: 'old-pid',
+      [ids.logical]: {
+        physicalId: ids.physical,
         resourceType: TYPE,
         properties: { Mode: 'a' },
         attributes: {},
@@ -182,14 +183,14 @@ describe('the UPDATE-not-supported replacement fallback: create-failure wrap + o
     };
     const template: CloudFormationTemplate = {
       Resources: {
-        MyResource: {
+        [ids.logical]: {
           Type: TYPE,
           Properties: { Mode: 'a' },
           ...(updateReplacePolicy && { UpdateReplacePolicy: updateReplacePolicy }),
         },
       },
     };
-    await provisionResource(engine, 'MyResource', change, stateResources, 'MyStack', template);
+    await provisionResource(engine, ids.logical, change, stateResources, 'MyStack', template);
     return stateResources as unknown as Record<
       string,
       { physicalId: string; provisionedBy?: string }
@@ -198,9 +199,10 @@ describe('the UPDATE-not-supported replacement fallback: create-failure wrap + o
 
   function invokeExpectingFailure(
     engine: InstanceType<typeof DeployEngine>,
-    updateReplacePolicy?: 'Retain'
+    updateReplacePolicy?: 'Retain',
+    ids?: { logical: string; physical: string }
   ): Promise<InnerError | null> {
-    return invokeProvision(engine, updateReplacePolicy).then(
+    return invokeProvision(engine, updateReplacePolicy, ids).then(
       () => null,
       (e) => (e as { cause?: unknown }).cause as InnerError
     );
@@ -290,6 +292,19 @@ describe('the UPDATE-not-supported replacement fallback: create-failure wrap + o
       expect(deleteCalls).toEqual(['old-pid']);
       expect(err!.message).toContain('KeyNotFoundFault');
       expect(err!.message).not.toContain('is now gone');
+      expect(replProvider.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { logical: 'PageNotFound', physical: 'old-pid' },
+      { logical: 'MyResource', physical: 'orders-NotFound' },
+    ])('REFUSES to read its own id $logical / $physical as "already gone" (#8947)', async (ids) => {
+      deleteRejection = () =>
+        new Error(`Failed to delete ${ids.logical} (${ids.physical}): AccessDeniedException`);
+
+      const err = await invokeExpectingFailure(makeEngine(), undefined, ids);
+
+      expect(err!.message).toContain('AccessDeniedException');
       expect(replProvider.create).not.toHaveBeenCalled();
     });
 

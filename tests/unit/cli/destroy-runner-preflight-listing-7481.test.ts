@@ -74,17 +74,21 @@ const consumerState: StackState = {
   version: 8,
   stackName: 'Consumer',
   region: REGION,
-  resources: {},
+  resources: producerState().resources,
   outputs: {},
   imports: [{ sourceStack: 'Producer', sourceRegion: REGION, exportName: 'Out' }],
   lastModified: 1,
 };
 
-function makeCtx(listed: StackStateRef[], preflightStateRefs?: readonly StackStateRef[]) {
+function makeCtx(
+  listed: StackStateRef[],
+  preflightStateRefs?: readonly StackStateRef[],
+  consumer: StackState = consumerState
+) {
   const listStacks = vi.fn().mockResolvedValue(listed);
   const getState = vi.fn(async (name: string) =>
     name === 'Consumer'
-      ? { state: consumerState, etag: '"c"' }
+      ? { state: consumer, etag: '"c"' }
       : { state: producerState(), etag: '"p"' }
   );
   const acquireLock = vi.fn().mockResolvedValue(true);
@@ -97,6 +101,19 @@ function makeCtx(listed: StackStateRef[], preflightStateRefs?: readonly StackSta
         deleteState: vi.fn().mockResolvedValue(undefined),
         getState,
         listStacks,
+        prefix: 'cdkd',
+        listNestedStackNames: vi.fn().mockResolvedValue([]),
+        lockUnderPrefix: vi.fn().mockResolvedValue(false),
+        loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
+        loadRollbackJournal: vi.fn(async (name: string) =>
+          name === 'Consumer'
+            ? {
+                segments: [
+                  { timestamp: 1, reason: 'auto-rollback-clean', initialDeploy: true, operations: [] },
+                ],
+              }
+            : null
+        ),
       } as unknown as S3StateBackend,
       lockManager: {
         acquireLock,
@@ -139,6 +156,16 @@ describe('destroy pre-flight consumer scan reuses the selection listing (go-to-k
 
     expect(listStacks).not.toHaveBeenCalled();
     expect(acquireLock).not.toHaveBeenCalled();
+  });
+
+  it('neither scan refuses for a consumer whose first deploy was rolled back (go-to-k/cdkd#8951)', async () => {
+    const refs = [
+      { stackName: 'Producer', region: REGION },
+      { stackName: 'Consumer', region: REGION },
+    ];
+    const { ctx, acquireLock } = makeCtx(refs, refs, { ...consumerState, resources: {} });
+    await runDestroyForStack('Producer', producerState(), ctx);
+    expect(acquireLock).toHaveBeenCalledOnce();
   });
 
   it('the lock-protected scan still sees a consumer the threaded listing predates', async () => {

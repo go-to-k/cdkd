@@ -4,7 +4,7 @@ import type { DiffCalculator } from '../diff-calculator.js';
 import { TemplateParser } from '../template-parser.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { type SyntheticCreateOnly, markNewValueKnownAfterDeploy, siblingsOf } from './shared.js';
-import { extractGetAttRefs } from './in-place-promotion.js';
+import { COMPUTED_READ, getAttRefsForPromotion } from './in-place-promotion.js';
 
 export interface SiblingMover {
   readonly moverType: string;
@@ -172,6 +172,13 @@ export function siblingMoversOf(
   attribute: string
 ): readonly SiblingMover[] | undefined {
   return rowFor(SIBLING_MOVED_ATTRS, type, attribute);
+}
+
+function moversOfRead(type: string, attribute: string): readonly SiblingMover[] | undefined {
+  if (attribute !== COMPUTED_READ) return siblingMoversOf(type, attribute);
+  return Object.hasOwn(SIBLING_MOVED_ATTRS, type)
+    ? Object.values(SIBLING_MOVED_ATTRS[type]!).flat()
+    : undefined;
 }
 
 export function ownerOnlyMoveReason(type: string, attribute: string): string | undefined {
@@ -347,7 +354,7 @@ export function promoteSiblingMovedAttributeDependents(
     const ownerType = Object.hasOwn(desiredTemplate.Resources, ownerId)
       ? desiredTemplate.Resources[ownerId]?.Type
       : undefined;
-    const movers = ownerType === undefined ? undefined : siblingMoversOf(ownerType, attribute);
+    const movers = ownerType === undefined ? undefined : moversOfRead(ownerType, attribute);
     return movers !== undefined && movesOwner(ownerId, movers);
   };
 
@@ -427,13 +434,13 @@ function readsOwnerMovedBy(
   desiredTemplate: CloudFormationTemplate,
   movesOwner: (ownerId: string, movers: readonly SiblingMover[]) => boolean
 ): boolean {
-  for (const [ownerId, attrs] of extractGetAttRefs(value)) {
+  for (const [ownerId, attrs] of getAttRefsForPromotion(value)) {
     const ownerType = Object.hasOwn(desiredTemplate.Resources, ownerId)
       ? desiredTemplate.Resources[ownerId]?.Type
       : undefined;
     if (ownerType === undefined) continue;
     for (const attr of attrs) {
-      const movers = siblingMoversOf(ownerType, attr);
+      const movers = moversOfRead(ownerType, attr);
       if (movers !== undefined && movesOwner(ownerId, movers)) return true;
     }
   }

@@ -427,7 +427,8 @@ export async function computeStackDiff(
       options.forcedNestedChildRuns,
       options.updatePolicy === true,
       prefixRenameIdsForPlan(stackName, stateForDiff),
-      scalarConversion
+      scalarConversion,
+      inheritedNoEchoParameters
     );
   const planned = await previewReplaceResourcePlan({
     diff: diffWith,

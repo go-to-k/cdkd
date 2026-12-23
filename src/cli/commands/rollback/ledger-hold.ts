@@ -5,7 +5,12 @@
 import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
 import type { CreateTokenLedger } from '../../../provisioning/providers/create-token-ledger.js';
 import type { RolledBackCreate } from '../../../state/name-generation.js';
+import {
+  nestedStackHolding,
+  type EmptyConsumerReader,
+} from '../../../state/empty-consumer-record.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
+import type { StackState } from '../../../types/state.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -57,16 +62,44 @@ export async function ledgerHoldsRecord(
   }
 }
 
+/** Only this record names an import handed to a nested stack, so it outlives what that one kept. */
+async function nestedStacksHoldRecord(
+  stateBackend: EmptyConsumerReader,
+  stackName: string,
+  region: string,
+  record: Pick<StackState, 'imports' | 'outputReads'>,
+  logger: ConsoleLogger
+): Promise<boolean> {
+  if (!record.imports?.length && !record.outputReads?.length) return false;
+  let why = 'its nested stacks could not be read, so whether they hold anything is unknown.';
+  try {
+    const holding = await nestedStackHolding(stateBackend, stackName, region);
+    if (holding === undefined) return false;
+    why =
+      `its nested stack ${stackRegionShown(holding, region)} still holds something, which may ` +
+      `use a value this record says it reads.`;
+  } catch (error) {
+    logger.debug(safeMsg`Nested stack read failed: ${asIsMessage(String(error))}`);
+  }
+  logger.warn(
+    safeMsg`State for ${stackRegionShown(stackName, region)} kept: ${why} Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, which takes up what a nested stack kept. To give it up instead, run ${proseQuoted(cdkdRemedy('cdkd state destroy'))} on every nested stack below this one that has a state record, and only then ${proseQuoted(cdkdRemedy('cdkd destroy'))} on this one.`
+  );
+  return true;
+}
+
 export async function removeFullyRolledBackRecord(
   stateBackend: Parameters<typeof recordRetainedForReadoption>[0] &
     Parameters<typeof releaseRegistryMarkerQuietly>[0] &
+    EmptyConsumerReader &
     Pick<S3StateBackend, 'loadCreateTokenLedger' | 'deleteState'>,
   stackName: string,
   region: string,
   logger: ConsoleLogger,
-  emptied: boolean
+  emptied: boolean,
+  record: Pick<StackState, 'imports' | 'outputReads'>
 ): Promise<void> {
   if (!emptied || (await ledgerHoldsRecord(stateBackend, stackName, region, logger))) return;
+  if (await nestedStacksHoldRecord(stateBackend, stackName, region, record, logger)) return;
   await stateBackend.deleteState(stackName, region);
   // Order matters: delete the record, then write the empty retained.json tombstone, then release
   // the registry marker.

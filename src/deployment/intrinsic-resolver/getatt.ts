@@ -107,11 +107,13 @@ export async function resolveGetAtt(
   let attributeName: string;
 
   if (Array.isArray(getAtt)) {
-    // CloudFormation allows an intrinsic as the attribute name (not the logical id), so resolve it
+    // CloudFormation allows a `Ref` to a non-list parameter as the attribute name, so resolve it
     // before any string operation.
     const [rawLogicalId, rawAttributeName] = getAtt;
     logicalId = rawLogicalId;
-    const resolvedAttributeName = await resolver.resolveValue(rawAttributeName, context);
+    const resolved = await resolver.resolveValue(rawAttributeName, context);
+    // A Number parameter is a string to CloudFormation wherever it is referenced.
+    const resolvedAttributeName = typeof resolved === 'number' ? String(resolved) : resolved;
     if (typeof resolvedAttributeName !== 'string') {
       throw markNonRetryable(
         new Error(

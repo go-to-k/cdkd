@@ -1,6 +1,7 @@
 import type { FSxFileSystemProvider } from '../fsx-filesystem-provider.js';
 import {
   DeleteFileSystemCommand,
+  DescribeFileSystemsCommand,
   FileSystemNotFound,
   type DeleteFileSystemOpenZFSOption,
 } from '@aws-sdk/client-fsx';
@@ -8,6 +9,8 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { sendDeleteOrJoin } from '../../final-snapshot/in-flight-delete.js';
 
 export async function deleteImpl(
   this: FSxFileSystemProvider,
@@ -22,11 +25,36 @@ export async function deleteImpl(
   try {
     // Keep the API-default final backup, as CloudFormation does.
     const openZfsOptions = this.toDeleteOpenZFSOptions(properties);
-    await this.getClient().send(
-      new DeleteFileSystemCommand({
-        FileSystemId: physicalId,
-        ...(openZfsOptions && { OpenZFSConfiguration: { Options: openZfsOptions } }),
-      })
+    await sendDeleteOrJoin(
+      () =>
+        this.getClient().send(
+          new DeleteFileSystemCommand({
+            FileSystemId: physicalId,
+            ...(openZfsOptions && { OpenZFSConfiguration: { Options: openZfsOptions } }),
+          })
+        ),
+      {
+        faults: 'any',
+        isNotFound: (error) => error instanceof FileSystemNotFound,
+        deletingStatuses: ['DELETING'],
+        readStatus: async () =>
+          (
+            await this.getClient().send(
+              new DescribeFileSystemsCommand({ FileSystemIds: [physicalId] })
+            )
+          ).FileSystems?.[0]?.Lifecycle ?? 'unknown',
+        assertRegion: async () =>
+          assertRegionMatch(
+            await this.getClient().config.region(),
+            context?.expectedRegion,
+            resourceType,
+            logicalId,
+            physicalId
+          ),
+        sleep: deadlineSleep,
+        logger: this.logger,
+        what: `FSx FileSystem ${logicalId}`,
+      }
     );
   } catch (error) {
     if (error instanceof FileSystemNotFound) {

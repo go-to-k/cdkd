@@ -35,6 +35,7 @@ import {
   type StackState,
   hasReasonlessBaselineRefusal,
 } from '../../types/state.js';
+import type { DroppedRecords, OtherStackMembers } from '../other-stack-members.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
@@ -71,7 +72,11 @@ import {
   type NoEchoCoordinate,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
-import { resourcesWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
+import {
+  droppedRedactedSiblings,
+  goneRecords,
+  resourcesWithoutRedactedSiblingMembers,
+} from '../sibling-redacted-baselines.js';
 import {
   redactedSiblingsAmong,
   withoutRedactedSiblingMembers,
@@ -89,6 +94,7 @@ export interface ObservedCaptureDeps {
   printingSecretsFor: (logicalId: string) => RecordedSecretValues | undefined;
   fingerprintNoEchoValues: () => RecordedSecretValues | undefined;
   provenanceCapture: () => ProvenanceCapture;
+  otherStacks?: OtherStackMembers | undefined;
 }
 
 export class ObservedCapture {
@@ -200,7 +206,8 @@ export class ObservedCapture {
 
   async drainObservedCaptures(
     stateResources: Record<string, ResourceState>,
-    previous: Readonly<Record<string, ResourceState>>
+    previous: Readonly<Record<string, ResourceState>>,
+    dropped?: { before?: DroppedRecords; now?: DroppedRecords }
   ): Promise<number> {
     const captured = await this.deps.provenanceCapture().drainProvenanceCaptures(stateResources);
     if (this.observedCaptureTasks.size === 0) return captured;
@@ -216,15 +223,18 @@ export class ObservedCapture {
     let installed = 0;
     for (let i = 0; i < entries.length; i++) {
       const logicalId = entries[i]![0];
-      const observed = resolved[i];
       const target = stateResources[logicalId];
+      const observed = resolved[i];
+      const recapturedFrom =
+        observed === undefined ? undefined : this.recapturedBaselines.get(observed);
+      if (recapturedFrom !== undefined && target?.observedProperties !== recapturedFrom) {
+        if (target) delete target.observedCaptureMissed;
+        continue;
+      }
       const ownRead = ownReads.get(logicalId);
       if (target && ownRead?.task === entries[i]![1] && observed === undefined) {
         settleOwnWriteRead(this.deps.logger, logicalId, target, ownRead.missed.value);
       } else if (target && observed !== undefined) delete target.observedCaptureMissed;
-      const recapturedFrom =
-        observed === undefined ? undefined : this.recapturedBaselines.get(observed);
-      if (recapturedFrom !== undefined && target?.observedProperties !== recapturedFrom) continue;
       if (target && observed !== undefined) {
         installed++;
         // Mark a copy same-generation (a provider may return `properties` itself); never mark a
@@ -232,12 +242,37 @@ export class ObservedCapture {
         const mark = ownWrites.get(logicalId);
         const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
         const prior = sent?.inPlace === true ? previous[logicalId] : undefined;
-        const read = withCarriedKeys(this.deps, target, observed, !recapturedFrom && prior);
+        const carried = withCarriedKeys(this.deps, target, observed, !recapturedFrom && prior);
         const refresh = refreshes.get(logicalId) === entries[i]![1];
         const before = { ...target };
+        const { otherStacks } = this.deps;
+        const settle =
+          otherStacks &&
+          ((baseline: Record<string, unknown>) =>
+            otherStacks.withoutOthersSecretsAtDrain(
+              logicalId,
+              baseline,
+              stateResources,
+              previous,
+              () =>
+                createUnionSecretMasker([
+                  this.deps.printingSecretsFor(logicalId),
+                  this.deps.fingerprintNoEchoValues(),
+                ]),
+              dropped
+            ));
         if ((refresh || prior !== undefined) && recapturedFrom === undefined) {
-          await installExpectedBaseline(this.deps, logicalId, target, read, stateResources, prior);
+          await installExpectedBaseline(
+            this.deps,
+            logicalId,
+            target,
+            carried,
+            stateResources,
+            prior,
+            settle
+          );
         } else {
+          const read = settle ? await settle(carried) : carried;
           target.observedProperties =
             recapturedFrom !== undefined ? read : markSameGenerationBag({ ...read });
         }
@@ -254,7 +289,10 @@ export class ObservedCapture {
         if (recapturedFrom === undefined) {
           const route = stampProviderOf(this.deps.providerRegistry, target);
           stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
-          stampUndeclaredWrittenKeys(target, undeclaredWrittenKeysOf(read, target, prior));
+          stampUndeclaredWrittenKeys(
+            target,
+            undeclaredWrittenKeysOf(target.observedProperties!, target, prior)
+          );
           await markUnappliedSentKeys(this.deps.logger, route, logicalId, target, prior, observed);
           const mask = createUnionSecretMasker([
             this.deps.printingSecretsFor(logicalId),
@@ -447,7 +485,8 @@ export function pruneMembersSiblingsStoppedWriting(
     retainedOldOnReplacement: ReadonlySet<string>;
     replacedOldMaySurvive: ReadonlyMap<string, unknown>;
   },
-  template?: CloudFormationTemplate
+  template?: CloudFormationTemplate,
+  dropped: { before?: DroppedRecords; now?: DroppedRecords } = {}
 ): number {
   const oldMaySurvive = (logicalId: string): boolean =>
     replacementRun !== undefined &&
@@ -514,11 +553,20 @@ export function pruneMembersSiblingsStoppedWriting(
     changed++;
   }
   // A capture can hold the member of a redacted sibling this deploy then deleted.
+  const gone = goneRecords(previous, next);
   const healed = resourcesWithoutRedactedSiblingMembers(
     next,
-    redactedSiblingsAmong(
-      Object.entries(previous).map(([id, record]) => [id, record && { ...record, past: true }])
-    )
+    redactedSiblingsAmong([
+      ...Object.entries(next),
+      ...Object.entries(droppedRedactedSiblings(dropped.now)),
+      ...Object.entries(droppedRedactedSiblings(dropped.before)).map(
+        ([id, record]): [string, unknown] => [`${id} (before)`, record]
+      ),
+      ...Object.entries(previous).map(([id, record]): [string, unknown] => [
+        `${id} (before)`,
+        id in gone ? record : record && { ...record, past: true },
+      ]),
+    ])
   );
   for (const [logicalId, record] of Object.entries(healed)) {
     if (record === next[logicalId]) continue;

@@ -1,4 +1,4 @@
-import { createCrossStackWriterLoader } from '../drift/cross-stack-writers.js';
+import { createCrossStackWriterLoader } from '../../../deployment/cross-stack-writers.js';
 import {
   cdkdRemedy,
   commandHole,

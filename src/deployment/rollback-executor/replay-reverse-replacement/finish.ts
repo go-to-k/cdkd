@@ -210,6 +210,7 @@ export async function finishReverseReplacement(
         logger,
         inScope: inOriginalPrefix,
         capture: ctx.captureObservedState,
+        otherStacks: ctx.otherStacks,
         publicTokens: new Set([ctx.region, stackName]),
         recreated: true,
       }

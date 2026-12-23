@@ -142,9 +142,10 @@ export async function settleJournalAtStart(
       const failedOnly =
         journal.segments.every((s) => s.operations.length === 0) &&
         journal.segments.some((s) => (s.failedOperations?.length ?? 0) > 0);
-      const nothingToRevert =
-        failedOnly &&
-        journal.segments.every((s) => (s.failedOperations ?? []).every(revertFailedHasNothingToDo));
+      const nothingToRevert = journal.segments.every(
+        (s) =>
+          s.operations.length === 0 && (s.failedOperations ?? []).every(revertFailedHasNothingToDo)
+      );
       const outcome = previousRunOutcome(journal.segments);
       if (!nothingToRevert)
         engine.logger.info(

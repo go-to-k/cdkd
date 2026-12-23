@@ -3,6 +3,7 @@ import type { Logger } from '../types/config.js';
 import { safeMsg } from '../utils/display-safe.js';
 import type { ProtectionFlipRecord } from './providers/deletion-protection-compensation.js';
 import { deniedIdentityReadRefusal } from './identity-read-denied.js';
+import { isSameIdentityValue } from '../deployment/recorded-identity-attributes.js';
 import { assertRecordedIdentity, recordedIdentityId } from './recorded-identity.js';
 import type { DeleteContext } from './region-check.js';
 
@@ -40,6 +41,18 @@ export async function confirmRecordedIdentity<T>(target: {
   });
   throwIfDeadlineExpired();
   return latest;
+}
+
+/** For a read after the comparison above: the name may have passed to another resource since. */
+export function isRecordedIdentity(
+  resourceType: string,
+  context: DeleteContext | undefined,
+  liveId: string | undefined
+): boolean {
+  const recorded = recordedIdentityId(resourceType, context);
+  return (
+    recorded === undefined || (liveId !== undefined && isSameIdentityValue(recorded.value, liveId))
+  );
 }
 
 /** Protection is turned back on by name, and the resource under it is not proven ours. */

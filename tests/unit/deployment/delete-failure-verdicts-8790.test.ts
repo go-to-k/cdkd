@@ -64,10 +64,21 @@ const FAILURES: ReadonlyArray<readonly [string, () => Error]> = [
 
 describe('one "already gone" verdict for every delete path (go-to-k/cdkd#8790)', () => {
   it('reads the needles, and never a typed cdkd failure', () => {
-    expect(isAlreadyDeletedFailure(FAILURES[4]![1](), 'Function not found: f')).toBe(true);
+    expect(isAlreadyDeletedFailure(FAILURES[4]![1](), 'Function not found: f', [])).toBe(true);
     const refusal = FAILURES[7]![1]();
-    expect(isAlreadyDeletedFailure(refusal, refusal.message)).toBe(false);
-    expect(isAlreadyDeletedFailure(new Error('x'), 'Rate exceeded')).toBe(false);
+    expect(isAlreadyDeletedFailure(refusal, refusal.message, [])).toBe(false);
+    expect(isAlreadyDeletedFailure(new Error('x'), 'Rate exceeded', [])).toBe(false);
+  });
+
+  it("never reads the resource's own name as the needle (go-to-k/cdkd#8947)", () => {
+    const verdict = (message: string, ...names: string[]): boolean =>
+      isAlreadyDeletedFailure(new Error(message), message, names);
+    expect(verdict('Failed to delete ANotFoundExceptionB: denied', 'ANotFoundExceptionB')).toBe(false);
+    // The physical id embeds the logical one: the longer name goes first.
+    expect(verdict('NotFoundException-x-NoSuchEntity: denied', 'NotFoundException', 'NotFoundException-x-NoSuchEntity')).toBe(false);
+    expect(verdict('Function not found: ANotFoundExceptionB', 'ANotFoundExceptionB')).toBe(true);
+    // A name that spells no needle leaves the text alone.
+    expect(verdict('Table not found', 'found')).toBe(true);
   });
 
   it('keeps the needles every reader acted on before they were shared', () => {
@@ -124,7 +135,7 @@ describe('one "already gone" verdict for every delete path (go-to-k/cdkd#8790)',
       'Failed while waiting for final snapshot snap-1: InvalidSnapshot.NotFound not found',
       'FINAL_SNAPSHOT_FAILED'
     );
-    expect(isAlreadyDeletedFailure(error, error.message)).toBe(false);
+    expect(isAlreadyDeletedFailure(error, error.message, [])).toBe(false);
     expect(mayReadAsAlreadyDeleted(error)).toBe(false);
   });
 });

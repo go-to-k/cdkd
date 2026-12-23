@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vite-plus/test';
  * one at a time.
  *
  * THE POPULATION: every read of a whole `state.resources` map under
- * `src/cli/commands/drift/` (and `drift.ts`), parsed with a real parser, keyed
+ * `src/cli/commands/drift/` (and `drift.ts` and the loader of the other stacks), parsed with a real parser, keyed
  * `<file>#<enclosing function>#<source text>` and pinned by count. An index
  * read (`state.resources[id]`, `state.resources?.[id]`) is one record, not the
  * map, and is outside. A NEW whole-map read fails here until it is classified:
@@ -29,7 +29,7 @@ type Node = { type: string; start: number; end: number; [k: string]: unknown };
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
 const DIRS = ['src/cli/commands/drift'];
-const FILES = ['src/cli/commands/drift.ts'];
+const FILES = ['src/cli/commands/drift.ts', 'src/deployment/cross-stack-writers.ts'];
 
 const NOT_A_WRITER_QUESTION = 'not a question about which resources write another one';
 const PINNED: Readonly<Record<string, { count: number; why: string }>> = {
@@ -49,15 +49,15 @@ const PINNED: Readonly<Record<string, { count: number; why: string }>> = {
     count: 1,
     why: 'own-stack custom resources by dependency edge; other stacks are checked beside it through crossStackWriters',
   },
-  'src/cli/commands/drift/cross-stack-writers.ts#createCrossStackWriterLoader#state.resources': {
+  'src/deployment/cross-stack-writers.ts#createCrossStackWriterLoader#state.resources': {
     count: 2,
     why: 'whether the stack holds a type some writer can write into (the loader gate), and whether it holds a type of a global service',
   },
-  'src/cli/commands/drift/cross-stack-writers.ts#loadCrossStackWriters#state.resources': {
+  'src/deployment/cross-stack-writers.ts#loadCrossStackWriters#state.resources': {
     count: 1,
     why: 'the same loader gate, asked before the stacks are listed',
   },
-  'src/cli/commands/drift/cross-stack-writers.ts#load#result?.state?.resources': {
+  'src/deployment/cross-stack-writers.ts#load#result?.state?.resources': {
     count: 1,
     why: 'reads ANOTHER stack\'s map to load its writers (the source of the other-stack population)',
   },

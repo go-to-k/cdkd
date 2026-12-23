@@ -19,6 +19,18 @@ export class InplaceAttrPropagationStack extends cdk.Stack {
       stringValue: cdk.Fn.sub('hello-${BaseVal}', { BaseVal: base.stringValue }),
     });
 
+    // go-to-k/cdkd#8950: the attribute name comes from a parameter.
+    const attribute = new cdk.CfnParameter(this, 'AttributeName', { default: 'Value' });
+    new ssm.StringParameter(this, 'DerivedByName', {
+      parameterName: `/${this.stackName}/derived-by-name`,
+      stringValue: cdk.Token.asString(
+        cdk.Fn.getAtt(
+          this.getLogicalId(base.node.defaultChild as cdk.CfnElement),
+          attribute.valueAsString
+        )
+      ),
+    });
+
     new cdk.CfnOutput(this, 'BaseValue', { value: base.stringValue });
   }
 }
