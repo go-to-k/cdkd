@@ -281,9 +281,13 @@ describe('a table class change beside another table change (go-to-k/cdkd#9051)',
     expect(updates).toEqual([{ TableName: TABLE, TableClass: IA }]);
   });
 
-  it.each(['ACTIVE', 'UPDATING'])(
-    'a retry over a table still changing (%s) waits, then compares with a fresh read',
-    async (tableStatus) => {
+  it.each([
+    ['ACTIVE', 'UPDATING'],
+    ['UPDATING', 'UPDATING'],
+    ['UPDATING', 'ACTIVE'],
+  ])(
+    'a retry over a table still changing (table %s, index %s) waits, then compares with a fresh read',
+    async (tableStatus, indexStatus) => {
       let polls = 0;
       let sentAt: number | undefined;
       mockSend.mockImplementation(
@@ -306,7 +310,7 @@ describe('a table class change beside another table change (go-to-k/cdkd#9051)',
               ...(settled ? { TableClassSummary: { TableClass: IA } } : {}),
               GlobalSecondaryIndexes: [
                 index({
-                  IndexStatus: settled ? 'ACTIVE' : 'UPDATING',
+                  IndexStatus: settled ? 'ACTIVE' : indexStatus,
                   ProvisionedThroughput: capacity(settled ? 5 : 1),
                 }),
               ],
