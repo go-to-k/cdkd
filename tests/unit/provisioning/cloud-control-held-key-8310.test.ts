@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 import { declaredCreateKey } from '../../../src/provisioning/cloud-control/create-held-key.js';
 import { readOnlyIdentifierPaths } from '../../../src/provisioning/cloud-control/declared-read-only.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
@@ -71,6 +71,10 @@ describe('Cloud Control creates on held keys (#8310)', () => {
 
   it('checks every unreviewed type on either outcome and every complete key before sending', async () => {
     let assigned = 0;
+    // Each read is a minute later, so the spacing of a rate-limited type (#9027) never waits.
+    let clock = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 100_000));
+    onTestFinished(() => now.mockRestore());
     for (const [resourceType, fields] of UNREVIEWED_HELD_KEY_TYPES) {
       // Use a real zone/type boundary so the canonical DNS name can be
       // recovered from a returned ID as well as the declared fields.

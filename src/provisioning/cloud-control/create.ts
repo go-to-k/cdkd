@@ -48,6 +48,8 @@ import { withCreateSlot } from './create-slot.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
+import { createTokenFor, noteCreateAnswered } from '../../deployment/create-token-scope.js';
+import { injectiveKey } from '../../state/record-keys.js';
 
 /**
  * The identifier may be secret-derived: add it to idLog as soon as an event or error carries it,
@@ -131,14 +133,17 @@ export async function createInIdLogScope(
         this.logger.debug(
           `DesiredState for ${logicalId}: keys=${JSON.stringify(maskDeep(Object.keys(ccProperties), mask))}`
         );
+        const desiredState = JSON.stringify(ccProperties);
         return this.cloudControlClient.send(
           new CreateResourceCommand({
             TypeName: resourceType,
-            DesiredState: JSON.stringify(ccProperties),
+            DesiredState: desiredState,
+            ClientToken: createTokenFor(logicalId, injectiveKey(resourceType, desiredState)),
           })
         );
       },
     });
+    noteCreateAnswered(logicalId);
 
     if (!createResponse.ProgressEvent?.RequestToken) {
       throw new ProvisioningError(

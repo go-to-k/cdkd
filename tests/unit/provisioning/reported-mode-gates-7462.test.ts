@@ -222,6 +222,7 @@ const LIVE_ENTRY = 'picks the live entry of a list (a transient or removed entry
 /** `readUnsettled`: names the members AWS is still applying, gates no read. */
 const IN_MOTION = 'readUnsettled: names the members AWS is still applying, gates no read';
 const ALLOWED: ReadonlyMap<string, string> = new Map<string, string>([
+  ['dynamodb-index-busy-delete.ts:index.IndexStatus === \'UPDATING\'', 'decides whether to wait before the next UpdateTable, gates no read'],
   ['data-delete-intent.ts:entry.Value === \'true\'', 'a template tag value, not a response member: CDK\'s auto-delete handler empties only on the exact string (go-to-k/cdkd#8038)'],
   ['providers/ec2-transit-gateway-metering-policy-provider.ts:policy.State === \'deleted\'', STATUS],
   ['providers/ec2-transit-gateway-metering-policy-provider.ts:policy.State === \'deleting\'', STATUS],

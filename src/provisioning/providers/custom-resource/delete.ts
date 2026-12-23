@@ -5,6 +5,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import { markNotGone } from '../../not-gone.js';
 import type { DeleteContext } from '../../region-check.js';
 import { stateOrphanRecordRemedy, recordNamesAnother } from '../../state-orphan-remedy.js';
 import type { ResourceDeleteResult } from '../../../types/resource.js';
@@ -38,6 +39,7 @@ import {
   unaddressableServiceTokenRemedy,
 } from './delete-skip-reasons.js';
 import { asSentence } from './lambda-payload.js';
+import { ResponseWaitCutShortError } from './response.js';
 import { isUntaggedAutoDeleteBucket } from './s3-auto-delete-untagged.js';
 import { SNS_SERVICE_TOKEN_ARN_RE } from './retry-policy.js';
 import { rethrowIfDeadlineStopped } from '../../../deployment/resource-deadline.js';
@@ -254,6 +256,10 @@ export async function deleteImpl(
     this.logger.debug(`Successfully deleted custom resource ${logicalId}`);
   } catch (error) {
     rethrowIfDeadlineStopped(error);
+    // A skip drops an old copy's only record while its handler may still be running.
+    if (context?.supersededCopy === true && error instanceof ResponseWaitCutShortError) {
+      throw markNonRetryable(markNotGone(error));
+    }
     // Keep AWS text out of `reason`: deploy-side catches classify "already deleted" by substring,
     // e.g. `does not exist`.
     const failure = describeAwsFailure(error);

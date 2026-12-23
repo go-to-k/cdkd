@@ -1952,6 +1952,7 @@
         "dynamodb-globaltable-replica-settings",
         "dynamodb-globaltable-unsettled-index-insights",
         "dynamodb-globaltable-unsettled-replica-capacity",
+        "dynamodb-tableclass-switch",
         "globaltable-absent-billing-mode",
         "globaltable-delete-protection-preflight",
         "globaltable-fix-forward-orphan",
@@ -1991,6 +1992,9 @@
         "dynamodb-globaltable-unsettled-replica-capacity": [
           "l2",
           "literal"
+        ],
+        "dynamodb-tableclass-switch": [
+          "l2"
         ],
         "globaltable-absent-billing-mode": [
           "l1",
@@ -15818,7 +15822,8 @@
         "getatt-iam-waf-s3vectors-evaluator",
         "import-attribute-readback-final",
         "unrecognized-key-autoroute",
-        "wafv2"
+        "wafv2",
+        "wafv2-sets-update"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-10": [
@@ -15837,6 +15842,9 @@
           "literal"
         ],
         "wafv2": [
+          "l1"
+        ],
+        "wafv2-sets-update": [
           "l1"
         ]
       }

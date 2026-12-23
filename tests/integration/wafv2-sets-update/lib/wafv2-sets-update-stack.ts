@@ -9,12 +9,15 @@ import type { Construct } from 'constructs';
  * update. `CDKD_TEST_UPDATE=true` changes one property each;
  * `CDKD_TEST_UPDATE=desc` keeps those values and declares a description on
  * the IP set, which the next `true` deploy removes again.
+ * `CDKD_TEST_UPDATE=capacity` raises the rule group's capacity, which AWS
+ * refuses to update and CloudFormation answers with a new group (go-to-k/cdkd#9049).
+ * The web ACL reads the group's ARN, so it must follow the replacement.
  */
 export class Wafv2SetsUpdateStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const mode = process.env.CDKD_TEST_UPDATE;
-    const update = mode === 'true' || mode === 'desc';
+    const update = mode === 'true' || mode === 'desc' || mode === 'capacity';
 
     new wafv2.CfnIPSet(this, 'IpSet', {
       scope: 'REGIONAL',
@@ -26,9 +29,9 @@ export class Wafv2SetsUpdateStack extends cdk.Stack {
       scope: 'REGIONAL',
       regularExpressionList: update ? ['^/admin', '^/debug'] : ['^/admin'],
     });
-    new wafv2.CfnRuleGroup(this, 'RuleGroup', {
+    const group = new wafv2.CfnRuleGroup(this, 'RuleGroup', {
       scope: 'REGIONAL',
-      capacity: 10,
+      capacity: mode === 'capacity' ? 50 : 10,
       visibilityConfig: { cloudWatchMetricsEnabled: false, metricName: 'rg', sampledRequestsEnabled: false },
       rules: [
         {
@@ -37,6 +40,20 @@ export class Wafv2SetsUpdateStack extends cdk.Stack {
           action: { block: {} },
           statement: { geoMatchStatement: { countryCodes: update ? ['IR', 'KP'] : ['KP'] } },
           visibilityConfig: { cloudWatchMetricsEnabled: false, metricName: 'geo', sampledRequestsEnabled: false },
+        },
+      ],
+    });
+    new wafv2.CfnWebACL(this, 'Acl', {
+      scope: 'REGIONAL',
+      defaultAction: { allow: {} },
+      visibilityConfig: { cloudWatchMetricsEnabled: false, metricName: 'acl', sampledRequestsEnabled: false },
+      rules: [
+        {
+          name: 'group',
+          priority: 1,
+          overrideAction: { none: {} },
+          statement: { ruleGroupReferenceStatement: { arn: group.attrArn } },
+          visibilityConfig: { cloudWatchMetricsEnabled: false, metricName: 'group', sampledRequestsEnabled: false },
         },
       ],
     });
