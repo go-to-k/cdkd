@@ -152,10 +152,10 @@ with the template only, when:
   describes, for example after a replacement or an import
 
 When the stack has or uses a secret, a property whose value in that earlier
-version holds text or a number is compared with the template only too, because it might repeat what is a
-secret now. That does not apply when the template declared that text then and
-still does, or when AWS still returns the same value. A value that a
-killed deploy sent and did not save is not known to cdkd. Nor, when the earlier
+version holds text or a number is compared with the template only too, because
+it might repeat what is a secret now. That does not apply when the template
+declared that text then and still does, or when AWS still returns the same
+value. A value that a killed deploy sent and did not save is not known to cdkd. Nor, when the earlier
 versions cannot be read, is one that a deploy killed after a failed one sent.
 `cdkd state refresh-observed` records the baseline too, but takes what AWS holds
 now as correct.
