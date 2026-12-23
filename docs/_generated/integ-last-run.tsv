@@ -350,7 +350,7 @@ iam-managed-policy-outside-principal	2026-12-03T18:42:01Z	PASS	120	verify.sh	#76
 iam-oidc-provider	2026-11-28T20:12:42Z	PASS	127	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 iam-policy-foreign-holder	2026-12-13T14:46:05Z	PASS	65	verify.sh	us-east-1; #8236 PR #8239
 iam-profile-policy-fix-forward-orphan	2026-11-29T11:45:43Z	PASS	203	verify.sh	rc ok, orph clean; #7208 full sweep
-iam-propagation-stress	2026-11-29T12:43:29Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
+iam-propagation-stress	2026-12-23T18:13:48Z	PASS	76	verify.sh	rc ok, orph clean, own bucket; #9056 phase 0
 iam-recreate-reattach	2026-12-22T09:46:16Z	PASS	491	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 iam-role-fix-forward-orphan	2026-11-29T12:39:17Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-role-policies-drift-clean	2026-12-22T09:41:03Z	PASS	716	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
