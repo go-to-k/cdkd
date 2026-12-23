@@ -2,6 +2,7 @@ import type { ResourceState } from '../../../types/state.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
 import type { Logger } from '../../../types/config.js';
 import { askForeignHolder, createdResourceStillThere } from '../orphan-identity.js';
+import { sdkMintedIdsDiffer } from '../../physical-id-classes.js';
 import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
@@ -133,6 +134,13 @@ async function recordIdentity(
     !op.physicalId
   ) {
     return 'unknown';
+  }
+  if (
+    op.provisionedBy !== 'cc-api' &&
+    record.provisionedBy !== 'cc-api' &&
+    sdkMintedIdsDiffer(op.resourceType, op.physicalId, record.physicalId)
+  ) {
+    return 'different';
   }
   try {
     const { provider } = ctx.providerRegistry.getProviderFor({

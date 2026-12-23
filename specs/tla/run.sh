@@ -173,6 +173,9 @@ BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-restore-stopped:NoChangeStranded"
 # superseded-entries/CdkdSupersededEntries.tla (#8842).
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E superseded-entries/E-minted"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-prefix:NoForeignDelete superseded-entries/E-unrecorded:EveryCopyTracked"
+# create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
+CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
+BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete"
 
 module_for() {
   case "$1" in
@@ -223,6 +226,7 @@ module_for() {
     deadline-retry) echo CdkdDeadlineRetry.tla ;;
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
+    create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

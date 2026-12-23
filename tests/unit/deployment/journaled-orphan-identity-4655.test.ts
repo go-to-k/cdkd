@@ -4,12 +4,16 @@ import {
   CDKD_NAMESPACE_ID_TYPES,
   CONTENT_COMPARED_DELETE_TYPES,
   RESOURCE_IDENTITY_TIMEOUT_MS,
-  UNIQUE_PHYSICAL_ID_TYPES,
+  CREATE_MAY_RETURN_EXISTING,
   createdResourceStillThere,
   orphanDeleteNeedsIdentity,
   orphanNeedsIdentity,
   readResourceIdentity,
 } from '../../../src/deployment/rollback-executor/orphan-identity.js';
+import {
+  SDK_PHYSICAL_ID_CLASSES,
+  sdkMintedIdsDiffer,
+} from '../../../src/deployment/physical-id-classes.js';
 import type { RollbackExecutorContext } from '../../../src/deployment/rollback-executor.js';
 import type { ForeignHolding } from '../../../src/deployment/rollback-executor/journaled-orphans.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
@@ -236,14 +240,13 @@ describe('settleJournaledOrphansOnSuccess: the created resource identity (go-to-
 
   it('needs an identity for a name-keyed type, and none for a type in either set', async () => {
     for (const type of ['AWS::SQS::Queue', 'AWS::S3::Bucket', 'AWS::ApiGateway::Stage', TYPE]) {
-      expect(orphanDeleteNeedsIdentity(type)).toBe(true);
+      expect(orphanDeleteNeedsIdentity(type, 'some-id')).toBe(true);
     }
     for (const type of [
-      ...UNIQUE_PHYSICAL_ID_TYPES,
       ...CONTENT_COMPARED_DELETE_TYPES,
       ...CDKD_NAMESPACE_ID_TYPES,
     ]) {
-      expect(orphanDeleteNeedsIdentity(type)).toBe(false);
+      expect(orphanDeleteNeedsIdentity(type, 'some-id')).toBe(false);
     }
   });
 });
@@ -284,7 +287,7 @@ describe('readResourceIdentity (go-to-k/cdkd#4655)', () => {
 // go-to-k/cdkd#3252: a Cloud Control proven orphan is judged by its own proof
 // (`createdIdentifierUnique`), never by the SDK-proven type tables.
 describe('orphanNeedsIdentity on the Cloud Control route (go-to-k/cdkd#3252)', () => {
-  const unique = [...UNIQUE_PHYSICAL_ID_TYPES][0]!;
+  const unique = 'AWS::EC2::VPC';
   const contentCompared = [...CONTENT_COMPARED_DELETE_TYPES][0]!;
 
   it('a unique identifier needs no identity: deletable', () => {
@@ -300,9 +303,9 @@ describe('orphanNeedsIdentity on the Cloud Control route (go-to-k/cdkd#3252)', (
   it.each([unique, contentCompared])(
     'the SDK exemption for %s does not carry over to a Cloud Control orphan',
     (resourceType) => {
-      expect(orphanDeleteNeedsIdentity(resourceType)).toBe(false);
-      expect(orphanNeedsIdentity({ resourceType, provisionedBy: 'cc-api' })).toBe(true);
-      expect(orphanNeedsIdentity({ resourceType, provisionedBy: 'sdk' })).toBe(false);
+      expect(orphanDeleteNeedsIdentity(resourceType, 'vpc-0123456789abcdef0')).toBe(false);
+      expect(orphanNeedsIdentity({ resourceType, physicalId: 'vpc-0123456789abcdef0', provisionedBy: 'cc-api' })).toBe(true);
+      expect(orphanNeedsIdentity({ resourceType, physicalId: 'vpc-0123456789abcdef0', provisionedBy: 'sdk' })).toBe(false);
     }
   );
 
@@ -321,5 +324,97 @@ describe('orphanNeedsIdentity on the Cloud Control route (go-to-k/cdkd#3252)', (
     };
     expect(await createdResourceStillThere({ ...op, createdIdentifierUnique: true }, ctx)).toBe('proven');
     expect(await createdResourceStillThere(op, ctx)).toBe('unproven');
+  });
+});
+
+/**
+ * go-to-k/cdkd#8967: the proof is the reviewed id table, so a type classified `minted` cannot be
+ * left out of it. Each exclusion is a literal here: dropping one in src fails.
+ */
+describe('a minted id is the proof for every type the table classifies (go-to-k/cdkd#8967)', () => {
+  const EXCLUDED = [
+    'AWS::BedrockAgentCore::Browser',
+    'AWS::BedrockAgentCore::CodeInterpreter',
+    'AWS::EC2::SubnetRouteTableAssociation',
+    'AWS::Lambda::WebFunctionRevision',
+    'AWS::RDS::DBProxyTargetGroup',
+    'AWS::SNS::Subscription',
+  ];
+  const idOf = (type: string): string =>
+    type === 'AWS::EC2::EIP'
+      ? '203.0.113.1|eipalloc-0123456789abcdef0'
+      : '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
+
+  it('needs an identity for exactly the unproven minted types and every other class', () => {
+    const exempt = new Set<string>([...CONTENT_COMPARED_DELETE_TYPES, ...CDKD_NAMESPACE_ID_TYPES]);
+    for (const [type, cls] of SDK_PHYSICAL_ID_CLASSES) {
+      if (exempt.has(type)) continue;
+      expect(orphanDeleteNeedsIdentity(type, idOf(type)), type).toBe(
+        cls !== 'minted' || EXCLUDED.includes(type)
+      );
+    }
+  });
+
+  it('names only minted types as answering with an existing resource', () => {
+    const minted = SDK_PHYSICAL_ID_CLASSES.filter(([, cls]) => cls === 'minted').map(([t]) => t);
+    for (const type of Object.keys(CREATE_MAY_RETURN_EXISTING)) expect(minted).toContain(type);
+  });
+
+  it.each([
+    ['AWS::EC2::EIP', '203.0.113.1'],
+    ['AWS::KMS::Key', 'alias/my-key'],
+    ['AWS::EC2::VPC', undefined],
+  ])('needs an identity for a %s under %s, which is not the minted id', (type, id) => {
+    expect(orphanDeleteNeedsIdentity(type, id)).toBe(true);
+  });
+
+  it('deletes a VPC endpoint an interrupted create left, with no journaled identity', async () => {
+    const r = await run({
+      ops: [
+        orphan({
+          resourceType: 'AWS::EC2::VPCEndpoint',
+          physicalId: 'vpce-0123456789abcdef0',
+          createdResourceIdentity: undefined,
+        }),
+      ],
+      live: 'absent',
+    });
+    expect(deleted(r)).toBe(1);
+    expect(r.warned).not.toContain(NOT_PROVEN);
+  });
+
+  it('keeps a subscription Subscribe may have only returned', async () => {
+    const r = await run({
+      ops: [
+        orphan({
+          resourceType: 'AWS::SNS::Subscription',
+          physicalId: 'arn:aws:sns:us-east-1:123456789012:t:0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b',
+          createdResourceIdentity: undefined,
+        }),
+      ],
+      live: 'absent',
+    });
+    expect(deleted(r)).toBe(0);
+    expect(r.warned).toContain(NOT_PROVEN);
+  });
+});
+
+/** A redeploy that made a second resource settles the first: two minted ids name two resources. */
+describe('sdkMintedIdsDiffer (go-to-k/cdkd#8968)', () => {
+  const A = '1234abcd-12ab-34cd-56ef-1234567890ab';
+  const B = 'abcd1234-12ab-34cd-56ef-1234567890ab';
+  const KEY_ARN = 'arn:aws:kms:us-east-1:123456789012:key/';
+  it.each([
+    ['AWS::EC2::VPCEndpoint', 'vpce-0aaaaaaaaaaaaaaaa', 'vpce-0bbbbbbbbbbbbbbbb', true],
+    ['AWS::EC2::VPCEndpoint', 'vpce-0aaaaaaaaaaaaaaaa', 'vpce-0aaaaaaaaaaaaaaaa', false],
+    ['AWS::KMS::Key', A, B, true],
+    ['AWS::KMS::Key', A, KEY_ARN + A, false],
+    ['AWS::KMS::Key', A, KEY_ARN + B, false],
+    ['AWS::KMS::Key', KEY_ARN + A, KEY_ARN + B, true],
+    ['AWS::SecretsManager::Secret', 'arn:aws:secretsmanager:us-east-1:1:secret:s', 'arn:aws:secretsmanager:us-east-1:1:secret:s-AbCdEf', false],
+    ['AWS::SQS::Queue', 'q1', 'q2', false],
+  ])('%s: %s and %s differ: %s', (type, a, b, differ) => {
+    expect(sdkMintedIdsDiffer(type, a, b)).toBe(differ);
+    expect(sdkMintedIdsDiffer(type, b, a)).toBe(differ);
   });
 });

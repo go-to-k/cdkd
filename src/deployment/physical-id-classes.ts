@@ -365,3 +365,18 @@ export function sdkPhysicalIdIsMinted(resourceType: string, physicalId: string):
     : undefined;
   return shape === undefined || shape.test(physicalId);
 }
+
+/**
+ * Two minted ids of one type that name two resources. False when the pair may be two spellings of
+ * one id (an ARN and its tail, a partial ARN).
+ */
+export function sdkMintedIdsDiffer(resourceType: string, a: string, b: string): boolean {
+  if (!sdkPhysicalIdIsMinted(resourceType, a) || !sdkPhysicalIdIsMinted(resourceType, b)) {
+    return false;
+  }
+  if (a.startsWith('arn:') !== b.startsWith('arn:')) return false;
+  const tail = (id: string): string =>
+    id.slice(Math.max(id.lastIndexOf('/'), id.lastIndexOf('|')) + 1);
+  const [x, y] = [tail(a), tail(b)];
+  return x !== '' && y !== '' && !x.startsWith(y) && !y.startsWith(x);
+}

@@ -1,4 +1,5 @@
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
+import { createOverOwnLeftover } from './create-over-leftover.js';
 import { coerceResolvedProperties } from './coerce-resolved.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import {
@@ -273,23 +274,28 @@ export async function provisionCreate(
     await awaitPendingLambdaFunctionsReferencedBy(logicalId, resourceType, resolvedProps);
     engine.generatedNameGuard?.noteSent(logicalId);
     try {
-      result = await engine.withRetry(
+      result = await createOverOwnLeftover(
+        engine,
+        { logicalId, resourceType, stackName, stateResources },
         () =>
-          withCurrentResourceSecrets(createSecrets, () =>
-            withLicensedNameHolder(licensedHolder, () =>
-              createProvider.create(logicalId, resourceType, createProps, {
-                maskSecrets: createSecretMasker(createSecrets),
-                ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
-                ...(customResourceStackId !== undefined && { customResourceStackId }),
-              })
-            )
-          ),
-        logicalId,
-        undefined,
-        undefined,
-        createProvider,
-        undefined,
-        resourceType
+          engine.withRetry(
+            () =>
+              withCurrentResourceSecrets(createSecrets, () =>
+                withLicensedNameHolder(licensedHolder, () =>
+                  createProvider.create(logicalId, resourceType, createProps, {
+                    maskSecrets: createSecretMasker(createSecrets),
+                    ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
+                    ...(customResourceStackId !== undefined && { customResourceStackId }),
+                  })
+                )
+              ),
+            logicalId,
+            undefined,
+            undefined,
+            createProvider,
+            undefined,
+            resourceType
+          )
       );
     } catch (error) {
       engine.generatedNameGuard?.noteFailed(logicalId, error);

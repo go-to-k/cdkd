@@ -292,6 +292,8 @@ export class DeployEngine {
   /** @internal */
   stackRecordsView: StackRecordsView | undefined = undefined;
   /** @internal */
+  stateAtStart: StackState | undefined = undefined;
+  /** @internal */
   inlinePolicyWriters = new Map<string, InlinePolicyWrite>();
   /** @internal */
   freshPrincipalWrites = new FreshPrincipalWrites((value) =>

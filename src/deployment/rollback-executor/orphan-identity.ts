@@ -6,40 +6,18 @@ import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../types/resource.
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { ForeignHolding } from './journaled-orphans.js';
 import type { FailedOperation, RollbackExecutorContext } from './types.js';
+import { sdkPhysicalIdIsMinted } from '../physical-id-classes.js';
 import { backoffSleep, guardReadRetryDelays, withGuardReadRetry } from '../guard-read-retry.js';
 
 /**
- * Only never-reused AWS-generated ids; never add a name, name-built ARN or composite of reusable
- * keys.
+ * Minted id, but the create can answer with one that already existed, so the id does not prove this
+ * stack made it.
  */
-export const UNIQUE_PHYSICAL_ID_TYPES: ReadonlySet<string> = new Set([
-  'AWS::EC2::VPC',
-  'AWS::EC2::Subnet',
-  'AWS::EC2::EIP',
-  'AWS::EC2::NatGateway',
-  'AWS::EC2::SecurityGroup',
-  'AWS::EC2::Instance',
-  'AWS::EFS::FileSystem',
-  'AWS::EFS::MountTarget',
-  'AWS::FSx::FileSystem',
-  'AWS::KMS::Key',
-  'AWS::CertificateManager::Certificate',
-  'AWS::ElasticLoadBalancingV2::LoadBalancer',
-  'AWS::ElasticLoadBalancingV2::TargetGroup',
-  'AWS::ElasticLoadBalancingV2::Listener',
-  'AWS::EMR::Cluster',
-  'AWS::EMR::InstanceGroupConfig',
-  'AWS::EMR::InstanceFleetConfig',
-  'AWS::Cognito::UserPool',
-  'AWS::Route53::HostedZone',
-  'AWS::ServiceDiscovery::PrivateDnsNamespace',
-  'AWS::ServiceDiscovery::PublicDnsNamespace',
-  'AWS::ServiceDiscovery::HttpNamespace',
-  'AWS::ServiceDiscovery::Service',
-  'AWS::AppSync::GraphQLApi',
-  'AWS::IAM::AccessKey',
-  'AWS::Kinesis::StreamConsumer',
-]);
+export const CREATE_MAY_RETURN_EXISTING: Readonly<Record<string, string>> = {
+  'AWS::SNS::Subscription': 'Subscribe returns the subscription the endpoint already has',
+  'AWS::EC2::SubnetRouteTableAssociation':
+    'AssociateRouteTable returns the association the pair already has',
+};
 
 /**
  * Only types whose delete itself compares live content with what was created and clears just a
@@ -53,19 +31,40 @@ export const CONTENT_COMPARED_DELETE_TYPES: ReadonlySet<string> = new Set([
 /** Synthetic physical ids: the delete acts on the child stack's own state record. */
 export const CDKD_NAMESPACE_ID_TYPES: ReadonlySet<string> = new Set(['AWS::CloudFormation::Stack']);
 
-export function orphanDeleteNeedsIdentity(resourceType: string): boolean {
+type CreatedIdOp = Pick<
+  FailedOperation,
+  'resourceType' | 'physicalId' | 'provisionedBy' | 'createdIdentifierUnique'
+>;
+
+function mintedIdIsProof(resourceType: string, physicalId: string | undefined): boolean {
   return (
-    !UNIQUE_PHYSICAL_ID_TYPES.has(resourceType) &&
+    physicalId !== undefined &&
+    sdkPhysicalIdIsMinted(resourceType, physicalId) &&
+    !Object.hasOwn(CREATE_MAY_RETURN_EXISTING, resourceType)
+  );
+}
+
+/** Whether the id alone names the resource the failed create made, and no later one. */
+export function createdIdIsProof(op: CreatedIdOp): boolean {
+  return op.provisionedBy === 'cc-api'
+    ? op.createdIdentifierUnique === true
+    : mintedIdIsProof(op.resourceType, op.physicalId);
+}
+
+export function orphanDeleteNeedsIdentity(
+  resourceType: string,
+  physicalId: string | undefined
+): boolean {
+  return (
+    !mintedIdIsProof(resourceType, physicalId) &&
     !CONTENT_COMPARED_DELETE_TYPES.has(resourceType) &&
     !CDKD_NAMESPACE_ID_TYPES.has(resourceType)
   );
 }
 
-export function orphanNeedsIdentity(
-  op: Pick<FailedOperation, 'resourceType' | 'provisionedBy' | 'createdIdentifierUnique'>
-): boolean {
-  if (op.provisionedBy === 'cc-api') return op.createdIdentifierUnique !== true;
-  return orphanDeleteNeedsIdentity(op.resourceType);
+export function orphanNeedsIdentity(op: CreatedIdOp): boolean {
+  if (op.provisionedBy === 'cc-api') return !createdIdIsProof(op);
+  return orphanDeleteNeedsIdentity(op.resourceType, op.physicalId);
 }
 
 /** SDK clients set no request timeout, and a hung read would hold back the journal write. */

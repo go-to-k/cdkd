@@ -250,6 +250,7 @@ async function executeDeploymentBody(
     (logicalId, key, detached) =>
       dropPendingObservedEntries(engine.observedCapture, logicalId, key, detached)
   );
+  engine.stateAtStart = currentState;
   engine.replacementRun.deferredReplacedDeletes = new Map();
   engine.replacementRun.supersededHost = currentState;
   dropHeldSuperseded(currentState, currentState.resources);

@@ -44,7 +44,7 @@ import {
 import { deletedOutsideReadDeps } from './deleted-outside-read.js';
 import { noteChildProgress } from '../../prior-attempt-scope.js';
 
-function foreignHolderResolver(
+export function foreignHolderResolver(
   deps: RollbackDeps
 ): (self: {
   stackName: string;
