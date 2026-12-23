@@ -34,7 +34,7 @@ export const FINAL_HANDLER_ERROR_CODES: ReadonlySet<string> = new Set([
   'NotUpdatable',
 ]);
 
-function handlerVerdict(
+export function handlerVerdict(
   error: unknown,
   operation: string
 ): CloudControlOperationFailedError | undefined {
