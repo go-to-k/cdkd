@@ -116,7 +116,7 @@ echo "==> Drift after phase 4, against the template alone"
 record Fleet | jq -e 'has("observedProperties") | not' >/dev/null || { echo "FAIL: premise: phase 4 recorded a snapshot" >&2; exit 1; }
 # Load-bearing: the template does not declare GameLift's own ports.
 DRIFT="$(drift_report)" || true
-if ! jq -e 'length == 1 and ([.[0] | .clean[], .drifted[] | select(.logicalId == "Fleet")] | length) == 1 and ([.[0].drifted[].changes[].path | select(startswith("EC2InboundPermissions"))] | length) == 0' <<<"${DRIFT}" >/dev/null; then
+if [ -z "${DRIFT}" ] || ! jq -e 'length == 1 and ([.[0] | .clean[], .drifted[] | select(.logicalId == "Fleet")] | length) == 1 and ([.[0].drifted[].changes[].path | select(startswith("EC2InboundPermissions"))] | length) == 0' <<<"${DRIFT}" >/dev/null; then
   echo "FAIL: cdkd drift reported the ports GameLift opened, or did not compare the fleet: ${DRIFT} (go-to-k/cdkd#9006)" >&2
   exit 1
 fi

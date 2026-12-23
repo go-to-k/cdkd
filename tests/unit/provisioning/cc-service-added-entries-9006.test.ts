@@ -230,15 +230,15 @@ describe('the warning for a removal AWS still shows (#9006)', () => {
 });
 
 describe('cdkd drift and its revert (#9006)', () => {
-  const drift = (aws: Bag[], observed?: Bag[]) =>
+  const drift = (aws: Bag[], observed?: Bag[], declared = [A]) =>
     computeDriftChanges({
       resource: {
         ...{ physicalId: 'fleet-1', resourceType: FLEET, provisionedBy: 'cc-api' },
-        ...{ properties: bag([A]), attributes: {}, dependencies: [] },
+        ...{ properties: bag(declared), attributes: {}, dependencies: [] },
         ...(observed && { observedProperties: bag(observed) }),
       } as ResourceState,
       logicalId: 'R',
-      comparisonBaseline: bag(observed ?? [A]),
+      comparisonBaseline: bag(observed ?? declared),
       aws: bag(aws),
       provider: {} as ResourceProvider,
       resolvePrincipalUniqueId: () => Promise.resolve(undefined),
@@ -251,10 +251,14 @@ describe('cdkd drift and its revert (#9006)', () => {
     ['another rule was opened', [A, B, ...SERVICE], undefined, true],
     ['a rule of GameLift was closed', [A, UDP], [A, ...SERVICE], true],
     ['one was closed with no snapshot', [A, UDP], undefined, false],
-    ['one the template declares was closed', [A], [A, UDP], true],
     ['a closing was accepted and it was opened again', [A, ...SERVICE], [A, UDP], false],
   ])('compares the ports when %s', async (_name, aws, observed, drifted) => {
     expect((await drift(aws, observed)).length > 0).toBe(drifted);
+  });
+
+  it('compares one the template declares, with no snapshot', async () => {
+    expect((await drift([A], undefined, [A, UDP])).length).toBeGreaterThan(0);
+    expect(await drift([A, ...SERVICE], undefined, [A, UDP])).toEqual([]);
   });
 
   it('takes the script from the recorded properties, as a snapshot can lack it', async () => {
