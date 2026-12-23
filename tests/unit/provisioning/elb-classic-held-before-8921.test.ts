@@ -11,6 +11,7 @@ import {
   heldBeforeNames,
   withoutHeldBefore,
   withoutHeldBeforeItems,
+  withoutKeptHeldBefore,
 } from '../../../src/provisioning/cloud-control/elb-classic-held-before.js';
 import {
   keepUndeclaredLivePolicies,
@@ -85,17 +86,25 @@ describe('heldBeforeNames (go-to-k/cdkd#8921)', () => {
     expect(heldBeforeNames(undefined, [])).toEqual([]);
   });
 
-  it('a policy a record or the template defines or attaches is not held before', () => {
+  it('a policy a record or the template defines is not held before (go-to-k/cdkd#8970)', () => {
     const model = { Policies: [{ PolicyName: 'oob-ssl' }, { PolicyName: 'defined' }] };
-    const attaching = { Listeners: [{ ...LISTENER, PolicyNames: ['oob-ssl'] }] };
     const previous = { Policies: [{ PolicyName: 'defined' }] };
     expect(heldBeforeNames(model, [previous])).toEqual(['oob-ssl']);
-    expect(heldBeforeNames(model, [previous, attaching])).toEqual([]);
+    expect(heldBeforeNames(model, [previous, { Policies: [{ PolicyName: 'oob-ssl' }] }])).toEqual([]);
   });
 
-  it('a policy a live listener attaches is not held before', () => {
-    const model = { Listeners: [{ ...LISTENER, PolicyNames: ['oob-ssl'] }], Policies: [{ PolicyName: 'oob-ssl' }] };
-    expect(heldBeforeNames(model, [])).toEqual([]);
+  it('a listener attaching an out-of-band policy owns only the attachment (go-to-k/cdkd#8970)', () => {
+    const attaching = { Listeners: [{ ...LISTENER, PolicyNames: ['oob-ssl'] }] };
+    const model = { ...attaching, Policies: [{ PolicyName: 'oob-ssl' }] };
+    expect(heldBeforeNames(model, [attaching])).toEqual(['oob-ssl']);
+  });
+
+  it('the converge keeps an out-of-band policy a bag only attaches out of the previous side (go-to-k/cdkd#8970)', () => {
+    const live = { Policies: [{ PolicyName: 'oob-ssl' }, { PolicyName: 'ssl' }] };
+    const items = new Map([[CLASSIC_ELB_HELD_BEFORE_PATH, new Set(['oob-ssl'])]]);
+    const attaching = { Listeners: [{ ...LISTENER, PolicyNames: ['oob-ssl'] }] };
+    const out = withoutKeptHeldBefore('AWS::ElasticLoadBalancing::LoadBalancer', live, items, [attaching]);
+    expect(out['Policies']).toEqual([{ PolicyName: 'ssl' }]);
   });
 
   it('never records a name that spells a secret reference or a mask', () => {
@@ -208,6 +217,25 @@ describe('the record keeps the mark only under an unsettled Policies', () => {
     expect(engine.unsettledItemMarks.get('Lb')?.get(CLASSIC_ELB_HELD_BEFORE_PATH)).toEqual(new Set());
     const noEvidence = { ...base, unsettledProperties: ['Policies'] } as ResourceState;
     expect(mark(noEvidence, ['st9'])).toBeUndefined();
+  });
+
+  it('narrows a key the earlier record kept no evidence for by the evidence it kept (go-to-k/cdkd#8970)', () => {
+    const PATH = 'LBCookieStickinessPolicy.heldBefore';
+    const earlier = withUnsettledItems(
+      { ...base, unsettledProperties: ['Policies'] },
+      new Map([[CLASSIC_ELB_HELD_BEFORE_PATH, new Set(['p'])]])
+    );
+    const engine = { unsettledItemMarks: new Map(), unsettledMarks: new Map() };
+    unsettledMarkSinks(engine as never, 'Lb', {}, earlier).markAttempted(PATH, ['p', 'q']);
+    expect(engine.unsettledItemMarks.get('Lb')?.get(PATH)).toEqual(new Set(['p']));
+    // A key the record holds unsettled keeps only its own evidence: a rollback can rejoin an older read's.
+    const both = withUnsettledItems(
+      { ...base, unsettledProperties: ['Policies', 'LBCookieStickinessPolicy'] },
+      new Map([[CLASSIC_ELB_HELD_BEFORE_PATH, new Set(['p'])]])
+    );
+    const again = { unsettledItemMarks: new Map(), unsettledMarks: new Map() };
+    unsettledMarkSinks(again as never, 'Lb', {}, both).markAttempted(PATH, ['p']);
+    expect(again.unsettledItemMarks.get('Lb')?.get(PATH)).toEqual(new Set());
   });
 
   it('a rollback takes the held-before names from the newest record alone', () => {
@@ -359,5 +387,20 @@ describe('each key keeps its own evidence; the confirmation agrees with the patc
     const held = new Map([['LBCookieStickinessPolicy.heldBefore', new Set(['p'])]]);
     const context = { unsettledProperties: new Set(['Policies']), unsettledItems: held };
     expect(classicElbPoliciesHeld(named, live, named, context)).toBe(true);
+  });
+
+  it('confirming Policies reads past an out-of-band cookie policy the record only attached (go-to-k/cdkd#8970)', () => {
+    const oob = { PolicyName: 'oobck', CookieExpirationPeriod: '30' };
+    const live = { ...READ_MODEL, LBCookieStickinessPolicy: [...READ_MODEL.LBCookieStickinessPolicy, oob] };
+    const desired = { Listeners: [{ ...LISTENER, PolicyNames: ['st'] }], Policies: [ST] };
+    const previous = { Listeners: [{ ...LISTENER, PolicyNames: ['st', 'oobck'] }], Policies: [ST] };
+    const held = new Map([['Policies.heldBefore', new Set(['oobck'])]]);
+    const context = { unsettledProperties: new Set(['Policies']), unsettledItems: held };
+    expect(classicElbPoliciesHeld(desired, live, previous, context)).toBe(true);
+    const defined = { ...previous, LBCookieStickinessPolicy: [oob] };
+    expect(classicElbPoliciesHeld(desired, live, defined, context)).toBe(false);
+    // An unsettled cookie key without its own evidence has none: it never borrows Policies'.
+    const unsettledKey = { ...context, unsettledProperties: new Set(['Policies', 'LBCookieStickinessPolicy']) };
+    expect(classicElbPoliciesHeld(desired, live, previous, unsettledKey)).toBe(false);
   });
 });

@@ -147,7 +147,7 @@ export async function settleUnsettledPrevious(
     if (Object.hasOwn(live, name) && live[name] !== undefined) out[name] = live[name];
     else delete out[name];
   }
-  // A policy the record or the template names is cdkd's, whatever an older read held.
+  // A policy the record or the template defines is cdkd's, whatever an older read held.
   out = withoutKeptHeldBefore(
     args.resourceType,
     out,

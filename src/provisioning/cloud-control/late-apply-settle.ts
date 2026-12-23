@@ -576,10 +576,14 @@ function withoutHeldBeforeLive(
   previous: Readonly<Record<string, unknown>> | undefined
 ): Record<string, unknown> | undefined {
   if (live === undefined) return live;
-  return withoutKeptHeldBefore(resourceType, live, context?.unsettledItems, [
-    { ...desired },
-    ...classicElbPreviousSides(previous, context),
-  ]);
+  return withoutKeptHeldBefore(
+    resourceType,
+    live,
+    context?.unsettledItems,
+    [{ ...desired }, ...classicElbPreviousSides(previous, context)],
+    undefined,
+    new Set(context?.unsettledProperties ?? [])
+  );
 }
 
 /**

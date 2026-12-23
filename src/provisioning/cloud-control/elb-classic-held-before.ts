@@ -3,8 +3,10 @@ import {
   STICKINESS_SENT_PATH,
   isUsableAttemptedName,
   unsettledItemsOf,
+  unsettledItemsTopKey,
   unsettledPropertiesOf,
 } from '../../state/unsettled-properties.js';
+import type { ClassicElbAttachments } from './elb-classic-pre-write.js';
 
 export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
 
@@ -35,8 +37,8 @@ export function policyName(policy: unknown): string | undefined {
   return typeof name === 'string' && name !== '' ? name : undefined;
 }
 
-/** The policies `bags` define or attach to a listener, as the plan and the patch count them. */
-export function namedPolicyNames(bags: readonly Bag[]): Set<string> {
+/** The policies `bags` define; a listener attaching one owns only the attachment, as in CloudFormation. */
+export function definedPolicyNames(bags: readonly Bag[]): Set<string> {
   const out = new Set<string>();
   for (const bag of bags) {
     for (const key of POLICY_LIST_KEYS) {
@@ -45,21 +47,13 @@ export function namedPolicyNames(bags: readonly Bag[]): Set<string> {
         if (name !== undefined) out.add(name);
       }
     }
-    for (const listener of arrayOf(bag['Listeners'])) {
-      if (!isObject(listener)) continue;
-      for (const name of arrayOf(listener['PolicyNames']))
-        if (typeof name === 'string' && name !== '') out.add(name);
-    }
   }
   return out;
 }
 
-/**
- * The policies a pre-write read of the load balancer holds that no `owners` bag names and no live
- * listener attaches: an attached one is left to the plan's ownership.
- */
+/** The policies a pre-write read of the load balancer holds that no `owners` bag defines. */
 export function heldBeforeNames(model: Bag | undefined, owners: readonly Bag[]): string[] {
-  const defined = namedPolicyNames([...owners, { Listeners: model?.['Listeners'] }]);
+  const defined = definedPolicyNames(owners);
   const out = new Set<string>();
   for (const key of POLICY_LIST_KEYS) {
     for (const entry of arrayOf(model?.[key])) {
@@ -97,21 +91,52 @@ export function withoutHeldBefore(
 
 /**
  * A read model less what a converging update keeps: each key's own held-before names, except one
- * `bags` (the template, the record) name, which is cdkd's to confirm.
+ * `bags` (the template, the record) define, which is cdkd's to confirm.
  */
 export function withoutKeptHeldBefore(
   resourceType: string,
   live: Bag,
   items: ReadonlyMap<string, ReadonlySet<string>> | undefined,
   bags: readonly Bag[],
-  keys: ReadonlySet<string> = new Set(POLICY_LIST_KEYS)
+  keys: ReadonlySet<string> = new Set(POLICY_LIST_KEYS),
+  confirmingWith?: ReadonlySet<string>
 ): Bag {
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || items === undefined) return live;
-  const named = namedPolicyNames(bags);
+  const named = definedPolicyNames(bags);
   const kept = new Map(
     [...items].map(([path, set]) => [path, new Set([...set].filter((n) => !named.has(n)))])
   );
+  // Confirming Policies reads stickiness policies from their own keys; a settled key's copy was dropped.
+  const policies = kept.get(CLASSIC_ELB_HELD_BEFORE_PATH);
+  if (confirmingWith !== undefined && policies !== undefined) {
+    for (const key of Object.keys(STICKINESS_KEYS))
+      if (!confirmingWith.has(key) && !kept.has(key + HELD_BEFORE_SUFFIX))
+        kept.set(key + HELD_BEFORE_SUFFIX, policies);
+  }
   return withoutHeldBefore(resourceType, live, keys, kept);
+}
+
+/**
+ * An older record's held-before marks a rollback restores, less what the rolled-back update created:
+ * defined by it and absent from ELB's read just before it wrote (no read proves none).
+ */
+export function withoutCreatedHeldBefore(
+  resourceType: string,
+  items: ReadonlyMap<string, ReadonlySet<string>>,
+  forward: Bag | undefined,
+  preWrite: ClassicElbAttachments | undefined
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const held = preWrite?.policies;
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || forward === undefined || held === undefined)
+    return items;
+  const created = [...definedPolicyNames([forward])].filter((name) => !held.has(name));
+  return new Map(
+    [...items].map(([path, names]) =>
+      isHeldBeforePath(path)
+        ? [path, new Set([...names].filter((n) => !created.includes(n)))]
+        : [path, names]
+    )
+  );
 }
 
 /**
@@ -125,11 +150,18 @@ export function heldBeforeAfterFailure(
   if (marks === undefined) return marks;
   const unsettled = unsettledPropertiesOf(record);
   if (!POLICY_LIST_KEYS.some((key) => unsettled.has(key))) return marks;
-  const before = unsettledItemsOf(record);
+  const items = unsettledItemsOf(record);
+  // One read wrote the same names under every key, and the record kept only its unsettled keys'
+  // copies: a settled key's names come from them, an unsettled key's only from its own.
+  const kept = new Set(
+    [...items].flatMap(([path, names]) => (isHeldBeforePath(path) ? [...names] : []))
+  );
+  const before = (path: string): ReadonlySet<string> =>
+    unsettled.has(unsettledItemsTopKey(path)) ? (items.get(path) ?? new Set()) : kept;
   return new Map(
     [...marks].map(([path, names]) =>
       isHeldBeforePath(path)
-        ? [path, new Set([...names].filter((n) => before.get(path)?.has(n) === true))]
+        ? [path, new Set([...names].filter((n) => before(path).has(n)))]
         : [path, names]
     )
   );
@@ -174,9 +206,6 @@ export const CLASSIC_ELB_EVIDENCE_PATHS: readonly string[] = [
   CLASSIC_ELB_STICKINESS_SENT_PATH,
 ];
 
-const definitions = (bag: Bag): Bag =>
-  Object.fromEntries(POLICY_LIST_KEYS.map((key) => [key, bag[key]]));
-
 const stickinessItem = (name: string, attribute: string, value: unknown): string =>
   `${name}|${attribute}=${value === undefined ? '' : String(value)}`;
 
@@ -209,7 +238,7 @@ export function markClassicElbEvidence(
   for (const path of CLASSIC_ELB_HELD_BEFORE_PATHS)
     markAttempted?.(path, heldBeforeNames(held, owners));
   if (held === undefined) return;
-  const present = namedPolicyNames([definitions(held)]);
+  const present = definedPolicyNames([held]);
   const shown = liveStickinessItems(held);
   const sent = new Set([...sentBefore].filter((item) => shown.has(item)));
   for (const policy of arrayOf(properties['Policies'])) {
@@ -243,9 +272,7 @@ export function withStickinessReadUnderPolicies(
   const sent = items?.get(CLASSIC_ELB_STICKINESS_SENT_PATH);
   if (sent === undefined) return settled;
   // A listener's attachment is no definition: the read lists one the failed update made.
-  const skip = namedPolicyNames(
-    [settled, ...(desired !== undefined ? [desired] : [])].map(definitions)
-  );
+  const skip = definedPolicyNames([settled, ...(desired !== undefined ? [desired] : [])]);
   const folded: Bag[] = [];
   for (const [key, [attribute, type]] of Object.entries(STICKINESS_KEYS)) {
     for (const entry of arrayOf(live[key])) {
