@@ -81,11 +81,12 @@ describe('heldBeforeNames (go-to-k/cdkd#8921)', () => {
     expect(heldBeforeNames(undefined, [])).toEqual([]);
   });
 
-  it('a policy a record or the template defines is not held before; one a listener only attaches still is', () => {
+  it('a policy a record or the template defines or attaches is not held before', () => {
     const model = { Policies: [{ PolicyName: 'oob-ssl' }, { PolicyName: 'defined' }] };
     const attaching = { Listeners: [{ ...LISTENER, PolicyNames: ['oob-ssl'] }] };
-    const previous = { ...attaching, Policies: [{ PolicyName: 'defined' }] };
-    expect(heldBeforeNames(model, [previous, attaching])).toEqual(['oob-ssl']);
+    const previous = { Policies: [{ PolicyName: 'defined' }] };
+    expect(heldBeforeNames(model, [previous])).toEqual(['oob-ssl']);
+    expect(heldBeforeNames(model, [previous, attaching])).toEqual([]);
   });
 
   it('never records a name that spells a secret reference or a mask', () => {
@@ -268,16 +269,22 @@ describe('each key keeps its own evidence; the confirmation agrees with the patc
     ).toEqual({ LBCookieStickinessPolicy: [] });
   });
 
-  it('a held-before policy the previous listener attached is not expected gone', () => {
-    const previous = { Listeners: [{ ...LISTENER, PolicyNames: ['oob-pp'] }], Policies: [ST] };
+  it('the confirmation reads past what the update keeps, never past what the template names', () => {
+    const stickyLive = { ...READ_MODEL, LBCookieStickinessPolicy: [{ PolicyName: 'p', CookieExpirationPeriod: '60' }, ...READ_MODEL.LBCookieStickinessPolicy] };
     const desired = { Listeners: [LISTENER], Policies: [ST] };
-    const context = { unsettledProperties: new Set(['Policies']) };
-    expect(classicElbPoliciesHeld(desired, READ_MODEL, previous, context)).toBe(false);
+    // p in the read model only; the record's forward values named it, so it is managed.
+    const context = {
+      unsettledProperties: new Set(['Policies']),
+      unsettledForwardValues: { Policies: [ST, { ...ST, PolicyName: 'p' }] },
+    };
+    expect(classicElbPoliciesHeld(desired, stickyLive, desired, context)).toBe(false);
+    const held = new Map([['LBCookieStickinessPolicy.heldBefore', new Set(['p'])]]);
     expect(
-      classicElbPoliciesHeld(desired, READ_MODEL, previous, {
-        ...context,
-        unsettledItems: new Map([['Policies.heldBefore', new Set(['oob-pp'])]]),
-      })
+      classicElbPoliciesHeld(desired, stickyLive, desired, { ...context, unsettledItems: held })
+    ).toBe(true);
+    const named = { ...desired, Policies: [ST, { ...ST, PolicyName: 'p' }] };
+    expect(
+      classicElbPoliciesHeld(named, stickyLive, named, { ...context, unsettledItems: held })
     ).toBe(true);
   });
 });

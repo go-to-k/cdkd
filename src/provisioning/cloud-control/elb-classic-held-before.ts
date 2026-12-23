@@ -11,6 +11,8 @@ const POLICY_LIST_KEYS = ['Policies', 'LBCookieStickinessPolicy', 'AppCookieStic
 export const CLASSIC_ELB_HELD_BEFORE_PATHS: readonly string[] = POLICY_LIST_KEYS.map(
   (key) => `${key}${HELD_BEFORE_SUFFIX}`
 );
+/** Every Classic ELB policy list key, for reading a whole live model. */
+export const HELD_LIST_KEYS: ReadonlySet<string> = new Set(POLICY_LIST_KEYS);
 export const CLASSIC_ELB_HELD_BEFORE_PATH = 'Policies.heldBefore';
 
 type Bag = Record<string, unknown>;
@@ -29,8 +31,8 @@ export function policyName(policy: unknown): string | undefined {
   return typeof name === 'string' && name !== '' ? name : undefined;
 }
 
-/** The policies `bags` define; a listener's `PolicyNames` only attaches a policy. */
-export function definedPolicyNames(bags: readonly Bag[]): Set<string> {
+/** The policies `bags` define or attach to a listener, as the plan and the patch count them. */
+export function namedPolicyNames(bags: readonly Bag[]): Set<string> {
   const out = new Set<string>();
   for (const bag of bags) {
     for (const key of POLICY_LIST_KEYS) {
@@ -39,13 +41,18 @@ export function definedPolicyNames(bags: readonly Bag[]): Set<string> {
         if (name !== undefined) out.add(name);
       }
     }
+    for (const listener of arrayOf(bag['Listeners'])) {
+      if (!isObject(listener)) continue;
+      for (const name of arrayOf(listener['PolicyNames']))
+        if (typeof name === 'string' && name !== '') out.add(name);
+    }
   }
   return out;
 }
 
-/** The policies a pre-write read of the load balancer holds that no `owners` bag defines. */
+/** The policies a pre-write read of the load balancer holds that no `owners` bag names. */
 export function heldBeforeNames(model: Bag | undefined, owners: readonly Bag[]): string[] {
-  const defined = definedPolicyNames(owners);
+  const defined = namedPolicyNames(owners);
   const out = new Set<string>();
   for (const key of POLICY_LIST_KEYS) {
     for (const entry of arrayOf(model?.[key])) {
@@ -79,13 +86,6 @@ export function withoutHeldBefore(
     if (kept.length !== list.length) out = { ...out, [key]: kept };
   }
   return out;
-}
-
-/** Every policy a record names as held before its key's latest failed update. */
-export function heldBeforeNamesOf(
-  items: ReadonlyMap<string, ReadonlySet<string>> | undefined
-): ReadonlySet<string> {
-  return new Set(CLASSIC_ELB_HELD_BEFORE_PATHS.flatMap((path) => [...(items?.get(path) ?? [])]));
 }
 
 /** `drift --revert` restores the baseline, not the template, so a held-before policy is drift to it. */

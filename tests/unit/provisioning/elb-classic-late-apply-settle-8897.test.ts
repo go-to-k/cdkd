@@ -287,6 +287,23 @@ describe('a Classic ELB Policies revert is confirmed against its read model and 
     await expect(confirmLateApplyRevert(run)).rejects.toThrow(/Failed to restore Lb.*Policies/);
   });
 
+  it('confirms past a policy the record holds as held before the failed update (go-to-k/cdkd#8921)', async () => {
+    const added = { PolicyName: 'added', PolicyType: 'ProxyProtocolPolicyType', Attributes: PP.Attributes };
+    const run = input({
+      previous: { ...desired, Policies: readModel.Policies },
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Policies']),
+        unsettledRecordedValues: { Policies: [...desired.Policies, added] },
+        unsettledItems: new Map([['Policies.heldBefore', new Set(['added'])]]),
+      },
+      read: async () => ({ ...structuredClone(readModel), Policies: [...readModel.Policies, added] }),
+      attachmentsHeld: async () => true,
+    });
+    await confirmLateApplyRevert(run);
+    expect(run.resend).not.toHaveBeenCalled();
+  });
+
   it('a removed Policies is not confirmed while a previous-side policy is still live', async () => {
     const { Policies: _p, ...withoutPolicies } = desired;
     const run = input({

@@ -2,7 +2,7 @@
  * Writes can become visible after SUCCESS, making a revert sent meanwhile a no-op; poll until
  * stable, re-sending.
  */
-import { heldBeforeNamesOf } from './elb-classic-held-before.js';
+import { HELD_LIST_KEYS, namedPolicyNames, withoutHeldBefore } from './elb-classic-held-before.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
@@ -216,9 +216,10 @@ export async function confirmLateApplyRevert(
   const elbListeners = (name: string) =>
     name === 'Listeners' && input.resourceType === CLASSIC_ELB_RESOURCE_TYPE;
   // A live policy the previous sides never named is kept by the update too (out-of-band).
-  const previouslyManaged = withoutHeldBeforeNames(
-    previouslyManagedNames(classicElbPreviousSides(input.previous, context), { ...desired }, false),
-    context
+  const previouslyManaged = previouslyManagedNames(
+    classicElbPreviousSides(input.previous, context),
+    { ...desired },
+    false
   );
   const bound = boundMs(input.resourceType, replaying);
   const now = input.now ?? Date.now;
@@ -250,7 +251,7 @@ export async function confirmLateApplyRevert(
   // A re-send detaches the Classic ELB policies again: only a read after it proves them attached.
   let attachmentsProven = false;
   for (;;) {
-    const live = await input.read();
+    const live = withoutHeldBeforeLive(input.resourceType, await input.read(), context, desired);
     lastLive = live;
     const previous =
       live && serviceTagged
@@ -531,13 +532,10 @@ export async function confirmedUpdate(
       provider.noteClassicElbAttachmentsHeld?.(current, confirmed ? { ...ids.desired } : undefined);
       provider.noteClassicElbManagedNames?.(
         current,
-        withoutHeldBeforeNames(
-          previouslyManagedNames(
-            classicElbPreviousSides(ids.previous, ids.context),
-            { ...ids.desired },
-            false
-          ),
-          ids.context
+        previouslyManagedNames(
+          classicElbPreviousSides(ids.previous, ids.context),
+          { ...ids.desired },
+          false
         ),
         ids.context?.classicElbAttachedPorts
       );
@@ -553,20 +551,31 @@ export function classicElbPoliciesHeld(
   previous: Readonly<Record<string, unknown>> | undefined,
   context: UpdateContext | undefined
 ): boolean {
-  const managed = withoutHeldBeforeNames(
-    previouslyManagedNames(classicElbPreviousSides(previous, context), { ...desired }, false),
-    context
+  const managed = previouslyManagedNames(
+    classicElbPreviousSides(previous, context),
+    { ...desired },
+    false
   );
-  return classicElbPoliciesShown({ ...desired }, live, (n) => !managed.has(n), managed);
+  const held = withoutHeldBeforeLive(CLASSIC_ELB_RESOURCE_TYPE, live, context, desired) ?? live;
+  return classicElbPoliciesShown({ ...desired }, held, (n) => !managed.has(n), managed);
 }
 
-/** The update keeps a policy held before its failed predecessor, so its confirmation does too. */
-function withoutHeldBeforeNames(
-  managed: ReadonlySet<string>,
-  context: UpdateContext | undefined
-): Set<string> {
-  const held = heldBeforeNamesOf(context?.unsettledItems);
-  return new Set([...managed].filter((name) => !held.has(name)));
+/** The update keeps each key's policies held before its failed predecessor: not its to confirm. */
+function withoutHeldBeforeLive(
+  resourceType: string,
+  live: Record<string, unknown> | undefined,
+  context: UpdateContext | undefined,
+  desired: Readonly<Record<string, unknown>>
+): Record<string, unknown> | undefined {
+  if (live === undefined || context?.unsettledItems === undefined) return live;
+  const named = namedPolicyNames([{ ...desired }]);
+  const items = new Map(
+    [...context.unsettledItems].map(([path, set]) => [
+      path,
+      new Set([...set].filter((name) => !named.has(name))),
+    ])
+  );
+  return withoutHeldBefore(resourceType, live, HELD_LIST_KEYS, items);
 }
 
 /**
