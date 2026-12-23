@@ -19,7 +19,10 @@ import {
   type ClassicElbAttachments,
   type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
-import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
+import {
+  settleUnsettledPrevious,
+  unsettledAfterUpdate,
+} from '../../../src/deployment/unsettled-convergence.js';
 import { classicElbPoliciesHeld } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 import {
   withUnsettledItems,
@@ -211,6 +214,25 @@ describe('the converge leaves an out-of-band policy alone (go-to-k/cdkd#8921)', 
   const held = new Map([[CLASSIC_ELB_HELD_BEFORE_PATH, new Set(['oob-pp'])]]);
   const sides = [{ Policies: [ST] }];
 
+  it('a converged stickiness key is settled although a held-before policy is still live', async () => {
+    const ck = { PolicyName: 'ck', CookieExpirationPeriod: '30' };
+    const desired = { Listeners: [LISTENER], LBCookieStickinessPolicy: [ck] };
+    const live = { ...desired, LBCookieStickinessPolicy: [ck, { PolicyName: 'oob', CookieExpirationPeriod: '5' }] };
+    const after = (attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>) =>
+      unsettledAfterUpdate({
+        provider: { readCurrentState: vi.fn(async () => live) } as unknown as ResourceProvider,
+        logicalId: 'Lb',
+        physicalId: PID,
+        resourceType: TYPE,
+        recordedProperties: desired,
+        names: new Set(['LBCookieStickinessPolicy']),
+        desired,
+        ...(attemptedItems !== undefined && { attemptedItems }),
+      });
+    expect(await after(new Map([['LBCookieStickinessPolicy.heldBefore', new Set(['oob'])]]))).toEqual([]);
+    expect(await after()).toEqual(['LBCookieStickinessPolicy']);
+  });
+
   it('takes the policy out of the read-back previous side', async () => {
     expect((await settle(held))['Policies']).toEqual([]);
     // Without the forward update's evidence, the read-back is kept as AWS returned it.
@@ -269,23 +291,13 @@ describe('each key keeps its own evidence; the confirmation agrees with the patc
     ).toEqual({ LBCookieStickinessPolicy: [] });
   });
 
-  it('the confirmation reads past what the update keeps, never past what the template names', () => {
-    const stickyLive = { ...READ_MODEL, LBCookieStickinessPolicy: [{ PolicyName: 'p', CookieExpirationPeriod: '60' }, ...READ_MODEL.LBCookieStickinessPolicy] };
-    const desired = { Listeners: [LISTENER], Policies: [ST] };
-    // p in the read model only; the record's forward values named it, so it is managed.
-    const context = {
-      unsettledProperties: new Set(['Policies']),
-      unsettledForwardValues: { Policies: [ST, { ...ST, PolicyName: 'p' }] },
-    };
-    expect(classicElbPoliciesHeld(desired, stickyLive, desired, context)).toBe(false);
+  it('the confirmation never reads past a policy the template names', () => {
+    const p = { PolicyName: 'p', CookieExpirationPeriod: '60' };
+    const live = { ...READ_MODEL, LBCookieStickinessPolicy: [...READ_MODEL.LBCookieStickinessPolicy, p] };
+    const named = { Listeners: [LISTENER], Policies: [ST, { ...ST, PolicyName: 'p' }] };
     const held = new Map([['LBCookieStickinessPolicy.heldBefore', new Set(['p'])]]);
-    expect(
-      classicElbPoliciesHeld(desired, stickyLive, desired, { ...context, unsettledItems: held })
-    ).toBe(true);
-    const named = { ...desired, Policies: [ST, { ...ST, PolicyName: 'p' }] };
-    expect(
-      classicElbPoliciesHeld(named, stickyLive, named, { ...context, unsettledItems: held })
-    ).toBe(true);
+    const context = { unsettledProperties: new Set(['Policies']), unsettledItems: held };
+    expect(classicElbPoliciesHeld(named, live, named, context)).toBe(true);
   });
 });
 

@@ -2,7 +2,7 @@
  * Writes can become visible after SUCCESS, making a revert sent meanwhile a no-op; poll until
  * stable, re-sending.
  */
-import { HELD_LIST_KEYS, namedPolicyNames, withoutHeldBefore } from './elb-classic-held-before.js';
+import { withoutKeptHeldBefore } from './elb-classic-held-before.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
@@ -251,7 +251,13 @@ export async function confirmLateApplyRevert(
   // A re-send detaches the Classic ELB policies again: only a read after it proves them attached.
   let attachmentsProven = false;
   for (;;) {
-    const live = withoutHeldBeforeLive(input.resourceType, await input.read(), context, desired);
+    const live = withoutHeldBeforeLive(
+      input.resourceType,
+      await input.read(),
+      context,
+      desired,
+      input.previous
+    );
     lastLive = live;
     const previous =
       live && serviceTagged
@@ -556,7 +562,8 @@ export function classicElbPoliciesHeld(
     { ...desired },
     false
   );
-  const held = withoutHeldBeforeLive(CLASSIC_ELB_RESOURCE_TYPE, live, context, desired) ?? live;
+  const held =
+    withoutHeldBeforeLive(CLASSIC_ELB_RESOURCE_TYPE, live, context, desired, previous) ?? live;
   return classicElbPoliciesShown({ ...desired }, held, (n) => !managed.has(n), managed);
 }
 
@@ -565,17 +572,14 @@ function withoutHeldBeforeLive(
   resourceType: string,
   live: Record<string, unknown> | undefined,
   context: UpdateContext | undefined,
-  desired: Readonly<Record<string, unknown>>
+  desired: Readonly<Record<string, unknown>>,
+  previous: Readonly<Record<string, unknown>> | undefined
 ): Record<string, unknown> | undefined {
-  if (live === undefined || context?.unsettledItems === undefined) return live;
-  const named = namedPolicyNames([{ ...desired }]);
-  const items = new Map(
-    [...context.unsettledItems].map(([path, set]) => [
-      path,
-      new Set([...set].filter((name) => !named.has(name))),
-    ])
-  );
-  return withoutHeldBefore(resourceType, live, HELD_LIST_KEYS, items);
+  if (live === undefined) return live;
+  return withoutKeptHeldBefore(resourceType, live, context?.unsettledItems, [
+    { ...desired },
+    ...classicElbPreviousSides(previous, context),
+  ]);
 }
 
 /**

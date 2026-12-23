@@ -287,7 +287,33 @@ describe('a Classic ELB Policies revert is confirmed against its read model and 
     await expect(confirmLateApplyRevert(run)).rejects.toThrow(/Failed to restore Lb.*Policies/);
   });
 
-  it('confirms past a policy the record holds as held before the failed update (go-to-k/cdkd#8921)', async () => {
+  it('confirms a stickiness removal past a policy held before the failed update (go-to-k/cdkd#8921)', async () => {
+    const ck = { PolicyName: 'ck', CookieExpirationPeriod: '30' };
+    const oob = { PolicyName: 'oob-ck', CookieExpirationPeriod: '5' };
+    const context = {
+      replayingState: true,
+      unsettledProperties: new Set(['LBCookieStickinessPolicy']),
+      unsettledRecordedValues: { LBCookieStickinessPolicy: [ck] },
+    };
+    const plain = {
+      Listeners: [{ LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP' }],
+      Policies: [{ ...PP, InstancePorts: ['80'] }],
+    };
+    const run = (items?: ReadonlyMap<string, ReadonlySet<string>>) =>
+      input({
+        desired: plain,
+        previous: { ...plain, LBCookieStickinessPolicy: [ck] },
+        context: { ...context, ...(items !== undefined && { unsettledItems: items }) },
+        read: async () => ({ Listeners: plain.Listeners, Policies: readModel.Policies, LBCookieStickinessPolicy: [oob] }),
+        attachmentsHeld: async () => true,
+      });
+    const held = run(new Map([['LBCookieStickinessPolicy.heldBefore', new Set(['oob-ck'])]]));
+    await confirmLateApplyRevert(held);
+    expect(held.resend).not.toHaveBeenCalled();
+    await expect(confirmLateApplyRevert(run())).rejects.toThrow(/Failed to restore Lb/);
+  });
+
+  it('a policy a record defines is confirmed gone despite older held-before evidence (go-to-k/cdkd#8921)', async () => {
     const added = { PolicyName: 'added', PolicyType: 'ProxyProtocolPolicyType', Attributes: PP.Attributes };
     const run = input({
       previous: { ...desired, Policies: readModel.Policies },
@@ -300,8 +326,7 @@ describe('a Classic ELB Policies revert is confirmed against its read model and 
       read: async () => ({ ...structuredClone(readModel), Policies: [...readModel.Policies, added] }),
       attachmentsHeld: async () => true,
     });
-    await confirmLateApplyRevert(run);
-    expect(run.resend).not.toHaveBeenCalled();
+    await expect(confirmLateApplyRevert(run)).rejects.toThrow(/Failed to restore Lb.*Policies/);
   });
 
   it('a removed Policies is not confirmed while a previous-side policy is still live', async () => {

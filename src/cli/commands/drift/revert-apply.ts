@@ -293,7 +293,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           recordedProperties: stateResource.properties ?? {},
           names: unsettledNames,
           desired: newProperties,
-          attemptedItems: unsettledItemsOf(stateResource),
+          attemptedItems: withoutHeldBeforeItems(unsettledItemsOf(stateResource)),
         },
         (message) => logger.warn(maskSecretsInText(message, secrets))
       );

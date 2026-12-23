@@ -19,7 +19,10 @@ import {
 } from '../state/unsettled-properties.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { withGuardReadRetry } from './guard-read-retry.js';
-import { withoutHeldBefore } from '../provisioning/cloud-control/elb-classic-held-before.js';
+import {
+  withoutHeldBefore,
+  withoutKeptHeldBefore,
+} from '../provisioning/cloud-control/elb-classic-held-before.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
 import { deadlineSleep } from './resource-deadline.js';
 
@@ -422,9 +425,13 @@ async function keptAfterUpdate(
               ),
             args.logicalId
           );
-    const live = await readLive(args, names);
-    if (live === undefined) return [...moving].sort();
-    if (live === 'unreadable') return [...names].sort();
+    const read = await readLive(args, names);
+    if (read === undefined) return [...moving].sort();
+    if (read === 'unreadable') return [...names].sort();
+    const live = withoutKeptHeldBefore(args.resourceType, read, args.attemptedItems, [
+      desired,
+      args.recordedProperties,
+    ]);
     const cmp = await sentValueComparator(provider, args.resourceType);
     const { ignorePaths, unorderedPaths, canonical } = cmp;
     const sentDesired = sentFold(provider, args.resourceType, desired);

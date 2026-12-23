@@ -544,7 +544,9 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
       }),
       ['--revert', '--yes']
     );
-    expect(attempted[0]).toEqual({ DeliveryStreamType: ['x'] });
+    // The convergence read before the update and the proof after it.
+    expect(attempted.length).toBeGreaterThanOrEqual(2);
+    for (const items of attempted) expect(items).toEqual({ DeliveryStreamType: ['x'] });
   });
 
   it('--revert with two names, one unproven: the kept name keeps its items, the settled one\'s go', async () => {

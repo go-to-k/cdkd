@@ -11,8 +11,6 @@ const POLICY_LIST_KEYS = ['Policies', 'LBCookieStickinessPolicy', 'AppCookieStic
 export const CLASSIC_ELB_HELD_BEFORE_PATHS: readonly string[] = POLICY_LIST_KEYS.map(
   (key) => `${key}${HELD_BEFORE_SUFFIX}`
 );
-/** Every Classic ELB policy list key, for reading a whole live model. */
-export const HELD_LIST_KEYS: ReadonlySet<string> = new Set(POLICY_LIST_KEYS);
 export const CLASSIC_ELB_HELD_BEFORE_PATH = 'Policies.heldBefore';
 
 type Bag = Record<string, unknown>;
@@ -86,6 +84,24 @@ export function withoutHeldBefore(
     if (kept.length !== list.length) out = { ...out, [key]: kept };
   }
   return out;
+}
+
+/**
+ * A read model less what a converging update keeps: each key's own held-before names, except one
+ * `bags` (the template, the record) name, which is cdkd's to confirm.
+ */
+export function withoutKeptHeldBefore(
+  resourceType: string,
+  live: Bag,
+  items: ReadonlyMap<string, ReadonlySet<string>> | undefined,
+  bags: readonly Bag[]
+): Bag {
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || items === undefined) return live;
+  const named = namedPolicyNames(bags);
+  const kept = new Map(
+    [...items].map(([path, set]) => [path, new Set([...set].filter((n) => !named.has(n)))])
+  );
+  return withoutHeldBefore(resourceType, live, new Set(POLICY_LIST_KEYS), kept);
 }
 
 /** `drift --revert` restores the baseline, not the template, so a held-before policy is drift to it. */
