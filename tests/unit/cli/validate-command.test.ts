@@ -1,0 +1,312 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import type { StackState } from '../../../src/types/state.js';
+
+const logged = vi.hoisted(() => ({ lines: [] as string[] }));
+vi.mock('../../../src/utils/logger.js', () => {
+  const push = (line: string): void => void logged.lines.push(line);
+  const logger = { setLevel: () => {}, debug: () => {}, info: push, warn: push, error: push };
+  return { getLogger: () => ({ ...logger, child: () => logger }) };
+});
+
+const synth = vi.hoisted(() => ({
+  synthesize: vi.fn(),
+  expandMacrosForStacks: vi.fn(),
+  preSynthesized: false,
+}));
+vi.mock('../../../src/synthesis/synthesizer.js', () => ({
+  Synthesizer: class {
+    synthesize = synth.synthesize;
+    expandMacrosForStacks = synth.expandMacrosForStacks;
+  },
+  synthesisStatusMessage: (_app: unknown, msg: string) => msg,
+  isPreSynthesizedAssembly: () => synth.preSynthesized,
+}));
+
+const resolveBucket = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/cli/config-loader.js', () => ({
+  loadCdkJson: () => null,
+  resolveApp: () => 'node app.ts',
+  resolveStateBucketWithDefault: resolveBucket,
+  resolveUpdatePolicy: () => undefined,
+  resolveSkipPrefix: () => true,
+  resolveUseCdkBootstrapAssets: () => false,
+}));
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  AwsClients: class {
+    s3 = {};
+    destroy(): void {}
+  },
+  setAwsClients: () => {},
+  getAwsClients: () => ({ destroy: () => {} }),
+  runWithStackAwsClients: (_clients: unknown, fn: () => unknown) => fn(),
+}));
+vi.mock('../../../src/utils/role-arn.js', () => ({ applyRoleArnIfSet: async () => undefined }));
+
+const states = vi.hoisted(() => ({ getState: vi.fn() }));
+vi.mock('../../../src/state/s3-state-backend.js', () => ({
+  S3StateBackend: class {
+    getState = states.getState;
+    listStacks = async () => [];
+    destroyClient(): void {}
+  },
+}));
+
+vi.mock('../../../src/provisioning/describe-type.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/provisioning/describe-type.js')>()),
+  describeTypeWithThrottleRetry: async () => {
+    throw new Error('no registry in this test');
+  },
+}));
+
+import { createValidateCommand } from '../../../src/cli/commands/validate.js';
+import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
+
+await loadProviderClasses();
+
+const QUEUE = { Type: 'AWS::SQS::Queue', Properties: { VisibilityTimeout: 30 } };
+const BAD_SHAPE = { Type: 'AWS::SQS::Queue', Properties: { Tags: { Key: 'k' } } };
+
+const stack = (stackName: string, resources: object, extra: object = {}) => ({
+  stackName,
+  displayName: stackName,
+  artifactId: stackName,
+  region: 'us-east-1',
+  template: { Resources: resources },
+  dependencyNames: [],
+  ...extra,
+});
+
+describe('cdkd validate', () => {
+  let assemblyDir: string;
+
+  beforeEach(() => {
+    logged.lines = [];
+    synth.preSynthesized = false;
+    assemblyDir = mkdtempSync(join(tmpdir(), 'cdkd-validate-'));
+    resolveBucket.mockResolvedValue('test-bucket');
+    states.getState.mockResolvedValue(null);
+  });
+  afterEach(() => rmSync(assemblyDir, { recursive: true, force: true }));
+
+  const app = (...stacks: object[]): void => {
+    synth.synthesize.mockResolvedValue({ stacks, assemblyDir, failedLookups: [] });
+  };
+  const pluginReport = (constructPath: string): void =>
+    writeFileSync(
+      join(assemblyDir, 'validation-report.json'),
+      JSON.stringify({
+        pluginReports: [
+          {
+            pluginName: 'Guard',
+            conclusion: 'failure',
+            violations: [
+              {
+                ruleName: 'R1',
+                description: 'first line\nsecond \u001b[2Kline',
+                severity: 'error',
+                suggestedFix: 'do this',
+                violatingConstructs: [{ constructPath }],
+              },
+            ],
+          },
+        ],
+      })
+    );
+  const run = async (...argv: string[]): Promise<{ code: number; said: string }> => {
+    let code = 0;
+    const exit = vi.spyOn(process, 'exit').mockImplementation(((c?: number) => {
+      code = c ?? 0;
+      throw new Error('__exit__');
+    }) as never);
+    try {
+      await createValidateCommand().parseAsync(['--output', assemblyDir, ...argv], {
+        from: 'user',
+      });
+    } catch (error) {
+      if ((error as Error).message !== '__exit__') throw error;
+    } finally {
+      exit.mockRestore();
+    }
+    // eslint-disable-next-line no-control-regex
+    return { code, said: logged.lines.join('\n').replace(/\u001b\[\d+m/g, '') };
+  };
+
+  it('passes a valid app and covers every stack by default', async () => {
+    app(stack('A', { Q: QUEUE }), stack('B', { Q: QUEUE }));
+    const { code, said } = await run();
+    expect(code).toBe(0);
+    expect(said).toContain('Validation found no problems in 2 stack(s).');
+    expect(states.getState.mock.calls.map(([name]) => name)).toEqual(
+      expect.arrayContaining(['A', 'B'])
+    );
+  });
+
+  it('tells aws-cdk-lib to report validation errors without failing, over a -c that says so', async () => {
+    app(stack('A', { Q: QUEUE }));
+    await run('-c', '@aws-cdk/core:failSynthOnValidationErrors=true', '-c', 'k=v');
+    expect(synth.synthesize.mock.calls[0]![0].context).toEqual({
+      k: 'v',
+      '@aws-cdk/core:failSynthOnValidationErrors': 'false',
+    });
+  });
+
+  it('reports the plugin, annotation and deploy findings of every stack in one run', async () => {
+    app(
+      stack('A', { Q: BAD_SHAPE }),
+      stack(
+        'B',
+        { Q: BAD_SHAPE },
+        {
+          messages: [
+            { level: 'error', path: '/B/Q', message: 'annotated error' },
+            { level: 'warning', path: '/B/Q', message: 'annotated warning' },
+          ],
+        }
+      )
+    );
+    synth.preSynthesized = true;
+    pluginReport('A/Q');
+    const { code, said } = await run();
+    expect(code).toBe(1);
+    expect(said).toContain('✗ Guard R1: first line');
+    expect(said).toContain('      second line');
+    expect(said).toContain('      at A/Q');
+    expect(said).toContain('      fix: do this');
+    expect(said).toContain('✗ B/Q: annotated error');
+    expect(said).toContain('⚠ B/Q: annotated warning');
+    expect(said).toMatch(/✗ A: .*Tags/);
+    expect(said).toMatch(/✗ B: .*Tags/);
+    expect(said).toContain('Validation failed: 6 error(s) and 1 warning(s) in 2 stack(s).');
+  });
+
+  it('limits every section to the selected stacks', async () => {
+    app(
+      stack('A', { Q: QUEUE }),
+      stack(
+        'B',
+        { Q: BAD_SHAPE },
+        { messages: [{ level: 'error', path: '/B', message: 'annotated error' }] }
+      )
+    );
+    const { code, said } = await run('A');
+    expect(code).toBe(0);
+    expect(said).not.toContain('annotated error');
+    expect(said).not.toContain('Tags');
+  });
+
+  it('exits 0 on a warning, and 1 with --strict', async () => {
+    const warned = stack(
+      'A',
+      { Q: QUEUE },
+      { messages: [{ level: 'warning', path: '/A', message: 'careful' }] }
+    );
+    app(warned);
+    expect((await run()).code).toBe(0);
+    const strict = await run('--strict');
+    expect(strict.code).toBe(1);
+    expect(strict.said).toContain('--strict is set.');
+  });
+
+  it('does not fail --strict on a note', async () => {
+    app(
+      stack('A', { Q: QUEUE }, { messages: [{ level: 'info', path: '/A', message: 'a note' }] })
+    );
+    const { code, said } = await run('--strict');
+    expect(code).toBe(0);
+    expect(said).toContain('ℹ A: a note');
+  });
+
+  it('reports a stack it cannot read as an error and still checks the others', async () => {
+    app(stack('A', { Q: QUEUE }), stack('B', { Q: BAD_SHAPE }));
+    states.getState.mockImplementation(async (name: string) => {
+      if (name === 'A') throw new Error('access denied');
+      return null;
+    });
+    const { code, said } = await run();
+    expect(code).toBe(1);
+    expect(said).toContain('✗ A: Could not be checked: access denied');
+    expect(said).toMatch(/✗ B: .*Tags/);
+  });
+
+  it('still prints the other sections when there is no state bucket', async () => {
+    app(
+      stack('A', { Q: QUEUE }, { messages: [{ level: 'warning', path: '/A', message: 'careful' }] })
+    );
+    resolveBucket.mockRejectedValue(new Error('no bucket; run cdkd bootstrap'));
+    const { code, said } = await run();
+    expect(code).toBe(1);
+    expect(said).toContain('⚠ A: careful');
+    expect(said).toContain('✗ The deploy checks could not run: no bucket; run cdkd bootstrap');
+  });
+
+  it('warns about a stack with a macro instead of expanding it', async () => {
+    app(
+      stack('A', { Q: BAD_SHAPE }, { template: { Transform: 'X', Resources: { Q: BAD_SHAPE } } })
+    );
+    const { code, said } = await run();
+    expect(code).toBe(0);
+    expect(said).toContain('⚠ A: Not checked: the stack uses CloudFormation macros');
+    expect(synth.expandMacrosForStacks).not.toHaveBeenCalled();
+    expect(states.getState).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed context lookup as an error', async () => {
+    app(stack('A', { Q: QUEUE }));
+    synth.synthesize.mockResolvedValue({
+      stacks: [stack('A', { Q: QUEUE })],
+      assemblyDir,
+      failedLookups: [{ key: 'vpc', error: 'not allowed' }],
+    });
+    const { code, said } = await run();
+    expect(code).toBe(1);
+    expect(said).toContain('✗ Context lookup failed: vpc: not allowed');
+  });
+
+  it('fails when no stack matches', async () => {
+    app(stack('A', { Q: QUEUE }));
+    expect((await run('Nope')).code).toBe(1);
+  });
+
+  it('counts a refusal that only a deploy flag lifts as an error', async () => {
+    app(stack('A', { X: { Type: 'Vendor::Unknown::Thing', Properties: {} } }));
+    const { code, said } = await run();
+    expect(code).toBe(1);
+    expect(said).toMatch(/✗ A: .*--allow-unsupported-types/);
+  });
+
+  it('counts a stateful replacement of a deployed resource as an error', async () => {
+    const table = (key: string) => ({
+      TableName: 'tbl',
+      BillingMode: 'PAY_PER_REQUEST',
+      AttributeDefinitions: [{ AttributeName: key, AttributeType: 'S' }],
+      KeySchema: [{ AttributeName: key, KeyType: 'HASH' }],
+    });
+    app(stack('A', { T: { Type: 'AWS::DynamoDB::Table', Properties: table('b') } }));
+    states.getState.mockImplementation(async () => ({
+      etag: 'e',
+      state: {
+        stackName: 'A',
+        region: 'us-east-1',
+        version: 10,
+        resources: {
+          T: {
+            physicalId: 'tbl',
+            resourceType: 'AWS::DynamoDB::Table',
+            properties: table('a'),
+            attributes: {},
+          },
+        },
+        outputs: {},
+        lastModified: 0,
+      } as unknown as StackState,
+    }));
+    const { code, said } = await run();
+    expect(code).toBe(1);
+    expect(said).toMatch(/✗ A: /);
+    expect(said).toContain('--force-stateful-recreation');
+  });
+});

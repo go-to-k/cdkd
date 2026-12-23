@@ -114,7 +114,8 @@ export async function previewNodeRefusals(args: {
       registry,
       args.knownConditions,
       maskForLog,
-      scope
+      scope,
+      options.preflight?.withoutFlags
     )
   );
   const cycle = previewCycleRefusal(args.template, scope, options.updatePolicy === true);

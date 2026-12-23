@@ -37,7 +37,7 @@ commands, which have their own tables.
 
 ## Exit `1` as a result
 
-Two commands use `1` to report a finding instead of an error, so that a CI
+Three commands use `1` to report a finding instead of an error, so that a CI
 job can gate on it:
 
 - `cdkd drift` exits `1` when it finds drift. A resource deleted outside cdkd
@@ -45,6 +45,8 @@ job can gate on it:
 - `cdkd diff --fail-on any-change` (or `--fail`) exits `1` on any change.
   `cdkd diff --fail-on destructive` exits `1` on a change that replaces,
   deletes or orphans a resource.
+- `cdkd validate` exits `1` when it finds an error, and with `--strict` on a
+  warning too.
 
 ## Exit `2`: partial failure
 

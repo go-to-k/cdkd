@@ -1,0 +1,340 @@
+import { Command, Option } from 'commander';
+import type { DiffTreeNode } from './diff-recursive.js';
+import {
+  createStackTreeReader,
+  type StackTreeOptions,
+  type StackTreeReader,
+} from './diff-recursive/stack-trees.js';
+import {
+  appOptions,
+  commonOptions,
+  contextOptions,
+  noCfnFallbackOption,
+  parseContextOptions,
+  regionOption,
+  stateOptions,
+  useCdkBootstrapAssetsOption,
+} from '../options.js';
+import { resolveStackTagsOverride } from '../options/stack-tags.js';
+import { resolveApp, resolveSkipPrefix, resolveStateBucketWithDefault } from '../config-loader.js';
+import {
+  exportInferredRegionForSdk,
+  foldRegionOption,
+  legacyStateBucketFallbackRegion,
+  resolveEffectiveRegion,
+  type EffectiveRegion,
+} from '../region-options.js';
+import { matchStacks, renderNoStackMatch } from '../stack-matcher.js';
+import { loadProviderClasses } from '../../provisioning/register-providers.js';
+import { withSkipPrefix } from '../../provisioning/resource-name.js';
+import type { StackInfo } from '../../synthesis/assembly-reader.js';
+import { refuseFailedLookups } from '../../synthesis/failed-lookups.js';
+import { containsMacro } from '../../synthesis/macro-detector.js';
+import { macroCarryingNestedTemplates } from '../../synthesis/nested-macro-expansion.js';
+import type { StackMessageLevel } from '../../synthesis/stack-messages.js';
+import {
+  isPreSynthesizedAssembly,
+  synthesisStatusMessage,
+  Synthesizer,
+} from '../../synthesis/synthesizer.js';
+import {
+  readPluginFindings,
+  REPORT_VALIDATION_ERRORS_ONLY,
+  validationReportStamp,
+} from '../../synthesis/validation-report.js';
+import { AwsClients, setAwsClients } from '../../utils/aws-clients.js';
+import { bold, cyan, gray, green, red, yellow } from '../../utils/colors.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import { CdkdError, withErrorHandling } from '../../utils/error-handler.js';
+import { getLogger } from '../../utils/logger.js';
+import { applyRoleArnIfSet } from '../../utils/role-arn.js';
+
+const MAX_LISTED_CONSTRUCTS = 10;
+
+interface ValidateCommandOptions extends StackTreeOptions {
+  app?: string;
+  output: string;
+  stateBucket?: string;
+  roleArn?: string;
+  verbose?: boolean;
+  context?: string[];
+  lookups?: boolean;
+  strict?: boolean;
+}
+
+interface Finding {
+  level: StackMessageLevel;
+  subject?: string;
+  message: string;
+  details?: string[];
+}
+
+class ValidationFailedError extends CdkdError {
+  readonly silent: boolean = true;
+
+  constructor() {
+    super('validation failed', 'VALIDATION_FAILED');
+    this.name = 'ValidationFailedError';
+    Object.setPrototypeOf(this, ValidationFailedError.prototype);
+  }
+}
+
+async function validateCommand(
+  stackPatterns: string[],
+  options: ValidateCommandOptions
+): Promise<void> {
+  return withSkipPrefix(resolveSkipPrefix({ prefixUserSuppliedNames: false, quiet: true }), () =>
+    runValidate(stackPatterns, options)
+  );
+}
+
+async function runValidate(
+  stackPatterns: string[],
+  options: ValidateCommandOptions
+): Promise<void> {
+  const logger = getLogger();
+  if (options.verbose) logger.setLevel('debug');
+
+  foldRegionOption(options);
+  await applyRoleArnIfSet({ roleArn: options.roleArn, region: options.region });
+  const app = resolveApp(options.app);
+  if (!app) {
+    throw new Error(
+      'No app command specified. Use --app, set CDKD_APP env var, or add "app" to cdk.json'
+    );
+  }
+  const effectiveRegion = await resolveEffectiveRegion(options);
+  exportInferredRegionForSdk(effectiveRegion);
+
+  logger.info(synthesisStatusMessage(app, 'Synthesizing CDK app...'));
+  const staleReport = isPreSynthesizedAssembly(app)
+    ? undefined
+    : validationReportStamp(options.output);
+  const result = await new Synthesizer().synthesize({
+    app,
+    output: options.output,
+    ...(options.region && { region: options.region }),
+    ...(options.profile && { profile: options.profile }),
+    context: { ...parseContextOptions(options.context), ...REPORT_VALIDATION_ERRORS_ONLY },
+    ...(options.lookups !== undefined && { lookups: options.lookups }),
+    deferMacroExpansion: true,
+    failedLookupsCheckedByCaller: true,
+  });
+  const allStacks = result.stacks;
+  const stacks =
+    stackPatterns.length > 0
+      ? matchStacks(allStacks, stackPatterns, { dedupe: 'identity' })
+      : allStacks;
+  if (stacks.length === 0) throw new Error(renderNoStackMatch(stackPatterns, allStacks));
+
+  logger.info(safeMsg`Validating ${stacks.length} of ${allStacks.length} stack(s)...`);
+  const sections: Array<[title: string, findings: Finding[]]> = [
+    ['Validation plugins', pluginFindings(result.assemblyDir, stacks, staleReport)],
+    ['Construct annotations', annotationFindings(stacks)],
+    [
+      'Deploy checks',
+      [
+        ...lookupFindings(() => refuseFailedLookups(stacks, allStacks, result.failedLookups)),
+        ...(await deployCheckFindings(stacks, allStacks, options, effectiveRegion)),
+      ],
+    ],
+  ];
+  report(sections, stacks.length, options.strict === true);
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : safeMsg`${error}`;
+}
+
+function pluginFindings(
+  assemblyDir: string,
+  stacks: readonly StackInfo[],
+  staleReport: string | undefined
+): Finding[] {
+  try {
+    return readPluginFindings(assemblyDir, stacks, staleReport).map((found) => {
+      const listed = found.constructs.slice(0, MAX_LISTED_CONSTRUCTS);
+      const more = found.constructs.length - listed.length;
+      return {
+        level: found.level,
+        subject: found.rule === undefined ? found.plugin : `${found.plugin} ${found.rule}`,
+        message: found.message,
+        details: [
+          ...listed.map((path) => `at ${path}`),
+          ...(more > 0 ? [`and ${more} more`] : []),
+          ...(found.fix === undefined ? [] : [`fix: ${found.fix}`]),
+        ],
+      };
+    });
+  } catch (error) {
+    return [{ level: 'error', message: errorText(error) }];
+  }
+}
+
+function annotationFindings(stacks: readonly StackInfo[]): Finding[] {
+  return stacks.flatMap((stack) =>
+    (stack.messages ?? []).map(({ level, path, message }) => ({
+      level,
+      subject: path.replace(/^\//, ''),
+      message,
+    }))
+  );
+}
+
+function lookupFindings(check: () => void): Finding[] {
+  try {
+    check();
+    return [];
+  } catch (error) {
+    return [{ level: 'error', message: errorText(error) }];
+  }
+}
+
+async function deployCheckFindings(
+  stacks: StackInfo[],
+  allStacks: StackInfo[],
+  options: ValidateCommandOptions,
+  effectiveRegion: EffectiveRegion
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const logger = getLogger();
+  const providerClasses = await loadProviderClasses();
+  const awsClients = new AwsClients({
+    region: effectiveRegion.region,
+    ...(options.profile && { profile: options.profile }),
+  });
+  setAwsClients(awsClients);
+  let reader: StackTreeReader | undefined;
+  try {
+    const stateBucket = await resolveStateBucketWithDefault(
+      options.stateBucket,
+      effectiveRegion.region,
+      legacyStateBucketFallbackRegion(effectiveRegion)
+    );
+    reader = createStackTreeReader({
+      targetStacks: stacks,
+      allStacks,
+      options,
+      effectiveRegion,
+      stateBucket,
+      awsClients,
+      providerClasses,
+      stackTagsOverride: resolveStackTagsOverride(undefined, (line) => logger.warn(line)),
+      recursive: true,
+      announce: false,
+      preflightReport: {
+        withoutFlags: true,
+        onRefusalWarning: (stackName, reason) =>
+          findings.push({ level: 'warning', subject: stackName, message: reason }),
+      },
+    });
+    for (const stack of reader.ordered) {
+      const subject = reader.shownName(stack);
+      // Expanding a macro needs a CloudFormation change set, and this command creates nothing.
+      if (containsMacro(stack.template) || macroCarryingNestedTemplates(stack).length > 0) {
+        findings.push({
+          level: 'warning',
+          subject,
+          message:
+            'Not checked: the stack uses CloudFormation macros, which only a CloudFormation ' +
+            'change set can expand. cdkd diff expands them and runs these checks.',
+        });
+        continue;
+      }
+      try {
+        const { tree } = await reader.read(stack);
+        findings.push(...blockingFindings(tree));
+      } catch (error) {
+        findings.push({
+          level: 'error',
+          subject,
+          message: `Could not be checked: ${errorText(error)}`,
+        });
+      }
+    }
+  } catch (error) {
+    findings.push({
+      level: 'error',
+      message: `The deploy checks could not run: ${errorText(error)}`,
+    });
+  } finally {
+    reader?.destroy();
+    awsClients.destroy();
+  }
+  return findings;
+}
+
+function blockingFindings(node: DiffTreeNode): Finding[] {
+  return [
+    ...node.blocking.map((message): Finding => ({
+      level: 'error',
+      subject: node.displayName,
+      message,
+    })),
+    ...node.children.flatMap(blockingFindings),
+  ];
+}
+
+const MARKS: Record<StackMessageLevel, string> = {
+  error: red('✗'),
+  warning: yellow('⚠'),
+  info: cyan('ℹ'),
+};
+
+function lines(text: string): string[] {
+  return text.split(/\r?\n/).filter((line) => line.trim() !== '');
+}
+
+function report(
+  sections: ReadonlyArray<[title: string, findings: Finding[]]>,
+  stackCount: number,
+  strict: boolean
+): void {
+  const logger = getLogger();
+  for (const [title, findings] of sections) {
+    if (findings.length === 0) continue;
+    logger.info(safeMsg`\n${bold(title)}`);
+    for (const { level, subject, message, details = [] } of findings) {
+      const [first = '', ...rest] = lines(message);
+      const lead = subject === undefined ? '' : `${bold(subject)}: `;
+      logger.info(safeMsg`  ${MARKS[level]} ${lead}${first}`);
+      for (const line of [...rest, ...details.flatMap(lines)]) {
+        logger.info(safeMsg`      ${gray(line)}`);
+      }
+    }
+  }
+  const all = sections.flatMap(([, findings]) => findings);
+  const errors = all.filter(({ level }) => level === 'error').length;
+  const warnings = all.filter(({ level }) => level === 'warning').length;
+  const found = `${errors} error(s) and ${warnings} warning(s) in ${stackCount} stack(s)`;
+  if (errors > 0 || (strict && warnings > 0)) {
+    logger.error(safeMsg`\n✗ Validation failed: ${found}.${errors > 0 ? '' : ' --strict is set.'}`);
+    throw new ValidationFailedError();
+  }
+  logger.info(
+    warnings > 0
+      ? safeMsg`\n${green('✓')} Validation passed: ${found}.`
+      : safeMsg`\n${green('✓')} Validation found no problems in ${stackCount} stack(s).`
+  );
+}
+
+export function createValidateCommand(): Command {
+  const cmd = new Command('validate')
+    .description(
+      'Report everything that would stop a deploy of the app: validation plugins, construct ' +
+        "annotations and cdkd's own checks. Changes nothing in AWS (experimental)"
+    )
+    .argument(
+      '[stacks...]',
+      "Stack name(s) to validate; every stack of the app when omitted. Accepts CDK display paths (e.g. 'MyStage/Api') with wildcards ('MyStage/*'), or exact physical CloudFormation names (e.g. 'MyStage-Api')."
+    )
+    .addOption(new Option('--strict', 'Exit with code 1 on warnings too').default(false))
+    .addOption(useCdkBootstrapAssetsOption)
+    .addOption(noCfnFallbackOption)
+    .action(withErrorHandling(validateCommand));
+  [...commonOptions, ...appOptions, ...stateOptions, ...contextOptions].forEach((opt) =>
+    cmd.addOption(opt)
+  );
+  cmd.addOption(regionOption);
+  return cmd;
+}

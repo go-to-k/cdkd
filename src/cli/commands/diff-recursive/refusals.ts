@@ -373,6 +373,9 @@ export const STATEFUL_REFUSAL_LEAD_IN =
   'cdkd deploy refuses this stateful replacement at its plan, before any change; ' +
   'the refusal says what lifts it:';
 
+export const MASKED_CROSS_STACK_LEAD_IN =
+  'cdkd deploy refuses this unless the same run creates the value again:';
+
 /**
  * Warnings, not blocking: deploy flags lift some of these refusals, so a stack always deployed
  * with the flag would otherwise exit 3 on every diff.
@@ -447,8 +450,7 @@ export async function deployRefusalWarnings(
     });
     if (crossStackReads.length > 0) {
       reasons.push(
-        `cdkd deploy refuses this unless the same run creates the value again:\n` +
-          renderMaskedCrossStackReads(crossStackReads)
+        `${MASKED_CROSS_STACK_LEAD_IN}\n${renderMaskedCrossStackReads(crossStackReads)}`
       );
     }
   }

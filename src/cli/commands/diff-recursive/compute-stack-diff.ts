@@ -61,7 +61,13 @@ import {
   previewZonelessDbInstanceHeal,
 } from './preview-record-heals.js';
 import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
-import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
+import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
+import {
+  type ConditionScope,
+  conditionSettledIn,
+  deployRefusalWarnings,
+  MASKED_CROSS_STACK_LEAD_IN,
+} from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
 import {
   standInTokensOf,
@@ -341,7 +347,17 @@ export async function computeStackDiff(
   );
   noteAdoptedSsmNameHeals(currentState, adoptedRecords, template, stackName);
   let { blocking } = orphanSplice;
-  for (const warning of orphanSplice.refusalWarnings) logger.warn(printing.mask(warning));
+  // The logger masks a line under the bag bound right now; a collected one is printed later.
+  const maskForLater = (reason: string): string => {
+    const masked = printing.mask(reason);
+    return currentLogLineMasker()?.(masked) ?? masked;
+  };
+  const warnRefusal = (reason: string): void => {
+    const report = options.preflight?.onRefusalWarning;
+    if (report) report(stackName, maskForLater(reason));
+    else logger.warn(printing.mask(reason));
+  };
+  for (const warning of orphanSplice.refusalWarnings) warnRefusal(warning);
 
   let maskedInputs: Parameters<DiffCalculator['calculateDiff']>[8];
   if (options.previewMaskedInputs === true) {
@@ -519,9 +535,13 @@ export async function computeStackDiff(
   const binding = underNodeCondition(bindingRefusals, options.preflight);
   blocking = [...binding.blocking, ...blocking, ...refused.blocking];
   for (const warning of [...binding.warnings, ...refused.warnings]) {
-    logger.warn(printing.mask(warning));
+    warnRefusal(warning);
   }
 
+  const flagRefusalsBlock =
+    options.preflight?.withoutFlags === true &&
+    deployRunsPreflight({ ...options, ssmNameHeal }) &&
+    unsettledConditions.size === 0;
   for (const reason of await deployRefusalWarnings(changes, stateForDiff.resources, {
     template: effectiveTemplate,
     ccRouteUnavailableReason,
@@ -540,8 +560,15 @@ export async function computeStackDiff(
         producerStatesFrom(crossStackReads, stateBackend)
       )(node),
   })) {
-    logger.warn(printing.mask(reason));
+    if (flagRefusalsBlock && !reason.startsWith(MASKED_CROSS_STACK_LEAD_IN)) {
+      const flagged = underNodeCondition([reason], options.preflight);
+      blocking.push(...flagged.blocking);
+      flagged.warnings.forEach(warnRefusal);
+    } else {
+      warnRefusal(reason);
+    }
   }
+  if (options.preflight?.withoutFlags) blocking = blocking.map(maskForLater);
 
   // Must be decided after `changes`: an output referencing a resource being changed must not bind
   // to the skipped record.

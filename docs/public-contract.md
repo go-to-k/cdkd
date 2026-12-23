@@ -193,6 +193,7 @@ release notes call that out. These are marked experimental:
 | --- | --- |
 | The AWS Emulator target: `--aws-emulator`, `CDKD_AWS_EMULATOR` and mixed mode | [Develop Locally with AWS Emulator](aws-emulator.md) |
 | `cdkd diagnose`, and the cause a failed deploy prints before its rollback | [`cdkd diagnose`](cli-diagnose.md) |
+| `cdkd validate` | [`cdkd validate`](cli-validate.md) |
 | `cdkd refactor` | [`cdkd refactor`](cli-refactor.md) |
 | `cdkd orphan` | [Orphan Instead of Destroy](orphan-vs-destroy.md) |
 | `cdkd publish-assets` | [`cdkd publish-assets`](cli-publish-assets.md) |
