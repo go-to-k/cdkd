@@ -2,8 +2,10 @@
  * AWS returns some values in another spelling than the one it was sent. Rewrites only the AWS side,
  * and only where it names the very value the baseline holds.
  */
+import { isDeepStrictEqual } from 'node:util';
 import { hasPlainPrototype } from '../utils/own-keys.js';
 import { sameScalarText } from './drift-scalar-text.js';
+import { POLICY_TEXT_KEYS, samePolicyText } from './drift-verbatim-paths.js';
 
 /**
  * Enum members AWS returns in its own letter case. Add a row only from a measurement; a trailing
@@ -50,6 +52,7 @@ const EMPTY_CONTAINER_MEMBERS: readonly (readonly string[])[] = [
  * or from the provider's own read; `*` is each element of a list.
  */
 export const EMPTY_OMITTED_PATHS: Readonly<Record<string, readonly (readonly string[])[]>> = {
+  'AWS::CertificateManager::AcmeEndpoint': [['CertificateAuthority']],
   'AWS::ECS::TaskDefinition': EMPTY_CONTAINER_MEMBERS.map((path) => [
     'ContainerDefinitions',
     '*',
@@ -68,14 +71,75 @@ export const RESOURCE_NAME_KEYS: Readonly<
   Record<string, Readonly<Record<string, readonly string[]>>>
 > = {
   'AWS::CodeBuild::Project': { EncryptionKey: ['key/', ''] },
+  'AWS::EC2::Instance': { IamInstanceProfile: ['instance-profile/'] },
   'AWS::ECS::Service': { Cluster: ['cluster/'], TaskDefinition: ['task-definition/'] },
+  'AWS::Glue::Crawler': { Role: ['role/'] },
   'AWS::KMS::Alias': { TargetKeyId: ['key/'] },
   'AWS::Lambda::Alias': { FunctionName: ['function:'] },
   'AWS::Lambda::Url': { TargetFunctionArn: ['function:'] },
 };
 
-/** AWS accepts only a same-account, same-Region ARN for these types' names. */
-const LOCAL_ONLY_TYPES: ReadonlySet<string> = new Set(['AWS::KMS::Alias']);
+/** AWS accepts only an ARN of the resource's own account, and Region if it has one, here. */
+export const LOCAL_ONLY_TYPES: ReadonlySet<string> = new Set([
+  'AWS::EC2::Instance',
+  'AWS::Glue::Crawler',
+  'AWS::KMS::Alias',
+]);
+
+export type TextSpelling =
+  | 'lower-case'
+  | 'trailing-dot'
+  | 'trailing-newline'
+  | 'full-version'
+  | 'scalar-text';
+
+/**
+ * Strings AWS stores in a normal form of its own. Add a row only from a measurement; a trailing
+ * `*` covers the members of a map. `full-version` is a version sent by its leading numbers.
+ */
+export const TEXT_SPELLING_PATHS: Readonly<
+  Record<string, readonly { readonly path: readonly string[]; readonly as: TextSpelling }[]>
+> = {
+  'AWS::CloudFront::PublicKey': [
+    { path: ['PublicKeyConfig', 'EncodedKey'], as: 'trailing-newline' },
+  ],
+  'AWS::ElastiCache::CacheCluster': [
+    { path: ['CacheSubnetGroupName'], as: 'lower-case' },
+    { path: ['EngineVersion'], as: 'full-version' },
+  ],
+  'AWS::ElastiCache::SubnetGroup': [{ path: ['CacheSubnetGroupName'], as: 'lower-case' }],
+  'AWS::Neptune::DBClusterParameterGroup': [{ path: ['Parameters', '*'], as: 'scalar-text' }],
+  'AWS::Neptune::DBParameterGroup': [{ path: ['Parameters', '*'], as: 'scalar-text' }],
+  'AWS::RDS::DBCluster': [{ path: ['EngineVersion'], as: 'full-version' }],
+  'AWS::RDS::DBInstance': [{ path: ['EngineVersion'], as: 'full-version' }],
+  'AWS::RDS::DBProxy': [{ path: ['DBProxyName'], as: 'lower-case' }],
+  'AWS::RDS::DBProxyEndpoint': [{ path: ['DBProxyName'], as: 'lower-case' }],
+  'AWS::Route53::HostedZone': [{ path: ['Name'], as: 'trailing-dot' }],
+  'AWS::Route53Resolver::ResolverRule': [{ path: ['DomainName'], as: 'trailing-dot' }],
+};
+
+/** Types whose template takes `Tags` as a map and whose read returns a list of Key and Value. */
+export const TAG_MAP_TYPES: ReadonlySet<string> = new Set([
+  'AWS::Glue::Connection',
+  'AWS::Glue::Crawler',
+  'AWS::Glue::Job',
+  'AWS::Glue::Trigger',
+  'AWS::Glue::Workflow',
+]);
+
+/** Lists sent empty that AWS reads back as its default. Add a row only from a measurement. */
+export const FILLED_WHEN_EMPTY: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  'AWS::CloudTrail::Trail': {
+    EventSelectors: [
+      {
+        ReadWriteType: 'All',
+        IncludeManagementEvents: true,
+        DataResources: [],
+        ExcludeManagementEventSources: [],
+      },
+    ],
+  },
+};
 
 /**
  * List-element members AWS fills in whose loss is a change, so a baseline that holds one keeps it
@@ -93,6 +157,65 @@ export const FILLED_ON_READ: Readonly<
         'BlockedEncryptionTypes',
       ],
       value: { EncryptionType: ['SSE-C'] },
+    },
+  ],
+};
+
+/**
+ * Whole list elements AWS adds beside the declared ones, told apart by `Name`. Add an element only
+ * from a measurement; a baseline that names one keeps it compared.
+ */
+export const FILLED_LIST_ELEMENTS: Readonly<
+  Record<
+    string,
+    readonly {
+      readonly path: readonly string[];
+      readonly within?: { readonly key: string; readonly value: string };
+      readonly elements: readonly Readonly<Record<string, unknown>>[];
+    }[]
+  >
+> = {
+  'AWS::GuardDuty::Detector': [
+    {
+      path: ['Features'],
+      elements: [
+        {
+          Name: 'RUNTIME_MONITORING',
+          Status: 'DISABLED',
+          AdditionalConfiguration: [
+            { Name: 'EC2_AGENT_MANAGEMENT', Status: 'DISABLED' },
+            { Name: 'ECS_FARGATE_AGENT_MANAGEMENT', Status: 'DISABLED' },
+            { Name: 'EKS_ADDON_MANAGEMENT', Status: 'DISABLED' },
+          ],
+        },
+        {
+          Name: 'EKS_RUNTIME_MONITORING',
+          Status: 'DISABLED',
+          AdditionalConfiguration: [{ Name: 'EKS_ADDON_MANAGEMENT', Status: 'DISABLED' }],
+        },
+        { Name: 'AI_ANALYST', Status: 'DISABLED' },
+        { Name: 'AI_PROTECTION', Status: 'DISABLED' },
+        { Name: 'EBS_MALWARE_PROTECTION', Status: 'ENABLED' },
+        { Name: 'EKS_AUDIT_LOGS', Status: 'ENABLED' },
+        { Name: 'LAMBDA_NETWORK_LOGS', Status: 'ENABLED' },
+        { Name: 'S3_DATA_EVENTS', Status: 'ENABLED' },
+      ],
+    },
+  ],
+  'AWS::RDS::OptionGroup': [
+    {
+      path: ['OptionConfigurations', '*', 'OptionSettings'],
+      within: { key: 'OptionName', value: 'MARIADB_AUDIT_PLUGIN' },
+      elements: [
+        { Name: 'SERVER_AUDIT', Value: 'FORCE_PLUS_PERMANENT' },
+        { Name: 'SERVER_AUDIT_EXCL_USERS' },
+        { Name: 'SERVER_AUDIT_FILE_PATH', Value: '/rdsdbdata/log/audit/' },
+        { Name: 'SERVER_AUDIT_FILE_ROTATE_SIZE' },
+        { Name: 'SERVER_AUDIT_FILE_ROTATIONS' },
+        { Name: 'SERVER_AUDIT_INCL_USERS' },
+        { Name: 'SERVER_AUDIT_LOGGING', Value: 'ON' },
+        { Name: 'SERVER_AUDIT_QUERY_LOG_LIMIT', Value: '1024' },
+      ],
     },
   ],
 };
@@ -119,6 +242,21 @@ export function alignAwsSpellings(
   for (const path of EMPTY_OMITTED_PATHS[resourceType] ?? []) {
     out = withOmittedEmpty(baseline, out, path) as Record<string, unknown>;
   }
+  for (const { path, as } of TEXT_SPELLING_PATHS[resourceType] ?? []) {
+    out = alignText(baseline, out, path, as) as Record<string, unknown>;
+  }
+  for (const [key, value] of Object.entries(FILLED_WHEN_EMPTY[resourceType] ?? {})) {
+    const sent = baseline[key];
+    if (Array.isArray(sent) && sent.length === 0 && sameJson(out[key], value)) {
+      out = { ...out, [key]: sent };
+    }
+  }
+  for (const key of POLICY_TEXT_KEYS[resourceType] ?? []) {
+    if (samePolicyText(baseline[key], out[key])) out = { ...out, [key]: baseline[key] };
+  }
+  if (TAG_MAP_TYPES.has(resourceType) && sameTagMap(baseline['Tags'], out['Tags'])) {
+    out = { ...out, Tags: baseline['Tags'] };
+  }
   return resourceType === USER_POOL ? alignUserPoolSchema(baseline, out) : out;
 }
 
@@ -135,7 +273,68 @@ export function withoutFilledOnRead(
   for (const { path, value } of FILLED_ON_READ[resourceType] ?? []) {
     out = withoutFilled(baseline, out, path, value) as Record<string, unknown>;
   }
+  for (const { path, within, elements } of FILLED_LIST_ELEMENTS[resourceType] ?? []) {
+    out = withoutFilledElements(baseline, out, path, elements, within) as Record<string, unknown>;
+  }
   return out;
+}
+
+function spelledAs(sent: string, read: string, as: TextSpelling): boolean {
+  switch (as) {
+    case 'lower-case':
+      return read === sent.toLowerCase();
+    case 'trailing-dot':
+      return sent !== '' && read === `${sent}.`;
+    case 'trailing-newline':
+      return read === `${sent}\n`;
+    case 'full-version':
+      return /^\d+(\.\d+)*$/.test(sent) && read.startsWith(`${sent}.`);
+    case 'scalar-text':
+      return false;
+  }
+}
+
+function alignText(
+  baseline: unknown,
+  aws: unknown,
+  path: readonly string[],
+  as: TextSpelling
+): unknown {
+  const [segment, ...rest] = path;
+  if (segment === undefined) {
+    const same =
+      typeof baseline === 'string' && typeof aws === 'string'
+        ? spelledAs(baseline, aws, as)
+        : as === 'scalar-text' && sameScalarText(baseline, aws);
+    return same ? baseline : aws;
+  }
+  if (!isPlainObject(baseline) || !isPlainObject(aws)) return aws;
+  let out = aws;
+  for (const key of segment === '*' ? Object.keys(baseline) : [segment]) {
+    if (!holds(baseline, key) || !holds(aws, key)) continue;
+    const next = alignText(baseline[key], aws[key], rest, as);
+    if (next !== aws[key]) out = { ...out, [key]: next };
+  }
+  return out;
+}
+
+function sameTagMap(sent: unknown, read: unknown): boolean {
+  if (!isPlainObject(sent) || !Array.isArray(read)) return false;
+  const live = new Map<unknown, unknown>();
+  for (const tag of read) {
+    if (!isPlainObject(tag) || Object.keys(tag).length !== 2) return false;
+    if (!holds(tag, 'Key') || !holds(tag, 'Value')) return false;
+    live.set(tag['Key'], tag['Value']);
+  }
+  const entries = Object.entries(sent);
+  return (
+    live.size === read.length &&
+    live.size === entries.length &&
+    entries.every(
+      ([key, value]) =>
+        live.has(key) && (live.get(key) === value || sameScalarText(value, live.get(key)))
+    )
+  );
 }
 
 interface ArnParts {
@@ -276,6 +475,44 @@ function withoutFilled(
   return coversDeclared(baseline, others) && coversDeclared(others, baseline) ? others : aws;
 }
 
+/** Like `withoutFilled`, only when the elements left are the baseline's own. */
+function withoutFilledElements(
+  baseline: unknown,
+  aws: unknown,
+  path: readonly string[],
+  elements: readonly Readonly<Record<string, unknown>>[],
+  within: { readonly key: string; readonly value: string } | undefined
+): unknown {
+  const [segment, ...rest] = path;
+  if (segment === '*') {
+    if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
+    return mapChanged(aws, (item, i) =>
+      withoutFilledElements(baseline[i], item, rest, elements, within)
+    );
+  }
+  if (segment !== undefined) {
+    if (!isPlainObject(baseline) || !isPlainObject(aws)) return aws;
+    if (!holds(baseline, segment) || !holds(aws, segment)) return aws;
+    if (rest.length === 0 && within !== undefined) {
+      if (baseline[within.key] !== within.value || aws[within.key] !== within.value) return aws;
+    }
+    const next = withoutFilledElements(baseline[segment], aws[segment], rest, elements, within);
+    return next === aws[segment] ? aws : { ...aws, [segment]: next };
+  }
+  if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
+  if (!baseline.every(isPlainObject) || !aws.every(isPlainObject)) return aws;
+  const named = new Set(baseline.map((item) => item['Name']));
+  const own = aws.filter(
+    (item) => named.has(item['Name']) || !elements.some((filled) => sameJson(item, filled))
+  );
+  if (own.length === aws.length || own.length !== baseline.length) return aws;
+  const matched = baseline.every((item) => {
+    const live = own.filter((other) => other['Name'] === item['Name']);
+    return live.length === 1 && coversDeclared(item, live[0]) && coversDeclared(live[0], item);
+  });
+  return matched ? baseline : aws;
+}
+
 /** Also an object holding only empty containers: a read drops that whole. */
 function isEmptyContainer(value: unknown): boolean {
   return Array.isArray(value)
@@ -331,7 +568,18 @@ function isUntouchedStandardAttribute(attribute: Record<string, unknown>): boole
   );
 }
 
+function sameJson(a: unknown, b: unknown): boolean {
+  return a !== undefined && isDeepStrictEqual(JSON.parse(JSON.stringify(a)), b);
+}
+
 function coversDeclared(sent: unknown, read: unknown): boolean {
+  if (Array.isArray(sent)) {
+    return (
+      Array.isArray(read) &&
+      sent.length === read.length &&
+      sent.every((item, i) => coversDeclared(item, read[i]))
+    );
+  }
   if (isPlainObject(sent)) {
     return Object.entries(sent).every(
       ([key, value]) =>

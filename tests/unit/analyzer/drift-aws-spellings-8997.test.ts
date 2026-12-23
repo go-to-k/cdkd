@@ -1,0 +1,402 @@
+import { describe, expect, it } from 'vite-plus/test';
+import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
+import {
+  FILLED_LIST_ELEMENTS,
+  FILLED_WHEN_EMPTY,
+  LOCAL_ONLY_TYPES,
+  TAG_MAP_TYPES,
+  TEXT_SPELLING_PATHS,
+  type TextSpelling,
+} from '../../../src/analyzer/drift-aws-spellings.js';
+import { POLICY_TEXT_KEYS } from '../../../src/analyzer/drift-verbatim-paths.js';
+
+/**
+ * go-to-k/cdkd#8997: the rows added from the measurement of the integ fixtures, each driven both
+ * ways from its own table: what AWS wrote is no drift, and any other value still is.
+ */
+type Bag = Record<string, unknown>;
+
+/** Whether the template baseline and the snapshot each report a drift; both must agree. */
+function drifted(type: string, state: Bag, aws: Bag, declared: Bag = state): boolean {
+  const [template, snapshot] = [false, true].map(
+    (unionWalkObjects) =>
+      calculateResourceDrift(state, aws, {
+        resourceType: type,
+        unionWalkObjects,
+        declaredProperties: declared,
+      }).length > 0
+  );
+  expect(template, 'the template baseline agrees with the snapshot').toBe(snapshot);
+  return template!;
+}
+
+const nest = (path: readonly string[], value: unknown): Bag =>
+  path.reduceRight<unknown>((inner, key) => ({ [key === '*' ? 'Key1' : key]: inner }), value) as Bag;
+
+describe('strings AWS stores in its own form', () => {
+  const FORMS: Record<
+    TextSpelling,
+    { sent: unknown; read: unknown; others: unknown[] }
+  > = {
+    'lower-case': { sent: 'MyName', read: 'myname', others: ['myname2', 'MYNAME', 'MyNam'] },
+    'trailing-dot': { sent: 'a.internal', read: 'a.internal.', others: ['b.internal.', 'a.internal..'] },
+    'trailing-newline': { sent: 'KEY', read: 'KEY\n', others: ['KEY2\n', 'KEY\n\n', 'KEY '] },
+    'full-version': { sent: '15', read: '15.17', others: ['16.1', '150.1', '1.5', '14'] },
+    'scalar-text': { sent: 1, read: '1', others: ['01', '2', 'true'] },
+  };
+  const rows = Object.entries(TEXT_SPELLING_PATHS).flatMap(([type, list]) =>
+    list.map((row) => ({ type, ...row }))
+  );
+
+  it.each(rows)('$type $path ($as)', ({ type, path, as }) => {
+    const { sent, read, others } = FORMS[as];
+    expect(drifted(type, nest(path, sent), nest(path, read))).toBe(false);
+    expect(drifted(type, nest(path, read), nest(path, read))).toBe(false);
+    for (const other of others) {
+      expect(drifted(type, nest(path, sent), nest(path, other)), String(other)).toBe(true);
+    }
+    // A snapshot in AWS's own spelling is not loosened the other way round.
+    if (as !== 'scalar-text') {
+      expect(drifted(type, nest(path, read), nest(path, sent))).toBe(true);
+    }
+    expect(drifted(type, nest(path, sent), {})).toBe(true);
+  });
+
+  it('keeps an exact version compared', () => {
+    const version = (EngineVersion: string) => ({ EngineVersion });
+    expect(drifted('AWS::RDS::DBInstance', version('15.4'), version('15.17'))).toBe(true);
+    expect(drifted('AWS::RDS::DBInstance', version('15.1'), version('15.17'))).toBe(true);
+    expect(drifted('AWS::RDS::DBInstance', version(''), version('15.17'))).toBe(true);
+    expect(drifted('AWS::ElastiCache::CacheCluster', version('7.1'), version('7.1.0'))).toBe(false);
+  });
+
+  it('folds no other type', () => {
+    expect(drifted('AWS::SQS::Queue', { QueueName: 'Q' }, { QueueName: 'q' })).toBe(true);
+    expect(drifted('AWS::S3::Bucket', { DomainName: 'a' }, { DomainName: 'a.' })).toBe(true);
+  });
+});
+
+describe('tags sent as a map and read as a list', () => {
+  const list = (tags: Record<string, unknown>) =>
+    Object.entries(tags).map(([Key, Value]) => ({ Key, Value }));
+
+  it.each([...TAG_MAP_TYPES])('%s', (type) => {
+    const sent = { env: 'dev', team: 'data' };
+    const Tags = (value: unknown) => ({ Tags: value });
+    expect(drifted(type, Tags(sent), Tags(list({ team: 'data', env: 'dev' })))).toBe(false);
+    expect(drifted(type, Tags(list(sent)), Tags(list(sent)))).toBe(false);
+    expect(drifted(type, Tags(sent), Tags(list({ env: 'dev' })))).toBe(true);
+    expect(drifted(type, Tags(sent), Tags(list({ env: 'prod', team: 'data' })))).toBe(true);
+    expect(drifted(type, Tags(sent), Tags(list({ ...sent, added: 'x' })))).toBe(true);
+    expect(drifted(type, Tags(sent), Tags([]))).toBe(true);
+    expect(drifted(type, Tags(sent), {})).toBe(true);
+  });
+});
+
+describe('a list sent empty that AWS fills', () => {
+  const rows = Object.entries(FILLED_WHEN_EMPTY).flatMap(([type, keys]) =>
+    Object.entries(keys).map(([key, value]) => ({ type, key, value }))
+  );
+
+  it.each(rows)('$type $key', ({ type, key, value }) => {
+    expect(drifted(type, { [key]: [] }, { [key]: value })).toBe(false);
+    expect(drifted(type, { [key]: [] }, { [key]: [{ ReadWriteType: 'WriteOnly' }] })).toBe(true);
+    expect(drifted(type, { [key]: value }, { [key]: [] })).toBe(true);
+    expect(drifted(type, { [key]: [{ ReadWriteType: 'WriteOnly' }] }, { [key]: value })).toBe(true);
+  });
+});
+
+describe('list elements AWS adds beside the declared ones', () => {
+  const rows = Object.entries(FILLED_LIST_ELEMENTS).flatMap(([type, list]) =>
+    list.flatMap(({ path, within, elements }) =>
+      elements.map((element) => ({ type, path, within, elements, element, name: element['Name'] }))
+    )
+  );
+  const own = { Name: 'DECLARED', Status: 'ENABLED', Value: 'v' };
+  type Row = (typeof rows)[number];
+  const bagOf = ({ path, within }: Row, items: readonly unknown[]): Bag => {
+    const [head, star, tail] = path;
+    return star === undefined
+      ? { [head!]: items }
+      : { [head!]: [{ ...(within && { [within.key]: within.value }), [tail!]: items }] };
+  };
+
+  it.each(rows)('$type $name: as added no drift, changed or removed it is', (row) => {
+    const { type, elements, element } = row;
+    const sent = bagOf(row, [own]);
+    const read = [...elements, own];
+    expect(drifted(type, sent, bagOf(row, read))).toBe(false);
+    const changed = read.map((e) => (e === element ? { ...element, Status: 'X', Value: 'X' } : e));
+    expect(drifted(type, sent, bagOf(row, changed))).toBe(true);
+    // A baseline that holds the element, declared or captured, keeps it compared.
+    const held = bagOf(row, [own, element]);
+    expect(drifted(type, held, bagOf(row, [own, element]))).toBe(false);
+    expect(drifted(type, held, bagOf(row, [own]))).toBe(true);
+    expect(
+      drifted(type, held, bagOf(row, [own, { ...element, Status: 'X', Value: 'X' }]))
+    ).toBe(true);
+  });
+
+  it.each(rows.filter((r) => r.element === r.elements[0]))(
+    '$type: an unknown element, a lost one and a changed one are drift',
+    (row) => {
+      const sent = bagOf(row, [own]);
+      const read = (...items: unknown[]) => bagOf(row, [...row.elements, ...items]);
+      expect(drifted(row.type, sent, read(own, { Name: 'OTHER', Status: 'ENABLED' }))).toBe(true);
+      expect(drifted(row.type, sent, read())).toBe(true);
+      expect(drifted(row.type, sent, read({ ...own, Status: 'DISABLED' }))).toBe(true);
+    }
+  );
+
+  it('keeps the added elements in what --accept records beside a real change', () => {
+    const elements = FILLED_LIST_ELEMENTS['AWS::GuardDuty::Detector']![0]!.elements;
+    const Features = [...elements, { ...own, Status: 'DISABLED' }];
+    const [change] = calculateResourceDrift(
+      { Features: [own] },
+      { Features },
+      { resourceType: 'AWS::GuardDuty::Detector' }
+    );
+    expect(change?.awsValue).toHaveLength(Features.length);
+  });
+
+  it('folds only the option it was measured on', () => {
+    const { path, elements } = FILLED_LIST_ELEMENTS['AWS::RDS::OptionGroup']![0]!;
+    const option = (OptionName: string, settings: unknown[]) => ({
+      [path[0]!]: [{ OptionName, OptionSettings: settings }],
+    });
+    const type = 'AWS::RDS::OptionGroup';
+    expect(drifted(type, option('OTHER', [own]), option('OTHER', [own, ...elements]))).toBe(true);
+  });
+});
+
+describe('a policy held as JSON text', () => {
+  const statement = {
+    Sid: 'S',
+    Effect: 'Allow',
+    Principal: { Service: ['route53.amazonaws.com'] },
+    Action: ['logs:PutLogEvents', 'logs:CreateLogStream'],
+    Resource: '*',
+  };
+  const doc = (over: object = {}, beside: object = {}) =>
+    JSON.stringify({ Version: '2012-10-17', Statement: [{ ...statement, ...over }], ...beside });
+
+  it.each(Object.entries(POLICY_TEXT_KEYS).flatMap(([type, keys]) => keys.map((k) => [type, k])))(
+    '%s %s',
+    (type, key) => {
+      const compare = (read: string) => drifted(type!, { [key!]: doc() }, { [key!]: read });
+      expect(compare(doc({ Principal: { Service: 'route53.amazonaws.com' } }))).toBe(false);
+      expect(compare(doc({ Principal: { Service: 'other.amazonaws.com' } }))).toBe(true);
+      expect(compare(doc({ Action: 'logs:PutLogEvents' }))).toBe(true);
+      expect(compare(doc({ Principal: { AWS: 'route53.amazonaws.com' } }))).toBe(true);
+      expect(compare(doc({ Principal: '*' }))).toBe(true);
+      expect(compare(doc({ Effect: 'Deny' }))).toBe(true);
+      expect(compare(doc({ Condition: { StringEquals: { a: 'b' } } }))).toBe(true);
+      expect(compare(doc({}, { Version: '2008-10-17' }))).toBe(true);
+      expect(compare('not json')).toBe(true);
+    }
+  );
+});
+
+describe('a name in the only account AWS accepts', () => {
+  it('takes the types whose name can be from nowhere else', () => {
+    expect([...LOCAL_ONLY_TYPES].sort()).toEqual([
+      'AWS::EC2::Instance',
+      'AWS::Glue::Crawler',
+      'AWS::KMS::Alias',
+    ]);
+  });
+
+  it('matches a global IAM ARN by name', () => {
+    const role = (Role: string) => ({ Role });
+    const arn = 'arn:aws:iam::000000000000:role/service-role/r';
+    expect(drifted('AWS::Glue::Crawler', role(arn), role('service-role/r'))).toBe(false);
+    expect(drifted('AWS::Glue::Crawler', role(arn), role('r'))).toBe(true);
+  });
+});
+
+describe('a Lightsail disk', () => {
+  const type = 'AWS::Lightsail::Instance';
+  const bag = (disk: Bag): Bag => ({ InstanceName: 'i', Hardware: { Disks: [disk] } });
+  const sent = { DiskName: 'd', Path: '/dev/xvdf' };
+  const read = {
+    ...sent,
+    SizeInGb: '8',
+    IOPS: 100,
+    AttachedTo: 'i',
+    AttachmentState: 'attached',
+    IsSystemDisk: false,
+  };
+
+  it('is told apart by its name and path', () => {
+    expect(drifted(type, bag(sent), bag(read))).toBe(false);
+    expect(drifted(type, bag(sent), bag({ ...read, DiskName: 'e' }))).toBe(true);
+    expect(drifted(type, bag(sent), bag({ ...read, Path: '/dev/xvdg' }))).toBe(true);
+    expect(drifted(type, bag(sent), bag({ ...read, AttachedTo: 'j' }))).toBe(true);
+    expect(drifted(type, bag(sent), bag({ ...read, AttachmentState: 'detached' }))).toBe(true);
+    expect(drifted(type, bag({ ...sent, SizeInGb: '20' }), bag(read))).toBe(true);
+  });
+});
+
+/** Pairs read on real AWS (us-east-2 and us-west-2, 2026-12-23): they guard the rows themselves. */
+describe('the measured pairs', () => {
+  const behavior = { PathPattern: '/api/*', TargetOriginId: 'o', ViewerProtocolPolicy: 'allow-all' };
+  const origin = {
+    Id: 'o',
+    DomainName: 'legacy.example.com',
+    CustomOriginConfig: { OriginProtocolPolicy: 'https-only' },
+  };
+  const distribution = (over: Bag) => ({ DistributionConfig: over });
+  const container = { Name: 'main', Image: 'i', Essential: true };
+
+  it.each<[string, Bag, Bag]>([
+    [
+      'AWS::CloudFront::Distribution',
+      distribution({
+        CacheBehaviors: [behavior],
+        Origins: [origin, { Id: 's', DomainName: 'b.s3.amazonaws.com', S3OriginConfig: {} }],
+      }),
+      distribution({
+        CacheBehaviors: [
+          {
+            ...behavior,
+            TrustedSigners: { Enabled: false, Quantity: 0 },
+            TrustedKeyGroups: { Enabled: false, Quantity: 0 },
+            AllowedMethods: ['GET', 'HEAD'],
+            CachedMethods: ['GET', 'HEAD'],
+            SmoothStreaming: false,
+            Compress: false,
+            LambdaFunctionAssociations: { Quantity: 0 },
+            FunctionAssociations: { Quantity: 0 },
+            FieldLevelEncryptionId: '',
+            GrpcConfig: { Enabled: false },
+          },
+        ],
+        Origins: [
+          {
+            ...origin,
+            OriginPath: '',
+            CustomOriginConfig: {
+              HTTPPort: 80,
+              HTTPSPort: 443,
+              OriginProtocolPolicy: 'https-only',
+              OriginReadTimeout: 30,
+              OriginKeepaliveTimeout: 5,
+              OriginSSLProtocols: ['TLSv1', 'TLSv1.1', 'TLSv1.2'],
+            },
+            ConnectionAttempts: 3,
+            ConnectionTimeout: 10,
+            OriginShield: { Enabled: false },
+            OriginAccessControlId: '',
+            OriginCustomHeaders: { Quantity: 0 },
+          },
+          {
+            Id: 's',
+            DomainName: 'b.s3.amazonaws.com',
+            OriginPath: '',
+            S3OriginConfig: { OriginAccessIdentity: '', OriginReadTimeout: 30 },
+            ConnectionAttempts: 3,
+            ConnectionTimeout: 10,
+            OriginShield: { Enabled: false },
+            OriginAccessControlId: '',
+            OriginCustomHeaders: { Quantity: 0 },
+          },
+        ],
+      }),
+    ],
+    [
+      'AWS::Batch::JobDefinition',
+      { EcsProperties: { TaskProperties: [{ Containers: [container] }] } },
+      {
+        EcsProperties: {
+          TaskProperties: [
+            {
+              Containers: [
+                {
+                  ...container,
+                  MountPoints: [],
+                  DependsOn: [],
+                  Secrets: [],
+                  Command: [],
+                  Environment: [],
+                  Ulimits: [],
+                },
+              ],
+              PlatformVersion: 'LATEST',
+              Volumes: [],
+            },
+          ],
+        },
+      },
+    ],
+    [
+      'AWS::ElasticLoadBalancing::LoadBalancer',
+      { Listeners: [{ InstancePort: '80', LoadBalancerPort: '80', Protocol: 'HTTP' }] },
+      {
+        Listeners: [
+          {
+            PolicyNames: [],
+            InstancePort: '80',
+            LoadBalancerPort: '80',
+            Protocol: 'HTTP',
+            InstanceProtocol: 'HTTP',
+          },
+        ],
+      },
+    ],
+    [
+      'AWS::GuardDuty::Detector',
+      { Features: [{ Name: 'RDS_LOGIN_EVENTS', Status: 'ENABLED' }] },
+      {
+        Features: [
+          {
+            Status: 'DISABLED',
+            AdditionalConfiguration: [{ Status: 'DISABLED', Name: 'EKS_ADDON_MANAGEMENT' }],
+            Name: 'EKS_RUNTIME_MONITORING',
+          },
+          {
+            Status: 'ENABLED',
+            AdditionalConfiguration: [{ Status: 'ENABLED', Name: 'RDS_DATA_RISK' }],
+            Name: 'RDS_LOGIN_EVENTS',
+          },
+          { Status: 'ENABLED', Name: 'S3_DATA_EVENTS' },
+        ],
+      },
+    ],
+    [
+      'AWS::CertificateManager::AcmeEndpoint',
+      { CertificateAuthority: { PublicCertificateAuthority: {} } },
+      {},
+    ],
+    [
+      'AWS::WAFv2::IPSet',
+      { Addresses: ['192.0.2.0/24', '198.51.100.0/24'] },
+      { Addresses: ['198.51.100.0/24', '192.0.2.0/24'] },
+    ],
+  ])('%s', (type, sent, read) => {
+    expect(drifted(type, sent, read)).toBe(false);
+  });
+
+  it('reports a signer, a function and a header removed from a distribution', () => {
+    const type = 'AWS::CloudFront::Distribution';
+    const cases: [Bag, Bag][] = [
+      [{ TrustedKeyGroups: ['g'] }, { TrustedKeyGroups: { Enabled: false, Quantity: 0 } }],
+      [
+        { FunctionAssociations: [{ EventType: 'viewer-request', FunctionARN: 'f' }] },
+        { FunctionAssociations: { Quantity: 0 } },
+      ],
+      [{ Compress: true }, { Compress: false }],
+    ];
+    for (const [sent, read] of cases) {
+      const wrap = (over: Bag) => distribution({ CacheBehaviors: [{ ...behavior, ...over }] });
+      expect(drifted(type, wrap(sent), wrap(read)), JSON.stringify(sent)).toBe(true);
+    }
+    const header = { OriginCustomHeaders: [{ HeaderName: 'X-A', HeaderValue: 'a' }] };
+    expect(
+      drifted(
+        type,
+        distribution({ Origins: [{ ...origin, ...header }] }),
+        distribution({ Origins: [{ ...origin, OriginCustomHeaders: { Quantity: 0 } }] })
+      )
+    ).toBe(true);
+  });
+});

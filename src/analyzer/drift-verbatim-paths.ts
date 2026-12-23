@@ -1,5 +1,11 @@
 import { nullPrototypeRecord } from '../utils/own-keys.js';
-import { sortPolicyValues } from './drift-unordered-policy-normalize.js';
+import { isDeepStrictEqual } from 'node:util';
+import { parseJsonDocument } from './drift-json-document.js';
+import {
+  canonicalPolicyDocument,
+  isPolicyDocument,
+  sortPolicyValues,
+} from './drift-unordered-policy-normalize.js';
 
 /**
  * Add a type only after measuring that its readback adds no key except the default of an omitted
@@ -180,4 +186,33 @@ export function canonicalPolicyFoldForm(
     }
   }
   return NOT_A_POLICY_PATH;
+}
+
+/** Policies held as JSON text, where AWS unwraps a one-element list of principals. */
+export const POLICY_TEXT_KEYS: Readonly<Record<string, readonly string[]>> = {
+  'AWS::Logs::ResourcePolicy': ['PolicyDocument'],
+};
+
+export function samePolicyText(sent: unknown, read: unknown): boolean {
+  if (typeof sent !== 'string' || typeof read !== 'string') return false;
+  const [a, b] = [policyTextForm(sent), policyTextForm(read)];
+  return a !== undefined && b !== undefined && isDeepStrictEqual(a, b);
+}
+
+function policyTextForm(text: string): unknown {
+  const document = parseJsonDocument(text);
+  if (!isPolicyDocument(document)) return undefined;
+  const sorted = canonicalPolicyDocument(document);
+  const statements = sorted['Statement'];
+  if (!Array.isArray(statements)) return sorted;
+  return { ...sorted, Statement: statements.map(withPrincipalsUnwrapped) };
+}
+
+function withPrincipalsUnwrapped(statement: unknown): unknown {
+  if (!isRecord(statement)) return statement;
+  return mapRecord(statement, (key, value) =>
+    POLICY_PRINCIPAL_KEYS.has(key) && isRecord(value)
+      ? mapRecord(value, (_kind, names) => unwrapOneElementList(names))
+      : value
+  );
 }

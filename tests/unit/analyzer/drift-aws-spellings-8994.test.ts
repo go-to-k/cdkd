@@ -4,6 +4,7 @@ import { ARRAY_ELEMENT_FILLED_DEFAULTS } from '../../../src/analyzer/drift-array
 import {
   EMPTY_OMITTED_PATHS,
   ENUM_CASE_PATHS,
+  LOCAL_ONLY_TYPES,
   RESOURCE_NAME_KEYS,
 } from '../../../src/analyzer/drift-aws-spellings.js';
 import type { ContainerDefinition } from '@aws-sdk/client-ecs';
@@ -83,7 +84,7 @@ describe('members AWS fills in list elements', () => {
     expect(drift(row.type, state, bag(row.path, 'changed-outside', beside))).not.toEqual([]);
   });
 
-  it('has a case here or in the #8430 test for every derived row', () => {
+  it('has a case here, in the #8430 or in the #8997 test for every derived row', () => {
     const derived = Object.entries(ARRAY_ELEMENT_FILLED_DEFAULTS).flatMap(([type, list]) =>
       list.filter((row) => row.derived !== undefined).map((row) => `${type} ${row.path.at(-1)}`)
     );
@@ -91,6 +92,9 @@ describe('members AWS fills in list elements', () => {
       'AWS::ECS::TaskDefinition HostPort',
       'AWS::ElasticLoadBalancingV2::Listener ForwardConfig',
       'AWS::ElasticLoadBalancingV2::ListenerRule ForwardConfig',
+      'AWS::Lightsail::Instance AttachedTo',
+      'AWS::Lightsail::Instance IOPS',
+      'AWS::Lightsail::Instance SizeInGb',
     ]);
   });
 
@@ -230,7 +234,7 @@ describe('a name and the ARN of the same resource', () => {
       prefixes.map((prefix) => ({ type, key, prefix, name: prefix === '' ? 'alias/x' : 'x-1' }))
     )
   );
-  const scoped = rows.filter((r) => r.type !== 'AWS::KMS::Alias');
+  const scoped = rows.filter((r) => !LOCAL_ONLY_TYPES.has(r.type));
 
   it.each(rows)('$type $key ($prefix): either spelling, sent or read', (row) => {
     const { type, key, prefix, name } = row;

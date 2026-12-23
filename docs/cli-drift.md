@@ -170,11 +170,19 @@ drift either, with or without a snapshot:
 - a value in another letter case, such as an SES event type
 - a member you set to an empty list or object that the read leaves out, such as
   `DeadLetterConfig: {}` on a Lambda function
-- the attributes AWS adds to a Cognito user pool's `Schema`
+- the attributes AWS adds to a Cognito user pool's `Schema`, the features it
+  adds to a GuardDuty detector and the settings it adds to the MariaDB audit
+  option of an RDS option group, while each holds its default
+- a name AWS stores in lower case (an ElastiCache subnet group, an RDS proxy)
+  or a DNS name it ends with a dot (a hosted zone, a Resolver rule)
+- a version you set by its leading numbers, such as an RDS `EngineVersion` of
+  `15` read back as `15.17`; `15.4` read back as `15.17` is reported
+- the tags of a Glue resource, which you set as a map and AWS returns as a list
 - a name where AWS returns the ARN, or the reverse, when both are the same
   resource in the same account and Region: the cluster and task definition of an
   ECS service, the function of a Lambda alias or function URL, the encryption
-  key of a CodeBuild project and the target of a KMS alias
+  key of a CodeBuild project, the target of a KMS alias, the instance profile
+  of an EC2 instance and the role of a Glue crawler
 
 An ARN in another account or Region is reported, and so is a filled-in member
 that no longer holds the default. Without a snapshot, the attribute lists of a

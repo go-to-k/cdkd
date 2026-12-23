@@ -63,6 +63,11 @@ import {
   deleteThroughCloudControl,
   ec2ClientInCcRegion,
 } from './cloud-control/delete.js';
+import {
+  isRdsParameterGroup,
+  withSystemParameterValues,
+} from './cloud-control/rds-parameter-defaults.js';
+import { readOmittedMembers } from './cloud-control/read-omitted-members.js';
 import { sdkDeleteDelegateInCcRegion } from './cloud-control/sdk-delete-delegate.js';
 import { unsubscribeBeforeCcTopicDelete } from './cloud-control/sns-topic-subscriptions.js';
 import {
@@ -779,7 +784,10 @@ export class CloudControlProvider implements ResourceProvider {
   }
 
   getDriftUnknownPaths(resourceType: string): string[] {
-    return maskedMemberPaths(resourceType).map((path) => path.join('.'));
+    return [
+      ...maskedMemberPaths(resourceType).map((path) => path.join('.')),
+      ...readOmittedMembers(resourceType),
+    ];
   }
 
   /** Canonicalize only the AWS side to the baseline's spelling; never rewrite the baseline. */
@@ -790,6 +798,16 @@ export class CloudControlProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
     const aligned = alignCidrSpellings(resourceType, baseline, aws);
+    if (isRdsParameterGroup(resourceType)) {
+      const io = {
+        region: () => this.ccClientRegion(),
+        warn: (m: string) => this.logger.warn(m),
+      };
+      return {
+        baseline,
+        aws: await withSystemParameterValues(io, resourceType, baseline, aligned),
+      };
+    }
     if (resourceType !== 'AWS::EC2::Instance') return { baseline, aws: aligned };
     const io = {
       ec2: () => this.ec2ClientInCcRegion(resourceType, 'drift baseline', 'lookup'),
