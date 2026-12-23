@@ -19,6 +19,17 @@ const logger = vi.hoisted(() => {
   return l;
 });
 vi.mock('../../../src/utils/logger.js', () => ({ getLogger: () => logger }));
+const bagFails = vi.hoisted(() => ({ on: false }));
+vi.mock('../../../src/deployment/superseded-resources.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../src/deployment/superseded-resources.js')>();
+  return {
+    ...real,
+    supersededAfterRollback: (...args: Parameters<typeof real.supersededAfterRollback>) => {
+      if (bagFails.on) throw new Error('the bag could not be built');
+      return real.supersededAfterRollback(...args);
+    },
+  };
+});
 vi.mock('../../../src/provisioning/register-providers.js', () => ({
   loadProviderClasses: vi.fn(async () => ({})),
   registerAllProviders: vi.fn(),
@@ -223,6 +234,21 @@ describe('cdkd rollback holds a started rotation before its first destructive st
     expect(saved.some((s) => s.supersededResources?.some((r) => r.heldForCredentialReaders !== undefined))).toBe(true);
     expect(backend['popRollbackJournalSegment']!.mock.calls.length > 0).toBe(saves);
     if (!saves) expect(outcome).toBe('failed');
+  });
+
+  it('a save whose state bag cannot even be built counts its hold as unsaved and keeps the journal step', async () => {
+    const backend = install([{ operations: [rotation] }]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    bagFails.on = true;
+    try {
+      const outcome = await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).then(
+        () => 'ok',
+        () => 'failed'
+      );
+      expect(backend['popRollbackJournalSegment']).not.toHaveBeenCalled();
+      expect(outcome).toBe('failed');
+    } finally {
+      bagFails.on = false;
+    }
   });
 
   it('--orphan of a rotation a reader may hold refuses before any write or AWS call', async () => {

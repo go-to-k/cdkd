@@ -36,12 +36,12 @@ export async function refuseImportOfKeysHeldElsewhere(
   const scan = await readAccessKeyRecords(
     backend,
     ids,
+    // A destroy's `retained.json` key is no stack's any more: importing it is how it is taken back.
     (ref) =>
       ref.retained === true ||
       (ref.ownPrefix && ref.stackName === self.stackName && ref.region === self.region)
   );
-  // A Retain-kept key is no stack's any more: importing it is how it is taken back.
-  const hit = scan.records.find((record) => record.kind !== 'retained');
+  const hit = scan.records[0];
   if (hit !== undefined) {
     const where = describeStateRef(hit.ref);
     throw refusal(
@@ -52,7 +52,9 @@ export async function refuseImportOfKeysHeldElsewhere(
         : hit.kind === 'kept'
           ? safeMsg`is kept by ${where} for resources that may still read it. ` +
             `Leave it there, or move those readers off it and delete it with ${deleteKeptKeyCommand(hit.record)}.`
-          : safeMsg`is a replaced copy ${where} deletes at its next deploy. Leave it there.`
+          : hit.kind === 'retained'
+            ? safeMsg`is ${hit.logicalId}, which a rollback of ${where} left in AWS under a Retain policy and a later deploy of that stack may adopt again. Leave it there.`
+            : safeMsg`is a replaced copy ${where} deletes at its next deploy. Leave it there.`
     );
   }
   if (scan.unreadable !== undefined) {

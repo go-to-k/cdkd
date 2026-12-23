@@ -507,7 +507,10 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           holdUnsaved = false;
           await letGoRolledBackCreates();
         } catch (retryError) {
-          if ([...heldKeyIdsOf(sent ?? {})].some((id) => !savedHolds.has(id))) holdUnsaved = true;
+          // A bag that could not even be built may carry a hold: count it unsaved.
+          if (sent === undefined || [...heldKeyIdsOf(sent)].some((id) => !savedHolds.has(id))) {
+            holdUnsaved = true;
+          }
           if (retryError instanceof StateOverwriteRefusedError) {
             declinedRewrite = true;
             ({ reason: declinedRewriteReason, remedy: declinedRewriteRemedy } =

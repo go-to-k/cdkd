@@ -159,12 +159,18 @@ describe('cdkd import of an access key another stack records', () => {
     expect(isMarkedNonRetryable(err)).toBe(true);
   });
 
-  it("imports a key a stack only kept under a Retain policy: that is how it is taken back", async () => {
-    const orphaned = { ...currentIn('A'), resources: {}, orphans: [{ logicalId: 'OldKey', state: { physicalId: 'AKIAHELDEXAMPLE', resourceType: KEY, properties: {} } }] };
-    const b = backend({ A: orphaned as unknown as StackState });
-    b.listRawKeys.mockResolvedValue([...(await b.listRawKeys('')), 'cdkd/C/us-east-1/retained.json']);
+  it("imports a key a destroy kept in retained.json, never reading that file, but refuses another state's rollback orphan", async () => {
+    const b = backend({ A: currentIn('A') });
+    b.getRawObject.mockImplementation(async () => JSON.stringify({ ...currentIn('A'), resources: {} }));
+    b.listRawKeys.mockResolvedValue(['cdkd/A/us-east-1/state.json', 'cdkd/C/us-east-1/retained.json']);
     expect(await run(b)).toBeUndefined();
     expect(b.getRawObject.mock.calls.map(([k]) => k)).not.toContain('cdkd/C/us-east-1/retained.json');
+
+    const orphaned = { ...currentIn('A'), resources: {}, orphans: [{ logicalId: 'OldKey', state: { physicalId: 'AKIAHELDEXAMPLE', resourceType: KEY, properties: {} } }] };
+    const err = await run(backend({ A: orphaned as unknown as StackState }));
+    expect(String(err)).toContain('Not importing Rescue');
+    expect(String(err)).toContain('left in AWS under a Retain policy');
+    expect((err as { code?: string }).code).toBe('IMPORT_HELD_ACCESS_KEY');
   });
 
   it.each([

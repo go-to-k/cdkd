@@ -281,9 +281,11 @@ things are outside its reach:
   bucket records, under any state prefix: as a resource, as a replaced copy,
   or kept for readers. It names that stack, reads the other stacks' state only
   when an access key is imported, and refuses when one of them cannot be read,
-  naming it and the `cdkd state show` command to inspect it. A key a stack
-  only left in AWS under a `Retain` policy can be imported: that is how it
-  is taken back. Stacks recorded in another state bucket are not checked.
+  naming it and the `cdkd state show` command to inspect it. A key a
+  stack's rollback left in AWS under a `Retain` policy refuses too, since
+  that stack may adopt it again; one a destroy kept (its `retained.json`)
+  can be imported: that is how it is taken back. Stacks recorded in another
+  state bucket are not checked.
 
 ### Resources with a `DeletionPolicy`
 
