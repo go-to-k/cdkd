@@ -940,6 +940,23 @@ describe('who owns an entry over several writes', () => {
     expect(admins()).toEqual(['human', 'a', 'b']);
   });
 
+  it('a rollback hands over nothing removed after its write', async () => {
+    const one = await created({ Admins: who('a') });
+    const two = await updated(one, { Admins: who('a', 'b', 'c') });
+    const records = { S: two, New: await created({ Admins: who('b') }, 'New') };
+    afterPut = () => {
+      afterPut = undefined;
+      console_.remove('b');
+    };
+    await withStackRecords(
+      deployStackRecordsView(records, records, new Set(), () => false, undefined, () => true),
+      () => updated(two, one.properties, { replayingState: true })
+    );
+    console_.add('b');
+    await destroyed(records.New, 'New');
+    expect(admins()).toEqual(['human', 'a', 'b']);
+  });
+
   it('a delete keeps an entry removed and added again during two conflicts', async () => {
     const one = await created({ Admins: who('a', 'b') });
     conflictWith(() => console_.add('a'));
