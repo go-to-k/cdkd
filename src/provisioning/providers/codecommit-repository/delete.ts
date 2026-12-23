@@ -8,15 +8,12 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNameTaken } from '../../name-taken.js';
+import { deniedIdentityReadRefusal } from '../../identity-read-denied.js';
 import { recordNamesAnother } from '../../state-orphan-remedy.js';
-import { markNotGone } from '../../not-gone.js';
+import { markIfMisreadAsGone } from '../../already-deleted-message.js';
 import type { IndeterminateGuard, ResourceDeleteResult } from '../../../types/resource.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
-import {
-  isAmbiguousOutcomeError,
-  isThrottlingError,
-  markNonRetryable,
-} from '../../../deployment/retryable-errors.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { withIndeterminateGuard } from '../../../deployment/delete-outcome.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
@@ -94,9 +91,8 @@ export async function deleteImpl(
           cause
         )
     );
-    // `EncryptionKeyNotFoundException` contains `NotFound` but the repository still exists; delete
-    // classifiers must not read it as gone.
-    throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
+    // A failed read or delete says nothing about the repository being gone, whatever its text.
+    throw markIfMisreadAsGone(thrown, error);
   }
 
   if (!deletedRepositoryId) {
@@ -115,8 +111,8 @@ export async function deleteImpl(
 }
 
 /**
- * Throttle, 5xx or ambiguous socket errors rethrow; other read failures proceed with the delete so
- * a destroy never wedges.
+ * A failed read stops the delete: the name may be held by another repository. Only a broken KMS key
+ * proceeds, since it would keep the repository undeletable for good.
  */
 export async function confirmDeleteTarget(
   this: CodeCommitRepositoryProvider,
@@ -131,17 +127,22 @@ export async function confirmDeleteTarget(
   try {
     holder = await this.getRepositoryMetadata(physicalId);
   } catch (error) {
-    if (
-      error instanceof RepositoryDoesNotExistException ||
-      isThrottlingError(error) ||
-      isAmbiguousOutcomeError(error)
-    ) {
-      throw error;
-    }
     const failure = describeAwsFailure(error);
     this.logger.debug(
       safeMsg`GetRepository failed while confirming CodeCommit Repository ${logicalId}: ${mask(failure.detail)}`
     );
+    if (!(error instanceof Error && BROKEN_KEY_ERRORS.has(error.name))) {
+      throw (
+        deniedIdentityReadRefusal(error, {
+          label: 'CodeCommit Repository',
+          permission: 'codecommit:GetRepository',
+          resourceType,
+          logicalId,
+          physicalId,
+          context,
+        }) ?? error
+      );
+    }
     return this.proceedUnconfirmed(
       logicalId,
       `the repository could not be read to compare its id with the recorded one: ${mask(failure.summary)}`
@@ -173,6 +174,13 @@ export async function confirmDeleteTarget(
     )
   );
 }
+
+/** Not `EncryptionKeyAccessDeniedException`: a grant on the key makes the read answer. */
+const BROKEN_KEY_ERRORS: ReadonlySet<string> = new Set([
+  'EncryptionKeyDisabledException',
+  'EncryptionKeyNotFoundException',
+  'EncryptionKeyUnavailableException',
+]);
 
 export function proceedUnconfirmed(
   this: CodeCommitRepositoryProvider,
