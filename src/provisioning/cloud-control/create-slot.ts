@@ -25,7 +25,8 @@ import { regionOrUndefined } from './handler-settle.js';
 /**
  * Types whose service accepts one create at a time per account and Region, and whose handler
  * reports the refusal as InternalFailure. That code is ambiguous, so the engine never re-sends
- * after it (unlike Throttling); the wait comes before the send. The value is the `Status` a create in progress shows.
+ * after one that names no resource (unlike Throttling); the wait comes before the send. The value
+ * is the `Status` a create in progress shows.
  */
 export const ONE_CREATE_AT_A_TIME: ReadonlyMap<string, string> = new Map([
   ['AWS::PCS::Cluster', 'CREATING'],
