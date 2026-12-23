@@ -436,6 +436,71 @@ describe('the bucket reader: Retain records and shapes it cannot read', () => {
     await read(new Set(['AKIAX']));
     expect(lists).toBe(2);
   });
+
+  /** A bucket whose listed files are deleted after each listing until `settleAfter` listings. */
+  const racingBucket = (listings: Array<Record<string, unknown>>) => {
+    let listed = 0;
+    let current: Record<string, unknown> = {};
+    return {
+      lists: () => listed,
+      reader: bucketKeyRecords({
+        config: { prefix: 'cdkd' },
+        listRawKeys: async () => {
+          const now = listings[Math.min(listed++, listings.length - 1)]!;
+          current = Object.fromEntries(Object.entries(now).filter(([, v]) => v !== undefined));
+          return Object.keys(now);
+        },
+        getRawObject: async (k: string) => (k in current ? JSON.stringify(current[k]) : null),
+      }),
+    };
+  };
+  const RECORDING_STATE = { resources: { K: key('AKIAMOVEDEXAMPLE') } };
+  const RETAINED_BODY = {
+    retainedVersion: 1,
+    resources: [{ logicalId: 'K', resourceType: NAMED, physicalId: 'AKIAMOVEDEXAMPLE' }],
+  };
+
+  it('a state destroyed after the listing is listed again: its key, moved to retained.json, still refuses the user delete', async () => {
+    const bucketAt = racingBucket([
+      { 'cdkd/Gone/us-east-1/state.json': undefined, 'cdkd/Calm/us-east-1/state.json': { resources: {} } },
+      { 'cdkd/Gone/us-east-1/retained.json': RETAINED_BODY, 'cdkd/Calm/us-east-1/state.json': { resources: {} } },
+    ]);
+    const scan = await bucketAt.reader(new Set(['AKIAMOVEDEXAMPLE']));
+    expect(scan.unreadable).toBeUndefined();
+    expect(scan.records.map((r) => [r.keyId, r.ref.stackName])).toEqual([['AKIAMOVEDEXAMPLE', 'Gone']]);
+    expect(bucketAt.lists()).toBe(2);
+
+    const calls = iam([{ ids: ['AKIAMOVEDEXAMPLE'] }]);
+    const racing = racingBucket([
+      { 'cdkd/Gone/us-east-1/state.json': undefined },
+      { 'cdkd/Gone/us-east-1/retained.json': RETAINED_BODY },
+    ]);
+    expect(await deleteUser(false, { resources: {} } as unknown as StackState, racing.reader)).toEqual(REFUSED);
+    expect(calls.some((c) => c.startsWith('DeleteAccessKey'))).toBe(false);
+    expect(calls).not.toContain('DeleteUserCommand');
+  });
+
+  it('a recording state simply gone at the re-listing lets the user delete go on', async () => {
+    const calls = iam([{ ids: ['AKIAMOVEDEXAMPLE'] }]);
+    const racing = racingBucket([{ 'cdkd/Gone/us-east-1/state.json': undefined }, {}]);
+    expect(await deleteUser(false, { resources: {} } as unknown as StackState, racing.reader)).toBeUndefined();
+    expect(calls).toContain('DeleteAccessKeyCommand:AKIAMOVEDEXAMPLE');
+    expect(calls.at(-1)).toBe('DeleteUserCommand');
+  });
+
+  it('files that keep vanishing past the bound still refuse, naming the vanished file', async () => {
+    const racing = racingBucket([{ 'cdkd/Gone/us-east-1/state.json': undefined }]);
+    const scan = await racing.reader(new Set(['AKIAMOVEDEXAMPLE']));
+    expect(scan.unreadable?.stacks.map((r) => r.stackName)).toEqual(['Gone']);
+    expect(scan.unreadable?.detail).toContain('it disappeared after the bucket listing');
+    expect(racing.lists()).toBe(3);
+  });
+
+  it('a listing whose files all read lists once', async () => {
+    const racing = racingBucket([{ 'cdkd/Calm/us-east-1/state.json': RECORDING_STATE }]);
+    expect((await racing.reader(new Set(['AKIAMOVEDEXAMPLE']))).records).toHaveLength(1);
+    expect(racing.lists()).toBe(1);
+  });
 });
 
 describe('a key the operation itself keeps', () => {
@@ -789,7 +854,10 @@ describe('the IAM user delete on the Cloud Control route', () => {
 
   it('keeps the Cloud Control delete for a user one full listing shows keyless', async () => {
     const calls = iam([{ ids: [] }]);
-    sends.cc.mockRejectedValue(new Error('cloud control reached'));
+    // A refused request, so no unsettled delete of Owner leaks into later tests.
+    sends.cc.mockRejectedValue(
+      Object.assign(new Error('cloud control reached'), { name: 'AccessDeniedException', $metadata: { httpStatusCode: 400 } })
+    );
     await expect(new CloudControlProvider().delete('User', 'Owner', 'AWS::IAM::User', {})).rejects.toThrow();
     expect(calls).toEqual(['ListAccessKeysCommand']);
     expect(sends.cc).toHaveBeenCalled();
@@ -964,7 +1032,7 @@ describe('one process, two stacks: a user delete and a key create for the same I
     sends.cc.mockImplementation(async () => {
       order.push('cc');
       await handler;
-      throw new Error('cloud control reached');
+      return { ProgressEvent: { RequestToken: 'tok', OperationStatus: 'SUCCESS' } };
     });
     const userStack = withStackAccessKeys(false, () =>
       new CloudControlProvider().delete('User', 'Owner', 'AWS::IAM::User', {})

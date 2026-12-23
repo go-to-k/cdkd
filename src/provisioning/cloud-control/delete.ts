@@ -1,5 +1,9 @@
-import { noteUnsettledUserDelete, withIamUserKeyLock } from '../iam-user-key-lock.js';
-import { CloudControlWaitAbandonedError } from './shared.js';
+import {
+  trackCloudControlUserDelete,
+  userDeleteRequestMayRun,
+  withIamUserKeyLock,
+} from '../iam-user-key-lock.js';
+import { CloudControlOperationFailedError } from './shared.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { assertNoUnmeasuredProtection } from '../unmeasured-protection.js';
 import { DeleteResourceCommand } from '@aws-sdk/client-cloudcontrol';
@@ -53,6 +57,7 @@ import {
   deletesThroughSdkProvider,
   type ProtectedEc2Instance,
   ccDeleteMayHaveActed,
+  isCcConflict,
   removeProtectionDelegateComparesIdentity,
 } from './delete-guards.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
@@ -103,13 +108,8 @@ export async function deleteImpl(
     );
   // From the key listing to the handler's delete, no stack of this run may create a key.
   const result = await (resourceType === 'AWS::IAM::User'
-    ? withIamUserKeyLock(physicalId, () =>
-        deleteInScope().catch((error: unknown) => {
-          // Noted under the lock, so no key create of this run can slip in before it.
-          if (waitAbandoned(error)) noteUnsettledUserDelete(physicalId);
-          throw error;
-        })
-      )
+    ? // Noted under the lock, so no key create of this run can slip in before it.
+      withIamUserKeyLock(physicalId, () => trackCloudControlUserDelete(physicalId, deleteInScope))
     : deleteInScope());
   // A guard or skip reason can name the id, and it is both printed and persisted.
   if (!idLog.withheld || !result) return result;
@@ -600,12 +600,18 @@ export async function deleteThroughCloudControl(
 
       if (flip !== undefined) priorMayBeDeleting ||= flip.deleteAccepted;
       throwIfDeadlineExpired();
-      const deleteResponse = await this.cloudControlClient.send(
-        new DeleteResourceCommand({
-          TypeName: resourceType,
-          Identifier: physicalId,
-        })
-      );
+      const mayRunBefore = userDeleteRequestMayRun();
+      const deleteResponse = await this.cloudControlClient
+        .send(
+          new DeleteResourceCommand({
+            TypeName: resourceType,
+            Identifier: physicalId,
+          })
+        )
+        .catch((error: unknown) => {
+          if (deleteRequestRefused(error)) userDeleteRequestMayRun(mayRunBefore);
+          throw error;
+        });
 
       if (!deleteResponse.ProgressEvent?.RequestToken) {
         throw new ProvisioningError(
@@ -631,11 +637,13 @@ export async function deleteThroughCloudControl(
         resourceType
       );
 
+      userDeleteRequestMayRun(false);
       this.logger.debug(`Deleted resource ${logicalId}`);
       forgetUnsettledDeleteBudget(resourceType, physicalId);
       return withIndeterminateGuard(undefined, indeterminateGuard);
     } catch (error) {
       lastAttemptError = error;
+      if (deleteRequestEnded(error)) userDeleteRequestMayRun(false);
       if (
         flip !== undefined &&
         (ccDeleteMayHaveActed(error, protectedEc2 !== undefined, priorMayBeDeleting) ||
@@ -798,9 +806,21 @@ export async function ec2ClientInCcRegion(
   return ec2;
 }
 
-function waitAbandoned(error: unknown): boolean {
-  for (let e = error, depth = 0; e instanceof Error && depth < 16; e = e.cause, depth++) {
-    if (e instanceof CloudControlWaitAbandonedError) return true;
+/** Cloud Control answered the DeleteResource call with a refusal: no request of it runs. */
+function deleteRequestRefused(error: unknown): boolean {
+  const status = (error as { $metadata?: { httpStatusCode?: unknown } } | null)?.$metadata
+    ?.httpStatusCode;
+  return typeof status === 'number' && status >= 400 && status < 500 && !isCcConflict(error);
+}
+
+/** The polled request reached FAILED or CANCEL_COMPLETE; a conflict names another one still running. */
+function deleteRequestEnded(error: unknown): boolean {
+  if ((error as { ccOperationCancelled?: unknown } | null)?.ccOperationCancelled === true) {
+    return true;
   }
-  return false;
+  return (
+    error instanceof CloudControlOperationFailedError &&
+    error.ccOperation === 'DELETE' &&
+    !isCcConflict(error)
+  );
 }

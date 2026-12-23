@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
+import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { LockManager } from '../../../src/state/lock-manager.js';
 import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
@@ -171,6 +172,16 @@ describe('a destroy over a journal-only access key hold stops before any write (
     expect(keyed.h.deleteState).not.toHaveBeenCalled();
     const keyless = await outcome(stateWith({ resources: {} as StackState['resources'] }), failing);
     expect(keyless.thrown?.code).not.toBe('UNREADABLE_ACCESS_KEY_JOURNAL');
+  });
+
+  it("a malformed journal's stop gives the parser's reason without its advice to remove the journal", async () => {
+    const malformed = async () =>
+      parseRollbackJournal(JSON.stringify({ journalVersion: 1, segments: [7] }), STACK);
+    const keyed = await outcome(stateWith(), malformed);
+    expect(keyed.thrown?.code).toBe('UNREADABLE_ACCESS_KEY_JOURNAL');
+    expect(keyed.thrown?.message).toContain('segments[0] must be an object');
+    expect(keyed.thrown?.message).not.toMatch(/Remove the stack's rollback-journal\.json|to discard it/);
+    expect(keyed.thrown?.message).toContain('Never delete the journal');
   });
 
   it.each([

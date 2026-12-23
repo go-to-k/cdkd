@@ -46,6 +46,33 @@ export function noteUnsettledUserDelete(userName: string): void {
   unsettledUserDeletes.add(userName.toLowerCase());
 }
 
+const userDeleteRequest = new AsyncLocalStorage<{ mayRun: boolean }>();
+
+/**
+ * Runs a Cloud Control user delete: any exit while a request it sent may still be running notes the
+ * delete unsettled, so a later key create of the user refuses.
+ */
+export async function trackCloudControlUserDelete<T>(
+  userName: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  const request = { mayRun: false };
+  try {
+    return await userDeleteRequest.run(request, fn);
+  } finally {
+    if (request.mayRun) noteUnsettledUserDelete(userName);
+  }
+}
+
+/** Before a DeleteResource send: from here until a terminal answer, the handler may be running. */
+export function userDeleteRequestMayRun(mayRun = true): boolean {
+  const request = userDeleteRequest.getStore();
+  if (request === undefined) return false;
+  const before = request.mayRun;
+  request.mayRun = mayRun;
+  return before;
+}
+
 export function userDeleteUnsettled(userName: string): boolean {
   return unsettledUserDeletes.has(userName.toLowerCase());
 }

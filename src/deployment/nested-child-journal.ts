@@ -599,18 +599,6 @@ async function revertNestedChildScoped(args: {
       if (restoredReads && !restoredReads.outputReads) delete state.outputReads;
       return state;
     };
-    const saver = childStateSaver({
-      stateBackend: ctx.stateBackend,
-      childStackName,
-      region,
-      etag: stateData!.etag,
-      nextState,
-      shownChild,
-      logicalId,
-      logger,
-    });
-    const keepDisplacedKeys = displacedKeyRecorder(childStackName, logger);
-    let displacedUnsaved = false;
     const markHolds = rotationHoldMarker({
       backend: ctx.stateBackend,
       stackName: childStackName,
@@ -618,10 +606,22 @@ async function revertNestedChildScoped(args: {
       ops: segments.flatMap((segment) => segment.operations ?? []),
       logger,
     });
+    const saver = childStateSaver({
+      stateBackend: ctx.stateBackend,
+      childStackName,
+      region,
+      etag: stateData!.etag,
+      nextState,
+      beforeSave: markHolds,
+      shownChild,
+      logicalId,
+      logger,
+    });
+    const keepDisplacedKeys = displacedKeyRecorder(childStackName, logger);
+    let displacedUnsaved = false;
     const save = async (): Promise<void> => {
       displacedUnsaved = !(await keepDisplacedKeys(base, mintedOrphans));
       if (displacedUnsaved) return;
-      await markHolds(nextState());
       await saver.save();
     };
 

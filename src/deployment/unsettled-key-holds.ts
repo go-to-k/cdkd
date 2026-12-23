@@ -4,6 +4,7 @@ import {
   supersededJournalSegmentsOf,
 } from '../types/state/superseded-journal-segments.js';
 import type { StackState } from '../types/state.js';
+import { MalformedRollbackJournalError } from '../types/rollback-journal.js';
 import { CdkdError } from '../utils/error-handler.js';
 import { displayStackName, safeMsg } from '../utils/display-safe.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
@@ -93,14 +94,19 @@ export function refuseUnreadableKeyJournal(
 ): void {
   // Scoped like the storage primitives: a state whose text never names the type records no key.
   if (state === null || state === undefined || !JSON.stringify(state).includes(ACCESS_KEY)) return;
+  // The parser's own remedy discards the journal, which may hold the only record of the key.
+  const cause =
+    error instanceof MalformedRollbackJournalError
+      ? error.reason
+      : describeAwsFailure(error).summary;
   throw markNonRetryable(
     new CdkdError(
       safeMsg`Not running ${command} on ${displayStackName(stackName)}: cdkd could not read its ` +
-        `rollback journal (${describeAwsFailure(error).summary}), which may keep an access key ` +
+        `rollback journal (${cause}), which may keep an access key ` +
         `the stack's state records for resources that may still read it. Nothing was changed. ` +
         `Re-run once the journal reads. If it stays unreadable, inspect the stack with ` +
-        `${cdkdRemedy('cdkd state show')}, then put back the last readable version of its ` +
-        `rollback-journal.json from the state bucket's object versions, as "An unreadable rollback ` +
+        `${cdkdRemedy('cdkd state show')}, then put back the version of its rollback-journal.json ` +
+        `just before it became unreadable, from the state bucket's object versions, as "An unreadable rollback ` +
         `journal" at https://cdkd.dev/rollback/#an-unreadable-rollback-journal shows. Never delete ` +
         `the journal: it may hold the only record of the key.`,
       'UNREADABLE_ACCESS_KEY_JOURNAL'

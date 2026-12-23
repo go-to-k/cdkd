@@ -415,11 +415,22 @@ function kind(v: unknown): string {
   return v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
 }
 
+/** `reason` is the message without its remedy, for a caller whose remedy must differ. */
+export class MalformedRollbackJournalError extends Error {
+  readonly reason: string;
+  constructor(reason: string) {
+    super(
+      `${reason} Remove the stack's rollback-journal.json (next to its state.json) to discard it.`
+    );
+    this.reason = reason;
+    this.name = 'MalformedRollbackJournalError';
+  }
+}
+
 /** `detail` must never contain a journal value. */
 function refuseMalformed(shownStack: string, detail: string): never {
-  throw new Error(
-    `Rollback journal for '${shownStack}' is malformed: ${detail} ` +
-      `Remove the stack's rollback-journal.json (next to its state.json) to discard it.`
+  throw new MalformedRollbackJournalError(
+    `Rollback journal for '${shownStack}' is malformed: ${detail}`
   );
 }
 

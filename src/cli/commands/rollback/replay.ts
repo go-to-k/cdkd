@@ -514,9 +514,17 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           ledgerLetGo
         );
       };
-      await markHolds(next());
+      // One bag per save: the holds it marks are the holds it saves.
+      let bag: StackState | undefined;
+      const markedBag = async (): Promise<StackState> => {
+        if (bag === undefined) {
+          bag = next();
+          await markHolds(bag);
+        }
+        return bag;
+      };
       try {
-        currentEtag = await setup.stateBackend.saveState(stackName, region, next(), {
+        currentEtag = await setup.stateBackend.saveState(stackName, region, await markedBag(), {
           ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
         });
         savedHolds = heldKeyIdsOf(sent ?? {});
@@ -528,7 +536,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
             setup.stateBackend,
             stackName,
             region,
-            next()
+            await markedBag()
           );
           savedHolds = heldKeyIdsOf(sent ?? {});
           holdUnsaved = false;

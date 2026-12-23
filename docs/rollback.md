@@ -233,8 +233,11 @@ things are outside its reach:
   bucket read, and again before the keys and before the user itself, cdkd
   reads the user again and stops if the name now names another user (or IAM
   returns no user id); just before the keys it also lists them and reads the
-  bucket again, keeping any key a state now records. A state that
-  disappears after the listing refuses the same way, and so does one that
+  bucket again, keeping any key a state now records. A file deleted after
+  the listing, by another stack's destroy for example, makes cdkd list the
+  bucket again, since that destroy first moves its kept keys to
+  `retained.json`; after three listings that each lose a file, the delete
+  refuses the same way, and so does a file that
   holds invalid JSON or a record cdkd cannot read (a missing or malformed
   resource map included) when its text names `AWS::IAM::AccessKey`; one that
   never names it records no access key. A user whose full listing shows no
@@ -245,9 +248,12 @@ things are outside its reach:
   Within one cdkd run (`cdkd deploy --all` included), a key create waits
   while another stack deletes the same user, and a key the run created counts
   as recorded, even before its stack saves it or IAM lists it, until the run
-  deletes it. When Cloud Control accepted such a user delete but cdkd stopped
-  waiting for it, a later key create on that user in the same run refuses,
-  since the delete may still remove it.
+  deletes it, and a user holding such a key never goes to Cloud Control's
+  delete, whatever IAM's listing answers. When cdkd sent a Cloud Control
+  delete of the user but saw no final status for it (`--resource-timeout`
+  expired, the response was lost or incomplete, or any other failure), a
+  later key create on that user in the same run refuses, since the delete
+  may still remove it.
 
   > [!NOTE]
   > One window stays open between separate cdkd processes: a key another
@@ -571,10 +577,20 @@ nothing uses it.
 When the stack's state records an access key and cdkd cannot read the
 stack's `rollback-journal.json`, `cdkd deploy`, `cdkd destroy` and
 `cdkd export` refuse with `UNREADABLE_ACCESS_KEY_JOURNAL` and change nothing.
-A throttle or a dropped connection clears on a re-run. A journal that stays
-unreadable holds invalid JSON. Do not delete it: it may be the only record
-of an access key a rollback kept for its readers. A state bucket created by
-`cdkd bootstrap` keeps every version, so put the last readable one back.
+Do not delete the journal: it may be the only record of an access key a
+rollback kept for its readers.
+
+| Cause | What to do |
+| --- | --- |
+| A throttle or a dropped connection | Re-run the command. |
+| No `s3:GetObject` on the journal | Fix the credentials' permissions, then re-run. |
+| Invalid JSON, or a structure cdkd cannot read | Put back the version just before it, as below. |
+
+A state bucket created by `cdkd bootstrap` keeps every version. Only the
+version directly before the unreadable one is safe to put back: an older one
+can predate a segment a later run appended or removed, and `cdkd rollback`
+would then replay a stale journal. Versions from before an earlier
+successful deploy are gone, since that deploy's journal delete removes them.
 
 ::: steps
 1. List the journal's versions
@@ -583,10 +599,12 @@ of an access key a rollback kept for its readers. A state bucket created by
    aws s3api list-object-versions \
      --bucket cdkd-state-123456789012 \
      --prefix cdkd/MyStack/us-east-1/rollback-journal.json \
-     --query 'Versions[].{VersionId:VersionId,LastModified:LastModified}'
+     --query 'Versions[].{VersionId:VersionId,LastModified:LastModified,IsLatest:IsLatest}'
    ```
 
-2. Download the newest one and check it
+   The newest (`IsLatest`) is the unreadable one. Take the one just before it.
+
+2. Download that version and check its structure
 
    ```bash
    aws s3api get-object \
@@ -594,16 +612,69 @@ of an access key a rollback kept for its readers. A state bucket created by
      --key cdkd/MyStack/us-east-1/rollback-journal.json \
      --version-id def456 \
      journal-backup.json
-   jq . journal-backup.json > /dev/null   # fails if it is not valid JSON
+   jq -e '(.journalVersion | type == "number") and (.segments | type == "array")
+     and all(.segments[]; type == "object" and (.operations | type == "array"))' \
+     journal-backup.json
    ```
 
-3. Put it back, then run `cdkd rollback`
+   `jq .` alone passes a journal cdkd cannot read; this checks the shape cdkd
+   needs. `cdkd rollback` checks the rest in the next step.
+
+3. Put it back and run `cdkd rollback` without `--force`
 
    ```bash
    aws s3 cp journal-backup.json \
      s3://cdkd-state-123456789012/cdkd/MyStack/us-east-1/rollback-journal.json
    cdkd rollback MyStack
    ```
+
+   `cdkd rollback` reads the whole journal before its confirmation prompt and
+   changes nothing when it cannot. Answer `y` once it lists the operations.
+
+4. Delete the downloaded copy
+
+   ```bash
+   rm journal-backup.json
+   ```
+
+   It holds resolved resource properties, as `state.json` does.
+:::
+
+#### When no earlier version passes
+
+If the version before the unreadable one is missing, or fails step 2 or 3,
+no version is safe to put back. Leave the journal in place and settle each
+access key it may name by hand:
+
+::: steps
+1. Find the keys and their users
+
+   ```bash
+   cdkd state resources MyStack   # the AWS::IAM::AccessKey rows
+   aws s3 cp s3://cdkd-state-123456789012/cdkd/MyStack/us-east-1/rollback-journal.json - \
+     | grep -oE 'AKIA[A-Z0-9]{16}|"UserName": *"[^"]*"' | sort -u
+   ```
+
+2. Confirm each key with IAM
+
+   ```bash
+   aws iam list-access-keys --user-name my-user
+   aws iam get-access-key-last-used --access-key-id AKIAIOSFODNN7EXAMPLE
+   ```
+
+   Keep a key anything still uses; delete one nothing uses with
+   `aws iam delete-access-key --user-name my-user --access-key-id ...`.
+
+3. Drop the stack's record
+
+   ```bash
+   cdkd state orphan MyStack
+   ```
+
+   This removes the state record and its journal and leaves every AWS
+   resource in place, the keys you kept included; cdkd no longer tracks
+   them. Bring the stack back under cdkd with
+   [`cdkd import`](import.md) when you need to.
 :::
 
 ## Related

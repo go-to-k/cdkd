@@ -30,6 +30,8 @@ import { CloudControlWaitAbandonedError } from '../../../src/provisioning/cloud-
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-access-key-provider.js';
 import { withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { DeleteResourceCommand, GetResourceRequestStatusCommand } from '@aws-sdk/client-cloudcontrol';
 
 const deleteKey = (id: string) =>
   withStackAccessKeys(false, () =>
@@ -155,27 +157,124 @@ describe('a run-created access key', () => {
 describe('a key create after a user delete this run could not confirm', () => {
   beforeEach(() => mockSend.mockReset());
 
-  it('refuses without sending CreateAccessKey once a Cloud Control user delete was abandoned', async () => {
-    const cc = new CloudControlProvider();
-    vi.spyOn(cc, 'deleteInIdLogScope').mockRejectedValue(
-      new CloudControlWaitAbandonedError('stopped waiting', 'AWS::IAM::User', 'User', 'tok', 'DELETE', undefined)
-    );
-    await expect(cc.delete('User', 'Abandoned-User', 'AWS::IAM::User', {})).rejects.toThrow('stopped waiting');
-    expect(userDeleteUnsettled('abandoned-user')).toBe(true);
-    mockSend.mockResolvedValue({});
-    await expect(
-      withStackAccessKeys(false, () =>
-        new IAMAccessKeyProvider().create('Key', 'AWS::IAM::AccessKey', { UserName: 'ABANDONED-user' })
-      )
-    ).rejects.toThrow(/^Not creating IAM access key Key: .*stopped waiting before the delete ended/);
-    expect(mockSend.mock.calls.some(([c]) => c instanceof CreateAccessKeyCommand)).toBe(false);
-  });
-
   it('a delete failing otherwise leaves key creates alone', async () => {
     const cc = new CloudControlProvider();
     vi.spyOn(cc, 'deleteInIdLogScope').mockRejectedValue(new Error('AccessDenied'));
     await expect(cc.delete('User', 'denied-user', 'AWS::IAM::User', {})).rejects.toThrow('AccessDenied');
     expect(userDeleteUnsettled('denied-user')).toBe(false);
+  });
+});
+
+describe('a Cloud Control user delete through its real polling path', () => {
+  const ccSend = vi.fn();
+  const ccWithClient = (): CloudControlProvider => {
+    const cc = new CloudControlProvider();
+    cc.cloudControlClient = {
+      send: ccSend,
+      config: { region: () => Promise.resolve('us-east-1') },
+    } as unknown as CloudControlProvider['cloudControlClient'];
+    return cc;
+  };
+  const answer = (onDelete: () => unknown, onStatus: () => unknown) =>
+    ccSend.mockImplementation((cmd: unknown) =>
+      cmd instanceof DeleteResourceCommand
+        ? onDelete()
+        : cmd instanceof GetResourceRequestStatusCommand
+          ? onStatus()
+          : Promise.resolve({})
+    );
+  const accepted = () => Promise.resolve({ ProgressEvent: { RequestToken: 'tok' } });
+  const status = (event: object) => () => Promise.resolve({ ProgressEvent: event });
+  const deleteUnder = (user: string, timeoutMs = 60_000) =>
+    withResourceDeadline(() => ccWithClient().delete('User', user, 'AWS::IAM::User', {}), {
+      warnAfterMs: timeoutMs - 1,
+      timeoutMs,
+      onTimeout: () => new Error('resource timeout'),
+    });
+
+  beforeEach(() => {
+    mockSend.mockReset();
+    ccSend.mockReset();
+    mockSend.mockImplementation((cmd: unknown) =>
+      cmd instanceof ListAccessKeysCommand
+        ? Promise.resolve({ AccessKeyMetadata: [], IsTruncated: false })
+        : Promise.resolve({})
+    );
+  });
+
+  it('refuses a later key create when --resource-timeout expires while the delete is IN_PROGRESS', async () => {
+    answer(accepted, status({ OperationStatus: 'IN_PROGRESS' }));
+    await expect(deleteUnder('Deadline-User', 50)).rejects.toThrow();
+    expect(ccSend.mock.calls.some(([c]) => c instanceof GetResourceRequestStatusCommand)).toBe(true);
+    mockSend.mockResolvedValue({});
+    // The create queues on the user's lock, which the abandoned poll holds until it notes the delete.
+    await expect(
+      withStackAccessKeys(false, () =>
+        new IAMAccessKeyProvider().create('Key', 'AWS::IAM::AccessKey', { UserName: 'DEADLINE-user' })
+      )
+    ).rejects.toThrow(/^Not creating IAM access key Key: .*could not confirm the delete ended/);
+    expect(userDeleteUnsettled('deadline-user')).toBe(true);
+    expect(mockSend.mock.calls.some(([c]) => c instanceof CreateAccessKeyCommand)).toBe(false);
+  });
+
+  it.each([
+    ['a DeleteResource response without a request token', 'no-token-user', () => Promise.resolve({}), status({})],
+    [
+      'a lost DeleteResource response',
+      'lost-response-user',
+      () => Promise.reject(Object.assign(new Error('socket hang up'), { name: 'TimeoutError' })),
+      status({}),
+    ],
+    ['a status read without a ProgressEvent', 'no-event-user', accepted, () => Promise.resolve({})],
+    [
+      'a conflict naming another delete still running',
+      'conflict-user',
+      accepted,
+      status({ OperationStatus: 'FAILED', ErrorCode: 'ResourceConflict', StatusMessage: 'busy' }),
+    ],
+  ])('notes the delete unsettled on %s', async (_what, user, onDelete, onStatus) => {
+    answer(onDelete, onStatus);
+    await expect(deleteUnder(user)).rejects.toThrow();
+    expect(userDeleteUnsettled(user)).toBe(true);
+  });
+
+  it.each([
+    ['SUCCESS', 'settled-user', accepted, status({ OperationStatus: 'SUCCESS' }), false],
+    [
+      'a terminal FAILED',
+      'failed-user',
+      accepted,
+      status({ OperationStatus: 'FAILED', ErrorCode: 'InvalidRequest', StatusMessage: 'bad' }),
+      true,
+    ],
+    [
+      'a DeleteResource call Cloud Control refused',
+      'refused-user',
+      () =>
+        Promise.reject(
+          Object.assign(new Error('denied'), { name: 'AccessDeniedException', $metadata: { httpStatusCode: 400 } })
+        ),
+      status({}),
+      true,
+    ],
+  ])('leaves key creates alone after %s', async (_what, user, onDelete, onStatus, throws) => {
+    answer(onDelete, onStatus);
+    const run = deleteUnder(user);
+    await (throws ? expect(run).rejects.toThrow() : expect(run).resolves.toBeUndefined());
+    expect(userDeleteUnsettled(user)).toBe(false);
+  });
+
+  it('never hands a user with a run-created key to Cloud Control when its listing answers NoSuchEntity', async () => {
+    noteCreatedAccessKey(keyId(11), 'nosuch-user');
+    mockSend.mockImplementation((cmd: unknown) =>
+      cmd instanceof ListAccessKeysCommand
+        ? Promise.reject(new NoSuchEntityException({ message: 'gone', $metadata: {} }))
+        : Promise.resolve({})
+    );
+    answer(accepted, status({ OperationStatus: 'SUCCESS' }));
+    await withStackAccessKeys(false, () => deleteUnder('nosuch-user')).catch(() => undefined);
+    expect(ccSend.mock.calls.some(([c]) => c instanceof DeleteResourceCommand)).toBe(false);
+    forgetCreatedAccessKey(keyId(11));
   });
 });
 

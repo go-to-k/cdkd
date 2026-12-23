@@ -298,6 +298,10 @@ describe('cdkd rollback holds a started rotation before its first destructive st
       );
       expect(backend['popRollbackJournalSegment']).not.toHaveBeenCalled();
       expect(outcome).toBe('failed');
+      // The build failure goes through the save's own retry and warning, never around them.
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to persist state after a rollback operation')
+      );
     } finally {
       bagFails.on = false;
     }
@@ -317,6 +321,15 @@ describe('cdkd rollback holds a started rotation before its first destructive st
     const holding = save.mock.calls.findIndex((c) => holdsKey(c[2] as StackState));
     expect(holding).toBeGreaterThanOrEqual(0);
     expect(mark.mock.invocationCallOrder[0]!).toBeLessThan(save.mock.invocationCallOrder[holding]!);
+  });
+
+  it('the retry over its own write sends the very bag the mark read', async () => {
+    const backend = install([{ operations: [rotation] }]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    backend['saveState']!.mockRejectedValueOnce(new Error('PreconditionFailed'));
+    backend['readOwnStateWrite'] = vi.fn().mockResolvedValue({ kind: 'own', etag: 'etag-1' });
+    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).catch(() => undefined);
+    const [first, retry] = backend['saveState']!.mock.calls.map((c) => c[2]);
+    expect(retry).toBe(first);
   });
 
   it('a mark it cannot write warns and still saves the hold', async () => {

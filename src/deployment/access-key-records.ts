@@ -83,6 +83,20 @@ export async function loadBucketStates(
   backend: KeyRecordsBackend,
   skip?: (ref: StateRef) => boolean
 ): Promise<BucketStates> {
+  // A file deleted after the listing moved its kept keys first (a destroy keeps them in
+  // `retained.json`), so a fresh listing finds them; never read the gap as no record.
+  for (let attempt = 1; ; attempt++) {
+    const { vanished, ...loaded } = await loadBucketStatesOnce(backend, skip);
+    if (vanished !== true || attempt >= LISTING_ATTEMPTS) return loaded;
+  }
+}
+
+const LISTING_ATTEMPTS = 3;
+
+async function loadBucketStatesOnce(
+  backend: KeyRecordsBackend,
+  skip?: (ref: StateRef) => boolean
+): Promise<BucketStates & { vanished?: boolean }> {
   const ownPrefix = backend.config.prefix;
   let refs: StateRef[];
   try {
@@ -96,13 +110,16 @@ export async function loadBucketStates(
     return { states: [], listingFailure: error };
   }
   const states: BucketStates['states'] = [];
+  let vanished = false;
   for (let at = 0; at < refs.length; at += READ_CONCURRENCY) {
     const batch = refs.slice(at, at + READ_CONCURRENCY);
     const reads = await Promise.allSettled(
       batch.map(async (ref) => {
         const body = await backend.getRawObject(ref.key);
-        // A listed state that is gone may have moved (a layout migration) with its records.
-        if (body === null) throw new Error('it disappeared after the bucket listing');
+        if (body === null) {
+          vanished = true;
+          throw new Error('it disappeared after the bucket listing');
+        }
         // A file whose text never names the type records no access key, whatever its shape.
         if (!body.includes(ACCESS_KEY_TYPE)) return KEYLESS;
         try {
@@ -120,7 +137,7 @@ export async function loadBucketStates(
       );
     });
   }
-  return { states };
+  return { states, vanished };
 }
 
 /** The records of `keyIds` in loaded states; an unreadable state or listing marks the scan. */

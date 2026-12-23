@@ -302,7 +302,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         if (userDeleteUnsettled(userName)) {
           const refusal = markNonRetryable(
             new ProvisioningError(
-              `Not creating IAM access key ${logicalId}: this cdkd run deleted user ${v(userName)} through Cloud Control API and stopped waiting before the delete ended, so it may still delete a key created now. Check the user, then re-run.`,
+              `Not creating IAM access key ${logicalId}: this cdkd run deleted user ${v(userName)} through Cloud Control API and could not confirm the delete ended, so it may still delete a key created now. Check the user, then re-run.`,
               resourceType,
               logicalId
             )

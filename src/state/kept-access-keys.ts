@@ -74,8 +74,8 @@ export function keptKeysInBody(body: string | null, kind: KeyFile): FileKeyRecor
 
 /**
  * The access keys a journal records, leniently, for its writers and the operation's memory: each
- * `Retain` failed create, and each rotation whose reader started (`held`). Malformed ops are
- * skipped.
+ * `Retain` failed create, and each started rotation a rollback marked `rotationHoldDecided`
+ * (`held`); an unmarked started rotation is not one. Malformed ops are skipped.
  */
 export function journalKeyRows(
   journal: unknown

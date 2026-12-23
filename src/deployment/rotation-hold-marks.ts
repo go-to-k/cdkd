@@ -46,7 +46,7 @@ export function rotationHoldMarker(args: {
         safeMsg`Could not record in the rollback journal of ${displayStackName(args.stackName)} ` +
           safeMsg`that the rollback keeps access key(s) ${ids.join(', ')} for readers ` +
           safeMsg`(${describeAwsFailure(error).summary}). If the state save also fails, run ` +
-          `${proseQuoted(cdkdRemedy('cdkd rollback'))} again before any other command on this stack.`
+          safeMsg`${proseQuoted(cdkdRemedy('cdkd rollback'))} again before any other command on this stack.`
       );
     }
   };

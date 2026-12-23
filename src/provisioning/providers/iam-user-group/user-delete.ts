@@ -342,8 +342,10 @@ export async function mayHoldAccessKeys(
 ): Promise<boolean> {
   try {
     const listed = await listAllAccessKeyIds.call(this, userName);
-    if (listed === undefined) return false;
-    const ids = [...new Set([...listed, ...createdAccessKeysOf(userName)])];
+    const created = createdAccessKeysOf(userName);
+    // A key this run created goes to the SDK delete whatever IAM's listing answers.
+    if (listed === undefined) return created.length > 0;
+    const ids = [...new Set([...listed, ...created])];
     if (ids.length === 0) return false;
     listedUnderLock.set(userName, ids);
     return true;
