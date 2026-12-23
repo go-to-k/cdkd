@@ -144,6 +144,31 @@ describe('readPluginFindings', () => {
     expect(readPluginFindings(dir, selected, all).map((found) => found.level)).toEqual([level]);
   });
 
+  it('knows a Stage that holds only another Stage', () => {
+    write(plugin('failure', [violation('error', 'Pipeline/Outer/Helper')]));
+    const api = {
+      ...stack('Pipeline/Outer/Inner/Api', 'Pipeline/Outer/Inner'),
+      outerStagePaths: ['Pipeline/Outer'],
+    };
+    const found = readPluginFindings(dir, [api], [stack('Pipeline'), api]);
+    expect(found.map(({ level }) => level)).toEqual(['error']);
+  });
+
+  it('warns about an annotated error of an unselected stack inside a selected one', () => {
+    write({
+      pluginReports: [
+        {
+          pluginName: 'Construct Annotations',
+          conclusion: 'failure',
+          violations: [violation('error', 'Pipeline/Prod/Api')],
+        },
+      ],
+    });
+    const all = [stack('Pipeline'), stack('Pipeline/Prod/Api', 'Pipeline/Prod')];
+    const found = readPluginFindings(dir, [all[0]!], all);
+    expect(found.map(({ level }) => level)).toEqual(['warning']);
+  });
+
   it.each([
     [['Pipeline/Prod/Api'], ['Pipeline/Prod/Helper']],
     [['Pipeline', 'Pipeline/Prod/Api'], undefined],

@@ -335,6 +335,20 @@ describe('cdkd validate', () => {
     expect((await run('Main')).said).toContain('share the physical stack name');
   });
 
+  it('ignores a shared name that a deploy of the selection does not reach', async () => {
+    const other = (displayName: string, region: string | undefined) =>
+      stack('A', { Q: QUEUE }, { displayName, region });
+    app(
+      other('S1/A', 'us-west-2'),
+      other('S2/A', 'us-east-1'),
+      other('S3/A', 'us-east-1'),
+      other('S4/A', undefined)
+    );
+    const { code, said } = await run('S1/A', '--region', 'us-west-2');
+    expect(said).not.toContain('share the physical');
+    expect(code).toBe(0);
+  });
+
   it('resolves the region of a shared name when every selected stack has a macro', async () => {
     const template = { Transform: 'X', Resources: { Q: QUEUE } };
     app(
@@ -350,15 +364,24 @@ describe('cdkd validate', () => {
   it('checks the other stacks when the region of a shared name cannot be resolved', async () => {
     vi.stubEnv('AWS_REGION', undefined);
     vi.stubEnv('AWS_DEFAULT_REGION', 'us-west-2');
-    states.stateExistsOwnedBy.mockRejectedValue(new Error('unreadable record'));
+    states.stateExistsOwnedBy.mockImplementation(async (name: string, region: string) => {
+      if (name === 'A') throw new Error('unreadable record');
+      return name === 'C' && region === 'us-west-2';
+    });
     app(
       stack('A', { Q: QUEUE }, { displayName: 'S1/A', region: undefined }),
       stack('A', { Q: QUEUE }, { displayName: 'S2/A', region: 'us-west-2' }),
+      stack('C', { Q: QUEUE }, { displayName: 'S1/C', region: undefined }),
+      stack('C', { Q: QUEUE }, { displayName: 'S2/C', region: 'us-west-2' }),
+      stack('D', { Q: QUEUE }, { displayName: 'S1/D' }),
+      stack('D', { Q: QUEUE }, { displayName: 'S2/D' }),
       stack('B', { Q: BAD_SHAPE })
     );
     const { code, said } = await run();
     expect(code).toBe(1);
-    expect(said).toContain('could not be checked: unreadable record');
+    expect(said).toMatch(/✗ A: .*could not be checked: unreadable record/);
+    // C by its resolved region, D by its declared one.
+    expect(said.match(/share the physical stack name/g)).toHaveLength(2);
     expect(said).toMatch(/✗ B: .*Tags/);
   });
 

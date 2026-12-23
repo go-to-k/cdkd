@@ -207,38 +207,49 @@ function nameCollisionFindings(
   allStacks: readonly StackInfo[]
 ): {
   findings: Finding[];
-  /** Unset when the declared regions already decide it. */
+  /** Unset when the declared regions already decide every shared name. */
   resolved?: (regionOf: (stack: StackInfo) => Promise<string>) => Promise<Finding[]>;
 } {
   const deployed = new Set(withDependencyStacks(stacks, allStacks));
-  const names = new Set([...deployed].map(({ stackName }) => stackName));
-  const candidates = allStacks.filter(
-    (stack) => deployed.has(stack) || (names.has(stack.stackName) && stack.region !== undefined)
-  );
   const check = (
-    among: StackInfo[],
+    sharing: readonly StackInfo[],
     regionOf: (stack: StackInfo) => string | undefined
-  ): Finding[] => refusalFindings(() => refuseStackNameRegionCollisions(among, regionOf, deployed));
-  const findings = check(candidates, (stack) => stack.region);
-  const shared = candidates.filter((stack) =>
-    candidates.some((other) => other !== stack && other.stackName === stack.stackName)
-  );
-  if (findings.length > 0 || shared.every(({ region }) => region !== undefined)) {
-    return { findings };
+  ): Finding[] =>
+    refusalFindings(() => refuseStackNameRegionCollisions(sharing, regionOf, deployed));
+
+  const findings: Finding[] = [];
+  const undecided: StackInfo[][] = [];
+  for (const name of new Set([...deployed].map(({ stackName }) => stackName))) {
+    const sharing = allStacks.filter(
+      (stack) => stack.stackName === name && (deployed.has(stack) || stack.region !== undefined)
+    );
+    if (sharing.length < 2) continue;
+    const found = check(sharing, (stack) => stack.region);
+    findings.push(...found);
+    if (found.length === 0 && sharing.some(({ region }) => region === undefined)) {
+      undecided.push(sharing);
+    }
   }
+  if (undecided.length === 0) return { findings };
+
+  const resolveOne = async (
+    sharing: StackInfo[],
+    regionOf: (stack: StackInfo) => Promise<string>
+  ): Promise<Finding[]> => {
+    try {
+      const regions = new Map(
+        await Promise.all(sharing.map(async (s) => [s, await regionOf(s)] as const))
+      );
+      return check(sharing, (stack) => regions.get(stack));
+    } catch (error) {
+      const message = `Whether stacks share a name in one region could not be checked: ${errorText(error)}`;
+      return [{ level: 'error', subject: sharing[0]!.stackName, message }];
+    }
+  };
   return {
     findings,
-    resolved: async (regionOf) => {
-      try {
-        const regions = new Map(
-          await Promise.all(shared.map(async (s) => [s, await regionOf(s)] as const))
-        );
-        return check(shared, (stack) => regions.get(stack));
-      } catch (error) {
-        const message = `Whether stacks share a name in one region could not be checked: ${errorText(error)}`;
-        return [{ level: 'error', message }];
-      }
-    },
+    resolved: async (regionOf) =>
+      (await Promise.all(undecided.map((sharing) => resolveOne(sharing, regionOf)))).flat(),
   };
 }
 

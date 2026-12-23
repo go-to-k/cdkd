@@ -76,7 +76,10 @@ export function readPluginFindings(
   const selection: Selection = {
     selected: stacks.map((stack) => stack.displayName),
     stacks: allStacks.map((stack) => stack.displayName),
-    stages: allStacks.flatMap(({ stagePath }) => stagePath ?? []),
+    stages: allStacks.flatMap(({ stagePath, outerStagePaths }) => [
+      ...(outerStagePaths ?? []),
+      ...(stagePath === undefined ? [] : [stagePath]),
+    ]),
   };
   return report['pluginReports'].flatMap((entry) => findingsOf(entry, selection));
 }
