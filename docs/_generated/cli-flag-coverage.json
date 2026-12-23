@@ -4432,6 +4432,7 @@
     "--container-repo",
     "--content-type",
     "--contributor-insights-action",
+    "--cookie-expiration-period",
     "--cors-configuration",
     "--count",
     "--create-bucket-configuration",
