@@ -18,7 +18,11 @@ import { verbosePointerTail } from '../../utils/aws-failure-text.js';
 import { currentLogLineMasker } from '../../utils/log-line-masker.js';
 import { UNRENDERABLE } from '../lock-contention-message.js';
 import { producerRecordKey } from '../record-keys.js';
-import { readEarlierStateResources, type EarlierStateRecord } from '../earlier-state-versions.js';
+import {
+  readEarlierStateResources,
+  stateVersionsBefore as readStateVersionsBefore,
+  type EarlierStateRecord,
+} from '../earlier-state-versions.js';
 import { StateError, normalizeAwsError } from '../../utils/error-handler.js';
 import {
   purgeNoncurrentKeyVersions,
@@ -244,6 +248,22 @@ export async function earlierStateResources(
     await this.ownerParam(),
     this.getStateKey(stackName, region),
     max
+  );
+}
+
+export async function* stateVersionsBefore(
+  this: S3StateBackend,
+  stackName: string,
+  region: string,
+  etag: string
+): AsyncGenerator<unknown, void, undefined> {
+  await this.ensureClientForBucket();
+  yield* readStateVersionsBefore(
+    this.s3Client,
+    this.config.bucket,
+    await this.ownerParam(),
+    this.getStateKey(stackName, region),
+    etag
   );
 }
 

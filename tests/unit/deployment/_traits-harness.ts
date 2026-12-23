@@ -23,6 +23,8 @@ import {
   isRetryableTransientError,
   retryClassificationText,
 } from '../../../src/deployment/retryable-errors.js';
+import { markUnnamedReplayCollides } from '../../../src/deployment/retryable-errors/fresh-principal-provenance.js';
+import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { AgentCoreEvaluatorProvider } from '../../../src/provisioning/providers/agentcore-evaluator-provider.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -43,8 +45,15 @@ export const GENERIC = 'AWS::AppSync::Resolver';
 export const DELETE_FIRST = 'AWS::EC2::SubnetRouteTableAssociation';
 /** Deleted through the REAL provider: the concurrent-delete refusal (#7653). */
 export const EVALUATOR = 'AWS::BedrockAgentCore::Evaluator';
-export type Kind = 'generic' | 'deleteFirst' | 'evaluator';
-export const TYPE_OF: Record<Kind, string> = { generic: GENERIC, deleteFirst: DELETE_FIRST, evaluator: EVALUATOR };
+/** A principal: only its writes carry provenance (#8106, #8803, #9025). */
+export const ROLE = 'AWS::IAM::Role';
+export type Kind = 'generic' | 'deleteFirst' | 'evaluator' | 'role';
+export const TYPE_OF: Record<Kind, string> = {
+  generic: GENERIC,
+  deleteFirst: DELETE_FIRST,
+  evaluator: EVALUATOR,
+  role: ROLE,
+};
 
 /** A window that never clears in a run: a retry budget runs out. */
 export const LONG = 1_000_000_000;
@@ -72,6 +81,13 @@ export interface Scenario {
   traits: Traits[];
   cmds: Cmd[];
   concurrency: number;
+  /**
+   * go-to-k/cdkd#9025: the resource (a gateway) that names a principal for its
+   * readers. It is made without using the principal; a reader's create is
+   * refused while the principal propagates, in Cloud Control's words that name
+   * neither the principal nor what the create left.
+   */
+  via?: number;
 }
 
 export type Cmd =
@@ -137,6 +153,19 @@ export interface Live {
   /** Re-propagating for a `staleOld` rollback run (go-to-k/cdkd#7724). */
   stale?: true;
 }
+
+/** What Cloud Control reports for a gateway target refused over its gateway's role (measured). */
+const hiddenRefusal = (logicalId: string): Error =>
+  markUnnamedReplayCollides(
+    new CloudControlOperationFailedError(
+      `CREATE failed for ${logicalId}: Resource Handler Internal Failure`,
+      GENERIC,
+      logicalId,
+      undefined,
+      'InternalFailure',
+      'CREATE'
+    )
+  );
 
 /** What the fake AWS refused during one command. */
 export interface Fired {
@@ -259,7 +288,12 @@ export class FakeAws {
           )
         );
       }
-      if (this.clock < producer!.propUntil) {
+      const via = this.sc.via === undefined ? undefined : lid(this.sc.via);
+      if (producer!.logicalId === via) {
+        const hidden = producer!.refs.some((up) => this.clock < (this.live.get(up)?.propUntil ?? 0));
+        if (hidden) this.refuse('prop', hiddenRefusal(logicalId));
+      }
+      if (this.clock < producer!.propUntil && logicalId !== via) {
         // The window's second half: the role is assumable, a policy on it is
         // not yet (#8534, CodeBuild's VPC-permission check), in its own wording.
         if (producer!.stale !== true && this.clock >= (producer!.propFrom + producer!.propUntil) / 2) {

@@ -33,6 +33,8 @@ import {
   FRESH_PRINCIPAL_OPAQUE_WINDOW_MS,
   isOpaqueHandlerFailure,
   isFreshPrincipalRefusal,
+  mayHaveMadeUnnamed,
+  speaksOfPermission,
 } from './retryable-errors/fresh-principal-provenance.js';
 import { isNeverClearingRoleRefusal } from './retryable-errors/fresh-role-patterns.js';
 import { isNameCollisionError } from './retryable-errors/name-collision.js';
@@ -92,10 +94,17 @@ export interface WithRetryOptions {
    * twice.
    */
   replayAmbiguousSocketError?: boolean;
-  freshPrincipalWrittenAtMs?: number;
-  freshPrincipalCreatedAtMs?: number;
+  /** Read at each failure, never up front: a policy can be written while the create is in flight. */
+  freshPrincipalAtMs?: FreshPrincipalAtMs;
   now?: () => number;
 }
+
+/** The newest write (`createdOnly`: creation) of a principal the resource references. */
+export type FreshPrincipalAtMs = (options: {
+  createdOnly?: boolean;
+  /** Also through other resources. */
+  indirect?: boolean;
+}) => number | undefined;
 
 const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -191,10 +200,12 @@ export async function withRetry<T>(
           ? opts.isRetryable(classifyText, error)
           : isRetryableTransientError(error, classifyText)) ||
         (opts.replayAmbiguousSocketError === true && isAmbiguousSocketError(error));
+      const isFresh = (options: Parameters<FreshPrincipalAtMs>[0]): boolean => {
+        const atMs = opts.freshPrincipalAtMs?.(options);
+        return atMs !== undefined && now() - atMs < FRESH_PRINCIPAL_OPAQUE_WINDOW_MS;
+      };
       const freshPrincipalRefused =
         !wordingRetryable &&
-        opts.freshPrincipalCreatedAtMs !== undefined &&
-        now() - opts.freshPrincipalCreatedAtMs < FRESH_PRINCIPAL_OPAQUE_WINDOW_MS &&
         !isNeverClearingRoleRefusal(classifyText) &&
         !isNameCollisionError(classifyText) &&
         !hasCreatedBeforeFailure(error) &&
@@ -202,7 +213,9 @@ export async function withRetry<T>(
         !hasReplayMayCollide(error) &&
         // Opaque handler failures are excluded so they keep their own schedule.
         !isOpaqueHandlerFailure(error) &&
-        isFreshPrincipalRefusal(error);
+        isFreshPrincipalRefusal(error) &&
+        (isFresh({ createdOnly: true }) ||
+          (speaksOfPermission(error) && isFresh({ createdOnly: true, indirect: true })));
       const retryable = wordingRetryable || freshPrincipalRefused;
       const propagation =
         defaultSchedule &&
@@ -215,10 +228,10 @@ export async function withRetry<T>(
       const nameCooldown = defaultSchedule && !propagation && isNameCooldownError(classifyText);
       const freshPrincipalOpaque =
         !wordingRetryable &&
-        opts.freshPrincipalWrittenAtMs !== undefined &&
         freshPrincipalRetries < FRESH_PRINCIPAL_OPAQUE_MAX_RETRIES &&
-        now() - opts.freshPrincipalWrittenAtMs < FRESH_PRINCIPAL_OPAQUE_WINDOW_MS &&
-        isOpaqueHandlerFailure(error);
+        isOpaqueHandlerFailure(error) &&
+        isFresh({ indirect: true });
+      if (freshPrincipalOpaque && mayHaveMadeUnnamed(error)) replayMayCollide = true;
       const attemptLimit = sawPropagation ? IAM_PROPAGATION_MAX_RETRIES : maxRetries;
       if ((!retryable && !freshPrincipalOpaque) || attempt >= attemptLimit) {
         if (

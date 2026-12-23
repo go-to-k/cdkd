@@ -134,7 +134,9 @@ that outlasts those retries, refuses that create.
 
 Two more actions on the state bucket are optional: `s3:ListBucketVersions` and
 `s3:GetObjectVersion`. cdkd uses them to read earlier versions of a record
-after an upgrade. Without them, that source allows nothing.
+after an upgrade. Without them, that source allows nothing. The deploy after a
+killed one uses the same two actions to
+[keep the drift baseline](cli-drift-not-compared.md#capturemissed-the-read-after-a-deploy-failed).
 
 ## What the check costs
 

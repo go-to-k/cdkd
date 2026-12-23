@@ -3,12 +3,15 @@
    `cdkd drift` may claim about a record that has none (go-to-k/cdkd#8569,
    #8575), and every later writer that installs a fresh read as the baseline
    while AWS may already disagree with the record's claim (go-to-k/cdkd#8654,
-   #8661, #8963, #8969, #8986).
+   #8661, #8963, #8969, #8986, #9001).
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/s3-bucket/read-state.ts
      src/deployment/deploy-engine/observed-capture.ts
      src/deployment/deploy-engine/journaled-baseline.ts
+     src/deployment/deploy-engine/versioned-baseline.ts
+     src/deployment/deploy-engine/earlier-secrets.ts
+     src/state/earlier-state-versions.ts
      src/deployment/observed-capture-missed.ts
      src/deployment/rollback-executor/replay-observed-refresh.ts
      src/deployment/deploy-engine/create.ts
@@ -50,6 +53,13 @@
                journal (FailedUpdate).  journaled-baseline.ts#journaledBaselines
                hands it to the Refresh, which keeps it as an Update does
                (JournaledKept)
+     Killed    the same update by a deploy whose process is killed, which writes
+               no journal, or that succeeds though its read missed twice, which
+               deletes it (KilledUpdate).  Only an earlier version of the state
+               holds the baseline: earlier-state-versions.ts#stateVersionsBefore
+               reads them, versioned-baseline.ts#versionedBaselines hands it to
+               the Refresh (VersionsKept).  Versions that cannot be read, or do
+               not reach that far back, are outside the model
      Update    the same install for the read after an in-place update, at
                the keys it left unchanged (UpdateOther).
      Kept      unsent-baseline.ts#keepUnsent, for the Update and the Revert: a
@@ -97,14 +107,16 @@ EXTENDS Naturals
 \* writers run at all (FALSE keeps the #8569 / #8575 witnesses as they were).
 \* JournaledKept: a refresh after an unfinished deploy keeps the baseline that
 \* deploy's journal holds (#8986; FALSE is main before it).
+\* VersionsKept: it keeps the one only an earlier version of the state holds
+\* (#9001; FALSE is main before it).
 CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail, SeedExpected, Rewriters,
-  RevertKeepsUntouched, UndeclaredKept, JournaledKept
+  RevertKeepsUntouched, UndeclaredKept, JournaledKept, VersionsKept
 
 VARIABLES staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
-  declOob, baseClaim, rewritten, absorbed, journaled
+  declOob, baseClaim, rewritten, absorbed, journaled, versioned
 
 vars == <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
-  declOob, baseClaim, rewritten, absorbed, journaled>>
+  declOob, baseClaim, rewritten, absorbed, journaled, versioned>>
 
 \* What a writer installing a fresh read leaves at the declared key: the
 \* claim when it seeds, else whatever AWS holds then.
@@ -116,9 +128,9 @@ Init ==
   /\ baseline = FALSE /\ marker = FALSE /\ oob = FALSE /\ report = "none"
   /\ failed = FALSE
   /\ declOob = FALSE /\ baseClaim = TRUE /\ rewritten = FALSE
-  /\ absorbed = FALSE /\ journaled = FALSE
+  /\ absorbed = FALSE /\ journaled = FALSE /\ versioned = FALSE
 
-Fresh == UNCHANGED <<declOob, baseClaim, rewritten, absorbed, journaled>>
+Fresh == UNCHANGED <<declOob, baseClaim, rewritten, absorbed, journaled, versioned>>
 
 \* The write, and the record built with the pending marker (#8575).
 Create ==
@@ -139,7 +151,7 @@ Head ==
   /\ marker' = IF baseline' THEN FALSE ELSE marker
   /\ UNCHANGED <<readFails, oob, report, failed>>
   \* The read right after the write: AWS holds what was just written.
-  /\ baseClaim' = TRUE /\ UNCHANGED <<declOob, rewritten, absorbed, journaled>>
+  /\ baseClaim' = TRUE /\ UNCHANGED <<declOob, rewritten, absorbed, journaled, versioned>>
 
 \* Every attempt answered 404 / threw: the read is RESOURCE_NOT_FOUND.
 GiveUp ==
@@ -165,7 +177,7 @@ DeclaredOutOfBand ==
   /\ Rewriters /\ phase \in {"create", "saved"} /\ ~declOob
   /\ declOob' = TRUE
   /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
-                 baseClaim, rewritten, absorbed, journaled>>
+                 baseClaim, rewritten, absorbed, journaled, versioned>>
 
 \* `cdkd import --migrate-from-cloudformation` of the resource, instead of the
 \* create: the record claims the deployed properties, the read is AWS's.
@@ -173,7 +185,7 @@ Import ==
   /\ Rewriters /\ phase = "create"
   /\ phase' = "saved" /\ baseline' = TRUE /\ marker' = FALSE
   /\ baseClaim' = Installed(declOob) /\ rewritten' = TRUE
-  /\ UNCHANGED <<staleHead, readFails, tries, oob, report, failed, declOob, absorbed, journaled>>
+  /\ UNCHANGED <<staleHead, readFails, tries, oob, report, failed, declOob, absorbed, journaled, versioned>>
 
 \* A later NO_CHANGE deploy's start-up refresh of a record with no baseline.
 Refresh ==
@@ -181,10 +193,10 @@ Refresh ==
   /\ baseline' = TRUE /\ marker' = FALSE
   /\ baseClaim' = Installed(declOob) /\ rewritten' = TRUE
   \* An undeclared change before the read is in it: never seen again, unless a
-  \* journal still holds the baseline it differs from.
-  /\ oob' = (oob /\ journaled)
-  /\ absorbed' = (oob /\ journaled /\ ~JournaledKept)
-  /\ UNCHANGED <<staleHead, readFails, phase, tries, report, failed, declOob, journaled>>
+  \* journal or a version of the state still holds the baseline it differs from.
+  /\ oob' = (oob /\ (journaled \/ versioned))
+  /\ absorbed' = (oob /\ ((journaled /\ ~JournaledKept) \/ (versioned /\ ~VersionsKept)))
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, report, failed, declOob, journaled, versioned>>
 
 \* A later deploy updates ANOTHER key of the resource in place, and fails or is
 \* interrupted before its drain.
@@ -193,7 +205,16 @@ FailedUpdate ==
   /\ baseline' = FALSE /\ marker' = PendingMark
   /\ journaled' = TRUE /\ failed' = TRUE
   /\ UNCHANGED <<staleHead, readFails, phase, tries, oob, report, declOob,
-                 baseClaim, rewritten, absorbed>>
+                 baseClaim, rewritten, absorbed, versioned>>
+
+\* The same update by a deploy that leaves no journal: its process is killed, or
+\* it succeeds and its read missed.
+KilledUpdate ==
+  /\ Rewriters /\ CanFail /\ phase = "saved" /\ baseline /\ ~rewritten
+  /\ baseline' = FALSE /\ marker' = PendingMark
+  /\ versioned' = TRUE /\ failed' = TRUE
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, oob, report, declOob,
+                 baseClaim, rewritten, absorbed, journaled>>
 
 \* A later deploy updates ANOTHER key of the resource in place: the read right
 \* after it is the baseline, the declared key untouched by the update.
@@ -201,14 +222,14 @@ UpdateOther ==
   /\ Rewriters /\ phase = "saved" /\ baseline /\ ~rewritten
   /\ baseClaim' = Installed(declOob) /\ rewritten' = TRUE
   /\ absorbed' = (oob /\ ~UndeclaredKept)
-  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, declOob, journaled>>
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, declOob, journaled, versioned>>
 
 \* A failed later deploy's rollback reverts the resource in place; the update
 \* reports success and AWS did not take it, and the replay re-reads.
 RevertNotTaken ==
   /\ Rewriters /\ phase = "saved" /\ baseline /\ ~rewritten
   /\ declOob' = TRUE /\ baseClaim' = Installed(TRUE) /\ rewritten' = TRUE
-  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, absorbed, journaled>>
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, absorbed, journaled, versioned>>
 
 \* A failed later deploy's rollback reverts ANOTHER key in place, and the replay
 \* re-reads: neither key was sent, so a change made outside cdkd is in the read.
@@ -217,7 +238,7 @@ RevertOther ==
   /\ baseClaim' = (RevertKeepsUntouched \/ ~declOob)
   /\ absorbed' = (oob /\ ~UndeclaredKept)
   /\ rewritten' = TRUE
-  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, declOob, journaled>>
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, declOob, journaled, versioned>>
 
 Drift ==
   /\ phase = "saved"
@@ -230,7 +251,7 @@ Drift ==
 
 Next == Create \/ Head \/ GiveUp \/ FailBeforeDrain \/ OutOfBand \/ Drift
   \/ DeclaredOutOfBand \/ Import \/ Refresh \/ UpdateOther \/ RevertNotTaken
-  \/ RevertOther \/ FailedUpdate
+  \/ RevertOther \/ FailedUpdate \/ KilledUpdate
 
 Spec == Init /\ [][Next]_vars
 

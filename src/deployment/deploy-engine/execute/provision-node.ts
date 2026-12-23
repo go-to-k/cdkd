@@ -52,6 +52,7 @@ import { enqueueReadersOfInPlaceReplacement } from './fallback-replaced-readers.
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { journaledUpdatePolicy } from '../update-policy.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
+import { failureToDiagnose } from '../../diagnosis/target.js';
 import { nameTakenCreateFields } from './name-taken-create.js';
 import { createOnlyCredentialAttributesOf } from '../../../provisioning/create-only-credential-attributes.js';
 import {
@@ -297,6 +298,10 @@ export async function provisionCreateUpdateNode(
     };
     failedOperations.push(failedOp);
     engine.secretsRun.previousGenerationIds.add(logicalId);
+    const toDiagnose = failureToDiagnose(provisionError);
+    if (toDiagnose !== undefined && !refused && !isInterruptedWaitError(provisionError)) {
+      run.failuresToDiagnose.push(toDiagnose);
+    }
     noteChildProgress(stackName, 'recorded');
     // After delete-first, the dead identity id would block deleting a same-name resource the
     // failed create made.

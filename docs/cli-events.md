@@ -9,6 +9,8 @@ description: "Read deployment-event history with cdkd events, and delete old his
 `cdkd state destroy` and `cdkd rollback` runs did to a stack. Use it to find
 out why a run failed, including a run whose stack no longer exists.
 `cdkd events prune` deletes old history.
+[`cdkd diagnose`](cli-diagnose.md) goes further for a failed run: it looks up
+the logs behind the error.
 
 ```bash
 # list runs, newest first

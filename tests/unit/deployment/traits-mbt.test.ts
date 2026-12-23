@@ -1,7 +1,7 @@
 /**
  * Model-based test of specs/tla/traits/CdkdTraits.tla: every trace of
  * `tests/fixtures/tla-mbt/traits.json` (the `-prefix` witnesses of #7532,
- * #7619, #7632, #7653, #7723, #7725, #7747, #8534 and #8803, and a coverage sample of
+ * #7619, #7632, #7653, #7723, #7725, #7747, #8534, #8803 and #9025, and a coverage sample of
  * traits/R-7632's state graph, written by `specs/tla/run.sh mbt traits`)
  * replayed on the REAL code through the traits harness (`_traits-harness.ts`),
  * with the harness's invariants (P1, P2, P3rb, P3destroy,
@@ -266,6 +266,28 @@ export function mapTraits(trace: Trace): Mapped {
       checks: (world) => {
         expect(world.trace.at(-1)).toMatch(/^r2:ok/);
         expect(world.aws.live.get(world.recorded().get('R1')!)?.refs).toEqual([world.recorded().get('R0')]);
+      },
+    };
+  }
+  if (trace.config.startsWith('traits/R-9025')) {
+    // IndirectRef: C (R2) reaches the role P (R0) only through R1.
+    return {
+      scenario: {
+        n: 4,
+        deps: [[], [0], [1], []],
+        kinds: ['role', 'generic', 'generic', 'generic'],
+        traits: [pTraits, none, cTraits, none],
+        concurrency: 1,
+        cmds: [plain([false, false, false, false])],
+        via: 1,
+      },
+      path: 'fwd:indirect',
+      names: { P: 'R0', C: 'R2', F: 'R3' },
+      checks: (world) => {
+        // The refusal was met, and the deploy got past it without a second copy.
+        expect(world.aws.everRefused).toContain('prop');
+        expect(world.trace.at(-1)).toMatch(/:ok/);
+        expect(world.aws.existing().filter((l) => l.logicalId === 'R2')).toHaveLength(1);
       },
     };
   }

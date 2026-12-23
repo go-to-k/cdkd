@@ -22,6 +22,11 @@ export class InterruptedWaitError extends Error {
   }
 }
 
+/** For a recorded message, whose cause chain is gone. */
+export function isInterruptedWaitMessage(message: string): boolean {
+  return / interrupted by user \(SIGINT\)| aborted after another resource failed/.test(message);
+}
+
 /** Bounded by a visited set, not depth: nested stacks add a cause hop per level. */
 export function isInterruptedWaitError(error: unknown): boolean {
   const seen = new Set<unknown>();

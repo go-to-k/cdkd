@@ -23,9 +23,9 @@ paths:
 - **state-save-conflict.ts** — the only retry a failed conditional `state.json`
   save may make: it writes only over a body this process sent
   (`readOwnStateWrite`), never re-PUTs under a freshly read ETag (#7523).
-- **earlier-state-versions.ts** — READ-only noncurrent `state.json` versions,
-  out of `s3-state-backend.ts`, whose version listings use the shared
-  purge.
+- **earlier-state-versions.ts** — READ-only noncurrent `state.json` versions.
+  `stateVersionsBefore` leaves no gap: a caller reads "never changed since"
+  from it (#9001).
 - **stack-registry.ts** — `_cdkd-registry/<region>/<stack>.json` names a
   top-level stack's ONE prefix (#4705).
   Every write is conditional (`If-None-Match` / `If-Match`, the release

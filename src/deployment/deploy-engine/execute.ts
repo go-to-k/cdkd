@@ -57,6 +57,7 @@ import {
   removalCleanup,
 } from './execute/cleanup-removals.js';
 import { settleFailedDeployRecords } from './execute/failed-deploy-records.js';
+import type { FailureToDiagnose } from '../diagnosis/target.js';
 import { rollbackFailedDeploy } from './execute/rollback-after-failure.js';
 import type { DeployRun } from './execute/run.js';
 import { pruneStoppedSiblingMembersBestEffort } from './observed-capture.js';
@@ -122,6 +123,7 @@ async function executeDeploymentBody(
   };
   const completedOperations: CompletedOperation[] = [];
   const failedOperations: FailedOperation[] = [];
+  const failuresToDiagnose: FailureToDiagnose[] = [];
   const reportedCreatesToSettle: ReportedCreateToSettle[] = [];
   let pendingMigration = migrationPending;
   // Capture once: per-resource saves reassign `currentEtag` mid-run.
@@ -273,6 +275,7 @@ async function executeDeploymentBody(
     actualCounts,
     completedOperations,
     failedOperations,
+    failuresToDiagnose,
     reportedCreatesToSettle,
     phaseScope,
     saveStateAfterResource,

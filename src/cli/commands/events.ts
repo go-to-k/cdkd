@@ -172,7 +172,7 @@ export async function eventsCommand(
   }
 }
 
-async function resolveEventsRegion(
+export async function resolveEventsRegion(
   reader: DeploymentEventsReader,
   stackName: string,
   explicitRegion?: string

@@ -170,6 +170,15 @@
             #8534).  The rollback replay sets no provenance, so its arms
             (`rb*`) still rely on the wording.  TRUE on main; FALSE = main
             before #8803, the `R-8803-prefix` and `R-8534-prefix` witnesses.
+            IndirectRef: C reaches P only through another resource (#9025: a
+            gateway target refused over the role its gateway names, which
+            Cloud Control reports as "Resource Handler Internal Failure").
+            IndirectProvenance: that provenance follows references through
+            other resources (`writtenAtReferencedBy`, `indirect`).  That the
+            replayed create makes no second resource is assumed here, not
+            checked: create-held-key.ts `unnamedReplayCollides` decides it
+            (cloud-control-remnant-retry-8375.test.ts).  TRUE on main;
+            FALSE = main before #9025, the `R-9025-prefix` witness.
      asyncC/asyncP  a delete returns, the resource stays "deleting" Bound
             ticks, holding its name and its reference to P            trait 2
      pend   P is "pending" Bound ticks after create; C refused        trait 3
@@ -201,7 +210,8 @@ CONSTANTS Bound, MaxEnv, CrBudget, UpdBudget, RbDelBudget, DestroyDelBudget,
           DelFirstOldBudget, DelFirstNewBudget, PreFlight, PreFlightReads,
           RefuseRead, RetryConflict, ConflictBudget, RepointReaders,
           RepointRecreated, SettleLost, LateArm, HeldFromSweep,
-          ClassifyPolicyWording, ClassifyFreshWording, ProvenanceRetry
+          ClassifyPolicyWording, ClassifyFreshWording, ProvenanceRetry,
+          IndirectRef, IndirectProvenance
 
 Res == {"P", "C", "F"}
 Dep(d, r) == d = "C" /\ r = "P"
@@ -396,6 +406,7 @@ NextPhaseFromFwd(failed) ==
 \* delete-first replacement) sends it and P was created in this run.
 Provenance(o) ==
   /\ ProvenanceRetry
+  /\ (IndirectRef => IndirectProvenance)
   /\ o.r = "C" /\ o.k \in {"cr", "crLate", "upd", "rp"}
   /\ (phase = "fwd" \/ (phase = "replace" /\ arm = "deploy"))
   /\ \E i \in DOMAIN created : created[i] = "P"

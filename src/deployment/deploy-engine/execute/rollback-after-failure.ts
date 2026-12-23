@@ -49,6 +49,7 @@ import {
 import { deletedOutsideReadDeps } from '../rollback/deleted-outside-read.js';
 import { settleOwnPendingCreates } from '../rollback/own-pending-creates.js';
 import type { DeployRun } from './run.js';
+import { diagnoseBeforeRollback } from './diagnose-failure.js';
 import { movedOutputs } from '../../rollback-executor/revision-readers.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { forgetRevertRefusals } from '../../rollback-executor/invalid-refusals.js';
@@ -156,6 +157,7 @@ export async function rollbackFailedDeploy(
       'no-rollback-failure',
       initialDeploy
     );
+    await diagnoseBeforeRollback(engine, stackName, run.failuresToDiagnose);
     engine.logger.warn('Deployment failed. --no-rollback is set, skipping rollback.');
     engine.logger.warn(
       safeMsg`Partial state has been saved. ${asIsMessage(
@@ -172,6 +174,7 @@ export async function rollbackFailedDeploy(
       'auto-rollback-started',
       initialDeploy
     );
+    await diagnoseBeforeRollback(engine, stackName, run.failuresToDiagnose);
     const rollbackFailedOps = autoRollbackJournaled
       ? await settleOwnPendingCreates(
           engine,
