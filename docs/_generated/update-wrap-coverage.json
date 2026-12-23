@@ -1,10 +1,10 @@
 {
   "summary": {
     "classifiedCount": 112,
-    "wrapped": 103,
+    "wrapped": 104,
     "noAws": 8,
     "gap": 0,
-    "unguardedWrap": 1,
+    "unguardedWrap": 0,
     "allowListed": 0,
     "unresolvedCallee": 0
   },
@@ -228,11 +228,9 @@
     {
       "file": "ec2-provider.ts",
       "className": "EC2Provider",
-      "bucket": "unguarded-wrap",
+      "bucket": "wrapped",
       "unwrappedSendMethods": [],
-      "unguardedWrapMethods": [
-        "updateSecurityGroup"
-      ],
+      "unguardedWrapMethods": [],
       "unresolvedCallees": []
     },
     {

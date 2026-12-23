@@ -376,6 +376,7 @@ export async function updateSecurityGroup(
       }),
     };
   } catch (error) {
+    if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
       maskerOrIdentity(context?.maskSecrets),
