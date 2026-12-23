@@ -253,7 +253,7 @@ export class DiffCalculator {
     currentProperties: Record<string, unknown>,
     desiredProperties: Record<string, unknown>,
     maskForLog?: MaskerFn,
-    physicalId?: string
+    resource?: Pick<ReplacementSiblings, 'physicalId' | 'generatedName'>
   ): Promise<PropertyChange[]> {
     return compareProperties.call(
       this,
@@ -261,7 +261,7 @@ export class DiffCalculator {
       currentProperties,
       desiredProperties,
       maskForLog,
-      physicalId
+      resource
     );
   }
 

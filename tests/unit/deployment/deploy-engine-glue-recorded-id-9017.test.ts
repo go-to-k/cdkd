@@ -1,0 +1,143 @@
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+// go-to-k/cdkd#9017: the engine judges a Glue table's name against the recorded id and the name it
+// generates. Each site that calls the rule must hand it both.
+
+const log = vi.hoisted(() => {
+  const fns: Record<string, unknown> = {};
+  for (const level of ['setLevel', 'debug', 'info', 'warn', 'error']) fns[level] = vi.fn();
+  fns['child'] = () => fns;
+  return fns;
+});
+vi.mock('../../../src/utils/logger.js', () => ({ getLogger: () => log }));
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({ cloudFormation: { send: vi.fn() } }),
+}));
+vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
+  IntrinsicFunctionResolver: vi.fn(() => ({
+    getPhysicalIdFallbackCount: vi.fn().mockReturnValue(0),
+    resetPhysicalIdFallbackCount: vi.fn(),
+    resolve: vi.fn(async (value: unknown) => late(value)),
+    resolveParameters: vi.fn().mockReturnValue({}),
+    evaluateConditions: vi.fn().mockResolvedValue({}),
+  })),
+}));
+
+import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { provisionResource } from '../../../src/deployment/deploy-engine/provision.js';
+import { notUpdatableRemedy } from '../../../src/deployment/deploy-engine/update-in-place/update-failure-remedy.js';
+import { withStackScope } from '../../../src/provisioning/resource-name.js';
+import type { ResourceChange } from '../../../src/types/state.js';
+
+type Bag = Record<string, unknown>;
+const TYPE = 'AWS::Glue::Table';
+let lateName: string | undefined;
+/** `{ Ref: 'Late' }` resolves only during the deploy. */
+function late(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(late);
+  if (value === null || typeof value !== 'object') return value;
+  if ((value as Bag)['Ref'] === 'Late') return lateName;
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([k, v]) => {
+      const out = late(v);
+      return out === undefined ? [] : [[k, out]];
+    })
+  );
+}
+const inStack = <T>(fn: () => T): T =>
+  withStackScope({ stackName: 'S', stackInstanceId: undefined, nameGenerations: undefined }, fn);
+
+const provider = { create: vi.fn(), update: vi.fn(), delete: vi.fn(), getAttribute: vi.fn() };
+
+async function deploy(recorded: Bag, id: string, ceiling: boolean): Promise<void> {
+  const desired = { DatabaseName: 'db', TableInput: { Name: { Ref: 'Late' }, Description: 'new' } };
+  const engine = new DeployEngine(
+    { getState: vi.fn(), saveState: vi.fn().mockResolvedValue('e') } as never,
+    { acquireLockWithRetry: vi.fn(), releaseLock: vi.fn() } as never,
+    { buildGraph: vi.fn(), getExecutionLevels: vi.fn(), getDirectDependencies: () => [] } as never,
+    new DiffCalculator() as never,
+    {
+      hasProvider: () => true,
+      getProvider: () => provider,
+      getProviderFor: () => ({ provider, provisionedBy: 'sdk' as const }),
+      getRegisteredTypes: () => [],
+      validateResourceTypes: vi.fn(),
+      validateResourceProperties: vi.fn(),
+    } as never,
+    { forceStatefulRecreation: true },
+    'us-east-1'
+  );
+  const change: ResourceChange = {
+    logicalId: 'R',
+    changeType: 'UPDATE',
+    resourceType: TYPE,
+    currentProperties: recorded,
+    desiredProperties: desired,
+    propertyChanges: [
+      {
+        path: 'TableInput',
+        oldValue: recorded['TableInput'],
+        newValue: desired.TableInput,
+        requiresReplacement: ceiling,
+        // A ceiling is a replacement the deploy confirms once the value resolves.
+        ...(ceiling && { provisionalReplacement: true }),
+      } as never,
+    ],
+  };
+  const state = {
+    R: { physicalId: id, resourceType: TYPE, properties: recorded, attributes: {}, dependencies: [], provisionedBy: 'sdk' as const },
+  };
+  await inStack(() =>
+    provisionResource(engine, 'R', change, state as never, 'S', {
+      Resources: { R: { Type: TYPE, Properties: desired } },
+    })
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  provider.create.mockResolvedValue({ physicalId: 'db|new', attributes: {} });
+  provider.update.mockImplementation(async (_l: string, id: string) => ({ physicalId: id, wasReplaced: false, attributes: {} }));
+});
+
+const nameless = { DatabaseName: 'db', TableInput: { Description: 'old' } };
+const generated = { DatabaseName: 'db', TableInput: { Name: 's-r', Description: 'old' } };
+
+describe.each([false, true])('a table name that resolves during the deploy (planned ceiling: %s)', (ceiling) => {
+  it.each<[string, Bag, string, string | undefined, boolean]>([
+    ['the name the table already has', nameless, 'db|orders', 'orders', false],
+    ['another name', nameless, 'db|orders', 'sales', true],
+    ['no name, where cdkd generates the current one', generated, 'db|s-r', undefined, false],
+    ['no name, where cdkd generates another one', { ...generated, TableInput: { Name: 'orders' } }, 'db|orders', undefined, true],
+  ])('%s', async (_label, recorded, id, resolved, replaced) => {
+    lateName = resolved;
+    await deploy(recorded, id, ceiling);
+    expect(provider.create).toHaveBeenCalledTimes(replaced ? 1 : 0);
+    expect(provider.update).toHaveBeenCalledTimes(replaced ? 0 : 1);
+  });
+});
+
+describe('the remedy of a refused in-place update', () => {
+  const remedy = (recorded: Bag, id: string, tableInput: Bag): string =>
+    inStack(() =>
+      notUpdatableRemedy({
+        logicalId: 'R',
+        resourceType: TYPE,
+        stackName: 'S',
+        changedProperties: new Set(['TableInput']),
+        record: { physicalId: id, resourceType: TYPE, properties: recorded } as never,
+        desiredProperties: { DatabaseName: 'db', TableInput: tableInput },
+        updateReplacePolicy: undefined,
+        nestedChild: false,
+      })
+    );
+  const inPlace = 'applies in place rather than replacing the resource';
+
+  it('reads the recorded id and the generated name', () => {
+    expect(remedy(nameless, 'db|orders', { Name: 'orders' })).toContain(inPlace);
+    expect(remedy(nameless, 'db|orders', { Name: 'sales' })).not.toContain(inPlace);
+    expect(remedy(generated, 'db|s-r', {})).toContain(inPlace);
+    expect(remedy(generated, 'db|s-r', { Name: 'sales' })).not.toContain(inPlace);
+  });
+});

@@ -4,6 +4,7 @@ import { alternateNamePropertiesFor } from '../../provisioning/resource-name.js'
 import {
   applyDefaultNameForFallback,
   explicitNamePropertyFor,
+  fallbackNamePathFor,
   fallbackNamePropertyFor,
   generateResourceNameWithFallback,
   getCurrentSkipPrefix,
@@ -138,6 +139,26 @@ export function replacementSentNameMoves(input: {
   };
 }
 
+/** Both routes send the generated name of a type named inside a block verbatim. */
+function generatedNestedName(
+  resourceType: string,
+  createdVia: ProvisionedBy | undefined,
+  desired: Record<string, unknown> | undefined,
+  logicalId: string
+): { property: string; name: string } | undefined {
+  const path = fallbackNamePathFor(resourceType);
+  if (path === undefined || path.length === 1) return undefined;
+  const bag = desired ?? {};
+  const named = applyDefaultNameForFallback(logicalId, resourceType, bag, 'omit');
+  // The same bag back: a name is declared, or there is no block to name.
+  if (named === bag) return undefined;
+  const name =
+    createdVia === 'cc-api'
+      ? valueAt(named, path)
+      : ownEntry(DERIVED_GENERATED_NAMES, resourceType)?.derive(logicalId);
+  return name === undefined ? undefined : { property: path.join('.'), name };
+}
+
 function generatedReplacementName(
   resourceType: string,
   createdVia: ProvisionedBy | undefined,
@@ -149,6 +170,8 @@ function generatedReplacementName(
     return value !== undefined && value !== null && value !== '';
   };
   if (alternateNamePropertiesFor(resourceType).some(declared)) return undefined;
+  const nested = generatedNestedName(resourceType, createdVia, desired, logicalId);
+  if (nested !== undefined) return nested;
   const fallbackProperty = fallbackNamePropertyFor(resourceType);
   if (createdVia === 'cc-api' || GENERATED_NAME_VERBATIM.has(resourceType)) {
     if (fallbackProperty === undefined || declared(fallbackProperty)) return undefined;

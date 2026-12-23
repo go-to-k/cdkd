@@ -12,6 +12,9 @@ import {
 } from '../../../src/deployment/deploy-engine/name-collision.js';
 import { CdkdError, ProvisioningError } from '../../../src/utils/error-handler.js';
 import {
+  fallbackNamePathFor,
+  fallbackNameRuleTypes,
+  generatedNameFor,
   stackInstanceNameSuffix,
   withNameGeneration,
   withStackScope,
@@ -122,6 +125,60 @@ describe('replacementGeneratedNameMoves for a Cloud Control directory bucket (#5
     expect(
       atNext({ ...dir, logicalId: 'Bucket', desiredProperties: { LocationName: 'us-east-1a' } })
     ).toBeUndefined();
+  });
+});
+
+describe('replacementGeneratedNameMoves for a name inside a block (#9017)', () => {
+  const nested = fallbackNameRuleTypes().filter((type) => fallbackNamePathFor(type)!.length === 2);
+  const block = (type: string) => fallbackNamePathFor(type)![0]!;
+  const leaf = (type: string) => fallbackNamePathFor(type)![1]!;
+  const ask = (type: string, inner: Record<string, unknown>, createdVia: 'sdk' | 'cc-api', at0 = 0) => {
+    const id = withStackScope(v13, () =>
+      withNameGeneration({ logicalId: 'Thing', generation: at0 }, () => generatedNameFor(type, 'Thing'))
+    );
+    return atNext({
+      logicalId: 'Thing',
+      oldResourceType: type,
+      newResourceType: type,
+      createdVia,
+      desiredProperties: { DatabaseName: 'db', [block(type)]: inner },
+      physicalId: type === 'AWS::Glue::Table' ? `db|${id}` : id,
+    });
+  };
+
+  it('the population is every nested generated name', () => {
+    expect([...nested].sort()).toEqual([
+      'AWS::Budgets::Budget',
+      'AWS::Glue::Connection',
+      'AWS::Glue::Database',
+      'AWS::Glue::Table',
+    ]);
+  });
+
+  it.each(['sdk', 'cc-api'] as const)('an un-named one moves to the next generation via %s', (via) => {
+    for (const type of nested) {
+      // The database's own top-level name spelling is `DatabaseName`.
+      if (type === 'AWS::Glue::Database') continue;
+      for (const inner of [{}, { [leaf(type)]: '' }]) {
+        const change = ask(type, inner, via);
+        const next = withStackScope(v13, () =>
+          withNameGeneration({ logicalId: 'Thing', generation: 1 }, () => generatedNameFor(type, 'Thing'))
+        );
+        expect(change, type).toMatchObject({
+          property: `${block(type)}.${leaf(type)}`,
+          desiredName: next,
+          generated: true,
+        });
+      }
+      expect(ask(type, { [leaf(type)]: 'mine' }, via), type).toBeUndefined();
+      expect(ask(type, {}, via, 1), type).toBeUndefined();
+    }
+    const db = 'AWS::Glue::Database';
+    const move = (desiredProperties: Record<string, unknown>) =>
+      atNext({ logicalId: 'Db', oldResourceType: db, newResourceType: db, createdVia: via, desiredProperties, physicalId: 'old' });
+    expect(move({ DatabaseInput: {} })?.desiredName).toBe(`app-db-${stackInstanceNameSuffix(ID, 'Db', 1)}`);
+    expect(move({ DatabaseInput: {}, DatabaseName: 'top' })).toBeUndefined();
+    expect(move({ DatabaseInput: { Name: 'mine' } })).toBeUndefined();
   });
 });
 

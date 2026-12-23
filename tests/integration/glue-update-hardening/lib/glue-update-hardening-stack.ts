@@ -159,6 +159,19 @@ export class GlueUpdateHardeningStack extends cdk.Stack {
       },
     });
 
+    // Dropping the name replaces the table; '' drops it as an omitted name does (#9017).
+    const droppedName = process.env.CDKD_TEST_DROP_TABLE_NAME;
+    new glue.CfnTable(this, 'NameDropTable', {
+      catalogId: this.account,
+      databaseName: unnamedDb.ref,
+      tableInput: {
+        ...(droppedName !== 'omit' && {
+          name: droppedName === 'empty' ? '' : `${this.stackName}-name-drop`.toLowerCase(),
+        }),
+        tableType: 'EXTERNAL_TABLE',
+      },
+    });
+
     const skewedValue = isUpdate ? 'CA' : 'US';
     const skewedTable = new glue.CfnTable(this, 'SkewedTable', {
       catalogId: this.account,

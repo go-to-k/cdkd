@@ -80,6 +80,15 @@ export function generatedNameFor(
   return name;
 }
 
+/** The name `generatedNameFor` gives in the current stack scope; undefined outside one. */
+export function generatedNameInScope(resourceType: string, logicalId: string): string | undefined {
+  const scope = stackScopeStore.getStore();
+  if (scope === undefined || scope.beforeStateRead === true) return undefined;
+  const rule = FALLBACK_NAME_RULES[resourceType];
+  if (rule === undefined || rule.zoneSuffix === true) return undefined;
+  return generatedNameFor(resourceType, logicalId);
+}
+
 function nameContainer(
   rule: GeneratedNameRule,
   properties: Record<string, unknown>

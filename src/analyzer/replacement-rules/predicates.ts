@@ -200,8 +200,10 @@ export function iamRolePathChanged(oldValue: unknown, newValue: unknown): boolea
 function glueTableIsNamed(name: string, siblings: ReplacementSiblings | undefined): boolean {
   const id = siblings?.physicalId?.toLowerCase() ?? '';
   const database = siblings?.oldProperties['DatabaseName'];
-  if (typeof database === 'string' && id.startsWith(`${database.toLowerCase()}|`)) {
-    return id.slice(database.length + 1) === name;
+  if (typeof database === 'string') {
+    // Lower-casing can change the length (`İ`), so measure the folded prefix.
+    const prefix = `${database.toLowerCase()}|`;
+    if (id.startsWith(prefix)) return id.slice(prefix.length) === name;
   }
   return id.endsWith(`|${name}`);
 }
@@ -220,8 +222,11 @@ export function glueTableNameChanged(
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
     // The whole block stays an intrinsic when any part of it cannot resolve yet.
     if (isIntrinsicShaped(value)) return undefined;
-    const name = (value as Record<string, unknown>)['Name'] ?? topLevel;
-    if (name === undefined || name === null) return null;
+    // CloudFormation generates a name for an empty one too.
+    const name = [(value as Record<string, unknown>)['Name'], topLevel].find(
+      (n) => n !== undefined && n !== null && n !== ''
+    );
+    if (name === undefined) return null;
     return typeof name === 'string' ? name.toLowerCase() : undefined;
   };
   const oldName = nameOf(oldValue, siblings?.oldProperties['Name']);
@@ -232,6 +237,8 @@ export function glueTableNameChanged(
     if (mentionsMask(newName) || mentionsDynamicReference(newName)) return false;
     return !glueTableIsNamed(newName, siblings);
   }
+  // A removed name that cdkd would generate again: the table already has it.
+  if (newName === null && oldName !== null) return siblings?.generatedName?.() !== oldName;
   return oldName !== newName;
 }
 

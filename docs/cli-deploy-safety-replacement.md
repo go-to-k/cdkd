@@ -341,7 +341,8 @@ cdkd's provider refuses the update before any AWS call, because the update
 would leave state naming the old database.
 
 A database or table that declares no name gets one generated from the stack name
-and logical id, in lower case. The database keeps that name on every update,
+and logical id, in lower case. An empty name counts as no name, as in
+CloudFormation. The database keeps that name on every update,
 and keeps its current name when you remove a declared one. CloudFormation
 creates such a database but fails every later update of it, and fails that
 removal.
@@ -353,6 +354,8 @@ removal.
 - **Declaring in `TableInput.Name` the name a table already has**, on a table
   whose recorded template declared none, updates it in place. CloudFormation tries to replace the table
   and fails.
+- **Removing a `TableInput.Name` that equals the name cdkd would generate**
+  updates the table in place, because the new table would get the same name.
 - **Another table holds the new name.** The replacement creates the renamed
   table first, so the create fails and nothing is deleted, with or without
   `--replace`. Pick a free name.

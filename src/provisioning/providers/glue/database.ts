@@ -38,6 +38,7 @@ import {
 } from '../../../types/resource.js';
 import { markNotGone } from '../../not-gone.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { declaredName } from './declared-name.js';
 import {
   redactedDeleteAddressFields,
   redactedDeleteAddressSkip,
@@ -124,16 +125,8 @@ export function createDatabasePreflight(
   }
 
   const databaseName =
-    (databaseInput['Name'] as string | undefined) ??
-    (properties['DatabaseName'] as string | undefined) ??
+    declaredName(databaseInput['Name'], properties['DatabaseName']) ??
     generatedNameFor('AWS::Glue::Database', logicalId);
-  if (!databaseName) {
-    throw new ProvisioningError(
-      `DatabaseInput.Name must not be empty for Glue Database ${logicalId}; omit it to have cdkd generate a name`,
-      resourceType,
-      logicalId
-    );
-  }
 
   const catalogId = properties['CatalogId'] as string | undefined;
 
@@ -464,7 +457,7 @@ export function buildDatabaseInput(
     return namesSendable(retained) ? retained : undefined;
   };
   const result: DatabaseInput = {
-    Name: (databaseInput['Name'] as string | undefined) ?? fallbackName,
+    Name: declaredName(databaseInput['Name']) ?? fallbackName,
   };
 
   if (databaseInput['Description'] !== undefined) {

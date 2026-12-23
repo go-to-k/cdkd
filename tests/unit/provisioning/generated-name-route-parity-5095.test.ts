@@ -597,19 +597,19 @@ describe('every SDK provider names an un-named resource through the rule (#5095)
         file: 'glue/connection.ts',
         read: /const connectionInput = properties\['ConnectionInput'\] as Record<string, unknown> \| undefined;/,
         fallback:
-          /const name =\s+\(connectionInput\['Name'\] as string \| undefined\) \?\?\s+generatedNameFor\('AWS::Glue::Connection', logicalId\);/,
+          /const name =\s+declaredName\(connectionInput\['Name'\]\) \?\?\s+generatedNameFor\('AWS::Glue::Connection', logicalId\);/,
       },
       'AWS::Glue::Database': {
         file: 'glue/database.ts',
         read: /const databaseInput = properties\['DatabaseInput'\] as Record<string, unknown> \| undefined;/,
         fallback:
-          /\(databaseInput\['Name'\] as string \| undefined\) \?\?\s+\(properties\['DatabaseName'\] as string \| undefined\) \?\?\s+generatedNameFor\('AWS::Glue::Database', logicalId\);/,
+          /declaredName\(databaseInput\['Name'\], properties\['DatabaseName'\]\) \?\?\s+generatedNameFor\('AWS::Glue::Database', logicalId\);/,
       },
       'AWS::Glue::Table': {
         file: 'glue/table-write.ts',
         read: /const tableInput = properties\['TableInput'\] as Record<string, unknown> \| undefined;/,
         fallback:
-          /\(tableInput\['Name'\] as string \| undefined\) \?\?\s+\(properties\['Name'\] as string \| undefined\) \?\?\s+generatedNameFor\('AWS::Glue::Table', logicalId\);/,
+          /declaredName\(tableInput\['Name'\], properties\['Name'\]\) \?\?\s+generatedNameFor\('AWS::Glue::Table', logicalId\);/,
       },
     };
     for (const [type, pin] of Object.entries(VIA_VARIABLE)) {

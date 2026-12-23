@@ -1,5 +1,6 @@
 import { type DeployEngine } from '../../deploy-engine.js';
 import { getCreateOnlyPropertyPaths } from '../../../provisioning/create-only-properties.js';
+import { generatedNameInScope } from '../../../provisioning/resource-name.js';
 import { makeCanonicalizePropertiesFn } from '../../../provisioning/canonicalize-properties.js';
 import { resolvedCreateOnlyMove } from '../../../analyzer/diff-calculator/resolved-create-only-move.js';
 import { containsIntrinsic } from '../../../analyzer/diff-calculator/shared.js';
@@ -34,7 +35,12 @@ async function verdictOf(inputs: ResolvedCreateOnlyInputs, key: string) {
     key,
     current: current[key],
     desired: desired[key],
-    siblings: { oldProperties: current, newProperties: desired, physicalId: inputs.physicalId },
+    siblings: {
+      oldProperties: current,
+      newProperties: desired,
+      physicalId: inputs.physicalId,
+      generatedName: () => generatedNameInScope(resourceType, logicalId),
+    },
     createOnlyPaths: rules.isClassified(resourceType, key)
       ? []
       : await getCreateOnlyPropertyPaths(resourceType),

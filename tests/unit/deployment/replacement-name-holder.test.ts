@@ -626,8 +626,13 @@ describe('replacementOldHoldsSentName', () => {
     // reaches it: the lengths are the providers' own maxLength (plus the wrap).
     const expected: Record<string, number> = {
       'AWS::AutoScaling::AutoScalingGroup': 255,
+      'AWS::Budgets::Budget': 100,
       'AWS::CodeCommit::Repository': 100,
       'AWS::DynamoDB::GlobalTable': 255,
+      // An older stack's connection is named by its logical id alone, uncapped.
+      'AWS::Glue::Connection': 1100,
+      'AWS::Glue::Database': 255,
+      'AWS::Glue::Table': 255,
       'AWS::Logs::LogGroup': 506 + '/cdkd/'.length,
       'AWS::RDS::DBProxy': 64,
       'AWS::RDS::DBProxyEndpoint': 64,
@@ -647,7 +652,8 @@ describe('replacementOldHoldsSentName', () => {
           createType: type,
           holderType: type,
           requested: {},
-          recorded: {},
+          // A table's composite id proves no name, so its readback does.
+          recorded: type === 'AWS::Glue::Table' ? { TableInput: { Name: name } } : {},
           physicalId: name,
           logicalId: longId,
         })
@@ -678,7 +684,11 @@ describe('replacementOldHoldsSentName', () => {
         /\breturn\s*$/.test(before) &&
         /generatedCreateName\(/.test(text.slice(Math.max(0, at - 400), at)) &&
         /as string \| undefined\)\s*\|\|\s*\(this\.generatedCreateName\(/.test(text);
-      expect(asFallback || asGenerated, `${type}: ${source} is not the create's name fallback in ${file}`).toBe(
+      // `rawName.length > 0 ? rawName : <generated>` (a budget).
+      const asOtherwise = /\.length > 0\s*\? (\w+)\s*:\s*$/.test(before);
+      // `declaredName(<nested>, <top level>) ??` (the Glue providers).
+      const asDeclared = /\bdeclaredName\([^;]*\) \?\?\s*$/.test(before);
+      expect(asFallback || asGenerated || asOtherwise || asDeclared, `${type}: ${source} is not the create's name fallback in ${file}`).toBe(
         true
       );
       // Never also trusted as verbatim: one table owns a type.

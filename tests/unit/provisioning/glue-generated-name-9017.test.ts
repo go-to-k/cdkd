@@ -14,7 +14,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { GlueProvider } from '../../../src/provisioning/providers/glue-provider.js';
-import { withStackScope } from '../../../src/provisioning/resource-name.js';
+import { applyDefaultNameForFallback, withStackScope } from '../../../src/provisioning/resource-name.js';
 import type { CreateContext, UpdateContext } from '../../../src/types/resource.js';
 
 type Bag = Record<string, unknown>;
@@ -72,12 +72,37 @@ describe('create without a declared name', () => {
     expect((await create(type, props)).physicalId).toBe(id);
   });
 
-  it.each<[string, Bag]>([
-    [DB, { DatabaseInput: { Name: '' } }],
-    [TABLE, { DatabaseName: 'db', TableInput: { Name: '' } }],
-  ])('refuses an empty name before any call: %s', async (type, props) => {
-    await expect(create(type, props)).rejects.toThrow('must not be empty');
-    expect(send).not.toHaveBeenCalled();
+  // CloudFormation generates a name for an empty one (measured 2026-12-24, us-west-2).
+  it.each<[string, Bag, string, string, string]>([
+    [DB, { DatabaseInput: { Name: '' }, DatabaseName: '' }, 'DatabaseInput', 'CreateDatabaseCommand', ''],
+    [TABLE, { DatabaseName: 'db', TableInput: { Name: '' }, Name: '' }, 'TableInput', 'CreateTableCommand', 'db|'],
+  ])('an empty name counts as none, on both routes: %s', async (type, props, block, command, prefix) => {
+    const { physicalId } = await create(type, props);
+    const name = physicalId.slice(prefix.length);
+    expect(physicalId.startsWith(prefix)).toBe(true);
+    expect(name).toMatch(/^mystack-mything-[a-z0-9]+$/);
+    expect(inputs(command)[0]![block]).toMatchObject({ Name: name });
+    const viaCloudControl = inStack(() => applyDefaultNameForFallback('MyThing', type, props));
+    expect(viaCloudControl[block]).toEqual({ Name: name });
+  });
+
+  it('an empty name reads as an omitted one in the diff and in drift', () => {
+    const provider = new GlueProvider() as unknown as Record<
+      'canonicalizeDesiredProperties' | 'canonicalizeDriftProperties',
+      (type: string, bag: Bag) => Bag
+    >;
+    for (const hook of ['canonicalizeDesiredProperties', 'canonicalizeDriftProperties'] as const) {
+      expect(provider[hook](DB, { DatabaseInput: { Name: '', Description: 'd' }, DatabaseName: '' })).toEqual({
+        DatabaseInput: { Description: 'd' },
+      });
+      // A table's DatabaseName is not its own name.
+      expect(provider[hook](TABLE, { DatabaseName: '', TableInput: { Name: '' }, Name: '' })).toEqual({
+        DatabaseName: '',
+        TableInput: {},
+      });
+      const named = { DatabaseName: 'db', TableInput: { Name: 'mine' } };
+      expect(provider[hook](TABLE, named)).toBe(named);
+    }
   });
 });
 
@@ -89,6 +114,7 @@ describe('update addresses the recorded name', () => {
   it.each<[string, Bag, Bag, UpdateContext | undefined]>([
     ['a silent template', { Description: 'b' }, { Description: 'a' }, undefined],
     ['a removed name', { Description: 'b' }, { Name: 'gen-1', Description: 'a' }, undefined],
+    ['an emptied name', { Name: '', Description: 'b' }, { Name: 'gen-1', Description: 'a' }, undefined],
     ['a rollback', { Description: 'b' }, { Description: 'a' }, { replayingState: true }],
     [
       'a drift revert, whose bag carries the read name',
@@ -104,8 +130,8 @@ describe('update addresses the recorded name', () => {
     ]);
   });
 
-  it('table: a silent template', async () => {
-    const bag = (d: string): Bag => ({ DatabaseName: 'db', TableInput: { Description: d } });
+  it.each([{}, { Name: '' }])('table: a template whose name is %o', async (name) => {
+    const bag = (d: string): Bag => ({ DatabaseName: 'db', TableInput: { ...name, Description: d } });
     const result = await update(TABLE, 'db|gen-1', bag('b'), bag('a'));
     expect(result).toMatchObject({ physicalId: 'db|gen-1', wasReplaced: false });
     expect(inputs('UpdateTableCommand')[0]).toMatchObject({

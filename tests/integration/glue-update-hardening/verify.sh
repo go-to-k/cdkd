@@ -26,7 +26,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 cd "$(dirname "$0")"
 # A caller's exported CDKD_TEST_REMOVAL would drop the removed properties from every earlier
 # synth.
-unset CDKD_TEST_REMOVAL
+unset CDKD_TEST_REMOVAL CDKD_TEST_DROP_TABLE_NAME
 
 STACK="GlueUpdateHardeningStack"
 REGION="${AWS_REGION:-us-east-1}"
@@ -1013,6 +1013,69 @@ fi
 assert_all_tag_sets "${UPDATED_TAGS}" 'removal' '{}'
 echo "    OK: removed Workflow / Trigger properties cleared in place, tags and actions kept, removed crawler properties kept and named (issue #1160)"
 
+echo "==> Phase 2h: TableInput.Name removed (issue #9017)"
+NAME_DROP_FROM="${LOWER}-name-drop"
+name_drop_deploy() { # usage: name_drop_deploy <empty|omit> [deploy flags...]
+  local how="$1"
+  shift
+  CDKD_TEST_UPDATE=true CDKD_TEST_RENAME=true CDKD_TEST_TOPLEVEL_NAME=true CDKD_TEST_REMOVAL=true \
+    CDKD_TEST_DROP_TABLE_NAME="${how}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@" 2>&1
+}
+name_drop_id() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet | jq -r '.resources.NameDropTable.physicalId // empty'
+}
+if NAME_DROP_OUT="$(name_drop_deploy empty)"; then
+  echo "FAIL: removing TableInput.Name replaced a stateful table without consent (issue #9017)" >&2
+  printf '%s\n' "${NAME_DROP_OUT}" >&2
+  exit 1
+fi
+if ! printf '%s' "${NAME_DROP_OUT}" | grep -F 'NameDropTable' | grep -F -- '--force-stateful-recreation' >/dev/null; then
+  echo "FAIL: removing TableInput.Name failed, but not on the stateful guard (issue #9017)" >&2
+  printf '%s\n' "${NAME_DROP_OUT}" >&2
+  exit 1
+fi
+NAME_DROP_LIVE=$(aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${NAME_DROP_FROM}" --region "${REGION}" \
+  --query 'Table.Name' --output text) || { echo "FAIL: the refused deploy lost table ${NAME_DROP_FROM} (issue #9017)" >&2; exit 1; }
+NAME_DROP_ID="$(name_drop_id)"
+if [ "${NAME_DROP_LIVE}" != "${NAME_DROP_FROM}" ] || [ "${NAME_DROP_ID}" != "${UNNAMED_DB_NAME}|${NAME_DROP_FROM}" ]; then
+  echo "FAIL: the refused deploy left table '${NAME_DROP_LIVE}' and record '${NAME_DROP_ID}' (issue #9017)" >&2
+  exit 1
+fi
+
+NAME_DROP_OUT="$(name_drop_deploy empty --force-stateful-recreation)" || {
+  printf '%s\n' "${NAME_DROP_OUT}"
+  echo "FAIL: the consented replacement of the table without a name failed (issue #9017)" >&2
+  exit 1
+}
+NAME_DROP_ID="$(name_drop_id)"
+NAME_DROP_TO="${NAME_DROP_ID#"${UNNAMED_DB_NAME}|"}"
+case "${NAME_DROP_TO}" in
+  "${LOWER}-namedroptable"?*) ;;
+  *)
+    echo "FAIL: the replacement is recorded as '${NAME_DROP_ID}', not under a generated name (issue #9017)" >&2
+    exit 1
+    ;;
+esac
+NAME_DROP_CREATED=$(aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${NAME_DROP_TO}" --region "${REGION}" \
+  --query 'Table.CreateTime' --output text) || { echo "FAIL: the generated table ${NAME_DROP_TO} is not live (issue #9017)" >&2; exit 1; }
+assert_gone "table ${NAME_DROP_FROM} survived its replacement (issue #9017)" \
+  aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${NAME_DROP_FROM}" --region "${REGION}"
+
+# An empty name and an omitted one are the same: no replacement, so no consent is needed.
+NAME_DROP_OUT="$(name_drop_deploy omit)" || {
+  printf '%s\n' "${NAME_DROP_OUT}"
+  echo "FAIL: moving from an empty name to an omitted one failed (issue #9017)" >&2
+  exit 1
+}
+NAME_DROP_AFTER=$(aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${NAME_DROP_TO}" --region "${REGION}" \
+  --query 'Table.CreateTime' --output text) || { echo "FAIL: table ${NAME_DROP_TO} is gone after an omitted name (issue #9017)" >&2; exit 1; }
+if [ "${NAME_DROP_AFTER}" != "${NAME_DROP_CREATED}" ] || [ "$(name_drop_id)" != "${NAME_DROP_ID}" ]; then
+  echo "FAIL: an empty name moving to an omitted one replaced ${NAME_DROP_TO} (issue #9017)" >&2
+  exit 1
+fi
+echo "    OK: the removed name was refused, then replaced '${NAME_DROP_FROM}' with '${NAME_DROP_TO}' (issue #9017)"
+
 # Read the crawl RUNNING before destroy; stop restarting at the delete line. Parent and budget
 # checks end an orphaned driver.
 crawl_keepalive_driver() { # $1=destroy log  $2=delete line  $3=event log  $4=stop file  $5=pre-destroy RUNNING time (empty: none)  [$6=budget s]
@@ -1191,6 +1254,7 @@ for chk in \
   "get-table --database-name ${PIPE_DB_NAME} --name ${PIPE_DB_TABLE_NAME}" \
   "get-database --name ${PIPE_DB_NAME}" \
   "get-table --database-name ${UNNAMED_DB_NAME} --name ${UNNAMED_TABLE_NAME}" \
+  "get-table --database-name ${UNNAMED_DB_NAME} --name ${NAME_DROP_TO}" \
   "get-database --name ${UNNAMED_DB_NAME}" \
   "get-table --database-name ${TABLE_DB_NAME} --name ${VIEW_TABLE_NAME}" \
   "get-table --database-name ${TABLE_DB_NAME} --name ${SCHEMA_TABLE_NAME}" \
@@ -1229,4 +1293,4 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after des
 echo "    OK: state file is gone"
 
 echo ""
-echo "==> glue-update-hardening test passed (numeric coercion + MAP tags + DynamoDB scan tuning + Table SkewedInfo + Database TargetDatabase/CreateTableDefaultPermissions + TableInput.Name rename refusal + Database CatalogId move refusal + DatabaseInput template-path refusal + '|'-named Table deploy/Ref/update + Table in a '|'-named Database deploy/Ref/update + Workflow/Job/log group Tags update + Workflow/Trigger property removal + unnamed Workflow (#7366) + Crawler property keep-on-removal + view/schema-registry Table update (#7871) + running-Crawler destroy + clean destroy)"
+echo "==> glue-update-hardening test passed (numeric coercion + MAP tags + DynamoDB scan tuning + Table SkewedInfo + Database TargetDatabase/CreateTableDefaultPermissions + TableInput.Name rename refusal + Database CatalogId move refusal + DatabaseInput template-path refusal + '|'-named Table deploy/Ref/update + Table in a '|'-named Database deploy/Ref/update + Workflow/Job/log group Tags update + Workflow/Trigger property removal + unnamed Workflow (#7366) + removed TableInput.Name replacement (#9017) + Crawler property keep-on-removal + view/schema-registry Table update (#7871) + running-Crawler destroy + clean destroy)"

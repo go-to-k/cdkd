@@ -28,6 +28,7 @@ import {
   redactedDeleteAddressSkip,
 } from '../../redacted-delete-address.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { declaredName, withoutEmptyName } from './declared-name.js';
 import type { GlueConnectionProvider } from '../glue-provider.js';
 import {
   wrapGlueError,
@@ -132,8 +133,7 @@ export function connectionCreatePreflight(
   }
   const tags = desiredGlueTags(properties['Tags'], resourceType, logicalId);
   const name =
-    (connectionInput['Name'] as string | undefined) ??
-    generatedNameFor('AWS::Glue::Connection', logicalId);
+    declaredName(connectionInput['Name']) ?? generatedNameFor('AWS::Glue::Connection', logicalId);
   const catalogId = properties['CatalogId'] as string | undefined;
   return { connectionInput, tags, name, catalogId };
 }
@@ -479,7 +479,7 @@ export async function connectionImport(
 
 function buildConnectionInput(ci: Record<string, unknown>, fallbackName: string): ConnectionInput {
   const result: ConnectionInput = {
-    Name: (ci['Name'] as string | undefined) ?? fallbackName,
+    Name: declaredName(ci['Name']) ?? fallbackName,
     ConnectionType: ci['ConnectionType'] as ConnectionInput['ConnectionType'],
     ConnectionProperties:
       (ci['ConnectionProperties'] as ConnectionInput['ConnectionProperties'] | undefined) ?? {},
@@ -524,8 +524,9 @@ export const connectionMethods = {
   getDriftReadbackKeys: (): readonly string[] => CONNECTION_KEYS,
   getDriftUnknownPaths: connectionDriftUnknownPaths,
   getDriftSendOnlyPaths: (): readonly string[] => CONNECTION_PASSWORD_PATHS,
-  canonicalizeDriftProperties: (_resourceType: string, properties: Record<string, unknown>) =>
-    withoutConnectionCredentials(properties),
+  canonicalizeDesiredProperties: withoutEmptyName,
+  canonicalizeDriftProperties: (resourceType: string, properties: Record<string, unknown>) =>
+    withoutConnectionCredentials(withoutEmptyName(resourceType, properties)),
   getDriftLateReadPaths: (): readonly string[] => CONNECTION_LATE_READ_PATHS,
   refuseCreate: connectionCreatePreflight,
 };

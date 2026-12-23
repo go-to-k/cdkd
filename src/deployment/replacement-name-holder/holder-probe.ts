@@ -253,6 +253,7 @@ export const DERIVED_GENERATED_NAMES: Readonly<
     'AWS::AutoScaling::AutoScalingGroup',
     'asg-provider.ts'
   ),
+  'AWS::Budgets::Budget': derivedEntry('AWS::Budgets::Budget', 'budgets-budget/create.ts'),
   'AWS::CodeCommit::Repository': derivedEntry(
     'AWS::CodeCommit::Repository',
     'codecommit-repository-provider.ts'
@@ -261,6 +262,9 @@ export const DERIVED_GENERATED_NAMES: Readonly<
     'AWS::DynamoDB::GlobalTable',
     'dynamodb-globaltable-provider.ts'
   ),
+  'AWS::Glue::Connection': derivedEntry('AWS::Glue::Connection', 'glue/connection.ts'),
+  'AWS::Glue::Database': derivedEntry('AWS::Glue::Database', 'glue/database.ts'),
+  'AWS::Glue::Table': derivedEntry('AWS::Glue::Table', 'glue/table-write.ts'),
   'AWS::Logs::LogGroup': derivedEntry('AWS::Logs::LogGroup', 'logs-loggroup-provider.ts'),
   'AWS::RDS::DBProxy': derivedEntry('AWS::RDS::DBProxy', 'rds-dbproxy-provider.ts'),
   'AWS::RDS::DBProxyEndpoint': derivedEntry(

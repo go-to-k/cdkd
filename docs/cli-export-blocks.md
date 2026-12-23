@@ -45,6 +45,12 @@ Custom Resources, `AWS::IAM::Policy`, `AWS::SQS::QueuePolicy` and
 second phase. See
 [cdkd export: custom resources and policies](cli-export-two-phase.md).
 
+### A Glue database without a name
+
+An `AWS::Glue::Database` that declares no name exports, and its template still
+declares none. CloudFormation then fails every later update of it, so declare
+its current name in `DatabaseInput.Name` before you export.
+
 ### The list is not what cdkd checks
 
 cdkd does not check against the table above. It asks the CloudFormation

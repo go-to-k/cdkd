@@ -42,6 +42,9 @@ describe('glueTableNameChanged (issue #3750)', () => {
     ['an added name', { Description: 'x' }, { Name: 'b' }, true],
     ['a removed name', { Name: 'a' }, { Description: 'x' }, true],
     ['a removed name, spelled null', { Name: 'a' }, { Name: null }, true],
+    ['a removed name, spelled empty', { Name: 'a' }, { Name: '' }, true],
+    ['an empty name that is now omitted', { Name: '' }, {}, false],
+    ['an omitted name that is now empty', {}, { Name: '' }, false],
     ['no name on either side', { Description: 'x' }, { Description: 'y' }, false],
     ['an added unresolved intrinsic name', { Description: 'x' }, { Name: { Ref: 'P' } }, false],
     ['an unresolved intrinsic name', { Name: 'a' }, { Name: { Ref: 'P' } }, false],
@@ -310,6 +313,22 @@ describe('Glue nested-name rename through the diff (issue #3750)', () => {
     expect(pinned?.changeType).toBe('UPDATE');
     expect(replaces(pinned)).toBe(false);
     expect(replaces(await diffOf('AWS::Glue::Table', nameless, table('sales'), 'db|orders'))).toBe(true);
+  });
+
+  it('measures the folded database prefix, which can be longer than the name', async () => {
+    const own = (extra: Record<string, unknown>) => ({ ...table('x'), DatabaseName: 'İdb', TableInput: extra });
+    const pinned = await diffOf('AWS::Glue::Table', own({}), own({ Name: 'a|b' }), 'İdb|a|b');
+    expect(replaces(pinned)).toBe(false);
+    expect(replaces(await diffOf('AWS::Glue::Table', own({}), own({ Name: 'b' }), 'İdb|a|b'))).toBe(true);
+  });
+
+  it('removing the name cdkd generates again stays in place (go-to-k/cdkd#9017)', async () => {
+    const nameless = { ...table('x'), TableInput: { TableType: 'EXTERNAL_TABLE' } };
+    // Stack `S`, logical id `R`, no stack instance id.
+    const same = await diffOf('AWS::Glue::Table', table('s-r'), nameless, 'db|s-r');
+    expect(same?.changeType).toBe('UPDATE');
+    expect(replaces(same)).toBe(false);
+    expect(replaces(await diffOf('AWS::Glue::Table', table('orders'), nameless, 'db|orders'))).toBe(true);
   });
 
   it('a TableInput that cannot resolve yet plans no replacement', async () => {

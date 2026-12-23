@@ -53,7 +53,10 @@ import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
 import { macWriteOnlyKeys, noEchoMacVerdicts } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
 import { updatePolicyReplacementRefusal } from '../update-policy.js';
-import { getCurrentStackInstanceId } from '../../../provisioning/resource-name.js';
+import {
+  generatedNameInScope,
+  getCurrentStackInstanceId,
+} from '../../../provisioning/resource-name.js';
 
 export async function provisionUpdate(
   engine: DeployEngine,
@@ -296,6 +299,7 @@ export async function provisionUpdate(
                 oldProperties: currentPropsAsWritten,
                 newProperties: desiredForSkipCheckAsWritten,
                 physicalId: currentResource.physicalId,
+                generatedName: () => generatedNameInScope(resourceType, logicalId),
               }
             )
           : undefined;

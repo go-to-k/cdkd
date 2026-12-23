@@ -103,13 +103,7 @@ export async function reconcileImportedProperties(args: {
   if (pending.length > 0) {
     const diff = new DiffCalculator();
     for (;;) {
-      const verdicts = await diff.compareProperties(
-        resourceType,
-        candidate,
-        declared,
-        undefined,
-        resource.physicalId
-      );
+      const verdicts = await diff.compareProperties(resourceType, candidate, declared);
       const replacing = verdicts
         .filter((v) => v.requiresReplacement && pending.includes(v.path))
         .map((v) => v.path);
