@@ -517,14 +517,17 @@ describe('a redeploy beside its leftover (go-to-k/cdkd#8968)', () => {
     expect(r.warned).toContain('names one of that type by an alias or address');
   });
 
-  it('says nothing about an alias for a key its policy retains', async () => {
-    const type = 'AWS::KMS::Key';
+  it.each<[string, RunOptions]>([
+    ['this stack', { records: { Other: { resourceType: 'AWS::KMS::Key', physicalId: 'alias/app', properties: {} } } }],
+    ['another stack', { holding: { kind: 'unreadable', byAlias: true, what: 'an alias' } }],
+  ])('says nothing about an alias %s records for a key its policy retains', async (_who, extra) => {
     const r = await run({
-      ops: [orphan({ resourceType: type, physicalId: KEY, deletionPolicy: 'Retain' })],
+      ops: [orphan({ resourceType: 'AWS::KMS::Key', physicalId: KEY, deletionPolicy: 'Retain' })],
       live: 'absent',
-      records: { Other: { resourceType: type, physicalId: 'alias/app', properties: {} } },
+      ...extra,
     });
     expect(deleted(r)).toBe(0);
+    expect(r.out.unaddressed).toBe(0);
     expect(r.warned).not.toContain('alias');
   });
 

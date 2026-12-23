@@ -104,8 +104,11 @@ export async function replaceDeleteFirstAndRecreate(
     secrets,
     secretNameBagFor(deps.secretsRun(), logicalId),
   ]);
-  if (deps.userInterrupted()) throw new InterruptedError('user');
-  throwIfDeadlineExpired();
+  const stopIfAsked = (): void => {
+    if (deps.userInterrupted()) throw new InterruptedError('user');
+    throwIfDeadlineExpired();
+  };
+  stopIfAsked();
   // Outside the delete's try, so FINAL_SNAPSHOT_* errors are not rewrapped as a failed delete.
   const finalSnapshotIdentifier = await prepareFinalSnapshotForDelete(
     deps,
@@ -119,6 +122,8 @@ export async function replaceDeleteFirstAndRecreate(
     secrets,
     secretNameBagFor(deps.secretsRun(), logicalId),
   ]);
+  // The final snapshot can take minutes.
+  stopIfAsked();
   let deleteResult: void | ResourceDeleteResult;
   try {
     deleteResult = await withPrintingSecrets(secrets, () =>

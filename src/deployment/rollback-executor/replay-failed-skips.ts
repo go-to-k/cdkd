@@ -1,3 +1,4 @@
+import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
@@ -40,13 +41,19 @@ export function skipFailedMismatch(s: FailedSkipScope, op: FailedOperation): voi
     op.changeType === 'CREATE' &&
     Object.values(s.stateResources).some((r) => recordHidesItsId(r, op.resourceType))
   ) {
+    const retained =
+      effectiveDeletionPolicy(op.resourceType, op.deletionPolicy, op.attemptedProperties) ===
+      'Retain';
+    const finish = retained
+      ? 'its DeletionPolicy retains it'
+      : 'if it is not in use, delete it by hand';
     s.ctx.logger.warn(
-      safeMsg`  Rollback: Skipping failed CREATE of ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) — it created ${s.mask(String(displayPhysicalId(op.resourceType, op.physicalId)))} before failing, but a record of this stack names one of that type by an alias or address, so whether it is this one is unknown. It is left in AWS: if it is not in use, delete it by hand`
+      safeMsg`  Rollback: Skipping failed CREATE of ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) — it created ${s.mask(String(displayPhysicalId(op.resourceType, op.physicalId)))} before failing, but a record of this stack names one of that type by an alias or address, so whether it is this one is unknown. It is left in AWS: ${finish}`
     );
     recordRollbackSkip(
       s,
       op,
-      'The failed CREATE created its resource before failing, but a record of this stack names one of that type by an alias or address, so whether it is this one is unknown and it is left in AWS; if it is not in use, delete it by hand.'
+      `The failed CREATE created its resource before failing, but a record of this stack names one of that type by an alias or address, so whether it is this one is unknown and it is left in AWS; ${finish}.`
     );
     return;
   }

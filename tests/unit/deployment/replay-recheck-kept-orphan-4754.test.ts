@@ -135,20 +135,26 @@ describe('replay of a kept fix-forward orphan (go-to-k/cdkd#4754)', () => {
     expect(Object.keys(state)).toEqual(['Orphan']);
   });
 
-  it('says why it keeps a key when a record of the stack names one by an alias', async () => {
+  it.each([
+    ['Delete', 'delete it by hand', 'retains it'],
+    ['Retain', 'retains it', 'delete it by hand'],
+  ])('says why it keeps a %s key when the stack records one by an alias', async (deletionPolicy, says, not) => {
     const p = provider({ verdict: 'absent' });
     const type = 'AWS::KMS::Key';
     const left = orphan({
       resourceType: type,
       physicalId: '1234abcd-12ab-34cd-56ef-1234567890ab',
       createdResourceIdentity: undefined,
-    });
+      deletionPolicy,
+    } as never);
     const ctx = ctxFor(p);
-    const state = { Other: { ...fixForwardRecord(), resourceType: type, physicalId: 'alias/app' } };
+    const state = { Orphan: { ...fixForwardRecord(), resourceType: type, physicalId: 'alias/app' } };
     const result = await replayFailedOperations([left], state, 'S', ctx, {});
     expect(p.delete).not.toHaveBeenCalled();
     expect(result.skipped).toBe(1);
     expect(warned(ctx)).toContain('names one of that type by an alias or address');
+    expect(warned(ctx)).toContain(says);
+    expect(warned(ctx)).not.toContain(not);
     expect(warned(ctx)).not.toContain(MANUAL);
   });
 

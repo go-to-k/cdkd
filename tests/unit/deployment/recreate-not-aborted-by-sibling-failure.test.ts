@@ -28,6 +28,19 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => fns };
 });
 
+const snapshot = vi.hoisted(() => ({ during: (): void => undefined }));
+vi.mock('../../../src/deployment/deploy-engine/replacement/delete-context.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/deployment/deploy-engine/replacement/delete-context.js')>();
+  return {
+    ...actual,
+    prepareFinalSnapshotForDelete: (...args: Parameters<typeof actual.prepareFinalSnapshotForDelete>) => {
+      snapshot.during();
+      return actual.prepareFinalSnapshotForDelete(...args);
+    },
+  };
+});
+
 vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
   IntrinsicFunctionResolver: vi.fn(() => ({
     getPhysicalIdFallbackCount: vi.fn().mockReturnValue(0),
@@ -50,6 +63,7 @@ describe('a delete-first re-create is not aborted by a sibling failure (A5)', ()
   let tableExists: boolean;
 
   beforeEach(() => {
+    snapshot.during = () => undefined;
     tableExists = true;
     provider = {
       create: vi.fn(),
@@ -117,6 +131,14 @@ describe('a delete-first re-create is not aborted by a sibling failure (A5)', ()
 
   it('keeps the old table when the user already pressed Ctrl-C', async () => {
     engine.userInterrupted = true;
+    await expect(recreate()).rejects.toThrow(/interrupted by user/);
+    expect(provider.delete).not.toHaveBeenCalled();
+  });
+
+  it('keeps the old table on a Ctrl-C while its final snapshot is made', async () => {
+    snapshot.during = () => {
+      engine.userInterrupted = true;
+    };
     await expect(recreate()).rejects.toThrow(/interrupted by user/);
     expect(provider.delete).not.toHaveBeenCalled();
   });

@@ -84,7 +84,9 @@ export async function applySuccessRule(
         }
         markProvenDistinctFromRecord(op, record!);
       }
-      const holding = await askForeignHolder(foreignHolder, { ...op, physicalId: op.physicalId });
+      const answer = await askForeignHolder(foreignHolder, { ...op, physicalId: op.physicalId });
+      const holding =
+        retained && answer?.kind === 'unreadable' && answer.byAlias === true ? undefined : answer;
       if (holding === undefined) {
         const created = await createdResourceStillThere(op, identityCtx);
         if (created === 'proven') proven.add(op);
