@@ -336,7 +336,7 @@ describe('a skipped delete of an old copy whose recorded address cannot be used'
     const result = await providers.getProvider(type).delete('X', id, type, properties, { supersededCopy: true, expectedRegion: 'us-east-1' });
     const text = printed.join('\n');
     expect(result).toMatchObject({ outcome: 'skipped' });
-    expect(text).toMatch(/remove that copy by hand|nothing was revoked/);
+    expect(text).toMatch(/remove that copy by hand/);
     expect(text).not.toMatch(/record is kept|state\.json/i);
     namesNoHarmfulCommand(text);
   });
