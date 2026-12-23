@@ -206,7 +206,7 @@ export async function deleteApiKey(
         APPSYNC_APIKEY_ID_FORMAT,
         logicalId,
         displayApiKeyPhysicalId(physicalId),
-        { skipping: true }
+        { skipping: true, context }
       )
     );
     return compositeIdSkipResult();

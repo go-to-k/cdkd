@@ -7,6 +7,8 @@ import type { CodeCommitRepositoryProvider } from '../codecommit-repository-prov
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
+import { markNameTaken } from '../../name-taken.js';
+import { recordNamesAnother } from '../../state-orphan-remedy.js';
 import { markNotGone } from '../../not-gone.js';
 import type { IndeterminateGuard, ResourceDeleteResult } from '../../../types/resource.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
@@ -63,7 +65,8 @@ export async function deleteImpl(
         resourceType,
         physicalId,
         recordedId,
-        maskerOrIdentity(context?.maskSecrets)
+        maskerOrIdentity(context?.maskSecrets),
+        context
       );
     }
     const response = await this.getClient().send(
@@ -121,7 +124,8 @@ export async function confirmDeleteTarget(
   resourceType: string,
   physicalId: string,
   recordedId: string,
-  mask: MaskerFn
+  mask: MaskerFn,
+  context?: DeleteContext
 ): Promise<IndeterminateGuard | undefined> {
   let holder: RepositoryMetadata | undefined;
   try {
@@ -149,18 +153,23 @@ export async function confirmDeleteTarget(
   }
   if (liveId === recordedId) return undefined;
   throw markNonRetryable(
-    new ProvisioningError(
-      safeMsg`CodeCommit Repository ${logicalId}: the repository holding the name cdkd recorded for ` +
-        `this resource is not this resource's (its repository id is not the one cdkd holds; ` +
-        `the recorded repository was deleted or renamed outside cdkd) — cdkd did not delete ` +
-        `it. Leave that repository alone. If cdkd still records this resource under that ` +
-        `name (a destroy, or a deploy removing the resource), drop that record and re-run; a ` +
-        `later deploy that creates this resource again needs a RepositoryName no repository ` +
-        `holds (fill in the resource's construct path):\n` +
-        pasteableCommand('cdkd orphan', [{ hole: 'constructPath' }]).command,
-      resourceType,
-      logicalId,
-      physicalId
+    markNameTaken(
+      new ProvisioningError(
+        safeMsg`CodeCommit Repository ${logicalId}: the repository holding the name cdkd recorded for ` +
+          `this resource is not this resource's (its repository id is not the one cdkd holds; ` +
+          `the recorded repository was deleted or renamed outside cdkd) — cdkd did not delete ` +
+          `it. Leave that repository alone.` +
+          (recordNamesAnother(context)
+            ? ''
+            : ` If cdkd still records this resource under that ` +
+              `name (a destroy, or a deploy removing the resource), drop that record and re-run; a ` +
+              `later deploy that creates this resource again needs a RepositoryName no repository ` +
+              `holds (fill in the resource's construct path):\n` +
+              pasteableCommand('cdkd orphan', [{ hole: 'constructPath' }]).command),
+        resourceType,
+        logicalId,
+        physicalId
+      )
     )
   );
 }

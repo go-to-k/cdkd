@@ -7,6 +7,7 @@
  * (`stackHoldersStillAttached`), which keeps the removal (go-to-k/cdkd#4461)
  * of the stack's own members (go-to-k/cdkd#6808).
  */
+import { isMarkedNameTaken } from '../../../src/provisioning/name-taken.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeleteConflictException, NoSuchEntityException } from '@aws-sdk/client-iam';
 
@@ -288,6 +289,7 @@ describe('IAM group delete on a stack destroy (#6750)', () => {
 
     expect(error).toBeInstanceOf(RecordedIdentityError);
     expect((error as Error).message).toContain('(its GroupId differs)');
+    expect(isMarkedNameTaken(error)).toBe(true);
     expect(count('DeleteGroupCommand')).toBe(2);
     expect(sent).not.toContain('ListGroupsForUserCommand');
   });

@@ -1,3 +1,4 @@
+import { recordNamesAnother, SKIPPED_OTHER_COPY_REMEDY } from '../../state-orphan-remedy.js';
 import type { RDSDBProxyTargetGroupProvider } from '../rds-dbproxy-targetgroup-provider.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import {
@@ -44,7 +45,8 @@ export async function deleteImpl(
       TargetGroupName: props['TargetGroupName'],
       DBClusterIdentifiers: props['DBClusterIdentifiers'],
       DBInstanceIdentifiers: props['DBInstanceIdentifiers'],
-    })
+    }),
+    context
   );
   if (redactedSkip) return redactedSkip;
   // Don't cast: the SDK sends `{}` as `[object Object]`, whose NotFound reads as "already gone".
@@ -86,7 +88,12 @@ export async function deleteImpl(
       return;
     }
     this.logger.warn(
-      safeMsg`The state record for DB proxy target group ${logicalId} holds a TargetGroupName other than 'default', the only value CloudFormation accepts — skipping deletion rather than addressing a group this resource did not make. No deregistration is issued, so its targets stay REGISTERED on the proxy unless this run later deletes the parent DB proxy. The state record is KEPT: repair TargetGroupName in state.json to 'default' and re-run, or deregister the targets by hand. A deploy-side REPLACEMENT or rollback delete instead FAILS the resource (https://github.com/go-to-k/cdkd/issues/1762); there, deregister the targets by hand.`
+      safeMsg`The state record for DB proxy target group ${logicalId} holds a TargetGroupName other than 'default', the only value CloudFormation accepts — skipping deletion rather than addressing a group this resource did not make. No deregistration is issued, so its targets stay REGISTERED on the proxy unless this run later deletes the parent DB proxy. ` +
+        safeMsg`${
+          recordNamesAnother(context)
+            ? SKIPPED_OTHER_COPY_REMEDY
+            : safeMsg`The state record is KEPT: repair TargetGroupName in state.json to 'default' and re-run, or deregister the targets by hand. A deploy-side REPLACEMENT or rollback delete instead FAILS the resource (https://github.com/go-to-k/cdkd/issues/1762); there, deregister the targets by hand.`
+        }`
     );
     return { outcome: 'skipped', reason: NON_DEFAULT_GROUP_SKIP_REASON };
   }
@@ -119,7 +126,12 @@ export async function deleteImpl(
       return;
     }
     this.logger.warn(
-      safeMsg`The state record for DB proxy target group ${logicalId} holds a ${targets.malformed.join(' / ')} that is not a list of RDS DB identifiers — skipping deletion rather than guessing which targets it names. The target group still exists (or could not be checked) and no deregistration is issued, so the targets stay REGISTERED on the proxy unless this run later deletes the parent DB proxy (then only the record is stale). The state record is KEPT: on 'cdkd destroy' / 'cdkd state destroy' (which exits non-zero) and on the plain DELETE of a resource removed from the template during cdkd deploy, repair the recorded list in state.json to the identifiers the target group holds ('aws rds describe-db-proxy-targets' lists them) and re-run, or deregister the targets by hand. A deploy-side REPLACEMENT or rollback delete instead FAILS the resource (https://github.com/go-to-k/cdkd/issues/1762); there, deregister the targets by hand.`
+      safeMsg`The state record for DB proxy target group ${logicalId} holds a ${targets.malformed.join(' / ')} that is not a list of RDS DB identifiers — skipping deletion rather than guessing which targets it names. The target group still exists (or could not be checked) and no deregistration is issued, so the targets stay REGISTERED on the proxy unless this run later deletes the parent DB proxy (then only the record is stale). ` +
+        safeMsg`${
+          recordNamesAnother(context)
+            ? SKIPPED_OTHER_COPY_REMEDY
+            : safeMsg`The state record is KEPT: on 'cdkd destroy' / 'cdkd state destroy' (which exits non-zero) and on the plain DELETE of a resource removed from the template during cdkd deploy, repair the recorded list in state.json to the identifiers the target group holds ('aws rds describe-db-proxy-targets' lists them) and re-run, or deregister the targets by hand. A deploy-side REPLACEMENT or rollback delete instead FAILS the resource (https://github.com/go-to-k/cdkd/issues/1762); there, deregister the targets by hand.`
+        }`
     );
     return { outcome: 'skipped', reason: MALFORMED_TARGETS_SKIP_REASON };
   }

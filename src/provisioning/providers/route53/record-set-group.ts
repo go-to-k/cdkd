@@ -474,7 +474,8 @@ export async function deleteRecordSetGroup(
       'Route 53 record set group',
       redactedDeleteAddressFields(
         Object.fromEntries(RECORD_IDENTITY_FIELDS.map((f) => [f, record[f]]))
-      )
+      ),
+      context
     );
     if (redactedSkip) return redactedSkip;
     throw groupRefusalError(
@@ -511,7 +512,8 @@ export async function deleteRecordSetGroup(
       redactedDeleteAddressFields({
         HostedZoneId: zoneProps.zone['HostedZoneId'],
         HostedZoneName: zoneProps.zone['HostedZoneName'],
-      })
+      }),
+      context
     );
     if (redactedZoneSkip) return redactedZoneSkip;
     try {
@@ -549,7 +551,8 @@ export async function deleteRecordSetGroup(
           'Route 53 record set group',
           redactedDeleteAddressFields(
             Object.fromEntries(RECORD_VALUE_FIELDS.map((f) => [f, record[f]]))
-          )
+          ),
+          context
         );
         if (redactedSkip) return redactedSkip;
       }

@@ -1,3 +1,4 @@
+import { markNameTaken } from '../../name-taken.js';
 import { RecordedIdentityError } from '../../recorded-identity.js';
 import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import { confirmTableForRetry } from '../../dynamodb-retry-identity.js';
@@ -314,16 +315,19 @@ export async function deleteGlobalTableResource(
     const found = current.Table?.TableId;
     if (found === expected || (!identityRead && !isUsableIdentityValue(found))) return;
     keepProtectionOff();
-    throw markNonRetryable(
+    const refusal = markNonRetryable(
       markNotGone(
         new RecordedIdentityError(
-          'Another DynamoDB table took the name while cdkd was removing the replicas or waiting for the indexes. It was not deleted. Check which table holds the name before retrying.',
+          isUsableIdentityValue(found)
+            ? 'Another DynamoDB table took the name while cdkd was removing the replicas or waiting for the indexes. It was not deleted. Check which table holds the name before retrying.'
+            : 'Cannot confirm the DynamoDB TableId after removing the replicas or waiting for the indexes. The table was not deleted. Check which table holds the name before retrying.',
           resourceType,
           logicalId,
           physicalId
         )
       )
     );
+    throw isUsableIdentityValue(found) ? markNameTaken(refusal) : refusal;
   };
   try {
     if (alreadyGone) throw alreadyGone;
@@ -335,7 +339,7 @@ export async function deleteGlobalTableResource(
     preDeleteTable = describe.Table;
     if (beforeFlipId && preDeleteTable?.TableId !== beforeFlipId) {
       flip.flippedOffByThisRun = false;
-      throw markNonRetryable(
+      const refusal = markNonRetryable(
         new ProvisioningError(
           'Cannot confirm the GlobalTable after disabling deletion protection. Check which table holds the name and its protection before retrying.',
           resourceType,
@@ -343,6 +347,7 @@ export async function deleteGlobalTableResource(
           physicalId
         )
       );
+      throw isUsableIdentityValue(preDeleteTable?.TableId) ? markNameTaken(refusal) : refusal;
     }
     // Refuse before the first write if any copy is protected, or replicas get stripped before the
     // delete is refused.

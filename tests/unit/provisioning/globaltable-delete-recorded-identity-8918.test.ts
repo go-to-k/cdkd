@@ -1,3 +1,4 @@
+import { isMarkedNameTaken } from '../../../src/provisioning/name-taken.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
 /** The delete of a GlobalTable compares the recorded TableId before anything it does by name. */
@@ -213,6 +214,7 @@ describe('a GlobalTable delete compares the recorded TableId', () => {
     expect(isMarkedNotGone(error)).toBe(true);
     expect(error.message).toContain('Another DynamoDB table took the name');
     expect(error.message).not.toMatch(/id-recorded|id-of-another/);
+    expect(isMarkedNameTaken(error)).toBe(true);
     expect(deleted).toBe(false);
     expect(sent.filter((call) => /Scal.* us-east-1/.test(call))).toEqual([]);
     expect(flipWarnings()).toHaveLength(context.removeProtection ? 1 : 0);
@@ -300,6 +302,14 @@ describe('a GlobalTable delete compares the recorded TableId', () => {
     const error = await failure(recorded());
     expect(error.message).toContain('Another DynamoDB table took the name');
     expect(sent.filter((call) => /Scal.* us-east-1/.test(call))).toEqual([]);
+    expect(deleted).toBe(false);
+  });
+
+  it('a later answer without an id refuses the delete and names no other table', async () => {
+    ids = [OURS, undefined];
+    const error = await failure(recorded());
+    expect(error.message).toContain('Cannot confirm the DynamoDB TableId');
+    expect(isMarkedNameTaken(error)).toBe(false);
     expect(deleted).toBe(false);
   });
 

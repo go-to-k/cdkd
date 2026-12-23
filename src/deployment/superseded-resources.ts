@@ -30,6 +30,8 @@ import { runDeleteAttempt } from '../provisioning/providers/deletion-protection-
 import { equalIdNamesDifferentResources } from './type-change-guard.js';
 import { sleepWithinDeadline, throwIfDeadlineExpired } from './resource-deadline.js';
 import { markNotGone } from '../provisioning/not-gone.js';
+import { isMarkedNameTaken } from '../provisioning/name-taken.js';
+import { oldCopyGoneCause, takenNameKeptRemedy } from './old-copy-mismatch.js';
 
 /** Malformed (hand-edited) entries are not acted on but must stay in the state array. */
 export function supersededResourcesOf(
@@ -311,6 +313,7 @@ export type SupersededKeptFailure =
  * that.
  */
 export function supersededKeptRemedy(failure: SupersededKeptFailure): string {
+  if (failure !== 'not-sent' && isMarkedNameTaken(failure.error)) return takenNameKeptRemedy();
   const way =
     failure === 'not-sent'
       ? undefined
@@ -501,7 +504,8 @@ export async function deleteSupersededEntry(
     const attempt = input.removeProtection === true ? () => runDeleteAttempt(true, send) : send;
     result = input.once === true ? await attempt() : await retryWhileInUse(attempt, input.stop);
   } catch (error) {
-    return failed(error);
+    const cause = oldCopyGoneCause(error, record.resourceType);
+    return cause === undefined ? failed(error) : { kind: 'notOurs', cause };
   }
   reportDeleteGuards(result, {
     physicalId: record.physicalId,

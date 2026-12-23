@@ -66,7 +66,13 @@ export async function deleteService(
   if (isRedactedRecordedValue(recordedCluster)) {
     cluster = clusterNameFromServiceArn(physicalId);
     if (cluster === undefined) {
-      const skip = redactedDeleteAddressSkip(this.logger, logicalId, 'ECS service', ['Cluster']);
+      const skip = redactedDeleteAddressSkip(
+        this.logger,
+        logicalId,
+        'ECS service',
+        ['Cluster'],
+        context
+      );
       if (skip) return skip;
     }
   } else {

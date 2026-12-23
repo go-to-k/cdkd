@@ -261,6 +261,7 @@ describe('DeployEngine — same-name replacement with a name-idempotent Create A
         expectedRegion: 'us-east-1',
         forceDataDelete: false,
         deletionPolicy: 'Delete',
+        supersededCopy: true,
         recordedAttributes: {},
         maskSecrets: expect.any(Function),
         // go-to-k/cdkd#6772: a refusal naming a sibling the stack retained.

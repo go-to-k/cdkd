@@ -1,4 +1,5 @@
 import type { IAMRoleProvider } from '../iam-role-provider.js';
+import { markNameTaken } from '../../name-taken.js';
 import {
   DeleteRoleCommand,
   GetRoleCommand,
@@ -185,17 +186,19 @@ export async function deleteImpl(
           }
           if (stepZeroRoleId !== undefined && liveId !== stepZeroRoleId) {
             const refusal = markNonRetryable(
-              new RecordedIdentityError(
-                log.mask(
-                  `Failed to delete IAM role ${logicalId}: DeleteRole on ${physicalId} was refused ` +
-                    `(DeleteConflict), and the role now holding that name is not the one this ` +
-                    `delete read before it (its RoleId differs). cdkd sends it no delete and keeps ` +
-                    `the record. Leave that role alone; if the role cdkd created is gone, drop ` +
-                    `the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
-                ),
-                resourceType,
-                logicalId,
-                physicalId
+              markNameTaken(
+                new RecordedIdentityError(
+                  log.mask(
+                    `Failed to delete IAM role ${logicalId}: DeleteRole on ${physicalId} was refused ` +
+                      `(DeleteConflict), and the role now holding that name is not the one this ` +
+                      `delete read before it (its RoleId differs). cdkd sends it no delete and keeps ` +
+                      `the record. Leave that role alone; if the role cdkd created is gone, drop ` +
+                      `the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
+                  ),
+                  resourceType,
+                  logicalId,
+                  physicalId
+                )
               )
             );
             throw progress.stripped ? markDeleteStarted(refusal) : refusal;

@@ -308,7 +308,11 @@ Four of these fields change what a command does:
   nothing holds is dropped without a delete. If the holder cannot be read,
   the entry is kept and no delete is sent. An entry goes for good once a record
   holds its resource again (a rollback or an import took it back) or a rollback
-  finds the resource gone. When a rollback has to create the old resource again
+  finds the resource gone. For the types cdkd compares before a delete by name
+  (see [Resources deleted by name](cli-destroy.md#resources-deleted-by-name)), an
+  entry whose name another resource now holds is dropped, and that resource is
+  left alone. Where cdkd cannot tell whether the old one still exists, such as an
+  RDS cluster, an IAM user or a log group, the entry stays instead. When a rollback has to create the old resource again
   and cannot delete the new one, the new one is listed instead.
 
 `nestedSsmNamesChecked` changes no command's outcome: it only tells a deploy

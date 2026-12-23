@@ -178,6 +178,16 @@ they differ, the resource holding the name is not the one cdkd created. cdkd
 sends no delete, keeps the record, and prints the `cdkd state orphan` command
 that drops it.
 
+For the old copy of a replaced resource there is no such command, because the
+logical id names its replacement. cdkd leaves the other resource alone and stops
+tracking the old copy. Where cdkd cannot tell whether the old copy still exists
+(an RDS, DocumentDB or Neptune cluster or instance, an IAM user or group, a
+DynamoDB table, a schedule, a log group, and types not checked), cdkd keeps
+tracking it. Each deploy then tries again, and `cdkd destroy` deletes the rest of
+the stack and keeps that one entry. When `cdkd state show --json` holds no
+resource and no other `supersededResources` entry, and not before, end it with
+`cdkd state orphan MyStack --stack-region us-east-1`.
+
 Every other name-addressed type is deleted by its name alone: an SNS topic,
 an SQS queue, a Lambda function and an SSM parameter among them. cdkd cannot
 tell the resource it created from one created under the same name after it

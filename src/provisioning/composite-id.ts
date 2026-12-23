@@ -4,7 +4,11 @@ import { ProvisioningError } from '../utils/error-handler.js';
 import { plainOrDescribed } from '../utils/pasteable-command.js';
 import { maskerOrIdentity, type MaskerFn } from './masked-retry-logger.js';
 import type { DeleteContext } from './region-check.js';
-import { stateOrphanRecordRemedy } from './state-orphan-remedy.js';
+import {
+  recordNamesAnother,
+  SKIPPED_OTHER_COPY_REMEDY,
+  stateOrphanRecordRemedy,
+} from './state-orphan-remedy.js';
 
 export const COMPOSITE_ID_SEPARATOR = '|';
 
@@ -146,7 +150,8 @@ export function compositeIdFormatMessage(
   format: CompositeIdFormat,
   logicalId: string,
   physicalId: string,
-  options?: { readonly skipping?: boolean; readonly context?: DeleteContext | undefined }
+  /** A skipped delete must pass its context, which decides what the text may advise. */
+  options?: { readonly skipping: true; readonly context: DeleteContext | undefined }
 ): string {
   const accepted = format.alsoAccepts
     ? `"${formatShape(format.segments)}" or ${format.alsoAccepts}`
@@ -157,6 +162,12 @@ export function compositeIdFormatMessage(
     `expected ${accepted}, got ${quotedOr(physicalId, '"', 'an id that is not a plain identifier')}`;
 
   if (!options?.skipping) return head;
+  if (recordNamesAnother(options.context)) {
+    return (
+      `${head}. Skipping the delete — no AWS call is issued, so the resource is LEFT IN PLACE. ` +
+      SKIPPED_OTHER_COPY_REMEDY
+    );
+  }
 
   return (
     `${head}. Skipping the delete — no AWS call is issued, so the resource is LEFT ` +

@@ -138,6 +138,7 @@ describe('a replacement rollback honours UpdateReplacePolicy: Retain on the NEW 
         expectedRegion: 'us-east-1',
         stackHoldersStillAttached: true,
         deletionPolicy: 'Delete',
+        supersededCopy: true,
         recordedAttributes: {},
         maskSecrets: expect.any(Function),
       });

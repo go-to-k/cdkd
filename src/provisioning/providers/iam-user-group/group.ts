@@ -1,3 +1,4 @@
+import { markNameTaken } from '../../name-taken.js';
 import { diffPrincipalNames } from '../../iam-policy-targets.js';
 import { putRespelledInlinePolicy, type PreparedRespell } from '../iam-policy/respell.js';
 import type { IAMUserGroupProvider } from '../iam-user-group-provider.js';
@@ -351,17 +352,19 @@ export async function deleteGroup(
     const sameGroup = (read: GetGroupCommandOutput): void => {
       if (stepZeroGroupId !== undefined && read.Group?.GroupId !== stepZeroGroupId) {
         const refusal = markNonRetryable(
-          new RecordedIdentityError(
-            log.mask(
-              `Failed to delete IAM group ${logicalId}: DeleteGroup on ${physicalId} was refused ` +
-                `(DeleteConflict), and the group now holding that name is not the one this ` +
-                `delete read before it (its GroupId differs). cdkd sends it no delete and keeps ` +
-                `the record. Leave that group alone; if the group cdkd created is gone, drop ` +
-                `the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
-            ),
-            resourceType,
-            logicalId,
-            physicalId
+          markNameTaken(
+            new RecordedIdentityError(
+              log.mask(
+                `Failed to delete IAM group ${logicalId}: DeleteGroup on ${physicalId} was refused ` +
+                  `(DeleteConflict), and the group now holding that name is not the one this ` +
+                  `delete read before it (its GroupId differs). cdkd sends it no delete and keeps ` +
+                  `the record. Leave that group alone; if the group cdkd created is gone, drop ` +
+                  `the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
+              ),
+              resourceType,
+              logicalId,
+              physicalId
+            )
           )
         );
         throw progress.stripped ? markDeleteStarted(refusal) : refusal;

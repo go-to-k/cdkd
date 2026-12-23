@@ -35,7 +35,7 @@ function messagesFor(value: string): Array<{ site: string; message: string }> {
     { site: 'decode head', message: compositeIdFormatMessage(FORMAT, 'MyTable', value) },
     {
       site: 'decode skipping',
-      message: compositeIdFormatMessage(FORMAT, 'MyTable', value, { skipping: true }),
+      message: compositeIdFormatMessage(FORMAT, 'MyTable', value, { skipping: true, context: undefined }),
     },
   ];
 }

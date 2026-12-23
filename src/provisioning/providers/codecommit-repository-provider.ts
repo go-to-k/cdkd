@@ -293,9 +293,18 @@ export class CodeCommitRepositoryProvider implements ResourceProvider {
     resourceType: string,
     physicalId: string,
     recordedId: string,
-    mask: MaskerFn
+    mask: MaskerFn,
+    context?: DeleteContext
   ): Promise<IndeterminateGuard | undefined> {
-    return confirmDeleteTarget.call(this, logicalId, resourceType, physicalId, recordedId, mask);
+    return confirmDeleteTarget.call(
+      this,
+      logicalId,
+      resourceType,
+      physicalId,
+      recordedId,
+      mask,
+      context
+    );
   }
 
   proceedUnconfirmed(logicalId: string, reason: string): IndeterminateGuard {

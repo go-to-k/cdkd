@@ -349,6 +349,7 @@ gates:
       - "src/provisioning/providers/kms/read-state.ts"
       - "src/provisioning/providers/kms/delete.ts"
       - "src/deployment/superseded-resources.ts"
+      - "src/deployment/old-copy-mismatch.ts"
       - "src/deployment/nested-child-journal.ts"
       - "src/deployment/deploy-engine/rollback/perform.ts"
       - "src/deployment/rollback-executor/replay-moved-id-cleanup.ts"

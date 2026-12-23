@@ -43,7 +43,7 @@ describe('compositeIdFormatMessage (issue #1657)', () => {
   });
 
   it('under `skipping` says the AWS resource survives and names the remedy', () => {
-    const msg = compositeIdFormatMessage(TWO, 'MyTable', 'oops', { skipping: true });
+    const msg = compositeIdFormatMessage(TWO, 'MyTable', 'oops', { skipping: true, context: undefined });
     expect(msg).toContain('expected "<databaseName>|<tableName>"');
     expect(msg).toContain('LEFT IN PLACE');
     expect(msg).toContain('no AWS call is issued');
@@ -62,9 +62,6 @@ describe('compositeIdFormatMessage (issue #1657)', () => {
 
   it('the default (throw) variant carries NO skip clause', () => {
     expect(compositeIdFormatMessage(TWO, 'MyTable', 'oops')).not.toContain('LEFT IN PLACE');
-    expect(compositeIdFormatMessage(TWO, 'MyTable', 'oops', { skipping: false })).not.toContain(
-      'LEFT IN PLACE'
-    );
   });
 
   it('quotes the received value so a blank / whitespace id is visible rather than vanishing', () => {

@@ -220,6 +220,7 @@ export async function update(
         maskSecrets: log.mask,
         maskStackSecretNames: context?.maskStackSecretNames,
         stackHoldersStillAttached: true,
+        supersededCopy: true,
         ...(context?.recordedAttributes && {
           recordedAttributes: context.recordedAttributes,
         }),

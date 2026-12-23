@@ -45,7 +45,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['verifyRenamedRepository', update, 'verifyRenamedRepository', 5],
   ['wrapNotThisRepositoryError', update, 'wrapNotThisRepositoryError', 4],
   ['delete', del, 'deleteImpl', 5],
-  ['confirmDeleteTarget', del, 'confirmDeleteTarget', 5],
+  ['confirmDeleteTarget', del, 'confirmDeleteTarget', 6],
   ['proceedUnconfirmed', del, 'proceedUnconfirmed', 2],
   ['readCurrentState', readState, 'readCurrentState', 3],
   ['readResourceAbsence', readState, 'readResourceAbsence', 3],
