@@ -2239,7 +2239,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::APIPortal::Product',
-    '{"ApiSelectionConfiguration":{"$":["ApiSelectionMode"]},"Tags":{"$":["Key","Value"]}}',
+    '{"ApiSelectionConfiguration":{"$":["ApiSelectionMode"],"RuleFilters":{"$":["Key","Values"]}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::APIPortal::ProductApiPage',
@@ -4755,7 +4755,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ['AWS::Redshift::UsageLimit', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::RedshiftServerless::Namespace',
-    '{"SnapshotCopyConfigurations":{"$":["DestinationRegion"]},"Tags":{"$":["Key","Value"]}}',
+    '{"SnapshotCopyConfigurations":{"$":["DestinationRegion"]},"SystemTableIntegration":{"$":["SystemTables"]},"Tags":{"$":["Key","Value"]}}',
   ],
   ['AWS::RedshiftServerless::Snapshot', '{"Tags":{"$":["Key","Value"]}}'],
   ['AWS::RedshiftServerless::Workgroup', '{"Tags":{"$":["Key","Value"]}}'],
@@ -5321,7 +5321,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::Timestream::InfluxDBCluster',
-    '{"LogDeliveryConfiguration":{"$":["S3Configuration"],"S3Configuration":{"$":["BucketName","Enabled"]}},"MaintenanceSchedule":{"$":["PreferredMaintenanceWindow","Timezone"]},"MemberModeCounts":{"$":["Count","Mode"]},"Tags":{"$":["Key"]}}',
+    '{"DeploymentConfiguration":{"$":["InfluxDBv3Enterprise"],"InfluxDBv3Enterprise":{"$":["NodeGroups"],"NodeGroups":{"$":["Count","InstanceModes","InstanceType"]}}},"LogDeliveryConfiguration":{"$":["S3Configuration"],"S3Configuration":{"$":["BucketName","Enabled"]}},"MaintenanceSchedule":{"$":["PreferredMaintenanceWindow","Timezone"]},"MemberModeCounts":{"$":["Count","Mode"]},"Tags":{"$":["Key"]}}',
   ],
   [
     'AWS::Timestream::InfluxDBInstance',

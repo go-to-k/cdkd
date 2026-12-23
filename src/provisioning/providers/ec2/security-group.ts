@@ -38,6 +38,7 @@ import {
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { updateSgRuleDescription } from './sg-rule-description.js';
 import { refuseRevertRevokingSiblingRules, sgRuleDiffKey } from './sg-revert-guard.js';
+import { declaredMaxRules } from './sg-max-rules.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
@@ -99,6 +100,7 @@ export async function createSecurityGroup(
 
   let leftBehindId: string | undefined;
   let described: SecurityGroup | undefined | null;
+  const maxRules = declaredMaxRules(properties);
   try {
     // No idempotency token: a replay collides on the group name, so the create client surfaces 5xx
     // for withRetry to mark.
@@ -115,6 +117,7 @@ export async function createSecurityGroup(
               generatedNameFor('AWS::EC2::SecurityGroup', logicalId),
             Description: groupDescription,
             VpcId: (properties['VpcId'] as string) ?? undefined,
+            ...(maxRules !== undefined && { MaxRules: maxRules }),
             ...(TagSpecifications && { TagSpecifications }),
           })
         )
@@ -296,6 +299,15 @@ export async function updateSecurityGroup(
       maskerOrIdentity(context?.maskSecrets)
     );
 
+    const lowerMaxRules = await this.startSecurityGroupMaxRulesChange(
+      logicalId,
+      physicalId,
+      resourceType,
+      properties,
+      previousProperties,
+      context
+    );
+
     await this.applySecurityGroupRuleDiff(
       physicalId,
       (previousProperties['SecurityGroupIngress'] as Array<Record<string, unknown>>) ?? [],
@@ -343,6 +355,8 @@ export async function updateSecurityGroup(
       logicalId
     );
 
+    await lowerMaxRules?.();
+
     this.logger.debug(`Successfully updated SecurityGroup ${logicalId}`);
 
     return {
@@ -354,6 +368,7 @@ export async function updateSecurityGroup(
       }),
     };
   } catch (error) {
+    if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
       maskerOrIdentity(context?.maskSecrets),

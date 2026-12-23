@@ -38,6 +38,7 @@ import { gatewayAttachmentMethods } from './ec2/gateway-attachment.js';
 import { natGatewayMethods } from './ec2/nat-gateway.js';
 import { routeMethods } from './ec2/route.js';
 import { securityGroupMethods } from './ec2/security-group.js';
+import { securityGroupMaxRulesMethods } from './ec2/sg-max-rules.js';
 import { securityGroupDefaultEgressMethods } from './ec2/security-group-default-egress.js';
 import { sgIngressCreateMethods } from './ec2/sg-ingress-create.js';
 import { sgIngressUpdateMethods } from './ec2/sg-ingress-update.js';
@@ -93,6 +94,7 @@ type EC2ProviderMixins = typeof orphansMethods &
   typeof natGatewayMethods &
   typeof routeMethods &
   typeof securityGroupMethods &
+  typeof securityGroupMaxRulesMethods &
   typeof securityGroupDefaultEgressMethods &
   typeof sgIngressCreateMethods &
   typeof sgIngressUpdateMethods &
@@ -210,6 +212,7 @@ export class EC2Provider implements ResourceProvider {
         'VpcId',
         'SecurityGroupIngress',
         'SecurityGroupEgress',
+        'MaxRules',
         'Tags',
       ]),
     ],
@@ -660,6 +663,7 @@ for (const methods of [
   natGatewayMethods,
   routeMethods,
   securityGroupMethods,
+  securityGroupMaxRulesMethods,
   securityGroupDefaultEgressMethods,
   sgIngressCreateMethods,
   sgIngressUpdateMethods,

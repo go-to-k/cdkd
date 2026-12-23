@@ -1,8 +1,8 @@
 {
   "summary": {
     "types": 154,
-    "properties": 1627,
-    "update": 1187,
+    "properties": 1628,
+    "update": 1188,
     "replacement": 418,
     "allowListed": 22,
     "gap": 0,
@@ -2893,6 +2893,10 @@
           "property": "GroupName",
           "status": "replacement",
           "via": "create-only"
+        },
+        {
+          "property": "MaxRules",
+          "status": "update"
         },
         {
           "property": "SecurityGroupEgress",

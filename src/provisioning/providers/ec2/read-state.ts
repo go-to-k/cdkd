@@ -228,6 +228,7 @@ export async function readSecurityGroupCurrentState(
   if (sg.GroupName !== undefined) result['GroupName'] = sg.GroupName;
   if (sg.Description !== undefined) result['GroupDescription'] = sg.Description;
   if (sg.VpcId !== undefined) result['VpcId'] = sg.VpcId;
+  if (sg.MaxRules !== undefined) result['MaxRules'] = sg.MaxRules;
 
   const tags = ownWriteTagCapture(
     normalizeAwsTagsToCfn(sg.Tags),

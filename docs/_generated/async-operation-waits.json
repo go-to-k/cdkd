@@ -1,9 +1,9 @@
 {
   "issue": 7132,
-  "total": 182,
+  "total": 184,
   "counts": {
     "no-wait-by-design": 55,
-    "waits": 127
+    "waits": 129
   },
   "rows": [
     {
@@ -1815,6 +1815,33 @@
       }
     },
     {
+      "key": "ec2:ModifySecurityGroupAttribute",
+      "client": "ec2",
+      "operation": "ModifySecurityGroupAttribute",
+      "evidence": [
+        {
+          "signal": "transitional-enum",
+          "detail": "MaxRulesUpdate.Status: MaxRulesUpdateStatusCode (modify-in-progress)"
+        }
+      ],
+      "files": [
+        "src/provisioning/providers/ec2/sg-max-rules.ts"
+      ],
+      "units": [
+        "src/provisioning/providers/ec2-provider.ts"
+      ],
+      "classification": {
+        "verdict": "waits",
+        "helpers": [
+          "waitForSecurityGroupMaxRules"
+        ],
+        "failureStatuses": [
+          "modify-failed"
+        ],
+        "note": "MaxRules read modify-complete ~11 s after the call; a rule that needs the new limit follows it; CloudFormation waits too (#9015)"
+      }
+    },
+    {
       "key": "ec2:ModifyTransitGatewayMeteringPolicy",
       "client": "ec2",
       "operation": "ModifyTransitGatewayMeteringPolicy",
@@ -1891,6 +1918,33 @@
           "the new association reads disassociated"
         ],
         "note": "the new association reads associating ~0.8 s; --no-wait skips it (docs/cli-deploy.md); CloudFormation's update step read it associated (#7132)"
+      }
+    },
+    {
+      "key": "ec2:ResetSecurityGroupAttribute",
+      "client": "ec2",
+      "operation": "ResetSecurityGroupAttribute",
+      "evidence": [
+        {
+          "signal": "transitional-enum",
+          "detail": "MaxRulesUpdate.Status: MaxRulesUpdateStatusCode (modify-in-progress)"
+        }
+      ],
+      "files": [
+        "src/provisioning/providers/ec2/sg-max-rules.ts"
+      ],
+      "units": [
+        "src/provisioning/providers/ec2-provider.ts"
+      ],
+      "classification": {
+        "verdict": "waits",
+        "helpers": [
+          "waitForSecurityGroupMaxRules"
+        ],
+        "failureStatuses": [
+          "modify-failed"
+        ],
+        "note": "the same MaxRulesUpdate status; CloudFormation waits too (#9015)"
       }
     },
     {

@@ -624,10 +624,20 @@ export const ASYNC_OPERATION_CLASSIFICATION: Readonly<Record<string, AsyncOperat
     ['failed', 'failing'],
     'every mode (docs/cli-deploy.md edge cases)'
   ),
+  'ec2:ModifySecurityGroupAttribute': waits(
+    ['waitForSecurityGroupMaxRules'],
+    ['modify-failed'],
+    'MaxRules read modify-complete ~11 s after the call; a rule that needs the new limit follows it; CloudFormation waits too (#9015)'
+  ),
   'ec2:MonitorInstances': waits(
     ['waitForInstanceMonitoringSettled'],
     [],
     "DescribeInstances read disabled right after the call (4 of 4), enabled ~0.8 s later; --no-wait skips it (docs/cli-deploy.md); CloudFormation's update step read enabled (#7132)"
+  ),
+  'ec2:ResetSecurityGroupAttribute': waits(
+    ['waitForSecurityGroupMaxRules'],
+    ['modify-failed'],
+    'the same MaxRulesUpdate status; CloudFormation waits too (#9015)'
   ),
   'ec2:RevokeSecurityGroupEgress': byDesign(
     "the flagged member is an unknown permission's peering PeeringStatus, not the rule's; the revoke is done once AWS answers"

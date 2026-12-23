@@ -694,7 +694,7 @@ AWS::SupportApp::SlackChannelConfiguration ChannelName NotifyOnAddCorrespondence
 AWS::SupportAuthZ::SupportPermit Tags
 AWS::SystemsManagerSAP::Application Tags
 AWS::Timestream::Database KmsKeyId Tags
-AWS::Timestream::InfluxDBCluster DbInstanceType DbParameterGroupIdentifier FailoverMode LogDeliveryConfiguration MaintenanceSchedule Port
+AWS::Timestream::InfluxDBCluster DbInstanceType DbParameterGroupIdentifier DeploymentConfiguration FailoverMode LogDeliveryConfiguration MaintenanceSchedule Port
 AWS::Timestream::InfluxDBInstance AllocatedStorage DbInstanceType DbParameterGroupIdentifier DbStorageType DeploymentType LogDeliveryConfiguration MaintenanceSchedule Port
 AWS::Timestream::ScheduledQuery Tags
 AWS::Timestream::Table MagneticStoreWriteProperties RetentionProperties Schema Tags

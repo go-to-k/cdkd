@@ -1425,6 +1425,7 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
       handled: new Set<string>([
         'GroupDescription',
         'GroupName',
+        'MaxRules',
         'SecurityGroupEgress',
         'SecurityGroupIngress',
         'Tags',

@@ -1226,6 +1226,7 @@ export const CASES_16_EC2: TypeCase[] = [
         bag: {
           GroupDescription: 'desc',
           GroupName: 'name',
+          MaxRules: 80,
           VpcId: 'vpc-1',
           SecurityGroupIngress: [
             { IpProtocol: 'tcp', FromPort: 80, ToPort: 80, CidrIp: '10.0.0.0/8', Description: 'a' },
@@ -1249,6 +1250,29 @@ export const CASES_16_EC2: TypeCase[] = [
           ],
           Tags: TAGS,
         },
+        // The group holds the limit the last write set; before one, the recorded limit.
+        arm: (_physicalId, bag) =>
+          setOutputOverrides({
+            DescribeSecurityGroupsCommand: () => {
+              const last = wire
+                .map((line) => {
+                  const [, , , , , body] = JSON.parse(line) as unknown[];
+                  return new URLSearchParams(typeof body === 'string' ? body : '');
+                })
+                .filter((p) => /^(Modify|Reset)SecurityGroupAttribute$/.test(p.get('Action') ?? ''))
+                .at(-1);
+              const value = last === undefined ? bag['MaxRules'] : last.get('MaxRules');
+              return {
+                SecurityGroups: [
+                  {
+                    GroupId: 'sg-1',
+                    VpcId: 'vpc-1',
+                    ...(value != null && { MaxRules: Number(value) }),
+                  },
+                ],
+              };
+            },
+          }),
         expectedRemovalThrows: {
           ...TAG_THROWS(ALL, 2),
           'create:GroupDescription': required('GroupDescription', /GroupDescription is required/, '5805-5811'),

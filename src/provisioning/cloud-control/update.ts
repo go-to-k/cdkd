@@ -90,7 +90,8 @@ import { runUpdateSteps } from './update-steps.js';
 import { serviceStepOf } from './service-steps.js';
 import { applyRefusedUpdate, explainRefusedUpdate } from './service-tag-types.js';
 import { applyOmicsWorkflowUpdate, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
-import { moveReceiptRuleToHead, removesReceiptRuleAfter } from './ses-receipt-rule-position.js';
+import { applyRemovalAfterUpdate } from './after-update-steps.js';
+import { settleSystemTableKey } from './redshift-system-tables.js';
 import { confirmNatClear } from './nat-clear.js';
 import { classicElbPoliciesHeld, confirmedUpdate } from './late-apply-settle.js';
 import { CLASSIC_ELB_RESOURCE_TYPE } from './elb-classic-policy-detach.js';
@@ -200,9 +201,7 @@ export async function update(
           context,
           idLog
         );
-        if (!removesReceiptRuleAfter(resourceType, previous, properties, context)) return result;
-        // Outside updateInIdLogScope, which returns early when only `After` changed.
-        return moveReceiptRuleToHead({
+        return applyRemovalAfterUpdate(resourceType, previous, properties, {
           logicalId,
           physicalId: id,
           context,
@@ -264,6 +263,14 @@ export async function applyUpdateInIdLogScope(
     );
 
     const moveTarget = identifierMover(target, cleanPreviousProperties, cleanProperties, idLog);
+    await settleSystemTableKey(
+      target,
+      cleanProperties,
+      cleanPreviousProperties,
+      context,
+      () => this.cloudControlClient.config.region(),
+      (message) => idLog.warn(message)
+    );
     const live = updateLiveModelOf(this, target, idLog);
     if (resourceType === 'AWS::Cognito::UserPool') {
       await restoreCognitoVerification(
