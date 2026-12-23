@@ -91,6 +91,7 @@ const WAITS: Record<string, WaitClass> = {
       `${P}dynamodb-globaltable/replica-protection.ts#waitForReplicaProtectionSettled`,
       `${P}dynamodb-globaltable/waits.ts#waitForTableActiveAfterUpdate`,
       `${P}dynamodb-table/waits.ts#waitForTableActiveAfterUpdate`,
+      `${P}ec2-vpc-endpoint-provider.ts#waitWhilePendingPrivateDns`,
       `${P}ec2/igw-eip.ts#deleteEip`,
       `${P}ec2/security-group.ts#deleteSecurityGroup`,
       `${P}ec2/subnet-attributes.ts#deleteSubnet`,

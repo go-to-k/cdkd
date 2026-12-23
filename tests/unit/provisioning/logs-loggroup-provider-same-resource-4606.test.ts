@@ -304,7 +304,7 @@ describe('LogsLogGroupProvider.resourceIdentity (go-to-k/cdkd#4655 / #4606)', ()
   });
 
   it('is required for a log group orphan: the settle compares it before a delete', () => {
-    expect(orphanDeleteNeedsIdentity(TYPE)).toBe(true);
+    expect(orphanDeleteNeedsIdentity(TYPE, 'some-name')).toBe(true);
   });
 });
 

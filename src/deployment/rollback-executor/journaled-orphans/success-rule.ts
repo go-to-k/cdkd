@@ -1,9 +1,15 @@
 import type { ResourceState } from '../../../types/state.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
 import type { Logger } from '../../../types/config.js';
-import { askForeignHolder, createdResourceStillThere } from '../orphan-identity.js';
-import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
+import {
+  askForeignHolder,
+  createdResourceStillThere,
+  mintedRecordDiffers,
+  recordHidesItsId,
+  recordHoldsId,
+} from '../orphan-identity.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
+import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
   type FailedOperation,
@@ -42,15 +48,23 @@ export async function applySuccessRule(
         continue;
       }
       const opId = op.physicalId;
-      if (
-        Object.values(stateResources).some(
-          (r) =>
-            r?.resourceType === op.resourceType &&
-            typeof r.physicalId === 'string' &&
-            samePhysicalId(op.resourceType, r.physicalId, opId)
-        )
-      ) {
+      if (Object.values(stateResources).some((r) => recordHoldsId(r, op.resourceType, opId))) {
         tracked.add(op);
+        continue;
+      }
+      const retained =
+        effectiveDeletionPolicy(op.resourceType, op.deletionPolicy, op.attemptedProperties) ===
+        'Retain';
+      if (
+        !retained &&
+        Object.values(stateResources).some((r) => recordHidesItsId(r, op.resourceType))
+      ) {
+        logger.warn(
+          safeMsg`${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}), which a failed deploy ` +
+            safeMsg`of stack ${stack} created, is not deleted: a record of this stack names one of that type by an ` +
+            'alias or address, so whether it is this one is unknown.'
+        );
+        op.physicalIdRecoveredFromError = false;
         continue;
       }
       const hasRecord = Object.prototype.hasOwnProperty.call(stateResources, op.logicalId);
@@ -70,7 +84,9 @@ export async function applySuccessRule(
         }
         markProvenDistinctFromRecord(op, record!);
       }
-      const holding = await askForeignHolder(foreignHolder, { ...op, physicalId: op.physicalId });
+      const answer = await askForeignHolder(foreignHolder, { ...op, physicalId: op.physicalId });
+      const holding =
+        retained && answer?.kind === 'unreadable' && answer.byAlias === true ? undefined : answer;
       if (holding === undefined) {
         const created = await createdResourceStillThere(op, identityCtx);
         if (created === 'proven') proven.add(op);
@@ -112,7 +128,9 @@ export async function applySuccessRule(
         safeMsg`${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}), which a failed deploy ` +
           safeMsg`of stack ${stack} created, is not deleted: ${holding.what}, so whether another stack holds it is unknown.`
       );
-      unreadable.add(op);
+      // Its record reads the same next time, so waiting for a readable one never ends.
+      if (holding.byAlias === true) op.physicalIdRecoveredFromError = false;
+      else unreadable.add(op);
     }
   }
   return { unreadable, tracked, proven };
@@ -139,7 +157,9 @@ async function recordIdentity(
       resourceType: op.resourceType,
       provisionedBy: op.provisionedBy,
     });
-    if (typeof provider.isSameResource !== 'function') return 'unknown';
+    if (typeof provider.isSameResource !== 'function') {
+      return mintedRecordDiffers(op, record) ? 'different' : 'unknown';
+    }
     const same = provider.isSameResource.bind(provider);
     const journaledId = op.physicalId;
     return await withGuardReadRetry(

@@ -4,42 +4,32 @@
  */
 import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../types/resource.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
+import type { ResourceState } from '../../types/state.js';
+import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
 import type { ForeignHolding } from './journaled-orphans.js';
 import type { FailedOperation, RollbackExecutorContext } from './types.js';
+import {
+  idHidesMintedId,
+  mintedIdPart,
+  sdkMintedIdsDiffer,
+  sdkPhysicalIdIsMinted,
+} from '../physical-id-classes.js';
 import { backoffSleep, guardReadRetryDelays, withGuardReadRetry } from '../guard-read-retry.js';
 
 /**
- * Only never-reused AWS-generated ids; never add a name, name-built ARN or composite of reusable
- * keys.
+ * Minted id, but the create can answer with one that already existed, so the id does not prove this
+ * stack made it.
  */
-export const UNIQUE_PHYSICAL_ID_TYPES: ReadonlySet<string> = new Set([
-  'AWS::EC2::VPC',
-  'AWS::EC2::Subnet',
-  'AWS::EC2::EIP',
-  'AWS::EC2::NatGateway',
-  'AWS::EC2::SecurityGroup',
-  'AWS::EC2::Instance',
-  'AWS::EFS::FileSystem',
-  'AWS::EFS::MountTarget',
-  'AWS::FSx::FileSystem',
-  'AWS::KMS::Key',
-  'AWS::CertificateManager::Certificate',
-  'AWS::ElasticLoadBalancingV2::LoadBalancer',
-  'AWS::ElasticLoadBalancingV2::TargetGroup',
-  'AWS::ElasticLoadBalancingV2::Listener',
-  'AWS::EMR::Cluster',
-  'AWS::EMR::InstanceGroupConfig',
-  'AWS::EMR::InstanceFleetConfig',
-  'AWS::Cognito::UserPool',
-  'AWS::Route53::HostedZone',
-  'AWS::ServiceDiscovery::PrivateDnsNamespace',
-  'AWS::ServiceDiscovery::PublicDnsNamespace',
-  'AWS::ServiceDiscovery::HttpNamespace',
-  'AWS::ServiceDiscovery::Service',
-  'AWS::AppSync::GraphQLApi',
-  'AWS::IAM::AccessKey',
-  'AWS::Kinesis::StreamConsumer',
-]);
+export const CREATE_MAY_RETURN_EXISTING: Readonly<Record<string, string>> = {
+  'AWS::SNS::Subscription': 'Subscribe returns the subscription the endpoint already has',
+  'AWS::EC2::SubnetRouteTableAssociation':
+    'AssociateRouteTable returns the association the pair already has',
+};
+
+/** A template can declare the create's idempotency token, and AWS then answers with its first holder. */
+export const DECLARED_CREATE_TOKEN: Readonly<Record<string, string>> = {
+  'AWS::BedrockAgentCore::Runtime': 'ClientToken',
+};
 
 /**
  * Only types whose delete itself compares live content with what was created and clears just a
@@ -53,19 +43,51 @@ export const CONTENT_COMPARED_DELETE_TYPES: ReadonlySet<string> = new Set([
 /** Synthetic physical ids: the delete acts on the child stack's own state record. */
 export const CDKD_NAMESPACE_ID_TYPES: ReadonlySet<string> = new Set(['AWS::CloudFormation::Stack']);
 
-export function orphanDeleteNeedsIdentity(resourceType: string): boolean {
+type CreatedIdOp = Pick<
+  FailedOperation,
+  | 'resourceType'
+  | 'physicalId'
+  | 'provisionedBy'
+  | 'createdIdentifierUnique'
+  | 'attemptedProperties'
+>;
+
+function mintedIdIsProof(resourceType: string, physicalId: string | undefined): boolean {
   return (
-    !UNIQUE_PHYSICAL_ID_TYPES.has(resourceType) &&
+    physicalId !== undefined &&
+    sdkPhysicalIdIsMinted(resourceType, physicalId) &&
+    !Object.hasOwn(CREATE_MAY_RETURN_EXISTING, resourceType)
+  );
+}
+
+export function createMayReturnTokenHolder(op: CreatedIdOp): boolean {
+  if (!Object.hasOwn(DECLARED_CREATE_TOKEN, op.resourceType)) return false;
+  const sent = op.attemptedProperties;
+  return sent === undefined || Object.hasOwn(sent, DECLARED_CREATE_TOKEN[op.resourceType]!);
+}
+
+/** Whether the id alone names the resource the failed create made, and no later one. */
+export function createdIdIsProof(op: CreatedIdOp): boolean {
+  if (createMayReturnTokenHolder(op)) return false;
+  return op.provisionedBy === 'cc-api'
+    ? op.createdIdentifierUnique === true
+    : mintedIdIsProof(op.resourceType, op.physicalId);
+}
+
+export function orphanDeleteNeedsIdentity(
+  resourceType: string,
+  physicalId: string | undefined
+): boolean {
+  return (
+    !mintedIdIsProof(resourceType, physicalId) &&
     !CONTENT_COMPARED_DELETE_TYPES.has(resourceType) &&
     !CDKD_NAMESPACE_ID_TYPES.has(resourceType)
   );
 }
 
-export function orphanNeedsIdentity(
-  op: Pick<FailedOperation, 'resourceType' | 'provisionedBy' | 'createdIdentifierUnique'>
-): boolean {
-  if (op.provisionedBy === 'cc-api') return op.createdIdentifierUnique !== true;
-  return orphanDeleteNeedsIdentity(op.resourceType);
+export function orphanNeedsIdentity(op: CreatedIdOp): boolean {
+  if (op.provisionedBy === 'cc-api' || createMayReturnTokenHolder(op)) return !createdIdIsProof(op);
+  return orphanDeleteNeedsIdentity(op.resourceType, op.physicalId);
 }
 
 /** SDK clients set no request timeout, and a hung read would hold back the journal write. */
@@ -213,4 +235,50 @@ export async function askForeignHolder(
   } catch {
     return { kind: 'unreadable', what: "the other stacks' state records (the scan failed)" };
   }
+}
+
+/** cdkd cannot delete these on their own, so calling one a second resource only drops its entry. */
+const NO_OWN_DELETE_TYPES: ReadonlySet<string> = new Set([
+  'AWS::EMR::InstanceGroupConfig',
+  'AWS::EMR::InstanceFleetConfig',
+]);
+
+/** For a type whose provider cannot compare: whether the record is proven another resource. */
+export function mintedRecordDiffers(op: CreatedIdOp, record: ResourceState): boolean {
+  return (
+    op.provisionedBy !== 'cc-api' &&
+    record.provisionedBy !== 'cc-api' &&
+    op.physicalId !== undefined &&
+    !NO_OWN_DELETE_TYPES.has(op.resourceType) &&
+    sdkMintedIdsDiffer(op.resourceType, op.physicalId, record.physicalId)
+  );
+}
+
+/** `samePhysicalId`, where an ARN and its bare AWS-assigned id are also one resource. */
+export function sameResourceId(resourceType: string, a: string, b: string): boolean {
+  return samePhysicalId(resourceType, mintedIdPart(resourceType, a), mintedIdPart(resourceType, b));
+}
+
+export function recordHoldsId(
+  record: ResourceState | undefined,
+  resourceType: string,
+  physicalId: string
+): boolean {
+  return (
+    record?.resourceType === resourceType &&
+    typeof record.physicalId === 'string' &&
+    sameResourceId(resourceType, record.physicalId, physicalId)
+  );
+}
+
+/** A record naming its resource by a KMS alias or the like: which resource it holds is unknown. */
+export function recordHidesItsId(
+  record: Partial<ResourceState> | undefined,
+  resourceType: string
+): boolean {
+  return (
+    record?.resourceType === resourceType &&
+    typeof record.physicalId === 'string' &&
+    idHidesMintedId(resourceType, record.physicalId)
+  );
 }

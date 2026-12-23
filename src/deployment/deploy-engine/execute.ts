@@ -1,3 +1,4 @@
+import { LeftoverRun } from './create-over-leftover.js';
 import { exportsToCompareAfterUpdates } from './late-export-check.js';
 import { redactOutputs, rememberRecoverableMaskedOutputs } from './masking.js';
 import { phaseScopeForStack, timePhase } from '../../utils/phase-timings.js';
@@ -250,6 +251,7 @@ async function executeDeploymentBody(
     (logicalId, key, detached) =>
       dropPendingObservedEntries(engine.observedCapture, logicalId, key, detached)
   );
+  engine.leftoverRun = new LeftoverRun(currentState);
   engine.replacementRun.deferredReplacedDeletes = new Map();
   engine.replacementRun.supersededHost = currentState;
   dropHeldSuperseded(currentState, currentState.resources);

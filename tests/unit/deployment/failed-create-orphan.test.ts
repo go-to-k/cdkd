@@ -438,6 +438,47 @@ describe('demoteSupersededOrphans (go-to-k/cdkd#1710)', () => {
   const proven = (): FailedOperation =>
     failedCreate({ physicalId: 's-1', physicalIdRecoveredFromError: true });
 
+  it('demotes a key while a kept record names one by an alias', () => {
+    const type = 'AWS::KMS::Key';
+    const op = failedCreate({
+      resourceType: type,
+      physicalId: '1234abcd-12ab-34cd-56ef-1234567890ab',
+      physicalIdRecoveredFromError: true,
+    });
+    const kept = { logicalId: 'Other', state: { resourceType: type, physicalId: 'alias/app' } };
+    demoteSupersededOrphans([{ failedOperations: [op] }], [kept]);
+    expect(op.physicalIdRecoveredFromError).toBe(false);
+  });
+
+  it.each([
+    ['now', { physicalId: 'alias/app' }],
+    ['before', { physicalId: '9999abcd-12ab-34cd-56ef-1234567890ab', previousState: { physicalId: 'alias/app' } }],
+  ])('demotes a key when a later operation named one by an alias %s', (_when, ids) => {
+    const type = 'AWS::KMS::Key';
+    const op = failedCreate({
+      resourceType: type,
+      physicalId: '1234abcd-12ab-34cd-56ef-1234567890ab',
+      physicalIdRecoveredFromError: true,
+    });
+    const later = { logicalId: 'Other', changeType: 'DELETE', resourceType: type, ...ids };
+    demoteSupersededOrphans([{ failedOperations: [op] }, { operations: [later as never] }]);
+    expect(op.physicalIdRecoveredFromError).toBe(false);
+  });
+
+  it('demotes an orphan a later deploy completed under its ARN', () => {
+    const type = 'AWS::KMS::Key';
+    const id = '1234abcd-12ab-34cd-56ef-1234567890ab';
+    const op = failedCreate({ resourceType: type, physicalId: id, physicalIdRecoveredFromError: true });
+    const completed = {
+      logicalId: 'Other',
+      changeType: 'UPDATE',
+      resourceType: type,
+      physicalId: `arn:aws:kms:us-east-1:123456789012:key/${id}`,
+    };
+    demoteSupersededOrphans([{ failedOperations: [op] }, { operations: [completed as never] }]);
+    expect(op.physicalIdRecoveredFromError).toBe(false);
+  });
+
   it('keeps an orphan in the newest segment', () => {
     const op = proven();
     expect(

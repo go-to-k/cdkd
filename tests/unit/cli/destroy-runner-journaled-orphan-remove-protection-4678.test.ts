@@ -262,6 +262,7 @@ describe('countProtectedJournaledOrphans (go-to-k/cdkd#4678)', () => {
   const instance = (extra: Record<string, unknown> = {}) => ({
     logicalId: 'I',
     resourceType: 'AWS::EC2::Instance',
+    physicalId: 'i-0aaaaaaaaaaaaaaaa',
     physicalIdRecoveredFromError: true,
     attemptedProperties: { DisableApiTermination: true },
     ...extra,

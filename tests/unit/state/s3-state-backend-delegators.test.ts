@@ -123,7 +123,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, number]> = [
   ['deleteStackInstanceSibling', 'sidecars', 2],
   ['dropStackInstanceSiblingAfterSave', 'sidecars', 2],
   ['loadRollbackJournal', 'rollback-journal', 2],
-  ['appendRollbackJournalSegment', 'rollback-journal', 3],
+  ['appendRollbackJournalSegment', 'rollback-journal', 4],
   ['setRollbackJournalFailedOperations', 'rollback-journal', 4],
   ['dropRollbackJournalFailedOperations', 'rollback-journal', 3],
   ['rewriteRollbackJournalFailedOperations', 'rollback-journal', 3],

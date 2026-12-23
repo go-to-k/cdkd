@@ -683,9 +683,10 @@ export class S3StateBackend {
   appendRollbackJournalSegment(
     stackName: string,
     region: string,
-    segment: RollbackJournalSegment
+    segment: RollbackJournalSegment,
+    settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean
   ): Promise<void> {
-    return appendRollbackJournalSegment.call(this, stackName, region, segment);
+    return appendRollbackJournalSegment.call(this, stackName, region, segment, settled);
   }
 
   setRollbackJournalFailedOperations(
