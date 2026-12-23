@@ -493,6 +493,11 @@ describe.each(Object.entries(WRITERS))('a read setting a %s moves under Replicas
     expect(await go(replicas({}, { Region: 'us-west-2', ...provisioned(9) }))).toEqual(['Replicas']);
   });
 
+  it('is no drift: a default capacity, dropped with the billing mode', async () => {
+    const c: Moved = { before: PAID, after: {}, was: provisioned(5), now: {} };
+    expect(await move(writer, write, c, replicas({}))).toEqual([]);
+  });
+
   it('judges a setting the replica declares by its own value', async () => {
     const own = (block: Bag): Bag => ({ Replicas: [{ ...REPLICAS.Replicas[0], ...reported(['one', block]) }] });
     const switched: Moved = {
