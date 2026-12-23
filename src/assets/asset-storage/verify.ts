@@ -34,12 +34,12 @@ export async function verifyAssetStorageExists(
     ...awsClientDefaults({ profile: opts.profile }),
     ...clientOpts,
   });
+  // Beside the bucket check, not after it; the bucket's refusal still wins.
+  const repository = ecrClient.send(
+    new DescribeRepositoriesCommand({ repositoryNames: [marker.containerRepo] })
+  );
+  repository.catch(() => undefined);
   try {
-    // Beside the bucket check, not after it; the bucket's refusal still wins.
-    const repository = ecrClient.send(
-      new DescribeRepositoriesCommand({ repositoryNames: [marker.containerRepo] })
-    );
-    repository.catch(() => undefined);
     try {
       await s3Client.send(
         new HeadBucketCommand({ Bucket: marker.assetBucket, ExpectedBucketOwner: accountId })

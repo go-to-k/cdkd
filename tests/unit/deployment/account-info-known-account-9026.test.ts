@@ -21,14 +21,17 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({ getAwsClients: () => ({ st
 
 function reset(): void {
   sts.accessKeyId = 'AKIAFIRST';
-  sts.send.mockReset().mockResolvedValue({ Account: '222222222222' });
+  sts.send.mockReset();
   setAwsEndpointOverrideSource(undefined);
   resetAccountInfoCache();
   clearExpectedBucketOwnerCache();
 }
 
 describe('getAccountInfo reuses the account the state bucket lookup got (issue #9026)', () => {
-  beforeEach(reset);
+  beforeEach(() => {
+    reset();
+    sts.send.mockResolvedValue({ Account: '222222222222' });
+  });
   afterEach(reset);
 
   it('sends no second GetCallerIdentity for the same credentials', async () => {

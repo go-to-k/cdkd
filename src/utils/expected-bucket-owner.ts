@@ -127,7 +127,11 @@ export async function recordResolvedAccountId(
 }
 
 /** Never asks AWS: undefined unless an earlier answer for these same credentials is cached. */
-export async function knownAccountIdOf(client: unknown): Promise<string | undefined> {
+export function knownAccountIdOf(client: unknown): Promise<string | undefined> | undefined {
+  return credentialsCache.size === 0 ? undefined : cachedAccountIdOf(client);
+}
+
+async function cachedAccountIdOf(client: unknown): Promise<string | undefined> {
   try {
     const accessKeyId = (await readClientIdentity(client))?.credentials.accessKeyId;
     return accessKeyId ? await credentialsCache.get(accountKey(accessKeyId)) : undefined;

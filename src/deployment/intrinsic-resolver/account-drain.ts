@@ -273,7 +273,8 @@ export async function resolveAccountIdentity(identityKey: string): Promise<Cache
   const awsClients = getAwsClients();
   const stsClient = awsClients.sts;
 
-  const known = await knownAccountIdOf(stsClient);
+  const lookup = knownAccountIdOf(stsClient);
+  const known = lookup && (await lookup);
   if (known !== undefined) {
     const resolved: CachedAccountIdentity = { accountId: known };
     if (stillCurrent()) cachedAccountIdentities.set(identityKey, resolved);
