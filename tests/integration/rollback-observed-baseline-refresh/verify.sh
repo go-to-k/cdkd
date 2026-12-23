@@ -464,6 +464,11 @@ echo "    OK: no drift after drift --revert"
 
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+# S3 can answer for a bucket for a few seconds after its deletion.
+for _ in $(seq 1 10); do
+  if gone_probe aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}"; then break; fi
+  sleep 3
+done
 assert_gone "bucket ${BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}"
 echo "    OK: bucket gone"
 # An assignment, so a failed lookup stops the run instead of reading as "gone".

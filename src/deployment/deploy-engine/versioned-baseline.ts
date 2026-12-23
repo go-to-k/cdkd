@@ -13,9 +13,9 @@ import {
 } from '../recorded-identity-attributes.js';
 import {
   holdsSecret,
-  keysNotTaken,
+  mayRepeatFromJournal,
+  mayRepeatFromVersion,
   withKeysNotKnown,
-  withNewSecretsSent,
 } from './earlier-secrets.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 import type { JournaledBaseline, JournalVerdicts } from './journaled-baseline.js';
@@ -101,15 +101,12 @@ function takenFrom(
     context.siblings,
     { previous: observed, context: { ...context, afterOwnWrite: true } }
   );
-  const hidden = [
-    ...keysNotTaken(before, now, secretSeen),
+  const mayRepeat = [
+    ...mayRepeatFromVersion(before, now, secretSeen),
     // It held the secret of a sibling, which may have gone since.
     ...Object.keys(observed).filter((key) => !deepEqualJsonValue(observed[key], stripped[key])),
   ];
-  return {
-    record: before,
-    later: hidden.length > 0 ? [...later, withKeysNotKnown(now.properties, hidden)] : later,
-  };
+  return { record: before, later, mayRepeat };
 }
 
 /**
@@ -121,6 +118,8 @@ function takenFrom(
 export async function versionedBaselines(
   state: Pick<StackState, 'resources' | 'stackInstanceId'>,
   journal: JournalVerdicts,
+  /** Whatever else can show that the stack has a secret: the journal and the template. */
+  alsoRead: unknown,
   versions: () => AsyncIterable<unknown>,
   anyRead: (logicalIds: readonly string[]) => Promise<boolean>,
   onUnreadable: (error: unknown) => void
@@ -129,7 +128,6 @@ export async function versionedBaselines(
   if (!journal.complete) return found;
   const { stackInstanceId } = state;
   const pending = new Map<string, { now: ResourceState; proof: Proof | undefined; later: Bag[] }>();
-  /** In the loaded state, or in a version read so far. */
   let secretSeen = false;
   /** Of a journaled baseline: `later` once the walk found more. */
   const overtook = new Map<string, { now: ResourceState; later: Bag[] }>();
@@ -149,13 +147,13 @@ export async function versionedBaselines(
       });
     }
     if (pending.size === 0) return found;
-    secretSeen = holdsSecret(state.resources) || [...journal.later.values()].some(holdsSecret);
+    secretSeen = holdsSecret(state) || holdsSecret(alsoRead);
     if (!(await anyRead([...pending.keys()]))) return found;
     for await (const body of versions()) {
       if (!isBag(body) || !isBag(body['resources'])) break;
       if (body['stackInstanceId'] !== stackInstanceId) break;
       const resources = body['resources'];
-      secretSeen ||= holdsSecret(resources);
+      secretSeen ||= holdsSecret(body);
       for (const [logicalId, { now, proof, later }] of [...pending]) {
         const raw = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
         const before = raw as ResourceState;
@@ -185,10 +183,9 @@ export async function versionedBaselines(
   // Even if the walk ended early: what is known to be sent counts.
   for (const [logicalId, { now, later }] of overtook) {
     const { record, later: journaled } = journal.found.get(logicalId)!;
-    found.set(logicalId, {
-      record,
-      later: withNewSecretsSent(record, now, [...journaled, ...later], secretSeen),
-    });
+    const all = [...journaled, ...later];
+    const mayRepeat = mayRepeatFromJournal(record, now, all, secretSeen);
+    found.set(logicalId, { record, later: all, mayRepeat });
   }
   return found;
 }

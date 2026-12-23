@@ -37,6 +37,9 @@ interface Setup {
   driftOnly?: string[];
   /** The template of a deploy that updates the resource too. */
   updated?: Bag;
+  template?: Bag;
+  /** Of the loaded state. */
+  outputs?: Bag;
   superseded?: boolean;
   /** When the loaded state was saved; `operation` journals at 1. */
   savedAt?: number;
@@ -94,6 +97,7 @@ async function nextDeploy(setup: Setup): Promise<{ record: ResourceState; reads:
     {
       stackInstanceId: 'instance' in setup ? setup.instance : 'i',
       lastModified: setup.savedAt ?? 1,
+      outputs: setup.outputs ?? {},
       ...(setup.superseded && { supersededJournalSegments: [{ runId: 'one', timestamp: 1 }] }),
     } as never,
     'segments' in setup ? setup.segments : undefined,
@@ -106,7 +110,8 @@ async function nextDeploy(setup: Setup): Promise<{ record: ResourceState; reads:
           yield structuredClone(version);
         }
       })();
-    }
+    },
+    (setup.template ?? { Resources: {} }) as never
   );
   const loaded = structuredClone(resources);
   if (setup.updated !== undefined) {
@@ -389,6 +394,33 @@ describe('a secret an earlier version holds', () => {
     await run({ now: now(), others: other('{{resolve:ssm:b}}'), versions: [at(older({ P: SECRET }), {}, other('{{resolve:ssm:a}}'))] });
     const failed = operation('UPDATE', older({ P: SECRET, Q: '{{resolve:ssm:a}}' }), now({ Q: '{{resolve:ssm:b}}' }).properties);
     await run({ now: now({ Q: '{{resolve:ssm:b}}' }), versions: [], segments: [failed] });
+  });
+
+  it.each<[string, Partial<Setup>]>([
+    ['a failed create of another resource', {
+      segments: [{
+        ...operation('CREATE', now()),
+        operations: [],
+        failedOperations: [{ logicalId: 'S', changeType: 'CREATE', resourceType: BUCKET, attemptedProperties: { P: '{{resolve:ssm-secure:p}}' } }],
+      } as never],
+    }],
+    ['an output', { outputs: { O: '***' } }],
+    ['the template of this deploy', { template: { Resources: { S: { Properties: { P: { 'Fn::Join': ['', ['{{resolve:secretsmanager:', { Ref: 'X' }, '}}']] } } } } } }],
+    ['a NoEcho parameter of this deploy', { template: { Parameters: { P: { Type: 'String', NoEcho: true } }, Resources: {} } }],
+    ['an output of a version in between', { versions: [{ ...at(now()), outputs: { O: '***' } } as never, at(older({ P: SECRET }))] }],
+  ])('does not come back when only %s holds it as one', async (_name, setup) => {
+    await run({ now: now(), versions: [at(older({ P: SECRET }))], ...setup });
+  });
+
+  it('is no reason to report text AWS still answers', async () => {
+    const others = { S: base({ physicalId: 's', properties: { P: '***' }, observedProperties: {} }) };
+    const accepted = { Description: 'two', KeyPolicy: document(SECRET) };
+    const two = [operation('UPDATE', older({}), now().properties), { ...operation('UPDATE', now()), timestamp: 2, runId: 'two' }];
+    for (const segments of [undefined, two]) {
+      const { record } = await nextDeploy({ live: accepted, now: now(), others, versions: [at(now()), at(older({}))], segments });
+      expect(record.observedProperties).toEqual(accepted);
+      expect(logger.debug).not.toHaveBeenCalledWith(expect.stringContaining('AWS differs'));
+    }
   });
 
   it('may have been elsewhere, so only what cannot repeat it is kept', async () => {

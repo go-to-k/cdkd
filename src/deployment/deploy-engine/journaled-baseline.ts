@@ -5,7 +5,7 @@ import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
 } from '../../types/state/superseded-journal-segments.js';
-import { withNewSecretsSent } from './earlier-secrets.js';
+import { mayRepeatFromJournal } from './earlier-secrets.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
 /** A failed deploy saves the state again right after its journal; a deploy after it saves later. */
@@ -15,6 +15,8 @@ export interface JournaledBaseline {
   record: ResourceState;
   /** What the resource was sent or held after it: a key one of them changed is no longer its own. */
   later: readonly Record<string, unknown>[];
+  /** Keys of the snapshot that may repeat a secret: kept only where AWS still answers the same. */
+  mayRepeat: readonly string[];
 }
 
 export interface JournalVerdicts {
@@ -117,7 +119,8 @@ export function journaledBaselines(
         const later = [record.properties ?? {}, ...(laterOf.get(logicalId) ?? [])];
         found.set(logicalId, {
           record: before,
-          later: withNewSecretsSent(before, record, later),
+          later,
+          mayRepeat: mayRepeatFromJournal(before, record, later),
         });
       } else {
         noteLater(logicalId, op.properties);

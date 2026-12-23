@@ -19,13 +19,15 @@ const isSecretText = (text: string): boolean =>
   mentionsMask(text) || mentionsDynamicReference(text);
 
 /** Each mask and secret reference in `node`, with its place. */
-function secretsIn(node: unknown, path = '', out = new Set<string>()): Set<string> {
+function secretsIn(
+  node: unknown,
+  path: readonly string[] = [],
+  out = new Set<string>()
+): Set<string> {
   if (typeof node === 'string') {
-    if (isSecretText(node)) out.add(`${path}=${node}`);
+    if (isSecretText(node)) out.add(JSON.stringify([...path, node]));
   } else if (typeof node === 'object' && node !== null) {
-    for (const [key, member] of Object.entries(node)) {
-      secretsIn(member, `${path}/${JSON.stringify(key)}`, out);
-    }
+    for (const [key, member] of Object.entries(node)) secretsIn(member, [...path, key], out);
   }
   return out;
 }
@@ -44,44 +46,53 @@ function scalarsOf(value: unknown, out = new Set<string>()): Set<string> {
 }
 
 /**
- * The snapshot's keys that may repeat a secret, if there can be one (`secretSeen`, or the record's
- * own): what is plain text in it can have become a secret anywhere since, and AWS can echo it
- * anywhere. Only a value both records declare in the open is known to be none.
+ * The snapshot's keys that may repeat a secret: what is plain text in it can have become one anywhere
+ * since, and AWS can echo it anywhere. Only a value both records declare in the open is known to be
+ * none.
  */
-export function keysNotTaken(
-  before: ResourceState,
-  now: ResourceState,
-  secretSeen: boolean
-): string[] {
+function keysNotInTheOpen(before: ResourceState, now: ResourceState): string[] {
   const observed = before.observedProperties ?? {};
   const [then, today] = [before.properties ?? {}, now.properties ?? {}];
   const bears = (key: string): boolean =>
     secretBearingKey(before, observed, key) || secretBearingKey(now, observed, key);
-  const keys = Object.keys(observed);
-  if (!secretSeen && ![...keys, ...Object.keys(then), ...Object.keys(today)].some(bears)) return [];
   const declared = scalarsOf(
     Object.entries(then)
       .filter(([key, value]) => !bears(key) && deepEqualJsonValue(value, today[key]))
       .map(([, value]) => value)
   );
-  return keys.filter(
+  return Object.keys(observed).filter(
     (key) => bears(key) || [...scalarsOf(observed[key])].some((text) => !declared.has(text))
   );
 }
 
+/** For a baseline of an earlier version. `secretSeen`: in anything this deploy read or deploys. */
+export function mayRepeatFromVersion(
+  before: ResourceState,
+  now: ResourceState,
+  secretSeen: boolean
+): string[] {
+  const keys = new Set(
+    [before, now].flatMap((r) =>
+      [r.observedProperties, r.properties].flatMap((b) => Object.keys(b ?? {}))
+    )
+  );
+  const bears = [...keys].some((key) =>
+    [before, now].some((r) => secretBearingKey(r, before.observedProperties ?? {}, key))
+  );
+  return secretSeen || bears ? keysNotInTheOpen(before, now) : [];
+}
+
 /**
- * `later` of a journaled baseline, and one more bag that counts the keys above as sent, unless each
- * secret the record held since `before` was the same one at the same place then.
+ * For a journaled one: none while each secret the record held in `later` was the same one at the
+ * same place then.
  */
-export function withNewSecretsSent(
+export function mayRepeatFromJournal(
   before: ResourceState,
   now: ResourceState,
   later: readonly Bag[],
   secretSeen = false
-): readonly Bag[] {
+): string[] {
   const then = secretsIn(before.properties);
-  if (!secretSeen && later.every((bag) => [...secretsIn(bag)].every((s) => then.has(s)))) {
-    return later;
-  }
-  return [...later, withKeysNotKnown(now.properties ?? {}, keysNotTaken(before, now, true))];
+  const known = later.every((bag) => [...secretsIn(bag)].every((s) => then.has(s)));
+  return secretSeen || !known ? keysNotInTheOpen(before, now) : [];
 }

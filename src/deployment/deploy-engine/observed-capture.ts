@@ -15,6 +15,9 @@ import { warnHeldRemovals } from './observed-capture-held-removals.js';
 import { installExpectedBaseline } from './observed-capture-expected.js';
 import { type JournaledBaseline, journaledBaselines } from './journaled-baseline.js';
 import { versionedBaselines } from './versioned-baseline.js';
+import { withKeysNotKnown } from './earlier-secrets.js';
+import { declaresNoEcho } from '../noecho-declared.js';
+import { SECRET_MASK } from '../secret-redaction.js';
 import { keptInAws, listedAsKept } from '../outside-members.js';
 import {
   stampCcUnsetKeysAtCapture,
@@ -312,7 +315,7 @@ export class ObservedCapture {
           target,
           observed,
           !recapturedFrom && since,
-          older?.later
+          older && [...older.later, withKeysNotKnown(older.later[0] ?? {}, older.mayRepeat)]
         );
         const refresh = refreshes.get(logicalId) === entries[i]![1];
         const before = { ...target };
@@ -386,7 +389,8 @@ export class ObservedCapture {
     > &
       Partial<Pick<StackState, 'lastModified'>>,
     journalSegments?: readonly RollbackJournalSegment[] | null,
-    earlierVersions?: () => AsyncIterable<unknown>
+    earlierVersions?: () => AsyncIterable<unknown>,
+    template?: CloudFormationTemplate
   ): void {
     this.journaled = new Map();
     this.versioned = Promise.resolve(new Map());
@@ -479,6 +483,11 @@ export class ObservedCapture {
       this.versioned = versionedBaselines(
         state,
         journal,
+        [
+          journalSegments,
+          template,
+          Object.values(template?.Parameters ?? {}).some(declaresNoEcho) && SECRET_MASK,
+        ],
         earlierVersions,
         // The drain does not wait for a refresh the deploy's own read replaced, so neither may this.
         (ids) =>

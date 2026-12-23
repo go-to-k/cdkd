@@ -286,7 +286,8 @@ export async function doDeployWithPrefetch(
       engine.replacementRun.ccCreateSegments,
       currentEtag === undefined
         ? undefined
-        : () => engine.stateBackend.stateVersionsBefore(stackName, engine.stackRegion, currentEtag)
+        : () => engine.stateBackend.stateVersionsBefore(stackName, engine.stackRegion, currentEtag),
+      template
     );
 
     engine.logger.debug(
