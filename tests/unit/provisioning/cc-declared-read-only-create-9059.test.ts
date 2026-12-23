@@ -415,14 +415,20 @@ describe('a later deploy that changes only the read-only value', () => {
   });
 
   it('a removed list still counts as a removal to confirm, over every list member', () => {
+    let checked = 0;
     for (const [type, segments] of rows) {
+      const whole = segments.filter((p) => !p.includes('*')).map((p) => `${p.join('.')}.`);
       for (const path of segments.filter((p) => p.includes('*'))) {
+        // The object holding the list is itself read-only.
+        if (whole.some((at) => path.join('.').startsWith(at))) continue;
+        checked++;
         const bag: Bag = {};
         put(bag, path, 'v');
         const at = `${type} ${path.join('.')}`;
         expect(holdsOnlyReadOnlyMembers(type, path[0]!, bag[path[0]!]), at).toBe(false);
       }
     }
+    expect(checked).toBeGreaterThanOrEqual(100);
   });
 
   it('names only read-only paths of the schema as documented inputs', () => {
