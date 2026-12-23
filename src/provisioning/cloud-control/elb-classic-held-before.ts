@@ -1,4 +1,4 @@
-import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
+import { HELD_BEFORE_SUFFIX, isUsableAttemptedName } from '../../state/unsettled-properties.js';
 
 export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
 
@@ -9,7 +9,7 @@ const POLICY_LIST_KEYS = ['Policies', 'LBCookieStickinessPolicy', 'AppCookieStic
  * that no record owned, one per key: a record keeps a path's items only while its key is unsettled.
  */
 export const CLASSIC_ELB_HELD_BEFORE_PATHS: readonly string[] = POLICY_LIST_KEYS.map(
-  (key) => `${key}.heldBefore`
+  (key) => `${key}${HELD_BEFORE_SUFFIX}`
 );
 export const CLASSIC_ELB_HELD_BEFORE_PATH = 'Policies.heldBefore';
 
@@ -29,13 +29,22 @@ export function policyName(policy: unknown): string | undefined {
   return typeof name === 'string' && name !== '' ? name : undefined;
 }
 
-/** The policies a pre-write read of the load balancer holds that `owned` does not name. */
-export function heldBeforeNames(model: Bag | undefined, owned: ReadonlySet<string>): string[] {
+/**
+ * The policies a pre-write read of the load balancer holds that neither `owned` names nor `desired`
+ * defines; a listener's `PolicyNames` only attaches a policy, it does not define it.
+ */
+export function heldBeforeNames(
+  model: Bag | undefined,
+  owned: ReadonlySet<string>,
+  desired: Bag = {}
+): string[] {
+  const defined = new Set(POLICY_LIST_KEYS.flatMap((key) => arrayOf(desired[key]).map(policyName)));
   const out = new Set<string>();
   for (const key of POLICY_LIST_KEYS) {
     for (const entry of arrayOf(model?.[key])) {
       const name = policyName(entry);
-      if (name !== undefined && !owned.has(name) && isUsableAttemptedName(name)) out.add(name);
+      if (name === undefined || owned.has(name) || defined.has(name)) continue;
+      if (isUsableAttemptedName(name)) out.add(name);
     }
   }
   return [...out].sort();

@@ -20,7 +20,11 @@ import {
   type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
-import { withUnsettledItems, unsettledItemsOf } from '../../../src/state/unsettled-properties.js';
+import {
+  withUnsettledItems,
+  unsettledContextOf,
+  unsettledItemsOf,
+} from '../../../src/state/unsettled-properties.js';
 import { recordUnsettledMarks } from '../../../src/deployment/deploy-engine/execute/helpers.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -71,6 +75,15 @@ describe('heldBeforeNames (go-to-k/cdkd#8921)', () => {
     expect(heldBeforeNames(model, new Set(['st']))).toEqual(['oob-app', 'oob-pp']);
     expect(heldBeforeNames(model, new Set(['st', 'oob-pp', 'oob-app']))).toEqual([]);
     expect(heldBeforeNames(undefined, new Set())).toEqual([]);
+  });
+
+  it('a policy the template defines is not held before; one a listener only attaches still is', () => {
+    const model = { Policies: [{ PolicyName: 'oob-ssl' }, { PolicyName: 'defined' }] };
+    const desired = {
+      Listeners: [{ ...LISTENER, PolicyNames: ['oob-ssl'] }],
+      Policies: [{ PolicyName: 'defined' }],
+    };
+    expect(heldBeforeNames(model, new Set(), desired)).toEqual(['oob-ssl']);
   });
 
   it('never records a name that spells a secret reference or a mask', () => {
@@ -148,6 +161,21 @@ describe('the record keeps the mark only under an unsettled Policies', () => {
     recordUnsettledMarks(engine as never, resources);
     expect(unsettledItemsOf(resources['Lb']).has(CLASSIC_ELB_HELD_BEFORE_PATH)).toBe(false);
     expect(resources['Lb']!.unsettledProperties).toEqual(['Policies']);
+  });
+
+  it('a rollback takes the held-before names from the newest record alone', () => {
+    const current = { ...base, unsettledProperties: ['Policies', 'Tags'], unsettledItems: { Tags: ['t'] } };
+    const prev = {
+      ...base,
+      unsettledProperties: ['Policies', 'Tags'],
+      unsettledItems: { [CLASSIC_ELB_HELD_BEFORE_PATH]: ['p'], Tags: ['u'] },
+    };
+    const context = unsettledContextOf(current, prev);
+    expect(context.unsettledItems?.has(CLASSIC_ELB_HELD_BEFORE_PATH)).toBe(false);
+    expect(context.unsettledItems?.get('Tags')).toEqual(new Set(['t', 'u']));
+    expect(unsettledContextOf(prev, current).unsettledItems?.get(CLASSIC_ELB_HELD_BEFORE_PATH)).toEqual(
+      new Set(['p'])
+    );
   });
 
   it('is dropped when Policies was not left unsettled', () => {

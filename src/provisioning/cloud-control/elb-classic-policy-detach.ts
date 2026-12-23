@@ -859,13 +859,14 @@ export async function prepareClassicElbUpdate(
   // Read before any write, so a throttled read refuses the update with nothing changed.
   if (patch !== undefined && liveModel !== undefined && patch.length > 0) {
     const held = await liveModel.readRequired(purpose);
-    const owned = new Set([
-      ...previousManagedNames(previousProperties, properties, input.previousPoliciesReadBack),
-      ...managedNames(properties),
-    ]);
+    const owned = previousManagedNames(
+      previousProperties,
+      properties,
+      input.previousPoliciesReadBack
+    );
     if (input.replaying !== true)
       for (const path of CLASSIC_ELB_HELD_BEFORE_PATHS)
-        input.markAttempted?.(path, heldBeforeNames(held, owned));
+        input.markAttempted?.(path, heldBeforeNames(held, owned, properties));
   }
   const sides = (input.previousPoliciesReadBack ?? []).map((side) => ({
     ...previousProperties,
