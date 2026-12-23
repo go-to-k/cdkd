@@ -2,7 +2,11 @@ import type { S3StateBackend } from '../state/s3-state-backend.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { pasteableCommand } from '../utils/pasteable-command.js';
-import { REGION_SEGMENT, STATE_FILE_SUFFIX, parseStateKey } from '../cli/commands/state-file-keys.js';
+import {
+  REGION_SEGMENT,
+  STATE_FILE_SUFFIX,
+  parseStateKey,
+} from '../cli/commands/state-file-keys.js';
 import { ACCESS_KEY as ACCESS_KEY_TYPE, keyRecordsInFile } from '../state/kept-access-keys.js';
 
 const KEYLESS: unique symbol = Symbol('keyless');
@@ -117,7 +121,6 @@ class VanishedFileError extends Error {
     super('it disappeared after the bucket listing');
   }
 }
-
 
 /**
  * The directory a stack's files share, from the raw key: both layouts, an empty state prefix's
