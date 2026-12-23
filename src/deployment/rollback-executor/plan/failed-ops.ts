@@ -1,3 +1,4 @@
+import { idHidesMintedId } from '../../physical-id-classes.js';
 import type { ResourceState } from '../../../types/state.js';
 import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
 import {
@@ -302,9 +303,8 @@ export function demoteSupersededOrphans(
         orphans.some(
           (o) =>
             o?.logicalId === op.logicalId ||
-            recordHidesItsId(o?.state, op.resourceType) ||
             (o?.state?.resourceType === op.resourceType &&
-              holdsSameId(op.resourceType, o.state?.physicalId, op.physicalId))
+              mayHoldSameId(op.resourceType, o.state?.physicalId, op.physicalId))
         );
       if (superseded) {
         op.physicalIdRecoveredFromError = false;
@@ -328,13 +328,14 @@ type SupersedeCandidate = {
 function mayOwn(o: SupersedeCandidate, orphan: FailedOperation, completed: boolean): boolean {
   if (o?.resourceType !== orphan.resourceType) return false;
   if (completed && o.changeType === 'CREATE') return true;
-  if (holdsSameId(orphan.resourceType, o.physicalId, orphan.physicalId)) return true;
-  return holdsSameId(orphan.resourceType, o.previousState?.physicalId, orphan.physicalId);
+  if (mayHoldSameId(orphan.resourceType, o.physicalId, orphan.physicalId)) return true;
+  return mayHoldSameId(orphan.resourceType, o.previousState?.physicalId, orphan.physicalId);
 }
 
-function holdsSameId(resourceType: string, held: unknown, orphanId: string | undefined): boolean {
+/** Only for a demotion: an id hiding which resource it names (a KMS alias) counts as the same. */
+function mayHoldSameId(resourceType: string, held: unknown, orphanId: string | undefined): boolean {
   if (typeof held !== 'string' || typeof orphanId !== 'string') return held === orphanId;
-  return sameResourceId(resourceType, held, orphanId);
+  return idHidesMintedId(resourceType, held) || sameResourceId(resourceType, held, orphanId);
 }
 
 /**
