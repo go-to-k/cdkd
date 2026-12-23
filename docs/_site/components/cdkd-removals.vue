@@ -111,6 +111,10 @@ onMounted(async () => {
             >The refusal applies only while the recorded {{ row.measurement.onlyWhileRecordedMember.property }} has {{ row.measurement.onlyWhileRecordedMember.member }} {{ row.measurement.onlyWhileRecordedMember.value }}.</div>
             <div v-if="row.measurement.onlyWhileSetUnchanged"
             >Also requires unchanged membership in {{ row.measurement.onlyWhileSetUnchanged }}. Reordering does not change membership.</div>
+            <div v-if="row.measurement.onlyWhileSiblingValue"
+            >The refusal applies only while the template sets {{ row.measurement.onlyWhileSiblingValue.property }} to {{ row.measurement.onlyWhileSiblingValue.values.join(' or ') }}.</div>
+            <div v-if="row.measurement.keptWhenAllowed"
+            >Where the removal is allowed, both updates keep the old value in AWS.</div>
             <div v-if="row.measurement.refusedWhenEmptied"
             >An empty list also triggers this refusal.</div>
             <div v-if="row.measurement.removeReadBack"

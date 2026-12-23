@@ -12,7 +12,7 @@ import {
   projectCleanupTarget,
   retainedReferences,
 } from '../../../src/analyzer/implicit-delete-deps.js';
-import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
+import { CC_TOP_LEVEL_REMOVALS, keepsRemovedValue } from '../../../src/provisioning/cc-top-level-removals.js';
 import { buildDeleteGraph } from '../../../src/cli/commands/destroy-runner/under-lock-steps.js';
 import { runDeletesInDependencyOrder } from '../../../src/cli/commands/destroy-runner/delete-dag.js';
 import { scheduleSupersededDeletes } from '../../../src/cli/commands/destroy-runner/superseded-schedule.js';
@@ -102,7 +102,7 @@ describe('delete a retained reference before its target (#8260)', () => {
       for (const [key, row] of Object.entries(rows)) {
         const plural = /arn(?:s|list)$/i.test(key);
         const isArn = plural || key.toLowerCase().endsWith('arn');
-        const kept = row.verdict === 'kept-cfn-parity';
+        const kept = keepsRemovedValue(row);
         if (!isArn && !kept) continue;
         if (isArn && kept) {
           if (plural) list++;
@@ -271,8 +271,6 @@ describe('delete a retained reference before its target (#8260)', () => {
       'AWS::EC2::SecurityGroup', 'sg-0a1b'],
     ['AWS::AppStream::Fleet', 'DomainJoinInfo', { DirectoryName: 'corp.example.com', OrganizationalUnitDistinguishedName: 'OU=a' },
       'AWS::AppStream::DirectoryConfig', 'corp.example.com'],
-    ['AWS::Redshift::Cluster', 'SnapshotCopyGrantName', 'MyGrant',
-      'AWS::Redshift::SnapshotCopyGrant', arnOf('redshift', 'snapshotcopygrant:mygrant')],
     ['AWS::MSK::Cluster', 'ConfigurationInfo', { Arn: arnOf('kafka', 'configuration/c/1'), Revision: 1 },
       'AWS::MSK::Configuration', arnOf('kafka', 'configuration/c/1')],
     ['AWS::NetworkSecurityManager::Deployment', 'AssociatedPolicyList', [{ PolicyArn: arnOf('network-security-manager', 'policy:p') }],

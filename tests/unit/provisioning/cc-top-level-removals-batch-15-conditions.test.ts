@@ -3,6 +3,8 @@
  * siblings are written out here, not read from the ledger: a lost condition must fail a test.
  */
 import { describe, expect, it } from 'vite-plus/test';
+import { retainedReferences } from '../../../src/analyzer/implicit-delete-deps.js';
+import { stampRemovalShownKeys } from '../../../src/deployment/deploy-engine/removal-shown-keys.js';
 import { findCcTopLevelRemovalRefusals } from '../../../src/provisioning/cc-top-level-removals.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
@@ -120,5 +122,12 @@ describe('batch 15 refusals that a sibling lifts (go-to-k/cdkd#8040)', () => {
     expect(refused(type, property, { ...mode, [other]: 'arn' })).toBe(false);
     expect(refused(type, property, mode, { [other]: ['arn', undefined] })).toBe(true);
     expect(refused(type, property, mode, { [other]: [undefined, 'arn'] })).toBe(false);
+    // AWS keeps the removed one, so the deploy does not warn about it and destroy orders its target.
+    const arn = 'arn:aws:iam::<ACCOUNT_ID>:role/r';
+    const record = { physicalId: 'p', resourceType: type, properties: { ...mode, [other]: 'x' }, attributes: {}, dependencies: [] };
+    const target: ResourceState = { ...record };
+    stampRemovalShownKeys(target, { ...record, properties: { ...record.properties, [property]: arn } }, { [property]: arn });
+    expect(target.ccRemovalShownKeys).toBeUndefined();
+    expect([...retainedReferences({ ...record, observedProperties: { [property]: arn } })]).toEqual([arn]);
   });
 });

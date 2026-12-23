@@ -57,6 +57,8 @@ export interface CcRemovalMeasurement {
     readonly value: string;
   };
   readonly refusedWhenEmptied?: true;
+  /** A refused row: AWS keeps the value where its conditions let the removal through. */
+  readonly keptWhenAllowed?: true;
 }
 
 const BATCH_1 = { measuredOn: '2026-12-11', evidence: '#8040' } as const;
@@ -659,6 +661,11 @@ export function declaresCcProperty(value: unknown): boolean {
 
 function nothingRecorded(value: unknown): boolean {
   return !declaresCcProperty(value) || (Array.isArray(value) && value.length === 0);
+}
+
+/** AWS still holds the value after a removal cdkd completes, as after CloudFormation's. */
+export function keepsRemovedValue(row: CcRemovalMeasurement): boolean {
+  return row.verdict === 'kept-cfn-parity' || row.keptWhenAllowed === true;
 }
 
 export function refusalAppliesBeside(

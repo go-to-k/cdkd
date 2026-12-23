@@ -65,16 +65,16 @@ audit_config_role() { # the role of the account's audit configuration in this Re
 cleanup() {
   echo "==> Cleanup"
   set +eu
-  # Both destroys delete the Region's audit configuration, so stop when it is no longer this run's.
-  local audit_role
-  if ! audit_role=$(audit_config_role 2>/dev/null); then
-    echo "    WARN: could not read the IoT audit configuration of ${REGION}; check it for a leftover role ${AUDIT_ROLE}" >&2
-  elif [ -n "${audit_role}" ] && [[ "${audit_role}" != *":role/${AUDIT_ROLE}" ]]; then
-    echo "    WARN: ${REGION} has an IoT audit configuration that is not this run's; nothing was cleaned up. Remove stack ${STACK} by hand" >&2
-    set -eu
-    return 0
+  # `state destroy` deletes the Region's audit configuration: run it only when that is this run's
+  # or absent. The deletes below name only this run's resources.
+  local audit_role keep_state=
+  if ! audit_role=$(audit_config_role 2>/dev/null) ||
+    { [ -n "${audit_role}" ] && [[ "${audit_role}" != *":role/${AUDIT_ROLE}" ]]; }; then
+    keep_state=1
+    echo "    WARN: skipped state destroy: the IoT audit configuration of ${REGION} is unreadable or not this run's. If stack ${STACK} was deployed, its state record is kept; check what is left of it" >&2
+  elif [ -f "${LOCAL_DIST}" ]; then
+    CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --stack-region "${REGION}" --yes >/dev/null 2>&1
   fi
-  [ -f "${LOCAL_DIST}" ] && CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --stack-region "${REGION}" --yes >/dev/null 2>&1
   [ -n "${RCS_ID}" ] && aws pinpoint-sms-voice-v2 delete-rcs-agent --rcs-agent-id "${RCS_ID}" --region "${REGION}" >/dev/null 2>&1
   aws pinpoint-sms-voice-v2 delete-opt-out-list --opt-out-list-name "${OPT_OUT_NAME}" --region "${REGION}" >/dev/null 2>&1
   local f a g
@@ -123,7 +123,7 @@ cleanup() {
     aws iam delete-role-policy --role-name "${r}" --policy-name p >/dev/null 2>&1
     aws iam delete-role --role-name "${r}" >/dev/null 2>&1
   done
-  if [ -n "${STATE_BUCKET:-}" ]; then
+  if [ -z "${keep_state}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true

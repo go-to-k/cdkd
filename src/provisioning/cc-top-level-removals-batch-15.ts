@@ -3,7 +3,7 @@ import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 type Condition = Pick<
   CcRemovalMeasurement,
-  'onlyWhileDeclared' | 'onlyWhileUndeclared' | 'onlyWhileSiblingValue'
+  'onlyWhileDeclared' | 'onlyWhileUndeclared' | 'onlyWhileSiblingValue' | 'keptWhenAllowed'
 >;
 const BATCH_15 = { measuredOn: '2026-12-23', evidence: '#8040' } as const;
 export const RESET_15: CcRemovalMeasurement = { ...BATCH_15, verdict: 'reset' };
@@ -276,11 +276,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
   [
     'AWS::IoT::EncryptionConfiguration',
     {
-      // AWS keeps the value while the other one stays declared.
       KmsAccessRoleArn: refused15(
         'encryption with a customer managed key needs KmsKeyArn or KmsAccessRoleArn',
         'keep KmsAccessRoleArn or KmsKeyArn, or change EncryptionType in the same deploy',
         {
+          keptWhenAllowed: true,
           onlyWhileUndeclared: ['KmsKeyArn'],
           onlyWhileSiblingValue: {
             property: 'EncryptionType',
@@ -292,6 +292,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
         'encryption with a customer managed key needs KmsKeyArn or KmsAccessRoleArn',
         'keep KmsKeyArn or KmsAccessRoleArn, or change EncryptionType in the same deploy',
         {
+          keptWhenAllowed: true,
           onlyWhileUndeclared: ['KmsAccessRoleArn'],
           onlyWhileSiblingValue: {
             property: 'EncryptionType',

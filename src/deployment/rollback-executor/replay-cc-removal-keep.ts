@@ -336,9 +336,6 @@ export function keptRemovalWarning(
 function besideText(row: CcRemovalMeasurement): string {
   const member = row.onlyWhileMemberDeclared;
   if (member) return ` while ${safe(member.property)} declares ${safe(member.member)}`;
-  const sibling = row.onlyWhileSiblingValue;
-  if (sibling)
-    return ` while ${safe(sibling.property)} is ${sibling.values.map(safe).join(' or ')}`;
   const declared = row.onlyWhileDeclared;
   return declared ? ` while it declares ${declared.map(safe).join(' or ')}` : '';
 }

@@ -381,13 +381,9 @@ function recordedTargetArn(target: DeleteOrderingResource): string | undefined {
 
 /** The id a holder names when the physical id has another form. */
 function otherTargetId(target: DeleteOrderingResource): string | undefined {
-  const id = target.physicalId;
-  if (target.resourceType === 'AWS::Redshift::SnapshotCopyGrant') {
-    // The id is an ARN; a cluster names the grant, which Redshift stores in lower case.
-    return typeof id === 'string' ? id.slice(id.lastIndexOf(':') + 1).toLowerCase() : undefined;
-  }
   if (target.resourceType !== 'AWS::EC2::EIP') return apiGatewayTargetId(target);
   // <public ip>|<allocation id>, or only the allocation id with the address in PublicIp.
+  const id = target.physicalId;
   if (typeof id !== 'string') return undefined;
   const ip = id.includes('|') ? id.slice(0, id.indexOf('|')) : target.attributes?.['PublicIp'];
   return typeof ip === 'string' ? ip : undefined;
@@ -529,19 +525,28 @@ const RETAINED_ARN_PATHS = new Map<string, ReadonlyMap<string, readonly ArnPath[
 ]);
 
 /** Kept references whose name does not end in Id(s) or Arn(s). */
-const RETAINED_OTHER_KEYS: ReadonlySet<string> = new Set([
-  'AWS::DMS::InstanceProfile.SubnetGroupIdentifier',
-  'AWS::Redshift::Cluster.ElasticIp',
-  'AWS::Redshift::Cluster.SnapshotCopyGrantName',
-  'AWS::WorkSpaces::Workspace.VolumeEncryptionKey',
+const RETAINED_OTHER_KEYS: ReadonlyMap<string, string> = new Map([
+  ['AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier'],
+  ['AWS::Redshift::Cluster', 'ElasticIp'],
+  ['AWS::WorkSpaces::Workspace', 'VolumeEncryptionKey'],
 ]);
 
 /** Kept objects that hold a bare id in one member. */
-const RETAINED_ID_MEMBERS: ReadonlyMap<string, readonly [type: string, member: string]> = new Map([
-  ['AWS::AppStream::Fleet.DomainJoinInfo', ['AWS::AppStream::DirectoryConfig', 'DirectoryName']],
+const RETAINED_ID_MEMBERS: ReadonlyMap<
+  string,
+  { readonly key: string; readonly type: string; readonly member: string }
+> = new Map([
   [
-    'AWS::WorkSpaces::Directory.WorkspaceCreationProperties',
-    ['AWS::EC2::SecurityGroup', 'CustomSecurityGroupId'],
+    'AWS::AppStream::Fleet',
+    { key: 'DomainJoinInfo', type: 'AWS::AppStream::DirectoryConfig', member: 'DirectoryName' },
+  ],
+  [
+    'AWS::WorkSpaces::Directory',
+    {
+      key: 'WorkspaceCreationProperties',
+      type: 'AWS::EC2::SecurityGroup',
+      member: 'CustomSecurityGroupId',
+    },
   ],
 ]);
 
@@ -581,10 +586,10 @@ function addRetainedId(
     for (const [type, ...members] of paths) addArnsAt(result, type, value, members);
     return;
   }
-  const nested = RETAINED_ID_MEMBERS.get(`${resource.resourceType}.${key}`);
-  if (nested) {
-    const id = (value as Record<string, unknown> | null)?.[nested[1]];
-    if (typeof id === 'string' && id !== '') result.add(typedId(nested[0], id));
+  const nested = RETAINED_ID_MEMBERS.get(resource.resourceType);
+  if (nested?.key === key) {
+    const id = (value as Record<string, unknown> | null)?.[nested.member];
+    if (typeof id === 'string' && id !== '') result.add(typedId(nested.type, id));
     return;
   }
   if (typeof value !== 'string') return;
@@ -607,11 +612,6 @@ function addRetainedId(
       break;
     case 'AWS::Redshift::Cluster.ElasticIp':
       if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) result.add(typedId('AWS::EC2::EIP', value));
-      break;
-    case 'AWS::Redshift::Cluster.SnapshotCopyGrantName':
-      if (/^[a-z0-9-]+$/i.test(value)) {
-        result.add(typedId('AWS::Redshift::SnapshotCopyGrant', value.toLowerCase()));
-      }
       break;
     case 'AWS::EC2::ClientVpnEndpoint.VpcId':
       if (/^vpc-[a-f0-9]+$/.test(value)) result.add(typedId('AWS::EC2::VPC', value));
@@ -693,7 +693,7 @@ export function retainedReferences(resource: DeleteOrderingResource): ReadonlySe
   if (!measured) return result;
   for (const [key, row] of Object.entries(measured)) {
     if (
-      row.verdict !== 'kept-cfn-parity' ||
+      !cc.keepsRemovedValue(row) ||
       (Object.hasOwn(resource.properties ?? {}, key) &&
         cc.declaresCcProperty(resource.properties?.[key])) ||
       !Object.hasOwn(observed, key)
@@ -709,8 +709,8 @@ export function retainedReferences(resource: DeleteOrderingResource): ReadonlySe
     if (
       /ids?$|^SecurityGroups$/i.test(key) ||
       RETAINED_ARN_PATHS.get(resource.resourceType)?.has(key) ||
-      RETAINED_OTHER_KEYS.has(`${resource.resourceType}.${key}`) ||
-      RETAINED_ID_MEMBERS.has(`${resource.resourceType}.${key}`)
+      RETAINED_OTHER_KEYS.get(resource.resourceType) === key ||
+      RETAINED_ID_MEMBERS.get(resource.resourceType)?.key === key
     ) {
       addRetainedId(result, resource, key, value);
       continue;
