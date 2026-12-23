@@ -43,7 +43,7 @@ async function deploy(
   recorded = 'a',
   name: unknown = { 'Fn::GetAtt': ['Config', 'Value'] },
   configBefore = '',
-  options: { noEcho?: boolean; parameter?: string; type?: string; key?: string; replace?: boolean } = {}
+  options: { noEcho?: boolean; parameter?: string; type?: string; key?: string; replace?: boolean; configId?: string } = {}
 ): Promise<string[]> {
   const calls: string[] = [];
   const key = options.key ?? 'Name';
@@ -58,7 +58,9 @@ async function deploy(
       async (id: string, physicalId: string, _type: string, props: Record<string, unknown>) => {
         if (id === 'Ad') calls.push(`update ${id} ${JSON.stringify(props[key])}`);
         if (id !== 'Config') return { physicalId, attributes: {} };
-        return { physicalId, attributes: { Value: configAfter }, noEchoAttributes: options.noEcho };
+        return {
+          physicalId: options.configId ?? physicalId,
+          wasReplaced: options.configId !== undefined, attributes: { Value: configAfter }, noEchoAttributes: options.noEcho };
       }
     ),
     delete: vi.fn(async (id: string) => void calls.push(`delete ${id}`)),
@@ -132,8 +134,11 @@ describe('an ad configuration name read from a resource the same deploy updates'
     expect(await deploy('b')).toEqual(['update Ad "b"']);
   });
 
-  it('is replaced as asked by --replace-resource, also when it resolves to a name', async () => {
-    const calls = await deploy('b', 'a', undefined, '', { replace: true });
+  it.each([
+    ['the same id', {}],
+    ['a new id', { configId: 'config2' }],
+  ])('is replaced as asked by --replace-resource (Config keeps %s)', async (_, more) => {
+    const calls = await deploy('b', 'a', undefined, '', { replace: true, ...more });
     expect(calls).toEqual(['create Ad "b"', 'delete Ad']);
   });
 

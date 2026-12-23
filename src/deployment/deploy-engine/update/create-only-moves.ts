@@ -71,7 +71,6 @@ export function filledInByDeploy(
   const rules = rulesOf(inputs.engine);
   return (
     rules.rules.get(resourceType)?.replacedWhenEmptied?.has(pc.path) === true &&
-    pc.provisionalReplacement === true &&
     pc.newValue === '' &&
     typeof value === 'string' &&
     value !== '' &&

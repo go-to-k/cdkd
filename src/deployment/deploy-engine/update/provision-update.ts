@@ -1,6 +1,7 @@
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { recreateDirectionFor } from '../routing.js';
+import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
 import {
   findActionableSdkUnwired,
@@ -271,10 +272,13 @@ export async function provisionUpdate(
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
   );
+  // `--replace-resource` asks for the replacement whatever the values resolve to.
+  const forced =
+    replaceResourceIdsFor(engine.options.replaceResources, stackName)?.has(logicalId) === true;
   if (change.propertyChanges?.some((pc) => pc.requiresReplacement) === true) {
     const lowered: PropertyChange[] = [];
     for (const pc of change.propertyChanges) {
-      if (!pc.requiresReplacement || parameterCreateOnlyPaths.has(pc.path)) {
+      if (!pc.requiresReplacement || forced || parameterCreateOnlyPaths.has(pc.path)) {
         lowered.push(pc);
         continue;
       }
