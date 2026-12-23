@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { fakeAttempts } from './fake-attempts.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
+import { serviceTagBaseline } from '../../../src/provisioning/cloud-control/rollback-tag-ownership.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 
 const cc = vi.fn();
@@ -152,6 +153,29 @@ describe('Customer Profiles tag-only updates (#8242)', () => {
       }
     }
   }
+
+  it("keeps another owner's tag when a rollback undoes a refused tag call (#8876)", async () => {
+    const mine = { Key: 'other', Value: 'mine' };
+    const spies = (['warn', 'log', 'error'] as const).map((name) =>
+      vi.spyOn(console, name).mockImplementation(() => undefined)
+    );
+    await provider.update('Segment', id, type, { ...base, Tags: [oldTag] }, { ...base, Tags: [oldTag, mine] }, {
+      replayingState: true,
+      previousIsAttempted: true,
+      unsettledProperties: new Set(['Tags']),
+    });
+    const printed = spies.flatMap((spy) => spy.mock.calls.flat()).join('\n');
+    for (const spy of spies) spy.mockRestore();
+    expect(tags.get('other')).toBe('keep');
+    expect(printed).toContain('a tag with the key other, but');
+  });
+
+  it('removes no unrecorded tag when the live tags are unreadable (#8876)', () => {
+    const previous = { Tags: [oldTag, external] };
+    const context = { previousIsAttempted: true as const };
+    const baseline = serviceTagBaseline(previous, { Tags: [oldTag] }, { Tags: [{ Key: 'other' }] }, context);
+    expect(baseline['Tags']).toEqual([oldTag]);
+  });
 
   it('resends the desired tags when the previous write is unsettled', async () => {
     const same = { ...base, Tags: [oldTag] };

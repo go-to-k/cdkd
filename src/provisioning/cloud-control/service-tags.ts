@@ -16,6 +16,7 @@ import {
   tagPlanWarning,
 } from '../tag-list.js';
 import { neverReachedAws } from '../never-reached-aws.js';
+import { serviceTagBaseline } from './rollback-tag-ownership.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 
 type Model = Record<string, unknown>;
@@ -44,6 +45,8 @@ export interface ServiceTagsInput {
   readonly warn: (message: string) => void;
   /** Called only when a tag has to change. */
   readonly open: () => Promise<ServiceTagClient>;
+  /** Reads the result back where Cloud Control's model does not show the tags. */
+  readonly confirm?: () => Promise<Model>;
 }
 
 export interface ServiceTagsResult {
@@ -150,7 +153,8 @@ export function desiredServiceTags(
 
 export async function applyServiceTags(input: ServiceTagsInput): Promise<ServiceTagsResult> {
   const { logicalId, physicalId, resourceType, noun, service } = input;
-  const { previous, before, live, context } = input;
+  const { before, live, context } = input;
+  const previous = serviceTagBaseline(input.previous, input.desired, before, context);
   const fail = (message: string): never => {
     throw new ProvisioningError(message, resourceType, logicalId, physicalId);
   };
@@ -159,6 +163,14 @@ export async function applyServiceTags(input: ServiceTagsInput): Promise<Service
   const plan = planTagDiff(previous['Tags'], tags);
   if (context?.unsettledProperties?.has('Tags'))
     for (const tag of tags) plan.set.set(tag.Key, tag.Value);
+  // After a half-applied update, send only what the service's own read lacks. A rollback sends all.
+  if (input.confirm && context?.unsettledProperties?.has('Tags') && !context.replayingState) {
+    const live = new Map(
+      (before['Tags'] as Array<{ Key: string; Value?: string }>).map((t) => [t.Key, t.Value])
+    );
+    for (const [key, value] of plan.set) if (live.get(key) === value) plan.set.delete(key);
+    plan.remove = plan.remove.filter((key) => live.has(key));
+  }
   const warning = tagPlanWarning(plan, resourceType, logicalId);
   if (warning) input.warn(warning);
   if (!plan.set.size && !plan.remove.length) return { model: before, sent: false };
@@ -202,7 +214,7 @@ export async function applyServiceTags(input: ServiceTagsInput): Promise<Service
     client.destroy();
   }
 
-  const after = await live.readRequired(`confirm the ${noun} tag update`);
+  const after = await (input.confirm?.() ?? live.readRequired(`confirm the ${noun} tag update`));
   const actual = readTagList(after?.['Tags'], 'recorded');
   if (after && actual.kind === 'tags') {
     const values = new Map(actual.tags.map((t) => [t.Key, t.Value]));
