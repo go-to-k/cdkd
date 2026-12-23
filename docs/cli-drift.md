@@ -206,7 +206,8 @@ Three more are reported because the read cannot show whether the value is yours.
 
 AWS Glue returns the SQL of a `SPARK` view only to a Lake Formation
 administrator. For any other caller drift does not compare it, and `--revert`
-never overwrites it.
+never overwrites it. When a snapshot lacks the SQL, drift compares it with the
+deployed text, unless that text holds a dynamic reference or a `NoEcho` value.
 
 You can record a snapshot without redeploying:
 

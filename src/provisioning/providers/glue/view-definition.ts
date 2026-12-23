@@ -4,7 +4,11 @@
  */
 import { asRecord } from './shared.js';
 import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
-import { mentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { noEchoLeavesOf } from '../../../deployment/secret-redaction/noecho-leaves.js';
+import {
+  mentionsDynamicReference,
+  type RecordedProvenanceFields,
+} from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 
 type Bag = Record<string, unknown>;
@@ -88,7 +92,8 @@ export function canonicalizeViewDefinitionForDrift(properties: Bag): Bag {
 export function withUnreadViewText(
   baseline: Bag,
   aws: Bag,
-  properties: Bag = {}
+  properties: Bag = {},
+  provenance: RecordedProvenanceFields = {}
 ): { baseline: Bag; aws: Bag } {
   const [sent, read] = [representationsOf(baseline), representationsOf(aws)];
   if (sent === undefined || read === undefined) return { baseline, aws };
@@ -102,8 +107,9 @@ export function withUnreadViewText(
       for (const key of TEXT_MEMBERS) if (present(same[0]![key])) out[key] = same[0]![key];
       return out;
     });
+  const masked = noEchoLeavesOf(provenance);
   const deployed = (representationsOf(properties) ?? []).filter(
-    (rep) => !TEXT_MEMBERS.some((key) => isRedactedText(rep[key]))
+    (rep, index) => !TEXT_MEMBERS.some((key) => isRedactedText(rep[key], index, key, masked))
   );
   const known = complete(sent, deployed);
   return {
@@ -112,8 +118,21 @@ export function withUnreadViewText(
   };
 }
 
-const isRedactedText = (text: unknown): boolean =>
-  typeof text === 'string' && (mentionsDynamicReference(text) || text.includes(SECRET_MASK));
+/** A record that does not say where it holds a mask is judged by its text. */
+function isRedactedText(
+  text: unknown,
+  index: number,
+  key: string,
+  masked: ReadonlyArray<ReadonlyArray<string | number>> | undefined
+): boolean {
+  if (typeof text !== 'string') return false;
+  if (mentionsDynamicReference(text)) return true;
+  if (masked === undefined) return text.includes(SECRET_MASK);
+  const path = ['TableInput', 'ViewDefinition', 'Representations', index, key];
+  return masked.some(
+    (leaf) => leaf.length <= path.length && leaf.every((part, at) => part === path[at])
+  );
+}
 
 const viewOf = (properties: Bag): unknown => asRecord(properties['TableInput'])?.['ViewDefinition'];
 

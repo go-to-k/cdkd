@@ -340,6 +340,21 @@ describe('the SQL of a Glue SPARK view', () => {
     }
   );
 
+  it('is told from a mask by where the record says it holds one', async () => {
+    const text = "select concat('***', right(email, 4))";
+    const deployed = table([rep({ ViewOriginalText: text, ViewExpandedText: text })]);
+    const at = (noEchoLeaves?: (string | number)[][]) =>
+      new GlueProvider()
+        .canonicalizeDriftPair(type, table([rep()]), table([rep(sql)]), deployed, { noEchoLeaves })
+        .then(({ baseline }) => JSON.stringify(baseline).includes(text));
+    const leaf = ['TableInput', 'ViewDefinition', 'Representations', 0];
+    expect(await at([])).toBe(true);
+    expect(await at([['TableInput', 'Description']])).toBe(true);
+    expect(await at([[...leaf.slice(0, 3), 1, 'ViewOriginalText']])).toBe(true);
+    expect(await at([[...leaf, 'ViewOriginalText']])).toBe(false);
+    expect(await at(undefined)).toBe(false);
+  });
+
   it('completes only the side that lacks it', async () => {
     const [sent, read] = [table([rep(sql)]), table([rep()])];
     const pair = await new GlueProvider().canonicalizeDriftPair(type, sent, read);

@@ -190,7 +190,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
         resource.resourceType,
         canonicalized.baseline,
         canonicalized.aws,
-        resource.properties ?? {}
+        resource.properties ?? {},
+        resource
       )
     : canonicalized;
   const spelled = provider.spellUnsetAsBaseline

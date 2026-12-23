@@ -1,3 +1,4 @@
+import type { RecordedProvenanceFields } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
   GetTableCommand,
@@ -417,11 +418,12 @@ export const tableReadMethods = {
     resourceType: string,
     baseline: Record<string, unknown>,
     aws: Record<string, unknown>,
-    properties?: Record<string, unknown>
+    properties?: Record<string, unknown>,
+    provenance?: RecordedProvenanceFields
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> =>
     Promise.resolve(
       resourceType === 'AWS::Glue::Table'
-        ? withUnreadViewText(baseline, aws, properties)
+        ? withUnreadViewText(baseline, aws, properties, provenance)
         : { baseline, aws }
     ),
   getDriftLateReadPaths: (resourceType: string): readonly string[] =>
