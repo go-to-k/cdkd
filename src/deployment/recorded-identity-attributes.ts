@@ -41,7 +41,6 @@ export const DELETE_IDENTITY_ATTRIBUTES: Readonly<Record<string, string>> = {
   'AWS::Lambda::WebFunctionEndpoint': 'CreatedAt',
   'AWS::Scheduler::Schedule': 'cdkd:CreationDate',
   // Only Cloud Control handles these: a create records them from the read a delete compares with.
-
   'AWS::AccessAnalyzer::ArchiveRule': 'CreatedAt',
   'AWS::AmplifyGen3::App': 'CreatedAt',
   'AWS::AmplifyGen3::IntegrationConfiguration': 'CreatedAt',

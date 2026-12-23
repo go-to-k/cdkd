@@ -37,7 +37,6 @@ const RECORDED = '2026-01-02T03:04:05Z';
 const LIVE = '2026-05-06T07:08:09Z';
 /** The old copy can still exist while another one answers to its name, or that was not checked. */
 const KEPT = new Set([
-
   'AWS::AccessAnalyzer::ArchiveRule',
   'AWS::AmplifyGen3::App',
   'AWS::AmplifyGen3::IntegrationConfiguration',

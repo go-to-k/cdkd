@@ -32,7 +32,6 @@ const registry = <T>(name: string): Record<string, T> =>
 const arn = (rest: string): string => `arn:aws:${rest.replace('ACCT', '123456789012')}`;
 /** `mine` is a value in the format AWS returned it. */
 const ROWS: Array<[type: string, key: string, id: string, mine: string | number, other: string | number]> = [
-
   ['AWS::AccessAnalyzer::ArchiveRule', 'CreatedAt', arn('access-analyzer:us-east-1:ACCT:analyzer/x-f-analyzer/archive-rule/x-f-rule'), '2026-12-23T07:39:14Z', '2026-12-23T07:39:36Z'],
   ['AWS::AmplifyGen3::App', 'CreatedAt', arn('amplifygen3:us-east-1:ACCT:app/x-e-app'), '2026-12-23T07:38:24.532Z', '2026-12-23T07:38:48.903Z'],
   ['AWS::AmplifyGen3::IntegrationConfiguration', 'CreatedAt', arn('amplifygen3:us-east-1:ACCT:integration-configuration/x-e-integ'), '2026-12-23T07:44:17.368Z', '2026-12-23T07:44:40.855Z'],
