@@ -6,6 +6,7 @@ import type { Construct } from 'constructs';
  * covers: AWS::Lightsail::Instance
  * covers: AWS::Lightsail::Disk
  * covers: AWS::CustomerProfiles::Domain
+ * covers: AWS::CustomerProfiles::ObjectType
  * covers: AWS::BedrockAgentCore::Harness
  * covers: AWS::SQS::Queue
  */
@@ -44,7 +45,7 @@ export class CcReadOnlyBlockRemovalsStack extends cdk.Stack {
     });
     instance.addDependency(disk);
 
-    new cdk.CfnResource(this, 'Domain', {
+    const domain = new cdk.CfnResource(this, 'Domain', {
       type: 'AWS::CustomerProfiles::Domain',
       properties: {
         DomainName: 'cdkd_rorb_domain',
@@ -59,6 +60,17 @@ export class CcReadOnlyBlockRemovalsStack extends cdk.Stack {
                 ConflictResolution: { ConflictResolvingModel: 'RECENCY' },
               }
             : undefined,
+      },
+    });
+
+    // The service owns `_order`: its delete answers not found and leaves it until the domain goes.
+    new cdk.CfnResource(this, 'BuiltInObjectType', {
+      type: 'AWS::CustomerProfiles::ObjectType',
+      properties: {
+        DomainName: domain.ref,
+        ObjectTypeName: '_order',
+        TemplateId: '_order',
+        Description: 'cdkd integ',
       },
     });
 

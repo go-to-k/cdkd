@@ -59,7 +59,7 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     subject: '`CFN_ENFORCED_TOP_LEVEL_TYPES`: a schema-required top-level property missing',
     kind: 'plan-time',
     measuredOn: '2026-12-11',
-    evidence: '#8082',
+    evidence: '#8082, #8954 (GameServerGroup, 2026-12-22)',
     remeasure:
       'scripts/measure-top-level-required.ts (a CREATE change set of `Properties: {}` per registry type); for EXECUTION_ENFORCED_TOP_LEVEL_TYPES (#7571, #7538), an UPDATE removing one required property, executed',
   },
@@ -1150,11 +1150,20 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
   {
     id: 'ssm-document-new-version-removal',
     file: 'src/provisioning/providers/ssm-document-provider.ts',
-    subject: 'removing `VersionName`, `TargetType` or `DocumentFormat` alone from an `AWS::SSM::Document` under `UpdateMethod: NewVersion` (Systems Manager answers DuplicateDocumentContent)',
+    subject: 'removing `VersionName`, `TargetType` or `DocumentFormat` alone from an `AWS::SSM::Document` under `UpdateMethod: NewVersion` (Systems Manager answers DuplicateDocumentContent; CloudFormation completes the update and the document keeps the values)',
     kind: 'runtime',
-    measuredOn: '2026-12-11',
-    evidence: '#8040 (batch 1, SSM rows)',
-    remeasure: 'a NewVersion Command document declaring VersionName / TargetType / DocumentFormat; remove one per update; expect UPDATE_FAILED "has the same metadata and content"',
+    measuredOn: '2026-12-22',
+    evidence: '#8952',
+    remeasure: 'a NewVersion Command document declaring VersionName / TargetType / DocumentFormat; remove one per update; expect UPDATE_COMPLETE and no new document version (an object Content whose DocumentFormat YAML is removed does make one). Changing VersionName alone still fails "has the same metadata and content"',
+  },
+  {
+    id: 'customer-profiles-built-in-object-type-delete',
+    file: 'src/provisioning/cloud-control/customer-profiles-built-in-object-type.ts',
+    subject: 'deleting an `AWS::CustomerProfiles::ObjectType` Customer Profiles owns (`_order` and 15 more; the service answers not found and keeps it)',
+    kind: 'runtime',
+    measuredOn: '2026-12-22',
+    evidence: '#8953',
+    remeasure: 'a domain and an object type `_order`; delete the stack; expect DELETE_COMPLETE. Per listed name, DeleteProfileObjectType answers "Object type <name> not found" and GetProfileObjectType still returns it',
   },
   {
     id: 'eb-environment-managed-stack-failed-create',
