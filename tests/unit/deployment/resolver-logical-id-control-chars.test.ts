@@ -190,7 +190,7 @@ describe('a hostile logical id cannot redraw the terminal through a resolver ren
   it('sanitizes the attribute-name-type THROW', async () => {
     const template = { Resources: {} } as unknown as CloudFormationTemplate;
     const got = await capture(() =>
-      resolver.resolve({ 'Fn::GetAtt': [EVIL, 5] }, contextOf(template))
+      resolver.resolve({ 'Fn::GetAtt': [EVIL, true] }, contextOf(template))
     );
 
     expect(got.error).toContain('must resolve to a string');

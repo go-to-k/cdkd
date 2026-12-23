@@ -1,3 +1,4 @@
+import { invalidGetAttAttributeNames } from '../../../analyzer/getatt-attribute-names.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
@@ -237,6 +238,7 @@ export async function bindParametersAndConditions({
       }
     }
   }
+  if (deployBinds) refusals.push(...invalidGetAttAttributeNames(template));
   mergedParameters = { ...parameters, ...templateParameters };
   for (const name of tokenParameterNames) {
     const declaredType = (template.Parameters?.[name] as { Type?: unknown } | undefined)?.Type;

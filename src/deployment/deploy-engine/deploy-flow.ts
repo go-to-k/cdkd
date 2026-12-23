@@ -50,6 +50,7 @@ import { isKnownTokenFreeState } from '../../state/token-free-state.js';
 import { executeDeployment } from './execute.js';
 import { refuseUnreadableLoadedState } from './deploy-flow/load-checks.js';
 import { settleJournalAtStart } from './deploy-flow/journal-at-start.js';
+import { refuseInvalidAttributeNames } from './deploy-flow/attribute-names.js';
 import { resolveDeployParameters } from './deploy-flow/parameters.js';
 import { evaluateDeployConditions } from './deploy-flow/conditions.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
@@ -295,6 +296,7 @@ export async function doDeployWithPrefetch(
       Resources: {},
     });
 
+    refuseInvalidAttributeNames(template);
     const { parameterValues, backfillNoEchoValues } = await resolveDeployParameters(
       engine,
       template
