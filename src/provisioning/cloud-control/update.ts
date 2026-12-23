@@ -430,12 +430,8 @@ export async function applyUpdateInIdLogScope(
       context?.desiredFromAwsReadback === true ? { previous: cleanPreviousProperties } : undefined
     );
 
-    patch = await withServiceAddedEntriesKept(
-      resourceType,
-      patch,
-      cleanProperties,
-      (purpose) => requireModelBeforeSend(idLog, purpose),
-      context
+    patch = await withServiceAddedEntriesKept(resourceType, patch, cleanProperties, (purpose) =>
+      requireModelBeforeSend(idLog, purpose)
     );
     patch = withListenerRuleConditionOps(resourceType, patch, cleanProperties);
     patch = withCcReadModelAliasOps(resourceType, patch, cleanPreviousProperties, cleanProperties);
@@ -826,7 +822,7 @@ export async function applyUpdateInIdLogScope(
           result.attributes = cleared;
         }
       }
-      let unapplied = unappliedDeclaredPaths(resourceType, context, {
+      let unapplied = unappliedDeclaredPaths(resourceType, {
         previous: cleanPreviousProperties,
         desired: cleanProperties,
         live: withoutMaskedPlaceholders(resourceType, result.attributes),

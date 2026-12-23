@@ -66,7 +66,9 @@ export async function heldRemovedKeys(args: {
     const cmp = await sentValueComparator(provider, record.resourceType);
     const sentPrevious = sentDesiredOf(cmp, previous);
     return candidates.filter((key) => {
-      if (sentPrevious[key] === undefined) return false;
+      const sent = sentPrevious[key];
+      // An empty list left nothing for AWS to hold.
+      if (sent === undefined || (Array.isArray(sent) && sent.length === 0)) return false;
       if (before !== undefined && Object.hasOwn(before, key)) {
         if (!comparableRecordedValue(before[key])) return false;
         const moved = calculateResourceDrift(

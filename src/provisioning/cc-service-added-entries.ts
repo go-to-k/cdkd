@@ -1,6 +1,5 @@
 import { isPlainObject, parsePointer, toPointer } from './cc-patch-model.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
-import type { UpdateContext } from '../types/resource/contexts.js';
 
 type Bag = Readonly<Record<string, unknown>>;
 
@@ -37,24 +36,15 @@ export const CC_SERVICE_ADDED_ENTRIES: Readonly<
   },
 };
 
-type Evidence = Pick<UpdateContext, 'desiredFromAwsReadback'> | undefined;
-
 const entriesOf = (bag: Bag, key: string): Bag[] => {
   const list = bag[key];
   return Array.isArray(list) ? list.filter(isPlainObject) : [];
 };
 
-const listsOf = (
-  resourceType: string,
-  desired: Bag,
-  context: Evidence
-): Array<[string, ServiceAddedList]> =>
-  // A drift revert's bag is an AWS read-back, which already holds what the service added.
-  context?.desiredFromAwsReadback === true || !Object.hasOwn(CC_SERVICE_ADDED_ENTRIES, resourceType)
-    ? []
-    : Object.entries(CC_SERVICE_ADDED_ENTRIES[resourceType]!).filter(([, row]) =>
-        row.when(desired)
-      );
+const listsOf = (resourceType: string, desired: Bag): Array<[string, ServiceAddedList]> =>
+  Object.hasOwn(CC_SERVICE_ADDED_ENTRIES, resourceType)
+    ? Object.entries(CC_SERVICE_ADDED_ENTRIES[resourceType]!).filter(([, row]) => row.when(desired))
+    : [];
 
 function serviceAdded(key: string, row: ServiceAddedList, live: Bag, desired: Bag): Bag[] {
   const added = new Set(row.entries.map(row.identity));
@@ -66,12 +56,11 @@ function serviceAdded(key: string, row: ServiceAddedList, live: Bag, desired: Ba
 export function withoutServiceAddedEntries<T extends Bag | undefined>(
   resourceType: string,
   live: T,
-  desired: Bag,
-  context: Evidence
+  desired: Bag
 ): T {
   if (live === undefined) return live;
   let result: Bag = live;
-  for (const [key, row] of listsOf(resourceType, desired, context)) {
+  for (const [key, row] of listsOf(resourceType, desired)) {
     const added = serviceAdded(key, row, live, desired);
     if (added.length === 0) continue;
     const list = (live[key] as Bag[]).filter((entry) => !added.includes(entry));
@@ -83,9 +72,9 @@ export function withoutServiceAddedEntries<T extends Bag | undefined>(
 /** Both sides of a read-back comparison without the entries the service added. */
 export function comparedWithoutServiceAdded<
   T extends { previous: Record<string, unknown>; desired: Bag; live: Bag | undefined },
->(resourceType: string, sides: T, context: Evidence): T {
+>(resourceType: string, sides: T): T {
   const strip = <B extends Bag | undefined>(bag: B): B =>
-    withoutServiceAddedEntries(resourceType, bag, sides.desired, context);
+    withoutServiceAddedEntries(resourceType, bag, sides.desired);
   return { ...sides, previous: strip(sides.previous), live: strip(sides.live) };
 }
 
@@ -97,11 +86,10 @@ export async function withServiceAddedEntriesKept(
   resourceType: string,
   patch: JsonPatchOp[],
   desired: Bag,
-  requireModel: (purpose: string) => Promise<Bag>,
-  context: Evidence
+  requireModel: (purpose: string) => Promise<Bag>
 ): Promise<JsonPatchOp[]> {
   let result = patch;
-  for (const [key, row] of listsOf(resourceType, desired, context)) {
+  for (const [key, row] of listsOf(resourceType, desired)) {
     const writes = (op: JsonPatchOp): boolean => parsePointer(op.path)?.[0] === key;
     if (!result.some(writes)) continue;
     const live = await requireModel(`keep the ${key} entries the service added`);

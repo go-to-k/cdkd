@@ -327,8 +327,7 @@ function canonical(value: unknown): unknown {
 /** The same, comparing nothing the service added to a declared list by itself. */
 export function unappliedDeclaredPaths(
   resourceType: string,
-  context: UpdateContext | undefined,
   args: Parameters<typeof unappliedUpdatePaths>[0]
 ): ReturnType<typeof unappliedUpdatePaths> {
-  return unappliedUpdatePaths(comparedWithoutServiceAdded(resourceType, args, context));
+  return unappliedUpdatePaths(comparedWithoutServiceAdded(resourceType, args));
 }

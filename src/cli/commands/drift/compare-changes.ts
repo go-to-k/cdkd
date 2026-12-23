@@ -29,6 +29,7 @@ import {
 import { customResourceWrittenDriftKeys } from './custom-resource-written-keys.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-write.js';
+import { withoutServiceAddedEntries } from '../../../provisioning/cc-service-added-entries.js';
 import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
 import { isCapturedEmpty, unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
@@ -320,6 +321,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     comparedAws,
     resource.physicalId
   );
+  // A baseline without a read, or from before the service added them, does not hold them.
+  comparedAws = withoutServiceAddedEntries(resource.resourceType, comparedAws, comparedBaseline);
   return calculateResourceDrift(comparedBaseline, comparedAws, {
     ignorePaths: extraIgnorePaths.length ? [...ignorePaths, ...extraIgnorePaths] : ignorePaths,
     unionWalkObjects: useObserved,

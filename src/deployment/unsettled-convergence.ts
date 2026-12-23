@@ -348,7 +348,7 @@ export function sentValueUnheld(
   shown: Record<string, unknown>,
   physicalId?: string
 ): boolean {
-  const live = withoutServiceAddedEntries(cmp.resourceType, shown, desired, undefined);
+  const live = withoutServiceAddedEntries(cmp.resourceType, shown, desired);
   if (MERGE_SEMANTICS_KEYS.has(name)) return !tagsHeld(desired[name], live[name]);
   if (heldWhereFoldDropped(desired[name], sentDesired[name], live[name])) return true;
   if (sentDesired[name] === undefined) return false;

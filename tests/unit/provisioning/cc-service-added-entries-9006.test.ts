@@ -20,9 +20,11 @@ import {
 } from '../../../src/provisioning/cloud-control/unapplied-update.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
+import { heldRemovedKeys } from '../../../src/deployment/deploy-engine/observed-capture-held-removals.js';
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { withUnsettledRecordChanges } from '../../../src/cli/commands/drift/unsettled-changes.js';
 import type { ResourceState } from '../../../src/types/state.js';
-import type { ResourceProvider, UpdateContext } from '../../../src/types/resource.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
 
 type Bag = Record<string, unknown>;
 const FLEET = 'AWS::GameLift::Fleet';
@@ -51,7 +53,6 @@ async function after(args: {
   previous?: Bag[] | undefined;
   desired?: Bag[] | undefined;
   live: Bag[];
-  context?: UpdateContext;
   fleet?: Bag;
 }): Promise<{ list: unknown; reads: number }> {
   let reads = 0;
@@ -63,8 +64,7 @@ async function after(args: {
     () => {
       reads++;
       return Promise.resolve(bag(args.live));
-    },
-    args.context
+    }
   );
   return { list: appliedModel(bag(args.live), patch)?.[KEY], reads };
 }
@@ -92,20 +92,12 @@ describe('an update of the ports of a Realtime fleet (#9006)', () => {
     ["inside GameLift's range", [{ ...UDP, ToPort: 33450 }]],
   ])('revokes an undeclared rule %s, whatever the record says about it', async (_name, left) => {
     const live = [A, ...left, ...SERVICE];
-    const contexts: Array<UpdateContext | undefined> = [
-      undefined,
-      { unsettledProperties: new Set([KEY]) },
-      { unsettledProperties: new Set([KEY]), observedBeforeUpdate: bag(live) },
-      { unsettledProperties: new Set([KEY]), unsettledForwardValues: bag([A]), replayingState: true },
-    ];
-    for (const context of contexts)
-      for (const previous of [[A], live]) {
-        const { list } = await after({ previous, desired: [C], live, ...(context && { context }) });
-        expect(sorted(list)).toEqual(sorted([C, ...SERVICE]));
-        // The confirmation still sees one that stayed.
-        const seen = withoutServiceAddedEntries(FLEET, bag(live), bag([C]), context);
-        expect(seen[KEY]).toEqual([A, ...left]);
-      }
+    for (const previous of [[A], live]) {
+      const { list } = await after({ previous, desired: [C], live });
+      expect(sorted(list)).toEqual(sorted([C, ...SERVICE]));
+    }
+    // The confirmation still sees one that stayed.
+    expect(withoutServiceAddedEntries(FLEET, bag(live), bag([C]))[KEY]).toEqual([A, ...left]);
   });
 
   it('sends a declared rule once, when it equals one of GameLift, in any spelling', async () => {
@@ -120,20 +112,15 @@ describe('an update of the ports of a Realtime fleet (#9006)', () => {
     expect(out).toEqual({ list: [A], reads: 0 });
   });
 
-  it('reads nothing for another property, or a drift revert', async () => {
+  it('reads nothing for another property', async () => {
     expect((await after({ previous: [A], desired: [A], live: [A] })).reads).toBe(0);
-    const context = { desiredFromAwsReadback: true };
-    expect(await after({ previous: [A, ...SERVICE], desired: [B], live: [A], context })).toEqual({
-      list: [B],
-      reads: 0,
-    });
   });
 
   it('sends nothing when the model cannot be read', async () => {
     const read = (): Promise<never> => Promise.reject(new Error('refused'));
     const patch: JsonPatchOp[] = [{ op: 'remove', path: `/${KEY}` }];
     await expect(
-      withServiceAddedEntriesKept(FLEET, patch, bag(undefined), read, undefined)
+      withServiceAddedEntriesKept(FLEET, patch, bag(undefined), read)
     ).rejects.toThrow('refused');
   });
 });
@@ -144,9 +131,9 @@ describe('what AWS shows after the update (#9006)', () => {
     const sides = { previous: bag(live), desired: bag([A, B]), live: bag(live) };
     const args = (s: typeof sides) => ({ ...s, writeOnly: new Set<string>() });
     expect(unappliedUpdatePaths(args(sides))).not.toEqual([]);
-    expect(unappliedDeclaredPaths(FLEET, undefined, args(sides))).toEqual([]);
+    expect(unappliedDeclaredPaths(FLEET, args(sides))).toEqual([]);
     const ignored = { ...sides, desired: bag([A]) };
-    expect(unappliedDeclaredPaths(FLEET, undefined, args(ignored))).toEqual([[KEY]]);
+    expect(unappliedDeclaredPaths(FLEET, args(ignored))).toEqual([[KEY]]);
   });
 
   it.each<[string, Bag[] | undefined, Bag[], boolean]>([
@@ -215,6 +202,54 @@ describe('the engine and drift, which compare again after the provider (#9006)',
   });
 });
 
+describe('the warning for a removal AWS still shows (#9006)', () => {
+  it.each<[string, Bag[], Bag[], string[]]>([
+    ['a removed list AWS still holds', [A], [A, ...SERVICE], [KEY]],
+    ['a removed list of which only the rules of GameLift are left', [A], SERVICE, []],
+    ['a removed empty list', [], SERVICE, []],
+  ])('for %s', async (_name, previous, live, warned) => {
+    const record = { resourceType: FLEET, properties: bag(undefined), ccRemovalShownKeys: [KEY] };
+    const held = await heldRemovedKeys({
+      provider: {} as ResourceProvider,
+      prior: { resourceType: FLEET, properties: bag(previous) } as unknown as ResourceState,
+      record: record as unknown as ResourceState,
+      readback: bag(live),
+    });
+    expect(held).toEqual(warned);
+  });
+});
+
+describe('cdkd drift and its revert (#9006)', () => {
+  const drift = (aws: Bag[], observed?: Bag[]) =>
+    computeDriftChanges({
+      resource: {
+        ...{ physicalId: 'fleet-1', resourceType: FLEET, provisionedBy: 'cc-api' },
+        ...{ properties: bag([A]), attributes: {}, dependencies: [] },
+        ...(observed && { observedProperties: bag(observed) }),
+      } as ResourceState,
+      logicalId: 'R',
+      comparisonBaseline: bag(observed ?? [A]),
+      aws: bag(aws),
+      provider: {} as ResourceProvider,
+      resolvePrincipalUniqueId: () => Promise.resolve(undefined),
+    } as Parameters<typeof computeDriftChanges>[0]);
+
+  it.each<[string, Bag[], Bag[] | undefined, boolean]>([
+    ['there is no baseline', [A, ...SERVICE], undefined, false],
+    ['the baseline is older than the rules of GameLift', [A, ...SERVICE], [A], false],
+    ['the baseline holds them', [A, ...SERVICE], [A, ...SERVICE], false],
+    ['another rule was opened', [A, B, ...SERVICE], undefined, true],
+    ['a rule of GameLift was closed', [A, UDP], [A, ...SERVICE], true],
+  ])('compares the ports when %s', async (_name, aws, observed, drifted) => {
+    expect((await drift(aws, observed)).length > 0).toBe(drifted);
+  });
+
+  it('a revert to a baseline without them keeps them', async () => {
+    const { list } = await after({ previous: [B, ...SERVICE], desired: [A], live: [B, ...SERVICE] });
+    expect(sorted(list)).toEqual(sorted([A, ...SERVICE]));
+  });
+});
+
 describe('every list in the table', () => {
   it('names a real property, and entries of distinct identity', () => {
     for (const [type, lists] of Object.entries(CC_SERVICE_ADDED_ENTRIES))
@@ -235,7 +270,7 @@ describe('every list in the table', () => {
         const kept = live.filter((r) => SERVICE.includes(r) && !wanted.includes(r));
         expect(sorted(list)).toEqual(sorted(changed ? [...wanted, ...kept] : live));
         const shown = bag(list as Bag[] | undefined);
-        const seen = withoutServiceAddedEntries(FLEET, shown, bag(desired), undefined);
+        const seen = withoutServiceAddedEntries(FLEET, shown, bag(desired));
         if (changed) expect(sorted(seen[KEY])).toEqual(sorted(wanted));
       })
     );

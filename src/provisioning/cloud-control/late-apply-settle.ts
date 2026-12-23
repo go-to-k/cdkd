@@ -254,7 +254,7 @@ export async function confirmLateApplyRevert(
   for (;;) {
     const live = withoutHeldBeforeLive(
       input.resourceType,
-      withoutServiceAddedEntries(input.resourceType, await input.read(), desired, context),
+      withoutServiceAddedEntries(input.resourceType, await input.read(), desired),
       context,
       desired,
       input.previous
