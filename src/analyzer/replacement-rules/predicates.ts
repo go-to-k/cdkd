@@ -193,17 +193,17 @@ export function iamRolePathChanged(oldValue: unknown, newValue: unknown): boolea
   return !isDeepStrictEqual(oldPath, newPath);
 }
 
-const isHiddenText = (text: string): boolean =>
-  mentionsMask(text) || mentionsDynamicReference(text);
-
-/** The recorded id is `<database>|<table>`, after `<catalog>|` on the Cloud Control route. */
+/**
+ * The recorded id is `<database>|<table>`, after `<catalog>|` on the Cloud Control route. Without
+ * the recorded database in front (an import may name another), only the last part is known.
+ */
 function glueTableIsNamed(name: string, siblings: ReplacementSiblings | undefined): boolean {
+  const id = siblings?.physicalId?.toLowerCase() ?? '';
   const database = siblings?.oldProperties['DatabaseName'];
-  const tail =
-    typeof database === 'string' && !isHiddenText(database)
-      ? `${database.toLowerCase()}|${name}`
-      : name;
-  return `|${siblings?.physicalId?.toLowerCase() ?? ''}`.endsWith(`|${tail}`);
+  if (typeof database === 'string' && id.startsWith(`${database.toLowerCase()}|`)) {
+    return id.slice(database.length + 1) === name;
+  }
+  return id.endsWith(`|${name}`);
 }
 
 /**
@@ -229,7 +229,7 @@ export function glueTableNameChanged(
   if (oldName === undefined || newName === undefined) return false;
   if (oldName === null && newName !== null) {
     // A hidden name may be the current one. The provider refuses a real rename before any write.
-    if (isHiddenText(newName)) return false;
+    if (mentionsMask(newName) || mentionsDynamicReference(newName)) return false;
     return !glueTableIsNamed(newName, siblings);
   }
   return oldName !== newName;

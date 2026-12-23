@@ -80,6 +80,8 @@ describe('glueTableNameChanged (issue #3750)', () => {
   it.each([
     ['a table whose name holds a pipe', 'db', 'db|archive|orders', true],
     ['a Cloud Control id', 'db', '111111111111|db|orders', false],
+    ['a table whose name holds the database name', 'db', 'db|archive|db|orders', true],
+    ['a table imported from another database', 'target', 'source|orders', false],
     ['a hidden database name', '***', 'db|orders', false],
     ['no recorded id', 'db', undefined, true],
   ])('declaring `orders` on %s -> %s', (_label, database, physicalId, expected) => {
