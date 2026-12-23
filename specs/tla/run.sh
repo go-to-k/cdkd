@@ -64,8 +64,8 @@ BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced"
 BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk delete-in-flight/N-prefix:OwnRetryJoins delete-in-flight/N-message:WaitsOnADelete"
 CI_CONFIGS="$CI_CONFIGS esm-residue/E esm-residue/E-cc"
 BUG_CONFIGS="$BUG_CONFIGS esm-residue/E-prefix:NoSgFailure esm-residue/E-wait-prefix:NoSgFailure esm-residue/E-clean-prefix:NoStrandedEni esm-residue/E-late-foreign-prefix:NoStrandedEniAnywhere esm-residue/E-cc-prefix:NoStrandedEniAnywhere"
-CI_CONFIGS="$CI_CONFIGS global-table-capacity/C global-table-capacity/R"
-BUG_CONFIGS="$BUG_CONFIGS global-table-capacity/C-prefix:CapacityOrder global-table-capacity/R-prefix:ReplicaBaseline"
+CI_CONFIGS="$CI_CONFIGS global-table-capacity/C global-table-capacity/R global-table-capacity/I"
+BUG_CONFIGS="$BUG_CONFIGS global-table-capacity/C-prefix:CapacityOrder global-table-capacity/R-prefix:ReplicaBaseline global-table-capacity/I-prefix:NextSendAccepted"
 CI_CONFIGS="$CI_CONFIGS replica-scaling/I replica-scaling/L"
 BUG_CONFIGS="$BUG_CONFIGS replica-scaling/I-prefix:ReadAfterIndex replica-scaling/L-prefix:NoForgottenTarget"
 CI_CONFIGS="$CI_CONFIGS remnant-settle/R"
@@ -194,6 +194,9 @@ BUG_CONFIGS="$BUG_CONFIGS create-slot/C-prefix:NoRefusedCreate create-slot/C-slo
 # unread-removal/CdkdUnreadRemoval.tla (#9041).
 CI_CONFIGS="$CI_CONFIGS unread-removal/U"
 BUG_CONFIGS="$BUG_CONFIGS unread-removal/U-prefix:RecordedTurnsOff unread-removal/U-prefix-marks:LeavesUnowned"
+# create-interval/CdkdCreateInterval.tla (#9027; I-foreign: the assumption off).
+CI_CONFIGS="$CI_CONFIGS create-interval/I"
+BUG_CONFIGS="$BUG_CONFIGS create-interval/I-prefix:NoRefusedCreate create-interval/I-split-prefix:NoRefusedCreate create-interval/I-late-prefix:NoRefusedCreate create-interval/I-foreign:NoRefusedCreate"
 
 module_for() {
   case "$1" in
@@ -206,6 +209,7 @@ module_for() {
     observed-restore) echo CdkdObservedRestore.tla ;;
     create-settle) echo CdkdCreateSettle.tla ;;
     create-slot) echo CdkdCreateSlot.tla ;;
+    create-interval) echo CdkdCreateInterval.tla ;;
     cc-create-budget) echo CdkdCcCreateBudget.tla ;;
     delete-in-flight) echo CdkdDeleteInFlight.tla ;;
     esm-residue) echo CdkdEsmResidue.tla ;;

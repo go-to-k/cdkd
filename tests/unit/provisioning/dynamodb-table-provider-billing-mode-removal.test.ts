@@ -99,13 +99,15 @@ describe('DynamoDBTableProvider BillingMode removal resets to PROVISIONED (issue
             Table: {
               TableName: TABLE_NAME,
               TableArn: TABLE_ARN,
-              // The first DescribeTable is update()'s own read; UPDATING must then outlast the
-              // 60-poll default.
-              TableStatus: describeCalls > 90 ? 'ACTIVE' : 'UPDATING',
+              // The first DescribeTable is update()'s own read of a settled table; UPDATING must
+              // then outlast the 60-poll default.
+              TableStatus: describeCalls === 1 || describeCalls > 90 ? 'ACTIVE' : 'UPDATING',
               BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
               // A table can report ACTIVE before its indexes do after a billing-mode flip.
               GlobalSecondaryIndexes: [
-                { IndexName: 'gsi', IndexStatus: describeCalls > 95 ? 'ACTIVE' : 'UPDATING' },
+                { IndexName: 'gsi', IndexStatus:
+                    describeCalls === 1 || describeCalls > 95 ? 'ACTIVE' : 'UPDATING',
+                },
               ],
             },
           });

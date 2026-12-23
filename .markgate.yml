@@ -429,6 +429,7 @@ gates:
       - "src/provisioning/providers/dynamodb-globaltable/read.ts"
       - "src/provisioning/providers/dynamodb-globaltable/replica-index-capacity.ts"
       - "src/provisioning/providers/dynamodb-globaltable/gsi-diff.ts"
+      - "src/provisioning/providers/dynamodb-table/waits.ts"
       - "src/provisioning/providers/docdb/instance.ts"
       - "src/provisioning/providers/neptune/instance.ts"
       - "src/provisioning/providers/servicediscovery/namespace.ts"

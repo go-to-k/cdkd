@@ -23,7 +23,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `table-tags/CdkdTableTags.tla` | Pending DynamoDB table tags can block rollback writes and deletion even on an active table. The model retries only the refused request. | #8354 (FinishTagChanges) |
 | `nat-clear/CdkdNatClear.tla` | A drift revert clearing a NAT gateway’s secondary private IP addresses after Cloud Control reports SUCCESS with stale values | #8336 (confirm the clear with bounded GetResource rereads) |
 | `cc-delete-settle/CdkdCcDeleteSettle.tla` | A Cloud Control delete the handler accepts and then stops waiting for (`NotStabilized`, "Exceeded attempts to wait") while the service goes on deleting: the re-sent delete joins it; and a handler answering NotFound while a holder keeps the resource, or for a resource the service owns | #8063's destroy arm (fixed: the delete is re-sent on `NotStabilized`, modelled as `Budget = 3`); #8713 (fixed: a NotFound is confirmed by a read and re-sent while the resource still reads, `ConfirmNotFound`); #8953 (fixed: the refusal of a resource the service owns is final, `AcceptBuiltIn`) |
-| `global-table-capacity/CdkdGlobalTableCapacity.tla` | DynamoDB write capacity adjustments and regional read overrides before drift capture. | [#8340](https://github.com/go-to-k/cdkd/issues/8340) |
+| `global-table-capacity/CdkdGlobalTableCapacity.tla` | DynamoDB write capacity adjustments and regional read overrides before drift capture, and indexes that lag a table class change. | [#8340](https://github.com/go-to-k/cdkd/issues/8340) |
 | `replica-scaling/CdkdReplicaScaling.tla` | When a new index's read in another region is sent, and a scaling target AWS would not remove. | [#8889](https://github.com/go-to-k/cdkd/issues/8889) |
 | `remnant-settle/CdkdRemnantSettle.tla` | A failed Cloud Control create can leave a resource still being created. Check ownership and protection before cleanup, then retry a refused delete on a bounded schedule. | #8063 (`Budget = 4`), #8310 (`Guard = TRUE`), #8375 (`StopUnconfirmed = TRUE`) |
 | `parent-slot/CdkdParentSlot.tla` | A replacement of a record whose AWS object is a parent's one slot, keyed by an identifier naming the value (`AWS::EC2::VPCDHCPOptionsAssociation`): create-first and delete-first forward orders, the deploy's cleanup delete of the old record, and the rollback's probe, re-adopt or re-create of it, against a Cloud Control delete that resets the slot whatever it holds | #8076 (fixed: the delete leaves a slot holding another value, and the rollback's probe reports such an old record gone so it is re-created, refusing when the slot cannot be read; modelled as `FixDelete` and `FixProbe`) |
@@ -59,6 +59,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `create-over-leftover/CdkdCreateOverLeftover.tla` | A deploy after a Ctrl-C during a create, over the resource that create left in AWS: AWS refuses the new one while the leftover holds what only one may hold (a VPC endpoint's private DNS name), and the successful deploy then settles the journal | #8968 (fixed: a refused create deletes its own logical id's leftover and sends again until AWS lets go of what it held; two AWS-assigned ids are two resources to the settle) |
 | `create-slot/CdkdCreateSlot.tla` | Creates of a type AWS makes one at a time per account and Region (`AWS::PCS::Cluster`), in one app, in several stacks of one command, and beside one another process creates | #9005 (fixed: the creates of one process wait in line, and each lists what is still creating before it is sent; a create that failed with that code is still never re-sent) |
 | `unread-removal/CdkdUnreadRemoval.tla` | Removing a readable switch together with its write-only settings on Cloud Control (a Cloud WAN attachment's NAT gateway, a Cognito pool's MFA) across failed updates and their retries or reverts | #9041 (fixed: the removal turns off what this stack recorded, or sent while AWS showed it off, and nothing else) |
+| `create-interval/CdkdCreateInterval.tla` | Creates of a type AWS accepts once per minute per account and Region (`AWS::HealthLake::FHIRDatastore`), sent by one process, with a handler that reaches the service late, and beside another process | #9027 (fixed: the sends of one process are spaced; a create that failed is still never re-sent) |
 
 ## Running
 
@@ -173,6 +174,8 @@ the model changed so that an invariant that held on main no longer does.
 | `global-table-capacity/R-prefix` | Capture when ACTIVE while reads still show the source | ReplicaBaseline | **violated** ([#8348](https://github.com/go-to-k/cdkd/issues/8348)) |
 | `global-table-capacity/C` | Wait for active, in-range capacity and use the observed write | CapacityOrder | holds |
 | `global-table-capacity/C-prefix` | Proceed immediately after registering the target | CapacityOrder | **violated** ([#8340](https://github.com/go-to-k/cdkd/issues/8340)) |
+| `global-table-capacity/I` | Wait for the indexes as well as the table before the next UpdateTable | NextSendAccepted | holds |
+| `global-table-capacity/I-prefix` | Send as soon as the table is ACTIVE | NextSendAccepted | **violated** ([#9051](https://github.com/go-to-k/cdkd/issues/9051)) |
 | `replica-scaling/I` | Hold back a replica's read of an index until the index exists | ReadAfterIndex | holds |
 | `replica-scaling/I-prefix` | Send it with the other replica settings | ReadAfterIndex | **violated** ([#8889](https://github.com/go-to-k/cdkd/issues/8889)) |
 | `replica-scaling/L` | Name a target AWS would not remove in the record | NoForgottenTarget | holds |
@@ -342,6 +345,11 @@ the model changed so that an invariant that held on main no longer does.
 | `unread-removal/U` | `Evidence = "owned"` (main), 6 steps, each an update that applies, is reported but not applied, or fails before or after it lands, or a change by hand | TypeOK, RecordedIsApplied, RecordedTurnsOff, AttemptTurnsOff, LeavesUnowned | holds (CI) — #9041 fixed |
 | `unread-removal/U-prefix` | `Evidence = "previous"`: the step asks the previous side alone, which after a failed update is AWS's read-back | RecordedTurnsOff | **violated: #9041**, pre-fix witness |
 | `unread-removal/U-prefix-marks` | `Evidence = "marks"`: any key a failed update left unsettled counts as this stack's | LeavesUnowned | **violated**: turns off a feature that was on before the update |
+| `create-interval/I` | `Spaced = Atomic = TRUE`, `Gap = Minute + Late` (main) | NoRefusedCreate, EveryCreateEnds | holds (CI) — #9027 fixed |
+| `create-interval/I-prefix` | `Spaced = FALSE` (main before #9027: every create was sent at once) | NoRefusedCreate | **violated: #9027**, pre-fix witness |
+| `create-interval/I-split-prefix` | `Atomic = FALSE` (the send is recorded in a later step than the check) | NoRefusedCreate | **violated**, witness — two waiters take the same minute |
+| `create-interval/I-late-prefix` | `Gap = Minute` (no room for a handler that reaches the service late) | NoRefusedCreate | **violated**, witness |
+| `create-interval/I-foreign` | `Foreign = TRUE` (the assumption off: another process creates one) | NoRefusedCreate | **violated**, by design: cdkd does not look for it |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to

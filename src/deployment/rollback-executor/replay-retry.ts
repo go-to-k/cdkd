@@ -19,6 +19,7 @@ import {
   markLeafCertifiedBag,
   markSameGenerationBag,
 } from '../secret-redaction.js';
+import { withCreateTokens } from '../create-token-scope.js';
 import { deadlineAllowsRetryAfter } from '../resource-deadline.js';
 import { withRetry } from '../retry.js';
 import { isRetryableDeleteFailure } from '../retryable-errors.js';
@@ -256,30 +257,32 @@ export async function createWithRollbackRetry(
   }
   const maskedLogger = createMaskedRetryLogger(logger, mask);
   const shownId = safe(logicalId);
-  return await withRetry(
-    () =>
-      withRetry(create, shownId, {
-        logger: maskedLogger,
-        ...(replaysAmbiguousCreate(provider, outer.resourceType) && {
-          replayAmbiguousSocketError: true,
+  const recreate = (): Promise<ResourceCreateResult> =>
+    withRetry(
+      () =>
+        withRetry(create, shownId, {
+          logger: maskedLogger,
+          ...(replaysAmbiguousCreate(provider, outer.resourceType) && {
+            replayAmbiguousSocketError: true,
+          }),
+          ...(isInterrupted && {
+            isInterrupted,
+            onInterrupted: () =>
+              new Error('Rollback interrupted while retrying the replay re-create'),
+          }),
         }),
+      shownId,
+      {
+        ...RECREATE_RETRY_SCHEDULE,
+        logger: maskedLogger,
         ...(isInterrupted && {
           isInterrupted,
-          onInterrupted: () =>
-            new Error('Rollback interrupted while retrying the replay re-create'),
+          onInterrupted: () => new Error(outer.interruptedMessage),
         }),
-      }),
-    shownId,
-    {
-      ...RECREATE_RETRY_SCHEDULE,
-      logger: maskedLogger,
-      ...(isInterrupted && {
-        isInterrupted,
-        onInterrupted: () => new Error(outer.interruptedMessage),
-      }),
-      isRetryable: outer.isRetryable,
-    }
-  );
+        isRetryable: outer.isRetryable,
+      }
+    );
+  return await withCreateTokens(logicalId, recreate);
 }
 
 const ROLLBACK_DELETE_RETRY_SCHEDULE = {
