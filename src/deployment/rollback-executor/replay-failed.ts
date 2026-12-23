@@ -92,6 +92,7 @@ import { deleteWithRollbackRetry, restoredOnUpdatedId } from './replay-retry.js'
 import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
+import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 
 export async function replayFailedOperationsUnbound(
   failedOps: FailedOperation[],
@@ -178,12 +179,13 @@ export async function replayFailedOperationsUnbound(
         }
 
         case 'skip-failed-superseded': {
-          // Left alone under Retain, it is still recorded: a later user delete strips unrecorded keys.
+          // Left alone under Retain, it is still recorded: a later user delete strips
+          // unrecorded keys.
           if (
             effectiveDeletionPolicy(op.resourceType, op.deletionPolicy, op.attemptedProperties) ===
             'Retain'
           ) {
-            await noteRetainedResource(op.resourceType, op.logicalId, op.physicalId);
+            await keepRetainedAccessKeys(op.resourceType, op.logicalId, op.physicalId);
           }
           logger.warn(
             safeMsg`  Rollback: Skipping failed CREATE of ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) — it created ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))} before failing, and a later deploy or rollback may own a resource under that id now; if it is not in use, delete it manually`

@@ -181,6 +181,64 @@ describe('a destroy over a superseded user owning a kept key', () => {
     expect(seen).toEqual([true]);
   });
 
+  it.each([
+    ['records it, then deletes the state', false],
+    ['keeps the state and fails when it cannot be recorded', true],
+  ])('a destroy keeping an access key under DeletionPolicy: Retain %s', async (_l, writeFails) => {
+    const s: StackState = {
+      version: 8,
+      stackName: 'Owner',
+      region: REGION,
+      resources: {
+        Key: {
+          physicalId: 'AKIAKEPTEXAMPLE',
+          resourceType: 'AWS::IAM::AccessKey',
+          properties: { UserName: 'u' },
+          deletionPolicy: 'Retain',
+        },
+      },
+      outputs: {},
+      lastModified: 1,
+    };
+    const deleteState = vi.fn().mockResolvedValue(undefined);
+    const saveState = vi.fn().mockResolvedValue('"etag"');
+    const saveRetained = writeFails
+      ? vi.fn(async () => {
+          throw new Error('SlowDown');
+        })
+      : vi.fn(async () => undefined);
+    const result = await runDestroyForStack('Owner', s, {
+      stateBackend: {
+        saveState,
+        loadCreateTokenLedger: vi.fn(async () => null),
+        deleteState,
+        getState: vi.fn(async () => ({ state: s, etag: 'e' })),
+        listStacks: vi.fn().mockResolvedValue([]),
+        loadRetainedRecord: vi.fn(async () => null),
+        saveRetainedResources: saveRetained,
+        ensureRetainedTombstone: vi.fn(async () => undefined),
+      } as unknown as S3StateBackend,
+      lockManager: { acquireLock: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as unknown as LockManager,
+      providerRegistry: {
+        getProviderFor: () => ({ provider: { delete: providerDelete, disableOuterRetry: true } }),
+        getProvider: () => ({ delete: providerDelete }),
+      } as unknown as ProviderRegistry,
+      baseAwsClients: {} as AwsClients,
+      baseRegion: REGION,
+      stateBucket: 'test-bucket',
+      skipConfirmation: true,
+      stackDestroy: true,
+    });
+    expect(providerDelete).not.toHaveBeenCalled();
+    expect(saveRetained).toHaveBeenCalled();
+    expect(deleteState).toHaveBeenCalledTimes(writeFails ? 0 : 1);
+    expect(result.errorCount > 0).toBe(writeFails);
+    if (writeFails) {
+      const kept = saveState.mock.calls.at(-1)?.[2] as StackState | undefined;
+      expect(kept?.resources['Key']?.physicalId).toBe('AKIAKEPTEXAMPLE');
+    }
+  });
+
   it('another skip still drops the record (the control)', async () => {
     providerDelete.mockResolvedValue({ outcome: 'skipped', reason: 'some other reason' });
     const { result, deleteState } = run('Other', true);

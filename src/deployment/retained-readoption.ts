@@ -18,6 +18,7 @@ import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
 import { displayStackName, safeMsg } from '../utils/display-safe.js';
 import { CdkdError } from '../utils/error-handler.js';
 import { markNonRetryable } from './retryable-errors.js';
+import type { KeptKeyWriter } from './stack-access-keys.js';
 
 type RetainedBackend = Pick<
   S3StateBackend,
@@ -73,8 +74,6 @@ export function startEarlierRetainedRead(
   return { read, done };
 }
 
-export type KeptAccessKeyWriter = (entry: RetainedResource) => Promise<void>;
-
 /**
  * Records a Retain-kept access key in `retained.json` before its record is let go; a failed write
  * throws, so the caller keeps the record.
@@ -83,7 +82,7 @@ export function keptAccessKeyWriter(
   backend: RetainedBackend,
   stackName: string,
   region: string
-): KeptAccessKeyWriter {
+): KeptKeyWriter {
   return (entry) =>
     serialRetained(backend, stackName, region, async () => {
       try {

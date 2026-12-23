@@ -141,6 +141,18 @@ export async function persistRetainedAccessKey(
   keys.kept.add(id);
 }
 
+/** Records and notes the access keys a Retain arm keeps; other types are untouched. */
+export async function keepRetainedAccessKeys(
+  resourceType: string,
+  logicalId: string,
+  ...ids: unknown[]
+): Promise<void> {
+  for (const id of ids) {
+    await persistRetainedAccessKey(logicalId, resourceType, id);
+    noteRetainedAccessKey(resourceType, id);
+  }
+}
+
 function keyIdOf(record: unknown): string | undefined {
   const r = record as { resourceType?: unknown; physicalId?: unknown } | null | undefined;
   return r?.resourceType === ACCESS_KEY && typeof r.physicalId === 'string' && r.physicalId !== ''

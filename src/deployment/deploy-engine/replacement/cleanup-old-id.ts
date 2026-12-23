@@ -7,7 +7,7 @@ import type { RecordedSecretValues } from '../../secret-redaction.js';
 import { removeSuperseded } from '../../superseded-resources.js';
 import { deleteReplacedAfterCreate, recordSupersededForDeferral } from './delete-replaced.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
-import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
+import { keepRetainedAccessKeys } from '../../stack-access-keys.js';
 
 /**
  * As CloudFormation cleanup: sent only after deploy success, never fails it, never for an id
@@ -35,7 +35,7 @@ export async function deleteOldIdAfterDeploy(
         ? 'Snapshot'
         : undefined;
   if (keptBy === 'Retain') {
-    await noteRetainedResource(oldResource.resourceType, logicalId, oldResource.physicalId);
+    await keepRetainedAccessKeys(oldResource.resourceType, logicalId, oldResource.physicalId);
     deps.logger.info(
       safeMsg`  ${logicalId} has UpdateReplacePolicy: Retain — its old physical id (${shownOldId}) is not sent a Delete and is no longer tracked by cdkd`
     );

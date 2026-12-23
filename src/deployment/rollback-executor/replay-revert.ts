@@ -79,7 +79,7 @@ import {
 import { withForwardRemovals } from './forward-removals.js';
 import { namesToConfirm } from '../confirmed-lists.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
-import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
+import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 
 /**
  * No `reason` for a deferred delete that was never sent: a reason on the event marks a survivor
@@ -255,7 +255,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     }
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
-    await noteRetainedResource(op.resourceType, op.logicalId, survivorId, current.physicalId);
+    await keepRetainedAccessKeys(op.resourceType, op.logicalId, survivorId, current.physicalId);
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     const heldLine = await holdRetainedNewKey(ctx, retainedReaders, op.logicalId, current);
     if (heldLine !== undefined) {

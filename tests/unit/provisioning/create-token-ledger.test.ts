@@ -18,6 +18,8 @@ import {
   type CreateTokenLedgerStore,
 } from '../../../src/provisioning/providers/create-token-ledger.js';
 import { stackScopedCreateToken } from '../../../src/provisioning/providers/idempotency-token.js';
+import { deleteOldIdAfterDeploy } from '../../../src/deployment/deploy-engine/replacement/cleanup-old-id.js';
+import { queueMovedIdCleanup } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { withStackScope } from '../../../src/provisioning/resource-name.js';
 import {
   notifyStateSaved,
@@ -150,6 +152,36 @@ describe('reserveStackCreateToken', () => {
     await inDeploy(mem.store, () => noteRetainedResource('AWS::EFS::FileSystem', 'Fs', undefined));
     expect(mem.current()!.nonce).not.toBe(nonce);
     await expect(noteRetainedResource('AWS::EFS::FileSystem', 'Fs', undefined)).resolves.toBeUndefined();
+  });
+
+  it('the Retain arms that only keep access keys never rotate a ledger-token type', async () => {
+    const mem = memoryStore();
+    await inDeploy(mem.store, () => reserveStackCreateToken(FS));
+    const nonce = mem.current()!.nonce;
+    const saves = mem.saves.length;
+    const efs = { physicalId: 'fs-1', resourceType: 'AWS::EFS::FileSystem', properties: {} };
+    const quiet = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    await inDeploy(mem.store, async () => {
+      await deleteOldIdAfterDeploy({} as never, { logger: quiet, options: {} } as never, {
+        logicalId: 'Fs',
+        oldResource: efs,
+        deleteProvider: { delete: vi.fn() } as never,
+        deleteProvisionedBy: 'sdk',
+        updateReplacePolicy: 'Retain',
+        secrets: new Map(),
+        noEchoDeleteValues: async () => undefined,
+      });
+      await queueMovedIdCleanup(
+        { onSuperseded: vi.fn() } as never,
+        { ctx: { logger: quiet } as never, result: { warnings: 0 }, mask: (t: string) => t, stateResources: {} },
+        { logicalId: 'Fs' },
+        { ...efs, updateReplacePolicy: 'Retain' },
+        { oldPhysicalIdLeftForCleanup: true },
+        { provider: { delete: vi.fn() } as never, provisionedBy: 'sdk', secrets: new Map() }
+      );
+    });
+    expect(mem.current()!.nonce).toBe(nonce);
+    expect(mem.saves.length).toBe(saves);
   });
 
   it('does not create a ledger on a rotation when the stack has none', async () => {

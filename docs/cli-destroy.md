@@ -225,6 +225,14 @@ carried a suffix, its absence sends the next deploy to the stack's earlier
 [One stack name per account and region, internals](state-store-internals.md)
 has the full rules.
 
+A destroy that keeps an access key under `DeletionPolicy: Retain` writes it
+to `retained.json` before it deletes the stack's record, so a later delete of
+its IAM user keeps the key. If that write fails, the destroy keeps the state,
+names the key and exits non-zero: run it again once the state bucket is
+writable. A deploy or rollback that keeps an access key writes it there too,
+which ends the older-cdkd history license for that stack the same way a
+destroy does.
+
 A destroy by an older cdkd wrote no `retained.json`; the next deploy creates
 beside what it kept in the same way.
 

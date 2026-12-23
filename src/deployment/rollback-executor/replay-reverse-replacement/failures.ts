@@ -4,14 +4,14 @@ import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import { createdBeforeFailure } from '../../../provisioning/auxiliary-failure.js';
 import { deleteSkipReason } from '../../delete-outcome.js';
-import { safeMsg } from '../../../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure, VERBOSE_POINTER } from '../../../utils/aws-failure-text.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { markRedactedCause } from '../../retryable-errors.js';
 import { refusalResourceType, shownLogicalId } from '../messages.js';
 import type { ReplayOpScope } from '../replay-scope.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
-import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
+import { keepRetainedAccessKeys } from '../../stack-access-keys.js';
 
 export interface MarkedRecreateScope {
   op: ReplayOpScope['op'];
@@ -81,8 +81,10 @@ export async function deleteMarkedRecreate(
   }
   if (s.deletionPolicy === 'Retain' || s.deletionPolicy === 'Snapshot') {
     // It was never recorded: a failed write leaves nothing to keep, so it only warns.
-    await noteRetainedResource(s.oldType, s.op.logicalId, madeId).catch((error: unknown) =>
-      s.logger.warn(s.mask(`  Rollback: ${error instanceof Error ? error.message : String(error)}`))
+    await keepRetainedAccessKeys(s.oldType, s.op.logicalId, madeId).catch((error: unknown) =>
+      s.logger.warn(
+        s.mask(`  Rollback: ${displaySafe(error instanceof Error ? error.message : String(error))}`)
+      )
     );
     s.logger.warn(
       safeMsg`  Rollback: the failed re-create of ${shown} made ${id} before failing; ` +

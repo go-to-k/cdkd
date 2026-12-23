@@ -5,10 +5,14 @@ import { displaySafe, displayStackName, safeMsg } from '../../../utils/display-s
 import { getLiveRenderer } from '../../../utils/live-renderer.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
 import { deleteStateAndReceiver } from './state-and-receiver.js';
-import { isAccessKeySkipReason } from '../../../deployment/stack-access-keys.js';
+import {
+  isAccessKeySkipReason,
+  type KeptKeyWriter,
+} from '../../../deployment/stack-access-keys.js';
 import { ledgerKeepsDestroyedRecord } from './ledger-only-creates.js';
 import type { RetainedResource } from '../../../state/s3-state-backend.js';
 import {
+  keptAccessKeyWriter,
   recordRetainedForReadoption,
   startEarlierRetainedRead,
   type EarlierRead,
@@ -522,7 +526,14 @@ export async function destroyStackUnderLock({
       result.blockedCount > 0 ||
       result.skippedCount > result.journaledOrphanSkips ||
       // State is also kept while a create that only the create-token ledger names is unsettled.
-      (await ledgerKeepsDestroyedRecord(resourceFrame, regionForState, journaledUnderLock));
+      (await ledgerKeepsDestroyedRecord(resourceFrame, regionForState, journaledUnderLock)) ||
+      // A kept access key must reach retained.json before the state that records it goes.
+      !(await recordKeptAccessKeys(
+        keptAccessKeyWriter(ctx.stateBackend, stackName, regionForState),
+        retainedForReadoption,
+        result,
+        logger
+      ));
     statePreserved = preserveState;
     if (!preserveState) {
       result.stateDeleted = await deleteStateAndReceiver(resourceFrame, regionForState);
@@ -649,4 +660,23 @@ export async function destroyStackUnderLock({
   }
 
   return result;
+}
+
+async function recordKeptAccessKeys(
+  write: KeptKeyWriter,
+  kept: readonly RetainedResource[],
+  result: { errorCount: number },
+  logger: { error(message: string): void }
+): Promise<boolean> {
+  for (const entry of kept) {
+    if (entry.resourceType !== 'AWS::IAM::AccessKey') continue;
+    try {
+      await write(entry);
+    } catch (error) {
+      logger.error(safeMsg`  ✗ ${error instanceof Error ? error.message : String(error)}`);
+      result.errorCount++;
+      return false;
+    }
+  }
+  return true;
 }

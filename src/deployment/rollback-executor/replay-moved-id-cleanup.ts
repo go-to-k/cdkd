@@ -21,7 +21,7 @@ import { safe, shownLogicalId, throwIfDeleteSkipped } from './messages.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import type { RollbackExecutorContext, RollbackReplayResult } from './types.js';
-import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
+import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 
 interface MovedIdCleanup {
   readonly logicalId: string;
@@ -112,7 +112,7 @@ export async function queueMovedIdCleanup(
   const shown = displaySafe(mask(String(displayPhysicalId(sent.resourceType, sent.physicalId))));
   const policy = sent.updateReplacePolicy;
   if (policy === 'Retain') {
-    await noteRetainedResource(sent.resourceType, logicalId, sent.physicalId);
+    await keepRetainedAccessKeys(sent.resourceType, logicalId, sent.physicalId);
     scope.ctx.logger.info(
       mask(
         `  Rollback: ${safe(logicalId)} has UpdateReplacePolicy: Retain — the physical id it ` +
