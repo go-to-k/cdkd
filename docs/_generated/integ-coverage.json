@@ -1961,6 +1961,7 @@
         "globaltable-stream-view-type",
         "globaltable-template-baseline-drift",
         "lambda",
+        "rollback-observed-baseline-refresh",
         "rollback-replay-effective-props",
         "tags-propagation"
       ],
@@ -2019,6 +2020,9 @@
           "literal"
         ],
         "lambda": [
+          "l2"
+        ],
+        "rollback-observed-baseline-refresh": [
           "l2"
         ],
         "rollback-replay-effective-props": [

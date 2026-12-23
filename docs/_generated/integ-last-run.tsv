@@ -209,9 +209,9 @@ drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
 drift-nested-unset-members	2026-12-22T21:30:14Z	PASS	401	verify.sh	rc ok, orph clean
-drift-no-snapshot-spellings	2026-12-23T15:54:35Z	PASS	617	verify.sh	rc ok, orph clean
+drift-no-snapshot-spellings	2026-12-23T21:18:35Z	PASS	596	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 drift-revert	2026-12-23T14:49:00Z	PASS	968	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-drift-revert-arrays	2026-12-23T03:42:04Z	PASS	234	verify.sh	PR #8973 (#8963, #8969) 230b763d9 us-east-1; rc ok, orph clean
+drift-revert-arrays	2026-12-23T20:59:44Z	PASS	311	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-cloudfront-dependents	2026-11-29T09:56:18Z	PASS	558	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -225,7 +225,7 @@ drift-revert-vpc	2026-12-22T10:49:05Z	PASS	446	verify.sh	us-east-1, PR #8839 f19
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-s3-fresh-bucket-baseline	2026-12-22T22:19:02Z	PASS	133	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 drift-sdk-unset-keys	2026-12-22T17:27:30Z	PASS	511	verify.sh	rc ok, orph clean
-drift-sg-sibling-rules	2026-12-23T14:17:37Z	PASS	736	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
+drift-sg-sibling-rules	2026-12-23T21:08:34Z	PASS	681	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 drift-sibling-query-logging-archive-rule	2026-12-22T22:22:59Z	PASS	241	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 drift-sibling-recapture-subnet-ipv6	2026-12-22T20:47:44Z	PASS	207	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 drift-sns-sibling-subscription	2026-12-22T22:06:34Z	PASS	263	verify.sh	PR #8936 (#8931) 03382adbf us-east-1; rc ok, orph clean
@@ -235,9 +235,9 @@ dsql	2026-12-19T10:58:09Z	PASS	431	verify.sh	rc ok, orph clean; multi-Region Tag
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 dynamodb-autoscaling	2026-12-18T12:22:06Z	PASS	155	verify.sh	rc ok, orph clean
 dynamodb-fix-forward-orphan	2026-12-15T14:44:38Z	PASS	171	verify.sh	us-east-1; fix-forward deleted the earlier failed CREATE and kept the re-used table name after rebase; destroy 3 deleted/0 errors, 0 orphans; dedicated state bucket removed
-dynamodb-globaltable	2026-12-23T18:22:35Z	PASS	2335	verify.sh	PR #9053 at 551699d59; rc ok, orph clean
+dynamodb-globaltable	2026-12-23T21:29:39Z	PASS	2149	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 dynamodb-globaltable-implied-stream	2026-12-15T17:51:29Z	PASS	381	verify.sh	us-east-1 + us-west-2; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
-dynamodb-globaltable-replica-settings	2026-12-22T20:21:12Z	PASS	4143	verify.sh	#8933 at 789bc9704; verify PASS line, destroy 0 errors, orph clean (rc line not captured: launcher overwritten); own bucket
+dynamodb-globaltable-replica-settings	2026-12-23T22:03:28Z	PASS	4153	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 dynamodb-globaltable-unsettled-index-insights	2026-12-15T17:46:18Z	PASS	100	verify.sh	us-east-1; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
 dynamodb-globaltable-unsettled-replica-capacity	2026-12-15T17:54:44Z	PASS	582	verify.sh	us-east-1 + us-west-2; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
 dynamodb-gsi-update	2026-12-20T19:46:18Z	PASS	5596	verify.sh	rc ok, orph clean (PR #8767)
@@ -339,7 +339,7 @@ globaltable-delete-protection-preflight	2026-12-23T05:55:04Z	PASS	501	verify.sh	
 globaltable-fix-forward-orphan	2026-11-29T11:35:14Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-keyschema-replace	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 globaltable-stream-view-type	2026-12-22T21:43:02Z	PASS	1347	verify.sh	PR 8935 at 51468962d; rc ok, orph clean; own bucket
-globaltable-template-baseline-drift	2026-12-23T09:34:32Z	PASS	90	verify.sh	rc ok, orph clean
+globaltable-template-baseline-drift	2026-12-23T20:57:12Z	PASS	90	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 glue-securityconfig-replace	2026-12-03T13:10:28Z	PASS	60	verify.sh	rc ok, orph clean (#7640 b3)
 glue-update-hardening	2026-12-23T15:52:19Z	PASS	481	verify.sh	rc ok, orph clean
 groundstation-telemetry-sink	2026-12-21T09:16:15Z	PASS	81	verify.sh	rc ok, orph clean; #8803 provenance retry (§8-d: RED with retry + row reverted, GREEN with row only removed)
@@ -608,7 +608,7 @@ rollback-invalid-refusal	2026-12-23T19:35:12Z	PASS	711	verify.sh	PR 8892 at 547d
 rollback-lost-copy-settle	2026-12-23T19:38:55Z	PASS	181	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-minted-id-survivor	2026-12-23T19:40:43Z	PASS	65	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-nested-cross-region-secret	2026-12-23T19:51:02Z	PASS	567	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-rollback-observed-baseline-refresh	2026-12-23T19:58:14Z	PASS	381	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
+rollback-observed-baseline-refresh	2026-12-23T21:03:53Z	PASS	496	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 rollback-orphan-reader-keep	2026-12-23T20:00:48Z	PASS	110	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-recreated-connection-readers	2026-12-23T20:04:41Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-regenerated-secret	2026-12-23T20:08:51Z	PASS	196	verify.sh	PR 8892 at 547d562112: rc ok, orph clean

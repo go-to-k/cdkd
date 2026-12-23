@@ -17,6 +17,19 @@ import type {
 export type { DeleteContext } from '../../provisioning/region-check.js';
 import type { DeleteContext } from '../../provisioning/region-check.js';
 
+export interface MirroredMember {
+  /**
+   * From the property's name on; a list entry by the member that names it. `leftOutEmpty`: the read
+   * leaves out an entry that would hold only its name, so the member may add or remove the entry.
+   */
+  readonly path: readonly (
+    | string
+    | { readonly by: string; readonly is: string; readonly leftOutEmpty?: true }
+  )[];
+  /** Whether what AWS holds there (`undefined` when absent) is what the template makes it. */
+  readonly holdsDeclared: (live: unknown) => boolean;
+}
+
 export interface ResourceProvider {
   /**
    * Unlisted properties route create/update to Cloud Control if it supports the type; no entry
@@ -220,6 +233,17 @@ export interface ResourceProvider {
   ): Promise<SurvivorIdentityRead>;
 
   parentSlotMoved?(physicalId: string, logicalId: string, resourceType: string): Promise<boolean>;
+
+  /**
+   * The members AWS reads back for a value `properties` declares under another property, and those
+   * whose value the write removed: one of `sentFrom`, what each write started from, still had it.
+   */
+  getMirroredMembers?(
+    resourceType: string,
+    properties: Record<string, unknown>,
+    sentFrom: readonly Record<string, unknown>[],
+    read: Record<string, unknown>
+  ): Promise<MirroredMember[]>;
 
   /** properties may be absent or {}: fall back to the type-level answer. */
   getDriftUnknownPaths?(
