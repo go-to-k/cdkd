@@ -51,8 +51,10 @@ export async function globalEventsForUpdate(
   context: UpdateContext | undefined
 ): Promise<{ send?: boolean | undefined; kept?: true; turnedOff?: true }> {
   const declared = trailBoolean(properties[KEY]);
-  if (declared !== undefined) return { send: declared };
   const multiRegion = trailBoolean(properties['IsMultiRegionTrail']);
+  // A drift revert fills the bag from AWS, so its false is a live value, not a declared one.
+  const fromReadback = context?.desiredFromAwsReadback && multiRegion === true;
+  if (declared !== undefined && !fromReadback) return { send: declared };
   if (multiRegion === true) return { send: true };
   if (context?.desiredFromAwsReadback) return {};
   const previous = trailBoolean(previousProperties[KEY]);
@@ -65,7 +67,12 @@ export async function globalEventsForUpdate(
     if (observed === undefined) return { kept: true };
     if (observed) return { send: true };
     return multiRegion === false || (await isLiveSingleRegion.call(this, physicalId))
-      ? { send: false, ...(previous !== false && { turnedOff: true as const }) }
+      ? {
+          send: false,
+          ...((previous !== false || context.previousIsAttempted) && {
+            turnedOff: true as const,
+          }),
+        }
       : { kept: true };
   }
 
@@ -78,7 +85,7 @@ export async function globalEventsForUpdate(
 }
 
 export function globalEventsTurnedOffWarning(logicalId: string): string {
-  return safeMsg`${logicalId} (AWS::CloudTrail::Trail): the rollback turned global service event recording (IAM, STS, CloudFront) off, which is the value cdkd recorded before the failed deploy. Declare ${KEY}: true to keep recording them.`;
+  return safeMsg`${logicalId} (AWS::CloudTrail::Trail): the rollback set global service event recording (IAM, STS, CloudFront) to off, the value cdkd recorded before the failed deploy. Declare ${KEY}: true to keep recording them.`;
 }
 
 export function globalEventsKeptWarning(logicalId: string, caller: 'deploy' | 'rollback'): string {

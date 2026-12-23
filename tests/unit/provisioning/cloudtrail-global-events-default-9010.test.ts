@@ -176,6 +176,15 @@ describe('deploy update', () => {
     expect(warnings()).toHaveLength(1);
   });
 
+  it('a drift revert that restores multi-region sends true over the live false in its bag', async () => {
+    const input = await updated(
+      { IsMultiRegionTrail: true, IncludeGlobalServiceEvents: false },
+      { IsMultiRegionTrail: false, IncludeGlobalServiceEvents: false },
+      { desiredFromAwsReadback: true, removedProperties: new Set() }
+    );
+    expect(input['IncludeGlobalServiceEvents']).toBe(true);
+  });
+
   it('a drift revert never resets a member its baseline lacks', async () => {
     const input = await updated(
       { IsMultiRegionTrail: false },
@@ -206,9 +215,18 @@ describe('rollback restores what was live before the deploy', () => {
     const input = await updated(restored, forward, replay(observed));
     expect(input['IncludeGlobalServiceEvents']).toBe(expected);
     const turnedOff = expected === false && forward['IncludeGlobalServiceEvents'] !== false;
-    expect(warnings().map((l) => l.includes('recording (IAM, STS, CloudFront) off'))).toEqual(
+    expect(warnings().map((l) => l.includes('recording (IAM, STS, CloudFront) to off'))).toEqual(
       turnedOff ? [true] : []
     );
+  });
+
+  it('warns when the failed deploy may never have applied its false', async () => {
+    const input = await updated({}, { IncludeGlobalServiceEvents: false }, {
+      ...replay(false),
+      previousIsAttempted: true,
+    });
+    expect(input['IncludeGlobalServiceEvents']).toBe(false);
+    expect(warnings()).toHaveLength(1);
   });
 
   it.each([true, 'unreadable'] as const)(
