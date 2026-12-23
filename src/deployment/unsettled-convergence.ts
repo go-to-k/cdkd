@@ -3,6 +3,7 @@ import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
 import { scalarTypeTreeFor } from '../provisioning/schema-scalar-coerce.js';
 import { getSettledWriteOnlyPropertyPaths } from '../provisioning/write-only-properties.js';
 import { CloudControlProvider } from '../provisioning/cloud-control-provider.js';
+import { withAliasesRead } from '../provisioning/cc-read-model-aliases.js';
 import {
   unknownListPaths,
   withoutUnreadWriteOnlyLeaves,
@@ -143,6 +144,7 @@ export async function settleUnsettledPrevious(
     if (substituted.size === 0) return previous;
     throw refusal(args, substituted, 'the resource could not be read to converge it');
   }
+  if (provider instanceof CloudControlProvider) live = withAliasesRead(args.resourceType, live);
   let out = { ...previous };
   for (const name of substituted) {
     if (Object.hasOwn(live, name) && live[name] !== undefined) out[name] = live[name];
