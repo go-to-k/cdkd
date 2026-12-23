@@ -45,7 +45,8 @@ EMR clusters).
    (`PutAutoTerminationPolicy`), tag value change AND tag removal (`AddTags`
    / `RemoveTags`). Asserts the `ClusterId` is unchanged (in-place, no
    replacement). `SessionCluster` declares `KeepJobFlowAliveWhenNoSteps: true`,
-   which must keep the same cluster too (issue #9002). (`VisibleToAllUsers` is deliberately not exercised — AWS
+   which must keep the same cluster and turn off the auto-termination the
+   fixture set by hand just before (issue #9002). (`VisibleToAllUsers` is deliberately not exercised — AWS
    deprecated it, so `SetVisibleToAllUsers(false)` is a no-op; the provider
    still issues the call and its unit tests cover the mapping.)
 2b. **Removal** (`CDKD_TEST_REMOVAL=true`, issue #1160): `StepConcurrencyLevel`

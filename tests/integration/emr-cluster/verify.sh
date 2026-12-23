@@ -559,6 +559,19 @@ if [ "${RB_RESTORED}" != "[]" ]; then
 fi
 echo "    clean after deploy; out-of-band reconfiguration reported at Instances.MasterInstanceGroup.Configurations (a later step under the declared step's name not reported), its revert refused before any write; clean once restored"
 
+# An older cdkd left such a cluster set to end after its last step (#9002). The step holds it open.
+aws emr add-steps --cluster-id "${SESSION_CID}" --region "${REGION}" --steps \
+  'Type=CUSTOM_JAR,Name=cdkd-integ-hold,ActionOnFailure=CONTINUE,Jar=command-runner.jar,Args=[sleep,900]' \
+  >/dev/null || { echo "FAIL [#9002]: add-steps on ${SESSION_CID} failed" >&2; exit 1; }
+aws emr modify-cluster-attributes --cluster-id "${SESSION_CID}" --region "${REGION}" --auto-terminate >/dev/null \
+  || { echo "FAIL [#9002]: could not turn auto-termination on for ${SESSION_CID}" >&2; exit 1; }
+SESSION_AT_BEFORE="$(aws emr describe-cluster --cluster-id "${SESSION_CID}" --region "${REGION}" \
+  --query 'Cluster.AutoTerminate' --output text)"
+if [ "${SESSION_AT_BEFORE}" != "True" ]; then
+  echo "FAIL [#9002]: SessionCluster ${SESSION_CID} should read AutoTerminate True before phase 2, got '${SESSION_AT_BEFORE}'" >&2
+  exit 1
+fi
+
 echo "==> Phase 2: re-deploy with CDKD_TEST_UPDATE=true (step concurrency, auto-termination, tags)"
 PHASE2_LOG="$(mktemp)"
 set +e
@@ -590,7 +603,7 @@ if [ "${SESSION_CID_P2}" != "${SESSION_CID}" ] || [ "${SESSION_AT_P2}" != "False
   echo "FAIL [phase 2 / #9002]: declaring KeepJobFlowAliveWhenNoSteps: true must keep SessionCluster ${SESSION_CID} alive in place, got id '${SESSION_CID_P2}' AutoTerminate '${SESSION_AT_P2}'" >&2
   exit 1
 fi
-echo "    SessionCluster kept in place when KeepJobFlowAliveWhenNoSteps: true was declared"
+echo "    SessionCluster kept in place, auto-termination turned off, when KeepJobFlowAliveWhenNoSteps: true was declared"
 
 STEP_P2="$(aws emr describe-cluster --cluster-id "${CID_P2}" --region "${REGION}" \
   --query 'Cluster.StepConcurrencyLevel' --output text)"
