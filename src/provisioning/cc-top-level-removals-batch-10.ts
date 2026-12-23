@@ -1,5 +1,10 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-10 (dated in scripts/cfn-verdicts.ts) */
-import { KEPT_14, RESET_14, refusedViaCc14 } from './cc-top-level-removals-batch-14.js';
+import {
+  KEPT_14,
+  RESET_14,
+  refusedViaCc14,
+  refusedViaCc8876,
+} from './cc-top-level-removals-batch-14.js';
 import { refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_11 } from './cc-top-level-removals-batch-11.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -517,6 +522,19 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
       RecordDistributionStrategy: KEPT_10,
       RetentionPeriodHours: KEPT_10,
       StreamEncryption: RESET_10,
+      // cfn-verdict: kinesis-on-demand-mode-removal
+      StreamModeDetails: refusedViaCc8876(
+        'an on-demand stream becomes provisioned without StreamModeDetails, and CloudFormation fails that update without a shard count ("ShardCount is expected when StreamMode=PROVISIONED")',
+        'keep StreamModeDetails in the template, or declare the ShardCount the stream should have',
+        {
+          onlyWhileUndeclared: ['ShardCount'],
+          onlyWhileRecordedMember: {
+            property: 'StreamModeDetails',
+            member: 'StreamMode',
+            value: 'ON_DEMAND',
+          },
+        }
+      ),
       Tags: RESET_10,
     },
   ],

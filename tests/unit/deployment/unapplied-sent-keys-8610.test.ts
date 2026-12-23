@@ -162,6 +162,21 @@ describe('an update AWS never applied is unsettled, and drift reports it (#8610)
     ]);
   });
 
+  it('names no tag of a type whose read never shows one (#8876)', async () => {
+    const attachment = (Tags: unknown[]) => ({ Name: 'n', Tags });
+    const add = {
+      before: attachment([]),
+      beforeRead: attachment([]),
+      after: attachment([{ Key: 'a', Value: '1' }]),
+      afterRead: attachment([]),
+      provisionedBy: 'cc-api' as const,
+    };
+    const own = await deploy({ ...add, type: 'AWS::GlobalAccelerator::CrossAccountAttachment' });
+    expect(own.record.unsettledProperties).toBeUndefined();
+    const other = await deploy({ ...add, type: 'AWS::MSK::Replicator' });
+    expect(other.record.unsettledProperties).toEqual(['Tags']);
+  });
+
   it('an applied update names nothing', async () => {
     const { record, warns } = await deploy({ ...DROPPED_SOURCE, afterRead: firehose(STREAM_B) });
     expect(record.unsettledProperties).toBeUndefined();

@@ -112,7 +112,6 @@ removal AWS::EC2::Instance KernelId
 removal AWS::EC2::Instance RamdiskId
 removal AWS::EC2::VPCPeeringConnection PeerRoleArn
 removal AWS::EMR::InstanceFleetConfig InstanceTypeConfigs
-removal AWS::EMRServerless::Application ImageConfiguration
 removal AWS::EVS::Environment Hosts
 removal AWS::EVS::Environment InitialVlans
 removal AWS::ElastiCache::CacheCluster PreferredAvailabilityZone

@@ -1243,6 +1243,17 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
       'an endpoint with one static member; UPDATE removing the list; expect UPDATE_FAILED "cannot update a stack when a custom-named resource requires replacing"',
   },
   {
+    id: 'kinesis-on-demand-mode-removal',
+    file: 'src/provisioning/cc-top-level-removals-batch-10.ts',
+    subject:
+      '`AWS::Kinesis::Stream` removing `StreamModeDetails` from an on-demand stream without declaring `ShardCount` (refused on the Cloud Control route)',
+    kind: 'plan-time',
+    measuredOn: '2026-12-22',
+    evidence: '#8876',
+    remeasure:
+      'an ON_DEMAND stream; UPDATE removing `StreamModeDetails`; expect UPDATE_FAILED "ShardCount is expected when StreamMode=PROVISIONED"',
+  },
+  {
     id: 'scn-dataset-description-removal',
     file: 'src/provisioning/cloud-control/service-api-update.ts',
     subject: '`AWS::SCN::Dataset` removing `Description` (Cloud Control refuses the update, and cdkd sends no other)',

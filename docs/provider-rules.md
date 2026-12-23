@@ -1721,7 +1721,9 @@ refuses only while a sibling is unchanged, where a change to it gives the
 handler something to send (an OpenSearch Serverless policy's `Description`
 beside an unchanged `Policy`). `onlyWhileMemberDeclared`
 refuses only while a sibling object declares a member (Lambda `Runtime`
-beside `Code.ZipFile`, #8673); any other row whose outcome depends on a
+beside `Code.ZipFile`, #8673), and `onlyWhileRecordedMember` only while the
+recorded value holds a member value (an on-demand Kinesis stream's
+`StreamModeDetails`, #8876); any other row whose outcome depends on a
 sibling's VALUE (a policy type, a destination kind) is not recorded and
 stays in the baseline.
 A `refuse-cc-cannot` row is refused the same way where CloudFormation applies
@@ -1733,7 +1735,8 @@ does. Cloud Control may reject the removal (SSM Association `Name` or an
 EKS nodegroup block sent as an empty call, #8169; S3 `ObjectLockEnabled`,
 VPC endpoint `DnsOptions`, an AppSync merged API's
 `MergedApiExecutionRoleArn`, an RDS cluster's or DB instance's
-`MasterUserSecret`, #8040) or clear the value. An RDS cluster's `StorageType`
+`MasterUserSecret`, #8040), clear the value, or publish a new version (SSM
+Document `VersionName`, #8876). An RDS cluster's `StorageType`
 is kept only while `Iops` and `AllocatedStorage` are undeclared, and an EC2
 capacity reservation's `EndDate` only while `EndDateType` is undeclared. A Cognito user pool's
 `WebAuthnRelyingPartyID` is kept only while the template omits

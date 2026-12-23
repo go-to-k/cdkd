@@ -53,11 +53,14 @@ const ASSOC = 'AWS::VpcLattice::ServiceNetworkVpcAssociation';
 const SG_FORWARD = 'sg-0forward00000000';
 const SG_LIVE = 'sg-0live0000000000';
 
-/** Every refusal (type, property) of the shipped table (`refusesRemoval`, #8169). */
+/**
+ * Every refusal (type, property) of the shipped table (`refusesRemoval`, #8169). A row refused by
+ * the recorded VALUE itself cannot take these cases' stand-in values: `cc-removal-end-states-8876`.
+ */
 const REFUSE_ROWS: Array<[string, string]> = [...CC_TOP_LEVEL_REMOVALS].flatMap(
   ([type, rows]) =>
     Object.entries(rows)
-      .filter(([, m]) => refusesRemoval(m))
+      .filter(([, m]) => refusesRemoval(m) && m.onlyWhileRecordedMember === undefined)
       .map(([property]): [string, string] => [type, property])
 );
 
