@@ -1265,9 +1265,13 @@ export function parseReplacementRules(source: string): Map<string, RuleSets> {
         if (
           !ts.isPropertyAssignment(p) ||
           !ts.isIdentifier(p.name) ||
-          !['replacementProperties', 'updateableProperties', 'conditionalReplacements'].includes(
-            p.name.text
-          )
+          ![
+            'replacementProperties',
+            'updateableProperties',
+            'conditionalReplacements',
+            // Only says more about a conditional property.
+            'replacedWhenEmptied',
+          ].includes(p.name.text)
         ) {
           throw new Error(`replacement rules: unmodelled member in ${typeArg.text}: ${p.getText().slice(0, 60)}`);
         }
