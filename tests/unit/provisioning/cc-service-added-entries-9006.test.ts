@@ -335,6 +335,47 @@ describe('cdkd drift and its revert (#9006)', () => {
     expect(sorted(await revert(bag([A], { BuildId: 'build-1' })))).toEqual(sorted([A]));
   });
 
+  it('a correct revert settles the ports it was owed, and reports none of them as not reverted', async () => {
+    const snapshot = bag([A], {});
+    const revert = async (recorded: Bag, shown: Bag[]) => {
+      const settledByRevert = new Map<string, ResourceState>();
+      const reverted: Array<{ differsFromSent: (live: Bag) => readonly string[] }> = [];
+      await applyRevertUpdate({
+        logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+        tally: { reverted },
+        report: { stackName: 'S', region: 'us-east-1', state: { resources: {} } },
+        narrowedByLogicalId: new Map(),
+        reRecordedByLogicalId: new Map(),
+        settledByRevert,
+        outcome: {
+          ...{ kind: 'drifted', logicalId: 'R', resourceType: FLEET, uncertifiedPaths: [] },
+          ...{ changes: [{ path: KEY }], awsProperties: bag([B, ...SERVICE], {}) },
+        },
+        stateResource: {
+          ...{ physicalId: 'fleet-1', resourceType: FLEET, provisionedBy: 'cc-api' },
+          ...{ properties: recorded, observedProperties: snapshot, attributes: {}, dependencies: [] },
+          unsettledProperties: [KEY],
+        },
+        provider: {
+          update: () => Promise.resolve({ physicalId: 'fleet-1', wasReplaced: false, attributes: {} }),
+          readUnsettled: () => Promise.resolve(bag(shown, {})),
+        },
+        secrets: new Map(),
+        revertBaseline: snapshot,
+        newProperties: snapshot,
+        routedThroughCloudControl: true,
+      } as unknown as ApplyRevertUpdateArgs);
+      return {
+        settled: settledByRevert.has('R') && !settledByRevert.get('R')!.unsettledProperties?.length,
+        differs: reverted[0]!.differsFromSent(bag(shown, {})).length > 0,
+      };
+    };
+    const build = bag([A], { BuildId: 'build-1' });
+    expect(await revert(bag([A]), [A, ...SERVICE])).toEqual({ settled: true, differs: false });
+    expect(await revert(bag([A]), [A, B, ...SERVICE])).toEqual({ settled: false, differs: true });
+    expect(await revert(build, [A, ...SERVICE])).toEqual({ settled: false, differs: true });
+  });
+
   it('a revert to a baseline without them keeps them', async () => {
     const { list } = await after({ previous: [B, ...SERVICE], desired: [A], live: [B, ...SERVICE] });
     expect(sorted(list)).toEqual(sorted([A, ...SERVICE]));
