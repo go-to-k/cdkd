@@ -448,14 +448,18 @@ The service is done when it is stable and its rollout has completed:
 | Wait for steady state | 600 seconds | The deploy fails. |
 | The deployment this deploy started turns `FAILED` | Checked on every poll | The deploy fails at once. |
 | The service settles on a different deployment | Checked once stable | The deploy fails. |
-| Poll the primary deployment's `rolloutState` until `COMPLETED` | About two minutes | cdkd warns and continues. |
+| Poll the primary deployment's `rolloutState` until `COMPLETED` | What is left of the 600 seconds, at least two minutes | The deploy fails. |
 
 With a [deployment circuit breaker](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html),
 the wait ends as soon as ECS gives a verdict. The breaker marks a failing
 deployment `FAILED`, and with `Rollback: true` it returns the service to its
 last completed deployment. Either way the deploy fails with a message naming
-the circuit breaker. Without a breaker, a service that never stabilizes fails
-at the wait limit.
+the circuit breaker. Without a breaker, a service that never stabilizes, or
+whose tasks keep failing their health checks, fails at the wait limit.
+
+Add a circuit breaker to catch a container that exits as soon as it starts.
+Without one, ECS counts the moment the task ran and marks the rollout
+`COMPLETED`, so the deploy succeeds, as it does through CloudFormation.
 
 A service can need longer than 600 seconds because of a large task count, a
 slow image pull or a long health-check grace period. Raise the limit for that
@@ -464,6 +468,12 @@ type; the timeout message names the flag:
 ```bash
 cdkd deploy MyStack --resource-timeout AWS::ECS::Service=20m
 ```
+
+ECS also holds a healthy rollout in progress while it bakes: with deployment
+alarms, a `BakeTimeInMinutes`, or a blue/green, linear or canary strategy. For
+such a service cdkd stops two minutes after it is stable, warns that ECS has
+given no verdict yet, and continues. A rollout that fails later does not fail
+the deploy.
 
 [`--resource-timeout`](cli-deploy-tuning.md#per-resource-timeout) can only
 raise this limit. It never lowers it.
@@ -474,7 +484,7 @@ stay visible for about an hour.
 
 | Operation | What cdkd does when the wait fails |
 | --- | --- |
-| Create | Deletes the new service, so the next deploy does not collide on the name, then fails the deploy. |
+| Create | Deletes the new service, then fails the deploy. A deploy started while ECS still drains that service waits until the name is free. |
 | Update | Fails the deploy and leaves the service in place; the automatic rollback re-applies its previous configuration. |
 | Automatic rollback, `cdkd rollback` | Warns and continues, so a rollout that does not settle never leaves the stack unable to roll back. |
 
