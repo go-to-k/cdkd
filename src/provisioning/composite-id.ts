@@ -6,7 +6,7 @@ import { maskerOrIdentity, type MaskerFn } from './masked-retry-logger.js';
 import type { DeleteContext } from './region-check.js';
 import {
   recordNamesAnother,
-  SKIPPED_OLD_COPY_REMEDY,
+  SKIPPED_OTHER_COPY_REMEDY,
   stateOrphanRecordRemedy,
 } from './state-orphan-remedy.js';
 
@@ -165,7 +165,7 @@ export function compositeIdFormatMessage(
   if (recordNamesAnother(options.context)) {
     return (
       `${head}. Skipping the delete — no AWS call is issued, so the resource is LEFT IN PLACE. ` +
-      SKIPPED_OLD_COPY_REMEDY
+      SKIPPED_OTHER_COPY_REMEDY
     );
   }
 

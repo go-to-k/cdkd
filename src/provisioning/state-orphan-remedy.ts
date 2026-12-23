@@ -1,15 +1,24 @@
-import { commandHole, pasteableCommand, proseQuoted } from '../utils/pasteable-command.js';
+import {
+  cdkdRemedy,
+  commandHole,
+  pasteableCommand,
+  proseQuoted,
+} from '../utils/pasteable-command.js';
 import type { DeleteContext } from './region-check.js';
 
 /** Whole-stack `state orphan` drops every record, so each text naming it carries this. */
-export const ONLY_ENTRY_LEFT =
-  `'cdkd destroy' has deleted everything else, so that 'cdkd state show --json' holds no resource ` +
-  `and no other supersededResources entry (a nested stack goes by its own 'Parent~Child' name)`;
+export function onlyEntryLeft(): string {
+  return (
+    `${proseQuoted(cdkdRemedy('cdkd destroy'))} has deleted everything else, so that ` +
+    `${proseQuoted(cdkdRemedy('cdkd state show', '--json'))} holds no resource and no other ` +
+    `supersededResources entry (a nested stack goes by its own 'Parent~Child' name)`
+  );
+}
 
-/** For a skipped delete: the caller drops an old copy's entry, so no record is kept to repair. */
-export const SKIPPED_OLD_COPY_REMEDY =
-  `This is the old copy of a replaced resource: remove it by hand, because a re-run sends no ` +
-  `delete for it either.`;
+/** For a skipped delete of a copy the record under the logical id does not name. */
+export const SKIPPED_OTHER_COPY_REMEDY =
+  `The resource left in place is not the one the state record names, but another copy a ` +
+  `replacement made or replaced: remove that copy by hand.`;
 
 const STACK_TARGET = [{ hole: 'stack' }, { flag: '--stack-region', hole: 'region' }] as const;
 
@@ -31,7 +40,7 @@ export function stateOrphanRecordRemedy(
   if (recordNamesAnother(context)) {
     return (
       `${wholeStackOrphanCommand()}, and only if cdkd says it keeps this old copy in state and ` +
-      `${ONLY_ENTRY_LEFT}`
+      `${onlyEntryLeft()}`
     );
   }
   const resource = {

@@ -315,18 +315,19 @@ export async function deleteGlobalTableResource(
     const found = current.Table?.TableId;
     if (found === expected || (!identityRead && !isUsableIdentityValue(found))) return;
     keepProtectionOff();
-    throw markNonRetryable(
+    const refusal = markNonRetryable(
       markNotGone(
-        markNameTaken(
-          new RecordedIdentityError(
-            'Another DynamoDB table took the name while cdkd was removing the replicas or waiting for the indexes. It was not deleted. Check which table holds the name before retrying.',
-            resourceType,
-            logicalId,
-            physicalId
-          )
+        new RecordedIdentityError(
+          isUsableIdentityValue(found)
+            ? 'Another DynamoDB table took the name while cdkd was removing the replicas or waiting for the indexes. It was not deleted. Check which table holds the name before retrying.'
+            : 'Cannot confirm the DynamoDB TableId after removing the replicas or waiting for the indexes. The table was not deleted. Check which table holds the name before retrying.',
+          resourceType,
+          logicalId,
+          physicalId
         )
       )
     );
+    throw isUsableIdentityValue(found) ? markNameTaken(refusal) : refusal;
   };
   try {
     if (alreadyGone) throw alreadyGone;

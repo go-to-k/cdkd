@@ -1,6 +1,6 @@
 import { isMarkedNameTaken } from '../provisioning/name-taken.js';
 import { RecordedIdentityMismatchError } from '../provisioning/recorded-identity.js';
-import { ONLY_ENTRY_LEFT, wholeStackOrphanCommand } from '../provisioning/state-orphan-remedy.js';
+import { onlyEntryLeft, wholeStackOrphanCommand } from '../provisioning/state-orphan-remedy.js';
 
 /**
  * Types AWS offers no rename or restore-under-the-same-name for, so another resource under the
@@ -62,7 +62,7 @@ export function takenNameKeptRemedy(): string {
     'cdkd cannot tell whether the old copy still exists, so it keeps it in state: each `cdkd deploy` ' +
     'of this stack tries again, and can be refused while another resource holds that name; `cdkd ' +
     'destroy` deletes the rest of the stack and keeps this entry. To end it, run ' +
-    `${wholeStackOrphanCommand()}, and only once ${ONLY_ENTRY_LEFT}`
+    `${wholeStackOrphanCommand()}, and only once ${onlyEntryLeft()}`
   );
 }
 
@@ -70,6 +70,6 @@ export function takenNameDestroyRemedy(): string {
   return (
     'State preserved: cdkd cannot tell whether the old copy still exists, so it stays recorded, and ' +
     'a re-run of the destroy can be refused again while another resource holds that name. To end it, ' +
-    `run ${wholeStackOrphanCommand()}, and only once ${ONLY_ENTRY_LEFT}.`
+    `run ${wholeStackOrphanCommand()}, and only once ${onlyEntryLeft()}.`
   );
 }

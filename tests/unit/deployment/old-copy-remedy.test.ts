@@ -328,14 +328,26 @@ describe('a skipped delete of an old copy whose recorded address cannot be used'
     ['AWS::AppSync::DataSource', 'd', {}],
     ['AWS::AppSync::Resolver', 'r', {}],
     ['AWS::AppSync::ApiKey', 'k', {}],
+    ['AWS::EC2::VPNGatewayRoutePropagation', 'p', {}],
+    ['AWS::ElasticLoadBalancingV2::ListenerCertificate', 'l', {}],
   ])('%s %s %o', async (type, id, properties) => {
     printed.length = 0;
     vi.stubEnv('AWS_REGION', 'us-east-1');
     const result = await providers.getProvider(type).delete('X', id, type, properties, { supersededCopy: true, expectedRegion: 'us-east-1' });
     const text = printed.join('\n');
     expect(result).toMatchObject({ outcome: 'skipped' });
-    expect(text).toContain('remove it by hand');
+    expect(text).toMatch(/remove that copy by hand|nothing was revoked/);
     expect(text).not.toMatch(/record is kept|state\.json/i);
     namesNoHarmfulCommand(text);
   });
+
+  it.each(['AWS::EC2::VPNGatewayRoutePropagation', 'AWS::ElasticLoadBalancingV2::ListenerCertificate'])(
+    'says that the live record is kept: %s',
+    async (type) => {
+      printed.length = 0;
+      await providers.getProvider(type).delete('X', 'id', type, {}, { expectedRegion: 'us-east-1' });
+      expect(printed.join('\n')).toContain('The record is kept.');
+      expect(printed.join('\n')).toContain('--resource X');
+    }
+  );
 });
