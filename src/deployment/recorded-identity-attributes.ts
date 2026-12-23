@@ -56,6 +56,7 @@ export const DELETE_IDENTITY_ATTRIBUTES: Readonly<Record<string, string>> = {
   'AWS::Location::Tracker': 'CreateTime',
   'AWS::OpenSearchServerless::Index': 'Uuid',
   'AWS::RDS::ClusterSnapshot': 'SnapshotCreateTime',
+  'AWS::RDS::DBShardGroup': 'DBShardGroupResourceId',
   'AWS::RDS::DBSnapshot': 'SnapshotCreateTime',
   'AWS::RUM::AppMonitor': 'Id',
   'AWS::Redshift::Snapshot': 'SnapshotCreateTime',

@@ -47,6 +47,7 @@ const ROWS: Array<[type: string, key: string, id: string, mine: string, other: s
   ['AWS::Location::Tracker', 'CreateTime', 'tr', '2026-12-22T20:19:50.312Z', '2026-12-22T20:22:01.500Z'],
   ['AWS::OpenSearchServerless::Index', 'Uuid', 'ix|https://c.us-east-1.aoss.amazonaws.com', '-puaoaibn8tx6kscdgq1', 'zfx8okibn8tx6kscy2q5'],
   ['AWS::RDS::ClusterSnapshot', 'SnapshotCreateTime', arn('rds:us-east-1:ACCT:cluster-snapshot:s'), '2026-12-22T20:42:02.216Z', '2026-12-22T20:49:34.103Z'],
+  ['AWS::RDS::DBShardGroup', 'DBShardGroupResourceId', 'sg', 'shardgroup-41276893640b47f6b67f1bef53485db0', 'shardgroup-45b89a923cbb45c3bad4452295f22d8b'],
   ['AWS::RDS::DBSnapshot', 'SnapshotCreateTime', arn('rds:us-east-1:ACCT:snapshot:s'), '2026-12-22T20:35:50.425Z', '2026-12-22T20:41:11.351Z'],
   ['AWS::RUM::AppMonitor', 'Id', 'rum', '64801845-0c7b-44db-893b-de0d08a445af', '484b89e9-7019-46db-af01-19a88608cbdf'],
   ['AWS::Redshift::Snapshot', 'SnapshotCreateTime', arn('redshift:us-east-1:ACCT:snapshot:c/s'), '2026-12-22T20:32:54.191Z', '2026-12-22T20:37:54.636Z'],
@@ -140,7 +141,6 @@ const NO_ROW: Record<string, string> = Object.fromEntries(
     [
       ['its ARN holds an id AWS assigned, so the delete is exact', ['AWS::CloudTrail::EventDataStore', 'AWS::Connect::DataTable', 'AWS::DocDBElastic::ClusterSnapshot', 'AWS::Kinesis::Channel', 'AWS::Kinesis::Queue', 'AWS::NeptuneGraph::GraphSnapshot', 'AWS::Omics::RunCache', 'AWS::SageMaker::MlflowApp']],
       ['its documented ARN holds an id AWS assigned (not measured)', ['AWS::CleanRoomsML::TrainingDataset', 'AWS::ElasticLoadBalancingV2::TrustStore', 'AWS::Rekognition::Dataset', 'AWS::ResourceExplorer2::Index', 'AWS::WorkSpacesWeb::TrustStore']],
-      ['not measured: cost of the resource or of what it needs', ['AWS::RDS::DBShardGroup']],
       ['not measured: needs a parent resource that is costly or slow to make', ['AWS::MediaPackage::Asset', 'AWS::SCN::Dataset', 'AWS::StorageGateway::Tape']],
       ['not measured: AWS takes no new customers for it', ['AWS::IoTAnalytics::Channel', 'AWS::IoTAnalytics::Dataset', 'AWS::IoTAnalytics::Datastore', 'AWS::Omics::AnnotationStore', 'AWS::Omics::VariantStore']],
       ['not measured: needs a paid subscription', ['AWS::QuickSight::DataSet', 'AWS::QuickSight::KnowledgeBase', 'AWS::QuickSight::Space']],
