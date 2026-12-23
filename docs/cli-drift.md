@@ -188,13 +188,18 @@ An ARN in another account or Region is reported, and so is a filled-in member
 that no longer holds the default. Without a snapshot, the attribute lists of a
 load balancer, listener and target group compare only the keys you set.
 
-Two more are reported because the read cannot show whether the value is yours.
+Three more are reported because the read cannot show whether the value is yours.
 `cdkd state refresh-observed` clears them; an ordinary deploy does not:
 
 - an ECS service whose template names a task definition family without a
   revision (naming the revision also clears it)
+- a state machine whose template names its definition by `DefinitionS3Location`
 - a KMS alias whose template names a multi-Region key by ARN: every Region's
   replica has the same key id
+
+AWS Glue returns the SQL of a `SPARK` view only to a Lake Formation
+administrator. For any other caller drift does not compare it, and `--revert`
+never overwrites it.
 
 You can record a snapshot without redeploying:
 

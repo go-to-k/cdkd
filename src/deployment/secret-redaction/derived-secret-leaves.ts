@@ -253,12 +253,26 @@ function readsAnotherStack(node: unknown): boolean {
 }
 
 /** An imported secret has no expression to store, so its position holds only the mask. */
-function holdsImportedSecret(node: object, value: unknown, secrets: RecordedSecretValues): boolean {
-  if (typeof value !== 'string' || !readsAnotherStack(node)) return false;
-  for (const [plaintext, expression] of secrets) {
-    if (expression === SECRET_MASK && value.includes(plaintext)) return true;
-  }
-  return false;
+function importedSecretCoordinates(
+  node: object,
+  value: unknown,
+  secrets: RecordedSecretValues,
+  path: (string | number)[]
+): (string | number)[][] {
+  const masked = [...secrets].flatMap(([text, to]) => (to === SECRET_MASK ? [text] : []));
+  if (masked.length === 0 || !readsAnotherStack(node)) return [];
+  const out: (string | number)[][] = [];
+  const walk = (at: unknown, here: (string | number)[]): void => {
+    if (typeof at === 'string') {
+      if (masked.some((plaintext) => at.includes(plaintext))) out.push(here);
+    } else if (Array.isArray(at)) {
+      at.forEach((item, i) => walk(item, [...here, i]));
+    } else if (at !== null && typeof at === 'object') {
+      for (const [key, child] of Object.entries(at)) walk(child, [...here, key]);
+    }
+  };
+  walk(value, path);
+  return out;
 }
 
 export function derivedSecretCoordinatesOf(
@@ -279,9 +293,8 @@ export function derivedSecretCoordinatesOf(
       return;
     }
     if (intrinsicKeyOf(node) !== undefined) {
-      if (derivesTransformedSecret(node, secrets) || holdsImportedSecret(node, bag, secrets)) {
-        out.push(path);
-      }
+      if (derivesTransformedSecret(node, secrets)) out.push(path);
+      else out.push(...importedSecretCoordinates(node, bag, secrets, path));
       return;
     }
     if (bag === null || typeof bag !== 'object' || Array.isArray(bag)) return;

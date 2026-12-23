@@ -231,6 +231,7 @@ export const FILLED_LIST_ELEMENTS: Readonly<
   ],
 };
 
+const FUNCTION_URL = 'AWS::Lambda::Url';
 const USER_POOL = 'AWS::Cognito::UserPool';
 
 export function alignAwsSpellings(
@@ -239,7 +240,7 @@ export function alignAwsSpellings(
   aws: Record<string, unknown>,
   ownArns: readonly string[] = []
 ): Record<string, unknown> {
-  let out = aws;
+  let out = resourceType === FUNCTION_URL ? withQualifierApart(baseline, aws) : aws;
   for (const [key, prefixes] of Object.entries(RESOURCE_NAME_KEYS[resourceType] ?? {})) {
     const sent = baseline[key];
     const read = out[key];
@@ -269,6 +270,20 @@ export function alignAwsSpellings(
     out = { ...out, Tags: baseline['Tags'] };
   }
   return resourceType === USER_POOL ? alignUserPoolSchema(baseline, out) : out;
+}
+
+/** A function URL's read returns the qualifier at the end of the function's ARN, not on its own. */
+function withQualifierApart(
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Record<string, unknown> {
+  const { TargetFunctionArn: sent, Qualifier: qualifier } = baseline;
+  const read = aws['TargetFunctionArn'];
+  if (typeof sent !== 'string' || typeof read !== 'string') return aws;
+  if (typeof qualifier !== 'string' || qualifier === '' || holds(aws, 'Qualifier')) return aws;
+  const suffix = `:${qualifier}`;
+  if (sent.endsWith(suffix) || !read.endsWith(suffix)) return aws;
+  return { ...aws, TargetFunctionArn: read.slice(0, -suffix.length), Qualifier: qualifier };
 }
 
 /**
@@ -473,9 +488,10 @@ function withoutFilled(
   if (segment === undefined) return withoutFilledMembers(baseline, aws, row.members);
   if (segment === '*') {
     if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
-    return mapChanged(aws, (item, i) =>
-      withoutFilled(pairedElement(baseline, aws, i, row.by), item, rest, row)
-    );
+    const pairs = aws.map((_item, i) => pairedElement(baseline, aws, i, row.by));
+    const own = mapChanged(aws, (item, i) => withoutFilled(pairs[i], item, rest, row));
+    // --accept records the list whole, so beside one changed element the others keep theirs too.
+    return own.every((item, i) => sameContent(pairs[i], item)) ? own : aws;
   }
   if (!isPlainObject(baseline) || !isPlainObject(aws) || !holds(aws, segment)) return aws;
   const next = withoutFilled(baseline[segment], aws[segment], rest, row);
@@ -496,7 +512,7 @@ function withoutFilledMembers(
         !(members[key] === ANY_VALUE || sameFilledValue(value, members[key]))
     )
   );
-  return coversDeclared(baseline, own) && coversDeclared(own, baseline) ? own : aws;
+  return sameContent(baseline, own) ? own : aws;
 }
 
 /** Like `withoutFilled`, only when the elements left are the baseline's own. */
@@ -535,10 +551,10 @@ function withoutFilledElements(
   const own = aws.filter(
     (item) => named.has(item['Name']) || !elements.some((filled) => sameFilledValue(item, filled))
   );
-  if (own.length === aws.length || own.length !== baseline.length) return aws;
+  if (own.length !== baseline.length) return aws;
   const matched = baseline.every((item) => {
     const live = own.filter((other) => other['Name'] === item['Name']);
-    return live.length === 1 && coversDeclared(item, live[0]) && coversDeclared(live[0], item);
+    return live.length === 1 && (sameFilledValue(item, live[0]) || sameContent(item, live[0]));
   });
   return matched ? baseline : aws;
 }
@@ -627,6 +643,10 @@ function coversDeclared(sent: unknown, read: unknown): boolean {
     );
   }
   return sent === read || sameScalarText(sent, read);
+}
+
+function sameContent(a: unknown, b: unknown): boolean {
+  return coversDeclared(a, b) && coversDeclared(b, a);
 }
 
 function mapChanged(

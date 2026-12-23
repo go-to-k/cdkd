@@ -95,23 +95,33 @@ function isSingleTargetForwardExpansion(value: unknown, action: Record<string, u
   );
 }
 
-const PORT_SOURCES: Readonly<Record<string, unknown>> = {
+const OPEN_PORT: Readonly<Record<string, unknown>> = {
   AccessFrom: 'Anywhere (0.0.0.0/0 and ::/0)',
   CidrListAliases: [],
   Cidrs: ['0.0.0.0/0'],
   Ipv6Cidrs: ['::/0'],
 };
+const RESTRICTED_PORT: Readonly<Record<string, unknown>> = {
+  AccessFrom: 'Custom',
+  CidrListAliases: [],
+  Cidrs: [],
+  Ipv6Cidrs: [],
+};
 
 /** Lightsail opens a port to everyone only when the template names no source for it. */
-function declaresNoPortSource(port: Record<string, unknown>, declared: unknown): boolean {
+function filledPortSource(
+  member: string,
+  port: Record<string, unknown>,
+  declared: unknown
+): unknown {
   const matches = valuesAt(declared, LIGHTSAIL_PORTS).filter(
     (item): item is Record<string, unknown> =>
       isPlainObject(item) &&
       ['FromPort', 'ToPort', 'Protocol'].every((key) => sameJsonOrScalarText(item[key], port[key]))
   );
-  return (
-    matches.length === 1 && Object.keys(PORT_SOURCES).every((key) => matches[0]![key] === undefined)
-  );
+  if (matches.length !== 1 || matches[0]![member] !== undefined) return undefined;
+  const open = Object.keys(OPEN_PORT).every((key) => matches[0]![key] === undefined);
+  return (open ? OPEN_PORT : RESTRICTED_PORT)[member];
 }
 
 /**
@@ -263,10 +273,10 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       AccessType: 'public',
       CommonName: '',
     }),
-    ...Object.entries(PORT_SOURCES).map(([member, open]) => ({
+    ...Object.keys(OPEN_PORT).map((member) => ({
       path: [...LIGHTSAIL_PORTS, member],
       derived: (value: unknown, port: Record<string, unknown>, declared: unknown) =>
-        sameFilledValue(value, open) && declaresNoPortSource(port, declared),
+        sameFilledValue(value, filledPortSource(member, port, declared)),
     })),
   ],
   'AWS::MediaPackage::PackagingConfiguration': filled(HLS_MANIFESTS, {

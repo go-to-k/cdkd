@@ -11,6 +11,7 @@ import { withSystemParameterValues } from '../../../src/provisioning/cloud-contr
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { withoutDriftLookups } from '../../../src/provisioning/drift-lookup-scope.js';
 import { GlueProvider } from '../../../src/provisioning/providers/glue-provider.js';
+import { viewRevertPlan } from '../../../src/provisioning/providers/glue/view-definition.js';
 import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
 import { withDeclaredMasterSecretKey } from '../../../src/provisioning/providers/rds/replication-kms-key.js';
 import { NEVER_READ_PROPERTIES } from '../../../src/provisioning/never-read-properties.js';
@@ -132,6 +133,13 @@ describe('a secret imported from another stack', () => {
     expect(at({ 'Fn::Join': ['', ['id:', imported]] }, `id:${secret}`)).toEqual([['Value']]);
   });
 
+  it('is marked inside the branch of an Fn::If that holds the import', () => {
+    const [name, plain] = [{ Name: 'TOKEN' }, { Name: 'PLAIN', Value: 'v' }];
+    const branch = [{ ...name, Value: imported }, plain];
+    const resolved = [{ ...name, Value: secret }, plain];
+    expect(at({ 'Fn::If': ['C', branch, []] }, resolved)).toEqual([['Value', 0, 'Value']]);
+  });
+
   it('is not marked for a literal, a public import or a value of this stack', () => {
     expect(at(SECRET_MASK, SECRET_MASK)).toEqual([]);
     expect(at(imported, 'public')).toEqual([]);
@@ -222,7 +230,20 @@ describe('the SQL of a Glue SPARK view', () => {
     expect(await changes(table([rep(sql)]), table([rep(), { Dialect: 'ATHENA' }]))).toEqual(path);
   });
 
-  it('is sent by a revert although the read lacks it', async () => {
+  it('is never overwritten by a revert while it cannot be read', () => {
+    const plan = (want: Bag, live: Bag) => viewRevertPlan(want['TableInput'], live['TableInput']);
+    const [want, live] = [table([rep(sql)]), table([rep()])];
+    expect(plan(want, live)).toEqual({ kind: 'keep-live-view' });
+    const descriptor = { StorageDescriptor: { Columns: [] } };
+    expect(plan(table([rep(sql)], descriptor), live)).toMatchObject({ kind: 'refuse' });
+    expect(plan(table([rep({ ...sql, DialectVersion: '2.0' })]), live)).toMatchObject({
+      kind: 'refuse',
+    });
+    const readable = table([rep({ ...sql, ViewOriginalText: 'select 2' })]);
+    expect(plan(want, readable)).toEqual({ kind: 'send' });
+  });
+
+  it('completes only the side that lacks it', async () => {
     const [sent, read] = [table([rep(sql)]), table([rep()])];
     const pair = await new GlueProvider().canonicalizeDriftPair(type, sent, read);
     expect(pair.baseline).toBe(sent);

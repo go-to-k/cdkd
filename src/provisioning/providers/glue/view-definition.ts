@@ -100,6 +100,21 @@ export function withUnreadViewText(baseline: Bag, aws: Bag): { baseline: Bag; aw
   };
 }
 
+const viewOf = (properties: Bag): unknown => asRecord(properties['TableInput'])?.['ViewDefinition'];
+
+function holdsUnreadText(view: unknown): boolean {
+  const reps = asRecord(view)?.['Representations'];
+  return (
+    Array.isArray(reps) &&
+    reps.some((item) => {
+      const rep = asRecord(item);
+      return (
+        rep?.['Dialect'] === ROUND_TRIP_DIALECT && !TEXT_MEMBERS.some((key) => present(rep[key]))
+      );
+    })
+  );
+}
+
 function representationsOf(properties: Bag): Bag[] | undefined {
   const view = asRecord(asRecord(properties['TableInput'])?.['ViewDefinition']);
   const reps = view?.['Representations'];
@@ -180,13 +195,25 @@ export function viewRevertPlan(desired: unknown, previous: unknown): ViewRevertP
     Array.isArray(reps) &&
     reps.length > 0 &&
     reps.every((rep) => asRecord(rep)?.['Dialect'] === ROUND_TRIP_DIALECT);
-  if (comparableView(want) === comparableView(live)) {
+  const sendSpark: ViewRevertPlan = holdsUnreadText(live)
+    ? {
+        kind: 'refuse',
+        why:
+          `GetTable returns the view's SQL only to a Lake Formation administrator, so an SQL ` +
+          `changed outside cdkd would be overwritten unseen. Apply the template with ${deploy}`,
+      }
+    : { kind: 'send' };
+  const read = withUnreadViewText(
+    { TableInput: { ViewDefinition: want } },
+    { TableInput: { ViewDefinition: live } }
+  );
+  if (comparableView(viewOf(read.baseline)) === comparableView(viewOf(read.aws))) {
     if (
       sameJson(asRecord(desired)?.['StorageDescriptor'], asRecord(previous)?.['StorageDescriptor'])
     ) {
       return { kind: 'keep-live-view' };
     }
-    if (sparkOnly) return { kind: 'send' };
+    if (sparkOnly) return sendSpark;
     return {
       kind: 'refuse',
       why:
@@ -194,7 +221,7 @@ export function viewRevertPlan(desired: unknown, previous: unknown): ViewRevertP
         `Record the live value with ${accept}, or apply the template with ${deploy}`,
     };
   }
-  if (sparkOnly) return { kind: 'send' };
+  if (sparkOnly) return sendSpark;
   return {
     kind: 'refuse',
     why:

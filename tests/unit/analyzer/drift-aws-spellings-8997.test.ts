@@ -242,9 +242,56 @@ describe('a Lightsail disk', () => {
     expect(drifted(type, bag(held), bag({ ...read, SizeInGb: '32' }), bag(sent))).toBe(true);
     expect(drifted(type, bag(held), bag({ ...read, IOPS: 3000 }), bag(sent))).toBe(true);
   });
+
+  it('keeps the size of every disk in what --accept records beside a changed one', () => {
+    const disks = (...list: Bag[]): Bag => ({ Hardware: { Disks: list } });
+    const second = { DiskName: 'e', Path: '/dev/xvdg' };
+    const live = disks({ ...sent, SizeInGb: '8' }, { DiskName: 'f', Path: '/dev/xvdg' });
+    const [change] = calculateResourceDrift(disks(sent, second), live, { resourceType: type });
+    expect(JSON.stringify(change!.awsValue)).toContain('"SizeInGb":"8"');
+  });
 });
 
 describe('a Lightsail port', () => {
+  it('reads back restricted to the one source the template names, as measured', () => {
+    const type = 'AWS::Lightsail::Instance';
+    const ports = (...list: Bag[]): Bag => ({ Networking: { Ports: list } });
+    const at = (port: number, over: Bag = {}): Bag => ({
+      FromPort: port,
+      ToPort: port,
+      Protocol: 'tcp',
+      ...over,
+    });
+    const read = (port: number, over: Bag): Bag => ({
+      ...at(port),
+      AccessDirection: 'inbound',
+      AccessFrom: 'Custom',
+      AccessType: 'public',
+      CidrListAliases: [],
+      Cidrs: [],
+      Ipv6Cidrs: [],
+      CommonName: '',
+      ...over,
+    });
+    const everyone = {
+      AccessFrom: 'Anywhere (0.0.0.0/0 and ::/0)',
+      Cidrs: ['0.0.0.0/0'],
+      Ipv6Cidrs: ['::/0'],
+    };
+    const own = [
+      { CidrListAliases: ['lightsail-connect'] },
+      { Ipv6Cidrs: ['2001:db8::/64'] },
+      { Cidrs: ['192.0.2.44/32'] },
+    ];
+    const sent = ports(at(22, own[0]), at(80, own[1]), at(443), at(8080, own[2]));
+    const live = [read(443, everyone), read(8080, own[2]!), read(80, own[1]!), read(22, own[0]!)];
+    expect(drifted(type, sent, ports(...live))).toBe(false);
+    live[1] = read(8080, { ...own[2], Ipv6Cidrs: ['::/0'] });
+    expect(drifted(type, sent, ports(...live))).toBe(true);
+    live[1] = read(8080, everyone);
+    expect(drifted(type, sent, ports(...live))).toBe(true);
+  });
+
   const type = 'AWS::Lightsail::Instance';
   const bag = (port: Bag): Bag => ({ InstanceName: 'i', Networking: { Ports: [port] } });
   const sent = { FromPort: 22, ToPort: 22, Protocol: 'tcp' };
@@ -265,6 +312,22 @@ describe('a Lightsail port', () => {
       expect(drifted(type, bag(read), bag({ ...read, ...added }), bag(own))).toBe(true);
       expect(drifted(type, bag(own), bag({ ...read, ...added }), bag(own))).toBe(true);
     }
+  });
+});
+
+describe('the qualifier of a function URL', () => {
+  const type = 'AWS::Lambda::Url';
+  const arn = 'arn:aws:lambda:us-east-1:123456789012:function:fn';
+  const sent = { TargetFunctionArn: arn, Qualifier: 'live', AuthType: 'NONE' };
+  const read = (target: string): Bag => ({ TargetFunctionArn: target, AuthType: 'NONE' });
+
+  it('is read back at the end of the ARN', () => {
+    expect(drifted(type, sent, read(`${arn}:live`))).toBe(false);
+    expect(drifted(type, sent, read(`${arn}:other`))).toBe(true);
+    expect(drifted(type, sent, read(`${arn}2:live`))).toBe(true);
+    expect(drifted(type, { ...sent, Qualifier: '' }, read(`${arn}:live`))).toBe(true);
+    const { Qualifier: _none, ...unqualified } = sent;
+    expect(drifted(type, unqualified, read(`${arn}:live`))).toBe(true);
   });
 });
 
@@ -289,6 +352,22 @@ describe('the order AWS returns', () => {
     });
     expect(drifted(type, sent, read('DISABLED'))).toBe(false);
     expect(drifted(type, sent, read('ENABLED'))).toBe(true);
+  });
+
+  it('does not decide whether a declared GuardDuty feature is as declared', () => {
+    const type = 'AWS::GuardDuty::Detector';
+    const agent = (Name: string, Status = 'ENABLED'): Bag => ({ Name, Status });
+    const feature = (...agents: Bag[]): Bag => ({
+      Name: 'RUNTIME_MONITORING',
+      Status: 'ENABLED',
+      AdditionalConfiguration: agents,
+    });
+    const [ec2, eks] = [agent('EC2_AGENT_MANAGEMENT'), agent('EKS_ADDON_MANAGEMENT')];
+    const added = { Name: 'S3_DATA_EVENTS', Status: 'ENABLED' };
+    const sent = { Features: [feature(ec2, eks)] };
+    expect(drifted(type, sent, { Features: [added, feature(eks, ec2)] })).toBe(false);
+    const off = agent('EC2_AGENT_MANAGEMENT', 'DISABLED');
+    expect(drifted(type, sent, { Features: [added, feature(eks, off)] })).toBe(true);
   });
 
   it('does not decide which option the added settings belong to', () => {
