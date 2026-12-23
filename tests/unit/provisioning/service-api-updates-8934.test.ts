@@ -211,7 +211,10 @@ describe('every property the types can update (#8934)', () => {
   });
 
   it('leaves out only the type that can update nothing but its tags', () => {
-    const without = [...SERVICE_TAG_TYPES.keys()].filter((name) => !SERVICE_UPDATES.has(name));
+    // Cloud Control applies the rest of the update of a type without a refusal.
+    const without = [...SERVICE_TAG_TYPES]
+      .filter(([name, { refusal }]) => refusal !== undefined && !SERVICE_UPDATES.has(name))
+      .map(([name]) => name);
     expect(without).toEqual(['AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation']);
     for (const name of SERVICE_UPDATES.keys()) expect(SERVICE_TAG_TYPES.has(name)).toBe(true);
   });

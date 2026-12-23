@@ -85,13 +85,16 @@ describe('ElastiCache ReplicationGroup AuthToken removal (go-to-k/cdkd#8116)', (
 describe('measured removal replacements against the Cloud Control removal ledger (#8040)', () => {
   // A ledger row measured CloudFormation keeping or resetting the property in
   // place on its removal; a measured-replace row says CloudFormation replaces.
-  // Both cannot hold for one (type, property).
+  // Both cannot hold for one (type, property), unless the template chooses which:
+  // an SSM document is replaced under UpdateMethod Replace and versioned in
+  // place under NewVersion, where the ledger row was measured (go-to-k/cdkd#8876).
+  const CHOSEN_BY_TEMPLATE = new Set(['AWS::SSM::Document#VersionName']);
   it('no measured-replace row is also measured reset or kept in place', () => {
     const contradictions: string[] = [];
     let compared = 0;
     for (const row of MEASURED_REMOVAL_REPLACEMENTS.keys()) {
       const [type, path] = row.split('#') as [string, string];
-      if (path.includes('.')) continue;
+      if (path.includes('.') || CHOSEN_BY_TEMPLATE.has(row)) continue;
       compared++;
       const verdict = CC_TOP_LEVEL_REMOVALS.get(type)?.[path]?.verdict;
       if (verdict === 'reset' || verdict === 'kept-cfn-parity') contradictions.push(`${row}: ${verdict}`);

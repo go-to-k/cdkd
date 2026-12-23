@@ -7,6 +7,7 @@ import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import {
   journaledOrphanKeepReason,
   nonEmptyOrUndefined,
+  ownMarksLost,
   ownRecord,
   protectionRemovalProven,
   withKeysFrom,
@@ -644,6 +645,7 @@ export async function replayFailedOperationsUnbound(
                   maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
                   expectedRegion: ctx.region,
                   replayingState: true,
+                  ...(attemptedBag !== undefined && { previousIsAttempted: ownMarksLost(op, current) ? ('marks-lost' as const) : (true as const) }), // prettier-ignore
                   markAttempted: owed.markAttempted,
                   recordedAttributes: current.attributes,
                   recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,

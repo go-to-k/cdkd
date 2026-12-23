@@ -14,7 +14,8 @@ export function removalRows(types: RemovalType[]) {
         measurement?.onlyWhileDeclared ||
         measurement?.onlyWhileUndeclared ||
         measurement?.onlyWhileSetUnchanged ||
-        measurement?.onlyWhileMemberDeclared,
+        measurement?.onlyWhileMemberDeclared ||
+        measurement?.onlyWhileRecordedMember,
       ),
       outcome: measurement ? outcomes[measurement.verdict] : ('Unmeasured' as const),
     })),

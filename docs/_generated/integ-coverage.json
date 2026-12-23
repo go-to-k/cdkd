@@ -10252,6 +10252,7 @@
       "resourceType": "AWS::Kinesis::Stream",
       "integs": [
         "cache-streaming",
+        "cc-removal-end-states",
         "cc-write-only-create-only",
         "create-only-resolved-move",
         "destroy-nested-cross-region",
@@ -10275,6 +10276,9 @@
       "signals": {
         "cache-streaming": [
           "l2"
+        ],
+        "cc-removal-end-states": [
+          "literal"
         ],
         "cc-write-only-create-only": [
           "l2"
@@ -14294,6 +14298,7 @@
       "integs": [
         "basic",
         "bench-ccapi",
+        "cc-removal-end-states",
         "migrate-from-cfn",
         "ssm-document-replace",
         "wide-independent"
@@ -14303,6 +14308,9 @@
           "l1"
         ],
         "bench-ccapi": [
+          "literal"
+        ],
+        "cc-removal-end-states": [
           "literal"
         ],
         "migrate-from-cfn": [
@@ -15548,8 +15556,13 @@
     "AWS::Cognito::UserPoolUser",
     "AWS::Cognito::UserPoolUserToGroupAttachment",
     "AWS::Connect::ContactFlow",
+    "AWS::Connect::HoursOfOperation",
     "AWS::Connect::InstanceStorageConfig",
     "AWS::Connect::IntegrationAssociation",
+    "AWS::Connect::Queue",
+    "AWS::Connect::RoutingProfile",
+    "AWS::Connect::SecurityProfile",
+    "AWS::Connect::User",
     "AWS::ConnectCampaignsV2::Campaign",
     "AWS::ConnectCampaignsV2::InstanceIntegration",
     "AWS::ConnectCampaignsV2::InstanceOnboarding",
@@ -15622,6 +15635,7 @@
     "AWS::Events::ApiDestination",
     "AWS::Events::Connection",
     "AWS::Events::EventBusPolicy",
+    "AWS::GlobalAccelerator::CrossAccountAttachment",
     "AWS::Glue::DataCatalogEncryptionSettings",
     "AWS::Glue::DataQualityRuleset",
     "AWS::Glue::Registry",

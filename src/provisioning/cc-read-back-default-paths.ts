@@ -8,6 +8,8 @@ export interface CcReadBackDefault {
   /** `*` matches every element of the array at that point. */
   readonly path: readonly string[];
   readonly undeclaredOnly?: true;
+  /** Applies only to a patch that writes or removes this top-level key or a member of it. */
+  readonly onlyWhenPatched?: string;
   readonly onlyWhen?: {
     readonly path: readonly string[];
     readonly value: unknown;
@@ -15,6 +17,8 @@ export interface CcReadBackDefault {
   };
   readonly value?: unknown;
   readonly anyValueWhenUndeclared?: true;
+  /** Left in the patched model, AWS reports success and puts the old values back. */
+  readonly silentWhenKept?: true;
   /**
    * `pruneWhateverLive` is only for always-refused placeholders; else a prune can drop a real
    * value the template is changing to.
@@ -80,7 +84,27 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
   'AWS::Cognito::UserPool': [
     { path: ['AcrConfiguration'], value: COGNITO_DEFAULT_ACR_CONFIGURATION, undeclaredOnly: true },
   ],
-  'AWS::Connect::User': [{ path: ['VoiceEnhancementConfigs'], value: [{ Channel: 'VOICE' }] }],
+  // An omitted removal leaves the old name in the model, and AWS refuses a second version of the
+  // same name.
+  'AWS::SSM::Document': [
+    { path: ['VersionName'], anyValueWhenUndeclared: true, onlyWhenPatched: 'Content' },
+  ],
+  'AWS::Connect::User': [
+    { path: ['VoiceEnhancementConfigs'], value: [{ Channel: 'VOICE' }] },
+    // Per-channel copies of PhoneConfig: the handler sends them after PhoneConfig, which puts the
+    // old values back over a removal.
+    ...[
+      'AfterContactWorkConfigs',
+      'AutoAcceptConfigs',
+      'PersistentConnectionConfigs',
+      'PhoneNumberConfigs',
+    ].map((key) => ({
+      path: [key],
+      anyValueWhenUndeclared: true as const,
+      onlyWhenPatched: 'PhoneConfig',
+      silentWhenKept: true as const,
+    })),
+  ],
   'AWS::DynamoDB::GlobalTable': [
     {
       path: ['Replicas', '*', 'GlobalTableSettingsReplicationMode'],
@@ -188,8 +212,44 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
   ],
 };
 
-export function hasCcReadBackDefaultPaths(resourceType: string): boolean {
-  return Object.prototype.hasOwnProperty.call(CC_READ_BACK_DEFAULT_PATHS, resourceType);
+/** With a patch, false also where no entry applies to it, so the update needs no live read. */
+export function hasCcReadBackDefaultPaths(
+  resourceType: string,
+  patch?: readonly JsonPatchOp[],
+  desired: Readonly<Record<string, unknown>> = {}
+): boolean {
+  if (!Object.prototype.hasOwnProperty.call(CC_READ_BACK_DEFAULT_PATHS, resourceType)) return false;
+  return (
+    patch === undefined ||
+    CC_READ_BACK_DEFAULT_PATHS[resourceType]!.some((entry) => appliesToPatch(entry, patch, desired))
+  );
+}
+
+function appliesToPatch(
+  entry: CcReadBackDefault,
+  patch: readonly JsonPatchOp[],
+  desired: Readonly<Record<string, unknown>>
+): boolean {
+  const key = entry.onlyWhenPatched;
+  if (key === undefined) return true;
+  return (
+    desired[entry.path[0]!] === undefined &&
+    patch.some((op) => op.path === `/${key}` || op.path.startsWith(`/${key}/`))
+  );
+}
+
+/** Why the update needs the read model, for an entry whose stale members AWS would keep silently. */
+export function staleCopiesPurpose(
+  resourceType: string,
+  patch: readonly JsonPatchOp[],
+  desired: Readonly<Record<string, unknown>>
+): string | undefined {
+  const entries = (CC_READ_BACK_DEFAULT_PATHS[resourceType] ?? []).filter(
+    (entry) => entry.silentWhenKept === true && appliesToPatch(entry, patch, desired)
+  );
+  if (entries.length === 0) return undefined;
+  const members = entries.map((entry) => entry.path.join('.')).join(', ');
+  return `leave out ${members}, which it reads back beside ${entries[0]!.onlyWhenPatched}`;
 }
 
 const ABSENT = Symbol('absent');
@@ -251,6 +311,7 @@ export function withCcReadBackDefaultRemovals(
   let requestModel: Record<string, unknown> | undefined;
   const extra: JsonPatchOp[] = [];
   for (const listed of defaults) {
+    if (!appliesToPatch(listed, patch, desired)) continue;
     if (listed.revertOnly && !desiredFromAwsReadback) continue;
     const condition = listed.onlyWhen;
     if (condition) {

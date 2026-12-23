@@ -4,6 +4,7 @@ import type { ResourceState } from '../../types/state.js';
 import { withUnsettledProperties } from '../../state/unsettled-properties.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import { listsOwnTags } from '../../provisioning/cloud-control/service-tag-types.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 import { calculateResourceDrift } from '../../analyzer/drift-calculator.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
@@ -38,6 +39,8 @@ export function unappliedSentCandidates(
   record: ResourceState,
   readback: Record<string, unknown>
 ): string[] {
+  // The read shows no tags of these types, whatever AWS holds.
+  const unread = listsOwnTags(record.resourceType);
   const before = prior?.observedProperties;
   const previous = prior?.properties;
   const current = record.properties;
@@ -45,6 +48,7 @@ export function unappliedSentCandidates(
   return Object.keys(current)
     .filter(
       (key) =>
+        !(unread && key === 'Tags') &&
         Object.hasOwn(before, key) &&
         Object.hasOwn(readback, key) &&
         comparableRecordedValue(current[key]) &&

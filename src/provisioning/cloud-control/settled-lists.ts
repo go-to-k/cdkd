@@ -1,6 +1,7 @@
 /** Lists AWS reads back with entries nobody sent. */
 import type { UpdateContext } from '../../types/resource/contexts.js';
 import { elbv2AttributeKeys } from '../elbv2-attributes-patch.js';
+import { listsOwnTags } from './service-tag-types.js';
 import { holdsStandIn, showsDesired } from './unapplied-update.js';
 
 type Bag = Readonly<Record<string, unknown>>;
@@ -60,9 +61,10 @@ export function withConfirmedLists<R extends object>(
 ): R & { confirmedLists?: readonly string[] } {
   const lists = names.filter(
     (name) =>
-      name !== 'Tags' &&
       Array.isArray(live?.[name]) &&
-      (isOwnTagList(resourceType, name) || isDefaultedAttributeList(resourceType, name))
+      (name === 'Tags'
+        ? listsOwnTags(resourceType)
+        : isOwnTagList(resourceType, name) || isDefaultedAttributeList(resourceType, name))
   );
   return lists.length === 0 ? result : { ...result, confirmedLists: lists };
 }
