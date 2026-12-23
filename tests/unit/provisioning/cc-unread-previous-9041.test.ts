@@ -326,6 +326,7 @@ describe.each(FEATURES.map((f) => [f.type, f] as const))('%s', (_type, f) => {
           continue;
         }
         const [before, owned, sent] = [world.live, world.owned(), world.patches.length];
+        const recorded = Object.hasOwn(world.record.properties as Bag, f.writeOnly);
         warned.mockClear();
         await world.deploy(step.on, step.outcome);
         if (step.on || world.patches.length === sent) continue;
@@ -334,7 +335,7 @@ describe.each(FEATURES.map((f) => [f.type, f] as const))('%s', (_type, f) => {
         if (step.outcome !== 'ok') continue;
         if (unsettledPropertiesOf(world.record).size > 0) wrong.push(`unsettled: ${name}`);
         if (owned ? world.live : world.live !== before) wrong.push(`live ${world.live}: ${name}`);
-        if (!owned && warnings().length !== (before ? 1 : 0)) wrong.push(`warnings: ${name}`);
+        if (warnings().length !== (before && !recorded ? 1 : 0)) wrong.push(`warnings: ${name}`);
         if (before) seen[owned ? 'off' : 'left']++;
       }
     }
@@ -401,8 +402,9 @@ describe.each(FEATURES.map((f) => [f.type, f] as const))('%s', (_type, f) => {
 
   it('a failed update that sent only the switch does not clear settings nobody sent', async () => {
     const [name, off] = Object.entries(f.model(false))[0]!;
-    const world = new World(f, true);
+    const world = new World(f);
     world.record = withUnsettledProperties(world.record, [name]);
+    world.live = true;
     await world.deploy(false);
     expect(world.live).toBe(true);
     expect(warnings()).toHaveLength(1);
@@ -440,6 +442,7 @@ describe('Cognito MFA evidence', () => {
 
   it.each([
     ['another pool was off', { ...observed, UserPoolId: 'other' }],
+    ['the snapshot names no pool', { MfaConfiguration: 'OFF' }],
     ['nothing was observed', undefined],
   ])('a rollback keeps MFA on when %s', (_label, restoredObservedProperties) => {
     expect(
@@ -471,6 +474,15 @@ describe('Cognito WebAuthn verification beside an unsettled EnabledMfas', () => 
 
   it('a retried factor the template adds clears it, as the first attempt does', async () => {
     expect(await clears({})).toEqual([{ op: 'remove', path: '/WebAuthnUserVerification' }]);
+  });
+
+  it('an unsettled factor AWS already shows clears nothing', async () => {
+    const shown = { WebAuthnFactorConfiguration: 'SINGLE_FACTOR' };
+    const patch = await withCognitoRemovals([], shown, shown, ID, () => Promise.resolve(verified), {
+      observedBeforeUpdate: verified,
+      unsettledProperties: new Set(Object.keys(shown)),
+    });
+    expect(patch).toEqual([]);
   });
 
   it('a rollback of the failed factor puts back the verification it cleared', async () => {

@@ -58,8 +58,7 @@ export function switchOwner(
   const before = replaying
     ? context.restoredObservedProperties
     : context?.currentRecordObservedProperties;
-  const wasOff =
-    before?.[row.property] === row.off && (before[row.id] ?? physicalId) === physicalId;
+  const wasOff = before?.[row.property] === row.off && before[row.id] === physicalId;
   // MFA protects sign-ins: on a deploy, someone may have turned it on since the failed update.
   const sent = resourceType === COGNITO ? replaying : mayBeHeld(row.writeOnly, previous, context);
   return wasOff && sent ? 'attempt' : 'unknown';
