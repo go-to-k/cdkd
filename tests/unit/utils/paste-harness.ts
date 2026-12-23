@@ -392,6 +392,7 @@ export const CDKD_TOP_LEVEL_COMMANDS = [
   'destroy',
   'rollback',
   'scrub',
+  'diagnose',
   'events',
   'gc',
   'orphan',

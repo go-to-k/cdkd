@@ -24,7 +24,8 @@ cdkd events MyStack --run '<runId>' --json
 ```
 
 The flags, the output formats and `cdkd events prune` are in
-[`cdkd events`](cli-events.md). Every field of an event, and the skip and
+[`cdkd events`](cli-events.md). To look up why a run failed, use
+[`cdkd diagnose`](cli-diagnose.md). Every field of an event, and the skip and
 guard events in detail, are in [Deployment Event Format](deployment-events-format.md).
 
 ## Read a failed run

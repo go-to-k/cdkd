@@ -15,6 +15,8 @@ file that lists the operations the deploy completed, which `cdkd rollback`
 uses to undo them. From there you have three ways on, shown below.
 [Roll Back a Failed Deploy](rollback.md) describes the mechanism.
 
+To find out why it failed, run [`cdkd diagnose <stack>`](cli-diagnose.md).
+
 On this page:
 
 - [Reverting a failed `--no-rollback` / interrupted deploy: `cdkd rollback`](#reverting-a-failed-no-rollback-interrupted-deploy-cdkd-rollback)
