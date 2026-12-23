@@ -524,7 +524,7 @@ pipes-input-template-removal	2026-12-19T16:02:23Z	PASS	235	verify.sh	rc ok, orph
 profile-region-default	2026-11-29T11:45:02Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 propagation-races-2	2026-11-29T12:44:26Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 raw-cfn-conditions-params	2026-12-13T17:47:08Z	PASS	84	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
-rds-aurora	2026-12-22T23:01:08Z	FAIL	2876	verify.sh	sha 9571c2eb1; phase-2 deploy ok (zones kept); RDS rolled back UpgradeCluster 16.13->17.9 pg_upgrade (2 runs in a row; CFn A/B pending); destroy ok, orph clean
+rds-aurora	2026-12-23T00:59:30Z	PASS	4861	verify.sh	sha 5ca93b26d; zones kept in phase 2 (#8723), UpgradeCluster 16.13->17.12 (17.9 pg_upgrade rolled back by RDS, CFn too); rc ok, orph clean
 rds-cluster-az-removal	2026-12-20T07:44:12Z	PASS	260	verify.sh	us-east-1, new fixture, rc ok, orph clean (#8709)
 rds-cluster-endpoint-member-removal	2026-12-22T09:50:36Z	PASS	1762	verify.sh	rc ok, orph clean; member swap in place (#8875)
 rds-dbcluster-pitr-restore	2026-11-29T10:32:03Z	PASS	716	verify.sh	rc ok, orph clean; #7208 full sweep
