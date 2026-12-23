@@ -9084,6 +9084,7 @@
         "cc-api-fallback",
         "cc-cleared-sibling-resend",
         "cc-cognito-removals",
+        "cc-datasync-object-storage-subdirectory",
         "cc-getatt-readback",
         "cc-protection-flip-eks",
         "cc-read-back-empty-lists",
@@ -9310,6 +9311,9 @@
           "l1"
         ],
         "cc-cognito-removals": [
+          "literal"
+        ],
+        "cc-datasync-object-storage-subdirectory": [
           "literal"
         ],
         "cc-getatt-readback": [
@@ -10061,6 +10065,7 @@
     {
       "resourceType": "AWS::KMS::Key",
       "integs": [
+        "cc-datasync-object-storage-subdirectory",
         "cc-rds-omissions",
         "cc-read-masked-members",
         "cc-removal-cfn-completes",
@@ -10101,6 +10106,9 @@
         "verified-access-endpoint-policy"
       ],
       "signals": {
+        "cc-datasync-object-storage-subdirectory": [
+          "literal"
+        ],
         "cc-rds-omissions": [
           "l2"
         ],
@@ -15051,6 +15059,7 @@
       "resourceType": "AWS::SecretsManager::Secret",
       "integs": [
         "apigw-stage-props",
+        "cc-datasync-object-storage-subdirectory",
         "cc-final-snapshot-handlers",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
@@ -15101,6 +15110,9 @@
       "signals": {
         "apigw-stage-props": [
           "l1",
+          "literal"
+        ],
+        "cc-datasync-object-storage-subdirectory": [
           "literal"
         ],
         "cc-final-snapshot-handlers": [

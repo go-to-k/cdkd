@@ -906,6 +906,7 @@
     {
       "flag": "--no-capture-observed-state",
       "integs": [
+        "cc-datasync-object-storage-subdirectory",
         "cc-elbv2-attributes",
         "drift-revert-firehose",
         "loggroup-never-expire-guard",
@@ -934,6 +935,7 @@
         "appsync",
         "cc-abandoned-create-resume",
         "cc-cognito-removals",
+        "cc-datasync-object-storage-subdirectory",
         "cc-failed-update-revert",
         "cc-kept-removal-omission",
         "cc-late-apply-rollback",
