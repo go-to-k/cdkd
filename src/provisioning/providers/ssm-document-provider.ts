@@ -29,6 +29,7 @@ import {
   isTransientServerError,
   markNonRetryable,
   markRedactedCause,
+  markRefusedForGood,
   relayedNameCollision,
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
@@ -127,6 +128,29 @@ function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommand
       latest.DocumentFormat === input.DocumentFormat) &&
     latest.VersionName === input.VersionName
   );
+}
+
+/** What keeps a version from being the one this update asks for; empty when it is that version. */
+function namedVersionMismatches(
+  named: DocumentDescription,
+  input: UpdateDocumentCommandInput,
+  sameContent: boolean
+): string[] {
+  const out: string[] = [];
+  if (!sameContent) out.push('Content');
+  if (named.DocumentFormat !== (input.DocumentFormat ?? 'JSON')) out.push('DocumentFormat');
+  // Every version reads the document's current TargetType, and an omitted one keeps it.
+  if (input.TargetType !== undefined && named.TargetType !== input.TargetType) {
+    out.push('TargetType');
+  }
+  // AWS returns names only, never the source, so equal attachments cannot be proven.
+  if (input.Attachments !== undefined || (named.AttachmentsInformation ?? []).length > 0) {
+    out.push('Attachments');
+  }
+  if (named.Status === 'Failed' || named.Status === 'Deleting') {
+    out.push(`Status (${named.Status})`);
+  }
+  return out;
 }
 
 const isDocumentNotFound = (error: unknown): boolean => errorNamed(error, 'InvalidDocument');
@@ -590,8 +614,12 @@ export class SSMDocumentProvider implements ResourceProvider {
         const attachments = attachmentsParameter(properties['Attachments']);
         if (attachments !== undefined) input.Attachments = attachments;
         const removed = versionChanges.filter((key) => isUnset(properties[key]));
-        const sent = await this.sendNewVersion(input, logicalId, mask, (latest) =>
-          holdsVersionChanges(latest, versionChanges, properties)
+        const sent = await this.sendNewVersion(
+          input,
+          properties['Content'],
+          logicalId,
+          mask,
+          (latest) => holdsVersionChanges(latest, versionChanges, properties)
         );
         if (sent === 'unchanged') {
           if (removed.length > 0) {
@@ -660,6 +688,7 @@ export class SSMDocumentProvider implements ResourceProvider {
    */
   private async sendNewVersion(
     input: UpdateDocumentCommandInput,
+    declaredContent: unknown,
     logicalId: string,
     mask: MaskerFn,
     defaultIsEnough: (latest: DocumentDescription) => boolean
@@ -667,6 +696,9 @@ export class SSMDocumentProvider implements ResourceProvider {
     try {
       return (await this.ssmClient.send(new UpdateDocumentCommand(input))).DocumentDescription;
     } catch (error) {
+      if (errorNamed(error, 'DuplicateDocumentVersionName')) {
+        return this.takeNamedVersion(error, input, declaredContent, logicalId, mask);
+      }
       if (!errorNamed(error, 'DuplicateDocumentContent')) throw error;
       let latest: DocumentDescription | undefined;
       try {
@@ -682,9 +714,11 @@ export class SSMDocumentProvider implements ResourceProvider {
       if (latest.DocumentVersion === latest.DefaultVersion) {
         if (holdsSentContent(latest, input) !== false && defaultIsEnough(latest))
           return 'unchanged';
-        throw error;
+        return this.takeNamedVersion(error, input, declaredContent, logicalId, mask);
       }
-      if (!isSentVersion(latest, input)) throw error;
+      if (!isSentVersion(latest, input)) {
+        return this.takeNamedVersion(error, input, declaredContent, logicalId, mask);
+      }
       this.logger.debug(
         mask(
           `SSM document ${logicalId}: version ${latest.DocumentVersion} already holds this content and is not the default; promoting it (an earlier update stopped before it did)`
@@ -692,6 +726,72 @@ export class SSMDocumentProvider implements ResourceProvider {
       );
       return latest;
     }
+  }
+
+  /**
+   * A version name is never reusable, so a rollback finds its version already there. AWS reports
+   * DuplicateDocumentContent instead when $LATEST also has the sent content.
+   */
+  private async takeNamedVersion(
+    refusal: unknown,
+    input: UpdateDocumentCommandInput,
+    declaredContent: unknown,
+    logicalId: string,
+    mask: MaskerFn
+  ): Promise<DocumentDescription> {
+    if (input.VersionName === undefined) throw refusal;
+    let named: DocumentDescription | undefined;
+    let sameContent = false;
+    try {
+      named = (
+        await this.ssmClient.send(
+          new DescribeDocumentCommand({ Name: input.Name, VersionName: input.VersionName })
+        )
+      )?.Document;
+      if (named?.DocumentVersion === undefined || named.VersionName !== input.VersionName) {
+        throw refusal;
+      }
+      sameContent =
+        holdsSentContent(named, input) === true ||
+        (await this.versionReadsAs(input.Name, named.DocumentVersion, declaredContent));
+    } catch {
+      throw refusal;
+    }
+    const mismatches = namedVersionMismatches(named, input, sameContent);
+    if (mismatches.length > 0) {
+      throw markRefusedForGood(
+        markNonRetryable(
+          new ProvisioningError(
+            mask(
+              safeMsg`SSM document ${logicalId}: VersionName ${input.VersionName} is already used by version ${named.DocumentVersion}, which cdkd cannot confirm is the version being deployed (${mismatches.join(', ')}). Systems Manager never reuses a version name: declare another VersionName.`
+            ),
+            RESOURCE_TYPE,
+            logicalId,
+            input.Name,
+            refusal instanceof Error ? refusal : undefined
+          )
+        )
+      );
+    }
+    this.logger.debug(
+      mask(
+        safeMsg`SSM document ${logicalId}: version ${named.DocumentVersion} already has VersionName ${input.VersionName} and this content; making it the default`
+      )
+    );
+    return named;
+  }
+
+  /** An object Content has no text of its own: a string one or CloudFormation spelled the version. */
+  private async versionReadsAs(
+    name: string | undefined,
+    version: string,
+    declaredContent: unknown
+  ): Promise<boolean> {
+    if (declaredContent === null || typeof declaredContent !== 'object') return false;
+    const body = await this.ssmClient.send(
+      new GetDocumentCommand({ Name: name, DocumentVersion: version })
+    );
+    return isDeepStrictEqual(readContent(body.Content, body.DocumentFormat), declaredContent);
   }
 
   async delete(
