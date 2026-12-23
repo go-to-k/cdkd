@@ -552,8 +552,8 @@ export function pruneMembersSiblingsStoppedWriting(
     next,
     redactedSiblingsAmong([
       ...Object.entries(next),
-      ...Object.entries(droppedRedactedSiblings({ ...dropped.now, resources: {} })),
-      ...Object.entries(droppedRedactedSiblings({ ...dropped.before, resources: {} })).map(
+      ...Object.entries(droppedRedactedSiblings(dropped.now)),
+      ...Object.entries(droppedRedactedSiblings(dropped.before)).map(
         ([id, record]): [string, unknown] => [`${id} (before)`, record]
       ),
       ...Object.entries(previous).map(([id, record]): [string, unknown] => [

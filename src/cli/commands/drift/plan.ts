@@ -9,6 +9,8 @@ import { type StackDriftReport, matchOutcome, type DriftedOutcome } from './outc
 import { acceptRefusalReason } from './redaction.js';
 import { withheldAcceptRefusal } from './withheld-members.js';
 import { unrecordedChangedKeys } from '../../../provisioning/sibling-owned-members/unrecorded-members.js';
+import { siblingOwnedRevertDesired } from '../../../provisioning/sibling-owned-members.js';
+import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
 import {
   findRevertPreservedTagKeys,
   findRevertUnbaselinedAwsKeys,
@@ -321,10 +323,19 @@ export function printRevertPlan(
       }
       const stateResource = report.state.resources[o.logicalId];
       if (stateResource?.observedProperties) {
-        const { observedProperties, properties } = stateResource;
+        const { observedProperties, properties, physicalId } = stateResource;
+        const siblings = report.crossStackWriters?.siblings;
+        const desired = siblingOwnedRevertDesired(
+          o.resourceType,
+          physicalId,
+          observedProperties,
+          o.awsProperties,
+          properties,
+          buildReadCurrentStateContext(report.state, o.logicalId, siblings)
+        );
         for (const key of unrecordedChangedKeys(
           o.resourceType,
-          observedProperties,
+          desired,
           o.awsProperties,
           properties
         )) {

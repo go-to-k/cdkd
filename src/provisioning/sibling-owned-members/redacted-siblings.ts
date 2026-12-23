@@ -275,6 +275,13 @@ export function namesParent(
   return readable.length === refs.length ? false : undefined;
 }
 
+export const identityKeys = (spec: RedactedSiblingSpec): ReadonlySet<string> =>
+  new Set(
+    isSg(spec)
+      ? ['IpProtocol', 'FromPort', 'ToPort', ...SG_PEER_KEYS[directionOf(spec)]]
+      : (spec.fields ?? []).map((f) => f.name)
+  );
+
 function secretFieldsOf(
   spec: RedactedSiblingSpec,
   properties: Bag,
@@ -287,9 +294,7 @@ function secretFieldsOf(
       )
       .map((f) => f.name);
   }
-  const out = ['IpProtocol', 'FromPort', 'ToPort', ...SG_PEER_KEYS[directionOf(spec)]].filter(
-    (key) => isRedactedRecordedValue(properties[key])
-  );
+  const out = [...identityKeys(spec)].filter((key) => isRedactedRecordedValue(properties[key]));
   // AWS reports the named group by id.
   return out.includes('SourceSecurityGroupName') ? [...out, 'SourceSecurityGroupId'] : out;
 }
@@ -477,8 +482,12 @@ function answerFor(
   }));
   if (matches.every((m) => m.match === 'no')) return 'other';
   const own = declaredMatches(claimed, properties, bag);
-  const certain = claims.filter((_c, i) => matches[i]!.match === 'yes');
-  if (own.includes('yes') && showsOnlyDeclared(claimed, properties, bag, certain)) return 'parent';
+  const matched = (match: Match): Claim[] => claims.filter((_c, i) => matches[i]!.match === match);
+  const possible = matched('maybe').filter((c) => c.record.past !== true);
+  if (own.includes('yes')) {
+    if (!showsOnlyDeclared(claimed, properties, bag, possible, true)) return 'shared';
+    if (showsOnlyDeclared(claimed, properties, bag, matched('yes'))) return 'parent';
+  }
   // A certain match with the sibling too means its secret sits elsewhere in this very member.
   const siblingCertain = matches.some(
     (m) => m.match === 'yes' && m.claim.secretInMember && m.claim.record.past !== true
@@ -492,14 +501,16 @@ const declaredEntries = (claimed: ClaimedKey, properties: Bag | undefined): unkn
   return Array.isArray(own) ? own : [];
 };
 
-/** Wherever a certain sibling hides a value, the member holds what the parent declares there. */
+/** The member holds what the parent declares wherever a certain, or only `possible`, sibling hides it. */
 function showsOnlyDeclared(
   claimed: ClaimedKey,
   properties: Bag | undefined,
   member: Bag,
-  siblings: readonly Claim[]
+  siblings: readonly Claim[],
+  possible = false
 ): boolean {
   const { spec } = claimed;
+  const identity = identityKeys(spec);
   const naming = PARENT_FIELDS.get(spec.child)!;
   return declaredEntries(claimed, properties).some((entry) => {
     const declared = memberBag(spec, entry);
@@ -513,7 +524,11 @@ function showsOnlyDeclared(
     return siblings.every((c) =>
       Object.entries(c.properties)
         .filter(([key, value]) => !naming.has(key) && isRedactedRecordedValue(value))
-        .every(([key]) => (key in member || key in declared || key === 'Description') && same(key))
+        .every(([key]) =>
+          possible
+            ? identity.has(key) || same(key)
+            : (key in member || key in declared || key === 'Description') && same(key)
+        )
     );
   });
 }

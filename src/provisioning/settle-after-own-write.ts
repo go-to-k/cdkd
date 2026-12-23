@@ -190,13 +190,37 @@ export function policyDocumentMatchesDeclared(
   declared: unknown,
   partition?: string
 ): boolean {
-  return (
-    answer !== undefined &&
+  if (answer === undefined) return false;
+  const [read, want] = contentKeys(answer, declared, partition);
+  return read === want;
+}
+
+/** The same, with each list of actions, resources, principals or condition values in any order. */
+export function policyDocumentMeansDeclared(answer: unknown, declared: unknown): boolean {
+  if (answer === undefined) return false;
+  const [read, want] = contentKeys(answer, declared).map(withoutListOrder);
+  return read === want;
+}
+
+function contentKeys(answer: unknown, declared: unknown, partition?: string): [string, string] {
+  return [
     policyContentKey(
       foldConditionValues(withoutOmittedVersionDefault(answer, declared)),
       partition
-    ) === policyContentKey(foldConditionValues(declared), partition)
-  );
+    ),
+    policyContentKey(foldConditionValues(declared), partition),
+  ];
+}
+
+function withoutListOrder(contentKey: string): string {
+  const isScalar = (v: unknown): boolean => typeof v !== 'object' || v === null;
+  try {
+    return JSON.stringify(JSON.parse(contentKey), (_key, value: unknown) =>
+      Array.isArray(value) && value.every(isScalar) ? [...new Set<unknown>(value)].sort() : value
+    );
+  } catch {
+    return contentKey;
+  }
 }
 
 function withoutOmittedVersionDefault(answer: unknown, declared: unknown): unknown {

@@ -1,7 +1,11 @@
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
-import { policyDocumentMatchesDeclared } from '../settle-after-own-write.js';
-import { SG_PEER_KEYS } from '../sg-sibling-rules.js';
-import { type RedactedSiblingSpec, matchMember, memberBag } from './redacted-siblings.js';
+import { policyDocumentMeansDeclared } from '../settle-after-own-write.js';
+import {
+  type RedactedSiblingSpec,
+  identityKeys,
+  matchMember,
+  memberBag,
+} from './redacted-siblings.js';
 import { isPlainRecord, textOf } from './rows.js';
 
 type Bag = Record<string, unknown>;
@@ -14,6 +18,12 @@ const OMITTED_DEFAULTS: Readonly<Record<string, Bag>> = {
   LifecycleHookSpecificationList: { HeartbeatTimeout: 3600, DefaultResult: 'ABANDON' },
   'Instances.TaskInstanceGroups': { Market: 'ON_DEMAND' },
 };
+
+/** What to send for `declared`: AWS keeps the value it holds for a field an update leaves out. */
+export function withOmittedDefaults(spec: RedactedSiblingSpec, declared: Bag): Bag {
+  const defaults = Object.entries(OMITTED_DEFAULTS[spec.key] ?? {});
+  return { ...declared, ...Object.fromEntries(defaults.filter(([k]) => isBlank(declared[k]))) };
+}
 
 /** Where a separate record can hold a secret in a member the parent names too. */
 const SECRET_VALUES: Readonly<Record<string, readonly string[]>> = {
@@ -52,21 +62,9 @@ function comparable(value: unknown): unknown {
 
 function sameValue(name: string, want: unknown, have: unknown): boolean {
   if (isBlank(want) || isBlank(have)) return isBlank(want) && isBlank(have);
-  if (name === 'PolicyDocument') return policyDocumentMatchesDeclared(have, want);
+  if (name === 'PolicyDocument') return policyDocumentMeansDeclared(have, want);
   return textOf(comparable(want)) === textOf(comparable(have));
 }
-
-const identityKeys = (spec: RedactedSiblingSpec): ReadonlySet<string> =>
-  new Set(
-    spec.key === 'SecurityGroupIngress' || spec.key === 'SecurityGroupEgress'
-      ? [
-          'IpProtocol',
-          'FromPort',
-          'ToPort',
-          ...SG_PEER_KEYS[spec.key === 'SecurityGroupIngress' ? 'ingress' : 'egress'],
-        ]
-      : (spec.fields ?? []).map((f) => f.name)
-  );
 
 /** `declared` names the same member as `live`; whether AWS holds every value it declares. */
 export function memberVerdict(
@@ -89,7 +87,7 @@ export function memberVerdict(
 
 export function statementVerdict(declared: unknown, live: unknown): DeclaredVerdict {
   if (isRedactedRecordedValue(declared)) return 'redacted';
-  return policyDocumentMatchesDeclared({ Statement: [live] }, { Statement: [declared] })
+  return policyDocumentMeansDeclared({ Statement: [live] }, { Statement: [declared] })
     ? 'equal'
     : 'differs';
 }

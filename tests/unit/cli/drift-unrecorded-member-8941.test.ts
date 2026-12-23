@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { REDACTED_SIBLING_SPECS } from '../../../src/provisioning/sibling-owned-members/redacted-siblings.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { DECLARED_MEMBERS } from '../provisioning/_declared-member-cases.js';
+import { withOmittedDefaults } from '../../../src/provisioning/sibling-owned-members/declared-values.js';
 import { put } from '../provisioning/_redacted-sibling-cases.js';
 
 /**
@@ -82,16 +83,24 @@ const SECRET = 'SECRET-VALUE';
 const FAILING = '{{resolve:secretsmanager:gone:SecretString}}';
 const REFERENCE = '{{resolve:secretsmanager:s:SecretString}}';
 let live: Bag;
+let others: Record<string, Partial<ResourceState>>;
 let exitSpy: ReturnType<typeof vi.spyOn>;
 
-function use(type: string, properties: Bag, observedProperties: Bag, aws: Bag): void {
+function use(
+  type: string,
+  properties: Bag,
+  observedProperties: Bag,
+  aws: Bag,
+  siblings: Record<string, Partial<ResourceState>> = {}
+): void {
   live = aws;
+  others = siblings;
   const parent = { physicalId: 'parent-1', resourceType: type, properties, observedProperties, attributes: {} };
   const state = {
     version: 18,
     stackName: 'TestStack',
     region: 'us-east-1',
-    resources: { Parent: parent as unknown as ResourceState },
+    resources: { Parent: parent, ...siblings } as unknown as StackState['resources'],
     outputs: {},
     lastModified: 0,
   } as StackState;
@@ -122,12 +131,19 @@ async function run(...flags: string[]): Promise<{ code: number; text: string; st
 
 const asText = (list: unknown[]): string[] =>
   list.map((v) => JSON.stringify(v, (_k, x: unknown) => (typeof x === 'number' ? String(x) : x)));
+/** A revert fills in the AWS default of a field the declaration omits. */
+const filled = (key: string, member: unknown): unknown => {
+  const spec = REDACTED_SIBLING_SPECS.find((s) => s.key === key && s.fields !== undefined && !s.scalarMembers);
+  return spec === undefined ? member : withOmittedDefaults(spec, member as Bag);
+};
 const sentAt = (key: string): unknown =>
   key.split('.').reduce<unknown>((v, k) => (v as Bag)[k], provider.update.mock.calls[0]![3]);
 
 beforeEach(() => {
   off.rule = false;
-  provider.readCurrentState.mockImplementation(async () => structuredClone(live));
+  provider.readCurrentState.mockImplementation(async (physicalId: string) =>
+    structuredClone(Object.values(others).find((o) => o.physicalId === physicalId)?.properties ?? live)
+  );
   provider.update.mockReset().mockImplementation(async (_l: string, physicalId: string, _t: string, sent: Bag) => {
     live = structuredClone(sent);
     return { physicalId, wasReplaced: false, attributes: {} };
@@ -182,7 +198,7 @@ describe.each(Object.entries(c))('%s', (_name, x) => {
       const sent = sentAt(x.key) as unknown[];
       expect(sent).toHaveLength(recorded.length + 1);
       // The revert spells a scalar as AWS returns it.
-      expect(asText(sent)).toEqual(expect.arrayContaining(asText([x.declared, ...recorded])));
+      expect(asText(sent)).toEqual(expect.arrayContaining(asText([filled(x.key, x.declared), ...recorded])));
       expect((await run()).code).toBe(0);
     });
 
@@ -235,7 +251,7 @@ describe.each(Object.entries(c))('%s', (_name, x) => {
         // A secret that names the member itself does not name the one AWS holds.
         const isIdentity = x.key === 'Subscription';
         expect(sent).toHaveLength(recorded.length + (isIdentity ? 0 : 1));
-        if (!isIdentity) expect(sent).toContainEqual(secret(SECRET));
+        if (!isIdentity) expect(sent).toContainEqual(filled(x.key, secret(SECRET)));
         expect(text).not.toContain(SECRET);
         expect(JSON.stringify(saveState.mock.calls)).not.toContain(SECRET);
       });
@@ -262,4 +278,60 @@ it('sends a policy recorded as text as text, and takes a statement without a lis
   use(x.type, declared, policy([x.beside]), policy([x.changed, x.beside]));
   await run('--revert', '--yes');
   expect(provider.update.mock.calls[0]![3]).toEqual(policy([x.beside, x.declared]));
+});
+
+const ASG = 'AWS::AutoScaling::AutoScalingGroup';
+const HOOKS = 'LifecycleHookSpecificationList';
+const hook = (more: Bag): Bag => ({ LifecycleHookName: 'h', LifecycleTransition: 'launch', ...more });
+
+it.each([
+  ['the defaults of what the template omits', hook({}), { HeartbeatTimeout: 3600, DefaultResult: 'ABANDON' }],
+  ['what the template declares', hook({ HeartbeatTimeout: 60 }), { HeartbeatTimeout: 60, DefaultResult: 'ABANDON' }],
+])('replaces a hook re-created outside with %s', async (_label, declared, expected) => {
+  use(ASG, { [HOOKS]: [declared] }, { [HOOKS]: [] }, { [HOOKS]: [hook({ HeartbeatTimeout: 90, DefaultResult: 'CONTINUE' })] });
+  await run('--revert', '--yes');
+  expect(sentAt(HOOKS)).toEqual([hook(expected)]);
+  expect((await run()).code).toBe(0);
+});
+
+it('does not say it sends a member a separate record owns, which the revert leaves as it is', async () => {
+  const policy = (Action: string): Bag => ({
+    PolicyName: 'P',
+    PolicyDocument: { Statement: [{ Effect: 'Allow', Action, Resource: '*' }] },
+  });
+  const own = { resourceType: 'AWS::IAM::RolePolicy', physicalId: 'P', attributes: {}, properties: { RoleName: 'parent-1', ...policy('sqs:*') } };
+  const [declared, snapshot] = [{ Description: 'd', Policies: [policy('s3:*')] }, { Description: 'd', Policies: [] }];
+  const aws = { Description: 'outside', Policies: [policy('sqs:*')] };
+  use('AWS::IAM::Role', declared, snapshot, aws, { Own: own });
+  expect((await run('--revert', '--dry-run')).text).not.toContain('sends as declared');
+  await run('--revert', '--yes');
+  expect(sentAt('Policies')).toEqual([policy('sqs:*')]);
+  use('AWS::IAM::Role', declared, snapshot, aws);
+  expect((await run('--revert', '--dry-run')).text).toContain('sends as declared');
+});
+
+it('withholds a declared hook another record with a hidden name may hold a secret of', async () => {
+  const other = {
+    resourceType: 'AWS::AutoScaling::LifecycleHook',
+    physicalId: 'x',
+    attributes: {},
+    properties: { AutoScalingGroupName: 'parent-1', LifecycleHookName: '***', LifecycleTransition: 'launch', NotificationMetadata: '***' },
+  };
+  const declared = hook({ NotificationMetadata: 'mine', DefaultResult: 'CONTINUE' });
+  const live = (NotificationMetadata: string) => ({
+    Cooldown: '2',
+    [HOOKS]: [hook({ NotificationMetadata, DefaultResult: 'CONTINUE' })],
+  });
+  const own = { Cooldown: '1', [HOOKS]: [declared] };
+  use(ASG, own, own, live('LIVE-VALUE'), { Other: other });
+  for (const flags of [[], ['--json'], ['--accept', '--yes'], ['--revert', '--yes']]) {
+    expect((await run(...flags)).text, flags.join()).not.toContain('LIVE-VALUE');
+  }
+  expect(JSON.stringify(saveState.mock.calls)).not.toContain('LIVE-VALUE');
+  for (const call of provider.update.mock.calls) {
+    expect((call[3] as Bag)[HOOKS]).toEqual(live('LIVE-VALUE')[HOOKS]);
+  }
+  // As declared, the hook is this resource's own, and compared.
+  use(ASG, { [HOOKS]: [declared] }, { [HOOKS]: [declared] }, { [HOOKS]: [{ ...declared, DefaultResult: 'ABANDON' }] }, { Other: other });
+  expect((await run()).code).toBe(1);
 });

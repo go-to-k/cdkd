@@ -5,6 +5,7 @@ import {
   memberVerdict,
   namedBy,
   statementVerdict,
+  withOmittedDefaults,
 } from './declared-values.js';
 import {
   SPECS_BY_PARENT,
@@ -53,7 +54,7 @@ function memberJudge(spec: RedactedSiblingSpec, recordedList: unknown, declared:
     const own = namedBy(spec, declared, live);
     if (own.length > 0) {
       const asListed = (bag: Bag): unknown =>
-        spec.scalarMembers ? bag[spec.fields![0]!.name] : bag;
+        spec.scalarMembers ? bag[spec.fields![0]!.name] : withOmittedDefaults(spec, bag);
       return worst(
         own.map((e) => ({ verdict: memberVerdict(spec, e, live), declared: asListed(e) }))
       );
@@ -133,7 +134,10 @@ export function unrecordedSecretKeys(
   );
 }
 
-/** The keys where a revert sends a declared member the snapshot lacks, for its plan to say so. */
+/**
+ * The keys where a revert sends a declared member the snapshot lacks, for its plan to say so.
+ * `baseline`: what the revert sends before this, so holding each member a sibling owns.
+ */
 export function unrecordedChangedKeys(
   resourceType: string,
   baseline: Bag,

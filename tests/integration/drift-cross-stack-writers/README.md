@@ -32,6 +32,7 @@ rule, and not re-authorize the dropped rule. Both stacks then read clean.
 Last, the consumer adds the secret rule (`secret`) and the producer updates its
 group (`prod2`): the producer's state and output must not hold the address
 (#8941; the script never prints it), its new baseline must leave the rule out,
-and `drift` must read clean. It
-destroys both stacks and checks that the role, the group and both state
-records are gone.
+and `drift` must read clean. No object version of either
+stack's state or journals may hold the address, before and after the destroy.
+It destroys both stacks, checks that the role, the group and both state records
+are gone, and purges the object versions.

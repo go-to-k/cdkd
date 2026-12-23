@@ -22,10 +22,13 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 }
 
 cd "$(dirname "$0")"
+. ../s3-versions.sh
 PROD="CdkdDriftCrossStackWritersProd"
 CONS="CdkdDriftCrossStackWritersCons"
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
+PROD_PREFIX="$(s3_stack_prefix "${PROD}" "${REGION}")"
+CONS_PREFIX="$(s3_stack_prefix "${CONS}" "${REGION}")"
 ROGUE_POLICY="cdkd-integ-8605-rogue"
 RULE_SECRET=""
 RULE_CIDR=""
@@ -44,6 +47,7 @@ cleanup() {
       for s in "${CONS}" "${PROD}"; do
         node "${LOCAL_DIST}" state destroy "${s}" \
           --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
+        s3_purge_prefix_versions "${STATE_BUCKET}" "$(s3_stack_prefix "${s}" "${REGION}")" noncurrent || true
       done
     fi
     if [ -n "${RULE_SECRET:-}" ]; then
@@ -102,6 +106,26 @@ assert_no_value() { # label, text; never prints the value
     echo "FAIL: $1 holds the secret address of the consumer's rule (#8941)" >&2
     exit 1
   fi
+}
+assert_versions_hold_no_value() { # label, prefix; scans every object version, never prints the value
+  local rows key vid body scanned=0
+  if ! rows="$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "$2" \
+      --query 'Versions[].[Key,VersionId]' --output text)"; then
+    echo "FAIL: $1: could not list the object versions under $2" >&2
+    exit 1
+  fi
+  while IFS=$'\t' read -r key vid || [ -n "${key}" ]; do
+    if [ -z "${key}" ] || [ -z "${vid}" ] || [ "${vid}" = "None" ]; then continue; fi
+    if ! body="$(aws s3api get-object --bucket "${STATE_BUCKET}" --key "${key}" \
+        --version-id "${vid}" /dev/stdout < /dev/null 2>/dev/null)"; then
+      echo "FAIL: $1: could not read version ${vid} of ${key}" >&2
+      exit 1
+    fi
+    assert_no_value "$1: version ${vid} of ${key}" "${body}"
+    scanned=$((scanned + 1))
+  done <<<"${rows}"
+  [ "${scanned}" -gt 0 ] || { echo "FAIL: $1: no object version under $2" >&2; exit 1; }
+  echo "    OK: $1: none of ${scanned} object versions holds the secret address"
 }
 run_withheld() { # label, cdkd args...; sets OUT, and prints it only with the value withheld
   local label="$1" rc=0
@@ -186,6 +210,9 @@ echo "    OK: the producer's new baseline (${OBSERVED_PORTS}) leaves out the con
 run_withheld "the producer's drift" drift "${PROD}"
 expect_drift "${PROD}" "|0" "producer clean beside the consumer's secret rule"
 
+assert_versions_hold_no_value "the producer's state and journals before the destroy" "${PROD_PREFIX}"
+assert_versions_hold_no_value "the consumer's state and journals before the destroy" "${CONS_PREFIX}"
+
 echo "==> Destroy both stacks and verify the role, group and state are gone"
 CDKD_TEST_UPDATE=prod,cons,secret,prod2 cdkd destroy "${CONS}" "${PROD}" --force
 assert_gone "role ${ROLE} still exists" aws iam get-role --role-name "${ROLE}"
@@ -194,7 +221,13 @@ assert_gone "VPC ${VPC} still exists" aws ec2 describe-vpcs --region "${REGION}"
 for s in "${CONS}" "${PROD}"; do
   assert_gone "state of ${s} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${s}/${REGION}/state.json"
 done
+assert_versions_hold_no_value "the producer's state and journals after the destroy" "${PROD_PREFIX}"
+assert_versions_hold_no_value "the consumer's state and journals after the destroy" "${CONS_PREFIX}"
 aws secretsmanager delete-secret --secret-id "${RULE_SECRET}" --region "${REGION}" --force-delete-without-recovery >/dev/null
 CLEANED_UP=1
 trap - EXIT INT TERM
+s3_purge_prefix_versions "${STATE_BUCKET}" "${PROD_PREFIX}" all || true
+s3_purge_prefix_versions "${STATE_BUCKET}" "${CONS_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${PROD_PREFIX}" "producer state teardown"
+s3_assert_versions_swept "${STATE_BUCKET}" "${CONS_PREFIX}" "consumer state teardown"
 echo "[verify] PASS: another stack's IAM policy, managed policy attachment and security-group rules were neither reported nor removed by the producer's drift --revert, and its secret rule address was not stored by the producer's deploy (#8941), clean destroy (#8605)"
