@@ -452,7 +452,7 @@ describe('demoteSupersededOrphans (go-to-k/cdkd#1710)', () => {
 
   it.each([
     ['now', { physicalId: 'alias/app' }],
-    ['before', { physicalId: '', previousState: { physicalId: 'alias/app' } }],
+    ['before', { physicalId: '9999abcd-12ab-34cd-56ef-1234567890ab', previousState: { physicalId: 'alias/app' } }],
   ])('demotes a key when a later operation named one by an alias %s', (_when, ids) => {
     const type = 'AWS::KMS::Key';
     const op = failedCreate({

@@ -11,7 +11,8 @@
 
    Code map:
      Create    create-over-leftover.ts#createOverOwnLeftover its first and its
-               second send; AWS refuses while the leftover holds the name
+               second send, a replacement's create included; AWS refuses while
+               the leftover holds the name
      Clear     create-over-leftover.ts#deleteOwnLeftover after a refusal: the
                leftover is deleted when no record holds it (Clears), and the
                create is sent again until AWS has released what it held
