@@ -16,18 +16,24 @@
 import fc from 'fast-check';
 import { describe, it, expect } from 'vite-plus/test';
 import { TemplateParser } from '../../../src/analyzer/template-parser.js';
-import { withRetry, type FreshPrincipalTimes } from '../../../src/deployment/retry.js';
+import { withRetry } from '../../../src/deployment/retry.js';
 import {
   FRESH_PRINCIPAL_TYPES,
   FreshPrincipalWrites,
   markUnnamedReplayCollides,
   type ProvenanceChange,
 } from '../../../src/deployment/retryable-errors/fresh-principal-provenance.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { isNameCollisionErrorFrom } from '../../../src/deployment/retryable-errors/name-collision.js';
 import { unnamedReplayCollides } from '../../../src/provisioning/cloud-control/create-held-key.js';
-import { UNREVIEWED_HELD_KEY_TYPES } from '../../../src/provisioning/unreviewed-safety.generated.js';
 
 const NOW = 10_000_000;
+/** What `writtenAtReferencedBy` answers: a direct match is an indirect one too. */
+interface FreshPrincipalTimes {
+  writtenAtMs?: number | undefined;
+  createdAtMs?: number | undefined;
+  indirectCreatedAtMs?: number | undefined;
+}
 const parser = new TemplateParser();
 const refs = (value: unknown): ReadonlySet<string> => parser.extractReferences(value);
 
@@ -53,7 +59,13 @@ async function run(
       if (make !== undefined) throw make();
     },
     'G',
-    { freshPrincipal: times, now: () => NOW, sleep: async () => {} }
+    {
+      freshPrincipalAtMs: ({ createdOnly, indirect }) => {
+        const t = times();
+        if (createdOnly !== true) return t.writtenAtMs;
+        return indirect === true ? (t.indirectCreatedAtMs ?? t.createdAtMs) : t.createdAtMs;
+      },
+      now: () => NOW, sleep: async () => {} }
   ).then(
     () => undefined,
     (e: unknown) => e
@@ -107,7 +119,9 @@ describe('indirect provenance over generated reference graphs (#9025)', () => {
           for (let i = 0; i < nodes.length; i++) {
             for (const r of [...reached]) {
               const n = nodes[r];
-              if (n === undefined || FRESH_PRINCIPAL_TYPES.has(n.type) || OPAQUE_TO_THE_WALK.includes(n.type)) continue;
+              if (n === undefined || OPAQUE_TO_THE_WALK.includes(n.type)) continue;
+              // An instance profile only names its role; a role or policy names what the role may use.
+              if (FRESH_PRINCIPAL_TYPES.has(n.type) && n.type !== 'AWS::IAM::InstanceProfile') continue;
               n.to.forEach((x) => reached.add(x));
             }
           }
@@ -143,6 +157,32 @@ describe('what an indirect reference may retry (#9025)', () => {
   });
 });
 
+describe("cdkd's own words are no evidence (#9025)", () => {
+  const indirect = (): FreshPrincipalTimes => ({ indirectCreatedAtMs: NOW });
+  const wrapped = (own: string, aws: string) => (): Error =>
+    new ProvisioningError(`${own}: ${aws}`, 'T', 'G', undefined, refusal(aws));
+
+  it.each([
+    'Failed to create Lambda permission G',
+    'Failed to create API Gateway Authorizer G',
+    'Failed to create role G',
+  ])('2: "%s" adds no retry to a validation error, and hides none', async (own) => {
+    expect((await run([wrapped(own, 'Value 5 at sourceAccount is invalid')], indirect)).calls).toBe(1);
+    expect((await run([wrapped(own, 'The role lacks a grant')], indirect)).calls).toBe(2);
+  });
+
+  it('2: neither does the logical id of a Cloud Control failure', async () => {
+    const cc = (text: string) => (): Error =>
+      Object.assign(new Error(`CREATE failed for Role: ${text}`), {
+        name: 'CloudControlOperationFailedError',
+        ccOperation: 'CREATE',
+        ccErrorCode: 'InvalidRequest',
+      });
+    expect((await run([cc('batchSize must be at least 10')], indirect)).calls).toBe(1);
+    expect((await run([cc('the queue refused this role')], indirect)).calls).toBe(2);
+  });
+});
+
 describe('a CREATE failure that names no remnant (#9025)', () => {
   const hidden = (): Error => ccFailure('Resource Handler Internal Failure', 'InternalFailure');
   const fresh = (): FreshPrincipalTimes => ({ writtenAtMs: NOW });
@@ -166,26 +206,14 @@ describe('a CREATE failure that names no remnant (#9025)', () => {
     expect(isNameCollisionErrorFrom(first.error, 'G')).toBe(true);
   });
 
-  it('3: every type of the held-key table collides only on its whole declared identifier', () => {
-    let covered = 0;
-    for (const [type, fields] of UNREVIEWED_HELD_KEY_TYPES) {
-      if (fields.length === 0 || type === 'AWS::ApiGateway::Account' || type === 'AWS::Route53::RecordSet') continue;
-      covered++;
-      const full = Object.fromEntries(fields.map((f) => [f, 'v']));
-      expect(unnamedReplayCollides(type, full), type).toBe(true);
-      for (const f of fields) {
-        expect(unnamedReplayCollides(type, { ...full, [f]: undefined }), `${type} ${f}`).toBe(false);
-      }
-    }
-    expect(covered).toBeGreaterThan(100);
-  });
-
-  it('3: a gateway target collides on its gateway and name; an AWS-minted type never does', () => {
+  it('3: a gateway target collides on its gateway and name; an unmeasured type never does', () => {
     const type = 'AWS::BedrockAgentCore::GatewayTarget';
     expect(unnamedReplayCollides(type, { GatewayIdentifier: 'g', Name: 't' })).toBe(true);
     expect(unnamedReplayCollides(type, { GatewayIdentifier: 'g' })).toBe(false);
     expect(unnamedReplayCollides(type, { GatewayIdentifier: 'g', Name: '' })).toBe(false);
     expect(unnamedReplayCollides('AWS::EC2::VPC', { CidrBlock: '10.0.0.0/16' })).toBe(false);
+    // Its whole identifier is declared, and yet each create may start another deployment.
+    expect(unnamedReplayCollides('AWS::M2::Deployment', { ApplicationId: 'a' })).toBe(false);
   });
 
   it('4: a policy written while the create was in flight counts', async () => {

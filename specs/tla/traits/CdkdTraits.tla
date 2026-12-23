@@ -174,9 +174,10 @@
             gateway target refused over the role its gateway names, which
             Cloud Control reports as "Resource Handler Internal Failure").
             IndirectProvenance: that provenance follows references through
-            other resources (`writtenAtReferencedBy`, `indirect`), and the
-            replayed create cannot make a second resource
-            (create-held-key.ts `unnamedReplayCollides`).  TRUE on main;
+            other resources (`writtenAtReferencedBy`, `indirect`).  That the
+            replayed create makes no second resource is assumed here, not
+            checked: create-held-key.ts `unnamedReplayCollides` decides it
+            (cloud-control-remnant-retry-8375.test.ts).  TRUE on main;
             FALSE = main before #9025, the `R-9025-prefix` witness.
      asyncC/asyncP  a delete returns, the resource stays "deleting" Bound
             ticks, holding its name and its reference to P            trait 2

@@ -1,3 +1,4 @@
+import { isAwsAuthoredFailure } from '../../utils/aws-failure-text.js';
 import { MAX_CAUSE_CHAIN_DEPTH } from './marks.js';
 
 const UNNAMED_REPLAY_COLLIDES_MARKER = Symbol.for('cdkd.unnamedReplayCollides');
@@ -137,10 +138,11 @@ export class FreshPrincipalWrites {
         const at = times.get(ref);
         if (at !== undefined && (newest === undefined || at > newest)) newest = at;
         const via = indirect ? changes.get(ref) : undefined;
-        // Never through a principal: its policy document names resources that act as other roles.
+        // Never through a role or policy: its document names resources that act as other roles.
         if (
           via?.desiredProperties !== undefined &&
-          !FRESH_PRINCIPAL_TYPES.has(via.resourceType) &&
+          (via.resourceType === 'AWS::IAM::InstanceProfile' ||
+            !FRESH_PRINCIPAL_TYPES.has(via.resourceType)) &&
           !isExcludedConsumerType(via.resourceType)
         ) {
           pending.push(via.desiredProperties);
@@ -260,13 +262,33 @@ export function mayHaveMadeUnnamed(error: unknown): boolean {
 
 /**
  * An indirect reference is weaker evidence than a direct one, so the refusal must also speak of
- * permission: otherwise a plain validation error would wait out the whole propagation budget.
+ * permission: otherwise a plain validation error would wait out the whole propagation budget. Read
+ * from AWS's own text only: cdkd's wrapper names the type ("Failed to create Lambda permission").
  */
-export function speaksOfPermission(text: string): boolean {
-  return /\b(?:roles?|permissions?|(?:un)?authori[sz]\w*|assum(?:e|ed|ing)|access ?denied|credentials?)\b/i.test(
-    text
-  );
+export function speaksOfPermission(error: unknown): boolean {
+  let current: unknown = error;
+  for (
+    let depth = 0;
+    depth < MAX_CAUSE_CHAIN_DEPTH && current !== null && typeof current === 'object';
+    depth++
+  ) {
+    const link = current as Record<string, unknown>;
+    const message = typeof link['message'] === 'string' ? link['message'] : '';
+    // cdkd opens a Cloud Control failure with "CREATE failed for <id>: ".
+    const text =
+      link['ccOperation'] !== undefined
+        ? message.slice(message.indexOf(': ') + 1)
+        : current instanceof Error && isAwsAuthoredFailure(current)
+          ? message
+          : '';
+    if (PERMISSION_WORDS.test(text)) return true;
+    current = link['cause'];
+  }
+  return false;
 }
+
+const PERMISSION_WORDS =
+  /\b(?:roles?|permissions?|(?:un)?authori[sz](?:ed|ation)|assum(?:e|ed|ing)|access ?denied|credentials?)\b/i;
 
 const REFUSED_BEFORE_CREATE_CODES: ReadonlySet<string> = new Set([
   'InvalidRequest',

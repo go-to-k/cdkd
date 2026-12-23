@@ -300,7 +300,7 @@ describe('withRetry: the provenance-gated opaque retry (#8106)', () => {
       return 'done';
     });
     return withRetry(op, 'G', {
-      freshPrincipal: () => ({ writtenAtMs }),
+      freshPrincipalAtMs: ({ createdOnly }) => (createdOnly === true ? undefined : writtenAtMs),
       now: () => clock + slept,
       sleep: async (ms) => {
         slept += ms;
@@ -374,9 +374,9 @@ describe('#8106 provenance reaches withRetry from the deploy engine alone', () =
       return statSync(path).isDirectory() ? files(path) : path.endsWith('.ts') ? [path] : [];
     });
 
-  it('names freshPrincipal / writtenAtReferencedBy only in retry.ts, the engine and the module', () => {
+  it('names freshPrincipalAtMs / writtenAtReferencedBy only in retry.ts, the engine and the module', () => {
     const users = files(join(repo, 'src'))
-      .filter((path) => /\bfreshPrincipal\b|writtenAtReferencedBy/.test(readFileSync(path, 'utf8')))
+      .filter((path) => /freshPrincipalAtMs|writtenAtReferencedBy/.test(readFileSync(path, 'utf8')))
       .map((path) => relative(repo, path))
       .sort();
     expect(users).toEqual([

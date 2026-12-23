@@ -12,6 +12,7 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
+import type { FreshPrincipalAtMs } from '../../../src/deployment/retry.js';
 import { markUnnamedReplayCollides } from '../../../src/deployment/retryable-errors/fresh-principal-provenance.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
@@ -55,7 +56,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
-type Times = { writtenAtMs?: number; createdAtMs?: number };
+type Times = { writtenAtMs?: number | undefined; createdAtMs?: number | undefined };
 /** What the engine answers at each failure: the times are read then, never up front (#9025). */
 const seen: Array<{ logicalId: string; times: Times }> = [];
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -67,14 +68,16 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
       logicalId: string,
       opts: Record<string, unknown> = {}
     ) => {
-      const freshPrincipal = (): Times => {
-        const times = (opts['freshPrincipal'] as () => Times)();
-        seen.push({ logicalId, times });
-        return times;
+      const asked = opts['freshPrincipalAtMs'] as FreshPrincipalAtMs | undefined;
+      const freshPrincipalAtMs: FreshPrincipalAtMs = (options) => {
+        const at = asked?.(options);
+        if (options.createdOnly !== true) seen.push({ logicalId, times: { writtenAtMs: at } });
+        else if (options.indirect !== true) seen.push({ logicalId, times: { createdAtMs: at } });
+        return at;
       };
       return actual.withRetry(operation, logicalId, {
         ...opts,
-        ...(opts['freshPrincipal'] !== undefined && { freshPrincipal }),
+        ...(asked !== undefined && { freshPrincipalAtMs }),
         sleep: async () => {},
       });
     },

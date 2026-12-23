@@ -13,12 +13,13 @@ export class AgentcoreGatewayRolePropagationStack extends cdk.Stack {
     const gateway = new agentcore.Gateway(this, 'Gateway', {
       authorizerConfiguration: agentcore.GatewayAuthorizer.usingAwsIam(),
     });
-    const addTarget = (name: string): void => {
-      const fn = new lambda.Function(this, `${name}Fn`, {
+    const addFunction = (name: string): lambda.Function =>
+      new lambda.Function(this, `${name}Fn`, {
         runtime: lambda.Runtime.NODEJS_22_X,
         handler: 'index.handler',
         code: lambda.Code.fromInline('exports.handler = async () => ({ ok: true });'),
       });
+    const addTarget = (name: string, fn: lambda.Function): void => {
       gateway.addLambdaTarget(`${name}Target`, {
         gatewayTargetName: name.toLowerCase(),
         lambdaFunction: fn,
@@ -31,9 +32,11 @@ export class AgentcoreGatewayRolePropagationStack extends cdk.Stack {
         ]),
       });
     };
-    addTarget('Orders');
-    // Adds a grant to the existing role's policy beside the target that needs it.
-    if (process.env.CDKD_TEST_UPDATE === 'true') addTarget('Billing');
+    addTarget('Orders', addFunction('Orders'));
+    // Both phases have the function, so in phase 2 the update of the existing role's policy is the
+    // only fresh write the new target can reach.
+    const billing = addFunction('Billing');
+    if (process.env.CDKD_TEST_UPDATE === 'true') addTarget('Billing', billing);
 
     // Writes the first grant beside the first target, so the create always outruns it.
     gateway.role.node.findChild('DefaultPolicy').node.addDependency(gateway.node.defaultChild!);

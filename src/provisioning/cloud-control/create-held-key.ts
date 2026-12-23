@@ -33,8 +33,9 @@ export function declaredCreateKey(
 }
 
 /**
- * Types whose identifier AWS mints but whose create refuses a declared name already in use. Add a
- * type only after measuring that refusal: a wrong row makes a second, untracked resource.
+ * Types whose create refuses these declared values when they are already in use. Add a type only
+ * after measuring that refusal: a wrong row makes a second, untracked resource, and a wholly
+ * declared identifier is no proof (AWS::M2::Deployment's is its application alone).
  */
 const REFUSED_TAKEN_NAME: ReadonlyMap<string, readonly string[]> = new Map([
   // AlreadyExists, "A target with name 'x' already exists in this gateway" (measured, #9025).
@@ -46,7 +47,6 @@ export function unnamedReplayCollides(
   resourceType: string,
   properties: Record<string, unknown>
 ): boolean {
-  if (declaredCreateKey(resourceType, properties) !== undefined) return true;
   const fields = REFUSED_TAKEN_NAME.get(resourceType);
   return (
     fields !== undefined &&

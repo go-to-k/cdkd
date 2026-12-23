@@ -145,7 +145,7 @@ async function run(error: () => Error, failures: number, createdAgeMs: number | 
     {
       // As the deploy engine passes them: a created principal is a written one.
       ...(createdAgeMs !== undefined && {
-        freshPrincipal: () => ({ createdAtMs: NOW - createdAgeMs, writtenAtMs: NOW - createdAgeMs }),
+        freshPrincipalAtMs: () => NOW - createdAgeMs,
       }),
       now: () => NOW + slept,
       sleep: async (ms) => {

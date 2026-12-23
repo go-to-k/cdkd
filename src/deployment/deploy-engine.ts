@@ -541,15 +541,8 @@ export class DeployEngine {
     return withRetry(operation, logicalId, {
       stopAtResourceDeadline: true,
       ...(maxRetries !== undefined && { maxRetries }),
-      freshPrincipal: () => {
-        const at = (options: { createdOnly?: boolean; indirect?: boolean }): number | undefined =>
-          this.freshPrincipalWrites.writtenAtReferencedBy(this.deployChanges, logicalId, options);
-        return {
-          writtenAtMs: at({ indirect: true }),
-          createdAtMs: at({ createdOnly: true }),
-          indirectCreatedAtMs: at({ createdOnly: true, indirect: true }),
-        };
-      },
+      freshPrincipalAtMs: (options) =>
+        this.freshPrincipalWrites.writtenAtReferencedBy(this.deployChanges, logicalId, options),
       ...(initialDelayMs !== undefined && { initialDelayMs }),
       ...(replaysAmbiguousCreate(provider, createOfType) && { replayAmbiguousSocketError: true }),
       logger: this.maskingRetryLogger(logicalId),
