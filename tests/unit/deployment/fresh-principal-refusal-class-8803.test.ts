@@ -212,6 +212,7 @@ describe('fresh-principal refusal class (#8803): retried on provenance, whatever
     'Resource g already exists',
     // The request's own shape (#9056).
     "1 validation error detected: Value at 'environment.variables' failed to satisfy constraint: Map keys must satisfy constraint: [Member must satisfy regular expression pattern: [a-zA-Z]([a-zA-Z0-9_])+]",
+    "1 validation error detected: Value at 'tags' failed to satisfy constraint: Map value must satisfy constraint: [Member must have length less than or equal to 256]",
     "2 validation errors detected: Value '' at 'description' failed to satisfy constraint: Member must have length greater than or equal to 1; Value 'x' at 'mode' failed to satisfy constraint: Member must satisfy enum value set: [A, B]",
     "1 validation error detected: Value null at 'roleArn' failed to satisfy constraint: Member must not be null",
   ])('3: provenance adds no retry to "%s"', async (message) => {
@@ -235,6 +236,7 @@ describe('fresh-principal refusal class (#8803): retried on provenance, whatever
     "1 validation error detected: Value 'arn' at 'grantee' failed to satisfy constraint: 'Grantee not known yet'",
     '1 validation error detected: the target cannot be used',
     'Invalid request provided: Member must be in the account',
+    "Value 'x' at 'y' failed to satisfy constraint: Member must be in the account",
   ])('1: a validation refusal that is not the request shape is still retried: "%s"', async (message) => {
     const make = (): Error => sdk(message, 400);
     expect(unmatched(make())).toBe(true);

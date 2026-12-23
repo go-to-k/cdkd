@@ -285,7 +285,7 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
       ),
     ],
     beyondCfn: [
-      "removes a target added outside the stack, which the handler refuses over (\"Rule can't be deleted since it has targets\", 2026-12-23 A/B); only the link goes, not what the target points to",
+      'removes a target added outside the stack, which the handler refuses over ("Rule can\'t be deleted since it has targets", 2026-12-23 A/B); only the link goes, not what the target points to',
     ],
   },
   none(
