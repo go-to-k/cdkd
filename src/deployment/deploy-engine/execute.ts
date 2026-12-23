@@ -1,3 +1,4 @@
+import { exportsToCompareAfterUpdates } from './late-export-check.js';
 import { redactOutputs, rememberRecoverableMaskedOutputs } from './masking.js';
 import { phaseScopeForStack, timePhase } from '../../utils/phase-timings.js';
 import { writeRollbackJournalSegment } from './rollback.js';
@@ -375,7 +376,7 @@ async function executeDeploymentBody(
     // Must stay inside this `try` and before any DELETE, so a refusal can still be rolled back.
     await refuseDeferredExportChanges(engine, {
       stackName,
-      deferred: deferredExports,
+      deferred: exportsToCompareAfterUpdates(engine, deferredExports),
       currentState,
       resolve: (value) => {
         const context = engine.outputsDeps().buildResolverContext(

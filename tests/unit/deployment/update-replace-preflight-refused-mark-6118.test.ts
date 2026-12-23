@@ -83,6 +83,7 @@ describe('refuseUnsafeReplacement marks its refusals refused-before-applying (#6
   it('the update fallback also keeps a protected resource under --replace (#8310)', async () => {
     const provider = { create: vi.fn(), update: vi.fn(), delete: vi.fn() };
     await expect(replaceFallbackFor(forced, {
+      exportClearance: {} as never,
       logicalId: 'Store', resourceType, currentResource, currentProps: {},
       replaceOptIn: true, resolvedProps: {}, template: undefined,
       stackName: 'Stack', stateResources: { Store: currentResource },

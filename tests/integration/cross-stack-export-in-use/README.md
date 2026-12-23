@@ -15,4 +15,9 @@ replaced, and so is an IAM role named after an exported attribute the
 producer only updates in place (an SSM parameter's `Value`)
 ([#8789](https://github.com/go-to-k/cdkd/issues/8789)).
 
+A queue named from a parameter's value is replaced only once the deploy knows
+that value. The producer alone is refused then, before the queue is touched,
+and the parameter is rolled back
+([#8949](https://github.com/go-to-k/cdkd/issues/8949)).
+
 Run: `/run-integ cross-stack-export-in-use`
