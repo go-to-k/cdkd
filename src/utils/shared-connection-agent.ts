@@ -19,7 +19,7 @@ export function sharesConnections(host: string | null | undefined): boolean {
   return typeof host === 'string' && SHARED_HOST.test(host);
 }
 
-/** A margin: S3 closed idle connections after 6.0 s when measured (2026-12-23), undocumented. */
+/** Must stay under S3's own idle close, about 6 s (undocumented). */
 export const SHARED_IDLE_MS = 4_000;
 
 /** Agent `timeout` closes idle sockets only; a request in flight is never cut by it. */

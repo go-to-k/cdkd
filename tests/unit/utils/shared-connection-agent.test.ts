@@ -138,6 +138,10 @@ describe('SharedConnectionAgent', () => {
     expect(await kept).toBe('late');
   });
 
+  it('keeps the idle limit under the 6 s after which S3 closes a connection', () => {
+    expect(SHARED_IDLE_MS).toBeLessThanOrEqual(5_000);
+  });
+
   it('never lends a connection idle past the limit, even when no timer could run', async () => {
     await call(newAgent());
     // A synchronous stretch (synthesis, hashing) holds back every timer.

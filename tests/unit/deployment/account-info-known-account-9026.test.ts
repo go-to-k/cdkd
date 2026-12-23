@@ -68,4 +68,11 @@ describe('getAccountInfo reuses the account the state bucket lookup got (issue #
     setAwsEndpointOverrideSource(undefined);
     expect((await getAccountInfo()).accountId).toBe('222222222222');
   });
+  it('asks real STS after an emulator answered getAccountInfo itself', async () => {
+    setAwsEndpointOverrideSource(() => ({ endpoint: 'https://127.0.0.1:9297' }));
+    sts.send.mockResolvedValueOnce({ Account: '000000000000' });
+    expect((await getAccountInfo()).accountId).toBe('000000000000');
+    setAwsEndpointOverrideSource(undefined);
+    expect((await getAccountInfo()).accountId).toBe('222222222222');
+  });
 });
