@@ -1,4 +1,5 @@
 import { DeleteDBInstanceCommand, type DBCluster } from '@aws-sdk/client-rds';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { RDSProvider } from '../rds-provider.js';
 import { httpEndpointFlag } from './cluster-members.js';
@@ -118,6 +119,8 @@ export async function deleteExpressWriter(
     }
   }
 
+  // The reads above took time, and a writer deleted now would leave its cluster behind.
+  throwIfDeadlineExpired();
   try {
     await this.getClient().send(
       new DeleteDBInstanceCommand({ DBInstanceIdentifier: writerName, SkipFinalSnapshot: true })

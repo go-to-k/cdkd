@@ -67,9 +67,9 @@ domain_name() { # the domain the state records
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | jq -r --arg id "${LOGICAL_ID}" '.resources[$id].physicalId // ""'
 }
-n2n_enabled() { # usage: n2n_enabled <domain name>
+enabled() { # usage: enabled <domain name> <property>
   aws es describe-elasticsearch-domain --domain-name "$1" --region "${REGION}" \
-    --query 'DomainStatus.NodeToNodeEncryptionOptions.Enabled' --output text
+    --query "DomainStatus.$2.Enabled" --output text
 }
 run_deploy() { # usage: run_deploy <CDKD_TEST_UPDATE value> [extra flags...]; sets RC
   local phase="$1"
@@ -82,7 +82,7 @@ run_deploy() { # usage: run_deploy <CDKD_TEST_UPDATE value> [extra flags...]; se
 }
 
 DEPLOY_STARTED=1
-echo "==> Step 1: deploy the domain with node-to-node encryption on (SLOW, ~15-20 min)"
+echo "==> Step 1: deploy the domain with both encryption settings on (SLOW, ~15-20 min)"
 run_deploy ""
 if [ "${RC}" -ne 0 ]; then
   echo "FAIL: step 1 deploy exited ${RC}" >&2
@@ -92,38 +92,62 @@ fi
 OLD_DOMAIN="$(domain_name)"
 [ -n "${OLD_DOMAIN}" ] || { echo "FAIL: no domain recorded for ${LOGICAL_ID}" >&2; exit 1; }
 DOMAINS_SEEN="${OLD_DOMAIN}"
-[ "$(n2n_enabled "${OLD_DOMAIN}")" = "True" ] || { echo "FAIL: ${OLD_DOMAIN} lacks node-to-node encryption" >&2; exit 1; }
-echo "    OK: ${OLD_DOMAIN} created with node-to-node encryption on"
+for property in NodeToNodeEncryptionOptions EncryptionAtRestOptions; do
+  [ "$(enabled "${OLD_DOMAIN}" "${property}")" = "True" ] || { echo "FAIL: ${OLD_DOMAIN} has ${property} off" >&2; exit 1; }
+done
+echo "    OK: ${OLD_DOMAIN} created with both encryption settings on"
 
-echo "==> Step 1b (#8875): the diff shows each removal as a replacement (no AWS change)"
-for removed in NodeToNodeEncryptionOptions EncryptionAtRestOptions; do
-  DIFF_OUT="$(CDKD_TEST_UPDATE="${removed}" node "${LOCAL_DIST}" diff "${STACK}" \
-    --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 || true)"
-  if ! grep -F "${removed}" <<<"${DIFF_OUT}" | grep -qF "[requires replacement]"; then
-    echo "FAIL: the diff does not show the ${removed} removal as a replacement:" >&2
-    echo "${DIFF_OUT}" >&2
+assert_diff_replaces() { # usage: assert_diff_replaces <yes|no> <property> <CDKD_TEST_UPDATE value>
+  local expected="$1" property="$2" phase="$3" out line actual=no
+  if ! out="$(CDKD_TEST_UPDATE="${phase}" node "${LOCAL_DIST}" diff "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"; then
+    echo "FAIL: cdkd diff failed for '${phase}':" >&2
+    echo "${out}" >&2
     exit 1
   fi
+  line="$(grep -F "${property}" <<<"${out}" || true)"
+  [ -n "${line}" ] || { echo "FAIL: the diff for '${phase}' does not show ${property}:" >&2; echo "${out}" >&2; exit 1; }
+  if grep -qF "[requires replacement]" <<<"${line}"; then actual=yes; fi
+  if [ "${actual}" != "${expected}" ]; then
+    echo "FAIL: '${phase}' previews ${property} with replacement=${actual}, expected ${expected}:" >&2
+    echo "${out}" >&2
+    exit 1
+  fi
+}
+assert_synthesized() { # usage: assert_synthesized <CDKD_TEST_UPDATE value> <property> <expected JSON>; reads the last synth
+  local actual
+  actual="$(jq -c --arg id "${LOGICAL_ID}" --arg p "$2" '.Resources[$id].Properties[$p]' "cdk.out/${STACK}.template.json")"
+  [ "${actual}" = "$3" ] || { echo "FAIL: '$1' synthesized $2 as ${actual}, expected $3" >&2; exit 1; }
+}
+
+echo "==> Step 1b (#8875, #8881): the diff shows each removal and each switch-off as a replacement (no AWS change)"
+for property in NodeToNodeEncryptionOptions EncryptionAtRestOptions; do
+  assert_diff_replaces yes "${property}" "remove:${property}"
+  assert_synthesized "remove:${property}" "${property}" null
+  assert_diff_replaces yes "${property}" "off:${property}"
+  assert_synthesized "off:${property}" "${property}" '{"Enabled":false}'
 done
-echo "    OK: both removals preview as replacements"
+echo "    OK: both removals and both switch-offs preview as replacements"
 
-echo "==> Step 2 (#8875): removing NodeToNodeEncryptionOptions is planned as a replacement"
-run_deploy NodeToNodeEncryptionOptions
-if [ "${RC}" -eq 0 ]; then
-  echo "FAIL: the removal deployed without --force-stateful-recreation (planned in place?)" >&2
-  tail -40 "${DEPLOY_LOG}" >&2
-  exit 1
-fi
-if ! grep -qF "but it is a stateful resource" "${DEPLOY_LOG}"; then
-  echo "FAIL: the removal was not refused as a stateful replacement (pre-fix: NotUpdatable in place)" >&2
-  grep -iE "NotUpdatable|failed for|replacement" "${DEPLOY_LOG}" >&2 || true
-  exit 1
-fi
-[ "$(domain_name)" = "${OLD_DOMAIN}" ] || { echo "FAIL: the refused deploy changed the recorded domain" >&2; exit 1; }
-echo "    OK: refused as a stateful replacement; ${OLD_DOMAIN} untouched"
+echo "==> Step 2 (#8875, #8881): each change is refused as a stateful replacement without the flag"
+for phase in remove:NodeToNodeEncryptionOptions remove:EncryptionAtRestOptions off:NodeToNodeEncryptionOptions off:EncryptionAtRestOptions; do
+  run_deploy "${phase}"
+  if [ "${RC}" -eq 0 ]; then
+    echo "FAIL: ${phase} deployed without --force-stateful-recreation (planned in place?)" >&2
+    tail -40 "${DEPLOY_LOG}" >&2
+    exit 1
+  fi
+  if ! grep -qF "requires replacement (immutable property changed: ${phase#*:}) but it is a stateful resource" "${DEPLOY_LOG}"; then
+    echo "FAIL: ${phase} was not refused as a stateful replacement (pre-fix: NotUpdatable in place)" >&2
+    grep -iE "NotUpdatable|failed for|replacement" "${DEPLOY_LOG}" >&2 || true
+    exit 1
+  fi
+  [ "$(domain_name)" = "${OLD_DOMAIN}" ] || { echo "FAIL: the refused deploy (${phase}) changed the recorded domain" >&2; exit 1; }
+  echo "    OK: ${phase} refused as a stateful replacement; ${OLD_DOMAIN} untouched"
+done
 
-echo "==> Step 3 (#8875): the replacement with --force-stateful-recreation (SLOW, a new domain)"
-run_deploy NodeToNodeEncryptionOptions --force-stateful-recreation
+echo "==> Step 3 (#8875, #8881): one replacement with --force-stateful-recreation removes one setting and switches the other off (SLOW, a new domain)"
+run_deploy remove:NodeToNodeEncryptionOptions,off:EncryptionAtRestOptions --force-stateful-recreation
 if [ "${RC}" -ne 0 ]; then
   echo "FAIL: the replacement deploy exited ${RC}" >&2
   grep -iE "NotUpdatable|failed for|Invalid" "${DEPLOY_LOG}" >&2 || true
@@ -136,14 +160,20 @@ if [ -z "${NEW_DOMAIN}" ] || [ "${NEW_DOMAIN}" = "${OLD_DOMAIN}" ]; then
   echo "FAIL: the domain was not replaced (recorded: '${NEW_DOMAIN}', before: ${OLD_DOMAIN})" >&2
   exit 1
 fi
-[ "$(n2n_enabled "${NEW_DOMAIN}")" = "False" ] || { echo "FAIL: ${NEW_DOMAIN} still has node-to-node encryption on" >&2; exit 1; }
+for property in NodeToNodeEncryptionOptions EncryptionAtRestOptions; do
+  [ "$(enabled "${NEW_DOMAIN}" "${property}")" = "False" ] || { echo "FAIL: ${NEW_DOMAIN} still has ${property} on" >&2; exit 1; }
+done
 OLD_STATE="$(aws es describe-elasticsearch-domain --domain-name "${OLD_DOMAIN}" --region "${REGION}" \
   --query 'DomainStatus.Deleted' --output text 2>&1 || true)"
 case "${OLD_STATE}" in
   True|*ResourceNotFound*|*"not found"*) ;;
   *) echo "FAIL: the replaced domain ${OLD_DOMAIN} was not deleted: ${OLD_STATE}" >&2; exit 1 ;;
 esac
-echo "    OK: replaced by ${NEW_DOMAIN} with node-to-node encryption off; ${OLD_DOMAIN} deleted"
+echo "    OK: replaced by ${NEW_DOMAIN} with both settings off; ${OLD_DOMAIN} deleted"
+
+echo "==> Step 3b (#8881): switching encryption at rest back on previews in place (no AWS change)"
+assert_diff_replaces no EncryptionAtRestOptions remove:NodeToNodeEncryptionOptions
+echo "    OK: only the switch-off replaces"
 
 echo "==> Step 4: destroy (SLOW, ~15-20 min)"
 set +e
@@ -171,5 +201,5 @@ done
 echo "    OK: 0 orphans (state + every domain gone or deleting)"
 
 echo ""
-echo "==> elasticsearch-domain-removal-replace test passed: the removal replaced the domain, clean destroy 0 orphans"
+echo "==> elasticsearch-domain-removal-replace test passed: the removal and the switch-off replaced the domain, clean destroy 0 orphans"
 trap - EXIT INT TERM

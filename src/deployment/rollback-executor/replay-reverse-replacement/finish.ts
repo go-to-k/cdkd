@@ -1,3 +1,4 @@
+import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
 import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from '../replay-scope.js';
@@ -335,6 +336,7 @@ export async function finishReverseReplacement(
                 recordedNoEchoLeaves: current.noEchoLeaves,
                 recordedTypedPayloadLeaves: current.typedPayloadLeaves,
                 recordedCustomResourceStackId: current.customResourceStackId,
+                ...owedDeleteContext(current),
                 maskSecrets: mask,
               }
             )

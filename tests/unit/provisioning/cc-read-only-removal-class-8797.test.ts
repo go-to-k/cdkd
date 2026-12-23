@@ -56,6 +56,9 @@ const DELIVERED_OTHERWISE: Readonly<
   // Its only member, FunctionARN, is read-only: a declared value leaves both
   // sides of the patch (#8048), so no op names the property.
   'AWS::CloudFront::Function.FunctionMetadata': { verdict: 'kept-cfn-parity', why: '#8048' },
+  // The EventBridge step takes the op out of the patch before Cloud Control
+  // reads it (connection-connectivity-8874.test.ts).
+  'AWS::Events::Connection.InvocationConnectivityParameters': { verdict: 'reset', why: '#8874' },
   // A certain replacement in the measured ARGOCD shape (#8040 batch 11c):
   // cdkd refuses it at plan time as a stateful replacement, so no Cloud
   // Control patch ever carries the removal.

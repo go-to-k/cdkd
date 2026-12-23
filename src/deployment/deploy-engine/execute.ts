@@ -1,4 +1,5 @@
 import { recordStackAccessKeys } from '../stack-access-keys.js';
+import { exportsToCompareAfterUpdates } from './late-export-check.js';
 import { redactOutputs, rememberRecoverableMaskedOutputs } from './masking.js';
 import { phaseScopeForStack, timePhase } from '../../utils/phase-timings.js';
 import { writeRollbackJournalSegment } from './rollback.js';
@@ -39,6 +40,7 @@ import { withSharedDrainBudget } from '../drain-budget.js';
 import type { CompletedOperation, FailedOperation } from '../rollback-executor.js';
 import {
   deployStackRecordsView,
+  dropPendingObservedEntries,
   dropPendingObservedKey,
   type InFlightWrite,
 } from '../stack-records-scope.js';
@@ -246,7 +248,9 @@ async function executeDeploymentBody(
       state: currentState,
       segments: engine.replacementRun.ccCreateSegments,
       resumes: engine.resumedCreates,
-    }
+    },
+    (logicalId, key, detached) =>
+      dropPendingObservedEntries(engine.observedCapture, logicalId, key, detached)
   );
   engine.replacementRun.deferredReplacedDeletes = new Map();
   engine.replacementRun.supersededHost = currentState;
@@ -374,7 +378,7 @@ async function executeDeploymentBody(
     // Must stay inside this `try` and before any DELETE, so a refusal can still be rolled back.
     await refuseDeferredExportChanges(engine, {
       stackName,
-      deferred: deferredExports,
+      deferred: exportsToCompareAfterUpdates(engine, deferredExports),
       currentState,
       resolve: (value) => {
         const context = engine.outputsDeps().buildResolverContext(

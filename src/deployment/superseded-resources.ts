@@ -1,4 +1,5 @@
 import { literalUsersOfAccessKeyRecord } from '../analyzer/access-key-user-edge.js';
+import { owedDeleteContext } from '../state/unsettled-properties.js';
 import { computeRetainedReferenceEdges } from '../analyzer/implicit-delete-deps.js';
 import {
   type PreDeleteSnapshotClients,
@@ -517,6 +518,7 @@ export async function deleteSupersededEntry(
           recordedNoEchoLeaves: record.noEchoLeaves,
           recordedTypedPayloadLeaves: record.typedPayloadLeaves,
           recordedCustomResourceStackId: record.customResourceStackId,
+          ...owedDeleteContext(record),
           maskSecrets: input.maskSecrets,
           ...(input.maskStackSecretNames !== undefined && {
             maskStackSecretNames: input.maskStackSecretNames,

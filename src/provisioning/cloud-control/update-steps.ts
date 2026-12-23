@@ -40,6 +40,8 @@ export async function runUpdateSteps(
   input: LakeFormationRoleSwitchInput & {
     desiredFromAwsReadback?: boolean | undefined;
     previousPoliciesReadBack?: readonly Record<string, unknown>[] | undefined;
+    classicElbAttachedPorts?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+    replaying?: boolean | undefined;
     patch?: PatchOp[] | undefined;
     live?: UpdateLiveModel | undefined;
     /**

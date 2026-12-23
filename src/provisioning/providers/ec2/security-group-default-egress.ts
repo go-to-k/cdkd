@@ -4,6 +4,7 @@
  */
 import { RevokeSecurityGroupEgressCommand, type SecurityGroup } from '@aws-sdk/client-ec2';
 import { recordOwnWriteRemoval } from '../../own-write-removals.js';
+import { leavesIpv6EgressToAws } from '../../sg-egress-holders.js';
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
 import { declaresEgressRules, sgCidrKey, sgProtocolKey } from '../../sg-rule-identity.js';
 import { isDefaultEgressRule } from './sg-support.js';
@@ -64,6 +65,7 @@ export function baselineHoldsLegacyIpv6DefaultEgress(
   const recorded = baseline?.['SecurityGroupEgress'];
   return (
     declaresEgressRules(declared) &&
+    !leavesIpv6EgressToAws(undefined, properties, []) &&
     !declared.some(
       (rule) =>
         rule !== null &&
@@ -118,15 +120,6 @@ export async function revokeDefaultEgress(
   }
 }
 
-export async function revokeDefaultEgressFirstDeclared(
-  this: EC2Provider,
-  groupId: string
-): Promise<void> {
-  await this.revokeDefaultEgress(groupId, 'ipv4');
-  await this.revokeDefaultEgress(groupId, 'ipv6');
-}
-
 export const securityGroupDefaultEgressMethods = {
   revokeDefaultEgress,
-  revokeDefaultEgressFirstDeclared,
 };

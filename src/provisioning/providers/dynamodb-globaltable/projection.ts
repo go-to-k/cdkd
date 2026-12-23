@@ -188,6 +188,9 @@ export const unsettledScope = new AsyncLocalStorage<{
   mark: (key: string) => void;
   unsettled: ReadonlySet<string>;
   attempted?: (path: string, items: readonly string[]) => void;
+  left?: { names: Set<string>; items: Map<string, Set<string>> };
+  /** The items an earlier update left, which this one was given. */
+  given?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
 }>();
 
 export const REGION_SEGMENT = /^[a-z]{2}(-[a-z]+)+-\d+$/;
@@ -204,6 +207,28 @@ export function markUnsettled(...keys: string[]): void {
   const scope = unsettledScope.getStore();
   if (scope === undefined) return;
   for (const key of keys) scope.mark(key);
+}
+
+/** For a refusal the update only warns about: it succeeds, and the next deploy tries again. */
+export function leaveUnsettled(key: string, path?: string, items: readonly string[] = []): void {
+  const left = unsettledScope.getStore()?.left;
+  if (left === undefined) return;
+  left.names.add(key);
+  if (path === undefined) return;
+  left.items.set(path, new Set([...(left.items.get(path) ?? []), ...items]));
+  // Said at once too: past `--resource-timeout` the record is saved before this update ends.
+  markUnsettled(key);
+  markAttemptedItems(path, items);
+}
+
+/** This update tries `path` itself, so only what it leaves there stays recorded. */
+export function settleItems(path: string): void {
+  const items = unsettledScope.getStore()?.left?.items;
+  if (items !== undefined && !items.has(path)) items.set(path, new Set());
+}
+
+export function wasLeft(path: string, item: string): boolean {
+  return unsettledScope.getStore()?.given?.get(path)?.has(item) === true;
 }
 
 export function isUnsettled(key: string): boolean {

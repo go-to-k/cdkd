@@ -7,6 +7,8 @@ export interface StackRecordsView {
   /** Only the current create-first call may match this unsettled holder. */
   readonly replacing?: readonly [string, ResourceState];
   readonly live: () => Iterable<readonly [string, ResourceState]>;
+  /** Unlike live(), includes a record whose own update is still running. */
+  readonly recorded?: () => Iterable<readonly [string, ResourceState]>;
   /**
    * Excludes records this operation is concurrently deleting, or two deletes of a shared rule
    * would each leave it to the other.
@@ -65,13 +67,15 @@ function observedDropper(
   };
 }
 
-export function dropPendingObservedKey(
-  capture: {
-    readonly observedCaptureTasks: Map<string, Promise<Record<string, unknown> | undefined>>;
-    readonly recapturedBaselines: WeakMap<object, object>;
-  },
+interface PendingObservedCaptures {
+  readonly observedCaptureTasks: Map<string, Promise<Record<string, unknown> | undefined>>;
+  readonly recapturedBaselines: WeakMap<object, object>;
+}
+
+function rewritePendingObserved(
+  capture: PendingObservedCaptures,
   logicalId: string,
-  key: string
+  rewrite: (observed: Record<string, unknown>) => Record<string, unknown>
 ): void {
   const { observedCaptureTasks: tasks, recapturedBaselines: recaptured } = capture;
   const task = tasks.get(logicalId);
@@ -79,20 +83,51 @@ export function dropPendingObservedKey(
   tasks.set(
     logicalId,
     task.then((observed) => {
-      if (observed === undefined || !Object.hasOwn(observed, key)) return observed;
-      const { [key]: _dropped, ...rest } = observed;
+      if (observed === undefined) return observed;
+      const next = rewrite(observed);
       const from = recaptured.get(observed);
-      if (from !== undefined) recaptured.set(rest, from);
-      return rest;
+      if (next !== observed && from !== undefined) recaptured.set(next, from);
+      return next;
     })
   );
 }
 
+export function dropPendingObservedKey(
+  capture: PendingObservedCaptures,
+  logicalId: string,
+  key: string
+): void {
+  rewritePendingObserved(capture, logicalId, (observed) => {
+    if (!Object.hasOwn(observed, key)) return observed;
+    const { [key]: _dropped, ...rest } = observed;
+    return rest;
+  });
+}
+
+export function dropPendingObservedEntries(
+  capture: PendingObservedCaptures,
+  logicalId: string,
+  key: string,
+  detached: (entry: unknown) => boolean
+): void {
+  rewritePendingObserved(capture, logicalId, (observed) => {
+    const list = observed[key];
+    if (!Array.isArray(list) || !list.some(detached)) return observed;
+    return { ...observed, [key]: list.filter((entry) => !detached(entry)) };
+  });
+}
+
 function observedEntriesDropper(
-  records: Record<string, ResourceState>
+  records: Record<string, ResourceState>,
+  pendingEntriesDropped?: (
+    logicalId: string,
+    key: string,
+    detached: (entry: unknown) => boolean
+  ) => void
 ): NonNullable<StackRecordsView['recordObservedEntriesDropped']> {
   return (logicalId, key, detached) => {
     if (!Object.hasOwn(records, logicalId)) return false;
+    pendingEntriesDropped?.(logicalId, key, detached);
     const record = records[logicalId]!;
     const list = record.observedProperties?.[key];
     if (!Array.isArray(list)) return true;
@@ -193,7 +228,8 @@ export function deployStackRecordsView(
   writtenFresh?: (logicalId: string) => boolean,
   pendingObservedKeyDropped?: (logicalId: string, key: string) => void,
   deletedBeforeCreate?: ReadonlySet<string>,
-  history?: CcCreateHistory
+  history?: CcCreateHistory,
+  pendingObservedEntriesDropped?: Parameters<typeof observedEntriesDropper>[1]
 ): StackRecordsView {
   const settled = (): Array<[string, ResourceState]> =>
     Object.entries(records).filter(([lid]) => !unsettled(lid));
@@ -207,8 +243,9 @@ export function deployStackRecordsView(
     runKey: {},
     recordMovedId: movedIdWriter(records, ccCreateKeys),
     recordObservedDropped: observedDropper(records, pendingObservedKeyDropped),
-    recordObservedEntriesDropped: observedEntriesDropper(records),
+    recordObservedEntriesDropped: observedEntriesDropper(records, pendingObservedEntriesDropped),
     live: settled,
+    recorded: () => Object.entries(records),
     retainedLeaving: (lid) =>
       deleting.has(lid) &&
       Object.hasOwn(before, lid) &&

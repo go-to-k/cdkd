@@ -32,7 +32,7 @@ const LIST_KEY: Readonly<Record<SgDirection, 'SecurityGroupIngress' | 'SecurityG
   egress: 'SecurityGroupEgress',
 };
 
-const PEER_KEYS: Readonly<Record<SgDirection, readonly string[]>> = {
+export const SG_PEER_KEYS: Readonly<Record<SgDirection, readonly string[]>> = {
   ingress: [
     'CidrIp',
     'CidrIpv6',
@@ -49,7 +49,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 
 export function sgRuleOwnershipIdentity(rule: unknown, direction: SgDirection): string | undefined {
   if (!isPlainRecord(rule)) return undefined;
-  const keys = ['IpProtocol', 'FromPort', 'ToPort', ...PEER_KEYS[direction]];
+  const keys = ['IpProtocol', 'FromPort', 'ToPort', ...SG_PEER_KEYS[direction]];
   if (keys.some((key) => isRedactedRecordedValue(rule[key]))) return undefined;
   const from = cfnIngressPortValue(rule['FromPort']);
   const to = cfnIngressPortValue(rule['ToPort']);
@@ -58,7 +58,7 @@ export function sgRuleOwnershipIdentity(rule: unknown, direction: SgDirection): 
     sgProtocolKey(rule['IpProtocol']),
     from,
     to,
-    ...PEER_KEYS[direction].map((key) =>
+    ...SG_PEER_KEYS[direction].map((key) =>
       key.startsWith('Cidr') ? sgCidrKey(rule[key] ?? null) : scalarText(rule[key] ?? null)
     ),
   ]);
@@ -245,6 +245,13 @@ export function stripSiblingOwnedSgRules(
   return out;
 }
 
+function readableGroupIdOf(props: unknown): string | undefined {
+  const group = isPlainRecord(props) ? props['GroupId'] : undefined;
+  return typeof group === 'string' && group !== '' && !isRedactedRecordedValue(group)
+    ? group
+    : undefined;
+}
+
 function ruleWriteOf(record: WriterRecord): [string, SgDirection, string] | undefined {
   const direction: SgDirection | undefined =
     record.resourceType === RULE_TYPE.ingress
@@ -254,8 +261,8 @@ function ruleWriteOf(record: WriterRecord): [string, SgDirection, string] | unde
         : undefined;
   const props = record.properties;
   if (direction === undefined || !isPlainRecord(props)) return undefined;
-  const group = props['GroupId'];
-  if (typeof group !== 'string' || group === '' || isRedactedRecordedValue(group)) return undefined;
+  const group = readableGroupIdOf(props);
+  if (group === undefined) return undefined;
   const identity = sgRuleOwnershipIdentity(props, direction);
   return identity === undefined ? undefined : [group, direction, identity];
 }
@@ -274,12 +281,21 @@ export function sgRulesSiblingsStoppedWriting(
 ): Map<string, StoppedSiblingSgRules> {
   const key = (w: [string, SgDirection, string]): string => JSON.stringify(w);
   const stillWritten = new Set<string>();
-  const unreadable = new Set<SgDirection>();
+  // A rule with no readable identity may still be the stopped one, on the group it names or, when
+  // it names none readably, on any.
+  const unreadable = new Set<string>();
+  const unreadableOn = (direction: SgDirection, group: string | undefined): string =>
+    JSON.stringify([direction, group ?? null]);
   for (const record of Object.values(next)) {
     const w = ruleWriteOf(record);
     if (w !== undefined) stillWritten.add(key(w));
-    else if (record.resourceType === RULE_TYPE.ingress) unreadable.add('ingress');
-    else if (record.resourceType === RULE_TYPE.egress) unreadable.add('egress');
+    else if (record.resourceType === RULE_TYPE.ingress || record.resourceType === RULE_TYPE.egress)
+      unreadable.add(
+        unreadableOn(
+          record.resourceType === RULE_TYPE.ingress ? 'ingress' : 'egress',
+          readableGroupIdOf(record.properties)
+        )
+      );
   }
   const stoppedByGroup = new Map<string, StoppedSiblingSgRules>();
   for (const [logicalId, record] of Object.entries(previous)) {
@@ -287,7 +303,7 @@ export function sgRulesSiblingsStoppedWriting(
     if (w === undefined || stillWritten.has(key(w))) continue;
     if (previousMaySurvive(logicalId, record, next, oldMaySurvive, templatePolicies)) continue;
     const [group, direction, identity] = w;
-    if (unreadable.has(direction)) continue;
+    if ([group, undefined].some((g) => unreadable.has(unreadableOn(direction, g)))) continue;
     let entry = stoppedByGroup.get(group);
     if (entry === undefined) {
       stoppedByGroup.set(group, (entry = { ingress: new Set(), egress: new Set() }));

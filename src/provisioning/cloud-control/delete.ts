@@ -30,7 +30,10 @@ import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { withIndeterminateGuard } from '../../deployment/delete-outcome.js';
 import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-claims.js';
 import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
+import { SG_EGRESS_TYPE } from '../sg-egress-holders.js';
 import { readParentSlot } from './parent-slot.js';
+import { childLeftToInlineParent } from '../inline-parent-child-delete.js';
+import { withSnsClientInCcRegion } from './sns-topic-subscriptions.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import type { DeleteContext } from '../region-check.js';
@@ -48,6 +51,7 @@ import {
   deletesThroughSdkProvider,
   type ProtectedEc2Instance,
   ccDeleteMayHaveActed,
+  removeProtectionDelegateComparesIdentity,
 } from './delete-guards.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import {
@@ -176,6 +180,26 @@ export async function deleteInIdLogScope(
     );
     return;
   }
+  if (resourceType === SG_EGRESS_TYPE) {
+    const {
+      UNKNOWN_EGRESS_HOLDER_SKIP_REASON,
+      survivingEgressRuleHolder,
+      unknownEgressHolderWarning,
+    } = await import('./sg-default-egress.js');
+    const survivor = await survivingEgressRuleHolder(this, logicalId, physicalId, properties);
+    if (survivor?.verdict === 'unknown') {
+      this.logger.warn(
+        unknownEgressHolderWarning(logicalId, physicalId, survivor.holder, properties, context)
+      );
+      return { outcome: 'skipped', reason: UNKNOWN_EGRESS_HOLDER_SKIP_REASON };
+    }
+    if (survivor !== undefined) {
+      this.logger.info(
+        safeMsg`  ${logicalId}: ${survivor.holder} of this stack declares the same egress rule, so it was left in place`
+      );
+      return;
+    }
+  }
   const slot = await readParentSlot(
     resourceType,
     logicalId,
@@ -189,6 +213,22 @@ export async function deleteInIdLogScope(
     );
     return;
   }
+
+  const handedOver = await childLeftToInlineParent(
+    {
+      resourceType,
+      logicalId,
+      physicalId,
+      clients: {
+        ec2: () => this.ec2ClientInCcRegion(resourceType, logicalId, physicalId),
+        sns: (use) => withSnsClientInCcRegion(this, use),
+      },
+      logger: this.logger,
+    },
+    properties,
+    context?.recreatedAs
+  );
+  if (handedOver !== undefined) return handedOver;
 
   // Must precede every mutating step below. Every later return must carry this verdict
   // (withIndeterminateGuard).
@@ -253,15 +293,17 @@ export async function deleteInIdLogScope(
     );
   }
 
-  // Must run before any request below, including the RDS hand-off: the SDK provider does not
-  // compare the recorded id.
-  await assertRecordedIdentityBeforeCcDelete.call(
-    this,
-    logicalId,
-    resourceType,
-    physicalId,
-    context
-  );
+  // Every path from here compares the recorded id before its first write.
+  const comparedByDelegate = removeProtectionDelegateComparesIdentity(resourceType, context);
+  if (!comparedByDelegate) {
+    await assertRecordedIdentityBeforeCcDelete.call(
+      this,
+      logicalId,
+      resourceType,
+      physicalId,
+      context
+    );
+  }
 
   if (ccDeleteHandsOff('mrsc-global-table', resourceType, context)) {
     const delegate = await this.sdkDeleteDelegateInCcRegion(resourceType, logicalId, physicalId);
@@ -348,6 +390,17 @@ export async function deleteInIdLogScope(
     return withIndeterminateGuard(
       await delegate.delete(logicalId, physicalId, resourceType, properties, context),
       indeterminateGuard
+    );
+  }
+
+  // No delegate took it.
+  if (comparedByDelegate) {
+    await assertRecordedIdentityBeforeCcDelete.call(
+      this,
+      logicalId,
+      resourceType,
+      physicalId,
+      context
     );
   }
 
@@ -484,6 +537,16 @@ export async function deleteThroughCloudControl(
     deleteSentThisAttempt = false;
     // Kept outside the try so no catch arm re-handles the deadline error.
     throwIfDeadlineExpired(lastAttemptError);
+    // The wait before a re-send leaves time for another one to take the name.
+    if (unsettledResends + falseNotFoundResends > 0) {
+      await assertRecordedIdentityBeforeCcDelete.call(
+        this,
+        logicalId,
+        resourceType,
+        physicalId,
+        context
+      );
+    }
     try {
       // EBS volumes use EC2 DeleteVolume: the registry handler can snapshot and hang. Keep inside
       // the try so NotFound reaches the arm below.

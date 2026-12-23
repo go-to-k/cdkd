@@ -676,9 +676,15 @@ describe('buildClassicElbPolicyClient (go-to-k/cdkd#8080)', () => {
       });
     try {
       const client = await buildClassicElbPolicyClient(async () => 'us-east-1');
-      expect(await client.describe('my-lb')).toEqual(
-        live({ '80': ['pp'] }, { '80': ['st'] }, ['st', 'app'])
-      );
+      expect(await client.describe('my-lb')).toEqual({
+        ...live({ '80': ['pp'] }, { '80': ['st'] }, ['st', 'app']),
+        // Spelled as a template entry, so a failed update's own definition is recognised (go-to-k/cdkd#8906).
+        stickinessDefinitions: new Map([
+          ['st', 'LBCookieStickinessPolicyType|[["CookieExpirationPeriod","60"]]'],
+          ['app', 'AppCookieStickinessPolicyType|[["CookieName","c"]]'],
+        ]),
+        policies: new Set(['st', 'app', 'pp']),
+      });
       await client.setBackend('my-lb', '80', []);
       await client.setListener('my-lb', '80', ['x']);
       await client.deletePolicy('my-lb', 'st');

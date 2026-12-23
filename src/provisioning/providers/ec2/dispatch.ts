@@ -129,7 +129,8 @@ export async function applyUpdate(
         context?.maskSecrets,
         context?.replayingState === true,
         context?.recordedAttributes,
-        context?.desiredFromAwsReadback === true
+        context?.desiredFromAwsReadback === true,
+        context?.beforeReplace
       );
     case 'AWS::EC2::Instance':
       return this.updateInstance(

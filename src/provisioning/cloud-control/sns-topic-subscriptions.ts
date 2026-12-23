@@ -17,6 +17,45 @@ import {
   unsubscribeTopicSubscriptions,
 } from '../providers/sns-topic/unsubscribe-before-delete.js';
 
+type WithCcClient = Pick<CloudControlProvider, 'cloudControlClient'>;
+
+async function ccRegionOf(cc: WithCcClient): Promise<string | undefined> {
+  try {
+    const region = canonicalizeRegion((await cc.cloudControlClient.config.region())?.trim());
+    return region === '' ? undefined : region;
+  } catch {
+    return undefined;
+  }
+}
+
+async function withSnsClientIn<T>(
+  region: string | undefined,
+  use: (client: SNSClient) => Promise<T>
+): Promise<T> {
+  const ambient = getAwsClients().sns;
+  let sameRegion = region === undefined;
+  try {
+    sameRegion ||= canonicalizeRegion((await ambient.config.region())?.trim()) === region;
+  } catch {
+    // A client whose region cannot be read is not used.
+  }
+  if (sameRegion || region === undefined) return use(ambient);
+  const client = new SNSClient({ ...ambientClientDefaults(), region });
+  try {
+    return await use(client);
+  } finally {
+    client.destroy();
+  }
+}
+
+/** The SNS client of the Cloud Control client's region. */
+export async function withSnsClientInCcRegion<T>(
+  cc: WithCcClient,
+  use: (client: SNSClient) => Promise<T>
+): Promise<T> {
+  return withSnsClientIn(await ccRegionOf(cc), use);
+}
+
 /**
  * The CC handler only calls DeleteTopic, which leaves subscriptions live. DeleteTopic refuses a
  * topic with an archive policy, so skip those.
@@ -33,13 +72,8 @@ export async function unsubscribeBeforeCcTopicDelete(
   if (resourceType !== 'AWS::SNS::Topic' || declaresArchivePolicy(properties)) return untouched;
   const mask = maskerOrIdentity(context?.maskSecrets);
   const strict = sweepIsStrict(context);
-  let ccRegion: string | undefined;
-  try {
-    ccRegion = canonicalizeRegion((await this.cloudControlClient.config.region())?.trim());
-  } catch {
-    ccRegion = undefined;
-  }
-  if (ccRegion === undefined || ccRegion === '') {
+  const ccRegion = await ccRegionOf(this);
+  if (ccRegion === undefined) {
     const text = safeMsg`cdkd could not resolve the Cloud Control client's region to unsubscribe the subscriptions of SNS topic ${logicalId} first, and DeleteTopic leaves them live.`;
     if (strict) {
       throw markNonRetryable(
@@ -58,26 +92,19 @@ export async function unsubscribeBeforeCcTopicDelete(
     this.logger.warn(mask(text));
     return untouched;
   }
-  const ambient = getAwsClients().sns;
-  let client = ambient;
-  try {
-    if (canonicalizeRegion((await ambient.config.region())?.trim()) !== ccRegion) {
-      client = new SNSClient({ ...ambientClientDefaults(), region: ccRegion });
-    }
-  } catch {
-    client = new SNSClient({ ...ambientClientDefaults(), region: ccRegion });
-  }
   let unsubscribed: number;
   try {
-    unsubscribed = await unsubscribeTopicSubscriptions({
-      client,
-      topicArn: physicalId,
-      logicalId,
-      resourceType,
-      warn: (message) => this.logger.warn(message),
-      mask,
-      strict,
-    });
+    unsubscribed = await withSnsClientIn(ccRegion, (client) =>
+      unsubscribeTopicSubscriptions({
+        client,
+        topicArn: physicalId,
+        logicalId,
+        resourceType,
+        warn: (message) => this.logger.warn(message),
+        mask,
+        strict,
+      })
+    );
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
     const thrown = markNotGone(
@@ -93,8 +120,6 @@ export async function unsubscribeBeforeCcTopicDelete(
       )
     );
     throw thrown;
-  } finally {
-    if (client !== ambient) client.destroy();
   }
   if (unsubscribed === 0) return untouched;
   return <T>(deleted: Promise<T>): Promise<T> =>

@@ -140,6 +140,7 @@ const SITES: Record<string, Site> = {
     why: 'strips the version attestation marker from loaded records',
     count: 1,
   },
+  ['src/cli/commands/import/capture-with-other-stacks.ts#captureAfterChildren#state']: { kind: 'scrubbed', via: IMPORT_VIA, count: 1 },
   ['src/cli/commands/import/locked-import.ts#runLockedImport#stackState']: { kind: 'scrubbed', via: IMPORT_VIA, count: 1 },
   ['src/cli/commands/import/deployed-only-cross-stack.ts#dropRecordsHeldElsewhere#rewritten']: {
     kind: 'carry',

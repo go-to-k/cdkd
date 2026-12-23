@@ -118,6 +118,10 @@ function unverifiableReason(outcome: DriftOutcome | undefined): string | undefin
   });
 }
 
+function reasonsOf(withheld: ReadonlyArray<{ reason: string }>): string {
+  return [...new Set(withheld.map((w) => w.reason))].join(' ');
+}
+
 export async function verifyRevertedStack(
   stackName: string,
   region: string,
@@ -130,6 +134,21 @@ export async function verifyRevertedStack(
   let pending = [...reverted];
   let stillDiffering = new Map<RevertedResource, string[]>();
   let unverified = 0;
+  let withheldCount = 0;
+  // A withheld member is known not to be reverted, so a failed re-read must not hide it.
+  const reportUnverified = (r: RevertedResource, why: string): void => {
+    const row = safeMsg`${stackName}/${r.logicalId} (${r.resourceType})`;
+    const withheld = r.withheld ?? [];
+    if (withheld.length === 0) {
+      unverified++;
+      logger.warn(safeMsg`  ? ${row}: reverted, but cdkd could not verify it: ${why}.`);
+      return;
+    }
+    withheldCount++;
+    logger.error(
+      safeMsg`  ✗ ${row}: not reverted at ${withheld.map((w) => reportPath(w.path)).join(', ')} — cdkd withheld it: ${reasonsOf(withheld)} cdkd could not verify the rest: ${why}.`
+    );
+  };
   const introducedPaths = new Map<RevertedResource, string[]>();
   for (let attempt = 0; attempt <= delays.length && pending.length > 0; attempt++) {
     if (attempt > 0) await sleep(delays[attempt - 1]!);
@@ -146,11 +165,9 @@ export async function verifyRevertedStack(
     }
     if (fresh === undefined) {
       for (const r of pending) {
-        logger.warn(
-          safeMsg`  ? ${stackName}/${r.logicalId} (${r.resourceType}): reverted, but cdkd could not verify it: the re-read failed (${describeAwsFailure(failure).detail}).`
-        );
+        reportUnverified(r, `the re-read failed (${describeAwsFailure(failure).detail})`);
       }
-      return { notApplied: 0, withheld: 0, unverified: unverified + pending.length, introduced: 0 };
+      return { notApplied: 0, withheld: withheldCount, unverified, introduced: 0 };
     }
     const byId = new Map(fresh.outcomes.map((o) => [o.logicalId, o]));
     const next: RevertedResource[] = [];
@@ -160,10 +177,7 @@ export async function verifyRevertedStack(
       const reason = unverifiableReason(outcome);
       if (reason !== undefined) {
         introducedPaths.delete(r);
-        unverified++;
-        logger.warn(
-          safeMsg`  ? ${stackName}/${r.logicalId} (${r.resourceType}): reverted, but cdkd could not verify it: ${reason}.`
-        );
+        reportUnverified(r, reason);
         continue;
       }
       if (outcome?.kind !== 'drifted') {
@@ -193,16 +207,16 @@ export async function verifyRevertedStack(
       } catch {
         // Do not print the error text: the bags the canonicalizer read hold resolved secrets.
         introducedPaths.delete(r);
-        unverified++;
-        logger.warn(
-          safeMsg`  ? ${stackName}/${r.logicalId} (${r.resourceType}): reverted, but cdkd could not verify it: comparing the re-read with the value sent failed.`
-        );
+        reportUnverified(r, 'comparing the re-read with the value sent failed');
         continue;
       }
       const differing = outcome.changes
         .map((c) => c.path)
         .filter((p) => r.paths.some((target) => overlaps(p, target)))
-        .filter((p) => notAsSent.some((q) => overlaps(p, q)));
+        // A withheld member can go out as the live value, which then reads back as sent.
+        .filter((p) =>
+          [...notAsSent, ...(r.withheld ?? []).map((w) => w.path)].some((q) => overlaps(p, q))
+        );
       if (differing.length === 0) {
         if (introduced.length > 0) next.push(r);
         continue;
@@ -215,21 +229,24 @@ export async function verifyRevertedStack(
     }
     pending = next;
   }
-  let withheldCount = 0;
   pending = pending.filter((r) => stillDiffering.has(r));
+  let notApplied = 0;
   for (const r of pending) {
     const differing = stillDiffering.get(r) ?? [];
     const paths = differing.join(', ');
     const withheld = (r.withheld ?? []).filter((w) => differing.some((p) => overlaps(p, w.path)));
     if (withheld.length > 0 && differing.every((p) => withheld.some((w) => overlaps(p, w.path)))) {
       logger.error(
-        safeMsg`  ✗ ${stackName}/${r.logicalId} (${r.resourceType}): not reverted — cdkd withheld it: ${withheld.map((w) => w.reason).join(' ')} A re-read still differs from cdkd state at ${paths}.`
+        safeMsg`  ✗ ${stackName}/${r.logicalId} (${r.resourceType}): not reverted — cdkd withheld it: ${reasonsOf(withheld)} A re-read still differs from cdkd state at ${paths}.`
       );
       withheldCount++;
       continue;
     }
+    notApplied++;
+    const alsoWithheld =
+      withheld.length > 0 ? ` cdkd withheld part of it: ${reasonsOf(withheld)}` : '';
     logger.error(
-      safeMsg`  ✗ ${stackName}/${r.logicalId} (${r.resourceType}): not applied by AWS — AWS accepted the update without applying the reverted value; a re-read still differs from cdkd state at ${paths}.`
+      safeMsg`  ✗ ${stackName}/${r.logicalId} (${r.resourceType}): not applied by AWS — AWS accepted the update without applying the reverted value; a re-read still differs from cdkd state at ${paths}.${alsoWithheld}`
     );
   }
   for (const [r, paths] of introducedPaths) {
@@ -238,7 +255,7 @@ export async function verifyRevertedStack(
     );
   }
   return {
-    notApplied: pending.length - withheldCount,
+    notApplied,
     withheld: withheldCount,
     unverified,
     introduced: introducedPaths.size,

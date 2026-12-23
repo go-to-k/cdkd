@@ -69,6 +69,9 @@ export interface DeleteContext extends SecretMaskingContext {
 
   recordedCustomResourceStackId?: string | undefined;
 
+  /** What an earlier update left in AWS outside the resource, by name; absent when nothing. */
+  owedItems?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+
   /** In memory only: never persist, log, or put in an error. */
   noEchoDeleteValues?: NoEchoDeleteValues | undefined;
 
@@ -105,6 +108,12 @@ export interface DeleteContext extends SecretMaskingContext {
   failedCreateOrphan?: boolean | undefined;
 
   failedCreateTableId?: string | undefined;
+
+  /**
+   * Set when the same logical id is created with these properties right after this delete. They can
+   * hold plaintext secrets: compare only, never log.
+   */
+  recreatedAs?: Readonly<Record<string, unknown>> | undefined;
 
   resolveAttemptedProperties?: (() => Promise<Record<string, unknown> | undefined>) | undefined;
 

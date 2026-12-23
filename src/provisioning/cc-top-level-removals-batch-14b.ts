@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-14b (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_8874, RESET_8874, keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 
@@ -110,6 +111,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
       AirflowConfigurationOptions: KEPT_14,
       AirflowVersion: KEPT_14,
       EnvironmentClass: KEPT_14,
+      LoggingConfiguration: keptWithReadOnly8874('CloudWatchLogGroupArn of each log'),
       MaxWebservers: KEPT_14,
       MaxWorkers: KEPT_14,
       MinWebservers: KEPT_14,
@@ -267,6 +269,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   [
     'AWS::PaymentCryptography::Key',
     {
+      DeriveKeyUsage: KEPT_8874,
       Enabled: refused14(
         'the Payment Cryptography handler rejects an update without Enabled',
         'keep Enabled in the template'
@@ -302,7 +305,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
     },
   ],
   ['AWS::S3Files::AccessPoint', { Tags: RESET_14 }],
-  ['AWS::S3Files::FileSystem', { Tags: RESET_14 }],
+  ['AWS::S3Files::FileSystem', { SynchronizationConfiguration: RESET_8874, Tags: RESET_14 }],
   [
     'AWS::S3Files::MountTarget',
     {
@@ -317,6 +320,19 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
     { DataExport: RESET_14, Exclude: RESET_14, Include: RESET_14, Tags: RESET_14 },
   ],
   ['AWS::SCN::DataIntegrationFlow', { Tags: RESET_14 }],
+  [
+    'AWS::SCN::Dataset',
+    {
+      Description: {
+        ...refused14(
+          'CloudFormation sends no description, and Supply Chain rejects an update without one',
+          'keep Description in the template, with another text'
+        ),
+        evidence: '#8934',
+      },
+      Tags: { ...RESET_14, evidence: '#8934' },
+    },
+  ],
   ['AWS::SCN::Instance', { InstanceDescription: KEPT_14, InstanceName: KEPT_14 }],
   [
     'AWS::SCN::Namespace',

@@ -42,11 +42,14 @@ const archiveSettings = ['Description', 'EventPattern', 'RetentionDays'] as cons
 function archiveSetting(property: (typeof archiveSettings)[number]): CcRemovalMeasurement {
   return {
     ...BATCH_8,
+    measuredOn: '2026-12-22',
+    evidence: '#8874',
     verdict: 'refuse-cfn-fails',
     onlyViaCloudControl: true,
-    onlyWhileUndeclared: archiveSettings.filter((key) => key !== property),
+    // A declared key, changed or not, is a setting the update still carries.
+    onlyWhileUndeclared: [...archiveSettings.filter((key) => key !== property), 'KmsKeyIdentifier'],
     cause: 'CloudFormation cannot update an archive without any mutable settings',
-    nextStep: 'keep Description, EventPattern or RetentionDays in the template',
+    nextStep: 'keep Description, EventPattern, RetentionDays or KmsKeyIdentifier in the template',
   };
 }
 

@@ -839,6 +839,17 @@ sending another SDK command fails CI until its row is re-read (issue
 | Cloud Control | SNS Subscription | a subscription ARN a surviving record of either route carries ([#7394](https://github.com/go-to-k/cdkd/issues/7394)) |
 | Cloud Control, parent slot | VPC DHCP options association, WAFv2 web ACL association | a parent slot holding another value (a replacement wrote it under a new identifier); a rollback re-creates an old record whose slot moved on rather than re-adopting it. The table's [parent-slot sections](_generated/held-key-creates.md) classify every Cloud Control type with a composite identifier, a create handler that sends no create action of its own service, or one that also puts, sets, associates or otherwise writes something that may exist ([#8076](https://github.com/go-to-k/cdkd/issues/8076), [#8105](https://github.com/go-to-k/cdkd/issues/8105), [#8241](https://github.com/go-to-k/cdkd/issues/8241)) |
 
+A separate child resource and a property of its parent can also describe one
+object (`AWS::SNS::Subscription` and the topic's `Subscription`). The child's
+delete runs after the parent's update, so it leaves an object a surviving
+parent declares; the parent's update leaves an object a surviving child record
+holds, which a rolled-back move needs. Such a delete answers `handedOver`, and a
+rollback then re-adopts the old child, before it reverts the parent, instead of
+re-creating it. `src/provisioning/inline-parent-holders.ts`
+has one rule per child type, and `inline-parent-pairs-8920.test.ts` requires a
+verdict for every pair in `SIBLING_WRITE_PAIRS` whose child writes the parent
+(issue [#8920](https://github.com/go-to-k/cdkd/issues/8920)).
+
 `S3BucketProvider.assertExistingBucketRegion` is the create-side twin of
 `assertRegionMatch`. It reads the bucket's region from the
 `x-amz-bucket-region` header on the 409 itself — no extra call, no extra IAM —
@@ -1934,7 +1945,10 @@ Service Catalog provisioned product's or a virtual MFA device's `Tags`). A
 later read that holds the key wins. A key no entry names whose
 `observedProperties` lacks it only warns: that bag may come from a read after
 an update that never sent the key, or from a refresh, drift accept or import,
-where AWS may simply hold no value. Neither: a recorded value equal to the
+where AWS may simply hold no value. A row of `CC_READBACK_OMITTED_REMOVALS`
+needs no proof from the record: a removal CloudFormation is measured to fail
+is refused, and one it completes while AWS never showed the value deploys with
+a warning that names the read to check (#8874). Neither: a recorded value equal to the
 schema `default` (`TOP_LEVEL_DEFAULTS`), an empty value, a key outside the
 type's registry schema, a reviewed request-only argument
 (`CC_READBACK_OMITTED_ACCEPTED`), and a key a write-only, required or

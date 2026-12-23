@@ -491,3 +491,93 @@ export function withRecreatedAttachmentsDropped(input: {
   }
   return parents.length > 0 ? { previous: out, parents } : undefined;
 }
+
+/** Reads `fn[:q]`, `<account>:function:fn[:q]` and the function's ARN. */
+function lambdaFunctionParts(value: string): { name: string; qualifier?: string } | undefined {
+  const parts = value.split(':');
+  let rest = parts;
+  // One or two parts are always a name, even for a function called `arn`.
+  if (parts.length > 2 && parts[0] === 'arn') {
+    if (parts[2] !== 'lambda' || parts[5] !== 'function') return undefined;
+    rest = parts.slice(6);
+  } else if (parts.length > 2) {
+    if (parts[1] !== 'function') return undefined;
+    rest = parts.slice(2);
+  }
+  const [name, qualifier] = rest;
+  if (name === undefined || name === '' || rest.length > 2) return undefined;
+  return { name, ...(qualifier !== undefined && { qualifier }) };
+}
+
+/** Whether a literal names the Lambda function, version or alias `parent`, or one of its own. */
+function namesLambdaParent(
+  value: unknown,
+  parent: { resourceType: string; physicalId: string }
+): boolean {
+  if (!parent.resourceType.startsWith('AWS::Lambda::') || typeof value !== 'string') return false;
+  const named = lambdaFunctionParts(value);
+  const own = lambdaFunctionParts(parent.physicalId);
+  if (named === undefined || own === undefined || named.name !== own.name) return false;
+  return parent.resourceType === LAMBDA_FUNCTION || named.qualifier === own.qualifier;
+}
+
+/** Every resource AWS deletes with `parentId` when it is re-created under the same id. */
+export function childrenLostWith(
+  parentId: string,
+  input: {
+    templateResources: Readonly<
+      Record<
+        string,
+        { Type: string; Properties?: Record<string, unknown>; UpdateReplacePolicy?: string }
+      >
+    >;
+    records: Readonly<
+      Record<
+        string,
+        { resourceType: string; physicalId: string; properties?: Record<string, unknown> }
+      >
+    >;
+    conditions?: Readonly<Record<string, boolean>> | undefined;
+  }
+): ReadonlySet<string> {
+  const recordOf = (id: string) =>
+    Object.hasOwn(input.records, id) ? input.records[id] : undefined;
+  // A child may name its parent by a literal, which only the recorded id reveals.
+  const recordedIn = (resourceType: string, properties: Record<string, unknown>): boolean => {
+    if (!Object.hasOwn(CHILD_STORED_IN_PARENT, resourceType)) return false;
+    const entry = CHILD_STORED_IN_PARENT[resourceType]!;
+    if (entry.mode !== undefined) return false;
+    return entry.properties.some((property) =>
+      [...gone].some((id) => {
+        const parent = recordOf(id);
+        return (
+          parent !== undefined &&
+          input.templateResources[id]?.UpdateReplacePolicy !== 'Retain' &&
+          typesFor(entry, property).includes(parent.resourceType) &&
+          (namesPhysicalId(properties[property], parent.physicalId) ||
+            namesLambdaParent(properties[property], parent))
+        );
+      })
+    );
+  };
+  const gone = new Set([parentId]);
+  for (let before = 0; before !== gone.size;) {
+    before = gone.size;
+    for (const [id, resource] of Object.entries(input.templateResources)) {
+      const record = recordOf(id);
+      if (gone.has(id) || record?.resourceType !== resource.Type) continue;
+      const lost = childLostWithRecreatedParent({
+        resourceType: resource.Type,
+        templateProperties: resource.Properties,
+        recreatedUnderSameId: gone,
+        recordedTypeOf: (parent) => recordOf(parent)?.resourceType,
+        conditions: input.conditions,
+      });
+      if (lost?.mode === 'recreate' || recordedIn(resource.Type, record.properties ?? {})) {
+        gone.add(id);
+      }
+    }
+  }
+  gone.delete(parentId);
+  return gone;
+}

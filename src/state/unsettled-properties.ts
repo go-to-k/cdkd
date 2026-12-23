@@ -135,6 +135,93 @@ export function withLeftUnsettled(
   return [...new Set([...names, ...left])].sort();
 }
 
+/** What only the provider's next `update()` can finish: no read of the resource shows it. */
+const OWED_PATH = /^\w+\.ScalableTargets\./;
+
+export function owedItemsOf(record: unknown): ReadonlyMap<string, ReadonlySet<string>> {
+  return new Map([...unsettledItemsOf(record)].filter(([path]) => OWED_PATH.test(path)));
+}
+
+type Items = ReadonlyMap<string, ReadonlySet<string>>;
+
+/** For the delete of a recorded resource: the names go with the record. */
+export function owedDeleteContext(record: unknown): { owedItems?: Items } {
+  const owedItems = owedItemsOf(record);
+  return owedItems.size > 0 ? { owedItems } : {};
+}
+
+/** The names of both, per path. */
+export function joinedItems(...lists: readonly (Items | undefined)[]): Map<string, Set<string>> {
+  const joined = new Map<string, Set<string>>();
+  for (const [path, names] of lists.flatMap((items) => [...(items ?? [])])) {
+    joined.set(path, new Set([...(joined.get(path) ?? []), ...names]));
+  }
+  return joined;
+}
+
+/** What a failed `update()` leaves for the next: the owed names it was given, and its own. */
+export function owedAfterFailure(given: Items | undefined, left: Items): Map<string, Set<string>> {
+  return joinedItems(new Map([...(given ?? [])].filter(([path]) => OWED_PATH.test(path))), left);
+}
+
+/**
+ * Collects what a failing `update()` still owes, for the callers whose failure keeps no other mark:
+ * a drift revert and a rollback. The last attempt speaks for each path.
+ */
+export function owedMarks(): {
+  markAttempted: (path: string, items: readonly string[]) => void;
+  keptOn: (record: ResourceState) => ResourceState;
+} {
+  const owed = new Map<string, ReadonlySet<string>>();
+  return {
+    markAttempted: (path, items) => {
+      if (OWED_PATH.test(path)) owed.set(path, new Set(items));
+    },
+    keptOn: (record) =>
+      owed.size === 0
+        ? record
+        : withUnsettledItems(
+            withUnsettledProperties(record, [...owed.keys()].map(unsettledItemsTopKey)),
+            owed
+          ),
+  };
+}
+
+/** `items` without the paths `result` reports; see {@link withoutReportedItems}. */
+export function itemsNotReported(
+  items: ReadonlyMap<string, ReadonlySet<string>>,
+  result: Parameters<typeof leftUnsettledItemsOf>[0]
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const reported = leftUnsettledItemsOf(result);
+  return new Map([...items].filter(([path]) => !reported.has(path)));
+}
+
+/** `record` without the paths `result` reports: an update that tried a path says what is left. */
+export function withoutReportedItems<R extends object>(
+  record: R,
+  result: Parameters<typeof leftUnsettledItemsOf>[0]
+): R {
+  const reported = leftUnsettledItemsOf(result);
+  const items = (record as { unsettledItems?: Record<string, string[]> }).unsettledItems;
+  if (reported.size === 0 || items === undefined) return record;
+  return {
+    ...record,
+    unsettledItems: Object.fromEntries(
+      Object.entries(items).filter(([path]) => !reported.has(path))
+    ),
+  };
+}
+
+/** The items of {@link withLeftUnsettled}'s names; every writer records both. */
+export function leftUnsettledItemsOf(
+  result:
+    | { wasReplaced?: boolean; leftUnsettledItems?: Readonly<Record<string, readonly string[]>> }
+    | undefined
+): ReadonlyMap<string, readonly string[]> {
+  if (result === undefined || result.wasReplaced === true) return new Map();
+  return new Map(Object.entries(result.leftUnsettledItems ?? {}));
+}
+
 export function unsettledContextOf(...records: unknown[]): {
   unsettledProperties?: ReadonlySet<string>;
   unsettledItems?: ReadonlyMap<string, ReadonlySet<string>>;
@@ -186,10 +273,24 @@ export function forwardUnsettledField(
   attempted: Readonly<Record<string, unknown>> | undefined,
   record: unknown
 ): { forwardUnsettledValues?: Record<string, unknown> } {
-  if (attempted === undefined) return {};
+  const values = forwardValuesOf(attempted, unsettledPropertiesOf(record));
+  return values === undefined ? {} : { forwardUnsettledValues: values };
+}
+
+export function forwardUnsettledValuesFor(
+  attempted: Readonly<Record<string, unknown>> | undefined,
+  names: Iterable<string>
+): { unsettledForwardValues?: Record<string, unknown> } {
+  const values = forwardValuesOf(attempted, names);
+  return values === undefined ? {} : { unsettledForwardValues: values };
+}
+
+function forwardValuesOf(
+  attempted: Readonly<Record<string, unknown>> | undefined,
+  names: Iterable<string>
+): Record<string, unknown> | undefined {
+  if (attempted === undefined) return undefined;
   const values: Record<string, unknown> = {};
-  for (const name of unsettledPropertiesOf(record)) {
-    if (Object.hasOwn(attempted, name)) values[name] = attempted[name];
-  }
-  return Object.keys(values).length > 0 ? { forwardUnsettledValues: values } : {};
+  for (const name of names) if (Object.hasOwn(attempted, name)) values[name] = attempted[name];
+  return Object.keys(values).length > 0 ? values : undefined;
 }

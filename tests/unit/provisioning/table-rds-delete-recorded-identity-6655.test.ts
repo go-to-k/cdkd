@@ -755,12 +755,13 @@ describe('AWS::RDS::DBCluster delete compares the recorded DBClusterResourceId (
   const WRITER = `${ID}-instance-1`;
   const withWriter = { DBClusterMembers: [{ DBInstanceIdentifier: WRITER, IsClusterWriter: true }] };
 
-  it('an express-configuration cluster with a match: the identity read answers the writer check (no second read)', async () => {
+  it('an express-configuration cluster with a match: the identity read answers the writer check, and the cluster is compared again after it', async () => {
     rds({ kind: 'cluster', identifier: ID, extra: withWriter });
     await succeeds(del(recorded(), { WithExpressConfiguration: true }));
     expect(before('DeleteDBClusterCommand')).toEqual([
       'DescribeDBClustersCommand',
       'DeleteDBInstanceCommand',
+      'DescribeDBClustersCommand',
     ]);
     const writerDelete = sent.find((c) => c.constructor.name === 'DeleteDBInstanceCommand');
     expect(writerDelete?.input['DBInstanceIdentifier']).toBe(WRITER);

@@ -34,6 +34,8 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 OOB_INDEX="cdkd-oob-index-6749"
 OOB_INDEX_BUCKET=""
+HAND_MADE_BUCKET=""
+HAND_MADE_INDEX=""
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -41,6 +43,13 @@ cleanup() {
   if [ -n "${OOB_INDEX_BUCKET}" ]; then
     aws s3vectors delete-index --vector-bucket-name "${OOB_INDEX_BUCKET}" --index-name "${OOB_INDEX}" \
       --region "${REGION}" >/dev/null 2>&1
+  fi
+  # The state destroy refuses these two: they are not the recorded ones.
+  if [ -n "${HAND_MADE_INDEX}" ]; then
+    aws s3vectors delete-index --index-arn "${HAND_MADE_INDEX}" --region "${REGION}" >/dev/null 2>&1
+  fi
+  if [ -n "${HAND_MADE_BUCKET}" ]; then
+    aws s3vectors delete-vector-bucket --vector-bucket-name "${HAND_MADE_BUCKET}" --region "${REGION}" >/dev/null 2>&1
   fi
   destroy_rc=0
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
@@ -420,6 +429,55 @@ assert_gone "Cloud Control VectorBucket '${CC_NAMELESS}' still exists after its 
 OOB_INDEX_BUCKET=""
 NAMELESS_NAME="$(bucket_name_of "$(nameless_record .physicalId)")"
 echo "    OK: the Cloud Control bucket and its out-of-stack index were deleted on the re-create (#8667)"
+
+echo "==> Phase 1.99: a vector bucket and an index made by hand under the recorded names survive the destroy (issues #8925, #8926)"
+RECORDED_TIME="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.VectorBucket.attributes.CreationTime // empty')"
+[ -n "${RECORDED_TIME}" ] || { echo "FAIL [#8925] premise: the state records no CreationTime for VectorBucket" >&2; exit 1; }
+aws s3vectors delete-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "${REGION}"
+RECREATED=""
+for _ in $(seq 1 12); do
+  aws s3vectors create-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "${REGION}" >/dev/null && { RECREATED=1; HAND_MADE_BUCKET="${BUCKET_NAME}"; break; }
+  sleep 10
+done
+[ -n "${RECREATED}" ] || { echo "FAIL [#8925] premise: could not re-create ${BUCKET_NAME} by hand" >&2; exit 1; }
+# An index is deleted by its ARN, which holds only names.
+INDEX_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.StackIndex.physicalId // empty')"
+INDEX_TIME="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.StackIndex.attributes.CreationTime // empty')"
+[ -n "${INDEX_ARN}" ] && [ -n "${INDEX_TIME}" ] \
+  || { echo "FAIL [#8926] premise: the state records no ARN or CreationTime for StackIndex" >&2; exit 1; }
+aws s3vectors delete-index --index-arn "${INDEX_ARN}" --region "${REGION}"
+RECREATED=""
+for _ in $(seq 1 12); do
+  aws s3vectors create-index --vector-bucket-name "${NAMELESS_NAME}" --index-name "${INDEX_ARN##*/}" \
+    --data-type float32 --dimension 4 --distance-metric cosine --region "${REGION}" >/dev/null \
+    && { RECREATED=1; HAND_MADE_INDEX="${INDEX_ARN}"; break; }
+  sleep 10
+done
+[ -n "${RECREATED}" ] || { echo "FAIL [#8926] premise: could not re-create ${INDEX_ARN##*/} by hand" >&2; exit 1; }
+HAND_LOG="$(mktemp)"
+HAND_RC=0
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" destroy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${HAND_LOG}" 2>&1 || HAND_RC=$?
+[ "${HAND_RC}" -ne 0 ] || { tail -40 "${HAND_LOG}" >&2; echo "FAIL [#8925]: the destroy succeeded, expected a refusal" >&2; exit 1; }
+grep -q "S3 vector bucket VectorBucket: .*its CreationTime differs from the recorded one" "${HAND_LOG}" \
+  || { tail -40 "${HAND_LOG}" >&2; echo "FAIL [#8925]: the destroy failed without naming the CreationTime" >&2; exit 1; }
+aws s3vectors get-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "${REGION}" >/dev/null \
+  || { echo "FAIL [#8925]: the hand-made bucket ${BUCKET_NAME} did not survive the destroy" >&2; exit 1; }
+[ "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.VectorBucket.attributes.CreationTime // empty')" = "${RECORDED_TIME}" ] \
+  || { echo "FAIL [#8925]: the refused destroy did not keep the VectorBucket record" >&2; exit 1; }
+echo "    OK: the hand-made vector bucket and the record are kept"
+grep -q "AWS::S3Vectors::Index StackIndex: .*its CreationTime differs from the recorded one" "${HAND_LOG}" \
+  || { tail -40 "${HAND_LOG}" >&2; echo "FAIL [#8926]: the destroy did not refuse the hand-made index by its CreationTime" >&2; exit 1; }
+aws s3vectors get-index --index-arn "${INDEX_ARN}" --region "${REGION}" >/dev/null \
+  || { echo "FAIL [#8926]: the hand-made index did not survive the destroy" >&2; exit 1; }
+[ "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.StackIndex.attributes.CreationTime // empty')" = "${INDEX_TIME}" ] \
+  || { echo "FAIL [#8926]: the refused destroy did not keep the StackIndex record" >&2; exit 1; }
+echo "    OK: the hand-made index, reached by an ARN of names, and its record are kept (#8926)"
+aws s3vectors delete-index --index-arn "${INDEX_ARN}" --region "${REGION}"
+HAND_MADE_INDEX=""
+# The destroy below finds the recorded bucket gone.
+aws s3vectors delete-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "${REGION}"
+HAND_MADE_BUCKET=""
 
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \

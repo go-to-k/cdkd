@@ -54,6 +54,12 @@ interface ResourceUpdateResultBase
    * sent again.
    */
   leftUnsettled?: readonly string[];
+  /**
+   * What the next update needs to finish a `leftUnsettled` key once the record no longer declares
+   * it: names per path, as `UpdateContext.markAttempted` takes them. A path given here replaces the
+   * recorded one, so an empty list says that nothing is left of it.
+   */
+  leftUnsettledItems?: Readonly<Record<string, readonly string[]>>;
   /** Lists the provider saw AWS hold although AWS reads them back with entries nobody sent. */
   confirmedLists?: readonly string[];
   /** Never include a value. */
@@ -92,6 +98,8 @@ export type ResourceDeleteResult =
       readonly outcome: 'deleted';
       /** Plain prose, never a physical id. */
       readonly leftInPlace?: string;
+      /** Nothing was sent: another record declares the same object, so it still exists. */
+      readonly handedOver?: true;
       readonly indeterminateGuards?: readonly IndeterminateGuard[];
     }
   | {

@@ -83,7 +83,12 @@ export function planReplaceResourceTargets(
       );
     }
     change.propertyChanges = propertyChanges.map((pc) => {
-      const { inPlacePropagated: _inPlace, replacementPropagated: _replaced, ...forced } = pc;
+      const {
+        inPlacePropagated: _inPlace,
+        replacementPropagated: _replaced,
+        provisionalReplacement: _provisional,
+        ...forced
+      } = pc;
       return { ...forced, requiresReplacement: true };
     });
     delete change.providerReplacement;

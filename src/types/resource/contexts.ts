@@ -21,6 +21,12 @@ export interface UpdateContext extends SecretMaskingContext {
   maskStackSecretNames?: ((text: string) => string) | undefined;
   desiredFromAwsReadback?: boolean;
 
+  /**
+   * An `update()` that replaces the resource itself must await this before it creates or deletes
+   * anything. It throws when another stack still imports an export that reads the resource.
+   */
+  beforeReplace?: (() => Promise<void>) | undefined;
+
   declaredEmptyProperties?: ReadonlySet<string> | undefined;
 
   declaredTrueProperties?: ReadonlySet<string> | undefined;
@@ -92,13 +98,13 @@ export interface UpdateContext extends SecretMaskingContext {
 
   unsettledProperties?: ReadonlySet<string> | undefined;
 
-  /** Unsettled only through an earlier failed update: the template still asks for the recorded value. */
-  unmovedUnsettledProperties?: ReadonlySet<string> | undefined;
-
   unsettledRecordedValues?: Readonly<Record<string, unknown>> | undefined;
 
   /** Only compare with this; never send, log or record it (it may hold secret plaintext). */
   unsettledForwardValues?: Readonly<Record<string, unknown>> | undefined;
+
+  /** Classic ELB: listener ports, by policy, a failed update attached a policy it did not create to. */
+  classicElbAttachedPorts?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
 
   currentRecordObservedProperties?: Readonly<Record<string, unknown>> | undefined;
 

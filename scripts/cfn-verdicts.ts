@@ -237,6 +237,16 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
       'remove Status from an IoT topic rule destination, SecurityGroups from an S3 Files mount target or Enabled from a Payment Cryptography key.',
   },
   {
+    id: 'cc-readback-omitted-sdb-domain-description',
+    file: 'src/provisioning/cc-readback-omitted-removals.ts',
+    subject:
+      '`AWS::SDB::Domain` `Description` removal refused: CloudFormation supports no update of the type',
+    kind: 'plan-time',
+    measuredOn: '2026-12-22',
+    evidence: '#8874',
+    remeasure: 'deploy a SimpleDB domain with a Description, then UPDATE removing it; expect UPDATE_FAILED',
+  },
+  {
     id: 'cc-readback-omitted-virtual-mfa-tags',
     file: 'src/provisioning/cc-readback-omitted-removals.ts',
     subject:
@@ -1231,5 +1241,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     evidence: '#8875',
     remeasure:
       'an endpoint with one static member; UPDATE removing the list; expect UPDATE_FAILED "cannot update a stack when a custom-named resource requires replacing"',
+  },
+  {
+    id: 'scn-dataset-description-removal',
+    file: 'src/provisioning/cloud-control/service-api-update.ts',
+    subject: '`AWS::SCN::Dataset` removing `Description` (Cloud Control refuses the update, and cdkd sends no other)',
+    kind: 'runtime',
+    measuredOn: '2026-12-22',
+    evidence: '#8934',
+    remeasure:
+      'a dataset without primary keys and with a `Description`; UPDATE removing it; expect UPDATE_FAILED "No update contents specified". Delete the two `aws-supply-chain-*` buckets the instance leaves',
   },
 ];

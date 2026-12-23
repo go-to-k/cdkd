@@ -37,6 +37,12 @@ EPROD="CdkdExportInUseEmbraceProd"
 ECONS="CdkdExportInUseEmbraceCons"
 CRPROD="CdkdExportInUseCrProd"
 CRCONS="CdkdExportInUseCrCons"
+LATEPROD="CdkdExportInUseLateProd"
+LATECONS="CdkdExportInUseLateCons"
+QL1="cdkd-integ-export-in-use-late1"
+QL2="cdkd-integ-export-in-use-late2"
+P_LATE="/cdkd-integ/export-in-use/late-arn"
+P_LATE_NAME="/cdkd-integ/export-in-use/late-name"
 P_CR="/cdkd-integ/export-in-use/cr-value"
 CR_LOG_GROUPS="/aws/lambda/cdkd-integ-eiu-cr-on-event /aws/lambda/cdkd-integ-eiu-cr-provider"
 Q1="cdkd-integ-export-in-use-q1"
@@ -55,14 +61,14 @@ cleanup() {
   set +eu
   echo ""
   echo "==> Cleanup (errors during this block are tolerated)"
-  for s in "${CONS}" "${ECONS}" "${CRCONS}" "${PROD}" "${EPROD}" "${CRPROD}"; do
+  for s in "${CONS}" "${ECONS}" "${CRCONS}" "${LATECONS}" "${PROD}" "${EPROD}" "${CRPROD}" "${LATEPROD}"; do
     ${CDKD} destroy "${s}" --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1
   done
-  for q in "${Q1}" "${Q2}"; do
+  for q in "${Q1}" "${Q2}" "${QL1}" "${QL2}"; do
     url=$(aws sqs get-queue-url --queue-name "${q}" --region "${AWS_REGION}" --query QueueUrl --output text 2>/dev/null)
     [ -n "${url}" ] && aws sqs delete-queue --queue-url "${url}" --region "${AWS_REGION}" >/dev/null 2>&1
   done
-  for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}"; do
+  for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}"; do
     aws ssm delete-parameter --name "${p}" --region "${AWS_REGION}" >/dev/null 2>&1
   done
   for lg in ${CR_LOG_GROUPS}; do
@@ -130,6 +136,7 @@ read -r CR_TS0 CR_VAL0 CR_EXP0 <<<"$(cr_record)" || true
 expect_eq "custom resource value after step 1" "${CR_VAL0:-}" "v1"
 expect_eq "custom resource export after step 1" "${CR_EXP0:-}" "v1"
 expect_eq "consumer's custom resource value" "$(param "${P_CR}")" "v1"
+expect_eq "consumer's late-named queue ARN" "$(param "${P_LATE}")" "$(queue_arn "${QL1}")"
 
 echo "==> Step 1b: the custom-resource producer alone, same value, deploys (go-to-k/cdkd#6865)"
 ${CDKD} deploy "${CRPROD}" --exclusively --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
@@ -185,6 +192,31 @@ saw_request "\"REQUEST Update ${CR_TS1} v1\"" \
 saw_request '"REQUEST Update" v2' \
   || { echo "FAIL: the handler never saw the deploy's Update returning v2" >&2; exit 1; }
 
+echo "==> Step 1d: a replacement only the deploy can see is refused before the queue is touched (go-to-k/cdkd#8949)"
+late_name_version() {
+  aws ssm get-parameter --name "${P_LATE_NAME}" --region "${AWS_REGION}" --query Parameter.Version --output text
+}
+LATE_V0=$(late_name_version)
+LATE_RC=0
+LATE_OUT=$(CDKD_TEST_LATE_NAME="${QL2}" ${CDKD} deploy "${LATEPROD}" --exclusively --region "${AWS_REGION}" \
+  --state-bucket "${STATE_BUCKET}" 2>&1) || LATE_RC=$?
+echo "${LATE_OUT}" | tail -25
+expect_eq "exit code of the refused deploy of ${LATEPROD}" "${LATE_RC}" "1"
+if ! grep -q "  - ${LATECONS} (${AWS_REGION}): imports export '.*', which this deploy would change" <<<"${LATE_OUT}"; then
+  echo "FAIL: the refusal does not name ${LATECONS} with 'would change'" >&2
+  exit 1
+fi
+if ! grep -q "The change was known only while this deploy was updating its resources" <<<"${LATE_OUT}"; then
+  echo "FAIL: the refusal did not come from the deploy-time check" >&2
+  exit 1
+fi
+queue_url "${QL1}" >/dev/null
+assert_gone "the refused deploy created ${QL2}" aws sqs get-queue-url --queue-name "${QL2}" --region "${AWS_REGION}"
+# The refused deploy updated the parameter, and the rollback wrote it back: two versions.
+expect_eq "versions of the queue name parameter" "$(late_name_version)" "$((LATE_V0 + 2))"
+expect_eq "the queue name parameter after the rollback" "$(param "${P_LATE_NAME}")" "${QL1}"
+expect_eq "consumer's late-named queue ARN after the refusal" "$(param "${P_LATE}")" "$(queue_arn "${QL1}")"
+
 echo "==> Step 2: the producer alone, replacing the exported queue, is refused"
 expect_refusal "${PROD}" "${CONS}" "change"
 queue_url "${Q1}" >/dev/null
@@ -228,17 +260,21 @@ aws iam get-role --role-name "${R_NAMED2}" --query Role.RoleName --output text >
 assert_gone "role ${R_NAMED1} survived its replacement" aws iam get-role --role-name "${R_NAMED1}"
 aws iam get-role --role-name "${R_BYVAL2}" --query Role.RoleName --output text >/dev/null
 assert_gone "role ${R_BYVAL1} survived its replacement" aws iam get-role --role-name "${R_BYVAL1}"
+expect_eq "consumer's late-named queue ARN" "$(param "${P_LATE}")" "$(queue_arn "${QL2}")"
+queue_url "${QL2}" >/dev/null
+assert_gone "${QL1} survived its replacement" aws sqs get-queue-url --queue-name "${QL1}" --region "${AWS_REGION}"
 expect_eq "embrace consumer's value" "$(param "${P_EMBRACE}")" "inlined"
 assert_gone "bucket ${BUCKET} survived its removal" aws s3api head-bucket --bucket "${BUCKET}" --region "${AWS_REGION}"
 
 echo "==> Step 5: destroy --all"
 CDKD_TEST_UPDATE=true ${CDKD} destroy --all --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
-for s in "${PROD}" "${CONS}" "${EPROD}" "${ECONS}" "${CRPROD}" "${CRCONS}"; do
+for s in "${PROD}" "${CONS}" "${EPROD}" "${ECONS}" "${CRPROD}" "${CRCONS}" "${LATEPROD}" "${LATECONS}"; do
   assert_gone "state of ${s} survived destroy" aws s3api head-object --bucket "${STATE_BUCKET}" \
     --key "cdkd/${s}/${AWS_REGION}/state.json"
 done
 assert_gone "${Q2} survived destroy" aws sqs get-queue-url --queue-name "${Q2}" --region "${AWS_REGION}"
-for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}"; do
+assert_gone "${QL2} survived destroy" aws sqs get-queue-url --queue-name "${QL2}" --region "${AWS_REGION}"
+for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}"; do
   assert_gone "parameter ${p} survived destroy" aws ssm get-parameter --name "${p}" --region "${AWS_REGION}"
 done
 assert_gone "role ${R_NAMED2} survived destroy" aws iam get-role --role-name "${R_NAMED2}"

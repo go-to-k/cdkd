@@ -9,6 +9,7 @@ const MAX_DEPTH = 10;
 
 export interface DeleteProgress {
   stripped: boolean;
+  registered?: boolean;
 }
 
 export function markDeleteStarted<E>(error: E): E {

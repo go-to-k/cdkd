@@ -12,6 +12,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 vi.mock('../../../src/cli/commands/drift/revert-verify.js', () => ({
   verifyRevertedStack: vi.fn(async () => ({ notApplied: 0, unverified: 0 })),
 }));
+import type { UpdateContext } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 const logLines = vi.hoisted(() => [] as string[]);
@@ -119,7 +120,7 @@ function stateWith(extra: { drifted?: Partial<ResourceState>; settled?: Partial<
 async function runDrift(
   state: StackState,
   flags: string[],
-  update: () => Promise<unknown> = async () => ({ physicalId: 'drifted', attributes: {} }),
+  update: (context?: UpdateContext) => Promise<unknown> = async () => ({ physicalId: 'drifted', attributes: {} }),
   inTransition?: (
     names: ReadonlySet<string>,
     recordedProperties?: Record<string, unknown>
@@ -148,9 +149,9 @@ async function runDrift(
       attempted.push(Object.fromEntries([...(items ?? [])].map(([k, v]) => [k, [...v]])));
       return read(physicalId);
     },
-    update: vi.fn(async () => {
+    update: vi.fn(async (...sent: unknown[]) => {
       updates++;
-      const result = await update();
+      const result = await update(sent[5] as UpdateContext | undefined);
       reverted = true;
       return result;
     }),
@@ -441,6 +442,56 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
     expect(saved?.resources['Settled']?.unsettledProperties).toBeUndefined();
     expect(logLines.join('\n')).toContain('left for the next deploy to send again on 1 resource');
     expect(logLines.join('\n')).not.toContain('properties are settled');
+  });
+
+  const OWED = { [`${ENC}.ScalableTargets.us-west-2.Write`]: ['gone-index'] };
+  it.each([
+    ['--accept', ['--accept', '--yes']],
+    ['--revert', ['--revert', '--yes']],
+  ])('%s keeps what only the next update can finish', async (_l, flags) => {
+    const { saved } = await runDrift(
+      stateWith({ drifted: { unsettledProperties: [ENC, 'Tags'], unsettledItems: OWED } }),
+      flags,
+      undefined,
+      async () => new Set()
+    );
+    expect(saved?.resources['Drifted']?.unsettledProperties).toEqual([ENC]);
+    expect(saved?.resources['Drifted']?.unsettledItems).toEqual(OWED);
+  });
+
+  it('--revert saves a new item under a name that was unsettled already', async () => {
+    const { saved } = await runDrift(
+      stateWith({ drifted: { unsettledProperties: [ENC], unsettledItems: OWED } }),
+      ['--revert', '--yes'],
+      async () => ({
+        physicalId: 'drifted',
+        attributes: {},
+        leftUnsettled: [ENC],
+        leftUnsettledItems: { [`${ENC}.ScalableTargets.us-east-1.Write`]: ['gone-index'] },
+      })
+    );
+    expect(Object.keys(saved?.resources['Drifted']?.unsettledItems ?? {})).toHaveLength(2);
+  });
+
+  it('--revert that fails keeps what AWS refused before the failure', async () => {
+    const { saved } = await runDrift(stateWith({}), ['--revert', '--yes'], async (context) => {
+      context?.markAttempted?.('Tags', ['added']);
+      for (const [path, items] of Object.entries(OWED)) context?.markAttempted?.(path, items);
+      throw new Error('AccessDenied');
+    });
+    expect(saved?.resources['Drifted']?.unsettledProperties).toEqual([ENC]);
+    expect(saved?.resources['Drifted']?.unsettledItems).toEqual(OWED);
+  });
+
+  it('--revert keeps what the next update needs to finish such a name', async () => {
+    const path = `${ENC}.Targets.us-west-2`;
+    const { saved } = await runDrift(stateWith({}), ['--revert', '--yes'], async () => ({
+      physicalId: 'drifted',
+      attributes: {},
+      leftUnsettled: [ENC],
+      leftUnsettledItems: { [path]: ['gone-index'] },
+    }));
+    expect(saved?.resources['Drifted']?.unsettledItems).toEqual({ [path]: ['gone-index'] });
   });
 
   it('--revert that settles one name and leaves another says both', async () => {

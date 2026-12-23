@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-14 (dated in scripts/cfn-verdicts.ts) */
+import { keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 type Condition = Pick<
@@ -116,6 +117,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   ['AWS::ApplicationInsights::Application', { CWEMonitorEnabled: KEPT_14, Tags: RESET_14 }],
   ['AWS::ApplicationSignals::InstrumentationConfig', { Tags: RESET_14 }],
   [
+    'AWS::Assurance::Environment',
+    {
+      Description: { ...KEPT_14, evidence: '#8908' },
+      KmsKeyArn: { ...RESET_14, evidence: '#8908' },
+      OperatorRole: { ...KEPT_14, evidence: '#8908' },
+      Regions: { ...KEPT_14, evidence: '#8908' },
+      Tags: { ...RESET_14, evidence: '#8908' },
+    },
+  ],
+  [
     'AWS::B2BI::Capability',
     {
       InstructionsDocuments: refused14(
@@ -169,6 +180,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   ['AWS::CUR::ReportDefinition', { AdditionalArtifacts: RESET_14, Tags: RESET_14 }],
   ['AWS::Cases::Case', { Tags: RESET_14 }],
   ['AWS::Cases::RelatedItem', { Tags: RESET_14 }],
+  [
+    'AWS::CertificateManager::AcmeEndpoint',
+    { Contact: { ...KEPT_14, evidence: '#8934' }, Tags: { ...RESET_14, evidence: '#8934' } },
+  ],
   ['AWS::CertificateManager::AcmeExternalAccountBinding', { Tags: RESET_14 }],
   ['AWS::Chime::AppInstanceBot', { Metadata: RESET_14, Name: RESET_14, Tags: RESET_14 }],
   ['AWS::Chime::ChannelFlow', { Tags: RESET_14 }],
@@ -247,6 +262,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
     },
   ],
+  ['AWS::CredentialBroker::CredentialProvider', { Tags: { ...RESET_14, evidence: '#8934' } }],
   [
     'AWS::CredentialBroker::CredentialProviderPool',
     { EncryptionConfiguration: KEPT_14, Tags: RESET_14 },
@@ -279,7 +295,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   ],
   [
     'AWS::DLM::LifecyclePolicy',
-    { Description: KEPT_14, ExecutionRoleArn: KEPT_14, State: KEPT_14, Tags: RESET_14 },
+    {
+      Description: KEPT_14,
+      ExecutionRoleArn: KEPT_14,
+      PolicyDetails: keptWithReadOnly8874('PolicyDetails.CrossRegionCopyConfiguration'),
+      State: KEPT_14,
+      Tags: RESET_14,
+    },
   ],
   [
     'AWS::DMS::DataMigration',

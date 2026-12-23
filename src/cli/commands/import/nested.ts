@@ -41,6 +41,11 @@ import { stackInstanceIdCarriedFrom } from '../../../types/state.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { importOne, refuseLostReplacedRows, warnMigrationOrphans } from './import-one.js';
 import { parameterIndependentVerdicts } from './nested-preflight.js';
+import {
+  type CaptureArgs,
+  captureAfterChildren,
+  captureOptionsFor,
+} from './capture-with-other-stacks.js';
 import { captureObservedForImportedResources } from './observed-capture.js';
 import { collectImportableResources, mergeCfnDerivedOverrides } from './overrides.js';
 import { resolveImportedProperties } from './resolve-properties.js';
@@ -499,14 +504,35 @@ export async function importNestedStackChildrenRecursive(args: {
           `was not deleted; the re-run needs --force`,
         displaySafe(childStackName)
       );
-      await captureObservedForImportedResources(
+      const childStack = {
+        stateBackend,
+        logger,
+        stackName: childStackName,
+        region: childRegion,
+      };
+      const captureArgs: CaptureArgs = [
         childStackState,
         providerRegistry,
         logger,
         childUnsafeObservedBaselineLogicalIds,
         childRebuiltIds,
         new Set([...childRebuiltIds].filter((id) => !childDeployedSourcedIds.has(id))),
-        childPrior?.state
+        childPrior?.state,
+      ];
+      const captureOptions = await captureOptionsFor(
+        childStack,
+        childStackState,
+        childTreeNode.nested.size > 0
+      );
+      await captureObservedForImportedResources(
+        captureArgs[0],
+        captureArgs[1],
+        captureArgs[2],
+        captureArgs[3],
+        captureArgs[4],
+        captureArgs[5],
+        captureArgs[6],
+        captureOptions
       );
 
       await recordImportOnRollbackJournal(
@@ -517,7 +543,7 @@ export async function importNestedStackChildrenRecursive(args: {
         childStackState.resources,
         logger
       );
-      await stateBackend.saveState(childStackName, childRegion, childStackState);
+      const savedEtag = await stateBackend.saveState(childStackName, childRegion, childStackState);
       registerStackRecords(args.recordIndex, childStackName, rows, childDeployedOnlyIds);
       logger.info(
         `✓ Nested stack state written: ${childStackName} (${childRegion}) — ` +
@@ -554,6 +580,7 @@ export async function importNestedStackChildrenRecursive(args: {
           recordIndex: args.recordIndex,
           preRetainTemplates: args.preRetainTemplates,
         });
+        await captureAfterChildren(childStack, captureArgs, captureOptions.refused, savedEtag);
       }
     } finally {
       await lockManager.releaseLock(childStackName, childRegion).catch((err) => {

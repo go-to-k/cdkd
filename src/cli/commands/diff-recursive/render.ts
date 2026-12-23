@@ -183,7 +183,9 @@ export function renderChangeLines(
             // state it as a verdict.
             const isCeiling =
               propChange.requiresReplacement &&
-              (propChange.inPlacePropagated === true || propChange.replacementPropagated === true);
+              (propChange.inPlacePropagated === true ||
+                propChange.replacementPropagated === true ||
+                propChange.provisionalReplacement === true);
             const requiresReplace = isCeiling
               ? ' [may require replacement]'
               : propChange.requiresReplacement

@@ -20,10 +20,6 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
-  "src/deployment/confirmed-lists.ts#unmovedInReplay#mentionsMask(value)": {
-    count: 1,
-    why: "go-to-k/cdkd#8873: a hit leaves the property out of the unmoved names, so the update goes to Cloud Control as if it had moved; it never unmasks or prints a value",
-  },
   "src/deployment/deploy-engine/observed-capture-unapplied.ts#comparableRecordedValue#valueMentionsDynamicReference(value)": {
     count: 1,
     why: "go-to-k/cdkd#8610: a hit EXCLUDES the key from the unapplied-write comparison (the capture names nothing, drift adds no change), so the key keeps its pre-#8610 treatment; it never unmasks or prints a value",
@@ -449,6 +445,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "an identity comparison: a mask answers false, which keeps the refusals; only a boolean leaves, the name is never shown",
   },
+  "src/provisioning/cloud-control/service-api-update.ts#refuseMasked#mentionsMask(desired[name])": {
+    count: 1,
+    why: "go-to-k/cdkd#8934: a hit REFUSES the update before its first call, naming only the property; it never unmasks, sends or prints a value",
+  },
+  "src/provisioning/cloud-control/service-api-update.ts#refuseMasked#valueMentionsDynamicReference(desired[name])": {
+    count: 1,
+    why: "go-to-k/cdkd#8934: a hit REFUSES the update before its first call, naming only the property; it never unmasks, sends or prints a value",
+  },
   "src/provisioning/cloud-control/unapplied-update.ts#holdsStandIn#mentionsMaskedIdSegment(value)": {
     count: 1,
     why: "a hit skips the silent no-op check for the key; the warning and the error name keys only",
@@ -468,5 +472,13 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   "src/provisioning/redacted-delete-address.ts#isRedactedRecordedValue#holdsMaskLeaf(value)": {
     count: 1,
     why: "a hit fails safe at every caller (skips the delete naming fields only, leaves an SG rule's identity unknown, skips a scale-to-0); a wider `masked` would skip work on a real address",
+  },
+  "src/state/unsettled-properties.ts#isUsableAttemptedName#mentionsDynamicReference(name)": {
+    count: 1,
+    why: "go-to-k/cdkd#8894: asks whether a name can address an item (an index of a scaling target, a tag key): a hit skips the name, so nothing is sent or recorded for it; it never unmasks or prints a value",
+  },
+  "src/state/unsettled-properties.ts#isUsableAttemptedName#mentionsMask(name)": {
+    count: 1,
+    why: "go-to-k/cdkd#8894: asks whether a name can address an item (an index of a scaling target, a tag key): a hit skips the name, so nothing is sent or recorded for it; it never unmasks or prints a value",
   },
 };

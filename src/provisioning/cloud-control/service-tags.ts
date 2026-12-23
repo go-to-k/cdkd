@@ -3,6 +3,10 @@ import {
   enclosingDeadlineSignal,
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
+import {
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import {
@@ -45,10 +49,10 @@ export interface ServiceTagsInput {
 export interface ServiceTagsResult {
   model: Model;
   sent: boolean;
-  unsettled?: boolean;
+  unsettled?: readonly string[];
 }
 
-/** For one attempt: whether its failure proves that AWS set no tag. */
+/** For one attempt: whether its failure proves that AWS changed nothing. */
 function setNothing(error: unknown): boolean {
   const status = (error as { $metadata?: { httpStatusCode?: number } } | undefined)?.$metadata
     ?.httpStatusCode;
@@ -56,7 +60,7 @@ function setNothing(error: unknown): boolean {
 }
 
 type Next = (args: object) => Promise<object>;
-interface SdkClient {
+export interface SdkClient {
   readonly middlewareStack: unknown;
   destroy(): void;
 }
@@ -67,11 +71,11 @@ interface RelativeStack {
   ): void;
 }
 
-/** Judges every attempt: the SDK's retry reports only the last one, and an earlier one can have applied. */
-export function serviceTagClient(
-  client: SdkClient,
-  calls: Pick<ServiceTagClient, 'tag' | 'untag'>
-): ServiceTagClient {
+/**
+ * Judges every attempt: the SDK's retry reports only the last one, and an earlier one can have
+ * applied. Tells whether a call that failed or still runs can have changed something.
+ */
+export function watchAttempts(client: SdkClient): () => boolean {
   let maySet = false;
   let sending = false;
   // Inside the retry, so that it runs once per attempt, and never for a call that made none.
@@ -89,21 +93,68 @@ export function serviceTagClient(
         sending = false;
       }
     },
-    { name: 'cdkdTagAttempts', relation: 'after', toMiddleware: 'retryMiddleware' }
+    { name: 'cdkdAttempts', relation: 'after', toMiddleware: 'retryMiddleware' }
   );
-  return { ...calls, maySet: () => maySet || sending, destroy: () => client.destroy() };
+  return () => maySet || sending;
+}
+
+export function serviceTagClient(
+  client: SdkClient,
+  calls: Pick<ServiceTagClient, 'tag' | 'untag'>
+): ServiceTagClient {
+  return { ...calls, maySet: watchAttempts(client), destroy: () => client.destroy() };
+}
+
+/** The template's tags, or a refusal of a list the service cannot take. */
+export function desiredServiceTags(
+  input: Pick<
+    ServiceTagsInput,
+    'logicalId' | 'physicalId' | 'resourceType' | 'noun' | 'desired' | 'previous' | 'context'
+  >
+): ReturnType<typeof refuseMalformedDesiredTags> {
+  const { logicalId, physicalId, resourceType } = input;
+  const tags = refuseMalformedDesiredTags(
+    input.desired['Tags'],
+    resourceType,
+    logicalId,
+    physicalId
+  );
+  if (new Set(tags.map((t) => t.Key)).size !== tags.length) {
+    throw new ProvisioningError(
+      `Duplicate ${input.noun} tag keys. Declare each Tags key only once.`,
+      resourceType,
+      logicalId,
+      physicalId
+    );
+  }
+  const recorded = readTagList(input.previous['Tags'], 'recorded');
+  const same = (Key: string, Value: string): boolean =>
+    recorded.kind === 'tags' && recorded.tags.some((t) => t.Key === Key && t.Value === Value);
+  const resent = input.context?.unsettledProperties?.has('Tags') === true;
+  if (
+    tags.some(
+      ({ Key, Value }) =>
+        (resent || !same(Key, Value)) &&
+        (mentionsMask(Value) || valueMentionsDynamicReference(Value))
+    )
+  ) {
+    throw new ProvisioningError(
+      `Refusing to tag the ${input.noun}: cdkd holds only a masked or unresolved value for one of its Tags, so nothing was changed. Deploy again with the real value in the template.`,
+      resourceType,
+      logicalId,
+      physicalId
+    );
+  }
+  return tags;
 }
 
 export async function applyServiceTags(input: ServiceTagsInput): Promise<ServiceTagsResult> {
   const { logicalId, physicalId, resourceType, noun, service } = input;
-  const { previous, desired, before, live, context } = input;
+  const { previous, before, live, context } = input;
   const fail = (message: string): never => {
     throw new ProvisioningError(message, resourceType, logicalId, physicalId);
   };
-  const tags = refuseMalformedDesiredTags(desired['Tags'], resourceType, logicalId, physicalId);
-  if (new Set(tags.map((t) => t.Key)).size !== tags.length) {
-    return fail(`Duplicate ${noun} tag keys. Declare each Tags key only once.`);
-  }
+  const tags = desiredServiceTags(input);
   // Never diff against all live tags: the resource can have other owners.
   const plan = planTagDiff(previous['Tags'], tags);
   if (context?.unsettledProperties?.has('Tags'))
@@ -168,5 +219,5 @@ export async function applyServiceTags(input: ServiceTagsInput): Promise<Service
     return fail(message);
   input.warn(message);
   input.unapplied.push(['Tags']);
-  return { model: after, sent: true, unsettled: true };
+  return { model: after, sent: true, unsettled: ['Tags'] };
 }

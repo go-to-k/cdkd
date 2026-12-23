@@ -846,6 +846,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-removal-cfn-completes",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-removal-lifted-refusals",
       "annotated": false,
       "scenarios": []
@@ -1471,6 +1476,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-nested-unset-members",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert",
       "annotated": true,
       "scenarios": [
@@ -1705,6 +1715,11 @@
     },
     {
       "name": "ec2-sg-ipv6-default-egress",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "ec2-sg-separate-egress",
       "annotated": false,
       "scenarios": []
     },
@@ -2404,6 +2419,11 @@
     {
       "name": "infra-security",
       "annotated": true,
+      "scenarios": []
+    },
+    {
+      "name": "inline-parent-move",
+      "annotated": false,
       "scenarios": []
     },
     {
@@ -5237,6 +5257,7 @@
     "cc-read-masked-members",
     "cc-read-only-block-removals",
     "cc-readback-omitted-removal",
+    "cc-removal-cfn-completes",
     "cc-removal-lifted-refusals",
     "cc-removal-read-back-groups",
     "cc-required-name-generation",
@@ -5316,6 +5337,7 @@
     "drift-ecs-capacity-association",
     "drift-firewall-rule-group",
     "drift-json-string-content",
+    "drift-nested-unset-members",
     "drift-revert-autoscaling",
     "drift-revert-batch-fargate",
     "drift-revert-cloudfront-dependents",
@@ -5353,6 +5375,7 @@
     "ec2-instance-volume-attachment-drift",
     "ec2-route-targets",
     "ec2-sg-ipv6-default-egress",
+    "ec2-sg-separate-egress",
     "ec2-sg-source-group-name",
     "ec2-subnet-dns64",
     "ec2-transit-gateway-metering-policy",
@@ -5429,6 +5452,7 @@
     "import-pending-change",
     "import-reimport-masked-attrs",
     "import-secret-observed",
+    "inline-parent-move",
     "inplace-attr-propagation",
     "iot-topic-rule-role",
     "kinesis-esm-filter",

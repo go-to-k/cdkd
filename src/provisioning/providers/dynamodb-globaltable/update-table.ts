@@ -13,6 +13,7 @@ import { derivePerCallProvisionedThroughput, autoScalingTargetKey } from './capa
 import { ON_DEMAND_LIMIT_RESET } from './throughput.js';
 import { toSdkGlobalSecondaryIndexes, retainUnsendableCapacityMembers } from './gsi.js';
 import { deepEqual, type RawCeiling } from './gsi-diff.js';
+import { applyRegionalTarget } from './scaling-leftovers.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
@@ -420,13 +421,12 @@ export async function updatePhaseTable(
     !keepLiveWriteScaling &&
     !deepEqual(writeAutoScalingOld, effectiveNewAutoScaling)
   ) {
-    const registered = await this.applyAutoScalingDiff(
+    const registered = await applyRegionalTarget(
+      this,
       physicalId,
-      'dynamodb:table:WriteCapacityUnits',
+      { region: currentRegion, dimension: 'dynamodb:table:WriteCapacityUnits' },
       writeAutoScalingOld,
       effectiveNewAutoScaling,
-      undefined,
-      undefined,
       undefined,
       maskSecrets
     );

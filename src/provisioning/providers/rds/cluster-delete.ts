@@ -24,6 +24,11 @@ import {
   recordedIdentityId,
   RecordedIdentityError,
 } from '../../recorded-identity.js';
+import {
+  confirmBeforeResend,
+  detachedBeforeRefusal,
+  type GlobalClusterDetachOptions,
+} from '../../recorded-identity-read.js';
 import { deniedIdentityReadRefusal } from '../../identity-read-denied.js';
 import {
   deleteWithProtectionCompensation,
@@ -127,13 +132,11 @@ export async function deleteDBClusterOnce(
   try {
     // Verify the recorded DBClusterResourceId before any write: the identifier may now belong to
     // another cluster.
-    const identityRead = await readRecordedClusterIdentity.call(
-      this,
-      logicalId,
-      physicalId,
-      resourceType,
-      context
-    );
+    const confirmIdentity = () =>
+      readRecordedClusterIdentity.call(this, logicalId, physicalId, resourceType, context);
+    const identityRead = await confirmIdentity();
+    // A wait before the delete leaves time for another resource to take the name.
+    let waited = false;
 
     if (context?.removeProtection === true) {
       try {
@@ -147,15 +150,17 @@ export async function deleteDBClusterOnce(
             (identityRead ?? (await this.describeDBCluster(physicalId)))?.DeletionProtection ===
             true,
           disable: async () => {
+            waited = true;
             await modifyDbInstanceWhenAvailable({
-              send: () =>
+              send: confirmBeforeResend(confirmIdentity, () =>
                 this.getClient().send(
                   new ModifyDBClusterCommand({
                     DBClusterIdentifier: physicalId,
                     DeletionProtection: false,
                     ApplyImmediately: true,
                   })
-                ),
+                )
+              ),
               readStatus: async () => (await this.describeDBCluster(physicalId))?.Status,
               sleep: (ms) => this.sleep(ms),
               logger: this.logger,
@@ -171,6 +176,7 @@ export async function deleteDBClusterOnce(
         });
         this.logger.debug(`Disabled DeletionProtection on DBCluster ${logicalId} before delete`);
       } catch (disableError) {
+        if (disableError instanceof RecordedIdentityError) throw disableError;
         if (!this.isNotFoundError(disableError, 'DBClusterNotFoundFault')) {
           this.logger.debug(
             maskerOrIdentity(context?.maskSecrets)(
@@ -184,6 +190,7 @@ export async function deleteDBClusterOnce(
     const acceptedDrops = recordedCreateOnlyDropsOf(context);
     const restored = isRestoredRecord(properties, acceptedDrops);
     const globalClusterId = recordedGlobalClusterIdentifier(properties);
+    if (globalClusterId !== undefined) waited = true;
     if (
       globalClusterId !== undefined &&
       !(await restoredOutsideGlobalCluster.call(
@@ -198,7 +205,11 @@ export async function deleteDBClusterOnce(
         logicalId,
         physicalId,
         globalClusterId,
-        { beforeDelete: true, removeProtection: context?.removeProtection === true },
+        {
+          beforeDelete: true,
+          removeProtection: context?.removeProtection === true,
+          confirm: confirmIdentity,
+        },
         progress,
         maskerOrIdentity(context?.maskSecrets)
       ))
@@ -214,11 +225,14 @@ export async function deleteDBClusterOnce(
       !acceptedDrops.has('WithExpressConfiguration') &&
       expressConfigurationFlag(properties?.['WithExpressConfiguration']) === true
     ) {
+      const current = waited ? await confirmIdentity() : identityRead;
+      throwIfDeadlineExpired();
+      waited = true;
       const writerDeleted = await deleteExpressWriter.call(
         this,
         logicalId,
         physicalId,
-        identityRead ?? (await this.describeDBCluster(physicalId)),
+        current ?? (await this.describeDBCluster(physicalId)),
         recordedWriterId,
         flip.flippedOffByThisRun,
         maskerOrIdentity(context?.maskSecrets)
@@ -229,8 +243,10 @@ export async function deleteDBClusterOnce(
     const finalSnapshotId = context?.finalSnapshotIdentifier;
     // A final snapshot needs `available`, which the protection flip briefly removes; never wait
     // once AWS accepted the delete.
-    const sendDelete = () =>
-      this.getClient().send(
+    const sendDelete = async () => {
+      if (flip.flippedOffByThisRun || waited) await confirmIdentity();
+      throwIfDeadlineExpired();
+      return this.getClient().send(
         new DeleteDBClusterCommand({
           DBClusterIdentifier: physicalId,
           ...(finalSnapshotId
@@ -239,6 +255,7 @@ export async function deleteDBClusterOnce(
           ...deleteAutomatedBackupsInput(properties),
         })
       );
+    };
     // Latch a joined delete as accepted only after its wait succeeds, so a wrong join still
     // restores protection.
     let joinedInFlight = false;
@@ -294,12 +311,14 @@ export async function deleteDBClusterOnce(
     flip.deleteAccepted = true;
   } catch (error) {
     if (error instanceof RecordedIdentityError) {
+      if (detachedFrom !== undefined)
+        this.logger.warn(detachedBeforeRefusal('RDS DB cluster', logicalId));
       // Do not re-enable protection here: it goes by name, and the cluster under that name is not
       // proven ours.
       if (flip.flippedOffByThisRun && !flip.deleteAccepted) {
         flip.flippedOffByThisRun = false;
         this.logger.warn(
-          safeMsg`RDS DB cluster ${logicalId}: an earlier attempt of this delete turned its deletion protection off, ` +
+          safeMsg`RDS DB cluster ${logicalId}: this delete turned its deletion protection off, ` +
             `and cdkd did not turn it back on because it cannot confirm the RDS DB cluster now under the ` +
             `name is the one it recorded; check the deletion protection of the one you keep.`
         );
@@ -400,7 +419,7 @@ export async function detachFromGlobalCluster(
   logicalId: string,
   physicalId: string,
   globalClusterId: string,
-  { beforeDelete, removeProtection }: { beforeDelete: boolean; removeProtection: boolean },
+  { beforeDelete, removeProtection, confirm }: GlobalClusterDetachOptions,
   progress: DeleteProgress,
   mask: (text: string) => string
 ): Promise<boolean> {
@@ -494,6 +513,8 @@ export async function detachFromGlobalCluster(
   }
 
   for (;;) {
+    // A detach cannot be undone, and the reads above took time.
+    await confirm?.();
     throwIfDeadlineExpired();
     try {
       await this.getClient().send(

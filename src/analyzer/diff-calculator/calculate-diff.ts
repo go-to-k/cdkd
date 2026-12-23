@@ -40,6 +40,7 @@ import { DiffCalculator } from '../diff-calculator.js';
 import { convertScalars, type DiffScalarConversion } from '../../deployment/scalar-coerce.js';
 import { markLegacyHandleHeals } from './legacy-handle-heal.js';
 import { markPrefixRenames } from './prefix-rename.js';
+import { markProvisionalSwitchOffs } from './provisional-switch-off.js';
 import { siblingMovedOwners } from './sibling-moved-attrs.js';
 import {
   holdsStaleNoEchoLeafAt,
@@ -258,6 +259,13 @@ export async function calculateDiff(
         currentCompared,
         desiredCompared,
         maskForLog
+      );
+      markProvisionalSwitchOffs(
+        desiredResource.Type,
+        propertyChanges,
+        rawDesiredProps,
+        desiredTemplate,
+        scalarConversion?.conditions
       );
       const reported = new Set(propertyChanges.map((pc) => pc.path));
       const rebaselined: Array<[string, string]> = [];

@@ -49,6 +49,7 @@ import {
 } from '../../../provisioning/cloud-control/read-masked-members.js';
 import type { RevertTally, RevertDriftedOutcomeArgs } from './revert.js';
 import { applyRevertUpdate } from './revert-apply.js';
+import { withoutReplacedDefaultEgress } from '../../../provisioning/sg-egress-holders.js';
 import { pairRewrittenKeys } from './revert-pair-baseline.js';
 import { buildReadCurrentStateContext } from './compare.js';
 import { notComparedManagedPolicyArns } from './not-compared-policies.js';
@@ -66,6 +67,7 @@ import {
 } from '../../../analyzer/drift-undeclared-grants.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
+import { type NestedUnsetRevert, withNestedUnsetCleared } from './revert-nested-unset.js';
 
 export interface ApplyRevertUpdateArgs {
   stackTypes?: ReadonlySet<string>;
@@ -86,6 +88,7 @@ export interface ApplyRevertUpdateArgs {
   newProperties: Record<string, unknown>;
   routedThroughCloudControl?: boolean;
   pairRewritten?: Record<string, unknown>;
+  nestedWithheld?: NestedUnsetRevert['withheld'];
   writeOnlyGaps?: {
     resolved: Record<string, unknown>;
     names: readonly string[];
@@ -177,6 +180,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   };
   let desiredProperties: Record<string, unknown>;
   let pairRewritten: Record<string, unknown> = {};
+  let replacedDefaultEgress: Record<string, unknown> = {};
   let resolvedDeclared: Record<string, unknown>;
   try {
     desiredProperties = await resolveStateSecretExpressions(
@@ -304,6 +308,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     );
   }
   let newProperties: Record<string, unknown>;
+  let nestedWithheld: NestedUnsetRevert['withheld'] = [];
   try {
     const siblingContext = buildReadCurrentStateContext(
       report.state,
@@ -341,6 +346,17 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       grantKeys
     );
     desiredProperties = noBoundary.desired;
+    const healed = withoutReplacedDefaultEgress(
+      outcome.resourceType,
+      stateResource.physicalId,
+      stateResource.observedProperties ?? {},
+      stateResource.properties,
+      siblingContext,
+      outcome.awsProperties
+    );
+    if (healed !== (stateResource.observedProperties ?? healed)) {
+      replacedDefaultEgress = { SecurityGroupEgress: healed['SecurityGroupEgress'] };
+    }
     desiredProperties = siblingOwnedRevertDesired(
       outcome.resourceType,
       stateResource.physicalId,
@@ -383,6 +399,20 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       for (const [key, value] of Object.entries(resetByValue)) {
         if (!Object.hasOwn(desiredProperties, key)) desiredProperties[key] = value;
       }
+    }
+    if (stateResource.observedProperties !== undefined) {
+      const nested = withNestedUnsetCleared(
+        provisionedBy === 'cc-api' ? 'cc-api' : 'sdk',
+        outcome.resourceType,
+        {
+          desired: desiredProperties,
+          live: outcome.awsProperties,
+          declared: stateResource.properties ?? {},
+        },
+        outcome.changes
+      );
+      desiredProperties = nested.desired;
+      nestedWithheld = nested.withheld;
     }
     // Strip only undeclared-only echoes here: the overlay can hold a restored member beside a live
     // one, which a pair rule would drop.
@@ -574,7 +604,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       revertBaseline,
       newProperties,
       routedThroughCloudControl: provisionedBy === 'cc-api',
-      pairRewritten,
+      pairRewritten: { ...replacedDefaultEgress, ...pairRewritten },
+      nestedWithheld,
       ...(provisionedBy !== 'cc-api' &&
         args.writeOnlyResend.length > 0 && {
           writeOnlyGaps: {

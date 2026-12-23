@@ -1,4 +1,5 @@
 import type { ReadCurrentStateContext } from '../types/resource.js';
+import { withAwsAddedIpv6Egress, withoutReplacedDefaultEgress } from './sg-egress-holders.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { injectiveKey } from '../state/record-keys.js';
 import {
@@ -21,12 +22,17 @@ import {
   type SiblingWrite,
 } from './sibling-owned-members/rows.js';
 
+import {
+  redactedSiblingRevertDesired,
+  stripRedactedSiblingMembers,
+} from './sibling-owned-members/redacted-siblings.js';
 import { withLiveHelperOwnedMembers } from './sibling-owned-members/helper-readd.js';
 import {
   scalingOwnedPaths,
   withLiveScalingOwnedValues,
 } from './sibling-owned-members/scaling-owned.js';
 
+export { redactedSiblingLimits } from './sibling-owned-members/redacted-siblings.js';
 export { SIBLING_OWNED_ROWS } from './sibling-owned-members/rows.js';
 export { SIBLING_WRITE_PAIRS, type SiblingWritePair } from './sibling-owned-members/pairs.js';
 export {
@@ -219,17 +225,44 @@ export function stripSiblingOwnedParentMembers(
   let out = stripSiblingOwnedSgRules(
     resourceType,
     physicalId,
-    members.baseline,
+    withoutReplacedDefaultEgress(
+      resourceType,
+      physicalId,
+      members.baseline,
+      properties,
+      context,
+      aws
+    ),
     members.aws,
     properties,
     context
   );
+  out = {
+    baseline: withAwsAddedIpv6Egress(
+      resourceType,
+      physicalId,
+      { recorded: baseline, baseline: out.baseline },
+      out.aws,
+      properties,
+      context
+    ),
+    aws: out.aws,
+  };
   for (const [row, owned] of ownedByRow(resourceType, physicalId, context)) {
     out = {
       baseline: withoutOwned(out.baseline, row, owned, properties, out.aws),
       aws: withoutOwned(out.aws, row, owned, properties),
     };
   }
+  const compared = stripRedactedSiblingMembers(
+    resourceType,
+    physicalId,
+    out.baseline,
+    out.aws,
+    properties,
+    context
+  );
+  out = { baseline: compared.baseline, aws: compared.aws };
   const scaled = scalingOwnedPaths(resourceType, physicalId, properties, context);
   if (scaled.length === 0) return out;
   return { baseline: withLiveScalingOwnedValues(out.baseline, out.aws, scaled), aws: out.aws };
@@ -297,8 +330,17 @@ export function siblingOwnedRevertDesired(
     properties,
     context
   ).baseline;
+  out = withoutReplacedDefaultEgress(resourceType, physicalId, out, properties, context, aws);
   out = stripSiblingOwnedSgRules(resourceType, physicalId, out, aws, properties, context).baseline;
   out = withLiveHelperOwnedMembers(resourceType, physicalId, out, aws, properties, context);
+  out = withAwsAddedIpv6Egress(
+    resourceType,
+    physicalId,
+    { recorded: desired, baseline: out },
+    aws,
+    properties,
+    context
+  );
   for (const [row, owned] of ownedByRow(resourceType, physicalId, context)) {
     const path = pathOf(row);
     const stripped = withoutOwned(out, row, owned, properties, aws);
@@ -346,6 +388,7 @@ export function siblingOwnedRevertDesired(
         ? stripped
         : setAt(stripped, path, result);
   }
+  out = redactedSiblingRevertDesired(resourceType, physicalId, out, aws, properties, context);
   const scaled = scalingOwnedPaths(resourceType, physicalId, properties, context);
   return scaled.length === 0 ? out : withLiveScalingOwnedValues(out, aws, scaled);
 }

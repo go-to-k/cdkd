@@ -10,8 +10,15 @@ import {
   ownRecord,
   protectionRemovalProven,
   withKeysFrom,
+  type OwnUnsettled,
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
+import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
+import { takePreWriteAttachments } from '../../provisioning/cloud-control/elb-classic-pre-write.js';
+import {
+  attachedOnlyPorts,
+  ownedForwardSide,
+} from '../../provisioning/cloud-control/elb-classic-ownership.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { noteRolledBackCreate, replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
@@ -63,14 +70,18 @@ import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay
 import { safeMsg } from '../../utils/display-safe.js';
 import { deleteLeftInPlace } from '../delete-outcome.js';
 import {
+  itemsNotReported,
+  owedMarks,
   unsettledContextOf,
   unsettledItemsOf,
+  forwardUnsettledValuesFor,
   recordedUnsettledValues,
   unsettledPropertiesOf,
   withUnsettledItems,
   withUnsettledProperties,
+  owedDeleteContext,
 } from '../../state/unsettled-properties.js';
-import { namesToConfirm, unmovedInReplay } from '../confirmed-lists.js';
+import { namesToConfirm } from '../confirmed-lists.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { withForwardRemovals } from './forward-removals.js';
 import { settleFailedOpRevertError } from './replay-deleted-outside.js';
@@ -407,6 +418,7 @@ export async function replayFailedOperationsUnbound(
                   ]),
                   recordedTypedPayloadLeaves: failedCreateRecord?.typedPayloadLeaves,
                   recordedCustomResourceStackId: failedCreateRecord?.customResourceStackId,
+                  ...owedDeleteContext(failedCreateRecord),
                   ...(op.physicalIdRecoveredFromError === true && {
                     failedCreateOrphan: true,
                     ...(op.resourceType === 'AWS::DynamoDB::Table' &&
@@ -508,6 +520,7 @@ export async function replayFailedOperationsUnbound(
               : {
                   unsettledProperties: own.names,
                   ...(own.items.size > 0 && { unsettledItems: own.items }),
+                  ...classicElbForwardValues(op, own, ctx.region),
                 }
             : unsettledContextOf(current, prev);
           logger.info(
@@ -616,6 +629,7 @@ export async function replayFailedOperationsUnbound(
             mask,
             false
           );
+          const owed = owedMarks();
           const revertFailedResult = await inOriginalPrefix(() =>
             updateWithRollbackRetry(
               provider,
@@ -630,13 +644,17 @@ export async function replayFailedOperationsUnbound(
                   maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
                   expectedRegion: ctx.region,
                   replayingState: true,
+                  markAttempted: owed.markAttempted,
                   recordedAttributes: current.attributes,
                   recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                   ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
                   ...converge,
-                  ...unmovedInReplay(converge.unsettledProperties, attemptedProps, desiredProps),
-                  unsettledRecordedValues: recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined), // prettier-ignore
-                  ...(fromRecord && { unsettledForwardValues: op.attemptedProperties }),
+                  unsettledRecordedValues: classicElbOwnedAttempt(op, prev, attemptedBag, recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined)), // prettier-ignore
+                  // A Classic ELB revert's forward values carry only what that update owned.
+                  ...(fromRecord &&
+                    op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE && {
+                      unsettledForwardValues: op.attemptedProperties,
+                    }),
                   typedPayloadLeaves: prev.typedPayloadLeaves,
                   recordedCustomResourceStackId: current.customResourceStackId,
                   restoredObservedProperties: prev.observedProperties,
@@ -651,7 +669,10 @@ export async function replayFailedOperationsUnbound(
               mask,
               ctx.logOnlyNeedlesFor?.(op.logicalId)
             )
-          );
+          ).catch((error: unknown) => {
+            stateResources[op.logicalId] = owed.keptOn(stateResources[op.logicalId]!);
+            throw error;
+          });
           // NoEcho needles from returned attributes must be recorded before the redaction below.
           if (revertFailedResult)
             recordNoEchoAttributeValues(revertFailedResult, secrets, desiredProps);
@@ -702,7 +723,7 @@ export async function replayFailedOperationsUnbound(
               names: namesToConfirm(converge.unsettledProperties, revertFailedResult),
               desired: desiredProps ?? {},
               ...(converge.unsettledItems !== undefined && {
-                attemptedItems: converge.unsettledItems,
+                attemptedItems: itemsNotReported(converge.unsettledItems, revertFailedResult),
               }),
               restoredObserved: prev.observedProperties,
               forwardProperties: attemptedBag ?? current.properties,
@@ -799,4 +820,48 @@ export async function replayFailedOperationsUnbound(
   result.remainingFailedOps = failedOps.filter((op) => pending.has(op));
   result.newCopyOf = (op) => newCopies.of(op);
   return result;
+}
+
+/** What a failed Classic ELB update sent, so the revert also deletes the policies it added. */
+function classicElbForwardValues(
+  op: FailedOperation,
+  own: OwnUnsettled,
+  region: string
+): {
+  unsettledForwardValues?: Record<string, unknown>;
+  classicElbAttachedPorts?: Map<string, Set<string>>;
+} {
+  if (op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return {};
+  // A key an earlier failed deploy left unsettled stays as AWS holds it.
+  const earlier = own.lateSuccess ? unsettledPropertiesOf(op.previousState) : new Set<string>();
+  const sent = forwardUnsettledValuesFor(
+    op.attemptedProperties,
+    [...own.names].filter((name) => !earlier.has(name))
+  ).unsettledForwardValues;
+  if (sent === undefined) return {};
+  const recorded = op.previousState?.properties ?? {};
+  // Ownership needs ELB's read just before the update wrote: a saved observation can be stale.
+  const preWrite =
+    op.physicalId === undefined ? undefined : takePreWriteAttachments(region, op.physicalId);
+  const ports = attachedOnlyPorts(sent, recorded, preWrite);
+  return {
+    unsettledForwardValues: ownedForwardSide(sent, recorded, preWrite),
+    ...(ports.size > 0 && { classicElbAttachedPorts: ports }),
+  };
+}
+
+/** `--revert-failed` sends the attempted bag as a recorded side: keep only what that update owned. */
+function classicElbOwnedAttempt<T extends Record<string, unknown> | undefined>(
+  op: FailedOperation,
+  previous: ResourceState,
+  attempted: Record<string, unknown> | undefined,
+  values: T
+): T {
+  if (
+    op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE ||
+    attempted === undefined ||
+    values === undefined
+  )
+    return values;
+  return ownedForwardSide(values, previous.properties ?? {}, undefined) as T;
 }
