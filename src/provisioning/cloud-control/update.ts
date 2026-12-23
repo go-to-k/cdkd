@@ -1,3 +1,4 @@
+import { CLASSIC_ELB_STICKINESS_SENT_PATH } from './elb-classic-held-before.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { UpdateResourceCommand } from '@aws-sdk/client-cloudcontrol';
 import { isDeepStrictEqual } from 'node:util';
@@ -672,6 +673,7 @@ export async function applyUpdateInIdLogScope(
         classicElbAttachedPorts: context?.classicElbAttachedPorts,
         replaying: context?.replayingState === true,
         markAttempted: context?.markAttempted,
+        stickinessSentBefore: context?.unsettledItems?.get(CLASSIC_ELB_STICKINESS_SENT_PATH),
         log: idLog,
         patch,
         live,

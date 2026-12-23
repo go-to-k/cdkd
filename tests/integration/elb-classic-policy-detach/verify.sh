@@ -259,6 +259,32 @@ expect_settled Lb "Phase 1d"
 aws elb delete-load-balancer-policy --region "${REGION}" --load-balancer-name "${LB}" --policy-name oobpp
 expect_attachments "pp|st|pp|st=60" "Phase 1d (oobpp removed by the fixture)"
 
+# Cloud Control reads a stickiness policy only under its own key, never under Policies; the
+# converging deploy must still remove the one the failed update created.
+echo "==> Phase 1e: a failed update's stickiness policy removed by the converging deploy (go-to-k/cdkd#8972)"
+BAD_LOG="$(mktemp)"
+if CDKD_TEST_PHASE=badadd node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes --no-rollback >"${BAD_LOG}" 2>&1; then
+  sed 's/^/    | /' "${BAD_LOG}"
+  echo "FAIL: Phase 1e: deploy of CDKD_TEST_PHASE=badadd succeeded; it must fail attaching nopolicy" >&2
+  exit 1
+fi
+sed 's/^/    | /' "${BAD_LOG}"
+rm -f "${BAD_LOG}"
+case "$(attachments)" in
+  *"|st9=120,st=60"|*"|st=60,st9=120") echo "    ok: Phase 1e: the failed update created st9" ;;
+  *) echo "FAIL: Phase 1e: premise: the failed update did not create st9 ($(attachments))" >&2; exit 1 ;;
+esac
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
+MARKS="$(jq -r '.resources.Lb.unsettledProperties // [] | join(",")' <<<"${STATE_JSON}")"
+case ",${MARKS}," in
+  *,Policies,*) echo "    ok: Phase 1e: the failed update left ${MARKS} unsettled" ;;
+  *) echo "FAIL: Phase 1e: state marks are '${MARKS}', want Policies unsettled" >&2; exit 1 ;;
+esac
+deploy_phase v1
+expect_attachments "pp|st|pp|st=60" "Phase 1e (after the converging deploy; st9 must be gone)"
+expect_settled Lb "Phase 1e"
+
 echo "==> Phase 2: an unattached policy added"
 deploy_phase add
 expect_attachments "pp|st|extra,pp|st=60" "Phase 2"

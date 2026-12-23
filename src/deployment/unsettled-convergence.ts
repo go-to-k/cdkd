@@ -19,7 +19,10 @@ import {
 } from '../state/unsettled-properties.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { withGuardReadRetry } from './guard-read-retry.js';
-import { withoutKeptHeldBefore } from '../provisioning/cloud-control/elb-classic-held-before.js';
+import {
+  withoutKeptHeldBefore,
+  withStickinessReadUnderPolicies,
+} from '../provisioning/cloud-control/elb-classic-held-before.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
 import { deadlineSleep } from './resource-deadline.js';
 
@@ -150,6 +153,14 @@ export async function settleUnsettledPrevious(
     out,
     args.attemptedItems,
     [previous, ...(args.desired !== undefined ? [args.desired] : [])],
+    substituted
+  );
+  out = withStickinessReadUnderPolicies(
+    args.resourceType,
+    out,
+    live,
+    args.attemptedItems,
+    args.desired,
     substituted
   );
   if (mergeNeedsLive) {

@@ -16,10 +16,9 @@ import {
 
 import {
   arrayOf,
-  CLASSIC_ELB_HELD_BEFORE_PATHS,
   CLASSIC_ELB_RESOURCE_TYPE,
-  heldBeforeNames,
   isObject,
+  markClassicElbEvidence,
   policyName,
 } from './elb-classic-held-before.js';
 
@@ -800,6 +799,7 @@ export interface ClassicElbDetachInput {
   /** A revert: it reads the forward update's pre-write attachments, never records its own. */
   replaying?: boolean | undefined;
   markAttempted?: ((path: string, items: readonly string[]) => void) | undefined;
+  stickinessSentBefore?: ReadonlySet<string> | undefined;
   log: IdLogSink;
   patch?: PatchOp[] | undefined;
   live?: UpdateLiveModel | undefined;
@@ -860,9 +860,7 @@ export async function prepareClassicElbUpdate(
   if (patch !== undefined && liveModel !== undefined && patch.length > 0) {
     const held = await liveModel.readRequired(purpose);
     const owners = [previousProperties, ...(input.previousPoliciesReadBack ?? []), properties];
-    if (input.replaying !== true)
-      for (const path of CLASSIC_ELB_HELD_BEFORE_PATHS)
-        input.markAttempted?.(path, heldBeforeNames(held, owners));
+    if (input.replaying !== true) markClassicElbEvidence(input, held, owners, properties);
   }
   const sides = (input.previousPoliciesReadBack ?? []).map((side) => ({
     ...previousProperties,
