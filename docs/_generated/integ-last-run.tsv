@@ -588,7 +588,7 @@ retain-orphan-redeploy	2026-12-15T08:36:31Z	PASS	323	verify.sh	rc ok, orph clean
 retain-orphan-secret	2026-12-15T08:36:31Z	PASS	88	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
 rollback-attribute-only-revert	2026-11-29T17:44:20Z	PASS	70	verify.sh	rc ok, orph clean (#7298)
-rollback-command	2026-12-23T07:24:14Z	PASS	856	verify.sh	#8986 868845584 us-east-1; rc ok, orph clean
+rollback-command	2026-12-23T12:34:20Z	PASS	910	verify.sh	#9001 c784864a7 us-east-1; rc ok, orph clean
 rollback-cross-region-secret	2026-11-30T18:48:08Z	PASS	290	verify.sh	rc ok, orph clean, own bucket (#7441)
 rollback-deferred-old-gone	2026-12-22T03:57:25Z	PASS	211	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-deletion-policy-snapshot	2026-11-29T12:44:39Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -599,7 +599,7 @@ rollback-invalid-refusal	2026-12-17T01:13:00Z	PASS	751	verify.sh	rc ok, orph cle
 rollback-lost-copy-settle	2026-12-22T03:59:51Z	PASS	166	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-minted-id-survivor	2026-12-22T03:57:35Z	PASS	63	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-nested-cross-region-secret	2026-11-29T14:44:54Z	PASS	469	verify.sh	rc ok, orph clean; #7208 full sweep
-rollback-observed-baseline-refresh	2026-12-23T07:24:14Z	PASS	355	verify.sh	#8986 fd5d16e12 us-east-1; rc ok, orph clean
+rollback-observed-baseline-refresh	2026-12-23T12:34:51Z	PASS	339	verify.sh	#9001 c784864a7 us-west-2; rc ok, orph clean
 rollback-orphan-reader-keep	2026-12-22T04:01:54Z	PASS	100	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-recreated-connection-readers	2026-12-22T04:00:14Z	PASS	159	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-regenerated-secret	2026-12-02T02:44:27Z	PASS	191	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
