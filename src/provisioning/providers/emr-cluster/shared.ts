@@ -65,7 +65,10 @@ export const keptVisibleToAllUsersWarning = (
     : safeMsg`${logicalId} (AWS::EMR::Cluster): property VisibleToAllUsers was removed from the template and keeps its current AWS value, as CloudFormation leaves it; cdkd sends no SetVisibleToAllUsers. Declare the intended value explicitly to change it.`;
 
 export const autoTerminateNotRestoredWarning = (logicalId: string): string =>
-  safeMsg`${logicalId} (AWS::EMR::Cluster): cdkd's record says this cluster was set to end after its last step before the failed deploy. The rollback does not turn that back on, because it would end an idle cluster at once, so the cluster may stay up and be billed until you terminate it. To turn it back on, run aws emr modify-cluster-attributes with --auto-terminate.`;
+  safeMsg`${logicalId} (AWS::EMR::Cluster): cdkd's record says this cluster was set to end after its last step before the failed deploy. The rollback does not turn that back on, because it would end an idle cluster at once. If the cluster is still running, it stays up and is billed until you terminate it; to turn auto-termination back on, run aws emr modify-cluster-attributes with --cluster-id and --auto-terminate.`;
+
+export const keepAliveUnconfirmedWarning = (logicalId: string): string =>
+  safeMsg`${logicalId} (AWS::EMR::Cluster): Instances.KeepJobFlowAliveWhenNoSteps: true was sent, but the cluster could not be read afterwards. EMR accepts that call on an ended cluster without an error, so check that the cluster is still running.`;
 
 export const toNumber = (v: unknown): number | undefined => {
   if (v === undefined) return undefined;

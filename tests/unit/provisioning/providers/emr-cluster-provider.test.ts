@@ -716,6 +716,21 @@ describe('EMRClusterProvider update', () => {
       expect(callsOf(SetKeepJobFlowAliveWhenNoStepsCommand)).toHaveLength(1);
     });
 
+    it.each([
+      ['fails', new Error('Throttled')],
+      ['is empty', {}],
+    ])('warns when the read after the setter %s', async (_label, read) => {
+      const unconfirmed = () =>
+        providerWarn().filter((line) => line.includes('could not be read afterwards')).length;
+      const before = unconfirmed();
+      routeSend({
+        SetKeepJobFlowAliveWhenNoStepsCommand: {},
+        DescribeClusterCommand: [clusterOf('RUNNING'), read],
+      });
+      await run(true, undefined);
+      expect(unconfirmed() - before).toBe(1);
+    });
+
     it('a cluster the describe cannot find is not called ended', async () => {
       routeSend({
         SetKeepJobFlowAliveWhenNoStepsCommand: new Error('Cluster id is not valid.'),

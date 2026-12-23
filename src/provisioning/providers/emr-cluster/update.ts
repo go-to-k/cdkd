@@ -40,6 +40,7 @@ import {
   leftInPlaceWarning,
   observedKeepAlive,
   autoTerminateNotRestoredWarning,
+  keepAliveUnconfirmedWarning,
   keptVisibleToAllUsersWarning,
   toNumber,
   toBoolean,
@@ -686,21 +687,20 @@ export async function update(
       );
     }
 
-    // The last step can finish between the check above and the setter.
-    const endedMeanwhile = cluster?.Status?.State;
-    if (
-      instancesPlan.keepAliveDeclared &&
-      !context?.replayingState &&
-      endedMeanwhile !== undefined &&
-      ENDING_STATES.has(endedMeanwhile)
-    ) {
-      throw new ProvisioningError(
-        safeMsg`EMR cluster ${physicalId} ended during this update, before Instances.KeepJobFlowAliveWhenNoSteps: true took effect. ` +
-          `Re-deploy with ${deployReplaceCommand(true)}, or destroy + redeploy the stack.`,
-        resourceType,
-        logicalId,
-        physicalId
-      );
+    if (instancesPlan.keepAliveDeclared && !context?.replayingState) {
+      // The last step can finish between the check above and the setter.
+      const state = cluster?.Status?.State;
+      if (state === undefined) {
+        this.logger.warn(keepAliveUnconfirmedWarning(logicalId));
+      } else if (ENDING_STATES.has(state)) {
+        throw new ProvisioningError(
+          safeMsg`EMR cluster ${physicalId} ended during this update, before Instances.KeepJobFlowAliveWhenNoSteps: true took effect. ` +
+            `Re-deploy with ${deployReplaceCommand(true)}, or destroy + redeploy the stack.`,
+          resourceType,
+          logicalId,
+          physicalId
+        );
+      }
     }
 
     this.logger.debug(`Successfully updated EMR Cluster ${logicalId}`);
