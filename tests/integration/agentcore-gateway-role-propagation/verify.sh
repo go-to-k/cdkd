@@ -39,9 +39,9 @@ cleanup() {
   set +eu
   rm -f "${DEPLOY_LOG}"
   if [ "${DEPLOY_STARTED}" = "1" ] && [ -n "${STATE_BUCKET:-}" ]; then
-    if node "${LOCAL_DIST}" state destroy "${STACK}" --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
-      aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
-      aws s3 rm "s3://${STATE_BUCKET}/${LOCK_KEY}" >/dev/null 2>&1 || true
+    if node "${LOCAL_DIST}" state destroy "${STACK}" --yes --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"; then
+      aws s3 rm "s3://${STATE_BUCKET:-}/${STATE_KEY}" >/dev/null 2>&1 || true
+      aws s3 rm "s3://${STATE_BUCKET:-}/${LOCK_KEY}" >/dev/null 2>&1 || true
     fi
   fi
   set -eu
@@ -63,7 +63,7 @@ if [ ! -d node_modules ]; then
   echo "==> Installing fixture deps"
   npm install
 fi
-if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"; then
+if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}"; then
   echo "FAIL: pre-flight: state ${STATE_KEY} already exists (another run, or a leftover); destroy it before running this fixture" >&2
   exit 1
 fi
@@ -80,7 +80,7 @@ report_retries() { # $1 = logical id prefix of the target
 }
 
 read_state() { # $1 = python expression over `s`
-  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+  aws s3 cp "s3://${STATE_BUCKET:-}/${STATE_KEY}" - --region "${REGION}" |
     python3 -c "import json, sys; s = json.load(sys.stdin); print($1)"
 }
 # One target per name proves no replay left a second, untracked one.
@@ -97,7 +97,7 @@ assert_targets() { # $1 = expected sorted comma-separated names
 
 echo "==> Phase 1: deploy the gateway, its role and a target together"
 DEPLOY_STARTED=1
-if ! env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose 2>&1 | tee "${DEPLOY_LOG}"; then
+if ! env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes --verbose 2>&1 | tee "${DEPLOY_LOG}"; then
   echo "FAIL: phase 1: the deploy failed; a target refused with 'Resource Handler Internal Failure' means the retry for go-to-k/cdkd#9025 did not cover it" >&2
   exit 1
 fi
@@ -108,7 +108,7 @@ ROLE_NAME="$(read_state "s['resources']['GatewayServiceRole162DEA77']['physicalI
 assert_targets "orders"
 
 echo "==> Phase 2: add a target whose grant goes into the existing role's policy"
-if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose 2>&1 | tee "${DEPLOY_LOG}"; then
+if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes --verbose 2>&1 | tee "${DEPLOY_LOG}"; then
   echo "FAIL: phase 2: the deploy failed; a target refused with 'Resource Handler Internal Failure' means the retry for go-to-k/cdkd#9025 did not cover it" >&2
   exit 1
 fi
@@ -121,10 +121,10 @@ if [ "${RECORDED}" != "2" ]; then
 fi
 
 echo "==> Phase 3: destroy"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force
 assert_gone "gateway ${GATEWAY_ID} still exists after destroy" aws bedrock-agentcore-control get-gateway --gateway-identifier "${GATEWAY_ID}" --region "${REGION}"
 assert_gone "gateway role ${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}"
-assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}"
 
 trap - EXIT INT TERM
 rm -f "${DEPLOY_LOG}"

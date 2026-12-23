@@ -31,7 +31,7 @@ const NOW = 10_000_000;
 const parser = new TemplateParser();
 const refs = (value: unknown): ReadonlySet<string> => parser.extractReferences(value);
 
-const ccFailure = (text: string, code: string, physicalId?: string): Error =>
+const ccFailure = (text: string, code: string | undefined, physicalId?: string): Error =>
   Object.assign(new Error(`CREATE failed for G: ${text}`), {
     name: 'CloudControlOperationFailedError',
     ccOperation: 'CREATE',
@@ -155,9 +155,13 @@ describe('a CREATE failure that names no remnant (#9025)', () => {
 
   it('3: an "already exists" after the replay never licenses a delete; one with no replay still does', async () => {
     const taken = (): Error => ccFailure("A target with name 't' already exists in this gateway", 'AlreadyExists');
-    const replayed = await run([() => markUnnamedReplayCollides(hidden()), taken], fresh);
-    expect(replayed.calls).toBe(2);
-    expect(isNameCollisionErrorFrom(replayed.error, 'G')).toBe(false);
+    // With no code the failure is not ambiguous by itself: only the replay makes the refusal so.
+    for (const code of ['InternalFailure', undefined]) {
+      const unnamed = (): Error => markUnnamedReplayCollides(ccFailure('Resource Handler Internal Failure', code));
+      const replayed = await run([unnamed, taken], fresh);
+      expect(replayed.calls).toBe(2);
+      expect(isNameCollisionErrorFrom(replayed.error, 'G'), String(code)).toBe(false);
+    }
     const first = await run([taken], fresh);
     expect(isNameCollisionErrorFrom(first.error, 'G')).toBe(true);
   });

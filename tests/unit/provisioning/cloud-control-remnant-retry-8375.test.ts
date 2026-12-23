@@ -345,3 +345,30 @@ describe('failed Cloud Control CREATE and unconfirmed cleanup (#8375)', () => {
     expect(creates()).toBe(2);
   });
 });
+
+describe('a failed CREATE that names no remnant (#9025)', () => {
+  const TARGET = 'AWS::BedrockAgentCore::GatewayTarget';
+  const HIDDEN = 'Resource Handler Internal Failure';
+
+  async function creates(type: string, props: Record<string, unknown>, identifier?: string) {
+    const provider = new CloudControlProvider();
+    vi.spyOn(provider, 'sleep').mockResolvedValue();
+    vi.spyOn(provider, 'delete').mockResolvedValue(undefined);
+    const count = script(identifier, 'InternalFailure', 'FAILED', type, HIDDEN);
+    const error = await withRetry(() => provider.create('Target', type, props), 'Target', {
+      freshPrincipal: () => ({ writtenAtMs: Date.now() }),
+      sleep: async () => {},
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    return count();
+  }
+
+  it('is replayed against a fresh role only when a replay cannot make a second resource', async () => {
+    expect(await creates(TARGET, { GatewayIdentifier: 'g', Name: 't' })).toBe(2);
+    expect(await creates(TARGET, { GatewayIdentifier: 'g' })).toBe(1);
+    // Its whole identifier is declared.
+    expect(await creates('AWS::MediaPackage::PackagingGroup', { Id: 'g' })).toBe(2);
+    expect(await creates('AWS::MediaPackage::PackagingGroup', {})).toBe(1);
+    expect(await creates('AWS::EC2::VPC', { CidrBlock: '10.0.0.0/16' })).toBe(1);
+  });
+});
