@@ -13,11 +13,7 @@ import { recordNamesAnother } from '../../state-orphan-remedy.js';
 import { markNotGone } from '../../not-gone.js';
 import type { IndeterminateGuard, ResourceDeleteResult } from '../../../types/resource.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
-import {
-  isAmbiguousOutcomeError,
-  isThrottlingError,
-  markNonRetryable,
-} from '../../../deployment/retryable-errors.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { withIndeterminateGuard } from '../../../deployment/delete-outcome.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
@@ -116,9 +112,8 @@ export async function deleteImpl(
 }
 
 /**
- * A denied read refuses: without it cdkd cannot tell whose repository holds the name. Throttle, 5xx
- * or ambiguous socket errors rethrow. Credential and KMS key failures proceed, as the delete meets
- * them too.
+ * A failed read stops the delete: the name may be held by another repository. Only a KMS key
+ * failure proceeds, since a broken key would keep the repository undeletable for good.
  */
 export async function confirmDeleteTarget(
   this: CodeCommitRepositoryProvider,
@@ -133,22 +128,18 @@ export async function confirmDeleteTarget(
   try {
     holder = await this.getRepositoryMetadata(physicalId);
   } catch (error) {
-    if (
-      error instanceof RepositoryDoesNotExistException ||
-      isThrottlingError(error) ||
-      isAmbiguousOutcomeError(error)
-    ) {
-      throw error;
+    if (!isEncryptionKeyFailure(error)) {
+      throw (
+        deniedIdentityReadRefusal(error, {
+          label: 'CodeCommit Repository',
+          permission: 'codecommit:GetRepository',
+          resourceType,
+          logicalId,
+          physicalId,
+          context,
+        }) ?? error
+      );
     }
-    const denied = deniedIdentityReadRefusal(error, {
-      label: 'CodeCommit Repository',
-      permission: 'codecommit:GetRepository',
-      resourceType,
-      logicalId,
-      physicalId,
-      context,
-    });
-    if (denied !== undefined) throw denied;
     const failure = describeAwsFailure(error);
     this.logger.debug(
       safeMsg`GetRepository failed while confirming CodeCommit Repository ${logicalId}: ${mask(failure.detail)}`
@@ -183,6 +174,11 @@ export async function confirmDeleteTarget(
       )
     )
   );
+}
+
+/** GetRepository declares one `EncryptionKey...Exception` per way the repository's key can fail. */
+function isEncryptionKeyFailure(error: unknown): boolean {
+  return error instanceof Error && /^EncryptionKey\w+Exception$/.test(error.name);
 }
 
 export function proceedUnconfirmed(

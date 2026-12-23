@@ -408,7 +408,8 @@ describe('CodeCommitRepositoryProvider — recorded RepositoryId before DeleteRe
       expect(sentNames()).toEqual(['GetRepositoryCommand']);
       expect(isMarkedNonRetryable(error)).toBe(true);
       expect(error.message).toContain('Allow codecommit:GetRepository');
-      expect(error.message).toContain('sent no delete and kept the record');
+      expect(error.message).toContain('sent no delete');
+      expect(error.message.includes('kept the record')).toBe(!supersededCopy);
       expect(error.message).not.toContain('assumed-role');
       // For an old copy the logical id names the live resource, so its record must stay.
       expect(error.message.includes('--resource Repo')).toBe(!supersededCopy);
@@ -454,6 +455,10 @@ describe('CodeCommitRepositoryProvider — delete: region, transient reads, guar
         }),
     ],
     ['a lost connection', () => Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })],
+    ['a failed name lookup', () => Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' })],
+    ['a refused connection', () => Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })],
+    ['an expired token', () => awsSdkError('expired', 'ExpiredTokenException')],
+    ['an unexpected error', () => new Error('something unexpected')],
     ['a client timeout', () => Object.assign(new Error('timed out'), { name: 'TimeoutError' })],
   ];
   for (const [label, make] of transient) {
@@ -483,8 +488,7 @@ describe('CodeCommitRepositoryProvider — delete: region, transient reads, guar
       'an unavailable KMS key',
       () => awsSdkError('The encryption key is not available', 'EncryptionKeyUnavailableException'),
     ],
-    ['an expired token', () => awsSdkError('expired', 'ExpiredTokenException')],
-    ['an unexpected error', () => new Error('something unexpected')],
+    ['a disabled KMS key', () => awsSdkError('disabled', 'EncryptionKeyDisabledException')],
   ];
   for (const [label, make] of nonTransient) {
     it(`${label} on the identity read proceeds with the guard and one DeleteRepository`, async () => {

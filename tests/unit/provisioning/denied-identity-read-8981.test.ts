@@ -18,6 +18,7 @@ import {
   CC_DELETE_IDENTITY_CHECKED_TYPES,
   CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES,
 } from '../../../src/provisioning/cloud-control/delete-guards.js';
+import type { DeleteContext } from '../../../src/provisioning/region-check.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
 
@@ -36,19 +37,32 @@ const OWN_COMPARES: Record<string, string> = {
  */
 const GOES_ON = ['AWS::S3::Bucket'];
 
-/** Every file that reads a recorded attribute by itself, and what the delete does with it. */
+/** Every file that touches the recorded attributes, and what a delete does with them. */
 const READERS: Record<string, string> = {
   'recorded-identity.ts': 'the shared compare over DELETE_IDENTITY_ATTRIBUTES',
+  'region-check.ts': 'declares the field',
   'providers/codecommit-repository/delete.ts': 'OWN_COMPARES',
   'providers/asg/delete.ts': 'OWN_COMPARES',
+  'providers/iam-policy/principal-identity.ts': 'feeds the shared compare; a denied read throws',
   'providers/scheduler-schedule/delete.ts': 'a masked group: finds the schedule by a list, and a denied list stops it',
   'providers/rds/cluster-delete.ts': 'the express writer: a denied read stops the delete before the writer',
   'providers/gamelift-game-server-group-provider.ts': 'reuses the recorded value for a group already deleting; the read has answered',
   'providers/ec2/sg-ingress-update.ts': 'revokes by the id AWS assigned; there is nothing to read first',
+  'providers/ec2/dispatch.ts': 'passes them on',
+  'providers/sqs-queue-policy-provider.ts': 'names the queues the policy was written to; compares no identity',
+  'providers/sns-topic-policy-provider.ts': 'update only',
   'providers/agentcore-evaluator-provider.ts': 'update only',
   'providers/codecommit-repository/update.ts': 'update only',
+  'providers/iam-instance-profile-provider.ts': 'update only',
   'providers/iam-managed-policy/update.ts': 'update only',
+  'providers/iam-role/update.ts': 'update only',
+  'providers/iam-user-group-provider.ts': 'update only',
+  'providers/iam-user-group/core.ts': 'update only',
+  'providers/iam-user-group/group.ts': 'update only',
+  'providers/iam-user-group/user-update.ts': 'update only',
   'providers/rds/cluster-update.ts': 'update only',
+  'providers/s3-tables-provider.ts': 'update only',
+  'providers/s3-tables/core.ts': 'update only',
   'providers/s3-tables/table.ts': 'update only',
   'providers/scheduler-schedule/update.ts': 'update only',
 };
@@ -64,19 +78,47 @@ const IDS: Record<string, string> = {
 };
 
 const TYPES = { ...DELETE_IDENTITY_ATTRIBUTES, ...OWN_COMPARES };
-const CASES: Array<[type: string, route: string, provider: () => ResourceProvider]> = Object.keys(
-  TYPES
-).flatMap((type) => {
-  const rows: Array<[string, string, () => ResourceProvider]> = [];
-  const own = realAws.getProvider(type) as ResourceProvider;
-  if (!(own instanceof CloudControlProvider)) rows.push([type, 'its SDK provider', () => own]);
-  if (CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES.has(type)) {
-    rows.push([type, 'Cloud Control', () => new CloudControlProvider() as ResourceProvider]);
-  }
-  return rows;
-});
 
-const READ = /^(Get|Describe|List|BatchGet|Head)/;
+interface Case {
+  type: string;
+  route: string;
+  provider: () => ResourceProvider;
+  properties?: Record<string, unknown>;
+  context?: Partial<DeleteContext>;
+}
+const cloudControl = (): ResourceProvider => new CloudControlProvider() as ResourceProvider;
+
+const CASES: Case[] = [
+  ...Object.keys(TYPES).flatMap((type) => {
+    const rows: Case[] = [];
+    const own = realAws.getProvider(type) as ResourceProvider;
+    if (!(own instanceof CloudControlProvider)) rows.push({ type, route: 'its SDK provider', provider: () => own });
+    if (CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES.has(type)) rows.push({ type, route: 'Cloud Control', provider: cloudControl });
+    return rows;
+  }),
+  // Its Cloud Control model omits the identity, and these deletes compare it another way.
+  {
+    type: 'AWS::ECR::Repository',
+    route: 'Cloud Control, emptied',
+    provider: cloudControl,
+    properties: { EmptyOnDelete: true },
+  },
+  {
+    type: 'AWS::IAM::Group',
+    route: 'Cloud Control, holders attached',
+    provider: cloudControl,
+    context: { stackHoldersStillAttached: true },
+  },
+  ...['AWS::AutoScaling::AutoScalingGroup', 'AWS::DynamoDB::Table', 'AWS::Logs::LogGroup'].map(
+    (type): Case => ({
+      type,
+      route: 'Cloud Control, protection removed',
+      provider: cloudControl,
+      context: { removeProtection: true },
+    })
+  ),
+];
+
 const sent: string[] = [];
 
 beforeEach(() => {
@@ -87,7 +129,10 @@ beforeEach(() => {
     send: (command: object) => Promise<unknown>;
   };
   vi.spyOn(shared, 'send').mockImplementation(async (command: object) => {
-    sent.push(command.constructor.name);
+    const name = command.constructor.name;
+    sent.push(name);
+    // Only the first read is denied: a delete that went on past it would show here.
+    if (name !== sent[0]) return {};
     throw Object.assign(new Error('User is not authorized to perform this'), {
       name: 'AccessDeniedException',
       $metadata: { httpStatusCode: 400 },
@@ -100,13 +145,15 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function destroy(type: string, provider: ResourceProvider, removeProtection: boolean): Promise<unknown> {
+async function destroy(c: Case, removeProtection: boolean): Promise<unknown> {
   let done = false;
-  const result = provider
-    .delete('Res', IDS[type] ?? 'name', type, {}, {
+  const result = c
+    .provider()
+    .delete('Res', IDS[c.type] ?? 'name', c.type, c.properties ?? {}, {
       expectedRegion: 'us-east-1',
-      removeProtection,
-      recordedAttributes: { [TYPES[type]!]: '2026-12-22T18:15:15Z' },
+      ...(removeProtection && { removeProtection }),
+      ...c.context,
+      recordedAttributes: { [TYPES[c.type]!]: '2026-12-22T18:15:15Z' },
     })
     .then(
       () => 'deleted',
@@ -119,29 +166,28 @@ async function destroy(type: string, provider: ResourceProvider, removeProtectio
   return result;
 }
 
-describe.each(CASES)('%s through %s', (type, _route, provider) => {
-  it.each([false, true])('sends no write when the read is denied (--remove-protection: %s)', async (removeProtection) => {
-    const outcome = await destroy(type, provider(), removeProtection);
+describe.each(CASES)('$type through $route', (c) => {
+  it.each([false, true])('sends nothing after a denied read (--remove-protection: %s)', async (removeProtection) => {
+    const outcome = await destroy(c, removeProtection);
     expect(outcome).toBeInstanceOf(Error);
-    expect(sent.length).toBeGreaterThan(0);
-    expect(sent.filter((name) => !READ.test(name))).toEqual([]);
+    expect((outcome as Error).message).toMatch(/Allow [a-z0-9-]+:[A-Z]\w+|AccessDeniedException/);
+    expect(sent[0]).toMatch(/^(Get|Describe)/);
+    expect([...new Set(sent)]).toEqual([sent[0]]);
   });
 });
 
 it('every type compared has a case', () => {
-  expect(Object.keys(TYPES).filter((type) => !CASES.some(([t]) => t === type))).toEqual([]);
+  expect(Object.keys(TYPES).filter((type) => !CASES.some((c) => c.type === type))).toEqual([]);
 });
 
 it('the checks that go on with the delete are the listed ones', () => {
   expect([...CC_DELETE_IDENTITY_CHECKED_TYPES]).toEqual(GOES_ON);
 });
 
-it('every file that reads a recorded attribute by itself has a decision', () => {
+it('every provisioning file that touches the recorded attributes has a decision', () => {
   const root = join(__dirname, '../../../src/provisioning');
-  const reads =
-    /recordedAttributes(\?\.)?\[|\w\(\s*context\??\.recordedAttributes|=\s*context\??\.recordedAttributes/;
   const files = readdirSync(root, { recursive: true, encoding: 'utf8' })
-    .filter((file) => file.endsWith('.ts') && reads.test(readFileSync(join(root, file), 'utf8')))
+    .filter((file) => file.endsWith('.ts') && readFileSync(join(root, file), 'utf8').includes('recordedAttributes'))
     .map((file) => relative(root, join(root, file)).replaceAll('\\', '/'));
   expect(files.sort()).toEqual(Object.keys(READERS).sort());
 });

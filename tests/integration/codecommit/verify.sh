@@ -35,6 +35,7 @@ CLONE_URL_PARAM="/cdkdcodecommitexample/clone-url-http"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DENY_ROLE="${STACK}-no-get"
 DENY_POLICY_NAME="delete-without-get-repository"
+DENY_ROLE_CREATED=""
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -45,8 +46,10 @@ cleanup() {
   aws codecommit delete-repository --repository-name "${REPO}" --region "${REGION}" >/dev/null 2>&1 || true
   aws codecommit delete-repository --repository-name "${REPO_RENAMED}" --region "${REGION}" >/dev/null 2>&1 || true
   aws codecommit delete-repository --repository-name "${REPO_FRESH}" --region "${REGION}" >/dev/null 2>&1 || true
-  aws iam delete-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" >/dev/null 2>&1 || true
-  aws iam delete-role --role-name "${DENY_ROLE}" >/dev/null 2>&1 || true
+  if [ -n "${DENY_ROLE_CREATED}" ]; then
+    aws iam delete-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" >/dev/null 2>&1 || true
+    aws iam delete-role --role-name "${DENY_ROLE}" >/dev/null 2>&1 || true
+  fi
   aws ssm delete-parameter --name "${CLONE_URL_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
   local acct
   acct="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"
@@ -240,12 +243,15 @@ aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null
 echo "    destroy refused; the foreign repository survived and the record was kept"
 
 echo "==> Phase 2b: destroy by a role that may delete the repository but not read it must refuse too (#8981)"
+assert_gone "precondition: role ${DENY_ROLE} already exists (left by an earlier run); delete it first" \
+  aws iam get-role --role-name "${DENY_ROLE}"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 CALLER_USERID="$(aws sts get-caller-identity --query UserId --output text)"
 TRUST="$(node -e 'process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Principal:{AWS:`arn:aws:iam::${process.argv[1]}:root`},Action:"sts:AssumeRole",Condition:{StringEquals:{"aws:userid":process.argv[2]}}}]}))' "${ACCOUNT_ID}" "${CALLER_USERID}")"
-DENY_POLICY="$(node -e 'const [bucket,repo,topic,acct]=process.argv.slice(1);const allow=(Action,Resource)=>({Effect:"Allow",Action,Resource});process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[allow(["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],`arn:aws:s3:::${bucket}`),allow(["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],`arn:aws:s3:::${bucket}/*`),{...allow(["kms:Decrypt","kms:GenerateDataKey"],`arn:aws:kms:*:${acct}:key/*`),Condition:{StringLike:{"kms:ViaService":"s3.*.amazonaws.com"}}},allow(["ssm:GetParameter","ssm:GetParameters"],`arn:aws:ssm:*:${acct}:parameter/cdk-bootstrap/*`),allow(["cloudformation:Describe*","cloudformation:List*","sts:GetCallerIdentity"],"*"),allow(["codecommit:DeleteRepository"],`arn:aws:codecommit:*:${acct}:${repo}`),allow(["sns:GetTopicAttributes","sns:SetTopicAttributes","sns:ListSubscriptionsByTopic","sns:DeleteTopic"],`arn:aws:sns:*:${acct}:${topic}`),{Effect:"Deny",Action:"codecommit:GetRepository",Resource:"*"}]}))' "${STATE_BUCKET}" "${REPO_RENAMED}" "${TOPIC}" "${ACCOUNT_ID}")"
+DENY_POLICY="$(node -e 'const [bucket,stack,repo,topic,acct]=process.argv.slice(1);const allow=(Action,Resource)=>({Effect:"Allow",Action,Resource});process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[allow(["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],`arn:aws:s3:::${bucket}`),allow(["s3:GetObject"],`arn:aws:s3:::${bucket}/*`),allow(["s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],`arn:aws:s3:::${bucket}/cdkd/${stack}/*`),{...allow(["kms:Decrypt","kms:GenerateDataKey"],`arn:aws:kms:*:${acct}:key/*`),Condition:{StringLike:{"kms:ViaService":"s3.*.amazonaws.com"}}},allow(["ssm:GetParameter","ssm:GetParameters"],`arn:aws:ssm:*:${acct}:parameter/cdk-bootstrap/*`),allow(["cloudformation:Describe*","cloudformation:List*","sts:GetCallerIdentity"],"*"),allow(["codecommit:DeleteRepository"],`arn:aws:codecommit:*:${acct}:${repo}`),allow(["sns:GetTopicAttributes","sns:SetTopicAttributes","sns:ListSubscriptionsByTopic","sns:DeleteTopic"],`arn:aws:sns:*:${acct}:${topic}`),{Effect:"Deny",Action:"codecommit:GetRepository",Resource:"*"}]}))' "${STATE_BUCKET}" "${STACK}" "${REPO_RENAMED}" "${TOPIC}" "${ACCOUNT_ID}")"
 aws iam create-role --role-name "${DENY_ROLE}" --assume-role-policy-document "${TRUST}" \
   --tags Key=cdkd-integ,Value=codecommit >/dev/null
+DENY_ROLE_CREATED=1
 aws iam put-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" --policy-document "${DENY_POLICY}"
 DENY_CREDS=""
 for _ in $(seq 1 24); do
@@ -262,10 +268,11 @@ done
 # these are live credentials.
 read -r DENY_AK DENY_SK DENY_ST < <(printf '%s\n' "${DENY_CREDS}")
 unset DENY_CREDS
-# Drop the profile, which would win over the key variables.
+# Drop the profile, which would win over the key variables, and CDKD_ROLE_ARN, which this role
+# cannot assume.
 as_deny_role() {
   (
-    unset AWS_PROFILE AWS_DEFAULT_PROFILE
+    unset AWS_PROFILE AWS_DEFAULT_PROFILE CDKD_ROLE_ARN
     export AWS_ACCESS_KEY_ID="${DENY_AK}" AWS_SECRET_ACCESS_KEY="${DENY_SK}" AWS_SESSION_TOKEN="${DENY_ST}"
     exec "$@"
   )
@@ -276,7 +283,10 @@ for _ in $(seq 1 24); do
   if DENY_PROBE="$(as_deny_role aws codecommit get-repository --repository-name "${REPO_RENAMED}" --region "${REGION}" 2>&1)"; then
     echo "FAIL: precondition: ${DENY_ROLE} read the repository" >&2; exit 1
   fi
-  if grep -qi 'explicit deny' <<<"${DENY_PROBE}"; then break; fi
+  if grep -qi 'explicit deny' <<<"${DENY_PROBE}" \
+    && as_deny_role aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
+    break
+  fi
   sleep 5
 done
 grep -qi 'explicit deny' <<<"${DENY_PROBE}" || { echo "FAIL: precondition: the deny on GetRepository never took effect within 2 minutes" >&2; exit 1; }
@@ -287,10 +297,12 @@ echo "${DENIED_OUT//${ACCOUNT_ID}/<account>}" | tail -20
 [ "${denied_rc}" -ne 0 ] || { echo "FAIL: destroy without codecommit:GetRepository exited 0" >&2; exit 1; }
 grep -qF "Allow codecommit:GetRepository" <<<"${DENIED_OUT}" || { echo "FAIL: the refusal does not name codecommit:GetRepository" >&2; exit 1; }
 [ "$(repo_field "${REPO_RENAMED}" repositoryId)" = "${FOREIGN_ID}" ] || { echo "FAIL: destroy without codecommit:GetRepository deleted the foreign repository" >&2; exit 1; }
-aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null || { echo "FAIL: the denied destroy dropped the state holding the record" >&2; exit 1; }
+KEPT_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)" || { echo "FAIL: the denied destroy dropped the state holding the record" >&2; exit 1; }
+grep -qF "${REPO_ID2}" <<<"${KEPT_STATE}" || { echo "FAIL: the denied destroy dropped the repository's record" >&2; exit 1; }
 unset DENY_AK DENY_SK DENY_ST
 aws iam delete-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}"
 aws iam delete-role --role-name "${DENY_ROLE}"
+DENY_ROLE_CREATED=""
 echo "    destroy refused without the read; the foreign repository survived"
 
 echo "==> Phase 2b: the remedy — orphan the record, then deploy under a free name"
