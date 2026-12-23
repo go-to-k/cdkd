@@ -233,6 +233,7 @@ export function leftUnsettledItemsOf(
 
 /** A path naming what AWS held before the latest failed update that left its key unsettled. */
 export const HELD_BEFORE_SUFFIX = '.heldBefore';
+export const STICKINESS_SENT_PATH = 'Policies.stickinessSent';
 
 export function unsettledContextOf(...records: unknown[]): {
   unsettledProperties?: ReadonlySet<string>;
@@ -245,7 +246,8 @@ export function unsettledContextOf(...records: unknown[]): {
     for (const name of unsettledPropertiesOf(record)) names.add(name);
     for (const [path, set] of unsettledItemsOf(record)) {
       // A newer record whose key is still unsettled read again; its silence means none held.
-      if (path.endsWith(HELD_BEFORE_SUFFIX) && newer.has(unsettledItemsTopKey(path))) continue;
+      const replaced = path.endsWith(HELD_BEFORE_SUFFIX) || path === STICKINESS_SENT_PATH;
+      if (replaced && newer.has(unsettledItemsTopKey(path))) continue;
       const merged = items.get(path) ?? new Set<string>();
       for (const name of set) merged.add(name);
       items.set(path, merged);

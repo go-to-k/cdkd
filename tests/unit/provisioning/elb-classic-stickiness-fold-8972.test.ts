@@ -12,7 +12,7 @@ import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { unsettledMarkSinks } from '../../../src/deployment/deploy-engine/update-in-place/unsettled-marks.js';
 import { recordUnsettledMarks } from '../../../src/deployment/deploy-engine/execute/helpers.js';
-import { unsettledItemsOf } from '../../../src/state/unsettled-properties.js';
+import { unsettledContextOf, unsettledItemsOf } from '../../../src/state/unsettled-properties.js';
 
 const TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
 const LISTENER = { LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP' };
@@ -172,5 +172,11 @@ describe('each pre-write read replaces the sent evidence (go-to-k/cdkd#8972)', (
     const resources: Record<string, ResourceState> = { Lb: record };
     recordUnsettledMarks(engine as never, resources);
     expect(unsettledItemsOf(resources['Lb']).has(PATH)).toBe(false);
+  });
+
+  it('a rollback takes the sent entries from the newest record that still lists Policies', () => {
+    const newer = { ...record, unsettledItems: { Tags: ['t'] }, unsettledProperties: ['Policies', 'Tags'] };
+    const context = unsettledContextOf(newer as ResourceState, record);
+    expect(context.unsettledItems?.has(PATH)).toBe(false);
   });
 });

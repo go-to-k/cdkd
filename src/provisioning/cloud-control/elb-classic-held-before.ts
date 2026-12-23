@@ -1,5 +1,6 @@
 import {
   HELD_BEFORE_SUFFIX,
+  STICKINESS_SENT_PATH,
   isUsableAttemptedName,
   unsettledItemsOf,
   unsettledPropertiesOf,
@@ -165,7 +166,7 @@ const STICKINESS_KEYS: Record<string, [attribute: string, type: string]> = {
  * `unsettledItems` path naming, as `<name>|<attribute>=<value>`, the stickiness policies updates
  * sent under `Policies` that their pre-write read did not hold, while a later read still shows them.
  */
-export const CLASSIC_ELB_STICKINESS_SENT_PATH = 'Policies.stickinessSent';
+export const CLASSIC_ELB_STICKINESS_SENT_PATH = STICKINESS_SENT_PATH;
 
 /** Paths each pre-write read replaces rather than adds to. */
 export const CLASSIC_ELB_EVIDENCE_PATHS: readonly string[] = [
