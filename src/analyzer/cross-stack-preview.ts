@@ -4,6 +4,7 @@ import type { ResourceChange, StackState } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import {
   isMaskLeaf,
+  mentionsMask,
   mentionsDynamicReference,
 } from '../deployment/secret-redaction/recorded-secrecy.js';
 import {
@@ -266,9 +267,10 @@ export function previewProducerValues(input: ProducerPreviewInput): ProducerPrev
       if (desired === undefined) continue;
       if (isMaskLeaf(stored[outputName])) {
         if (
-          isMaskLeaf(desired) ||
+          mentionsMask(desired) ||
           input.noEchoOutputs?.has(outputName) === true ||
-          input.holdsSecret(typeof desired === 'string' ? desired : JSON.stringify(desired))
+          (!isScalar(value) &&
+            input.holdsSecret(typeof desired === 'string' ? desired : JSON.stringify(desired)))
         ) {
           continue;
         }

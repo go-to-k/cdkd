@@ -5,6 +5,7 @@ import { secretSafeKeyDisplay } from '../../../deployment/outputs-export-alias.j
 import {
   SECRET_MASK,
   createUnionSecretMasker,
+  hasMaskableValues,
   isSingleDynamicReferenceToken,
   logOnlyValueCount,
   printingCorpusOf,
@@ -52,6 +53,17 @@ export function diffPrintingSecrets(
 }
 
 /**
+ * The needles hold the encoded form of what the new template encodes, never of a recorded value
+ * whose template has since changed.
+ */
+function maskEncoded(text: string, mask: MaskerFn): string {
+  return text.replace(/[A-Za-z0-9+/]{8,}={0,2}/g, (run) => {
+    const decoded = Buffer.from(run, 'base64').toString('utf8');
+    return mask(decoded) === decoded ? run : SECRET_MASK;
+  });
+}
+
+/**
  * The cached corpus is rebuilt only when a bag grows; this relies on bags never changing
  * otherwise.
  */
@@ -75,7 +87,8 @@ export function createDiffPrintingMasker(
     if (now === stamp) return;
     corpus = diffPrintingSecrets(present);
     maskCorpus = diffPrintingSecrets([...present, ...maskOnly]);
-    masker = createUnionSecretMasker([maskCorpus]);
+    const plain = createUnionSecretMasker([maskCorpus]);
+    masker = hasMaskableValues(maskCorpus) ? (text) => maskEncoded(plain(text), plain) : plain;
     stamp = now;
   };
   return {

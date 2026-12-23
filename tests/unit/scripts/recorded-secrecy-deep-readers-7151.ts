@@ -501,7 +501,7 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9031: asks whether there is a stored value to compare; either answer previews the output as unchanged or unknown, never as its value",
   },
-  "src/analyzer/cross-stack-preview.ts#previewProducerValues#isMaskLeaf(desired)": {
+  "src/analyzer/cross-stack-preview.ts#previewProducerValues#mentionsMask(desired)": {
     count: 1,
     why: "go-to-k/cdkd#9031: the producer's desired output, not a record: a hit beside a masked stored value reads as unchanged and prints nothing",
   },
@@ -512,10 +512,6 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   "src/cli/commands/diff-recursive/compute-stack-diff.ts#movedOutputs#isMaskLeaf(stored)": {
     count: 2,
     why: "go-to-k/cdkd#9031: asks whether there is a stored value to compare; only the output's name leaves",
-  },
-  "src/cli/commands/diff-recursive/compute-stack-diff.ts#computeStackDiff#isMaskLeaf(comparedOutputs[name])": {
-    count: 1,
-    why: "go-to-k/cdkd#9031: the desired bag after the NoEcho comparison, not a record: only output names leave",
   },
   "src/cli/commands/diff-recursive/deleted-subtree-taint.ts#deletedRowRecordTainted#isMaskLeaf(text)": {
     count: 1,

@@ -18,11 +18,15 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-const { warn, listStacks } = vi.hoisted(() => ({ warn: vi.fn(), listStacks: vi.fn() }));
+const { debug, warn, listStacks } = vi.hoisted(() => ({
+  debug: vi.fn(),
+  warn: vi.fn(),
+  listStacks: vi.fn(),
+}));
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
     setLevel: vi.fn(),
-    debug: vi.fn(),
+    debug,
     info: vi.fn(),
     warn,
     error: vi.fn(),
@@ -665,6 +669,8 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
     };
     const same = { aDeclares, aStored: '***', aParameters: { In: 'v1' } };
     expect(await intoSibling({ ...same, output: 'public' })).toBe(true);
+    expect(await intoSibling({ ...same, output: 'v1-public' })).toBe(true);
+    expect(await intoSibling({ ...same, output: { 'Fn::Base64': { Ref: 'In' } } })).toBe(false);
     expect(await intoSibling({ ...same, output: { Ref: 'In' } })).toBe(false);
     const other = {
       ...same,
@@ -814,6 +820,15 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
         'P~Kid'
       );
 
+    it('counts a grant through a Fn::Sub variable named like a description', async () => {
+      for (const name of ['Tags', 'Description']) {
+        const Resource = { 'Fn::Sub': [`x/\${${name}}`, { [name]: either('a', '*') }] };
+        const desired = managed([{ ...statement('x/a'), Resource }]);
+        const node = await targetNode(desired, managed([statement('x/a')]), 'v2');
+        expect((await node.securityDiff!()).broadening).toBe(true);
+      }
+    });
+
     it('does not count a description only the deploy decides', async () => {
       const Description = either('a', 'b');
       const ingress = (extra: Bag) => ({
@@ -905,6 +920,23 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
         },
         b64(`v1|t1|${SECRET}x`),
       ],
+      'Base64 whose text no longer holds the credential': [
+        { 'Fn::Base64': { 'Fn::Join': ['', [{ Ref: 'Q' }, '|t2']] } },
+        b64(`v1|t1|${SECRET}`),
+      ],
+      'double Base64 of a value that fails beside it': [
+        {
+          'Fn::Base64': {
+            'Fn::Base64': {
+              'Fn::Join': [
+                '',
+                ['t2', { 'Fn::Select': [9, { 'Fn::Split': [',', 'a,b'] }] }, { Ref: 'P' }],
+              ],
+            },
+          },
+        },
+        b64(b64(`t1${SECRET}`)),
+      ],
       'Base64 beside a resource being created': [
         { 'Fn::Base64': { 'Fn::Join': ['', [NEW, 't2', { Ref: 'P' }]] } },
         b64(`t1${SECRET}`),
@@ -924,6 +956,22 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
 
     for (const [name, [value, recorded]] of Object.entries(SHAPES)) {
       it(`keeps ${name} masked on the recorded side`, async () => {
+        const policy = (prefix: unknown) => ({
+          Version: '2012-10-17',
+          Statement: [
+            {
+              Effect: 'Allow',
+              Action: 's3:ListBucket',
+              Resource: '*',
+              Condition: { StringEquals: { 's3:prefix': prefix } },
+            },
+          ],
+        });
+        const rolePolicy = (prefix: unknown) => ({
+          AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [] },
+          Policies: [{ PolicyName: 'p', PolicyDocument: policy(prefix) }],
+        });
+        debug.mockClear();
         const node = await oneChild({
           child: {
             Parameters: { P: { Type: 'String' }, Q: { Type: 'String' } },
@@ -932,6 +980,11 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
               Host: { Type: 'AWS::EC2::Instance', Properties: { ImageId: 'ami-1', UserData: value } },
               Own: { Type: 'AWS::Cognito::UserPoolClient', Properties: { UserPoolId: 'u' } },
               New: ssm('n'),
+              Launch: {
+                Type: 'AWS::AutoScaling::LaunchConfiguration',
+                Properties: { ImageId: 'ami-1', InstanceType: 't3.micro', UserData: value },
+              },
+              Grant: { Type: 'AWS::IAM::Role', Properties: rolePolicy(value) },
             },
           },
           parameters: { P: { 'Fn::GetAtt': ['Client', 'ClientSecret'] }, Q: val },
@@ -939,6 +992,12 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
           childRecords: {
             Host: record('AWS::EC2::Instance', { ImageId: 'ami-1', UserData: recorded }),
             Own: client({ ClientSecret: `${SECRET}x` }),
+            Launch: record('AWS::AutoScaling::LaunchConfiguration', {
+              ImageId: 'ami-1',
+              InstanceType: 't3.micro',
+              UserData: recorded,
+            }),
+            Grant: record('AWS::IAM::Role', rolePolicy(recorded)),
           },
           parent: {
             Up: ssm('v2'),
@@ -948,12 +1007,107 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
         });
         const change = childOf(node, 'P~Kid').changes.get('Host')!;
         expect(change.changeType).toBe('UPDATE');
-        const shown = JSON.stringify(change.propertyChanges);
-        expect(shown.includes(SECRET)).toBe(false);
-        expect(shown.includes(b64(SECRET))).toBe(false);
-        expect(shown.includes(recorded)).toBe(false);
+        const { rendered } = await childOf(node, 'P~Kid').securityDiff!();
+        const logged = debug.mock.calls
+          .flat()
+          .filter((line) => String(line).includes('requires replacement (from'))
+          .join('\n');
+        expect(rendered).toContain('s3:ListBucket');
+        expect(logged).toContain('requires replacement (from');
+        for (const shown of [JSON.stringify(change.propertyChanges), rendered, logged]) {
+          expect(
+            shown.split('\n').filter((l) => [SECRET, b64(SECRET), recorded].some((x) => l.includes(x)))
+          ).toEqual([]);
+        }
       });
     }
+
+    it('keeps a passed value masked when the parent cannot resolve it', async () => {
+      const preview = new CrossStackPreview();
+      preview.record(REGION, 'Prod', {
+        exports: new Map([['x', { kind: 'unknown', producerStack: 'Prod' }]]),
+        outputs: new Map(),
+      });
+      const imported = { 'Fn::ImportValue': 'x' };
+      const beside = {
+        'Fn::Join': ['', [{ Ref: 'New' }, { 'Fn::GetAtt': ['Client', 'ClientSecret'] }]],
+      };
+      for (const passed of [imported, beside]) {
+        const piece = `${SECRET.slice(0, 6)}/${SECRET.slice(6)}`;
+        const node = await walk(
+          {
+            Resources: {
+              Client: {
+                Type: 'AWS::Cognito::UserPoolClient',
+                Properties: { UserPoolId: 'u' },
+              },
+              New: ssm('n'),
+              Kid: nestedRow('passed.json', { Imp: passed }),
+            },
+          } as never,
+          {
+            Prod: {
+              ...stateOf('Prod', { Client: client({ ClientSecret: SECRET }) }, { O: SECRET, x: SECRET }),
+              exportNames: ['x'],
+            } as StackState,
+            P: stateOf('P', {
+              Client: client({ ClientSecret: SECRET }),
+              Kid: nestedRecord({ Imp: '***' }),
+            }),
+            'P~Kid': stateOf('P~Kid', {
+              Host: record('AWS::EC2::Instance', { ImageId: 'ami-1', UserData: piece }),
+            }),
+          },
+          {
+            Kid: write('passed.json', {
+              Parameters: { Imp: { Type: 'String' } },
+              Resources: {
+                Host: {
+                  Type: 'AWS::EC2::Instance',
+                  Properties: { ImageId: 'ami-1', UserData: { 'Fn::Sub': 't2${Imp}' } },
+                },
+              },
+            } as unknown as CloudFormationTemplate),
+          },
+          preview
+        );
+        const change = childOf(node, 'P~Kid').changes.get('Host')!;
+        expect(change.changeType).toBe('UPDATE');
+        expect(change.propertyChanges![0]!.oldValue).toBe('***');
+      }
+    });
+
+    it('reads and withholds nothing for the branch a settled condition skips', async () => {
+      const preview = new CrossStackPreview();
+      listStacks.mockClear();
+      const run = async (unused: unknown) => {
+        const node = await oneChild(
+          {
+            child: {
+              Parameters: { Q: { Type: 'String' } },
+              Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+              Resources: {
+                Reader: reader({ 'Fn::If': ['Yes', { Ref: 'Q' }, unused] }),
+                Own: { Type: 'AWS::Cognito::UserPoolClient', Properties: { UserPoolId: 'u' } },
+              },
+            },
+            parameters: { Q: val },
+            recordedParameters: { Q: 'v1' },
+            childRecords: {
+              Reader: record('AWS::SQS::Queue', { QueueName: 'v1' }),
+              Own: client({ ClientSecret: SECRET }),
+            },
+            parent: { Up: ssm('v2') },
+            parentRecords: { Up: ssmRecord },
+          },
+          preview
+        );
+        return childOf(node, 'P~Kid').changes.get('Reader')!.propertyChanges![0]!.oldValue;
+      };
+      expect(await run({ 'Fn::GetAtt': ['Own', 'ClientSecret'] })).toBe('v1');
+      expect(await run({ 'Fn::ImportValue': 'unused' })).toBe('v1');
+      expect(listStacks).not.toHaveBeenCalled();
+    });
 
     it('reads the producer once however many values import from it', async () => {
       const preview = new CrossStackPreview();

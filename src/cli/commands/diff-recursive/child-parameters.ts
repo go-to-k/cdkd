@@ -56,16 +56,15 @@ export function noEchoFedChildParameters(
   return fed;
 }
 
-/** The row's parameters whose value the parent's own deploy moves before the child runs. */
-export function movedChildParameters(
+export function childParametersReading(
   parentStackRow: TemplateResource,
-  readsMoved: (value: unknown) => boolean
+  reads: (value: unknown) => boolean
 ): Set<string> {
   const rawParams = parentStackRow.Properties?.['Parameters'];
   if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) return new Set();
   return new Set(
     Object.entries(rawParams as Record<string, unknown>)
-      .filter(([, value]) => readsMoved(value))
+      .filter(([, value]) => reads(value))
       .map(([name]) => name)
   );
 }

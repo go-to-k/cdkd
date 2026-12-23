@@ -81,6 +81,7 @@ import {
 import { previewOrphanSplice } from './orphan-splice.js';
 import { outputChangesAfterResolutionFailure } from './outputs-failure.js';
 import { trustedResourceNames } from './trust.js';
+import { takenFnIfArms } from '../../../deployment/recreate-target-readers.js';
 import { createSecretReaders } from './secret-readers.js';
 import { healerUnderRecordPrintingBag } from './child-parameters.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
@@ -311,13 +312,23 @@ export async function computeStackDiff(
   const maskForLog: MaskerFn = printing.mask;
   const readsMovedInput =
     movedInputs && movedValueReader({ changes: new Map(), template, movedInputs });
+  const unmovedConditions = Object.fromEntries(
+    Object.entries(conditions ?? {}).filter(
+      ([name]) =>
+        !stillUnknown.includes(name) &&
+        !unsettledConditions.has(name) &&
+        movedInputs?.conditions.has(name) !== true
+    )
+  );
   const secretReaders = createSecretReaders(
     new IntrinsicFunctionResolver(region, {
       cfnFallback: false,
       ...(producerLookup && { producerLookup }),
       ...(consumerAccount && { consumerAccount }),
     }),
-    printing.mask
+    printing.mask,
+    (value) => takenFnIfArms(value, unmovedConditions),
+    options.parentSecretParameters
   );
 
   const resolveRecordingInto =
@@ -719,9 +730,8 @@ export async function computeStackDiff(
     ...(movedInputs && { movedInputs }),
   };
   const holdsSecret = (text: string): boolean => printing.mask(text) !== text;
-  const { desired: comparedOutputs } = compareNoEchoOutputs(currentState.outputs, resolved.outputs);
   const noEchoOutputs = new Set(
-    Object.keys(comparedOutputs).filter((name) => isMaskLeaf(comparedOutputs[name]))
+    compareNoEchoOutputs(currentState.outputs, resolved.outputs).masked
   );
   const movedOutputs: StackDiffResult['movedOutputs'] = (nestedOutputs, parentRow) => {
     const moved = new Set(
@@ -820,6 +830,7 @@ export async function computeStackDiff(
     childStackTags,
     readsMoved: (nestedOutputs) => movedValueReader({ ...plannedMoves, nestedOutputs }),
     movedOutputs,
+    readsSecret: secretReaders.holds,
     ...changeChecks(
       stackName,
       changes,
@@ -829,7 +840,8 @@ export async function computeStackDiff(
       resolved,
       knownConditions,
       options.replaceResources,
-      movedInputs && ((value) => namesCondition(value, movedInputs.conditions))
+      movedInputs && ((value) => namesCondition(value, movedInputs.conditions)),
+      secretReaders.holds
     ),
     outputChanges: shownOutputChanges,
     adoptedOrphans,

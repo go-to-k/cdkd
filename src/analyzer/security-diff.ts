@@ -150,7 +150,7 @@ function withoutDescriptions(value: unknown): unknown {
   if (value === null || typeof value !== 'object') return value;
   return Object.entries(value)
     .filter(([key]) => !GRANTS_NOTHING.has(key))
-    .map(([key, item]) => ({ [key]: withoutDescriptions(item) }));
+    .map(([key, item]) => ({ [key]: key === 'Fn::Sub' ? item : withoutDescriptions(item) }));
 }
 
 /** A rule or statement inside an undecided `Fn::If` parses as no permission at all. */
@@ -211,6 +211,8 @@ export async function diffSecurity(args: {
   secretMask?: (() => (text: string) => string) | undefined;
   /** Whether a new value holds an `Fn::If` only the deploy decides. */
   undecidedValue?: UndecidedValue | undefined;
+  /** Whether an unresolved new value holds a reference to a secret. */
+  readsSecret?: ((value: unknown) => boolean) | undefined;
 }): Promise<SecurityDiff> {
   const changes = [...args.changes];
   const templates = securityDiffTemplates(changes, args.records);
@@ -247,7 +249,7 @@ export async function diffSecurity(args: {
     try {
       const display = securityDiffTemplates(changes, args.records, args.fullPlan ?? changes);
       const mask = args.secretMask?.();
-      const shown = mask && withholdSecrets(display, mask, templates);
+      const shown = mask && withholdSecrets(display, mask, templates, args.readsSecret);
       const rendered = shown === undefined || shown.masked === 0 ? display : shown.templates;
       const shownDiff = new SecurityChanges(
         structuredClone(rendered.oldTemplate),
@@ -307,7 +309,8 @@ function maskLeaves(value: unknown, mask: (text: string) => string, keys = true)
 function withholdSecrets(
   templates: SecurityDiffTemplates,
   mask: (text: string) => string,
-  resolved: SecurityDiffTemplates = templates
+  resolved: SecurityDiffTemplates = templates,
+  readsSecret: (value: unknown) => boolean = () => false
 ): { templates: SecurityDiffTemplates; masked: number } {
   const copy = structuredClone(templates);
   let masked = 0;
@@ -326,7 +329,10 @@ function withholdSecrets(
     for (const key of keys) {
       const oldValue = oldProps?.[key];
       const newValue = newProps?.[key];
-      const newHolds = holdsSecret(newValue, mask) || holdsSecret(newResolved?.[key], mask);
+      const newHolds =
+        holdsSecret(newValue, mask) ||
+        holdsSecret(newResolved?.[key], mask) ||
+        readsSecret(newResolved?.[key]);
       const oldHolds = holdsSecret(oldValue, mask) || holdsSecret(oldResolved?.[key], mask);
       if (!newHolds && !oldHolds) continue;
       masked++;

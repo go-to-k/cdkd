@@ -83,6 +83,8 @@ export interface StackDiffResult {
     nestedOutputs: MovedNestedOutputs,
     parentRow: ParentRowInputs
   ) => ReadonlySet<string>;
+  /** Whether an unresolved value of this stack's template holds a reference to a secret. */
+  readsSecret: (value: unknown) => boolean;
   /** Reads UNMASKED changes; nothing unmasked may leave except through this node's printing mask. */
   securityDiff: (allowance?: ChangeAllowance) => Promise<SecurityDiff>;
   outputChanges: OutputChange[];
@@ -150,6 +152,7 @@ export interface ComputeStackDiffOptions {
   parentUnresolvedParameters?: ReadonlySet<string>;
   /** Parameters fed by a value the parent's own plan moves: their readers are unknown here. */
   parentMovedParameters?: ReadonlySet<string>;
+  parentSecretParameters?: ReadonlySet<string>;
   mayWriteSsm?: MayWriteSsm;
   /**
    * Set for the user-named stack only: a child's preview never resolves parent-supplied secrets

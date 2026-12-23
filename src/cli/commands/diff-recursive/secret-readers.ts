@@ -11,7 +11,6 @@ const READS: ReadonlySet<string> = new Set([
 ]);
 
 interface ReferenceNode {
-  /** The template node a display walk finds again. */
   node: object;
   reads: unknown;
 }
@@ -46,6 +45,16 @@ function* referenceNodes(value: unknown): Generator<ReferenceNode> {
   for (const item of Object.values(value)) yield* referenceNodes(item);
 }
 
+function soleValue(value: unknown): unknown {
+  let sole = value;
+  while (sole !== null && typeof sole === 'object') {
+    const [key, ...others] = Object.keys(sole);
+    if (key === undefined || others.length > 0 || key === 'Ref' || key.startsWith('Fn::')) break;
+    sole = (sole as Record<string, unknown>)[key];
+  }
+  return sole;
+}
+
 export interface SecretReaders {
   /** Judge every reference of a value the diff could not resolve, from the record. */
   note: (unresolved: unknown, context: ResolverContext, hiddenFromDiff: boolean) => Promise<void>;
@@ -59,7 +68,10 @@ export interface SecretReaders {
  */
 export function createSecretReaders(
   resolver: IntrinsicFunctionResolver,
-  mask: MaskerFn
+  mask: MaskerFn,
+  takenArms: (value: unknown) => unknown,
+  /** Parameters fed by a secret whose value the parent could not resolve. */
+  secretParameters: ReadonlySet<string> = new Set()
 ): SecretReaders {
   const logger = resolver.logger;
   const quiet = (message: string): void => logger.debug(message);
@@ -70,7 +82,8 @@ export function createSecretReaders(
   }) as typeof logger;
   const verdicts = new Map<string, Promise<boolean>>();
   const secretNodes = new Set<string>();
-  const readsSecret = (reads: unknown, context: ResolverContext): Promise<boolean> => {
+  const readsSecret = async (reads: unknown, context: ResolverContext): Promise<boolean> => {
+    if (secretParameters.has(String((reads as Record<string, unknown>)['Ref']))) return true;
     const key = JSON.stringify(reads);
     let verdict = verdicts.get(key);
     if (verdict === undefined) {
@@ -84,16 +97,19 @@ export function createSecretReaders(
   };
   return {
     note: async (unresolved, context, hiddenFromDiff) => {
-      const nodes = [...referenceNodes(unresolved)];
+      const taken = takenArms(unresolved);
+      const nodes = [...referenceNodes(taken)];
       // The one reference is what failed, so the record has no value for it either.
-      if (!hiddenFromDiff && nodes.length < 2) return;
-      for (const { node, reads } of nodes) {
-        if (await readsSecret(reads, context)) secretNodes.add(JSON.stringify(node));
-      }
+      if (!hiddenFromDiff && nodes[0]?.node === soleValue(taken)) return;
+      await Promise.all(
+        nodes.map(async ({ node, reads }) => {
+          if (await readsSecret(reads, context)) secretNodes.add(JSON.stringify(node));
+        })
+      );
     },
     holds: (shown) => {
       if (secretNodes.size === 0) return false;
-      for (const { node } of referenceNodes(shown)) {
+      for (const { node } of referenceNodes(takenArms(shown))) {
         if (secretNodes.has(JSON.stringify(node))) return true;
       }
       return false;

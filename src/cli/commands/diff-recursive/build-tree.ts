@@ -89,7 +89,7 @@ import { TemplateParser } from '../../../analyzer/template-parser.js';
 import {
   noEchoFedChildParameters,
   changedChildParameters,
-  movedChildParameters,
+  childParametersReading,
   resolveChildStackParameters,
   recordedTemplateResources,
   healerUnderRecordPrintingBag,
@@ -118,6 +118,7 @@ export async function buildDiffTree(args: {
   parameters?: Record<string, unknown>;
   parentUnresolvedParameters?: ReadonlySet<string>;
   parentMovedParameters?: ReadonlySet<string>;
+  parentSecretParameters?: ReadonlySet<string>;
   /** Receives the names of the outputs this stack's deploy moves, once its subtree is walked. */
   onMovedOutputs?: (names: ReadonlySet<string>) => void;
   parentRow?: ParentRowInputs;
@@ -179,6 +180,7 @@ export async function buildDiffTree(args: {
     parameters,
     parentUnresolvedParameters,
     parentMovedParameters,
+    parentSecretParameters,
     onMovedOutputs,
     parentRow,
     mayWriteSsm,
@@ -277,6 +279,7 @@ export async function buildDiffTree(args: {
           ...(parameters && { parameters }),
           ...(parentUnresolvedParameters && { parentUnresolvedParameters }),
           ...(parentMovedParameters && { parentMovedParameters }),
+          ...(parentSecretParameters && { parentSecretParameters }),
           ...(mayWriteSsm && { mayWriteSsm }),
           ...(canonicalizeProperties && { canonicalizeProperties }),
           ...(ccRouteUnavailableReason && { ccRouteUnavailableReason }),
@@ -468,7 +471,7 @@ export async function buildDiffTree(args: {
       undefined,
       stateAfterAdoption.resources
     );
-    const childMovedParameters = movedChildParameters(
+    const childMovedParameters = childParametersReading(
       resource,
       stackDiff.readsMoved(movedNestedOutputs)
     );
@@ -556,6 +559,7 @@ export async function buildDiffTree(args: {
         parameters: childParameters,
         parentUnresolvedParameters: childUnresolvedParameters,
         ...(childMovedParameters.size > 0 && { parentMovedParameters: childMovedParameters }),
+        parentSecretParameters: childParametersReading(resource, stackDiff.readsSecret),
         onMovedOutputs: (names) => movedNestedOutputs.set(logicalId, names),
         parentRow: {
           changedParameters: changedChildParameters(changes.get(logicalId)),
