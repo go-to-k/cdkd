@@ -11,6 +11,7 @@ import {
   PutAutoTerminationPolicyCommand,
   RemoveAutoTerminationPolicyCommand,
   SetUnhealthyNodeReplacementCommand,
+  SetKeepJobFlowAliveWhenNoStepsCommand,
   type Cluster,
   type Tag,
 } from '@aws-sdk/client-emr';
@@ -499,6 +500,7 @@ export async function update(
   if (
     !terminationProtectedChanged &&
     !instancesPlan.unhealthyNodeReplacement &&
+    !instancesPlan.keepAliveDeclared &&
     instancesPlan.groups.length === 0 &&
     instancesPlan.fleets.length === 0 &&
     !visibleChanged &&
@@ -533,6 +535,17 @@ export async function update(
         new SetUnhealthyNodeReplacementCommand({
           JobFlowIds: [physicalId],
           UnhealthyNodeReplacement: unhealthyToSend,
+        })
+      );
+    }
+
+    if (instancesPlan.keepAliveDeclared) {
+      // An older cdkd created a cluster without the member as auto-terminating.
+      throwIfDeadlineExpired();
+      await this.getClient().send(
+        new SetKeepJobFlowAliveWhenNoStepsCommand({
+          JobFlowIds: [physicalId],
+          KeepJobFlowAliveWhenNoSteps: true,
         })
       );
     }

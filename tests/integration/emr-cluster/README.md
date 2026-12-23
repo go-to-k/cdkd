@@ -18,7 +18,7 @@ EMR clusters).
 - `SessionCluster` (issue #5824) — a second single-node cluster on
   `emr-spark-8.0.0` (Spark + AmazonCloudWatchAgent) carrying the create-only
   `SessionEnabled` and `MonitoringConfiguration`, which `emr-7.9.0` cannot
-  take; it is identical in every phase. It has no steps and leaves
+  take; only `KeepJobFlowAliveWhenNoSteps` changes between phases. It has no steps and leaves
   `KeepJobFlowAliveWhenNoSteps` out (issue #9002): EMR's own default would end
   it during the create. Its configured log group
   (`/cdkd-integ/emr-cluster/session`) is not a stack resource and the
@@ -44,7 +44,8 @@ EMR clusters).
    (`ModifyCluster`), `AutoTerminationPolicy.IdleTimeout` `3600 -> 7200`
    (`PutAutoTerminationPolicy`), tag value change AND tag removal (`AddTags`
    / `RemoveTags`). Asserts the `ClusterId` is unchanged (in-place, no
-   replacement). (`VisibleToAllUsers` is deliberately not exercised — AWS
+   replacement). `SessionCluster` declares `KeepJobFlowAliveWhenNoSteps: true`,
+   which must keep the same cluster too (issue #9002). (`VisibleToAllUsers` is deliberately not exercised — AWS
    deprecated it, so `SetVisibleToAllUsers(false)` is a no-op; the provider
    still issues the call and its unit tests cover the mapping.)
 2b. **Removal** (`CDKD_TEST_REMOVAL=true`, issue #1160): `StepConcurrencyLevel`

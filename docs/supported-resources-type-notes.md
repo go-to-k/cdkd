@@ -148,7 +148,9 @@ waits until a cluster is `WAITING` or `RUNNING`, and until a group or fleet is
 `RUNNING`.
 
 A cluster that omits `Instances.KeepJobFlowAliveWhenNoSteps` stays alive after
-its last step, as under CloudFormation. Declare `false` to end it then.
+its last step, as under CloudFormation. Declare `false` to end it then. Adding
+or removing `true` updates in place; adding or removing `false` replaces the
+cluster.
 
 Deleting an instance group or fleet does not remove it from AWS, because EMR
 releases a group or fleet only when its cluster terminates. cdkd removes the

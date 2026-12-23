@@ -53,6 +53,7 @@ import {
   PutAutoScalingPolicyCommand,
   RemoveAutoScalingPolicyCommand,
   SetUnhealthyNodeReplacementCommand,
+  SetKeepJobFlowAliveWhenNoStepsCommand,
   InvalidRequestException,
 } from '@aws-sdk/client-emr';
 import {
@@ -572,6 +573,55 @@ describe('EMRClusterProvider update', () => {
     expect(callsOf(SetTerminationProtectionCommand)[0]!.input).toEqual({
       JobFlowIds: [CLUSTER_ID],
       TerminationProtected: true,
+    });
+  });
+
+  // go-to-k/cdkd#9002: CloudFormation reads an omitted member as true, so it
+  // replaces only on a move to or from false.
+  describe('Instances.KeepJobFlowAliveWhenNoSteps on update', () => {
+    const withKeepAlive = (value?: unknown): Record<string, unknown> => {
+      const { KeepJobFlowAliveWhenNoSteps: _dropped, ...rest } = BASE_PROPS.Instances;
+      return {
+        ...BASE_PROPS,
+        Instances: { ...rest, ...(value !== undefined && { KeepJobFlowAliveWhenNoSteps: value }) },
+      };
+    };
+    const run = (next: unknown, prev: unknown) =>
+      newProvider().update(
+        'MyCluster',
+        CLUSTER_ID,
+        RESOURCE_TYPE,
+        withKeepAlive(next),
+        withKeepAlive(prev)
+      );
+
+    it.each([true, 'true'])('a newly declared %s is applied in place', async (value) => {
+      // An older cdkd made this cluster auto-terminating, so the call is not redundant.
+      routeSend({
+        SetKeepJobFlowAliveWhenNoStepsCommand: {},
+        DescribeClusterCommand: clusterOf('WAITING'),
+      });
+      const result = await run(value, undefined);
+      expect(result.wasReplaced).toBe(false);
+      expect(callsOf(SetKeepJobFlowAliveWhenNoStepsCommand).map((c) => c.input)).toEqual([
+        { JobFlowIds: [CLUSTER_ID], KeepJobFlowAliveWhenNoSteps: true },
+      ]);
+    });
+
+    it('a removed true is a no-op', async () => {
+      expect(await run(undefined, true)).toEqual({ physicalId: CLUSTER_ID, wasReplaced: false });
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['removed false', undefined, false],
+      ['added false', false, undefined],
+      ['false to true', true, false],
+    ])('%s is refused in place', async (_label, next, prev) => {
+      const err = await run(next, prev).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ResourceUpdateNotSupportedError);
+      expect((err as Error).message).toContain('Instances.KeepJobFlowAliveWhenNoSteps');
+      expect(mockSend).not.toHaveBeenCalled();
     });
   });
 

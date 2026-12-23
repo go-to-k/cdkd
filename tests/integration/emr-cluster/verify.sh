@@ -583,6 +583,15 @@ if [ "${CID_P1}" != "${CID_P2}" ]; then
 fi
 echo "    cluster identity preserved (${CID_P2}) — in-place update"
 
+SESSION_CID_P2="$(output_value SessionClusterId)"
+SESSION_AT_P2="$(aws emr describe-cluster --cluster-id "${SESSION_CID}" --region "${REGION}" \
+  --query 'Cluster.AutoTerminate' --output text)"
+if [ "${SESSION_CID_P2}" != "${SESSION_CID}" ] || [ "${SESSION_AT_P2}" != "False" ]; then
+  echo "FAIL [phase 2 / #9002]: declaring KeepJobFlowAliveWhenNoSteps: true must keep SessionCluster ${SESSION_CID} alive in place, got id '${SESSION_CID_P2}' AutoTerminate '${SESSION_AT_P2}'" >&2
+  exit 1
+fi
+echo "    SessionCluster kept in place when KeepJobFlowAliveWhenNoSteps: true was declared"
+
 STEP_P2="$(aws emr describe-cluster --cluster-id "${CID_P2}" --region "${REGION}" \
   --query 'Cluster.StepConcurrencyLevel' --output text)"
 if [ "${STEP_P2}" != "5" ]; then

@@ -6,5 +6,10 @@
   terminal state TERMINATED during creation: ALL_STEPS_COMPLETED`) and one with
   steps ended after the last of them. cdkd now sends `true`, as CloudFormation
   does. A declared value is sent unchanged, and a cluster created earlier without
-  the member is not reported as drift. Changed:
-  `src/provisioning/providers/emr-cluster/create.ts`.
+  the member is not reported as drift. Adding or removing a declared `true` is
+  now an in-place update instead of a replacement, as in CloudFormation; adding
+  it also turns auto-termination off on a cluster an earlier cdkd created
+  (`SetKeepJobFlowAliveWhenNoSteps`). Changed:
+  `src/provisioning/providers/emr-cluster/create.ts`,
+  `src/provisioning/providers/emr-cluster/update.ts`,
+  `src/analyzer/replacement-rules/predicates.ts`.

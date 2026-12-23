@@ -151,6 +151,7 @@ export interface InstancesResize {
 export interface InstancesInPlacePlan {
   readonly terminationProtected: boolean;
   readonly unhealthyNodeReplacement: boolean;
+  readonly keepAliveDeclared: boolean;
   readonly groups: readonly InstancesResize[];
   readonly fleets: readonly InstancesResize[];
 }
@@ -175,6 +176,7 @@ export const IDENTITY_MASK: MaskerFn = maskerOrIdentity(undefined);
 export const EMPTY_INSTANCES_PLAN: InstancesInPlacePlan = {
   terminationProtected: false,
   unhealthyNodeReplacement: false,
+  keepAliveDeclared: false,
   groups: [],
   fleets: [],
 };
@@ -223,6 +225,9 @@ export function planInstancesInPlace(
       prev['UnhealthyNodeReplacement'],
       next['UnhealthyNodeReplacement']
     ),
+    keepAliveDeclared:
+      prev['KeepJobFlowAliveWhenNoSteps'] == null &&
+      toBoolean(next['KeepJobFlowAliveWhenNoSteps']) === true,
     groups: entries('CoreInstanceGroup', 'TaskInstanceGroups', GROUP_IN_PLACE_MEMBERS),
     fleets: entries('CoreInstanceFleet', 'TaskInstanceFleets', FLEET_IN_PLACE_MEMBERS),
   };
