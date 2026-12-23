@@ -35,6 +35,7 @@ import {
   trailBoolean,
   trailAttributes,
 } from './shared.js';
+import { globalEventsForCreate } from './global-events.js';
 
 /**
  * Thrown messages are persisted: withhold AWS text (it can name role ARNs). `build` runs twice, so
@@ -112,7 +113,7 @@ export async function create(
   const trailName = properties['TrailName'] as string | undefined;
   const s3KeyPrefix = emptyToUndefined(properties['S3KeyPrefix']);
   const isMultiRegionTrail = trailBoolean(properties['IsMultiRegionTrail']);
-  const includeGlobalServiceEvents = trailBoolean(properties['IncludeGlobalServiceEvents']);
+  const includeGlobalServiceEvents = globalEventsForCreate(properties, context);
   const enableLogFileValidation = trailBoolean(properties['EnableLogFileValidation']);
   const isLogging = trailBoolean(properties['IsLogging']);
   // No resolveCloudWatchLogsPair on create: a half-populated pair must reach AWS and fail loudly.

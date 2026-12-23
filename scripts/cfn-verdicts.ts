@@ -1283,4 +1283,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure:
       '`aws cloudformation validate-template` with the name as `Fn::Join`, `Fn::GetAtt`, a `Ref` to a resource, and a `Ref` to a `CommaDelimitedList`, `List<Number>` and `AWS::SSM::Parameter::Value<List<String>>` parameter; expect a ValidationError for each, also in an output, in `Metadata`, in an untaken `Fn::If` arm and on a resource whose condition is false',
   },
+  {
+    id: 'cloudtrail-multi-region-global-events-omitted',
+    file: 'src/provisioning/providers/cloudtrail/global-events.ts',
+    subject:
+      '`AWS::CloudTrail::Trail` with `IsMultiRegionTrail: true` and no `IncludeGlobalServiceEvents` (create or update; cdkd deploys it with the member on)',
+    kind: 'plan-time',
+    measuredOn: '2026-12-23',
+    evidence: '#9010 (us-west-2)',
+    remeasure:
+      'a trail with `IsMultiRegionTrail: true` alone; expect CREATE_FAILED "Multi-Region trail must include global service events"',
+  },
 ];

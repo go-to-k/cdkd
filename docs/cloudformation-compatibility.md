@@ -71,6 +71,15 @@ Control route. See [Provisioning Layers](provisioning-layers.md) to check
 which path applies and [Property removal behavior](property-removal-behavior.md)
 for the exact combination.
 
+An `AWS::CloudTrail::Trail` that sets `IsMultiRegionTrail: true` and omits
+`IncludeGlobalServiceEvents` deploys through cdkd with global service events
+on. CloudFormation sends `false` for the omitted member, and CloudTrail refuses
+that on a multi-region trail, so CloudFormation fails the same template. Declare
+`IncludeGlobalServiceEvents: true` to deploy it with both tools. On a
+single-region trail an omitted member means `false` in both tools, except on a
+trail an older cdkd created with `true`: cdkd leaves it recording, while a
+CloudFormation update would turn it off. Declare `false` to turn it off.
+
 ### When cdkd can safely work around a CloudFormation restriction
 
 If CloudFormation rejects a removal, a provider may still restore a documented

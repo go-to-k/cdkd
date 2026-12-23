@@ -166,6 +166,15 @@ export class CloudTrailTrailStack extends cdk.Stack {
       trailTopic.node.findChild('Policy').node.defaultChild as sns.CfnTopicPolicy
     );
 
+    // Never declares includeGlobalServiceEvents. Multi-region is on in phases 2 and 2e only.
+    const silentTrail = new cloudtrail.CfnTrail(this, 'SilentTrail', {
+      trailName: `cdkd-integ-ct-silent-${suffix}`,
+      s3BucketName: trailBucket.bucketName,
+      isLogging: false,
+      ...(removalPhase && !advancedPhase ? { isMultiRegionTrail: true } : {}),
+    });
+    silentTrail.addDependency(trailBucket.policy!.node.defaultChild as s3.CfnBucketPolicy);
+
     new cdk.CfnOutput(this, 'TrailName', { value: `cdkd-integ-ct-${suffix}` });
     new cdk.CfnOutput(this, 'TrailKeyArn', { value: trailKey.keyArn });
   }

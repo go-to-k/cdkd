@@ -57,7 +57,7 @@ const TRAIL_CASE: TypeCase = {
         S3BucketName: 'bucket',
         S3KeyPrefix: 'prefix',
         // Single-region, so a removed IncludeGlobalServiceEvents is reset
-        // (cloudtrail/update.ts, in update(): the IncludeGlobalServiceEvents reset).
+        // (cloudtrail/global-events.ts).
         IsMultiRegionTrail: false,
         IncludeGlobalServiceEvents: true,
         EnableLogFileValidation: true,
@@ -121,8 +121,8 @@ const TRAIL_CASE: TypeCase = {
       },
     },
     {
-      // Multi-region, where a removed IncludeGlobalServiceEvents is passed
-      // through instead of reset (cloudtrail/update.ts, in update(): the IncludeGlobalServiceEvents reset).
+      // Multi-region, where a removed IncludeGlobalServiceEvents is sent as
+      // true: AWS refuses false there (cloudtrail/global-events.ts).
       name: 'multi-region',
       bag: {
         TrailName: 'trail',
@@ -131,8 +131,12 @@ const TRAIL_CASE: TypeCase = {
         IncludeGlobalServiceEvents: true,
       },
       expectedSilent: {
-        'update-remove:IncludeGlobalServiceEvents':
-          'passed through on removal while the trail stays multi-region: AWS refuses a multi-region trail that excludes global service events, so the reset applies only to a known single-region trail (cloudtrail/update.ts, in update(): the IncludeGlobalServiceEvents reset)',
+        ...Object.fromEntries(
+          ['update-add', 'update-remove'].map((probe) => [
+            `${probe}:IncludeGlobalServiceEvents`,
+            'a multi-region trail always goes out with true, declared or not: AWS refuses false there (cloudtrail/global-events.ts, go-to-k/cdkd#9010)',
+          ])
+        ),
         'update-remove:S3BucketName':
           'S3BucketName is required, so no deployable template removes it: create() refuses a trail without it (cloudtrail/core.ts, in create(): the S3BucketName check)',
       },

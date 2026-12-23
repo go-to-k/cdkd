@@ -236,7 +236,7 @@ describe('CloudTrailProvider removal resets (issue #1160)', () => {
       await provider.update('T', TRAIL_ARN, TYPE, desired, previous);
 
       expect(updateTrailInput()['IsMultiRegionTrail']).toBe(true);
-      expect(updateTrailInput()['IncludeGlobalServiceEvents']).toBeUndefined();
+      expect(updateTrailInput()['IncludeGlobalServiceEvents']).toBe(true);
     });
 
     it('the reset is SKIPPED when multi-region is UNKNOWN (absent on both sides)', async () => {
