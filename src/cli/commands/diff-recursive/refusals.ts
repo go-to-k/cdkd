@@ -378,13 +378,16 @@ export const STATEFUL_REFUSAL_LEAD_IN =
 const MASKED_CROSS_STACK_LEAD_IN =
   'cdkd deploy refuses this unless the same run creates the value again:';
 
-/** The resources whose existence or values rest on one of `conditions`, directly or by reference. */
-function resourcesUnderConditions(
+/** Whether a resource, or one of its properties, rests on `conditions`, directly or by reference. */
+function undecidedIn(
   template: CloudFormationTemplate,
   conditions: ReadonlySet<string>
-): Set<string> {
+): {
+  resource: (logicalId: string) => boolean;
+  property: (logicalId: string, property: string) => boolean;
+} {
+  if (conditions.size === 0) return { resource: () => false, property: () => false };
   const under = new Set<string>();
-  if (conditions.size === 0) return under;
   const usesCondition = (node: unknown): boolean => {
     if (Array.isArray(node)) return node.some(usesCondition);
     if (node === null || typeof node !== 'object') return false;
@@ -410,7 +413,18 @@ function resourcesUnderConditions(
       }
     }
   }
-  return under;
+  return {
+    resource: (logicalId) => under.has(logicalId),
+    property: (logicalId, property) => {
+      const resource = template.Resources?.[logicalId];
+      const value = resource?.Properties?.[property];
+      return (
+        conditions.has(resource?.Condition ?? '') ||
+        usesCondition(value) ||
+        [...parser.extractReferences(value)].some((ref) => under.has(ref))
+      );
+    },
+  };
 }
 
 function changesUnderReplacedParent(
@@ -465,11 +479,15 @@ export async function deployRefusalWarnings(
     options.ccRouteUnavailableReason,
     options.scalarConversion
   );
-  const undecided = resourcesUnderConditions(
-    options.template,
-    options.unsettledConditions ?? new Set()
+  const undecided = undecidedIn(options.template, options.unsettledConditions ?? new Set());
+  const undecidedChanges = new Map(
+    [...changes].filter(([id, { propertyChanges = [] }]) => {
+      const replacing = propertyChanges.filter((pc) => pc.requiresReplacement);
+      return replacing.length === 0
+        ? undecided.resource(id)
+        : replacing.every((pc) => undecided.property(id, pc.path.split('.')[0]!));
+    })
   );
-  const undecidedChanges = new Map([...changes].filter(([id]) => undecided.has(id)));
   if (options.uncertain !== undefined && reasons.length > 0) {
     for (const reason of await findUnwrittenCreateOnlyRefusals(
       new Map([
@@ -525,7 +543,8 @@ export async function deployRefusalWarnings(
     if (reads.length === 0) continue;
     const reason = render(reads);
     reasons.push(reason);
-    if (reads.every(({ consumer }) => undecided.has(consumer))) options.uncertain?.add(reason);
+    if (reads.every(({ consumer, property }) => undecided.property(consumer, property)))
+      options.uncertain?.add(reason);
   }
   if (options.resolveForRedactedReads !== undefined) {
     const crossStackReads = await findMaskedCrossStackReads({
@@ -553,7 +572,7 @@ export async function deployRefusalWarnings(
     for (const reason of unroutable({
       ...options.template,
       Resources: Object.fromEntries(
-        Object.entries(options.template.Resources ?? {}).filter(([id]) => undecided.has(id))
+        Object.entries(options.template.Resources ?? {}).filter(([id]) => undecided.resource(id))
       ),
     })) {
       options.uncertain?.add(reason);

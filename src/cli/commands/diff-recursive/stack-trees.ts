@@ -1,3 +1,4 @@
+import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { orphanRecordsPrintingBag } from '../../../deployment/secret-name-needles.js';
 import { getLogger } from '../../../utils/logger.js';
@@ -230,7 +231,9 @@ export function createStackTreeReader(args: {
       await bindLegacyAssets(stackInfo, stackRegion);
     } catch (error) {
       deployBoundParameters = legacyAssetParameterNames(stackInfo);
-      logger.warn(
+      warnOfRefusal(
+        logger,
+        stackInfo.stackName,
         safeMsg`Could not bind the LegacyStackSynthesizer asset parameters of stack ${stackInfo.stackName}, ` +
           safeMsg`so values built from them show as unresolved: ${error instanceof Error ? error.message : String(error)}`
       );

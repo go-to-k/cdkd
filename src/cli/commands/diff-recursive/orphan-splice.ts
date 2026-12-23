@@ -1,3 +1,4 @@
+import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
 import {
@@ -65,7 +66,9 @@ export async function previewOrphanSplice({
     for (const id of unpreviewableOrphanRecords(currentState)) unreadableOrphans.push(id);
     const readableOrphans = previewableOrphanRecords(currentState);
     if (unreadableOrphans.length > 0) {
-      logger.warn(
+      warnOfRefusal(
+        logger,
+        stackName,
         malformedOrphanRecordsWarning(
           stackName,
           region,
@@ -119,7 +122,9 @@ export async function previewOrphanSplice({
       const tornAdopted = repairMalformedResourcePropertiesForReadOnly(stateForDiff);
       reportedByTheAdoptedPropertiesArm = tornAdopted;
       if (tornAdopted.length > 0) {
-        logger.warn(
+        warnOfRefusal(
+          logger,
+          stackName,
           malformedResourcePropertiesWarning(
             stackName,
             region,
@@ -158,7 +163,9 @@ export async function previewOrphanSplice({
       .filter((logicalId) => !alreadyReported.has(logicalId));
     if (previewedRowsTheDeployRefuses.length > 0) {
       // Warn at every node, even where the refusal reason is top-level only.
-      logger.warn(
+      warnOfRefusal(
+        logger,
+        stackName,
         malformedOrphanRowsKeptWarning(
           stackName,
           region,

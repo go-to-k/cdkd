@@ -56,6 +56,7 @@ vi.mock('../../../src/provisioning/describe-type.js', async (importOriginal) => 
   },
 }));
 
+import { getLogger } from '../../../src/utils/logger.js';
 import { createValidateCommand } from '../../../src/cli/commands/validate.js';
 import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
 
@@ -310,6 +311,46 @@ describe('cdkd validate', () => {
     const { code, said } = await run();
     expect(code).toBe(1);
     expect(said).toContain('share the physical stack name');
+  });
+
+  it('reports a name an unselected stack shares, as a deploy of the selected one does', async () => {
+    app(
+      stack('A', { Q: QUEUE }, { displayName: 'S1/A' }),
+      stack('A', { Q: QUEUE }, { displayName: 'S2/A' })
+    );
+    const { code, said } = await run('S1/A');
+    expect(code).toBe(1);
+    expect(said).toContain('share the physical stack name');
+  });
+
+  it('shows a warning about the preview itself as a note', async () => {
+    app(stack('A', { Q: QUEUE }));
+    resolveBucket.mockImplementation(async () => {
+      getLogger().warn('Using legacy state bucket name');
+      return 'test-bucket';
+    });
+    const { code, said } = await run('--strict');
+    expect(code).toBe(0);
+    expect(said).toContain('ℹ Using legacy state bucket name');
+  });
+
+  it('reports a nested stack whose template is not in the assembly', async () => {
+    app(stack('A', { Child: NESTED }), stack('B', { Q: BAD_SHAPE }));
+    const { code, said } = await run();
+    expect(code).toBe(1);
+    expect(said).toMatch(/✗ A: .*Child/);
+    expect(said).toMatch(/✗ B: .*Tags/);
+  });
+
+  it('names the nested stack a possible refusal concerns', async () => {
+    app(
+      withNested({
+        Parameters: { Flag: { Type: 'AWS::SSM::Parameter::Value<String>', Default: '/missing' } },
+        Conditions: { Gate: { 'Fn::Equals': [{ Ref: 'Flag' }, 'on'] } },
+        Resources: { Q: { ...BAD_SHAPE, Condition: 'Gate' } },
+      })
+    );
+    expect((await run()).said).toMatch(/⚠ A~Child: If condition Gate holds on deploy: /);
   });
 
   it('ignores a report left by an earlier synthesis and reads one this run writes', async () => {

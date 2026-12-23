@@ -1,4 +1,5 @@
 import { Command, Option } from 'commander';
+import { withDependencyStacks } from './deploy/dependency-closure.js';
 import type { DiffTreeNode } from './diff-recursive.js';
 import {
   createStackTreeReader,
@@ -55,7 +56,7 @@ import { AwsClients, setAwsClients } from '../../utils/aws-clients.js';
 import { bold, cyan, gray, green, red, yellow } from '../../utils/colors.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { CdkdError, withErrorHandling } from '../../utils/error-handler.js';
-import { withWarningSink } from '../../utils/log-warning-sink.js';
+import { type CollectedWarning, withWarningSink } from '../../utils/log-warning-sink.js';
 import { getLogger } from '../../utils/logger.js';
 import { applyRoleArnIfSet } from '../../utils/role-arn.js';
 
@@ -138,6 +139,10 @@ async function runValidate(
   if (stacks.length === 0) throw new Error(renderNoStackMatch(stackPatterns, allStacks));
 
   logger.info(safeMsg`Validating ${stacks.length} of ${allStacks.length} stack(s)...`);
+  const deployed = withDependencyStacks(stacks, allStacks);
+  const deployedNames = new Set(deployed.map(({ stackName }) => stackName));
+  const sharesName = (stack: StackInfo): boolean =>
+    !deployed.includes(stack) && deployedNames.has(stack.stackName) && stack.region !== undefined;
   const sections: Array<[title: string, findings: Finding[]]> = [
     ['Validation plugins', pluginFindings(result.assemblyDir, stacks, allStacks, staleReport)],
     ['Construct annotations', annotationFindings(stacks)],
@@ -147,10 +152,11 @@ async function runValidate(
         ...refusalFindings(() => refuseFailedLookups(stacks, allStacks, result.failedLookups)),
         ...refusalFindings(() =>
           refuseStackNameRegionCollisions(
-            stacks,
+            deployed.concat(allStacks.filter(sharesName)),
             (stack) =>
               stack.region ??
-              (regionNeedsReconciliation(effectiveRegion) ? undefined : effectiveRegion.region)
+              (regionNeedsReconciliation(effectiveRegion) ? undefined : effectiveRegion.region),
+            new Set(deployed)
           )
         ),
         ...(await deployCheckFindings(stacks, allStacks, options, effectiveRegion)),
@@ -216,11 +222,17 @@ async function deployCheckFindings(
   effectiveRegion: EffectiveRegion
 ): Promise<Finding[]> {
   const findings: Finding[] = [];
-  let checking: string | undefined;
-  const collect = (message: string): void => {
-    findings.push({ level: 'warning', ...(checking && { subject: checking }), message });
+  let checking: { subject: string; stackName: string } | undefined;
+  const collect = ({ message, refusalOf }: CollectedWarning): void => {
+    const nested = refusalOf !== undefined && refusalOf !== checking?.stackName;
+    const subject = nested ? refusalOf : checking?.subject;
+    findings.push({
+      level: refusalOf === undefined ? 'info' : 'warning',
+      ...(subject && { subject }),
+      message,
+    });
   };
-  const checkable: StackInfo[] = [];
+  const checkable = new Set<StackInfo>();
   for (const stack of stacks) {
     // Expanding a macro needs a CloudFormation change set, and this command creates nothing.
     if (containsMacro(stack.template) || macroCarryingNestedTemplates(stack).length > 0) {
@@ -238,12 +250,13 @@ async function deployCheckFindings(
       ...refusalFindings(() => refuseRemoteNestedStackRows([stack]), stack.displayName),
     ];
     findings.push(...nested);
-    if (nested.length === 0) checkable.push(stack);
+    if (nested.length === 0) checkable.add(stack);
   }
-  if (checkable.length === 0) return findings;
+  if (checkable.size === 0) return findings;
   await withWarningSink(collect, () =>
-    checkStacks(checkable, allStacks, options, effectiveRegion, findings, (subject) => {
-      checking = subject;
+    checkStacks(stacks, allStacks, options, effectiveRegion, findings, (subject, stack) => {
+      checking = { subject, stackName: stack.stackName };
+      return checkable.has(stack);
     })
   );
   return findings;
@@ -255,7 +268,7 @@ async function checkStacks(
   options: ValidateCommandOptions,
   effectiveRegion: EffectiveRegion,
   findings: Finding[],
-  onStack: (subject: string) => void
+  checksStack: (subject: string, stack: StackInfo) => boolean
 ): Promise<void> {
   const logger = getLogger();
   const providerClasses = await loadProviderClasses();
@@ -286,7 +299,7 @@ async function checkStacks(
     });
     for (const stack of reader.ordered) {
       const subject = reader.shownName(stack);
-      onStack(subject);
+      if (!checksStack(subject, stack)) continue;
       try {
         const { tree } = await reader.read(stack);
         findings.push(...blockingFindings(tree));

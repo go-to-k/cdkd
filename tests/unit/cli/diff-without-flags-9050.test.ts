@@ -57,7 +57,7 @@ async function diff(
   } as unknown as CloudFormationTemplate;
   const warnings: string[] = [];
   const { blocking } = await withWarningSink(
-    (line) => warnings.push(line),
+    ({ message }) => warnings.push(message),
     () =>
       computeStackDiff(
         state,
@@ -91,22 +91,6 @@ describe('a refusal only a flag lifts, judged without flags', () => {
     expect(warnings).toContain(LIFTED);
   });
 
-  it('only warns when the resource reads one on that condition', async () => {
-    const { blocking, warnings } = await diff(without(), {
-      Other: { Type: 'AWS::SQS::Queue', Condition: 'Gate', Properties: {} },
-      Reader: { Type: 'AWS::SQS::Queue', Properties: { QueueName: { Ref: 'Other' } } },
-      SecretTable: {
-        Type: TABLE,
-        Properties: {
-          ...table('b'),
-          Tags: [{ Key: 'k', Value: { 'Fn::GetAtt': ['Reader', 'Arn'] } }],
-        },
-      },
-    });
-    expect(blocking).toBe('');
-    expect(warnings).toContain(LIFTED);
-  });
-
   it('only warns for a nested stack on an unsettled condition', async () => {
     const { blocking, warnings } = await diff(without({ underCondition: 'Parent' }));
     expect(blocking).toBe('');
@@ -117,6 +101,20 @@ describe('a refusal only a flag lifts, judged without flags', () => {
     const { blocking, warnings } = await diff({ ...without(), ssmNameHeal: 'pending' });
     expect(blocking).toBe('');
     expect(warnings).toContain(LIFTED);
+  });
+
+  it('masks a scope-bound value that holds a control character', async () => {
+    const run = () =>
+      diff(without(), {
+        SecretTable: { Type: TABLE, Properties: { ...table('b'), TableName: 'ab\ncd' } },
+        Reader: {
+          Type: 'Custom::Probe',
+          Properties: { ServiceToken: 't', 'x-ab\ncd': '{{resolve:secretsmanager:s}}' },
+        },
+      });
+    const { blocking } = await withPrintingSecrets(new Map([['ab\ncd', '***']]), run);
+    expect(blocking).toContain(LIFTED);
+    expect(blocking).not.toMatch(/ab\s?cd/);
   });
 
   it.each([

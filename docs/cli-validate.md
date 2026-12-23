@@ -50,8 +50,7 @@ What it cannot find:
   taken or a missing permission.
 - **What a deploy checks outside the template and the stack's own record**: an
   export that you remove or change while another deployed stack still imports
-  it, a cross-account reference to a stack that is not there, and a region
-  without `cdkd bootstrap`.
+  it, and a cross-account reference to a stack that is not there.
 - **An error that stops the synthesis itself.** The command then prints that
   error alone. An `aws-cdk-lib` too old to know the
   `@aws-cdk/core:failSynthOnValidationErrors` setting also stops there when a

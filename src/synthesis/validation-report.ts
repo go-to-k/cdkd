@@ -80,6 +80,20 @@ export function readPluginFindings(
 
 const isUnder = (path: string, id: string): boolean => path === id || path.startsWith(`${id}/`);
 
+/** A finding on no stack belongs to its Stage, and counts when a stack of that Stage is selected. */
+function concernsSelection(
+  path: string,
+  selected: readonly string[],
+  all: readonly string[]
+): boolean {
+  if (!all.includes(path) && selected.some((id) => isUnder(id, path))) return true;
+  const owner = all.filter((id) => isUnder(path, id)).sort((a, b) => b.length - a.length)[0];
+  if (owner !== undefined) return selected.includes(owner);
+  const inStageOf = (id: string): boolean =>
+    id.includes('/') && isUnder(path, id.slice(0, id.lastIndexOf('/')));
+  return selected.some(inStageOf) || !all.some((id) => inStageOf(id) || isUnder(id, path));
+}
+
 function findingsOf(
   entry: unknown,
   selected: readonly string[],
@@ -90,10 +104,7 @@ function findingsOf(
   }
   const plugin = text(entry['pluginName']) ?? 'unnamed plugin';
   const annotations = plugin === ANNOTATION_PLUGIN_NAME;
-  /** A Stage's own finding counts when one of its stacks is selected, the app's own always. */
-  const concerns = (path: string): boolean =>
-    selected.some((id) => isUnder(path, id) || isUnder(id, path)) ||
-    !all.some((id) => isUnder(path, id) || isUnder(id, path));
+  const concerns = (path: string): boolean => concernsSelection(path, selected, all);
   const failed = entry['conclusion'] === 'failure';
   const violations = Array.isArray(entry['violations']) ? entry['violations'].filter(isRecord) : [];
   if (failed && violations.length === 0) {
@@ -114,9 +125,14 @@ function findingsOf(
     const own = annotations
       ? paths.filter((path) => path === undefined || !all.some((id) => isUnder(path, id)))
       : paths;
-    if (annotations && own.length === 0) continue;
-    const kept = own.filter((path) => path === undefined || concerns(path));
     const level = levelOf(violation['severity'], failed);
+    if (annotations && own.length === 0) {
+      if (level === 'error' && !paths.some((path) => path !== undefined && concerns(path))) {
+        errorsElsewhere++;
+      }
+      continue;
+    }
+    const kept = own.filter((path) => path === undefined || concerns(path));
     if (paths.length > 0 && kept.length === 0) {
       if (level === 'error') errorsElsewhere++;
       continue;
@@ -132,7 +148,7 @@ function findingsOf(
       ...(fix !== undefined && { fix }),
     });
   }
-  if (!failed || annotations) return findings;
+  if (!failed) return findings;
   if (errorsElsewhere > 0) {
     findings.push({
       level: 'warning',
@@ -142,7 +158,7 @@ function findingsOf(
         'They can stop the synthesis of every stack of the app.',
       constructs: [],
     });
-  } else if (!findings.some((finding) => finding.level === 'error')) {
+  } else if (!annotations && !findings.some((finding) => finding.level === 'error')) {
     findings.push({
       level: 'error',
       plugin,

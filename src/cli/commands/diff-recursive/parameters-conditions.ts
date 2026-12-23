@@ -1,3 +1,4 @@
+import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { invalidGetAttAttributeNames } from '../../../analyzer/getatt-attribute-names.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
@@ -166,7 +167,9 @@ export async function bindParametersAndConditions({
   for (const name of tokenParameterNames) {
     const declaredType = (template.Parameters?.[name] as { Type?: unknown } | undefined)?.Type;
     if (typeof declaredType === 'string' && parameterTypeMayLoseSecretIdentity(declaredType)) {
-      logger.warn(
+      warnOfRefusal(
+        logger,
+        stackName,
         `Stack ${displayStackName(stackName)}: parameter ${displayIdent(name)} is declared Type: ${displayIdent(declaredType)} and is fed ` +
           `a secret dynamic reference. 'cdkd deploy' refuses this when the coercion actually ` +
           `destroys the plaintext (a comma-bearing secret in a list-typed parameter) — declare ` +
@@ -225,14 +228,18 @@ export async function bindParametersAndConditions({
       if (!deployBinds || parentDecides) continue;
       if (error instanceof Error && isMarkedNonRetryable(error)) {
         if (runWrittenParameters.has(name)) {
-          logger.warn(
+          warnOfRefusal(
+            logger,
+            stackName,
             safeMsg`Unless another stack or nested stack of this app writes it first: ${error.message}`
           );
         } else {
           refusals.push(error.message);
         }
       } else {
-        logger.warn(
+        warnOfRefusal(
+          logger,
+          stackName,
           safeMsg`Stack ${displayStackName(stackName)}: parameter ${displayIdent(name)} could not be read, so this diff shows its readers as (known after deploy), and \`cdkd deploy\` fails if it cannot read it either: ${describeAwsFailure(error).summary}`
         );
       }
@@ -376,7 +383,9 @@ export async function bindParametersAndConditions({
     if (certain !== undefined) {
       refusals.push(certain.message);
     } else if (isSelectOutOfBounds(error)) {
-      logger.warn(
+      warnOfRefusal(
+        logger,
+        stackName,
         `${message}. \`cdkd deploy\` refuses this template${deployBinds ? ' unless a value it settles later changes the list' : ''}.`
       );
     } else {

@@ -1,5 +1,7 @@
+import type { Command } from 'commander';
 import { describe, expect, it } from 'vite-plus/test';
-import { reorderArgs } from '../../../src/cli/reorder-args.js';
+import { buildProgram } from '../../../src/cli/program.js';
+import { reorderArgs, VALUE_OPTIONS } from '../../../src/cli/reorder-args.js';
 
 const COMMANDS = new Set(['deploy', 'validate']);
 const reorder = (...args: string[]): string[] =>
@@ -23,8 +25,29 @@ describe('reorderArgs', () => {
       ['deploy', 'validate'],
       ['deploy', 'validate'],
     ],
-    [['--profile', 'validate'], ['--profile', 'validate']],
+    [
+      ['--profile', 'validate'],
+      ['--profile', 'validate'],
+    ],
   ])('%j becomes %j', (args, expected) => {
     expect(reorder(...args)).toEqual(expected);
+  });
+
+  it('knows every option of the CLI that takes a value', () => {
+    const takesValue = new Set<string>();
+    const takesNone = new Set<string>();
+    const walk = (command: Command): void => {
+      for (const option of command.options) {
+        for (const name of [option.short, option.long]) {
+          if (name) (option.required ? takesValue : takesNone).add(name);
+        }
+      }
+      command.commands.forEach(walk);
+    };
+    walk(buildProgram());
+    expect(takesValue.size).toBeGreaterThan(20);
+    expect([...VALUE_OPTIONS].sort()).toEqual(
+      [...takesValue].filter((name) => !takesNone.has(name)).sort()
+    );
   });
 });

@@ -77,6 +77,7 @@ describe('readPluginFindings', () => {
     ['its Stage', 'S', 'error'],
     ['a construct outside every stack', 'Loose', 'error'],
     ['another Stage', 'T', 'warning'],
+    ['a construct beside the stacks of another Stage', 'T/Helper', 'warning'],
   ])('judges an error on %s', (_what, path, level) => {
     write(plugin('failure', [violation('error', path)]));
     const found = readPluginFindings(dir, [stack('S/A')], [stack('S/A'), stack('T/B')]);
@@ -119,6 +120,31 @@ describe('readPluginFindings', () => {
       ],
     });
     expect(readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')])).toEqual([]);
+  });
+
+  it('counts an unselected stack holding a selected nested Stage as another stack', () => {
+    write(plugin('failure', [violation('error', 'Pipeline'), violation('error', 'Pipeline/Prod')]));
+    const all = [stack('Pipeline'), stack('Pipeline/Prod/Api')];
+    const found = readPluginFindings(dir, [all[1]!], all);
+    expect(found.map(({ level, constructs }) => [level, ...constructs])).toEqual([
+      ['error', 'Pipeline/Prod'],
+      ['warning'],
+    ]);
+  });
+
+  it('warns about an annotated error of an unselected stack, which stops the synthesis', () => {
+    write({
+      pluginReports: [
+        {
+          pluginName: 'Construct Annotations',
+          conclusion: 'failure',
+          violations: [violation('error', 'A'), violation('error', 'B')],
+        },
+      ],
+    });
+    const found = readPluginFindings(dir, [stack('A')], [stack('A'), stack('B')]);
+    expect(found.map(({ level }) => level)).toEqual(['warning']);
+    expect(found[0]?.message).toContain('1 error(s) in stacks that were not selected');
   });
 
   it('keeps an annotation that belongs to no stack, which the manifest lacks', () => {
