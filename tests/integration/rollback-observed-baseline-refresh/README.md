@@ -49,8 +49,10 @@ Env: `AWS_REGION` (default `us-east-1`), `STATE_BUCKET` (required).
    `LifecycleConfiguration.Rules` on the rule `Id` (#6526), or `TTL: 300 ->
    300` on the record (#7129).
 4. Deploy v2 again under `--no-rollback` (assert it fails and `www2` is live),
-   run `cdkd rollback --force`, and repeat the record assertions and the
-   clean `cdkd drift`.
+   set the log group's retention to 30 days with the AWS CLI and record it with
+   `cdkd drift --accept`, run `cdkd rollback --force`, and repeat the record
+   assertions and the clean `cdkd drift`. Assert the baseline keeps 30, then put
+   7 back and accept it.
 5. Set the log group's retention to 30 days with the AWS CLI, then deploy v2
    (assert it fails). Assert the rollback restored the tag and left the
    retention at 30, `cdkd drift` exits 1 naming `RetentionInDays` (before #8963

@@ -137,9 +137,9 @@ const PATHS: Record<string, Path> = {
 };
 
 describe.each(Object.entries(PATHS))('%s', (label, run) => {
-  // A rollback keeps the earlier snapshot of a list it left alone, so there is nothing to ask.
+  // A rollback stores a declared list it left alone as the snapshot has it: nothing to ask.
   const looksUp = (pair: string): boolean =>
-    label !== 'a rollback' || CASES[pair]!.stranger === undefined;
+    label !== 'a rollback' || CASES[pair]!.parentProperties === undefined;
 
   it.each(Object.keys(CASES))('stores no secret of another stack: %s', async (pair) => {
     const s = scenario(pair);

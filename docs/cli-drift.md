@@ -99,10 +99,16 @@ visible. When cdkd records a snapshot for a property it did not just write
 (a deploy that updates other properties of the resource, the next deploy after
 a failed or interrupted one left a resource without a snapshot, `cdkd import`,
 a rollback, for the properties it did not send or that AWS reported done but
-did not apply), each property where AWS differs from what cdkd recorded keeps
-cdkd's value in the snapshot, so drift reports it and `--revert` restores it.
+did not apply), each property your app declares where AWS differs from what
+cdkd recorded keeps cdkd's value in the snapshot, so drift reports it and
+`--revert` restores it. For a property your app does not declare, a deploy or a
+rollback that updates the resource takes what AWS holds then. So does a
+rollback under `--no-wait` for a property it sent, including a member added to
+that list outside cdkd. If a comparison fails and cdkd has no earlier value to
+keep, it warns with the resource's name.
 [`cdkd state refresh-observed`](cli-state-writing.md#cdkd-state-refresh-observed)
-and `--accept` are the exceptions: they take what AWS holds.
+and `--accept` are the exceptions: they take what AWS holds. A value recorded
+that way after a failed deploy stays recorded when you then run `cdkd rollback`.
 
 Some resources have no snapshot, for example one deployed with
 `--no-capture-observed-state`. For those, drift compares against the

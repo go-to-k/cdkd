@@ -16,7 +16,7 @@
  * The writer population itself is fenced by the observedProperties critic's
  * BASELINE_WRITERS table (`scripts/check-observed-properties-redaction.ts`).
  *
- * Property twin of `CdkdCaptureBaseline.tla:216` (NoLaunderedDeclared): its
+ * Property twin of `CdkdCaptureBaseline.tla:217` (NoLaunderedDeclared): its
  * Import / Refresh / RevertNotTaken actions are the writers here.
  */
 import { describe, expect, it, vi } from 'vite-plus/test';
@@ -127,10 +127,16 @@ const READ_KEYS = [
   'Other',
 ];
 
+let compareFails = false;
+
 function provider(read: () => Record<string, unknown>): ResourceProvider {
   return {
     readCurrentState: async () => structuredClone(read()),
     getDriftReadbackKeys: () => READ_KEYS,
+    getDriftUnknownPaths: () => {
+      if (compareFails) throw new Error('compare');
+      return [];
+    },
   } as unknown as ResourceProvider;
 }
 
@@ -145,7 +151,7 @@ function record(properties: Record<string, unknown>, extra: Partial<ResourceStat
   };
 }
 
-const quietLogger = { debug: () => {}, info: () => {}, warn: () => {} };
+const quietLogger = { debug: () => {}, info: () => {}, warn: vi.fn((_message: string) => {}) };
 
 function captureWith(p: ResourceProvider): ObservedCapture {
   return new ObservedCapture({
@@ -299,4 +305,48 @@ describe('a fresh read installed as a baseline keeps every difference drift repo
     const drifted = await WRITERS[writer]!(shape, shape.drifted);
     expect(await driftPaths(drifted, live(writer, shape.held)), 'restoring the claim clears the report').toEqual([]);
   });
+
+  const SHAPE: Shape = {
+    name: 'two properties',
+    declared: { VisibilityTimeout: 60 },
+    held: { VisibilityTimeout: 60, QueueArn: 'arn' },
+    drifted: { VisibilityTimeout: 61, QueueArn: 'moved' },
+  };
+  const failing = async (writer: string): Promise<ResourceState> => {
+    quietLogger.warn.mockClear();
+    compareFails = true;
+    try {
+      return await WRITERS[writer]!(SHAPE, SHAPE.drifted);
+    } finally {
+      compareFails = false;
+    }
+  };
+
+  it.each(['in-place update of another key', 'rollback of another key'])(
+    '%s: a comparison that fails keeps the earlier value of a declared property',
+    async (writer) => {
+      const rec = await failing(writer);
+      expect(rec.observedProperties).toMatchObject({ VisibilityTimeout: 60, QueueArn: 'moved' });
+      expect(await driftPaths(rec, live(writer, SHAPE.drifted))).toEqual(['VisibilityTimeout']);
+    }
+  );
+
+  it.each(['deploy-start refresh', 'rollback in-place revert'])(
+    '%s: a comparison that fails with no earlier value to keep warns with the resource',
+    async (writer) => {
+      expect((await failing(writer)).observedProperties).toEqual(SHAPE.drifted);
+      const warned = quietLogger.warn.mock.calls.flat().filter((m) => /could not compare/.test(m));
+      expect(warned).toEqual([expect.stringMatching(/^Queue \(AWS::SQS::Queue\): /)]);
+    }
+  );
+
+  it.each(['in-place update of another key', 'rollback of another key'])(
+    '%s: AWS holding the declared value is stored where an accepted one was reset',
+    async (writer) => {
+      const accepted = { ...SHAPE, held: { VisibilityTimeout: 90 } };
+      const rec = await WRITERS[writer]!(accepted, SHAPE.held);
+      expect(rec.observedProperties).toMatchObject(SHAPE.held);
+      expect(await driftPaths(rec, live(writer, SHAPE.held))).toEqual([]);
+    }
+  );
 });

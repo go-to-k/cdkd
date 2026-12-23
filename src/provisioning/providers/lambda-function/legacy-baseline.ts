@@ -5,6 +5,7 @@ import {
 } from '../../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { getLogger } from '../../../utils/logger.js';
+import { driftLookupsBarred } from '../../drift-lookup-scope.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
 /**
@@ -55,6 +56,7 @@ async function completedDurableConfig(
   if (recorded != null && (recorded !== declaredKey || KMS_KEY_ARN.test(declaredKey))) {
     return undefined;
   }
+  if (!KMS_KEY_ARN.test(declaredKey) && driftLookupsBarred()) return undefined;
   const key = KMS_KEY_ARN.test(declaredKey)
     ? declaredKey
     : ((await resolveKeyArn(owner, declaredKey)) ?? declaredKey);

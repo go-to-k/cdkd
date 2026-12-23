@@ -48,9 +48,9 @@
                earlier baseline) against the import's read
      Revert    replay-observed-refresh.ts#withRefreshedObservedBaseline a rollback in-place revert's
                re-read; replay-revert-unapplied.ts#baselineAfterRevert the keys it sent; a
-               key AWS is still changing is no evidence (RevertNotTaken).  A key
-               the revert did not send keeps the earlier baseline's value
-               (RevertOther, RevertKeepsUntouched)
+               key AWS is still changing is no evidence (RevertNotTaken).  A
+               declared key the revert did not send keeps the earlier baseline's
+               value where AWS holds another (RevertOther, RevertKeepsUntouched)
 
    AWS traits (per run):
      staleHead  the read client's kept-alive connection answers HEAD with 404
@@ -73,7 +73,7 @@ EXTENDS Naturals
 \* CanFail: whether a deploy may fail before its drain (FALSE keeps a #8569
 \* witness on its own read-miss counterexample).
 \* RevertKeepsUntouched: a rollback's re-read keeps the earlier baseline at the
-\* keys the revert did not send (#8963; FALSE is main before it).
+\* declared keys the revert did not send (#8963; FALSE is main before it).
 \* SeedExpected: a writer installing a fresh read keeps the claim at each
 \* difference (#8661; FALSE is main before it).  Rewriters: whether the later
 \* writers run at all (FALSE keeps the #8569 / #8575 witnesses as they were).
@@ -182,7 +182,8 @@ RevertNotTaken ==
 RevertOther ==
   /\ Rewriters /\ phase = "saved" /\ baseline /\ ~rewritten
   /\ baseClaim' = (RevertKeepsUntouched \/ ~declOob)
-  /\ oob' = (oob /\ RevertKeepsUntouched)
+  \* As in Refresh: an undeclared change is in the read.
+  /\ oob' = FALSE
   /\ rewritten' = TRUE
   /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, report, failed, declOob>>
 

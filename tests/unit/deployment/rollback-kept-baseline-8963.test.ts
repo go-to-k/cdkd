@@ -16,7 +16,10 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (importOrig
 const SECRET = 'hunter2-plaintext-8963';
 const SECRET_REF = '{{resolve:secretsmanager:s8963:SecretString}}';
 vi.mock('../../../src/utils/aws-clients.js', () => ({
-  getAwsClients: () => ({ secretsManager: { send: async () => ({ SecretString: SECRET }) } }),
+  getAwsClients: () => ({
+    secretsManager: { send: async () => ({ SecretString: SECRET }) },
+    ssm: { send: async () => ({ Parameter: { Value: 'plain-a', Type: 'String' } }) },
+  }),
   setAwsClients: vi.fn(),
   AwsClients: vi.fn(),
 }));
@@ -67,6 +70,7 @@ interface Cell {
   update?: Bag;
   ctx?: Partial<RollbackExecutorContext>;
   readFails?: true;
+  compareFails?: true;
 }
 
 const LOG_GROUP = 'AWS::Logs::LogGroup';
@@ -105,13 +109,13 @@ const CELLS: Record<string, Cell> = {
     stored: group(7),
     drift: ['RetentionInDays'],
   },
-  'not sent and undeclared': {
+  'not sent and undeclared: what AWS holds, as after a deploy': {
     declared: group(7),
     snapshot: group(7, 'old', { LogGroupClass: 'STANDARD' }),
     forward: group(7, 'new'),
     live: group(7, 'old', { LogGroupClass: 'OUTSIDE' }),
-    stored: group(7, 'old', { LogGroupClass: 'STANDARD' }),
-    drift: ['LogGroupClass'],
+    stored: group(7, 'old', { LogGroupClass: 'OUTSIDE' }),
+    drift: [],
   },
   'not sent and unchanged, in another spelling': {
     declared: group('7'),
@@ -142,8 +146,8 @@ const CELLS: Record<string, Cell> = {
     snapshot: group(30),
     forward: group(7, 'new'),
     live: group(7),
-    stored: group(30),
-    drift: ['RetentionInDays'],
+    stored: group(7),
+    drift: [],
   },
   'moved by the forward update and put back by the revert': {
     declared: { Tags: tags('old'), Mode: 'a' },
@@ -205,13 +209,117 @@ const CELLS: Record<string, Cell> = {
     stored: { Tags: tags('old'), LifecycleHookSpecificationList: [hook('own')] },
     drift: ['LifecycleHookSpecificationList'],
   },
-  'a grant added outside cdkd where the snapshot has none': {
+  'a capacity AWS moved with the size the deploy sent': {
+    type: 'AWS::AutoScaling::AutoScalingGroup',
+    declared: { MinSize: '1', MaxSize: '4' },
+    snapshot: { MinSize: '1', MaxSize: '4', DesiredCapacity: '1' },
+    forward: { MinSize: '2', MaxSize: '4' },
+    live: { MinSize: '1', MaxSize: '4', DesiredCapacity: '2' },
+    stored: { MinSize: '1', MaxSize: '4', DesiredCapacity: '2' },
+    drift: [],
+  },
+  'a zone a failover changed': {
+    type: 'AWS::RDS::DBInstance',
+    declared: { Tags: tags('old'), MultiAZ: true },
+    snapshot: { Tags: tags('old'), MultiAZ: true, AvailabilityZone: 'us-east-1a' },
+    forward: { Tags: tags('new'), MultiAZ: true },
+    live: { Tags: tags('old'), MultiAZ: true, AvailabilityZone: 'us-east-1b' },
+    stored: { Tags: tags('old'), MultiAZ: true, AvailabilityZone: 'us-east-1b' },
+    drift: [],
+  },
+  'accepted after the failed deploy': {
+    declared: group(7),
+    forward: group(7, 'new'),
+    forwardExtra: { observedProperties: group(30, 'new') },
+    live: group(30),
+    stored: group(30),
+    drift: [],
+  },
+  'accepted after the failed deploy, then changed again': {
+    declared: group(7),
+    forward: group(7, 'new'),
+    forwardExtra: { observedProperties: group(30, 'new') },
+    live: group(90),
+    stored: group(30),
+    drift: ['RetentionInDays'],
+  },
+  'a removal accepted after the failed deploy': {
+    declared: group(7),
+    forward: group(7, 'new'),
+    forwardExtra: { observedProperties: { Tags: tags('new') } },
+    live: { Tags: tags('old') },
+    stored: { Tags: tags('old') },
+    drift: [],
+  },
+  'accepted after the failed deploy, and a read that fails': {
+    declared: group(7),
+    forward: group(7, 'new'),
+    forwardExtra: { observedProperties: group(30, 'new') },
+    live: group(30),
+    readFails: true,
+    stored: group(30),
+    drift: [],
+  },
+  'accepted after the failed deploy, and no capture': {
+    declared: group(7),
+    forward: group(7, 'new'),
+    forwardExtra: { observedProperties: group(30, 'new') },
+    live: group(30),
+    ctx: { captureObservedState: false },
+    stored: group(30),
+    drift: [],
+  },
+  'accepted after a deploy that began without a snapshot': {
+    declared: group(7),
+    forward: group(7, 'new'),
+    forwardExtra: { observedProperties: group(30, 'new') },
+    live: group(30),
+    extra: { observedProperties: undefined as never },
+    stored: group(30),
+    drift: [],
+  },
+  'accepted after a deploy that began without a snapshot, and a read that fails': {
+    declared: group(7),
+    forward: group(7, 'new'),
+    forwardExtra: { observedProperties: group(30, 'new') },
+    live: group(30),
+    extra: { observedProperties: undefined as never },
+    readFails: true,
+    stored: undefined,
+    drift: ['RetentionInDays'],
+  },
+  'a snapshot with a masked value beside an accepted one': {
+    declared: group(7, 'old', { Env: 'e' }),
+    forward: group(7, 'new', { Env: 'e' }),
+    forwardExtra: { observedProperties: group(30, 'new', { Env: '***' }) },
+    live: group(30, 'old', { Env: 'e' }),
+    stored: group(30, 'old', { Env: 'e' }),
+    drift: [],
+  },
+  'sent for a value only the current record holds': {
+    declared: group(7),
+    snapshot: group(30),
+    forward: group(7, 'new'),
+    forwardExtra: { properties: group(14, 'new') },
+    live: group(90),
+    stored: group(90),
+    drift: [],
+  },
+  'an accepted value beside a public parameter, then changed again': {
+    declared: group(7, 'old', { Mode: 'x-{{resolve:ssm:/p8963}}' }),
+    forward: group(7, 'new', { Mode: 'x-{{resolve:ssm:/p8963}}' }),
+    forwardExtra: { observedProperties: group(7, 'new', { Mode: 'x-accepted' }) },
+    live: group(7, 'old', { Mode: 'x-third' }),
+    stored: group(7, 'old', { Mode: 'x-accepted' }),
+    drift: ['Mode'],
+  },
+  'a grant added outside cdkd at an undeclared property: as after a deploy': {
     type: 'AWS::IAM::Role',
     declared: { Description: 'old' },
     forward: { Description: 'new' },
     live: { Description: 'old', ManagedPolicyArns: ['arn:aws:iam::aws:policy/AdministratorAccess'] },
-    stored: { Description: 'old' },
-    drift: ['ManagedPolicyArns'],
+    stored: { Description: 'old', ManagedPolicyArns: ['arn:aws:iam::aws:policy/AdministratorAccess'] },
+    drift: [],
   },
   'a capacity a scaler in the stack moves': {
     type: 'AWS::ECS::Service',
@@ -276,7 +384,7 @@ beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.unstubAllEnvs());
 
 /** The replays an automatic rollback and `cdkd rollback` share, nested children included. */
-async function rollBack(arm: 'completed' | 'failed', cell: Cell) {
+async function rollBack(arm: 'completed' | 'failed', cell: Cell, options?: Parameters<typeof replayFailedOperations>[4]) {
   const type = cell.type ?? LOG_GROUP;
   const previous = record(type, cell.declared, { observedProperties: cell.snapshot ?? cell.declared, ...cell.extra });
   const readCurrentState = vi.fn(async () => {
@@ -288,6 +396,11 @@ async function rollBack(arm: 'completed' | 'failed', cell: Cell) {
     delete: vi.fn(),
     update: vi.fn(async () => ({ physicalId: previous.physicalId, ...cell.update })),
     readCurrentState,
+    ...(cell.compareFails && {
+      getDriftUnknownPaths: () => {
+        throw new Error('compare');
+      },
+    }),
   };
   const { physicalId } = previous;
   const state: Record<string, ResourceState> = {
@@ -305,7 +418,7 @@ async function rollBack(arm: 'completed' | 'failed', cell: Cell) {
   const result =
     arm === 'completed'
       ? await replayRollback([{ ...op, properties: cell.forward, oldResourceRetained: false }], state, 'S', ctx)
-      : await replayFailedOperations([{ ...op, attemptedProperties: cell.forward }], state, 'S', ctx);
+      : await replayFailedOperations([{ ...op, attemptedProperties: cell.forward }], state, 'S', ctx, options);
   expect(result.failures).toBe(0);
   expect(provider.update).toHaveBeenCalledTimes(1);
   return { restored: state[ID]!, state, provider };
@@ -332,9 +445,9 @@ describe.each(['completed', 'failed'] as const)('the revert of a %s update', (ar
     expect(await driftKeys(state, cell.live)).toEqual(cell.drift);
     expect(JSON.stringify(restored)).not.toContain(SECRET);
     // An update AWS is still applying is polled first, as before.
-    const reads = cell.forwardExtra ? 3 : 1;
-    expect(provider.readCurrentState.mock.calls.length).toBeLessThanOrEqual(reads);
-    expect(vi.mocked(logger.warn!)).toHaveBeenCalledTimes(cell.forwardExtra ? 1 : 0);
+    const polled = cell.forwardExtra?.unsettledProperties !== undefined;
+    expect(provider.readCurrentState.mock.calls.length).toBeLessThanOrEqual(polled ? 3 : 1);
+    expect(vi.mocked(logger.warn!)).toHaveBeenCalledTimes(polled ? 1 : 0);
   });
 
   it('keeps the earlier value without waiting for AWS too', async () => {
@@ -343,4 +456,50 @@ describe.each(['completed', 'failed'] as const)('the revert of a %s update', (ar
     expect(restored.observedProperties).toEqual(group(7));
     expect(await driftKeys(state, group(30))).toEqual(['RetentionInDays']);
   });
+
+  it('keeps the earlier value where the comparison throws, and warns of what the revert sent', async () => {
+    const { restored } = await rollBack(arm, { ...CELLS['not sent and declared']!, compareFails: true });
+    expect(restored.observedProperties).toEqual(group(7));
+    expect(vi.mocked(logger.warn!).mock.calls.flat().join()).toMatch(/^R \(AWS::Logs::LogGroup\).*could not compare/);
+  });
+});
+
+/** An automatic rollback reverts only what the failed update's accepted calls sent. */
+it('reports an outside change at a key the failed update attempted and never sent', async () => {
+  const cell: Cell = {
+    declared: { Code: 'a', Reserved: 1 },
+    snapshot: { Code: 'a', Reserved: 5 },
+    forward: { Code: 'b', Reserved: 2 },
+    forwardExtra: { properties: { Code: 'a', Reserved: 1 } },
+    live: { Code: 'a', Reserved: 9 },
+    stored: undefined,
+    drift: [],
+  };
+  const own = { names: new Set(['Code']), items: new Map(), lateSuccess: false };
+  const { state } = await rollBack('failed', cell, { previousFromRecord: new Map([[ID, own]]) });
+  expect(state[ID]!.observedProperties).toEqual({ Code: 'a', Reserved: 5 });
+  expect(await driftKeys(state, cell.live)).toEqual(['Reserved']);
+});
+
+it('takes the snapshot accepted after the last of two kept failures', async () => {
+  const oldest = record(LOG_GROUP, group(7), { observedProperties: group(7) });
+  const between = record(LOG_GROUP, group(7, 'mid'));
+  const state = { [ID]: record(LOG_GROUP, group(7, 'new'), { observedProperties: group(30, 'new') }) };
+  let live = group(30, 'mid');
+  const provider = {
+    update: vi.fn(async () => ({ physicalId: 'r-1' })),
+    readCurrentState: vi.fn(async () => structuredClone(live)),
+  };
+  const ctx = {
+    region: 'us-east-1',
+    logger,
+    providerRegistry: { getProviderFor: () => ({ provider }) },
+    recordEvent: () => {},
+  } as unknown as RollbackExecutorContext;
+  const op = { logicalId: ID, changeType: 'UPDATE' as const, resourceType: LOG_GROUP, physicalId: 'r-1', oldResourceRetained: false };
+  await replayRollback([{ ...op, properties: group(7, 'new'), previousState: between }], state, 'S', ctx);
+  live = group(30);
+  await replayRollback([{ ...op, properties: group(7, 'mid'), previousState: oldest }], state, 'S', ctx);
+  expect(state[ID]!.observedProperties).toEqual(group(30));
+  expect(await driftKeys(state, live)).toEqual([]);
 });

@@ -235,6 +235,11 @@ if [ "${DEPLOY_RC}" -eq 0 ]; then
   exit 1
 fi
 expect_eq "Phase 3: --no-rollback left the rename in place" "$(live_cnames)" "www2.${ZONE_NAME}."
+# Accepted between the failed deploy and the rollback, which must keep it.
+aws logs put-retention-policy --log-group-name "${LOG_GROUP}" --retention-in-days 30 --region "${REGION}"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --accept --yes
+expect_eq "Phase 3: drift --accept recorded the retention" \
+  "$(group_field 'r.observedProperties?.RetentionInDays')" "30"
 node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
   >"${LOG_DIR}/rollback.log" 2>&1 || { sed 's/^/  /' "${LOG_DIR}/rollback.log"; echo "FAIL: cdkd rollback failed" >&2; exit 1; }
 sed 's/^/  /' "${LOG_DIR}/rollback.log" || true
@@ -253,6 +258,11 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
   exit 1
 fi
 echo "    OK: no drift after cdkd rollback"
+expect_eq "Phase 3: the rollback left the accepted retention" "$(live_retention)" "30"
+expect_eq "Phase 3: the baseline keeps the accepted retention (go-to-k/cdkd#8963)" \
+  "$(group_field 'r.observedProperties?.RetentionInDays')" "30"
+aws logs put-retention-policy --log-group-name "${LOG_GROUP}" --retention-in-days 7 --region "${REGION}"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --accept --yes
 
 echo "==> Phase 4: retention changed outside cdkd, then a failed deploy that updates only the group's tag"
 expect_eq "Phase 4: retention before the change" "$(live_retention)" "7"

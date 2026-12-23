@@ -438,8 +438,9 @@ Revert(prev, failedDecl, u, cur) ==
              ELSE prev.obs # None /\ failedDecl # None /\ after = failedDecl
                   /\ after # prev.obs
       \* replay-revert-unapplied.ts#baselineAfterRevert (#8963): the revert sent
-      \* nothing for P, so its snapshot stays, whatever the read says.
-      untouched == failedDecl = prev.decl /\ ~u
+      \* nothing for a declared P, so its snapshot stays unless AWS holds the declared
+      \* value.  An undeclared P takes the read, as after a deploy.
+      untouched == prev.decl # None /\ failedDecl = prev.decl /\ ~u /\ after # prev.decl
   IN <<after, x[2],
        \* replay-observed-refresh.ts#withRefreshedObservedBaseline: re-read only a record that has a snapshot;
        \* an undeclared P kept unsettled keeps the restored snapshot's value
@@ -453,7 +454,7 @@ Revert(prev, failedDecl, u, cur) ==
 \* declares: a reading of a drifted declared value keeps it (drift, which
 \* CloudFormation does not repair on an unrelated update either).
 Captured(r, l) == r.decl # None /\ r.decl # l
-\* A rollback that sent nothing for P keeps the snapshot (#8963), so a drift it
+\* A rollback that sent nothing for a declared P keeps the snapshot (#8963), so a drift it
 \* shows stays one.
 RolledBack(r, rv) ==
   Captured(r, rv[1]) \/ (drift /\ ~rv[3].uns /\ rv[3].obs # None /\ rv[3].obs # rv[1])

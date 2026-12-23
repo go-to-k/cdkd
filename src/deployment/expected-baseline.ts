@@ -24,6 +24,7 @@ import { acceptedCreateOnlyDropsOf } from '../types/state/helpers.js';
 import type { PropertyDrift } from '../analyzer/drift-calculator.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
+import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -48,6 +49,11 @@ interface ExpectedBaselineArgs {
   against?: 'drift-baseline' | 'template';
   keys?: ReadonlySet<string>;
   proof?: Record<string, unknown>;
+  /**
+   * The earlier baseline, for `keys` nothing was sent at: one stays as it has it where the
+   * comparison fails, but never where AWS holds the declared value.
+   */
+  unsent?: Record<string, unknown> | undefined;
   /** Asked last, about what is really stored: a seeded key no longer holds what AWS added. */
   settle?: SettleBaseline | undefined;
 }
@@ -65,19 +71,33 @@ export async function baselineHoldingExpected(
 }
 
 async function expectedBaselineOf(args: ExpectedBaselineArgs): Promise<ExpectedBaseline> {
-  const none = (compared: boolean): ExpectedBaseline => ({
-    baseline: args.read,
-    seeded: [],
-    unseeded: [],
-    compared,
-  });
-  if (args.keys !== undefined && args.keys.size === 0) return none(true);
-  if (args.provider === undefined) return none(false);
+  if (args.keys !== undefined && args.keys.size === 0) {
+    return { baseline: args.read, seeded: [], unseeded: [], compared: true };
+  }
+  if (args.provider === undefined) return uncompared(args);
   try {
     return await seedExpected({ ...args, provider: args.provider });
   } catch {
-    return none(false);
+    return uncompared(args);
   }
+}
+
+function uncompared({ read, unsent, keys }: ExpectedBaselineArgs): ExpectedBaseline {
+  const baseline = { ...read };
+  const seeded: string[] = [];
+  for (const key of (unsent && keys) ?? []) {
+    const [was, now] = [unsent!, read].map((bag) => (hasOwnKey(bag, key) ? bag[key] : undefined));
+    if (keyOrderFreeJson(was) === keyOrderFreeJson(now)) continue;
+    if (was === undefined) delete baseline[key];
+    else setOwn(baseline, key, structuredClone(was));
+    seeded.push(key);
+  }
+  return {
+    baseline: seeded.length > 0 ? baseline : read,
+    seeded: seeded.sort(),
+    unseeded: [],
+    compared: false,
+  };
 }
 
 async function seedExpected(
@@ -104,6 +124,15 @@ async function seedExpected(
         seedKey(structuredClone(proof), proof, declared, key, against, record.resourceType) !==
           'same'
       ) {
+        byKey.delete(key);
+      }
+    }
+  }
+  if (byKey.size > 0 && args.unsent !== undefined && prior !== undefined) {
+    // A write of every property may have put the declared value back. A reference proves nothing.
+    const differing = groupByKey(await compare(args, declared, true), args.keys, declared, read);
+    for (const key of [...byKey.keys()]) {
+      if (!differing.has(key) && !secretBearingKey(record, read, key)) {
         byKey.delete(key);
       }
     }
