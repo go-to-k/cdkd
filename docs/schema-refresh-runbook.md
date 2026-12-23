@@ -112,6 +112,12 @@ Daily, on `bot/cfn-schema-refresh/<YYYY-MM-DD>`:
 Nothing that encodes a judgement is touched: no `unhandledByDesign`, no
 `bogusTolerated`, no `NESTED_KEY_ALLOW_LIST`, no provider code.
 
+`tests/fixtures/api-create-only-candidates.json` is not written by this job
+either: it needs botocore's API models. After a type enters the schema fixtures,
+or an API gains an update call, run
+`node scripts/refresh-api-create-only-candidates.ts <botocore data directory>`
+by hand.
+
 The **standing backfill campaign is not written by this job**. A separate
 workflow, `backfill-issues-sync.yml`, reconciles it — one generated issue per
 resource type, with no parent issue — whenever

@@ -587,6 +587,11 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
     ]),
   });
 
+  // Neither the registry schema nor the service spec says so; UpdateRuleGroup takes no Capacity.
+  this.rules.set('AWS::WAFv2::RuleGroup', {
+    replacementProperties: new Set(['Capacity']),
+  });
+
   this.rules.set('AWS::EMR::Cluster', {
     replacementProperties: new Set(),
     conditionalReplacements: new Map([['Instances', emrClusterInstancesReplaced]]),

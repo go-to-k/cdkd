@@ -1,0 +1,851 @@
+{
+  "_comment": [
+    "Top-level properties the create call of a type takes and its update call does not, which no",
+    "registry schema marks as create-only (go-to-k/cdkd#9049). Candidates only: CloudFormation",
+    "updated most measured ones in place. Refresh: `node --experimental-strip-types",
+    "scripts/refresh-api-create-only-candidates.ts <botocore data directory>`."
+  ],
+  "types": {
+    "AWS::AccessAnalyzer::Analyzer": [
+      "ArchiveRules"
+    ],
+    "AWS::AmazonMQ::Broker": [
+      "DataReplicationPrimaryBrokerArn",
+      "Users"
+    ],
+    "AWS::AppConfig::Extension": [
+      "LatestVersionNumber"
+    ],
+    "AWS::AppFlow::Connector": [
+      "ConnectorProvisioningType"
+    ],
+    "AWS::AppFlow::ConnectorProfile": [
+      "KMSArn"
+    ],
+    "AWS::AppIntegrations::Application": [
+      "Namespace"
+    ],
+    "AWS::AppIntegrations::DataIntegration": [
+      "FileConfiguration",
+      "ObjectConfiguration"
+    ],
+    "AWS::AppSync::GraphQLApi": [
+      "ApiType",
+      "Visibility"
+    ],
+    "AWS::Assurance::Environment": [
+      "Description"
+    ],
+    "AWS::AuditManager::Assessment": [
+      "Description"
+    ],
+    "AWS::AutoScaling::AutoScalingGroup": [
+      "LifecycleHookSpecificationList"
+    ],
+    "AWS::Batch::ConsumableResource": [
+      "TotalQuantity"
+    ],
+    "AWS::BedrockAgentCore::Dataset": [
+      "SchemaType"
+    ],
+    "AWS::BedrockAgentCore::Memory": [
+      "IndexedKeys"
+    ],
+    "AWS::CleanRooms::Collaboration": [
+      "IsMetricsEnabled"
+    ],
+    "AWS::CleanRooms::Membership": [
+      "IsMetricsEnabled",
+      "PaymentConfiguration"
+    ],
+    "AWS::CloudFormation::Stack": [
+      "TimeoutInMinutes"
+    ],
+    "AWS::CloudFront::KeyValueStore": [
+      "ImportSource"
+    ],
+    "AWS::CloudTrail::Dashboard": [
+      "Name"
+    ],
+    "AWS::Cognito::UserPool": [
+      "AliasAttributes",
+      "Schema",
+      "UsernameAttributes",
+      "UsernameConfiguration"
+    ],
+    "AWS::Comprehend::DocumentClassifier": [
+      "ModelPolicy"
+    ],
+    "AWS::Comprehend::DocumentClassifierEndpoint": [
+      "ModelArn"
+    ],
+    "AWS::Comprehend::EntityRecognizerEndpoint": [
+      "DataAccessRoleArn",
+      "ModelArn"
+    ],
+    "AWS::Connect::ContactFlowModule": [
+      "ExternalInvocationConfiguration"
+    ],
+    "AWS::Connect::TaskTemplate": [
+      "ClientToken"
+    ],
+    "AWS::Connect::User": [
+      "DirectoryUserId",
+      "Password",
+      "Username"
+    ],
+    "AWS::ConnectCampaigns::Campaign": [
+      "OutboundCallConfig"
+    ],
+    "AWS::ConnectCampaignsV2::Campaign": [
+      "Type"
+    ],
+    "AWS::CredentialBroker::CredentialProviderPool": [
+      "IdentityCenterConfiguration"
+    ],
+    "AWS::CustomerProfiles::SegmentDefinition": [
+      "Description",
+      "SegmentSort"
+    ],
+    "AWS::DAX::Cluster": [
+      "ReplicationFactor"
+    ],
+    "AWS::DLM::LifecyclePolicy": [
+      "DefaultPolicy"
+    ],
+    "AWS::DMS::DataMigration": [
+      "MigrationProjectIdentifier"
+    ],
+    "AWS::DMS::ReplicationInstance": [
+      "AvailabilityZone"
+    ],
+    "AWS::DataBrew::Job": [
+      "DatasetName",
+      "ProjectName"
+    ],
+    "AWS::DataBrew::Project": [
+      "DatasetName",
+      "RecipeName"
+    ],
+    "AWS::DataSync::Agent": [
+      "AgentName"
+    ],
+    "AWS::DataZone::ProjectMembership": [
+      "Designation",
+      "UserCreatedDesignationId"
+    ],
+    "AWS::Deadline::Budget": [
+      "Actions"
+    ],
+    "AWS::Deadline::Queue": [
+      "AllowedStorageProfileIds",
+      "RequiredFileSystemLocationNames"
+    ],
+    "AWS::Deadline::StorageProfile": [
+      "FileSystemLocations"
+    ],
+    "AWS::DevOpsAgent::Service": [
+      "Name",
+      "ServiceDetails"
+    ],
+    "AWS::DirectConnect::DirectConnectGateway": [
+      "DirectConnectGatewayName"
+    ],
+    "AWS::DocDB::DBCluster": [
+      "EnableCloudwatchLogsExports"
+    ],
+    "AWS::DocDB::EventSubscription": [
+      "SourceIds"
+    ],
+    "AWS::DynamoDB::GlobalTable": [
+      "VectorIndexes"
+    ],
+    "AWS::DynamoDB::Table": [
+      "LocalSecondaryIndexes",
+      "ResourcePolicy",
+      "VectorIndexes"
+    ],
+    "AWS::EC2::EIP": [
+      "Domain",
+      "PublicIpv4Pool"
+    ],
+    "AWS::EC2::IPAM": [
+      "OperatingRegions"
+    ],
+    "AWS::EC2::IPAMResourceDiscovery": [
+      "OperatingRegions"
+    ],
+    "AWS::EC2::Instance": [
+      "CreditSpecification",
+      "MetadataOptions",
+      "Monitoring"
+    ],
+    "AWS::EC2::NatGateway": [
+      "AvailabilityZoneAddresses",
+      "SecondaryAllocationIds",
+      "SecondaryPrivateIpAddressCount",
+      "SecondaryPrivateIpAddresses"
+    ],
+    "AWS::EC2::NetworkInsightsAnalysis": [
+      "AdditionalAccounts"
+    ],
+    "AWS::EC2::PrefixList": [
+      "AddressFamily",
+      "Entries"
+    ],
+    "AWS::EC2::TrafficMirrorSession": [
+      "NetworkInterfaceId"
+    ],
+    "AWS::EC2::TransitGatewayAttachment": [
+      "SubnetIds"
+    ],
+    "AWS::EC2::TransitGatewayMeteringPolicy": [
+      "MiddleboxAttachmentIds"
+    ],
+    "AWS::EC2::TransitGatewayMulticastDomain": [
+      "Options"
+    ],
+    "AWS::EC2::TransitGatewayNetworkFunctionAttachment": [
+      "AvailabilityZoneIds",
+      "AvailabilityZones"
+    ],
+    "AWS::EC2::VPCEndpoint": [
+      "RouteTableIds",
+      "SecurityGroupIds",
+      "SubnetIds"
+    ],
+    "AWS::EC2::VPCEndpointService": [
+      "GatewayLoadBalancerArns",
+      "NetworkLoadBalancerArns",
+      "SupportedIpAddressTypes",
+      "SupportedRegions"
+    ],
+    "AWS::EC2::VerifiedAccessInstance": [
+      "FipsEnabled"
+    ],
+    "AWS::EC2::Volume": [
+      "AvailabilityZone",
+      "AvailabilityZoneId",
+      "Encrypted",
+      "KmsKeyId",
+      "OutpostArn",
+      "SnapshotId",
+      "VolumeInitializationRate"
+    ],
+    "AWS::ECS::TaskDefinition": [
+      "TrustedExecutionConfiguration"
+    ],
+    "AWS::EMR::Studio": [
+      "IdpAuthUrl",
+      "IdpRelayStateParameterName"
+    ],
+    "AWS::EVS::Environment": [
+      "Hosts",
+      "InitialVlans"
+    ],
+    "AWS::ElastiCache::CacheCluster": [
+      "PreferredAvailabilityZone",
+      "TransitEncryptionEnabled"
+    ],
+    "AWS::ElastiCache::GlobalReplicationGroup": [
+      "GlobalReplicationGroupIdSuffix"
+    ],
+    "AWS::ElastiCache::ParameterGroup": [
+      "Description"
+    ],
+    "AWS::ElastiCache::ReplicationGroup": [
+      "NumCacheClusters",
+      "NumNodeGroups",
+      "ReplicasPerNodeGroup",
+      "UserGroupIds"
+    ],
+    "AWS::ElastiCache::UserGroup": [
+      "UserIds"
+    ],
+    "AWS::ElasticLoadBalancingV2::TargetGroup": [
+      "TargetControlPort"
+    ],
+    "AWS::EntityResolution::IdNamespace": [
+      "Type"
+    ],
+    "AWS::Events::EventBus": [
+      "EventSourceName"
+    ],
+    "AWS::Evidently::Project": [
+      "Description"
+    ],
+    "AWS::Forecast::DatasetGroup": [
+      "Domain"
+    ],
+    "AWS::FraudDetector::Variable": [
+      "DataSource",
+      "DataType"
+    ],
+    "AWS::GameLift::ContainerFleet": [
+      "FleetRoleArn",
+      "InstanceInboundPermissions"
+    ],
+    "AWS::GameLift::Fleet": [
+      "EC2InboundPermissions"
+    ],
+    "AWS::GameLift::GameServerGroup": [
+      "AutoScalingPolicy",
+      "VpcSubnets"
+    ],
+    "AWS::GameLift::GameSessionQueue": [
+      "LogConfiguration"
+    ],
+    "AWS::GlobalAccelerator::CrossAccountAttachment": [
+      "Principals",
+      "Resources"
+    ],
+    "AWS::Glue::CustomEntityType": [
+      "ContextWords",
+      "RegexString"
+    ],
+    "AWS::Glue::DataQualityRuleset": [
+      "ClientToken",
+      "TargetTable"
+    ],
+    "AWS::Glue::Table": [
+      "OpenTableFormatInput"
+    ],
+    "AWS::Glue::Trigger": [
+      "StartOnCreation"
+    ],
+    "AWS::Grafana::Workspace": [
+      "Description"
+    ],
+    "AWS::GuardDuty::PublishingDestination": [
+      "DestinationType"
+    ],
+    "AWS::IAM::Group": [
+      "Path"
+    ],
+    "AWS::IAM::OIDCProvider": [
+      "ClientIdList"
+    ],
+    "AWS::IAM::Role": [
+      "AssumeRolePolicyDocument"
+    ],
+    "AWS::IAM::User": [
+      "Path"
+    ],
+    "AWS::IdentityStore::Group": [
+      "Description",
+      "DisplayName"
+    ],
+    "AWS::IdentityStore::User": [
+      "Birthdate",
+      "DisplayName",
+      "Locale",
+      "Name",
+      "NickName",
+      "PreferredLanguage",
+      "ProfileUrl",
+      "Timezone",
+      "Title",
+      "UserType",
+      "Website"
+    ],
+    "AWS::ImageBuilder::Image": [
+      "ExecutionRole",
+      "LoggingConfiguration"
+    ],
+    "AWS::InspectorV2::CodeSecurityIntegration": [
+      "Name",
+      "Type"
+    ],
+    "AWS::InternetMonitor::Monitor": [
+      "Resources"
+    ],
+    "AWS::IoT::Certificate": [
+      "Status"
+    ],
+    "AWS::IoT::Command": [
+      "MandatoryParameters",
+      "Namespace",
+      "Payload",
+      "RoleArn"
+    ],
+    "AWS::IoTFleetWise::DecoderManifest": [
+      "NetworkInterfaces",
+      "SignalDecoders"
+    ],
+    "AWS::IoTFleetWise::ModelManifest": [
+      "Nodes"
+    ],
+    "AWS::IoTFleetWise::SignalCatalog": [
+      "Nodes"
+    ],
+    "AWS::IoTFleetWise::StateTemplate": [
+      "StateTemplateProperties"
+    ],
+    "AWS::IoTFleetWise::Vehicle": [
+      "AssociationBehavior",
+      "StateTemplates"
+    ],
+    "AWS::IoTSiteWise::Asset": [
+      "AssetModelId"
+    ],
+    "AWS::IoTTwinMaker::Entity": [
+      "Components",
+      "CompositeComponents"
+    ],
+    "AWS::IoTWireless::NetworkAnalyzerConfiguration": [
+      "WirelessDevices",
+      "WirelessGateways"
+    ],
+    "AWS::IoTWireless::TaskDefinition": [
+      "AutoCreateTasks",
+      "Name",
+      "Update"
+    ],
+    "AWS::IoTWireless::WirelessDevice": [
+      "Type"
+    ],
+    "AWS::IoTWireless::WirelessDeviceImportTask": [
+      "DestinationName"
+    ],
+    "AWS::IoTWireless::WirelessGateway": [
+      "LoRaWAN"
+    ],
+    "AWS::KMS::Key": [
+      "KeySpec",
+      "KeyUsage",
+      "MultiRegion",
+      "Origin"
+    ],
+    "AWS::Kendra::Faq": [
+      "LanguageCode"
+    ],
+    "AWS::Kinesis::Stream": [
+      "ShardCount"
+    ],
+    "AWS::KinesisAnalyticsV2::Application": [
+      "ApplicationConfiguration",
+      "ApplicationDescription",
+      "RuntimeEnvironment",
+      "ServiceExecutionRole"
+    ],
+    "AWS::KinesisFirehose::DeliveryStream": [
+      "AmazonOpenSearchServerlessDestinationConfiguration",
+      "AmazonopensearchserviceDestinationConfiguration",
+      "ElasticsearchDestinationConfiguration",
+      "ExtendedS3DestinationConfiguration",
+      "HttpEndpointDestinationConfiguration",
+      "IcebergDestinationConfiguration",
+      "RedshiftDestinationConfiguration",
+      "S3DestinationConfiguration",
+      "SnowflakeDestinationConfiguration",
+      "SplunkDestinationConfiguration"
+    ],
+    "AWS::KinesisVideo::Stream": [
+      "DataRetentionInHours",
+      "KmsKeyId",
+      "StreamStorageConfiguration"
+    ],
+    "AWS::Lambda::EventSourceMapping": [
+      "Queues",
+      "Topics"
+    ],
+    "AWS::Lambda::Function": [
+      "Code"
+    ],
+    "AWS::LaunchWizard::Deployment": [
+      "Specifications"
+    ],
+    "AWS::LicenseManager::Grant": [
+      "AllowedOperations",
+      "GrantName",
+      "HomeRegion",
+      "LicenseArn",
+      "Principals",
+      "Status"
+    ],
+    "AWS::LicenseManager::License": [
+      "Beneficiary",
+      "ProductSKU"
+    ],
+    "AWS::Lightsail::Disk": [
+      "AddOns"
+    ],
+    "AWS::Lightsail::Instance": [
+      "AddOns",
+      "KeyPairName",
+      "UserData"
+    ],
+    "AWS::Lightsail::LoadBalancer": [
+      "HealthCheckPath",
+      "TlsPolicyName"
+    ],
+    "AWS::Logs::LogAnomalyDetector": [
+      "DetectorName",
+      "KmsKeyId",
+      "LogGroupArnList"
+    ],
+    "AWS::Logs::LogGroup": [
+      "LogGroupClass"
+    ],
+    "AWS::M2::Deployment": [
+      "ApplicationVersion"
+    ],
+    "AWS::M2::Environment": [
+      "HighAvailabilityConfig"
+    ],
+    "AWS::MSK::Channel": [
+      "IcebergDestinationConfiguration",
+      "S3DestinationConfiguration"
+    ],
+    "AWS::MSK::Cluster": [
+      "BrokerNodeGroupInfo",
+      "KafkaVersion",
+      "NumberOfBrokerNodes"
+    ],
+    "AWS::MSK::Replicator": [
+      "ReplicationInfoList"
+    ],
+    "AWS::MediaConnect::Bridge": [
+      "Name",
+      "Outputs",
+      "PlacementArn",
+      "Sources"
+    ],
+    "AWS::MediaConnect::Flow": [
+      "Source"
+    ],
+    "AWS::MediaConvert::Queue": [
+      "PricingPlan"
+    ],
+    "AWS::MediaPackage::OriginEndpoint": [
+      "ChannelId"
+    ],
+    "AWS::MediaTailor::Channel": [
+      "PlaybackMode"
+    ],
+    "AWS::MemoryDB::ACL": [
+      "UserNames"
+    ],
+    "AWS::MemoryDB::Cluster": [
+      "AutoMinorVersionUpgrade",
+      "NumReplicasPerShard",
+      "NumShards"
+    ],
+    "AWS::MemoryDB::MultiRegionCluster": [
+      "Engine",
+      "NumShards"
+    ],
+    "AWS::Neptune::DBCluster": [
+      "AssociatedRoles",
+      "EnableCloudwatchLogsExports"
+    ],
+    "AWS::Neptune::EventSubscription": [
+      "SourceIds"
+    ],
+    "AWS::NetworkFirewall::Firewall": [
+      "TransitGatewayId",
+      "VpcEndpoint"
+    ],
+    "AWS::NetworkFlowMonitor::Monitor": [
+      "LocalResources",
+      "RemoteResources"
+    ],
+    "AWS::NetworkFlowMonitor::PerformanceMonitor": [
+      "Targets"
+    ],
+    "AWS::NetworkManager::VpcAttachment": [
+      "SubnetArns"
+    ],
+    "AWS::OSIS::Pipeline": [
+      "VpcOptions"
+    ],
+    "AWS::OpenSearchServerless::SecurityConfig": [
+      "IamIdentityCenterOptions"
+    ],
+    "AWS::OpenSearchServerless::VpcEndpoint": [
+      "SecurityGroupIds",
+      "SubnetIds"
+    ],
+    "AWS::OpenSearchService::Domain": [
+      "AIMLOptions",
+      "AccessPolicies",
+      "AdvancedSecurityOptions",
+      "AutomatedSnapshotPauseOptions",
+      "ClusterConfig",
+      "CognitoOptions",
+      "DomainEndpointOptions",
+      "EBSOptions",
+      "EncryptionAtRestOptions",
+      "EngineVersion",
+      "IPAddressType",
+      "IdentityCenterOptions",
+      "LogPublishingOptions",
+      "NodeToNodeEncryptionOptions",
+      "OffPeakWindowOptions",
+      "SnapshotOptions",
+      "SoftwareUpdateOptions",
+      "UseCase",
+      "VPCOptions"
+    ],
+    "AWS::Organizations::Account": [
+      "AccountName",
+      "Email",
+      "RoleName"
+    ],
+    "AWS::Outposts::Site": [
+      "RackPhysicalProperties"
+    ],
+    "AWS::PaymentCryptography::Key": [
+      "DeriveKeyUsage",
+      "Enabled",
+      "Exportable",
+      "KeyAttributes",
+      "KeyCheckValueAlgorithm"
+    ],
+    "AWS::Proton::EnvironmentAccountConnection": [
+      "EnvironmentName",
+      "ManagementAccountId"
+    ],
+    "AWS::QuickSight::ActionConnector": [
+      "Permissions"
+    ],
+    "AWS::QuickSight::Agent": [
+      "ActionConnectors",
+      "Spaces"
+    ],
+    "AWS::QuickSight::Analysis": [
+      "FolderArns",
+      "Permissions"
+    ],
+    "AWS::QuickSight::Dashboard": [
+      "FolderArns",
+      "LinkSharingConfiguration",
+      "Permissions"
+    ],
+    "AWS::QuickSight::DataSet": [
+      "FolderArns",
+      "Permissions",
+      "UseAs"
+    ],
+    "AWS::QuickSight::DataSource": [
+      "FolderArns",
+      "Permissions"
+    ],
+    "AWS::QuickSight::Flow": [
+      "Permissions"
+    ],
+    "AWS::QuickSight::Folder": [
+      "Permissions"
+    ],
+    "AWS::QuickSight::KnowledgeBase": [
+      "Permissions"
+    ],
+    "AWS::QuickSight::Template": [
+      "Permissions"
+    ],
+    "AWS::QuickSight::Theme": [
+      "Permissions"
+    ],
+    "AWS::RAM::ResourceShare": [
+      "PermissionArns",
+      "ResourceShareConfiguration"
+    ],
+    "AWS::RDS::DBCluster": [
+      "AssociatedRoles",
+      "EnableCloudwatchLogsExports",
+      "ReplicationSourceIdentifier"
+    ],
+    "AWS::RDS::DBInstance": [
+      "EnableCloudwatchLogsExports",
+      "Port"
+    ],
+    "AWS::RDS::DBProxy": [
+      "VpcSecurityGroupIds"
+    ],
+    "AWS::RDS::DBProxyEndpoint": [
+      "TargetRole"
+    ],
+    "AWS::RDS::EventSubscription": [
+      "SourceIds"
+    ],
+    "AWS::RDS::GlobalCluster": [
+      "EngineLifecycleSupport"
+    ],
+    "AWS::Redshift::Cluster": [
+      "IamRoles"
+    ],
+    "AWS::RedshiftServerless::Namespace": [
+      "DbName",
+      "RedshiftIdcApplicationArn"
+    ],
+    "AWS::RefactorSpaces::Route": [
+      "DefaultRoute",
+      "UriPathRoute"
+    ],
+    "AWS::RolesAnywhere::CRL": [
+      "Enabled",
+      "TrustAnchorArn"
+    ],
+    "AWS::RolesAnywhere::Profile": [
+      "Enabled"
+    ],
+    "AWS::Route53::HealthCheck": [
+      "HealthCheckConfig"
+    ],
+    "AWS::Route53::HostedZone": [
+      "HostedZoneConfig"
+    ],
+    "AWS::Route53::KeySigningKey": [
+      "Status"
+    ],
+    "AWS::Route53GlobalResolver::CoreNetworkEndpoint": [
+      "IpAddresses"
+    ],
+    "AWS::Route53RecoveryControl::SafetyRule": [
+      "AssertionRule",
+      "GatingRule"
+    ],
+    "AWS::Route53Resolver::ResolverEndpoint": [
+      "IpAddresses"
+    ],
+    "AWS::Route53Resolver::ResolverRule": [
+      "DelegationRecord"
+    ],
+    "AWS::S3::AccessGrant": [
+      "AccessGrantsLocationConfiguration",
+      "AccessGrantsLocationId",
+      "ApplicationArn",
+      "Grantee",
+      "Permission"
+    ],
+    "AWS::S3::AccessGrantsInstance": [
+      "IdentityCenterArn"
+    ],
+    "AWS::S3::AccessGrantsLocation": [
+      "LocationScope"
+    ],
+    "AWS::S3::AccessPoint": [
+      "PublicAccessBlockConfiguration"
+    ],
+    "AWS::S3::Bucket": [
+      "MetadataTableConfiguration"
+    ],
+    "AWS::S3Vectors::Index": [
+      "MetadataConfiguration"
+    ],
+    "AWS::SES::ConfigurationSet": [
+      "ArchivingOptions",
+      "ReputationOptions",
+      "SendingOptions",
+      "SuppressionOptions",
+      "TrackingOptions"
+    ],
+    "AWS::SES::EmailIdentity": [
+      "DkimSigningAttributes"
+    ],
+    "AWS::SES::Tenant": [
+      "SuppressionAttributes"
+    ],
+    "AWS::SSM::MaintenanceWindowTarget": [
+      "ResourceType"
+    ],
+    "AWS::SSMContacts::ContactChannel": [
+      "DeferActivation"
+    ],
+    "AWS::SSMContacts::Rotation": [
+      "Name"
+    ],
+    "AWS::SSMIncidents::ReplicationSet": [
+      "Regions"
+    ],
+    "AWS::SSMIncidents::ResponsePlan": [
+      "IncidentTemplate"
+    ],
+    "AWS::SSMQuickSetup::ConfigurationManager": [
+      "ConfigurationDefinitions"
+    ],
+    "AWS::SageMaker::App": [
+      "RecoveryMode"
+    ],
+    "AWS::SageMaker::Domain": [
+      "DomainSettings"
+    ],
+    "AWS::SageMaker::FeatureGroup": [
+      "FeatureDefinitions"
+    ],
+    "AWS::SageMaker::ImageVersion": [
+      "Aliases"
+    ],
+    "AWS::SageMaker::InferenceComponent": [
+      "EndpointName",
+      "VariantName"
+    ],
+    "AWS::SageMaker::ModelPackage": [
+      "AdditionalInferenceSpecifications",
+      "CertifyForMarketplace",
+      "ModelPackageName",
+      "SkipModelValidation"
+    ],
+    "AWS::SecurityLake::Subscriber": [
+      "AccessTypes"
+    ],
+    "AWS::ServiceCatalog::CloudFormationProduct": [
+      "ProductType",
+      "ProvisioningArtifactParameters"
+    ],
+    "AWS::ServiceCatalog::ServiceAction": [
+      "DefinitionType"
+    ],
+    "AWS::SystemsManagerSAP::Application": [
+      "ApplicationId",
+      "ApplicationType"
+    ],
+    "AWS::Timestream::ScheduledQuery": [
+      "ClientToken"
+    ],
+    "AWS::Transfer::Certificate": [
+      "Usage"
+    ],
+    "AWS::Transfer::Profile": [
+      "As2Id"
+    ],
+    "AWS::VerifiedPermissions::IdentitySource": [
+      "Configuration"
+    ],
+    "AWS::VerifiedPermissions::PolicyStore": [
+      "EncryptionSettings"
+    ],
+    "AWS::VpcLattice::AccessLogSubscription": [
+      "ServiceNetworkLogType"
+    ],
+    "AWS::VpcLattice::ResourceConfiguration": [
+      "Name"
+    ],
+    "AWS::VpcLattice::ResourceGateway": [
+      "Ipv4AddressesPerEni"
+    ],
+    "AWS::VpcLattice::TargetGroup": [
+      "Config"
+    ],
+    "AWS::WAFv2::IPSet": [
+      "IPAddressVersion"
+    ],
+    "AWS::WAFv2::RuleGroup": [
+      "Capacity"
+    ],
+    "AWS::Wisdom::KnowledgeBase": [
+      "RenderingConfiguration",
+      "VectorIngestionConfiguration"
+    ],
+    "AWS::WorkSpacesWeb::TrustStore": [
+      "CertificateList"
+    ],
+    "AWS::WorkSpacesWeb::UserSettings": [
+      "AdditionalEncryptionContext",
+      "CustomerManagedKey"
+    ],
+    "AWS::XRay::SamplingRule": [
+      "SamplingRule"
+    ]
+  }
+}
