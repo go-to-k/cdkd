@@ -93,28 +93,53 @@ function shapeOf(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, member]) => [key, shapeOf(member)]));
 }
 
-/** Whether `entry` is the one `declared` names. AWS does not return every member. */
-function isEntryOf(entry: unknown, declared: unknown): entry is Bag {
-  if (!isBag(entry) || !isBag(declared)) return false;
-  const shared = Object.keys(declared).filter(
-    (key) => typeof declared[key] !== 'object' && hasOwnKey(entry, key)
+/** Whether AWS holds `declared` there. It does not return every member. */
+function holds(live: unknown, declared: unknown): boolean {
+  if (Array.isArray(declared)) {
+    return (
+      Array.isArray(live) &&
+      live.length === declared.length &&
+      declared.every((own) => live.some((item) => holds(item, own)))
+    );
+  }
+  if (isBag(declared)) {
+    return (
+      isBag(live) &&
+      Object.keys(declared).every((key) => !hasOwnKey(live, key) || holds(live[key], declared[key]))
+    );
+  }
+  return !isBag(live) && !Array.isArray(live) && String(live) === String(declared);
+}
+
+/** The entry of `declared` that `entry` is: the one it agrees with best. */
+function declaredEntryOf(entry: Bag, declared: readonly unknown[]): unknown {
+  const scores = declared.map((own) =>
+    Object.entries(isBag(own) ? own : {})
+      .filter(([key]) => hasOwnKey(entry, key))
+      .reduce((sum, [key, value]) => sum + (holds(entry[key], value) ? 1 : -1), 0)
   );
-  return shared.length > 0 && shared.every((key) => String(entry[key]) === String(declared[key]));
+  return declared[scores.indexOf(Math.max(...scores))];
 }
 
 /** Whether a member the template does not have changed in one entry, told apart by the template. */
-function changesEntry(item: unknown, ...lists: [Bag[string], Bag[string], Bag[string]]): boolean {
-  const [live, earlier, declared] = lists.map((list) => (Array.isArray(list) ? list : []));
-  const own = declared!.filter((entry) => isEntryOf(item, entry));
-  if (own.length !== 1) return false;
-  const was = earlier!.filter((entry) => isEntryOf(entry, own[0]));
-  if (was.length !== 1 || live!.filter((entry) => isEntryOf(entry, own[0])).length !== 1) {
+function changesEntry(item: unknown, ...lists: [unknown, unknown, unknown]): boolean {
+  if (!isBag(item)) return false;
+  const [live, earlier, declared] = lists.map((list) => (Array.isArray(list) ? list : [])) as [
+    unknown[],
+    unknown[],
+    unknown[],
+  ];
+  const own = declaredEntryOf(item, declared);
+  const entriesOf = (list: unknown[]): Bag[] =>
+    list.filter(isBag).filter((entry) => declaredEntryOf(entry, declared) === own);
+  const [was, ...others] = entriesOf(earlier);
+  if (own === undefined || was === undefined || others.length > 0 || entriesOf(live).length !== 1) {
     return false;
   }
   // AWS may generate an entry's `Id` again when the update sends every property.
-  const { Id: _now, ...now } = item as Bag;
-  const { Id: _then, ...then } = was[0] as Bag;
-  return addsMember(now, then, own[0]);
+  const { Id: _now, ...now } = item;
+  const { Id: _then, ...then } = was;
+  return addsMember(now, then, own);
 }
 
 function addsMember(live: unknown, earlier: unknown, declared: unknown): boolean {

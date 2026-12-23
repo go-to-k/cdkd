@@ -1,5 +1,5 @@
 import type { MirroredMember } from '../../../types/resource.js';
-import { coerceCfnInteger } from '../../config-shape.js';
+import { coerceCfnBoolean, coerceCfnInteger } from '../../config-shape.js';
 import { desiredIndexEntriesByName } from '../dynamodb-table/indexes.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { asRecord } from './capacity.js';
@@ -27,7 +27,7 @@ function holdsBlock(key: string, declared: unknown, provisioned: boolean, live: 
 }
 
 /**
- * AWS holds one read setting, which the table level or its index declares and the deploy Region's
+ * What `Replicas` shows of a value declared elsewhere. AWS holds one read setting, which the table level or its index declares and the deploy Region's
  * replica shows. Another Region's replica is sent only its own.
  */
 export async function getMirroredMembers(
@@ -52,7 +52,18 @@ export async function getMirroredMembers(
     // The baseline may name an index the template no longer has.
     const recorded = localReplicaEntry(baseline, region)?.['GlobalSecondaryIndexes'];
     const names = new Set([...indexes.keys(), ...desiredIndexEntriesByName(recorded).keys()]);
-    return [null, ...names].flatMap((name) =>
+    // Encryption is on or off for the whole table; `canonicalizeDriftPair` answers for "on".
+    const encrypted = coerceCfnBoolean(asRecord(properties['SSESpecification'])?.['SSEEnabled']);
+    const unencrypted =
+      replica['SSESpecification'] === undefined && encrypted !== true
+        ? [
+            {
+              path: ['Replicas', { by: 'Region', is: region }, 'SSESpecification'],
+              holdsDeclared: (live: unknown) => live === undefined,
+            },
+          ]
+        : [];
+    const reads = [null, ...names].flatMap((name) =>
       [TABLE_READ_ON_DEMAND_KEY, TABLE_READ_PROVISIONED_KEY].flatMap((key) => {
         const ownBlock = (name === null ? replica : own.get(name))?.[key];
         if (ownBlock === undefined && region !== localRegion) return [];
@@ -72,5 +83,6 @@ export async function getMirroredMembers(
         ];
       })
     );
+    return [...unencrypted, ...reads];
   });
 }

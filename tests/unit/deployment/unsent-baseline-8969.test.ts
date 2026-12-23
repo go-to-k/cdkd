@@ -568,6 +568,64 @@ describe.each(Object.entries(WRITERS))('a list a %s did not send', (writer, writ
     expect(await go(entry('us-east-1'), entry('us-west-2', change))).toEqual(['Replicas']);
   });
 
+  it('keeps reporting it beside an accepted value that is back at the template', async () => {
+    const own = { Replicas: [{ Region: 'us-east-1', TableClass: 'STANDARD' }, { Region: 'us-west-2' }] };
+    const west = entry('us-west-2');
+    const was = { TableClass: 'STANDARD_INFREQUENT_ACCESS', DeletionProtectionEnabled: false };
+    const run = (east: Bag): Promise<string[]> => move(writer, write, { before: {}, after: { TimeToLive: 'x' }, was, now: {} }, { Replicas: [east, west] }, own, [entry('us-west-2')]);
+    expect(await run(entry('us-east-1', { DeletionProtectionEnabled: false }))).toEqual([]);
+    expect(await run(entry('us-east-1'))).toEqual(['Replicas']);
+    west['DeletionProtectionEnabled'] = false;
+    expect(await run(entry('us-east-1', { DeletionProtectionEnabled: false })), 'the other').toEqual(['Replicas']);
+  });
+
+  it('is no drift: encryption turned off by the template, whose key the replicas showed', async () => {
+    const key = (on: boolean): Bag => (on ? { SSESpecification: { KMSMasterKeyId: 'k' } } : {});
+    const sse = (SSEEnabled: boolean): Bag => ({ SSESpecification: { SSEEnabled } });
+    const both = (on: boolean, more: Bag = {}): Bag => ({ Replicas: [entry('us-east-1', { ...key(on), ...more }), entry('us-west-2', key(on))] });
+    const off = (before: Bag, after: Bag, live: Bag): Promise<string[]> =>
+      move(writer, write, { before, after, was: { DeletionProtectionEnabled: true, ...key(true) }, now: {} }, live, declared, [entry('us-west-2', key(true))]);
+    expect(await off(sse(true), sse(false), both(false))).toEqual([]);
+    expect(await off(sse(true), {}, both(false))).toEqual([]);
+    expect(await off(sse(true), sse(false), both(false, { TableClass: 'OTHER' })), 'outside').toEqual(['Replicas']);
+  });
+
+  /** `list` declared by the template, then as AWS held it and holds it, through a write of `Name`. */
+  const listDrift = async (own: Bag[], was: Bag[], now: Bag[]): Promise<string[]> => {
+    const [old, next] = writer === 'rollback' ? ['new', 'old'] : ['old', 'new'];
+    const earlier = { Rules: was, Name: writer === 'rollback' ? 'old' : old };
+    const start: Records = { [ID]: record('AWS::Custom::Rules', { Rules: own, Name: old }, { observedProperties: earlier }) };
+    const to = { Rules: own, Name: next };
+    const read = { Rules: now, Name: next };
+    const after = writer === 'rollback' ? await rollBack(start, to, read, {}, undefined, earlier) : await write(start, to, read);
+    return (await drift(after, read)).map((path) => path.split(/[.[]/)[0]!);
+  };
+
+  it.each<[string, Bag[], Bag[], Bag[]]>([
+    ['a number AWS returns for a string', [{ Port: '80' }, { Port: '81' }], [{ Port: 80, U: 1 }, { Port: 81, U: 1 }], [{ Port: 80, U: 2 }, { Port: 81, U: 1 }]],
+    ['the only entry, which declares no scalar', [{ By: { A: 'kms' } }], [{ By: { A: 'kms' }, On: true }], [{ By: { A: 'kms' }, On: false }]],
+    [
+      'one of two rules that share their ports',
+      [{ P: 443, V4: '0.0.0.0/0' }, { P: 443, V6: '::/0' }],
+      [{ P: 443, V4: '0.0.0.0/0', U: 1 }, { P: 443, V6: '::/0', U: 1 }],
+      [{ P: 443, V4: '0.0.0.0/0', U: 2 }, { P: 443, V6: '::/0', U: 1 }],
+    ],
+    [
+      'one of two rules told apart by a list only',
+      [{ Origins: ['a'], Methods: ['GET'] }, { Origins: ['b'], Methods: ['GET'] }],
+      [{ Origins: ['a'], Methods: ['GET'], Age: 60 }, { Origins: ['b'], Methods: ['GET'], Age: 60 }],
+      [{ Origins: ['a'], Methods: ['GET'], Age: 120 }, { Origins: ['b'], Methods: ['GET'], Age: 60 }],
+    ],
+    [
+      'a rule beside one AWS returns too little of',
+      [{ P: 1, A: 1 }, { P: 1, B: 1 }], [{ P: 1, A: 1, U: 1 }, { P: 1, U: 1 }], [{ P: 1, A: 1, U: 2 }, { P: 1, U: 1 }],
+    ],
+    ['a member of a nested list', [{ N: 'a', L: [{ M: 1 }] }], [{ N: 'a', L: [{ M: 1, U: 1 }] }], [{ N: 'a', L: [{ M: 1, U: 2 }] }]],
+  ])('keeps reporting %s', async (_name, own, was, now) => {
+    expect(await listDrift(own, was, was)).toEqual([]);
+    expect([...new Set(await listDrift(own, was, now))]).toEqual(['Rules']);
+  });
+
   it('is no drift: an id AWS generated again', async () => {
     const rule = (Id: string, Days = 1): Bag => ({ Rules: [{ Id, Prefix: 'a', Days }, { Id: `${Id}-2`, Prefix: 'b', Days }] });
     const rules = { Rules: [{ Prefix: 'a' }, { Prefix: 'b' }] };

@@ -144,10 +144,14 @@ cleanup() {
   aws logs delete-log-group --log-group-name "${LOG_GROUP}" --region "${REGION}" >/dev/null 2>&1
   aws iam detach-role-policy --role-name "${ROLE_NAME}" --policy-arn "${GRANT_ARN}" >/dev/null 2>&1
   aws iam delete-role --role-name "${ROLE_NAME}" >/dev/null 2>&1
-  aws dynamodb update-table --table-name "${TABLE_NAME}" --region "${REGION}" --no-deletion-protection-enabled >/dev/null 2>&1
-  aws dynamodb wait table-exists --table-name "${TABLE_NAME}" --region "${REGION}" >/dev/null 2>&1
-  aws dynamodb delete-table --table-name "${TABLE_NAME}" --region "${REGION}" >/dev/null 2>&1
-  aws dynamodb wait table-not-exists --table-name "${TABLE_NAME}" --region "${REGION}" >/dev/null 2>&1
+  # `wait table-exists` retries a missing table for minutes.
+  if aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}" >/dev/null 2>&1; then
+    aws dynamodb wait table-exists --table-name "${TABLE_NAME}" --region "${REGION}" >/dev/null 2>&1
+    aws dynamodb update-table --table-name "${TABLE_NAME}" --region "${REGION}" --no-deletion-protection-enabled >/dev/null 2>&1
+    aws dynamodb wait table-exists --table-name "${TABLE_NAME}" --region "${REGION}" >/dev/null 2>&1
+    aws dynamodb delete-table --table-name "${TABLE_NAME}" --region "${REGION}" >/dev/null 2>&1
+    aws dynamodb wait table-not-exists --table-name "${TABLE_NAME}" --region "${REGION}" >/dev/null 2>&1
+  fi
   delete_zone_leftovers
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
