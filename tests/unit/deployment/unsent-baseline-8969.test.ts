@@ -50,8 +50,8 @@ const record = (resourceType: string, properties: Bag, extra: Partial<ResourceSt
 const providerOf = (live: Bag) => ({
   readCurrentState: vi.fn(async () => structuredClone(live)),
   getDriftUnknownPaths: () => unknownPaths,
-  getMirroredMembers: (type: string, declared: Bag, sentFrom: readonly Bag[], read: Bag) =>
-    getMirroredMembers.call(IN_US_EAST_1, type, declared, sentFrom, read),
+  getMirroredMembers: (type: string, declared: Bag, earlier: Bag, read: Bag) =>
+    getMirroredMembers.call(IN_US_EAST_1, type, declared, earlier, read),
 });
 
 const captureOf = (provider: ReturnType<typeof providerOf>): ObservedCapture =>
@@ -462,11 +462,11 @@ describe.each(Object.entries(WRITERS))('a read setting a %s moves under Replicas
     expect(await move(writer, write, c, live(onDemand(55))), 'limit removed outside').toEqual(['Replicas']);
   });
 
-  it('keeps reporting a setting the write did not touch, changed to what the template says', async () => {
+  it('is no drift: an accepted limit, back at what the template says', async () => {
     const one = MOVED['an on-demand limit raised']!;
     const index = { ...one, ...{ before: { ...one.before, ...indexes(['one', {}]) }, after: { ...one.after, ...indexes(['one', {}]) } } };
     const accepted = { ...index, was: { ...one.was, ...reported(['one', onDemand(20)]) } };
-    expect(await move(writer, write, accepted, replicas(one.now))).toEqual(['Replicas']);
+    expect(await move(writer, write, accepted, replicas(one.now))).toEqual([]);
   });
 
   it('keeps reporting an index setting the replica declares, changed to the one of the index', async () => {
@@ -475,6 +475,55 @@ describe.each(Object.entries(WRITERS))('a read setting a %s moves under Replicas
     const c: Moved = { before: indexes(['one', onDemand(50)]), after: indexes(['one', onDemand(55)]), was: own, now: own };
     expect(await move(writer, write, c, replicas(own), declared)).toEqual([]);
     expect(await move(writer, write, c, replicas(reported(['one', onDemand(55)])), declared)).toEqual(['Replicas']);
+  });
+
+  it('is no drift: a mode declared for the first time', async () => {
+    const block = provisioned(7);
+    const c: Moved = { before: { BillingMode: undefined, ...block }, after: block, was: block, now: {} };
+    expect(await move(writer, write, c, replicas({}))).toEqual([]);
+  });
+
+  it('is no drift: a capacity the replica declares, dropped with the billing mode', async () => {
+    const block = provisioned(7);
+    const own = { ...block, ...reported(['one', block]) };
+    const [east, west] = [{ ...REPLICAS.Replicas[0], ...own }, { Region: 'us-west-2', ...own }];
+    const c: Moved = { before: { ...PAID, ...indexes(['one', {}]) }, after: indexes(['one', {}]), was: own, now: {} };
+    const go = (live: Bag): Promise<string[]> => move(writer, write, c, live, { Replicas: [east, west] }, [west]);
+    expect(await go(replicas({}, { Region: 'us-west-2' }))).toEqual([]);
+    expect(await go(replicas({}, { Region: 'us-west-2', ...provisioned(9) }))).toEqual(['Replicas']);
+  });
+
+  it('judges a setting the replica declares by its own value', async () => {
+    const own = (block: Bag): Bag => ({ Replicas: [{ ...REPLICAS.Replicas[0], ...reported(['one', block]) }] });
+    const switched: Moved = {
+      before: indexes(['one', {}]), after: { ...PAID, ...indexes(['one', provisioned(7)]) },
+      was: {}, now: reported(['one', provisioned(8)]),
+    };
+    expect(await move(writer, write, switched, replicas(switched.now), own(provisioned(8)))).toEqual([]);
+    const accepted: Moved = {
+      before: indexes(['one', onDemand(50)]), after: indexes(['one', onDemand(55)]),
+      was: reported(['one', onDemand(30)]), now: reported(['one', onDemand(20)]),
+    };
+    expect(await move(writer, write, accepted, replicas(accepted.now), own(onDemand(20)))).toEqual([]);
+  });
+
+  // The baseline holds a limit accepted with `--accept`; the write sends the template's again.
+  it.each<[string, Moved]>([
+    ['the write limit of the table', {
+      before: { ...onDemand(50), WriteOnDemandThroughputSettings: { MaxWriteRequestUnits: 100 } },
+      after: { ...onDemand(50), WriteOnDemandThroughputSettings: { MaxWriteRequestUnits: 120 } },
+      was: onDemand(20), now: onDemand(50),
+    }],
+    ['the write limit of an index', {
+      before: indexes(['one', { ...onDemand(50), WriteOnDemandThroughputSettings: { MaxWriteRequestUnits: 100 } }]),
+      after: indexes(['one', { ...onDemand(50), WriteOnDemandThroughputSettings: { MaxWriteRequestUnits: 120 } }]),
+      was: reported(['one', onDemand(20)]), now: reported(['one', onDemand(50)]),
+    }],
+    ['the removal of an index without a limit', {
+      before: indexes(['one', {}], ['two', {}]), after: indexes(['two', {}]), was: reported(['one', onDemand(20)]), now: {},
+    }],
+  ])('is no drift: a read limit moved by %s', async (_name, c) => {
+    expect(await move(writer, write, c, replicas(c.now))).toEqual([]);
   });
 
   it('keeps reporting another Region, which the write does not reach', async () => {
@@ -499,12 +548,49 @@ describe.each(Object.entries(WRITERS))('a read setting a %s moves under Replicas
   });
 });
 
+// go-to-k/cdkd#9060 review: a list entry's undeclared member was judged by its name only.
+describe.each(Object.entries(WRITERS))('a list a %s did not send', (writer, write) => {
+  const declared = { Replicas: [{ Region: 'us-east-1' }, { Region: 'us-west-2' }] };
+  const entry = (Region: string, more: Bag = {}): Bag => ({ Region, TableClass: 'STANDARD', DeletionProtectionEnabled: true, ...more });
+  const base = { ...MOVED['an on-demand limit raised']!, was: { DeletionProtectionEnabled: true } };
+  const go = (...live: Bag[]): Promise<string[]> => move(writer, write, { ...base, before: {}, after: { TableClass: 'x' } }, { Replicas: live }, declared, [entry('us-west-2')]);
+
+  it('is no drift where nothing changed, in any order', async () => {
+    expect(await go(entry('us-west-2'), entry('us-east-1'))).toEqual([]);
+  });
+
+  it.each<[string, Bag]>([
+    ['the table class', { TableClass: 'STANDARD_INFREQUENT_ACCESS' }],
+    ['deletion protection turned off', { DeletionProtectionEnabled: false }],
+    ['a member added', { SSESpecification: { KMSMasterKeyId: 'k' } }],
+  ])('keeps reporting a member the template leaves out: %s', async (_name, change) => {
+    expect(await go(entry('us-east-1', change), entry('us-west-2'))).toEqual(['Replicas']);
+    expect(await go(entry('us-east-1'), entry('us-west-2', change))).toEqual(['Replicas']);
+  });
+
+  it('is no drift: an id AWS generated again', async () => {
+    const rule = (Id: string, Days = 1): Bag => ({ Rules: [{ Id, Prefix: 'a', Days }, { Id: `${Id}-2`, Prefix: 'b', Days }] });
+    const rules = { Rules: [{ Prefix: 'a' }, { Prefix: 'b' }] };
+    const type = 'AWS::Custom::Rules';
+    const start: Records = { [ID]: record(type, { ...rules, Name: writer === 'rollback' ? 'new' : 'old' }, { observedProperties: { ...rule('g1'), Name: 'old' } }) };
+    const after = (read: Bag): Promise<Records> => {
+      const to = { ...rules, Name: writer === 'rollback' ? 'old' : 'new' };
+      return writer === 'rollback' ? rollBack(start, to, read, {}, undefined, { ...rule('g1'), Name: 'old' }) : write(start, to, read);
+    };
+    const Name = writer === 'rollback' ? 'old' : 'new';
+    const same = { ...rule('g2'), Name };
+    expect(await drift(await after(same), same)).toEqual([]);
+    const changed = { ...rule('g2', 2), Name };
+    expect(await drift(await after(changed), changed)).not.toEqual([]);
+  });
+});
+
 describe('a member that only looks mirrored', () => {
   // `completeLegacyLocalReplica` completes a baseline without the replica; a partial entry stops it.
   it('makes no replica entry of its own', async () => {
     const declared = { ...REPLICAS, BillingMode: 'PAY_PER_REQUEST', ...onDemand(55) };
     const read = { ...declared, ...replicas(onDemand(55)) };
-    const mirrored = await getMirroredMembers.call(IN_US_EAST_1, GLOBAL, declared, [{ ...declared, ...onDemand(50) }], read);
+    const mirrored = await getMirroredMembers.call(IN_US_EAST_1, GLOBAL, declared, { Replicas: [] }, read);
     expect(mirrored.length).toBeGreaterThan(0);
     expect(withMirroredMembers({ Replicas: [] }, read, mirrored, new Set(['Replicas']))).toEqual({ Replicas: [] });
   });

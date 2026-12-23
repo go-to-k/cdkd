@@ -93,6 +93,30 @@ function shapeOf(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, member]) => [key, shapeOf(member)]));
 }
 
+/** Whether `entry` is the one `declared` names. AWS does not return every member. */
+function isEntryOf(entry: unknown, declared: unknown): entry is Bag {
+  if (!isBag(entry) || !isBag(declared)) return false;
+  const shared = Object.keys(declared).filter(
+    (key) => typeof declared[key] !== 'object' && hasOwnKey(entry, key)
+  );
+  return shared.length > 0 && shared.every((key) => String(entry[key]) === String(declared[key]));
+}
+
+/** Whether a member the template does not have changed in one entry, told apart by the template. */
+function changesEntry(item: unknown, ...lists: [Bag[string], Bag[string], Bag[string]]): boolean {
+  const [live, earlier, declared] = lists.map((list) => (Array.isArray(list) ? list : []));
+  const own = declared!.filter((entry) => isEntryOf(item, entry));
+  if (own.length !== 1) return false;
+  const was = earlier!.filter((entry) => isEntryOf(entry, own[0]));
+  if (was.length !== 1 || live!.filter((entry) => isEntryOf(entry, own[0])).length !== 1) {
+    return false;
+  }
+  // AWS may generate an entry's `Id` again when the update sends every property.
+  const { Id: _now, ...now } = item as Bag;
+  const { Id: _then, ...then } = was[0] as Bag;
+  return addsMember(now, then, own[0]);
+}
+
 function addsMember(live: unknown, earlier: unknown, declared: unknown): boolean {
   if (declared === undefined) return true;
   if (earlier === undefined) return false;
@@ -100,7 +124,10 @@ function addsMember(live: unknown, earlier: unknown, declared: unknown): boolean
     const known = new Set(
       [earlier, declared].flat(2).map((item) => keyOrderFreeJson(shapeOf(item)))
     );
-    return live.some((item) => !known.has(keyOrderFreeJson(shapeOf(item))));
+    return live.some(
+      (item) =>
+        !known.has(keyOrderFreeJson(shapeOf(item))) || changesEntry(item, live, earlier, declared)
+    );
   }
   if (!isBag(live) || !isBag(declared)) return false;
   const was = isBag(earlier) ? earlier : {};
@@ -168,8 +195,7 @@ export async function keepUnsent(args: UnsentArgs): Promise<ExpectedBaseline> {
   const declared = args.record.properties ?? {};
   const earlier = withMembersRevertKeeps(resourceType, args.unsent, read);
   const mirrored =
-    (await args.provider.getMirroredMembers?.(resourceType, declared, args.sentFrom ?? [], read)) ??
-    [];
+    (await args.provider.getMirroredMembers?.(resourceType, declared, earlier, read)) ?? [];
   const unsent = withMirroredMembers(
     earlier,
     read,

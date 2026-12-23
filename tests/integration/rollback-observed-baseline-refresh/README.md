@@ -30,7 +30,8 @@ deploy's process was killed and left no rollback journal.
   to exist) and a CNAME `www` with a 300 s TTL, which CDK synthesizes as the
   string `"300"`. Also a log group `/cdkd/CdkdRollbackObservedBaseline` with a
   retention of 7 days and a tag, and a role `cdkd-rb-baseline-<region>` that
-  declares no managed policy.
+  declares no managed policy. Also a `TableV2` that declares only its key and a
+  write limit.
 - v2 (`ROLLBACK_BASELINE_FAIL=true`): the rule is removed, and an
   `AWS::SQS::Queue` with `MessageRetentionPeriod: 10` (valid range
   `[60, 1209600]`) is added with a dependency on the bucket, so the bucket
@@ -38,7 +39,8 @@ deploy's process was killed and left no rollback journal.
   `www2` (TTL 60), a replacement the Route 53 provider runs delete-first, and
   the queue depends on it too, so the rollback re-creates `www`.
   Only the log group's tag changes.
-- `ROLLBACK_BASELINE_ROLE_V2=true`: v1 with another role description.
+- `ROLLBACK_BASELINE_ROLE_V2=true`: v1 with another role description and a higher
+  write limit on the table.
 - `ROLLBACK_BASELINE_KILL=true`: the rule is removed, the role has the other
   description, and an `AWS::CloudFormation::WaitCondition` that depends on both
   waits for a signal nothing sends, so the deploy can be killed after it saved
@@ -69,10 +71,11 @@ Env: `AWS_REGION` (default `us-east-1`), `STATE_BUCKET` (required).
    (assert it fails). Assert the rollback restored the tag and left the
    retention at 30, `cdkd drift` exits 1 naming `RetentionInDays` (before #8963
    it was clean), `cdkd drift --revert --yes` sets 7 again, and drift is clean.
-6. Attach `AWSDenyAll` to the role with the AWS CLI, then deploy the role's new
-   description (it succeeds). Assert `cdkd drift` exits 1 naming the policy
-   (before #8969 it was clean), `cdkd drift --revert --yes` detaches it, and
-   drift is clean.
+6. Attach `AWSDenyAll` to the role and turn on the table's deletion protection
+   with the AWS CLI, then deploy the role's new description and the table's new
+   write limit (it succeeds). Assert `cdkd drift` exits 1 naming the policy
+   (before #8969 it was clean) and the protection (before #9063 it was not
+   named), `cdkd drift --revert --yes` undoes both, and drift is clean.
 7. Attach the policy again and delete the bucket's public access block, then
    deploy v2 under `--no-rollback` (assert it fails, having updated both, and
    leaves both records without a baseline) and v1 (it succeeds, updating the

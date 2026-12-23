@@ -3,7 +3,6 @@ import { coerceCfnInteger } from '../../config-shape.js';
 import { desiredIndexEntriesByName } from '../dynamodb-table/indexes.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { asRecord } from './capacity.js';
-import { deepEqual } from './gsi-diff.js';
 import {
   TABLE_READ_ON_DEMAND_KEY,
   TABLE_READ_PROVISIONED_KEY,
@@ -27,20 +26,6 @@ function holdsBlock(key: string, declared: unknown, provisioned: boolean, live: 
   return now !== undefined && Object.keys(now).length === 1 && now[unit] === value;
 }
 
-/** The read settings the template declares outside `Replicas`. A null name is the table level. */
-function declaredReads(
-  properties: Bag,
-  read: Bag
-): { mode: unknown; of: (name: string | null) => Bag; names: string[] } {
-  const indexes = desiredIndexEntriesByName(properties['GlobalSecondaryIndexes']);
-  return {
-    // A table an earlier cdkd created without a mode may be on demand.
-    mode: properties['BillingMode'] ?? read['BillingMode'],
-    of: (name) => (name === null ? properties : (indexes.get(name) ?? {})),
-    names: [...indexes.keys()],
-  };
-}
-
 /**
  * AWS holds one read setting, which the table level or its index declares and the deploy Region's
  * replica shows. Another Region's replica is sent only its own.
@@ -49,40 +34,43 @@ export async function getMirroredMembers(
   this: DynamoDBGlobalTableProvider,
   resourceType: string,
   properties: Bag,
-  sentFrom: readonly Bag[],
+  baseline: Bag,
   read: Bag
 ): Promise<MirroredMember[]> {
-  if (resourceType !== 'AWS::DynamoDB::GlobalTable' || sentFrom.length === 0) return [];
-  const now = declaredReads(properties, read);
-  if (now.mode !== 'PROVISIONED' && now.mode !== 'PAY_PER_REQUEST') return [];
-  const provisioned = now.mode === 'PROVISIONED';
-  const region = await this.dynamoDBClient.config.region();
-  const replica = localReplicaEntry(properties, region);
-  if (replica === undefined) return [];
-  const own = desiredIndexEntriesByName(replica['GlobalSecondaryIndexes']);
-  const before = sentFrom.map((from) => declaredReads(from, read));
-  const names = [null, ...new Set([now, ...before].flatMap((side) => side.names))];
-  return names.flatMap((name) =>
-    [TABLE_READ_ON_DEMAND_KEY, TABLE_READ_PROVISIONED_KEY]
-      .filter((key) => (name === null ? replica : own.get(name))?.[key] === undefined)
-      .filter((key) =>
-        before.some(
-          (was) => was.mode !== now.mode || !deepEqual(was.of(name)[key], now.of(name)[key])
-        )
-      )
-      .map((key) => ({
-        path: [
-          'Replicas',
-          { by: 'Region', is: region },
-          ...(name === null
-            ? []
-            : [
-                'GlobalSecondaryIndexes',
-                { by: 'IndexName', is: name, leftOutEmpty: true as const },
-              ]),
-          key,
-        ],
-        holdsDeclared: (live: unknown) => holdsBlock(key, now.of(name)[key], provisioned, live),
-      }))
-  );
+  if (resourceType !== 'AWS::DynamoDB::GlobalTable') return [];
+  // A table an earlier cdkd created without a mode may be on demand.
+  const mode = properties['BillingMode'] ?? read['BillingMode'];
+  if (mode !== 'PROVISIONED' && mode !== 'PAY_PER_REQUEST') return [];
+  const localRegion = await this.dynamoDBClient.config.region();
+  const indexes = desiredIndexEntriesByName(properties['GlobalSecondaryIndexes']);
+  const replicas = Array.isArray(properties['Replicas']) ? properties['Replicas'] : [];
+  return replicas.flatMap((entry) => {
+    const replica = asRecord(entry);
+    const region = replica?.['Region'];
+    if (replica === undefined || typeof region !== 'string') return [];
+    const own = desiredIndexEntriesByName(replica['GlobalSecondaryIndexes']);
+    // The baseline may name an index the template no longer has.
+    const recorded = localReplicaEntry(baseline, region)?.['GlobalSecondaryIndexes'];
+    const names = new Set([...indexes.keys(), ...desiredIndexEntriesByName(recorded).keys()]);
+    return [null, ...names].flatMap((name) =>
+      [TABLE_READ_ON_DEMAND_KEY, TABLE_READ_PROVISIONED_KEY].flatMap((key) => {
+        const ownBlock = (name === null ? replica : own.get(name))?.[key];
+        if (ownBlock === undefined && region !== localRegion) return [];
+        const declared = ownBlock ?? (name === null ? properties : indexes.get(name))?.[key];
+        const index = { by: 'IndexName', is: name ?? '', leftOutEmpty: true as const };
+        return [
+          {
+            path: [
+              'Replicas',
+              { by: 'Region', is: region },
+              ...(name === null ? [] : ['GlobalSecondaryIndexes', index]),
+              key,
+            ],
+            holdsDeclared: (live: unknown) =>
+              holdsBlock(key, declared, mode === 'PROVISIONED', live),
+          },
+        ];
+      })
+    );
+  });
 }
