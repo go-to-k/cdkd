@@ -2095,6 +2095,26 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
     },
   ],
   [
+    'AWS::FraudDetector::Detector',
+    {
+      handled: new Set<string>([
+        'AssociatedModels',
+        'Description',
+        'DetectorId',
+        'DetectorVersionStatus',
+        'EventType',
+        'RuleExecutionMode',
+        'Rules',
+        'Tags',
+      ]),
+      sdkUnwired: new Map<string, string>(),
+      createOnlyDrops: new Set<string>(),
+      readOnly: new Set<string>(['Arn', 'CreatedTime', 'DetectorVersionId', 'LastUpdatedTime']),
+      primaryIdentifier: new Set<string>(['Arn']),
+      ccRouteUnavailable: true,
+    },
+  ],
+  [
     'AWS::FSx::FileSystem',
     {
       handled: new Set<string>([

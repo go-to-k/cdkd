@@ -2042,6 +2042,7 @@ sdk AWS::EMR::InstanceGroupConfig AutoScalingPolicy BidPrice Configurations Cust
 sdk AWS::Events::Archive ArchiveName Description EventPattern KmsKeyIdentifier RetentionDays SourceArn
 sdk AWS::Events::EventBus DeadLetterConfig Description KmsKeyIdentifier LogConfig Name Policy Tags
 sdk AWS::Events::Rule EventBusName EventPattern Name RoleArn ScheduleExpression State Tags Targets
+sdk AWS::FraudDetector::Detector AssociatedModels DetectorId EventType Rules
 sdk AWS::FSx::FileSystem FileSystemType FileSystemTypeVersion KmsKeyId NetworkType StorageCapacity StorageType SubnetIds Tags
 sdk AWS::GameLift::GameServerGroup BalancingStrategy GameServerGroupName GameServerProtectionPolicy InstanceDefinitions RoleArn Tags
 sdk AWS::Glue::Connection ConnectionInput

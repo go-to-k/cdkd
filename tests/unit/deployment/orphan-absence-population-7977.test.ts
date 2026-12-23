@@ -63,6 +63,7 @@ const ROWS: ReadonlyArray<readonly [string, AbsenceClass, string]> = [
   ['AWS::Events::Archive', 'read', 'DescribeArchive ResourceNotFoundException; id is the archive name'],
   ['AWS::Events::EventBus', 'read', 'DescribeEventBus ResourceNotFoundException; id is the bus name'],
   ['AWS::Events::Rule', 'read', 'DescribeRule ResourceNotFoundException; id is the rule ARN, which carries the bus'],
+  ['AWS::FraudDetector::Detector', 'read', 'GetDetectors ResourceNotFoundException; id is the detector ARN'],
   ['AWS::GameLift::GameServerGroup', 'read', 'DescribeGameServerGroup NotFoundException or status DELETED; id is the group ARN'],
   ['AWS::Glue::Connection', 'none', 'physical id is the bare name; the CatalogId it may live in is not in it'],
   ['AWS::Glue::Crawler', 'read', 'GetCrawler EntityNotFoundException; id is the name'],
@@ -177,6 +178,7 @@ const SAMPLE_IDS: Readonly<Record<string, string>> = {
   'AWS::RDS::DBParameterGroup': 'my-group',
   'AWS::RDS::DBProxy': 'my-proxy',
   'AWS::RDS::DBProxyEndpoint': 'my-endpoint',
+  'AWS::FraudDetector::Detector': `arn:aws:frauddetector:${R}:${A}:detector/my-detector`,
   'AWS::GameLift::GameServerGroup': `arn:aws:gamelift:${R}:${A}:gameservergroup/my-group`,
   'AWS::Lightsail::Alarm': 'my-alarm',
 };

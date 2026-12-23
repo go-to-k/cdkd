@@ -204,6 +204,9 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
   'AWS::Events::EventBus': refuses(`CreateEventBus: ${NAME_TAKEN}`),
   'AWS::Events::Rule': named('PutRule overwrites the rule of that name'),
   'AWS::FSx::FileSystem': unique(`${MINTED} (the client token carries the logical id)`),
+  'AWS::FraudDetector::Detector': refuses(
+    'PutDetector upserts, so create() reads the detector first and refuses a DetectorId that is taken, as CloudFormation does (measured, #9003)'
+  ),
   'AWS::GameLift::GameServerGroup': refuses(
     `CreateGameServerGroup: ${NAME_TAKEN} (ConflictException)`
   ),

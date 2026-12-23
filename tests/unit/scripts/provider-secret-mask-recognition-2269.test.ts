@@ -856,6 +856,10 @@ const NOT_A_MESSAGE_FACTORY: ReadonlyMap<string, string> = new Map([
     'markNotGone behind a test of the texts (#8981); its arguments are the wrapped error and the caught one, never a message',
   ],
   [
+    'markNameCollision',
+    'marks an EXISTING refusal as a name collision; its argument is that error, never a message',
+  ],
+  [
     'markNameTaken',
     'marks an EXISTING refusal as proof that another resource holds the name; its argument is that error, never a message',
   ],

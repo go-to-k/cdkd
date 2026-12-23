@@ -59,6 +59,11 @@ no `read` handler and reports `ProvisioningType: NON_PROVISIONABLE`. The check
 therefore also covers types that are not listed here, and it stops applying to
 a type once AWS makes that type importable.
 
+`AWS::FraudDetector::Detector` is refused without that question. The registry
+calls the type importable, but CloudFormation's read of a detector fails with
+`'NoneType' object is not iterable`, and so does the IMPORT changeset.
+`--skip-import-support-preflight` does not change this refusal.
+
 ### `--skip-import-support-preflight`
 
 The check is not AWS's published list of importable types. If AWS has made a

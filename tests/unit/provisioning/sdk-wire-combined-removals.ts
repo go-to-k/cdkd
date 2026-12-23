@@ -373,7 +373,48 @@ export function unrecordedCombinedRemovalMessage(
   );
 }
 
+// go-to-k/cdkd#9003, as CloudFormation leaves them.
+const NEW_VERSION: CombinedEvidence =
+  'by design: the other removal makes a new version, created without the tags';
+
 export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
+  'AWS::FraudDetector::Detector': {
+    'Rules.*.Description+Rules.*.Tags': {
+      evidence: NEW_VERSION,
+      skips: [
+        'UntagResourceCommand ["resourceARN"] "arn:aws:frauddetector:us-east-1:123456789012:rule/d/r/1"',
+        'UntagResourceCommand ["tagKeys","*"] "r"',
+      ],
+    },
+    'Description+Tags': {
+      evidence: NEW_VERSION,
+      skips: [
+        'UntagResourceCommand ["tagKeys","*"] "d"',
+        'UntagResourceCommand ["resourceARN"] "arn:aws:frauddetector:us-east-1:123456789012:detector-version/d/1"',
+      ],
+    },
+    'DetectorVersionStatus+Tags': {
+      evidence: NEW_VERSION,
+      skips: [
+        'UntagResourceCommand ["tagKeys","*"] "d"',
+        'UntagResourceCommand ["resourceARN"] "arn:aws:frauddetector:us-east-1:123456789012:detector-version/d/1"',
+      ],
+    },
+    'RuleExecutionMode+Tags': {
+      evidence: NEW_VERSION,
+      skips: [
+        'UntagResourceCommand ["tagKeys","*"] "d"',
+        'UntagResourceCommand ["resourceARN"] "arn:aws:frauddetector:us-east-1:123456789012:detector-version/d/1"',
+      ],
+    },
+    '{others}+Tags': {
+      evidence: NEW_VERSION,
+      skips: [
+        'UntagResourceCommand ["tagKeys","*"] "d"',
+        'UntagResourceCommand ["resourceARN"] "arn:aws:frauddetector:us-east-1:123456789012:detector-version/d/1"',
+      ],
+    },
+  },
   'AWS::Route53::RecordSetGroup': {
     'RecordSets.*.{others}+RecordSets.*.MultiValueAnswer': {
       evidence: `${BY_DESIGN}the removed members include SetIdentifier, the record's identity: the record is replaced (DELETE then CREATE), so B's change rides the CREATE, not an UPSERT`,

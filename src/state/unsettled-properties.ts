@@ -145,7 +145,7 @@ export function withLeftUnsettled(
 }
 
 /** What only the provider's next `update()` can finish: no read of the resource shows it. */
-const OWED_PATH = /^\w+\.ScalableTargets\./;
+const OWED_PATH = /^\w+\.(?:ScalableTargets\.|InlineCreated$)/;
 
 export function owedItemsOf(record: unknown): ReadonlyMap<string, ReadonlySet<string>> {
   return new Map([...unsettledItemsOf(record)].filter(([path]) => OWED_PATH.test(path)));

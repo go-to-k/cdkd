@@ -358,7 +358,6 @@ export const CC_IN_PLACE_UPDATE_DERIVED_ATTRS: Readonly<Record<string, readonly 
   'AWS::FSx::SnapmirrorRelationship': ['State'],
   'AWS::FSx::StorageVirtualMachinePeer': ['State'],
   'AWS::FinSpace::Environment': ['Status'],
-  'AWS::FraudDetector::Detector': ['DetectorVersionId', 'LastUpdatedTime'],
   'AWS::FraudDetector::EntityType': ['LastUpdatedTime'],
   'AWS::FraudDetector::EventType': ['LastUpdatedTime'],
   'AWS::FraudDetector::Label': ['LastUpdatedTime'],

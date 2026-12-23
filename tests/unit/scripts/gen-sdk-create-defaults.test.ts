@@ -40,7 +40,7 @@ const ops = (
 const UNMEASURED: string[] = [];
 
 /**
- * The sites a CloudFormation A/B settled (2026-11-30 / 2026-12-01): each was
+ * The sites a CloudFormation A/B settled (each row's note has its date): each was
  * `unmeasured` until then. A move out of these sets is a reviewed decision too.
  */
 const CFN_REFUSES = [
@@ -50,6 +50,15 @@ const CFN_REFUSES = [
   'AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.ExecutionRoleArn',
   'AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.State',
   'AWS::ECS::TaskDefinition RegisterTaskDefinition.containerDefinitions',
+  'AWS::FraudDetector::Detector CreateRule.expression',
+  'AWS::FraudDetector::Detector CreateRule.language',
+  'AWS::FraudDetector::Detector CreateRule.outcomes',
+  'AWS::FraudDetector::Detector CreateRule.ruleId',
+  'AWS::FraudDetector::Detector CreateVariable.dataSource',
+  'AWS::FraudDetector::Detector CreateVariable.dataType',
+  'AWS::FraudDetector::Detector CreateVariable.defaultValue',
+  'AWS::FraudDetector::Detector CreateVariable.name',
+  'AWS::FraudDetector::Detector PutDetector.eventTypeName',
   'AWS::GameLift::GameServerGroup CreateGameServerGroup.LaunchTemplate',
   'AWS::Logs::DeliverySource PutDeliverySource.logType',
   'AWS::Logs::DeliverySource PutDeliverySource.resourceArn',

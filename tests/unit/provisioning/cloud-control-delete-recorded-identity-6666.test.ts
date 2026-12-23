@@ -585,6 +585,7 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
       ['AWS::Pipes::Pipe', 'CreationTime'],
       ['AWS::Lambda::MicrovmImage', 'CreatedAt'],
       ['AWS::Lambda::WebFunctionEndpoint', 'CreatedAt'],
+      ['AWS::FraudDetector::Detector', 'CreatedTime'],
     ]);
     const readOnly = (type: string): string[] =>
       (

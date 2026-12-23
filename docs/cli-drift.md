@@ -953,6 +953,7 @@ A type that neither route can read is reported as drift unknown.
 | `AWS::ElasticLoadBalancingV2` | `Listener`, `ListenerCertificate`, `LoadBalancer`, `TargetGroup` |
 | `AWS::EMR` | `Cluster`, `InstanceFleetConfig`, `InstanceGroupConfig` |
 | `AWS::Events` | `Archive`, `EventBus`, `Rule` |
+| `AWS::FraudDetector` | `Detector` |
 | `AWS::FSx` | `FileSystem` |
 | `AWS::GameLift` | `GameServerGroup` |
 | `AWS::Glue` | `Connection`, `Crawler`, `Database`, `Job`, `SecurityConfiguration`, `Table`, `Trigger`, `Workflow` |

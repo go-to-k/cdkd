@@ -87,6 +87,7 @@
     "@aws-sdk/client-emr": "^3.1189.0",
     "@aws-sdk/client-eventbridge": "^3.1195.0",
     "@aws-sdk/client-firehose": "^3.1189.0",
+    "@aws-sdk/client-frauddetector": "^3.1195.0",
     "@aws-sdk/client-fsx": "^3.1189.0",
     "@aws-sdk/client-gamelift": "^3.1189.0",
     "@aws-sdk/client-global-accelerator": "^3.1189.0",

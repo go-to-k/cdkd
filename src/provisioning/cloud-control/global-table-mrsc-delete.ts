@@ -20,6 +20,11 @@ export const MODEL_DEPENDENT_SDK_DELETES: ReadonlyMap<string, string> = new Map(
       'scaling target was left. An eventually consistent table deletes from the identifier alone ' +
       '(a bare DeleteResource removed it, its replica and every scaling target)',
   ],
+  [
+    'AWS::FraudDetector::Detector',
+    'go-to-k/cdkd#9003, measured us-east-1 2026-12-22: a bare DeleteResource fails ("NoneType object is not ' +
+      'iterable"), while a CloudFormation stack delete removes the detector and its inline entities',
+  ],
 ]);
 
 export async function isStrongGlobalTable(

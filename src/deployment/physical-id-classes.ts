@@ -191,6 +191,11 @@ export const SDK_PHYSICAL_ID_CLASSES: ReadonlyArray<readonly [string, IdClass, s
   ],
   ['AWS::FSx::FileSystem', 'minted', 'AWS-assigned fs- id'],
   [
+    'AWS::FraudDetector::Detector',
+    'name',
+    'the detector ARN: account, region and the unique DetectorId',
+  ],
+  [
     'AWS::GameLift::GameServerGroup',
     'name',
     'the group ARN: account, region and the unique GameServerGroupName',

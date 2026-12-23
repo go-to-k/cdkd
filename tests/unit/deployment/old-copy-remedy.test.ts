@@ -86,6 +86,7 @@ const KEPT = new Set([
   'AWS::Events::ApiDestination',
   'AWS::Events::Connection',
   'AWS::Events::Endpoint',
+  'AWS::FraudDetector::Detector',
   'AWS::FraudDetector::EntityType',
   'AWS::FraudDetector::EventType',
   'AWS::FraudDetector::Label',

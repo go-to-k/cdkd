@@ -28,6 +28,19 @@ vi.mock('@aws-sdk/client-redshift', async (importOriginal) => ({
   },
 }));
 
+// Fraud Detector's own API deletes an event type (go-to-k/cdkd#9003).
+vi.mock('@aws-sdk/client-frauddetector', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aws-sdk/client-frauddetector')>()),
+  FraudDetectorClient: class {
+    // The delete reads the event type itself first, whatever the record holds.
+    send = (command: { constructor: { name: string } }): unknown =>
+      command.constructor.name === 'GetEventTypesCommand'
+        ? Promise.resolve({ eventTypes: [{ name: 'xm_event', createdTime: 'now' }] })
+        : send(command);
+    destroy = (): void => {};
+  },
+}));
+
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { RecordedIdentityMismatchError } from '../../../src/provisioning/recorded-identity.js';
 import { DELETE_IDENTITY_ATTRIBUTES, isSameIdentityValue } from '../../../src/deployment/recorded-identity-attributes.js';
@@ -235,6 +248,7 @@ afterEach(() => {
 });
 
 describe.each(ROWS)('%s compares %s', (type, key, id, mine, other) => {
+  const deletes = type === 'AWS::FraudDetector::EventType' ? 'DeleteEventTypeCommand' : 'DeleteResourceCommand';
   const destroy = (recordedAttributes: Record<string, unknown>): Promise<unknown> =>
     settled(
       new CloudControlProvider().delete('Res', id, type, {}, { expectedRegion: 'us-east-1', recordedAttributes })
@@ -253,7 +267,7 @@ describe.each(ROWS)('%s compares %s', (type, key, id, mine, other) => {
 
     send.mockClear();
     expect(await destroy((made as { attributes: Record<string, unknown> }).attributes)).toBeUndefined();
-    expect(names().slice(0, 2)).toEqual(['GetResourceCommand', 'DeleteResourceCommand']);
+    expect(names().slice(0, 2)).toEqual(['GetResourceCommand', deletes]);
   });
 
   it('a name the value holds is one the physical id shows too', () => {
@@ -275,7 +289,7 @@ describe.each(ROWS)('%s compares %s', (type, key, id, mine, other) => {
   it('a record without the value is deleted by name, with no read', async () => {
     live(new Error('GetResource must not be sent'));
     expect(await destroy({ AnotherAttribute: 'a' })).toBeUndefined();
-    expect(names()).toContain('DeleteResourceCommand');
+    expect(names()).toContain(deletes);
     expect(names()).not.toContain('GetResourceCommand');
   });
 });

@@ -1,6 +1,6 @@
 ---
 title: Per-Type Behaviour Notes
-description: "Resource types whose behaviour under cdkd differs from CloudFormation or leaves something behind on destroy: EFS, FSx, EMR, Bedrock AgentCore, nested stacks, wait condition handles, Glue, CloudFront and VPC Lattice."
+description: "Resource types whose behaviour under cdkd differs from CloudFormation or leaves something behind on destroy: EFS, Fraud Detector, FSx, EMR, Bedrock AgentCore, nested stacks, wait condition handles, Glue, CloudFront and VPC Lattice."
 ---
 
 # Per-Type Behaviour Notes
@@ -49,6 +49,77 @@ aws backup delete-recovery-point --region <region> \
 > The recovery points are the only remaining copy of the file system's data.
 > Leave them if the destroy was a mistake. Delete them when the data must not
 > outlive the stack.
+
+## Fraud Detector detectors
+
+A change to the `Description`, the rules, the associated models or the
+execution mode of an `AWS::FraudDetector::Detector` makes a new detector
+version; a change of only tags does not. So does removing `DetectorVersionStatus: ACTIVE`.
+With `DetectorVersionStatus: ACTIVE`, cdkd activates it and deletes the version
+it replaced. Without it the new version is a draft, and the version already
+`ACTIVE` keeps serving, as with CloudFormation.
+
+cdkd deletes an `Inline: true` entity (event type, variable, label, entity type
+or outcome) only when this detector created it:
+
+- **Create** refuses an inline variable, label or entity type that already
+  exists, as CloudFormation does. Reference it by `Arn` instead. An inline
+  outcome or event type that already exists is taken over, and stays in AWS
+  after a destroy.
+- **Update** also refuses to add an inline entity that already exists, except
+  an outcome.
+- **Destroy** also leaves an entity that another resource uses, with a
+  warning, and one whose name is a secret value, because cdkd does not record
+  that name. It deletes the inline outcomes the detector created;
+  CloudFormation leaves those behind.
+- **An entity that the template stops declaring `Inline: true`** is given up.
+  cdkd says so in a warning, and no later update, rollback or destroy deletes it.
+- **`cdkd import --resource`** does not record who created the inline
+  entities, so a later destroy leaves them, with a warning.
+  `cdkd import --migrate-from-cloudformation` does record it. Either way the
+  imported detector version stays until the destroy.
+- **A detector from an earlier cdkd version or from CloudFormation** has no
+  such record. cdkd then goes by the creation times: an inline entity counts as
+  the detector's own when it is no newer than the detector. An outcome or an
+  event type must also be no older than the entities made for it. A detector
+  version that no record shows to be cdkd's stays until the destroy.
+
+A rollback serves what served before the failed deploy: the version that was
+`ACTIVE`, or nothing. For that, cdkd keeps the version replaced by the
+activation of a draft until the next update.
+
+Some changes are refused before anything is written:
+
+- another event type
+- another data type, data source or variable type of a variable
+- a variable, label or entity type dropped from the event type, because
+  Fraud Detector removes no entry from one
+
+A failed update can leave an entry it added in the event type. That entry is
+not refused: cdkd warns about it on each later deploy, and the destroy deletes
+the entity when this detector created it.
+
+Another `DetectorId` replaces the detector. Its inline variables, labels and
+entity types still belong to the old detector, so the create of the new one is
+refused: reference them by `Arn` first. The new detector takes over an inline
+event type or outcome of the same name without owning it, so a later destroy
+leaves it, with a warning.
+
+`cdkd deploy --replace` deletes the detector and creates it again. If its
+inline entities are still in AWS because cdkd did not create them, or because
+another resource uses them, that create is refused: reference them by `Arn` first.
+
+`cdkd export` refuses this type and changes nothing: CloudFormation cannot read
+a detector to import it.
+
+An `AWS::FraudDetector::EventType` takes over an inline label or entity type that
+already exists, and CloudFormation then deletes it with the event type. cdkd
+deletes one only when its creation time shows that it was made in the create of
+the event type, and leaves the others, with a warning. An inline variable that a
+later update added is deleted too, because Fraud Detector refuses to take over a
+variable that exists. A destroy that is run again after the event type is gone
+leaves the rest. Creation times cannot tell an entity that somebody else made
+within the same few seconds.
 
 ## FSx final backup on destroy
 

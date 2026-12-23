@@ -244,6 +244,10 @@ export const PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<string, stri
     '{"Tags":"array","Tags[]":"object","Targets":"array","Targets[]":"object","Targets[].AppSyncParameters":"object","Targets[].BatchParameters":"object","Targets[].BatchParameters.ArrayProperties":"object","Targets[].BatchParameters.RetryStrategy":"object","Targets[].DeadLetterConfig":"object","Targets[].EcsParameters":"object","Targets[].EcsParameters.CapacityProviderStrategy":"array","Targets[].EcsParameters.CapacityProviderStrategy[]":"object","Targets[].EcsParameters.NetworkConfiguration":"object","Targets[].EcsParameters.NetworkConfiguration.AwsVpcConfiguration":"object","Targets[].EcsParameters.NetworkConfiguration.AwsVpcConfiguration.SecurityGroups":"array","Targets[].EcsParameters.NetworkConfiguration.AwsVpcConfiguration.Subnets":"array","Targets[].EcsParameters.PlacementConstraints":"array","Targets[].EcsParameters.PlacementConstraints[]":"object","Targets[].EcsParameters.PlacementStrategies":"array","Targets[].EcsParameters.PlacementStrategies[]":"object","Targets[].EcsParameters.TagList":"array","Targets[].EcsParameters.TagList[]":"object","Targets[].HttpParameters":"object","Targets[].HttpParameters.HeaderParameters":"object","Targets[].HttpParameters.PathParameterValues":"array","Targets[].HttpParameters.QueryStringParameters":"object","Targets[].InputTransformer":"object","Targets[].InputTransformer.InputPathsMap":"object","Targets[].KinesisParameters":"object","Targets[].RedshiftDataParameters":"object","Targets[].RedshiftDataParameters.Sqls":"array","Targets[].RetryPolicy":"object","Targets[].RunCommandParameters":"object","Targets[].RunCommandParameters.RunCommandTargets":"array","Targets[].RunCommandParameters.RunCommandTargets[]":"object","Targets[].RunCommandParameters.RunCommandTargets[].Values":"array","Targets[].SageMakerPipelineParameters":"object","Targets[].SageMakerPipelineParameters.PipelineParameterList":"array","Targets[].SageMakerPipelineParameters.PipelineParameterList[]":"object","Targets[].SqsParameters":"object"}',
   ],
   [
+    'AWS::FraudDetector::Detector',
+    '{"AssociatedModels":"array","AssociatedModels[]":"object","EventType":"object","EventType.EntityTypes":"array","EventType.EntityTypes[]":"object","EventType.EntityTypes[].Tags":"array","EventType.EntityTypes[].Tags[]":"object","EventType.EventVariables":"array","EventType.EventVariables[]":"object","EventType.EventVariables[].Tags":"array","EventType.EventVariables[].Tags[]":"object","EventType.Labels":"array","EventType.Labels[]":"object","EventType.Labels[].Tags":"array","EventType.Labels[].Tags[]":"object","EventType.Tags":"array","EventType.Tags[]":"object","Rules":"array","Rules[]":"object","Rules[].Outcomes":"array","Rules[].Outcomes[]":"object","Rules[].Outcomes[].Tags":"array","Rules[].Outcomes[].Tags[]":"object","Rules[].Tags":"array","Rules[].Tags[]":"object","Tags":"array","Tags[]":"object"}',
+  ],
+  [
     'AWS::GameLift::GameServerGroup',
     '{"AutoScalingPolicy":"object","AutoScalingPolicy.TargetTrackingConfiguration":"object","InstanceDefinitions":"array","InstanceDefinitions[]":"object","LaunchTemplate":"object","Tags":"array","Tags[]":"object","VpcSubnets":"array"}',
   ],
@@ -2479,10 +2483,6 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   [
     'AWS::Forecast::DatasetGroup',
     '{"DatasetArns":{"$":"array"},"Tags":{"$":"array","[]":{"$":"object"}}}',
-  ],
-  [
-    'AWS::FraudDetector::Detector',
-    '{"AssociatedModels":{"$":"array","[]":{"$":"object"}},"EventType":{"$":"object","EntityTypes":{"$":"array","[]":{"$":"object","Tags":{"$":"array","[]":{"$":"object"}}}},"EventVariables":{"$":"array","[]":{"$":"object","Tags":{"$":"array","[]":{"$":"object"}}}},"Labels":{"$":"array","[]":{"$":"object","Tags":{"$":"array","[]":{"$":"object"}}}},"Tags":{"$":"array","[]":{"$":"object"}}},"Rules":{"$":"array","[]":{"$":"object","Outcomes":{"$":"array","[]":{"$":"object","Tags":{"$":"array","[]":{"$":"object"}}}},"Tags":{"$":"array","[]":{"$":"object"}}}},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
   ['AWS::FraudDetector::EntityType', '{"Tags":{"$":"array","[]":{"$":"object"}}}'],
   [

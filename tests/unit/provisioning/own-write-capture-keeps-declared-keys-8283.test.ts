@@ -129,6 +129,7 @@ const NOT_READ: readonly string[] = [
   'AWS::EC2::VPCGatewayAttachment',
   'AWS::EMR::InstanceFleetConfig',
   'AWS::EMR::InstanceGroupConfig',
+  'AWS::FraudDetector::Detector',
   'AWS::Glue::Table',
   'AWS::Glue::Workflow',
   'AWS::KMS::Alias',

@@ -1762,6 +1762,30 @@ describe('buildImportPlan — AWS::AppSync::GraphQLApi / ::ApiKey (issue #3414)'
     expect(plan.blocked[0]!.reason).toMatch(/not the registry's primaryIdentifier/);
   });
 
+  it.each(['with its answer', 'when DescribeType fails'])(
+    'blocks a Fraud Detector detector, whose read handler fails, without asking the registry: %s (#9003)',
+    async (registry) => {
+      const type = 'AWS::FraudDetector::Detector';
+      const physicalId = 'arn:aws:frauddetector:us-east-1:123456789012:detector/d';
+      const schema = {
+        primaryIdentifier: ['/properties/Arn'],
+        handlers: { create: {}, read: {}, update: {}, delete: {}, list: {} },
+        provisioningType: 'FULLY_MUTABLE',
+      };
+      const plan = await buildImportPlan(
+        stateWith({ Detector: { resourceType: type, physicalId } }),
+        { Resources: { Detector: { Type: type, Properties: { DetectorId: 'd' } } } },
+        cfnClientFor(registry === 'with its answer' ? { ...SCHEMAS, [type]: schema } : {}),
+        'MyStack',
+        { recreateImportUnsupported: false, skipImportSupportPreflight: true }
+      );
+      expect(plan.phase1Imports).toEqual([]);
+      expect(plan.blocked.map(({ reason }) => reason).join()).toMatch(
+        /cdkd cannot export AWS::FraudDetector::Detector: the registry's read handler for it fails/
+      );
+    }
+  );
+
   it('takes the plain single-key path when the registry still reports the OLD `ApiId` identifier', async () => {
     // The tolerance the entry declares via `physicalIdIsIdentifierFor`: the two
     // AWS-published sources disagreed while the identifier moved (issue #3327),
