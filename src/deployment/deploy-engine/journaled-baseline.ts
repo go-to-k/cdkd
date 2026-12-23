@@ -5,11 +5,31 @@ import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
 } from '../../types/state/superseded-journal-segments.js';
+import { mayRepeatFromJournal } from './earlier-secrets.js';
+import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
+
+/** A failed deploy saves the state again right after its journal; a deploy after it saves later. */
+const SAME_DEPLOY_SAVES_WITHIN_MS = 10_000;
 
 export interface JournaledBaseline {
   record: ResourceState;
   /** What the resource was sent or held after it: a key one of them changed is no longer its own. */
   later: readonly Record<string, unknown>[];
+  /** Keys of the snapshot that may repeat a secret: kept only where AWS still answers the same. */
+  mayRepeat: readonly string[];
+  /** The same, once the deploy itself used a secret. */
+  mayRepeatIfSecret?: readonly string[];
+}
+
+export interface JournalVerdicts {
+  found: Map<string, JournaledBaseline>;
+  /** Ids the journal decided, `found` or not: no other source may answer for them. */
+  settled: ReadonlySet<string>;
+  later: ReadonlyMap<string, readonly Record<string, unknown>[]>;
+  /** Ids of `found` a killed deploy can have updated since: the journal lacks what it sent. */
+  overtaken: ReadonlySet<string>;
+  /** Whether every segment could be read. If not, an id outside `settled` is undecided too. */
+  complete: boolean;
 }
 
 /**
@@ -17,22 +37,33 @@ export interface JournaledBaseline {
  * only in its journal. A fresh read cannot stand in for it, as it holds what changed outside cdkd.
  */
 export function journaledBaselines(
-  state: Pick<StackState, 'resources' | 'supersededJournalSegments'>,
+  state: Pick<StackState, 'resources' | 'supersededJournalSegments'> &
+    Partial<Pick<StackState, 'lastModified'>>,
   segments: readonly RollbackJournalSegment[] | null | undefined
-): Map<string, JournaledBaseline> {
+): JournalVerdicts {
   const found = new Map<string, JournaledBaseline>();
-  if (!Array.isArray(segments)) return found;
-  const stamp = supersededJournalSegmentsOf(state);
   const settled = new Set<string>();
   const laterOf = new Map<string, Record<string, unknown>[]>();
+  const overtaken = new Set<string>();
+  const newest = new Map<string, { sent: Record<string, unknown> | undefined; at: number }>();
+  const verdicts = { found, settled, later: laterOf, overtaken };
+  // `undefined`: there is no journal. `null`: it could not be read.
+  if (!Array.isArray(segments)) return { ...verdicts, complete: segments === undefined };
+  const stamp = supersededJournalSegmentsOf(state);
+  let complete = true;
   const noteLater = (logicalId: string, bag: Record<string, unknown> | undefined): void => {
     if (bag !== undefined) laterOf.set(logicalId, [...(laterOf.get(logicalId) ?? []), bag]);
   };
   for (const segment of [...(segments as readonly RollbackJournalSegment[])].reverse()) {
-    if (isSegmentSupersededBySuccess(stamp, segment) || !Array.isArray(segment.operations)) {
+    if (isSegmentSupersededBySuccess(stamp, segment)) continue;
+    if (!Array.isArray(segment.operations)) {
+      complete = false;
       continue;
     }
     const failedOps = Array.isArray(segment.failedOperations) ? segment.failedOperations : [];
+    if (segment.failedOperations !== undefined && failedOps !== segment.failedOperations) {
+      complete = false;
+    }
     // A failed replacement journals both; settling its create can drop the marks below.
     const failedAs = (changeType: 'CREATE' | 'UPDATE'): Set<string> =>
       new Set(failedOps.filter((op) => op.changeType === changeType).map((op) => op.logicalId));
@@ -61,6 +92,9 @@ export function journaledBaselines(
       const { logicalId, previousState: before } = op;
       if (settled.has(logicalId) || !Object.hasOwn(state.resources, logicalId)) continue;
       const record = state.resources[logicalId]!;
+      if (!newest.has(logicalId)) {
+        newest.set(logicalId, { sent: op.properties, at: segment.timestamp });
+      }
       if (
         op.changeType !== 'UPDATE' ||
         op.wasReplaced === true ||
@@ -75,14 +109,26 @@ export function journaledBaselines(
         settled.add(logicalId);
       } else if (before.observedProperties !== undefined) {
         settled.add(logicalId);
+        noteLater(logicalId, op.properties);
+        const { sent, at } = newest.get(logicalId)!;
+        if (
+          !deepEqualJsonValue(record.properties, sent) ||
+          segment.timestamp !== at ||
+          (state.lastModified ?? 0) > at + SAME_DEPLOY_SAVES_WITHIN_MS
+        ) {
+          overtaken.add(logicalId);
+        }
+        const later = [record.properties ?? {}, ...(laterOf.get(logicalId) ?? [])];
         found.set(logicalId, {
           record: before,
-          later: [record.properties ?? {}, ...(laterOf.get(logicalId) ?? [])],
+          later,
+          mayRepeat: mayRepeatFromJournal(before, record, later),
         });
       } else {
+        noteLater(logicalId, op.properties);
         noteLater(logicalId, before.properties ?? {});
       }
     }
   }
-  return found;
+  return { ...verdicts, complete };
 }

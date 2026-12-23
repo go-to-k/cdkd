@@ -14,6 +14,7 @@ import {
   printingSecretsFor,
   readReaderForFreshNoEchoCeiling,
   stateNamingSecrets,
+  usedSecret,
   type MaskingDeps,
 } from './masking.js';
 import { AttributeHealer } from './attribute-healer.js';
@@ -40,6 +41,9 @@ export function freshObservedCapture(this: DeployEngine, stackName?: string): Ob
     // Getter: replaced mid-run by the schema-upgrade backfill.
     fingerprintNoEchoValues: () => this.secretsRun.fingerprintNoEchoValues,
     provenanceCapture: () => this.provenanceCapture,
+    usedSecret: () =>
+      this.noEchoRun.noEchoAttributeResources.size > 0 ||
+      usedSecret(this.secretsRun, this.maskingDeps()),
     otherStacks:
       stackName === undefined
         ? undefined

@@ -15,6 +15,7 @@ import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
+import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
 export async function installExpectedBaseline(
   deps: {
@@ -91,7 +92,9 @@ export async function installExpectedBaseline(
           unsentNow?.has(key) !== false &&
           journaled.later.every((bag) =>
             unsentKeys(target.resourceType, journaled.record.properties, bag).has(key)
-          )
+          ) &&
+          (!journaled.mayRepeat.includes(key) ||
+            deepEqualJsonValue(journaled.record.observedProperties?.[key], read[key]))
       )
     );
     // An unfinished deploy sent the others, so only the template says what they should hold.

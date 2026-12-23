@@ -20,6 +20,14 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  "src/deployment/deploy-engine/earlier-secrets.ts#isSecretText#mentionsMask(text)": {
+    count: 1,
+    why: "go-to-k/cdkd#9001: a hit only makes the deploy take LESS of an earlier drift baseline (the key is compared with the template instead); it never unmasks, stores or prints a value",
+  },
+  "src/deployment/deploy-engine/earlier-secrets.ts#isSecretText#mentionsDynamicReference(text)": {
+    count: 1,
+    why: "go-to-k/cdkd#9001: a hit only makes the deploy take LESS of an earlier drift baseline (the key is compared with the template instead); it never unmasks, stores or prints a value",
+  },
   "src/deployment/deploy-engine/observed-capture-unapplied.ts#comparableRecordedValue#valueMentionsDynamicReference(value)": {
     count: 1,
     why: "go-to-k/cdkd#8610: a hit EXCLUDES the key from the unapplied-write comparison (the capture names nothing, drift adds no change), so the key keeps its pre-#8610 treatment; it never unmasks or prints a value",

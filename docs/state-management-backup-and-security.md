@@ -147,6 +147,7 @@ This bucket policy grants them to one role:
       },
       "Action": [
         "s3:GetObject",
+        "s3:GetObjectVersion",
         "s3:PutObject",
         "s3:DeleteObject",
         "s3:ListBucket",
@@ -167,7 +168,8 @@ This bucket policy grants them to one role:
 | --- | --- | --- |
 | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | Objects | Read, write and delete records, locks and the other objects |
 | `s3:ListBucket` | Bucket | List stacks |
-| `s3:ListBucketVersions` | Bucket | Find earlier versions of an object cdkd deleted |
+| `s3:ListBucketVersions` | Bucket | Find earlier versions of an object cdkd deleted, or of a state record |
+| `s3:GetObjectVersion` | Objects | Optional; lets the deploy after a killed one [keep the drift baseline](cli-drift-not-compared.md#capturemissed-the-read-after-a-deploy-failed) |
 | `s3:DeleteObjectVersion` | Objects | Remove those versions |
 | `s3:GetReplicationConfiguration` | Bucket | Optional; lets cdkd warn about [replication](#s3-replication-keeps-copies-cdkd-cannot-delete) |
 | `kms:Decrypt`, plus `kms:GenerateDataKey` to write | The bucket's KMS key | Only when the bucket is encrypted with a KMS key; granted in the key policy or IAM, not in this bucket policy ([details](cli-bootstrap.md#permissions-for-a-kms-encrypted-state-bucket)) |

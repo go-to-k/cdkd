@@ -74,6 +74,7 @@ import {
   putRawObject,
   rewriteRawObjectIfUnchanged,
   earlierStateResources,
+  stateVersionsBefore,
   lockUnderPrefix,
   getRawObject,
   listRawKeys,
@@ -463,6 +464,14 @@ export class S3StateBackend {
     max = 10
   ): Promise<EarlierStateRecord[]> {
     return earlierStateResources.call(this, stackName, region, max);
+  }
+
+  stateVersionsBefore(
+    stackName: string,
+    region: string,
+    etag: string
+  ): AsyncGenerator<unknown, void, undefined> {
+    return stateVersionsBefore.call(this, stackName, region, etag);
   }
 
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */

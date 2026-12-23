@@ -175,7 +175,10 @@ describe('every site that drops a baseline drops the marker with it', () => {
       const next = text.slice(m.index, m.index + 400);
       out.push({
         site: `${rel}@${m.index}`,
-        drops: next.includes(`delete ${m[1]}.observedCaptureMissed`),
+        // Or sets it for the read it just made.
+        drops: [`delete ${m[1]}.observedCaptureMissed`, `${m[1]}.observedCaptureMissed = true`].some(
+          (text) => next.includes(text)
+        ),
       });
     }
     return out;
