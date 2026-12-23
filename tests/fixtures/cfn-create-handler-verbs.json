@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-22",
+  "generatedAt": "2026-12-23",
   "createVerbs": {
     "AWS::ACMPCA::Certificate": ["acm-pca:Issue"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:Create"],
@@ -1449,7 +1449,7 @@
     "AWS::Redshift::SnapshotSchedule": ["redshift:Create"],
     "AWS::Redshift::UsageLimit": ["redshift:Create"],
     "AWS::RedshiftServerless::ExpressConfiguration": ["iam:Create","redshift-serverless:Update","s3tables:Create","s3tables:Delete","s3tables:Put","s3tables:Update"],
-    "AWS::RedshiftServerless::Namespace": ["iam:Create","iam:Pass","kms:Cancel","kms:Create","kms:Decrypt","kms:Encrypt","kms:Generate","kms:Retire","kms:Revoke","kms:Schedule","redshift-serverless:Create","redshift:Put","secretsmanager:Create","secretsmanager:Rotate"],
+    "AWS::RedshiftServerless::Namespace": ["iam:Create","iam:Pass","kms:Cancel","kms:Create","kms:Decrypt","kms:Encrypt","kms:Generate","kms:Retire","kms:Revoke","kms:Schedule","redshift-serverless:Create","redshift-serverless:Update","redshift:Put","s3tables:Create","s3tables:Put","secretsmanager:Create","secretsmanager:Rotate"],
     "AWS::RedshiftServerless::Snapshot": ["redshift-serverless:Create"],
     "AWS::RedshiftServerless::Workgroup": ["redshift-serverless:Create","redshift-serverless:Restore"],
     "AWS::RefactorSpaces::Application": ["apigateway:DELETE","apigateway:PATCH","apigateway:POST","apigateway:PUT","apigateway:Update","ec2:Create","ec2:Modify","elasticloadbalancing:Create","iam:Create","refactor-spaces:Create"],
