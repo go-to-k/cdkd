@@ -11,9 +11,9 @@ unlisted: true
 
 **What a result covers.** The properties the fixtures declare, with the values they declare. A property no fixture sets is not measured, even on a type listed here.
 
-**Where the knowledge lives.** `src/analyzer/drift-aws-spellings.ts`, `src/analyzer/drift-array-element-members.ts`, `src/provisioning/positional-list-classification.ts` and `src/provisioning/never-read-properties.ts`. Add a row there from a measurement, never from a guess; each holds the exact value AWS fills in.
+**Where the knowledge lives.** `src/analyzer/drift-aws-spellings.ts`, `src/analyzer/drift-array-element-members.ts`, `src/provisioning/positional-list-classification.ts` and `src/provisioning/never-read-properties.ts`. `src/analyzer/drift-verbatim-paths.ts` holds the policy texts. Add a row from a measurement, never from a guess. Each holds the exact value AWS fills in, except the size and IOPS of a Lightsail disk, which the disk decides. The measured values are in `tests/fixtures/drift-measured-pairs-8997.json`.
 
-## Measured: false drift found, now fixed (55 types)
+## Measured: false drift found, now fixed (59 types)
 
 - **Batch**: `JobDefinition`
 - **Bedrock**: `Flow`
@@ -24,7 +24,8 @@ unlisted: true
 - **CloudWatch**: `MetricStream`
 - **CodePipeline**: `CustomActionType`, `Pipeline`
 - **Cognito**: `IdentityPool`
-- **Connect**: `IntegrationAssociation`
+- **Connect**: `IntegrationAssociation`, `RoutingProfile`
+- **CustomerProfiles**: `SegmentDefinition`
 - **DLM**: `LifecyclePolicy`
 - **DocDB**: `DBCluster`
 - **EC2**: `Instance`
@@ -45,9 +46,11 @@ unlisted: true
 - **Neptune**: `DBClusterParameterGroup`, `DBParameterGroup`
 - **NetworkFirewall**: `Firewall`
 - **RDS**: `DBCluster`, `DBInstance`, `DBParameterGroup`, `DBProxy`, `DBProxyEndpoint`, `OptionGroup`
+- **ResilienceHub**: `App`
 - **Route53**: `HostedZone`, `RecordSet`
 - **Route53Resolver**: `ResolverRule`
 - **SSM**: `Parameter`
+- **SageMaker**: `ModelPackage`
 - **SecurityAgent**: `AgentSpace`
 - **ServiceCatalog**: `CloudFormationProduct`
 - **WAFv2**: `IPSet`, `RuleGroup`, `WebACL`
@@ -60,9 +63,9 @@ unlisted: true
 
 `AWS::StepFunctions::StateMachine` is clean, except that a declared `DefinitionS3Location` is reported: no read returns it ([docs](../cli-drift.md)).
 
-## Measured: no drift (357 types)
+## Measured: no drift (379 types)
 
-- **AccessAnalyzer**: `Analyzer`
+- **AccessAnalyzer**: `Analyzer`, `ArchiveRule`
 - **Amplify**: `App`
 - **ApiGateway**: `Account`, `ApiKey`, `Authorizer`, `ClientCertificate`, `Deployment`, `GatewayResponse`, `Method`, `Model`, `RequestValidator`, `Resource`, `RestApi`, `Stage`, `UsagePlan`, `UsagePlanKey`
 - **ApiGatewayV2**: `Api`, `Authorizer`, `Integration`, `Route`, `Stage`, `VpcLink`
@@ -75,13 +78,13 @@ unlisted: true
 - **B2BI**: `Capability`, `Partnership`, `Profile`, `Transformer`
 - **Backup**: `BackupPlan`, `BackupSelection`, `BackupVault`, `ReportPlan`
 - **Batch**: `ComputeEnvironment`, `ConsumableResource`, `JobQueue`
-- **Bedrock**: `AutomatedReasoningPolicy`
-- **BedrockAgentCore**: `Browser`, `CodeInterpreter`, `Evaluator`, `Harness`, `Runtime`, `RuntimeEndpoint`
+- **Bedrock**: `AutomatedReasoningPolicy`, `DataAutomationLibrary`, `DataAutomationProject`
+- **BedrockAgentCore**: `Browser`, `CodeInterpreter`, `Evaluator`, `Gateway`, `Harness`, `Runtime`, `RuntimeEndpoint`
 - **Budgets**: `Budget`, `BudgetsAction`
 - **CDK**: `Metadata`
 - **Cassandra**: `Keyspace`, `Table`
 - **CloudFormation**: `StackSet`, `WaitConditionHandle`
-- **CloudFront**: `CachePolicy`, `CloudFrontOriginAccessIdentity`, `Function`, `KeyGroup`, `OriginAccessControl`, `OriginRequestPolicy`, `ResponseHeadersPolicy`
+- **CloudFront**: `CachePolicy`, `CloudFrontOriginAccessIdentity`, `Function`, `KeyGroup`, `KeyValueStore`, `OriginAccessControl`, `OriginRequestPolicy`, `ResponseHeadersPolicy`
 - **CloudWatch**: `Alarm`, `AnomalyDetector`, `CompositeAlarm`, `Dashboard`
 - **CodeBuild**: `Project`, `ReportGroup`
 - **CodeCommit**: `Repository`
@@ -89,7 +92,7 @@ unlisted: true
 - **CodeStarConnections**: `Connection`
 - **CodeStarNotifications**: `NotificationRule`
 - **Cognito**: `ManagedLoginBranding`, `UserPool`, `UserPoolClient`, `UserPoolDomain`, `UserPoolGroup`, `UserPoolResourceServer`, `UserPoolUser`, `UserPoolUserToGroupAttachment`
-- **Connect**: `ContactFlow`, `Instance`, `InstanceStorageConfig`
+- **Connect**: `ContactFlow`, `HoursOfOperation`, `Instance`, `InstanceStorageConfig`, `Queue`, `SecurityProfile`, `User`
 - **ConnectCampaignsV2**: `InstanceOnboarding`
 - **CredentialBroker**: `CredentialProviderPool`
 - **CustomerProfiles**: `Domain`, `ObjectType`
@@ -116,6 +119,7 @@ unlisted: true
 - **GroundStation**: `Config`
 - **HealthImaging**: `Datastore`
 - **IAM**: `AccessKey`, `Group`, `GroupPolicy`, `InstanceProfile`, `ManagedPolicy`, `Policy`, `Role`, `RolePolicy`, `User`, `UserPolicy`, `UserToGroupAddition`
+- **IVSChat**: `LoggingConfiguration`, `Room`
 - **ImageBuilder**: `ImagePipeline`, `InfrastructureConfiguration`
 - **IoT**: `ThingType`, `TopicRule`
 - **IoTTwinMaker**: `ComponentType`, `Workspace`
@@ -124,17 +128,20 @@ unlisted: true
 - **KinesisFirehose**: `DeliveryStream`
 - **KinesisVideo**: `SignalingChannel`, `Stream`
 - **LakeFormation**: `Resource`
-- **Lambda**: `Alias`, `CodeSigningConfig`, `EventInvokeConfig`, `EventSourceMapping`, `Function`, `LayerVersion`, `Permission`, `Version`, `WebFunction`
+- **Lambda**: `Alias`, `CapacityProvider`, `CodeSigningConfig`, `EventInvokeConfig`, `EventSourceMapping`, `Function`, `LayerVersion`, `Permission`, `Version`, `WebFunction`
 - **Lightsail**: `Alarm`, `Disk`
 - **Location**: `APIKey`, `GeofenceCollection`, `Tracker`, `TrackerConsumer`
-- **Logs**: `Delivery`, `DeliveryDestination`, `DeliverySource`, `Integration`, `LogGroup`, `LogStream`, `MetricFilter`, `SubscriptionFilter`
+- **Logs**: `Delivery`, `DeliveryDestination`, `DeliverySource`, `Integration`, `LogAnomalyDetector`, `LogGroup`, `LogStream`, `MetricFilter`, `SubscriptionFilter`
 - **MSK**: `Cluster`, `ClusterPolicy`, `Configuration`, `ServerlessCluster`
+- **MediaLive**: `CloudWatchAlarmTemplate`, `CloudWatchAlarmTemplateGroup`
 - **MediaPackage**: `PackagingGroup`
 - **MediaPackageV2**: `Channel`, `ChannelGroup`
+- **MediaTailor**: `PlaybackConfiguration`
 - **MemoryDB**: `Cluster`, `SubnetGroup`, `User`
 - **Neptune**: `DBCluster`, `DBInstance`, `DBSubnetGroup`
 - **NeptuneGraph**: `Graph`
 - **NetworkFirewall**: `FirewallPolicy`
+- **NetworkManager**: `Device`, `GlobalNetwork`, `Site`
 - **Omics**: `Workflow`, `WorkflowVersion`
 - **OpenSearchServerless**: `AccessPolicy`, `Collection`, `Index`, `SecurityPolicy`
 - **OpenSearchService**: `Application`, `Domain`
@@ -142,10 +149,12 @@ unlisted: true
 - **RDS**: `DBClusterEndpoint`, `DBClusterParameterGroup`, `DBProxyTargetGroup`, `DBSubnetGroup`, `GlobalCluster`
 - **Redshift**: `ClusterSubnetGroup`
 - **RedshiftServerless**: `Namespace`, `Workgroup`
+- **ResilienceHub**: `ResiliencyPolicy`
 - **ResourceGroups**: `Group`
 - **Route53**: `CidrCollection`, `HealthCheck`, `RecordSetGroup`
 - **Route53Resolver**: `FirewallDomainList`, `FirewallRuleGroup`
 - **S3**: `AccessPoint`, `Bucket`, `BucketPolicy`, `StorageLens`
+- **S3Express**: `DirectoryBucket`
 - **S3Files**: `FileSystem`
 - **S3Tables**: `Namespace`, `Table`, `TableBucket`
 - **S3Vectors**: `Index`, `VectorBucket`
@@ -158,7 +167,7 @@ unlisted: true
 - **Scheduler**: `Schedule`, `ScheduleGroup`
 - **SecretsManager**: `ResourcePolicy`, `RotationSchedule`, `Secret`, `SecretTargetAttachment`
 - **SecurityAgent**: `TargetDomain`
-- **ServiceCatalog**: `Portfolio`, `PortfolioProductAssociation`
+- **ServiceCatalog**: `Portfolio`, `PortfolioPrincipalAssociation`, `PortfolioProductAssociation`
 - **ServiceDiscovery**: `HttpNamespace`, `PrivateDnsNamespace`, `PublicDnsNamespace`
 - **StepFunctions**: `Activity`, `StateMachine`, `StateMachineVersion`
 - **StorageGateway**: `NFSFileShare`, `SMBFileShare`
@@ -175,29 +184,39 @@ unlisted: true
 
 `AWS::CloudFormation::Stack` and custom resources are skipped by design. `AWS::Serverless::*` never reaches a deploy: the transform replaces it.
 
-## Not measurable here (20 types)
+## Not measurable here (8 types)
 
 - `AWS::CertificateManager::Certificate`: needs a domain this account owns.
-- `AWS::CloudFormation::HookTypeConfig`: needs a registered hook type.
-- `AWS::CredentialBroker::CredentialProvider`: the type is not found in us-east-2 or us-west-2.
-- `AWS::ECR::ReplicationConfiguration`: needs a second registry or Region; it sets the whole registry.
-- `AWS::ElasticBeanstalk::Environment`: the solution stack the fixture names is retired.
-- `AWS::ElasticLoadBalancingV2::ListenerCertificate`: needs an imported certificate.
-- `AWS::ElasticLoadBalancingV2::TrustStore`: needs a CA bundle in a bucket.
-- `AWS::KMS::ReplicaKey`: needs a multi-Region primary key in another Region.
-- `AWS::Lambda::MicrovmImage`: the image build failed.
-- `AWS::Lambda::WebFunctionEndpoint`: CREATE refused the revision.
-- `AWS::Lambda::WebFunctionRevision`: CREATE refused the revision.
-- `AWS::Route53::QueryLoggingConfig`: takes a log group in us-east-1 only.
-- `AWS::S3Express::DirectoryBucket`: the bucket name fixes a zone of another Region.
-- `AWS::SCN::Dataset`: the type is not found in us-east-2 or us-west-2.
-- `AWS::SCN::Instance`: the type is not found in us-east-2 or us-west-2.
-- `AWS::SCN::Namespace`: the type is not found in us-east-2 or us-west-2.
-- `AWS::SageMaker::ModelPackage`: AWS refuses the tag the measurement adds.
+- `AWS::CredentialBroker::CredentialProvider`: the type is not available to this account in us-east-2 or us-west-2.
+- `AWS::SCN::Dataset`: the type is not available to this account in us-east-2 or us-west-2.
+- `AWS::SCN::Instance`: the type is not available to this account in us-east-2 or us-west-2.
+- `AWS::SCN::Namespace`: the type is not available to this account in us-east-2 or us-west-2.
 - `AWS::WorkspacesInstances::Volume`: needs a service-linked role of an enrolled account.
 - `AWS::WorkspacesInstances::VolumeAssociation`: needs a service-linked role of an enrolled account.
 - `AWS::WorkspacesInstances::WorkspaceInstance`: needs a service-linked role of an enrolled account.
 
+## Not measured, though a fixture declares the type (19 types)
+
+- `AWS::CloudFormation::HookTypeConfig`: needs a registered hook type.
+- `AWS::ConnectCampaignsV2::InstanceIntegration`: its fixture was not part of the run.
+- `AWS::EC2::Host`: its fixture was not part of the run.
+- `AWS::ECR::ReplicationConfiguration`: needs a second registry or Region; it sets the whole registry.
+- `AWS::ElasticBeanstalk::Environment`: the solution stack the fixture names is retired.
+- `AWS::ElasticLoadBalancingV2::ListenerCertificate`: needs an imported certificate.
+- `AWS::ElasticLoadBalancingV2::TrustStore`: needs a CA bundle in a bucket.
+- `AWS::FSx::Volume`: its fixture was not part of the run.
+- `AWS::GameLift::GameServerGroup`: its fixture was not part of the run.
+- `AWS::KMS::ReplicaKey`: needs a multi-Region primary key in another Region.
+- `AWS::Lambda::MicrovmImage`: the image build failed.
+- `AWS::Lambda::NetworkConnector`: its fixture was not part of the run.
+- `AWS::Lambda::WebFunctionEndpoint`: CREATE refused the revision.
+- `AWS::Lambda::WebFunctionRevision`: CREATE refused the revision.
+- `AWS::Route53::QueryLoggingConfig`: takes a log group in us-east-1 only.
+- `AWS::Route53Resolver::FirewallRuleGroupAssociation`: its fixture was not part of the run.
+- `AWS::SageMaker::Domain`: its fixture was not part of the run.
+- `AWS::ServiceCatalog::CloudFormationProvisionedProduct`: its fixture was not part of the run.
+- `AWS::ServiceCatalog::ResourceUpdateConstraint`: its fixture was not part of the run.
+
 ## Not measured
 
-Every other type. No integ fixture's template that was deployed declares it.
+Every other type: no integ fixture declares it.

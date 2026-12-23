@@ -1,3 +1,5 @@
+import { scalarTypeTreeFor } from '../../../src/provisioning/schema-scalar-coerce.js';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import {
@@ -461,6 +463,94 @@ describe('the order AWS returns', () => {
 });
 
 /** Pairs read on real AWS (us-east-2 and us-west-2, 2026-12-23): they guard the rows themselves. */
+describe('every value measured against AWS on an untouched stack', () => {
+  const pairs = JSON.parse(
+    readFileSync(
+      new URL('../../fixtures/drift-measured-pairs-8997.json', import.meta.url),
+      'utf8'
+    )
+  ) as Array<{ type: string; region: string; path: string; template: unknown; aws?: unknown }>;
+  const nested = (path: string, value: unknown): Bag =>
+    path.split('.').reduceRight<unknown>((v, key) => (v === undefined ? {} : { [key]: v }), value) as Bag;
+
+  it('holds the pairs of about 45 types', () => {
+    expect(new Set(pairs.map((p) => p.type)).size).toBeGreaterThanOrEqual(40);
+  });
+
+  it.each(pairs)('$type $path', async ({ type, region, path, template, aws }) => {
+    const sentScalarTypes = await scalarTypeTreeFor(type);
+    // Lightsail names the instance on each disk.
+    const beside = { InstanceName: 'cdkm-integ-ccpatch-ls-i' };
+    const ownArns = [`arn:aws:svc:${region}:123456789012:thing/self`];
+    for (const unionWalkObjects of [false, true]) {
+      const state = { ...beside, ...nested(path, template) };
+      const read = { ...beside, ...nested(path, aws) };
+      const options = { resourceType: type, unionWalkObjects, declaredProperties: state, ownArns, sentScalarTypes };
+      expect(calculateResourceDrift(state, read, options)).toEqual([]);
+    }
+  });
+});
+
+describe('the template of a Resilience Hub app', () => {
+  const type = 'AWS::ResilienceHub::App';
+  const common = {
+    id: 'appcommon',
+    name: 'appcommon',
+    type: 'AWS::ResilienceHub::AppCommonAppComponent',
+    resourceNames: [],
+  };
+  const body = (version: unknown, ...appComponents: Bag[]): Bag => ({
+    AppTemplateBody: JSON.stringify({ version, resources: [], appComponents }),
+  });
+
+  it('gains only the common component', () => {
+    const own = { ...common, id: 'own', name: 'own' };
+    expect(drifted(type, body('2.0', own), body(2, own, common))).toBe(false);
+    expect(drifted(type, body('2.0'), body(2, own, common))).toBe(true);
+    expect(drifted(type, body('2.0'), body(2, { ...common, resourceNames: ['r'] }))).toBe(true);
+    expect(drifted(type, body('2.0'), body(3, common))).toBe(true);
+    expect(drifted(type, body('2.0', common), body(2))).toBe(true);
+  });
+});
+
+describe('what tells one element from another', () => {
+  it('is the protocol as well as the port, of a Lightsail port', () => {
+    const type = 'AWS::Lightsail::Instance';
+    const ports = (...Ports: Bag[]): Bag => ({ Networking: { Ports } });
+    const port = (Protocol: string, over: Bag = {}): Bag => ({ Protocol, FromPort: 53, ToPort: 53, ...over });
+    const open = { Cidrs: ['0.0.0.0/0'], Ipv6Cidrs: ['::/0'] };
+    const sent = ports(port('tcp', { Cidrs: ['192.0.2.0/24'] }), port('udp'));
+    const read = (udp: Bag) =>
+      ports(port('tcp', { Cidrs: ['192.0.2.0/24'], Ipv6Cidrs: [] }), port('udp', udp));
+    expect(drifted(type, sent, read(open))).toBe(false);
+    expect(drifted(type, sent, read({ ...open, Cidrs: ['198.51.100.0/24'] }))).toBe(true);
+  });
+
+  it('is the name of a Lightsail disk, whatever its place', () => {
+    const type = 'AWS::Lightsail::Instance';
+    const disks = (...Disks: Bag[]): Bag => ({ Hardware: { Disks } });
+    const [a, b] = [{ DiskName: 'a', Path: '/a' }, { DiskName: 'b', Path: '/b' }];
+    const size = { SizeInGb: '8', IOPS: 100 };
+    expect(drifted(type, disks(a, b), disks({ ...a, ...size }, { ...b, ...size }))).toBe(false);
+    const own = { ...b, SizeInGb: '9' };
+    expect(drifted(type, disks(a, own), disks({ ...a, ...size }, { ...b, ...size }))).toBe(true);
+  });
+
+  it('keeps a GuardDuty feature you declare at its default', () => {
+    const type = 'AWS::GuardDuty::Detector';
+    const own = { Name: 'S3_DATA_EVENTS', Status: 'ENABLED' };
+    const added = { Name: 'EKS_AUDIT_LOGS', Status: 'ENABLED' };
+    expect(drifted(type, { Features: [own] }, { Features: [added, own] })).toBe(false);
+    const off = { ...own, Status: 'DISABLED' };
+    expect(drifted(type, { Features: [own] }, { Features: [added, off] })).toBe(true);
+  });
+
+  it('is a number, for a version sent by its leading numbers', () => {
+    const sent = { EngineVersion: 'aurora' };
+    expect(drifted('AWS::RDS::DBCluster', sent, { EngineVersion: 'aurora.1' })).toBe(true);
+  });
+});
+
 describe('the measured pairs', () => {
   const behavior = { PathPattern: '/api/*', TargetOriginId: 'o', ViewerProtocolPolicy: 'allow-all' };
   const origin = {

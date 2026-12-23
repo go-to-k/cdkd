@@ -175,7 +175,8 @@ drift either, with or without a snapshot:
   adds to a GuardDuty detector and the settings it adds to the MariaDB audit
   option of an RDS option group, while each holds its default
 - a name AWS stores in lower case (an ElastiCache subnet group, an RDS proxy)
-  or a DNS name it ends with a dot (a hosted zone, a Resolver rule)
+  or a DNS name it ends with a dot (a hosted zone, a Resolver rule), and an IPv6
+  address a WAF IP set returns written out in full
 - a version you set by its leading numbers, such as an RDS `EngineVersion` of
   `15` read back as `15.17`; `15.4` read back as `15.17` is reported
 - the tags of a Glue resource, which you set as a map and AWS returns as a list

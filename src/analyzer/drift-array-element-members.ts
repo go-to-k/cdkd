@@ -306,6 +306,16 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       UrlEncodeChildManifest: false,
     }),
   ],
+  'AWS::CustomerProfiles::SegmentDefinition': [
+    ...filled(['SegmentGroups', 'Groups', '*'], { SourceType: 'ALL', SourceSegments: [] }),
+    ...filled(['SegmentGroups', 'Groups', '*', 'Dimensions', '*'], { CalculatedAttributes: {} }),
+    ...filled(['SegmentGroups', 'Groups', '*', 'Dimensions', '*', 'ProfileAttributes'], {
+      Attributes: {},
+    }),
+  ],
+  'AWS::Connect::RoutingProfile': filled(['MediaConcurrencies', '*'], {
+    CrossChannelBehavior: { BehaviorType: 'ROUTE_CURRENT_CHANNEL_ONLY' },
+  }),
   'AWS::NetworkFirewall::Firewall': filled(['VpcEndpoint', 'SubnetMappings', '*'], {
     IPAddressType: 'IPV4',
   }),

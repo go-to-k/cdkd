@@ -61,7 +61,7 @@ assert_clean() { # usage: assert_clean "<phase>" <json file>
     exit 1
   fi
   compared="$(jq '[.[] | .clean[]?] | length' "$2")"
-  if [ "${compared}" -lt 65 ]; then
+  if [ "${compared}" -lt 74 ]; then
     echo "FAIL: $1: only ${compared} resources were compared" >&2
     exit 1
   fi
@@ -203,11 +203,22 @@ assert_clean "Phase 4" "${WORK_DIR}/drift4.json"
 echo "==> Phase 5: an ordinary deploy records snapshots that hold no false drift"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 SNAPSHOTS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq '[.resources[] | select(has("observedProperties"))] | length')"
-if [ "${SNAPSHOTS}" -lt 65 ]; then
+if [ "${SNAPSHOTS}" -lt 74 ]; then
   echo "FAIL: Phase 5 premise: only ${SNAPSHOTS} records hold a snapshot" >&2
   exit 1
 fi
 assert_clean "Phase 5" "${WORK_DIR}/drift5.json"
+
+# The same rows must not hide a change from a snapshot.
+aws glue tag-resource --region "${REGION}" --resource-arn "${JOB_ARN}" --tags-to-add team=changed
+SNAPSHOT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json > "${WORK_DIR}/drift5b.json" || SNAPSHOT_RC=$?
+SNAPSHOT_DRIFT="$(jq -r '[.[].drifted[] | .logicalId as $id | .changes[] | "\($id).\(.path)"] | join(" ")' "${WORK_DIR}/drift5b.json")"
+if [ "${SNAPSHOT_RC}" != "1" ] || [ "${SNAPSHOT_DRIFT}" != "Job.Tags" ]; then
+  echo "FAIL: Phase 5: drift exited ${SNAPSHOT_RC} naming [${SNAPSHOT_DRIFT}] (want 1 and [Job.Tags]) against a snapshot" >&2
+  exit 1
+fi
+echo "    a tag changed outside cdkd is reported against a snapshot"
 
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

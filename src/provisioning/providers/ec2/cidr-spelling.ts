@@ -36,6 +36,19 @@ export const EC2_DRIFT_CIDR_KEYS: Readonly<Record<string, readonly string[]>> = 
   'AWS::EC2::SecurityGroupIngress': ['CidrIp', 'CidrIpv6'],
 };
 
+/** Lists of CIDRs. AWS WAF returns an IPv6 address written out in full. */
+export const DRIFT_CIDR_LISTS: Readonly<Record<string, readonly string[]>> = {
+  'AWS::WAFv2::IPSet': ['Addresses'],
+};
+
+function alignCidrList(recorded: readonly unknown[], live: readonly unknown[]): readonly unknown[] {
+  return live.map((item) => {
+    if (recorded.includes(item)) return item;
+    const same = recorded.filter((sent) => !live.includes(sent) && sameCidrSpelling(sent, item));
+    return same.length === 1 ? same[0] : item;
+  });
+}
+
 export function alignCidrSpellings(
   resourceType: string,
   baseline: Record<string, unknown>,
@@ -52,6 +65,13 @@ export function alignCidrSpellings(
       sameCidrSpelling(recorded, live)
     ) {
       out = { ...out, [key]: recorded };
+    }
+  }
+  for (const key of DRIFT_CIDR_LISTS[resourceType] ?? []) {
+    const recorded = baseline[key];
+    const live = aws[key];
+    if (Array.isArray(recorded) && Array.isArray(live)) {
+      out = { ...out, [key]: alignCidrList(recorded, live) };
     }
   }
   return out;

@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { KMSClient } from '@aws-sdk/client-kms';
-import { RDSClient } from '@aws-sdk/client-rds';
+import {
+  DescribeDBClusterParametersCommand,
+  DescribeDBParametersCommand,
+  RDSClient,
+} from '@aws-sdk/client-rds';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import { derivedSecretCoordinatesOf } from '../../../src/deployment/secret-redaction/derived-secret-leaves.js';
 import { DRIFT_READBACK_BASELINE, baselineKey } from '../../../scripts/gen-drift-readback-coverage.ts';
@@ -12,6 +16,7 @@ import { CloudControlProvider } from '../../../src/provisioning/cloud-control-pr
 import { withoutDriftLookups } from '../../../src/provisioning/drift-lookup-scope.js';
 import { GlueProvider } from '../../../src/provisioning/providers/glue-provider.js';
 import { viewRevertPlan } from '../../../src/provisioning/providers/glue/view-definition.js';
+import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
 import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
 import { withDeclaredMasterSecretKey } from '../../../src/provisioning/providers/rds/replication-kms-key.js';
 import {
@@ -45,6 +50,23 @@ describe.each([
     expect(aws['Parameters']).toEqual(sent.Parameters);
     expect(send).toHaveBeenCalledTimes(2);
     expect(calculateResourceDrift(sent, aws, { resourceType: type })).toEqual([]);
+    const [first, second] = send.mock.calls.map(([command]) => command);
+    const command =
+      nameKey === 'DBParameterGroupName'
+        ? DescribeDBParametersCommand
+        : DescribeDBClusterParametersCommand;
+    expect(first).toBeInstanceOf(command);
+    expect(first!.input).toEqual({ [nameKey]: 'g', Marker: undefined });
+    expect(second!.input).toEqual({ [nameKey]: 'g', Marker: 'm' });
+    const client = send.mock.contexts[0] as RDSClient;
+    expect(await client.config.region()).toBe('us-east-1');
+  });
+
+  it('is asked by the Cloud Control provider', async () => {
+    answer({ Parameters: [force('1')] });
+    const provider = new CloudControlProvider();
+    const pair = await provider.canonicalizeDriftPair(type, sent, read);
+    expect(pair.aws['Parameters']).toEqual(sent.Parameters);
   });
 
   it('reports a parameter reset outside cdkd with its live value', async () => {
@@ -74,11 +96,38 @@ describe.each([
   });
 });
 
+describe('an IPv6 address of a WAF IP set', () => {
+  const type = 'AWS::WAFv2::IPSet';
+  const full = (group: string) => `2001:0db8:${group}:0000:0000:0000:0000:0000/64`;
+  const changes = async (sent: string[], read: string[]) => {
+    const provider = new CloudControlProvider();
+    const pair = await provider.canonicalizeDriftPair(type, { Addresses: sent }, { Addresses: read });
+    return calculateResourceDrift(pair.baseline, pair.aws, { resourceType: type });
+  };
+
+  it('is read back written out in full', async () => {
+    const sent = ['2001:db8::/64', '2001:db8:1::/64'];
+    expect(await changes(sent, [full('0001'), full('0000')])).toEqual([]);
+    expect(await changes(sent, [full('0002'), full('0000')])).toHaveLength(1);
+    expect(await changes(sent, [full('0000')])).toHaveLength(1);
+    expect(await changes(sent, [...sent, full('0000')])).toHaveLength(1);
+  });
+});
+
 describe('the KMS key of a managed master user secret', () => {
   const KEY = 'arn:aws:kms:us-east-1:000000000000:key/1111';
   const bag = (KmsKeyId: string) => ({ MasterUserSecret: { KmsKeyId } });
   const align = (declared: string, warn = vi.fn()) =>
     withDeclaredMasterSecretKey.call({ logger: { warn } } as never, bag(declared), bag(KEY));
+
+  it.each(['AWS::RDS::DBCluster', 'AWS::RDS::DBInstance'])('is asked for %s', async (type) => {
+    vi.spyOn(KMSClient.prototype, 'send').mockImplementation(
+      async () => ({ KeyMetadata: { Arn: KEY } }) as never
+    );
+    const sent = bag('alias/mine');
+    const pair = await new RDSProvider().canonicalizeDriftPair(type, sent, bag(KEY), sent);
+    expect(pair.aws).toEqual(sent);
+  });
 
   it('matches an alias, a bare id and nothing else', async () => {
     const send = vi
@@ -244,6 +293,11 @@ describe('the SQL of a Glue SPARK view', () => {
     expect(await changes(table([rep(sql)]), table([rep(other)]))).toEqual(path);
     expect(await changes(table([rep(sql)]), table([rep({ DialectVersion: '2.0' })]))).toEqual(path);
     expect(await changes(table([rep(sql)]), table([rep(), { Dialect: 'ATHENA' }]))).toEqual(path);
+    const athena = (over: Bag) => table([{ Dialect: 'ATHENA', DialectVersion: '3', ...over }]);
+    const pair = { ViewOriginalText: 'select 1' };
+    const provider = new GlueProvider();
+    const { aws } = await provider.canonicalizeDriftPair(type, athena(pair), athena({}));
+    expect(aws).toEqual(athena({}));
   });
 
   it('is never overwritten by a revert while it cannot be read', () => {

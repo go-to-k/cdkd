@@ -4,6 +4,7 @@
  */
 import { hasPlainPrototype } from '../utils/own-keys.js';
 import { sameFilledValue } from './drift-filled-value.js';
+import { parseJsonDocument } from './drift-json-document.js';
 import { sameScalarText } from './drift-scalar-text.js';
 import { POLICY_TEXT_KEYS, samePolicyText } from './drift-verbatim-paths.js';
 
@@ -82,6 +83,7 @@ export const RESOURCE_NAME_KEYS: Readonly<
   'AWS::KMS::Alias': { TargetKeyId: ['key/'] },
   'AWS::Lambda::Alias': { FunctionName: ['function:'] },
   'AWS::Lambda::Url': { TargetFunctionArn: ['function:'] },
+  'AWS::SageMaker::ModelPackage': { ModelPackageGroupName: ['model-package-group/'] },
 };
 
 /** AWS accepts only an ARN of the resource's own account, and Region if it has one, here. */
@@ -237,6 +239,7 @@ export const FILLED_LIST_ELEMENTS: Readonly<
       within: { key: 'OptionName', value: 'MARIADB_AUDIT_PLUGIN' },
       elements: [
         { Name: 'SERVER_AUDIT', Value: 'FORCE_PLUS_PERMANENT' },
+        { Name: 'SERVER_AUDIT_EVENTS', Value: 'CONNECT,QUERY' },
         { Name: 'SERVER_AUDIT_EXCL_USERS' },
         { Name: 'SERVER_AUDIT_FILE_PATH', Value: '/rdsdbdata/log/audit/' },
         { Name: 'SERVER_AUDIT_FILE_ROTATE_SIZE' },
@@ -250,6 +253,7 @@ export const FILLED_LIST_ELEMENTS: Readonly<
 };
 
 const FUNCTION_URL = 'AWS::Lambda::Url';
+const RESILIENCE_APP = 'AWS::ResilienceHub::App';
 const USER_POOL = 'AWS::Cognito::UserPool';
 
 export function alignAwsSpellings(
@@ -296,7 +300,38 @@ export function alignAwsSpellings(
   if (TAG_MAP_TYPES.has(resourceType) && sameTagMap(baseline['Tags'], out['Tags'])) {
     out = { ...out, Tags: baseline['Tags'] };
   }
+  if (resourceType === RESILIENCE_APP) {
+    const { AppTemplateBody: sent } = baseline;
+    if (sameAppTemplate(sent, out['AppTemplateBody'])) out = { ...out, AppTemplateBody: sent };
+  }
   return resourceType === USER_POOL ? alignUserPoolSchema(baseline, out) : out;
+}
+
+/** Resilience Hub adds the component it keeps for every app and writes the version as a number. */
+const APP_COMMON_COMPONENT = {
+  id: 'appcommon',
+  name: 'appcommon',
+  type: 'AWS::ResilienceHub::AppCommonAppComponent',
+  resourceNames: [],
+};
+
+function sameAppTemplate(sent: unknown, read: unknown): boolean {
+  if (typeof sent !== 'string' || typeof read !== 'string') return false;
+  const [own, live] = [parseJsonDocument(sent), parseJsonDocument(read)];
+  if (!isPlainObject(own) || !isPlainObject(live)) return false;
+  const [mine, theirs] = [own['appComponents'], live['appComponents']];
+  if (!Array.isArray(mine) || !Array.isArray(theirs)) return false;
+  const version = ({ version: v }: Record<string, unknown>): unknown =>
+    Number.isFinite(Number(v)) ? Number(v) : v;
+  const isCommon = (item: unknown): boolean => sameFilledValue(item, APP_COMMON_COMPONENT);
+  return sameFilledValue(
+    { ...own, version: version(own) },
+    {
+      ...live,
+      version: version(live),
+      appComponents: mine.some(isCommon) ? theirs : theirs.filter((item) => !isCommon(item)),
+    }
+  );
 }
 
 /** A function URL's read returns the qualifier at the end of the function's ARN, not on its own. */
