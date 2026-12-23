@@ -49,6 +49,7 @@ const KEPT = new Set([
   'AWS::Lambda::MicrovmImage',
   'AWS::Lambda::WebFunctionEndpoint',
   'AWS::Logs::LogGroup',
+  'AWS::MediaPackage::Asset',
   'AWS::Neptune::DBCluster',
   'AWS::OpenSearchServerless::Index',
   'AWS::RDS::DBCluster',
