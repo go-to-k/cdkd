@@ -26,7 +26,14 @@ const EMPTY_CONTAINER_MEMBERS: readonly (readonly string[])[] = [
   ['Environment'],
   ['EnvironmentFiles'],
   ['ExtraHosts'],
+  ['FirelensConfiguration', 'Options'],
   ['Links'],
+  ['LinuxParameters'],
+  ['LinuxParameters', 'Capabilities'],
+  ['LinuxParameters', 'Capabilities', 'Add'],
+  ['LinuxParameters', 'Capabilities', 'Drop'],
+  ['LinuxParameters', 'Devices'],
+  ['LinuxParameters', 'Tmpfs'],
   ['LogConfiguration', 'Options'],
   ['LogConfiguration', 'SecretOptions'],
   ['MountPoints'],
@@ -207,10 +214,11 @@ function withOmittedEmpty(baseline: unknown, aws: unknown, path: readonly string
     : aws;
 }
 
+/** Also an object holding only empty containers: a read drops that whole. */
 function isEmptyContainer(value: unknown): boolean {
   return Array.isArray(value)
     ? value.length === 0
-    : isPlainObject(value) && Object.keys(value).length === 0;
+    : isPlainObject(value) && Object.values(value).every(isEmptyContainer);
 }
 
 /**

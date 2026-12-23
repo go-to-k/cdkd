@@ -8,6 +8,7 @@ import {
 } from '../../../src/analyzer/drift-aws-spellings.js';
 import type { ContainerDefinition } from '@aws-sdk/client-ecs';
 import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
+import { camelToPascalCaseKeys } from '../../../src/provisioning/providers/agentcore-case-convert.js';
 import { containerDefinitionsToCfn } from '../../../src/provisioning/providers/ecs/task-definition-to-cfn.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import { LambdaFunctionProvider } from '../../../src/provisioning/providers/lambda-function-provider.js';
@@ -148,23 +149,48 @@ describe('members sent empty that the read omits', () => {
     expect(drift(type, bag(path, [], beside), bag(path, [held], beside))).not.toEqual([]);
   });
 
-  it('lists every container member the ECS read drops when empty, and only those', () => {
-    const listed = EMPTY_OMITTED_PATHS['AWS::ECS::TaskDefinition']!.map((path) => path.slice(2));
-    const camel = (key: string) => key[0]!.toLowerCase() + key.slice(1);
-    const read = (path: readonly string[], value: unknown) => {
-      const [first, second] = path.map(camel);
-      const member = second === undefined ? value : { logDriver: 'awslogs', [second]: value };
-      return containerDefinitionsToCfn.call(new ECSProvider(), [
-        { name: 'c', [first!]: member } as ContainerDefinition,
-      ])[0]!;
-    };
-    for (const path of listed) {
-      const map = ['DockerLabels', 'Options'].includes(path.at(-1)!);
-      const out = read(path, map ? {} : []);
-      expect(out, path.join('.')).toEqual(
-        path.length === 1 ? { Name: 'c' } : { Name: 'c', LogConfiguration: { LogDriver: 'awslogs' } }
-      );
+  it('takes every container member the ECS read drops when empty', () => {
+    const empty = {
+      command: [],
+      credentialSpecs: [],
+      dependsOn: [],
+      dnsSearchDomains: [],
+      dnsServers: [],
+      dockerLabels: {},
+      dockerSecurityOptions: [],
+      entryPoint: [],
+      environment: [],
+      environmentFiles: [],
+      extraHosts: [],
+      firelensConfiguration: { type: 'fluentbit', options: {} },
+      links: [],
+      linuxParameters: { capabilities: { add: [], drop: [] }, devices: [], tmpfs: [] },
+      logConfiguration: { logDriver: 'awslogs', options: {}, secretOptions: [] },
+      mountPoints: [],
+      portMappings: [],
+      resourceRequirements: [],
+      secrets: [],
+      systemControls: [],
+      ulimits: [],
+      volumesFrom: [],
+    } satisfies Partial<ContainerDefinition>;
+    const read = (definition: object) => ({
+      ContainerDefinitions: containerDefinitionsToCfn.call(new ECSProvider(), [
+        { name: 'c', ...definition } as ContainerDefinition,
+      ]),
+    });
+    const type = 'AWS::ECS::TaskDefinition';
+    const sent = (definition: object) => ({
+      ContainerDefinitions: [camelToPascalCaseKeys({ name: 'c', ...definition })],
+    });
+    for (const [key, value] of Object.entries(empty)) {
+      expect(drift(type, sent({ [key]: value }), read({ [key]: value })), key).toEqual([]);
     }
+    const kept = { linuxParameters: { ...empty.linuxParameters, initProcessEnabled: true } };
+    expect(drift(type, sent(kept), read(kept))).toEqual([]);
+    const add = { linuxParameters: { capabilities: { add: ['SYS_PTRACE'], drop: [] } } };
+    expect(drift(type, sent(add), read(add))).toEqual([]);
+    expect(drift(type, sent(add), read(kept))).not.toEqual([]);
   });
 
   it('still reports an empty marker object swapped for another', () => {
@@ -391,6 +417,11 @@ describe('the measured pairs', () => {
       ParametersInCacheKeyAndForwardedToOrigin: { CookiesConfig: { Cookies } },
     },
   });
+  const origin = (Cookies: string[]) => ({
+    OriginRequestPolicyConfig: { CookiesConfig: { Cookies } },
+  });
+  const local = (service: string, resource: string) =>
+    `arn:aws:${service}:us-east-1:${ACCOUNT}:${resource}`;
   const scopes = (...names: string[]) => ({
     Scopes: names.map((n) => ({ ScopeName: n, ScopeDescription: n })),
   });
@@ -451,6 +482,22 @@ describe('the measured pairs', () => {
     ['AWS::Lambda::Function', { DeadLetterConfig: {} }, {}],
     ['AWS::Scheduler::Schedule', { Target: { Arn: 'a', SqsParameters: {} } }, { Target: { Arn: 'a' } }],
     ['AWS::CloudFront::CachePolicy', policy(['session', 'lang', 'ab']), policy(['ab', 'session', 'lang'])],
+    [
+      'AWS::CloudFront::OriginRequestPolicy',
+      origin(['session', 'lang', 'ab']),
+      origin(['ab', 'session', 'lang']),
+    ],
+    [
+      'AWS::ECS::Service',
+      { Cluster: 'c', TaskDefinition: 'f:1' },
+      { Cluster: local('ecs', 'cluster/c'), TaskDefinition: local('ecs', 'task-definition/f:1') },
+    ],
+    ['AWS::Lambda::Alias', { FunctionName: 'f' }, { FunctionName: local('lambda', 'function:f') }],
+    [
+      'AWS::Lambda::Url',
+      { TargetFunctionArn: 'f' },
+      { TargetFunctionArn: local('lambda', 'function:f') },
+    ],
     ['AWS::Cognito::UserPoolResourceServer', scopes('w', 'm', 'a'), scopes('a', 'w', 'm')],
     [
       'AWS::Cognito::UserPoolClient',
