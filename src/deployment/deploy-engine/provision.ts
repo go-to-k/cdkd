@@ -1,5 +1,7 @@
 import { warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { markCreateNameTaken } from './execute/name-taken-create.js';
+import { noteFailureToDiagnose } from '../diagnosis/target.js';
+import { failureToDiagnoseOf } from './failure-to-diagnose.js';
 import {
   type DeployEngine,
   EMPTY_SECRETS,
@@ -336,7 +338,17 @@ export async function provisionResource(
       engine.logger.error(maskForResource(engine.secretsRun, logicalId, orphanAdvice));
     }
 
-    // Error metadata only, never resource properties.
+    const toDiagnose = failureToDiagnoseOf(engine, {
+      logicalId,
+      resourceType,
+      recordedPhysicalId: change.propertyChanges?.some((c) => c.requiresReplacement)
+        ? undefined
+        : stateResources[logicalId]?.physicalId,
+      startedAt: resourceStartedAt,
+      error,
+      message,
+    });
+    // Error metadata and checked ids only, never other resource properties.
     engine.recordEvent({
       eventType: 'RESOURCE_FAILED',
       stackName,
@@ -348,11 +360,12 @@ export async function provisionResource(
         : labelRouting && { provisionedBy: labelRouting }),
       durationMs: Date.now() - resourceStartedAt,
       error: extractDeploymentEventError(error),
+      ...(toDiagnose !== undefined && { diagnosisTarget: toDiagnose.target }),
     });
 
     // Mask the cause too: formatError prints it at the CLI boundary. Do it after the recordEvent
     // above, which masks its own copy.
-    throw markCreateNameTaken(
+    const failure = markCreateNameTaken(
       new ProvisioningError(
         safeMsg`Failed to ${change.changeType.toLowerCase()} resource ${logicalId}`,
         resourceType,
@@ -369,6 +382,7 @@ export async function provisionResource(
       logicalId,
       change.changeType
     );
+    throw noteFailureToDiagnose(failure, toDiagnose);
   } finally {
     renderer.removeTask(logicalId);
   }

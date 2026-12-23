@@ -230,6 +230,7 @@ const navigation: ScopedNavigationGroup[] = [
       { title: 'Writing subcommands', path: '/cli-state-writing', under: '/cli-state' },
       { title: 'Malformed records', path: '/cli-state-malformed', under: '/cli-state' },
       { title: 'cdkd events', path: '/cli-events' },
+      { title: 'cdkd diagnose', path: '/cli-diagnose' },
       { title: 'cdkd export', path: '/cli-export' },
       { title: 'What blocks an export', path: '/cli-export-blocks', under: '/cli-export' },
       {
