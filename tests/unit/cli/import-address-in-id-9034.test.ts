@@ -261,6 +261,12 @@ describe('an imported id against the address the template declares', () => {
       ['AWS::Lambda::EventInvokeConfig', `arn:aws:lambda:${AWS}:function:f|v`, 'FunctionName', 'arn:aws:lambda:us-east-1:111111111111:function:f'],
     ];
     for (const args of refused) expect(check(...args)).toThrow(`another ${args[2]}`);
+    const partial = (account: string) => `${account}:function:f`;
+    const type = 'AWS::Lambda::Permission';
+    const full = `arn:aws:lambda:${AWS}:function:f`;
+    expect(check(type, `${partial('111111111111')}|s`, 'FunctionName', full)).toThrow('another FunctionName');
+    expect(check(type, `${full}|s`, 'FunctionName', partial('111111111111'))).toThrow('another FunctionName');
+    expect(check(type, `${partial('123456789012')}|s`, 'FunctionName', full)).not.toThrow();
   });
 
   it('reads the Region of each topic of a list', () => {

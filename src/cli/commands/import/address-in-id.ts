@@ -193,7 +193,9 @@ interface Address {
 function addressOf(text: string, name: string | undefined): Address | undefined {
   if (name === undefined || isRedactedRecordedValue(name)) return undefined;
   const [, region, account] = /^arn:[^:]+:[^:]+:([^:]*):([^:]*):/.exec(text) ?? [];
-  return { name, region: region || undefined, account: account || undefined };
+  // A Lambda function's partial ARN starts at the account.
+  const partial = /^(\d{12}):function:/.exec(text)?.[1];
+  return { name, region: region || undefined, account: account || partial };
 }
 
 const agree = (a: string | undefined, b: string | undefined): boolean =>
