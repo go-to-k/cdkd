@@ -640,6 +640,27 @@ describe('the baseline an unfinished deploy leaves in its journal', () => {
     ['a journal a later success superseded', failed, [segment(before, v2)], { supersededJournalSegments: [{ timestamp: 1, runId: 'one' }] }],
     ['another physical id', failed, [segment({ ...before, physicalId: 'old' }, v2)]],
     ['another type', failed, [segment({ ...before, resourceType: 'AWS::SQS::Queue' }, v2)]],
+    ...[
+      { oldDeletedBeforeCreate: true },
+      { replacedResourceDeleted: true },
+      { pendingReplacementOf: { physicalId: NAME, resourceType: TYPE, deleted: true } },
+      { replacementOrphaned: 'delete-first' },
+      { changeType: 'CREATE' },
+    ].map((how): [string, Records, RollbackJournalSegment[]] => [
+      `before a failed operation with ${JSON.stringify(how)}`,
+      failed,
+      [
+        segment(before, v2),
+        segment(failed[ID]!, v2, {
+          timestamp: 2,
+          runId: 'two',
+          operations: [],
+          failedOperations: [
+            { logicalId: ID, changeType: 'UPDATE', resourceType: TYPE, physicalId: NAME, ...how } as never,
+          ],
+        }),
+      ],
+    ]),
     ['a replacement under the same id', failed, [segment(before, v2, { operations: [{ ...op, wasReplaced: true }] })]],
     ['a delete-first replacement', failed, [segment(before, v2, { operations: [{ ...op, oldDeletedBeforeCreate: true }] })]],
     ['a create', failed, [segment(before, v2, { operations: [{ ...op, changeType: 'CREATE' }] })]],
@@ -660,6 +681,24 @@ describe('the baseline an unfinished deploy leaves in its journal', () => {
         ? [between, segment(once[ID]!, v2, { timestamp: 2, runId: 'two' })]
         : [segment(before, v2, { failedOperations: [{ logicalId: ID, changeType: 'UPDATE', resourceType: TYPE, physicalId: NAME, attemptedProperties: set } as never] })];
     expect(await heldAfter(failed, segments)).toBe(false);
+  });
+
+  it.each([true, false])('carries a key only drift reads unless a deploy in between set it (set: %s)', async (set) => {
+    const accepted = { ...before, observedProperties: { ...v1, Monitoring: 'on' } };
+    const middle = set ? { ...v2, Monitoring: 'on' } : v2;
+    const provider = {
+      ...providerOf(v2),
+      getDriftOnlyReadKeys: (_type: string, bag: Bag) => ('Monitoring' in bag ? [] : ['Monitoring']),
+    };
+    const capture = captureOf(provider);
+    const now = structuredClone(failed);
+    const once = unfinished({ [ID]: accepted }, middle);
+    capture.kickOffAutoRefreshObservedProperties(now, {}, [
+      segment(accepted, middle),
+      segment(once[ID]!, v2, { timestamp: 2, runId: 'two' }),
+    ]);
+    await capture.drainObservedCaptures(now, structuredClone(failed));
+    expect('Monitoring' in now[ID]!.observedProperties!).toBe(!set);
   });
 
   const missing = (times: number) => {

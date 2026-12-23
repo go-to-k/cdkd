@@ -33,7 +33,17 @@ export function journaledBaselines(
       continue;
     }
     for (const op of Array.isArray(segment.failedOperations) ? segment.failedOperations : []) {
-      if (!settled.has(op.logicalId)) noteLater(op.logicalId, op.attemptedProperties);
+      if (
+        op.changeType !== 'UPDATE' ||
+        op.oldDeletedBeforeCreate === true ||
+        op.replacedResourceDeleted === true ||
+        op.pendingReplacementOf?.deleted === true ||
+        op.replacementOrphaned === 'delete-first'
+      ) {
+        settled.add(op.logicalId);
+      } else if (!settled.has(op.logicalId)) {
+        noteLater(op.logicalId, op.attemptedProperties);
+      }
     }
     const { replay, imported, displaced } = splitImportedOps(segment.operations, segment);
     for (const op of [...imported, ...displaced]) settled.add(op.logicalId);

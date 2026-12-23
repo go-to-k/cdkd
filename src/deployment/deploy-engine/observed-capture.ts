@@ -292,9 +292,15 @@ export class ObservedCapture {
         const mark = ownWrites.get(logicalId);
         const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
         const { prior, journaled } = earlierOf(logicalId, entries[i]![1]);
-        const since =
-          prior?.observedProperties === undefined ? (journaled?.record ?? prior) : prior;
-        const carried = withCarriedKeys(this.deps, target, observed, !recapturedFrom && since);
+        const older = prior?.observedProperties === undefined ? journaled : undefined;
+        const since = older?.record ?? prior;
+        const carried = withCarriedKeys(
+          this.deps,
+          target,
+          observed,
+          !recapturedFrom && since,
+          older?.later
+        );
         const refresh = refreshes.get(logicalId) === entries[i]![1];
         const before = { ...target };
         const { otherStacks } = this.deps;
