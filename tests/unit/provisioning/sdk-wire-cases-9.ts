@@ -75,10 +75,6 @@ const DATABASE_INPUT_REQUIRED = REQUIRED(
   'DatabaseInput is required: create() and update() refuse a database without it before any call (glue/database.ts)',
   /DatabaseInput is required for Glue Database/
 );
-const DATABASE_NAME_REQUIRED = REQUIRED(
-  'a database needs DatabaseInput.Name or the top-level DatabaseName: create() refuses one with neither (glue/database.ts)',
-  /DatabaseInput\.Name or top-level DatabaseName is required/
-);
 const PRINCIPAL_REFUSED = REQUIRED(
   'a default-permission Principal naming no DataLakePrincipalIdentifier is refused before any call rather than sent as an empty grant (usableDefaultPermissions, glue/database.ts)',
   /CreateTableDefaultPermissions carries an entry cdkd cannot read/
@@ -135,7 +131,6 @@ const DATABASE_CASE: TypeCase = {
         'create:DatabaseInput': DATABASE_INPUT_REQUIRED,
         'update-add:DatabaseInput': DATABASE_INPUT_REQUIRED,
         'update-remove:DatabaseInput': DATABASE_INPUT_REQUIRED,
-        'create:DatabaseName': DATABASE_NAME_REQUIRED,
         ...Object.fromEntries(
           ['create', 'update-add', 'update-remove'].map((d) => [
             `${d}:DatabaseInput.CreateTableDefaultPermissions.0.Principal.DataLakePrincipalIdentifier`,
@@ -162,7 +157,6 @@ const DATABASE_CASE: TypeCase = {
         'create:DatabaseInput': DATABASE_INPUT_REQUIRED,
         'update-add:DatabaseInput': DATABASE_INPUT_REQUIRED,
         'update-remove:DatabaseInput': DATABASE_INPUT_REQUIRED,
-        'create:DatabaseInput.Name': DATABASE_NAME_REQUIRED,
       },
     },
     {
@@ -177,7 +171,6 @@ const DATABASE_CASE: TypeCase = {
         'create:DatabaseInput': DATABASE_INPUT_REQUIRED,
         'update-add:DatabaseInput': DATABASE_INPUT_REQUIRED,
         'update-remove:DatabaseInput': DATABASE_INPUT_REQUIRED,
-        'create:DatabaseName': DATABASE_NAME_REQUIRED,
       },
     },
   ],
@@ -259,19 +252,14 @@ const TABLE_INPUT_REQUIRED = REQUIRED(
   'TableInput is required: create() and update() refuse a table without it before any call (glue/table-write.ts)',
   /TableInput is required for Glue Table/
 );
-const TABLE_NAME_REQUIRED = REQUIRED(
-  'a table needs TableInput.Name or the top-level Name: create() refuses one with neither (glue/table-write.ts)',
-  /TableInput\.Name or top-level Name is required/
-);
-/** The create refusals every table bag carries, plus its table-name one. */
-const TABLE_THROWS = (nameLabels: string[]): Record<string, Throw> => ({
+/** The create refusals every table bag carries. */
+const TABLE_THROWS: Record<string, Throw> = {
   'create:DatabaseName': REQUIRED(
     'DatabaseName is required: create() refuses a table without it before any call (glue/table-write.ts)',
     /DatabaseName is required for Glue Table/
   ),
   'create:TableInput': TABLE_INPUT_REQUIRED,
-  ...Object.fromEntries(nameLabels.map((label) => [label, TABLE_NAME_REQUIRED])),
-});
+};
 const OPEN_TABLE_FORMAT_CREATE_ONLY =
   'wired on create only: UpdateTable has no OpenTableFormatInput member, and IcebergInput is a create-time directive (glue/table-write.ts)';
 
@@ -370,7 +358,7 @@ const TABLE_CASE: TypeCase = {
           OPEN_TABLE_FORMAT_CREATE_ONLY,
         ]),
       ]),
-      expectedRemovalThrows: TABLE_THROWS(['create:TableInput.Name']),
+      expectedRemovalThrows: TABLE_THROWS,
     },
     {
       name: 'top-level name, schema by ARN and version id',
@@ -388,7 +376,7 @@ const TABLE_CASE: TypeCase = {
         },
       },
       expectedRemovalThrows: {
-        ...TABLE_THROWS(['create:Name']),
+        ...TABLE_THROWS,
         'update-add:TableInput': TABLE_INPUT_REQUIRED,
         'update-remove:TableInput': TABLE_INPUT_REQUIRED,
       },
@@ -418,7 +406,7 @@ const TABLE_CASE: TypeCase = {
           },
         },
       },
-      expectedRemovalThrows: TABLE_THROWS(['create:TableInput.Name']),
+      expectedRemovalThrows: TABLE_THROWS,
     },
     {
       name: 'resource link',
@@ -434,7 +422,7 @@ const TABLE_CASE: TypeCase = {
           },
         },
       },
-      expectedRemovalThrows: TABLE_THROWS(['create:TableInput.Name']),
+      expectedRemovalThrows: TABLE_THROWS,
     },
   ],
 };

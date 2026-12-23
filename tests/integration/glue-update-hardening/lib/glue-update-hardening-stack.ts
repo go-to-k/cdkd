@@ -146,6 +146,19 @@ export class GlueUpdateHardeningStack extends cdk.Stack {
       },
     });
 
+    const unnamedDb = new glue.CfnDatabase(this, 'UnnamedDatabase', {
+      catalogId: this.account,
+      databaseInput: { description: isUpdate ? 'no name updated' : 'no name initial' },
+    });
+    const unnamedTable = new glue.CfnTable(this, 'UnnamedTable', {
+      catalogId: this.account,
+      databaseName: unnamedDb.ref,
+      tableInput: {
+        tableType: 'EXTERNAL_TABLE',
+        description: isUpdate ? 'no name updated' : 'no name initial',
+      },
+    });
+
     const skewedValue = isUpdate ? 'CA' : 'US';
     const skewedTable = new glue.CfnTable(this, 'SkewedTable', {
       catalogId: this.account,
@@ -360,6 +373,8 @@ export class GlueUpdateHardeningStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'JobName', { value: job.name! });
     new cdk.CfnOutput(this, 'WorkflowName', { value: `${this.stackName}-workflow`.toLowerCase() });
     new cdk.CfnOutput(this, 'UnnamedWorkflowName', { value: unnamedWorkflow.ref });
+    new cdk.CfnOutput(this, 'UnnamedDatabaseName', { value: unnamedDb.ref });
+    new cdk.CfnOutput(this, 'UnnamedTableName', { value: unnamedTable.ref });
     new cdk.CfnOutput(this, 'CrawlerName', { value: `${this.stackName}-crawler`.toLowerCase() });
     new cdk.CfnOutput(this, 'CrawlerTableName', { value: crawlerTable.tableName });
     new cdk.CfnOutput(this, 'TriggerName', { value: `${this.stackName}-trigger`.toLowerCase() });

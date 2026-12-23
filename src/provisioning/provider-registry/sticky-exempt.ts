@@ -442,7 +442,8 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare database name: the schema primaryIdentifier is ' +
-        'DatabaseName and the Glue provider records DatabaseInput.Name, else DatabaseName',
+        'DatabaseName and the Glue provider records DatabaseInput.Name, else DatabaseName, ' +
+        'else the name it generated',
       issue: 'https://github.com/go-to-k/cdkd/issues/6454',
       integFixture: 'cc-to-sdk-reroute-common-types-3',
     },

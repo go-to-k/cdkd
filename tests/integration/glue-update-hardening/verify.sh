@@ -230,6 +230,36 @@ if [ "${UNNAMED_WF_LIVE}" != "${UNNAMED_WORKFLOW_NAME}" ]; then
 fi
 echo "    OK: the unnamed workflow exists as ${UNNAMED_WORKFLOW_NAME} (issue #7366)"
 
+UNNAMED_DB_NAME=$(echo "${STATE}" | jq -r '.outputs.UnnamedDatabaseName // empty')
+UNNAMED_TABLE_NAME=$(echo "${STATE}" | jq -r '.outputs.UnnamedTableName // empty')
+case "${UNNAMED_DB_NAME} ${UNNAMED_TABLE_NAME}" in
+  "${LOWER}-unnameddatabase"?*" ${LOWER}-unnamedtable"?*) ;;
+  *)
+    echo "FAIL: issue #9017 — the unnamed database and table are '${UNNAMED_DB_NAME}' and '${UNNAMED_TABLE_NAME}', not names generated from ${LOWER}" >&2
+    exit 1
+    ;;
+esac
+assert_unnamed_glue() { # usage: assert_unnamed_glue <phase> <state-json> <description>
+  local db_desc table_desc recorded
+  db_desc=$(aws glue get-database --name "${UNNAMED_DB_NAME}" --region "${REGION}" \
+    --query 'Database.Description' --output text) || { echo "FAIL: $1: get-database ${UNNAMED_DB_NAME} failed (#9017)" >&2; exit 1; }
+  table_desc=$(aws glue get-table --database-name "${UNNAMED_DB_NAME}" --name "${UNNAMED_TABLE_NAME}" --region "${REGION}" \
+    --query 'Table.Description' --output text) || { echo "FAIL: $1: get-table ${UNNAMED_TABLE_NAME} failed (#9017)" >&2; exit 1; }
+  if [ "${db_desc}" != "$3" ] || [ "${table_desc}" != "$3" ]; then
+    echo "FAIL: $1: the unnamed database and table are described '${db_desc}' and '${table_desc}', expected '$3' (#9017)" >&2
+    exit 1
+  fi
+  recorded=$(echo "$2" | jq -r '[.resources.UnnamedDatabase.physicalId, .resources.UnnamedTable.physicalId,
+    (.resources.UnnamedDatabase.properties.DatabaseInput | has("Name") | tostring),
+    (.resources.UnnamedTable.properties.TableInput | has("Name") | tostring)] | join(" ")') || { echo "FAIL: $1: state is unreadable (#9017)" >&2; exit 1; }
+  if [ "${recorded}" != "${UNNAMED_DB_NAME} ${UNNAMED_DB_NAME}|${UNNAMED_TABLE_NAME} false false" ]; then
+    echo "FAIL: $1: state records the unnamed database and table as '${recorded}' (#9017)" >&2
+    exit 1
+  fi
+  echo "    OK: $1: unnamed database ${UNNAMED_DB_NAME} and table ${UNNAMED_TABLE_NAME} (issue #9017)"
+}
+assert_unnamed_glue 'create' "${STATE}" 'no name initial'
+
 JOB_JSON=$(aws glue get-job --job-name "${JOB_NAME}" --region "${REGION}" 2>/dev/null)
 if [ -z "${JOB_JSON}" ]; then
   echo "FAIL: get-job returned nothing for ${JOB_NAME}" >&2
@@ -651,6 +681,7 @@ UPDATED_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet)"
 UPDATED_CREATION="$(check_ruleset "${UPDATED_STATE}" false)" || { echo "FAIL: updated Glue ruleset (#8310)" >&2; exit 1; }
 [ "${UPDATED_CREATION}" = "${CREATED_ON}" ] || { echo "FAIL: Glue ruleset replaced (#8310)" >&2; exit 1; }
 echo "    OK: removed ClientToken without replacing the Cloud Control ruleset (#8310)"
+assert_unnamed_glue 'update' "${UPDATED_STATE}" 'no name updated'
 NEW_TIMEOUT=$(aws glue get-job --job-name "${JOB_NAME}" --region "${REGION}" \
   --query 'Job.Timeout' --output text)
 if [ "${NEW_TIMEOUT}" != "90" ]; then
@@ -1157,6 +1188,8 @@ for chk in \
   "get-database --name ${PERM_DB_NAME}" \
   "get-table --database-name ${PIPE_DB_NAME} --name ${PIPE_DB_TABLE_NAME}" \
   "get-database --name ${PIPE_DB_NAME}" \
+  "get-table --database-name ${UNNAMED_DB_NAME} --name ${UNNAMED_TABLE_NAME}" \
+  "get-database --name ${UNNAMED_DB_NAME}" \
   "get-table --database-name ${TABLE_DB_NAME} --name ${VIEW_TABLE_NAME}" \
   "get-table --database-name ${TABLE_DB_NAME} --name ${SCHEMA_TABLE_NAME}" \
   "get-data-quality-ruleset --name ${RULESET_NAME}" \

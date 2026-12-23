@@ -37,6 +37,7 @@ import {
   RESOURCE_NOT_FOUND,
 } from '../../../types/resource.js';
 import { markNotGone } from '../../not-gone.js';
+import { generatedNameFor } from '../../resource-name.js';
 import {
   redactedDeleteAddressFields,
   redactedDeleteAddressSkip,
@@ -124,10 +125,11 @@ export function createDatabasePreflight(
 
   const databaseName =
     (databaseInput['Name'] as string | undefined) ??
-    (properties['DatabaseName'] as string | undefined);
+    (properties['DatabaseName'] as string | undefined) ??
+    generatedNameFor('AWS::Glue::Database', logicalId);
   if (!databaseName) {
     throw new ProvisioningError(
-      `DatabaseInput.Name or top-level DatabaseName is required for Glue Database ${logicalId}`,
+      `DatabaseInput.Name must not be empty for Glue Database ${logicalId}; omit it to have cdkd generate a name`,
       resourceType,
       logicalId
     );
@@ -215,6 +217,8 @@ export async function updateDatabase(
     );
   }
 
+  // No declared name keeps the recorded one; CloudFormation's handler fails there.
+  // cfn-verdict: glue-database-no-name-update (dated in scripts/cfn-verdicts.ts, #8006)
   refuseNestedRename({
     resourceType,
     logicalId,

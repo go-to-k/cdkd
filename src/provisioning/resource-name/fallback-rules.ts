@@ -408,6 +408,21 @@ export const FALLBACK_NAME_RULES: Record<string, GeneratedNameRule> = {
     legacy: { sdk: 'logicalId', cloudControl: 'none' },
     notAdopted: true,
   },
+  // Glue stores database and table names in lower case.
+  'AWS::Glue::Database': {
+    nameProperty: 'Name',
+    nestedIn: 'DatabaseInput',
+    options: { maxLength: 255, lowercase: true },
+    legacy: { cloudControl: 'none' },
+    notAdopted: true,
+  },
+  'AWS::Glue::Table': {
+    nameProperty: 'Name',
+    nestedIn: 'TableInput',
+    options: { maxLength: 255, lowercase: true },
+    legacy: { cloudControl: 'none' },
+    notAdopted: true,
+  },
   'AWS::Glue::Trigger': {
     nameProperty: 'Name',
     options: { maxLength: 255 },

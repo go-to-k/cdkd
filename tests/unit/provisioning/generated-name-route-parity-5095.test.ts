@@ -49,6 +49,10 @@ const ccProps = (type: string): Record<string, unknown> =>
     ? { LocationName: ZONE }
     : type === 'AWS::Glue::Connection'
       ? { ConnectionInput: { ConnectionType: 'JDBC' } }
+      : type === 'AWS::Glue::Database'
+        ? { DatabaseInput: {} }
+      : type === 'AWS::Glue::Table'
+        ? { TableInput: {} }
       : type === 'AWS::Budgets::Budget'
         ? { Budget: { BudgetType: 'COST' } }
         : {};
@@ -209,6 +213,9 @@ const LEGACY_DIVERGENT: Record<string, { sdk: string; cc: string | undefined }> 
   'AWS::SSM::Document': { sdk: 'MyStack-Resource', cc: undefined },
   // go-to-k/cdkd#7366: the SDK provider refused it; the handler named it.
   'AWS::Glue::Workflow': { sdk: 'MyStack-Resource', cc: undefined },
+  // go-to-k/cdkd#9017: the same, for a Glue database and table.
+  'AWS::Glue::Database': { sdk: 'mystack-resource', cc: undefined },
+  'AWS::Glue::Table': { sdk: 'mystack-resource', cc: undefined },
   // go-to-k/cdkd#7366: the same, for an API Gateway stage.
   'AWS::ApiGateway::Stage': { sdk: 'MyStack-Resource', cc: undefined },
 };
@@ -229,6 +236,9 @@ const SDK_NAMED_SINCE: readonly string[] = [
   'AWS::Lightsail::Alarm',
   // go-to-k/cdkd#7366: the same, for a Glue workflow.
   'AWS::Glue::Workflow',
+  // go-to-k/cdkd#9017: the same, for a Glue database and table.
+  'AWS::Glue::Database',
+  'AWS::Glue::Table',
   // go-to-k/cdkd#7366: the same, for an API Gateway stage.
   'AWS::ApiGateway::Stage',
 ];
@@ -418,6 +428,8 @@ describe("a legacy stack's names do not move (#5095)", () => {
       'AWS::ServiceDiscovery::Service',
       'AWS::Events::Archive',
       'AWS::Glue::Workflow',
+      'AWS::Glue::Database',
+      'AWS::Glue::Table',
       'AWS::ApiGateway::Stage',
       // go-to-k/cdkd#6555: Cloud Control only.
       'AWS::CloudWatch::MetricStream',
@@ -577,6 +589,18 @@ describe('every SDK provider names an un-named resource through the rule (#5095)
         read: /const connectionInput = properties\['ConnectionInput'\] as Record<string, unknown> \| undefined;/,
         fallback:
           /const name =\s+\(connectionInput\['Name'\] as string \| undefined\) \?\?\s+generatedNameFor\('AWS::Glue::Connection', logicalId\);/,
+      },
+      'AWS::Glue::Database': {
+        file: 'glue/database.ts',
+        read: /const databaseInput = properties\['DatabaseInput'\] as Record<string, unknown> \| undefined;/,
+        fallback:
+          /\(databaseInput\['Name'\] as string \| undefined\) \?\?\s+\(properties\['DatabaseName'\] as string \| undefined\) \?\?\s+generatedNameFor\('AWS::Glue::Database', logicalId\);/,
+      },
+      'AWS::Glue::Table': {
+        file: 'glue/table-write.ts',
+        read: /const tableInput = properties\['TableInput'\] as Record<string, unknown> \| undefined;/,
+        fallback:
+          /\(tableInput\['Name'\] as string \| undefined\) \?\?\s+\(properties\['Name'\] as string \| undefined\) \?\?\s+generatedNameFor\('AWS::Glue::Table', logicalId\);/,
       },
     };
     for (const [type, pin] of Object.entries(VIA_VARIABLE)) {

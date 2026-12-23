@@ -330,15 +330,21 @@ rename through that block follows CloudFormation:
 
 | Change | Plan | Flags needed |
 | --- | --- | --- |
-| `TableInput.Name` (`AWS::Glue::Table`) | Replacement | `--force-stateful-recreation` |
+| `TableInput.Name` changed, added or removed (`AWS::Glue::Table`) | Replacement | `--force-stateful-recreation` |
 | `ConnectionInput.Name` (`AWS::Glue::Connection`) | Replacement | None |
-| `DatabaseInput.Name` (`AWS::Glue::Database`) | Update, which the provider refuses | `--replace --force-stateful-recreation` |
+| `DatabaseInput.Name` changed, or added with another name (`AWS::Glue::Database`) | Update, which the provider refuses | `--replace --force-stateful-recreation` |
 
 A table rename needs the data-loss flag because a Glue table is stateful.
 
 Renaming a database through `DatabaseInput.Name` fails in CloudFormation too.
 cdkd's provider refuses the update before any AWS call, because the update
 would leave state naming the old database.
+
+A database or table that declares no name gets one generated from the stack name
+and logical id, in lower case. The database keeps that name on every update,
+and keeps its current name when you remove a declared one. CloudFormation
+creates such a database but fails every later update of it, and fails that
+removal.
 
 ### Edge cases
 

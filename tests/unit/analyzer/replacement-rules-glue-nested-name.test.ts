@@ -38,13 +38,26 @@ describe('glueTableNameChanged (issue #3750)', () => {
     // Wider than the provider's ASCII fold on purpose: a doubt must answer false.
     ['a non-ASCII case difference', { Name: 'café' }, { Name: 'CAFÉ' }, false],
     ['another TableInput member only', { Name: 'a', Description: 'x' }, { Name: 'a', Description: 'y' }, false],
-    ['an absent old name', { Description: 'x' }, { Name: 'b' }, false],
-    ['an absent new name', { Name: 'a' }, { Description: 'x' }, false],
+    // go-to-k/cdkd#9017: CloudFormation replaces on both (measured 2026-12-23, us-west-2).
+    ['an added name', { Description: 'x' }, { Name: 'b' }, true],
+    ['a removed name', { Name: 'a' }, { Description: 'x' }, true],
+    ['a removed name, spelled null', { Name: 'a' }, { Name: null }, true],
+    ['no name on either side', { Description: 'x' }, { Description: 'y' }, false],
+    ['an added unresolved intrinsic name', { Description: 'x' }, { Name: { Ref: 'P' } }, false],
     ['an unresolved intrinsic name', { Name: 'a' }, { Name: { Ref: 'P' } }, false],
     ['a non-object block', 'junk', { Name: 'b' }, false],
     ['an array block', [], { Name: 'b' }, false],
   ])('%s -> %s', (_label, oldValue, newValue, expected) => {
     expect(glueTableNameChanged(oldValue, newValue)).toBe(expected);
+  });
+
+  it.each([
+    ['the top-level Name stays', { Name: 'a' }, { Name: 'a' }, false],
+    ['the top-level Name takes over', {}, { Name: 'a' }, false],
+    ['a different top-level Name takes over', {}, { Name: 'b' }, true],
+  ])('a removed TableInput.Name when %s -> %o', (_label, oldTop, newTop, expected) => {
+    const siblings = { oldProperties: oldTop, newProperties: newTop };
+    expect(glueTableNameChanged({ Name: 'a' }, { Description: 'x' }, siblings)).toBe(expected);
   });
 
   it('is the registry rule for AWS::Glue::Table TableInput, and only TableInput is classified', () => {

@@ -189,19 +189,25 @@ export function iamRolePathChanged(oldValue: unknown, newValue: unknown): boolea
 }
 
 /**
- * Glue lowercases table names. Any doubt must answer false: a wrong true plans a DELETE of a table
- * nobody renamed.
+ * Glue lowercases table names. CloudFormation also replaces the table when the name is added or
+ * removed. Any doubt must answer false: a wrong true plans a DELETE of a table nobody renamed.
  */
-export function glueTableNameChanged(oldValue: unknown, newValue: unknown): boolean {
-  const nameOf = (value: unknown): string | undefined => {
+export function glueTableNameChanged(
+  oldValue: unknown,
+  newValue: unknown,
+  siblings?: ReplacementSiblings
+): boolean {
+  // `null`: no name declared. `undefined`: cannot tell.
+  const nameOf = (value: unknown, topLevel: unknown): string | null | undefined => {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
-    const name = (value as Record<string, unknown>)['Name'];
-    return typeof name === 'string' ? name : undefined;
+    const name = (value as Record<string, unknown>)['Name'] ?? topLevel;
+    if (name === undefined || name === null) return null;
+    return typeof name === 'string' ? name.toLowerCase() : undefined;
   };
-  const oldName = nameOf(oldValue);
-  const newName = nameOf(newValue);
+  const oldName = nameOf(oldValue, siblings?.oldProperties['Name']);
+  const newName = nameOf(newValue, siblings?.newProperties['Name']);
   if (oldName === undefined || newName === undefined) return false;
-  return oldName.toLowerCase() !== newName.toLowerCase();
+  return oldName !== newName;
 }
 
 export function natZoneAddressesAddedToAutomaticGateway(
