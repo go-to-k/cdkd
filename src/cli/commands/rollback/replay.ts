@@ -710,7 +710,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         oldestInitialDeploy &&
         Object.keys(stateResources).length === 0 &&
         survivingOrphans.length === 0 &&
-        ![baseState, supersededHost].some(holdsSupersededResources)
+        ![baseState, supersededHost].some(holdsSupersededResources),
+      baseState
     );
 
     if (declinedRewrite) {

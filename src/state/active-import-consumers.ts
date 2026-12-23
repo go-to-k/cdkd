@@ -1,6 +1,6 @@
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import type { ActiveImportConsumer } from '../utils/error-handler.js';
-import type { S3StateBackend } from './s3-state-backend.js';
+import { consumerHoldsNothing, type EmptyConsumerReader } from './empty-consumer-record.js';
 
 /**
  * Never trust the persistent exports index: a stale one can miss a consumer and let a destroy
@@ -9,7 +9,7 @@ import type { S3StateBackend } from './s3-state-backend.js';
 export async function scanActiveConsumers(
   producerStack: string,
   producerRegion: string,
-  ctx: { stateBackend: Pick<S3StateBackend, 'listStacks' | 'getState'>; baseRegion: string },
+  ctx: { stateBackend: EmptyConsumerReader; baseRegion: string },
   onUnreadable?: (stackName: string, region: string) => void
 ): Promise<ActiveImportConsumer[]> {
   const refs = await ctx.stateBackend.listStacks();
@@ -22,7 +22,7 @@ export async function scanActiveConsumers(
       try {
         const got = await ctx.stateBackend.getState(ref.stackName, region, { readOnly: true });
         const imports = got?.state.imports;
-        if (!imports || imports.length === 0) return null;
+        if (!got || !imports || imports.length === 0) return null;
         // Compare regions canonicalized, as the deploy side dedups them; a strict `===` lets a
         // destroy through.
         const matches = imports.filter(
@@ -31,6 +31,9 @@ export async function scanActiveConsumers(
             canonicalizeRegion(entry.sourceRegion) === canonicalizeRegion(producerRegion)
         );
         if (matches.length === 0) return null;
+        if (await consumerHoldsNothing(ctx.stateBackend, ref.stackName, region, got)) {
+          return null;
+        }
         return matches.map<ActiveImportConsumer>((entry) => ({
           consumerStack: ref.stackName,
           consumerRegion: region,

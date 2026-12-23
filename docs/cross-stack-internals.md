@@ -929,7 +929,13 @@ in [`src/state/active-import-consumers.ts`](https://github.com/go-to-k/cdkd/blob
 3. `getState` runs in parallel for each, excluding the producer itself.
 4. Each consumer's `imports[]` is filtered for entries matching
    `(sourceStack=producerStack, sourceRegion=producerRegion)`.
-5. Any match throws `StackHasActiveImportsError` with the full consumer list.
+5. A match whose record is empty goes through `consumerHoldsNothing`
+   ([`src/state/empty-consumer-record.ts`](https://github.com/go-to-k/cdkd/blob/main/src/state/empty-consumer-record.ts)),
+   which drops the consumer only when its first deploy was rolled back and
+   nothing of it is left: no lock, no unsettled journal or create-token ledger
+   entry, no nested stack holding anything. What it cannot prove or read counts.
+6. Any remaining match throws `StackHasActiveImportsError` with the full
+   consumer list.
 
 The scan is not delegated to the exports index. The index does not store the
 consumer-side reverse mapping (a `ListImports` equivalent), and trusting a

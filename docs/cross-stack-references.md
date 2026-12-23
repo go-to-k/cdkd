@@ -82,6 +82,17 @@ the producer to be deletable independently of consumers.
 
 The command exits `2` and deletes nothing. There are two ways forward.
 
+A consumer whose first deploy failed and was rolled back holds nothing, so it
+does not count, although its state record still lists the import. It counts
+again if it, or a nested stack in it, kept anything: a resource, an orphaned
+or superseded copy, an output, or an operation its rollback still has to
+revert or look up. It also counts while a deploy holds its lock, and when no
+rollback journal shows that its first deploy failed and was rolled back
+(earlier versions did not always leave one), or when it had created an EFS, FSx
+or CloudFront origin access identity resource: destroy such a consumer first. A
+first deploy that failed under `--no-rollback` keeps counting until it is
+rolled back or destroyed, as in CloudFormation.
+
 ### Destroy the consumer first
 
 ```bash
