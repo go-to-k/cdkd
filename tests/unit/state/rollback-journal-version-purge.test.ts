@@ -96,7 +96,9 @@ describe('deleteRollbackJournal purges noncurrent versions (issue #2346 site 4)'
   it('emits the version listing + version delete the bare DeleteObject never did', async () => {
     await backend().deleteRollbackJournal(STACK, REGION);
 
+    // The GET reads the journal's Retain-kept access keys before the delete drops them.
     expect(names()).toEqual([
+      'GetObjectCommand',
       'DeleteObjectCommand',
       'ListObjectVersionsCommand',
       'DeleteObjectsCommand',
@@ -128,7 +130,7 @@ describe('deleteRollbackJournal purges noncurrent versions (issue #2346 site 4)'
     await backend().deleteRollbackJournal(STACK, REGION);
 
     // The length pin stops the `for` loop from passing vacuously when the purge calls are missing.
-    expect(sent).toHaveLength(4);
+    expect(sent).toHaveLength(5);
     for (const call of sent) {
       expect(call.input.ExpectedBucketOwner).toBe(OWNER);
     }
@@ -151,7 +153,9 @@ describe('deleteRollbackJournal purges noncurrent versions (issue #2346 site 4)'
 
     await expect(backend().deleteRollbackJournal(STACK, REGION)).resolves.toBe(false);
 
+    // The GET reads the journal's Retain-kept access keys before the delete drops them.
     expect(names()).toEqual([
+      'GetObjectCommand',
       'DeleteObjectCommand',
       'ListObjectVersionsCommand',
       'DeleteObjectsCommand',

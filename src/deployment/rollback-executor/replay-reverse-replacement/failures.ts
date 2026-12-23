@@ -4,7 +4,7 @@ import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import { createdBeforeFailure } from '../../../provisioning/auxiliary-failure.js';
 import { deleteSkipReason } from '../../delete-outcome.js';
-import { safeMsg } from '../../../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure, VERBOSE_POINTER } from '../../../utils/aws-failure-text.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { markRedactedCause } from '../../retryable-errors.js';
@@ -93,7 +93,7 @@ export async function deleteMarkedRecreate(
           s.mask(
             safeMsg`Rollback: the failed re-create of ${shown} made ${id} before failing and it is ` +
               safeMsg`left in AWS (DeletionPolicy: ${s.deletionPolicy}), but it could not be recorded ` +
-              safeMsg`(${describeAwsFailure(error).detail}). No record holds it: delete it yourself if ` +
+              safeMsg`(${displaySafe(describeAwsFailure(error).detail)}). No record holds it: delete it yourself if ` +
               `it is not needed.`
           ),
           'KEPT_ACCESS_KEY_UNRECORDED'

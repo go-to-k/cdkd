@@ -39,6 +39,11 @@ async function keepLetGo(
     await noteRetainedResource(op.resourceType, op.logicalId, op.physicalId);
     return;
   }
+  if (record.resourceType === op.resourceType) {
+    await noteRetainedResource(op.resourceType, op.logicalId, record.physicalId, op.physicalId);
+    return;
+  }
+  // Each id keeps under its own type: a same-id record of another type is another resource.
   await noteRetainedResource(record.resourceType, op.logicalId, record.physicalId);
   await keepRetainedAccessKeys(op.resourceType, op.logicalId, op.physicalId);
 }
