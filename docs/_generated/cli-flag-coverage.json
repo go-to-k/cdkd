@@ -905,6 +905,7 @@
     {
       "flag": "--no-capture-observed-state",
       "integs": [
+        "cc-datasync-object-storage-subdirectory",
         "cc-elbv2-attributes",
         "drift-revert-firehose",
         "loggroup-never-expire-guard",
