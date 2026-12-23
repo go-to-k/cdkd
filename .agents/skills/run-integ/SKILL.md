@@ -336,7 +336,8 @@ parent retrying a lane's refused call IS that retry);
 11. **Record the run in the integ ledger (MANDATORY — every run, pass OR fail)**:
     `docs/_generated/integ-last-run.tsv` is a COMMITTED update-type ledger (one
     row per test) feeding `/pick-integ`. Write it on EVERY invocation, right
-    after step 9 (or right after a failure) — except a `/work-issues` EARLY run
+    after step 9 (or right after a failure; with several `/work-issues` PRs
+    queued, into the scratchpad: `ship.md` §9) — except a `/work-issues` EARLY run
     or §8-d probe, which commits none: the final run's row replaces it (#5795).
 
     Columns (TAB): `test  last_run_iso  result  duration_s  flow  note`. `result`
@@ -350,9 +351,7 @@ parent retrying a lane's refused call IS that retry);
 
     ```bash
     LEDGER="/path/to/repo/.claude/worktrees/<branch>/docs/_generated/integ-last-run.tsv"
-    # The file already exists; if it does not, copy its header from git history
-    # first — `>>` alone creates it headerless and the normalizer preserves
-    # whatever header it finds (none).
+    # File missing? Restore its header from git history first.
     TEST="<test-name>"; TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     # DUR: standard flow = `date +%s` before its synth minus after its destroy; never estimated (#8038: 600 guessed, 85 real).
     RESULT="PASS"; DUR="<step 5's duration_s>"; FLOW="verify.sh"; NOTE="rc ok, orph clean"
@@ -361,8 +360,7 @@ parent retrying a lane's refused call IS that retry);
     vp run integ-ledger-normalize
     ```
 
-    Commit the ledger update with the branch's changes (several PRs queued:
-    `/work-issues` `ship.md` §9's ledger bullet). The one-row-per-test
+    Commit the ledger update with the branch's changes. The one-row-per-test
     invariant is CI-enforced. When two lanes recorded the SAME test, the rebase
     conflicts and keep-both leaves two rows: re-run `vp run integ-ledger-normalize`
     after any rebase touching this file **and commit the rewrite before pushing**.

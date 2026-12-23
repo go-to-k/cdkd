@@ -25,32 +25,30 @@
     `git -C <main> stash push -m <label> -- <path>`, dropping that stash only
     once `stash@{0}` is yours.
 - **An EMPTY test-file list runs the FULL suite; an UNSPLIT one matches no
-  file** — a lane's run and the parent's own alike: `$(grep -rl ...)` matching
+  file**: `$(grep -rl ...)` matching
   nothing, or a zsh substitution aborted by an unquoted glob
   (`--include=*.test.ts`: "no matches found"), leaves a bare `vp test run`, and
   zsh passes a bare `$FILES` as ONE argument. Quote globs, join the list onto
   ONE line (a newline inside `bash -c` starts a new command), and use ONLY:
   `FILES=$(grep -rl ... | tr '\n' ' ')`, then
   `[ -n "$FILES" ] && bash -c "vp test run --maxWorkers=2 $FILES"`. Over 20
-  files is never run locally: push and read the PR's CI (#8391).
-- **An IN-PLACE run ends with its lane branch still reading as unmerged**, since a
-  squash-merged branch stays ahead of `origin/main`. Removing that worktree is
+  files: never locally (#8391).
+- **An IN-PLACE run ends with its lane branch still reading as unmerged** (squash).
+  Removing that worktree is
   forbidden (SKILL.md "Launch mode"): confirm the PR is MERGED and clear the tree
   only by LEAVING the lane branch (§9's IN-PLACE arm).
 - **AWS credentials expiring mid-run PAUSE the run**: ask the maintainer to run
   `aws-relogin` (never `aws login` or written keys) and arm a background
-  until-loop on the probe below. Expiry (or a session over ~12 h) may refuse
+  until-loop on the probe below (a FORWARDED call was refused: on that call,
+  which the probe's pass does not clear, #8938). Expiry (or a session over ~12 h) may refuse
   only Cloud Control, CloudFormation (describe answers), SSM instance
   associations and calls a service forwards (an ELB listener's ACM certificate:
   bare `AccessDenied`; DataSync writing a secret or reaching FSx; ElastiCache
   reading S3; a denied `iam:CreateServiceLinkedRole` the policy simulator
-  allows), not STS/EC2/S3/Logs. On a token or caller-credential refusal, or any
-  of these, run
+  allows). On a token or caller-credential refusal, or any of these, run
   `aws cloudcontrol list-resources --type-name AWS::EC2::PlacementGroup
-  --region us-east-1` first (#7132). Its pass does not clear
-  a FORWARDED call: re-run that after `aws-relogin` before calling it a cdkd bug
-  (#8938). The PARENT runs it before DISPATCHING any AWS lane and its OWN first
-  CC measurement — `sts get-caller-identity` passes on expiry
+  --region us-east-1` first (#7132); the PARENT before DISPATCHING any AWS lane
+  and its OWN first CC measurement — `sts get-caller-identity` passes on expiry
   (#8105); a lane brief before EACH phase, with a stop on "security token
   invalid" (#7538).
 - **A usage-limit interruption need not end the run: leave a one-shot checkpoint
