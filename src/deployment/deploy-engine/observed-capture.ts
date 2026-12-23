@@ -13,7 +13,7 @@ import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.j
 import { markUnappliedSentKeys } from './observed-capture-unapplied.js';
 import { warnHeldRemovals } from './observed-capture-held-removals.js';
 import { installExpectedBaseline } from './observed-capture-expected.js';
-import { journaledBaselines } from './journaled-baseline.js';
+import { type JournaledBaseline, journaledBaselines } from './journaled-baseline.js';
 import { keptInAws, listedAsKept } from '../outside-members.js';
 import {
   stampCcUnsetKeysAtCapture,
@@ -137,7 +137,9 @@ export class ObservedCapture {
 
   private readonly deps: ObservedCaptureDeps;
   /** The records whose earlier baseline only the journal of an unfinished deploy holds. */
-  private journaled: ReadonlyMap<string, ResourceState> = new Map();
+  private journaled: ReadonlyMap<string, JournaledBaseline> = new Map();
+
+  private readonly rereads = new WeakMap<Promise<unknown>, Reread>();
 
   constructor(deps: ObservedCaptureDeps) {
     this.deps = deps;
@@ -208,6 +210,10 @@ export class ObservedCapture {
     // chain, `catch` included.
     const promise = secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read);
     this.observedCaptureTasks.set(logicalId, promise);
+    this.rereads.set(promise, {
+      missed,
+      read: () => (secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read)),
+    });
     if (context?.afterOwnWrite === true && ownWrite !== undefined) {
       this.ownWriteCaptures.set(logicalId, { own: ownWrite, task: promise });
     }
@@ -233,6 +239,33 @@ export class ObservedCapture {
     const refreshes = new Map(this.refreshTasks);
     this.refreshTasks.clear();
     const resolved = await Promise.all(entries.map(([, p]) => p));
+    /** The record or journal entry whose baseline the read stored for `logicalId` is held to. */
+    const earlierOf = (
+      logicalId: string,
+      task: Promise<unknown>
+    ): { prior?: ResourceState | undefined; journaled?: JournaledBaseline | undefined } => {
+      const own = ownWrites.get(logicalId);
+      const prior =
+        own?.task === task && own.own.inPlace === true ? previous[logicalId] : undefined;
+      if (prior === undefined && refreshes.get(logicalId) !== task) return {};
+      return { prior, journaled: this.journaled.get(logicalId) };
+    };
+    // After a success the earlier baseline is gone, and the next read would absorb what changed.
+    await Promise.all(
+      entries.map(async ([logicalId, task], i) => {
+        const again = this.rereads.get(task);
+        const { prior, journaled } = earlierOf(logicalId, task);
+        if (
+          again?.missed.value !== true ||
+          (prior?.observedProperties === undefined && journaled === undefined)
+        ) {
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, REREAD_DELAY_MS));
+        again.missed.value = false;
+        resolved[i] = await again.read();
+      })
+    );
     let installed = 0;
     const kept = [
       ...keptInAws(previous, stateResources, ...survivalOf(replacementRun, template)),
@@ -258,9 +291,9 @@ export class ObservedCapture {
         // masked re-capture.
         const mark = ownWrites.get(logicalId);
         const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
-        const prior = sent?.inPlace === true ? previous[logicalId] : undefined;
-        const journaled = this.journaled.get(logicalId);
-        const since = prior?.observedProperties === undefined ? (journaled ?? prior) : prior;
+        const { prior, journaled } = earlierOf(logicalId, entries[i]![1]);
+        const since =
+          prior?.observedProperties === undefined ? (journaled?.record ?? prior) : prior;
         const carried = withCarriedKeys(this.deps, target, observed, !recapturedFrom && since);
         const refresh = refreshes.get(logicalId) === entries[i]![1];
         const before = { ...target };
@@ -509,6 +542,13 @@ export class ObservedCapture {
     this.observedCaptureTasks.set(logicalId, task);
     this.ownWriteCaptures.delete(logicalId);
   }
+}
+
+const REREAD_DELAY_MS = 1000;
+
+interface Reread {
+  missed: { value: boolean };
+  read: () => Promise<Record<string, unknown> | undefined>;
 }
 
 interface ReplacedOldCopies {

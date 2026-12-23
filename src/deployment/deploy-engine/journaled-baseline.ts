@@ -6,6 +6,12 @@ import {
   supersededJournalSegmentsOf,
 } from '../../types/state/superseded-journal-segments.js';
 
+export interface JournaledBaseline {
+  record: ResourceState;
+  /** What the resource was sent or held after it: a key one of them changed is no longer its own. */
+  later: readonly Record<string, unknown>[];
+}
+
 /**
  * A deploy that did not finish saved the records it updated without a baseline: the earlier one is
  * only in its journal. A fresh read cannot stand in for it, as it holds what changed outside cdkd.
@@ -13,14 +19,21 @@ import {
 export function journaledBaselines(
   state: Pick<StackState, 'resources' | 'supersededJournalSegments'>,
   segments: readonly RollbackJournalSegment[] | null | undefined
-): Map<string, ResourceState> {
-  const found = new Map<string, ResourceState>();
+): Map<string, JournaledBaseline> {
+  const found = new Map<string, JournaledBaseline>();
   if (!Array.isArray(segments)) return found;
   const stamp = supersededJournalSegmentsOf(state);
   const settled = new Set<string>();
+  const laterOf = new Map<string, Record<string, unknown>[]>();
+  const noteLater = (logicalId: string, bag: Record<string, unknown> | undefined): void => {
+    if (bag !== undefined) laterOf.set(logicalId, [...(laterOf.get(logicalId) ?? []), bag]);
+  };
   for (const segment of [...(segments as readonly RollbackJournalSegment[])].reverse()) {
     if (isSegmentSupersededBySuccess(stamp, segment) || !Array.isArray(segment.operations)) {
       continue;
+    }
+    for (const op of Array.isArray(segment.failedOperations) ? segment.failedOperations : []) {
+      if (!settled.has(op.logicalId)) noteLater(op.logicalId, op.attemptedProperties);
     }
     const { replay, imported, displaced } = splitImportedOps(segment.operations, segment);
     for (const op of [...imported, ...displaced]) settled.add(op.logicalId);
@@ -30,6 +43,8 @@ export function journaledBaselines(
       const record = state.resources[logicalId]!;
       if (
         op.changeType !== 'UPDATE' ||
+        op.wasReplaced === true ||
+        op.oldDeletedBeforeCreate === true ||
         before === undefined ||
         record.observedProperties !== undefined ||
         record.observedBaselineRefused === true ||
@@ -40,7 +55,12 @@ export function journaledBaselines(
         settled.add(logicalId);
       } else if (before.observedProperties !== undefined) {
         settled.add(logicalId);
-        found.set(logicalId, before);
+        found.set(logicalId, {
+          record: before,
+          later: [record.properties ?? {}, ...(laterOf.get(logicalId) ?? [])],
+        });
+      } else {
+        noteLater(logicalId, before.properties ?? {});
       }
     }
   }

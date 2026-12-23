@@ -14,7 +14,7 @@ import type { ResourceState } from '../../../src/types/state.js';
  * go-to-k/cdkd#8986: a deploy that fails after its update leaves the earlier baseline in the journal
  * only, and the next deploy keeps it from there, whether or not it updates the resource itself.
  *
- * Property twin of `CdkdCaptureBaseline.tla:217` (NoLaunderedDeclared).
+ * Property twin of `CdkdCaptureBaseline.tla:249` (NoLaunderedDeclared).
  */
 
 type Bag = Record<string, unknown>;
@@ -640,6 +640,8 @@ describe('the baseline an unfinished deploy leaves in its journal', () => {
     ['a journal a later success superseded', failed, [segment(before, v2)], { supersededJournalSegments: [{ timestamp: 1, runId: 'one' }] }],
     ['another physical id', failed, [segment({ ...before, physicalId: 'old' }, v2)]],
     ['another type', failed, [segment({ ...before, resourceType: 'AWS::SQS::Queue' }, v2)]],
+    ['a replacement under the same id', failed, [segment(before, v2, { operations: [{ ...op, wasReplaced: true }] })]],
+    ['a delete-first replacement', failed, [segment(before, v2, { operations: [{ ...op, oldDeletedBeforeCreate: true }] })]],
     ['a create', failed, [segment(before, v2, { operations: [{ ...op, changeType: 'CREATE' }] })]],
     ['a create after the update', failed, [segment(before, v2), segment(before, v2, { timestamp: 2, operations: [{ ...op, changeType: 'CREATE', previousState: undefined }] })]],
     ['an import after the update', failed, [segment(before, v2, { importedResources: [{ logicalId: ID, physicalId: NAME, resourceType: TYPE }] })]],
@@ -647,6 +649,67 @@ describe('the baseline an unfinished deploy leaves in its journal', () => {
     ['a malformed segment', failed, [{ ...segment(before, v2), operations: undefined as never }]],
   ])('is not taken from %s', async (_name, state, segments, extra) => {
     expect(await heldAfter(state, segments, extra)).toBe(false);
+  });
+
+  it.each(['completed', 'failed'])('is not taken at a property a %s update in between set and the next one withdrew', async (how) => {
+    const set = { ...v2, PublicAccessBlockConfiguration: blocked(false) };
+    const between = segment(before, set);
+    const once = unfinished(start, set);
+    const segments =
+      how === 'completed'
+        ? [between, segment(once[ID]!, v2, { timestamp: 2, runId: 'two' })]
+        : [segment(before, v2, { failedOperations: [{ logicalId: ID, changeType: 'UPDATE', resourceType: TYPE, physicalId: NAME, attemptedProperties: set } as never] })];
+    expect(await heldAfter(failed, segments)).toBe(false);
+  });
+
+  const missing = (times: number) => {
+    const provider = providerOf(live);
+    for (let n = 0; n < times; n++) provider.readCurrentState.mockRejectedValueOnce(new Error('Rate exceeded'));
+    return provider;
+  };
+  const refresh = async (provider: ReturnType<typeof providerOf>): Promise<ResourceState> => {
+    const capture = captureOf(provider);
+    const now = structuredClone(failed);
+    capture.kickOffAutoRefreshObservedProperties(now, {}, [segment(before, v2)]);
+    await capture.drainObservedCaptures(now, structuredClone(failed));
+    return now[ID]!;
+  };
+
+  it('is kept when the first read of the next deploy fails', async () => {
+    const provider = missing(1);
+    expect((await refresh(provider)).observedProperties?.['PublicAccessBlockConfiguration']).toEqual(was);
+    expect(provider.readCurrentState).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves the record marked when the second read fails too', async () => {
+    const provider = missing(2);
+    expect(await refresh(provider)).toMatchObject({ observedCaptureMissed: true });
+    expect(provider.readCurrentState).toHaveBeenCalledTimes(2);
+  });
+
+  it('is kept when the read after a successful update fails once', async () => {
+    const provider = missing(1);
+    const capture = captureOf(provider);
+    const now = structuredClone(failed);
+    capture.kickOffObservedCapture(
+      provider as never, ID, NAME, TYPE, v2, { afterOwnWrite: true }, undefined, undefined, { sent: [], inPlace: true }
+    );
+    await capture.drainObservedCaptures(now, structuredClone(start));
+    expect(now[ID]!.observedProperties?.['PublicAccessBlockConfiguration']).toEqual(was);
+  });
+
+  it('is not taken by a resource the next deploy replaces', async () => {
+    const provider = { ...providerOf({ Description: 'three' }), getDriftOnlyReadKeys: () => ['PublicAccessBlockConfiguration'] };
+    const capture = captureOf(provider);
+    const now = structuredClone(failed);
+    capture.kickOffAutoRefreshObservedProperties(now, {}, [segment(before, v2)]);
+    const next: Records = { [ID]: record(TYPE, { Description: 'three' }, { physicalId: 'r-2' }) };
+    capture.kickOffObservedCapture(
+      provider as never, ID, 'r-2', TYPE, { Description: 'three' },
+      { afterOwnWrite: true }, undefined, undefined, { sent: [] }
+    );
+    await capture.drainObservedCaptures(next, structuredClone(failed));
+    expect(next[ID]!.observedProperties).toEqual({ Description: 'three' });
   });
 
   it('gives way to the one the record itself holds', async () => {

@@ -2,6 +2,7 @@ import type { Logger } from '../../types/config.js';
 import type { ResourceState } from '../../types/state.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { ResourceProvider } from '../../types/resource.js';
+import type { JournaledBaseline } from './journaled-baseline.js';
 import {
   type ExpectedBaseline,
   type SettleBaseline,
@@ -27,7 +28,7 @@ export async function installExpectedBaseline(
   prior?: ResourceState,
   settle?: SettleBaseline,
   keptInAws: readonly ResourceState[] = [],
-  journaled?: ResourceState
+  journaled?: JournaledBaseline
 ): Promise<void> {
   let provider: ResourceProvider | undefined;
   try {
@@ -84,13 +85,19 @@ export async function installExpectedBaseline(
     expected = await install(read, prior, unsentNow, true);
   } else {
     const compared = unsentNow ?? new Set(Object.keys({ ...target.properties, ...read }));
-    const unsentByBoth = new Set(
-      [...unsentSince(journaled)].filter((key) => unsentNow?.has(key) !== false)
+    const unsentByAll = new Set(
+      [...unsentSince(journaled.record)].filter(
+        (key) =>
+          unsentNow?.has(key) !== false &&
+          journaled.later.every((bag) =>
+            unsentKeys(target.resourceType, journaled.record.properties, bag).has(key)
+          )
+      )
     );
-    // The unfinished deploy sent the others, so only the template says what they should hold.
-    const sentBefore = new Set([...compared].filter((key) => !unsentByBoth.has(key)));
+    // An unfinished deploy sent the others, so only the template says what they should hold.
+    const sentBefore = new Set([...compared].filter((key) => !unsentByAll.has(key)));
     const claimed = await install(read, prior, sentBefore, false);
-    expected = await install(claimed.baseline, journaled, unsentByBoth, true);
+    expected = await install(claimed.baseline, journaled.record, unsentByAll, true);
     expected.seeded = [...claimed.seeded, ...expected.seeded].sort();
     expected.compared &&= claimed.compared;
   }
