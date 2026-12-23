@@ -120,7 +120,9 @@ function stackRecordHoldingSentName(input: {
     return (key.scope ?? []).every((path, i) => {
       const absent = (bag: Record<string, unknown> | undefined): boolean =>
         !rawAt(bag, path).present;
-      if (absent(input.attemptedProperties) && absent(record.properties)) return true;
+      // Only a catalog has one default for both; another scope may sit under a second property.
+      if (path[0] === 'CatalogId' && absent(input.attemptedProperties) && absent(record.properties))
+        return true;
       const fallback = key.scopeDefaults?.[i];
       const want = scopeAt(input.attemptedProperties, path, fallback);
       const got = scopeAt(record.properties, path, fallback);

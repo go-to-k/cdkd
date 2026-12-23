@@ -1,4 +1,8 @@
-import { explicitNamePropertyFor, generatedNameFor } from '../../provisioning/resource-name.js';
+import {
+  explicitNamePropertyFor,
+  fallbackNamePathFor,
+  generatedNameFor,
+} from '../../provisioning/resource-name.js';
 import { displayIdent } from '../../utils/display-safe.js';
 import {
   NOT_NAME_KEYED_TYPES,
@@ -64,7 +68,11 @@ export function replacementNameKeyMoves(input: {
     if (held.unreadable || held.value === undefined) return undefined;
     const desired = fold(desiredName);
     if (fold(held.value) === desired) return undefined;
-    if (input.physicalId === '' || physicalIdNames(fold(input.physicalId), desired)) {
+    if (
+      input.physicalId === '' ||
+      (nestedNameIdNames(input.resourceType, input.physicalId, desired, input.recorded, fold) ??
+        physicalIdNames(fold(input.physicalId), desired))
+    ) {
       return undefined;
     }
     const property = path.join('.');
@@ -144,6 +152,27 @@ export function holderIdNames(physicalId: string, name: string): boolean {
       physicalId
     );
   return elbv2 !== null && elbv2[1] === name;
+}
+
+/**
+ * A name in a block may hold `|`, so an id ending in `|<name>` can be another resource's: match the
+ * whole id, alone or under exactly the catalog and database in `scope`. `undefined`: not such a type.
+ */
+export function nestedNameIdNames(
+  resourceType: string,
+  physicalId: string,
+  name: string,
+  scope: Record<string, unknown> | undefined,
+  fold: (value: string) => string
+): boolean | undefined {
+  if ((fallbackNamePathFor(resourceType)?.length ?? 0) <= 1) return undefined;
+  const catalog = valueAt(scope, ['CatalogId']);
+  const database =
+    resourceType === 'AWS::Glue::Table' ? valueAt(scope, ['DatabaseName']) : undefined;
+  const ids = [name, ...(database === undefined ? [] : [`${database}|${name}`])];
+  return [...ids, ...(catalog === undefined ? [] : ids.map((id) => `${catalog}|${id}`))].some(
+    (id) => fold(id) === fold(physicalId)
+  );
 }
 
 export const dnsFold = (value: string): string => value.toLowerCase().replace(/\.$/, '');

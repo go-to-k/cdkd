@@ -34,6 +34,7 @@ export {
   fallbackNamePathFor,
   withoutGeneratedFallbackName,
   withoutEmptyNestedName,
+  lacksNestedName,
   explicitNamePropertyFor,
   alternateNamePropertiesFor,
 } from './resource-name/fallback.js';

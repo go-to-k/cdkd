@@ -18,6 +18,7 @@ import {
 } from '../replacement.js';
 import { applyDefaultNameForFallback } from '../../../provisioning/resource-name.js';
 import { generatedReplacementHolderAdvice, replacementNameOrigin } from '../name-collision.js';
+import { maskForResource } from '../masking.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
   asIsMessage,
@@ -266,7 +267,9 @@ export async function replaceCreateFirst(
       logicalId,
       createdVia: replaceDecision.provisionedBy,
       holderVia: currentResource.provisionedBy,
-      mask: (value) => maskSecretsInText(value, updateSecrets),
+      // The old id can spell a secret only the old record names; mask it before it is escaped.
+      mask: (value) =>
+        maskForResource(engine.secretsRun, logicalId, maskSecretsInText(value, updateSecrets)),
     });
     if (!holder.holds) {
       const flagClause =

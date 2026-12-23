@@ -18,6 +18,7 @@ import {
   zoneIdFold,
   HOLDS,
   holderIdNames,
+  nestedNameIdNames,
   ROLLBACK_VOICE,
   renderer,
   SHARED_NAME_SPACES,
@@ -343,10 +344,8 @@ function holderVerdict(
     (haveName !== undefined && same(haveName, wantName)) ||
     (physicalId !== '' &&
       !NO_PHYSICAL_ID_NAME_PROOF.has(newResourceType) &&
-      // A nested name may hold `|`, so an id ending in `|<name>` can be another resource's.
-      (generatedName && nestedName
-        ? same(physicalId, wantName)
-        : holderIdNames(inCase(physicalId), inCase(wantName))));
+      (nestedNameIdNames(newResourceType, physicalId, wantName, recorded, inCase) ??
+        holderIdNames(inCase(physicalId), inCase(wantName))));
   if (!nameHeld) {
     return haveName !== undefined && !generatedName
       ? elsewhere(`${wanted}, while ${newResource} holds ${r.quoted(haveName)}`)

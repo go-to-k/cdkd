@@ -652,6 +652,12 @@ describe('replacementOldHoldsSentName', () => {
       const physicalId = `x|${name}`;
       expect(ask(type, { physicalId }), type).toBe(false);
       expect(ask(type, { physicalId, observed: { [block]: { Name: physicalId } } }), type).toBe(false);
+      // The Cloud Control route sends the generated name filled in, so it reads as a declared one.
+      for (const createdVia of ['sdk', 'cc-api']) {
+        const filled = { createdVia, requested: { CatalogId: '1', [block]: { Name: name } } };
+        expect(ask(type, { ...filled, physicalId: `1|archive|${name}` }), type).toBe(false);
+        expect(ask(type, { ...filled, physicalId: `1|${name}` }), type).toBe(true);
+      }
     }
   });
 

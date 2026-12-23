@@ -28,6 +28,7 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { provisionResource } from '../../../src/deployment/deploy-engine/provision.js';
 import { notUpdatableRemedy } from '../../../src/deployment/deploy-engine/update-in-place/update-failure-remedy.js';
 import { withStackScope } from '../../../src/provisioning/resource-name.js';
+import { ccAlreadyExistsError } from '../_aws-sdk-error.js';
 import type { ResourceChange } from '../../../src/types/state.js';
 
 type Bag = Record<string, unknown>;
@@ -50,8 +51,14 @@ const inStack = <T>(fn: () => T): T =>
 
 const provider = { create: vi.fn(), update: vi.fn(), delete: vi.fn(), getAttribute: vi.fn() };
 
-async function deploy(recorded: Bag, id: string, ceiling: boolean): Promise<void> {
-  const desired = { DatabaseName: 'db', TableInput: { Name: { Ref: 'Late' }, Description: 'new' } };
+async function deploy(
+  recorded: Bag,
+  id: string,
+  ceiling: boolean | 'certain',
+  type = TYPE,
+  desired: Bag = { DatabaseName: 'db', TableInput: { Name: { Ref: 'Late' }, Description: 'new' } }
+): Promise<void> {
+  const block = Object.keys(desired).find((key) => key.endsWith('Input'))!;
   const engine = new DeployEngine(
     { getState: vi.fn(), saveState: vi.fn().mockResolvedValue('e') } as never,
     { acquireLockWithRetry: vi.fn(), releaseLock: vi.fn() } as never,
@@ -71,26 +78,26 @@ async function deploy(recorded: Bag, id: string, ceiling: boolean): Promise<void
   const change: ResourceChange = {
     logicalId: 'R',
     changeType: 'UPDATE',
-    resourceType: TYPE,
+    resourceType: type,
     currentProperties: recorded,
     desiredProperties: desired,
     propertyChanges: [
       {
-        path: 'TableInput',
-        oldValue: recorded['TableInput'],
-        newValue: desired.TableInput,
-        requiresReplacement: ceiling,
+        path: block,
+        oldValue: recorded[block],
+        newValue: desired[block],
+        requiresReplacement: ceiling !== false,
         // A ceiling is a replacement the deploy confirms once the value resolves.
-        ...(ceiling && { provisionalReplacement: true }),
+        ...(ceiling === true && { provisionalReplacement: true }),
       } as never,
     ],
   };
   const state = {
-    R: { physicalId: id, resourceType: TYPE, properties: recorded, attributes: {}, dependencies: [], provisionedBy: 'sdk' as const },
+    R: { physicalId: id, resourceType: type, properties: recorded, attributes: {}, dependencies: [], provisionedBy: 'sdk' as const },
   };
   await inStack(() =>
     provisionResource(engine, 'R', change, state as never, 'S', {
-      Resources: { R: { Type: TYPE, Properties: desired } },
+      Resources: { R: { Type: type, Properties: desired } },
     })
   );
 }
@@ -116,6 +123,35 @@ describe.each([false, true])('a table name that resolves during the deploy (plan
     expect(provider.create).toHaveBeenCalledTimes(replaced ? 1 : 0);
     expect(provider.update).toHaveBeenCalledTimes(replaced ? 0 : 1);
   });
+});
+
+describe('a collision that names the old physical id', () => {
+  it.each(['test-value', 'demo"value', 'demo\\value', 'test-é-value'])(
+    'masks one derived from a secret nested name: %s',
+    async (id) => {
+      provider.create.mockRejectedValue(ccAlreadyExistsError("CREATE failed for R: Resource of type 'AWS::Glue::Connection' with identifier 'next' already exists."));
+      const recorded = { ConnectionInput: { Name: '{{resolve:secretsmanager:n:SecretString:c}}' } };
+      lateName = 'next';
+      const failure: unknown = await deploy(recorded, id, 'certain', 'AWS::Glue::Connection', {
+        ConnectionInput: { Name: { Ref: 'Late' }, Description: 'new' },
+      }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      const shown = [
+        String((failure as Error | undefined)?.message),
+        ...Object.values(log).flatMap((fn) =>
+          vi.isMockFunction(fn) ? fn.mock.calls.map((call) => String(call[0])) : []
+        ),
+      ].join('\n');
+      expect(shown).toContain('collided');
+      expect(shown).toContain('***');
+      for (const spelling of [id, JSON.stringify(id).slice(1, -1), 'demo', 'test-']) {
+        expect(shown).not.toContain(spelling);
+      }
+      expect(provider.delete).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe('the remedy of a refused in-place update', () => {

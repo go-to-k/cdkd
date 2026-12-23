@@ -31,7 +31,7 @@ import {
 import type { DeleteContext } from '../../provisioning/region-check.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { CdkdError } from '../../utils/error-handler.js';
-import { displayIdent } from '../../utils/display-safe.js';
+import { displayIdent, displaySafe } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import {
   createUnionSecretMasker,
@@ -256,6 +256,8 @@ export function secretDerivedNamePairs(record: {
     ...(id.toLowerCase() === id || id.length < 4 ? [] : [id.toLowerCase()]),
     finalSnapshotNamePrefix(id, resourceType),
     ...idNameSegments(id),
+    // A line may escape the id before it is masked.
+    ...[displaySafe(id), displayIdent(id)].filter((shown) => shown !== id),
   ]);
   const pairs: Array<readonly [unknown, string | undefined]> = [];
   for (const key of named) {

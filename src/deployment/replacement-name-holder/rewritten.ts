@@ -5,6 +5,7 @@ import {
   applyDefaultNameForFallback,
   explicitNamePropertyFor,
   fallbackNamePathFor,
+  lacksNestedName,
   fallbackNamePropertyFor,
   generateResourceNameWithFallback,
   getCurrentSkipPrefix,
@@ -15,10 +16,16 @@ import { withDerivedNameMasks } from '../../provisioning/masked-retry-logger.js'
 import {
   ownEntry,
   SENT_NAME_REWRITTEN,
+  ASCII_CASE_INSENSITIVE_NAME_TYPES,
   CASE_INSENSITIVE_NAME_TYPES,
   GENERATED_NAME_VERBATIM,
 } from './name-keys.js';
-import { valueAt, holderIdNames, DERIVED_GENERATED_NAMES } from './holder-probe.js';
+import {
+  valueAt,
+  holderIdNames,
+  nestedNameIdNames,
+  DERIVED_GENERATED_NAMES,
+} from './holder-probe.js';
 import { type ReplacementNameChange, replacementCreateAdoptsName } from './deploy-name.js';
 
 export type ReplayPrefixChoice =
@@ -147,14 +154,11 @@ function generatedNestedName(
   logicalId: string
 ): { property: string; name: string } | undefined {
   const path = fallbackNamePathFor(resourceType);
-  if (path === undefined || path.length === 1) return undefined;
   const bag = desired ?? {};
-  const named = applyDefaultNameForFallback(logicalId, resourceType, bag, 'omit');
-  // The same bag back: a name is declared, or there is no block to name.
-  if (named === bag) return undefined;
+  if (path === undefined || !lacksNestedName(resourceType, bag)) return undefined;
   const name =
     createdVia === 'cc-api'
-      ? valueAt(named, path)
+      ? valueAt(applyDefaultNameForFallback(logicalId, resourceType, bag, 'omit'), path)
       : ownEntry(DERIVED_GENERATED_NAMES, resourceType)?.derive(logicalId);
   return name === undefined ? undefined : { property: path.join('.'), name };
 }
@@ -205,8 +209,10 @@ export function replacementGeneratedNameMoves(input: {
   physicalId: string;
   logicalId: string;
 }): ReplacementNameChange | undefined {
-  if (getCurrentStackInstanceId() === undefined) return undefined;
   if (input.oldResourceType !== input.newResourceType) return undefined;
+  // Without an instance id the name never moves, except from an import under another nested name.
+  const nested = (fallbackNamePathFor(input.newResourceType)?.length ?? 0) > 1;
+  if (getCurrentStackInstanceId() === undefined && !nested) return undefined;
   const generated = generatedReplacementName(
     input.newResourceType,
     input.createdVia,
@@ -216,8 +222,20 @@ export function replacementGeneratedNameMoves(input: {
   if (generated === undefined || generated.name === '') return undefined;
   const fold = CASE_INSENSITIVE_NAME_TYPES.has(input.newResourceType)
     ? (value: string): string => value.toLowerCase()
-    : (value: string): string => value;
-  if (input.physicalId === '' || holderIdNames(fold(input.physicalId), fold(generated.name))) {
+    : ASCII_CASE_INSENSITIVE_NAME_TYPES.has(input.newResourceType)
+      ? (value: string): string => value.replace(/[A-Z]/g, (c) => c.toLowerCase())
+      : (value: string): string => value;
+  if (
+    input.physicalId === '' ||
+    (nestedNameIdNames(
+      input.newResourceType,
+      input.physicalId,
+      generated.name,
+      input.desiredProperties,
+      fold
+    ) ??
+      holderIdNames(fold(input.physicalId), fold(generated.name)))
+  ) {
     return undefined;
   }
   return {

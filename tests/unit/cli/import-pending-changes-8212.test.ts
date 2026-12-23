@@ -202,6 +202,20 @@ describe('cdkd import records AWS value for a property the template changes (#82
     expect(immutable.log.text()).toContain('Config (applying it would replace the resource)');
   });
 
+  it('an empty Glue connection name does not hide a difference beside it (#9017)', async () => {
+    createOnly.paths = [['ConnectionInput', 'Name']];
+    const { state } = await capture({
+      resources: {
+        Conn: record(
+          { ConnectionInput: { Name: '', Description: 't' } },
+          { resourceType: 'AWS::Glue::Connection' }
+        ),
+      },
+      read: () => ({ ConnectionInput: { Name: 'live-name', Description: 'live' } }),
+    });
+    expect(state.resources['Conn']!.properties).toEqual({ ConnectionInput: { Description: 'live' } });
+  });
+
   it.each([
     [
       'a dynamic reference beside a differing member',

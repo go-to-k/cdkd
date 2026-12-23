@@ -181,7 +181,7 @@ CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
 BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete"
 # generated-name-order/CdkdGeneratedNameOrder.tla (#9017).
 CI_CONFIGS="$CI_CONFIGS generated-name-order/N"
-BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld"
+BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld generated-name-order/N-suffix-prefix:RefusedCreateKeepsOld"
 
 module_for() {
   case "$1" in

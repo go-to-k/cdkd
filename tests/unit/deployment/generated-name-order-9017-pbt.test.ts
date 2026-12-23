@@ -10,21 +10,21 @@ import {
 } from '../../../src/provisioning/resource-name.js';
 
 // RefusedCreateKeepsOld, CdkdGeneratedNameOrder.tla: replay the order cdkd picks against an AWS
-// where another resource may already hold the next generated name.
+// where the old resource has any name and another resource may hold the one the create asks for.
 const nested = fallbackNameRuleTypes().filter((type) => fallbackNamePathFor(type)!.length > 1);
-const topLevel = ['AWS::DynamoDB::Table', 'AWS::SQS::Queue', 'AWS::RDS::DBProxy'];
 
 it('a refused create leaves the old un-named resource in place', () => {
   expect(nested.length).toBeGreaterThanOrEqual(4);
   fc.assert(
     fc.property(
-      fc.constantFrom(...nested, ...topLevel),
+      fc.constantFrom(...nested),
       fc.boolean(),
-      fc.constantFrom('sdk' as const, 'cc-api' as const),
       fc.nat({ max: 5 }),
+      fc.constantFrom('current', 'next', 'endsInNext', 'imported'),
+      fc.boolean(),
       fc.boolean(),
       fc.stringMatching(/^[A-Z][A-Za-z0-9]{0,40}$/),
-      (type, suffixed, createdVia, generation, holderExists, logicalId) => {
+      (type, suffixed, generation, heldKind, catalogInId, holderExists, logicalId) => {
         const scope = {
           stackName: 'App',
           stackInstanceId: suffixed ? '3f2c1d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f' : undefined,
@@ -33,28 +33,36 @@ it('a refused create leaves the old un-named resource in place', () => {
         const at = <T>(g: number, fn: () => T): T =>
           withStackScope(scope, () => withNameGeneration({ logicalId, generation: g }, fn));
         const name = (g: number): string => at(g, () => generatedNameFor(type, logicalId));
-        const idOf = (n: string): string => (type === 'AWS::Glue::Table' ? `db|${n}` : n);
-        const path = fallbackNamePathFor(type)!;
-        const aws = new Set([idOf(name(generation))]);
-        const next = idOf(name(generation + 1));
-        // Nobody else can hold the old resource's own name.
-        const taken = holderExists && !aws.has(next);
+        const next = name(generation + 1);
+        const held = {
+          current: name(generation),
+          next,
+          endsInNext: `archive|${next}`,
+          imported: 'imported',
+        }[heldKind];
+        const table = type === 'AWS::Glue::Table';
         const change = at(generation + 1, () =>
           replacementGeneratedNameMoves({
             oldResourceType: type,
             newResourceType: type,
-            createdVia,
-            desiredProperties: path.length > 1 ? { [path[0]!]: {} } : {},
-            physicalId: idOf(name(generation)),
+            createdVia: 'sdk',
+            desiredProperties: {
+              CatalogId: '1',
+              ...(table && { DatabaseName: 'db' }),
+              [fallbackNamePathFor(type)![0]!]: {},
+            },
+            physicalId: `${catalogInId ? '1|' : ''}${table ? 'db|' : ''}${held}`,
             logicalId,
           })
         );
-        expect(change !== undefined).toBe(suffixed);
-        if (change === undefined) aws.delete(idOf(name(generation)));
-        else expect(idOf(change.desiredName)).toBe(next);
-        if (taken) expect(aws.has(idOf(name(generation)))).toBe(true);
+        // Nobody else can hold the old resource's own name.
+        const refused = holderExists && held !== next;
+        const oldDeletedFirst = change === undefined;
+        expect(refused && oldDeletedFirst).toBe(false);
+        // Delete-first is the only order that works when the name stays.
+        expect(oldDeletedFirst).toBe(held === next);
       }
     ),
-    { numRuns: 500 }
+    { numRuns: 1000 }
   );
 });

@@ -219,7 +219,13 @@ export class CloudControlProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     enterCcOperation(resourceType, 'CREATE');
-    return create.call(this, logicalId, resourceType, properties, context);
+    return create.call(
+      this,
+      logicalId,
+      resourceType,
+      withoutEmptyNestedName(resourceType, properties),
+      context
+    );
   }
 
   createInIdLogScope(
@@ -305,8 +311,8 @@ export class CloudControlProvider implements ResourceProvider {
       logicalId,
       physicalId,
       resourceType,
-      properties,
-      previousProperties,
+      withoutEmptyNestedName(resourceType, properties),
+      withoutEmptyNestedName(resourceType, previousProperties),
       context
     );
   }

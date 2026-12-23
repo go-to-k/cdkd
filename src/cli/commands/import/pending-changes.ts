@@ -15,7 +15,10 @@ import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/r
 import type { ResourceState } from '../../../types/state.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
-import { withoutGeneratedFallbackName } from '../../../provisioning/resource-name.js';
+import {
+  withoutEmptyNestedName,
+  withoutGeneratedFallbackName,
+} from '../../../provisioning/resource-name.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { withDeclaredAtMaskedPlaceholders } from '../../../provisioning/cloud-control/read-masked-members.js';
 import type { getLogger } from '../../../utils/logger.js';
@@ -103,7 +106,11 @@ export async function reconcileImportedProperties(args: {
   if (pending.length > 0) {
     const diff = new DiffCalculator();
     for (;;) {
-      const verdicts = await diff.compareProperties(resourceType, candidate, declared);
+      const verdicts = await diff.compareProperties(
+        resourceType,
+        withoutEmptyNestedName(resourceType, candidate),
+        withoutEmptyNestedName(resourceType, declared)
+      );
       const replacing = verdicts
         .filter((v) => v.requiresReplacement && pending.includes(v.path))
         .map((v) => v.path);

@@ -180,6 +180,50 @@ describe('replacementGeneratedNameMoves for a name inside a block (#9017)', () =
     expect(move({ DatabaseInput: {}, DatabaseName: 'top' })).toBeUndefined();
     expect(move({ DatabaseInput: { Name: 'mine' } })).toBeUndefined();
   });
+
+  it('an id that only ends in the next name still moves, the whole id under its scope does not', () => {
+    for (const type of nested) {
+      const next = withStackScope(v13, () =>
+        withNameGeneration({ logicalId: 'Thing', generation: 1 }, () => generatedNameFor(type, 'Thing'))
+      );
+      const at = (physicalId: string) =>
+        atNext({
+          logicalId: 'Thing',
+          oldResourceType: type,
+          newResourceType: type,
+          createdVia: 'sdk',
+          desiredProperties: {
+            CatalogId: '1',
+            ...(type === 'AWS::Glue::Table' && { DatabaseName: 'DB' }),
+            [block(type)]: {},
+          },
+          physicalId,
+        });
+      expect(at(`archive|${next}`)?.desiredName, type).toBe(next);
+      expect(at(`1|archive|${next}`)?.desiredName, type).toBe(next);
+      expect(at(type === 'AWS::Glue::Table' ? `1|db|${next}` : `1|${next}`), type).toBeUndefined();
+    }
+  });
+
+  it('on a stack without an instance id, only a resource imported under another name moves', () => {
+    const legacy = { stackName: 'App', stackInstanceId: undefined, nameGenerations: undefined };
+    for (const type of nested) {
+      withStackScope(legacy, () => {
+        const own = generatedNameFor(type, 'Thing');
+        const at = (physicalId: string) =>
+          replacementGeneratedNameMoves({
+            logicalId: 'Thing',
+            oldResourceType: type,
+            newResourceType: type,
+            createdVia: 'sdk',
+            desiredProperties: { [block(type)]: {} },
+            physicalId,
+          });
+        expect(at(own), type).toBeUndefined();
+        expect(at('imported')?.desiredName, type).toBe(own);
+      });
+    }
+  });
 });
 
 describe('generatedReplacementHolderAdvice', () => {

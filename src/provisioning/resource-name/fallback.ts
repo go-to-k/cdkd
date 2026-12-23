@@ -100,6 +100,18 @@ function nameContainer(
     : undefined;
 }
 
+/** Whether the name sits in a block that is present and names nothing, at any spelling. */
+export function lacksNestedName(
+  resourceType: string,
+  properties: Record<string, unknown>
+): boolean {
+  const rule = FALLBACK_NAME_RULES[resourceType];
+  if (rule?.nestedIn === undefined) return false;
+  const container = nameContainer(rule, properties);
+  if (container === undefined || container[rule.nameProperty]) return false;
+  return rule.topLevelName === undefined || !properties[rule.topLevelName];
+}
+
 function directoryBucketZoneId(properties: Record<string, unknown>): string | undefined {
   const location = properties['LocationName'];
   if (typeof location !== 'string') return undefined;
