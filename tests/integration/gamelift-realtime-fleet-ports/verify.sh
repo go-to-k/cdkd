@@ -68,7 +68,7 @@ recorded_id() { # usage: recorded_id <logical id>
 
 ports() {
   aws gamelift describe-fleet-port-settings --fleet-id "${FLEET}" --region "${REGION}" --output json |
-    jq -c '[.InboundPermissions[] | "\(.FromPort)-\(.ToPort)/\(.Protocol)"] | sort'
+    jq -c '[.InboundPermissions[] | "\(.FromPort)-\(.ToPort)/\(.Protocol) \(.IpRange)"] | sort'
 }
 expect_ports() { # usage: expect_ports <json list of the declared ports> <phase>
   local held wanted
@@ -81,17 +81,20 @@ expect_ports() { # usage: expect_ports <json list of the declared ports> <phase>
 
 deploy 1
 FLEET="$(recorded_id Fleet)"
-SERVICE_PORTS="$(ports | jq -c '. - ["33600-33610/UDP","33620-33625/UDP"]')"
-[ "$(jq length <<<"${SERVICE_PORTS}")" -gt 0 ] || { echo "FAIL: GameLift opened no port of its own; nothing to prove" >&2; exit 1; }
-echo "    GameLift's own ports: ${SERVICE_PORTS}"
-expect_ports '["33600-33610/UDP","33620-33625/UDP"]' 1
+SERVICE_PORTS="$(ports | jq -c '. - ["33600-33610/UDP 10.0.0.0/8","33620-33625/UDP 10.0.0.0/8"]')"
+MEASURED='["1900-2000/TCP 0.0.0.0/0","33400-33500/UDP 0.0.0.0/0"]'
+if [ "${SERVICE_PORTS}" != "${MEASURED}" ]; then
+  echo "FAIL: GameLift opened ${SERVICE_PORTS}, not ${MEASURED}: update src/provisioning/cc-service-added-entries.ts" >&2
+  exit 1
+fi
+expect_ports '["33600-33610/UDP 10.0.0.0/8","33620-33625/UDP 10.0.0.0/8"]' 1
 # Load-bearing: writing or removing the declared list alone closes GameLift's own ports.
 deploy 2
-expect_ports '["33600-33610/UDP"]' 2
+expect_ports '["33600-33610/UDP 10.0.0.0/8"]' 2
 deploy 3
 expect_ports '[]' 3
 deploy 4
-expect_ports '["33630-33635/UDP"]' 4
+expect_ports '["33630-33635/UDP 10.0.0.0/8"]' 4
 
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force

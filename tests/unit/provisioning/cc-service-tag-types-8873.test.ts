@@ -105,13 +105,14 @@ function run(
     context?: Parameters<typeof applyTypeTags>[1]['context'];
     id?: string;
     region?: string | undefined;
-    unreadable?: boolean;
+    /** The error of a read that fails. */
+    unreadable?: string;
   } = {}
 ) {
   const shown = type === 'AWS::GlobalAccelerator::CrossAccountAttachment' ? {} : undefined;
   const read = () =>
     Promise.resolve(
-      args.unreadable ? undefined : { Tags: list(shown ?? Object.fromEntries(tags)) }
+      args.unreadable !== undefined ? undefined : { Tags: list(shown ?? Object.fromEntries(tags)) }
     );
   return applyTypeTags(type, {
     logicalId: 'R',
@@ -121,7 +122,13 @@ function run(
     patch: args.patch ?? [TAGS],
     context: args.context,
     unapplied: [],
-    live: { read, readRequired: read, invalidate: () => undefined },
+    live: {
+      read,
+      readRequired: () =>
+        args.unreadable === undefined ? read() : Promise.reject(new Error(args.unreadable)),
+      failedWith: (text) => Promise.resolve(args.unreadable?.includes(text) === true),
+      invalidate: () => undefined,
+    },
     region: () => Promise.resolve('region' in args ? args.region : 'eu-west-1'),
     warn: () => undefined,
     sleep: () => Promise.resolve(),
@@ -212,27 +219,79 @@ describe('a tags-only update of a type Cloud Control cannot update (#8873)', () 
 
 describe('a Detective graph Cloud Control cannot read outside an AWS Organization (#8999)', () => {
   const GRAPH = 'AWS::Detective::Graph';
+  // As measured: the read handler's error, with no schema-validation prefix.
+  const FAILED =
+    'AWS::Detective::Graph Handler returned status FAILED: ERROR when describing the organization ' +
+    'configuration for Graph g [AWSOrganizationsNotInUseException (Service: AmazonDetective)]';
 
   it('changes and removes tags by the service, and reports the record as the model', async () => {
     const previous = { AutoEnableMembers: false, Tags: list({ keep: '1', change: 'old', drop: 'x' }) };
-    const result = await run(GRAPH, { previous, unreadable: true });
+    const result = await run(GRAPH, { previous, unreadable: FAILED });
     expect(result).toMatchObject({ sent: true, model: { Arn: ARN, AutoEnableMembers: false } });
     expect(Object.fromEntries(tags)).toEqual({
       ...{ keep: '1', change: 'new', add: 'y', other: 'o', [SYSTEM]: 'S' },
     });
-    await run(GRAPH, { previous: { Tags: list({ keep: '1' }) }, desired: {}, unreadable: true });
+    await run(GRAPH, { previous: { Tags: list({ keep: '1' }) }, desired: {}, unreadable: FAILED });
     expect([...tags.keys()].sort()).toEqual(['add', SYSTEM, 'change', 'other']);
   });
 
   it('leaves a change of AutoEnableMembers to Cloud Control', async () => {
     const patch: JsonPatchOp[] = [TAGS, { op: 'add', path: '/AutoEnableMembers', value: true }];
-    expect(await run(GRAPH, { patch, unreadable: true })).toBeUndefined();
+    expect(await run(GRAPH, { patch, unreadable: FAILED })).toBeUndefined();
     expect(calls).toEqual([]);
   });
 
-  it('still refuses a type whose read should work when it does not', async () => {
-    await expect(run('AWS::SCN::Dataset', { unreadable: true })).rejects.toThrow('Cannot identify');
+  it('refuses any other failed read, and any failed read of another type', async () => {
+    await expect(run(GRAPH, { unreadable: 'AccessDenied' })).rejects.toThrow('AccessDenied');
+    await expect(run('AWS::SCN::Dataset', { unreadable: FAILED })).rejects.toThrow(FAILED);
     expect(calls).toEqual([]);
+  });
+
+  it('tells its failed update apart: nothing was changed, and what can be', async () => {
+    const error = new CloudControlOperationFailedError(FAILED, GRAPH, 'R', ARN, 'InvalidRequest', 'UPDATE');
+    const markUnsettled = vi.fn();
+    const ops = [{ op: 'add', path: '/AutoEnableMembers' }];
+    await expect(
+      markTouchedKeysOnFailure(Promise.reject(error), ops, { markUnsettled })
+    ).rejects.toBe(error);
+    expect(markUnsettled).not.toHaveBeenCalled();
+    const { message } = explainRefusedUpdate(GRAPH, error) as Error;
+    expect(message).toContain('cdkd can change its Tags');
+    expect(message).toContain('the account must be in an AWS Organization');
+    expect(message).not.toContain('replace the resource');
+  });
+
+  it.each([
+    ['only the tags', ['Tags'], 0],
+    ['another property too', ['Tags', 'AutoEnableMembers'], 1],
+  ])('confirms unsettled tags from the service when the read fails: %s', async (_, names, left) => {
+    const { confirmedUpdate } = await import(
+      '../../../src/provisioning/cloud-control/late-apply-settle.js'
+    );
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const desired = { AutoEnableMembers: true, Tags: list(Object.fromEntries(tags)) };
+      const sink = { debug: () => undefined, info: () => undefined, warn: () => undefined };
+      const result = await confirmedUpdate(
+        {
+          readCcResourceModel: () => Promise.resolve(undefined),
+          sleep: (ms) => Promise.resolve(void vi.setSystemTime(Date.now() + ms)),
+        },
+        {
+          logicalId: 'R',
+          resourceType: GRAPH,
+          physicalId: ARN,
+          desired,
+          previous: desired,
+          context: { unsettledProperties: new Set(names) },
+          log: { ...sink, error: () => undefined },
+        },
+        () => Promise.resolve({ physicalId: ARN, wasReplaced: false })
+      );
+      expect(result.leftUnsettled?.length ?? 0).toBe(left === 0 ? 0 : names.length);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

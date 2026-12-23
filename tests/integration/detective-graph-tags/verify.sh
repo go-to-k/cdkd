@@ -44,6 +44,7 @@ if [ -n "${EXISTING}" ] && [ "${EXISTING}" != "None" ]; then
 fi
 
 STARTED=0
+GRAPH=""
 cleanup() {
   [ "${STARTED}" = 1 ] || return 0
   echo "==> Cleanup"
@@ -52,8 +53,15 @@ cleanup() {
   local arn
   arn="$(graph_arns)"
   case "${arn}" in
-    # No graph existed when this run started.
-    arn:*:detective:*) aws detective delete-graph --graph-arn "${arn}" --region "${REGION}" || echo "WARN: a Detective graph may remain in ${REGION}" >&2 ;;
+    arn:*:detective:*)
+      if [ -n "${GRAPH}" ] && [ "${arn}" != "${GRAPH}" ]; then
+        echo "WARN: the Detective graph in ${REGION} is not the one this run made; left as is" >&2
+        set -eu
+        return 0
+      fi
+      # No graph existed when this run started.
+      aws detective delete-graph --graph-arn "${arn}" --region "${REGION}" || echo "WARN: a Detective graph may remain in ${REGION}" >&2
+      ;;
     *) ;;
   esac
   set -eu

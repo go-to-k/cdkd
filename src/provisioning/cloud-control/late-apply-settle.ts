@@ -254,12 +254,7 @@ export async function confirmLateApplyRevert(
   for (;;) {
     const live = withoutHeldBeforeLive(
       input.resourceType,
-      withoutServiceAddedEntries(
-        input.resourceType,
-        await input.read(),
-        { previous: input.previous ?? {}, desired },
-        context
-      ),
+      withoutServiceAddedEntries(input.resourceType, await input.read(), desired, context),
       context,
       desired,
       input.previous
@@ -510,7 +505,10 @@ export async function confirmedUpdate(
   let confirmed = false;
   const read = async (listTags = ids.context?.unsettledProperties?.has('Tags')) => {
     const model = await provider.readCcResourceModel(ids.resourceType, current, ids.log);
-    return listTags ? withListedTags(ids.resourceType, current, model) : model;
+    if (!listTags) return model;
+    const names = ids.context?.unsettledProperties;
+    const others = [...(names ?? [])].some((name) => name !== 'Tags');
+    return withListedTags(ids.resourceType, current, model, !others);
   };
   try {
     const result = await confirmLateApplyRevert({

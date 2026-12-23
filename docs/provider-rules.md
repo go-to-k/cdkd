@@ -1972,11 +1972,11 @@ current record holds (#8184).
 
 **A list the service adds entries to keeps them (#9006).** Cloud Control
 applies a patch to the live list, so writing or removing it by the template
-alone also drops what the service added, where CloudFormation changes only
-declared entries. `CC_SERVICE_ADDED_ENTRIES`
-(`src/provisioning/cc-service-added-entries.ts`) names each such list, with
-the identity that makes a declared entry equal AWS's spelling of it; a wrong
-identity leaves a removed entry in place. Add a list only after measuring it.
+alone also drops what the service added, where CloudFormation keeps it.
+`CC_SERVICE_ADDED_ENTRIES` (`src/provisioning/cc-service-added-entries.ts`)
+names the exact entries measured on AWS and the resources that get them. Never
+infer one from a record that lacks it: it can be one a failed deploy sent, and
+keeping it can leave a port open.
 
 **A required write-only nested member is re-sent on every Cloud Control
 update (#8111, #8140).** Where the read model returns the member's object

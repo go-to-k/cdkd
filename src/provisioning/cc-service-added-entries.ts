@@ -2,136 +2,112 @@ import { isPlainObject, parsePointer, toPointer } from './cc-patch-model.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
 import type { UpdateContext } from '../types/resource/contexts.js';
 
-type Entry = Readonly<Record<string, unknown>>;
+type Bag = Readonly<Record<string, unknown>>;
 
-/** The network address of an IPv4 CIDR block, so `10.1.2.3/8` and `10.0.0.0/8` are one block. */
-function cidrIdentity(value: unknown): string {
-  const text = String(value).trim().toLowerCase();
-  const match = /^(\d+)\.(\d+)\.(\d+)\.(\d+)(?:\/(\d+))?$/.exec(text);
-  const [a, b, c, d, bits] = (match?.slice(1) ?? []).map((n) => Number(n ?? 32));
-  if (match === null || [a, b, c, d].some((n) => n! > 255) || bits! > 32) return text;
-  const size = 2 ** (32 - bits!);
-  const address = ((a! * 256 + b!) * 256 + c!) * 256 + d!;
-  return `${Math.floor(address / size) * size}/${bits}`;
+interface ServiceAddedList {
+  readonly identity: (entry: Bag) => string;
+  readonly entries: readonly Bag[];
+  /** Whether the service adds them to a resource declared like this. */
+  readonly when: (desired: Bag) => boolean;
 }
 
 /**
- * Lists the service adds entries of its own to, by the identity of an entry: a declared entry and
- * AWS's spelling of it must give the same one, or its removal is not sent. CloudFormation changes
- * only entries the template declared. Add a list only after measuring that on AWS.
+ * Entries a service adds to a declared list by itself, measured on AWS. Never infer one from a
+ * record that lacks it: an entry a failed deploy sent would then stay, as an open port here.
  */
 export const CC_SERVICE_ADDED_ENTRIES: Readonly<
-  Record<string, Readonly<Record<string, (entry: Entry) => string>>>
+  Record<string, Readonly<Record<string, ServiceAddedList>>>
 > = {
-  // A Realtime Servers fleet gets the ports its clients connect to.
   'AWS::GameLift::Fleet': {
-    EC2InboundPermissions: (rule) =>
-      JSON.stringify([
-        Number(rule['FromPort']),
-        Number(rule['ToPort']),
-        cidrIdentity(rule['IpRange']),
-        String(rule['Protocol']).toUpperCase(),
-      ]),
+    // A Realtime Servers fleet, which runs a script, gets the ports its clients connect to.
+    EC2InboundPermissions: {
+      identity: (rule) =>
+        JSON.stringify([
+          Number(rule['FromPort']),
+          Number(rule['ToPort']),
+          String(rule['IpRange']).trim(),
+          String(rule['Protocol']).toUpperCase(),
+        ]),
+      entries: [
+        { FromPort: 33400, ToPort: 33500, IpRange: '0.0.0.0/0', Protocol: 'UDP' },
+        { FromPort: 1900, ToPort: 2000, IpRange: '0.0.0.0/0', Protocol: 'TCP' },
+      ],
+      when: (desired) => typeof desired['ScriptId'] === 'string' && desired['ScriptId'] !== '',
+    },
   },
 };
 
-type Bag = Readonly<Record<string, unknown>>;
-type Sides = { readonly previous: Bag; readonly desired: Bag };
-type Evidence =
-  | Pick<
-      UpdateContext,
-      | 'desiredFromAwsReadback'
-      | 'unsettledProperties'
-      | 'unsettledRecordedValues'
-      | 'unsettledForwardValues'
-      | 'observedBeforeUpdate'
-      | 'currentRecordObservedProperties'
-      | 'restoredObservedProperties'
-    >
-  | undefined;
+type Evidence = Pick<UpdateContext, 'desiredFromAwsReadback'> | undefined;
 
-const entriesOf = (bag: Bag | undefined, key: string): Entry[] | undefined => {
-  if (bag === undefined || !Object.hasOwn(bag, key) || bag[key] == null) return [];
+const entriesOf = (bag: Bag, key: string): Bag[] => {
   const list = bag[key];
-  return Array.isArray(list) && list.every(isPlainObject) ? list : undefined;
+  return Array.isArray(list) ? list.filter(isPlainObject) : [];
 };
 
-/** The entries of `live` the service added, or undefined when a list cannot be read as entries. */
-function serviceAdded(
-  key: string,
-  identity: (entry: Entry) => string,
-  live: Bag,
-  { previous, desired }: Sides,
+const listsOf = (
+  resourceType: string,
+  desired: Bag,
   context: Evidence
-): Entry[] | undefined {
-  // An unsettled key's previous side is AWS's own list, so only the recorded values say what was sent.
-  const unsettled = context?.unsettledProperties?.has(key) === true;
-  const forward = context?.unsettledForwardValues;
-  const sent = unsettled ? [context?.unsettledRecordedValues, forward] : [previous];
-  const lists = [...sent, desired].map((bag) => entriesOf(bag, key));
-  const held = entriesOf(live, key);
-  if (held === undefined || lists.some((list) => list === undefined)) return undefined;
-  const declared = new Set(lists.flatMap((list) => list!.map(identity)));
-  const added = held.filter((entry) => !declared.has(identity(entry)));
-  if (!unsettled || (forward !== undefined && Object.hasOwn(forward, key))) return added;
-  // An earlier failed deploy may have sent entries no record names; an older read tells them apart.
-  const older = [
-    context?.observedBeforeUpdate,
-    context?.currentRecordObservedProperties,
-    context?.restoredObservedProperties,
-  ].find((bag) => bag !== undefined && Object.hasOwn(bag, key));
-  const seen = older && entriesOf(older, key);
-  if (seen === undefined) return added;
-  const known = new Set(seen.map(identity));
-  return added.filter((entry) => known.has(identity(entry)));
-}
-
-const listsOf = (resourceType: string, context: Evidence): Array<[string, (e: Entry) => string]> =>
+): Array<[string, ServiceAddedList]> =>
   // A drift revert's bag is an AWS read-back, which already holds what the service added.
   context?.desiredFromAwsReadback === true || !Object.hasOwn(CC_SERVICE_ADDED_ENTRIES, resourceType)
     ? []
-    : Object.entries(CC_SERVICE_ADDED_ENTRIES[resourceType]!);
+    : Object.entries(CC_SERVICE_ADDED_ENTRIES[resourceType]!).filter(([, row]) =>
+        row.when(desired)
+      );
 
-/** The live model as if the service had added nothing, to compare it with what cdkd sent. */
+function serviceAdded(key: string, row: ServiceAddedList, live: Bag, desired: Bag): Bag[] {
+  const added = new Set(row.entries.map(row.identity));
+  for (const entry of entriesOf(desired, key)) added.delete(row.identity(entry));
+  return entriesOf(live, key).filter((entry) => added.has(row.identity(entry)));
+}
+
+/** A read model as if the service had added nothing, to compare it with what the template asks. */
 export function withoutServiceAddedEntries<T extends Bag | undefined>(
   resourceType: string,
   live: T,
-  sides: Sides,
+  desired: Bag,
   context: Evidence
 ): T {
   if (live === undefined) return live;
   let result: Bag = live;
-  for (const [key, identity] of listsOf(resourceType, context)) {
-    const added = serviceAdded(key, identity, live, sides, context);
-    if (!added?.length) continue;
-    const list = (live[key] as Entry[]).filter((entry) => !added.includes(entry));
+  for (const [key, row] of listsOf(resourceType, desired, context)) {
+    const added = serviceAdded(key, row, live, desired);
+    if (added.length === 0) continue;
+    const list = (live[key] as Bag[]).filter((entry) => !added.includes(entry));
     result = { ...result, [key]: list };
   }
   return result as T;
 }
 
+/** Both sides of a read-back comparison without the entries the service added. */
+export function comparedWithoutServiceAdded<
+  T extends { previous: Record<string, unknown>; desired: Bag; live: Bag | undefined },
+>(resourceType: string, sides: T, context: Evidence): T {
+  const strip = <B extends Bag | undefined>(bag: B): B =>
+    withoutServiceAddedEntries(resourceType, bag, sides.desired, context);
+  return { ...sides, previous: strip(sides.previous), live: strip(sides.live) };
+}
+
 /**
  * Cloud Control applies the patch to the live list, so writing the declared list alone also drops
- * what the service added: write the declared entries plus the live ones never declared.
+ * what the service added: write the declared entries plus those.
  */
 export async function withServiceAddedEntriesKept(
   resourceType: string,
   patch: JsonPatchOp[],
-  sides: Sides,
-  readRequired: (
-    purpose: string,
-    requireModel?: boolean
-  ) => Promise<Record<string, unknown> | undefined>,
+  desired: Bag,
+  requireModel: (purpose: string) => Promise<Bag>,
   context: Evidence
 ): Promise<JsonPatchOp[]> {
   let result = patch;
-  for (const [key, identity] of listsOf(resourceType, context)) {
+  for (const [key, row] of listsOf(resourceType, desired, context)) {
     const writes = (op: JsonPatchOp): boolean => parsePointer(op.path)?.[0] === key;
     if (!result.some(writes)) continue;
-    const live = await readRequired(`keep the ${key} entries the service added`, true);
-    const added = live && serviceAdded(key, identity, live, sides, context);
-    if (!added?.length) continue;
-    const value = [...entriesOf(sides.desired, key)!, ...added];
+    const live = await requireModel(`keep the ${key} entries the service added`);
+    const added = serviceAdded(key, row, live, desired);
+    if (added.length === 0) continue;
+    const value = [...((desired[key] as unknown[] | undefined) ?? []), ...added];
     result = [...result.filter((op) => !writes(op)), { op: 'add', path: toPointer([key]), value }];
   }
   return result;

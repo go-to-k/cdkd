@@ -388,6 +388,52 @@ describe('an update re-sending an unsettled property is confirmed against AWS (g
   });
 });
 
+describe('a Realtime fleet, whose own ports GameLift opened (go-to-k/cdkd#9006)', () => {
+  const FLEET = 'AWS::GameLift::Fleet';
+  const port = (from: number, to: number, IpRange = '10.0.0.0/8', Protocol = 'UDP') => ({
+    ...{ FromPort: from, ToPort: to },
+    ...{ IpRange, Protocol },
+  });
+  const own = [port(33400, 33500, '0.0.0.0/0'), port(1900, 2000, '0.0.0.0/0', 'TCP')];
+  const [a, b] = [port(100, 110), port(200, 210)];
+  const fleet = (ports?: unknown[]): Bag => ({
+    ScriptId: 'script-1',
+    ...(ports && { EC2InboundPermissions: ports }),
+  });
+
+  it.each([
+    ['a change', [a], [b], [a, ...own]],
+    ['a removal', [a], undefined, [a, ...own]],
+    ['a retry of an update AWS applied', [a, b, ...own], [a, b], [a, b, ...own]],
+  ])('update() keeps them and confirms %s without a warning', async (_, previous, desired, live) => {
+    const aws = new EventualAws(fleet(live));
+    aws.lag = false;
+    aws.serve();
+    const context = { unsettledProperties: new Set(['EC2InboundPermissions']) };
+    const result = await newProvider().update(
+      ...(['F', 'w', FLEET, fleet(desired), fleet(previous), context] as const)
+    );
+    expect(aws.visible['EC2InboundPermissions']).toEqual([...(desired ?? []), ...own]);
+    expect(result.leftUnsettled).toBeUndefined();
+    expect(mockWarn).not.toHaveBeenCalled();
+  });
+
+  it('update() sends nothing when the fleet cannot be read', async () => {
+    const aws = new EventualAws(fleet([a, ...own]));
+    aws.serve();
+    const serve = mockCcSend.getMockImplementation()!;
+    mockCcSend.mockImplementation((command: { constructor: { name: string }; input: Bag }) =>
+      command.constructor.name === 'GetResourceCommand'
+        ? Promise.reject(Object.assign(new Error('no'), { name: 'AccessDeniedException' }))
+        : serve(command)
+    );
+    await expect(newProvider().update('F', 'w', FLEET, fleet([b]), fleet([a]))).rejects.toThrow(
+      'keep the EC2InboundPermissions entries the service added'
+    );
+    expect(aws.patches).toEqual([]);
+  });
+});
+
 describe('confirmLateApplyRevert, branch by branch (go-to-k/cdkd#8098)', () => {
   const desired = { Schedule: 's1', Description: 'd1' };
   const base = (over: Partial<Parameters<typeof confirmLateApplyRevert>[0]>) => {

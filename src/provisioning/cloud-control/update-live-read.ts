@@ -34,6 +34,8 @@ export interface UpdateLiveModel {
     purpose: string,
     requireModel?: boolean
   ): Promise<Record<string, unknown> | undefined>;
+  /** Whether the read failed for good, with this text in the error. */
+  failedWith?(text: string): Promise<boolean>;
   invalidate(): void;
   /** Never use a read still in flight: it may land after a write. */
   peek?(): Record<string, unknown> | undefined;
@@ -79,6 +81,10 @@ export function updateLiveModel(
         ids.logicalId,
         ids.physicalId
       );
+    },
+    failedWith: async (text) => {
+      const result = await outcome();
+      return !('model' in result) && !result.transient && result.mentions?.(text) === true;
     },
     invalidate: () => {
       pending = undefined;
