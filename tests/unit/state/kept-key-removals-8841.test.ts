@@ -206,6 +206,14 @@ describe('saveRetainedResources never drops an access key entry it was not told 
     expect(scan.records).toHaveLength(1);
   });
 
+  it('keeps a held key held when a save lists it again without the mark', async () => {
+    const w = world();
+    w.seed(RETAINED, { retainedVersion: 1, resources: [{ logicalId: 'K', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE', heldForCredentialReaders: true }] });
+    await w.backend.loadRetainedRecord(STACK, REGION);
+    await w.backend.saveRetainedResources(STACK, REGION, [{ logicalId: 'K', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' }]);
+    expect(w.retained()).toEqual([expect.objectContaining({ physicalId: 'AKIAK1EXAMPLE', heldForCredentialReaders: true })]);
+  });
+
   it('refuses to overwrite a record whose access key rows it cannot read', async () => {
     const w = world();
     w.seed(RETAINED, { retainedVersion: 1, resources: [{ logicalId: 'K', resourceType: KEY, physicalId: ' ' }] });
