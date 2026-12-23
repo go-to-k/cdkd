@@ -711,6 +711,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-declared-read-only-create",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-docdb-rotation",
       "annotated": false,
       "scenarios": []
@@ -5285,6 +5290,7 @@
     "cc-cleared-sibling-resend",
     "cc-cognito-removals",
     "cc-datasync-object-storage-subdirectory",
+    "cc-declared-read-only-create",
     "cc-docdb-rotation",
     "cc-ec2-dedicated-host-destroy",
     "cc-ec2-volume-iops",
