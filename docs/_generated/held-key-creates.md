@@ -403,7 +403,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::DevOpsGuru::NotificationChannel` | minted-id | AddNotificationChannel mints an id per channel; an account holds many (inferred) |
 | `AWS::DevOpsGuru::ResourceCollection` | same-id | Id is ResourceCollectionType, the account slot key (inferred) |
 | `AWS::DMS::Certificate` | minted-id | ImportCertificate mints an ARN per certificate; many per account (inferred) |
-| `AWS::EC2::ClientVpnAuthorizationRule` | refuses | an identical (endpoint, cidr, group) rule answers AlreadyExists, under another description too (measured, #8924) |
+| `AWS::EC2::ClientVpnAuthorizationRule` | refuses | a second all-groups rule on the endpoint and CIDR answers AlreadyExists, under another description too (measured, #8924) |
 | `AWS::EC2::ClientVpnTargetNetworkAssociation` | minted-id | AssociationId minted; a second association for the same AZ/subnet refuses (DuplicateSubnet/limit) (inferred) |
 | `AWS::EC2::EIPAssociation` | refuses | a second create on the instance answers AlreadyExists, an address already associated too (measured, #7372, #8105) |
 | `AWS::EC2::EnclaveCertificateIamRoleAssociation` | member | Id is (certificate ARN, role ARN); a cert holds many role associations (inferred) |
@@ -436,7 +436,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::EC2::TransitGatewayRoute` | member | Id is (route table, CIDR); many routes per table, a taken CIDR answers AlreadyExists, for the same target or a blackhole (measured, #8924) |
 | `AWS::EC2::TransitGatewayRouteTableAssociation` | refuses | an associated attachment answers AlreadyExists, for the same route table or another (measured, #8924) |
 | `AWS::EC2::TransitGatewayRouteTablePropagation` | member | Id is (route table, attachment); an attachment propagates to many tables (inferred) |
-| `AWS::EC2::VolumeAttachment` | refuses | an attached volume answers AlreadyExists, for the same instance or another; a taken device is refused (measured, #8924) |
+| `AWS::EC2::VolumeAttachment` | refuses | an attached volume without multi-attach answers AlreadyExists, for the same instance or another; a taken device is refused (measured, #8924) |
 | `AWS::EC2::VPCBlockPublicAccessOptions` | same-id | Id is the account (or region) singleton key; Put/Update upserts in place (inferred) |
 | `AWS::EC2::VPCCidrBlock` | member | Id minted per CIDR; a VPC holds many CIDR blocks, a duplicate CIDR is refused (inferred) |
 | `AWS::EC2::VPCDHCPOptionsAssociation` | overwrites-slot | AssociateDhcpOptions replaces the one options set of the VPC; the delete of the old identifier puts the VPC on default (measured, #8076) |
@@ -478,7 +478,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::Glue::ConnectionType` | same-id | Arn is derived from ConnectionType (the name) (inferred) |
 | `AWS::Glue::DataCatalogEncryptionSettings` | same-id | Id is CatalogId, the account catalog singleton (inferred) |
 | `AWS::Glue::Integration` | minted-id | IntegrationArn minted per create within IntegrationName; many per parent, no shared slot (inferred) |
-| `AWS::Glue::IntegrationResourceProperty` | refuses | a second create on the ResourceArn answers AlreadyExists (measured, #8924) |
+| `AWS::Glue::IntegrationResourceProperty` | refuses | an identical second create answers AlreadyExists, naming the ResourceArn (measured, #8924) |
 | `AWS::Glue::Partition` | member | Id carries the partition values; a table holds many partitions, duplicate values AlreadyExists (inferred) |
 | `AWS::Glue::SchemaVersion` | same-id | RegisterSchemaVersion returns the existing VersionId for an identical definition (documented) |
 | `AWS::Glue::SchemaVersionMetadata` | member | Id is (schema version, key, value); many pairs per version (inferred) |
@@ -486,10 +486,10 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::GroundStation::MissionProfile` | minted-id | Id, Arn minted per create; many per parent, no shared slot (inferred) |
 | `AWS::GuardDuty::CustomDetectionRuleAssociation` | minted-id | AssociationId minted within a rule (inferred) |
 | `AWS::GuardDuty::Filter` | member | Id is (detector, filter name); many filters per detector (inferred) |
-| `AWS::GuardDuty::IPSet` | refuses | the same name answers AlreadyExists; another name is refused at the limit of 1 per detector (measured, #8924) |
+| `AWS::GuardDuty::IPSet` | refuses | the same name answers AlreadyExists; another name on the detector is refused at an account limit (measured, #8924) |
 | `AWS::GuardDuty::Master` | refuses | a member account has one administrator (not measurable: needs a second AWS account to invite this one) |
 | `AWS::GuardDuty::Member` | member | Id is (detector, member account); many members per detector (inferred) |
-| `AWS::GuardDuty::PublishingDestination` | refuses | a second destination of the DestinationType answers AlreadyExists (measured, #8924) |
+| `AWS::GuardDuty::PublishingDestination` | refuses | an identical second create answers AlreadyExists, naming the DestinationType (measured, #8924) |
 | `AWS::GuardDuty::ThreatEntitySet` | minted-id | Id minted per create within DetectorId; many per parent, no shared slot (inferred) |
 | `AWS::GuardDuty::ThreatIntelSet` | minted-id | Id minted per create within DetectorId; many per parent, no shared slot (inferred) |
 | `AWS::GuardDuty::TrustedEntitySet` | refuses | a second set on the detector, under the same name or another, answers InvalidRequest (maximum reached) (measured, #8924) |

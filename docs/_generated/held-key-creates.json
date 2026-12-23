@@ -2817,7 +2817,7 @@
     {
       "type": "AWS::EC2::ClientVpnAuthorizationRule",
       "verdict": "refuses",
-      "evidence": "an identical (endpoint, cidr, group) rule answers AlreadyExists, under another description too (measured, #8924)"
+      "evidence": "a second all-groups rule on the endpoint and CIDR answers AlreadyExists, under another description too (measured, #8924)"
     },
     {
       "type": "AWS::EC2::ClientVpnTargetNetworkAssociation",
@@ -2982,7 +2982,7 @@
     {
       "type": "AWS::EC2::VolumeAttachment",
       "verdict": "refuses",
-      "evidence": "an attached volume answers AlreadyExists, for the same instance or another; a taken device is refused (measured, #8924)"
+      "evidence": "an attached volume without multi-attach answers AlreadyExists, for the same instance or another; a taken device is refused (measured, #8924)"
     },
     {
       "type": "AWS::EC2::VPCBlockPublicAccessOptions",
@@ -3192,7 +3192,7 @@
     {
       "type": "AWS::Glue::IntegrationResourceProperty",
       "verdict": "refuses",
-      "evidence": "a second create on the ResourceArn answers AlreadyExists (measured, #8924)"
+      "evidence": "an identical second create answers AlreadyExists, naming the ResourceArn (measured, #8924)"
     },
     {
       "type": "AWS::Glue::Partition",
@@ -3232,7 +3232,7 @@
     {
       "type": "AWS::GuardDuty::IPSet",
       "verdict": "refuses",
-      "evidence": "the same name answers AlreadyExists; another name is refused at the limit of 1 per detector (measured, #8924)"
+      "evidence": "the same name answers AlreadyExists; another name on the detector is refused at an account limit (measured, #8924)"
     },
     {
       "type": "AWS::GuardDuty::Master",
@@ -3247,7 +3247,7 @@
     {
       "type": "AWS::GuardDuty::PublishingDestination",
       "verdict": "refuses",
-      "evidence": "a second destination of the DestinationType answers AlreadyExists (measured, #8924)"
+      "evidence": "an identical second create answers AlreadyExists, naming the DestinationType (measured, #8924)"
     },
     {
       "type": "AWS::GuardDuty::ThreatEntitySet",

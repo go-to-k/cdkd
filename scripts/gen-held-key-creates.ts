@@ -216,6 +216,9 @@ function writeProblems(
   return out;
 }
 
+const MEASURED_TAG = /\(measured(?:, #\d+)+\)$/;
+const NOT_MEASURABLE_TAG = /\(not measurable: [^\s)][^)]*\)$/;
+
 /**
  * A `refuses` row says no holder check is needed, so a wrong one deletes a live resource, and the
  * service API's documentation does not say what the handler makes of the refusal (#8916).
@@ -228,16 +231,17 @@ function refusalProblems(
   const listed = new Set(baseline);
   const unmeasured = new Set<string>();
   for (const [type, [verdict, evidence]] of tables.flatMap((t) => Object.entries(t))) {
-    if (verdict !== 'refuses' || evidence.includes('(measured')) continue;
+    if (verdict !== 'refuses' || MEASURED_TAG.test(evidence)) continue;
     unmeasured.add(type);
     if (!listed.has(type)) {
-      out.push(`${type}: a refuses row rests on a measurement (the same key created twice through Cloud Control), and names none`);
-    } else if (!evidence.includes('(not measurable: ')) {
-      out.push(`${type}: in ${UNMEASURED_REFUSALS_FILE}, and its evidence does not say why it is "(not measurable: ...)"`);
+      out.push(`${type}: a refuses row rests on a measurement (the same key created twice through Cloud Control), and its evidence does not end in "(measured, #<n>)"`);
+    } else if (!NOT_MEASURABLE_TAG.test(evidence)) {
+      out.push(`${type}: in ${UNMEASURED_REFUSALS_FILE}, and its evidence does not end in "(not measurable: <reason>)"`);
     }
   }
-  for (const type of listed) {
-    if (!unmeasured.has(type)) out.push(`${type}: in ${UNMEASURED_REFUSALS_FILE} but no unmeasured refuses row — delete the line`);
+  for (const type of baseline) {
+    if (!listed.delete(type)) out.push(`${type}: listed twice in ${UNMEASURED_REFUSALS_FILE}`);
+    else if (!unmeasured.has(type)) out.push(`${type}: in ${UNMEASURED_REFUSALS_FILE} but no unmeasured refuses row — delete the line`);
   }
   return out;
 }

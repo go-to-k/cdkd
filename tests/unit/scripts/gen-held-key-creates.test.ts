@@ -352,15 +352,20 @@ describe('the Cloud Control parent-slot population (#8076, #8105)', () => {
     const slots = (evidence: string, baseline = ''): string[] =>
       analyzeFx(slotHost(baseline), ROWS, FOREIGN, widget(evidence)).slots;
     const unmeasured =
-      'AWS::X::Widget: a refuses row rests on a measurement (the same key created twice through Cloud Control), and names none';
+      'AWS::X::Widget: a refuses row rests on a measurement (the same key created twice through Cloud Control), and its evidence does not end in "(measured, #<n>)"';
     const stale = `AWS::X::Widget: in ${UNMEASURED_REFUSALS_FILE} but no unmeasured refuses row — delete the line`;
-    for (const evidence of ['x (documented)', 'x (inferred)', 'x', 'x (not measurable: y)', 'x (not measured)']) {
+    for (const evidence of ['x (documented)', 'x (inferred)', 'x', 'x (not measurable: y)', 'x (not measured)', 'x (measured)', 'x (measured only via SDK) (inferred)', 'x (measured, #1) (inferred)']) {
       expect(slots(evidence), evidence).toEqual([unmeasured]);
     }
     expect(slots('x (measured, #1)')).toEqual([]);
     expect(slots('x (not measurable: y)', '# why\nAWS::X::Widget\n')).toEqual([]);
-    expect(slots('x (documented)', 'AWS::X::Widget')).toEqual([
-      `AWS::X::Widget: in ${UNMEASURED_REFUSALS_FILE}, and its evidence does not say why it is "(not measurable: ...)"`,
+    for (const evidence of ['x (documented)', 'x (not measurable: )', 'x (not measurable)']) {
+      expect(slots(evidence, 'AWS::X::Widget'), evidence).toEqual([
+        `AWS::X::Widget: in ${UNMEASURED_REFUSALS_FILE}, and its evidence does not end in "(not measurable: <reason>)"`,
+      ]);
+    }
+    expect(slots('x (not measurable: y)', 'AWS::X::Widget\nAWS::X::Widget')).toEqual([
+      `AWS::X::Widget: listed twice in ${UNMEASURED_REFUSALS_FILE}`,
     ]);
     expect(slots('x (measured, #1)', 'AWS::X::Widget')).toEqual([stale]);
     // Another verdict takes no baseline line, and a CREATE_WRITE_SLOTS row is held to the same rule.
@@ -371,12 +376,12 @@ describe('the Cloud Control parent-slot population (#8076, #8105)', () => {
   });
 
   it('holds the unmeasured refusals to the reviewed list, which only shrinks (#8924)', () => {
-    const reviewed = [
+    // Exact, so a type once removed cannot return: delete it here too.
+    expect(baselineTypes(disk(UNMEASURED_REFUSALS_FILE))).toEqual([
       'AWS::CodeGuruReviewer::RepositoryAssociation',
       'AWS::ControlTower::EnabledBaseline',
       'AWS::GuardDuty::Master',
-    ];
-    expect(baselineTypes(disk(UNMEASURED_REFUSALS_FILE)).filter((t) => !reviewed.includes(t))).toEqual([]);
+    ]);
   });
 
   it('reads an action as the type own service by a shared prefix or the namespace table', () => {
