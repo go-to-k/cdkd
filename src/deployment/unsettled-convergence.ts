@@ -3,6 +3,8 @@ import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
 import { scalarTypeTreeFor } from '../provisioning/schema-scalar-coerce.js';
 import { getSettledWriteOnlyPropertyPaths } from '../provisioning/write-only-properties.js';
 import { CloudControlProvider } from '../provisioning/cloud-control-provider.js';
+import { dropDeclaredReadOnlyPaths } from '../provisioning/cc-declared-read-only-paths.js';
+import { ignoredReadOnlyPaths } from '../provisioning/cloud-control/declared-read-only.js';
 import {
   unknownListPaths,
   withoutUnreadWriteOnlyLeaves,
@@ -315,12 +317,18 @@ export async function sentValueComparator(
   // dropped here.
   const writeOnlyPaths =
     provider instanceof CloudControlProvider ? getSettledWriteOnlyPropertyPaths(resourceType) : [];
-  const canonical = (bag: Record<string, unknown>): Record<string, unknown> =>
-    withoutUnreadWriteOnlyLeaves(
-      provider.canonicalizeUnsettledProperties?.(resourceType, bag) ?? bag,
+  // An update never sends these, so what AWS holds there says nothing about the update.
+  const neverSent =
+    provider instanceof CloudControlProvider ? await ignoredReadOnlyPaths(resourceType) : [];
+  const canonical = (bag: Record<string, unknown>): Record<string, unknown> => {
+    const sendable = { ...bag };
+    dropDeclaredReadOnlyPaths([sendable], neverSent);
+    return withoutUnreadWriteOnlyLeaves(
+      provider.canonicalizeUnsettledProperties?.(resourceType, sendable) ?? sendable,
       {},
       listPaths
     );
+  };
   const sentScalarTypes = await scalarTypeTreeFor(resourceType);
   return {
     provider,
