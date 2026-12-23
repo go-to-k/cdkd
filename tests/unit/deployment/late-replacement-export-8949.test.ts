@@ -645,6 +645,23 @@ describe.each(DOMAINS)('a possible encryption switch-off of an exported %s (#896
     expect(run.calls).toEqual(['update P', 'update P']);
   });
 
+  // Judged later, the refusal would come after the domain is already deleted.
+  it('refuses at the plan for an exported resource that is named after the domain', async () => {
+    const base = domain(type, 'false');
+    const run = await deploy({
+      ...base,
+      resources: {
+        ...base.resources,
+        Q: { type: QUEUE, old: { QueueName: 'domain-old' }, next: { QueueName: { Ref: 'D' } } },
+      },
+      exportValue: { 'Fn::GetAtt': ['Q', 'Arn'] },
+      published: arnOf('domain-old'),
+      levels: [['P'], ['D'], ['Q']],
+    });
+    refusedNaming(run.thrown);
+    expect(run.calls).toEqual([]);
+  });
+
   it('replaces the domain when the flag settles off and no stack imports the export', async () => {
     const run = await deploy({ ...domain(type, 'false'), imported: false });
     expect(run.thrown).toBeUndefined();
