@@ -61,7 +61,7 @@ assert_clean() { # usage: assert_clean "<phase>" <json file>
     exit 1
   fi
   compared="$(jq '[.[] | .clean[]?] | length' "$2")"
-  if [ "${compared}" -lt 50 ]; then
+  if [ "${compared}" -lt 65 ]; then
     echo "FAIL: $1: only ${compared} resources were compared" >&2
     exit 1
   fi
@@ -203,7 +203,7 @@ assert_clean "Phase 4" "${WORK_DIR}/drift4.json"
 echo "==> Phase 5: an ordinary deploy records snapshots that hold no false drift"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 SNAPSHOTS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq '[.resources[] | select(has("observedProperties"))] | length')"
-if [ "${SNAPSHOTS}" -lt 50 ]; then
+if [ "${SNAPSHOTS}" -lt 65 ]; then
   echo "FAIL: Phase 5 premise: only ${SNAPSHOTS} records hold a snapshot" >&2
   exit 1
 fi

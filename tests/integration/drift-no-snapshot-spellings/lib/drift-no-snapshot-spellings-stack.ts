@@ -246,13 +246,16 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       toPort: 443,
       cidrIp: '192.0.2.0/24',
     });
-    const flowLogs = new s3.CfnBucket(this, 'FlowLogs');
+    // The role may write nothing, so no log stream appears after the group's deletion.
+    const flowRole = new iam.Role(this, 'FlowRole', {
+      assumedBy: new iam.ServicePrincipal('vpc-flow-logs.amazonaws.com'),
+    });
     new ec2.CfnFlowLog(this, 'FlowLog', {
       resourceId: vpc.vpcId,
       resourceType: 'VPC',
       trafficType: 'ALL',
-      logDestinationType: 's3',
-      logDestination: flowLogs.attrArn,
+      logGroupName: new logs.CfnLogGroup(this, 'FlowLogs', { retentionInDays: 1 }).ref,
+      deliverLogsPermissionArn: flowRole.roleArn,
     });
   }
 
