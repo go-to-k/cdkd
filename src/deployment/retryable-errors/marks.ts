@@ -105,6 +105,31 @@ export function isMarkedNonRetryable(error: unknown): boolean {
   return false;
 }
 
+const REFUSED_FOR_GOOD_MARKER = Symbol.for('cdkd.refusedForGood');
+
+/** AWS refuses this request on every re-send, so a rollback names the ways out, not a re-run. */
+export function markRefusedForGood<E extends Error>(error: E): E {
+  if (!Object.isExtensible(error)) return error;
+  Object.defineProperty(error, REFUSED_FOR_GOOD_MARKER, {
+    value: true,
+    enumerable: false,
+    configurable: true,
+    writable: false,
+  });
+  return error;
+}
+
+export function isMarkedRefusedForGood(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < MAX_CAUSE_CHAIN_DEPTH && current != null; depth++) {
+    if (typeof current === 'object' || typeof current === 'function') {
+      if ((current as Record<symbol, unknown>)[REFUSED_FOR_GOOD_MARKER] === true) return true;
+    }
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 export function isThrottlingError(error: unknown): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < MAX_CAUSE_CHAIN_DEPTH && current != null; depth++) {

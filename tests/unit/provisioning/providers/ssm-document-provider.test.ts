@@ -581,16 +581,18 @@ describe('SSMDocumentProvider', () => {
 
       it('completes the rollback of a removal made together with the switch to NewVersion', async () => {
         const before = { ...all, UpdateMethod: 'Replace' };
-        mockSend.mockResolvedValueOnce({ Document: live }).mockResolvedValue({});
-        await provider.update('Doc', 'my-doc', TYPE, before, { ...without('VersionName'), Tags: [] });
-        expect(sentOf(UpdateDocumentCommand)).toHaveLength(0);
+        const rollback = { replayingState: true };
+        mockSend.mockResolvedValueOnce({});
+        refuse();
+        await provider.update('Doc', 'my-doc', TYPE, before, { ...without('VersionName'), Tags: [] }, rollback);
+        expect(sentOf(UpdateDocumentDefaultVersionCommand)).toHaveLength(0);
         expect(sentOf(AddTagsToResourceCommand)).toHaveLength(1);
 
         mockSend.mockReset();
-        mockSend.mockResolvedValueOnce({ Document: { ...live, VersionName: 'other' } });
+        refuse({ ...live, VersionName: 'other' });
         await expect(
-          provider.update('Doc', 'my-doc', TYPE, before, without('VersionName'))
-        ).rejects.toThrow(/a change to VersionName replaces the document/);
+          provider.update('Doc', 'my-doc', TYPE, before, without('VersionName'), rollback)
+        ).rejects.toThrow(/Failed to update SSM document Doc/);
       });
 
       const attachments = [{ Key: 'SourceUrl', Values: ['s3://b/k'] }];

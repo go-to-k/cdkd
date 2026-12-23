@@ -17,6 +17,8 @@ export {
   hasRedactedCause,
   markNonRetryable,
   isMarkedNonRetryable,
+  markRefusedForGood,
+  isMarkedRefusedForGood,
   isThrottlingError,
 } from './retryable-errors/marks.js';
 export {

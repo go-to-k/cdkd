@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
@@ -8,14 +9,16 @@ export class SsmDocumentReplaceStack extends cdk.Stack {
     super(scope, id, props);
     const marker = process.env.CDKD_TEST_UPDATE === 'true' ? 'v2' : 'v1';
     const kept = process.env.CDKD_TEST_VERSION_REMOVAL === 'true';
-    const content = (label: string) => ({
+    const namedVersion = process.env.CDKD_TEST_NAMED_VERSION || marker;
+    const namedContent = process.env.CDKD_TEST_NAMED_CONTENT || namedVersion;
+    const content = (label: string, run = marker) => ({
       schemaVersion: '2.2',
       description: `cdkd integ ${label} document`,
       mainSteps: [
         {
           action: 'aws:runShellScript',
           name: 'run',
-          inputs: { runCommand: [`echo cdkd-${label}-${label === 'requires' ? 'v1' : marker}`] },
+          inputs: { runCommand: [`echo cdkd-${label}-${run}`] },
         },
       ],
     });
@@ -32,15 +35,26 @@ export class SsmDocumentReplaceStack extends cdk.Stack {
       documentType: 'Command',
       name: `${this.stackName}-named`,
       updateMethod: 'NewVersion',
-      content: content('named'),
-      versionName: kept ? undefined : `release-${marker}`,
+      content: content('named', namedContent),
+      versionName: kept ? undefined : `release-${namedVersion}`,
       targetType: kept ? undefined : '/AWS::SSM::ManagedInstance',
       tags,
     });
 
+    if (process.env.CDKD_TEST_NAMED_STRING === 'true') {
+      // Compact text (the L1 takes no string): cdkd indents an object, so the two never hash the same.
+      named.addPropertyOverride('Content', JSON.stringify(content('named', namedContent)));
+    }
+
+    if (process.env.CDKD_TEST_FAIL === 'true') {
+      // AWS refuses the retention period; after the document, so its new version exists by then.
+      const failing = new sqs.CfnQueue(this, 'FailingQueue', { messageRetentionPeriod: 9999999 });
+      failing.node.addDependency(named);
+    }
+
     const requiring = new ssm.CfnDocument(this, 'DocRequires', {
       documentType: 'Command',
-      content: content('requires'),
+      content: content('requires', 'v1'),
       requires: [{ name: named.ref }],
       tags: [...tags, { key: 'cdkd-8052', value: marker }],
     });
