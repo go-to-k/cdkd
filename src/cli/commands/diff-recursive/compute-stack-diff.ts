@@ -323,6 +323,7 @@ export async function computeStackDiff(
   const secretReaders = createSecretReaders(
     new IntrinsicFunctionResolver(region, {
       cfnFallback: false,
+      quiet: true,
       ...(producerLookup && { producerLookup }),
       ...(consumerAccount && { consumerAccount }),
     }),

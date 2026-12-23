@@ -937,6 +937,15 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
         },
         b64(b64(`t1${SECRET}`)),
       ],
+      'double Base64 inside one Fn::Sub': [
+        {
+          'Fn::Sub': [
+            '${AWS::Region}${Id}${Token}',
+            { Id: NEW, Token: { 'Fn::Base64': { 'Fn::Base64': { Ref: 'P' } } } },
+          ],
+        },
+        b64(b64(SECRET)),
+      ],
       'Base64 beside a resource being created': [
         { 'Fn::Base64': { 'Fn::Join': ['', [NEW, 't2', { Ref: 'P' }]] } },
         b64(`t1${SECRET}`),

@@ -4,8 +4,10 @@ import {
   containsMask,
   maskWholeValue,
   noEchoCoordinatesOf,
+  readsNoEchoSource,
   type NoEchoPositionSources,
 } from './noecho-leaves.js';
+import { isMaskLeaf } from './recorded-secrecy.js';
 
 export function noEchoOutputsComparison(
   templateValues: Readonly<Record<string, unknown>>,
@@ -25,6 +27,18 @@ export function noEchoOutputsComparison(
         .map((coordinate) => coordinate[0])
         .filter((key): key is string => typeof key === 'string')
     );
+    // An output derived from a masked attribute persists as the mask whole, as in the deploy's
+    // `maskOutputsByPosition`.
+    const attributesOnly: NoEchoPositionSources = { ...sources, parameters: new Set() };
+    for (const [key, value] of Object.entries(templateValues)) {
+      if (
+        typeof desired[key] === 'string' &&
+        !isMaskLeaf(desired[key]) &&
+        readsNoEchoSource(value, attributesOnly)
+      ) {
+        maskedKeys.add(key);
+      }
+    }
     const maskedValues = new Set([...maskedKeys].map((key) => canonicalJson(desired[key])));
     for (const key of Object.keys(desired)) {
       if (!Object.hasOwn(templateValues, key) && maskedValues.has(canonicalJson(desired[key]))) {

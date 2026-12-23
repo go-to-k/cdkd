@@ -73,13 +73,6 @@ export function createSecretReaders(
   /** Parameters fed by a secret whose value the parent could not resolve. */
   secretParameters: ReadonlySet<string> = new Set()
 ): SecretReaders {
-  const logger = resolver.logger;
-  const quiet = (message: string): void => logger.debug(message);
-  // The recorded value is not the one this diff shows.
-  resolver.logger = Object.create(logger, {
-    info: { value: quiet },
-    warn: { value: quiet },
-  }) as typeof logger;
   const verdicts = new Map<string, Promise<boolean>>();
   const secretNodes = new Set<string>();
   const readsSecret = async (reads: unknown, context: ResolverContext): Promise<boolean> => {
@@ -100,7 +93,7 @@ export function createSecretReaders(
       const taken = takenArms(unresolved);
       const nodes = [...referenceNodes(taken)];
       // The one reference is what failed, so the record has no value for it either.
-      if (!hiddenFromDiff && nodes[0]?.node === soleValue(taken)) return;
+      if (!hiddenFromDiff && nodes.length === 1 && nodes[0]!.reads === soleValue(taken)) return;
       await Promise.all(
         nodes.map(async ({ node, reads }) => {
           if (await readsSecret(reads, context)) secretNodes.add(JSON.stringify(node));
