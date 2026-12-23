@@ -22,7 +22,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { RecordedIdentityMismatchError } from '../../../src/provisioning/recorded-identity.js';
-import { DELETE_IDENTITY_ATTRIBUTES } from '../../../src/deployment/recorded-identity-attributes.js';
+import { DELETE_IDENTITY_ATTRIBUTES, isSameIdentityValue } from '../../../src/deployment/recorded-identity-attributes.js';
 import { isUnexposedRecordedIdentity } from '../../../src/deployment/unexposed-identity-attribute.js';
 import { SDK_PHYSICAL_ID_CLASSES } from '../../../src/deployment/physical-id-classes.js';
 
@@ -45,6 +45,7 @@ const ROWS: Array<[type: string, key: string, id: string, mine: string, other: s
   ['AWS::Lightsail::DiskSnapshot', 'CreatedAt', 'snap', '2026-12-22T20:17:56.487Z', '2026-12-22T20:20:20.785Z'],
   ['AWS::Location::GeofenceCollection', 'CreateTime', 'gc', '2026-12-22T20:17:46.876Z', '2026-12-22T20:19:34.813Z'],
   ['AWS::Location::Tracker', 'CreateTime', 'tr', '2026-12-22T20:19:50.312Z', '2026-12-22T20:22:01.500Z'],
+  ['AWS::MediaPackage::Asset', 'CreatedAt', 'asset', '2026-12-23T05:14:50.496000+00:00', '2026-12-23T05:17:04.308000+00:00'],
   ['AWS::OpenSearchServerless::Index', 'Uuid', 'ix|https://c.us-east-1.aoss.amazonaws.com', '-puaoaibn8tx6kscdgq1', 'zfx8okibn8tx6kscy2q5'],
   ['AWS::RDS::ClusterSnapshot', 'SnapshotCreateTime', arn('rds:us-east-1:ACCT:cluster-snapshot:s'), '2026-12-22T20:42:02.216Z', '2026-12-22T20:49:34.103Z'],
   ['AWS::RDS::DBShardGroup', 'DBShardGroupResourceId', 'sg', 'shardgroup-41276893640b47f6b67f1bef53485db0', 'shardgroup-45b89a923cbb45c3bad4452295f22d8b'],
@@ -52,6 +53,7 @@ const ROWS: Array<[type: string, key: string, id: string, mine: string, other: s
   ['AWS::RUM::AppMonitor', 'Id', 'rum', '64801845-0c7b-44db-893b-de0d08a445af', '484b89e9-7019-46db-af01-19a88608cbdf'],
   ['AWS::Redshift::Snapshot', 'SnapshotCreateTime', arn('redshift:us-east-1:ACCT:snapshot:c/s'), '2026-12-22T20:32:54.191Z', '2026-12-22T20:37:54.636Z'],
   ['AWS::S3Vectors::Index', 'CreationTime', arn('s3vectors:us-east-1:ACCT:bucket/b/index/i'), '2026-12-22T20:31:13Z', '2026-12-22T20:32:44Z'],
+  ['AWS::SCN::Dataset', 'CreatedTime', arn('scn:us-east-1:ACCT:instance/05311b25-3218-410e-9dfc-6fa19824b80a/namespaces/default/datasets/ds'), '2026-12-23T05:19:46.335Z', '2026-12-23T05:22:26.333Z'],
   ['AWS::SageMaker::FeatureGroup', 'CreationTime', 'fg', '2026-12-22T20:17:47.002Z', '2026-12-22T20:37:49.300Z'],
   ['AWS::SageMaker::ModelPackage', 'CreationTime', arn('sagemaker:us-east-1:ACCT:model-package/g/1'), '2026-12-22T20:32:38.620Z', '2026-12-22T20:35:20.010Z'],
   ['AWS::SageMaker::ModelPackageGroup', 'CreationTime', arn('sagemaker:us-east-1:ACCT:model-package-group/g'), '2026-12-22T20:31:06.789Z', '2026-12-22T20:35:01.020Z'],
@@ -135,13 +137,26 @@ describe.each(ROWS)('%s compares %s', (type, key, id, mine, other) => {
   });
 });
 
+describe('a time with six fraction digits and an offset', () => {
+  it.each([
+    ['2026-12-23T05:14:50.496000+00:00', true],
+    ['2026-12-23T05:14:50.496Z', true],
+    ['2026-12-23T05:14:50Z', true],
+    ['2026-12-23T05:14:50.498000+00:00', false],
+    ['2026-12-23T05:17:04.308000+00:00', false],
+    ['2026-12-23T05:14:50.496000+01:00', false],
+  ])('%s is the recorded instant: %s', (live, same) => {
+    expect(isSameIdentityValue('2026-12-23T05:14:50.496000+00:00', live)).toBe(same);
+  });
+});
+
 /** Data types without a row, with why. */
 const NO_ROW: Record<string, string> = Object.fromEntries(
   (
     [
       ['its ARN holds an id AWS assigned, so the delete is exact', ['AWS::CloudTrail::EventDataStore', 'AWS::Connect::DataTable', 'AWS::DocDBElastic::ClusterSnapshot', 'AWS::Kinesis::Channel', 'AWS::Kinesis::Queue', 'AWS::NeptuneGraph::GraphSnapshot', 'AWS::Omics::RunCache', 'AWS::SageMaker::MlflowApp']],
       ['its documented ARN holds an id AWS assigned (not measured)', ['AWS::CleanRoomsML::TrainingDataset', 'AWS::ElasticLoadBalancingV2::TrustStore', 'AWS::Rekognition::Dataset', 'AWS::ResourceExplorer2::Index', 'AWS::WorkSpacesWeb::TrustStore']],
-      ['not measured: needs a parent resource that is costly or slow to make', ['AWS::MediaPackage::Asset', 'AWS::SCN::Dataset', 'AWS::StorageGateway::Tape']],
+      ['not measured: needs a parent resource that is costly or slow to make', ['AWS::StorageGateway::Tape']],
       ['not measured: AWS takes no new customers for it', ['AWS::IoTAnalytics::Channel', 'AWS::IoTAnalytics::Dataset', 'AWS::IoTAnalytics::Datastore', 'AWS::Omics::AnnotationStore', 'AWS::Omics::VariantStore']],
       ['not measured: needs a paid subscription', ['AWS::QuickSight::DataSet', 'AWS::QuickSight::KnowledgeBase', 'AWS::QuickSight::Space']],
       ['its Id is the account and the domain name, and the model has no creation time', ['AWS::OpenSearchService::Domain']],
