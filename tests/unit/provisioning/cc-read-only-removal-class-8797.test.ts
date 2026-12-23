@@ -62,6 +62,7 @@ const DELIVERED_OTHERWISE: Readonly<
   // Omitted while CustomSecretConfig is undeclared; beside it, only the writable KmsKeyArn is
   // removed. datasync-secret-move-8907.test.ts sends both patches.
   'AWS::DataSync::LocationAzureBlob.CmkSecretConfig': { verdict: 'kept-cfn-parity', why: '#8907' },
+  'AWS::DataSync::LocationFSxWindows.CmkSecretConfig': { verdict: 'kept-cfn-parity', why: '#8907' },
   'AWS::DataSync::LocationObjectStorage.CmkSecretConfig': { verdict: 'kept-cfn-parity', why: '#8907' },
   // A certain replacement in the measured ARGOCD shape (#8040 batch 11c):
   // cdkd refuses it at plan time as a stateful replacement, so no Cloud

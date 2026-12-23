@@ -73,6 +73,16 @@ const LOCATIONS = [
     { AzureBlobSasToken: SECRET },
     { AzureBlobAuthenticationType: 'SAS', AzureBlobContainerUrl: 'https://e.example.com/c' },
   ],
+  [
+    'AWS::DataSync::LocationFSxWindows',
+    'Password',
+    SECRET,
+    {
+      FsxFilesystemArn: 'arn:aws:fsx:us-east-1:123456789012:file-system/fs-0123456789abcdef0',
+      SecurityGroupArns: ['arn:aws:ec2:us-east-1:123456789012:security-group/sg-0123456789abcdef0'],
+      User: 'Admin',
+    },
+  ],
 ] as const;
 
 type Bag = Record<string, unknown>;
@@ -667,7 +677,6 @@ it('never reads an object as a managed-password flag', () => {
 describe('the locations whose move is not measured', () => {
   it('stay refused, with a message that says the change is unmeasured', () => {
     const secrets = [
-      ['AWS::DataSync::LocationFSxWindows', 'Password'],
       ['AWS::DataSync::LocationHDFS', 'KerberosKeytab'],
       ['AWS::DataSync::LocationSMB', 'Password'],
       ['AWS::DataSync::LocationSMB', 'KerberosKeytab'],
@@ -686,7 +695,6 @@ describe('the locations whose move is not measured', () => {
       /^AWS::DataSync::Location(AzureBlob|FSxWindows|HDFS|ObjectStorage|SMB)$/.test(type)
     );
     expect(both.filter((type) => !CC_WRITE_ONLY_REMOVALS.has(type)).sort()).toEqual([
-      'AWS::DataSync::LocationFSxWindows',
       'AWS::DataSync::LocationHDFS',
       'AWS::DataSync::LocationSMB',
     ]);
