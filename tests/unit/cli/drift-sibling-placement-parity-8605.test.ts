@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vite-plus/test';
-import { createCrossStackWriterLoader } from '../../../src/cli/commands/drift/cross-stack-writers.js';
+import { createCrossStackWriterLoader } from '../../../src/deployment/cross-stack-writers.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import {
   SIBLING_WRITE_PAIRS,

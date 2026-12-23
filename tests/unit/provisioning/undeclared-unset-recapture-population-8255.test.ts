@@ -318,7 +318,7 @@ describe('every full-read writer decides whether it applies the rule (#8255)', (
     }
     // The deploy hands the drain the LOADED records, not the ones it built.
     expect(code('src/deployment/deploy-engine/deploy-flow.ts')).toMatch(
-      /drainObservedCaptures\(\s*newState\.resources,\s*currentState\.resources\s*\)/
+      /drainObservedCaptures\(\s*newState\.resources,\s*currentState\.resources\s*[,)]/
     );
     // Only the helper writes the list.
     const writers = files.filter((f) => /\bundeclaredWrittenKeys\s*=(?!=)|[{,(\s]undeclaredWrittenKeys:\s*[^\s?_]/.test(code(f)));

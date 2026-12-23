@@ -31,7 +31,7 @@ import {
   scalingOwnedPaths,
   withLiveScalingOwnedValues,
 } from './sibling-owned-members/scaling-owned.js';
-
+import { withoutUnrecordedMembers } from './sibling-owned-members/unrecorded-members.js';
 export { redactedSiblingLimits } from './sibling-owned-members/redacted-siblings.js';
 export { SIBLING_OWNED_ROWS } from './sibling-owned-members/rows.js';
 export { SIBLING_WRITE_PAIRS, type SiblingWritePair } from './sibling-owned-members/pairs.js';
@@ -262,10 +262,10 @@ export function stripSiblingOwnedParentMembers(
     properties,
     context
   );
-  out = { baseline: compared.baseline, aws: compared.aws };
+  const known = withoutUnrecordedMembers(resourceType, compared.baseline, compared.aws, properties);
   const scaled = scalingOwnedPaths(resourceType, physicalId, properties, context);
-  if (scaled.length === 0) return out;
-  return { baseline: withLiveScalingOwnedValues(out.baseline, out.aws, scaled), aws: out.aws };
+  if (scaled.length === 0) return { baseline: compared.baseline, aws: known };
+  return { baseline: withLiveScalingOwnedValues(compared.baseline, known, scaled), aws: known };
 }
 
 export function siblingRecordedMembers(

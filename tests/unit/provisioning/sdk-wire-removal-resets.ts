@@ -762,8 +762,10 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   // go-to-k/cdkd#8040 batch 1 (lane H), a NewVersion Command document: a
   // removed Tags entry is untagged under CloudFormation too; removing
-  // DocumentFormat, TargetType or VersionName alone fails under CloudFormation
-  // as under cdkd (DuplicateDocumentContent), both sending the version without it.
+  // DocumentFormat, TargetType or VersionName alone makes no version (AWS answers
+  // DuplicateDocumentContent) and completes, under both; beside a Content change
+  // the new version is sent without it. Removing DocumentFormat YAML from an
+  // object Content changes the text, so a version is made (go-to-k/cdkd#8952).
   'AWS::SSM::Document': {
     DocumentFormat: '#8040',
     Tags: '#8040',

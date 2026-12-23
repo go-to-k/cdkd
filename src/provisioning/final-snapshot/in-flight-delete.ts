@@ -1,5 +1,9 @@
 import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { deadlineRetrySleep } from '../../deployment/resource-deadline.js';
+import { isThrottlingError } from '../../deployment/retryable-errors.js';
+import { isAccessDeniedError } from '../name-lookup.js';
+import { isTransientReadFailure } from '../status-read-again.js';
 import {
   PRE_DELETE_SNAPSHOT_POLL_INTERVAL_MS,
   PRE_DELETE_SNAPSHOT_TIMEOUT_MS,
@@ -98,14 +102,18 @@ export function isAwsFault(error: unknown, faults: readonly string[]): boolean {
   return faults.some((fault) => seen.includes(strip(fault)));
 }
 
-export interface InFlightDeleteSite {
-  readonly sourceId: string;
-  readonly resourceType: string;
+export interface InFlightStatusSite {
   readonly faults: readonly string[] | 'any';
+  /** Resolves `undefined` only for a resource the service itself says is gone. */
   readonly readStatus: () => Promise<string | undefined>;
   readonly deletingStatuses: readonly string[];
   readonly laggingStatuses?: readonly string[];
   readonly sleep?: (ms: number) => Promise<void>;
+}
+
+export interface InFlightDeleteSite extends InFlightStatusSite {
+  readonly sourceId: string;
+  readonly resourceType: string;
   readonly listSnapshots: (marker: string | undefined) => Promise<SnapshotPage>;
   /**
    * A template-named snapshot may be from an earlier generation, so only a `creating` one is
@@ -207,22 +215,94 @@ export async function joinsInFlightDelete(
       })) !== undefined
     );
   }
+  return statusShowsDelete(site);
+}
+
+async function statusShowsDelete(site: InFlightStatusSite): Promise<boolean> {
   const deleting = site.deletingStatuses.map((s) => s.toLowerCase());
   const lagging = (site.laggingStatuses ?? []).map((s) => s.toLowerCase());
   for (let read = 0; ; read++) {
-    let status: string | undefined;
+    let readAgain: boolean;
     try {
-      status = await site.readStatus();
-    } catch {
-      return false;
+      const status = await site.readStatus();
+      if (status === undefined) return true;
+      const now = status.toLowerCase();
+      if (deleting.includes(now)) return true;
+      readAgain = lagging.includes(now);
+    } catch (error) {
+      readAgain = isTransientReadFailure(error);
     }
-    if (status === undefined) return true;
-    const now = status.toLowerCase();
-    if (deleting.includes(now)) return true;
-    if (!lagging.includes(now) || site.sleep === undefined || read >= DELETE_STATUS_LAG_REREADS) {
+    if (!readAgain || site.sleep === undefined || read >= DELETE_STATUS_LAG_REREADS) {
       return false;
     }
     await site.sleep(DELETE_STATUS_LAG_INTERVAL_MS);
+  }
+}
+
+/** The status can still read `available` for 10-20 s after AWS takes the delete. */
+export function rdsFamilyInstanceStatusSite(
+  describe: () => Promise<{ DBInstanceStatus?: string | undefined } | undefined>
+): Omit<InFlightStatusSite, 'sleep'> {
+  return {
+    faults: ['InvalidDBInstanceStateFault'],
+    deletingStatuses: ['deleting'],
+    laggingStatuses: ['available', 'backing-up'],
+    readStatus: async () => (await describe())?.DBInstanceStatus ?? 'unknown',
+  };
+}
+
+/** By class only: a "not found" in another error's text says nothing about the instance. */
+export function isDbInstanceGone(error: unknown): boolean {
+  return isAwsFault(error, ['DBInstanceNotFoundFault']);
+}
+
+export function isDbClusterGone(error: unknown): boolean {
+  return isAwsFault(error, ['DBClusterNotFoundFault']);
+}
+
+export function isCacheClusterGone(error: unknown): boolean {
+  return isAwsFault(error, ['CacheClusterNotFoundFault']);
+}
+
+/**
+ * Sends the delete of a type that takes no final snapshot. A refusal joins the delete already
+ * under way only when the resource's own status reads it; the caller's gone-wait follows either.
+ */
+export async function sendDeleteOrJoin(
+  send: () => Promise<unknown>,
+  site: InFlightStatusSite & {
+    readonly isNotFound: (error: unknown) => boolean;
+    readonly assertRegion: () => Promise<void>;
+    readonly logger: { debug(message: string): void };
+    readonly what: string;
+  }
+): Promise<'sent' | 'joined'> {
+  try {
+    await send();
+    return 'sent';
+  } catch (error) {
+    if (site.isNotFound(error)) throw error;
+    const mayMeanDeleting =
+      site.faults === 'any'
+        ? !isAccessDeniedError(error) && !isThrottlingError(error)
+        : isAwsFault(error, site.faults);
+    if (!mayMeanDeleting) throw error;
+    const readStatus = async (): Promise<string | undefined> => {
+      try {
+        return await site.readStatus();
+      } catch (readError) {
+        if (site.isNotFound(readError)) return undefined;
+        throw readError;
+      }
+    };
+    const { sleep } = site;
+    const backOff = sleep && ((ms: number) => deadlineRetrySleep(ms, error, sleep));
+    if (!(await statusShowsDelete({ ...site, readStatus, ...(backOff && { sleep: backOff }) }))) {
+      throw error;
+    }
+    await site.assertRegion();
+    site.logger.debug(safeMsg`${site.what} is already deleting; waiting for it`);
+    return 'joined';
   }
 }
 

@@ -83,7 +83,7 @@ export async function describeForPoll(
     if (isTransientFsxError(error) && transientState.count < maxConsecutiveTransient) {
       transientState.count += 1;
       this.logger.debug(
-        `Transient DescribeFileSystems error while polling ${fileSystemId} (${transientState.count}/${maxConsecutiveTransient}): ${msg} — retrying`
+        `Transient DescribeFileSystems error while polling ${fileSystemId} (${transientState.count} in a row): ${msg} — retrying`
       );
       return undefined;
     }
@@ -214,7 +214,7 @@ export async function waitForFileSystemDeleted(
     let fs: FileSystem | undefined;
     let sawResponse = true;
     try {
-      fs = await this.describeForPoll(fileSystemId, transientState);
+      fs = await this.describeForPoll(fileSystemId, transientState, Number.POSITIVE_INFINITY);
       if (fs === undefined && transientState.count > 0) {
         sawResponse = false;
       }

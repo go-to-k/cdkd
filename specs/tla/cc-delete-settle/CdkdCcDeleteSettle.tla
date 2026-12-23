@@ -15,10 +15,18 @@
    still on the host (us-east-1, 2026-12-20).  Before the fix cdkd dropped the
    record and the host stayed allocated.
 
+   And a handler that answers NotFound for a resource the service owns and
+   never deletes on its own (go-to-k/cdkd#8953): Customer Profiles refuses the
+   delete of the object type `_order` as not found while every read returns it,
+   and only its domain's delete removes it (us-east-1, 2026-12-22, 16 names).
+   CloudFormation takes the NotFound as deleted.  Before the fix every
+   `cdkd destroy` of the stack failed.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/cloud-control/delete.ts
      src/provisioning/cloud-control/handler-settle.ts
      src/provisioning/cloud-control/delete-false-not-found.ts
+     src/provisioning/cloud-control/customer-profiles-built-in-object-type.ts
 
    Code map:
      Send     delete.ts#deleteThroughCloudControl the DeleteResource of each attempt
@@ -33,6 +41,10 @@
               resource; one still read is re-sent while
               nfResends < NfBudget (FALSE_NOT_FOUND_RESENDS), else refused.
               Before #8713 the NotFound was taken as gone.
+     AcceptBuiltIn (main)  delete-false-not-found.ts#confirmDeleteNotFound takes
+              the NotFound as final for a type and name
+              customer-profiles-built-in-object-type.ts#refusedBuiltInObjectType
+              recognizes.  Before #8953 it was re-sent, then refused.
      Gone     a SUCCESS, or a re-send answered NotFound (the gone arm)
      Budget is per RESOURCE (handler-settle.ts#takeUnsettledDeleteResend):
      every caller that retries delete() shares it, so one run is this model.
@@ -48,6 +60,8 @@
               instance on a Dedicated Host) keeps the resource (0..HoldBound);
               while it does, the handler refuses the delete and answers
               NotFound
+     builtIn  the service owns the resource: every delete is refused with
+              NotFound and it stays
      The handler may give up at any tick while the delete runs.
 
    ASSUMPTION (unmeasured beyond the samples above): the service finishes
@@ -58,52 +72,54 @@
    refused (result "failed"), never dropped. *)
 EXTENDS Naturals
 
-CONSTANTS Bound, Budget, HoldBound, NfBudget, ConfirmNotFound
+CONSTANTS Bound, Budget, HoldBound, NfBudget, ConfirmNotFound, AcceptBuiltIn
 
-VARIABLES aws, pd, phase, resends, result, held, nfResends
+VARIABLES aws, pd, phase, resends, result, held, nfResends, builtIn
 
-vars == <<aws, pd, phase, resends, result, held, nfResends>>
+vars == <<aws, pd, phase, resends, result, held, nfResends, builtIn>>
 
 Init ==
   /\ aws = "live" /\ pd \in 0..Bound
   /\ phase = "send" /\ resends = 0 /\ result = "none"
-  /\ held \in 0..HoldBound /\ nfResends = 0
+  /\ held \in 0..HoldBound /\ nfResends = 0 /\ builtIn \in BOOLEAN
 
 Tick ==
   /\ aws = "deleting" /\ pd > 0
   /\ pd' = pd - 1
   /\ aws' = IF pd = 1 THEN "gone" ELSE aws
-  /\ UNCHANGED <<phase, resends, result, held, nfResends>>
+  /\ UNCHANGED <<phase, resends, result, held, nfResends, builtIn>>
 
 \* The delete is accepted (a re-send joins the running delete), unless a
-\* holder keeps the resource: then the handler refuses it (FalseNotFound).
+\* holder keeps the resource or the service owns it: then the handler refuses
+\* it (FalseNotFound).
 Send ==
   /\ phase = "send"
-  /\ aws' = IF aws = "live" /\ held = 0 THEN (IF pd = 0 THEN "gone" ELSE "deleting") ELSE aws
+  /\ aws' = IF aws = "live" /\ held = 0 /\ ~builtIn THEN (IF pd = 0 THEN "gone" ELSE "deleting") ELSE aws
   /\ phase' = "wait"
-  /\ UNCHANGED <<pd, resends, result, held, nfResends>>
+  /\ UNCHANGED <<pd, resends, result, held, nfResends, builtIn>>
 
 Success ==
   /\ phase = "wait" /\ aws = "gone"
   /\ phase' = "done" /\ result' = "ok"
-  /\ UNCHANGED <<aws, pd, resends, held, nfResends>>
+  /\ UNCHANGED <<aws, pd, resends, held, nfResends, builtIn>>
 
 GiveUp ==
   /\ phase = "wait" /\ aws = "deleting"
   /\ IF resends < Budget
        THEN phase' = "delay" /\ resends' = resends + 1 /\ UNCHANGED result
        ELSE phase' = "done" /\ result' = "failed" /\ UNCHANGED resends
-  /\ UNCHANGED <<aws, pd, held, nfResends>>
+  /\ UNCHANGED <<aws, pd, held, nfResends, builtIn>>
 
-\* The handler's NotFound for a resource a holder keeps (#8713).
+\* The handler's NotFound for a resource a holder keeps (#8713) or the
+\* service owns (#8953).
 FalseNotFound ==
-  /\ phase = "wait" /\ aws = "live" /\ held > 0
-  /\ IF ~ConfirmNotFound
+  /\ phase = "wait" /\ aws = "live" /\ (held > 0 \/ builtIn)
+  /\ IF ~ConfirmNotFound \/ (builtIn /\ AcceptBuiltIn)
        THEN phase' = "done" /\ result' = "ok" /\ UNCHANGED nfResends
        ELSE IF nfResends < NfBudget
        THEN phase' = "delay" /\ nfResends' = nfResends + 1 /\ UNCHANGED result
        ELSE phase' = "done" /\ result' = "failed" /\ UNCHANGED nfResends
-  /\ UNCHANGED <<aws, pd, resends, held>>
+  /\ UNCHANGED <<aws, pd, resends, held, builtIn>>
 
 \* The wait before the re-send: at least one tick of the delete passes, and
 \* of the holder's release.
@@ -113,7 +129,7 @@ Delay ==
   /\ aws' = IF aws = "deleting" /\ pd <= 1 THEN "gone" ELSE aws
   /\ held' = IF held > 0 THEN held - 1 ELSE 0
   /\ phase' = "send"
-  /\ UNCHANGED <<resends, result, nfResends>>
+  /\ UNCHANGED <<resends, result, nfResends, builtIn>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
@@ -126,10 +142,13 @@ TypeOK ==
   /\ phase \in {"send", "wait", "delay", "done"}
   /\ resends \in 0..Budget /\ result \in {"none", "ok", "failed"}
   /\ held \in 0..HoldBound /\ nfResends \in 0..NfBudget
+  /\ builtIn \in BOOLEAN
 
-\* An accepted delete the service completes is never reported failed.
+\* An accepted delete the service completes, or the refusal of one it never
+\* makes (#8953), is never reported failed.
 NoFailedAcceptedDelete == result # "failed"
 \* A success means the resource is gone: never a record dropped over a
-\* resource still there (#8713).
-OkMeansGone == result = "ok" => aws = "gone"
+\* resource still there (#8713), unless the service owns it and only its
+\* parent's delete removes it.
+OkMeansGone == result = "ok" => aws = "gone" \/ builtIn
 =============================================================================

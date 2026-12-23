@@ -19,7 +19,7 @@ const refusal = () =>
 describe('already-deleted verdict after the deadline (#8836)', () => {
   it('the same message reads as gone outside any deadline (control)', () => {
     const e = refusal();
-    expect(isAlreadyDeletedFailure(e, e.message)).toBe(true);
+    expect(isAlreadyDeletedFailure(e, e.message, [])).toBe(true);
   });
 
   it('a failure surfacing inside an expired enclosing deadline is not read as gone', async () => {
@@ -29,7 +29,7 @@ describe('already-deleted verdict after the deadline (#8836)', () => {
         async () => {
           await delay(60);
           const e = refusal();
-          verdict = isAlreadyDeletedFailure(e, e.message);
+          verdict = isAlreadyDeletedFailure(e, e.message, []);
         },
         { warnAfterMs: 10, timeoutMs: 30, onTimeout: () => new Error('deadline fired') }
       )
@@ -47,6 +47,6 @@ describe('already-deleted verdict after the deadline (#8836)', () => {
       'DELETE',
       60_000
     );
-    expect(isAlreadyDeletedFailure(e, e.message)).toBe(false);
+    expect(isAlreadyDeletedFailure(e, e.message, [])).toBe(false);
   });
 });

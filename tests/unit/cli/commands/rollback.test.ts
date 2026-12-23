@@ -149,6 +149,7 @@ interface FakeBackend {
   readOwnStateWrite: ReturnType<typeof vi.fn>;
   stackRef: ReturnType<typeof vi.fn>;
   listTopLevelPrefixes?: ReturnType<typeof vi.fn>;
+  listNestedStackNames?: ReturnType<typeof vi.fn>;
   getRegistryMarker?: ReturnType<typeof vi.fn>;
   claimRegistryMarker?: ReturnType<typeof vi.fn>;
   setCustomResourceResponseBucket?: ReturnType<typeof vi.fn>;
@@ -899,6 +900,35 @@ describe('rollbackCommand', () => {
     await expect(rollbackCommand('S', { ...baseOpts })).resolves.toBeUndefined();
     expect(backend.popRollbackJournalSegment).toHaveBeenCalled();
     expect(backend.deleteState).toHaveBeenCalledWith('S', 'us-east-1');
+  });
+
+  it('keeps the record that names an import while a nested stack holds something (go-to-k/cdkd#8951)', async () => {
+    const base = { resources: {}, outputs: {}, region: 'us-east-1', version: 8, lastModified: 1 };
+    const imports = [{ exportName: 'E', sourceStack: 'P', sourceRegion: 'us-east-1' }];
+    const orphans = [
+      { logicalId: 'Q', orphanedAt: 1, state: { physicalId: 'q', resourceType: 'AWS::SQS::Queue', properties: {} } },
+    ];
+    const backend = installSetup({
+      listStacks: vi.fn().mockResolvedValue([{ stackName: 'S', region: 'us-east-1' }]),
+      listNestedStackNames: vi.fn().mockResolvedValue(['S~Child']),
+      getState: vi.fn(async (name: string) => ({
+        state: name === 'S' ? { ...base, stackName: 'S', imports } : { ...base, stackName: name, orphans },
+        etag: 'e',
+      })),
+      loadRollbackJournal: vi.fn(async (name: string) =>
+        name === 'S'
+          ? {
+              journalVersion: 1,
+              stackName: 'S',
+              region: 'us-east-1',
+              segments: [{ timestamp: 1, reason: 'auto-rollback-clean', initialDeploy: true, operations: [] }],
+            }
+          : null
+      ),
+    });
+    await expect(rollbackCommand('S', { ...baseOpts })).resolves.toBeUndefined();
+    expect(backend.popRollbackJournalSegment).toHaveBeenCalled();
+    expect(backend.deleteState).not.toHaveBeenCalled();
   });
 });
 

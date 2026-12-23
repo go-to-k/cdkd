@@ -69,6 +69,7 @@ import { assertRecordedIdentityBeforeCcDelete } from './delete-identity.js';
 import { CC_ROUTED_SDK_SNAPSHOT_TYPES, ccSdkHandOffAccepts } from '../final-snapshot.js';
 import { ipamPoolCidrReleaseBudgetMs, MAX_IPAM_RECHECKS } from '../ipam-pool-cidr-release.js';
 import { awaitIpamPoolCidrRelease, isCidrHasAllocationsRefusal } from './delete-ipam-release.js';
+import { refusedBuiltInObjectType } from './customer-profiles-built-in-object-type.js';
 import { confirmDeleteNotFound } from './delete-false-not-found.js';
 import {
   isResourceDeadlineStop,
@@ -628,7 +629,8 @@ export async function deleteThroughCloudControl(
           resourceType,
           logicalId,
           physicalId,
-          falseNotFoundResends
+          falseNotFoundResends,
+          refusedBuiltInObjectType(resourceType, physicalId, error)
         );
         if (notFound === 'resend') {
           falseNotFoundResends++;

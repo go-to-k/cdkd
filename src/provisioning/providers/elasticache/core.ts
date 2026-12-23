@@ -1,5 +1,5 @@
 import type { ElastiCacheProvider } from '../elasticache-provider.js';
-import { markNotGone } from '../../not-gone.js';
+import { markIfMisreadAsGone } from '../../already-deleted-message.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
   markRedactedCause,
@@ -36,18 +36,14 @@ export function wrapCaughtError(
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
 }
 
-/**
- * Delete classifiers read `NotFound` in a message as "already deleted", so another object's
- * not-found class is marked `markNotGone`.
- */
+/** Callers handle the resource being gone first, so no "not found" left in the text is proof of it. */
 export function wrapDeleteError(
   this: ElastiCacheProvider,
   mask: ((text: string) => string) | undefined,
   error: unknown,
   build: (text: string) => ProvisioningError
 ): ProvisioningError {
-  const thrown = this.wrapCaughtError(mask, error, build);
-  return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
+  return markIfMisreadAsGone(this.wrapCaughtError(mask, error, build), error);
 }
 
 export function refuseCreate(

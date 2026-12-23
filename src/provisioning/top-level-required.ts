@@ -21,6 +21,7 @@ export const EXECUTION_ENFORCED_TOP_LEVEL_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::SecurityGroupIngress',
   'AWS::EMR::Cluster',
   'AWS::EMR::InstanceGroupConfig',
+  'AWS::GameLift::GameServerGroup',
   'AWS::IAM::AccessKey',
   'AWS::IAM::UserToGroupAddition',
   'AWS::KMS::Alias',

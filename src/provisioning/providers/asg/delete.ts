@@ -38,6 +38,7 @@ import {
   EC2_INSTANCE_TYPE,
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import { readsStatusAgain } from '../../status-read-again.js';
 
 export async function deleteImpl(
   this: ASGProvider,
@@ -401,7 +402,7 @@ export async function waitForGroupDeleted(
       if (!group) return;
     } catch (error) {
       if (this.isNotFoundError(error)) return;
-      throw error;
+      if (!readsStatusAgain(error, this.logger, `AutoScalingGroup ${groupName}`)) throw error;
     }
 
     await this.sleep(delay);

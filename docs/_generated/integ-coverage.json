@@ -13549,6 +13549,7 @@
         "import-migrate-removed-resource",
         "import-pending-change",
         "import-retain-destroy",
+        "import-value-strong-ref",
         "inline-parent-move",
         "intrinsics-torture",
         "iot-topic-rule-role",
@@ -13898,6 +13899,9 @@
           "literal"
         ],
         "import-retain-destroy": [
+          "l1"
+        ],
+        "import-value-strong-ref": [
           "l1"
         ],
         "inline-parent-move": [
@@ -14681,6 +14685,7 @@
           "literal"
         ],
         "import-value-strong-ref": [
+          "l1",
           "l2"
         ],
         "importvalue-chain": [
@@ -15550,6 +15555,7 @@
     "AWS::CredentialBroker::CredentialProvider",
     "AWS::CredentialBroker::CredentialProviderPool",
     "AWS::CustomerProfiles::Domain",
+    "AWS::CustomerProfiles::ObjectType",
     "AWS::CustomerProfiles::SegmentDefinition",
     "AWS::DAX::ParameterGroup",
     "AWS::DAX::SubnetGroup",
@@ -15714,6 +15720,7 @@
     "AWS::SSM::MaintenanceWindow",
     "AWS::SSM::MaintenanceWindowTarget",
     "AWS::SSM::MaintenanceWindowTask",
+    "AWS::SSM::ManagedInstance",
     "AWS::SSM::ParameterStrategy",
     "AWS::SSM::PatchBaseline",
     "AWS::SageMaker::Domain",

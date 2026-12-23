@@ -74,6 +74,8 @@ interface Case {
   levels: string[][];
   options?: Record<string, unknown>;
   imported?: boolean;
+  /** What the importing consumer's rollback left beside its empty record. */
+  rolledBackConsumer?: { segment: Record<string, unknown> };
   conditions?: Record<string, unknown>;
   update?: (
     id: string,
@@ -150,6 +152,7 @@ async function deploy(c: Case) {
       c.imported === false
         ? []
         : [{ sourceStack: 'Producer', sourceRegion: 'us-east-1', exportName: EXPORT }],
+    ...(c.rolledBackConsumer && { resources: {}, outputs: {} }),
   };
   const saved: StackState[] = [];
   const template = {
@@ -178,7 +181,15 @@ async function deploy(c: Case) {
         return 'etag';
       }),
       getStateIfExists: vi.fn(async () => ({ state: producer, etag: 'e0' })),
-      loadRollbackJournal: vi.fn().mockResolvedValue(null),
+      loadRollbackJournal: vi.fn(async (name: string) =>
+        name === 'Consumer' && c.rolledBackConsumer
+          ? { segments: [c.rolledBackConsumer.segment] }
+          : null
+      ),
+      loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
+      listNestedStackNames: vi.fn().mockResolvedValue([]),
+      lockUnderPrefix: vi.fn().mockResolvedValue(false),
+      prefix: 'cdkd',
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
       rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
       warmConnections: vi.fn().mockResolvedValue(undefined),
@@ -295,6 +306,16 @@ describe('a replacement found during the deploy, of a resource an imported expor
     const run = await deploy({ ...named('q2'), imported: false });
     expect(run.thrown).toBeUndefined();
     expect(run.calls).toEqual(['update P', 'create Q', 'delete Q']);
+  });
+
+  it('replaces the queue when the only importer is a consumer whose first deploy rolled back', async () => {
+    const segment = { reason: 'auto-rollback-clean', initialDeploy: true, operations: [] };
+    const run = await deploy({ ...named('q2'), rolledBackConsumer: { segment } });
+    expect(run.thrown).toBeUndefined();
+    expect(run.calls).toEqual(['update P', 'create Q', 'delete Q']);
+
+    const kept = { ...segment, reason: 'no-rollback-failure' };
+    refusedNaming((await deploy({ ...named('q2'), rolledBackConsumer: { segment: kept } })).thrown);
   });
 
   it('replaces the queue when the consumer deploys in the same run', async () => {

@@ -517,15 +517,13 @@ describe('a delete re-entered after the batched drop (#8541)', () => {
   it.each([
     ['DeleteTable throttled after the drop', 'DeleteTableCommand', strong3],
     ['DeleteTable throttled after the drop, beside a witness', 'DeleteTableCommand', witnessed],
-    ['the wait for a dropped replica throttled', 'DescribeTableCommand', strong3],
   ] as const)(
     '%s: the second attempt sends no empty drop and leaves no table or scaling target',
     async (_label, command, pick) => {
       const shape = pick();
       seed({ shape, autoScaling: true, protectedReplicas: false, removeProtection: false });
       h.world.throttleAfterDrop.add(command);
-      // AWS removes a dropped copy asynchronously: the second attempt finds
-      // it still listed DELETING and must wait for it, not drop it again.
+      // AWS removes a dropped copy asynchronously: the first attempt waits for it.
       h.world.replicaLinger = 2;
       h.world.witnessLinger = 2;
       h.ccRegion = shape.home;
@@ -548,6 +546,25 @@ describe('a delete re-entered after the batched drop (#8541)', () => {
       expect(replicaDropCalls()).toHaveLength(1);
     }
   );
+
+  it('a throttled read in the wait for a dropped replica needs no second attempt', async () => {
+    const shape = strong3();
+    seed({ shape, autoScaling: true, protectedReplicas: false, removeProtection: false });
+    h.world.throttleAfterDrop.add('DescribeTableCommand');
+    h.world.replicaLinger = 2;
+    h.ccRegion = shape.home;
+    h.ambientRegion = shape.home;
+    const record = {
+      MultiRegionConsistency: 'STRONG',
+      Replicas: shape.replicas.map((Region) => ({ Region })),
+    };
+    await new CloudControlProvider().delete('Table', TABLE, TYPE, record, {
+      expectedRegion: shape.home,
+    });
+    expect(h.world.throttleAfterDrop.size).toBe(0);
+    expectEverythingGone();
+    expect(replicaDropCalls()).toHaveLength(1);
+  });
 });
 
 describe('a fresh process re-running a destroy the batched drop interrupted (#8541)', () => {

@@ -1,3 +1,4 @@
+import { getAttRefsForPromotion } from '../../../analyzer/diff-calculator/in-place-promotion.js';
 import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
 import { dropSupersededProviderReplacements } from '../../../analyzer/diff-calculator/provider-replacement.js';
 import { TemplateParser } from '../../../analyzer/template-parser.js';
@@ -109,7 +110,7 @@ async function promoteReadersOf(
       for (const referencedId of parser.extractReferences(propValue)) {
         addEdge(referencedId, logicalId);
       }
-      const refs = DiffCalculator.extractGetAttRefs(propValue);
+      const refs = getAttRefsForPromotion(propValue);
       if (refs.size > 0) perProp.set(propKey, refs);
       for (const referencedId of refs.keys()) addEdge(referencedId, logicalId);
     }

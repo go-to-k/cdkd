@@ -83,7 +83,7 @@ one feature each:
 | --- | --- | --- |
 | `state.json` | The stack's resources and outputs | The stack is destroyed or orphaned; its [earlier versions](state-management-backup-and-security.md#what-cdkd-purges) go too only with `cdkd state destroy` |
 | `lock.json` | Who is working on the stack | The command releases the [lock](state-management-locking.md) |
-| `rollback-journal.json` | What a failed deploy completed | The next successful deploy, a clean rollback, or a destroy |
+| `rollback-journal.json` | What a failed deploy completed | The next successful deploy, a clean rollback (which keeps a short one for the first deploy of a stack that reads another stack or has nested stacks), or a destroy |
 | `create-tokens.json` | Tokens for retrying an interrupted create | Deleted with `state.json` |
 | `stack-instance.json` | A first deploy's [stack instance id](state-management-schema-versions.md#stackinstanceid-the-lifetime-of-a-stack), written before its first create | Deleted once `state.json` holds the id, or with `state.json` |
 | `deployments/` | [Deployment events](deployment-events.md) | Kept after a destroy unless you pass `--purge-events` |

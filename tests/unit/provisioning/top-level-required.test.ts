@@ -148,6 +148,21 @@ describe('findTopLevelRequiredViolation against the shipped table', () => {
     expect(missing('AWS::IAM::UserToGroupAddition', { Users: ['u'] })).toEqual(['GroupName']);
   });
 
+  it.each(['GameServerGroupName', 'InstanceDefinitions', 'RoleArn'])(
+    'refuses a GameLift GameServerGroup without %s (#8954: cdkd recorded the removal, CloudFormation fails it)',
+    (name) => {
+      const declared: Record<string, unknown> = {
+        GameServerGroupName: 'g',
+        InstanceDefinitions: [{ InstanceType: 'c5.large' }],
+        RoleArn: 'arn:aws:iam::123456789012:role/r',
+      };
+      const type = 'AWS::GameLift::GameServerGroup';
+      expect(findTopLevelRequiredViolation(type, declared, undefined)).toBeUndefined();
+      delete declared[name];
+      expect(findTopLevelRequiredViolation(type, declared, undefined)?.missing).toEqual([name]);
+    }
+  );
+
   it('refuses an EMR InstanceGroupConfig without InstanceCount (#7538: cdkd scaled the group to 0)', () => {
     expect(
       missing('AWS::EMR::InstanceGroupConfig', {

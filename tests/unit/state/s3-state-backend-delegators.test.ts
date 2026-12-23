@@ -89,6 +89,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, number]> = [
   ['otherRegionHistoryState', 'state-record', 3],
   ['deleteLegacyState', 'state-record', 1],
   ['listStacks', 'listing', 1],
+  ['listNestedStackNames', 'listing', 2],
   ['listTopLevelPrefixes', 'listing', 0],
   ['putRawObject', 'listing', 3],
   ['rewriteRawObjectIfUnchanged', 'listing', 2],

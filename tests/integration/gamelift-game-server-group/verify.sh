@@ -172,6 +172,19 @@ TAG="$(aws gamelift list-tags-for-resource --resource-arn "${GSG_ARN}" --region 
 [ "${TAG}" = "None" ] || { echo "FAIL: tag cdkd-integ is still '${TAG}' after its removal" >&2; exit 1; }
 echo "    enums kept their live values, the removed tag is gone"
 
+echo "==> Phase 2c: remove the required RoleArn (go-to-k/cdkd#8954): refused before any change"
+REFUSAL_LOG="$(mktemp)"
+RC=0
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_NO_ROLE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${REFUSAL_LOG}" 2>&1 || RC=$?
+REFUSAL="$(cat "${REFUSAL_LOG}")"
+rm -f "${REFUSAL_LOG}"
+[ "${RC}" != "0" ] || { echo "FAIL: a deploy without RoleArn succeeded; CloudFormation refuses it" >&2; exit 1; }
+grep -qF "${GSG_LOGICAL} (AWS::GameLift::GameServerGroup): missing required property RoleArn" <<<"${REFUSAL}" ||
+  { printf '%s\n' "${REFUSAL}" | tail -30 >&2; echo "FAIL: the refusal does not name RoleArn" >&2; exit 1; }
+[ "$(describe Status)" = "ACTIVE" ] || { echo "FAIL: the refused deploy left the group $(describe Status)" >&2; exit 1; }
+echo "    refused at plan time, the group is unchanged"
+
 echo "==> Phase 3: destroy"
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

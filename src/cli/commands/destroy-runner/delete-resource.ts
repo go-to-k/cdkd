@@ -573,7 +573,7 @@ export async function deleteStackResource(
     const msg = describeAwsFailure(error).detail;
     // Typed checks precede the NotFound message match: messages embed user-chosen names that can
     // contain any needle.
-    if (isAlreadyDeletedFailure(error, msg)) {
+    if (isAlreadyDeletedFailure(error, msg, [logicalId, resource.physicalId])) {
       logger.debug(`  ${displaySafe(logicalId)} already deleted, removing from state`);
       result.deletedCount++;
       recordDestroyEvent(ctx.eventRecorder, {

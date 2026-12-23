@@ -30,6 +30,7 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 BASE="/${STACK}/base"
 DERIVED="/${STACK}/derived"
+BYNAME="/${STACK}/derived-by-name"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -45,6 +46,7 @@ cleanup() {
   fi
   aws ssm delete-parameter --name "${BASE}" --region "${REGION}" >/dev/null 2>&1
   aws ssm delete-parameter --name "${DERIVED}" --region "${REGION}" >/dev/null 2>&1
+  aws ssm delete-parameter --name "${BYNAME}" --region "${REGION}" >/dev/null 2>&1
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -78,6 +80,10 @@ if [ "${D1}" != "hello-world" ]; then
   echo "FAIL: expected Derived=hello-world after Phase 1, got '${D1}'" >&2; exit 1
 fi
 echo "    Derived = ${D1}"
+N1="$(param "${BYNAME}")"
+if [ "${N1}" != "world" ]; then
+  echo "FAIL: expected DerivedByName=world after Phase 1, got '${N1}'" >&2; exit 1
+fi
 
 echo "==> Phase 2: re-deploy Base=world2 (Derived must propagate to hello-world2)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -92,14 +98,20 @@ if [ "${D2}" != "hello-world2" ]; then
   echo "FAIL: expected Derived=hello-world2 after Phase 2, got '${D2}' (in-place upstream change not propagated)" >&2
   exit 1
 fi
-echo "    Base = ${B2}, Derived = ${D2} (propagation confirmed)"
+N2="$(param "${BYNAME}")"
+if [ "${N2}" != "world2" ]; then
+  echo "FAIL: expected DerivedByName=world2 after Phase 2, got '${N2}' (go-to-k/cdkd#8950)" >&2
+  exit 1
+fi
+echo "    Base = ${B2}, Derived = ${D2}, DerivedByName = ${N2} (propagation confirmed)"
 
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "${BASE} still exists after destroy" aws ssm get-parameter --name "${BASE}" --region "${REGION}"
+assert_gone "${BYNAME} still exists after destroy" aws ssm get-parameter --name "${BYNAME}" --region "${REGION}"
 assert_gone "${DERIVED} still exists after destroy" aws ssm get-parameter --name "${DERIVED}" --region "${REGION}"
-echo "    both parameters deleted"
+echo "    all parameters deleted"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"

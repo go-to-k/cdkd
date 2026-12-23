@@ -256,6 +256,35 @@ echo "    ${REQUIRES_LOGICAL} flipped to the SDK route as ${REQUIRES_CC} and car
 CDKD_TEST_UPDATE=true assert_clean_diff "after the update"
 echo "    diff under the update mode reports no changes"
 
+echo "==> Phase 4b: remove VersionName and TargetType alone (go-to-k/cdkd#8952)"
+named_live() {
+  aws ssm describe-document --name "${NAMED_DOC}" --region "${REGION}" \
+    --query 'join(`|`, [Document.LatestVersion, Document.DefaultVersion, Document.VersionName, Document.TargetType])' --output text
+}
+WANT_NAMED="${NAMED_LATEST_V2}|${NAMED_LATEST_V2}|release-v2|/AWS::SSM::ManagedInstance"
+[ "$(named_live)" = "${WANT_NAMED}" ] ||
+  { echo "FAIL: ${NAMED_DOC} reads '$(named_live)' before the removal, expected '${WANT_NAMED}'" >&2; exit 1; }
+CDKD_TEST_UPDATE=true CDKD_TEST_VERSION_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DIFF_LOG}" 2>&1 ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: the removal failed; CloudFormation completes it" >&2; exit 1; }
+grep -qE "the removal of .*VersionName.* changed nothing" "${DIFF_LOG}" ||
+  { tail -40 "${DIFF_LOG}" >&2; echo "FAIL: the removal was not reported as kept" >&2; exit 1; }
+[ "$(named_live)" = "${WANT_NAMED}" ] ||
+  { echo "FAIL: ${NAMED_DOC} reads '$(named_live)' after the removal, expected '${WANT_NAMED}'" >&2; exit 1; }
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+  jq -e --arg id "${NAMED_LOGICAL}" '.resources[$id].properties | (has("VersionName") or has("TargetType")) | not' >/dev/null ||
+  { echo "FAIL: the record of ${NAMED_LOGICAL} still names a removed property" >&2; exit 1; }
+echo "    the removal completed, no version was made, the live document keeps both values"
+
+echo "==> Phase 4c: declare both again (what a rollback of 4b sends)"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+[ "$(named_live)" = "${WANT_NAMED}" ] ||
+  { echo "FAIL: ${NAMED_DOC} reads '$(named_live)' after declaring both again, expected '${WANT_NAMED}'" >&2; exit 1; }
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+  jq -e --arg id "${NAMED_LOGICAL}" '.resources[$id].properties | has("VersionName") and has("TargetType")' >/dev/null ||
+  { echo "FAIL: the record of ${NAMED_LOGICAL} does not name both properties again" >&2; exit 1; }
+echo "    nothing to change: the live document already holds both"
+
 echo "==> Phase 5: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -272,4 +301,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — a default-method SSM document was replaced on a Content change, a NewVersion one gained a version in place, a Cloud Control document declaring Requires flipped to the SDK route and took a tag update, destroy left nothing"
+echo "[verify] PASS — a default-method SSM document was replaced on a Content change, a NewVersion one gained a version in place, a Cloud Control document declaring Requires flipped to the SDK route and took a tag update, a removal of VersionName and TargetType alone kept both, destroy left nothing"

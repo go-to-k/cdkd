@@ -42,6 +42,7 @@ import { otherPhysicalIds } from './baseline-keys.js';
 import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
 import { settleUnsettled } from './report-json.js';
+import { withheldAcceptRefusal } from './withheld-members.js';
 import { stampAcceptedLateReadPaths } from '../../../provisioning/late-read-paths.js';
 import { displayDriftPath } from './report.js';
 
@@ -250,6 +251,14 @@ export async function runAccept(
             : (JSON.parse(JSON.stringify(existing.observedProperties)) as Record<string, unknown>);
         const accepted: PropertyDrift[] = [];
         for (const change of outcome.changes) {
+          const withheld = withheldAcceptRefusal(change, outcome.withheld);
+          if (withheld !== undefined) {
+            logger.warn(
+              safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
+                safeMsg`not accepting '${displayDriftPath(outcome, change.path)}' — ${withheld}.`
+            );
+            continue;
+          }
           const refusal = acceptRefusalReason(change, outcome.maskedPaths);
           if (refusal !== undefined) {
             const revert = revertCommandLine(report.stackName, report.region);
@@ -272,6 +281,10 @@ export async function runAccept(
             raw === undefined ? change.awsValue : raw.value
           );
           accepted.push(change);
+        }
+        if (outcome.withheld?.startsBaseline) {
+          onlySiblingMembers = true;
+          continue;
         }
         // Redacts the whole bag, scrubbing plaintext already in the old baseline; the
         // physical-name copies apply to this write only.

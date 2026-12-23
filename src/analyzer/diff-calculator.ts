@@ -99,7 +99,8 @@ export class DiffCalculator {
     forcedNestedChildRuns?: ReadonlySet<string>,
     updatePolicy?: boolean,
     prefixRenames?: ReadonlyMap<string, PrefixRenameDirection>,
-    scalarConversion?: DiffScalarConversion
+    scalarConversion?: DiffScalarConversion,
+    withheldNames?: ReadonlySet<string>
   ): Promise<Map<string, ResourceChange>> {
     return calculateDiff.call(
       this,
@@ -118,7 +119,8 @@ export class DiffCalculator {
       forcedNestedChildRuns,
       updatePolicy,
       prefixRenames,
-      scalarConversion
+      scalarConversion,
+      withheldNames
     );
   }
 

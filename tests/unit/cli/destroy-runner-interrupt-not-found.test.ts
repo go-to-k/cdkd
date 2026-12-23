@@ -223,7 +223,7 @@ describe('an interrupted delete is never read as "already deleted"', () => {
   describe('a TRANSIENT failure carrying the needle (go-to-k/cdkd#5228)', () => {
     const throttle = (): Error =>
       new ProvisioningError(
-        `Failed to delete ECS cluster ${NEEDLE_LOGICAL_ID}: Rate exceeded`,
+        `Failed to delete ECS cluster ${NEEDLE_LOGICAL_ID}: key not found; Rate exceeded`,
         'AWS::ECS::Cluster',
         NEEDLE_LOGICAL_ID,
         `phys-${NEEDLE_LOGICAL_ID}`
@@ -279,11 +279,11 @@ describe('an interrupted delete is never read as "already deleted"', () => {
 
   it('keeps the parent row for a nested child failure whose child id spells the needle (go-to-k/cdkd#1889)', async () => {
     const message = nestedStackChildFailureMessage(
-      `TestStack~${NEEDLE_LOGICAL_ID}`,
+      'TestStack~OrderNotFoundExceptionChild',
       1,
       0,
       false,
-      `cdkd state show 'TestStack~${NEEDLE_LOGICAL_ID}'`
+      "cdkd state show 'TestStack~OrderNotFoundExceptionChild'"
     );
     expect(message).toContain('NotFoundException');
 
@@ -300,6 +300,25 @@ describe('an interrupted delete is never read as "already deleted"', () => {
     expect(kept.deletedCount).toBe(0);
     expect(kept.errorCount).toBe(1);
     expect(marked.deleteState).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['logical', NEEDLE_LOGICAL_ID, 'phys-id'],
+    ['physical', 'Table', 'orders-NotFoundException'],
+  ])('keeps the state row when only the %s id spells the needle (#8947)', async (_w, id, phys) => {
+    const failure = new Error(`Failed to delete ${id} (${phys}): AccessDeniedException`);
+    const state = (): StackState => {
+      const made = makeState(id);
+      made.resources[id]!.physicalId = phys;
+      return made;
+    };
+    const { ctx, deleteState } = makeCtx(vi.fn().mockRejectedValue(failure), state());
+
+    const result = await runDestroyForStack('TestStack', state(), ctx);
+
+    expect(result.deletedCount).toBe(0);
+    expect(result.errorCount).toBe(1);
+    expect(deleteState).not.toHaveBeenCalled();
   });
 
   it('INVERTED CONTROL — a needle-named resource with a REAL not-found still passes', async () => {
