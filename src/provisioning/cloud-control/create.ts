@@ -28,6 +28,7 @@ import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { captureRemnantCompanions, sweepRemnantCompanions } from './remnant-companions.js';
 import { unmeasuredProtectionPath } from '../unmeasured-protection.js';
+import { markUnnamedReplayCollides } from '../../deployment/retryable-errors/fresh-principal-provenance.js';
 import { markNonRetryable } from '../../deployment/retryable-errors/marks.js';
 import {
   isSettlingDeleteRefusal,
@@ -37,7 +38,11 @@ import {
 } from './handler-settle.js';
 import { confirmManagedStackAfterCreate } from './managed-stack-settle.js';
 import { recoverFailedCreateIdentifier } from './failed-create-recovery.js';
-import { declaredCreateKey, refuseHeldCreateKey } from './create-held-key.js';
+import {
+  declaredCreateKey,
+  refuseHeldCreateKey,
+  unnamedReplayCollides,
+} from './create-held-key.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
@@ -303,7 +308,12 @@ export async function cleanupFailedCreateRemnant(
     this.logger.warn(detail);
     return stopRetry(detail);
   }
-  if (!error.physicalId) return;
+  if (!error.physicalId) {
+    if (properties && unnamedReplayCollides(resourceType, properties)) {
+      markUnnamedReplayCollides(error);
+    }
+    return;
+  }
   const unconfirmed =
     'cdkd could not confirm removal of the failed CREATE remnant. ' +
     'Verify ownership and reconcile it in AWS before retrying.';

@@ -33,6 +33,8 @@ import {
   FRESH_PRINCIPAL_OPAQUE_WINDOW_MS,
   isOpaqueHandlerFailure,
   isFreshPrincipalRefusal,
+  mayHaveMadeUnnamed,
+  speaksOfPermission,
 } from './retryable-errors/fresh-principal-provenance.js';
 import { isNeverClearingRoleRefusal } from './retryable-errors/fresh-role-patterns.js';
 import { isNameCollisionError } from './retryable-errors/name-collision.js';
@@ -92,9 +94,18 @@ export interface WithRetryOptions {
    * twice.
    */
   replayAmbiguousSocketError?: boolean;
-  freshPrincipalWrittenAtMs?: number;
-  freshPrincipalCreatedAtMs?: number;
+  /** Read at each failure, never up front: a policy can be written while the create is in flight. */
+  freshPrincipal?: () => FreshPrincipalTimes;
   now?: () => number;
+}
+
+export interface FreshPrincipalTimes {
+  /** Newest write of a principal the resource references, directly or through other resources. */
+  readonly writtenAtMs?: number | undefined;
+  /** Newest creation of one it references directly. */
+  readonly createdAtMs?: number | undefined;
+  /** Newest creation of one it references directly or through other resources. */
+  readonly indirectCreatedAtMs?: number | undefined;
 }
 
 const defaultSleep = (ms: number): Promise<void> =>
@@ -191,10 +202,13 @@ export async function withRetry<T>(
           ? opts.isRetryable(classifyText, error)
           : isRetryableTransientError(error, classifyText)) ||
         (opts.replayAmbiguousSocketError === true && isAmbiguousSocketError(error));
+      const fresh = wordingRetryable ? undefined : opts.freshPrincipal?.();
+      const isFresh = (atMs: number | undefined): boolean =>
+        atMs !== undefined && now() - atMs < FRESH_PRINCIPAL_OPAQUE_WINDOW_MS;
       const freshPrincipalRefused =
         !wordingRetryable &&
-        opts.freshPrincipalCreatedAtMs !== undefined &&
-        now() - opts.freshPrincipalCreatedAtMs < FRESH_PRINCIPAL_OPAQUE_WINDOW_MS &&
+        (isFresh(fresh?.createdAtMs) ||
+          (isFresh(fresh?.indirectCreatedAtMs) && speaksOfPermission(classifyText))) &&
         !isNeverClearingRoleRefusal(classifyText) &&
         !isNameCollisionError(classifyText) &&
         !hasCreatedBeforeFailure(error) &&
@@ -215,10 +229,10 @@ export async function withRetry<T>(
       const nameCooldown = defaultSchedule && !propagation && isNameCooldownError(classifyText);
       const freshPrincipalOpaque =
         !wordingRetryable &&
-        opts.freshPrincipalWrittenAtMs !== undefined &&
         freshPrincipalRetries < FRESH_PRINCIPAL_OPAQUE_MAX_RETRIES &&
-        now() - opts.freshPrincipalWrittenAtMs < FRESH_PRINCIPAL_OPAQUE_WINDOW_MS &&
+        isFresh(fresh?.writtenAtMs) &&
         isOpaqueHandlerFailure(error);
+      if (freshPrincipalOpaque && mayHaveMadeUnnamed(error)) replayMayCollide = true;
       const attemptLimit = sawPropagation ? IAM_PROPAGATION_MAX_RETRIES : maxRetries;
       if ((!retryable && !freshPrincipalOpaque) || attempt >= attemptLimit) {
         if (

@@ -3,9 +3,9 @@
  * when the failing create / update references an IAM principal THIS deploy
  * wrote within the window. The text alone never decides (it is shared by every
  * failure of the handler). Here provenance alone never decides either: this
- * file passes `freshPrincipalWrittenAtMs` only. go-to-k/cdkd#8803 retries an
+ * file passes `writtenAtMs` only. go-to-k/cdkd#8803 retries an
  * informative refusal too when the principal was CREATED in this deploy
- * (`freshPrincipalCreatedAtMs`), tested in
+ * (`createdAtMs`), tested in
  * `fresh-principal-refusal-class-8803.test.ts`.
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -300,7 +300,7 @@ describe('withRetry: the provenance-gated opaque retry (#8106)', () => {
       return 'done';
     });
     return withRetry(op, 'G', {
-      ...(writtenAtMs !== undefined && { freshPrincipalWrittenAtMs: writtenAtMs }),
+      freshPrincipal: () => ({ writtenAtMs }),
       now: () => clock + slept,
       sleep: async (ms) => {
         slept += ms;
@@ -374,9 +374,9 @@ describe('#8106 provenance reaches withRetry from the deploy engine alone', () =
       return statSync(path).isDirectory() ? files(path) : path.endsWith('.ts') ? [path] : [];
     });
 
-  it('names freshPrincipalWrittenAtMs / writtenAtReferencedBy only in retry.ts, the engine and the module', () => {
+  it('names freshPrincipal / writtenAtReferencedBy only in retry.ts, the engine and the module', () => {
     const users = files(join(repo, 'src'))
-      .filter((path) => /freshPrincipalWrittenAtMs|writtenAtReferencedBy/.test(readFileSync(path, 'utf8')))
+      .filter((path) => /\bfreshPrincipal\b|writtenAtReferencedBy/.test(readFileSync(path, 'utf8')))
       .map((path) => relative(repo, path))
       .sort();
     expect(users).toEqual([
