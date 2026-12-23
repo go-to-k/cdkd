@@ -527,7 +527,7 @@ pipes-input-template-removal	2026-12-19T16:02:23Z	PASS	235	verify.sh	rc ok, orph
 profile-region-default	2026-11-29T11:45:02Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 propagation-races-2	2026-11-29T12:44:26Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 raw-cfn-conditions-params	2026-12-13T17:47:08Z	PASS	84	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
-rds-aurora	2026-12-22T21:15:41Z	FAIL	2385	verify.sh	#8939 at 01bb122f5; phase 2: stale premise, dropped AvailabilityZones replaces since #8723; orph clean; own bucket
+rds-aurora	2026-12-23T00:59:30Z	PASS	4861	verify.sh	sha 5ca93b26d; zones kept in phase 2 (#8723), UpgradeCluster 16.13->17.12 (17.9 pg_upgrade rolled back by RDS, CFn too); rc ok, orph clean
 rds-cluster-az-removal	2026-12-20T07:44:12Z	PASS	260	verify.sh	us-east-1, new fixture, rc ok, orph clean (#8709)
 rds-cluster-endpoint-member-removal	2026-12-22T09:50:36Z	PASS	1762	verify.sh	rc ok, orph clean; member swap in place (#8875)
 rds-dbcluster-pitr-restore	2026-11-29T10:32:03Z	PASS	716	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -676,7 +676,7 @@ sns-inline-subscription	2026-12-22T20:42:38Z	PASS	63	verify.sh	PR #8929 (#8920) 
 sns-pending-subscription	2026-12-05T02:07:13Z	PASS	75	verify.sh	rc ok, orph clean; Phase 1b pending subscription attributes updated in place (#7715); pre-fix probe RED at Phase 1b
 sns-sqs-event	2026-12-19T08:17:26Z	PASS	411	verify.sh	rc ok, orph clean; #8625 TopicPolicy Ref
 sns-sqs-policy-rename	2026-11-30T15:36:39Z	PASS	145	verify.sh	us-east-1; #7394 PR #7417
-sns-subscription-filter	2026-12-22T09:46:48Z	FAIL	155	verify.sh	us-east-1, PR #8839 f194a14bb; Phase 1d(a) exit 0 not 2 (queue policy put back since #7383, fixture stale); orph clean
+sns-subscription-filter	2026-12-22T21:30:34Z	PASS	331	verify.sh	us-east-1, own bucket; 1d(a)/(b) premises updated for #7383; orph clean
 sns-subscription-replay-policy	2026-12-22T20:41:35Z	PASS	77	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 sns-subscription-update	2026-12-22T20:40:18Z	PASS	233	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 sns-topic-attr-removal	2026-12-22T20:52:14Z	PASS	128	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
