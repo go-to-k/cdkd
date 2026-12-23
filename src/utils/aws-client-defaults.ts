@@ -11,6 +11,7 @@ import { rootCertificates } from 'node:tls';
 // Keep `.ts` import spellings: everything reachable from aws-clients.ts must resolve under node's
 // literal type stripping.
 import { ProxyRoutingAgent } from './proxy-routing-agent.ts';
+import { SharedConnectionAgent } from './shared-connection-agent.ts';
 import { currentStackAwsScope } from './stack-aws-scope.ts';
 import { sdkCallLogConfig } from './sdk-call-log.ts';
 
@@ -88,11 +89,15 @@ export const SDK_CONNECTION_TIMEOUT_MS = 10_000;
  * would time out.
  */
 function plainRequestHandler(): NodeHttpHandler {
-  return new NodeHttpHandler({
+  const handler = new NodeHttpHandler({
     connectionTimeout: SDK_CONNECTION_TIMEOUT_MS,
     httpAgent: { maxSockets: Infinity },
-    httpsAgent: { maxSockets: Infinity },
+    httpsAgent: new SharedConnectionAgent(),
   });
+  // An agent instance makes smithy send an `Expect: 100-continue` body without waiting for S3's
+  // answer; keep the wait.
+  (handler as unknown as { externalAgent: boolean }).externalAgent = false;
+  return handler;
 }
 
 let proxyConfigured: boolean | undefined;

@@ -34,6 +34,13 @@ export async function verifyAssetStorageExists(
     ...awsClientDefaults({ profile: opts.profile }),
     ...clientOpts,
   });
+  // Beside the bucket check, not after it; the bucket's refusal still wins.
+  const abort = new AbortController();
+  const repository = ecrClient.send(
+    new DescribeRepositoriesCommand({ repositoryNames: [marker.containerRepo] }),
+    { abortSignal: abort.signal }
+  );
+  repository.catch(() => undefined);
   try {
     try {
       await s3Client.send(
@@ -70,9 +77,7 @@ export async function verifyAssetStorageExists(
     }
 
     try {
-      await ecrClient.send(
-        new DescribeRepositoriesCommand({ repositoryNames: [marker.containerRepo] })
-      );
+      await repository;
     } catch (error) {
       const err = error as { name?: string };
       if (err.name === 'RepositoryNotFoundException') {
@@ -85,6 +90,8 @@ export async function verifyAssetStorageExists(
       throw error;
     }
   } finally {
+    // A destroyed client reconnects and retries; only the signal ends an unanswered request.
+    abort.abort();
     s3Client.destroy();
     ecrClient.destroy();
   }

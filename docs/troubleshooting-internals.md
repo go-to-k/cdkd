@@ -88,8 +88,9 @@ middleware does not handle that response, and the protocol parser produces a
 synthetic `Unknown` exception with the literal message `UnknownError`.
 
 cdkd avoids the condition by looking up the bucket region with
-`GetBucketLocation` (a GET, which does not hit the same path) and rebuilding
-its S3 clients for that region. Three components do this before any
+`GetBucketLocation` (a GET, which does not hit the same path), unless a
+successful existence check already named the region, and rebuilding its S3
+clients for that region. Three components do this before any
 operation: the state backend, the lock manager, and the custom-resource
 response path that reads the pre-signed `ResponseURL`.
 
