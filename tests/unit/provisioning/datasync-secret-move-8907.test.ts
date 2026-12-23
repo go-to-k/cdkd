@@ -194,6 +194,37 @@ describe.each(LOCATIONS)('%s', (type, secretKey, secret, base) => {
     ]);
   });
 
+  // `--no-capture-observed-state`: only the move itself saw the key.
+  it('a revert with no observed values puts back the KMS key the move took off', async () => {
+    const at2 = `${ID}-unobserved`;
+    const provider = new CloudControlProvider();
+    wire({ ...base, CmkSecretConfig: LIVE_CMK });
+    await provider.update('R', at2, type, custom, managed);
+    // A retry of the move finds the key already gone.
+    wire({ ...base });
+    await provider.update('R', at2, type, custom, managed);
+    send.mockClear();
+    wire({ ...base, CustomSecretConfig: CUSTOM });
+    await provider.update('R', at2, type, managed, custom, { replayingState: true });
+    expect(at(patchSent(), 'CmkSecretConfig')).toEqual([
+      { op: 'add', path: '/CmkSecretConfig', value: KEY },
+    ]);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('no record of a KMS key');
+  });
+
+  it.each([
+    ['nothing saw the location before', 'unseen', undefined, true],
+    ['the record holds observed values without a key', 'keyless', { ...managed }, false],
+  ])('a revert warns about a lost KMS key only when %s', async (_when, id, observed, warned) => {
+    wire({ ...base, CustomSecretConfig: CUSTOM });
+    await new CloudControlProvider().update('R', `${ID}-${id}`, type, managed, custom, {
+      replayingState: true,
+      ...(observed && { restoredObservedProperties: observed }),
+    });
+    expect(at(patchSent(), 'CmkSecretConfig')).toEqual([]);
+    expect(JSON.stringify(logged.mock.calls).includes('no record of a KMS key')).toBe(warned);
+  });
+
   it('a revert that leaves no customer-managed secret adds no KMS key', async () => {
     wire({ ...base, CmkSecretConfig: LIVE_CMK });
     const observed = { ...managed, CmkSecretConfig: LIVE_CMK };
@@ -489,6 +520,38 @@ describe('the name of the secret DataSync just deleted', () => {
     });
     expect(isInterruptedWaitError(error)).toBe(true);
     expect(patches).toHaveLength(5);
+  });
+
+  it.each([
+    ['the last send with a declared KMS key', { ...managed, CmkSecretConfig: KEY }, 5, undefined],
+    [
+      'the send without the KMS key',
+      managed,
+      6,
+      { replayingState: true, restoredObservedProperties: { ...managed, CmkSecretConfig: LIVE_CMK } },
+    ],
+  ])('lets no fallback re-send after Ctrl-C during %s', async (_what, desired, pressAt, context) => {
+    beginCommandInterruptScope();
+    const command = (): void => undefined;
+    process.on('SIGINT', command);
+    onTestFinished(() => {
+      process.off('SIGINT', command);
+      endCommandInterruptScope();
+      resetInterruptWatchLatch();
+    });
+    // ServerPort is undeclared, so a fallback would send again without it.
+    wireRefusals(Array<string>(40).fill(HELD), { ...custom, ServerPort: 443 });
+    const answer = send.getMockImplementation()!;
+    let polls = 0;
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'GetResourceRequestStatusCommand' && ++polls === pressAt) {
+        process.emit('SIGINT');
+      }
+      return answer(cmd);
+    });
+    const { error, patches } = await run(desired, custom, undefined, context);
+    expect(isInterruptedWaitError(error)).toBe(true);
+    expect(patches).toHaveLength(pressAt);
   });
 
   it('sends nothing more after Ctrl-C', async () => {

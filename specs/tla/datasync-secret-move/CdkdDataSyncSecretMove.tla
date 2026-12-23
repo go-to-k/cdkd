@@ -10,7 +10,7 @@
    without the key.
 
    The template may have dropped CmkSecretConfig earlier, while AWS kept the
-   key on the secret; the revert is then the only place that knows the key.
+   key on the secret; the move reads that key before it takes it off.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/cloud-control/datasync-secret-move.ts
@@ -18,14 +18,16 @@
    Code map:
      Init     the revert's patch.  Readd (main):
               datasync-secret-move.ts#withDataSyncSecretMove adds the key the
-              restored record observed when the template does not declare it
+              move took off, or in a later process the one the restored
+              record observed, when the template does not declare it
      Send     datasync-secret-move.ts#resendWhileSecretNameHeld, one attempt;
               re-sent while resends < Budget (SECRET_RESEND_DELAYS_MS)
      DropKey  the last send without a key that the template does not declare,
               with a warning (DropDeadKey, main)
      Not modelled, pinned by unit tests (datasync-secret-move-8907.test.ts):
-     the resource deadline (one too short for the next wait also ends the
-     revert before DropKey), Ctrl-C, the budget shared by the callers that
+     a later process whose record observed nothing (warned, no key), the
+     resource deadline (one too short for the next wait also ends the revert
+     before DropKey), Ctrl-C, the budget shared by the callers that
      re-send around this one.
 
    AWS traits (per run):

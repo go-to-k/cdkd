@@ -551,6 +551,7 @@ export async function applyUpdateInIdLogScope(
       patch,
       cleanProperties,
       (purpose) => live.readRequired(purpose),
+      site,
       context
     );
     if (writesTopLevelObject(patch)) {

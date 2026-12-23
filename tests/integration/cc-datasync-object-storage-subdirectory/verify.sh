@@ -46,10 +46,18 @@ assert_empty() {
   assert_gone "rollback journal still present" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}rollback-journal.json"
 }
 
+WORK=""
+KEEP_WORK=""
+# The state copies and logs can hold the secret when a check fails on it.
+remove_work() {
+  if [ -n "${WORK}" ] && [ -z "${KEEP_WORK}" ]; then rm -rf "${WORK}"; fi
+}
+
 # Never tear down another run or purge the evidence from a failed recovery.
 cleanup() {
   local destroy_rc=0
   trap - EXIT INT TERM
+  remove_work
   if [ "${STACK_PHASE}" = before ]; then
     assert_empty
     return
@@ -95,8 +103,8 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}"
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
-STACK_PHASE=active
 WORK="$(mktemp -d)"
+STACK_PHASE=active
 
 echo "==> Phase 1: deploy the location with Subdirectory"
 deploy
@@ -213,18 +221,22 @@ fail_move_to() { # usage: fail_move_to <kind> <kind it goes back to> <phase> [re
     exit 1
   fi
   assert_no_secret "$3"
+  assert_restored "${log}" "$2" "$3" "${4-$2}"
+}
+assert_restored() { # usage: assert_restored <log> <kind> <phase> <recorded kind>
+  local log="$1"
   if ! sed 's/\x1b\[[0-9;]*m//g' "${log}" | grep -F 'Rollback: Loc restored successfully' >/dev/null; then
     grep -F 'Rollback' "${log}" >&2 || true
     echo "FAIL: $3: the rollback did not report Loc restored" >&2
     exit 1
   fi
-  assert_kind "$2" "$3" "${4-$2}"
+  assert_kind "$2" "$3" "$4"
 }
 
 echo "==> Phase 3: DataSync manages the secret under a KMS key"
 # The value is not known yet, so nothing can scan this log: a failure names it without printing it.
 CDKD_TEST_SECRET=cmk CDKD_TEST_REMOVAL=true deploy >"${WORK}/cmk.log" 2>&1 ||
-  { echo "FAIL: phase 3: the deploy failed; its unscanned log is ${WORK}/cmk.log" >&2; exit 1; }
+  { KEEP_WORK=1; echo "FAIL: phase 3: the deploy failed; its unscanned log is ${WORK}/cmk.log" >&2; exit 1; }
 SECRET_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r .resources.Secret.physicalId)"
 SECRET_VALUE="$(aws secretsmanager get-secret-value --region "${REGION}" --secret-id "${SECRET_ARN}" --query SecretString --output text)"
 KEY_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r .resources.Key.physicalId)"
@@ -236,11 +248,24 @@ echo "==> Phase 3b: move to the customer-managed secret beside a failing queue: 
 fail_move_to custom cmk "phase 3b"
 assert_key "phase 3b"
 
-echo "==> Phase 3c: drop CmkSecretConfig, whose key AWS keeps, then fail a move: the key comes back"
+echo "==> Phase 3c: drop CmkSecretConfig, whose key AWS keeps, then fail a move and roll back in a new process"
 CDKD_TEST_SECRET=dropped CDKD_TEST_REMOVAL=true deploy >"${WORK}/dropped.log" 2>&1 ||
   { assert_no_secret "phase 3c"; tail -40 "${WORK}/dropped.log" >&2; echo "FAIL: phase 3c: the deploy failed" >&2; exit 1; }
 assert_kind cmk "phase 3c" ""
-fail_move_to custom cmk "phase 3c" ""
+if CDKD_TEST_SECRET=custom CDKD_TEST_REMOVAL=true CDKD_TEST_FAIL=true deploy --no-rollback >"${WORK}/stopped.log" 2>&1; then
+  echo "FAIL: phase 3c: the deploy succeeded, but the failing queue should have failed it" >&2
+  exit 1
+fi
+# The journal must hold the location's own operation, or the scan below proves nothing about it.
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}rollback-journal.json" "${WORK}/journal.json" >/dev/null
+jq -e '[.segments[].operations[] | select(.logicalId == "Loc" and .changeType == "UPDATE")] | length > 0' "${WORK}/journal.json" >/dev/null ||
+  { echo "FAIL: phase 3c: the journal holds no update of Loc" >&2; exit 1; }
+assert_no_secret "phase 3c, before the rollback"
+assert_kind custom "phase 3c, before the rollback"
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${WORK}/explicit.log" 2>&1 ||
+  { assert_no_secret "phase 3c"; tail -40 "${WORK}/explicit.log" >&2; echo "FAIL: phase 3c: the rollback failed" >&2; exit 1; }
+assert_no_secret "phase 3c"
+assert_restored "${WORK}/explicit.log" cmk "phase 3c" ""
 assert_key "phase 3c"
 
 echo "==> Phase 3d: the same with a key AWS can no longer use: the secret comes back without it"
@@ -287,6 +312,7 @@ fi
 KEY_STATE="$(aws kms describe-key --region "${REGION}" --key-id "${KEY_ID}" --query KeyMetadata.KeyState --output text)"
 test "${KEY_STATE}" = PendingDeletion || { echo "FAIL: the KMS key is ${KEY_STATE}, expected PendingDeletion" >&2; exit 1; }
 trap - EXIT INT TERM
+remove_work
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}"
 echo "[verify] PASS — removed Subdirectory completed and AWS kept it; the secret moved both ways"

@@ -23,27 +23,43 @@ function kmsKeyOf(bag: Bag | undefined): string | undefined {
 }
 
 /**
- * DataSync refuses CustomSecretConfig while the read model still carries CmkSecretConfig, and
- * Cloud Control refuses to remove the block, whose SecretArn is read-only. Removing its one
- * writable member drops the block (measured in go-to-k/cdkd#8907).
+ * The key a move to a customer-managed secret took off, by location; `undefined` if AWS held none.
+ * A rollback in this process restores it, as the record may hold no observed values.
+ */
+const keysTakenOff = new Map<string, string | undefined>();
+
+/**
+ * Cloud Control refuses to remove the CmkSecretConfig block, whose SecretArn is read-only: removing
+ * its one writable member drops the block, which DataSync refuses beside CustomSecretConfig.
  */
 export async function withDataSyncSecretMove(
   resourceType: string,
   patch: JsonPatchOp[],
   desired: Bag,
   readLive: (purpose: string) => Promise<Record<string, unknown> | undefined>,
+  site: {
+    readonly logicalId: string;
+    readonly physicalId: string;
+    readonly warn: (message: string) => void;
+  },
   context?: Pick<UpdateContext, 'replayingState' | 'restoredObservedProperties'>
 ): Promise<JsonPatchOp[]> {
   if (!MEASURED_LOCATIONS.has(resourceType)) return patch;
   if (desired['CmkSecretConfig'] !== undefined) return patch;
   if (desired['CustomSecretConfig'] === undefined) {
-    // An earlier deploy may have dropped the block from the template while AWS kept its key. The
-    // failed move took that key off, so its revert puts it back.
-    const held =
-      context?.replayingState === true && leavesCustomSecret(patch)
-        ? kmsKeyOf(context.restoredObservedProperties)
-        : undefined;
-    if (held === undefined) return patch;
+    if (context?.replayingState !== true || !leavesCustomSecret(patch)) return patch;
+    // AWS keeps the key of a block the template drops, so the revert puts back an undeclared one.
+    const observed = context.restoredObservedProperties;
+    const held = keysTakenOff.get(site.physicalId) ?? kmsKeyOf(observed);
+    if (held === undefined) {
+      if (observed === undefined && !keysTakenOff.has(site.physicalId)) {
+        site.warn(
+          safeMsg`  ${site.logicalId}: cdkd has no record of a KMS key this location had before this deploy, so DataSync ` +
+            `stores the secret under the AWS managed key. If it had one, declare it in CmkSecretConfig and deploy again.`
+        );
+      }
+      return patch;
+    }
     return [...patch, { op: 'add', path: '/CmkSecretConfig', value: { KmsKeyArn: held } }];
   }
   const rest = patch.filter((op) => op.path !== '/CmkSecretConfig');
@@ -51,7 +67,12 @@ export async function withDataSyncSecretMove(
     return patch;
   }
   const live = await readLive('drop the secret DataSync manages');
-  if (kmsKeyOf(live) === undefined) return rest;
+  const taken = kmsKeyOf(live);
+  // A retried move finds the key already gone: keep the one the first attempt took off.
+  if (live !== undefined && (taken !== undefined || !keysTakenOff.has(site.physicalId))) {
+    keysTakenOff.set(site.physicalId, taken);
+  }
+  if (taken === undefined) return rest;
   return [{ op: 'remove', path: '/CmkSecretConfig/KmsKeyArn' }, ...rest];
 }
 
@@ -65,17 +86,14 @@ function nameHeld(error: unknown): boolean {
   return error instanceof Error && SECRET_NAME_HELD.test(error.message);
 }
 
-/** Measured: the write is refused for 12 to 31 seconds after the previous secret went away. */
 const SECRET_RESEND_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000];
 
 const resendsUsed = new WeakMap<object, number>();
 const sentWithoutKey = new WeakSet<object>();
 
 /**
- * Leaving a customer-managed secret stores a new one under the name of the secret DataSync deleted
- * when it moved there, which a rollback reaches before that deletion settled. The refusal changes
- * nothing, so the same patch goes out again. `owner` is one update() call: every re-send around
- * this one shares its budget.
+ * DataSync re-uses the name of the secret it deleted, which stays held for a while; the refusal
+ * changes nothing. `owner` is one update() call: every re-send around this one shares its budget.
  */
 export async function resendWhileSecretNameHeld<T>(
   resourceType: string,
@@ -99,9 +117,9 @@ export async function resendWhileSecretNameHeld<T>(
       return await send(patch);
     } catch (error) {
       refusal = error;
+      if (!nameHeld(error)) throw error;
       const used = resendsUsed.get(options.owner) ?? 0;
       const delay = SECRET_RESEND_DELAYS_MS[used];
-      if (!nameHeld(error)) throw error;
       const what = `waiting to re-send the update of ${options.logicalId}`;
       const waitOrStop = async (ms: number): Promise<void> => {
         if (!(await waitUnlessInterrupted(options.sleep, ms, what))) {
@@ -109,6 +127,12 @@ export async function resendWhileSecretNameHeld<T>(
           throw Object.assign(new InterruptedWaitError(what), { cause: error });
         }
       };
+      // Before any exit too: the re-sends around this one do not look for Ctrl-C.
+      const stopIfOver = async (): Promise<void> => {
+        throwIfDeadlineExpired(error);
+        await waitOrStop(0);
+      };
+      await stopIfOver();
       const withoutKey = patch.filter((op) => op.path !== '/CmkSecretConfig');
       if (
         delay === undefined &&
@@ -117,11 +141,12 @@ export async function resendWhileSecretNameHeld<T>(
         !sentWithoutKey.has(options.owner)
       ) {
         // The key may be gone since the template dropped it: the declared secret still goes back.
-        await waitOrStop(0);
-        throwIfDeadlineExpired(error);
-        const event = await send(withoutKey).catch((refusal: unknown) => {
+        const event = await send(withoutKey).catch(async (refusal: unknown) => {
           // The name is held for good; another refusal is for the re-sends around this one.
-          if (nameHeld(refusal)) sentWithoutKey.add(options.owner);
+          if (nameHeld(refusal)) {
+            sentWithoutKey.add(options.owner);
+            await stopIfOver();
+          }
           throw refusal;
         });
         options.warn(
