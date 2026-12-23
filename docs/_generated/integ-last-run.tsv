@@ -394,7 +394,7 @@ kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orp
 kms-pending-deletion	2026-12-21T04:28:46Z	PASS	85	verify.sh	rc ok, orph clean
 kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 lakeformation-role-switch	2026-12-22T10:03:16Z	PASS	201	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
-lambda	2026-12-23T14:16:06Z	PASS	126	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
+lambda	2026-12-23T14:38:58Z	PASS	170	verify.sh	PR 9015 at eed6400d5c: rc ok, orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -560,7 +560,7 @@ recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-12-23T10:55:00Z	PASS	717	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
 redshift-serverless-snapshot-copy	2026-12-23T14:12:39Z	PASS	436	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
-redshift-serverless-system-tables	2026-12-23T14:08:09Z	PASS	175	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
+redshift-serverless-system-tables	2026-12-23T14:41:44Z	PASS	165	verify.sh	PR 9015 at eed6400d5c: rc ok, orph clean
 ref-shape-compound-cc-ids	2026-11-29T14:31:21Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 ref-shape-vector-namespace-attachment	2026-11-29T12:47:01Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 refactor-command	2026-12-22T15:33:25Z	PASS	115	verify.sh	rc ok, orph clean, #8903
