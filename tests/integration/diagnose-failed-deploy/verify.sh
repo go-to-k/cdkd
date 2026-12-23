@@ -161,22 +161,39 @@ fi
 echo "==> Phase 4: an ECS service whose container exits, with the automatic rollback"
 deploy_failing ecs
 expect_before_rollback CDKD_ECS_CAUSE_MARKER "the container's log"
+ECS_SERVICE="$(plain_log | sed -nE "s#.*:service/${CLUSTER}/([A-Za-z0-9_-]+)\\).*#\\1#p" | sed -n 1p)"
+if [ -z "${ECS_SERVICE}" ]; then
+  echo "FAIL: the deploy no longer names the service it deleted" >&2
+  exit 1
+fi
 expect_line "Container Init: exit code 3" "the deploy must print the container's exit code"
 diagnose
 expect_line "CDKD_ECS_CAUSE_MARKER" "diagnose must print the container's log after the rollback"
 expect_line "Container Init: exit code 3" "diagnose must print the exit code after the rollback"
 
-echo "==> Phase 5: the same service under --no-rollback"
-deploy_failing ecs --no-rollback
-expect_line "CDKD_ECS_CAUSE_MARKER" "the --no-rollback deploy must print the container's log"
-diagnose
-expect_line "CDKD_ECS_CAUSE_MARKER" "diagnose must print the container's log"
-
-echo "==> Phase 6: the failing handler, logging to a custom group, under --no-rollback"
+echo "==> Phase 5: the failing handler, logging to a custom group, under --no-rollback"
 CDKD_TEST_CUSTOM_LOG_GROUP=true deploy_failing custom-resource --no-rollback
 expect_line "CDKD_HANDLER_CAUSE_MARKER" "the --no-rollback deploy must print the handler's log"
 diagnose
 expect_line "CDKD_HANDLER_CAUSE_MARKER" "diagnose must print the handler's log"
+
+echo "==> Phase 6: the ECS service again, under --no-rollback"
+# ECS refuses a service name while the deleted service of that name drains.
+STATUS=DRAINING
+for _ in $(seq 1 60); do
+  STATUS="$(aws ecs describe-services --cluster "${CLUSTER}" --services "${ECS_SERVICE}" \
+    --region "${REGION}" --query 'services[0].status' --output text)"
+  [ "${STATUS}" = "DRAINING" ] || break
+  sleep 5
+done
+if [ "${STATUS}" != "INACTIVE" ] && [ "${STATUS}" != "None" ]; then
+  echo "FAIL: the deleted service is still ${STATUS}" >&2
+  exit 1
+fi
+deploy_failing ecs --no-rollback
+expect_line "CDKD_ECS_CAUSE_MARKER" "the --no-rollback deploy must print the container's log"
+diagnose
+expect_line "CDKD_ECS_CAUSE_MARKER" "diagnose must print the container's log"
 
 echo "==> Phase 7: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

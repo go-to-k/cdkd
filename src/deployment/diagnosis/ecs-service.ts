@@ -14,6 +14,9 @@ const CLOCK_SKEW_MS = 5_000;
 /** The scheduler can report a failure after cdkd has given up on it. */
 const LATE_EVENT_MS = 60_000;
 const PROBLEM_EVENT = /unable|fail|unhealthy|error|denied|not authorized|insufficient/i;
+/** A resource's own name, such as `error-handler`, says nothing about the event. */
+const NAMED = /\((?:service|deployment|task|task-set|instance|target-group) [^)]*\)/g;
+const isProblem = (message: string): boolean => PROBLEM_EVENT.test(message.replace(NAMED, ''));
 /** ECS's reason for a task it stopped on purpose, such as cdkd's own delete of a failed service. */
 const SCALED_IN = /^Scaling activity initiated/;
 
@@ -96,7 +99,7 @@ async function describeService(
     const gone = { problem: 'The service no longer exists.' };
     if (found === undefined) return gone;
     const events = (found.events ?? [])
-      .filter((e) => during(e.createdAt) && PROBLEM_EVENT.test(e.message ?? ''))
+      .filter((e) => during(e.createdAt) && isProblem(e.message ?? ''))
       .flatMap((e) => shownLines(ctx, e.message ?? ''));
     return {
       ...(found.status === 'INACTIVE' && gone),

@@ -173,6 +173,26 @@ describe('investigateEcsService', () => {
     expect(text).toContain('unable to place a task');
   });
 
+  it('judges an event by what it says, not by the names in it', async () => {
+    const say = (message: string) => ({ createdAt: at(10), message });
+    const { text } = await run({
+      DescribeServices: () => ({
+        services: [
+          {
+            events: [
+              say('(service error-handler) has reached a steady state.'),
+              say('(service error-handler) has started 1 tasks: (task 0f).'),
+              say('(service error-handler) was unable to place a task.'),
+            ],
+          },
+        ],
+      }),
+    });
+    expect(text).toContain('was unable to place a task');
+    expect(text).not.toContain('steady state');
+    expect(text).not.toContain('has started');
+  });
+
   it('says when the log stream is gone', async () => {
     const { text } = await run({
       GetLogEvents: () => {
