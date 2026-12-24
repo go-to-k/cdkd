@@ -30,8 +30,8 @@ export type EcsProtection =
   /** ECS set the protection and no instance runs or waits for a task, so it holds nothing. */
   | { kind: 'idle'; instanceIds: string[] }
   /** A deleted service's tasks count as not running while their containers still shut down. */
-  | { kind: 'stopping'; instanceIds: string[]; reason: string; agentGone: boolean }
-  | { kind: 'held'; reason: string; transient?: boolean };
+  | { kind: 'stopping'; instanceIds: string[]; explanation: string; agentGone: boolean }
+  | { kind: 'held'; explanation: string; transient?: boolean };
 
 function chunks(ids: readonly string[]): string[][] {
   const out: string[][] = [];
@@ -81,7 +81,7 @@ export async function readEcsProtection(
     if (busy.length > 0) {
       return {
         kind: 'held',
-        reason: `ECS still runs tasks on ${busy.join(', ')} (stop them first)`,
+        explanation: `ECS still runs tasks on ${busy.join(', ')} (stop them first)`,
       };
     }
     const stopping: Registration[] = [];
@@ -94,7 +94,7 @@ export async function readEcsProtection(
       ? {
           kind: 'stopping',
           instanceIds,
-          reason: `tasks are still stopping on ${[...new Set(stopping.map((r) => r.instance.ec2InstanceId))].join(', ')}, or ECS could not describe them`,
+          explanation: `tasks are still stopping on ${[...new Set(stopping.map((r) => r.instance.ec2InstanceId))].join(', ')}, or ECS could not describe them`,
           agentGone: stopping.every((r) => r.instance.agentConnected === false),
         }
       : { kind: 'idle', instanceIds };
@@ -102,7 +102,7 @@ export async function readEcsProtection(
     throwIfDeadlineExpired();
     return {
       kind: 'held',
-      reason: `cdkd could not ask ECS whether they run tasks: ${describeAwsFailure(error).summary}`,
+      explanation: `cdkd could not ask ECS whether they run tasks: ${describeAwsFailure(error).summary}`,
       transient: isTransientReadFailure(error),
     };
   } finally {

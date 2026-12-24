@@ -674,7 +674,7 @@ export async function scaleInThenDelete(
   if (stuck.length > toRelease.length) {
     throw new ScaleInRefusal(
       refusalText(
-        `scaling it to 0 cannot terminate ${stuck.length} instance(s) protected from scale in, in Standby or retained: ${describeInstances(stuck)}.${ecs?.kind === 'held' ? ` ECS manages this group, and ${ecs.reason}.` : ''} ${STUCK_REMEDY}`
+        `scaling it to 0 cannot terminate ${stuck.length} instance(s) protected from scale in, in Standby or retained: ${describeInstances(stuck)}.${ecs?.kind === 'held' ? ` ECS manages this group, and ${ecs.explanation}.` : ''} ${STUCK_REMEDY}`
       ),
       resourceType,
       logicalId,
@@ -780,7 +780,7 @@ export async function scaleInThenDelete(
         if (answer.kind === 'stopping' && agentGonePolls > AGENT_GONE_POLLS) {
           provider.logger.warn(
             mask(
-              `AutoScalingGroup ${logicalId}: ${answer.reason}. The ECS agent there is disconnected and cannot confirm the stop, so cdkd goes on without it`
+              `AutoScalingGroup ${logicalId}: ${answer.explanation}. The ECS agent there is disconnected and cannot confirm the stop, so cdkd goes on without it`
             )
           );
           answer = { kind: 'idle', instanceIds: answer.instanceIds };
@@ -796,7 +796,7 @@ export async function scaleInThenDelete(
         if (!readAgain || !withinBudget()) {
           throw new ScaleInRefusal(
             refusalText(
-              `after scaling it to 0, ${held.instances.length} instance(s) stay protected from scale in, in Standby or retained: ${describeInstances(held.instances)}.${answer.kind === 'not-ecs' || answer.kind === 'idle' ? '' : ` ECS manages this group, and ${answer.reason}.`} ${STUCK_REMEDY}`
+              `after scaling it to 0, ${held.instances.length} instance(s) stay protected from scale in, in Standby or retained: ${describeInstances(held.instances)}.${answer.kind === 'not-ecs' || answer.kind === 'idle' ? '' : ` ECS manages this group, and ${answer.explanation}.`} ${STUCK_REMEDY}`
             ),
             resourceType,
             logicalId,

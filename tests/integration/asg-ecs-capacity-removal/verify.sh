@@ -103,12 +103,12 @@ deploy_capacity() {
   echo "    ${GROUP} runs protected instance(s) ${INSTANCES}"
 }
 assert_capacity_gone() {
-  LEFT="$(aws autoscaling describe-auto-scaling-groups --region "${REGION}" --auto-scaling-group-names "${GROUP}" --query 'length(AutoScalingGroups)' --output text)"
+  LEFT="$(aws autoscaling describe-auto-scaling-groups --region "${REGION}" --auto-scaling-group-names "${GROUP}" --query 'length(AutoScalingGroups)' --output text)" || return 1
   [ "${LEFT}" = "0" ] || { echo "FAIL: group ${GROUP} still exists" >&2; exit 1; }
   for id in ${INSTANCES}; do
     STATE=""
     for _ in $(seq 1 36); do
-      STATE="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${id}" --query 'Reservations[0].Instances[0].State.Name' --output text)"
+      STATE="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${id}" --query 'Reservations[0].Instances[0].State.Name' --output text)" || return 1
       [ "${STATE}" = "terminated" ] && break
       sleep 5
     done
