@@ -98,7 +98,6 @@ import { runUpdateSteps } from './update-steps.js';
 import { serviceStepOf } from './service-steps.js';
 import { applyRefusedUpdate, explainRefusedUpdate } from './service-tag-types.js';
 import { applyOmicsWorkflowUpdate } from './omics-workflow-update.js';
-import { noteRemovalsSent, templateSideOf, undeclaredResets } from './undeclared-resets.js';
 import { noteRefusal, objectResendOf, stopInterruptedResend } from './whole-object-resend.js';
 import { applyRemovalAfterUpdate } from './after-update-steps.js';
 import { settleSystemTableKey } from './redshift-system-tables.js';
@@ -693,7 +692,8 @@ export async function applyUpdateInIdLogScope(
       });
     const sent: string[] = [];
     const stepUnapplied: string[][] = [];
-    let preSend: { readonly live: Record<string, unknown> | undefined } | undefined;
+    let preSendLive: Record<string, unknown> | undefined;
+    let preSendTaken = false;
     let updateSent = false;
     let segment: Awaited<ReturnType<typeof applyOmicsWorkflowUpdate>>;
     const progressEvent = await runUpdateSteps(
@@ -739,7 +739,9 @@ export async function applyUpdateInIdLogScope(
           patch: rest?.patch ?? patch,
           desired: cleanProperties,
           resourceType,
-          ...templateSideOf(context),
+          desiredIsReadBack: context?.desiredFromAwsReadback === true,
+          retryNamedUndeclaredMembers: context?.desiredFromAwsReadback !== true,
+          recordedTemplate: context?.recordedTemplate,
           readLiveModel,
           provenOmitted: context?.readModelOmittedKeys,
           // Must stay innermost, so its one re-send precedes the retries above.
@@ -763,12 +765,11 @@ export async function applyUpdateInIdLogScope(
             budget: absentKeyBudgetOf(idLog),
             ...(context?.desiredFromAwsReadback === true ? {} : { resourceType }),
             send: (ops) => {
-              preSend ??= { live: live.peek?.() };
+              if (!preSendTaken) [preSendTaken, preSendLive] = [true, live.peek?.()];
               updateSent = true;
               live.invalidate();
               const submitRecorded = (patch: readonly JsonPatchOp[]) => {
                 stopInterruptedResend(idLog);
-                noteRemovalsSent(idLog, patch, preSend?.live);
                 sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(patch));
                 return submit(patch);
               };
@@ -825,7 +826,6 @@ export async function applyUpdateInIdLogScope(
     );
 
     if (progressEvent !== undefined) {
-      Object.assign(result, undeclaredResets(idLog, bags, result.attributes));
       if (resourceType === 'AWS::EC2::NatGateway' && context?.desiredFromAwsReadback === true) {
         const ips = cleanProperties['SecondaryPrivateIpAddresses'];
         if (
@@ -944,7 +944,7 @@ export async function applyUpdateInIdLogScope(
         desiredFromAwsReadback: context?.desiredFromAwsReadback,
         replayingState: context?.replayingState,
         budget: clearedSiblingBudgetOf(idLog),
-        heldBeforeSend: preSend?.live,
+        heldBeforeSend: preSendLive,
         reread: () =>
           updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog).read(),
         createOnlyKeys: async () =>

@@ -65,11 +65,6 @@ interface ResourceUpdateResultBase
    * objects it saw AWS hold with a declared member under another name.
    */
   confirmedLists?: readonly string[];
-  /**
-   * Members the template does not declare that this update removed and AWS now holds otherwise:
-   * cdkd's own change, so the drift baseline takes AWS's value there.
-   */
-  resetUndeclared?: readonly (readonly string[])[];
   /** Never include a value. */
   withheld?: ReadonlyArray<{ path: string; reason: string }>;
 }

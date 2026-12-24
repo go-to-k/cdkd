@@ -113,8 +113,8 @@ export function topLevelLiftable(
 }
 
 /**
- * Remove the outermost undeclared ancestor: a partial subtree can be refused. Template bags only,
- * never drift revert or a protection flip.
+ * Remove the outermost undeclared ancestor: a partial subtree can be refused. `desired` is a template
+ * bag: a drift revert calls this with its record's, through cc-exclusive-sibling-retry.ts.
  */
 export function namedMemberRetryPatch(
   patch: readonly JsonPatchOp[],

@@ -13,7 +13,7 @@ import { markSameGenerationBag } from '../secret-redaction.js';
 import { withKeptSiblings } from '../outside-members.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
-import { keysReadDifferently, unsentKeys, withResetMembersAsRead } from '../unsent-baseline.js';
+import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
@@ -29,8 +29,7 @@ export async function installExpectedBaseline(
   prior?: ResourceState,
   settle?: SettleBaseline,
   keptInAws: readonly ResourceState[] = [],
-  journaled?: JournaledBaseline,
-  resetUndeclared: readonly (readonly string[])[] = []
+  journaled?: JournaledBaseline
 ): Promise<void> {
   let provider: ResourceProvider | undefined;
   try {
@@ -50,9 +49,7 @@ export async function installExpectedBaseline(
     keys: ReadonlySet<string> | undefined,
     last: boolean
   ): Promise<ExpectedBaseline> => {
-    const recorded =
-      since?.observedProperties &&
-      withResetMembersAsRead(since.observedProperties, held, resetUndeclared);
+    const recorded = since?.observedProperties;
     // An older snapshot may hold a member with a sibling's secret.
     const earlier =
       recorded &&

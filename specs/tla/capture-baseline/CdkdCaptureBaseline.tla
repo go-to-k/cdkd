@@ -78,10 +78,6 @@
                cdkd's own write.  An outside change to another value stays `oob`;
                one to the template's own value is accepted, as at any declared key.
                Which members mirror is outside the model
-               unsent-baseline.ts#withResetMembersAsRead is the same step for an undeclared
-               member the write left out and AWS then changed: its value moved by cdkd's own
-               write (`mirrored`).  One AWS holds as before the write is not followed, so an
-               outside change there stays `oob`
      Import    import/observed-capture.ts#captureObservedForImportedResources a migrated row's deployed
                properties (and a plain row's kept keys, a kept record's
                earlier baseline) against the import's read

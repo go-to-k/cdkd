@@ -19,12 +19,11 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => child };
 });
 
-import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
-import { installExpectedBaseline } from '../../../src/deployment/deploy-engine/observed-capture-expected.js';
-import { ownWriteSentOf } from '../../../src/deployment/deploy-engine/own-write-omissions.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
-import { clearRemovableMembersCache } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
-import { templateSideOf } from '../../../src/provisioning/cloud-control/undeclared-resets.js';
+import {
+  clearRemovableMembersCache,
+  sendWithEmptyKeyRetry,
+} from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
@@ -169,64 +168,94 @@ describe('every route to a Cloud Control update (go-to-k/cdkd#9180)', () => {
     expect(sentPatches()[0]).toContainEqual({ op: 'add', path: '/CheckpointVersion', value: BY_NUMBER });
   });
 
-  it('a protection flip takes no part', () => {
-    expect(templateSideOf(undefined)).toMatchObject({ desiredIsReadBack: false, retryNamedUndeclaredMembers: true });
-    expect(templateSideOf({ desiredFromAwsReadback: true })).toEqual({
-      desiredIsReadBack: true,
-      retryNamedUndeclaredMembers: false,
-      recordedTemplate: undefined,
-    });
+  it('a revert that cannot read the result back fails, naming the member', async () => {
+    const answer = mockCloudControlSend.getMockImplementation()!;
+    mockCloudControlSend.mockImplementation((cmd: unknown) =>
+      commandName(cmd) === 'GetResourceCommand' && sentPatches().length === 2
+        ? Promise.reject(new Error('read refused'))
+        : answer(cmd)
+    );
+    await expect(
+      update(readBack('BACKWARD'), readBack('DISABLED'), {
+        desiredFromAwsReadback: true,
+        recordedTemplate: bag('BACKWARD', BY_NUMBER),
+      })
+    ).rejects.toThrow(/without \/CheckpointVersion\/IsLatest.*could not read whether AWS changed/);
+    expect(live['Compatibility']).toBe('BACKWARD');
   });
 });
 
-describe('the drift baseline after the re-send (go-to-k/cdkd#9180)', () => {
-  const record = (properties: Bag, observedProperties?: Bag): any =>
-    structuredClone({
-      physicalId: 'arn', resourceType: TYPE, provisionedBy: 'cc-api', properties, attributes: {}, dependencies: [],
-      ...(observedProperties && { observedProperties }),
+describe('the re-send itself (go-to-k/cdkd#9180)', () => {
+  const PATCH: JsonPatchOp[] = [{ op: 'replace', path: '/Mode', value: 'new' }];
+  const refusal = (text: string): Error =>
+    Object.assign(new Error(`UPDATE failed for R: ${text}`), {
+      name: 'CloudControlOperationFailedError',
+      ccOperation: 'UPDATE',
+      ccErrorCode: 'InvalidRequest',
     });
-
-  async function deployed(observed: Bag): Promise<{ result: Bag; drift: string[] }> {
-    const [before, after] = [bag('NONE', BY_NUMBER), bag('BACKWARD', BY_NUMBER)];
-    const result = await update(after, before);
-    const provider = new CloudControlProvider();
-    const target = record(after);
-    await installExpectedBaseline(
-      { logger: { debug: vi.fn(), warn: vi.fn() }, providerRegistry: { getProviderFor: () => ({ provider }) } as never },
-      'Gn', target, structuredClone(live), { Gn: target }, record(before, observed),
-      undefined, [], undefined, ownWriteSentOf(result, record(before, observed))?.resetUndeclared
-    );
-    const changes = await computeDriftChanges({
-      resource: target, logicalId: 'Gn', provider, comparisonBaseline: target.observedProperties,
-      aws: structuredClone(live), resolvePrincipalUniqueId: async () => undefined, readContext: {} as never,
-    } as never);
-    return { result, drift: changes.map(({ path }) => path) };
+  /** `answers` per request, then accepted; an accepted request makes AWS hold `after`. */
+  async function send(before: Bag, after: Bag, answers: string[], flags: Bag): Promise<{ sends: JsonPatchOp[][]; error: unknown }> {
+    const sends: JsonPatchOp[][] = [];
+    let now = before;
+    const error = await sendWithEmptyKeyRetry({
+      patch: PATCH,
+      desired: before,
+      resourceType: 'AWS::Example::Thing',
+      removable: () => Promise.resolve(() => true),
+      namedRemovable: () => Promise.resolve(() => true),
+      replaceable: () => Promise.resolve(undefined),
+      readLiveModel: () => Promise.resolve(structuredClone(now)),
+      onRetry: () => undefined,
+      send: (ops) => {
+        sends.push([...ops]);
+        const refused = answers[sends.length - 1];
+        if (refused !== undefined) return Promise.reject(refusal(refused));
+        now = after;
+        return Promise.resolve('ok');
+      },
+      ...flags,
+    }).then(() => undefined, (e: unknown) => e);
+    return { sends, error };
   }
-  const observed = (checkpoint: Bag): Bag => ({ ...BASE, Arn: 'arn', Compatibility: 'NONE', CheckpointVersion: checkpoint });
 
-  it('AWS filling the same value in again resets nothing', async () => {
-    const { result, drift } = await deployed(observed({ IsLatest: true, VersionNumber: 1 }));
-    expect(result['resetUndeclared']).toBeUndefined();
-    expect(drift).toEqual([]);
+  const rules = (...items: Bag[]): Bag => ({ Mode: 'new', RuleList: items });
+  const a = { RuleName: 'a', FilledIds: ['x', 'y'] };
+  const b = { RuleName: 'b', FilledIds: ['z'] };
+  const LISTS: [string, Bag, boolean][] = [
+    ['in the same order', rules(a, b), true],
+    ['with its elements in another order', rules(b, a), true],
+    ['with a filled list in another order', rules({ ...a, FilledIds: ['y', 'x'] }, b), true],
+    ['with another filled value', rules(b, { ...a, FilledIds: ['x', 'w'] }), false],
+    ['without a filled value', rules({ RuleName: 'a' }, b), false],
+  ];
+  it.each(LISTS)('a revert whose list AWS returns %s', async (_name, after, unchanged) => {
+    const { sends, error } = await send({ ...rules(a, b), Mode: 'old' }, after, ['ruleName is not valid here'], {
+      desiredIsReadBack: true,
+      recordedTemplate: rules({ RuleName: 'a' }, { RuleName: 'b' }),
+    });
+    expect(sends[1]!.slice(1).map(({ path }) => path)).toEqual(['/RuleList/0/FilledIds', '/RuleList/1/FilledIds']);
+    if (unchanged) expect(error).toBeUndefined();
+    else expect(String(error)).toContain('AWS changed the value there');
   });
 
-  it('a value the re-send made AWS change is no drift', async () => {
-    fill = (checkpoint) => ({ ...checkpoint, IsLatest: false });
-    const { result, drift } = await deployed(observed({ IsLatest: true, VersionNumber: 1 }));
-    expect(result['resetUndeclared']).toEqual([['CheckpointVersion', 'IsLatest']]);
-    expect(drift).toEqual([]);
+  const held = {
+    Mode: 'old',
+    FirstConfig: { DeclaredName: 'a', FilledName: 'b' },
+    SecondConfig: { DeclaredArn: 'c', FilledArn: 'd' },
+  };
+  const template = { Mode: 'new', FirstConfig: { DeclaredName: 'a' }, SecondConfig: { DeclaredArn: 'c' } };
+
+  it('a protection flip takes no part', async () => {
+    const { sends } = await send(held, held, ['declaredName is not valid here'], { desired: template });
+    expect(sends).toHaveLength(1);
   });
 
-  it('a member AWS no longer returns is no drift', async () => {
-    fill = (checkpoint) => checkpoint;
-    expect((await deployed(observed({ IsLatest: true, VersionNumber: 1 }))).drift).toEqual([]);
-  });
-
-  it('an outside change that AWS kept through the removal is still drift', async () => {
-    live['CheckpointVersion'].IsLatest = false;
-    fill = (checkpoint) => ({ ...checkpoint, IsLatest: false });
-    const { result, drift } = await deployed(observed({ IsLatest: true, VersionNumber: 1 }));
-    expect(result['resetUndeclared']).toBeUndefined();
-    expect(drift).toEqual(['CheckpointVersion.IsLatest']);
+  it('takes no part after a refused re-send without a member AWS named', async () => {
+    const { sends, error } = await send(held, held, ['filledName is not valid here', 'declaredArn is not valid here'], {
+      desired: template,
+      retryNamedUndeclaredMembers: true,
+    });
+    expect(sends.map((ops) => ops.slice(1).map(({ path }) => path))).toEqual([[], ['/FirstConfig/FilledName']]);
+    expect(String(error)).toContain('declaredArn');
   });
 });

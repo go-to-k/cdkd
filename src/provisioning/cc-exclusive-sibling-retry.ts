@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import type { JsonPatchOp } from './json-patch-generator.js';
 import { displayIdent } from '../utils/display-safe.js';
 import { markNonRetryable } from '../deployment/retryable-errors.js';
@@ -16,7 +15,6 @@ import {
   isPrefix,
   parsePointer,
   toPointer,
-  valueAtIndexed,
   type Json,
 } from './cc-patch-model.js';
 import { withoutParentEmptyingRemovals } from './cc-emptied-parent-removals.js';
@@ -91,7 +89,10 @@ export interface ExclusiveSiblingHooks {
   onExclusiveSiblingsRemoved?: (paths: readonly string[]) => void;
 }
 
-/** The last fallback: `last` is what the earlier ones ended with, `first` the original refusal. */
+/**
+ * The last fallback: `last` is what the earlier ones ended with, `first` the original refusal. The
+ * caller skips it when a retry for a member AWS named was sent and refused.
+ */
 export async function sendWithoutExclusiveSiblings<T>(
   first: unknown,
   last: unknown,
@@ -143,30 +144,53 @@ export async function sendWithoutExclusiveSiblings<T>(
     }
     throw retryError;
   }
-  if (revert) await requireUnchanged(paths, live!, args.readLiveModel);
+  if (revert) await requireUnchanged(paths, appliedModel(live!, patch)!, args.readLiveModel);
   return result;
 }
 
-/** A failed read is left to the verification that follows every revert. */
+/** `before` is what the refused request held. A read that cannot tell fails too. */
 async function requireUnchanged(
   paths: readonly string[],
   before: Json,
   readLiveModel: () => Promise<Json | undefined>
 ): Promise<void> {
   const after = await readLiveModel().catch(() => undefined);
-  if (after === undefined) return;
   const moved = paths.filter((path) => {
     const at = parsePointer(path)!;
-    return !isDeepStrictEqual(valueAtIndexed(before, at), valueAtIndexed(after, at));
+    return after === undefined || heldAt(before, at) !== heldAt(after, at);
   });
   if (moved.length === 0) return;
+  const [found, next] =
+    after === undefined
+      ? ['cdkd could not read whether AWS changed the value there', 'check it']
+      : ['AWS changed the value there', 'see the difference'];
   throw markNonRetryable(
     new Error(
       `AWS accepted the revert only without ${shown(moved)}, which the template does not declare, ` +
-        `and changed the value there. The other reverted values were applied. Run cdkd drift to ` +
-        `see the difference, then declare the value you want and deploy, or accept it (go-to-k/cdkd#9180).`
+        `and ${found}. The other reverted values were applied. Run cdkd drift to ${next}, then ` +
+        `declare the value you want and deploy, or accept it (go-to-k/cdkd#9180).`
     )
   );
+}
+
+/** The values at a path in every element of a list, free of order: AWS can return a list reordered. */
+function heldAt(root: Json, tokens: readonly string[]): string {
+  const valuesAt = (node: unknown, [head, ...rest]: readonly string[]): unknown[] => {
+    if (head === undefined) return [node];
+    if (Array.isArray(node)) return node.flatMap((element) => valuesAt(element, rest));
+    return valuesAt(
+      isPlainObject(node) && Object.hasOwn(node, head) ? node[head] : undefined,
+      rest
+    );
+  };
+  return orderFree(valuesAt(root, tokens));
+}
+
+function orderFree(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(orderFree).sort().join()}]`;
+  if (!isPlainObject(value)) return JSON.stringify(value) ?? 'undefined';
+  const members = Object.keys(value).sort();
+  return `{${members.map((key) => `${JSON.stringify(key)}:${orderFree(value[key])}`).join()}}`;
 }
 
 function shown(paths: readonly string[]): string {
