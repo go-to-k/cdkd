@@ -1,9 +1,6 @@
 import { driftOnlyReadKeysOf } from '../../provisioning/drift-only-read-keys.js';
 import { isCapturedEmpty, relistTakenKeys } from '../../provisioning/cc-unset-at-capture.js';
-import {
-  stampUndeclaredWrittenKeys,
-  undeclaredWrittenKeysOf,
-} from '../../provisioning/undeclared-unset-recapture.js';
+import { stampUndeclaredWrittenKeys } from '../../provisioning/undeclared-unset-recapture.js';
 import type { ReadCurrentStateContext, ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import { hasOwnKey } from '../../utils/own-keys.js';
@@ -117,6 +114,13 @@ export async function withRevertedPlainKeys(args: {
   const baseline = { ...pick(earlier, untouched), ...pick(scrubbed, taken) };
   const settled = { ...record, observedProperties: baseline };
   relistTakenKeys(settled, earlier, taken, provider);
-  stampUndeclaredWrittenKeys(settled, undeclaredWrittenKeysOf(baseline, settled, record));
+  // No mark is added: drift skips a marked key, and here nobody else wrote one.
+  const written = record.undeclaredWrittenKeys;
+  if (Array.isArray(written)) {
+    stampUndeclaredWrittenKeys(
+      settled,
+      written.filter((key) => !taken.includes(key) || !isCapturedEmpty(at(read, key)))
+    );
+  }
   return settled;
 }

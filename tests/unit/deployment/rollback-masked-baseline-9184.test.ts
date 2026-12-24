@@ -280,6 +280,17 @@ describe.each(['completed', 'failed'] as const)('the revert of a %s update', (ar
     expect(resource.undeclaredWrittenKeys).toEqual(['Count']);
   });
 
+  it.each([false, 0, ''])('marks no key it takes as %j over an empty one', async (reset) => {
+    const { resource } = await rollBack(arm, {
+      declared,
+      forward,
+      snapshot: { ...declared, Note: [], ...masked },
+      live: { ...declared, Note: reset, ...clear },
+    });
+    expect(resource.observedProperties).toHaveProperty('Note', reset);
+    expect(resource.undeclaredWrittenKeys).toBeUndefined();
+  });
+
   it('keeps the baseline of a property with an undeclared member not back', async () => {
     const world = {
       declared: { ...declared, Net: { Id: 'a' } },
