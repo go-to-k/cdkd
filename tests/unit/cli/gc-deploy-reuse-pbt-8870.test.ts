@@ -4,14 +4,14 @@
  * unreferenced asset B, every backend call interleaved by fast-check's scheduler. Whenever the
  * deploy reads B, and whenever its state names B, B exists.
  *
- * The deploy is the model's: an existence check during publishing (a miss uploads B again; B is
- * in the run's ledger either way), the lock, the real gc-marker read and used-asset check, the read, the
+ * The deploy is the model's: the real early lookup (`FileAssetLookup`, after the ledger exists), its
+ * answer used later by the publish (a miss uploads B again), the lock, the real gc-marker read and used-asset check, the read, the
  * save naming B. gc is `gcCommand` itself against in-memory buckets.
  *
  * CDKD_PBT_SEED explores another seed and CDKD_PBT_RUNS sets the run count.
  */
 import { createHash } from 'node:crypto';
-import { describe, it, expect, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 
 const w = vi.hoisted(() => ({
@@ -172,9 +172,11 @@ vi.mock('../../../src/utils/error-handler.js', async (importOriginal) => {
 
 import { gcCommand } from '../../../src/cli/commands/gc/command.js';
 import {
+  GC_WINDOW_SLACK_MS,
   readGcMarkersForUsedAssets,
   settleUsedAssets,
 } from '../../../src/deployment/deploy-engine/deploy-flow/used-assets-check.js';
+import { FileAssetLookup } from '../../../src/assets/file-asset-lookup.js';
 import { UsedAssetLedger } from '../../../src/assets/used-assets.js';
 
 const seed = process.env['CDKD_PBT_SEED'] ? Number(process.env['CDKD_PBT_SEED']) : undefined;
@@ -191,12 +193,27 @@ const stateBody = (namesB: boolean, saves: number) =>
 const quiet = { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined };
 
 /** Fails when B is missing at the moment the deploy reads it or names it. */
-async function deploy(violations: string[], start: number, gap: number): Promise<void> {
+async function deploy(
+  violations: string[],
+  start: number,
+  verify: number,
+  gap: number
+): Promise<void> {
   await idle(start);
-  const ledger = new UsedAssetLedger({ assetBucket: BUCKET, containerRepo: 'cdkd-repo' });
+  const ledger = new UsedAssetLedger(
+    { assetBucket: BUCKET, containerRepo: 'cdkd-repo' },
+    // Without the slack, which would hide a ledger started too late in a run this short.
+    Date.now() + GC_WINDOW_SLACK_MS - 1
+  );
   ledger.noteFile(BUCKET, B, 'us-east-1');
-  await w.step();
-  if (w.asset === null) w.asset = { lastModified: new Date() };
+  const at = { bucket: BUCKET, key: B, region: 'us-east-1' };
+  const lookup = new FileAssetLookup('123456789012', 1);
+  lookup.start([at]);
+  // Verifying the asset storage: the answer waits for it.
+  await idle(verify);
+  const known = await lookup.take(at);
+  if (known === undefined) await w.step();
+  if (!(known ?? w.asset !== null)) w.asset = { lastModified: new Date() };
   // Publishing the other assets: minutes between the existence check and the lock.
   await idle(gap);
   await w.step();
@@ -251,18 +268,24 @@ const gc = (start: number, olderThan: number) =>
     .finally(() => w.race?.release());
 
 describe('a deploy reusing an asset never loses it to a concurrent gc (#8870)', () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'] }));
+  afterEach(() => void vi.useRealTimers());
+
   it('B exists whenever the deploy reads it or its state names it', async () => {
     await fc.assert(
       fc.asyncProperty(
         fc.scheduler(),
         fc.boolean(),
-        fc.array(fc.nat({ max: 24 }), { minLength: 4, maxLength: 4 }),
+        fc.array(fc.nat({ max: 24 }), { minLength: 5, maxLength: 5 }),
         // A tiny --older-than makes the deploy's own upload a candidate too.
         fc.constantFrom(30 * 24 * 60 * 60 * 1000, 1),
         // Two runs that both read the marker before either writes it: the conditional write's race.
         fc.boolean(),
-        async (s, secondGc, [deployStart, gap, gc1Start, gc2Start], olderThan, raced) => {
-        w.step = () => s.schedule(Promise.resolve()).then(() => undefined);
+        async (s, secondGc, [deployStart, verify, gap, gc1Start, gc2Start], olderThan, raced) => {
+        let clock = Date.UTC(2026, 0, 1);
+        vi.setSystemTime(clock);
+        w.step = () =>
+          s.schedule(Promise.resolve()).then(() => void vi.setSystemTime((clock += 10)));
         w.state = new Map([[STATE, stateBody(false, 0)]]);
         w.marker = null;
         w.markerWrites = 0;
@@ -271,7 +294,7 @@ describe('a deploy reusing an asset never loses it to a concurrent gc (#8870)', 
         if (secondGc && raced) armRace();
         const violations: string[] = [];
         const runs = [
-          deploy(violations, deployStart!, gap!),
+          deploy(violations, deployStart!, verify!, gap!),
           gc(gc1Start!, olderThan),
           ...(secondGc ? [gc(gc2Start!, olderThan)] : []),
         ];
