@@ -3840,7 +3840,7 @@ own strong-reference check: that reads the *in-memory* `state.outputs` and
 — only the persisted snapshot copies are cleared. On a clean destroy the
 stack's entry is removed from the exports index outright
 (`removeStackRecord`, see
-[cross-stack internals](cross-stack-internals.md#an-entry-leaves-with-its-producers-record)).
+[cross-stack internals](cross-stack-internals.md#an-entry-leaves-with-its-producer-s-record)).
 A destroy that keeps its record drops the entries too, once a snapshot with the
 cleared outputs is saved. The next deploy resolves the outputs, sees that they
 changed, and publishes them again.
