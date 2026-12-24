@@ -71,12 +71,6 @@ import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
 import { type NestedUnsetRevert, withNestedUnsetCleared } from './revert-nested-unset.js';
 
-export interface ReRecordedIdentity {
-  physicalId: string;
-  attributes: Record<string, unknown> | undefined;
-  sameContentVersions?: ResourceState['sameContentVersions'];
-}
-
 export interface ApplyRevertUpdateArgs {
   stackTypes?: ReadonlySet<string>;
   logger: ConsoleLogger;
@@ -85,7 +79,11 @@ export interface ApplyRevertUpdateArgs {
   narrowedByLogicalId: Map<string, Record<string, unknown>>;
   reRecordedByLogicalId: Map<
     string,
-    ReRecordedIdentity
+    {
+      physicalId: string;
+      attributes: Record<string, unknown> | undefined;
+      sameContentVersions?: ResourceState['sameContentVersions'];
+    }
   >;
   settledByRevert: Map<string, ResourceState>;
   outcome: DriftedOutcome;

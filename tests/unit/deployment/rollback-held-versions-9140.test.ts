@@ -351,7 +351,7 @@ describe('a revert records the versions with the same content (#9140)', () => {
             }
             const now = recorded.attributes!['LatestVersionNumber'] as string;
             expect(now).toBe(String(live));
-            const next = await planned(recorded, reader);
+            const next = (await planned(recorded, reader)) as string;
             expect(next).toBe(step === 'deploy' ? now : reader);
             reader = next;
             const pruned = withoutUnheldVersions(

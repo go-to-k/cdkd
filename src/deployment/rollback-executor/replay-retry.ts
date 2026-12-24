@@ -375,10 +375,7 @@ export function recordAfterRollbackUpdate(
       )
     )
   );
-  const record = withRevertedVersions(
-    recorded,
-    result?.wasReplaced === true ? undefined : proof
-  );
+  const record = withRevertedVersions(recorded, result?.wasReplaced === true ? undefined : proof);
   if (result?.wasReplaced !== true) return record;
   const { undeclaredWrittenKeys: _oldResourceNames, ...replaced } = record;
   return markReplacedByRevert(replaced as ResourceState);
