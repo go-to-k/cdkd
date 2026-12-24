@@ -210,9 +210,9 @@ BUG_CONFIGS="$BUG_CONFIGS state-destroy-order/S-prefix:AllNamedDestroyed"
 # create-interval/CdkdCreateInterval.tla (#9027; I-foreign: the assumption off).
 CI_CONFIGS="$CI_CONFIGS create-interval/I"
 BUG_CONFIGS="$BUG_CONFIGS create-interval/I-prefix:NoRefusedCreate create-interval/I-split-prefix:NoRefusedCreate create-interval/I-late-prefix:NoRefusedCreate create-interval/I-foreign:NoRefusedCreate"
-# reverted-version/CdkdRevertedVersion.tla (#9140; RV-always: the keep widened to every update).
+# reverted-version/CdkdRevertedVersion.tla (#9140; RV-assumed: no proof of the content; RV-keep: the record keeps the earlier version).
 CI_CONFIGS="$CI_CONFIGS reverted-version/RV"
-BUG_CONFIGS="$BUG_CONFIGS reverted-version/RV-prefix:UnmovedReaderKept reverted-version/RV-always:MovedReaderFollows"
+BUG_CONFIGS="$BUG_CONFIGS reverted-version/RV-prefix:UnmovedReaderKept reverted-version/RV-assumed:KeptReaderSameContent reverted-version/RV-keep:NewReaderCurrent"
 
 module_for() {
   case "$1" in

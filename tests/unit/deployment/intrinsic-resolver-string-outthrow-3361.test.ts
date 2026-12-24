@@ -261,11 +261,14 @@ describe('constructed EC2 attributes (#3361)', () => {
     ]);
   });
 
-  it('a LaunchTemplate version read failing unconvertibly refuses naming the failure, not a TypeError', async () => {
+  it('a LaunchTemplate version read failing unconvertibly degrades to $Latest', async () => {
     aws.ec2 = () => Promise.reject(unconvertible());
     await expect(
       getAtt('AWS::EC2::LaunchTemplate', 'LatestVersionNumber', 'lt-0abc')
-    ).rejects.toThrow('DescribeLaunchTemplates failed');
+    ).resolves.toBe('$Latest');
+    expect(linesWith('DescribeLaunchTemplates(lt-0abc) failed')).toEqual([
+      expect.stringContaining(PLACEHOLDER),
+    ]);
   });
 
   it('a Fn::GetAZs describe failing unconvertibly refuses naming the failure, not a TypeError', async () => {

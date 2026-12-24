@@ -245,10 +245,14 @@ whose `Ref` its handler may move by answering an Update with a new
 
 A revert does not count as such an update for a version number. AWS has no way
 back to an earlier version, so a rollback or `cdkd drift --revert` of a launch
-template makes one more version with the earlier content. State keeps the version
-the readers already use, so the original template changes nothing; the next
-update of the launch template moves them to the version it makes (issue #9140).
-The attributes this covers are `OWNER_VERSION_ATTRS` in
+template makes one more version with the earlier content. The record takes the
+new version, and `sameContentVersions` names the earlier ones when the content
+the revert sent is exactly the content the earlier record describes. The diff,
+the deploy and the outputs then keep an unchanged reader on the version it was
+given (`src/deployment/same-content-versions.ts`). A new reader, a reader that is
+replaced, and a literal version take what the template gives now. The next update
+of the launch template drops the field and moves every reader (issue #9140). The
+attributes this covers are `OWNER_VERSION_ATTRS` in
 `src/analyzer/diff-calculator/moved-attr-lifetime.ts`.
 
 Which read-only attributes an in-place update moves is classified, not

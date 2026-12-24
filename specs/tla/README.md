@@ -64,7 +64,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `lattice-target-drain/CdkdLatticeDrain.tla` | A VPC Lattice target taken off and declared again by Cloud Control updates while AWS drains it | #9083 (fixed: cdkd judges the targets by their states and registers a wanted one AWS does not hold) |
 | `state-destroy-order/CdkdStateDestroyOrder.tla` | `cdkd state destroy` over named stacks linked by `Fn::ImportValue`, typed in any order, and the active-import refusal that ends the run | #9137 (fixed: the named stacks are destroyed consumers first) |
 | `create-interval/CdkdCreateInterval.tla` | Creates of a type AWS accepts once per minute per account and Region (`AWS::HealthLake::FHIRDatastore`), sent by one process, with a handler that reaches the service late, and beside another process | #9027 (fixed: the sends of one process are spaced; a create that failed is still never re-sent) |
-| `reverted-version/CdkdRevertedVersion.tla` | A versioned resource (an EC2 launch template) and a reader of its version number, over deploys, failed deploys with their rollback, and `cdkd drift --revert` | #9140 (fixed: a revert keeps the recorded version its readers hold, modelled as `Keep = "revert"`) |
+| `reverted-version/CdkdRevertedVersion.tla` | A versioned resource (an EC2 launch template, a state machine) and a reader of its version, over deploys, failed deploys with their rollback, and `cdkd drift --revert` before and after an `--accept` | #9140 (fixed: a revert records its new version and the earlier ones it proved to have the same content, and a reader that holds one is kept, modelled as `Rule = "proven"`) |
 
 ## Running
 
@@ -388,9 +388,10 @@ the model changed so that an invariant that held on main no longer does.
 | `create-interval/I-split-prefix` | `Atomic = FALSE` (the send is recorded in a later step than the check) | NoRefusedCreate | **violated**, witness — two waiters take the same minute |
 | `create-interval/I-late-prefix` | `Gap = Minute` (no room for a handler that reaches the service late) | NoRefusedCreate | **violated**, witness |
 | `create-interval/I-foreign` | `Foreign = TRUE` (the assumption off: another process creates one) | NoRefusedCreate | **violated**, by design: cdkd does not look for it |
-| `reverted-version/RV` | `Keep = "revert"` (main), 3 contents, 7 versions | TypeOK, UnmovedReaderKept, MovedReaderFollows | holds (CI) — #9140 fixed |
-| `reverted-version/RV-prefix` | `Keep = "never"`: the record takes the version the revert made (main before #9140) | UnmovedReaderKept | **violated: #9140**, pre-fix witness |
-| `reverted-version/RV-always` | `Keep = "always"`: a successful update keeps the earlier version too | MovedReaderFollows | **violated**: why the keep is for reverts alone |
+| `reverted-version/RV` | `Rule = "proven"` (main), 3 contents, 7 versions | TypeOK, UnmovedReaderKept, KeptReaderSameContent, NewReaderCurrent | holds (CI) — #9140 fixed |
+| `reverted-version/RV-prefix` | `Rule = "never"`: no version is known equal to the one the revert made (main before #9140) | UnmovedReaderKept | **violated: #9140**, pre-fix witness |
+| `reverted-version/RV-assumed` | `Rule = "assumed"`: every revert is taken for the earlier content | KeptReaderSameContent | **violated**: why the sent content must prove it (`--accept`, then `--revert`) |
+| `reverted-version/RV-keep` | `Rule = "keep"`: the record goes on naming the earlier version | NewReaderCurrent | **violated**: a state machine version publishes only from the current revision |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to

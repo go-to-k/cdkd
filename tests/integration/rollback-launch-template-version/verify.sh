@@ -62,6 +62,16 @@ instance_field() { # usage: instance_field <instance id> <query under the instan
   aws ec2 describe-instances --instance-ids "$1" --region "${REGION}" \
     --query "Reservations[0].Instances[0].$2" --output text
 }
+revision() { # usage: revision <machine|version>; the recorded revision id
+  case "$1" in
+    machine) state_json | jq -r '.resources.Sm.attributes.StateMachineRevisionId // "<absent>"' ;;
+    version) state_json | jq -r '.resources.SmVersion.properties.StateMachineRevisionId // "<absent>"' ;;
+  esac
+}
+live_machine_versions() { # usage: live_machine_versions <state machine arn>; sorted, space separated
+  aws stepfunctions list-state-machine-versions --state-machine-arn "$1" --region "${REGION}" \
+    --query 'stateMachineVersions[].stateMachineVersionArn' --output text | tr '\t' '\n' | sort | xargs
+}
 assert_equal() { # usage: assert_equal "<desc>" <expected> <actual>
   if [ "$3" != "$2" ]; then
     echo "FAIL: #9140: $1: got '$3', expected '$2'" >&2
@@ -116,17 +126,25 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-unset LT_VERSION_HOPS LT_VERSION_FAIL
+unset LT_VERSION_HOPS LT_VERSION_FAIL LT_VERSION_ANOTHER
 
 echo "==> Pre-run cleanup"
 cleanup
 
-echo "==> Phase 1: deploy; both readers use version 1"
+echo "==> Phase 1: deploy; the readers use version 1"
 run_cdkd deploy --yes
 LT="$(state_id Lt)"
 GROUP="$(state_id Asg)"
 INSTANCE_A="$(state_id Inst)"
 INSTANCES_SEEN="${INSTANCE_A}"
+MACHINE="$(state_id Sm)"
+PUBLISHED_A="$(state_id SmVersion)"
+if [ -z "${MACHINE}" ] || [ "${PUBLISHED_A}" != "${MACHINE}:1" ]; then
+  echo "FAIL: Phase 1: state records state machine '${MACHINE}', version '${PUBLISHED_A}'" >&2
+  exit 1
+fi
+REVISION_A="$(revision machine)"
+assert_equal "Phase 1: the revision the state machine version reads" "${REVISION_A}" "$(revision version)"
 if [ -z "${LT}" ] || [ -z "${GROUP}" ] || [ -z "${INSTANCE_A}" ]; then
   echo "FAIL: Phase 1: state records launch template '${LT}', group '${GROUP}', instance '${INSTANCE_A}'" >&2
   exit 1
@@ -147,10 +165,17 @@ fi
 if [ "$(live_version "${LT}")" != "3" ]; then
   fail_with_output "Phase 2: the launch template is at version $(live_version "${LT}"), expected 3" "${P2_OUT}"
 fi
-assert_equal "Phase 2: recorded versions (template, group, instance, output)" "1 1 1 1" "$(recorded_versions)"
+assert_equal "Phase 2: recorded versions (template, group, instance, output)" "3 1 1 1" "$(recorded_versions)"
+assert_equal "Phase 2: the launch template's earlier versions with the same content" '{"current":"3","earlier":["1"]}' \
+  "$(state_json | jq -c '.resources.Lt.sameContentVersions.LatestVersionNumber')"
+# Premise: the rollback made another revision too.
+if [ "$(revision machine)" = "${REVISION_A}" ]; then
+  fail_with_output "Phase 2: the state machine is still at revision ${REVISION_A}" "${P2_OUT}"
+fi
+assert_equal "Phase 2: the revision the state machine version reads" "${REVISION_A}" "$(revision version)"
 assert_equal "Phase 2: the group's live version" "1" "$(group_version "${GROUP}")"
 assert_equal "Phase 2: the recorded instance" "${INSTANCE_A}" "$(state_id Inst)"
-echo "    AWS holds version 3; the readers and the records stay on version 1"
+echo "    AWS and the template's record hold version 3; the readers stay on version 1"
 
 echo "==> Phase 3: the original template changes nothing"
 P3_RC=0
@@ -166,39 +191,72 @@ assert_equal "Phase 3: the instance" "${INSTANCE_A}" "$(state_id Inst)"
 assert_equal "Phase 3: the instance's state" "running" "$(instance_field "${INSTANCE_A}" State.Name)"
 assert_equal "Phase 3: the launch template's live version" "3" "$(live_version "${LT}")"
 assert_equal "Phase 3: the group's live version" "1" "$(group_version "${GROUP}")"
-echo "    diff --fail is clean; instance ${INSTANCE_A} is kept"
+assert_equal "Phase 3: the state machine version" "${PUBLISHED_A}" "$(state_id SmVersion)"
+assert_equal "Phase 3: the live state machine versions" "${PUBLISHED_A}" "$(live_machine_versions "${MACHINE}")"
+echo "    diff --fail is clean; instance ${INSTANCE_A} and ${PUBLISHED_A} are kept"
 
-echo "==> Phase 4: a real launch template change moves both readers"
+echo "==> Phase 4: new readers get the current version; a group update keeps its own"
 P4_RC=0
-P4_OUT="$(LT_VERSION_HOPS=3 run_cdkd diff --fail-on destructive)" || P4_RC=$?
-if [ "${P4_RC}" -ne 1 ]; then
-  fail_with_output "Phase 4: diff --fail-on destructive exited ${P4_RC}, expected 1" "${P4_OUT}"
+P4_OUT="$(LT_VERSION_ANOTHER=true run_cdkd diff --fail-on destructive)" || P4_RC=$?
+if [ "${P4_RC}" -ne 0 ]; then
+  fail_with_output "Phase 4: diff --fail-on destructive exited ${P4_RC}, expected 0" "${P4_OUT}"
 fi
-if ! grep -qE 'AWS::EC2::Instance .*Inst (may|will) be replaced' <<<"${P4_OUT}"; then
-  fail_with_output "Phase 4: diff does not report the instance's replacement" "${P4_OUT}"
+LT_VERSION_ANOTHER=true run_cdkd deploy --yes
+NEW_GROUP="$(state_id NewAsg)"
+assert_equal "Phase 4: the new group's live version" "3" "$(group_version "${NEW_GROUP}")"
+assert_equal "Phase 4: the group's live version" "1" "$(group_version "${GROUP}")"
+assert_equal "Phase 4: the group's live maximum size" "1" "$(aws autoscaling describe-auto-scaling-groups \
+  --auto-scaling-group-names "${GROUP}" --region "${REGION}" --query 'AutoScalingGroups[0].MaxSize' --output text)"
+assert_equal "Phase 4: the instance" "${INSTANCE_A}" "$(state_id Inst)"
+assert_equal "Phase 4: the state machine version" "${PUBLISHED_A}" "$(state_id SmVersion)"
+assert_equal "Phase 4: the new state machine version" "${MACHINE}:2" "$(state_id NewSmVersion)"
+assert_equal "Phase 4: recorded versions (template, group, instance, output)" "3 1 1 1" "$(recorded_versions)"
+echo "    group ${NEW_GROUP} uses version 3; ${MACHINE##*:}:2 is published"
+
+echo "==> Phase 5: a real change moves every reader"
+P5_RC=0
+P5_OUT="$(LT_VERSION_HOPS=3 run_cdkd diff --fail-on destructive)" || P5_RC=$?
+if [ "${P5_RC}" -ne 1 ]; then
+  fail_with_output "Phase 5: diff --fail-on destructive exited ${P5_RC}, expected 1" "${P5_OUT}"
+fi
+if ! grep -qE 'AWS::EC2::Instance .*Inst (may|will) be replaced' <<<"${P5_OUT}"; then
+  fail_with_output "Phase 5: diff does not report the instance's replacement" "${P5_OUT}"
 fi
 LT_VERSION_HOPS=3 run_cdkd deploy --yes
 INSTANCE_B="$(state_id Inst)"
 INSTANCES_SEEN="${INSTANCE_A} ${INSTANCE_B}"
 if [ "${INSTANCE_B}" = "${INSTANCE_A}" ]; then
-  echo "FAIL: #9140: Phase 4: the instance was not replaced for launch template version 4" >&2
+  echo "FAIL: #9140: Phase 5: the instance was not replaced for launch template version 4" >&2
   exit 1
 fi
-assert_equal "Phase 4: the launch template's live version" "4" "$(live_version "${LT}")"
-assert_equal "Phase 4: recorded versions (template, group, instance, output)" "4 4 4 4" "$(recorded_versions)"
-assert_equal "Phase 4: the group's live version" "4" "$(group_version "${GROUP}")"
-assert_equal "Phase 4: the new instance's hop limit" "3" "$(instance_field "${INSTANCE_B}" MetadataOptions.HttpPutResponseHopLimit)"
+assert_equal "Phase 5: the launch template's live version" "4" "$(live_version "${LT}")"
+assert_equal "Phase 5: recorded versions (template, group, instance, output)" "4 4 4 4" "$(recorded_versions)"
+assert_equal "Phase 5: the group's live version" "4" "$(group_version "${GROUP}")"
+assert_equal "Phase 5: the new instance's hop limit" "3" "$(instance_field "${INSTANCE_B}" MetadataOptions.HttpPutResponseHopLimit)"
 assert_instance_gone "the old instance ${INSTANCE_A} survived the replacement" "${INSTANCE_A}"
+PUBLISHED_B="$(state_id SmVersion)"
+assert_equal "Phase 5: the state machine version" "${MACHINE}:3" "${PUBLISHED_B}"
+assert_equal "Phase 5: the revision the state machine version reads" "$(revision machine)" "$(revision version)"
+assert_equal "Phase 5: the live state machine versions" "${PUBLISHED_B}" "$(live_machine_versions "${MACHINE}")"
 echo "    instance replaced (${INSTANCE_A} -> ${INSTANCE_B}); the group moved to version 4"
 
-echo "==> Phase 5: destroy"
+echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_instance_gone "instance ${INSTANCE_B} still exists after destroy" "${INSTANCE_B}"
 GROUPS_LEFT="$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "${GROUP}" \
   --region "${REGION}" --query 'length(AutoScalingGroups)' --output text)"
-assert_equal "Phase 5: groups left after destroy" "0" "${GROUPS_LEFT}"
+assert_equal "Phase 6: groups left after destroy" "0" "${GROUPS_LEFT}"
+# A deleted state machine stays DELETING for a moment.
+for _ in $(seq 1 12); do
+  if gone_probe aws stepfunctions describe-state-machine --state-machine-arn "${MACHINE}" --region "${REGION}"; then
+    break
+  fi
+  sleep 5
+done
+assert_gone "state machine ${MACHINE} still exists after destroy" \
+  aws stepfunctions describe-state-machine --state-machine-arn "${MACHINE}" --region "${REGION}"
 assert_gone "launch template ${LT} still exists after destroy" \
   aws ec2 describe-launch-templates --launch-template-ids "${LT}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
-echo "[verify] PASS - readers of a rolled-back launch template keep their version (#9140), all 5 phases passed"
+echo "[verify] PASS - readers of a rolled-back launch template keep their version (#9140), all 6 phases passed"

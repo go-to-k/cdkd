@@ -331,7 +331,7 @@ describe('a revert records the versions with the same content (#9140)', () => {
     expect(state.R.sameContentVersions).toBeUndefined();
   });
 
-  // The property twin of UnmovedReaderKept and MovedReaderFollows in specs/tla/reverted-version.
+  // The property twin of UnmovedReaderKept and NewReaderCurrent in specs/tla/reverted-version.
   it('keeps a reader until a change is applied, over any run of deploys', async () => {
     await fc.assert(
       fc.asyncProperty(

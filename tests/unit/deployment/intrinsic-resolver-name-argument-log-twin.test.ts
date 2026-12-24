@@ -753,8 +753,9 @@ describe('issue #3150: Fn::GetAtt attribute names', () => {
       expect(message).not.toContain('PrivateIp');
     });
 
-    it('the launch-template read failure refusal', async () => {
-      const message = await messageOf(
+    it('the launch-template read failure line', async () => {
+      const resolver = new IntrinsicFunctionResolver('us-east-1');
+      const value = await resolver.resolve(
         { 'Fn::GetAtt': ['Lt', sub('LatestVersion${P}ber', 'num')] },
         makeContext({
           resources: {
@@ -765,11 +766,14 @@ describe('issue #3150: Fn::GetAtt attribute names', () => {
               attributes: {},
             },
           },
-        })
+        }) as never
       );
-      expect(message).toMatch(/^Cannot resolve Fn::GetAtt \[Lt, LatestVersion\*\*\*ber\]/);
-      expect(message).toContain('DescribeLaunchTemplates failed');
-      expect(message).not.toContain('LatestVersionNumber');
+      expect(value).toBe('$Latest');
+      expect(
+        everyLine().some((l) =>
+          l.startsWith('DescribeLaunchTemplates(lt-0123456789abcdef0) failed for LatestVersion***ber: ')
+        )
+      ).toBe(true);
       expectNowhere('LatestVersionNumber');
     });
 

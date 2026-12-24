@@ -1,65 +1,86 @@
 ------------------------ MODULE CdkdRevertedVersion ------------------------
-(* A resource AWS versions (an EC2 launch template) and a reader that holds
-   one version number through `Fn::GetAtt` (an instance launched from it).
+(* A resource AWS versions (an EC2 launch template, a state machine) and a
+   reader that holds one version through `Fn::GetAtt` (an instance launched
+   from it, a published state machine version).
    Every update makes one more version, a revert included, so the version a
    rollback or `cdkd drift --revert` makes is new although its content is not.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
-     src/deployment/rollback-executor/reverted-versions.ts
+     src/deployment/same-content-versions.ts
      src/deployment/rollback-executor/replay-retry.ts
 
    Code map:
      Deploy(c)      a deploy of content c that succeeds.  Unchanged content
-                    leaves the producer alone; the plan then compares the
-                    reader's recorded number with the producer's
+                    leaves the producer alone; holdVersions then keeps a
+                    reader whose version is the recorded one or in `equal`
      FailedDeploy   a deploy of content c that fails after the producer's
                     update, with the reader updated or not, and its rollback:
                     replay-retry.ts#recordAfterRollbackUpdate records the revert
      DriftRevert    a change made outside cdkd and its `drift --revert`, which
                     records through the same function
-     Recorded(n)    reverted-versions.ts#keepVersionsReadersHold (`Keep` =
-                    "revert"): the record keeps the earlier number
+     AcceptRevert   the same after `drift --accept`: the revert sends the
+                    accepted content, not the one the template declares
+     Reverted       same-content-versions.ts#withRevertedVersions: `equal` is
+                    `earlier`, and `declared = FALSE` an empty `earlier`
 
    ASSUMPTIONS: AWS keeps every version it made; the rollback restores the
    reader's record and the resource itself to the version it held before. *)
 EXTENDS Naturals, Sequences
 
-CONSTANTS Keep, Contents, MaxVersions
+CONSTANTS
+  \* "proven": main.  "never": no version is known equal (main before #9140).
+  \* "assumed": every revert is taken for the earlier content.
+  \* "keep": the record goes on naming the earlier version.
+  Rule,
+  Contents, MaxVersions
 
-VARIABLES versions, recorded, held, applied, movedUnchanged
+VARIABLES versions, recorded, equal, declared, held, applied, doubt, movedUnchanged
 
-vars == <<versions, recorded, held, applied, movedUnchanged>>
+vars == <<versions, recorded, equal, declared, held, applied, doubt, movedUnchanged>>
 
 Init ==
   /\ applied \in Contents
   /\ versions = <<applied>>
   /\ recorded = 1 /\ held = 1
-  /\ movedUnchanged = FALSE
-
-Recorded(n) == IF Keep = "never" THEN n ELSE recorded
+  /\ equal = {} /\ declared = TRUE
+  /\ doubt = FALSE /\ movedUnchanged = FALSE
 
 Deploy(c) ==
   /\ IF c = applied
-       THEN /\ held' = recorded
-            /\ movedUnchanged' = (movedUnchanged \/ held # recorded)
-            /\ UNCHANGED <<versions, recorded>>
+       THEN LET moves == held # recorded /\ held \notin equal IN
+            /\ held' = IF moves THEN recorded ELSE held
+            /\ movedUnchanged' = (movedUnchanged \/ (moves /\ ~doubt))
+            /\ doubt' = (doubt /\ ~(moves /\ declared))
+            /\ UNCHANGED <<versions, recorded, equal, declared>>
        ELSE /\ Len(versions) < MaxVersions
             /\ versions' = Append(versions, c)
-            /\ recorded' = IF Keep = "always" THEN recorded ELSE Len(versions')
+            /\ recorded' = Len(versions')
             /\ held' = recorded'
+            /\ equal' = {} /\ declared' = TRUE
+            /\ doubt' = FALSE
             /\ UNCHANGED movedUnchanged
   /\ applied' = c
 
-RevertedAfter(c) ==
+\* `out` is the version between; `sent` the content the revert sends.
+Reverted(out, sent) ==
+  LET same == Rule = "assumed" \/ sent = applied IN
   /\ Len(versions) + 1 < MaxVersions
-  /\ versions' = versions \o <<c, applied>>
-  /\ recorded' = Recorded(Len(versions'))
+  /\ versions' = versions \o <<out, sent>>
+  /\ recorded' = IF Rule = "keep" THEN recorded ELSE Len(versions')
+  /\ equal' = IF Rule \in {"proven", "assumed"} /\ same /\ declared
+                THEN equal \cup {recorded}
+                ELSE {}
+  /\ declared' = same
+  /\ doubt' = (doubt \/ ~same)
   /\ UNCHANGED <<held, applied, movedUnchanged>>
 
-FailedDeploy == \E c \in Contents \ {applied} : RevertedAfter(c)
-DriftRevert == \E c \in Contents \ {applied} : RevertedAfter(c)
+FailedDeploy == \E c \in Contents \ {applied} : Reverted(c, applied)
+DriftRevert == \E c \in Contents \ {applied} : Reverted(c, applied)
+AcceptRevert == \E c \in Contents \ {applied} : Reverted(c, c)
 
-Next == (\E c \in Contents : Deploy(c)) \/ FailedDeploy \/ DriftRevert
+Next ==
+  \/ \E c \in Contents : Deploy(c)
+  \/ FailedDeploy \/ DriftRevert \/ AcceptRevert
 
 Spec == Init /\ [][Next]_vars
 
@@ -67,16 +88,18 @@ TypeOK ==
   /\ versions \in Seq(Contents)
   /\ recorded \in 1..Len(versions)
   /\ held \in 1..Len(versions)
+  /\ equal \subseteq 1..Len(versions)
   /\ applied \in Contents
-  /\ movedUnchanged \in BOOLEAN
+  /\ {declared, doubt, movedUnchanged} \subseteq BOOLEAN
 
 \* A deploy of the content already applied moves no reader: for a create-only
-\* reader a move is a replacement.
+\* reader a move is a replacement.  A revert of accepted content is exempt.
 UnmovedReaderKept == ~movedUnchanged
 
-\* The version a reader holds, and the one a new reader would get, both have
-\* the content the last successful deploy applied.
-MovedReaderFollows ==
-  /\ versions[held] = applied
-  /\ versions[recorded] = applied
+\* A reader is kept only on the content a new reader would get.
+KeptReaderSameContent == \A v \in equal : versions[v] = versions[recorded]
+
+\* A new reader gets the version AWS calls current, which is the only one a
+\* state machine version can be published from.
+NewReaderCurrent == recorded = Len(versions)
 =============================================================================
