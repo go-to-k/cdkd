@@ -27,6 +27,7 @@ import {
   undeclaredGrantDriftKeys,
 } from '../../../analyzer/drift-undeclared-grants.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { ownValue } from '../../../utils/own-keys.js';
 import {
   reportResource,
   reportPath,
@@ -349,7 +350,8 @@ export function printRevertPlan(
           ...(stateResource.observedProperties ?? stateResource.properties ?? {}),
         };
         for (const key of Object.keys(unsetKeys?.get(o)?.resetByValue ?? {})) {
-          if (isTagListKey(key) && !Object.hasOwn(tagBaseline, key)) tagBaseline[key] = [];
+          if (!isTagListKey(key) || Object.hasOwn(tagBaseline, key)) continue;
+          tagBaseline[key] = Array.isArray(ownValue(o.awsProperties, key)) ? [] : {};
         }
         const preserved = findRevertPreservedTagKeys(o.changes, tagBaseline, o.awsProperties);
         const cannotMaskKeys = o.secretsIncomplete;

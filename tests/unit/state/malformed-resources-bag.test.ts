@@ -5681,7 +5681,7 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
     ],
     [
       'src/cli/commands/drift/revert-merge.ts',
-      2,
+      3,
       'sets of RENDERED report paths; nothing is SERVED by these, they only ' +
         'deduplicate what is printed',
     ],

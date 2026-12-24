@@ -1,3 +1,4 @@
+import { IN_PLACE_TAG_TYPES } from '../in-place-tag-types.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { UpdateContext } from '../../types/resource.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
@@ -262,6 +263,8 @@ export function omicsTagsHeld(previous: unknown, desired: unknown, live: unknown
 }
 
 export function serviceStepWholeKeys(resourceType: string): ReadonlySet<string> | undefined {
-  return OMICS_WORKFLOW_FIELDS.has(resourceType) ? WHOLE_TAGS : undefined;
+  return OMICS_WORKFLOW_FIELDS.has(resourceType) || IN_PLACE_TAG_TYPES.has(resourceType)
+    ? WHOLE_TAGS
+    : undefined;
 }
 const WHOLE_TAGS: ReadonlySet<string> = new Set(['Tags']);

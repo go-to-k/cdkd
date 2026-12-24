@@ -1441,7 +1441,7 @@ echo "    OK: /dev/sdf DeleteOnTermination is False on the same instance (issue 
 
 echo "==> Phase 1g2: removing /dev/sdf DeleteOnTermination is refused (issue #7905)"
 removal_deploy P1G2_OUTPUT any CDKD_TEST_REMOVAL=true CDKD_TEST_IP_READER=true CDKD_TEST_DOT_7905=remove
-if ! grep -qF "BlockDeviceMappings Ebs.DeleteOnTermination of /dev/sdf was removed from the template, and CloudFormation fails that update" <<<"${P1G2_OUTPUT}"; then
+if ! grep -qF "BlockDeviceMappings (removing Ebs.DeleteOnTermination) cannot be changed this way on an existing resource" <<<"${P1G2_OUTPUT}"; then
   echo "FAIL: issue #7905 -- the deploy removing /dev/sdf DeleteOnTermination was not refused (log above); CloudFormation fails that update" >&2
   exit 1
 fi

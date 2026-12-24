@@ -1,0 +1,7 @@
+{
+  "Parameters": {
+    "SageMakerProjectName": { "Type": "String" },
+    "SageMakerProjectId": { "Type": "String" }
+  },
+  "Resources": { "Handle": { "Type": "AWS::CloudFormation::WaitConditionHandle" } }
+}

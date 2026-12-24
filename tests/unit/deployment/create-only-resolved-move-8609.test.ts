@@ -18,6 +18,7 @@ import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-
 import { withSpecReplacementPaths } from '../../../src/provisioning/create-only-properties.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { raiseResolvedCreateOnlyReplacements } from '../../../src/deployment/deploy-engine/update/create-only-moves.js';
+import { withoutInPlaceTags } from '../../../src/provisioning/in-place-tag-types.js';
 import type { ResourceChange } from '../../../src/types/state.js';
 
 vi.mock('../../../src/provisioning/create-only-properties.js', async (importOriginal) => {
@@ -78,7 +79,7 @@ const population: Row[] = [];
 for (const [type, paths] of CREATE_ONLY_PATHS_SNAPSHOT) {
   const writeOnly = new Set((WRITE_ONLY_PATHS_SNAPSHOT.get(type) ?? []).map((p) => p[0]!));
   const withSpec = withSpecReplacementPaths(type, paths);
-  for (const path of paths) {
+  for (const path of withoutInPlaceTags(type, paths)) {
     if (rules.isClassified(type, path[0]!)) continue;
     const wholeKey = withSpec.some((p) => p.length === 1 && p[0] === path[0]);
     population.push({ type, path, writeOnly: writeOnly.has(path[0]!), wholeKey });

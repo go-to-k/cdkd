@@ -1,5 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-6 (dated in scripts/cfn-verdicts.ts) */
-import { refused16 } from './cc-top-level-removals-batch-16.js';
+import { refused16, TAGS_RESET_9081 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_14 } from './cc-top-level-removals-batch-14.js';
 import { RESET_13 } from './cc-top-level-removals-batch-13.js';
 import { refused12 } from './cc-top-level-removals-batch-12.js';
@@ -128,11 +128,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
     {
       DatapointsToAlarm: NEEDS_DATAPOINTS,
       Description: { ...NEEDS_DATAPOINTS, onlyWhileUndeclared: ['DatapointsToAlarm'] },
+      Tags: TAGS_RESET_9081,
     },
   ],
-  ['AWS::MediaLive::CloudWatchAlarmTemplateGroup', { Description: KEPT }],
-  ['AWS::MediaLive::EventBridgeRuleTemplate', { Description: KEPT, EventTargets: RESET_9 }],
-  ['AWS::MediaLive::EventBridgeRuleTemplateGroup', { Description: KEPT }],
+  ['AWS::MediaLive::CloudWatchAlarmTemplateGroup', { Description: KEPT, Tags: TAGS_RESET_9081 }],
+  [
+    'AWS::MediaLive::EventBridgeRuleTemplate',
+    { Description: KEPT, EventTargets: RESET_9, Tags: TAGS_RESET_9081 },
+  ],
+  ['AWS::MediaLive::EventBridgeRuleTemplateGroup', { Description: KEPT, Tags: TAGS_RESET_9081 }],
   [
     'AWS::MediaLive::InputSecurityGroup',
     {
