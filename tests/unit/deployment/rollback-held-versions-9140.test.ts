@@ -181,6 +181,29 @@ describe('a revert keeps the version its readers hold (#9140)', () => {
     expect(attributesOf(false)).toEqual({ LatestVersionNumber: '7' });
   });
 
+  it('takes the new version when the failed update runs on another copy than the journal names', async () => {
+    const type = 'AWS::EC2::LaunchTemplate';
+    const versions = (n: string): Attributes => ({ LatestVersionNumber: n });
+    const state = { R: record(type, 'new', versions('2')) };
+    const update = vi.fn(() => Promise.resolve(inPlace(versions('3'))));
+    const op = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: type,
+      physicalId: 'phys',
+      previousState: { ...record(type, 'old', versions('1')), physicalId: 'earlier' },
+    };
+    await replayFailedOperations([op as unknown as FailedOperation], state, 'S', {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: {
+        getProviderFor: () => ({ provider: { update }, provisionedBy: 'sdk' }),
+      } as unknown as RollbackExecutorContext['providerRegistry'],
+    });
+    expect(update).toHaveBeenCalledOnce();
+    expect(state.R).toMatchObject({ physicalId: 'phys', attributes: versions('3') });
+  });
+
   it('never keeps a masked version', () => {
     const restored = record('AWS::EC2::LaunchTemplate', 'old', { LatestVersionNumber: '***' });
     expect(

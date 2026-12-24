@@ -23,7 +23,6 @@ import {
 } from '../secret-redaction.js';
 import { updatePartialMessage, updatePartialReason } from '../update-outcome.js';
 import { redactRollbackRecord } from './replay-secrets.js';
-import { isSameCopy } from './reverted-versions.js';
 import { deepEqual, movedIdLeftForCleanup } from './plan.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import {
@@ -604,12 +603,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ? { ...restored, physicalId: current.physicalId }
     : restored;
   const revertedRecord = withRegeneratedVersions(
-    recordAfterRollbackUpdate(
-      restoreBase,
-      revertResult,
-      identityWarner(logger, mask, op),
-      isSameCopy(restored, current)
-    ),
+    recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op)),
     resolver,
     secrets,
     ctx.region

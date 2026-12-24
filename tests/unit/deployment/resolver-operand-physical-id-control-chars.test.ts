@@ -315,19 +315,24 @@ describe('a state-record PHYSICAL ID is sanitized at every resolver render (#347
     });
   });
 
-  it("keeps a hostile ServiceDiscovery HostedZoneId out of its failed-read REFUSAL, and sanitizes its --verbose echo", async () => {
+  it.each([
+    ['AWS::ServiceDiscovery::PrivateDnsNamespace', 'HostedZoneId', 'GetNamespace', 'ns'],
+    ['AWS::EC2::LaunchTemplate', 'LatestVersionNumber', 'DescribeLaunchTemplates', 'lt'],
+  ])("keeps a hostile %s %s out of its failed-read REFUSAL, and sanitizes its --verbose echo", async (type, attribute, api, prefix) => {
     // Since issue #4077 a failed read refuses instead of warning and answering
     // `undefined`: the id renders in the refusal, AWS's echo of it on the
     // debug line `describeFailureObserved` writes.
     aws.sd = async (command) => {
       throw echoing(command.input?.['Id']);
     };
-    const type = 'AWS::ServiceDiscovery::PrivateDnsNamespace';
+    aws.ec2 = async (command) => {
+      throw echoing((command.input?.['LaunchTemplateIds'] as string[] | undefined)?.[0]);
+    };
     const refused = async (id: string): Promise<{ lines: string[]; message: string }> => {
       let message = '';
       const lines = await capture(() =>
         resolver()
-          .resolve({ 'Fn::GetAtt': ['Thing', 'HostedZoneId'] }, {
+          .resolve({ 'Fn::GetAtt': ['Thing', attribute] }, {
             template: { Resources: { Thing: { Type: type } } },
             resources: {
               Thing: { physicalId: id, resourceType: type, properties: {}, dependencies: [] },
@@ -337,42 +342,26 @@ describe('a state-record PHYSICAL ID is sanitized at every resolver render (#347
             message = e instanceof Error ? e.message : String(e);
           })
       );
-      expect(message, 'the HostedZoneId read did not refuse').toMatch(
-        /^Cannot resolve Fn::GetAtt \[Thing, HostedZoneId\]/
+      expect(message, `the ${attribute} read did not refuse`).toContain(
+        `Cannot resolve Fn::GetAtt [Thing, ${attribute}]`
       );
       return { lines, message };
     };
 
-    const got = await refused(`ns-${EVIL}`);
+    const got = await refused(`${prefix}-${EVIL}`);
     // The refusal describes an altered id rather than quoting it by hand
     // (go-to-k/cdkd#3950), so it pins the id's absence; the debug line below
     // still renders AWS's echo of it, sanitized.
-    expectClean(got.message, 'the HostedZoneId refusal');
+    expectClean(got.message, `the ${attribute} refusal`);
     expect(got.message).toContain(
-      'The physical id (not shown: it is not a plain identifier) is not a usable HostedZoneId'
+      `The physical id (not shown: it is not a plain identifier) is not a usable ${attribute}`
     );
-    const debug = line(got.lines, 'GetNamespace failed (Error): ');
-    expectSanitized(debug, 'the GetNamespace debug line');
+    const debug = line(got.lines, `${api} failed (Error): `);
+    expectSanitized(debug, `the ${api} debug line`);
 
-    const control = await refused('ns-0abc');
-    expect(control.message).toContain('The physical id "ns-0abc" is not a usable HostedZoneId');
-    expect(control.lines).toContain("GetNamespace failed (Error): The ID 'ns-0abc' does not exist");
-  });
-
-  it("sanitizes LaunchTemplate's DescribeLaunchTemplates failure WARN", async () => {
-    aws.ec2 = async (command) => {
-      throw echoing((command.input?.['LaunchTemplateIds'] as string[] | undefined)?.[0]);
-    };
-    const type = 'AWS::EC2::LaunchTemplate';
-    const got = await getAtt(type, 'LatestVersionNumber', `lt-${EVIL}`);
-    const warn = line(got, 'DescribeLaunchTemplates(');
-    expectSanitized(warn, 'the DescribeLaunchTemplates warn');
-    expect(renders(warn)).toBe(2);
-
-    const control = await getAtt(type, 'LatestVersionNumber', 'lt-0abc');
-    expect(control).toContain(
-      "DescribeLaunchTemplates(lt-0abc) failed for LatestVersionNumber: The ID 'lt-0abc' does not exist"
-    );
+    const control = await refused(`${prefix}-0abc`);
+    expect(control.message).toContain(`The physical id "${prefix}-0abc" is not a usable ${attribute}`);
+    expect(control.lines).toContain(`${api} failed (Error): The ID '${prefix}-0abc' does not exist`);
   });
 });
 

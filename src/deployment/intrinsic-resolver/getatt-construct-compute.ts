@@ -1,6 +1,5 @@
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { cdkdRemedy } from '../../utils/pasteable-command.js';
-import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { displayMasked, logOperand, maskValueLeaves } from './masking-display.js';
 import { safeMsg } from '../../utils/display-safe.js';
