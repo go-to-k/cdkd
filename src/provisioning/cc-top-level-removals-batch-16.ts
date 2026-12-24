@@ -8,6 +8,15 @@ type Condition = Omit<
 const BATCH_16 = { measuredOn: '2026-12-24', evidence: '#8040' } as const;
 export const RESET_16: CcRemovalMeasurement = { ...BATCH_16, verdict: 'reset' };
 export const KEPT_16: CcRemovalMeasurement = { ...BATCH_16, verdict: 'kept-cfn-parity' };
+const BATCH_9153 = { measuredOn: '2026-12-24', evidence: '#9153' } as const;
+export const KEPT_9153: CcRemovalMeasurement = { ...BATCH_9153, verdict: 'kept-cfn-parity' };
+export function refused9153(
+  cause: string,
+  nextStep: string,
+  when?: Condition
+): CcRemovalMeasurement {
+  return { ...BATCH_9153, verdict: 'refuse-cfn-fails', cause, nextStep, ...when };
+}
 export const TAGS_RESET_9081: CcRemovalMeasurement = {
   measuredOn: '2026-12-24',
   verdict: 'reset',
@@ -161,6 +170,20 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_16: ReadonlyArray<
       VersionDescription: refused16(
         'Connect refuses every update of a view version',
         'keep VersionDescription in the template'
+      ),
+    },
+  ],
+  [
+    'AWS::Connect::ContactFlowAlias',
+    {
+      ContactFlowVersion: refused9153(
+        'ContactFlowVersion is a required property, so CloudFormation rejects the update',
+        'keep ContactFlowVersion in the template'
+      ),
+      Description: KEPT_9153,
+      Name: refused9153(
+        'Name is a required property, so CloudFormation rejects the update',
+        'keep Name in the template'
       ),
     },
   ],
