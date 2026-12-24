@@ -4607,6 +4607,7 @@
         "drift-cross-stack-writers",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
+        "drift-revert-cc-sg-rule-direction",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-instance",
@@ -4746,6 +4747,10 @@
         ],
         "drift-revert-arrays": [
           "l2"
+        ],
+        "drift-revert-cc-sg-rule-direction": [
+          "l1",
+          "literal"
         ],
         "drift-revert-vpc": [
           "l2"
@@ -4965,6 +4970,7 @@
         "alb",
         "drift-cross-stack-writers",
         "drift-revert-arrays",
+        "drift-revert-cc-sg-rule-direction",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "export",
@@ -4984,6 +4990,10 @@
         ],
         "drift-revert-arrays": [
           "l1"
+        ],
+        "drift-revert-cc-sg-rule-direction": [
+          "l1",
+          "literal"
         ],
         "drift-revert-vpc": [
           "l1"
@@ -6307,6 +6317,7 @@
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
+        "drift-revert-cc-sg-rule-direction",
         "drift-revert-create-only",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
@@ -6598,6 +6609,10 @@
         ],
         "drift-revert-batch-fargate": [
           "l2"
+        ],
+        "drift-revert-cc-sg-rule-direction": [
+          "l1",
+          "literal"
         ],
         "drift-revert-create-only": [
           "l1"

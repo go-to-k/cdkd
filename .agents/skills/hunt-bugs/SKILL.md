@@ -248,9 +248,9 @@ exists, add the new instance to it as a comment.
   owner).
 - The `bughunt-clean` gate (`.claude/hooks/bughunt-clean-gate.sh`) **blocks
   `git commit` / `gh pr create` on YOUR tree's tracked stacks, and
-  `gh pr merge` on YOUR SESSION's in any tree** (#1615, #7473), or on an
-  unattributed or 12h-stale owner. A resume (`claude -r` / `-c`) changes the
-  session id: re-run `add` of your stacks from the arming tree.
+  `gh pr merge` on YOUR SESSION's in any tree** (#1615, #7473); another
+  session's stacks only print a notice. A resume (`claude -r` / `-c`) changes
+  the session id: re-run `add` of your stacks from the arming tree.
 - `verify` confirms each tracked stack's `state.json` is gone; `clear` removes
   your stacks, run ONLY after orphan-zero.
 

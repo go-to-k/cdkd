@@ -86,6 +86,7 @@ import {
   siblingRecordEntries,
   siblingRevertWarning,
 } from './revert-sibling.js';
+import { tryGetTopLevelWriteOnlyProperties } from '../../../provisioning/write-only-properties.js';
 
 export function applyRevertUpdate(args: ApplyRevertUpdateArgs): Promise<void> {
   return withStackRecords(revertStackRecordsView(args.report.state.resources), () =>
@@ -125,7 +126,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       previous: outcome.awsProperties,
       desired: newProperties,
     });
-    // Cloud Control replaces a changed rule list whole, dropping standalone sibling rules, so
+    // Cloud Control replaces each rule list it sends whole, dropping standalone sibling rules, so
     // refuse.
     if (
       outcome.resourceType === 'AWS::EC2::SecurityGroup' &&
@@ -138,7 +139,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         newProperties,
         revertPrevious,
         siblingRecordEntries(report, outcome.logicalId),
-        revertPrevious['GroupName'] ?? stateResource.properties?.['GroupName']
+        revertPrevious['GroupName'] ?? stateResource.properties?.['GroupName'],
+        await tryGetTopLevelWriteOnlyProperties(outcome.resourceType)
       );
     }
     const gaps = withWriteOnlyGapsFilled(
