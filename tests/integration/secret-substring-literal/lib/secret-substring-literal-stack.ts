@@ -46,7 +46,7 @@ export class SecretSubstringLiteralStack extends cdk.Stack {
     const pointedSecret = new secretsmanager.Secret(this, 'PointedSecret', {
       secretName: 'cdkd-secret-substring-literal-pointed',
       generateSecretString: {
-        secretStringTemplate: JSON.stringify({ first: 'pointed-at-first' }),
+        secretStringTemplate: JSON.stringify({ first: 'pointed-at-first', beside: 'beside-pointed' }),
         generateStringKey: 'second',
         excludePunctuation: true,
       },
@@ -55,14 +55,20 @@ export class SecretSubstringLiteralStack extends cdk.Stack {
     const pointed = new cdk.CfnParameter(this, 'Pointed', {
       default: `{{resolve:secretsmanager:cdkd-secret-substring-literal-pointed:SecretString:${process.env['POINTED_KEY'] ?? 'first'}}}`,
     });
-    const pointedParam = new ssm.CfnParameter(this, 'PointedParam', {
-      type: 'String',
-      value: cdk.Fn.join('/', [
-        pointed.valueAsString,
-        secret.secretValueFromJson('password').unsafeUnwrap(),
-      ]),
-    });
-    pointedParam.node.addDependency(pointedSecret);
+    // State holds `***` only where a reference the template spells out follows the parameter. One
+    // built from a generated name leaves both references readable, so its row differs by value.
+    const besideParameter = {
+      PointedParam:
+        '{{resolve:secretsmanager:cdkd-secret-substring-literal-pointed:SecretString:beside}}',
+      PointedNamedParam: secret.secretValueFromJson('password').unsafeUnwrap(),
+    };
+    for (const [id, second] of Object.entries(besideParameter)) {
+      const param = new ssm.CfnParameter(this, id, {
+        type: 'String',
+        value: cdk.Fn.join('/', [pointed.valueAsString, second]),
+      });
+      param.node.addDependency(pointedSecret);
+    }
 
     const queue = new sqs.CfnQueue(this, 'TargetQueue');
     new events.CfnRule(this, 'PieceRule', {

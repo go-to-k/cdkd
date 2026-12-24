@@ -14,6 +14,8 @@ const store = vi.hoisted(() => ({
     dbone: 'alphaalpha-alphaone',
     dbtwo: 'bravobravo-bravotwo',
     api: 'apikeyapikey-secret',
+    // The physical id the harness gives the first resource it creates.
+    'p-1': 'namednamed-secret',
   } as Record<string, string>,
 }));
 
@@ -206,6 +208,7 @@ describe('an input pointed at another secret', () => {
         const h = secretSplitHarness();
         const at = (now: string): CloudFormationTemplate => row.template(text(now), property);
         await h.deploy(at(A));
+        expect(recordOf(h).properties[property]).toBe('***');
         delete recordOf(h).maskedPropertySpelledFingerprints;
         const { physicalId } = recordOf(h);
         const warnings = (): string[] =>
@@ -245,6 +248,7 @@ describe('an input pointed at another secret', () => {
         return template;
       };
       await h.deploy(at(A, 'Standard'));
+      expect(recordOf(h).properties[property]).toBe('***');
       delete recordOf(h).maskedPropertySpelledFingerprints;
       await h.deploy(at(A, 'Advanced'));
       expect(h.sent).toEqual(['update R']);
@@ -270,6 +274,7 @@ describe('an input pointed at another secret', () => {
         return template;
       };
       await h.deploy(at(A, 'one'));
+      expect(recordOf(h).properties[property]).toBe('***');
       const { physicalId } = recordOf(h);
       h.refuse.add(refused);
       await expect(h.deploy(at(B, 'two'))).rejects.toThrow();
@@ -288,6 +293,34 @@ describe('an input pointed at another secret', () => {
         );
       }
     });
+  });
+});
+
+describe('a parameter recorded as its reference', () => {
+  const NAMED = {
+    'Fn::Join': ['', ['{{resolve:secretsmanager:', { Ref: 'S' }, '}}']],
+  };
+
+  // No literal reference follows the parameter, so the writer can place both references.
+  it.each([
+    ['before a reference built from a name', join(REF_DB, NAMED), `${A}/{{resolve:secretsmanager:p-1}}`],
+    ['after a literal reference', join(API, REF_DB), `${API}/${A}`],
+  ])('%s: the record differs by value and holds no entry', async (_name, value, recorded) => {
+    const h = secretSplitHarness();
+    const at = (text: string): CloudFormationTemplate => {
+      const template = templateOf(value, 'Value', parameter(text));
+      template.Resources['S'] = { Type: 'AWS::SecretsManager::Secret', Properties: {} };
+      return template;
+    };
+    await h.deploy(at(A));
+    expect(recordOf(h).properties['Value']).toBe(recorded);
+    expect(spelledOf(recordOf(h))).toEqual({});
+    expect((await h.diff(at(A))).changes.get('R')!.changeType).toBe('NO_CHANGE');
+    expect((await h.diff(at(B))).changes.get('R')!.changeType).toBe('UPDATE');
+    await h.deploy(at(B));
+    expect(h.sent).toEqual(['update R']);
+    await h.deploy(at(B));
+    expect(h.sent).toEqual([]);
   });
 });
 

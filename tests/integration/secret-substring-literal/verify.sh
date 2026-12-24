@@ -39,6 +39,7 @@ PARAM_NAME=""
 SPLIT_PARAM_NAME=""
 PIECE_PARAM_NAME=""
 POINTED_PARAM_NAME=""
+POINTED_NAMED_PARAM_NAME=""
 POINTED_SECRET="cdkd-secret-substring-literal-pointed"
 RULE_NAME=""
 MACHINE_ARN=""
@@ -62,7 +63,7 @@ cleanup() {
   fi
   aws secretsmanager delete-secret --secret-id "${POINTED_SECRET}" \
     --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
-  for name in "${PARAM_NAME}" "${SPLIT_PARAM_NAME}" "${PIECE_PARAM_NAME}" "${POINTED_PARAM_NAME}"; do
+  for name in "${PARAM_NAME}" "${SPLIT_PARAM_NAME}" "${PIECE_PARAM_NAME}" "${POINTED_PARAM_NAME}" "${POINTED_NAMED_PARAM_NAME}"; do
     if [ -n "${name}" ]; then
       aws ssm delete-parameter --name "${name}" --region "${REGION}" >/dev/null 2>&1 || true
     fi
@@ -228,15 +229,36 @@ set_retries_of_two() { # usage: set_retries_of_two <n>; the target's input holds
   targets="$(jq -c --argjson n "$1" '[.Targets[] | select(.Id == "two") | .RetryPolicy.MaximumRetryAttempts = $n]' <<<"${targets}")" || return 1
   aws events put-targets --rule "${RULE_NAME}" --region "${REGION}" --targets "${targets}" >/dev/null
 }
+secret_key() { # usage: secret_key <secret id> <key>; callers never print it
+  aws secretsmanager get-secret-value --secret-id "$1" --region "${REGION}" --query SecretString --output text | jq -r --arg k "$2" '.[$k] // ""'
+}
 assert_pointed_live() { # usage: assert_pointed_live "<phase>" <key>; never prints a value
-  local first second live
-  first="$(aws secretsmanager get-secret-value --secret-id "${POINTED_SECRET}" --region "${REGION}" --query SecretString --output text | jq -r --arg k "$2" '.[$k] // ""')" || return 1
-  second="$(aws secretsmanager get-secret-value --secret-id "${SECRET_ID}" --region "${REGION}" --query SecretString --output text | jq -r '.password // ""')" || return 1
+  local pointed beside named live live_named
+  pointed="$(secret_key "${POINTED_SECRET}" "$2")" || return 1
+  beside="$(secret_key "${POINTED_SECRET}" beside)" || return 1
+  named="$(secret_key "${SECRET_ID}" password)" || return 1
   live="$(ssm_live "${POINTED_PARAM_NAME}" Value)" || return 1
-  if [ -z "${first}" ] || [ -z "${second}" ] || [ "${live}" != "${first}/${second}" ]; then
+  live_named="$(ssm_live "${POINTED_NAMED_PARAM_NAME}" Value)" || return 1
+  if [ -z "${pointed}" ] || [ -z "${beside}" ] || [ -z "${named}" ]; then
+    echo "FAIL: $1 a secret key is empty — the comparison would be vacuous" >&2
+    exit 1
+  fi
+  if [ "${live}" != "${pointed}/${beside}" ]; then
     echo "FAIL: $1 the live PointedParam does not hold the secret its parameter points at (key $2)" >&2
     exit 1
   fi
+  if [ "${live_named}" != "${pointed}/${named}" ]; then
+    echo "FAIL: $1 the live PointedNamedParam does not hold the secret its parameter points at (key $2)" >&2
+    exit 1
+  fi
+}
+assert_pointed_named_record() { # usage: assert_pointed_named_record "<phase>" <key>
+  local value
+  value="$(state_json | jq -r '.resources.PointedNamedParam.properties.Value // ""')" || return 1
+  case "${value}" in
+    "{{resolve:secretsmanager:${POINTED_SECRET}:SecretString:$2}}/{{resolve:secretsmanager:"*":SecretString:password::}}") : ;;
+    *) echo "FAIL: $1 PointedNamedParam is not recorded as its two references" >&2; exit 1 ;;
+  esac
 }
 deploy_quiet() {
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -287,6 +309,9 @@ assert_nonempty "Phase 1 SplitParam physicalId" "${SPLIT_PARAM_NAME}"
 assert_nonempty "Phase 1 PieceParam physicalId" "${PIECE_PARAM_NAME}"
 POINTED_PARAM_NAME="$(jq -r '.resources.PointedParam.physicalId // ""' <<<"$(state_json)")"
 assert_nonempty "Phase 1 PointedParam physicalId" "${POINTED_PARAM_NAME}"
+POINTED_NAMED_PARAM_NAME="$(jq -r '.resources.PointedNamedParam.physicalId // ""' <<<"$(state_json)")"
+assert_nonempty "Phase 1 PointedNamedParam physicalId" "${POINTED_NAMED_PARAM_NAME}"
+assert_pointed_named_record "Phase 1" first
 assert_pieces_masked "Phase 1 (issue #7844)"
 RULE_NAME="$(jq -r '.resources.PieceRule.physicalId // ""' <<<"$(state_json)")"
 RULE_NAME="${RULE_NAME##*/}"
@@ -423,10 +448,16 @@ if ! grep -q "PointedParam" <<<"${POINTED_DIFF}"; then
   echo "FAIL: Phase 4e cdkd diff does not show PointedParam" >&2
   exit 1
 fi
+if ! grep -q "PointedNamedParam" <<<"${POINTED_DIFF}"; then
+  printf '%s\n' "${POINTED_DIFF}" >&2
+  echo "FAIL: Phase 4e cdkd diff does not show PointedNamedParam" >&2
+  exit 1
+fi
 deploy_quiet
 assert_pointed_live "Phase 4e (after)" second
 assert_eq "Phase 4e PointedParam live Version (sent once)" "$((POINTED_VERSION + 1))" "$(ssm_live "${POINTED_PARAM_NAME}" Version)"
 assert_pieces_masked "Phase 4e"
+assert_pointed_named_record "Phase 4e" second
 assert_password_absent "Phase 4e"
 assert_diff_clean "Phase 4e"
 deploy_quiet
@@ -479,6 +510,7 @@ if [ "${DELETED_DATE}" != "GONE" ]; then
 fi
 aws secretsmanager delete-secret --secret-id "${POINTED_SECRET}" --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
 assert_gone "secret ${POINTED_SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${POINTED_SECRET}" --region "${REGION}"
+assert_gone "SSM parameter ${POINTED_NAMED_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${POINTED_NAMED_PARAM_NAME}" --region "${REGION}"
 assert_gone "SSM parameter ${POINTED_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${POINTED_PARAM_NAME}" --region "${REGION}"
 assert_gone "SSM parameter ${PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}"
 assert_gone "SSM parameter ${SPLIT_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${SPLIT_PARAM_NAME}" --region "${REGION}"
