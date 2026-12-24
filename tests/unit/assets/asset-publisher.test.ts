@@ -110,11 +110,12 @@ describe('AssetPublisher', () => {
       'us-east-1',
       // The app's outdir, defaulted to the manifest's directory here because
       // this manifest is a TOP-LEVEL stack's. A Stage's would differ
-      // (go-to-k/cdkd#3489). It is LAST and required: the unused `profile`
+      // (go-to-k/cdkd#3489). It is required, before only the optional lookup: the unused `profile`
       // parameter that used to trail it is gone, because being optional and
       // last it let an old call bind a profile NAME to this bound — a required
       // parameter catches a DROP, not a SWAP (go-to-k/cdkd#3532).
-      '/tmp/cdk.out'
+      '/tmp/cdk.out',
+      undefined
     );
   });
 
@@ -275,7 +276,8 @@ describe('AssetPublisher', () => {
       '/tmp/cdk.out',
       '999888777666',
       'us-east-1',
-      '/tmp/cdk.out'
+      '/tmp/cdk.out',
+      undefined
     );
   });
 

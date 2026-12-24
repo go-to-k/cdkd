@@ -83,11 +83,6 @@ export class FileAssetPublisher {
       );
 
       const known = await lookup?.take(at);
-      if (known === true) {
-        this.logger.debug(`Asset already exists, skipping: s3://${bucketName}/${objectKey}`);
-        continue;
-      }
-
       const client = new S3Client({
         ...ambientClientDefaults(),
         ...s3ClientDefaults(),
@@ -95,7 +90,7 @@ export class FileAssetPublisher {
       });
 
       try {
-        if (known === undefined && (await this.objectExists(client, bucketName, objectKey))) {
+        if (known ?? (await this.objectExists(client, bucketName, objectKey))) {
           this.logger.debug(`Asset already exists, skipping: s3://${bucketName}/${objectKey}`);
           continue;
         }

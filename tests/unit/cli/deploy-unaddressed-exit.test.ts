@@ -793,7 +793,7 @@ describe('deploy hands the RAW region spelling to the marker resolver (issue #20
 
     await runDeploy(['--region', 'US-EAST-1', '--yes']);
 
-    expect(modeResolveSpy).toHaveBeenCalledWith('US-EAST-1');
+    expect(modeResolveSpy).toHaveBeenCalledWith('US-EAST-1', expect.any(Function));
   });
 
   it('counter-case: an already-canonical region is byte-identical', async () => {
@@ -804,7 +804,7 @@ describe('deploy hands the RAW region spelling to the marker resolver (issue #20
 
     await runDeploy(['--region', 'us-east-1', '--yes']);
 
-    expect(modeResolveSpy).toHaveBeenCalledWith('us-east-1');
+    expect(modeResolveSpy).toHaveBeenCalledWith('us-east-1', expect.any(Function));
   });
 });
 
