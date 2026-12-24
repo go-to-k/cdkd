@@ -397,8 +397,8 @@ when:
   import binds only from its `Default`;
 - the deployed CloudFormation template still declares an export.
 
-A non-empty `outputs` bag makes the destroy scan anyway. An unknown export set
-publishes nothing to the exports index, which keeps the entries it holds. A
+A non-empty `outputs` bag makes the destroy scan anyway. The exports index gets
+the stack's entries as the record holds them, so an empty bag retires them. A
 nested child's record leaves `exportNames` out too: its parameters come from
 the parent's row, which only a deploy resolves.
 
