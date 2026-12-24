@@ -1,9 +1,3 @@
-/**
- * go-to-k/cdkd#7089: the `cdkd diff --replace-resource` command wiring. Drives
- * the REAL commander command: the run-level checks `cdkd deploy` makes refuse
- * an id no selected stack declares, and a top-level stack's own targets reach
- * its diff, which then counts the replacement as destructive.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 const mockLoggerError = vi.hoisted(() => vi.fn());
