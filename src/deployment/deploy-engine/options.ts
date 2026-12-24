@@ -1,3 +1,4 @@
+import type { PassedHeldTexts } from '../held-noecho-references.js';
 import type { AssetRedirectMap } from '../../assets/asset-redirect.js';
 import type { UsedAssetLedger } from '../../assets/used-assets.js';
 import type { PreDeleteSnapshotClients } from '../../provisioning/final-snapshot.js';
@@ -73,7 +74,7 @@ export interface DeployEngineOptions {
   passedNoEchoParameters?: ReadonlySet<string> | undefined;
 
   /** The reference text behind parameters the parent resolved. Always overwritten for a child. */
-  passedHeldTexts?: ReadonlyMap<string, unknown> | undefined;
+  passedHeldTexts?: PassedHeldTexts | undefined;
 
   inheritedProducerRegions?: (() => ProducerRegionEvidence) | undefined;
 

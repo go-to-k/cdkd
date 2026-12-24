@@ -109,6 +109,7 @@ import {
   noEchoMacBinding,
   noEchoMacMessage,
 } from '../../../src/deployment/noecho-value-macs.js';
+import { TemplateNoEchoReresolver } from '../../../src/deployment/noecho-delete-reresolution.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction.js';
 import type { StackState } from '../../../src/types/state.js';
 import {
@@ -482,8 +483,8 @@ describe('a custom resource', () => {
     return world;
   };
 
-  it.each(['secret', 'ssm-secure'] as const)('is refused before anything changes (%s)', async (service) => {
-    const run = await new World().deploy(custom(TOKENS[service]));
+  it.each([SECRET, SHORT, SECURE, SSM_SECURE])('is refused before anything changes (%s)', async (token) => {
+    const run = await new World().deploy(custom(token));
     expect(String(run.thrown)).toContain('does not support secure dynamic references');
     expect(run.sent).toEqual([]);
   });
@@ -494,13 +495,13 @@ describe('a custom resource', () => {
     expect(run.sent[0]?.props['Secret']).toBe('public-text');
   });
 
-  it('is left as it is when an earlier cdkd gave it the text, and named once', async () => {
-    const world = await deployed(SECRET);
-    const run = await world.deploy(custom(SECRET));
+  it.each([SECRET, SECURE])('is left as it is when an earlier cdkd gave it the text %s, and named once', async (token) => {
+    const world = await deployed(token);
+    const run = await world.deploy(custom(token));
     expect(run.thrown).toBeUndefined();
     expect(run.sent).toEqual([]);
     expect(logged.warn.filter((l) => l.includes('gave this custom resource the text'))).toHaveLength(1);
-    const again = await world.deploy(custom(SECRET));
+    const again = await world.deploy(custom(token));
     expect(again.sent).toEqual([]);
     expect(warnings()).toEqual([]);
   });
@@ -578,5 +579,66 @@ describe('what reads the text', () => {
     });
     expect(aws.calls).toBe(0);
     expect(kms.calls).toBe(1);
+  });
+});
+
+describe('an output', () => {
+  const token = SECRET;
+  it.each([
+    ['Ref', { Ref: 'P' }],
+    ['Sub', { 'Fn::Sub': 'a-${P}' }],
+    ['Join', { 'Fn::Join': ['-', ['a', { Ref: 'P' }]] }],
+    ['Select of a Split', { 'Fn::Select': [0, { 'Fn::Split': ['|', { Ref: 'P' }] }] }],
+  ])('%s shows neither the value nor a text given on the command line', async (_label, Value) => {
+    const template = {
+      ...resource({ Description: { Ref: 'P' } }),
+      Parameters: { P: { Type: 'String', NoEcho: true } },
+      Outputs: { O: { Value, Export: { Name: 'exported' } } },
+    };
+    const world = new World();
+    const run = await world.deploy(template, { parameters: { P: token } });
+    expect(run.thrown).toBeUndefined();
+    expectHidden(run, 'plain-secret-value', token);
+    expect((await world.deploy(template, { parameters: { P: token } })).sent).toEqual([]);
+  });
+});
+
+describe('the Delete event of a custom resource', () => {
+  const valuesFor = async (token: string, node: unknown) => {
+    const arn = 'arn:aws:lambda:us-east-1:123456789012:function:f';
+    const reresolver = new TemplateNoEchoReresolver({
+      template: {
+        Parameters: { P: { Type: 'String', NoEcho: true, Default: token } },
+        Resources: {
+          R: { Type: 'Custom::Thing', Properties: { ServiceToken: arn, Secret: node } },
+        },
+      } as never,
+      stackName: 's',
+      region: 'us-east-1',
+    });
+    return reresolver.valuesFor('R', {
+      physicalId: 'p',
+      resourceType: 'Custom::Thing',
+      properties: { ServiceToken: arn, Secret: '***' },
+      attributes: {},
+      noEchoLeaves: [['Secret']],
+    } as never);
+  };
+
+  it.each([SECRET, SHORT, SECURE])('carries the text of %s, never the value', async (token) => {
+    logged.all.length = 0;
+    const values = await valuesFor(token, { Ref: 'P' });
+    expect(values?.leaves).toEqual([{ coordinate: ['Secret'], value: token }]);
+    // Only the answer tells a SecureString from a plain parameter.
+    expect(aws.calls).toBe(token === SECURE ? 1 : 0);
+    expect(JSON.stringify(logged.all)).not.toMatch(/plain-secret-value|plain-secure-value/);
+  });
+
+  it.each([
+    ['Ref', { Ref: 'P' }, 'public-text'],
+    ['Sub', { 'Fn::Sub': 'a-${P}' }, 'a-public-text'],
+  ])('carries the value of a plain parameter through %s', async (_label, node, value) => {
+    expect((await valuesFor(PUBLIC, node))?.leaves).toEqual([{ coordinate: ['Secret'], value }]);
+    expect(JSON.stringify(logged.all)).not.toContain('public-text');
   });
 });

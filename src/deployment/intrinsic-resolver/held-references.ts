@@ -1,3 +1,4 @@
+import type { RecordedSecretValues } from '../secret-redaction.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { unreadableNoEchoError } from '../held-noecho-references.js';
 import { declaresNoEcho } from '../noecho-declared.js';
@@ -72,10 +73,14 @@ export async function resolveNoEchoText(
   resolver: IntrinsicFunctionResolver,
   name: string,
   text: unknown,
-  context: ResolverContext
+  context: ResolverContext,
+  /** Filled with the secrets it read; they never reach the bag of `context`. */
+  secrets: RecordedSecretValues = new Map()
 ): Promise<unknown> {
   if (Array.isArray(text)) {
-    return await Promise.all(text.map((item) => resolveNoEchoText(resolver, name, item, context)));
+    return await Promise.all(
+      text.map((item) => resolveNoEchoText(resolver, name, item, context, secrets))
+    );
   }
   if (typeof text !== 'string' || !text.includes('{{resolve:')) return text;
   try {
@@ -85,7 +90,7 @@ export async function resolveNoEchoText(
         resolver,
         token,
         token,
-        { ...context, recordedSecretValues: new Map() },
+        { ...context, recordedSecretValues: secrets },
         { tokenLogText: token, nameLogText: () => SECRET_MASK }
       );
       resolved = resolved.replace(token, () => result);

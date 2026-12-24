@@ -29,21 +29,24 @@ export async function passHeldTexts(
   parameters: unknown,
   context: ResolverContext
 ): Promise<void> {
-  const { texts } = engine.noEchoRun.heldReferences;
-  const passed = new Map<string, unknown>();
+  const { texts, secure } = engine.noEchoRun.heldReferences;
+  const passed = { texts: new Map<string, unknown>(), secure: new Set<string>() };
   if (texts.size > 0 && parameters !== null && typeof parameters === 'object') {
     for (const [name, node] of Object.entries(parameters)) {
-      if (heldNoEchoReadBy(node, texts, context.conditions).length === 0) continue;
+      const read = heldNoEchoReadBy(node, texts, context.conditions);
+      if (read.length === 0) continue;
       const text = await engine.resolver
         .resolve(structuredClone(node), {
           ...context,
           recordedSecretValues: new Map(),
           skipDynamicReferences: true,
           keepHeldText: true,
-          heldNoEcho: { own: texts, texts, failed: new Map() },
+          heldNoEcho: { own: texts, texts, failed: new Map(), secure },
         })
         .catch(() => undefined);
-      if (text !== undefined) passed.set(name, text);
+      if (text === undefined) continue;
+      passed.texts.set(name, text);
+      if (read.some((parameter) => secure.has(parameter))) passed.secure.add(name);
     }
   }
   recordPassedHeldTexts(bag, passed);
@@ -138,7 +141,7 @@ export function leavesCustomResource(
   if (!isCustomResourceType(args.record.resourceType)) return false;
   const keys = secureHeldKeys(
     args.properties,
-    engine.noEchoRun.heldReferences.own,
+    engine.noEchoRun.heldReferences.secure,
     args.conditions
   );
   if (keys.length === 0) return false;
@@ -146,7 +149,7 @@ export function leavesCustomResource(
   if (!args.unchanged || changed) {
     throw markNonRetryable(
       new CdkdError(
-        safeMsg`${args.logicalId}: ${keys.join(', ')} read a NoEcho parameter that holds a secure dynamic reference ({{resolve:secretsmanager:...}} / {{resolve:ssm-secure:...}}), which CloudFormation does not support in custom resources. ` +
+        safeMsg`${args.logicalId}: ${keys.join(', ')} read a NoEcho parameter that holds a secure dynamic reference ({{resolve:secretsmanager:...}}, {{resolve:ssm-secure:...}}, or {{resolve:ssm:...}} of a SecureString), which CloudFormation does not support in custom resources. ` +
           CUSTOM_RESOURCE_ADVICE,
         'CUSTOM_RESOURCE_SECURE_REFERENCE'
       )

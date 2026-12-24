@@ -439,17 +439,17 @@ export class TemplateNoEchoReresolver {
       let value: unknown;
       try {
         const reads = heldNoEchoReadBy(node, held, undefined);
-        const secure = reads.some((name) => holdsSecureReference(held.get(name)));
+        const values = reads.some((name) => holdsSecureReference(held.get(name)))
+          ? undefined
+          : await this.publicValuesOf(reads, held);
         value = await this.resolver.resolve(structuredClone(node), {
           template: this.options.template,
           resources: {},
-          parameters: secure
-            ? parameters
-            : { ...parameters, ...(await this.publicValuesOf(reads, held)) },
+          parameters: { ...parameters, ...values },
           stackName: this.options.stackName,
           recordedSecretValues: bag,
           // A handler is given the text it was given before, never the secret.
-          ...(secure && { skipDynamicReferences: true, keepHeldText: true }),
+          ...(values === undefined && { skipDynamicReferences: true, keepHeldText: true }),
         });
       } catch {
         this.logger.debug(
@@ -465,21 +465,23 @@ export class TemplateNoEchoReresolver {
     return { leaves, maskSecrets: createSecretMasker(bag) };
   }
 
-  /** The values of parameters that hold only references to plain Parameter Store parameters. */
+  /** What the references stand for, or `undefined` where one of them names a secret. */
   private async publicValuesOf(
     names: readonly string[],
     held: ReadonlyMap<string, unknown>
-  ): Promise<Record<string, unknown>> {
+  ): Promise<Record<string, unknown> | undefined> {
     const values: Record<string, unknown> = {};
+    const secrets: RecordedSecretValues = new Map();
     for (const name of names) {
       values[name] = await this.resolver.resolve(structuredClone(held.get(name)), {
         template: this.options.template,
         resources: {},
         stackName: this.options.stackName,
-        recordedSecretValues: new Map(),
+        recordedSecretValues: secrets,
       });
     }
-    return values;
+    // `ssm` also names a SecureString.
+    return carriesResolvedSecret(secrets) ? undefined : values;
   }
 
   async forNestedChild(

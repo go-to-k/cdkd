@@ -138,8 +138,8 @@ export async function refuseSecretsHeldForCustomResources(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   template: CloudFormationTemplate;
   conditions: Record<string, boolean> | undefined;
-  /** The texts of NoEcho parameters that hold a reference. */
-  heldNoEcho: ReadonlyMap<string, unknown>;
+  /** NoEcho parameters that hold a reference to a secret. */
+  heldNoEcho: ReadonlySet<string>;
   resolve: Resolve;
 }): Promise<void> {
   const lines: string[] = [];
@@ -171,7 +171,7 @@ export async function refuseSecretsHeldForCustomResources(input: {
   throw markNonRetryable(
     new Error(
       `The following custom resources read a parameter or a mapping that holds a secure dynamic ` +
-        `reference ({{resolve:secretsmanager:...}} / {{resolve:ssm-secure:...}}):\n` +
+        `reference ({{resolve:secretsmanager:...}}, {{resolve:ssm-secure:...}}, or {{resolve:ssm:...}} of a SecureString):\n` +
         `${lines.join('\n')}\n\nCloudFormation does not support secure dynamic references in ` +
         `custom resources, so cdkd stops before it changes anything. Pass the secret's name or ` +
         `ARN instead and have the handler read it.`

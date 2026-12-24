@@ -946,6 +946,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'go-to-k/cdkd#8832: a SecretString masked on both sides of an in-place revert was never sent; only an exact mask-to-mask match skips the readback, anything else reads AWS as before',
   },
+  'src/deployment/nested-unsent-references.ts#holdsSentNoEchoText#holdsMaskLeaf(properties[key])': {
+    count: 1,
+    why: 'which properties need a MAC check: a property without the mask holds no NoEcho value',
+  },
   'src/deployment/rollback-executor/unrestorable-credential.ts#unrestorableCredentialProducers#holdsMaskLeaf(valueAtCoordinate(baseline.properties, coordinate))': {
     count: 1,
     why: 'go-to-k/cdkd#8832: a reader baseline holding the mask at a noEchoLeaves coordinate cannot be restored once its producer copy is discarded; a hit only REFUSES the revert (fails closed)',

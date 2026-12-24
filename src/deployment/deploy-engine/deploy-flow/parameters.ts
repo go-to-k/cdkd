@@ -1,3 +1,5 @@
+import { carriesResolvedSecret } from '../../../provisioning/custom-resource-secure-references.js';
+import type { RecordedSecretValues } from '../../secret-redaction.js';
 import { freshNoEchoParameters } from '../masking.js';
 import { noEchoValueAndSplitPieceBag } from '../masking.js';
 import { poisonRenderedSpellingsCollidingIn } from '../../intrinsic-resolver/parameter-secrets.js';
@@ -11,7 +13,11 @@ import type { DeployEngine } from '../../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
 import { resolveNoEchoText } from '../../intrinsic-resolver/held-references.js';
-import { heldNoEchoReadBy, heldNoEchoTexts } from '../../held-noecho-references.js';
+import {
+  heldNoEchoReadBy,
+  heldNoEchoTexts,
+  holdsSecureReference,
+} from '../../held-noecho-references.js';
 import { createNoEchoValueMacs, passedSecretParametersOf } from '../../noecho-value-macs.js';
 
 export async function resolveDeployParameters(
@@ -69,22 +75,29 @@ async function readHeldNoEcho(
   engine: DeployEngine,
   template: CloudFormationTemplate,
   own: ReadonlyMap<string, unknown>
-): Promise<{ values: Map<string, unknown>; failed: Map<string, Error> }> {
+): Promise<{ values: Map<string, unknown>; failed: Map<string, Error>; secure: string[] }> {
   const values = new Map<string, unknown>();
   const failed = new Map<string, Error>();
+  const secure: string[] = [];
   // A parameter that only a condition reads is compared as text.
   const read = heldNoEchoReadBy([template.Resources, template.Outputs], own, undefined);
   await Promise.all(
     read.map(async (name) => {
       const context = { template, resources: {} };
+      const secrets: RecordedSecretValues = new Map();
       try {
-        values.set(name, await resolveNoEchoText(engine.resolver, name, own.get(name), context));
+        values.set(
+          name,
+          await resolveNoEchoText(engine.resolver, name, own.get(name), context, secrets)
+        );
+        // `ssm` also names a SecureString.
+        if (carriesResolvedSecret(secrets)) secure.push(name);
       } catch (error) {
         failed.set(name, error as Error);
       }
     })
   );
-  return { values, failed };
+  return { values, failed, secure };
 }
 
 async function resolveHeldNoEcho(
@@ -100,12 +113,21 @@ async function resolveHeldNoEcho(
   );
   const passed = engine.options.passedHeldTexts;
   if (own.size === 0 && passed === undefined) return;
-  const { values, failed } =
+  const { values, failed, secure } =
     engine.options.dryRun === true
-      ? { values: new Map<string, unknown>(), failed: new Map<string, Error>() }
+      ? { values: new Map<string, unknown>(), failed: new Map<string, Error>(), secure: [] }
       : await readHeldNoEcho(engine, template, own);
   for (const [name, value] of values) parameterValues[name] = value;
-  engine.noEchoRun.heldReferences = { own, texts: new Map([...(passed ?? []), ...own]), failed };
+  engine.noEchoRun.heldReferences = {
+    own,
+    texts: new Map([...(passed?.texts ?? []), ...own]),
+    failed,
+    secure: new Set([
+      ...(passed?.secure ?? []),
+      ...[...own].filter(([, text]) => holdsSecureReference(text)).map(([name]) => name),
+      ...secure,
+    ]),
+  };
 }
 
 /** What conditions and rules compare: the text of this stack's own parameters. */

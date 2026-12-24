@@ -21,12 +21,18 @@ export interface HeldNoEchoReferences {
   readonly texts: ReadonlyMap<string, unknown>;
   /** Parameters of `own` whose value could not be read: thrown where a resource needs it. */
   readonly failed: ReadonlyMap<string, Error>;
+  /** The names of `texts` that stand for a secret, which no custom resource may be given. */
+  readonly secure: ReadonlySet<string>;
 }
+
+/** What a parent stack hands a nested one beside the values: in memory only. */
+export type PassedHeldTexts = Pick<HeldNoEchoReferences, 'texts' | 'secure'>;
 
 export const NO_HELD_NOECHO: HeldNoEchoReferences = {
   own: new Map(),
   texts: new Map(),
   failed: new Map(),
+  secure: new Set(),
 };
 
 const isText = (value: unknown): value is string =>
@@ -99,17 +105,16 @@ export function heldNoEchoReadBy(
   });
 }
 
-/** The keys of a custom resource that read a secure reference out of a NoEcho parameter. */
+/** The keys of a custom resource that read a secret out of a NoEcho parameter. */
 export function secureHeldKeys(
   properties: unknown,
-  held: ReadonlyMap<string, unknown>,
+  secure: ReadonlySet<string>,
   conditions: Record<string, boolean> | undefined
 ): string[] {
-  if (held.size === 0 || properties === null || typeof properties !== 'object') return [];
+  if (secure.size === 0 || properties === null || typeof properties !== 'object') return [];
+  const held = new Map([...secure].map((name) => [name, undefined]));
   return Object.entries(properties)
-    .filter(([, node]) =>
-      heldNoEchoReadBy(node, held, conditions).some((name) => holdsSecureReference(held.get(name)))
-    )
+    .filter(([, node]) => heldNoEchoReadBy(node, held, conditions).length > 0)
     .map(([key]) => key);
 }
 
@@ -136,16 +141,14 @@ export function changesMoreThanNoEcho(change: ResourceChange): boolean {
   );
 }
 
-const passedTexts = new WeakMap<object, ReadonlyMap<string, unknown>>();
+const passedTexts = new WeakMap<object, PassedHeldTexts>();
 
 /** Lets the nested stack that `bag` goes to tell a rotated secret from another reference. */
-export function recordPassedHeldTexts(bag: object, texts: ReadonlyMap<string, unknown>): void {
-  if (texts.size > 0) passedTexts.set(bag, texts);
+export function recordPassedHeldTexts(bag: object, passed: PassedHeldTexts): void {
+  if (passed.texts.size > 0) passedTexts.set(bag, passed);
   else passedTexts.delete(bag);
 }
 
-export function passedHeldTextsOf(
-  bag: object | undefined
-): ReadonlyMap<string, unknown> | undefined {
+export function passedHeldTextsOf(bag: object | undefined): PassedHeldTexts | undefined {
   return bag === undefined ? undefined : passedTexts.get(bag);
 }

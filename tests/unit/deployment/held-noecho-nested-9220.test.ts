@@ -116,7 +116,7 @@ import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-r
 import { withNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
 import type { StackState } from '../../../src/types/state.js';
-import { SECRET, SECURE, SHORT, type Bag } from './_held-reference-harness.js';
+import { PUBLIC, SECRET, SECURE, SHORT, type Bag } from './_held-reference-harness.js';
 
 const REGION = 'us-east-1';
 const dir = mkdtempSync(join(tmpdir(), 'cdkd-held-noecho-'));
@@ -128,6 +128,8 @@ class World {
   readonly live = new Map<string, Bag>();
   readonly written: unknown[] = [];
   sent: Array<{ op: string; id: string; props: Bag }> = [];
+  /** Resources whose next create or update fails. */
+  readonly failing = new Set<string>();
   private files = 0;
   constructor(readonly unreported: readonly string[] = []) {}
 
@@ -182,6 +184,7 @@ class World {
     logged.warn.length = 0;
     clearRecordedSecretExpressions();
     const note = (op: string, id: string, props: Bag): void => {
+      if (this.failing.delete(id)) throw Object.assign(new Error('refused'), { name: 'ValidationException' });
       this.sent.push({ op, id, props: structuredClone(props) });
       this.live.set(id, structuredClone(props));
     };
@@ -521,5 +524,82 @@ describe('cdkd diff of the stack itself', () => {
     const { changed, text } = await w.diff(template(SHORT));
     expect(changed).toEqual(['R/F']);
     expect(text).toContain('whose value changed since the last deploy');
+  });
+});
+
+describe.each([true, false])('a failed deploy (reported %s)', (reported) => {
+  const template = (value: string, other: string): Bag => ({
+    Parameters: { P: { Type: 'String', NoEcho: true, Default: value } },
+    Resources: {
+      F: { Type: FUNCTION, Properties: { Environment: { Variables: { X: { Ref: 'P' } } } } },
+      G: { Type: FUNCTION, Properties: { Role: other }, DependsOn: ['F'] },
+    },
+  });
+  const variable = (w: World): unknown =>
+    ((w.live.get('F')?.['Environment'] as Bag | undefined)?.['Variables'] as Bag | undefined)?.['X'];
+
+  it.each([
+    ['a reference', SECURE, 'plain-secure-value'],
+    ['a literal', 'literal-secret-value', 'literal-secret-value'],
+  ])('that changed the reference to %s leaves no wrong value unnoticed', async (_label, other, value) => {
+    const w = new World(reported ? [] : ['Environment']);
+    expect(await w.deploy(template(SECRET, 'a'))).toBeUndefined();
+    w.failing.add('G');
+    expect(await w.deploy(template(other, 'b'))).toBeDefined();
+    w.expectHidden('plain-secret-value', value);
+    expect(await w.deploy(template(SECRET, 'a'))).toBeUndefined();
+    expect(variable(w)).toBe('plain-secret-value');
+    expect(await w.deploy(template(SECRET, 'a'))).toBeUndefined();
+    expect(w.sent).toEqual([]);
+  });
+
+  it.each([true, false])('is finished by the next one (no rollback %s)', async (noRollback) => {
+    const w = new World(reported ? [] : ['Environment']);
+    await w.deploy(template(SECRET, 'a'));
+    w.failing.add('G');
+    expect(await w.deploy(template(SECURE, 'b'), { noRollback })).toBeDefined();
+    expect(await w.deploy(template(SECURE, 'b'))).toBeUndefined();
+    expect(variable(w)).toBe('plain-secure-value');
+    expect(await w.deploy(template(SECURE, 'b'))).toBeUndefined();
+    expect(w.sent).toEqual([]);
+  });
+});
+
+describe('a custom resource in a child', () => {
+  const template = (w: World, token: string, noEcho: boolean): Bag => ({
+    Parameters: { P: { Type: 'String', NoEcho: true, Default: token } },
+    Resources: {
+      C: w.nested(
+        {
+          Parameters: { Q: { Type: 'String', ...(noEcho && { NoEcho: true }) } },
+          Resources: {
+            F: {
+              Type: 'Custom::Thing',
+              Properties: {
+                ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f',
+                Secret: { Ref: 'Q' },
+              },
+            },
+          },
+        },
+        { Q: { Ref: 'P' } }
+      ),
+    },
+  });
+  const cell = [true, false].flatMap((noEcho) => [SECRET, SECURE].map((token) => ({ noEcho, token })));
+
+  it.each(cell)('is given no secret its parent read ($token, NoEcho $noEcho)', async ({ noEcho, token }) => {
+    const w = new World();
+    expect(await w.deploy(template(w, token, noEcho))).toBeDefined();
+    expect(w.sent).toEqual([]);
+    w.expectHidden('plain-secret-value', 'plain-secure-value');
+  });
+
+  it.each([true, false])('is given the value of a plain parameter (NoEcho %s)', async (noEcho) => {
+    const w = new World();
+    expect(await w.deploy(template(w, PUBLIC, noEcho))).toBeUndefined();
+    expect(w.live.get('F')?.['Secret']).toBe('public-text');
+    expect(await w.deploy(template(w, PUBLIC, noEcho))).toBeUndefined();
+    expect(w.sent).toEqual([]);
   });
 });
