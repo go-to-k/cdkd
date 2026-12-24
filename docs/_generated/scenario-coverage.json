@@ -3519,6 +3519,11 @@
       "scenarios": []
     },
     {
+      "name": "recreate-sdk-generated-name-readers",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "recreate-sns-topic-subscriptions",
       "annotated": false,
       "scenarios": []
@@ -5753,6 +5758,7 @@
     "recreate-nested-logical-id-collision",
     "recreate-parent-child-permission",
     "recreate-renamed-logs-delivery",
+    "recreate-sdk-generated-name-readers",
     "recreate-sns-topic-subscriptions",
     "recreate-target-readers",
     "recreate-via-cc-api",
