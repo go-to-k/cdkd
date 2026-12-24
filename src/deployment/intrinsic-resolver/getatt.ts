@@ -64,7 +64,9 @@ import {
   noteAttributeSecrecy,
   recordCredentialAttributeRead,
   recordSecretNamedRead,
+  sourceKeyOf,
 } from './getatt/secrecy.js';
+import { evaluateRecordedSecretEcho, noteFreshSecretEcho } from './getatt/secret-echo.js';
 import { reresolveRecordedReferences } from './getatt/reresolve.js';
 import { assembleFlatObjectAttribute } from './getatt/flat-object-attributes.js';
 import { liveWritableAttribute } from './getatt/writable-live.js';
@@ -216,6 +218,15 @@ export async function resolveGetAtt(
           outcome
         );
       }
+      const echoed = await evaluatedEcho(
+        resolver,
+        logicalId,
+        resource,
+        attributeName,
+        flatValue,
+        context
+      );
+      if (echoed !== undefined) return echoed.value;
       const ownIdRead = healMaskedOwnIdAttribute(
         resolver,
         logicalId,
@@ -337,6 +348,15 @@ export async function resolveGetAtt(
         }
       }
       if (cursor !== undefined) {
+        const echoed = await evaluatedEcho(
+          resolver,
+          logicalId,
+          resource,
+          attributeName,
+          cursor,
+          context
+        );
+        if (echoed !== undefined) return echoed.value;
         const notedCursor = noteAttributeSecrecy(
           resolver,
           logicalId,
@@ -397,10 +417,42 @@ export async function resolveGetAtt(
   );
   recordSecretNamedRead(logicalId, value, context);
   recordCredentialAttributeRead(resource.resourceType, attributeName, value, context);
+  noteFreshSecretEcho(
+    logicalId,
+    attributeName,
+    value,
+    context,
+    sourceKeyOf(logicalId, attributeName)
+  );
   resolver.logger.debug(
     `Resolved Fn::GetAtt: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resource.resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
   );
   return value;
+}
+
+async function evaluatedEcho(
+  resolver: IntrinsicFunctionResolver,
+  logicalId: string,
+  resource: ResourceState,
+  attributeName: string,
+  recorded: unknown,
+  context: ResolverContext
+): Promise<{ value: unknown } | undefined> {
+  if (context.noEchoAttributeOverrides?.has(logicalId)) return undefined;
+  const echoed = await evaluateRecordedSecretEcho(
+    resolver,
+    logicalId,
+    attributeName,
+    recorded,
+    resource,
+    context,
+    sourceKeyOf(logicalId, attributeName)
+  );
+  if (echoed === undefined) return undefined;
+  resolver.logger.debug(
+    `Resolved Fn::GetAtt from the property it repeats: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)}`
+  );
+  return echoed;
 }
 
 /**

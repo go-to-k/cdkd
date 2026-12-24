@@ -3,11 +3,13 @@ import { displayMasked } from '../masking-display.js';
 import { type RedactedAttributeRead, type ResolverContext } from '../support.js';
 import {
   carriesSecretMask,
+  crossStackSourceKey,
   recordFreshNoEchoValuesIn,
   MIN_NEEDLE_LENGTH,
   recordLogOnlyValue,
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
+import { noteFreshSecretEcho } from './secret-echo.js';
 import { credentialAttributeLeavesOf } from '../../../provisioning/secret-physical-id.js';
 import {
   hasPassProvenance,
@@ -104,6 +106,15 @@ export function noteAttributeSecrecy(
       publicNoEchoTokens(resolver, context, logicalId)
     );
   }
+  if (!attributeIsDeclared) {
+    noteFreshSecretEcho(
+      logicalId,
+      attributeName,
+      value,
+      context,
+      sourceKeyOf(logicalId, attributeName)
+    );
+  }
   if (context.redactedAttributeReads !== undefined && carriesSecretMask(value)) {
     // `logicalId` stays raw (it is the routing key and the `--resource` id); only `display` is
     // sanitized.
@@ -122,6 +133,10 @@ export function noteAttributeSecrecy(
     });
   }
   return value;
+}
+
+export function sourceKeyOf(logicalId: string, attributeName: string): string | undefined {
+  return crossStackSourceKey({ 'Fn::GetAtt': [logicalId, attributeName] });
 }
 
 /**

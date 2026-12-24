@@ -2,6 +2,7 @@ import {
   addDerivedSecretText,
   derivedSecretTextOf,
   hasSecretStamps,
+  secretEchoOf,
   secretReferencesConsumedBy,
 } from './consumed-references.js';
 import { dynamicReferenceSpans, dynamicReferenceTokens } from './redact-path/reference-tokens.js';
@@ -45,6 +46,7 @@ export function derivesTransformedSecret(source: unknown, secrets: RecordedSecre
   if (!hasSecretStamps(secrets)) return false;
   if (source === null || typeof source !== 'object' || Array.isArray(source)) return false;
   if (intrinsicKeyOf(source) === undefined) return false;
+  if (secretEchoOf(secrets, source)?.masked === true) return true;
   const seen = new Set<object>();
   const walk = (node: unknown): boolean => {
     if (node === null || typeof node !== 'object' || seen.has(node)) return false;
@@ -107,7 +109,14 @@ export function recordDerivedSecretText(
   const noEchoNames = new Set(noEcho.keys());
   const readsNoEcho = (n: object): boolean =>
     noEchoNames.size > 0 && readsNoEchoSource(n, { parameters: noEchoNames });
-  if (secretReferencesConsumedBy(secrets, node).size === 0 && !readsNoEcho(node)) return;
+  const echoed = [...(secretEchoOf(secrets, node)?.derived ?? [])];
+  if (
+    echoed.length === 0 &&
+    secretReferencesConsumedBy(secrets, node).size === 0 &&
+    !readsNoEcho(node)
+  ) {
+    return;
+  }
   if (!secretTextWalk(secrets, noEchoNames, undefined).derived(node)) return;
   const plaintexts: Array<string | undefined> = [];
   const walkStamps = (n: unknown): void => {
@@ -122,6 +131,9 @@ export function recordDerivedSecretText(
   const encodes = containsIntrinsic(node, 'Fn::Base64');
   const carriesSecretText = (leaf: string): boolean =>
     encodes ||
+    echoed.some(
+      (text) => text.includes(leaf) || leaf.includes(text) || sharesFloorRun(leaf, text)
+    ) ||
     plaintexts.some(
       (plaintext) =>
         plaintext === undefined || plaintext.includes(leaf) || sharesFloorRun(leaf, plaintext)
@@ -388,6 +400,8 @@ function secretTextWalk(
     const record = n as Record<string, unknown>;
     if (key === undefined) return Object.values(record).some((m) => walk(m, owner, mode));
     const args = record[key];
+    const echo = secrets === undefined ? undefined : secretEchoOf(secrets, n);
+    if (echo?.direct === true && (echo.masked || (mode === 'carries' && tokens))) return true;
     if (
       mode === 'carries' &&
       (key === 'Fn::Join' || key === 'Fn::Sub') &&

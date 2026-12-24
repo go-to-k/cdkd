@@ -1,0 +1,340 @@
+/**
+ * A secret an attribute repeats keeps its secrecy in every reader of that
+ * attribute: the reader's record, the outputs, the exports index, the rollback
+ * journal and the log lines hold the reference or the mask, never the value,
+ * and an unchanged redeploy sends nothing.
+ *
+ * The real `DeployEngine`, resolver and diff run over every producer shape x
+ * reader shape below. Provider attributes repeat the properties sent, as an SSM
+ * parameter's `Value` does.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { StackState } from '../../../src/types/state.js';
+
+const H = vi.hoisted(() => ({
+  lines: [] as string[],
+  secrets: new Map<string, string>(),
+  calls: 0,
+}));
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const push = (...args: unknown[]): void => {
+    H.lines.push(args.map(String).join(' '));
+  };
+  const logger = (): Record<string, unknown> => ({
+    debug: push,
+    info: push,
+    warn: push,
+    error: push,
+    child: () => logger(),
+    getLevel: () => 'debug',
+    setLevel: () => {},
+  });
+  return { getLogger: () => logger() };
+});
+vi.mock('../../../src/utils/aws-clients.js', () => {
+  const clients = {
+    sts: { send: async () => ({ Account: '123456789012' }) },
+    secretsManager: {
+      send: async (command: { input?: { SecretId?: string } }) => {
+        H.calls += 1;
+        const id = command.input?.SecretId ?? '';
+        const value = H.secrets.get(id);
+        if (value === undefined) {
+          throw Object.assign(new Error('not found'), { name: 'ResourceNotFoundException' });
+        }
+        return {
+          SecretString: value,
+          VersionId: 'v1',
+          ARN: `arn:aws:secretsmanager:us-east-1:123456789012:secret:${id}-AbCdEf`,
+        };
+      },
+    },
+    ssm: { send: async () => ({}) },
+  };
+  return { getAwsClients: () => clients };
+});
+vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
+vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
+  const actual = (await importOriginal()) as object;
+  class FencedKMSClient {
+    async send(): Promise<unknown> {
+      throw Object.assign(new Error('fenced'), { name: 'AccessDeniedException' });
+    }
+    destroy(): void {}
+  }
+  return { ...actual, KMSClient: FencedKMSClient };
+});
+
+const A = 'QZXWVUTSRP-LKJHGFDSAM';
+const TOKEN = '{{resolve:secretsmanager:s-a}}';
+const SHORT_TOKEN = '{{resolve:secretsmanager:s-short}}';
+const NOECHO = 'NNBBVVCCXX-ZZLLKKJJHH';
+
+beforeEach(() => {
+  H.lines.length = 0;
+  H.calls = 0;
+  H.secrets.clear();
+  H.secrets.set('s-a', A);
+  H.secrets.set('s-short', 'q7-Zk');
+});
+
+const split = (leaf: unknown, i = 0): unknown => ({ 'Fn::Select': [i, { 'Fn::Split': ['-', leaf] }] });
+
+/** Producer shapes, with the text that must never appear. */
+const PRODUCERS: Record<string, { value: unknown; never: string[]; stored: 'token' | 'mask' }> = {
+  whole: { value: TOKEN, never: ['QZXWVUTSRP', 'LKJHGFDSAM'], stored: 'token' },
+  assembled: {
+    value: { 'Fn::Join': ['', ['{{resolve:secretsmanager:', 's-a', '}}']] },
+    never: ['QZXWVUTSRP', 'LKJHGFDSAM'],
+    stored: 'token',
+  },
+  piece: { value: split(TOKEN), never: ['QZXWVUTSRP'], stored: 'mask' },
+  joinedPiece: {
+    value: { 'Fn::Join': [':', ['pre', split(TOKEN, 1)]] },
+    never: ['LKJHGFDSAM'],
+    stored: 'mask',
+  },
+  subPiece: {
+    value: { 'Fn::Sub': ['h=${X}', { X: split(TOKEN) }] },
+    never: ['QZXWVUTSRP'],
+    stored: 'mask',
+  },
+  base64: {
+    value: { 'Fn::Base64': TOKEN },
+    never: ['QZXWVUTSRP', Buffer.from(A).toString('base64').slice(0, 12)],
+    stored: 'mask',
+  },
+  shortPiece: { value: split(SHORT_TOKEN, 1), never: ['Zk'], stored: 'mask' },
+  noEcho: { value: { Ref: 'Np' }, never: ['NNBBVVCCXX', 'ZZLLKKJJHH'], stored: 'mask' },
+  noEchoPiece: { value: split({ Ref: 'Np' }), never: ['NNBBVVCCXX'], stored: 'mask' },
+};
+
+/** Reader shapes over one `Fn::GetAtt`. */
+const READERS: Record<string, unknown> = {
+  whole: { 'Fn::GetAtt': ['P', 'Value'] },
+  dotted: { 'Fn::GetAtt': 'P.Value' },
+  bareSub: { 'Fn::Sub': '${P.Value}' },
+  sub: { 'Fn::Sub': 'x/${P.Value}/y' },
+  subVariable: { 'Fn::Sub': ['x/${V}/y', { V: { 'Fn::GetAtt': ['P', 'Value'] } }] },
+  join: { 'Fn::Join': ['/', ['x', { 'Fn::GetAtt': ['P', 'Value'] }]] },
+  base64: { 'Fn::Base64': { 'Fn::GetAtt': ['P', 'Value'] } },
+  selected: { 'Fn::Select': [0, [{ 'Fn::GetAtt': ['P', 'Value'] }, 'z']] },
+  conditional: { 'Fn::If': ['Yes', { 'Fn::GetAtt': ['P', 'Value'] }, 'z'] },
+  split: { 'Fn::Select': [0, { 'Fn::Split': ['=', { 'Fn::GetAtt': ['P', 'Value'] }] }] },
+};
+
+interface Engine {
+  deploy(template: CloudFormationTemplate, fail?: readonly string[]): Promise<unknown>;
+  sent: Map<string, Record<string, unknown>>;
+  ops: string[];
+  written: string[];
+  state: () => StackState;
+  mutate: (edit: (state: StackState) => void) => void;
+}
+
+function engine(levels: string[][]): Engine {
+  const live = new Map<string, Record<string, unknown>>();
+  const sent = new Map<string, Record<string, unknown>>();
+  const ops: string[] = [];
+  const written: string[] = [];
+  let failing: readonly string[] = [];
+  let state: StackState | null = null;
+  const provider = {
+    create: async (id: string, _type: string, props: Record<string, unknown>) => {
+      if (failing.includes(id)) throw new Error('create failed');
+      ops.push(`create ${id}`);
+      sent.set(id, structuredClone(props));
+      live.set(`param-${id}`, structuredClone(props));
+      return { physicalId: `param-${id}`, attributes: structuredClone(props) };
+    },
+    update: async (id: string, physicalId: string, _t: string, props: Record<string, unknown>) => {
+      if (failing.includes(id)) throw new Error('update failed');
+      ops.push(`update ${id}`);
+      sent.set(id, structuredClone(props));
+      live.set(physicalId, structuredClone(props));
+      return { physicalId, wasReplaced: false, attributes: structuredClone(props) };
+    },
+    delete: async (id: string) => {
+      ops.push(`delete ${id}`);
+    },
+    getAttribute: async (physicalId: string, _type: string, attribute: string) =>
+      live.get(physicalId)?.[attribute],
+    readCurrentState: async (physicalId: string) => structuredClone(live.get(physicalId)),
+    import: async () => ({ physicalId: 'p', attributes: {} }),
+  };
+  const backend = {
+    getState: async () => ({ state, etag: state === null ? undefined : 'e' }),
+    saveState: async (_s: string, _r: string, saved: StackState) => {
+      const json = JSON.stringify(saved);
+      written.push(`state ${json}`);
+      state = JSON.parse(json) as StackState;
+      return 'etag';
+    },
+    listStacks: async () => [],
+    loadRollbackJournal: async () => null,
+    purgeRollbackJournalVersions: async () => undefined,
+    rollbackJournalReadAbsent: () => false,
+    warmConnections: async () => undefined,
+    appendRollbackJournalSegment: async (...args: unknown[]) => {
+      written.push(`journal ${JSON.stringify(args)}`);
+    },
+    popRollbackJournalSegment: async () => undefined,
+    deleteRollbackJournal: async () => undefined,
+  };
+  const exportIndex = {
+    prefetch: async () => undefined,
+    lookup: async () => undefined,
+    patchEntry: async () => true,
+    updateForStack: async (...args: unknown[]) => {
+      written.push(`exports ${JSON.stringify(args.slice(0, 3))}`);
+    },
+  };
+  const before = (id: string): string[] => {
+    const at = levels.findIndex((level) => level.includes(id));
+    return at > 0 ? levels[at - 1]! : [];
+  };
+  return {
+    async deploy(template, fail = []) {
+      failing = fail;
+      const e = new DeployEngine(
+        backend as never,
+        { acquireLockWithRetry: async () => true, releaseLock: async () => undefined } as never,
+        {
+          buildGraph: () => ({}),
+          getExecutionLevels: () => levels,
+          getDirectDependencies: (_d: unknown, id: string) => before(id),
+        } as never,
+        new DiffCalculator() as never,
+        {
+          getProvider: () => provider,
+          getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+          getRegisteredTypes: () => [],
+          validateResourceTypes: () => undefined,
+          validateResourceProperties: () => undefined,
+        } as never,
+        { dryRun: false, noRollback: false, parameters: { Np: NOECHO } } as never,
+        'us-east-1',
+        exportIndex as never
+      );
+      return e.deploy('stack', structuredClone(template));
+    },
+    sent,
+    ops,
+    written,
+    state: () => state!,
+    mutate: (edit) => {
+      const copy = structuredClone(state!);
+      edit(copy);
+      state = copy;
+    },
+  };
+}
+
+const parameter = (value: unknown, extra: Record<string, unknown> = {}): unknown => ({
+  Type: 'AWS::SSM::Parameter',
+  Properties: { Type: 'String', Value: structuredClone(value), ...extra },
+});
+
+function templateFor(
+  producer: unknown,
+  opts: { extra?: Record<string, unknown>; producerExtra?: Record<string, unknown> } = {}
+): CloudFormationTemplate {
+  return {
+    Parameters: { Np: { Type: 'String', NoEcho: true } },
+    Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+    Resources: {
+      P: parameter(producer, opts.producerExtra),
+      ...Object.fromEntries(
+        Object.entries(READERS).map(([name, value]) => [`R${name}`, parameter(value, opts.extra)])
+      ),
+      Chain: parameter({ 'Fn::GetAtt': ['Rwhole', 'Value'] }, opts.extra),
+      Public: parameter({ 'Fn::GetAtt': ['P', 'Type'] }, opts.extra),
+    },
+    Outputs: Object.fromEntries(
+      Object.entries(READERS).map(([name, value]) => [
+        `O${name}`,
+        { Value: structuredClone(value), Export: { Name: `export-${name}` } },
+      ])
+    ),
+  } as unknown as CloudFormationTemplate;
+}
+const LEVELS = [['P'], [...Object.keys(READERS).map((n) => `R${n}`), 'Public'], ['Chain']];
+
+function leaks(e: Engine, never: readonly string[], result: unknown): string[] {
+  const out: string[] = [];
+  const look = (where: string, text: string): void => {
+    for (const secret of never) {
+      const spellings = [secret, Buffer.from(secret).toString('base64').replace(/=+$/, '').slice(0, -1)];
+      for (const s of spellings) {
+        const at = text.indexOf(s);
+        if (at >= 0) out.push(`${where}: ${text.slice(Math.max(0, at - 90), at)}<secret>`);
+      }
+    }
+  };
+  for (const text of e.written) look('written', text);
+  for (const line of H.lines) look('log', line);
+  look('result', JSON.stringify(result ?? null));
+  return out;
+}
+
+const live = (value: unknown): string =>
+  typeof value === 'string'
+    ? value
+    : JSON.stringify(value);
+
+for (const [name, producer] of Object.entries(PRODUCERS)) {
+  describe(`a producer that holds ${name}`, () => {
+    it('no reader stores, publishes or prints it, and an unchanged redeploy sends nothing', async () => {
+      const e = engine(LEVELS);
+      const template = templateFor(producer.value);
+      const first = await e.deploy(template);
+      expect(leaks(e, producer.never, first)).toEqual([]);
+
+      const p = live(e.sent.get('P')!['Value']);
+      expect(e.sent.get('Rwhole')!['Value']).toBe(p);
+      expect(e.sent.get('Rsub')!['Value']).toBe(`x/${p}/y`);
+      const records = e.state().resources;
+      const stored = producer.stored === 'token' ? TOKEN : '***';
+      for (const id of ['P', 'Rwhole', 'Rdotted', 'RbareSub', 'Rconditional', 'Chain']) {
+        expect(records[id]!.properties['Value'], id).toBe(stored);
+        expect(records[id]!.attributes!['Value'], id).toBe(stored);
+      }
+      expect(records['Public']!.properties['Value']).toBe('String');
+
+      const before = JSON.stringify(e.state().resources);
+      e.ops.length = 0;
+      const second = await e.deploy(template);
+      expect(e.ops).toEqual([]);
+      expect(leaks(e, producer.never, second)).toEqual([]);
+      expect(JSON.parse(JSON.stringify(e.state().resources))).toEqual(JSON.parse(before));
+    });
+
+    it('a reader edited for another reason is sent the real value', async () => {
+      const e = engine(LEVELS);
+      await e.deploy(templateFor(producer.value));
+      const p = live(e.sent.get('P')!['Value']);
+      e.sent.clear();
+      e.ops.length = 0;
+      const result = await e.deploy(templateFor(producer.value, { extra: { Description: 'new' } }));
+      expect(e.ops).not.toContain('update P');
+      expect(e.sent.get('Rwhole')!['Value']).toBe(p);
+      expect(e.sent.get('Rjoin')!['Value']).toBe(`x/${p}`);
+      expect(e.sent.get('Chain')!['Value']).toBe(p);
+      expect(leaks(e, producer.never, result)).toEqual([]);
+    });
+
+    it('a failed update leaves no trace of it in the journal, the records or the lines', async () => {
+      const e = engine(LEVELS);
+      await e.deploy(templateFor(producer.value));
+      await e
+        .deploy(templateFor(producer.value, { extra: { Description: 'new' }, producerExtra: { Description: 'new' } }), ['Chain'])
+        .catch((error: unknown) => H.lines.push(String(error)));
+      expect(e.ops).toContain('update Rwhole');
+      expect(leaks(e, producer.never, undefined)).toEqual([]);
+    });
+  });
+}

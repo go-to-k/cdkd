@@ -110,6 +110,8 @@ export function buildResolverContext(
         Object.hasOwn(base.resources, logicalId) ? base.resources[logicalId] : undefined
       ),
     producerSecrets: (logicalId: string) => deps.secretsRun().perResourceSecrets.get(logicalId),
+    producerTemplateProperties: (logicalId: string) =>
+      deps.secretsRun().perResourceTemplateProps.get(logicalId),
     secretRegionEvidence: () => deps.runProducerRegionEvidence()?.(),
     producerPreRunPhysicalId: (logicalId: string) =>
       Object.hasOwn(deps.healBaseline(), logicalId)

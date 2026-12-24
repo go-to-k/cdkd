@@ -146,6 +146,8 @@ export interface ResolverContext {
    */
   producerCredentialSink?: RecordedSecretValues;
   producerSecrets?: (logicalId: string) => RecordedSecretValues | undefined;
+  /** The template properties a producer of this run was resolved from, by node identity. */
+  producerTemplateProperties?: (logicalId: string) => Record<string, unknown> | undefined;
   producerPreRunPhysicalId?: (logicalId: string) => string | undefined;
   secretRegionEvidence?: () =>
     | { readonly regions: readonly string[]; readonly complete: boolean }
