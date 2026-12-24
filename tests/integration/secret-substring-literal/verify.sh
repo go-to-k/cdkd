@@ -38,6 +38,8 @@ SECRET_ID=""
 PARAM_NAME=""
 SPLIT_PARAM_NAME=""
 PIECE_PARAM_NAME=""
+RULE_NAME=""
+MACHINE_ARN=""
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -206,6 +208,22 @@ assert_pieces_masked() { # usage: assert_pieces_masked "<phase>"
     fi
   done
 }
+assert_targets_partly_masked() { # usage: assert_targets_partly_masked "<phase>"
+  local state
+  state="$(state_json)" || { echo "FAIL: $1 could not read state.json" >&2; exit 1; }
+  assert_eq "$1 PieceRule observed targets" "one:***:5 two:***:5" \
+    "$(jq -r '[.resources.PieceRule.observedProperties.Targets[] | "\(.Id):\(.Input):\(.RetryPolicy.MaximumRetryAttempts)"] | sort | join(" ")' <<<"${state}")"
+}
+live_retries() {
+  aws events list-targets-by-rule --rule "${RULE_NAME}" --region "${REGION}" \
+    --query "join(' ', sort(Targets[].join(':', [Id, to_string(RetryPolicy.MaximumRetryAttempts)])))" --output text
+}
+set_retries_of_two() { # usage: set_retries_of_two <n>; the target's input holds the secret, so print nothing
+  local targets
+  targets="$(aws events list-targets-by-rule --rule "${RULE_NAME}" --region "${REGION}" --output json)" || return 1
+  targets="$(jq -c --argjson n "$1" '[.Targets[] | select(.Id == "two") | .RetryPolicy.MaximumRetryAttempts = $n]' <<<"${targets}")" || return 1
+  aws events put-targets --rule "${RULE_NAME}" --region "${REGION}" --targets "${targets}" >/dev/null
+}
 ssm_live() { # usage: ssm_live <name> <Value|Version>; the value is never printed by a caller
   aws ssm get-parameter --name "$1" --region "${REGION}" --query "Parameter.$2" --output text
 }
@@ -251,6 +269,11 @@ PIECE_PARAM_NAME="$(jq -r '.resources.PieceParam.physicalId // ""' <<<"$(state_j
 assert_nonempty "Phase 1 SplitParam physicalId" "${SPLIT_PARAM_NAME}"
 assert_nonempty "Phase 1 PieceParam physicalId" "${PIECE_PARAM_NAME}"
 assert_pieces_masked "Phase 1 (issue #7844)"
+RULE_NAME="$(jq -r '.resources.PieceRule.physicalId // ""' <<<"$(state_json)")"
+MACHINE_ARN="$(jq -r '.resources.PieceMachine.physicalId // ""' <<<"$(state_json)")"
+assert_nonempty "Phase 1 PieceRule physicalId" "${RULE_NAME}"
+assert_nonempty "Phase 1 PieceMachine physicalId" "${MACHINE_ARN}"
+assert_targets_partly_masked "Phase 1 (issue #9077)"
 assert_password_absent "Phase 1 (issue #7844)"
 SPLIT_LIVE_LEN="$(ssm_live "${SPLIT_PARAM_NAME}" Value | tr -d '\n' | wc -c | tr -d ' ')"
 SECRET_LEN="$(aws secretsmanager get-secret-value --secret-id "${SECRET_ID}" --region "${REGION}" \
@@ -339,6 +362,37 @@ assert_pieces_masked "Phase 4c (after refresh-observed)"
 assert_password_absent "Phase 4c (after refresh-observed)"
 echo "    the re-spelled observed copy was reported as the literal and refreshed to it"
 
+echo "==> Phase 4d: an edit beside a secret piece in a list element is drift (issue #9077)"
+DRIFT_RC=0
+DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || DRIFT_RC=$?
+assert_eq "Phase 4d drift exit code before the edit (the state machine is not incomplete)" "0" "${DRIFT_RC}"
+set_retries_of_two 9
+assert_eq "Phase 4d live retry limits after the edit" "one:5 two:9" "$(live_retries)"
+DRIFT_RC=0
+DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || DRIFT_RC=$?
+assert_eq "Phase 4d drift exit code (drift detected)" "1" "${DRIFT_RC}"
+assert_eq "Phase 4d drifted properties" "PieceRule.Targets" \
+  "$(jq -r '[.[].drifted[] | .logicalId as $id | .changes[] | "\($id).\(.path)"] | join(" ")' <<<"${DRIFT_JSON}")"
+PASSWORD="$(aws secretsmanager get-secret-value --secret-id "${SECRET_ID}" --region "${REGION}" \
+  --query SecretString --output text | jq -r '.password')"
+assert_nonempty "Phase 4d generated password" "${PASSWORD}"
+if grep -qF -- "${PASSWORD}" <<<"${DRIFT_JSON}"; then
+  echo "FAIL: Phase 4d the drift report holds the generated password" >&2
+  exit 1
+fi
+PASSWORD=""
+DRIFT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes || DRIFT_RC=$?
+assert_eq "Phase 4d --revert exit code (refused: no recorded value for the piece)" "2" "${DRIFT_RC}"
+assert_eq "Phase 4d live retry limits after the refused --revert" "one:5 two:9" "$(live_retries)"
+set_retries_of_two 5
+DRIFT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || DRIFT_RC=$?
+assert_eq "Phase 4d drift exit code after the edit was undone" "0" "${DRIFT_RC}"
+assert_targets_partly_masked "Phase 4d"
+assert_password_absent "Phase 4d"
+echo "    the edited retry limit was reported, the piece was not, and --revert sent no mask"
+
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -363,6 +417,16 @@ fi
 assert_gone "SSM parameter ${PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}"
 assert_gone "SSM parameter ${SPLIT_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${SPLIT_PARAM_NAME}" --region "${REGION}"
 assert_gone "SSM parameter ${PIECE_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${PIECE_PARAM_NAME}" --region "${REGION}"
+assert_gone "rule ${RULE_NAME} still exists after destroy" aws events describe-rule --name "${RULE_NAME}" --region "${REGION}"
+MACHINE_STATUS=DELETING
+for _ in $(seq 1 24); do
+  if gone_probe aws stepfunctions describe-state-machine --state-machine-arn "${MACHINE_ARN}" --query status --output text --region "${REGION}"; then
+    MACHINE_STATUS=GONE
+    break
+  fi
+  sleep 5
+done
+assert_eq "state machine after destroy" "GONE" "${MACHINE_STATUS}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 

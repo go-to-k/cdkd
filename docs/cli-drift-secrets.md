@@ -110,6 +110,15 @@ How drift reports it depends on where the mask came from:
 | A `NoEcho` template parameter | Listed as `noEchoParameter` |
 | A secret AWS returns in a property the template does not set, including one the template removed and AWS kept | Listed as `maskedEcho` |
 
+When such a value sits in a list element, such as the `Input` of an event rule
+target, AWS may return the list in another order. cdkd then masks that member
+in every element, and any member the template does not set, and compares the
+rest: a changed `Arn` or `RetryPolicy` is drift. The report shows the whole
+list as `***`, `--accept` declines it, and `--revert` refuses the resource
+unless cdkd can match each element. A snapshot an older cdkd wrote holds the
+whole list as the mask until a deploy that changes the resource or a `cdkd state
+refresh-observed`; until then the list is named as not compared.
+
 An EC2 instance's own `UserData` holding the mask is the exception to the
 second row: drift does not read it back and does not compare it.
 

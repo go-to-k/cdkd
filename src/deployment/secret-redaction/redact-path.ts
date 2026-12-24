@@ -1,5 +1,7 @@
 import { referencesConsumedBy } from './consumed-references.js';
 import { derivesTransformedSecret, holdsDerivedSecret } from './derived-secret-leaves.js';
+import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
+import { maskSecretMembers } from './unpaired-list-members.js';
 import { maskWholeValue } from './noecho-leaves.js';
 import { SECRET_MASK, resolvedPlaintextOf, type RecordedSecretValues } from './pairs.js';
 import {
@@ -256,8 +258,25 @@ export function redactByPath(
         );
       }
     }
-    if (derivedElement) return maskWholeValue(bag);
     const unpaired = placeUnpairedListElements(source, secrets, rules, listValueScan(secrets));
+    if (derivedElement) {
+      const only = bag.length === 1 && source.length === 1;
+      const place = unpaired ?? listValueScan(secrets);
+      const placed = bag.map((item) =>
+        only
+          ? redactByPath(item, source[0], secrets, rules, secretExpressions, bagIsSameGeneration)
+          : place(item)
+      );
+      const masked = maskSecretMembers<unknown>(placed, source, {
+        nodeOf: (node) => node,
+        childOf: (node, key) => (node as Record<string | number, unknown>)[key],
+        isSecret: (node) => derivesTransformedSecret(node, secrets),
+        holdsSecret: (node) => holdsDerivedSecret(node, secrets),
+        isOpaque: (node) => isPlainObject(node) && dispatchedIntrinsicKeyOf(node) !== undefined,
+      });
+      // The template spells such an element whole.
+      return masked.map((item, i) => (isPlainObject(bag[i]) && keep?.(bag[i]) ? bag[i] : item));
+    }
     if (keep !== undefined) {
       const rest = unpaired ?? listValueScan(secrets);
       return bag.map((item) => (keep(item) ? item : rest(item)));
