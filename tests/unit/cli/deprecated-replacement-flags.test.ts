@@ -19,7 +19,15 @@ import {
 
 await loadProviderClasses();
 
-function parsed(command: ReturnType<typeof createDeployCommand>, args: string[]) {
+function deployOptionsOf(args: string[]): ReplacementFlagOptions {
+  const command = createDeployCommand();
+  command.action(() => {});
+  command.parse(args, { from: 'user' });
+  return command.opts<ReplacementFlagOptions>();
+}
+
+function diffOptionsOf(args: string[]): ReplacementFlagOptions {
+  const command = createDiffCommand();
   command.action(() => {});
   command.parse(args, { from: 'user' });
   return command.opts<ReplacementFlagOptions>();
@@ -37,7 +45,7 @@ describe('warnDeprecatedReplacementFlags', () => {
       ': --replace, --replace-resource, --force-stateful-recreation. ',
     ],
   ])('deploy %j warns once, naming the flags and both checks', (args, named) => {
-    warnDeprecatedReplacementFlags(parsed(createDeployCommand(), args));
+    warnDeprecatedReplacementFlags(deployOptionsOf(args));
     expect(warn).toHaveBeenCalledTimes(1);
     const text = warn.mock.calls[0]![0] as string;
     expect(text).toContain(named);
@@ -47,7 +55,7 @@ describe('warnDeprecatedReplacementFlags', () => {
   });
 
   it('diff --replace-resource warns', () => {
-    warnDeprecatedReplacementFlags(parsed(createDiffCommand(), ['--replace-resource', 'Topic']));
+    warnDeprecatedReplacementFlags(diffOptionsOf(['--replace-resource', 'Topic']));
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -62,8 +70,8 @@ describe('warnDeprecatedReplacementFlags', () => {
   });
 
   it('says nothing for a run that passes none of them', () => {
-    warnDeprecatedReplacementFlags(parsed(createDeployCommand(), ['--yes']));
-    warnDeprecatedReplacementFlags(parsed(createDiffCommand(), ['--fail-on=destructive']));
+    warnDeprecatedReplacementFlags(deployOptionsOf(['--yes']));
+    warnDeprecatedReplacementFlags(diffOptionsOf(['--fail-on=destructive']));
     expect(warn).not.toHaveBeenCalled();
   });
 });
