@@ -86,7 +86,12 @@ function warnRollbackNotStarted(
   holds: readonly SupersededResourceRecord[],
   journaled: boolean
 ): void {
-  const keys = holds.map((h) => safeMsg`${h.state.physicalId} (${h.logicalId})`).join(', ');
+  const keys = holds
+    .map(
+      (h) =>
+        safeMsg`${displayPhysicalId(h.state.resourceType, h.state.physicalId)} (${h.logicalId})`
+    )
+    .join(', ');
   const parentStack = engine.rollbackDeps().options.parentStackInfo?.parentStack;
   engine.logger.warn(
     safeMsg`The automatic rollback did not start: it would keep the access key(s) ${asIsMessage(keys)} for ` +
