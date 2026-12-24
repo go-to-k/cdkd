@@ -1,3 +1,4 @@
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import type { ServiceTagClient } from './service-tags.js';
 import { serviceTagClient } from './service-tags.js';
@@ -60,8 +61,10 @@ async function openS3Control(region: string, ResourceArn: string): Promise<Servi
     tag: (tags) => client.send(new TagResourceCommand({ ...target, Tags: toList(tags) })),
     // The API removes only the first key of a request, and answers success.
     untag: async (keys) => {
-      for (const key of keys)
+      for (const key of keys) {
+        throwIfDeadlineExpired();
         await client.send(new UntagResourceCommand({ ...target, TagKeys: [key] }));
+      }
     },
   });
 }

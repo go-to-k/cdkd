@@ -55,7 +55,7 @@ cleanup() {
   local rc=$?
   set +e
   echo "==> Cleanup (errors tolerated)"
-  node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET}" --yes >"${WORK}/cleanup" 2>&1 \
+  node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >"${WORK}/cleanup" 2>&1 \
     || { echo "WARNING: the cleanup failed; resources may be left in ${REGION}" >&2; tail -20 "${WORK}/cleanup" >&2; }
   rm -rf "${WORK}"
   exit "${rc}"
@@ -79,7 +79,7 @@ cdkd() { # usage: cdkd <stack tags JSON> <declared tag value> <description> <com
   shift 3
   local rc=0
   CDKD_TEST_STACK_TAGS="${tags}" CDKD_TEST_DECLARED="${declared}" CDKD_TEST_DESCRIPTION="${description}" \
-    node "${LOCAL_DIST}" "$1" "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" "${@:2}" \
+    node "${LOCAL_DIST}" "$1" "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" "${@:2}" \
     >"${LOG}" 2>&1 || rc=$?
   return "${rc}"
 }

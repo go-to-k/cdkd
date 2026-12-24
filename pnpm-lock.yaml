@@ -398,7 +398,7 @@ importers:
         specifier: ^3.1189.0
         version: 3.1189.0
       '@aws-sdk/client-resource-groups-tagging-api':
-        specifier: ^3.1189.0
+        specifier: ^3.1196.0
         version: 3.1196.0
       '@aws-sdk/client-route-53':
         specifier: ^3.1189.0
