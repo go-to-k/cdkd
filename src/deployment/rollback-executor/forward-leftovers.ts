@@ -41,6 +41,8 @@ export interface ForwardLeftover {
   readonly parts?: readonly ForwardLeftover[] | undefined;
   /** Drift reported it before the rollback too, so there is nothing to tell. */
   readonly known?: true | undefined;
+  /** AWS holds neither the earlier value nor the failed deploy's: the revert itself moved it. */
+  readonly reset?: true | undefined;
 }
 
 interface Block {
@@ -49,8 +51,6 @@ interface Block {
   readonly earlier: Bag;
   /** Whether the failed deploy put a secret anywhere in it. */
   readonly secret: boolean;
-  /** Whether that deploy changed it, so that a member it declared as AWS held it can be gone. */
-  readonly moved: boolean;
 }
 
 export interface LeftoverBags {
@@ -142,7 +142,7 @@ function holdsSent(
 }
 
 /** The same setting, in any order: neither holds a member the other lacks. */
-const holdSame = (a: unknown, b: unknown): boolean =>
+export const holdSame = (a: unknown, b: unknown): boolean =>
   holdsSent(a, b, false, true) && holdsSent(b, a, false, true);
 
 function parsedDocument(text: unknown): unknown {
@@ -215,38 +215,47 @@ function walk(node: Node, path: readonly Step[], out: ForwardLeftover[], block?:
     // The revert clears it even where the failed deploy declared what AWS held.
     if (isCapturedEmpty(live)) {
       if (held) {
-        out.push({ path, live, earlier, sendable: false, secret: namesSecret(earlier) });
+        const cleared = forward.some(
+          (sent) => sent !== undefined && (isCapturedEmpty(sent) || holdsSent(live, sent, false))
+        );
+        const secret = namesSecret(earlier);
+        out.push({
+          path,
+          live,
+          earlier,
+          sendable: false,
+          secret,
+          ...(!cleared && { reset: true }),
+        });
       }
       return;
     }
-    // A value declared exactly as AWS held it was not moved by that deploy.
-    const lost =
-      held && (block?.moved === true || !forward.some((sent) => holdSame(earlier, sent)));
     if (Array.isArray(earlier) && identityKeyOf(...forward, earlier, live) === 'Key') {
       descend(node, path, out, block);
       return;
     }
     if (isBag(live) && isBag(earlier) && forward.some(isBag)) {
-      descend(
-        node,
-        path,
-        out,
-        block ?? { path, live, earlier, secret: forward.some(namesSecret), moved: lost }
-      );
+      descend(node, path, out, block ?? { path, live, earlier, secret: forward.some(namesSecret) });
       return;
     }
     const exact = forward.some((sent) => holdsSent(live, sent, true));
     // AWS can answer the same list in another order, and a masked value cannot be compared.
     const kept =
-      (lost && !holdSame(live, earlier) && !namesSecret(earlier)) ||
       exact ||
       forward.some((sent) => holdsSent(live, sent, false)) ||
       (forwardRead !== undefined && same(live, forwardRead));
+    // The revert can reset even a value the failed deploy declared as AWS held it.
+    const reset = !kept && held && !holdSame(live, earlier) && !namesSecret(earlier);
     // Another order is AWS's own, unless it is the one that deploy sent.
     const inSentOrder = (value: unknown): boolean =>
       Array.isArray(value) && forward.some((sent) => holdsSent(value, sent, true, false));
     const back = holdSame(live, earlier) && (!inSentOrder(live) || inSentOrder(earlier));
-    if (!kept || back || same(live, earlier) || (isCapturedEmpty(live) && isCapturedEmpty(earlier)))
+    if (
+      !(kept || reset) ||
+      back ||
+      same(live, earlier) ||
+      (isCapturedEmpty(live) && isCapturedEmpty(earlier))
+    )
       return;
     out.push({
       path,
@@ -260,6 +269,7 @@ function walk(node: Node, path: readonly Step[], out: ForwardLeftover[], block?:
           (v) => isRedactedRecordedValue(v) || mentionsMask(v)
         ),
       secret: forward.some(namesSecret),
+      ...(reset && { reset }),
       ...(block !== undefined && { block }),
     });
     return;
@@ -318,7 +328,10 @@ function resetMembers(
     )
       continue;
     // It can also be someone's change, so it is only reported.
-    out.push({ path: [...path, key], live: now, earlier: was, sendable: false, secret: false });
+    out.push({
+      ...{ path: [...path, key], live: now, earlier: was },
+      ...{ sendable: false, secret: false, reset: true },
+    });
   }
 }
 
@@ -473,6 +486,26 @@ const valueAt = (bag: Bag, path: readonly Step[]): unknown =>
       typeof step === 'string' ? memberOf(node, step) : entryOf(node, step.key, step.id),
     bag
   );
+
+/**
+ * Whether the provider's drift comparison spells `live` and the earlier value alike, as for an unset
+ * attribute read back as its default. A member it strips proves nothing.
+ */
+export function isEarlierSpelling(
+  live: Bag,
+  leftover: ForwardLeftover,
+  canonicalize: ((bag: Bag) => Bag) | undefined
+): boolean {
+  if (canonicalize === undefined || leftover.earlier === undefined) return false;
+  const [now, was] = [live, withLeftovers(live, [leftover], 'earlier')].map((bag) =>
+    valueAt(canonicalize(structuredClone(bag)), leftover.path)
+  );
+  return now !== undefined && !isObject(now) && same(now, was);
+}
+
+/** Whether `live` still holds what the read before a second update showed at `leftover`. */
+export const isUnmoved = (live: Bag, { path, live: before }: ForwardLeftover): boolean =>
+  same(valueAt(live, path), before);
 
 /** Whether `live` holds the earlier value of `leftover`, which proves it was put back. */
 export function isPutBack(live: Bag, { path, earlier }: ForwardLeftover): boolean {
