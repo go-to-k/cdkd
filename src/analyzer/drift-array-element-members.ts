@@ -209,7 +209,10 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
     }),
     ...filled([...ORIGINS, 'S3OriginConfig'], { OriginReadTimeout: 30, OriginAccessIdentity: '' }),
   ],
-  'AWS::CloudWatch::MetricStream': filled(['IncludeFilters', '*'], { MetricNames: [] }),
+  'AWS::CloudWatch::MetricStream': [
+    ...filled(['IncludeFilters', '*'], { MetricNames: [] }),
+    ...filled(['ExcludeFilters', '*'], { MetricNames: [] }),
+  ],
   'AWS::CodePipeline::CustomActionType': filled(['ConfigurationProperties', '*'], {
     Queryable: false,
   }),

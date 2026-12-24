@@ -55,6 +55,7 @@ cleanup() {
           case "${gid}" in sg-?*) aws ec2 delete-security-group --group-id "${gid}" --region "${REGION}" >/dev/null 2>&1 || true ;; esac
         done
         aws ec2 delete-vpc --vpc-id "${vpc}" --region "${REGION}" >/dev/null 2>&1 || true ;;
+      *) echo "WARN: teardown sweep refused a VPC id outside vpc-*: '${vpc}'" >&2 ;;
     esac
   done
   if [ -n "${STATE_BUCKET:-}" ]; then

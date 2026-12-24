@@ -273,6 +273,9 @@ describe('cdkd destroy: terminationProtection guard', () => {
       expect(messages).toContain('was last deployed with terminationProtection: true');
       expect(messages).toContain('Redeploy it with the protection off');
       expect(messages).toContain('cdkd destroy Protected --remove-protection');
+      expect(messages).toContain('1 stack(s) refused before any delete keep their state');
+      expect(messages).not.toContain('resource error');
+      expect(messages).not.toContain('cdkd state orphan');
     });
 
     it('--remove-protection bypasses it with a warning', async () => {
@@ -1039,7 +1042,48 @@ describe('cdkd destroy: terminationProtection guard', () => {
     expect(exitSpy).toHaveBeenCalledWith(2);
     const messages = errorSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n');
     expect(messages).toMatch(/Protected/);
-    expect(messages).toMatch(/1 resource error/);
+    expect(messages).toContain('1 stack(s) refused before any delete keep their state');
+    expect(messages).not.toMatch(/resource error/);
+  });
+
+  it('a protected stack beside a failed delete: the summary keeps both, the orphan hint for the failure only', async () => {
+    mockSynthesize.mockResolvedValue({
+      manifest: {},
+      assemblyDir: '/tmp/cdk.out',
+      stacks: [
+        makeStackInfo('Protected', 'us-east-1', true),
+        makeStackInfo('Plain', 'us-east-1'),
+      ],
+    });
+    mockListStacks.mockResolvedValue([
+      { stackName: 'Protected', region: 'us-east-1' },
+      { stackName: 'Plain', region: 'us-east-1' },
+    ]);
+    mockGetState.mockImplementation(async (name: string) => ({
+      state: makeStackState(name),
+      etag: '"x"',
+    }));
+    mockRunDestroyForStack.mockResolvedValue({
+      stackName: 'Plain',
+      cancelled: false,
+      skippedEmpty: false,
+      deletedCount: 0,
+      retainedCount: 0,
+      skippedCount: 0,
+      errorCount: 1,
+      interrupted: false,
+    });
+
+    await expect(runDestroy(['--all', '--yes'])).rejects.toThrow();
+    expect(mockRunDestroyForStack).toHaveBeenCalledTimes(1);
+    expect(mockRunDestroyForStack.mock.calls[0]?.[0]).toBe('Plain');
+    expect(exitSpy).toHaveBeenCalledWith(2);
+    const messages = errorSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n');
+    expect(messages).toContain('Destroy completed with 1 resource error(s)');
+    expect(messages).toContain("cdkd state orphan '<stack>' --stack-region '<region>' removes");
+    expect(messages).toContain(
+      'Separately, 1 stack(s) refused before any delete keep their state; the error above each names what to do.'
+    );
   });
 
   // go-to-k/cdkd#4682: the synthesized template reaches the runner as the
@@ -1247,7 +1291,8 @@ describe('cdkd destroy: nested-stack child-only direct destroy refusal (#555 A2)
     const messages = errorSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n');
     expect(messages).toMatch(/NestedStackExample~Child/);
     expect(messages).toMatch(/nested child of 'NestedStackExample'/);
-    expect(messages).toMatch(/1 resource error/);
+    expect(messages).toContain('1 stack(s) refused before any delete keep their state');
+    expect(messages).not.toMatch(/resource error/);
   });
 
   it('--all in synth-success mode does NOT trigger upfront refusal (children filtered out of candidateStacks; parent cascades through normal NestedStackProvider.delete path)', async () => {

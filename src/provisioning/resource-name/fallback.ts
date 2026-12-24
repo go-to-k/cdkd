@@ -98,6 +98,11 @@ export function derivedSdkCreateName(
   }
 }
 
+/** Whether the type's SDK provider names a legacy stack's resource by its logical id. */
+export function hasLegacySdkLogicalIdName(resourceType: string): boolean {
+  return FALLBACK_NAME_RULES[resourceType]?.legacy?.sdk === 'logicalId';
+}
+
 /** The name `generatedNameFor` gives in the current stack scope; undefined outside one. */
 export function generatedNameInScope(resourceType: string, logicalId: string): string | undefined {
   const scope = stackScopeStore.getStore();
