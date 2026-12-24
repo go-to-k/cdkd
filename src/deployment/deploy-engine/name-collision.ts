@@ -108,7 +108,8 @@ export function orphanedNameCollisionAdvice(
   changeType: ChangeType,
   logicalId: string,
   error: unknown,
-  properties?: Record<string, unknown>
+  properties?: Record<string, unknown>,
+  earlierUnfinishedCreate = false
 ): string | undefined {
   if (changeType !== 'CREATE') return undefined;
   if (!(error instanceof ProvisioningError)) return undefined;
@@ -148,17 +149,29 @@ export function orphanedNameCollisionAdvice(
       `another resource: confirm it is yours before deleting or importing it. cdkd records a resource only once its create ` +
       `succeeds, so this one is in no state file: no rollback or cdkd destroy will remove it, ` +
       `and re-running collides with it again.`
-    : `${shownLogicalId}: the name AWS reports as taken (${shownId}) is one cdkd DERIVED from ` +
-      `the logical id, and that derivation has no random component — so this is most likely a ` +
-      `resource an earlier cdkd run left behind. A rollback leaves a resource carrying ` +
-      `DeletionPolicy: Retain in AWS and drops it from state, as CloudFormation does; what ` +
-      `differs is the name. CloudFormation would generate a fresh one for an unnamed resource ` +
-      `and redeploy clean, whereas cdkd asks again for the name the orphan still holds — so ` +
-      `re-running does not clear this.`;
+    : earlierUnfinishedCreate
+      ? `${shownLogicalId}: the name AWS reports as taken (${shownId}) is one cdkd DERIVED from ` +
+        `the logical id, and an earlier deploy of this stack was about to send this create under that name ` +
+        `but never recorded the resource: that deploy was killed or lost its terminal before ` +
+        `the create returned, or the create's outcome was unknown. The holder is most likely ` +
+        `the resource that create made, which is in no state file of this stack, so no rollback ` +
+        `or destroy of this stack removes it, and re-running collides with it again. If that deploy stopped ` +
+        `before the create reached AWS, the holder is another resource: confirm it is yours ` +
+        `before deleting or importing it.`
+      : `${shownLogicalId}: the name AWS reports as taken (${shownId}) is one cdkd DERIVED from ` +
+        `the logical id, and that derivation has no random component — so this is most likely a ` +
+        `resource an earlier cdkd run left behind: one a rollback kept because it carries ` +
+        `DeletionPolicy: Retain (dropping it from state, as CloudFormation does; what differs ` +
+        `is the name), or one a deploy created and never recorded because it was killed before ` +
+        `the create returned. CloudFormation would generate a fresh one for an unnamed resource ` +
+        `and redeploy clean, ` +
+        `whereas cdkd asks again for the name the leftover still holds — so re-running does not ` +
+        `clear this.`;
   const deleteArm =
     `If it is not a resource you want to keep, delete ${idShown ? safeId : 'it'} in AWS — after ` +
-    `confirming it holds nothing you need${replayed ? '' : ', since Retain is what kept it'} — ` +
-    `and re-deploy.`;
+    `confirming it holds nothing you need${
+      replayed || earlierUnfinishedCreate ? '' : ', since Retain may be what kept it'
+    } — and re-deploy.`;
 
   let canImport: boolean;
   try {
