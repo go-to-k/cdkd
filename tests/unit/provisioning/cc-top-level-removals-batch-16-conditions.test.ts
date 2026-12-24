@@ -76,6 +76,11 @@ function refused(type: string, property: string, kept: Props = {}, changed: Chan
 const RANGES = ['LessThanLowerOrGreaterThanUpperThreshold', 'LessThanLowerThreshold', 'GreaterThanUpperThreshold'];
 const EXCLUSIONS = ['IMMUTABLE_WITH_EXCLUSION', 'MUTABLE_WITH_EXCLUSION'];
 const DEFAULT = 'refused without the sibling too';
+/** Rows whose producer the same deploy changes: the planned value may not be the final one. */
+const UNPROVEN: ReadonlyArray<Partial<PropertyChange>> = [
+  { newValueKnownAfterDeploy: true }, { inPlacePropagated: true }, { replacementPropagated: true },
+  { maskedExpressionChanged: true },
+];
 
 /** Refused while the sibling ends the update with one of the first values, not with the others. */
 const REFUSED_BY_A_SIBLING_VALUE: ReadonlyArray<
@@ -230,7 +235,10 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
     expect(refused(type, property, {}, { [sibling]: [needs[0], undefined] }), 'sibling removed too').toBe(byDefault !== undefined);
     // A value the plan cannot read yet proves nothing.
     expect(planRefuses(type, property, {}, { [sibling]: [needs[0], { Ref: 'P' }] })).toBe(false);
-    expect(planRefuses(type, property, {}, { [sibling]: [rest[0], needs[0], { newValueKnownAfterDeploy: true }] })).toBe(false);
+    for (const flags of UNPROVEN) {
+      expect(planRefuses(type, property, {}, { [sibling]: [rest[0], needs[0], flags] }), JSON.stringify(flags)).toBe(false);
+      expect(planRefuses(type, property, {}, { [sibling]: [needs[0], needs[0], flags] }), JSON.stringify(flags)).toBe(false);
+    }
   });
 
   it.each(LIFTED_BY_A_DECLARED_SIBLING)('%s %s: only as the last of its alternatives', (type, property, siblings) => {
@@ -250,14 +258,19 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
     expect(find({ Description: text, Compatibility: ['FULL', 'BACKWARD'] })).toBe(true);
     expect(refused('AWS::Glue::Schema', 'CheckpointVersion', { Compatibility: 'FULL' }, { Description: text })).toBe(false);
     // The plan cannot tell yet whether the compatibility really changes.
-    expect(planRefuses('AWS::Glue::Schema', 'CheckpointVersion', {}, {
-      Description: text, Compatibility: ['FULL', 'BACKWARD', { newValueKnownAfterDeploy: true }],
-    })).toBe(false);
+    const plan = (compatibility: Changed[string]) =>
+      planRefuses('AWS::Glue::Schema', 'CheckpointVersion', {}, { Description: text, Compatibility: compatibility });
+    for (const flags of UNPROVEN) {
+      expect(plan(['FULL', 'BACKWARD', flags]), JSON.stringify(flags)).toBe(false);
+      expect(plan(['FULL', 'FULL', flags]), JSON.stringify(flags)).toBe(false);
+    }
+    expect(plan(['FULL', { 'Fn::GetAtt': ['Cr', 'Mode'] }])).toBe(false);
+    expect(plan(['FULL', 'FULL', { unsettled: true }])).toBe(false);
   });
 
   it('names every row whose removed value AWS may need for another change (see liftNeedsUnchanged)', () => {
-    // Where AWS keeps the removed value, a later change still has it. Judge a new row before adding it:
-    // does any other change of the type need the value this removal drops?
+    // Judge a new row before adding it: does any other change of the type need the value this removal
+    // drops? A row with keptWhenAllowed is measured beside one or two siblings; the rest is AWS's to answer.
     const rows = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, properties]) =>
       Object.entries(properties)
         .filter(([, row]) => row.unlessSiblingChanges !== undefined && !row.keptWhenAllowed)

@@ -359,7 +359,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
     {
       Description: refused16(
         'AWS drops the removal of Description, and DAX rejects an update with nothing else to change',
-        'keep Description in the template (beside a change to AvailabilityZones, NotificationTopicARN, ParameterGroupName, PreferredMaintenanceWindow, ReplicationFactor or SecurityGroupIds the removal deploys, but AWS keeps the value)',
+        'keep Description in the template (beside a change to NotificationTopicARN, ParameterGroupName, PreferredMaintenanceWindow or SecurityGroupIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AvailabilityZones',
@@ -374,7 +374,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       NotificationTopicARN: refused16(
         'AWS drops the removal of NotificationTopicARN, and DAX rejects an update with nothing else to change',
-        'keep NotificationTopicARN in the template (beside a change to AvailabilityZones, Description, ParameterGroupName, PreferredMaintenanceWindow, ReplicationFactor or SecurityGroupIds the removal deploys, but AWS keeps the value)',
+        'keep NotificationTopicARN in the template (beside a change to Description, ParameterGroupName, PreferredMaintenanceWindow or SecurityGroupIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AvailabilityZones',
@@ -389,7 +389,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       ParameterGroupName: refused16(
         'AWS drops the removal of ParameterGroupName, and DAX rejects an update with nothing else to change',
-        'keep ParameterGroupName in the template (beside a change to AvailabilityZones, Description, NotificationTopicARN, PreferredMaintenanceWindow, ReplicationFactor or SecurityGroupIds the removal deploys, but AWS keeps the value)',
+        'keep ParameterGroupName in the template (beside a change to Description, NotificationTopicARN, PreferredMaintenanceWindow or SecurityGroupIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AvailabilityZones',
@@ -404,7 +404,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       PreferredMaintenanceWindow: refused16(
         'AWS drops the removal of PreferredMaintenanceWindow, and DAX rejects an update with nothing else to change',
-        'keep PreferredMaintenanceWindow in the template (beside a change to AvailabilityZones, Description, NotificationTopicARN, ParameterGroupName, ReplicationFactor or SecurityGroupIds the removal deploys, but AWS keeps the value)',
+        'keep PreferredMaintenanceWindow in the template (beside a change to Description, NotificationTopicARN, ParameterGroupName or SecurityGroupIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AvailabilityZones',
@@ -419,7 +419,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       SecurityGroupIds: refused16(
         'AWS drops the removal of SecurityGroupIds, and DAX rejects an update with nothing else to change',
-        'keep SecurityGroupIds in the template (beside a change to AvailabilityZones, Description, NotificationTopicARN, ParameterGroupName, PreferredMaintenanceWindow or ReplicationFactor the removal deploys, but AWS keeps the value)',
+        'keep SecurityGroupIds in the template (beside a change to Description, NotificationTopicARN, ParameterGroupName or PreferredMaintenanceWindow the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AvailabilityZones',

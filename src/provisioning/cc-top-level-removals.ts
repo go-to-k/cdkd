@@ -747,6 +747,16 @@ function holdsSiblingValue(
   );
 }
 
+/** A producer the deploy still changes may keep or change the planned value. */
+function provesValue(row: PropertyChange | undefined): boolean {
+  return !(
+    row?.newValueKnownAfterDeploy ||
+    row?.inPlacePropagated ||
+    row?.replacementPropagated ||
+    row?.maskedExpressionChanged
+  );
+}
+
 /**
  * `planned` is the plan's own row for a sibling. A row with an unsettled value counts as a change
  * and proves no value: this refusal has no override.
@@ -766,7 +776,7 @@ export function refusalAppliesBeside(
   if (measurement.onlyWhileUndeclared?.some(declared)) return false;
   const sibling = measurement.onlyWhileSiblingValue;
   if (sibling !== undefined) {
-    if (planned?.(sibling.property)?.newValueKnownAfterDeploy === true) return false;
+    if (!provesValue(planned?.(sibling.property))) return false;
     if (!holdsSiblingValue(sibling, values(sibling.property)[1])) return false;
   }
   const changes = (key: string): boolean => {
@@ -775,7 +785,9 @@ export function refusalAppliesBeside(
   };
   if (measurement.unlessSiblingChanges?.some(changes)) {
     const needs = measurement.liftNeedsUnchanged;
-    if (!needs || !changes(needs) || planned?.(needs)?.newValueKnownAfterDeploy) return false;
+    if (needs === undefined || !provesValue(planned?.(needs))) return false;
+    const [before, after] = values(needs);
+    if (!declaresCcProperty(after) || typeof after === 'object' || before === after) return false;
   }
   const recorded = measurement.onlyWhileRecordedMember;
   if (recorded !== undefined) {

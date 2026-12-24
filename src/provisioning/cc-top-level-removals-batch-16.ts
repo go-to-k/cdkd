@@ -48,7 +48,7 @@ export const IN_BATCH_3_16 = {
     ),
     Description: refused16(
       'AWS drops the removal of Description, and Glue rejects an update with nothing else to change',
-      'keep Description in the template (beside a change to CheckpointVersion or Compatibility the removal deploys, but AWS keeps the value)',
+      'keep Description in the template (beside a change to CheckpointVersion, or to Compatibility with CheckpointVersion declared, the removal deploys, but AWS keeps the value)',
       { unlessSiblingChanges: ['CheckpointVersion', 'Compatibility'], keptWhenAllowed: true }
     ),
   },
