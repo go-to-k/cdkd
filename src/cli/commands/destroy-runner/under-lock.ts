@@ -9,7 +9,9 @@ import {
   isAccessKeySkipReason,
   keepRetainedAccessKeys,
 } from '../../../deployment/stack-access-keys.js';
-import { ledgerKeepsDestroyedRecord } from './ledger-only-creates.js';
+import { ledgerKeepsDestroyedRecord, namedRows } from './ledger-only-creates.js';
+import { noteRecordedCreates, sdkProviders } from '../../../provisioning/create-token-holders.js';
+import { ledgerForStack } from '../../../provisioning/providers/create-token-ledger.js';
 import type { RetainedResource } from '../../../state/s3-state-backend.js';
 import {
   recordRetainedForReadoption,
@@ -264,6 +266,12 @@ export async function destroyStackUnderLock({
       logger,
     });
     remainingSuperseded = state.supersededResources;
+    const createTokenLedger = ledgerForStack(ctx.stateBackend, stackName, regionForState);
+    await noteRecordedCreates(
+      createTokenLedger,
+      namedRows(state, journaledUnderLock),
+      sdkProviders(destroyProviderRegistry)
+    );
     const noEchoValues = await stackNoEchoValues();
     const printingBagOf = makePrintingBagOf({ ctx, state, noEchoValues, stackName, logger });
     if (journaledUnderLock.count > 0) {
@@ -558,7 +566,12 @@ export async function destroyStackUnderLock({
       result.blockedCount > 0 ||
       result.skippedCount > result.journaledOrphanSkips ||
       // State is also kept while a create that only the create-token ledger names is unsettled.
-      (await ledgerKeepsDestroyedRecord(resourceFrame, regionForState, journaledUnderLock)) ||
+      (await ledgerKeepsDestroyedRecord(
+        resourceFrame,
+        regionForState,
+        journaledUnderLock,
+        createTokenLedger
+      )) ||
       // A kept access key must reach retained.json before the state that records it goes.
       !(await recordKeptAccessKeys(
         [...retainedForReadoption, ...orphanRowsOf(state)],

@@ -44,6 +44,7 @@ import type { ImportRow } from './types.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import type { SupersededResourceRecord } from '../../../types/state.js';
 import { CdkdError } from '../../../utils/error-handler.js';
+import { supersedeSentCreates } from '../../../provisioning/providers/create-token-ledger.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import {
@@ -118,6 +119,7 @@ export async function recordImportOnRollbackJournal(
       ? [{ logicalId, physicalId, resourceType }]
       : [];
   });
+  await supersedeSentCreates(stateBackend, stackName, region, logicalIds, resources);
   let marked: string[];
   try {
     marked = await stateBackend.markRollbackJournalImported(

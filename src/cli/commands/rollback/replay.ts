@@ -54,7 +54,13 @@ import {
 import { withSkipPrefix, withStackScope } from '../../../provisioning/resource-name.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { recordForReplay } from './first-deploy-record.js';
-import { letGoTakenBackCreates, removeFullyRolledBackRecord } from './ledger-hold.js';
+import {
+  letGoTakenBackCreates,
+  sdkProviders,
+  TrackedCopies,
+  noteRecordedCreates,
+} from '../../../provisioning/create-token-holders.js';
+import { removeFullyRolledBackRecord } from './ledger-hold.js';
 import {
   nameScopeOf,
   retiredAfterRollback,
@@ -528,7 +534,15 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         ledgerLetGo = await letGoTakenBackCreates(
           createTokenLedger,
           rolledBackCreates,
-          ledgerLetGo
+          ledgerLetGo,
+          {
+            tracked: TrackedCopies.of({
+              resources: stateResources,
+              orphans: [...(baseState.orphans ?? []), ...mintedOrphans],
+              supersededResources: baseState.supersededResources,
+            }),
+            providerFor: sdkProviders(providerRegistry),
+          }
         );
       };
       try {
@@ -604,6 +618,14 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       }
       started = true;
       await snapshotSegmentSurvivors(ctx, journal.segments);
+      await noteRecordedCreates(
+        createTokenLedger,
+        [
+          ...Object.entries(stateResources).map(([logicalId, row]) => ({ ...row, logicalId })),
+          ...journal.segments.flatMap((segment) => segment.operations),
+        ],
+        sdkProviders(providerRegistry)
+      );
       while (journal.segments.length > 0) {
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;
@@ -842,6 +864,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       if (pruned !== stateResources) Object.assign(stateResources, pruned);
       if (heldAhead || pruned !== stateResources) await saveState();
     } finally {
+      await createTokenLedger.saveOutcomes();
       await eventRecorder.finalize(
         totalFailures > 0 || interrupted || declinedRewrite ? 'FAILED' : 'SUCCEEDED'
       );
@@ -858,7 +881,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         Object.keys(stateResources).length === 0 &&
         survivingOrphans.length === 0 &&
         ![baseState, supersededHost].some(holdsSupersededResources),
-      baseState
+      baseState,
+      sdkProviders(providerRegistry)
     );
 
     if (declinedRewrite) {

@@ -223,6 +223,9 @@ BUG_CONFIGS="$BUG_CONFIGS create-interval/I-prefix:NoRefusedCreate create-interv
 # reverted-version/CdkdRevertedVersion.tla (#9140; RV-assumed: no proof of the content; RV-keep: the record keeps the earlier version; RV-rebuilt: an update without a version drops the claim).
 CI_CONFIGS="$CI_CONFIGS reverted-version/RV"
 BUG_CONFIGS="$BUG_CONFIGS reverted-version/RV-prefix:UnmovedReaderKept reverted-version/RV-assumed:KeptReaderSameContent reverted-version/RV-keep:NewReaderCurrent reverted-version/RV-rebuilt:UnmovedReaderKept"
+# ledger-entry/CdkdLedgerEntry.tla (#9145).
+CI_CONFIGS="$CI_CONFIGS ledger-entry/E"
+BUG_CONFIGS="$BUG_CONFIGS ledger-entry/E-prefix:KeptMeansLeft ledger-entry/E-find-prefix:KeptMeansLeft ledger-entry/E-replace-prefix:NoUntracked ledger-entry/E-id-prefix:NoUntracked ledger-entry/E-overwrite-prefix:NoUntracked ledger-entry/E-refused-prefix:NoUntracked ledger-entry/E-newest-prefix:NoUntracked"
 
 module_for() {
   case "$1" in
@@ -286,6 +289,7 @@ module_for() {
     unread-removal) echo CdkdUnreadRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;
     reverted-version) echo CdkdRevertedVersion.tla ;;
+    ledger-entry) echo CdkdLedgerEntry.tla ;;
     state-destroy-order) echo MC.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac

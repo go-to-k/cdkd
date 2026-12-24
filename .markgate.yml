@@ -490,6 +490,9 @@ gates:
       - "src/deployment/deploy-engine/create-over-leftover.ts"
       # reverted-version/CdkdRevertedVersion.tla (#9140).
       - "src/deployment/same-content-versions.ts"
+      # ledger-entry/CdkdLedgerEntry.tla (#9145).
+      - "src/provisioning/create-token-holders.ts"
+      - "src/deployment/deploy-engine/deploy-flow/no-change.ts"
       # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
       - "src/provisioning/cloud-control/lattice-draining-targets.ts"
       # state-destroy-order/CdkdStateDestroyOrder.tla (#9137).

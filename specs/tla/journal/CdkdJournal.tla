@@ -20,6 +20,7 @@
      src/deployment/rollback-executor/plan/failed-ops.ts
      src/state/create-token-ledger.ts
      src/provisioning/providers/create-token-ledger.ts
+     src/provisioning/create-token-holders.ts
      src/state/s3-state-backend/rollback-journal.ts
      src/state/s3-state-backend/state-record.ts
      src/cli/commands/rollback/replay.ts
@@ -48,7 +49,7 @@
                    at start as supersededJournalSegments (constant StampSuperseded)
      Settle        deploy-flow/success-settle.ts#settleSuccessfulDeploy -> rollback/settle.ts#settleJournalAfterSuccess
                    deleteRollbackJournalBestEffort -> rollback-journal.ts#deleteRollbackJournal
-                   + forgetRecordedCreateTokens (success-settle.ts#settleSuccessfulDeploy)
+                   + forgetSettledCreates (success-settle.ts#settleSuccessfulDeploy; ledger-entry models the entry)
      SettleDelFail rollback/settle.ts#deleteRollbackJournalBestEffort: DeleteObject failed -> markRollbackJournalSuperseded
                    (ids only read by prior-attempt-scope.ts#unsupersededFailedOps and plan/failed-ops.ts#demoteSupersededOrphans,
                     NOT by completed-op replay)                 -> constant DeleteMayFail
@@ -101,7 +102,8 @@ CONSTANTS Res, MaxDeploys, MaxCrashes, MaxRollbacks,
           StampSuperseded, \* TRUE: a success save names the segments it superseded (#7524 fix)
           LedgerGuard     \* TRUE (#7704 fix): a rollback lets go of each create it took back
                           \* in the ledger, and one that empties a first deploy keeps the record
-                          \* (and the ledger) while the ledger names any create
+                          \* (and the ledger) while the ledger names a create AWS
+                          \* still holds a resource of
 
 MaxPid == MaxDeploys * Cardinality(Res)
 Pids == 1..MaxPid
@@ -295,11 +297,12 @@ RbPop ==          \* replay.ts#runRollbackReplay -> deferred-readers.ts#popCarry
           \* replay.ts#runRollbackReplay -> ledger-hold.ts#removeFullyRolledBackRecord: the last segment was a first deploy's and no record
           \* is left -> deleteState, which deletes the ledger first
           \* (state-record.ts#deleteState); with LedgerGuard, not while the ledger names a
-          \* create at all (the replay let go of every one it took back). One step: the record and ledger
+          \* create whose token a live resource holds (ledger-hold.ts#ledgerHoldsRecord ->
+          \* create-token-holders.ts#unsettledCreates). One step: the record and ledger
           \* deletes are the replay's last writes.
           /\ IF /\ jr[1].initial
                 /\ \A r \in Res : st[r] = 0
-                /\ (LedgerGuard => ledger = {})
+                /\ (LedgerGuard => \A r \in ledger : Untracked(r) = {})
              THEN rec' = FALSE /\ ledger' = {} /\ sup' = {}
              ELSE UNCHANGED <<dsNamed, rec, ledger, sup>>
      ELSE /\ pc' = "rb" /\ rbSeg' = jr[Len(jr) - 1].ep /\ rbOps' = LoadOps(jr[Len(jr) - 1])
@@ -307,12 +310,12 @@ RbPop ==          \* replay.ts#runRollbackReplay -> deferred-readers.ts#popCarry
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, st, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbPend, lastSuccess, staleAct, atStart>>
 
-RbLetGo ==        \* replay.ts#letGoRolledBackCreates -> ledger-hold.ts#letGoTakenBackCreates -> CreateTokenLedger.letGo
+RbLetGo ==        \* replay.ts#letGoRolledBackCreates -> create-token-holders.ts#letGoTakenBackCreates -> CreateTokenLedger.letGo
                   \* (providers/create-token-ledger.ts#letGo); a failed let-go is retried
                   \* after the next save in the code, while here the next RbAct waits:
                   \* a left entry only keeps the record, so the model is the stricter
   /\ pc = "rb" /\ rbLetGo /= {}
-  /\ ledger' = ledger \ rbLetGo /\ rbLetGo' = {}
+  /\ ledger' = ledger \ {r \in rbLetGo : Untracked(r) = {}} /\ rbLetGo' = {}
   /\ UNCHANGED <<dsNamed, rec, isInit, aws, props, pidRes, st, jr, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 

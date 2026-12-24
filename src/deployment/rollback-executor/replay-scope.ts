@@ -149,12 +149,13 @@ export function noteRolledBackCreate(
     result: Pick<RollbackReplayResult, 'rolledBackCreates'>;
     onRolledBackCreate: ((create: RolledBackCreate) => void) | undefined;
   },
-  op: { logicalId: string; changeType: string; nameGeneration?: unknown },
+  op: { logicalId: string; resourceType?: string; changeType: string; nameGeneration?: unknown },
   record: ResourceState | undefined
 ): void {
   if (op.changeType !== 'CREATE') return;
   const create: RolledBackCreate = {
     logicalId: op.logicalId,
+    ...(op.resourceType !== undefined && { resourceType: op.resourceType }),
     record,
     ...(op.nameGeneration !== undefined && { nameGeneration: op.nameGeneration }),
   };

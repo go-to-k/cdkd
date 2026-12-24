@@ -14326,6 +14326,7 @@
         "sqs-fifo-unnamed",
         "ssm-document-replace",
         "ssm-secure-dynamic-ref",
+        "stack-copy-create-tokens",
         "state-destroy-consumer-order",
         "stepfunctions-removal-keep",
         "tags-propagation",
@@ -14907,6 +14908,9 @@
         ],
         "ssm-secure-dynamic-ref": [
           "l2"
+        ],
+        "stack-copy-create-tokens": [
+          "l1"
         ],
         "state-destroy-consumer-order": [
           "l2"
