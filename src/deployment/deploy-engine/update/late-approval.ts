@@ -124,7 +124,9 @@ export async function askUnaskedReplacement(input: {
   const { engine, change, late, readers, notUpdatable } = input;
   const { unaskedReplacements: unasked, plan } = engine.replacementRun;
   const own = unasked.get(change.logicalId);
-  if (own === undefined || (notUpdatable === true && !own.listed)) return;
+  if (own === undefined) return;
+  // A replacement already declined in this deploy must not come back as the fallback.
+  if (notUpdatable === true && !own.listed && late.declined.size === 0) return;
   const covered = new Set([change.logicalId]);
   // A `Set` visits what is added while it is walked, so this follows readers of readers.
   for (const id of covered) {

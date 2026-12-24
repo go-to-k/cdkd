@@ -2027,6 +2027,26 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       expect(lastSaved().resources['Topic']!.noEchoExactEchoLeaves).toEqual([['TopicName']]);
     });
 
+    it('does not bring a declined replacement back when AWS refuses another edit in place', async () => {
+      stateBackend.getState.mockResolvedValue({ state: exactState(), etag: 'etag-old' });
+      provider.update.mockRejectedValue(
+        Object.assign(new Error('no update handler'), { name: 'UnsupportedActionException' })
+      );
+      const approveDeployment = vi.fn(async (_request: unknown) => false);
+      const tpl = rotatedTemplate();
+      tpl.Resources['Topic']!.Properties!['DisplayName'] = 'made-up-label';
+      await expect(
+        makeEngine({ requireApproval: 'destructive', approveDeployment }).deploy(STACK, tpl)
+      ).rejects.toMatchObject({
+        cause: {
+          message: expect.stringMatching(/AWS cannot make this change in place.*not approved/),
+        },
+      });
+      expect(approveDeployment).toHaveBeenCalledTimes(1);
+      expect(callsFor(provider.create, 'Topic')).toHaveLength(0);
+      expect(callsFor(provider.delete, 'Topic')).toHaveLength(0);
+    });
+
     it.each(['destructive', 'any-change'] as const)(
       'asks again under --require-approval=%s, whose up-front prompt saw no replacement; a "no" keeps the resource and the flag',
       async (level) => {

@@ -353,7 +353,7 @@ exits `1`.
 Some replacements are known only once cdkd has resolved a value, such as the
 ARN of a renamed role inside a Batch compute environment's `ComputeResources`,
 or whether a hidden value differs from the one AWS holds. cdkd also asks when
-it cannot confirm the hidden value. Under `any-change` and `destructive`, cdkd
+it cannot confirm a hidden value read from another resource. Under `any-change` and `destructive`, cdkd
 asks about them when it reaches the resource, unless the question before the
 deploy already listed them. If you answer no, or there is no
 terminal:
@@ -362,8 +362,11 @@ terminal:
 | --- | --- |
 | A value cdkd can read | The deploy fails and that resource is left as it was; the other changes are rolled back as after any failure |
 | A hidden value (`NoEcho`) read from another resource | The same |
-| Nothing, but AWS cannot make another change to a resource that reads a hidden value in place | The deploy fails and the resource is not replaced |
+| Nothing, but the resource reads a hidden value from another resource and AWS cannot make another change to it in place | The deploy fails and the resource is not replaced |
 | A hidden value the resource takes from its own parameter | The resource is kept with a warning, and the next deploy asks again |
+
+`--allow-change` approves only what cdkd can foresee before the deploy, so cdkd
+still asks about a replacement that appears later.
 
 The same happens at every level, without a question, when another state prefix
 also records the stack: cdkd refuses the replacement.
