@@ -833,7 +833,6 @@ export async function computeStackDiff(
   }
 
   const printingSecrets = printing.corpus();
-  let shownChanges = changes;
   let shownOutputChanges = outputChanges;
   let shownBlocking = blocking;
   let shownDeployRefusals = deployRefusals;
@@ -841,20 +840,21 @@ export async function computeStackDiff(
   const maskLine = options.preflight?.withoutFlags ? currentLogLineMasker() : undefined;
   // Before the sanitizing below, which can break a needle, and again after it.
   if (maskLine) shownBlocking = shownBlocking.map(maskLine);
+  const mask: MaskerFn = printing.mask;
+  // Always: a record can hold a secret in the clear that this diff never looked up.
+  const shownChanges = new Map(
+    [...changes].map(([logicalId, change]) => [
+      logicalId,
+      maskResourceChangeForDisplay(change, mask, secretReaders.holds),
+    ])
+  );
   if (hasMaskableValues(printing.maskCorpus())) {
-    const mask: MaskerFn = printing.mask;
     // Mask after each sanitizing step: stripping can assemble a secret that was not matchable
     // before.
     const maskReason = (reason: string): string =>
       mask(stripForDisplay(mask(stripControlChars(mask(reason)))));
     shownBlocking = shownBlocking.map(maskReason);
     shownDeployRefusals = deployRefusals.map(maskReason);
-    shownChanges = new Map(
-      [...changes].map(([logicalId, change]) => [
-        logicalId,
-        maskResourceChangeForDisplay(change, mask, secretReaders.holds),
-      ])
-    );
     const nameCorpus = printingCorpusOf(printing.maskCorpus());
     shownOutputChanges = outputChanges.map((change) =>
       maskOutputChangeForDisplay(change, mask, nameCorpus)

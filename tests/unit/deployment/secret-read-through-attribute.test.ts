@@ -24,6 +24,7 @@ import {
   evaluateRecordedSecretEcho,
   noteFreshSecretEcho,
 } from '../../../src/deployment/intrinsic-resolver/getatt/secret-echo.js';
+import { maskedInputWalk } from '../../../src/deployment/masked-property-fingerprints/nested-outputs.js';
 import type { ResolverContext } from '../../../src/deployment/intrinsic-resolver/context.js';
 import { resolveImportedProperties } from '../../../src/cli/commands/import.js';
 import { scrubStack } from '../../../src/cli/commands/scrub.js';
@@ -1309,6 +1310,33 @@ describe('a reader in another stack', () => {
   }
 });
 
+const diffOf = async (
+  e: Engine,
+  template: CloudFormationTemplate,
+  parameters: Record<string, string> = { Np: NOECHO }
+): Promise<{ changes: Map<string, ResourceChange> }> =>
+  (await computeStackDiff(
+    structuredClone(e.state()),
+    structuredClone(template),
+    'us-east-1',
+    'stack',
+    { getState: async () => null } as never,
+    new DiffCalculator(),
+    { previewMaskedInputs: true, parameters } as never
+  )) as never;
+
+it('cdkd diff hides plain text in an old record where it holds no secret to mask by', async () => {
+  const e = engine([['R']]);
+  const template = { Resources: { R: parameter(TOKEN) } } as unknown as CloudFormationTemplate;
+  await e.deploy(template);
+  writeInTheClear(e, { R: e.sent.get('R')! });
+  const node = { displayName: 'stack', stackName: 'stack', region: 'us-east-1', children: [], ...EMPTY_NODE, ...(await diffOf(e, template, {})) } as never;
+  const text: string[] = [JSON.stringify(diffTreeToJson(node))];
+  renderDiffTree(node, true, (line) => text.push(line));
+  expect(text.join('\n')).toContain(TOKEN);
+  expect(text.join('\n')).not.toMatch(/QZXWVUTSRP|LKJHGFDSAM/);
+});
+
 describe('a record stamped before a reader followed the attribute', () => {
   const OLD =
     'inputs-sha256:928203ae3f09b205cadb73e0088e79a285235173a1d8b12362793a319d6600b5' +
@@ -1349,11 +1377,47 @@ describe('a record stamped before a reader followed the attribute', () => {
       expect(stamped(e)).toBe(now);
     });
 
+    it(`${name}: cdkd diff reports no change over it`, async () => {
+      const { e } = await upgraded();
+      const { changes } = await diffOf(e, templateOf(held));
+      expect([...changes.values()].filter((c) => c.changeType !== 'NO_CHANGE')).toEqual([]);
+    });
+
     it(`${name}: the deploy after it still sends a moved producer to the reader`, async () => {
       const { e } = await upgraded();
       await e.deploy(templateOf(held));
       await e.deploy(templateOf(moved));
       expect(e.ops).toEqual(['update P', 'update R']);
+    });
+  }
+});
+
+describe('cdkd diff over a fingerprint of an older cdkd', () => {
+  const SHAPES: Record<string, unknown> = {
+    whole: attr('P'),
+    join: { 'Fn::Join': ['-', ['app', attr('P')]] },
+    base64: { 'Fn::Base64': attr('P') },
+    split: split(attr('P')),
+    sub: { 'Fn::Sub': 'x/${P.Value}' },
+  };
+  for (const [name, reader] of Object.entries(SHAPES)) {
+    it(`${name}: reports no change for an unchanged template`, async () => {
+      const e = engine([['P'], ['R']]);
+      const template = stack({ P: parameter(split(TOKEN)), R: parameter(reader) });
+      await e.deploy(template);
+      const walked = await maskedInputWalk(reader, {
+        template,
+        parameterInput: () => ({ kind: 'unknown' }),
+        resolve: async () => ({ value: '***' }),
+      });
+      expect(walked?.legacy).toBeDefined();
+      e.mutate((state) => {
+        (state.resources['R'] as unknown as Record<string, unknown>)['maskedPropertyInputFingerprints'] = {
+          Value: walked!.legacy,
+        };
+      });
+      const { changes } = await diffOf(e, template);
+      expect([...changes.values()].filter((c) => c.changeType !== 'NO_CHANGE')).toEqual([]);
     });
   }
 });

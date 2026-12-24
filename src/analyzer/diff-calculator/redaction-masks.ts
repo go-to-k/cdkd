@@ -54,6 +54,7 @@ export async function maskUnmovedRedactionMasks(
     | (InputFingerprinter & {
         concrete?: (key: string) => Promise<boolean>;
         form?: (key: string) => Promise<unknown>;
+        legacy?: (key: string) => Promise<string | undefined>;
       })
     | undefined,
   publicReferences?: PublicReferenceOf,
@@ -90,7 +91,12 @@ export async function maskUnmovedRedactionMasks(
       now = undefined;
     }
     const comparable = bound !== undefined && now !== undefined;
-    if (comparable && splitInputFingerprint(now!).input !== splitInputFingerprint(bound!).input) {
+    if (
+      comparable &&
+      !sameInputs(now, bound) &&
+      // An older cdkd stamped the form without the producer's expression.
+      !sameInputs(await fingerprinter.legacy?.(key).catch(() => undefined), bound)
+    ) {
       continue;
     }
     if (
@@ -144,6 +150,11 @@ export async function maskUnmovedRedactionMasks(
   return out ?? desired;
 }
 
+function sameInputs(now: string | undefined, bound: string | undefined): boolean {
+  if (now === undefined || bound === undefined) return false;
+  return splitInputFingerprint(now).input === splitInputFingerprint(bound).input;
+}
+
 export interface MaskedDiffInputs {
   sources?: MaskedInputSources | undefined;
   rebaselined?: Map<string, Record<string, string>>;
@@ -186,7 +197,7 @@ export async function settleSecretPieces(
     if (bound === undefined || fingerprinter?.form === undefined) continue;
     const now = await fingerprinter(key).catch(() => undefined);
     if (now === undefined) continue;
-    if (splitInputFingerprint(now).input !== splitInputFingerprint(bound).input) continue;
+    if (!sameInputs(now, bound)) continue;
     const form = await fingerprinter.form(key);
     if (settle(form, 'form')) continue;
     if (
