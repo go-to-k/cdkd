@@ -88,6 +88,22 @@ const CASES = [
 
 type Bag = Record<string, unknown>;
 
+/** `P` is a parameter and `Other` a deployed resource, as the real resolver would answer. */
+const resolved = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(resolved);
+  if (typeof value !== 'object' || value === null) return value;
+  const bag = value as Bag;
+  if (bag['Ref'] === 'P') return 'new';
+  if (bag['Ref'] === 'AWS::NoValue') return undefined;
+  if ('Fn::GetAtt' in bag) return 'two';
+  return Object.fromEntries(
+    Object.entries(bag).flatMap(([k, v]) => {
+      const r = resolved(v);
+      return r === undefined ? [] : [[k, r]];
+    })
+  );
+};
+
 async function plan(type: string, before: Bag, after: Bag, extra: Bag = {}, recordExtra: Bag = {}) {
   const record = {
     physicalId: 'p',
@@ -110,7 +126,7 @@ async function plan(type: string, before: Bag, after: Bag, extra: Bag = {}, reco
     Resources: { R: { Type: type, Properties: after, ...extra } },
   } as unknown as CloudFormationTemplate;
   const changes = await new DiffCalculator().calculateDiff(state, template, (v: unknown) =>
-    Promise.resolve(v)
+    Promise.resolve(resolved(v))
   );
   return { changes, stateResources: state.resources, template };
 }
@@ -209,6 +225,14 @@ describe('updates refused in place (go-to-k/cdkd#9113)', () => {
     ['a catalog change beside a name the physical id lacks', DB, { DatabaseInput: { Name: 'q' } }, { DatabaseInput: { Name: 'q' }, CatalogId: '222222222222' }, 1],
     ['a custom attribute added', 'AWS::Cognito::UserPool', { Schema: [{ Name: 'c', Mutable: true }] }, { Schema: [{ Mutable: 'true', Name: 'c' }, { Name: 'd' }] }, 0],
     ['a reordered attribute list', 'AWS::Cognito::UserPool', { AliasAttributes: ['email', 'phone_number'], UserPoolName: 'a' }, { AliasAttributes: ['phone_number', 'email'], UserPoolName: 'b' }, 0],
+    ['a key named by a parameter', 'AWS::DynamoDB::GlobalTable', { KeySchema: key('a') }, { KeySchema: [{ AttributeName: { Ref: 'P' }, KeyType: 'HASH' }] }, 1],
+    ['an API read from a deployed resource', 'AWS::AppSync::GraphQLSchema', { ApiId: 'one' }, { ApiId: { 'Fn::GetAtt': ['Other', 'ApiId'] } }, 1],
+    ['the same API read from a deployed resource', 'AWS::AppSync::GraphQLSchema', { ApiId: 'two', Definition: 'a' }, { ApiId: { 'Fn::GetAtt': ['Other', 'ApiId'] }, Definition: 'b' }, 0],
+    ['a name from a parameter', DB, { DatabaseInput: { Name: 'p' } }, { DatabaseInput: { Name: { Ref: 'P' } } }, 1],
+    ['a removal through NoValue', 'AWS::Lambda::Function', { AcceleratorConfig: { AcceleratorMemorySize: 1 } }, { AcceleratorConfig: { Ref: 'AWS::NoValue' } }, 1],
+    ['a removal of a masked config', 'AWS::Lambda::Function', { AcceleratorConfig: { AcceleratorMemorySize: '***' }, Role: 'r' }, { Role: 'r' }, 1],
+    ['an added attribute beside another boolean spelling', 'AWS::Cognito::UserPool', { Schema: [{ Name: 'c', Mutable: true }] }, { Schema: [{ Name: 'c', Mutable: 'True' }, { Name: 'd' }] }, 0],
+    ['an added attribute beside an upper-case boolean', 'AWS::Cognito::UserPool', { Schema: [{ Name: 'c', Mutable: true }] }, { Schema: [{ Name: 'c', Mutable: 'TRUE' }, { Name: 'd' }] }, 0],
     ['a removed key', 'AWS::DynamoDB::GlobalTable', { KeySchema: key('a') }, { BillingMode: 'PROVISIONED' }, 1],
     ['a key the record lacks', 'AWS::DynamoDB::GlobalTable', { BillingMode: 'PROVISIONED' }, { KeySchema: key('a') }, 1],
   ])('%s', async (_name, type, before, after, refused) => {
@@ -220,11 +244,32 @@ describe('updates refused in place (go-to-k/cdkd#9113)', () => {
     expect(await find(planned, { replace: true, force: true })).toHaveLength(1);
   });
 
+  it('does not refuse a DeletionPolicy change alone', async () => {
+    const bag = { DatabaseInput: { Name: 'q' } };
+    expect(await find(await plan(DB, bag, bag, { DeletionPolicy: 'Retain' }))).toEqual([]);
+  });
+
+  it('never prints a schema attribute name', async () => {
+    const [hit] = await find(
+      await plan('AWS::Cognito::UserPool', { Schema: [{ Name: 'CANARY' }] }, { Schema: [{ Name: 'x' }] })
+    );
+    expect(hit!.message).toContain('Schema');
+    expect(hit!.message).not.toContain('CANARY');
+  });
+
+  it('asks for the key back when it is removed', async () => {
+    const [hit] = await find(
+      await plan('AWS::DynamoDB::GlobalTable', { KeySchema: key('a') }, { BillingMode: 'PROVISIONED' })
+    );
+    expect(hit!.message).toContain('Restore the deployed KeySchema');
+    expect(hit!.message).not.toContain('logical ID');
+  });
+
   it('says a retained table keeps its name, and asks for no data-loss flag', async () => {
     const c = CASES[0];
     const planned = await plan(c.type, c.before, c.after, { UpdateReplacePolicy: 'Retain' });
     const [hit] = await find(planned);
-    expect(hit!.message).toContain('declare a physical name');
+    expect(hit!.message).toContain('declares a physical name');
     expect(hit!.message).not.toContain('--force-stateful-recreation');
   });
 

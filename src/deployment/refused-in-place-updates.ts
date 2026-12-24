@@ -19,14 +19,17 @@ type Bag = Record<string, unknown>;
 interface Refusal {
   /** What the message names. */
   readonly member: string;
-  /** No replacement can apply the change either, so `--replace` does not lift the refusal. */
-  readonly neverReplaced?: true;
+  /**
+   * `--replace` does not lift the refusal: the provider never replaces for it, or (`invalid`) no
+   * create accepts the desired value either.
+   */
+  readonly neverReplaced?: 'provider' | 'invalid';
 }
 
 interface RefusedUpdate {
   readonly property: string;
-  /** The values that decide; the property on both sides by default. */
-  readonly reads?: (desired: Bag, recorded: Bag) => readonly unknown[];
+  /** Only the desired values that decide, when the recorded property does not. */
+  readonly reads?: (desired: Bag) => readonly unknown[];
   /**
    * Must refuse only when the provider's `update()` is certain to. Load a provider module lazily:
    * a deploy without such a change must not pay for it.
@@ -91,7 +94,7 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
             ? undefined
             : {
                 member: 'KeySchema',
-                ...(desired['KeySchema'] == null && { neverReplaced: true as const }),
+                ...(desired['KeySchema'] == null && { neverReplaced: 'invalid' as const }),
               },
         cloudFormationFails: true,
         nameHeld: true,
@@ -130,8 +133,9 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
             next,
             previous
           );
+          // Never name the attributes: a name can come from a NoEcho parameter.
           return immutableChanges.length > 0
-            ? { member: `Schema (${immutableChanges.join('; ')})` }
+            ? { member: 'An existing Schema attribute' }
             : undefined;
         },
       },
@@ -188,7 +192,7 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
         property: 'AcceleratorConfig',
         judge: (desired, recorded) =>
           recorded['AcceleratorConfig'] != null && desired['AcceleratorConfig'] == null
-            ? { member: 'AcceleratorConfig', neverReplaced: true }
+            ? { member: 'AcceleratorConfig', neverReplaced: 'provider' }
             : undefined,
       },
     ],
@@ -228,20 +232,22 @@ export async function findRefusedInPlaceUpdates(input: {
     const propertyChanges = change.propertyChanges ?? [];
     // A replacement never reaches `update()`.
     if (propertyChanges.some((pc) => pc.requiresReplacement)) continue;
+    // The provider is not called for an attribute-only change such as DeletionPolicy.
+    if (propertyChanges.length === 0) continue;
     const properties = record.properties ?? {};
-    const desired = desiredBag(change, record);
+    const { desired, recorded } = comparedBags(change, record);
     const refused: Array<{ row: RefusedUpdate; refusal: Refusal }> = [];
     for (const row of rows) {
       const pc = propertyChanges.find(({ path }) => path === row.property);
-      if (row.reads === undefined ? pc === undefined || !isPlainTemplateDiffRow(pc) : moving(pc)) {
-        continue;
+      const next = desired[row.property];
+      if (moving(pc)) continue;
+      // A removal is certain whatever the recorded value is, masked or not.
+      if (row.reads === undefined) {
+        if (pc === undefined || (next != null && !isPlainTemplateDiffRow(pc))) continue;
       }
-      const reads = row.reads?.(desired, properties) ?? [
-        desired[row.property],
-        properties[row.property],
-      ];
+      const reads = row.reads?.(desired) ?? (next == null ? [] : [next, recorded[row.property]]);
       if (reads.some((value) => input.cannotSettle({ newValue: value }))) continue;
-      const refusal = await row.judge(desired, properties, record.physicalId);
+      const refusal = await row.judge(desired, recorded, record.physicalId);
       if (refusal !== undefined) refused.push({ row, refusal });
     }
     if (refused.length === 0 || input.routesToCloudControl(logicalId, change, record)) continue;
@@ -257,7 +263,7 @@ export async function findRefusedInPlaceUpdates(input: {
       input.stackRegion
     );
     for (const { row, refusal } of refused) {
-      if (replaces && refusal.neverReplaced !== true) continue;
+      if (replaces && refusal.neverReplaced === undefined) continue;
       hits.push({
         logicalId,
         property: row.property,
@@ -273,6 +279,20 @@ export async function findRefusedInPlaceUpdates(input: {
     }
   }
   return hits;
+}
+
+/** Both sides as the diff compared them: resolved, and in one scalar spelling. */
+function comparedBags(
+  change: ResourceChange,
+  record: ResourceState
+): { desired: Bag; recorded: Bag } {
+  const desired: Bag = { ...desiredBag(change, record) };
+  const recorded: Bag = { ...(record.properties ?? {}) };
+  for (const { path, oldValue, newValue } of change.propertyChanges ?? []) {
+    desired[path] = newValue;
+    recorded[path] = oldValue;
+  }
+  return { desired, recorded };
 }
 
 /** The new value is another resource's, and may still settle to the recorded one. */
@@ -301,7 +321,10 @@ function remedy(
   }
 ): string {
   const keep = safeMsg`keep the deployed ${row.property}`;
-  if (refusal.neverReplaced === true) {
+  if (refusal.neverReplaced === 'invalid') {
+    return safeMsg`Restore the deployed ${row.property}: the resource cannot be created without it.`;
+  }
+  if (refusal.neverReplaced === 'provider') {
     return `Either ${keep}, or give the resource a new logical ID.`;
   }
   // `--force-stateful-recreation` covers the whole run, so never advise it where Retain suffices.
@@ -311,7 +334,7 @@ function remedy(
       `Either ${keep}, or replace the resource with ${command}. UpdateReplacePolicy: Retain keeps ` +
       `the old resource` +
       (row.nameHeld === true
-        ? ` and its name, so also declare a physical name that no resource holds.`
+        ? ` and its name: if the template declares a physical name, change it as well.`
         : '.')
     );
   }

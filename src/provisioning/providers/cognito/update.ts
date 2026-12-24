@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   POLICIES_SUB_KEYS,
   sendsPoliciesSubKey,
@@ -567,7 +568,7 @@ export function planSchemaCustomAttributes(
     const prev = oldByName.get(name);
     if (!prev) {
       added.push(attr);
-    } else if (JSON.stringify(prev) !== JSON.stringify(attr)) {
+    } else if (!isDeepStrictEqual(prev, attr)) {
       modified.push(name);
     }
   }
