@@ -2215,7 +2215,8 @@ stack with no instance id.
   other inputs resolve to values holding no `NoEcho` value.
 - **Passed-secret MACs** (`cdkd:passed`, issue #7050): in a
   nested child, a key the record holds masked that reads a parameter the
-  parent passed as `secret` (`passedParameterClasses`) gets
+  parent passed as `secret` (`passedParameterClasses`), itself or through an
+  attribute that repeats a property reading it, gets
   `{ "fingerprint": "inputs-sha256:...", "macs": { "<Parameter>": "kms-hmac-sha256:..." } }`.
   The MACs use the same key and message as the `NoEcho` ones. The fingerprint is
   the key's input fingerprint, stamped only when every input other than
@@ -2404,7 +2405,8 @@ parameter as its `Ref`, and these are kept as written:
   declare or an `Fn::FindInMap` over a mapping holding a reference anywhere
   (or one it cannot name), directly or through another resource; a condition
   reading such a mapping is kept whole the same way. An `Fn::GetAtt` whose
-  attribute repeats a property built from a `{{resolve:...}}` reference is
+  attribute repeats a property built from a `{{resolve:...}}` reference, a
+  parameter or mapping entry holding one, or a secret the parent passed is
   hashed as that property's own expression, so a change to it is sent to the
   reader. A fingerprint from an older cdkd, which kept the read as written,
   still matches and is rewritten without an update;
