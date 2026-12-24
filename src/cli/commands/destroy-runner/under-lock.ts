@@ -709,8 +709,7 @@ export async function destroyStackUnderLock({
               );
             } catch (indexError) {
               logger.debug(
-                `Dropping the exports of a kept record failed (continuing to release the lock): ` +
-                  `${describeAwsFailure(indexError).detail}`
+                safeMsg`Dropping the exports of a kept record failed (continuing to release the lock): ${describeAwsFailure(indexError).detail}`
               );
             }
           }
