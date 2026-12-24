@@ -467,6 +467,9 @@ gates:
       - "src/provisioning/providers/lambda-microvm-image-provider.ts"
       - "src/provisioning/providers/lambda-web-function-endpoint-provider.ts"
       - "src/provisioning/status-read-again.ts"
+      # ecs-protection/CdkdEcsProtection.tla (#9123).
+      - "src/provisioning/providers/asg/delete.ts"
+      - "src/provisioning/providers/asg/ecs-managed-protection.ts"
       # generated-name-order/CdkdGeneratedNameOrder.tla (#9017).
       - "src/deployment/replacement-name-holder/rewritten.ts"
       - "src/deployment/replacement-name-holder/holder-probe.ts"
