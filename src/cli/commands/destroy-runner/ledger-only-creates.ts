@@ -4,7 +4,8 @@
  */
 import { withOwnDeleteDeadline } from '../../../deployment/own-delete-deadline.js';
 import {
-  ADOPTING_CREATE_BASE,
+  CREATE_BY_NAME_BASE,
+  isNameIntentBase,
   LEDGER_TOKEN_RESOURCE_TYPES,
   ledgerForStack,
   type CreateTokenLedgerBackend,
@@ -186,9 +187,17 @@ export async function ledgerOnlyCreatesKeepRecord(frame: LedgerOnlyCreatesFrame)
   }
   // Name-adopting create intents are skipped and never dropped: the next create meets the resource
   // by its name.
-  const entries = Object.entries(sent).filter(
-    ([, entry]) => !entry.base.startsWith(ADOPTING_CREATE_BASE)
-  );
+  for (const [logicalId, entry] of Object.entries(sent)) {
+    if (!entry.base.startsWith(CREATE_BY_NAME_BASE) || frame.named.logicalIds.has(logicalId)) {
+      continue;
+    }
+    logger.warn(
+      safeMsg`${logicalId} (${entry.base.slice(CREATE_BY_NAME_BASE.length)}): an earlier deploy of ` +
+        safeMsg`this stack sent its create under the name ${entry.token} but never recorded the ` +
+        `resource, so this destroy does not delete it. If it exists in AWS, delete it by hand.`
+    );
+  }
+  const entries = Object.entries(sent).filter(([, entry]) => !isNameIntentBase(entry.base));
   const unsettled = new Map<string, string>();
   const drop: string[] = [];
   for (const [logicalId, entry] of entries) {

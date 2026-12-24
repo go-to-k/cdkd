@@ -283,8 +283,7 @@ export class CreateTokenLedger {
       try {
         const doc = await this.current();
         if (doc === null) return;
-        const adopting = (id: string): boolean =>
-          doc.sent[id]?.base.startsWith(ADOPTING_CREATE_BASE) === true;
+        const adopting = (id: string): boolean => isNameIntentBase(doc.sent[id]?.base);
         let changed = false;
         for (const id of drop) {
           if (!adopting(id)) continue;
@@ -395,6 +394,33 @@ const ledgerStore = new AsyncLocalStorage<CreateTokenLedger>();
 
 /** No token type's base may start with this prefix. */
 export const ADOPTING_CREATE_BASE = 'adopt-by-name:';
+/** A create of a type that refuses a taken name; never licenses taking a holder back. */
+export const CREATE_BY_NAME_BASE = 'create-by-name:';
+
+export function isNameIntentBase(base: string | undefined): boolean {
+  return (
+    base !== undefined &&
+    (base.startsWith(ADOPTING_CREATE_BASE) || base.startsWith(CREATE_BY_NAME_BASE))
+  );
+}
+
+export async function recordedCreatesByName(): Promise<
+  ReadonlyMap<string, RecordedAdoptingCreate> | undefined
+> {
+  const ledger = ledgerStore.getStore();
+  if (ledger === undefined) return undefined;
+  const out = new Map<string, RecordedAdoptingCreate>();
+  for (const [logicalId, entry] of Object.entries(await ledger.sentEntries())) {
+    if (!entry.base.startsWith(CREATE_BY_NAME_BASE)) continue;
+    out.set(logicalId, {
+      resourceType: entry.base.slice(CREATE_BY_NAME_BASE.length),
+      name: entry.token,
+      firstSentAt: entry.firstSentAt,
+      ...(entry.failedAt !== undefined && { failedAt: entry.failedAt }),
+    });
+  }
+  return out;
+}
 
 export async function recordedAdoptingCreates(): Promise<
   ReadonlyMap<string, RecordedAdoptingCreate> | undefined
@@ -423,14 +449,19 @@ export interface RecordedAdoptingCreate {
 }
 
 export async function recordAdoptingCreates(
-  creates: ReadonlyArray<{ logicalId: string; resourceType: string; name: string }>
+  creates: ReadonlyArray<{
+    logicalId: string;
+    resourceType: string;
+    name: string;
+    refusesTakenName?: boolean;
+  }>
 ): Promise<void> {
   const ledger = ledgerStore.getStore();
   if (ledger === undefined || creates.length === 0) return;
   await ledger.recordSent(
     creates.map((c) => ({
       logicalId: c.logicalId,
-      base: `${ADOPTING_CREATE_BASE}${c.resourceType}`,
+      base: `${c.refusesTakenName === true ? CREATE_BY_NAME_BASE : ADOPTING_CREATE_BASE}${c.resourceType}`,
       token: c.name,
     })),
     Date.now()
@@ -478,6 +509,23 @@ export async function prefetchCreateTokenLedger(): Promise<void> {
 
 export async function forgetRecordedCreateTokens(logicalIds: readonly string[]): Promise<void> {
   await ledgerStore.getStore()?.forget(logicalIds);
+}
+
+/** After a successful deploy: drops the create-by-name intents no state record names, returning them. */
+export async function forgetUnrecordedCreatesByName(
+  recorded: ReadonlySet<string>
+): Promise<Array<{ logicalId: string; resourceType: string; name: string }>> {
+  let intents: ReadonlyMap<string, RecordedAdoptingCreate> | undefined;
+  try {
+    intents = await recordedCreatesByName();
+  } catch {
+    return [];
+  }
+  const left = [...(intents ?? [])]
+    .filter(([logicalId]) => !recorded.has(logicalId))
+    .map(([logicalId, i]) => ({ logicalId, resourceType: i.resourceType, name: i.name }));
+  if (left.length > 0) await forgetRecordedCreateTokens(left.map((l) => l.logicalId));
+  return left;
 }
 
 /** Must list every type whose provider calls reserveStackCreateToken. */

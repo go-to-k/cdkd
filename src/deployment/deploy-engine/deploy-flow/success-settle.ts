@@ -4,7 +4,10 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { settleJournalAfterSuccess } from '../rollback.js';
 import { importableOutputs } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { forgetRecordedCreateTokens } from '../../../provisioning/providers/create-token-ledger.js';
+import {
+  forgetRecordedCreateTokens,
+  forgetUnrecordedCreatesByName,
+} from '../../../provisioning/providers/create-token-ledger.js';
 import { buildDisplayOutputs } from '../outputs.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { StackState, ResourceChange } from '../../../types/state.js';
@@ -46,6 +49,14 @@ export async function settleSuccessfulDeploy(
 ): Promise<DeployResult> {
   const ledgerAndKeptCleanup = (async (): Promise<void> => {
     await forgetRecordedCreateTokens(Object.keys(newState.resources));
+    for (const left of await forgetUnrecordedCreatesByName(new Set(Object.keys(newState.resources)))) {
+      engine.logger.warn(
+        safeMsg`${left.logicalId} (${left.resourceType}): an earlier deploy of this stack sent its create ` +
+          safeMsg`under the name ${left.name} but never recorded the resource, and this template no ` +
+          `longer declares it. If that resource exists in AWS, no state file names it and no cdkd ` +
+          `destroy removes it: delete it by hand.`
+      );
+    }
     const readopted = (await engine.generatedNameGuard?.readoptedFromRetained()) ?? [];
     if (readopted.length > 0) {
       try {

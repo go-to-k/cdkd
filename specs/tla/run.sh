@@ -195,6 +195,9 @@ BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-o
 # generated-name-order/CdkdGeneratedNameOrder.tla (#9017).
 CI_CONFIGS="$CI_CONFIGS generated-name-order/N"
 BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld generated-name-order/N-order-prefix:RefusedCreateKeepsOld generated-name-order/N-holder-prefix:RefusedCreateKeepsOld"
+# create-intent/CdkdCreateIntent.tla (#9139).
+CI_CONFIGS="$CI_CONFIGS create-intent/I"
+BUG_CONFIGS="$BUG_CONFIGS create-intent/I-prefix:NoSilentLeak create-intent/I-cause-prefix:CauseNamed create-intent/I-warn-prefix:NoSilentLeak"
 # create-slot/CdkdCreateSlot.tla (#9005; C-race: the assumption off).
 CI_CONFIGS="$CI_CONFIGS create-slot/C"
 BUG_CONFIGS="$BUG_CONFIGS create-slot/C-prefix:NoRefusedCreate create-slot/C-slot-only:NoRefusedCreate create-slot/C-list-only:NoRefusedCreate create-slot/C-race:NoRefusedCreate"
@@ -264,6 +267,7 @@ module_for() {
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
     generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
+    create-intent) echo CdkdCreateIntent.tla ;;
     unread-removal) echo CdkdUnreadRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
