@@ -219,7 +219,7 @@ describe('ASG delete of a group with running instances (#6466)', () => {
       expect(del.input.ForceDelete).toBe(false);
     }
     expect(childLogger.info).toHaveBeenCalledWith(
-      'Scaling AutoScalingGroup Asg to 0 and waiting for its 2 instance(s) to terminate before deleting it'
+      'Scaling AutoScalingGroup Asg to 0 and waiting for its 2 instance(s) to terminate before deleting it (it had MinSize 1 / MaxSize 2 / DesiredCapacity 2)'
     );
   });
 
@@ -881,7 +881,7 @@ describe('ASG delete of a group with running instances (#6466)', () => {
       maskSecrets: (t: string) => t.split('Asg').join('***'),
     });
     expect(childLogger.info).toHaveBeenCalledWith(
-      'Scaling AutoScalingGroup *** to 0 and waiting for its 2 instance(s) to terminate before deleting it'
+      'Scaling AutoScalingGroup *** to 0 and waiting for its 2 instance(s) to terminate before deleting it (it had MinSize 1 / MaxSize 2 / DesiredCapacity 2)'
     );
   });
 });

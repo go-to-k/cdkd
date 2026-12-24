@@ -546,6 +546,11 @@
       "scenarios": []
     },
     {
+      "name": "asg-ecs-capacity-removal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "asg-rolling-signals",
       "annotated": false,
       "scenarios": []
@@ -2528,6 +2533,11 @@
       "scenarios": [
         "intrinsic-hard-arg-shapes"
       ]
+    },
+    {
+      "name": "iot-ecs-daemon-default-name",
+      "annotated": false,
+      "scenarios": []
     },
     {
       "name": "iot-topic-rule-role",
@@ -5349,6 +5359,7 @@
     "appconfig-environment-delete-protection",
     "appsync-schema-update-drift",
     "asg-destroy-running-instances",
+    "asg-ecs-capacity-removal",
     "asg-rolling-signals",
     "asg-singular-notification",
     "asg-update-policy",
@@ -5602,6 +5613,7 @@
     "import-secret-observed",
     "inline-parent-move",
     "inplace-attr-propagation",
+    "iot-ecs-daemon-default-name",
     "iot-topic-rule-role",
     "ivs-ad-configuration-name-replace",
     "kinesis-esm-filter",
