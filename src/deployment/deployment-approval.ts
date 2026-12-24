@@ -29,6 +29,10 @@ import { markNonRetryable } from './retryable-errors.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
+/** Must match the types `ChangeAllowance.filter` gives no rule. */
+const isNestedType = (type: string | undefined): boolean =>
+  type === NESTED_STACK_TYPE || type === 'AWS::Serverless::Application';
+
 function unlistedChanges(
   planned: ResourceChange[],
   remaining: ResourceChange[],
@@ -245,6 +249,23 @@ export async function requireDeploymentApproval(args: {
     filtered &&
     !approve.autoApproves &&
     permissionsCancelInPlan(planned, args.records);
+  const nestedIds = new Set(
+    changes
+      .filter(
+        (c) =>
+          isNestedType(c.resourceType) ||
+          (Object.hasOwn(args.records, c.logicalId) &&
+            isNestedType(args.records[c.logicalId]?.resourceType))
+      )
+      .map((c) => c.logicalId)
+  );
+  const allowChangeCanHelp =
+    level === 'broadening' ||
+    (!outputsMayChange &&
+      (level === 'destructive'
+        ? destructiveChanges.filter((c) => c.oldCopy !== true)
+        : changes
+      ).some((c) => !nestedIds.has(c.logicalId)));
   if (enclosingDeadlineExpired()) throw approvalAfterTimeout(args.stackName);
   let approved: boolean;
   try {
@@ -252,6 +273,7 @@ export async function requireDeploymentApproval(args: {
       approve({
         stackName: args.stackName,
         level,
+        ...(allowChangeCanHelp && { allowChangeCanHelp: true }),
         counts: {
           create: count('CREATE'),
           update: count('UPDATE'),
