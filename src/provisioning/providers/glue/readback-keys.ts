@@ -19,6 +19,7 @@ export const WORKFLOW_KEYS = [
   'Description',
   'MaxConcurrentRuns',
   'Name',
+  'Tags',
 ] as const;
 
 export const SECURITY_CONFIGURATION_KEYS = ['EncryptionConfiguration', 'Name'] as const;
@@ -44,6 +45,7 @@ export const JOB_KEYS = [
   'NumberOfWorkers',
   'Role',
   'SecurityConfiguration',
+  'Tags',
   'Timeout',
   'WorkerType',
 ] as const;
@@ -61,11 +63,12 @@ export const CRAWLER_KEYS = [
   'SchemaChangePolicy',
   'Schedule',
   'TablePrefix',
+  'Tags',
   'Targets',
 ] as const;
 
 // CatalogId is left out: it is carried from the template, not read.
-export const CONNECTION_KEYS = ['ConnectionInput'] as const;
+export const CONNECTION_KEYS = ['ConnectionInput', 'Tags'] as const;
 
 export const TRIGGER_KEYS = [
   'Actions',
@@ -74,6 +77,7 @@ export const TRIGGER_KEYS = [
   'Name',
   'Predicate',
   'Schedule',
+  'Tags',
   'Type',
   'WorkflowName',
 ] as const;

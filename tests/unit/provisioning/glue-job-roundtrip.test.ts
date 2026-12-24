@@ -411,7 +411,7 @@ describe('GlueJobProvider', () => {
     expect(result).toBe(RESOURCE_NOT_FOUND);
   });
 
-  it('readCurrentState() falls back to empty Tags array when GetTags fails', async () => {
+  it('readCurrentState() reports Tags as unread when GetTags fails', async () => {
     mockSend.mockImplementation((cmd) => {
       if (cmd instanceof GetJobCommand) {
         return Promise.resolve({ Job: { Name: 'my-job' } });
@@ -422,8 +422,13 @@ describe('GlueJobProvider', () => {
       return Promise.resolve({});
     });
 
-    const result = await provider.readCurrentState('my-job', 'L', 'AWS::Glue::Job');
-    expect((result as Record<string, unknown> | undefined)?.Tags).toEqual([]);
+    const unreadKeys = new Set<string>();
+    const result = await provider.readCurrentState('my-job', 'L', 'AWS::Glue::Job', undefined, {
+      siblings: {},
+      unreadKeys,
+    });
+    expect(result).not.toHaveProperty('Tags');
+    expect([...unreadKeys]).toEqual(['Tags']);
   });
 
   it('handledProperties declares the full mutable surface', () => {

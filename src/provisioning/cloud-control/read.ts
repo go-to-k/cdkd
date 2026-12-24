@@ -1,5 +1,7 @@
+import type { ReadCurrentStateContext } from '../../types/resource.js';
+import { noteUnreadElement, unreadCause } from '../unread-keys.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
-import { withoutDrainingTargets } from './lattice-draining-targets.js';
+import { targetIdsBeyond, withoutDrainingTargets } from './lattice-draining-targets.js';
 import { underDeclaredKeys } from '../readback-key-aliases.js';
 import { GetResourceCommand, type GetResourceCommandOutput } from '@aws-sdk/client-cloudcontrol';
 import {
@@ -264,7 +266,8 @@ export async function readCurrentState(
   physicalId: string,
   _logicalId: string,
   resourceType: string,
-  properties?: Record<string, unknown>
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   try {
     const response = await this.cloudControlClient.send(
@@ -302,7 +305,8 @@ export async function readCurrentState(
       await overlayLiveDeleteOnTermination.call(
         this,
         physicalId,
-        parsed as Record<string, unknown>
+        parsed as Record<string, unknown>,
+        context
       );
       recordDetectedCcInstanceVolumes(physicalId, parsed as Record<string, unknown>);
     }
@@ -310,6 +314,16 @@ export async function readCurrentState(
       physicalId,
       region: () => this.cloudControlClient.config.region(),
       debug: (message) => this.logger.debug(message),
+      notRead: (error) => {
+        if (context?.driftBaseline === undefined || context.afterOwnWrite === true) return;
+        // One of these may only be draining.
+        const unread = targetIdsBeyond(parsed as Record<string, unknown>, context.driftBaseline);
+        if (unread.length === 0) return;
+        this.logger.warn(
+          safeMsg`The target states of ${physicalId} were not read (${unreadCause(error, 'vpc-lattice:ListTargets')}), so a target the record does not hold is not compared.`
+        );
+        for (const id of unread) noteUnreadElement(context, 'Targets', 'Id', id);
+      },
     });
     return underDeclaredKeys(resourceType, properties, model);
   } catch (error) {

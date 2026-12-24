@@ -18,13 +18,19 @@ export function lateReadPathsOf(
     : [];
 }
 
+/** `[Key]` is each element of a list, matched between two reads by its `Key` member. */
+const listKeyOf = (segment: string | undefined): string | undefined =>
+  /^\[(.+)\]$/.exec(segment ?? '')?.[1];
+
 function holdsValueAt(bag: unknown, path: string): boolean {
-  let node: unknown = bag;
-  for (const segment of path.split('.')) {
-    if (!isBag(node) || !hasOwnKey(node, segment)) return false;
-    node = node[segment];
-  }
-  return node !== undefined && node !== null;
+  const holds = (node: unknown, [segment, ...rest]: readonly string[]): boolean => {
+    if (segment === undefined) return node !== undefined && node !== null;
+    if (listKeyOf(segment) !== undefined) {
+      return Array.isArray(node) && node.length > 0 && node.every((item) => holds(item, rest));
+    }
+    return isBag(node) && hasOwnKey(node, segment) && holds(node[segment], rest);
+  };
+  return holds(bag, path.split('.'));
 }
 
 export function stampLateReadPaths(
@@ -72,26 +78,46 @@ export function stampAcceptedLateReadPaths(
   else delete record.lateReadPathsUnsetAtCapture;
 }
 
+/**
+ * A template baseline names no unset path, and a list is compared whole, so there every path inside
+ * a list takes the live value.
+ */
 export function withLateReadPathsHealed(
-  record: Pick<ResourceState, 'resourceType' | 'lateReadPathsUnsetAtCapture'>,
+  record: Pick<
+    ResourceState,
+    'resourceType' | 'lateReadPathsUnsetAtCapture' | 'observedProperties'
+  >,
   provider: Pick<ResourceProvider, 'getDriftLateReadPaths'> | undefined,
   baseline: Bag,
   aws: Bag
 ): Bag {
+  const observed = record.observedProperties !== undefined;
   const stamped = Array.isArray(record.lateReadPathsUnsetAtCapture)
     ? new Set(record.lateReadPathsUnsetAtCapture.filter((p) => typeof p === 'string'))
     : new Set<string>();
   let out = baseline;
   for (const path of lateReadPathsOf(provider, record.resourceType)) {
-    if (stamped.has(path)) continue;
-    out = healAt(out, aws, path.split('.'));
+    if (observed ? stamped.has(path) : !path.includes('[')) continue;
+    out = healAt(out, aws, path.split('.')) as Bag;
   }
   return out;
 }
 
-function healAt(node: Bag, live: unknown, segments: readonly string[]): Bag {
+function healAt(node: unknown, live: unknown, segments: readonly string[]): unknown {
   const [segment, ...rest] = segments;
-  if (segment === undefined || !isBag(live) || !hasOwnKey(live, segment)) return node;
+  const listKey = listKeyOf(segment);
+  if (listKey !== undefined) {
+    if (!Array.isArray(node) || !Array.isArray(live)) return node;
+    const healed = node.map((item: unknown): unknown => {
+      const id = isBag(item) ? item[listKey] : undefined;
+      const matches = live.filter((other) => isBag(other) && other[listKey] === id);
+      return id === undefined || matches.length !== 1 ? item : healAt(item, matches[0], rest);
+    });
+    return healed.some((item, i) => item !== node[i]) ? healed : node;
+  }
+  if (segment === undefined || !isBag(node) || !isBag(live) || !hasOwnKey(live, segment)) {
+    return node;
+  }
   const liveChild = live[segment];
   if (rest.length === 0) {
     if (liveChild === undefined || liveChild === null) return node;
@@ -103,7 +129,6 @@ function healAt(node: Bag, live: unknown, segments: readonly string[]): Bag {
     return out;
   }
   const child = hasOwnKey(node, segment) ? node[segment] : undefined;
-  if (!isBag(child)) return node;
   const healed = healAt(child, liveChild, rest);
   if (healed === child) return node;
   const out: Bag = { ...node };

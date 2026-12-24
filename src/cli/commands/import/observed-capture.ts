@@ -1,3 +1,4 @@
+import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import type { ReadCurrentStateContext } from '../../../types/resource.js';
@@ -286,6 +287,7 @@ export async function captureObservedForImportedResources(
               });
             }
             stampCcUnsetKeysAtCapture(resource, provider, routedTo);
+            settleUnreadKeysAtCapture(resource, captureContext.unreadKeys ?? new Set());
           } else {
             noteUncompared(logicalId, resource.resourceType);
           }

@@ -336,15 +336,17 @@ describe('late-read paths (go-to-k/cdkd#8456)', () => {
 
   it('an unstamped baseline lacking the block takes the live one; a stamped one does not', () => {
     const baseline = { TableInput: { Name: 'v' } };
-    const healed = withLateReadPathsHealed({ resourceType: 'AWS::Glue::Table' }, provider, baseline, aws);
+    const healed = withLateReadPathsHealed({ resourceType: 'AWS::Glue::Table', observedProperties: baseline }, provider, baseline, aws);
     expect(healed).toStrictEqual(aws);
     expect(baseline).toStrictEqual({ TableInput: { Name: 'v' } });
-    const stamped = { resourceType: 'AWS::Glue::Table', lateReadPathsUnsetAtCapture: ['TableInput.ViewDefinition'] };
+    const stamped = { resourceType: 'AWS::Glue::Table', observedProperties: baseline, lateReadPathsUnsetAtCapture: ['TableInput.ViewDefinition'] };
     expect(withLateReadPathsHealed(stamped, provider, baseline, aws)).toBe(baseline);
+    // A template baseline is compared as it is.
+    expect(withLateReadPathsHealed({ resourceType: 'AWS::Glue::Table' }, provider, baseline, aws)).toBe(baseline);
   });
 
   it('a baseline holding the block, or no container, or a live read without it, is left as it is', () => {
-    const record = { resourceType: 'AWS::Glue::Table' };
+    const record = { resourceType: 'AWS::Glue::Table', observedProperties: {} };
     const holding = { TableInput: { Name: 'v', ViewDefinition: { Definer: 'other' } } };
     expect(withLateReadPathsHealed(record, provider, holding, aws)).toBe(holding);
     const noContainer = { DatabaseName: 'db' };

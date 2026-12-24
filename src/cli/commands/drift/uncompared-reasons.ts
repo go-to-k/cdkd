@@ -56,6 +56,12 @@ export const UNCOMPARED_REASONS: Record<
       'only PARTIALLY compared: the read right after cdkd wrote them failed, or the deploy ' +
       'failed before recording them, so they have no observed baseline and only their template properties were compared',
   },
+  propertyNotRead: {
+    kind: 'unknown',
+    phrase:
+      'only PARTIALLY compared: a call that reads some of their properties failed, now or when ' +
+      'their baseline was captured',
+  },
   unresolvedToken: {
     kind: 'unknown',
     phrase:
@@ -94,6 +100,7 @@ export const ANY_OF_IT_COMPARED: Record<NotComparedCause, boolean> = {
   maskedEcho: true,
   derivedSecret: true,
   captureMissed: true,
+  propertyNotRead: true,
   readFailed: false,
   readAborted: false,
   baselineRefused: false,
