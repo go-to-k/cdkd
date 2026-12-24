@@ -111,7 +111,7 @@ assert_tags() { # usage: assert_tags <label> <expected sorted JSON>
     (
       got="$(aws cloudcontrol get-resource --type-name "${type}" --identifier "${physical}" --region "${REGION}" \
         --query ResourceDescription.Properties --output text \
-        | jq -cS '(.Tags // {}) | if type == "array" then map({key: .Key, value: .Value}) | from_entries else . end')"
+        | jq -cS '(.Tags // {}) | if type == "array" then map({key: .Key, value: .Value}) | from_entries else . end')" || return 1
       [ "${got}" = "${want}" ] || { echo "FAIL: ${label}: ${id} holds ${got}, want ${want}" >&2; exit 1; }
     ) &
     pids+=($!)
