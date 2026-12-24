@@ -250,12 +250,12 @@ class World {
   }
 
   /** As an earlier cdkd left it: AWS holds the text, and the MAC, where it wrote one, is of it. */
-  sentTheText(text: string, properties: Bag, mac: boolean, recorded?: Bag): void {
+  sentTheText(text: unknown, properties: Bag, mac: boolean, recorded?: Bag): void {
     this.live.set('R', properties);
     const record = this.state!.resources['R']! as unknown as Bag;
     if (recorded !== undefined) {
       record['properties'] = { ...(record['properties'] as Bag), ...recorded };
-      const token = /\{\{resolve:[^}]+\}\}/.exec(text)![0];
+      const token = /\{\{resolve:[^}]+\}\}/.exec(String(text))![0];
       record['referenceProvenance'] = { [token]: {} };
     }
     if (!mac) {
@@ -309,6 +309,7 @@ function caseOf({ writer, shape, service }: (typeof cases)[number]) {
   const held = WRITERS[writer]!(text(token), type);
   return {
     token,
+    type,
     built: rest.built === true,
     recorded: rest.recorded?.(token),
     value: VALUE_OF[token]!,
@@ -344,11 +345,11 @@ describe('a NoEcho parameter that holds a reference', () => {
   )(
     '$shape of $service ($writer): a text an earlier cdkd sent is corrected once (reported $reported, MAC $mac)',
     async (c) => {
-      const { template, options, value, text, sentWith, sentText, built, recorded } = caseOf(c);
+      const { template, options, value, text, type, sentWith, sentText, built, recorded } = caseOf(c);
       if (built && c.service !== 'public') return;
       const world = new World(c.reported ? [] : ['Description', 'Environment', 'Layers']);
       await world.deploy(template, options);
-      world.sentTheText(text, built ? sentWith(value) : sentText(), c.mac, recorded);
+      world.sentTheText(type === 'String' ? text : text.split(','), built ? sentWith(value) : sentText(), c.mac, recorded);
       const healed = await world.deploy(template, options);
       expect(healed.thrown).toBeUndefined();
       const wasRight = built && (c.reported || c.mac);

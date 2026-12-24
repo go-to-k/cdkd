@@ -173,6 +173,7 @@ export {
   maskWholeValue,
   valueAtCoordinate,
   maskAtCoordinates,
+  maskHeldTexts,
   replaceAtCoordinates,
   maskReadbackAtCoordinates,
   maskObservedAtCoordinates,
