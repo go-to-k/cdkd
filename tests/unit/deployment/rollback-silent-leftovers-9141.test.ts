@@ -261,6 +261,23 @@ describe('the wording tells a kept value from one the revert reset (#9141)', () 
     );
     expect(warnings()).not.toContain('still holds');
   });
+
+  it.each(ARMS)('%s: a block the revert emptied is not what the failed deploy left', async (arm) => {
+    const held = (rules: unknown[]) => ({ ...KEEP, Controls: { Rules: rules } });
+    const { drift } = await rollBack({
+      arm,
+      route: ROUTES[2],
+      before: held([{ Ownership: 'Enforced' }]),
+      forward: { Controls: { Rules: [{ Ownership: 'Writer' }] } },
+      accepted: ['Controls'],
+      after: held([]),
+    });
+    expect(drift).toEqual(['Controls.Rules']);
+    expect(warnings()).toContain(
+      'the rollback left AWS at another value than before the failed deploy at Controls.Rules,'
+    );
+    expect(warnings()).not.toContain('still holds');
+  });
 });
 
 describe('no warning where AWS holds the earlier value again (#9141)', () => {

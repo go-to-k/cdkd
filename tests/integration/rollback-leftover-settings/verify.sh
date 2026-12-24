@@ -330,7 +330,13 @@ echo "    bucket ownership after the failed update: $(live_ownership)"
 RC=0
 node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert-failed --force >"${LOG_DIR}/rollback.log" 2>&1 || RC=$?
 sed 's/^/  /' "${LOG_DIR}/rollback.log"
-expect_eq "cdkd rollback exit code" "${RC}" "0"
+# --revert-failed also reaches the first failure's create, which has no id to delete: one skip, exit 2.
+expect_eq "cdkd rollback exit code" "${RC}" "2"
+for line in 'failed CREATE of Bad (AWS::SSM::Parameter) recorded no physical id' 'completed with 1 skipped/unrecoverable operation(s)'; do
+  if ! grep -c "${line}" "${LOG_DIR}/rollback.log" >/dev/null; then
+    echo "FAIL: cdkd rollback: exit 2 without '${line}'" >&2; exit 1
+  fi
+done
 assert_rolled_back "cdkd rollback" "${LOG_DIR}/rollback.log"
 
 echo "==> Phase 5: destroy"

@@ -216,7 +216,7 @@ function walk(node: Node, path: readonly Step[], out: ForwardLeftover[], block?:
     if (isCapturedEmpty(live)) {
       if (held) {
         const cleared = forward.some(
-          (sent) => isCapturedEmpty(sent) || holdsSent(live, sent, false)
+          (sent) => sent !== undefined && (isCapturedEmpty(sent) || holdsSent(live, sent, false))
         );
         const secret = namesSecret(earlier);
         out.push({
