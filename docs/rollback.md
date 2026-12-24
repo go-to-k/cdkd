@@ -42,9 +42,13 @@ read it through a `{{resolve:secretsmanager:...}}` reference, and they get its
 new value. That includes the resource whose own update failed, and a reader a
 `cdkd rollback` re-run restores after the secret already was. Where the
 resources' recorded dependencies form a cycle, cdkd keeps the reverse
-completion order for that pair and warns; a reader left ahead of its secret
-that way gets a warning naming `cdkd drift <stack> --revert`, which restores
-the reader from the secret's current value.
+completion order for that pair and warns. A reader can stay ahead of its
+secret that way, when its own update failed and the secret is in a nested
+stack, or when an earlier run of the rollback restored it. It then gets a
+warning naming `cdkd drift <stack> --revert`, which restores the reader from
+the secret's current value. After an interrupt, the re-run no longer knows a
+reader whose own update had failed and which was already restored, so run that
+command if `cdkd drift` reports it.
 
 ```text diagram=guide-rollback-undo
                     A resource fails mid-deploy

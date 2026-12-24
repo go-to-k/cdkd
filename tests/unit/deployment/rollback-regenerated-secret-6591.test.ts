@@ -72,9 +72,12 @@ import {
 } from '../../../src/deployment/rollback-executor/regenerated-secrets.js';
 import {
   noteRegeneratedSecrets,
+  regeneratedRevision,
   regeneratedSecretsSoFar,
   withRegeneratedSecrets,
 } from '../../../src/deployment/rollback-executor/regenerated-scope.js';
+import { warnOfFailedReadersBehind } from '../../../src/deployment/rollback-executor/readers-behind.js';
+import type { FailedOperation } from '../../../src/deployment/rollback-executor/types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const SECRET = 'AWS::SecretsManager::Secret';
@@ -388,6 +391,61 @@ describe('rollback of a regenerated secret (#6591)', () => {
     expect(result.failures).toBe(1);
     expect(calls).toEqual(['update Sec', 'update Fn']);
     expect(fnPw()).toBe('pre-deploy-pw');
+  });
+
+  it('a re-run that restores the secret after an earlier run restored the reader says so (#9124)', async () => {
+    const s = state();
+    const op = secretOp();
+    op.properties = { Name: 'hunt-sec', GenerateSecretString: gen(24) };
+    const warned = (): string[] =>
+      (ctx.logger.warn as ReturnType<typeof vi.fn>).mock.calls
+        .map((c) => String(c[0]))
+        .filter((m) => m.includes('Fn was not restored after a secret'));
+    failSecret = true;
+    await replayRollback([op, fnOp()], s, 'S', ctx);
+    expect(fnPw()).toBe('pre-deploy-pw');
+    expect(warned()).toEqual([]);
+    failSecret = false;
+    expect((await replayRollback([op, fnOp()], s, 'S', ctx)).failures).toBe(0);
+    expect(warned()).toHaveLength(1);
+    expect(warned()[0]).toContain('cdkd drift S --revert');
+    // Both are back now, so another run has nothing to say.
+    await replayRollback([op, fnOp()], s, 'S', ctx);
+    expect(warned()).toHaveLength(1);
+  });
+
+  it('names a failed reader reverted before a nested stack regenerated its secret (#9124)', async () => {
+    const byName = '{{resolve:secretsmanager:hunt-sec:SecretString:password::}}';
+    const reader = (region?: string): Record<string, ResourceState> => ({
+      Fn: rec('fn', FN, { Pw: byName }, ['Nested'], {
+        ...(region !== undefined && { referenceProvenance: { [byName]: { region } } }),
+      }),
+    });
+    const failed = { ...fnOp(), attemptedProperties: {} } as FailedOperation;
+    const warned = async (
+      region: string | undefined,
+      regenerate: boolean,
+      restoredAfter = false
+    ): Promise<string[]> => {
+      const warn = ctx.logger.warn as ReturnType<typeof vi.fn>;
+      warn.mockClear();
+      await withRegeneratedSecrets(async () => {
+        if (regenerate) await replayRollback([secretOp()], state(), 'S~Nested', ctx);
+        const restoredAt = restoredAfter ? regeneratedRevision() : 0;
+        warnOfFailedReadersBehind([failed], reader(region), 'S', ctx, restoredAt);
+      }, ['hunt-sec']);
+      return warn.mock.calls.map((c) => String(c[0]));
+    };
+    const said = await warned(undefined, true);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('Fn was not restored after a secret it reads');
+    expect(said[0]).toContain('cdkd drift S --revert');
+    expect(await warned('us-east-1', true)).toHaveLength(1);
+    // Another region's secret of that name, and one an earlier run regenerated.
+    expect(await warned('eu-west-1', true)).toEqual([]);
+    expect(await warned(undefined, false)).toEqual([]);
+    // Reverted after the secret, by the same pass or in an older segment.
+    expect(await warned(undefined, true, true)).toEqual([]);
   });
 
   it('warns when a blocked move keeps the reader before the secret', async () => {

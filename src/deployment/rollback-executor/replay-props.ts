@@ -36,8 +36,7 @@ import {
 import { type RollbackExecutorContext } from './types.js';
 import { shownLogicalId } from './messages.js';
 import { masksOnlyAt } from './replay-noecho.js';
-import { leafReadsSecret, secretsManagerTokenSecretId } from './regenerated-secrets.js';
-import { canonicalizeRegion } from '../../utils/aws-partition.js';
+import { leafReadsSecret, namesSecretOf } from './regenerated-secrets.js';
 
 /**
  * Journal and state hold `{{resolve:...}}` expressions: send providers plaintext, and record it in
@@ -101,9 +100,7 @@ function readsRegenerated(
 ): boolean {
   return (
     leafReadsSecret(token, resolvers.regeneratedSecrets) &&
-    (secretsManagerTokenSecretId(token)?.startsWith('arn:') === true ||
-      recordedRegion === undefined ||
-      canonicalizeRegion(recordedRegion) === canonicalizeRegion(region))
+    namesSecretOf(token, recordedRegion, region)
   );
 }
 

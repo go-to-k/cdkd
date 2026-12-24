@@ -1,4 +1,4 @@
-import { noteRegeneratedSecrets } from './regenerated-scope.js';
+import { noteRegeneratedNow } from './regenerated-scope.js';
 import { regeneratedSecretAddresses, regeneratesOnRevert } from './regenerated-secrets.js';
 import { deleteMinTimeoutMs, withOwnDeleteDeadline } from '../own-delete-deadline.js';
 import { createMayReturnTokenHolder } from './orphan-identity.js';
@@ -881,7 +881,7 @@ export async function replayFailedOperationsUnbound(
           } else {
             logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully`);
           }
-          if (regeneratesOnRevert(op)) noteRegeneratedSecrets(regeneratedSecretAddresses(op));
+          if (regeneratesOnRevert(op)) noteRegeneratedNow(regeneratedSecretAddresses(op));
           await queueMovedIdCleanup(
             options.movedIdCleanups,
             skipScope,

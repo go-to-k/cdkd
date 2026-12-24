@@ -40,7 +40,13 @@ Env: `AWS_REGION` (default `us-east-1`), `STATE_BUCKET` (required).
    hold `plain-v1`, and no plaintext is in the log or state. Then deploy the same
    change without the queue (`into-ref-ok`) and assert the parameter now holds
    the secret's password.
-5. Destroy and assert the function, the parameter, the secret and the state record are gone,
+5. Deploy v5 (`ROLLBACK_SECRET_FAIL=nested`, issue
+   [#9124](https://github.com/go-to-k/cdkd/issues/9124)): a secret in a nested
+   stack changes, and the update of the parent's function that reads it fails.
+   Assert the rollback regenerated the secret and names the function and
+   `cdkd drift <stack> --revert`; run that command and assert the function holds
+   the new password.
+6. Destroy and assert the functions, the parameter, the secrets and the state record are gone,
    then sweep the state prefix's object versions.
 
 Secret values are compared inside the script and never printed.
