@@ -24,12 +24,21 @@
    With --replace, a refused create-first deletes the old resource and tries
    again when replacementOldHoldsSentName says it holds the name.
 
-   Not modelled: a Glue type created through Cloud Control on a stack without
-   an instance id. AWS picks the name there, and cdkd deletes first. *)
+   SeesNested also stands for a type whose SDK provider names a legacy stack's
+   resource by its logical id (#9133): its generated name was unknown on the
+   way back from Cloud Control, so cdkd deleted first. `inUse` is a resource of
+   the stack that still names the old one, so AWS refuses a delete-first.
+   `slot` is a value only one copy may hold besides the name (a Glue workflow's
+   one start trigger); SeesSlot is the planner keeping delete-first for it.
 
-CONSTANTS SeesNested, OrderReadsWholeName, HolderReadsWholeName
-VARIABLES held, taken, phase, old, new
-vars == <<held, taken, phase, old, new>>
+   Not modelled: a Glue type created through Cloud Control on a stack without
+   an instance id. AWS picks the name there, and cdkd deletes first. Nor a
+   reader or a slot beside an old name that may be the next one, or a slot
+   whose next name another resource holds: no order works there. *)
+
+CONSTANTS SeesNested, OrderReadsWholeName, HolderReadsWholeName, SeesSlot
+VARIABLES held, taken, inUse, slot, phase, old, new
+vars == <<held, taken, inUse, slot, phase, old, new>>
 
 Next_ == "next"
 Names == {"current", Next_, "endsInNext", "catalogThenNext", "imported"}
@@ -39,26 +48,32 @@ Init ==
   /\ taken \in BOOLEAN
   \* Nobody else can hold the old resource's own name.
   /\ taken => held # Next_
+  /\ inUse \in BOOLEAN
+  /\ slot \in BOOLEAN
+  /\ ~(inUse /\ slot)
+  /\ (inUse \/ slot) => held \in {"current", "imported"}
+  /\ slot => ~taken
   /\ phase = "plan"
   /\ old = TRUE
   /\ new = FALSE
 
 LooksHeld(whole) ==
   held = Next_ \/ (~whole /\ held \in {"endsInNext", "catalogThenNext"})
-Moves == SeesNested /\ ~LooksHeld(OrderReadsWholeName)
+Moves == SeesNested /\ ~LooksHeld(OrderReadsWholeName) /\ ~(SeesSlot /\ slot)
 
 Plan ==
   /\ phase = "plan"
   /\ phase' = IF Moves THEN "createFirst" ELSE "deleteFirst"
-  /\ UNCHANGED <<held, taken, old, new>>
+  /\ UNCHANGED <<held, taken, inUse, slot, old, new>>
 
+\* AWS refuses the delete while a resource of the stack still names the old one.
 DeleteOldFirst ==
   /\ phase = "deleteFirst"
-  /\ old' = FALSE
-  /\ phase' = "createAfterDelete"
-  /\ UNCHANGED <<held, taken, new>>
+  /\ old' = inUse
+  /\ phase' = IF inUse THEN "failed" ELSE "createAfterDelete"
+  /\ UNCHANGED <<held, taken, inUse, slot, new>>
 
-Refused == taken \/ (old /\ held = Next_)
+Refused == taken \/ (old /\ held = Next_) \/ (old /\ slot)
 
 Create ==
   /\ phase \in {"createFirst", "createAfterDelete"}
@@ -66,19 +81,19 @@ Create ==
   /\ phase' = IF ~Refused THEN IF old THEN "cleanup" ELSE "done"
               ELSE IF old /\ LooksHeld(HolderReadsWholeName) THEN "deleteFirst"
               ELSE "failed"
-  /\ UNCHANGED <<held, taken, old>>
+  /\ UNCHANGED <<held, taken, inUse, slot, old>>
 
 DeleteOldLast ==
   /\ phase = "cleanup"
   /\ old' = FALSE
   /\ phase' = "done"
-  /\ UNCHANGED <<held, taken, new>>
+  /\ UNCHANGED <<held, taken, inUse, slot, new>>
 
 Next == Plan \/ DeleteOldFirst \/ Create \/ DeleteOldLast
 Spec == Init /\ [][Next]_vars
 
 \* A refused create leaves the old resource in place.
 RefusedCreateKeepsOld == phase = "failed" => old
-\* Create-first is never picked for a name the old resource itself holds.
+\* A deploy fails only on a name another resource holds: never on the old one's own name, slot or readers.
 FailsOnlyWhenTaken == phase = "failed" => taken
 ===========================================================================

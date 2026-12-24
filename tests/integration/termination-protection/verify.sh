@@ -59,6 +59,21 @@ state_termination_protection() {
   printf '%s' "${result}"
 }
 
+# A stack refused before any delete is summarized as a refusal: no resource error, no
+# whole-record `cdkd state orphan` hint for a stack whose resources all still exist.
+assert_refusal_summary() { # usage: assert_refusal_summary <phase> <output>
+  grep -qF -- 'PartialFailureError' <<<"$2" \
+    || { echo "FAIL: $1: no PartialFailureError summary in the output" >&2; exit 1; }
+  grep -qF -- '1 stack(s) refused before any delete keep their state' <<<"$2" \
+    || { echo "FAIL: $1: the summary does not report the refusal (wording drifted?)" >&2; exit 1; }
+  if grep -qF -- 'resource error(s)' <<<"$2"; then
+    echo "FAIL: $1: a stack-level refusal is reported as a resource error" >&2; exit 1
+  fi
+  if grep -qF -- 'cdkd state orphan' <<<"$2"; then
+    echo "FAIL: $1: the refusal summary suggests cdkd state orphan" >&2; exit 1
+  fi
+}
+
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
@@ -124,6 +139,7 @@ printf '%s\n' "${OUT_DESTROY}"
 # Exit 2 alone is any per-stack failure; the message proves it is this refusal.
 grep -qF -- 'has terminationProtection: true' <<<"${OUT_DESTROY}" \
   || { echo "FAIL: destroy exited 2 without the termination-protection refusal" >&2; exit 1; }
+assert_refusal_summary "phase 2" "${OUT_DESTROY}"
 aws ssm get-parameter --name "${PARAM_ID}" --region "${REGION}" --query 'Parameter.Name' --output text >/dev/null
 echo "    destroy --force exited 2, parameter still exists"
 
@@ -138,6 +154,7 @@ printf '%s\n' "${OUT_DESTROY_REC}"
   || { echo "FAIL: destroy of a stack deployed protected exited ${rc_destroy_rec}, not 2" >&2; exit 1; }
 grep -qF -- 'was last deployed with terminationProtection: true' <<<"${OUT_DESTROY_REC}" \
   || { echo "FAIL: destroy exited 2 without the recorded-protection refusal" >&2; exit 1; }
+assert_refusal_summary "phase 2b" "${OUT_DESTROY_REC}"
 aws ssm get-parameter --name "${PARAM_ID}" --region "${REGION}" --query 'Parameter.Name' --output text >/dev/null
 echo "    refused from the record, parameter still exists"
 
@@ -154,6 +171,7 @@ grep -qF -- '--remove-protection' <<<"${OUT_STATE_DESTROY}" \
   || { echo "FAIL: refusal does not mention --remove-protection" >&2; exit 1; }
 grep -qF -- 'was last deployed with terminationProtection: true' <<<"${OUT_STATE_DESTROY}" \
   || { echo "FAIL: refusal is not the recorded-protection refusal" >&2; exit 1; }
+assert_refusal_summary "phase 3" "${OUT_STATE_DESTROY}"
 aws ssm get-parameter --name "${PARAM_ID}" --region "${REGION}" --query 'Parameter.Name' --output text >/dev/null
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null
 echo "    state destroy exited 2 naming --remove-protection, parameter and state record still exist"
