@@ -18,8 +18,11 @@ import {
   valueAtCoordinate,
   recordPassedNoEchoParameters,
 } from '../../secret-redaction.js';
+import { sentVersionsOf } from './legacy-spelling.js';
+import { unprovenProducerWarning } from '../../../analyzer/diff-calculator/redaction-masks.js';
 import {
   classifyPassedParameters,
+  notePassedVersions,
   inputFingerprinter,
   maskedInputFingerprintsFor,
   maskedPropertyFingerprintsOf,
@@ -254,7 +257,10 @@ export async function resolveUpdateInputs(
       desiredProps,
       fingerprints,
       undefined,
-      undefined,
+      // The plan warned of every other verdict; this one it only sees from the next deploy on.
+      (key, verdict) => {
+        if (verdict === 'unproven') engine.logger.warn(unprovenProducerWarning(logicalId, key));
+      },
       async (key) =>
         (await engine.diffCalculator.maskedEditRequiresReplacement?.(
           resourceType,
@@ -347,10 +353,9 @@ export async function resolveUpdateInputs(
     );
   }
   if (fingerprintSources !== undefined && resourceType === 'AWS::CloudFormation::Stack') {
-    recordPassedParameterClasses(
-      updateSecrets,
-      await classifyPassedParameters(desiredProps['Parameters'], fingerprintSources)
-    );
+    const classes = await classifyPassedParameters(desiredProps['Parameters'], fingerprintSources);
+    notePassedVersions(classes, sentVersionsOf(currentResource, updateSecrets));
+    recordPassedParameterClasses(updateSecrets, classes);
   }
   return {
     resourceType,

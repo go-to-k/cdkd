@@ -6,8 +6,13 @@ import {
   maskedPropertyFingerprint,
   withRebaselinedFingerprints,
 } from '../../masked-property-fingerprints.js';
-import { repairPhysicalNameCopyLeaves, type RecordedSecretValues } from '../../secret-redaction.js';
+import {
+  noEchoParametersReadBy,
+  repairPhysicalNameCopyLeaves,
+  type RecordedSecretValues,
+} from '../../secret-redaction.js';
 import { holdsMaskLeaf, isMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import { plaintextOfReferencesIn } from '../../intrinsic-resolver/getatt/secret-echo.js';
 import { secretEchoOf } from '../../secret-redaction/consumed-references.js';
 
 export function readsRepeatedSecret(source: unknown, secrets: RecordedSecretValues): boolean {
@@ -27,6 +32,27 @@ export function holdReplayValues(
   const values = held.get(logicalId) ?? new Map<string, HeldValue>();
   if (!values.has(key)) values.set(key, { value: structuredClone(value), sentNow });
   held.set(logicalId, values);
+}
+
+/**
+ * `resolved` with each leaf as `recorded` spells it where they are one text: an older cdkd left a
+ * secret in the clear beside the reference to another.
+ */
+function asRecorded(recorded: unknown, resolved: unknown, secrets: RecordedSecretValues): unknown {
+  if (typeof recorded === 'string') {
+    return plaintextOfReferencesIn(recorded, secrets) === resolved ? recorded : resolved;
+  }
+  if (recorded === null || typeof recorded !== 'object') return resolved;
+  if (resolved === null || typeof resolved !== 'object') return resolved;
+  if (Array.isArray(resolved)) {
+    return resolved.map((item, i) => asRecorded((recorded as unknown[])[i], item, secrets));
+  }
+  return Object.fromEntries(
+    Object.entries(resolved).map(([key, item]) => [
+      key,
+      asRecorded((recorded as Record<string, unknown>)[key], item, secrets),
+    ])
+  );
 }
 
 /** The stored form of `value` where it equals what the template resolves to now. */
@@ -61,7 +87,8 @@ function matchesTemplate(recorded: unknown, resolved: unknown, stored: unknown):
 }
 
 /**
- * An older cdkd recorded a secret read through another resource's attribute in the clear. A leaf
+ * An older cdkd recorded a secret read through another resource's attribute, or a piece passed to a
+ * nested stack, in the clear. A leaf
  * equal to what the template resolves to now is what AWS holds, so rewrite the record and send
  * nothing. Mutates in place: the journal's previousState is a shallow copy of this record.
  */
@@ -75,6 +102,8 @@ export function repairRepeatedSecretReads(args: {
   inputFingerprints: Readonly<Record<string, string>> | undefined;
   repairKey: (bag: Record<string, unknown>, key: string, value: unknown) => void;
   hold: (key: string, value: unknown) => void;
+  /** Parameters the parent stack passed a secret for. */
+  passedSecrets: ReadonlySet<string>;
 }): ReadonlySet<string> {
   const { record, resolvedProps, desired } = args;
   const repaired = new Set<string>();
@@ -82,14 +111,17 @@ export function repairRepeatedSecretReads(args: {
   const keys = Object.keys(resolvedProps).filter(
     (key) =>
       Object.hasOwn(args.templateProps, key) &&
-      readsRepeatedSecret(args.templateProps[key], args.secrets)
+      (readsRepeatedSecret(args.templateProps[key], args.secrets) ||
+        noEchoParametersReadBy(args.templateProps[key], { parameters: args.passedSecrets }).length >
+          0)
   );
   for (const key of keys) {
     for (const bag of args.bags) {
       if (!Object.hasOwn(bag, key)) continue;
-      const next = storedFormOf(bag[key], resolvedProps[key], desired[key]);
+      const resolved = asRecorded(bag[key], resolvedProps[key], args.secrets);
+      const next = storedFormOf(bag[key], resolved, desired[key]);
       if (next === bag[key]) continue;
-      if (!matchesTemplate(bag[key], resolvedProps[key], desired[key])) unproven.add(key);
+      if (!matchesTemplate(bag[key], resolved, desired[key])) unproven.add(key);
       if (bag === record.properties) args.hold(key, bag[key]);
       args.repairKey(bag, key, next);
       repaired.add(key);
@@ -97,7 +129,8 @@ export function repairRepeatedSecretReads(args: {
     for (const field of ['attributes', 'observedProperties'] as const) {
       const target = record[field];
       if (target === undefined || target === null || !Object.hasOwn(target, key)) continue;
-      target[key] = storedFormOf(target[key], resolvedProps[key], desired[key]);
+      const resolved = asRecorded(target[key], resolvedProps[key], args.secrets);
+      target[key] = storedFormOf(target[key], resolved, desired[key]);
     }
   }
   // A leaf the record already masked may have changed since: its old fingerprint tells.

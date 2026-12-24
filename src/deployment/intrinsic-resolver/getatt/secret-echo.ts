@@ -587,7 +587,10 @@ function isStoredForm(
 }
 
 /** `leaf` with each reference replaced by its value, or `undefined` where one is not known. */
-function plaintextOfReferencesIn(leaf: string, own: RecordedSecretValues): string | undefined {
+export function plaintextOfReferencesIn(
+  leaf: string,
+  own: RecordedSecretValues
+): string | undefined {
   let out = '';
   let from = 0;
   for (const { start, end } of dynamicReferenceSpans(leaf)) {

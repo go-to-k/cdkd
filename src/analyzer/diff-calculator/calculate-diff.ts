@@ -36,9 +36,10 @@ import {
   movedMaskedProperties,
   publicReferencesMoved,
   maskedSpelledFingerprintsFor,
+  lacksValueText,
   spelledReferencesVerdict,
   type InputFingerprinter,
-  type UnverifiedPassedSecret,
+  type UnverifiedValue,
 } from '../../deployment/masked-property-fingerprints.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { displayStackName, safeMsg } from '../../utils/display-safe.js';
@@ -164,6 +165,11 @@ export async function calculateDiff(
     logicalId: string;
     keys: string[];
     shown: ReadonlySet<string>;
+    fingerprinter: InputFingerprinter;
+  }> = [];
+  const withoutValueText: Array<{
+    logicalId: string;
+    key: string;
     fingerprinter: InputFingerprinter;
   }> = [];
   for (const [logicalId, desiredResource] of Object.entries(desiredResources)) {
@@ -432,7 +438,7 @@ export async function calculateDiff(
       );
       const reported = new Set(propertyChanges.map((pc) => pc.path));
       const rebaselined: Array<[string, string]> = [];
-      const unverified: Array<[string, UnverifiedPassedSecret | 'none']> = [];
+      const unverified: Array<[string, UnverifiedValue]> = [];
       const moved = await movedMaskedProperties(
         currentResource,
         rawDesiredProps,
@@ -500,8 +506,13 @@ export async function calculateDiff(
             maskedFingerprinter || undefined
           );
           if (spelled === 'moved') moved.push(key);
-          if (spelled !== 'unrecorded') continue;
-          unrecorded.push(key);
+          else if (spelled === 'unrecorded') unrecorded.push(key);
+          else if (
+            maskedFingerprinter &&
+            (await lacksValueText(currentResource, key, maskedFingerprinter))
+          ) {
+            withoutValueText.push({ logicalId, key, fingerprinter: maskedFingerprinter });
+          }
         }
       }
       if (unrecorded.length > 0 && maskedFingerprinter) {
@@ -735,6 +746,15 @@ export async function calculateDiff(
       logicalId,
       await maskedSpelledFingerprintsFor(keys, fingerprinter)
     );
+  }
+
+  // Only where nothing moves is today's text what the record was sent with.
+  const settled = [...changes.values()].every(({ changeType }) => changeType === 'NO_CHANGE');
+  for (const { logicalId, key, fingerprinter } of settled ? withoutValueText : []) {
+    maskedInputs?.spelledBackfills?.set(logicalId, {
+      ...maskedInputs.spelledBackfills.get(logicalId),
+      ...(await maskedSpelledFingerprintsFor([key], fingerprinter)),
+    });
   }
 
   const summary = this.getSummary(changes);

@@ -18,8 +18,21 @@ export function tokenVersionKept(
   return was !== undefined && now?.some((version) => was.includes(version)) === true;
 }
 
-/**
- * After a rotation, matching today's plaintext says nothing about what AWS holds, so callers must
+/** Whether AWS was sent the secrets a text names at the versions served now, if that is known. */
+export function sentVersionsOf(
+  record: unknown,
+  secrets: RecordedSecretValues
+): (text: unknown) => 'moved' | 'kept' | undefined {
+  return (text) => {
+    const tokens = tokensIn(text);
+    if (tokenVersionMoved(record, tokens, secrets)) return 'moved';
+    return tokens.length > 0 && tokens.every((token) => tokenVersionKept(record, token, secrets))
+      ? 'kept'
+      : undefined;
+  };
+}
+
+/** Whether the versions a record, matching today's plaintext says nothing about what AWS holds, so callers must
  * keep the change.
  */
 export function tokenVersionMoved(

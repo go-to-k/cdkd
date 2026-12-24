@@ -20,6 +20,7 @@ export {
   maskedInputProof,
   maskedInputWalk,
   classifyPassedParameters,
+  notePassedVersions,
   recordPassedParameterClasses,
   passedParameterClassesOf,
 } from './masked-property-fingerprints/nested-outputs.js';
@@ -49,6 +50,7 @@ export type {
   BindingFingerprinter,
   InputFingerprinter,
   UnverifiedPassedSecret,
+  UnverifiedValue,
 } from './masked-property-fingerprints/records.js';
 export {
   staleLeafInputsVerdict,
@@ -56,6 +58,7 @@ export {
 } from './masked-property-fingerprints/stale-noecho-cover.js';
 export type { StaleLeafInputsVerdict } from './masked-property-fingerprints/stale-noecho-cover.js';
 export {
+  lacksValueText,
   maskedSpelledFingerprintsFor,
   spelledReferencesVerdict,
   valueTextVerdict,

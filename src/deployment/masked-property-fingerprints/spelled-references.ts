@@ -33,8 +33,7 @@ async function textsOf(
   }
 }
 
-export type ValueTextVerdict =
-  'same' | 'unmoved-text' | 'moved' | 'moved-unproven' | 'unrecorded';
+export type ValueTextVerdict = 'same' | 'unmoved-text' | 'moved' | 'moved-unproven' | 'unrecorded';
 
 /**
  * Compares what the whole value is written from, whatever the template now spells it as. `'same'`
@@ -60,19 +59,33 @@ export async function valueTextVerdict(
 }
 
 /**
- * Whether the parent stack now writes what it passes in another way: a changed value then does not
- * show that the secret itself changed.
+ * For a value written from the same text whose MACs differ. `'rewritten'`: the parent stack passes
+ * the parts another way, so the MACs alone do not show that a secret changed; `'kept'`: and none did.
  */
-export async function passedTextRewritten(
+export async function passedTextVerdict(
   record: unknown,
   key: string,
   fingerprinter: InputFingerprinter | undefined
-): Promise<boolean> {
+): Promise<'moved' | 'rewritten' | 'kept'> {
   const recorded = recordedDigests(record, key)?.find((digest) =>
     digest.startsWith(PASSED_TEXT_MARK)
   );
-  const now = (await textsOf(key, fingerprinter))?.value?.passed;
-  return recorded !== undefined && now !== undefined && recorded !== now;
+  const now = (await textsOf(key, fingerprinter))?.value;
+  if (recorded === undefined || now?.passed === undefined || recorded === now.passed)
+    return 'moved';
+  return now.versions ?? 'rewritten';
+}
+
+/** An older cdkd's record: a move of what a nested stack passes on would not be seen. */
+export async function lacksValueText(
+  record: unknown,
+  key: string,
+  fingerprinter: InputFingerprinter
+): Promise<boolean> {
+  return (
+    recordedDigests(record, key)?.some((digest) => digest.startsWith(VALUE_TEXT_MARK)) !== true &&
+    (await textsOf(key, fingerprinter))?.value !== undefined
+  );
 }
 
 function recordedDigests(record: unknown, key: string): string[] | undefined {

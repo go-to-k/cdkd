@@ -255,6 +255,11 @@ export async function compareWithRecord(
     repairKey,
     hold: (key, value) =>
       holdReplayValues(engine.secretsRun.replayHeldValues, logicalId, key, value, false),
+    passedSecrets: new Set(
+      [...(engine.options.passedParameterClasses ?? [])].flatMap(([name, cls]) =>
+        cls === 'secret' ? [name] : []
+      )
+    ),
   });
   const literalRewrites = secretRerenderPairs(updateSecrets);
   if (literalRewrites.length > 0) {

@@ -36,7 +36,10 @@ export interface ValueText {
   undecided?: true;
   /** Digest of what the parent stack passed for it. */
   passed?: string;
+  /** Whether its secrets are at the versions the parent stack last sent; absent where unknown. */
+  versions?: SentVersions;
 }
+export type SentVersions = 'moved' | 'kept';
 
 interface Scope {
   walk: Walk;
@@ -136,7 +139,9 @@ function outputText(row: string, attribute: string, scope: Scope): ValueText | u
           : isPlainObject(spec) && Object.hasOwn(spec, 'Default')
             ? closedText(spec['Default'])
             : own(node);
-      return isPlainObject(spec) && declaresNoEcho(spec) ? withoutBareText(given, own(node)) : given;
+      return isPlainObject(spec) && declaresNoEcho(spec)
+        ? withoutBareText(given, own(node))
+        : given;
     },
   });
   return { ...written, text: spelledTextOf(written.text) ?? written.text };
@@ -175,7 +180,9 @@ function subText(operand: unknown, scope: Scope): ValueText {
 
 /** The text of a parameter that holds a reference: a `Fn::Join` resolves it, a cut does not. */
 function spelledTextOf(text: unknown): string | undefined {
-  return isPlainObject(text) && Object.keys(text).length === 1 && typeof text['parameter'] === 'string'
+  return isPlainObject(text) &&
+    Object.keys(text).length === 1 &&
+    typeof text['parameter'] === 'string'
     ? text['parameter']
     : undefined;
 }
@@ -290,9 +297,9 @@ function splitOperand(list: unknown): [string, unknown] | undefined {
 /** Takes out of the cut what holds no delimiter: literal text, and a piece already cut by it. */
 function firstPiece(delimiter: string, text: unknown): unknown {
   const joined = isPlainObject(text) ? text['Fn::Join'] : undefined;
-  const parts = (Array.isArray(joined) && joined[0] === '' ? (joined[1] as unknown[]) : [text]).flatMap(
-    (part) => (typeof part === 'string' ? textAndReferences(part) : [part])
-  );
+  const parts = (
+    Array.isArray(joined) && joined[0] === '' ? (joined[1] as unknown[]) : [text]
+  ).flatMap((part) => (typeof part === 'string' ? textAndReferences(part) : [part]));
   const out: unknown[] = [];
   for (const [i, part] of parts.entries()) {
     if (typeof part === 'string' && !mentionsDynamicReference(part)) {
@@ -345,6 +352,7 @@ export function valueTextOf(value: unknown, sources: MaskedInputSources): ValueT
   const own = (node: unknown): ValueText => ({ text: node, closed: false });
   const seen: Scope['seen'] = {};
   const passed = new Map<string, string>();
+  const versions: Array<SentVersions | undefined> = [];
   try {
     const text = expand(value, {
       walk: newWalk(sources),
@@ -361,6 +369,7 @@ export function valueTextOf(value: unknown, sources: MaskedInputSources): ValueT
         if (input.spelled !== undefined) return closedText({ parameter: input.spelled });
         const given = input.passed ?? own({ Ref: name });
         passed.set(name, valueTextDigest(given));
+        versions.push(given.versions);
         return given;
       },
     });
@@ -368,6 +377,7 @@ export function valueTextOf(value: unknown, sources: MaskedInputSources): ValueT
       ...text,
       ...(seen.undecided && { undecided: true }),
       ...(passed.size > 0 && { passed: passedDigest(passed) }),
+      ...withVersions(versions),
     };
   } catch (error) {
     if (error instanceof UnknownText) return undefined;
@@ -385,7 +395,11 @@ export function passedValueTexts(
   for (const [name, value] of Object.entries(parameters)) {
     const text = valueTextOf(value, sources);
     if (text !== undefined) {
-      texts.set(name, text.closed ? text : { text: { above: text.text }, closed: false });
+      texts.set(name, {
+        text: text.closed ? text.text : { above: text.text },
+        closed: text.closed,
+        ...(text.versions && { versions: text.versions }),
+      });
     }
   }
   return texts;
@@ -395,8 +409,15 @@ const VALUE_TEXT_LAYOUT = 1;
 export const VALUE_TEXT_MARK = 'v';
 export const PASSED_TEXT_MARK = 'p';
 
+function withVersions(all: ReadonlyArray<SentVersions | undefined>): { versions?: SentVersions } {
+  if (all.includes('moved')) return { versions: 'moved' };
+  return all.length > 0 && all.every((one) => one === 'kept') ? { versions: 'kept' } : {};
+}
+
 function passedDigest(passed: ReadonlyMap<string, string>): string {
-  const digest = createHash('sha256').update(canonicalJson([...passed].sort())).digest('hex');
+  const digest = createHash('sha256')
+    .update(canonicalJson([...passed].sort()))
+    .digest('hex');
   return `${PASSED_TEXT_MARK}${digest}`;
 }
 

@@ -190,8 +190,7 @@ export function nestedInputsUnchanged(
     change.resourceType === NESTED_STACK_TYPE &&
     record.provisionedBy !== 'cc-api' &&
     !(change.propertyChanges ?? []).some(
-      ({ path, noEchoPromoted }) =>
-        path !== 'Tags' && !(noEchoPromoted === true && held.has(path))
+      ({ path, noEchoPromoted }) => path !== 'Tags' && !(noEchoPromoted === true && held.has(path))
     ) &&
     (held.has('Parameters') ||
       !(noEchoLeavesOf(record) ?? []).some(([key]) => key === 'Parameters'))
