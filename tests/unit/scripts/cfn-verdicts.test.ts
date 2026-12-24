@@ -102,6 +102,10 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 2,
     reason: 'A custom-named replacement collision is template semantics, not a handler verdict.',
   },
+  'src/deployment/refused-in-place-updates.ts': {
+    hits: 1,
+    reason: 'Prints the verdict of a row in refused-in-place-update-rows.ts, where each one is dated.',
+  },
   'src/deployment/deploy-engine/create.ts': {
     hits: 4,
     reason: 'A taken log group name is a safety check against taking over a resource cdkd does not own.',

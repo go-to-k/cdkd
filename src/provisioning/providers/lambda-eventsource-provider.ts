@@ -110,8 +110,8 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
         'DocumentDBEventSourceConfig',
         'ScalingConfig',
         'Tags',
-        // Queues / Topics are not createOnly in the schema, yet CloudFormation refuses a change,
-        // so update() does too.
+        // Queues / Topics are not createOnly in the schema, yet CloudFormation refuses a changed
+        // Topics value, so update() refuses a change of either.
         // cfn-verdict: lambda-esm-queues-topics-change-keys (dated in scripts/cfn-verdicts.ts, #8006)
         'KmsKeyArn',
         'LoggingConfig',

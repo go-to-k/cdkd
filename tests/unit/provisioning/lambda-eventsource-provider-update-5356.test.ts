@@ -100,7 +100,7 @@ describe('LambdaEventSourceMappingProvider (issue #5356)', () => {
     ['Queues removed', MQ, 'Queues', ['old-queue-5356x'], undefined],
   ] as const)(
     'refuses a %s on update before any AWS call',
-    async (_label, base, key, before, after) => {
+    async (label, base, key, before, after) => {
       const err = await provider
         .update(
           'Esm',
@@ -117,6 +117,7 @@ describe('LambdaEventSourceMappingProvider (issue #5356)', () => {
       expect((err as Error).message).toContain(`${TYPE} (Esm) cannot be updated in place`);
       expect((err as Error).message).toContain(`${key} cannot be changed`);
       expect((err as Error).message).toContain('--replace');
+      expect((err as Error).message.includes('CloudFormation')).toBe(label === 'Topics changed');
       // The topic / queue names are not echoed.
       expect((err as Error).message).not.toMatch(/5356x|5356y/);
       expect(mockSend).not.toHaveBeenCalled();

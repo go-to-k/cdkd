@@ -50,6 +50,9 @@ export function consumptionModeCheck(
   return compare(want, recorded);
 }
 
+export const removesKafkaConsumerGroup = (desired: unknown, recorded: unknown): boolean =>
+  desired === undefined && asObject(recorded)?.['ConsumerGroupId'] !== undefined;
+
 export function liveConsumptionModeDiffers(
   want: unknown,
   live: { SelfManagedKafkaEventSourceConfig?: { ConsumptionMode?: string | undefined } | undefined }

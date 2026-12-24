@@ -565,7 +565,7 @@ if [ "${P2C_RC}" -eq 0 ]; then
   exit 1
 fi
 case "${P2C_OUT}" in
-  *"the previous deploy recorded IntegrationSubtype and this template does not declare it. CloudFormation fails that update"*) ;;
+  *"IntegrationSubtype cannot be changed this way on an existing resource"*) ;;
   *)
     echo "FAIL: Phase 2c deploy failed (rc=${P2C_RC}) without the IntegrationSubtype refusal" >&2
     exit 1

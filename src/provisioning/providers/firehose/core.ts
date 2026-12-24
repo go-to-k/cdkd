@@ -65,10 +65,7 @@ export function getCreateClient(this: FirehoseProvider): FirehoseClient {
   return this.createClient as FirehoseClient;
 }
 
-export function findDestinationKey(
-  this: FirehoseProvider,
-  properties: Record<string, unknown>
-): string | undefined {
+export function destinationKeyOf(properties: Record<string, unknown>): string | undefined {
   const destinationKeys = [
     'ExtendedS3DestinationConfiguration',
     'S3DestinationConfiguration',
@@ -85,6 +82,13 @@ export function findDestinationKey(
     if (properties[key] !== undefined) return key;
   }
   return undefined;
+}
+
+export function findDestinationKey(
+  this: FirehoseProvider,
+  properties: Record<string, unknown>
+): string | undefined {
+  return destinationKeyOf(properties);
 }
 
 /**

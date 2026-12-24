@@ -22,6 +22,14 @@ export class ScheduleGroupRenameRollbackStack extends cdk.Stack {
       target: new targets.SqsSendMessage(queue),
     });
 
+    if (process.env.CDKD_TEST_GROUP_FROM_ARN === 'true') {
+      // The plan knows a group's new name but not its new ARN, so only the deploy can refuse this.
+      (schedule.node.defaultChild as scheduler.CfnSchedule).groupName = cdk.Fn.select(
+        1,
+        cdk.Fn.split('/', group.scheduleGroupArn)
+      );
+    }
+
     if (process.env.CDKD_TEST_FAIL === 'true') {
       const failing = new sqs.CfnQueue(this, 'FailingQueue', {
         // Out of range on purpose (max 1209600) so AWS refuses the create.

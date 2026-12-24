@@ -8,6 +8,7 @@ import {
   usableText,
   type FraudEntity,
 } from '../../frauddetector-model.js';
+import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { readTagList, type CfnTagEntry } from '../../tag-list.js';
 
 export const RESOURCE_TYPE = 'AWS::FraudDetector::Detector';
@@ -175,6 +176,30 @@ export const inlineEntities = (model: DetectorModel): FraudEntity[] =>
 
 export const entityKey = (entity: Pick<FraudEntity, 'kind' | 'name'>): string =>
   `${entity.kind}/${entity.name}`;
+
+/** What no in-place update can change; the recorded side may hold a redacted value. */
+export function eventTypeChangeRefusal(
+  desired: EventTypeModel,
+  recorded: EventTypeModel
+): string | undefined {
+  if (
+    (desired.name !== recorded.name && !isRedactedRecordedValue(recorded.name)) ||
+    desired.inline !== recorded.inline
+  ) {
+    return 'the Name and the Inline of EventType';
+  }
+  for (const entity of desired.members.filter((e) => e.kind === 'variable' && e.inline)) {
+    const before = recorded.members.find((e) => entityKey(e) === entityKey(entity));
+    if (before?.inline !== true) continue;
+    for (const member of ['DataSource', 'DataType', 'VariableType']) {
+      const [was, is] = [before.declared[member], entity.declared[member]];
+      if (was != null && is != null && was !== is && !isRedactedRecordedValue(was)) {
+        return `the ${member} of a variable`;
+      }
+    }
+  }
+  return undefined;
+}
 
 /** The entries a recorded event type lists; none of one that cannot be read. */
 export function recordedMemberKeys(eventType: unknown): string[] {
