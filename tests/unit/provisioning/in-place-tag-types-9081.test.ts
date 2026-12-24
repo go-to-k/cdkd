@@ -112,8 +112,8 @@ const list = (bag: Record<string, string>) =>
 const map = (bag: Record<string, string>) => ({ ...bag });
 type Shape = (bag: Record<string, string>) => unknown;
 
-const S3 = 'arn:aws:s3:eu-west-1:111122223333:access-grants/default';
-const ML = 'arn:aws:medialive:eu-west-1:111122223333:';
+const S3 = 'arn:aws:s3:eu-west-1:123456789012:access-grants/default';
+const ML = 'arn:aws:medialive:eu-west-1:123456789012:';
 interface Row {
   readonly client: string;
   readonly shape: Shape;
@@ -129,9 +129,9 @@ const row = (client: string, shape: Shape, arn: string, id: string, key: string)
   model: (value) => ({ [key]: value }),
 });
 const mediaLive = (kind: string) => row('tagging', map, `${ML}${kind}:8109172`, '8109172', 'Arn');
-const PANEL = 'arn:aws:route53-recovery-control::111122223333:controlpanel/5e7e';
-const PROJECT = 'arn:aws:sagemaker:eu-west-1:111122223333:project/p';
-const STORE = 'arn:aws:omics:eu-west-1:111122223333:';
+const PANEL = 'arn:aws:route53-recovery-control::123456789012:controlpanel/5e7e';
+const PROJECT = 'arn:aws:sagemaker:eu-west-1:123456789012:project/p';
+const STORE = 'arn:aws:omics:eu-west-1:123456789012:';
 const ROWS: Record<string, Row> = {
   'AWS::MediaLive::CloudWatchAlarmTemplate': mediaLive('cloudwatch-alarm-template'),
   'AWS::MediaLive::CloudWatchAlarmTemplateGroup': mediaLive('cloudwatch-alarm-template-group'),
@@ -164,8 +164,8 @@ const WIRE: Record<string, (arn: string) => [unknown, unknown]> = {
     { ResourceARNList: [arn], TagKeys: ['drop'] },
   ],
   s3control: (ResourceArn) => [
-    { AccountId: '111122223333', ResourceArn, Tags: list(SET) },
-    { AccountId: '111122223333', ResourceArn, TagKeys: ['drop'] },
+    { AccountId: '123456789012', ResourceArn, Tags: list(SET) },
+    { AccountId: '123456789012', ResourceArn, TagKeys: ['drop'] },
   ],
   omics: (resourceArn) => [
     { resourceArn, tags: SET },

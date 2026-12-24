@@ -172,7 +172,8 @@ cdkd changes nothing on the group, and the delete fails, in these cases:
 - **An instance is protected from scale in, is in `Standby`, or is retained
   (`Terminating:Retained`, held by the group's instance lifecycle policy).**
   Scaling the group to `0` would never terminate it. The error names each such
-  instance.
+  instance. The one exception is a protection that
+  [ECS left behind](#groups-of-an-ecs-capacity-provider).
 - **The group has a warm pool that is not being deleted.** A delete without
   `ForceDelete` cannot remove it.
 
@@ -182,6 +183,34 @@ protected or not, and skips termination lifecycle hooks. AWS refuses that while
 the group's `InstanceLifecyclePolicy` sets `TerminateHookAbandon` to `retain`.
 cdkd then sets the trigger to `terminate` and deletes again, and puts `retain`
 back if that delete fails.
+
+### Groups of an ECS capacity provider
+
+An ECS capacity provider with managed termination protection, the default of
+`ecs.AsgCapacityProvider`, protects its instances from scale in. ECS turns that
+protection off again only through the capacity provider, which cdkd deletes
+before the group. So when every instance that holds the group is one of these,
+cdkd scales the group to `0`, turns the protection off itself, and deletes the
+group.
+
+It does so only when ECS confirms both of these for every such instance:
+
+- the instance is registered in a cluster through a capacity provider of this
+  group that has managed termination protection;
+- the instance runs no task and has none pending. cdkd waits for a task that is
+  still stopping, within the same 15 minutes. If the ECS agent of the instance
+  is disconnected, it cannot confirm the stop. cdkd then waits a little over a
+  minute, warns and goes on, which cuts a longer `stopTimeout` short.
+
+An instance that still runs a task keeps its protection, and the delete fails
+and names it. Stop the task, then re-run. In any other group, a protection is
+never turned off. AWS does not say who protected an instance, so inside such a
+group cdkd also releases an idle instance that you protected yourself.
+
+This needs `ecs:ListClusters`, `ecs:ListContainerInstances`,
+`ecs:DescribeContainerInstances`, `ecs:DescribeCapacityProviders`,
+`ecs:ListTasks`, `ecs:DescribeTasks` and
+`autoscaling:SetInstanceProtection`, and only for such a group.
 
 ### When the delete fails after the scale-in
 
@@ -193,14 +222,16 @@ these cases:
   terminating is waited for until the 15 minutes run out);
 - the group's capacity is raised again while it drains, for example by a
   scheduled action (seen on two reads in a row);
+- a task started on an instance of an ECS group after the scale-in, or AWS
+  refused to turn its protection off;
 - the 15 minutes or the per-resource timeout run out, for example because a
   termination lifecycle hook still holds an instance.
 
 The group then stays at capacity `0`, and cdkd does not put the old capacity
-back. The error states the minimum, maximum and desired capacity the group
-had before cdkd scaled it in. Only the first failed delete can state it: a
-re-run finds the group already at `0`, so its error has no capacity to
-report. Note the values from the first error.
+back. The log line that announces the scale-in states the minimum, maximum and
+desired capacity the group had, and so does the error, unless the per-resource
+timeout cut the delete off. Only the first failed delete can state it: a re-run
+finds the group already at `0`. Note the values from the first run.
 
 In `cdkd destroy` the group's state record is kept, and a re-run continues
 the delete. In a deploy (a replacement that deletes the old group first, or a

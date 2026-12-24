@@ -449,6 +449,10 @@ evidence for a `notGenerated` decision or the result of one live unnamed create 
 (`tests/unit/provisioning/cc-handler-un-named-create-8071.test.ts` lists the
 verdicts): the handler may name it anew on each invocation, which fails every
 create (#8071).
+A create that fails without the name is `serviceRequiresName` only when the
+same template also fails on CloudFormation (`cfnFailsTheSame`). CloudFormation
+passes the logical id and some handlers build the name from it, so where
+CloudFormation succeeds, cdkd must name the type instead (#9115).
 
 For `AWS::ODB::AutonomousDatabaseBackup`, creating the source database requires
 an Oracle Database@AWS subscription. Keep the unnamed create and the update

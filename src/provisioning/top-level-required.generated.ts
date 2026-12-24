@@ -639,6 +639,7 @@ export const TOP_LEVEL_REQUIRED: ReadonlyMap<string, readonly string[]> = new Ma
   ['AWS::Connect::AgentStatus', ['InstanceArn', 'Name', 'State']],
   ['AWS::Connect::ApprovedOrigin', ['InstanceId', 'Origin']],
   ['AWS::Connect::ContactFlow', ['Content', 'InstanceArn', 'Name', 'Type']],
+  ['AWS::Connect::ContactFlowAlias', ['ContactFlowId', 'ContactFlowVersion', 'Name']],
   ['AWS::Connect::ContactFlowModule', ['Content', 'InstanceArn', 'Name']],
   [
     'AWS::Connect::ContactFlowModuleAlias',
@@ -10527,6 +10528,17 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
     ['ContactFlowArn', 'Content', 'Description', 'InstanceArn', 'Name', 'State', 'Tags', 'Type'],
   ],
   [
+    'AWS::Connect::ContactFlowAlias',
+    [
+      'AliasId',
+      'ContactFlowAliasArn',
+      'ContactFlowId',
+      'ContactFlowVersion',
+      'Description',
+      'Name',
+    ],
+  ],
+  [
     'AWS::Connect::ContactFlowModule',
     [
       'ContactFlowModuleArn',
@@ -10875,6 +10887,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'LastModifiedTime',
       'Name',
       'Status',
+      'SyntheticCustomerConfiguration',
       'Tags',
       'TestCaseArn',
     ],
@@ -20372,6 +20385,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'Description',
       'FunctionId',
       'FunctionType',
+      'HlsTagProcessorConfiguration',
       'HttpRequestConfiguration',
       'SequentialExecutorConfiguration',
       'Tags',
