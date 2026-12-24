@@ -189,6 +189,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'rename',
     why: 'Substitutes the revision a reader points at in its existing bag.',
   },
+  'src/deployment/unsent-reference-heal.ts#healProperty': {
+    sites: 1,
+    kind: 'rename',
+    why: 'The text of a plain ssm reference becomes its public value: either AWS holds that value, or `observedProperties` moves with it so that drift reports the text AWS holds.',
+  },
   'src/deployment/zoneless-db-instance-heal.ts#healZonelessDbInstanceRecords': {
     sites: 1,
     kind: 'readback',

@@ -80,7 +80,6 @@ export function recordReferenceProvenanceEntry(
   route: ReferenceRoute
 ): void {
   const entry = entryFor(secrets, token);
-  if (provenance.throughParameter === true) entry.throughParameter = true;
   if (provenance.region === undefined) entry.regionUnknown = true;
   else entry.regions.add(provenance.region);
   if (provenance.versions === undefined || provenance.versions.length === 0) {
@@ -94,6 +93,11 @@ export function recordReferenceProvenanceEntry(
   if (route === 'literal') {
     for (const version of provenance.readVersions ?? []) entry.readVersions.add(version);
   }
+}
+
+/** For a parameter handed on: the stack above took the token out of a parameter or a mapping. */
+export function markThroughParameter(secrets: RecordedSecretValues, token: string): void {
+  entryFor(secrets, token).throughParameter = true;
 }
 
 export function mergeReferenceProvenance(

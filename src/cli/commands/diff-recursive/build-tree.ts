@@ -53,6 +53,7 @@ import {
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import type { ReferenceProvenance } from '../../../types/state.js';
 import { inheritedProvenanceForChildDiff } from '../../../deployment/read-provenance-sources.js';
+import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
 import { withTokensThroughParameter } from '../../../deployment/unsent-reference-heal.js';
 import type {
   DiffTreeNode,
@@ -68,7 +69,7 @@ import {
   indexNestedChildTemplates,
 } from './nested-template.js';
 import { loadStateOrEmpty } from './load-state.js';
-import { diffPrintingSecrets, standInTokensOf } from './printing.js';
+import { diffPrintingSecrets } from './printing.js';
 import {
   calculatorMaskingPassedSecretLines,
   maskPassedSecretChanges,
@@ -214,6 +215,7 @@ export async function buildDiffTree(args: {
     inheritedMixedSecretTagKeys,
     keptOldCopiesFor,
   } = args;
+  const handedDownTokens = isNestedChild ? referenceTokensIn(parameters) : undefined;
   const unboundHealer = attributeHealerFor?.(stackName, region);
   const stackTagged = applyStackTagsToTemplate(synthTemplate, stackTags, (line) =>
     logger.warn(line)
@@ -303,6 +305,7 @@ export async function buildDiffTree(args: {
           ...(inheritedNoEchoParametersAnyVerdict && { inheritedNoEchoParametersAnyVerdict }),
           ...(inheritedReferenceProvenance && { inheritedReferenceProvenance }),
           ...(inheritedSecretTokens && { inheritedSecretTokens }),
+          ...(handedDownTokens && { handedDownTokens }),
           ...(attributeHealer && { attributeHealer }),
           ...(liveDbInstanceZoneReaderFor && {
             readLiveDbInstanceZone: liveDbInstanceZoneReaderFor(region),
@@ -549,7 +552,7 @@ export async function buildDiffTree(args: {
       {
         template: effectiveTemplate,
         conditions: settledConditions,
-        isInheritedSecret: (token) => standInTokensOf(inheritedSecretTokens)?.has(token) === true,
+        isInheritedSecret: (token) => handedDownTokens?.has(token) === true,
         inheritedProvenance: inheritedReferenceProvenance,
       }
     );

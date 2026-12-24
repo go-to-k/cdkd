@@ -986,6 +986,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'asks whether a mask sits OUTSIDE the noEchoLeaves coordinates, which no provenance field answers',
   },
+  'src/cli/commands/import/resolve-properties.ts#resolveImportedProperties#holdsMaskLeaf(resource.properties)': {
+    count: 1,
+    why: 'asks only whether the redaction this import just ran masked a value whole, before any provenance field for it exists; a hit refuses the observed baseline',
+  },
   'src/cli/commands/import/deployed-only.ts#idReadsSecret#valueMentionsDynamicReference(properties)': {
     count: 1,
     why: 'a CloudFormation deployed template row, not a record: no provenance field is in hand (go-to-k/cdkd#7402)',

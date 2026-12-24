@@ -1,4 +1,7 @@
-import { recordReferenceProvenanceEntry } from '../secret-redaction/reference-provenance.js';
+import {
+  markThroughParameter,
+  recordReferenceProvenanceEntry,
+} from '../secret-redaction/reference-provenance.js';
 import {
   inheritedPseudoValue,
   recordInheritedParameterValue,
@@ -77,6 +80,7 @@ export function recordInheritedParameterSecrets(
     const parentEntry = context.inheritedReferenceProvenance?.get(carried);
     if (parentEntry !== undefined) {
       recordReferenceProvenanceEntry(recorded, carried, parentEntry, 'read');
+      if (parentEntry.throughParameter === true) markThroughParameter(recorded, carried);
     }
     recordInheritedParameterRead(recorded, inherited, parameterName);
     if (mirror) recordInheritedParameterRead(mirror, inherited, parameterName);

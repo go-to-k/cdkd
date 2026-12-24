@@ -74,6 +74,13 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'and its twin for event bus statements (go-to-k/cdkd#9082), which only drops statements; ' +
       "the record persists through the same engine choke point.",
   },
+  'src/deployment/unsent-reference-heal.ts': {
+    sites: 1,
+    why:
+      '`healProperty` rewrites the stored baseline of a create-only property an earlier cdkd sent as ' +
+      'the text of a plain ssm reference: the text becomes the public value the comparison resolve ' +
+      'gives, which leaves every secret reference as text.',
+  },
   'src/deployment/stack-records-scope.ts': {
     sites: 2,
     why:
@@ -311,8 +318,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(42);
-    expect(Object.keys(EXPECTED)).toHaveLength(29);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(43);
+    expect(Object.keys(EXPECTED)).toHaveLength(30);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {

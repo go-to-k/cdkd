@@ -36,16 +36,27 @@ const holdsReference = (value: unknown): boolean => {
 
 const isAwsText = (value: string): boolean => value.startsWith('AWS::');
 
+interface DirectRead {
+  node: object;
+  /** What the record holds where the read stands. */
+  stored: unknown;
+}
+
 /** Reads whose text was sent as is; `Fn::Join` and `Fn::Sub` always resolved what they built. */
 function directReads(
   node: unknown,
+  stored: unknown,
   template: CloudFormationTemplate,
   conditions: Record<string, boolean> | undefined,
-  out: object[] = []
-): object[] {
+  out: DirectRead[] = []
+): DirectRead[] {
   if (node === null || typeof node !== 'object') return out;
   if (Array.isArray(node)) {
-    for (const item of node) directReads(item, template, conditions, out);
+    // A member that resolves to `AWS::NoValue` shifts the rest.
+    const aligned = Array.isArray(stored) && stored.length === node.length;
+    node.forEach((item, i) =>
+      directReads(item, aligned ? stored[i] : stored, template, conditions, out)
+    );
     return out;
   }
   const record = node as Record<string, unknown>;
@@ -58,21 +69,28 @@ function directReads(
       Object.hasOwn(parameters as object, ref) &&
       !parameterKeepsReferenceText(template, ref)
     ) {
-      out.push(record);
+      out.push({ node: record, stored });
     }
     return out;
   }
   if (Object.hasOwn(record, 'Fn::FindInMap')) {
-    out.push(record);
+    out.push({ node: record, stored });
     return out;
   }
   if (Object.hasOwn(record, 'Fn::Join') || Object.hasOwn(record, 'Fn::Sub')) return out;
   const branch = record['Fn::If'];
   if (Array.isArray(branch) && typeof branch[0] === 'string') {
     const verdict = conditions?.[branch[0]] === true;
-    return directReads(verdict ? branch[1] : branch[2], template, conditions, out);
+    return directReads(verdict ? branch[1] : branch[2], stored, template, conditions, out);
   }
-  for (const child of Object.values(record)) directReads(child, template, conditions, out);
+  const intrinsic = Object.keys(record).some((key) => key.startsWith('Fn::'));
+  for (const [key, child] of Object.entries(record)) {
+    const at =
+      !intrinsic && stored !== null && typeof stored === 'object' && Object.hasOwn(stored, key)
+        ? (stored as Record<string, unknown>)[key]
+        : stored;
+    directReads(child, at, template, conditions, out);
+  }
   return out;
 }
 
@@ -110,7 +128,7 @@ export function withTokensThroughParameter(
   const out = new Map(provenance);
   for (const [name, tokens] of passed) {
     const node = (parameters as Record<string, unknown> | undefined)?.[name];
-    if (directReads(node, parent.template, parent.conditions).length === 0) continue;
+    if (directReads(node, undefined, parent.template, parent.conditions).length === 0) continue;
     for (const token of tokens) {
       if (
         parent.isInheritedSecret(token) &&
@@ -139,7 +157,7 @@ export async function healUnsentReferences(input: UnsentReferenceHealInput): Pro
       const healed = input.resources[logicalId]!;
       const stored = (healed.properties as Record<string, unknown>)[key];
       if (!holdsReference(stored)) continue;
-      const reads = directReads(node, input.template, input.conditions);
+      const reads = directReads(node, stored, input.template, input.conditions);
       if (reads.length === 0) continue;
       try {
         input.resources[logicalId] = await healProperty(input, logicalId, healed, key, node, reads);
@@ -156,7 +174,7 @@ async function healProperty(
   record: ResourceState,
   key: string,
   node: unknown,
-  reads: readonly object[]
+  reads: readonly DirectRead[]
 ): Promise<ResourceState> {
   const properties = record.properties as Record<string, unknown>;
   const stored = properties[key];
@@ -180,9 +198,15 @@ async function healProperty(
     );
 
   const secret = new Set<string>();
-  for (const read of reads) referenceTokensIn(await input.resolve(structuredClone(read)), secret);
-  const unsent = [...secret].filter((token) => {
-    if (!storedTokens.has(token)) return false;
+  const storedWhereRead = new Set<string>();
+  for (const read of reads) {
+    const there = referenceTokensIn(read.stored);
+    for (const token of referenceTokensIn(await input.resolve(structuredClone(read.node)))) {
+      secret.add(token);
+      if (there.has(token)) storedWhereRead.add(token);
+    }
+  }
+  const unsent = [...storedWhereRead].filter((token) => {
     const recorded = recordedProvenanceOf(record, token);
     return input.isInheritedSecret(token)
       ? // An earlier parent handed such text down unresolved, so the child could record no Region.

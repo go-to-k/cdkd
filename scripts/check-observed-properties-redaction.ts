@@ -140,6 +140,15 @@ export interface Exemption {
 
 export const EXEMPTIONS: readonly Exemption[] = [
   {
+    file: 'src/deployment/unsent-reference-heal.ts',
+    fn: 'healProperty',
+    count: 1,
+    reason:
+      'rewrites the stored baseline of one property: the text of a plain ssm reference becomes its public ' +
+      'value; the resolve is the comparison one, which leaves every secret reference (a SecureString ' +
+      'included) as text, so no secret value can enter',
+  },
+  {
     file: 'src/provisioning/providers/apigateway/method-cfn-shape.ts',
     fn: 'withCfnShapedMethodBaselines',
     count: 1,
@@ -256,6 +265,13 @@ export interface BaselineWriter {
 }
 
 export const BASELINE_WRITERS: readonly BaselineWriter[] = [
+  {
+    file: 'src/deployment/unsent-reference-heal.ts',
+    fn: 'healProperty',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'a stored baseline takes the value AWS should hold, so drift reports the reference text it does hold',
+  },
   {
     file: 'src/deployment/sibling-redacted-baselines.ts',
     fn: 'recordWithoutRedactedSiblingMembers',

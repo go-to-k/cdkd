@@ -427,6 +427,7 @@ export async function computeStackDiff(
       compareProperties: (...args) => diffCalculator.compareProperties(...args),
       isInheritedSecret: (token) =>
         secretStandInTokens?.has(token) === true ||
+        options.handedDownTokens?.has(token) === true ||
         standsForInheritedSecret(inheritedForResolver, token),
       inheritedProvenance: options.inheritedReferenceProvenance,
       region,

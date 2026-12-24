@@ -214,6 +214,7 @@ describe('the warnings of the deploy checks', () => {
       'load-state.ts': 1,
       'outputs-failure.ts': 2,
       'parameters-conditions.ts': 2,
+      'preview-record-heals.ts': 1,
     });
   });
 });
