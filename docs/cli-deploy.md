@@ -432,8 +432,8 @@ because it would change an export another stack imports
 resource failure that the automatic rollback then handled.
 
 Exit `2` means a delete was skipped, a replacement's old resource survives,
-or a replacement was refused because another state prefix records the stack
-(or that check could not run). cdkd keeps the state, and running the deploy again usually clears
+or a replacement for a changed `NoEcho` value was refused because another state
+prefix records the stack (or that check could not run). cdkd keeps the state, and running the deploy again usually clears
 the code. `--allow-unaddressed` turns this exit into `0`.
 
 An ECS service that never stabilizes, or whose deployment circuit breaker fails

@@ -350,8 +350,9 @@ exits `1`.
 
 ### A question during the deploy
 
-Some replacements are known only once cdkd has resolved a value, such as an
-attribute a custom resource returns. Under `any-change` and `destructive`, cdkd
+Some replacements are known only once cdkd has resolved a value, such as the
+ARN of a renamed role inside a Batch compute environment's `ComputeResources`.
+Under `any-change` and `destructive`, cdkd
 asks about them when it reaches the resource. If you answer no, or there is no
 terminal:
 
