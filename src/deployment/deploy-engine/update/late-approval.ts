@@ -83,7 +83,13 @@ export function lateReplacementApproval(
           try {
             await crossPrefixGate(
               stackName,
-              findDestructiveChanges(stackName, [asChange], stateResources, template),
+              findDestructiveChanges(
+                stackName,
+                [asChange],
+                stateResources,
+                template,
+                new Set(asChange.propertyChanges?.length ? [] : [asChange.logicalId])
+              ),
               'late'
             );
           } catch (error) {
@@ -104,6 +110,7 @@ export function lateReplacementApproval(
           records: stateResources,
           template,
           onAsked: () => engine.generatedNameGuard?.noteApprovalPrompted(),
+          reportAllowed: (message) => engine.logger.info(message),
         });
       })();
       return lateApproval;
@@ -112,7 +119,7 @@ export function lateReplacementApproval(
   return state;
 }
 
-/** The plan left this replacement out of its question, so nobody approved it or its readers yet. */
+/** Asks about a replacement the plan's question did not name, and about its readers. */
 export async function askUnaskedReplacement(input: {
   engine: DeployEngine;
   change: ResourceChange;
@@ -122,18 +129,18 @@ export async function askUnaskedReplacement(input: {
   notUpdatable?: boolean;
 }): Promise<void> {
   const { engine, change, late, readers, notUpdatable } = input;
-  const { unaskedReplacements: unasked, plan } = engine.replacementRun;
+  const { unaskedReplacements: unasked, listedReplacements, plan } = engine.replacementRun;
   const own = unasked.get(change.logicalId);
   const notReplaced = (): CdkdError =>
     markNonRetryable(
       new CdkdError(
-        safeMsg`${change.logicalId}: AWS cannot make this change in place, and ${late.declinedWhy()}. ${change.logicalId} was not replaced. Deploy again and approve the replacement, or change it back.`,
+        safeMsg`${change.logicalId}: AWS cannot make this change in place, and ${late.declinedWhy()}. ${change.logicalId} was not replaced. Deploy again and approve the replacement, or change it back.${late.crossPrefixRefused ? '' : safeMsg` Without a terminal, approve it with a "${engine.options.requireApproval ?? 'never'}=<construct path>" rule in allowChange.`}`,
         'LATE_REPLACEMENT_NOT_APPROVED'
       )
     );
   // A replacement already declined in this deploy must not come back as the fallback.
   if (notUpdatable === true && late.declined.size > 0) throw notReplaced();
-  if (own === undefined || (notUpdatable === true && !own.listed)) return;
+  if (notUpdatable === true ? listedReplacements.has(change.logicalId) : own === undefined) return;
   const covered = new Set([change.logicalId]);
   // A `Set` visits what is added while it is walked, so this follows readers of readers.
   for (const id of covered) {
@@ -142,7 +149,7 @@ export async function askUnaskedReplacement(input: {
   const rows = (change.propertyChanges ?? []).filter(
     (pc) => notUpdatable === true || pc.requiresReplacement
   );
-  if (notUpdatable !== true && rows.every((pc) => own.allowedPaths.has(pc.path))) return;
+  if (notUpdatable !== true && rows.every((pc) => own?.allowedPaths.has(pc.path))) return;
   late.replacedAnyway = false;
   let named: Map<string, ResourceChange> | undefined;
   const approved = await late.approve(rows, async () => {
