@@ -237,6 +237,33 @@ if [ -z "${LT_INSTANCE_A}" ] || [ -z "${HIDDEN_INSTANCE_A}" ]; then
   echo "FAIL: Phase 1: state records no launch template instances" >&2; exit 1
 fi
 
+echo "==> Phase 1b: rename only the role, with nobody to answer the question asked during the deploy"
+set +e
+P1B="$(env -u CDKD_TEST_UPDATE CDKD_TEST_ROLE_ONLY=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --require-approval destructive \
+  --allow-change AWS::IAM::Role </dev/null 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')"
+P1B_RC=$?
+set -e
+if [ "${P1B_RC}" -eq 0 ]; then
+  printf '%s\n' "${P1B}" | sed 's/^/  /'
+  echo "FAIL: #9095: the deploy went on after a replacement nobody approved (output above)" >&2
+  exit 1
+fi
+if ! grep -qF "${CE_ID}: the create-only ComputeResources moved once resolved, and the replacement was not approved" <<<"${P1B}"; then
+  printf '%s\n' "${P1B}" | sed 's/^/  /'
+  echo "FAIL: #9095: the deploy did not stop on the compute environment's unapproved replacement (output above)" >&2
+  exit 1
+fi
+read -r _ CE_1B CE_1B_ROLE <<<"$(state_ce)"
+if [ "${CE_1B}" != "${CE_A}" ] || [ "${CE_1B_ROLE}" != "${CE_A_ROLE}" ]; then
+  echo "FAIL: #9095: state records compute environment ${CE_1B} with role ${CE_1B_ROLE}, expected ${CE_A} with ${CE_A_ROLE}" >&2; exit 1
+fi
+if [ "$(live_spot_role "${CE_A}")" != "${LIVE_CE_A}" ]; then
+  echo "FAIL: #9095: the kept compute environment no longer uses ${ROLE_A}" >&2; exit 1
+fi
+wait_gone "role ${ROLE_B} survived the rollback" aws iam get-role --role-name "${ROLE_B}"
+echo "    the deploy stopped, the compute environment and its record are unchanged, the new role is gone"
+
 echo "==> Phase 2: diff with the stream and the role renamed"
 P2_PLAIN="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')"

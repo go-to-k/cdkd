@@ -65,6 +65,7 @@ new MyStack(app, 'MyStack', { tags: { team: 'platform', costCenter: 'cc-1234' } 
 | An Auto Scaling group | Each stack tag is sent with `PropagateAtLaunch: true`. |
 | A DynamoDB global table (`AWS::DynamoDB::GlobalTable`) | The tags are added to every replica's `Tags`, including a replica that declares none; a replica's own value is kept on a shared key. |
 | A type whose registry schema says `taggable: false`, or `tagUpdatable: false` (such as `AWS::EC2::PlacementGroup`) | No stack tags, as in CloudFormation. |
+| A type whose tags can be set only at create (such as `AWS::S3::AccessGrantsInstance`) | No stack tags, with a warning: a later stack-tag change would replace the resource. CloudFormation does tag it. Declare the tags on the resource instead. |
 | Custom resources | No stack tags. |
 | A nested stack | Its resources get the parent's stack tags plus the nested stack resource's own `Tags`, which win on a shared key. A tag value built from a secret reaches the nested stack as its `{{resolve:...}}` reference. A tag whose value holds a secret cdkd cannot pass down that way, such as a `NoEcho` parameter's value, is not applied, and cdkd warns: it does not write a secret to state. |
 | Only the stack tags changed | The resources are updated in place: a changed or added tag is applied, and a tag removed from the stack is removed from each resource that did not declare it. A nested stack is updated for its resources too. |
@@ -431,8 +432,8 @@ because it would change an export another stack imports
 resource failure that the automatic rollback then handled.
 
 Exit `2` means a delete was skipped, a replacement's old resource survives,
-or a replacement was refused because another state prefix records the stack
-(or that check could not run). cdkd keeps the state, and running the deploy again usually clears
+or a replacement for a changed `NoEcho` value was refused because another state
+prefix records the stack (or that check could not run). cdkd keeps the state, and running the deploy again usually clears
 the code. `--allow-unaddressed` turns this exit into `0`.
 
 An ECS service that never stabilizes, or whose deployment circuit breaker fails

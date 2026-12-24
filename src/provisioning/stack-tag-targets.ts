@@ -60,7 +60,13 @@ export function stackTagTargetFromSchema(resourceType: string, schema: unknown):
   const property = match[1]!;
   const createOnly = schema['createOnlyProperties'];
   if (Array.isArray(createOnly) && createOnly.includes(`/properties/${property}`)) {
-    return { kind: 'skip' };
+    if (tagging?.['tagUpdatable'] !== true) return { kind: 'skip' };
+    return {
+      kind: 'unknown',
+      reason:
+        `its ${property} can be set only when a resource is created, and a later stack-tag change would replace it. ` +
+        `CloudFormation tags it; to tag it here, declare ${property} on the resource`,
+    };
   }
   const properties = isRecord(schema['properties']) ? schema['properties'] : {};
   const definition = hasOwnKey(properties, property)
@@ -110,14 +116,11 @@ export function stackTagTargetFromSchema(resourceType: string, schema: unknown):
 function fallbackTarget(resourceType: string, error: unknown): StackTagTarget {
   // The shape table has no tagging flags: tagging a create-only `Tags` here would replace the
   // resource.
-  if (
+  const createOnly =
     CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType)?.some(
       (path) => path.length === 1 && path[0] === 'Tags'
-    ) === true
-  ) {
-    return { kind: 'skip' };
-  }
-  const row = PROPERTY_SHAPES.get(resourceType);
+    ) === true;
+  const row = createOnly ? undefined : PROPERTY_SHAPES.get(resourceType);
   if (row !== undefined) {
     try {
       const shape = (JSON.parse(row) as Record<string, unknown>)['Tags'];

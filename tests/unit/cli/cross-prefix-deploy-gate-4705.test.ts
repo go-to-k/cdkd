@@ -321,7 +321,7 @@ describe('createCrossPrefixDestructiveGate', () => {
     );
   });
 
-  it('a late replacement (stage late) is refused in its own words: the resource is kept, the deploy goes on', async () => {
+  it('a late replacement (stage late) is refused in its own words: the resource is kept', async () => {
     const gate = createCrossPrefixDestructiveGate({
       region: 'us-east-1',
       bucket: 'b',
@@ -329,7 +329,7 @@ describe('createCrossPrefixDestructiveGate', () => {
     });
     const refusal = gate('App', [], 'late');
     await expect(refusal).rejects.toThrow(
-      /^Refusing to replace a resource of stack App \(us-east-1\) \(a replacement this deploy found only on reading the resource back\), and the stack is also recorded .*\(team-b\)\..*That resource is kept, so the new value is not applied; the rest of the deploy goes on\./s
+      /^Refusing to replace a resource of stack App \(us-east-1\) \(a replacement this deploy found only on reading the resource back\), and the stack is also recorded .*\(team-b\)\..*That resource is kept, so the new value is not applied\./s
     );
     const message = await refusal.then(
       () => '',

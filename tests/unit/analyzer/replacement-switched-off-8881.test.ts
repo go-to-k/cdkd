@@ -201,7 +201,7 @@ describe('switching an encryption setting off replaces the domain (go-to-k/cdkd#
         templateProperties: template,
         judged: () => false,
         approve,
-        declinedWhy: () => 'declined',
+        declinedError: () => new Error('declined'),
       });
       return { asked: approve.mock.calls.length, replaced: replaces(change, N2N) };
     };

@@ -12,6 +12,7 @@ export class CreateOnlyResolvedMoveStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const update = process.env['CDKD_TEST_UPDATE'] === 'true';
+    const renameRole = update || process.env['CDKD_TEST_ROLE_ONLY'] === 'true';
 
     const bucket = new s3.Bucket(this, 'Dest', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
@@ -52,7 +53,7 @@ export class CreateOnlyResolvedMoveStack extends cdk.Stack {
       subnetConfiguration: [{ cidrMask: 24, name: 'Public', subnetType: ec2.SubnetType.PUBLIC }],
     });
     const spotFleetRole = new iam.Role(this, 'SpotFleetRole', {
-      roleName: update ? 'cdkd-integ-crm-spotfleet-b' : 'cdkd-integ-crm-spotfleet-a',
+      roleName: renameRole ? 'cdkd-integ-crm-spotfleet-b' : 'cdkd-integ-crm-spotfleet-a',
       assumedBy: new iam.ServicePrincipal('spotfleet.amazonaws.com'),
       managedPolicies: [
         iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AmazonEC2SpotFleetTaggingRole'),
