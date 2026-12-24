@@ -78,10 +78,11 @@ export function builtFromSecretReference(
 
 /**
  * Mask an attribute or a readback that repeats a masked property by name and value: position
- * decides, since the value scan has a length floor.
+ * decides, since the value scan has a length floor. The resource's own physical id is kept.
  */
 export function withRepeatedPropertiesMasked<
   T extends {
+    physicalId?: string;
     properties: Record<string, unknown>;
     attributes?: Record<string, unknown>;
     observedProperties?: Record<string, unknown>;
@@ -94,6 +95,7 @@ export function withRepeatedPropertiesMasked<
     let masked: Record<string, unknown> | undefined;
     for (const [name, value] of Object.entries(bag)) {
       if (value === undefined || value === null || holdsMaskLeaf(value)) continue;
+      if (value === raw.physicalId) continue;
       const stored = propertyNamedBy(scrubbed.properties, name);
       if (stored === undefined || !holdsMaskLeaf(stored.value)) continue;
       const sent = propertyNamedBy(raw.properties, name);

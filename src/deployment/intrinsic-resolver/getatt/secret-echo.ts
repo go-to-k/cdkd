@@ -59,6 +59,7 @@ function derivedTextIn(value: unknown, stored: unknown): string[] | undefined {
   if (stored === null || typeof stored !== 'object') return undefined;
   let found: string[] | undefined;
   for (const [key, child] of Object.entries(value)) {
+    if (!Object.hasOwn(stored, key)) continue;
     const inner = derivedTextIn(child, (stored as Record<string, unknown>)[key]);
     if (inner !== undefined) found = [...(found ?? []), ...inner];
   }
@@ -180,6 +181,8 @@ export function noteFreshSecretEcho(
     ? storedForm(value, source.value, producer)
     : redactForState(value, { provenance: 'value-scan', secrets: producer });
   if (holdsProducerName(value, stored, producer, record)) return repeats;
+  // A whole secret inside a composed attribute, such as an ARN, has its own rules.
+  if (!repeats && derivedTextIn(value, stored) === undefined) return false;
   carryStoredForm(resolver, value, stored, source?.value, producer, bag, context, sourceKey);
   return repeats;
 }
@@ -335,10 +338,9 @@ async function evaluateSource(
     value = await withDetachedConsumption(() => resolver.resolveValue(source, ownContext));
   } catch (error) {
     // A deploy goes on to refuse the mask, and this is the cause it cannot name.
-    const report = options.warn ? 'warn' : 'debug';
-    resolver.logger[report](
-      safeMsg`Could not evaluate the property ${displayMasked(resolver, logicalId, context)}.${displayMasked(resolver, attributeName, context)} repeats: ${displayMasked(resolver, describeAwsFailure(error).detail, ownContext)}`
-    );
+    const line = safeMsg`Could not evaluate the property ${displayMasked(resolver, logicalId, context)}.${displayMasked(resolver, attributeName, context)} repeats: ${displayMasked(resolver, describeAwsFailure(error).detail, ownContext)}`;
+    if (options.warn) resolver.logger.warn(line);
+    else resolver.logger.debug(line);
     return undefined;
   }
   if (reads.length > 0 || value === undefined) return undefined;

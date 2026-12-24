@@ -257,6 +257,13 @@ export interface BaselineWriter {
 
 export const BASELINE_WRITERS: readonly BaselineWriter[] = [
   {
+    file: 'src/deployment/deploy-engine/update/repeated-secret-repair.ts',
+    fn: 'repairRepeatedSecretReads',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'a stored baseline leaf equal to a secret the template resolves to becomes its stored form (#9160)',
+  },
+  {
     file: 'src/deployment/sibling-redacted-baselines.ts',
     fn: 'recordWithoutRedactedSiblingMembers',
     count: 1,

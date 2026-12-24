@@ -241,7 +241,7 @@ export async function resolveImportedProperties(
       });
       if (!threw) {
         resource.attributes = withRepeatedPropertiesMasked(
-          { properties: resolvedProperties },
+          { physicalId: resource.physicalId, properties: resolvedProperties },
           { properties: resource.properties, attributes: resource.attributes }
         ).attributes!;
       }
