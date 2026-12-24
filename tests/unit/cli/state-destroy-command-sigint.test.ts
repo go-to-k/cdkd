@@ -271,7 +271,10 @@ describe('cdkd state destroy <stacks...>: a Ctrl-C the runner never reported sto
 
     await expect(runStateDestroy(['destroy', ...STACKS, '--yes'])).rejects.toThrow();
 
-    const read = mockGetState.mock.calls.map((c) => c[0] as string);
+    // The consumer-first ordering reads every named record read-only before the first destroy.
+    const read = mockGetState.mock.calls
+      .filter((c) => ((c as unknown[])[2] as { readOnly?: boolean } | undefined)?.readOnly !== true)
+      .map((c) => c[0] as string);
     expect(read).toEqual(['StackA']);
     const announced = loggerMocks.info.mock.calls
       .map((c) => String(c[0]))

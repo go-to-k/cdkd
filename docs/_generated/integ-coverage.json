@@ -13502,7 +13502,8 @@
         "sns-sqs-policy-rename",
         "sns-subscription-filter",
         "sns-subscription-replay-policy",
-        "sns-subscription-update"
+        "sns-subscription-update",
+        "state-destroy-consumer-order"
       ],
       "signals": {
         "cc-failed-update-revert": [
@@ -13572,6 +13573,9 @@
         "sns-subscription-update": [
           "l1",
           "literal"
+        ],
+        "state-destroy-consumer-order": [
+          "l1"
         ]
       }
     },
@@ -13663,6 +13667,7 @@
         "sqs-fifo-unnamed",
         "ssm-typed-parameter-not-found",
         "stack-id-uuid",
+        "state-destroy-consumer-order",
         "superseded-sg-destroy-order",
         "tags-propagation",
         "throttle-wide-dag",
@@ -13953,6 +13958,9 @@
         "stack-id-uuid": [
           "l2"
         ],
+        "state-destroy-consumer-order": [
+          "l2"
+        ],
         "superseded-sg-destroy-order": [
           "l2",
           "literal"
@@ -14209,6 +14217,7 @@
         "sqs-fifo-unnamed",
         "ssm-document-replace",
         "ssm-secure-dynamic-ref",
+        "state-destroy-consumer-order",
         "stepfunctions-removal-keep",
         "tags-propagation",
         "update-deleted-outside",
@@ -14779,6 +14788,9 @@
           "l1"
         ],
         "ssm-secure-dynamic-ref": [
+          "l2"
+        ],
+        "state-destroy-consumer-order": [
           "l2"
         ],
         "stepfunctions-removal-keep": [
