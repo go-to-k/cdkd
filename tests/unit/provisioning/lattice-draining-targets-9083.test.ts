@@ -343,7 +343,7 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
         sleep.mockImplementation(async (ms) => {
           now += ms;
         });
-        await expect(done).rejects.toThrow(/still draining its targets after 5 minutes/);
+        await expect(done).rejects.toThrow(/still draining its targets after 300s/);
         expect(now).toBeLessThan(310_000);
         expect(deleted()).toHaveLength(0);
       } finally {

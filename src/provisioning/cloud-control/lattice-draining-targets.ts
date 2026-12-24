@@ -14,6 +14,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { isPlainObject } from '../cc-patch-model.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { isMarkedNotGone, markNotGone } from '../not-gone.js';
+import { halfTimeoutWaitCapMs } from '../resource-timeout-registry.js';
 import { readsStatusAgain } from '../status-read-again.js';
 import { sleepUnlessInterrupted } from './handler-settle.js';
 import type { UnappliedPath } from './unapplied-update.js';
@@ -142,11 +143,22 @@ export async function awaitTargetsDrained(
   sleep: (ms: number) => Promise<void>
 ): Promise<void> {
   if (resourceType !== TARGET_GROUP_TYPE) return;
+  const unread = (error: unknown): void =>
+    group.debug(
+      `Could not read the target states of a target group: ${describeAwsFailure(error).detail}`
+    );
+  let region: string | undefined;
+  try {
+    region = await group.region();
+  } catch (error) {
+    return unread(error);
+  }
   const what = safeMsg`Waiting for the targets of ${logicalId} to drain`;
   const watch = startInterruptWatch(what);
   try {
-    await withClient(group, async (client) => {
-      const end = Date.now() + DRAIN_WAIT_MS;
+    await withClient({ ...group, region: () => Promise.resolve(region) }, async (client) => {
+      const capMs = halfTimeoutWaitCapMs(resourceType, DRAIN_WAIT_MS);
+      const end = Date.now() + capMs;
       let seen = false;
       do {
         throwIfDeadlineExpired();
@@ -159,12 +171,7 @@ export async function awaitTargetsDrained(
         } catch (error) {
           if (isMarkedNotGone(error)) throw error;
           if (seen && watch.isInterrupted()) throw markNotGone(watch.onInterrupted());
-          if (!readsStatusAgain(error, group, what)) {
-            group.debug(
-              `Could not read the target states of a target group: ${describeAwsFailure(error).detail}`
-            );
-            return;
-          }
+          if (!readsStatusAgain(error, group, what)) return unread(error);
         }
         if (!(await sleepUnlessInterrupted(sleep, DRAIN_POLL_MS, watch))) {
           throw markNotGone(watch.onInterrupted());
@@ -173,7 +180,7 @@ export async function awaitTargetsDrained(
       throw markNonRetryable(
         markNotGone(
           new ProvisioningError(
-            safeMsg`${logicalId} was not deleted: ${seen ? 'VPC Lattice is still draining its targets' : 'cdkd could not read whether its targets are draining'} after ${DRAIN_WAIT_MS / 60_000} minutes. Run the command again later.`,
+            safeMsg`${logicalId} was not deleted: ${seen ? 'VPC Lattice is still draining its targets' : 'cdkd could not read whether its targets are draining'} after ${Math.round(capMs / 1000)}s. Run the command again later.`,
             resourceType,
             logicalId,
             group.physicalId
