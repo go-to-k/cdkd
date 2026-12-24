@@ -636,6 +636,10 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
     return unsettledInTransition.call(this, ...args);
   }
 
+  getDriftLateReadPaths(): string[] {
+    return ['Replicas.[Region].ResourcePolicy', 'Replicas.[Region].ReplicaStreamSpecification'];
+  }
+
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return GLOBAL_TABLE_READBACK_KEYS;
   }

@@ -24,6 +24,7 @@ import { isPinnedToCcApi, preparePropertiesForCcApi } from './routing.js';
 import { extractTemplateAttributes, propertiesToRecord } from './record-shape.js';
 import {
   stillUnsettledFields,
+  unsettledReplacedField,
   unsettledItemsOf,
   unsettledPropertiesOf,
   leftUnsettledItemsOf,
@@ -139,7 +140,7 @@ export async function updateInPlace(
     updateReplacePolicy: 'Delete' | 'Retain' | 'Snapshot' | undefined;
     updateSecrets: RecordedSecretValues;
     reattach?: boolean;
-    askBeforeUpdateReplaces?: () => Promise<void>;
+    askBeforeUpdateReplaces?: (nothingSent: boolean) => Promise<void>;
   }
 ): Promise<ResourceOutcomeSignal | void> {
   // A Cloud Control record stays there unless the routing decision sets sdkMigration; an SDK
@@ -188,8 +189,8 @@ export async function updateInPlace(
           )
         )
       : resolvedProps;
-  const clearForReplacement = async () => {
-    await askBeforeUpdateReplaces?.();
+  const clearForReplacement = async (nothingSent: boolean) => {
+    await askBeforeUpdateReplaces?.(nothingSent);
     return clearExportsForReplacement(engine, {
       stackName,
       logicalId,
@@ -350,7 +351,7 @@ export async function updateInPlace(
               maskSecrets: createSecretMasker(updateSecrets),
               maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
               expectedRegion: engine.stackRegion,
-              beforeReplace: async () => void (await clearForReplacement()),
+              beforeReplace: async () => void (await clearForReplacement(true)),
               recordedAttributes: currentResource.attributes,
               recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
               ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
@@ -437,7 +438,8 @@ export async function updateInPlace(
       );
     }
     if (ccUnsupported || replaceOptIn) {
-      const exportClearance = await clearForReplacement();
+      // A provider's typed refusal can follow a write it already made.
+      const exportClearance = await clearForReplacement(ccUnsupported);
       const fallbackStackInstanceId = getCurrentStackInstanceId();
       const fallbackGeneration =
         fallbackStackInstanceId === undefined
@@ -677,6 +679,7 @@ export async function updateInPlace(
         recordedUnsettled,
         new Map<string, Iterable<string>>([...heldItems, ...leftUnsettledItemsOf(result)])
       ),
+      ...unsettledReplacedField(recordedUnsettled, result, resolvedProps, recordedProperties),
     }),
     ...(keepsParameterRefusal && {
       observedBaselineRefused: true as const,

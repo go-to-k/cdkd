@@ -546,6 +546,8 @@ gates:
       - "src/provisioning/providers/s3-bucket/apply-diffs.ts"
       - "src/provisioning/providers/stepfunctions/removal-restore.ts"
       - "src/provisioning/providers/stepfunctions/update.ts"
+      - "src/deployment/deployment-approval.ts"
+      - "src/deployment/deploy-engine/update/late-approval.ts"
       - "src/provisioning/refuse-create.ts"
       - "src/provisioning/undeclared-unset-recapture.ts"
       - "src/cli/commands/drift/compare-changes.ts"

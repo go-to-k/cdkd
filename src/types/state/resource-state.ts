@@ -31,6 +31,12 @@ export interface ResourceState {
   unsettledItems?: Record<string, string[]>;
 
   /**
+   * Unsettled names whose `properties` value is the one a successful update replaced, while AWS
+   * may still apply the value it sent. Names only; read through `unsettledReplacedKeysOf`.
+   */
+  unsettledReplacedKeys?: string[];
+
+  /**
    * Top-level keys `cdkd import` recorded from AWS's read; Cloud Control must not remove nested
    * members on their strength. On a record with no baseline, even an empty list says that no
    * earlier baseline may be used for it.
@@ -68,6 +74,11 @@ export interface ResourceState {
    * baseline was never read, so drift compares it with the live value.
    */
   lateReadPathsUnsetAtCapture?: string[];
+
+  /**
+   * Keys the baseline lacks because the call reading them failed. Key names only.
+   */
+  unreadKeysAtCapture?: string[];
 
   observedCaptureMissed?: true;
 

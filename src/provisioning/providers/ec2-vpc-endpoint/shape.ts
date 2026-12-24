@@ -222,6 +222,10 @@ export function vpcEndpointAttributes(
   });
 }
 
+const FULL_ACCESS_POLICY = {
+  Statement: [{ Effect: 'Allow', Principal: '*', Action: '*', Resource: '*' }],
+};
+
 function inboundResolverReadback(live: boolean | undefined, declared: unknown): unknown {
   if (typeof declared === 'boolean') return live;
   if (declared === 'NotSpecified' && live !== true) return 'NotSpecified';
@@ -230,8 +234,8 @@ function inboundResolverReadback(live: boolean | undefined, declared: unknown): 
 }
 
 /**
- * Read back PolicyDocument, DnsOptions and ServiceRegion only when declared: EC2 fills each with a
- * default.
+ * Read back DnsOptions and ServiceRegion only when declared, and an undeclared PolicyDocument only
+ * when it is not the full access EC2 fills in.
  */
 export function readbackVpcEndpoint(
   endpoint: VpcEndpoint,
@@ -261,6 +265,12 @@ export function readbackVpcEndpoint(
     )
       ? declaredPolicy
       : parsedPolicy(endpoint.PolicyDocument);
+  } else if (
+    declaredPolicy == null &&
+    typeof endpoint.PolicyDocument === 'string' &&
+    !policyDocumentMatchesDeclared(endpoint.PolicyDocument, FULL_ACCESS_POLICY)
+  ) {
+    result['PolicyDocument'] = parsedPolicy(endpoint.PolicyDocument);
   }
   const declaredDns = properties?.['DnsOptions'];
   if (declaredDns !== null && typeof declaredDns === 'object' && !Array.isArray(declaredDns)) {

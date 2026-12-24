@@ -3,6 +3,7 @@ import type { ReadCurrentStateContext, ResourceProvider } from '../../types/reso
 import type { ResourceState } from '../../types/state.js';
 import {
   unsettledPropertiesOf,
+  unsettledReplacedKeysOf,
   withUnsettledItems,
   withUnsettledProperties,
   withoutUnsettledProperties,
@@ -136,8 +137,22 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
   }
 }
 
-/** Unsettled keys whose sent value the baseline does not hold. */
+/**
+ * Unsettled keys a revert must leave alone: the record's value is not in the baseline, or it is the
+ * value a deploy replaced while AWS may still apply the sent one.
+ */
 export async function unappliedMarkKeys(
+  record: ResourceState,
+  provider: ResourceProvider
+): Promise<string[]> {
+  const unheld = await sentUnheldMarkKeys(record, provider);
+  const replaced = unsettledReplacedKeysOf(record);
+  if (replaced.size === 0) return unheld;
+  return [...new Set([...unheld, ...replaced])].sort();
+}
+
+/** Unsettled keys whose sent value the baseline does not hold. */
+async function sentUnheldMarkKeys(
   record: ResourceState,
   provider: ResourceProvider
 ): Promise<string[]> {
@@ -192,7 +207,7 @@ export async function markUnappliedSentKeys(
       ...proven,
       ...possible.filter((key) => moving?.has(key) === true),
       // A Cloud Control record keeps the replaced value in `properties` instead.
-      ...(record.provisionedBy === 'cc-api' ? [] : await unappliedMarkKeys(record, provider)),
+      ...(record.provisionedBy === 'cc-api' ? [] : await sentUnheldMarkKeys(record, provider)),
     ],
     readContext
   );

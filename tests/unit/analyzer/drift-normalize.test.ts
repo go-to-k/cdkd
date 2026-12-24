@@ -152,6 +152,7 @@ describe('order-significant id/ARN lists (go-to-k/cdkd#6761)', () => {
       'NodeProperties.NodeRangeProperties.EksProperties.PodProperties.Containers.Args',
       'NodeProperties.NodeRangeProperties.EksProperties.PodProperties.InitContainers.Command',
       'NodeProperties.NodeRangeProperties.EksProperties.PodProperties.InitContainers.Args',
+      'RetryStrategy.EvaluateOnExit[]',
     ]);
     expect(orderSignificantIdArrayPaths('AWS::EMR::Step')).toEqual(['HadoopJarStep.Args']);
     expect(orderSignificantIdArrayPaths('AWS::EMR::Cluster')).toEqual([

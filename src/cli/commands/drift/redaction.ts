@@ -1,3 +1,4 @@
+import { unreadAtCaptureOf } from '../../../provisioning/unread-keys.js';
 import {
   valueMentionsDynamicReference,
   holdsMaskLeaf,
@@ -405,13 +406,23 @@ export function redactDriftChanges(
   return { changes: redacted, maskedPaths };
 }
 
+/** A declared key the capture could not read is compared with what the template sent. */
+function withDeclaredForUnread(record: ResourceState): Record<string, unknown> {
+  const observed = record.observedProperties ?? {};
+  const properties = record.properties ?? {};
+  const keys = unreadAtCaptureOf(record).filter((key) => Object.hasOwn(properties, key));
+  return keys.length === 0
+    ? observed
+    : { ...observed, ...Object.fromEntries(keys.map((key) => [key, properties[key]])) };
+}
+
 /**
  * Older captures erased Method response status codes; fall back to the recorded template, never to
  * today's AWS read.
  */
 export function driftBaselineOf(record: ResourceState): Record<string, unknown> {
-  const observed = record.observedProperties;
-  if (observed === undefined) return record.properties ?? {};
+  if (record.observedProperties === undefined) return record.properties ?? {};
+  const observed = withDeclaredForUnread(record);
   if (record.resourceType !== 'AWS::ApiGateway::Method') return observed;
   const marked = noEchoLeavesOf(record);
   if (!marked?.length) return observed;

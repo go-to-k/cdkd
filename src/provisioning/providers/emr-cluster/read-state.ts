@@ -1,3 +1,4 @@
+import { noteUnreadKeys } from '../../unread-keys.js';
 import type { EMRClusterProvider } from '../emr-cluster-provider.js';
 import { isPermissionDenial } from '../../identity-read-denied.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -184,9 +185,15 @@ export async function readCurrentState(
           autoTermination: declares('AutoTerminationPolicy') ? 'declared' : undeclared,
           managedScaling: declares('ManagedScalingPolicy') ? 'declared' : undeclared,
         },
-        context?.driftBaseline
+        context
       ),
-      readDeclaredLists.call(this, physicalId, properties, cluster.Status?.Timeline?.ReadyDateTime),
+      readDeclaredLists.call(
+        this,
+        physicalId,
+        properties,
+        cluster.Status?.Timeline?.ReadyDateTime,
+        context
+      ),
     ]);
   } catch (err) {
     if (err instanceof InvalidRequestException) return undefined;
@@ -297,7 +304,7 @@ async function readDeclaredPolicies(
   this: EMRClusterProvider,
   clusterId: string,
   wanted: { autoTermination: PolicyRead; managedScaling: PolicyRead },
-  driftBaseline?: Readonly<Record<string, unknown>>
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown>> {
   const readOne = <T extends object>(
     key: string,
@@ -316,6 +323,7 @@ async function readDeclaredPolicies(
         this.logger.warn(
           safeMsg`EMR cluster ${clusterId}: ${key} not read (${errorClass}${hint}).`
         );
+        noteUnreadKeys(context, [key]);
         return undefined;
       }
     );
@@ -347,7 +355,7 @@ async function readDeclaredPolicies(
       return;
     }
     if (read === undefined) {
-      const recorded = driftBaseline?.[key];
+      const recorded = context?.driftBaseline?.[key];
       if (recorded !== undefined) out[key] = structuredClone(recorded);
       return;
     }

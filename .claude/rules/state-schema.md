@@ -57,6 +57,7 @@ interface ResourceState {
   ccRemovalShownKeys?: string[]; // no bump: removed keys the CC read right after still showed; a re-add confirms (#8509)
   awsReadRecordedKeys?: string[]; // no bump: keys whose `properties` value came from AWS's read (import #8212, rollback live keep); no nested removal on their re-send (#8724); `[]` beside no baseline = an import refused it (#9001)
   lateReadPathsUnsetAtCapture?: string[]; // no bump: late-read paths a read left unset (#8456)
+  unreadKeysAtCapture?: string[]; // no bump: keys the capture's read failed to get (#9150)
   observedCaptureMissed?: true; // no bump: no post-write baseline; drift partial (#8569, #8575)
   attributes?: Record<string, unknown>; // Fn::GetAtt values
   attributesReadAfterApply?: string; // no bump: stale-shape input hash; persist merge only (#7015)
@@ -152,7 +153,7 @@ Per `{{resolve:` token: region, version ids (never a value), READ-route `readVer
 
 ## `unsettledProperties` (v14+, #5380)
 
-Top-level property NAMES only, read via `unsettledPropertiesOf` (malformed = none). Written by the deploy's failure path from `UpdateContext.markUnsettled` marks (`execute.ts`), unioned, and by every writer of a successful update's result from its `leftUnsettled` (`withLeftUnsettled`: CC names read back unapplied, may still land, #8098); a Cloud Control update re-sends each name and confirms it against AWS over a window longer than the lag (`late-apply-settle.ts`), and rollback never skips such a record as reverted. The next deploy forces each name changed (diff, both no-change skips, `changedProperties`) and hands it as `UpdateContext.unsettledProperties`; the update's rebuilt record clears it (keeping its own `leftUnsettled`), as do `recordAfterRollbackUpdate` (whose two rollback callers pass the names as `unsettledProperties`) and `drift --accept` / `--revert`, which keep a name `ResourceProvider.unsettledInTransition` reports still changing. Spreaders carry it.
+Top-level property NAMES only, read via `unsettledPropertiesOf` (malformed = none). Written by the deploy's failure path from `UpdateContext.markUnsettled` (`execute.ts`), unioned, and by every writer of a successful update's `leftUnsettled` (`withLeftUnsettled`: CC names read back unapplied, may still land, #8098); a Cloud Control update re-sends and confirms each past the lag (`late-apply-settle.ts`); rollback never skips such a record as reverted. A name whose record keeps the replaced value is also `unsettledReplacedKeys` (no bump, #9108), refused by `drift --revert`. The next deploy forces each name changed (diff, both no-change skips, `changedProperties`), handing it as `UpdateContext.unsettledProperties`; the rebuilt record clears it (keeping its own `leftUnsettled`), as do `recordAfterRollbackUpdate` (its callers pass the names) and `drift --accept` / `--revert`, keeping a name `ResourceProvider.unsettledInTransition` reports changing. Spreaders carry it.
 
 ## `unsettledItems` (v15+, #5498)
 

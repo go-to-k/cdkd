@@ -297,6 +297,7 @@ describe('DeployEngine - auto-refresh observed-properties on v2 state load', () 
             properties: { QueueName: 'queue-b' },
           },
         },
+        unreadKeys: new Set(),
       }
     );
     expect(mockProvider.readCurrentState).toHaveBeenCalledWith(
@@ -311,6 +312,7 @@ describe('DeployEngine - auto-refresh observed-properties on v2 state load', () 
             properties: { BucketName: 'bucket-a' },
           },
         },
+        unreadKeys: new Set(),
       }
     );
 

@@ -95,12 +95,18 @@ export function calculateResourceDrift(
     );
   }
   stateProperties = canonicalizeUnorderedArraysAtPaths(
-    canonicalizeIdArraysDeep(canonicalizeTagListsDeep(stateProperties), orderedIdPaths),
+    canonicalizeIdArraysDeep(
+      canonicalizeTagListsDeep(stateProperties, orderedIdPaths),
+      orderedIdPaths
+    ),
     unordered,
     options?.sentScalarTypes
   ) as Record<string, unknown>;
   awsProperties = canonicalizeUnorderedArraysAtPaths(
-    canonicalizeIdArraysDeep(canonicalizeTagListsDeep(awsProperties), orderedIdPaths),
+    canonicalizeIdArraysDeep(
+      canonicalizeTagListsDeep(awsProperties, orderedIdPaths),
+      orderedIdPaths
+    ),
     unordered,
     options?.sentScalarTypes
   ) as Record<string, unknown>;

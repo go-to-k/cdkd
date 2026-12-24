@@ -1,3 +1,7 @@
+import {
+  settleUnreadKeysAtCapture,
+  withUnreadFromBaseline,
+} from '../../provisioning/unread-keys.js';
 import { holdsOnlyReadOnlyMembers } from '../../provisioning/cc-read-only-removal-proof.js';
 import { isDeepStrictEqual } from 'node:util';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
@@ -181,8 +185,10 @@ export async function withRefreshedObservedBaseline(
     refresh.op.logicalId
   );
   const undone = refresh.op.attemptedProperties ?? refresh.op.properties;
-  const readLive = (): Promise<Record<string, unknown> | typeof RESOURCE_NOT_FOUND | undefined> =>
-    withCurrentResourceSecrets(refresh.secrets, () =>
+  const unreadIn = new WeakMap<object, ReadonlySet<string>>();
+  const readLive = async (): Promise<Read> => {
+    readContext.unreadKeys?.clear();
+    const answer = await withCurrentResourceSecrets(refresh.secrets, () =>
       refresh.inScope(() =>
         readCurrentState(
           record.physicalId,
@@ -193,10 +199,18 @@ export async function withRefreshedObservedBaseline(
             ...readContext,
             afterOwnWrite: true,
             ...(undone !== undefined && { previousProperties: undone }),
+            ...(refresh.recreated !== true &&
+              !isReplacedByRevert(record) &&
+              record.observedProperties !== undefined && {
+                previousBaseline: record.observedProperties,
+              }),
           }
         )
       )
     );
+    if (typeof answer === 'object') unreadIn.set(answer, new Set(readContext.unreadKeys));
+    return answer;
+  };
   let observed: Record<string, unknown> | typeof RESOURCE_NOT_FOUND | undefined;
   let leftovers: ForwardLeftover[] = [];
   let putBack: PutBack = { sent: false, unsettled: [] };
@@ -220,7 +234,9 @@ export async function withRefreshedObservedBaseline(
         if (again !== undefined && again !== RESOURCE_NOT_FOUND) {
           observed = again;
           leftovers = leftoversIn(again, record, refresh, readContext.siblings, prior);
-          const moved = first === undefined ? [] : movedByPutBack(first, again, before);
+          const earlier = record.observedProperties ?? {};
+          const read = withUnreadFromBaseline(again, earlier, unreadIn.get(again) ?? new Set());
+          const moved = first === undefined ? [] : movedByPutBack(first, read, before);
           leftovers.push(...moved);
           warnMoved(moved, refresh);
           putBack.unsettled = putBack.unsettled.filter((name) => {
@@ -254,6 +270,8 @@ export async function withRefreshedObservedBaseline(
     }
     return unread(unreadRecord, refresh, observed === RESOURCE_NOT_FOUND);
   }
+  // A later read that failed is not the one kept.
+  const unreadKeys = unreadIn.get(observed) ?? new Set();
   if (lookOnly || (prior !== undefined && leftovers.length === 0)) {
     warnLeftovers(leftovers, record, refresh, unreadRecord.observedProperties !== undefined);
     return afterPutBack(unread(unreadRecord, refresh), putBack);
@@ -381,6 +399,7 @@ export async function withRefreshedObservedBaseline(
   const stamped = { ...afterPutBack(refreshed, putBack) };
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
   stampUndeclaredWrittenKeys(stamped, writtenKeys);
+  settleUnreadKeysAtCapture(stamped, unreadKeys, inPlace ? record : undefined);
   return stamped;
 }
 
@@ -832,6 +851,7 @@ function withoutReplacedBaseline(record: ResourceState): ResourceState {
     noEchoValueMacs: _staleMacs,
     ccReadModelOmittedKeys: _staleReadModelKeys,
     ccUnsetKeysAtCapture: _staleUnsetKeys,
+    unreadKeysAtCapture: _staleUnreadKeys,
     lateReadPathsUnsetAtCapture: _staleLateReadPaths,
     undeclaredWrittenKeys: _staleWrittenKeys,
     observedCaptureMissed: _staleCaptureMissed,
