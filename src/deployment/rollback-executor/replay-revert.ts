@@ -60,6 +60,7 @@ import {
 } from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
+import { putBackAfter } from './replay-put-back.js';
 import {
   keepRecordedCcRemovals,
   classifyRevert,
@@ -619,6 +620,25 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         capture: ctx.captureObservedState,
         otherStacks: ctx.otherStacks,
         publicTokens: new Set([ctx.region, stackName]),
+        ...putBackAfter(revertResult, {
+          provider,
+          op,
+          physicalId: revertAddressedId,
+          forwardProps: currentProps,
+          applied: true,
+          restored,
+          current,
+          maskStackSecretNames: replayStackMask(s),
+          shared: {
+            ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
+            ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
+          },
+          ctx,
+          isInterrupted,
+          secrets,
+          mask,
+          inScope: inOriginalPrefix,
+        }),
       }),
       secrets,
       new Set([ctx.region, stackName]),

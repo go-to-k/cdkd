@@ -128,7 +128,8 @@ describe('a rollback revert of a removal compares the read with the restored sna
     ];
     const state = { S: res({ properties: { ...FORWARD } }) };
     await replayRollback(ops, state, 'stack', ctxWith(f.update, f.hooks));
-    expect(f.update).toHaveBeenCalledOnce();
+    // Kept means the revert left it, so one more update puts the snapshot value back.
+    expect(f.update).toHaveBeenCalledTimes(expected === undefined ? 1 : 2);
     expect(state.S.unsettledProperties).toEqual(expected);
   });
 });

@@ -333,6 +333,10 @@
       "description": "An automatic rollback that restores an UPDATED resource in place re-reads its drift baseline (issue #6526). An S3 bucket's lifecycle rule declared without an `Id` gets a fresh S3-generated id on the restore's re-PUT; verify.sh asserts the id changed (the premise), the restored record's `observedProperties` holds the new id, and `cdkd drift` after the rollback is clean."
     },
     {
+      "tag": "rollback-restore-undeclared-setting",
+      "description": "A failed deploy that ADDS a setting is rolled back (issue #9067). Many AWS APIs keep a value an update omits, so re-sending the previous template leaves it live. verify.sh asserts nested members, top-level properties and an attribute list are back at the value AWS held before the deploy, that the one with no earlier value is named and is all `cdkd drift` reports, after the automatic rollback and after `cdkd rollback`."
+    },
+    {
       "tag": "rollback-reverse-replacement-explicit-name-rewrite",
       "description": "`cdkd rollback` reverse-replacement of an EXPLICITLY named resource whose provider rewrites even a user-supplied name (IAM Role via `generateResourceNameWithFallback`), under the user-supplied-name prefix flag the failed deploy recorded in its journal segment (issue #4018). The re-create must ask AWS for exactly the name the deploy sent (the bare name by default, `<stack>-<name>` for a deploy with --prefix-user-supplied-names, whatever the rollback's own environment says); the old role, kept by the failed deploy until its cleanup phase (issue #6374), is deleted out of band first so the replay reaches the re-create; an automatic rollback re-adopts the kept role (same RoleId); an in-place UPDATE revert of the same role must stay in place (same RoleId, no prefixed role). Pass condition = the journal segment's recorded flag read raw from S3, the old role kept and recorded as superseded after the failed deploy, and every restored/deleted role name read back from IAM. A squatter role created out of band under the deleted old role's name (issue #4010) must be REFUSED, not re-adopted (issue #6393): the rollback compares the RoleId the stack recorded with the live one, exits non-zero naming the old role and saying its RoleId differs, and leaves the squatter (same RoleId), the new role, state and the journal untouched."
     },
@@ -3724,6 +3728,13 @@
       "scenarios": []
     },
     {
+      "name": "rollback-leftover-settings",
+      "annotated": true,
+      "scenarios": [
+        "rollback-restore-undeclared-setting"
+      ]
+    },
+    {
       "name": "rollback-lost-copy-settle",
       "annotated": false,
       "scenarios": []
@@ -5149,6 +5160,13 @@
       "description": "An automatic rollback that restores an UPDATED resource in place re-reads its drift baseline (issue #6526). An S3 bucket's lifecycle rule declared without an `Id` gets a fresh S3-generated id on the restore's re-PUT; verify.sh asserts the id changed (the premise), the restored record's `observedProperties` holds the new id, and `cdkd drift` after the rollback is clean.",
       "fixtures": [
         "rollback-observed-baseline-refresh"
+      ]
+    },
+    {
+      "scenario": "rollback-restore-undeclared-setting",
+      "description": "A failed deploy that ADDS a setting is rolled back (issue #9067). Many AWS APIs keep a value an update omits, so re-sending the previous template leaves it live. verify.sh asserts nested members, top-level properties and an attribute list are back at the value AWS held before the deploy, that the one with no earlier value is named and is all `cdkd drift` reports, after the automatic rollback and after `cdkd rollback`.",
+      "fixtures": [
+        "rollback-leftover-settings"
       ]
     },
     {

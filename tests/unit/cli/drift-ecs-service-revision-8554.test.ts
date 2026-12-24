@@ -526,7 +526,7 @@ describe('AWS::ECS::Service undeclared Monitoring / GatewayConnectors (go-to-k/c
       expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
     });
 
-    it('a rollback reverting a deploy that ADDED one: the revert keeps it, and the refresh records what AWS holds', async () => {
+    it('a rollback reverting a deploy that ADDED one: the revert keeps it, and drift reports it', async () => {
       // The restored record: no connector declared or recorded.
       const restored = await recordOf(TEMPLATE);
       expect(restored.observedProperties).not.toHaveProperty('GatewayConnectors');
@@ -550,10 +550,10 @@ describe('AWS::ECS::Service undeclared Monitoring / GatewayConnectors (go-to-k/c
         capture: undefined,
         publicTokens: new Set(),
       } as never);
-      expect(out.observedProperties?.['GatewayConnectors']).toEqual(DECLARED.GatewayConnectors);
+      expect(out.observedProperties).not.toHaveProperty('GatewayConnectors');
       expect(callsNamed('DescribeServiceRevisionsCommand')).toEqual([]);
       mockGetState.mockResolvedValue(stackOf(out));
-      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+      expect(driftedPaths(await runDrift(['--json']))).toEqual(['GatewayConnectors']);
     });
 
     it('a dropped declared-empty list records none, which drift does not report', async () => {

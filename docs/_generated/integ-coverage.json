@@ -1728,6 +1728,7 @@
         "local-start-api-user-pool-authorizer",
         "propagation-races-2",
         "remove-protection",
+        "rollback-leftover-settings",
         "serverless-api"
       ],
       "signals": {
@@ -1809,6 +1810,9 @@
         ],
         "remove-protection": [
           "l2"
+        ],
+        "rollback-leftover-settings": [
+          "l1"
         ],
         "serverless-api": [
           "l2"
@@ -6404,6 +6408,7 @@
         "replacement-rename-onto-holder",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-leftover-settings",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
@@ -6932,6 +6937,9 @@
         ],
         "rollback-failure-injection": [
           "l2"
+        ],
+        "rollback-leftover-settings": [
+          "l1"
         ],
         "rollback-minted-id-survivor": [
           "l2"
@@ -8512,7 +8520,8 @@
         "nlb-quic-server-id",
         "partial-create-handback",
         "perf-cross-backend-check",
-        "replacement-rename-onto-holder"
+        "replacement-rename-onto-holder",
+        "rollback-leftover-settings"
       ],
       "signals": {
         "alb": [
@@ -8577,6 +8586,9 @@
         "replacement-rename-onto-holder": [
           "l1",
           "literal"
+        ],
+        "rollback-leftover-settings": [
+          "l1"
         ]
       }
     },
@@ -14859,6 +14871,7 @@
         "rollback-cross-region-secret",
         "rollback-deferred-old-gone",
         "rollback-failure-injection",
+        "rollback-leftover-settings",
         "rollback-minted-id-survivor",
         "rollback-nested-cross-region-secret",
         "rollback-regenerated-secret",
@@ -15323,6 +15336,9 @@
         ],
         "rollback-failure-injection": [
           "l2"
+        ],
+        "rollback-leftover-settings": [
+          "l1"
         ],
         "rollback-minted-id-survivor": [
           "literal"

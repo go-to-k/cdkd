@@ -71,6 +71,12 @@ function res(
   };
 }
 
+/** Reads made before the revert was sent. One after it looks for what the failed deploy left (go-to-k/cdkd#9067). */
+const readsBeforeUpdate = (run: { readCurrentState: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> }): number => {
+  const sent = run.update.mock.invocationCallOrder[0] ?? Infinity;
+  return run.readCurrentState.mock.invocationCallOrder.filter((order) => order < sent).length;
+};
+
 async function runArm(
   arm: 'revert' | 'revert-failed',
   opts: {
@@ -395,7 +401,7 @@ describe('failed op revert through Cloud Control (#8811)', () => {
       attempted: { ...BASE, IdentityCenterOptions: OPTIONS },
       live: { ...BASE },
     });
-    expect(run.readCurrentState).toHaveBeenCalledTimes(1);
+    expect(readsBeforeUpdate(run)).toBe(1);
     expect(Object.hasOwn(run.update.mock.calls[0]![3], 'IdentityCenterOptions')).toBe(false);
     expect(Object.hasOwn(run.record?.properties ?? {}, 'IdentityCenterOptions')).toBe(false);
     expect(run.warned).not.toContain('kept, not removed');
@@ -461,7 +467,7 @@ describe('failed op revert through Cloud Control (#8811)', () => {
       attempted: { ...BASE, IdentityCenterOptions: { IdentityCenterApplicationARN: APPLICATION_ARN } },
       live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
     });
-    expect(run.readCurrentState).not.toHaveBeenCalled();
+    expect(readsBeforeUpdate(run)).toBe(0);
     expect(run.warned).not.toContain('IdentityCenterOptions');
   });
 
