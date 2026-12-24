@@ -223,7 +223,8 @@ describe('cdkd diff --replace-resource command wiring (go-to-k/cdkd#7089)', () =
     synthesized(appStack(STACK, topTemplate()), appStack('Other', { Resources: { Q: { Type: 'AWS::SQS::Queue' } } }));
     const reported = await runDiff(['--all', '--replace-resource', 'Fn', '--fail-on', 'destructive']);
     expect(reported).toContain('Found 2 destructive change(s)');
-    expect(warned.mock.calls.map((c) => String(c[0])).filter((w) => w.includes('--replace-resource'))).toEqual([]);
+    const warnings = warned.mock.calls.map((c) => String(c[0])).filter((w) => w.includes('--replace-resource'));
+    expect(warnings).toEqual([expect.stringMatching(/^Deprecated, to be removed in v1\.0\.0: --replace-resource\. /)]);
   });
 
   it('refuses an id the selected stack and its dependency both declare, as the deploy does', async () => {

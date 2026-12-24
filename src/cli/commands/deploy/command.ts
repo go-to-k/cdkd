@@ -85,6 +85,7 @@ import { checkReplaceResourceOptions } from './replace-resource-checks.js';
 import { selectDeployStacks } from './cfn-managed-dependencies.js';
 import { dependenciesInPool } from './dependency-closure.js';
 import { startReadAhead } from './read-ahead.js';
+import { warnDeprecatedReplacementFlags } from '../../deprecated-replacement-flags.js';
 import { confirmAutoAssetStorageCreate, createDeploySigintHandler } from './helpers.js';
 
 export async function deployCommand(
@@ -103,6 +104,7 @@ export async function deployCommand(
     process.env['CDKD_NO_LIVE'] = '1';
   }
 
+  warnDeprecatedReplacementFlags(options);
   validateResourceTimeouts(options);
   setResolvedResourceTimeouts(options.resourceTimeout, options.resourceWarnAfter);
 

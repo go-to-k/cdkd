@@ -36,6 +36,7 @@ import {
   resolveEffectiveRegion,
   stackRegionResolver,
 } from '../region-options.js';
+import { warnDeprecatedReplacementFlags } from '../deprecated-replacement-flags.js';
 import { resolveApp, resolveSkipPrefix, resolveStateBucketWithDefault } from '../config-loader.js';
 import {
   matchStacks,
@@ -183,6 +184,7 @@ async function runDiff(
     );
   }
   const logger = getLogger();
+  warnDeprecatedReplacementFlags(options);
   const configured = resolveAllowChange(options.allowChange);
   const allowance = failOn !== 'never' && configured?.appliesTo(failOn) ? configured : undefined;
   if (securityOnly && allowance) {

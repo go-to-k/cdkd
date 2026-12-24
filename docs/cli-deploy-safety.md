@@ -79,9 +79,9 @@ resource and create a new one, and that can cost you something:
 | [`--pin-cc-api <LogicalId>`](cli-deploy-safety-routing.md#pin-cc-api-deploy) | deploy | Keep one resource on Cloud Control for this deploy when it would return to the SDK provider. |
 | [`--recreate-via-cc-api <LogicalId>`](cli-deploy-safety-recreate.md#recreate-via-cc-api-deploy) | deploy | Destroy and recreate one resource through Cloud Control API. |
 | [`--recreate-via-sdk-provider <LogicalId>`](cli-deploy-safety-recreate.md#recreate-via-sdk-provider-deploy) | deploy | Destroy and recreate one resource through cdkd's SDK provider. |
-| [`--replace`](cli-deploy-safety-replacement.md#replace-deploy) | deploy | Replace (delete and create) a resource that AWS has no update call for. |
-| [`--replace-resource <LogicalId>`](#replace-resource-deploy) | deploy, diff | Plan one resource's update as a replacement, as a create-only property change is. |
-| [`--force-stateful-recreation`](#force-stateful-recreation) | deploy | Confirm the data loss when any replacement in the run targets a [stateful resource](#stateful-resource-guard). |
+| [`--replace`](cli-deploy-safety-replacement.md#replace-deploy) | deploy | Deprecated, removed in v1.0.0. Replace (delete and create) a resource that AWS has no update call for. |
+| [`--replace-resource <LogicalId>`](#replace-resource-deploy) | deploy, diff | Deprecated, removed in v1.0.0. Plan one resource's update as a replacement, as a create-only property change is. |
+| [`--force-stateful-recreation`](#force-stateful-recreation) | deploy | Deprecated, removed in v1.0.0. Confirm the data loss when any replacement in the run targets a [stateful resource](#stateful-resource-guard). |
 | [`--strict-getatt`](cli-deploy-safety-ci-flags.md#strict-getatt-deploy) | deploy | Fail on any `Fn::GetAtt` that falls back to a physical ID, and on any unresolvable Output. |
 | [`--allow-unaddressed`](cli-deploy-safety-ci-flags.md#allow-unaddressed-deploy) | deploy | Exit 0 instead of 2 when the deploy left a resource alive that it no longer tracks. |
 | [`--no-cfn-fallback`](cli-deploy-safety-ci-flags.md#no-cfn-fallback-deploy-diff) | deploy, diff | Do not fall back to CloudFormation when a cross-stack reference is missing from cdkd state, and deploy a dependency stack CloudFormation manages. |
@@ -143,6 +143,14 @@ Deleted and re-created: all data in the old resource is lost
 
 ### `--force-stateful-recreation`
 
+> [!WARNING]
+> Deprecated. cdkd warns when you pass it, and v1.0.0 removes it. From then on,
+> a change that cannot be made in place replaces the resource without a flag
+> where the new one can be created first. Where it cannot, such as when the old
+> resource holds a fixed name, the deploy fails: change the name or the construct
+> ID. To stop before a replacement, see
+> [Recommended setup](destructive-changes.md#recommended-setup).
+
 `--force-stateful-recreation` confirms that you accept the data loss.
 
 ```bash
@@ -171,12 +179,12 @@ The diff shows the replacements that a template change causes. It cannot show
 a replacement that follows a rejected update, because cdkd decides that one
 during the deploy.
 
-Inside a nested stack the flag also changes how a delete treats a resource
-that holds data. cdkd normally refuses to delete a non-empty S3 bucket or an
-ECR repository that has images, unless the resource opted in itself through
-CDK's `autoDeleteObjects`, `emptyOnDelete` or `autoDeleteImages`. With the
-flag, cdkd deletes the bucket's objects first and deletes the repository with
-its images.
+The flag also lets a replacement empty the old resource. cdkd normally refuses
+to delete a non-empty S3 bucket or an ECR repository that has images, unless
+the resource opted in itself through CDK's `autoDeleteObjects`,
+`emptyOnDelete` or `autoDeleteImages`. With the flag, cdkd deletes the replaced
+bucket's objects first and deletes the replaced repository with its images. A
+resource that only leaves the template is not affected.
 
 ### Where the guard applies
 
@@ -271,6 +279,14 @@ stateful, the replacement goes ahead.
 the same terms when the resource it would replace is stateful.
 
 ### `--replace-resource` (deploy)
+
+> [!WARNING]
+> Deprecated. cdkd warns when you pass it, and v1.0.0 removes it. From then on,
+> a change that cannot be made in place replaces the resource without a flag
+> where the new one can be created first. Where it cannot, such as when the old
+> resource holds a fixed name, the deploy fails: change the name or the construct
+> ID. To stop before a replacement, see
+> [Recommended setup](destructive-changes.md#recommended-setup).
 
 Some properties AWS refuses to update in place are not listed as create-only
 anywhere cdkd reads. cdkd sends such a change as an update, and Cloud Control
