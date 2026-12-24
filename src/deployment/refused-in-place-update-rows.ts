@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { SchemaAttributeType } from '@aws-sdk/client-cognito-identity-provider';
+import { isIntrinsicShaped } from '../provisioning/create-only-properties.js';
 
 export type Bag = Record<string, unknown>;
 
@@ -13,6 +14,8 @@ export interface Refusal {
   readonly neverReplaced?: 'provider' | 'invalid';
   /** CloudFormation was measured failing the same change. */
   readonly cloudFormationFails?: true;
+  /** What to do instead, where a declaration keeps the resource. */
+  readonly remedy?: string;
 }
 
 export interface RefusedUpdate {
@@ -34,7 +37,14 @@ export interface RefusedUpdate {
   ) => Refusal | undefined | Promise<Refusal | undefined>;
   /** The physical name is unique, so a retained old resource blocks a same-name replacement. */
   readonly nameHeld?: true;
+  /** What else an old resource still holds that AWS gives to one resource only. */
+  readonly oldHolds?: (desired: Bag) => string | undefined;
 }
+
+/** Data a deleted resource takes with it, for types outside the stateful guard. */
+export const DATA_DELETED_WITH: ReadonlyMap<string, string> = new Map([
+  ['AWS::EC2::Instance', 'the data on its instance store and on volumes with DeleteOnTermination'],
+]);
 
 const asBag = (value: unknown): Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Bag) : {};
@@ -62,16 +72,21 @@ const asciiLower = (value: string): string => value.replace(/[A-Z]/g, (c) => c.t
 /** The provider refuses any difference, an addition and a removal included. */
 const anyChange = (
   property: string,
-  { refusal, ...row }: Pick<RefusedUpdate, 'nameHeld'> & { refusal?: Partial<Refusal> } = {}
+  row: Pick<RefusedUpdate, 'nameHeld' | 'oldHolds'> = {}
 ): RefusedUpdate => ({
   property,
   ...row,
   judge: (desired, recorded) =>
-    same(desired[property], recorded[property]) ? undefined : { member: property, ...refusal },
+    same(desired[property], recorded[property]) ? undefined : { member: property },
 });
 
-const removal = (property: string, refusal: Partial<Refusal>): RefusedUpdate => ({
+const removal = (
+  property: string,
+  refusal: Partial<Refusal>,
+  row: Pick<RefusedUpdate, 'nameHeld' | 'oldHolds'> = {}
+): RefusedUpdate => ({
   property,
+  ...row,
   judge: (desired, recorded) =>
     recorded[property] != null && desired[property] == null
       ? { member: property, ...refusal }
@@ -125,6 +140,8 @@ const firehoseDestinationLeft = (property: string): RefusedUpdate => ({
     ]);
     const next = destinationKeyOf(desired);
     if (destinationKeyOf(recorded) !== property || next === undefined) return undefined;
+    // Unresolved as a whole, it may still turn out not to be declared.
+    if (isIntrinsicShaped(asBag(desired[next]))) return undefined;
     if (!refusesDestinationSwitch(next, property)) return undefined;
     return {
       member: 'The destination type',
@@ -150,10 +167,33 @@ const fsxVariant = (property: string, updatable?: string): RefusedUpdate => {
         await import('../provisioning/providers/fsx-filesystem/variant-diff.js');
       if (variantConfigKeyOf(desired, recorded) !== property) return undefined;
       const member = immutableVariantChange(property, part(desired), part(recorded));
-      return member === undefined ? undefined : { member: `${property}.${member}` };
+      if (member === undefined) return undefined;
+      const { CLOSED_OBJECT_MEMBERS } =
+        await import('../provisioning/closed-object-members.generated.js');
+      const members = JSON.parse(
+        CLOSED_OBJECT_MEMBERS.get('AWS::FSx::FileSystem') ?? '{}'
+      ) as Record<string, string[] | undefined>;
+      // An undeclared key is template text, which can come from a NoEcho parameter.
+      return { member: members[property]?.includes(member) ? `${property}.${member}` : property };
     },
   };
 };
+
+const instanceHolds = (desired: Bag): string | undefined =>
+  desired['PrivateIpAddress'] == null ? undefined : 'its PrivateIpAddress';
+
+const natGatewayHolds = (desired: Bag): string | undefined =>
+  [
+    'AllocationId',
+    'PrivateIpAddress',
+    'SecondaryAllocationIds',
+    'SecondaryPrivateIpAddresses',
+    'AvailabilityZoneAddresses',
+  ].some((key) => desired[key] != null)
+    ? 'its addresses'
+    : undefined;
+
+const mappingHolds = (): string => 'its function and event source';
 
 const kafkaConsumerGroupRemoved = async (
   property: string,
@@ -186,7 +226,13 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
           recorded['IntegrationSubtype'] != null &&
           desired['IntegrationSubtype'] == null &&
           desired['IntegrationUri'] == null
-            ? { member: 'IntegrationSubtype', neverReplaced: 'provider' }
+            ? {
+                member: 'IntegrationSubtype',
+                neverReplaced: 'provider',
+                remedy:
+                  'Keep IntegrationSubtype declared, or declare an IntegrationUri to make this a ' +
+                  'URI-based integration.',
+              }
             : undefined,
       },
     ],
@@ -260,14 +306,23 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
     'AWS::EC2::Instance',
     [
       // cfn-verdict: plan-refused-ec2-instance-removals (dated in scripts/cfn-verdicts.ts, #8006)
-      removal('InstanceType', { neverReplaced: 'provider', cloudFormationFails: true }),
-      removal('EbsOptimized', { neverReplaced: 'provider', cloudFormationFails: true }),
-      removal('Affinity', { neverReplaced: 'provider' }),
-      removal('HostId', { neverReplaced: 'provider' }),
-      removal('KernelId', { neverReplaced: 'provider' }),
-      removal('RamdiskId', { neverReplaced: 'provider' }),
+      removal(
+        'InstanceType',
+        { neverReplaced: 'provider', cloudFormationFails: true },
+        { oldHolds: instanceHolds }
+      ),
+      removal(
+        'EbsOptimized',
+        { neverReplaced: 'provider', cloudFormationFails: true },
+        { oldHolds: instanceHolds }
+      ),
+      removal('Affinity', { neverReplaced: 'provider' }, { oldHolds: instanceHolds }),
+      removal('HostId', { neverReplaced: 'provider' }, { oldHolds: instanceHolds }),
+      removal('KernelId', { neverReplaced: 'provider' }, { oldHolds: instanceHolds }),
+      removal('RamdiskId', { neverReplaced: 'provider' }, { oldHolds: instanceHolds }),
       {
         property: 'Tenancy',
+        oldHolds: instanceHolds,
         judge: async ({ Tenancy: next }, { Tenancy: previous }) => {
           if (typeof next !== 'string' || typeof previous !== 'string') return undefined;
           const { refusesTenancyMove } =
@@ -279,6 +334,7 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
       },
       {
         property: 'BlockDeviceMappings',
+        oldHolds: instanceHolds,
         judge: async ({ BlockDeviceMappings: next }, { BlockDeviceMappings: previous }) => {
           const { dropsDeleteOnTermination } =
             await import('../provisioning/providers/ec2/instance-delete-on-termination.js');
@@ -301,6 +357,9 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
                 member: 'PrivateDnsNameOptions (removing HostnameType)',
                 neverReplaced: 'provider',
                 cloudFormationFails: true,
+                remedy:
+                  'Keep HostnameType declared, or declare ip-name, which stops and starts the ' +
+                  'instance.',
               }
             : undefined;
         },
@@ -310,10 +369,14 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
   [
     'AWS::EC2::NatGateway',
     [
-      anyChange('SecondaryAllocationIds'),
-      anyChange('SecondaryPrivateIpAddresses'),
-      anyChange('SecondaryPrivateIpAddressCount'),
-      removal('AvailabilityZoneAddresses', { neverReplaced: 'provider' }),
+      anyChange('SecondaryAllocationIds', { oldHolds: natGatewayHolds }),
+      anyChange('SecondaryPrivateIpAddresses', { oldHolds: natGatewayHolds }),
+      anyChange('SecondaryPrivateIpAddressCount', { oldHolds: natGatewayHolds }),
+      removal(
+        'AvailabilityZoneAddresses',
+        { neverReplaced: 'provider' },
+        { oldHolds: natGatewayHolds }
+      ),
     ],
   ],
   [
@@ -368,12 +431,13 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
             await import('../provisioning/providers/emr-cluster/shared.js');
           const gone = removedCapacity(canonicalBag(asBag(previous)), canonicalBag(asBag(next)));
           if (gone === undefined) return undefined;
+          const member = `Instances.${gone.path}.${gone.key}`;
           return {
-            member: `Instances.${gone.path}.${gone.key}`,
+            member,
             // cfn-verdict: plan-refused-emr-capacity-removal (dated in scripts/cfn-verdicts.ts, #8006)
             ...(gone.key === 'InstanceCount'
               ? { neverReplaced: 'invalid' as const }
-              : { cloudFormationFails: true as const }),
+              : { cloudFormationFails: true as const, remedy: `Declare ${member} (0 for none).` }),
           };
         },
       },
@@ -472,16 +536,28 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
   [
     'AWS::Lambda::EventSourceMapping',
     [
-      // cfn-verdict: plan-refused-esm-queues-topics (dated in scripts/cfn-verdicts.ts, #8006)
-      anyChange('Queues', { refusal: { cloudFormationFails: true } }),
-      anyChange('Topics', { refusal: { cloudFormationFails: true } }),
+      anyChange('Queues', { oldHolds: mappingHolds }),
+      {
+        property: 'Topics',
+        oldHolds: mappingHolds,
+        judge: ({ Topics: next }, { Topics: previous }) =>
+          same(next, previous)
+            ? undefined
+            : {
+                member: 'Topics',
+                // cfn-verdict: plan-refused-esm-topics-change (dated in scripts/cfn-verdicts.ts, #8006)
+                ...(next != null && previous != null && { cloudFormationFails: true as const }),
+              },
+      },
       {
         property: 'AmazonManagedKafkaEventSourceConfig',
+        oldHolds: mappingHolds,
         judge: (desired, recorded) =>
           kafkaConsumerGroupRemoved('AmazonManagedKafkaEventSourceConfig', desired, recorded),
       },
       {
         property: 'SelfManagedKafkaEventSourceConfig',
+        oldHolds: mappingHolds,
         judge: async (desired, recorded) => {
           const property = 'SelfManagedKafkaEventSourceConfig';
           const { consumptionModeCheck } =
@@ -496,7 +572,10 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
       },
     ],
   ],
-  ['AWS::Lambda::Function', [removal('AcceleratorConfig', { neverReplaced: 'provider' })]],
+  [
+    'AWS::Lambda::Function',
+    [removal('AcceleratorConfig', { neverReplaced: 'provider' }, { nameHeld: true })],
+  ],
   ['AWS::RDS::DBProxyEndpoint', [anyChange('TargetRole', { nameHeld: true })]],
   [
     'AWS::Scheduler::Schedule',

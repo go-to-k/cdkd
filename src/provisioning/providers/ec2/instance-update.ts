@@ -594,7 +594,7 @@ export function planInstanceStoppedMembers(
       }
       throw refusedBeforeApplying(
         new ProvisioningError(
-          safeMsg`${logicalId} (${resourceType}): ${key} was removed from the template. EC2 has no call that clears it on an existing instance, and CloudFormation does not document what a removal does, so cdkd does not guess a value. Keep it declared (its current value leaves the instance unchanged), or give the instance a new logical ID to replace it. The instance was not updated.`,
+          safeMsg`${logicalId} (${resourceType}): ${key} was removed from the template. EC2 has no call that clears it on an existing instance, and CloudFormation does not document what a removal does, so cdkd does not guess a value. Keep it declared (its current value leaves the instance unchanged), or give the instance a new logical ID, which deletes this instance and the data on its instance store and on volumes with DeleteOnTermination (DeletionPolicy: Retain keeps them). The instance was not updated.`,
           resourceType,
           logicalId,
           physicalId

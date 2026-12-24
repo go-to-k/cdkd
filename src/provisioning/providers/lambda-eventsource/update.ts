@@ -62,8 +62,8 @@ export async function update(
     DBPROXY_TAGS_WHAT,
     DBPROXY_TAG_OPTIONS
   );
-  // UpdateEventSourceMapping takes no Queues / Topics, and CloudFormation refuses a change rather
-  // than replacing the mapping.
+  // UpdateEventSourceMapping takes no Queues / Topics, and CloudFormation refuses a changed Topics
+  // value rather than replacing the mapping.
   // cfn-verdict: lambda-esm-queues-topics-change (dated in scripts/cfn-verdicts.ts, #8006)
   const restoring = context?.replayingState === true || context?.desiredFromAwsReadback === true;
   const refuseChange = (reason: string): void => {
@@ -80,9 +80,12 @@ export async function update(
   };
   for (const key of ['Queues', 'Topics'] as const) {
     if (JSON.stringify(properties[key]) === JSON.stringify(previousProperties[key])) continue;
+    const cloudFormationRefuses =
+      key === 'Topics' && properties[key] != null && previousProperties[key] != null;
     refuseChange(
       `${key} cannot be changed on an existing event source mapping ` +
-        `(UpdateEventSourceMapping does not take it, and CloudFormation refuses the change too)`
+        `(UpdateEventSourceMapping does not take it` +
+        `${cloudFormationRefuses ? ', and CloudFormation refuses the change too' : ''})`
     );
   }
   const consumptionModeRefusal =

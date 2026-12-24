@@ -1,5 +1,4 @@
 import { isPlainTemplateDiffRow } from '../analyzer/replacement-certainty.js';
-import { desiredBag } from '../provisioning/cc-update-refused-members.js';
 import {
   recordedProtectionEvidence,
   recordedProtectionNote,
@@ -7,9 +6,11 @@ import {
 import { isStatefulRecreateTargetForReplace } from '../provisioning/stateful-types.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
+import { shouldRetainResource } from '../types/state/helpers.js';
 import { displayIdent, safeMsg } from '../utils/display-safe.js';
 import { deployReplaceCommand } from '../utils/pasteable-command.js';
 import {
+  DATA_DELETED_WITH,
   REFUSED_IN_PLACE_UPDATES,
   type Bag,
   type Refusal,
@@ -97,19 +98,30 @@ export async function findRefusedInPlaceUpdates(input: {
           safeMsg`${refusal.member} cannot be changed this way on an existing resource. ` +
           (refusal.cloudFormationFails === true ? 'CloudFormation fails the same change. ' : '') +
           'No resource was changed. ' +
-          remedy(refusal, { row, stateful, retained, protection, replace: input.replace }),
+          remedy(refusal, {
+            row,
+            stateful,
+            retained,
+            keptOnDelete: shouldRetainResource(record.deletionPolicy),
+            held: row.oldHolds?.(desired),
+            data:
+              DATA_DELETED_WITH.get(change.resourceType) ??
+              (stateful ? 'the data it holds' : undefined),
+            protection,
+            replace: input.replace,
+          }),
       });
     }
   }
   return hits;
 }
 
-/** Both sides as the diff compared them: resolved, and in one scalar spelling. */
+/** A property without a change row compared equal, whatever expression the template spells it with. */
 function comparedBags(
   change: ResourceChange,
   record: ResourceState
 ): { desired: Bag; recorded: Bag } {
-  const desired: Bag = { ...desiredBag(change, record) };
+  const desired: Bag = { ...(record.properties ?? {}) };
   const recorded: Bag = { ...(record.properties ?? {}) };
   for (const { path, oldValue, newValue } of change.propertyChanges ?? []) {
     desired[path] = newValue;
@@ -133,22 +145,44 @@ function remedy(
     row,
     stateful,
     retained,
+    keptOnDelete,
+    held,
+    data,
     protection,
     replace,
   }: {
     row: RefusedUpdate;
     stateful: boolean;
     retained: boolean;
+    keptOnDelete: boolean;
+    held: string | undefined;
+    data: string | undefined;
     protection: string | undefined;
     replace: boolean;
   }
 ): string {
+  if (refusal.remedy !== undefined) return refusal.remedy;
   const keep = safeMsg`keep the deployed ${row.property}`;
+  const deletes = `deletes the old resource${data === undefined ? '' : ` and ${data}`}`;
   if (refusal.neverReplaced === 'invalid') {
     return safeMsg`Restore the deployed ${refusal.member}: the resource cannot be created without it.`;
   }
   if (refusal.neverReplaced === 'provider') {
-    return `Either ${keep}, or give the resource a new logical ID.`;
+    return (
+      `Either ${keep}, or give the resource a new logical ID` +
+      (row.nameHeld === true ? ' (and a new physical name, if the template declares one)' : '') +
+      (keptOnDelete
+        ? ', which creates a second resource: the DeletionPolicy keeps the old one.'
+        : `, which ${deletes}.`) +
+      (held === undefined ? '' : ` The old resource holds ${held} until it is deleted.`)
+    );
+  }
+  if (retained && held !== undefined) {
+    return (
+      `Either ${keep}, or remove UpdateReplacePolicy: Retain and replace the resource with ` +
+      `${deployReplaceCommand(stateful)}, which ${deletes}. ` +
+      `A kept old resource still holds ${held}, so the new one can fail to create.`
+    );
   }
   // `--force-stateful-recreation` covers the whole run, so never advise it where Retain suffices.
   const command = deployReplaceCommand(stateful && !retained);
@@ -164,7 +198,9 @@ function remedy(
   if (protection !== undefined) {
     return `${recordedProtectionNote(protection, command)} Or ${keep}.`;
   }
-  if (!stateful) return `Either ${keep}, or replace the resource with ${command}.`;
+  if (!stateful) {
+    return `Either ${keep}, or replace the resource with ${command}${data === undefined ? '' : `, which ${deletes}`}.`;
+  }
   return replace
     ? `Re-run with --force-stateful-recreation to confirm the data loss, or ${keep}.`
     : `Either ${keep}, or replace the resource with ${command}, which loses the data it holds.`;
