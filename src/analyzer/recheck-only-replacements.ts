@@ -3,7 +3,12 @@ import type { PropertyChange, ResourceChange, ResourceState } from '../types/sta
 import { isRecheckRow } from './diff-calculator/in-place-promotion.js';
 import { TemplateParser } from './template-parser.js';
 
-const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
+/** Each can replace its resource inside an update without a chance to ask first. */
+const ASKED_ONLY_BEFORE_DEPLOY = new Set([
+  'AWS::CloudFormation::Stack',
+  'AWS::CloudFormation::CustomResource',
+  'AWS::Route53::RecordSet',
+]);
 
 /**
  * The resources whose every possible replacement comes from re-checking a `NoEcho` parameter,
@@ -43,7 +48,8 @@ export function recheckOnlyReplacements(input: {
     const rows = ceilingsOf(change);
     if (
       change.changeType !== 'UPDATE' ||
-      change.resourceType === NESTED_STACK_TYPE ||
+      ASKED_ONLY_BEFORE_DEPLOY.has(change.resourceType) ||
+      change.resourceType.startsWith('Custom::') ||
       otherwiseReplaced(change) ||
       rows.length === 0 ||
       rows.some((pc) => pc.updatePolicyReplacement === true)

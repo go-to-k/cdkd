@@ -700,7 +700,7 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
       live: string,
       requireApproval: 'destructive' | 'any-change' | 'never',
       approves: boolean,
-      shape: { returned?: string; recorded?: string; keyRenamed?: boolean; mixed?: boolean; recreate?: boolean; allow?: string; edited?: boolean; unsupported?: boolean; hiddenReader?: boolean } = {}
+      shape: { returned?: string; recorded?: string; keyRenamed?: boolean; mixed?: boolean; recreate?: boolean; allow?: string; edited?: boolean; unsupported?: boolean; hiddenReader?: boolean; ownValue?: boolean } = {}
     ): Promise<ReturnType<typeof vi.fn>> => {
       const recordOf = (
         resourceType: string,
@@ -765,7 +765,11 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
           Instance: {
             Type: 'AWS::EC2::Instance',
             Properties: {
-              SubnetId: shape.mixed ? 'subnet-old' : { 'Fn::GetAtt': ['Holder', 'Label'] },
+              SubnetId: shape.mixed
+                ? 'subnet-old'
+                : shape.ownValue
+                  ? { Ref: 'Hidden' }
+                  : { 'Fn::GetAtt': ['Holder', 'Label'] },
               ...(shape.mixed && {
                 CpuOptions: {
                   CoreCount: { 'Fn::GetAtt': ['Holder', 'Label'] },
@@ -912,6 +916,16 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
       );
       expect(callsFor(provider.create, 'Instance')).toHaveLength(0);
       expect(callsFor(provider.create, 'Assoc')).toHaveLength(0);
+    });
+
+    it('asks nothing there when the plan would not have listed it', async () => {
+      const approve = await run('made-up-hidden', 'destructive', false, {
+        edited: true,
+        unsupported: true,
+        ownValue: true,
+      });
+      expect(approve).not.toHaveBeenCalled();
+      expect(callsFor(provider.create, 'Instance')).toHaveLength(1);
     });
 
     it('replaces that resource once approved, with one question naming its reader', async () => {

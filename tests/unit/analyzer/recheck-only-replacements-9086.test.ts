@@ -68,6 +68,14 @@ describe('recheckOnlyReplacements', () => {
     ['a recreate target', [A], ['A']],
     ['another recorded type', [A], [], 'AWS::Test::Old'],
     ['a nested stack', [update('A', A.propertyChanges!, { resourceType: 'AWS::CloudFormation::Stack' })], [], 'AWS::CloudFormation::Stack'],
+    ...['AWS::CloudFormation::CustomResource', 'Custom::Thing', 'AWS::Route53::RecordSet'].map(
+      (type): [string, ResourceChange[], string[], string] => [
+        `${type}, which can be replaced inside an update`,
+        [update('A', A.propertyChanges!, { resourceType: type })],
+        [],
+        type,
+      ]
+    ),
     ['a propagated row with no replaced upstream', [update('A', [row('Name', propagated)])]],
   ];
   it.each(REFUSED)('refuses %s', (_name, changes, targets, type) => {

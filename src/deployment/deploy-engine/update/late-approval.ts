@@ -122,8 +122,9 @@ export async function askUnaskedReplacement(input: {
   notUpdatable?: boolean;
 }): Promise<void> {
   const { engine, change, late, readers, notUpdatable } = input;
-  const { unaskedReplacements: unasked, plan } = engine.replacementRun;
+  const { unaskedReplacements: unasked, withheldFromQuestion, plan } = engine.replacementRun;
   if (!unasked.has(change.logicalId)) return;
+  if (notUpdatable === true && !withheldFromQuestion.has(change.logicalId)) return;
   const covered = new Set([change.logicalId]);
   // A `Set` visits what is added while it is walked, so this follows readers of readers.
   for (const id of covered) {

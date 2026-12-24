@@ -65,8 +65,14 @@ export async function requireDeploymentApproval(args: {
   template: CloudFormationTemplate;
   recreateTargetIds?: Iterable<string> | undefined;
   secretMask?: (() => (text: string) => string) | undefined;
-  /** Called with the replacements left out of the question: each must be asked about if it comes. */
-  leaveForLater?: (unasked: Map<string, ReadonlySet<string>>) => void;
+  /**
+   * Called with the replacements nobody is asked about before the deploy: each must be asked about
+   * if it comes. `withheld` holds those the question would otherwise have listed.
+   */
+  leaveForLater?: (
+    unasked: Map<string, ReadonlySet<string>>,
+    withheld: ReadonlySet<string>
+  ) => void;
   securityShown?:
     | ((
         compute: () => Promise<SecurityDiff>,
@@ -139,7 +145,8 @@ export async function requireDeploymentApproval(args: {
     args.leaveForLater(
       new Map(
         [...rechecks].filter(([id]) => open.has(id) && (onlyRechecksListed || !asked.has(id)))
-      )
+      ),
+      onlyRechecksListed ? asked : new Set()
     );
     if (onlyRechecksListed) {
       if (allowedChanges !== undefined) args.reportAllowed?.(allowedChanges);

@@ -48,6 +48,9 @@ export class ReplacementRunState {
   /** Possible replacements the approval question left out, each with the others it reads. */
   unaskedReplacements: Map<string, ReadonlySet<string>> = new Map();
 
+  /** Those of `unaskedReplacements` the question would have listed as possible replacements. */
+  withheldFromQuestion: ReadonlySet<string> = new Set();
+
   lateExports: LateExportWatch | undefined = undefined;
 
   plan: ReadonlyMap<string, ResourceChange> | undefined = undefined;
