@@ -26,7 +26,8 @@ import type { ResourceProvider, ReadCurrentStateContext } from '../types/resourc
 import type { ResourceState } from '../types/state.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { isWithinVersion, keepUnsent } from './unsent-baseline.js';
-import { withoutOutsideMembers } from './outside-members.js';
+import { withoutSiblingBusStatements } from '../provisioning/event-bus-statements.js';
+import { withoutAddedIdMembers, withoutOutsideMembers } from './outside-members.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -69,13 +70,14 @@ export async function baselineHoldingExpected(
   args: ExpectedBaselineArgs
 ): Promise<ExpectedBaseline> {
   const expected = await expectedBaselineOf(args);
-  if (args.unsent !== undefined) {
-    expected.baseline = withoutOutsideMembers(
-      args.record,
-      expected.baseline,
-      args.unsent,
-      args.readContext
-    );
+  const { record, unsent, readContext } = args;
+  const prior = args.against === 'template' ? undefined : record.observedProperties;
+  if (unsent !== undefined) {
+    expected.baseline = withoutOutsideMembers(record, expected.baseline, unsent, readContext);
+  } else if (prior !== undefined) {
+    expected.baseline = withoutAddedIdMembers(record, expected.baseline, prior, readContext);
+  } else {
+    expected.baseline = withoutSiblingBusStatements(record, expected.baseline, readContext);
   }
   if (args.settle === undefined) return expected;
   return { ...expected, baseline: await args.settle(expected.baseline) };

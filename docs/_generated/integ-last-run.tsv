@@ -207,7 +207,7 @@ docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 f
 docker-image-asset	2026-12-24T02:04:10Z	PASS	95	verify.sh	#9072 us-east-1; rc 0, orph clean
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
 drift-cc-unset-keys	2026-12-22T17:19:01Z	PASS	226	verify.sh	rc ok, orph clean
-drift-cross-stack-writers	2026-12-24T03:41:57Z	PASS	386	verify.sh	PR #9087 (#9076) at dfe0ca6fd5 us-east-1; rc ok, orph clean
+drift-cross-stack-writers	2026-12-24T06:29:32Z	PASS	427	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
@@ -228,8 +228,8 @@ drift-revert-vpc	2026-12-22T10:49:05Z	PASS	446	verify.sh	us-east-1, PR #8839 f19
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-s3-fresh-bucket-baseline	2026-12-22T22:19:02Z	PASS	133	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 drift-sdk-unset-keys	2026-12-22T17:27:30Z	PASS	511	verify.sh	rc ok, orph clean
-drift-sg-sibling-rules	2026-12-24T03:49:23Z	PASS	832	verify.sh	PR #9087 (#9076) at dfe0ca6fd5 us-east-1; rc ok, orph clean
-drift-sibling-query-logging-archive-rule	2026-12-22T22:22:59Z	PASS	241	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
+drift-sg-sibling-rules	2026-12-24T06:36:43Z	PASS	858	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
+drift-sibling-query-logging-archive-rule	2026-12-24T06:28:05Z	PASS	337	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 drift-sibling-recapture-subnet-ipv6	2026-12-22T20:47:44Z	PASS	207	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 drift-sns-sibling-subscription	2026-12-22T22:06:34Z	PASS	263	verify.sh	PR #8936 (#8931) 03382adbf us-east-1; rc ok, orph clean
 drift-unapplied-update	2026-12-22T15:22:12Z	PASS	215	verify.sh	PR 8895 at 5ce1993a9, us-east-1; rc ok, orph clean
@@ -303,7 +303,7 @@ eventbridge-archive	2026-12-22T17:46:29Z	PASS	176	verify.sh	#8874 rc ok, orph cl
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-pipes	2026-12-20T14:45:39Z	PASS	416	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
 eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
-eventbus-policy	2026-12-11T13:24:05Z	PASS	200	verify.sh	rc ok, orph clean; PR #8051 1639cde4f
+eventbus-policy	2026-12-24T06:44:16Z	PASS	331	verify.sh	PR for #9082 on the 77b81271f build: rc ok, orph clean
 eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e38efcf9c; orph clean
 export	2026-12-23T15:41:53Z	PASS	892	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 export-common-shapes	2026-12-15T13:42:43Z	PASS	315	verify.sh	862a2ecf9 rc ok, orph clean
@@ -363,7 +363,7 @@ iam-role-fix-forward-orphan	2026-12-23T16:43:20Z	PASS	125	verify.sh	PR 8892 at 5
 iam-role-policies-drift-clean	2026-12-23T16:58:59Z	PASS	897	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 iam-role-prefixed-name-update	2026-12-23T17:07:49Z	PASS	481	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 iam-secret-derived-principals	2026-12-24T03:55:18Z	PASS	200	verify.sh	PR for #9077 on the 63f7ab643 build: rc ok, orph clean
-iam-sibling-managed-policy-drift	2026-12-23T17:26:22Z	PASS	831	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
+iam-sibling-managed-policy-drift	2026-12-24T06:36:48Z	PASS	863	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 iam-user-group-fix-forward-orphan	2026-12-23T15:55:39Z	PASS	150	verify.sh	PR 8892 at 871122c1ef: rc ok, orph clean
 imagebuilder-infra-update	2026-12-21T03:28:36Z	PASS	206	verify.sh	rc ok, orph clean, PR #8784 ac09188e8
 import-attribute-readback	2026-11-29T11:43:20Z	PASS	158	verify.sh	rc ok, orph clean; #7208 full sweep

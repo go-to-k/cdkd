@@ -1,3 +1,4 @@
+import { withoutSiblingBusStatements } from '../provisioning/event-bus-statements.js';
 import { withoutRedactedSiblingMembers } from '../provisioning/sibling-owned-members/redacted-siblings.js';
 import {
   type UnexplainedKey,
@@ -127,7 +128,11 @@ export class OtherStackMembers {
     if (own.left.length === 0) return withMarksOf(readback, own.kept);
     const { others, unread } = await this.load(logicalId, record);
     const siblings = { ...others.siblings, ...reading.siblings() };
-    let kept = withoutSiblings(record, readback, siblings, previous);
+    let kept = withoutSiblingBusStatements(
+      record,
+      withoutSiblings(record, readback, siblings, previous),
+      { siblings }
+    );
     const left = unread === '' ? [] : openKeys(record, kept, siblings, previous, true);
     if (left.length > 0) {
       kept = withoutUnexplainedMembers(kept, left, previous);

@@ -45,7 +45,8 @@ import {
 
 /**
  * Other resources or stacks write these keys, so skip them unless the template declares them:
- * --revert would undo the other writer's change.
+ * --revert would undo the other writer's change. An event bus's policy is compared by statement
+ * where each one's writer can be told.
  */
 const UNDECLARED_UNCOMPARED_KEYS: Readonly<Record<string, readonly string[]>> = {
   'AWS::S3::Bucket': ['NotificationConfiguration'],

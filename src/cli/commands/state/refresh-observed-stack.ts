@@ -1,3 +1,4 @@
+import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import {
   type CrossStackWriterLoader,
   NO_CROSS_STACK_WRITERS,
@@ -266,18 +267,18 @@ export async function refreshObservedForStack(
               logicalId,
               otherStacks.siblings
             );
-            const observed = await provider.readCurrentState(
+            const readback = await provider.readCurrentState(
               resource.physicalId,
               logicalId,
               resource.resourceType,
               resource.properties ?? {},
               readContext
             );
-            if (observed === undefined) {
+            if (readback === undefined) {
               unsupported++;
               return;
             }
-            if (observed === RESOURCE_NOT_FOUND) {
+            if (readback === RESOURCE_NOT_FOUND) {
               // Keep the old baseline: a not-found answer may be eventual consistency.
               notFound++;
               logger.warn(
@@ -287,6 +288,7 @@ export async function refreshObservedForStack(
               );
               return;
             }
+            const observed = withoutSiblingBusStatements(resource, readback, readContext);
             const unreadable = unreadableStacksFor(otherStacks, resource.resourceType);
             const unexplained = (bag: Record<string, unknown>, read?: true): boolean =>
               hasUnexplainedMember(

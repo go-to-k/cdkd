@@ -362,11 +362,27 @@ detection does not compare that property either, because the template does not
 set it on the bucket. As in CloudFormation, a console edit to those
 notifications is not reported.
 
-An event bus's `Policy` is handled the same way. Unless your template sets
-`Policy` on the `AWS::Events::EventBus` itself, drift does not compare it: an
-`AWS::Events::EventBusPolicy` resource (CDK's `bus.addToResourcePolicy(...)`) or
-another tool writes those statements. So `--revert` and `--accept` leave the
-live policy alone, and a console edit to it is not reported.
+When your template sets no `Policy` on an `AWS::Events::EventBus`, drift
+compares the bus's policy by statement. A statement that an
+`AWS::Events::EventBusPolicy` resource (CDK's `bus.addToResourcePolicy(...)`) of
+any stack in the same state bucket and region writes is compared on that
+resource, not on the bus. Any other statement, such as one added with
+`aws events put-permission`, is drift on the bus, and `--revert` removes it by
+its `Sid`. `--revert` refuses a statement that has no `Sid`, or that differs from
+the one recorded under the same `Sid`, any on a bus cdkd manages through
+Cloud Control, and a `Deny` on a bus with no recorded statement: writing the whole policy could undo what
+another writer puts there. A statement that a removed resource left behind through `DeletionPolicy:
+Retain` counts as added unless the snapshot of an earlier cdkd holds it, and is
+shown as AWS holds it; keep it with `--accept`. A statement in the bus's
+snapshot that AWS no longer holds is not reported. The policy is not compared
+while an `AWS::Events::EventBusPolicy` of the bus holds a secret reference or a
+redacted value, or when the bus has no snapshot. Once such a resource is gone
+or holds a plain value, a statement you accepted before can be reported again.
+
+An `AWS::AccessAnalyzer::Analyzer` whose template lists no `ArchiveRules` is
+compared by rule name in the same way: a rule no `AWS::AccessAnalyzer::ArchiveRule`
+of any stack in the same state bucket and region creates is drift, because it
+hides findings, and `--revert` deletes it.
 
 An RDS, DocumentDB or Neptune global cluster can start empty and gain a
 primary when a DB cluster joins it. Drift compares `SourceDBClusterIdentifier`

@@ -109,7 +109,7 @@ export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
     parent: 'AWS::Events::EventBus',
     key: 'Policy',
     verdict: 'helper',
-    evidence: 'undeclaredUncomparedDriftKeys (#6323): any writer, any stack',
+    evidence: 'event-bus-statements.ts (#6323, #9082): by statement id',
   },
   {
     child: 'AWS::EC2::VolumeAttachment',

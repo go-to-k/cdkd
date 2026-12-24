@@ -1,3 +1,9 @@
+import { buildReadCurrentStateContext } from '../read-current-state-context.js';
+import {
+  busStatementsStoppedWriting,
+  withoutSiblingBusStatements,
+  withoutStoppedBusStatements,
+} from '../../provisioning/event-bus-statements.js';
 import type { DeployEngineOptions } from './options.js';
 import { stampRemovalShownKeys } from './removal-shown-keys.js';
 import { withCarriedKeys } from '../../provisioning/drift-only-read-keys.js';
@@ -353,7 +359,13 @@ export class ObservedCapture {
         } else {
           const read = settle ? await settle(carried) : carried;
           target.observedProperties =
-            recapturedFrom !== undefined ? read : markSameGenerationBag({ ...read });
+            recapturedFrom !== undefined
+              ? read
+              : markSameGenerationBag({
+                  ...withoutSiblingBusStatements(target, read, () =>
+                    buildReadCurrentStateContext({ resources: stateResources }, logicalId)
+                  ),
+                });
         }
         const leaves = leavesInOrderOf(target.observedProperties, before);
         if (leaves.length > 0) target.observedMaskedLeaves = leaves;
@@ -688,6 +700,23 @@ export function pruneMembersSiblingsStoppedWriting(
     const observed = record?.observedProperties;
     if (record === undefined || observed === undefined) continue;
     const pruned = withoutStoppedTableMembers(observed, stopped, record.properties);
+    if (pruned === observed) continue;
+    next[logicalId] = {
+      ...record,
+      observedProperties: carryRedactionMarks(observed, pruned),
+    };
+    changed++;
+  }
+  for (const [logicalId, stopped] of busStatementsStoppedWriting(
+    previous,
+    next,
+    oldMaySurvive,
+    templatePolicies
+  )) {
+    const record = next[logicalId];
+    const observed = record?.observedProperties;
+    if (record === undefined || observed === undefined) continue;
+    const pruned = withoutStoppedBusStatements(observed, stopped, record.properties);
     if (pruned === observed) continue;
     next[logicalId] = {
       ...record,
