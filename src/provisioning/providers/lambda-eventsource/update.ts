@@ -95,7 +95,7 @@ export async function update(
   if (modeCheck.kind === 'refuse') refuseChange(consumptionModeRefusal);
   if (modeCheck.kind === 'kept')
     log.warn(
-      safeMsg`${logicalId} (${resourceType}): SelfManagedKafkaEventSourceConfig.${KAFKA_CONSUMPTION_MODE_KEY} ${restoring ? 'is absent from the configuration being restored' : 'was removed from the template'}; the mapping keeps ${String(modeCheck.mode)}, as CloudFormation keeps it. Declare the mode to keep it. To move to the default mode, remove the mapping from the template, deploy, then add it back.`
+      safeMsg`${logicalId} (${resourceType}): SelfManagedKafkaEventSourceConfig.${KAFKA_CONSUMPTION_MODE_KEY} ${restoring ? 'is absent from the configuration being restored' : 'was removed from the template'}; the mapping keeps ${String(modeCheck.mode)}, as CloudFormation keeps it. Declare the mode to keep it. To move to the default mode, remove the mapping from the template, deploy, then add it back; if its DeletionPolicy is Retain, first deploy without that policy, or the old mapping stays and can block the new one.`
     );
   // CloudFormation fails the removal of a block naming ConsumerGroupId (its re-create gets 409),
   // so refuse it too.
