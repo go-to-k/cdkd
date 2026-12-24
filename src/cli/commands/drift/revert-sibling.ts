@@ -5,6 +5,7 @@ import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
 import { SG_LIST_KEY } from '../../../provisioning/sg-sibling-rules.js';
 import { undeclaredIngressIsAttributable } from '../../../provisioning/sg-undeclared-ingress.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
+import { droppedIngressRules } from '../../../deployment/sibling-redacted-baselines.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
 import { reportHeading, reportResource } from './report.js';
@@ -95,6 +96,7 @@ export function siblingRecordEntries(
 ): Array<[string, WriterRecordLike]> {
   return [
     ...Object.entries(report.state.resources ?? {}).filter(([lid]) => lid !== logicalId),
+    ...Object.entries(droppedIngressRules(report.state)),
     ...Object.entries(report.crossStackWriters?.siblings ?? {}),
   ] as Array<[string, WriterRecordLike]>;
 }

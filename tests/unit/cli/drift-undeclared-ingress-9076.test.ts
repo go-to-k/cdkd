@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vite-plus/test';
+import { refuseCcGroupRevertChangingRules } from '../../../src/provisioning/providers/ec2/sg-revert-guard.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import {
   customWriterRevertRefusal,
+  siblingRecordEntries,
   unattributableIngressRevertRefusal,
 } from '../../../src/cli/commands/drift/revert-sibling.js';
 import { createCrossStackWriterLoader } from '../../../src/deployment/cross-stack-writers.js';
@@ -214,6 +216,23 @@ describe('--revert never removes a rule something else may own (#9076)', () => {
     changes: [{ path: 'SecurityGroupIngress', stateValue: [OWN], awsValue: [OWN, HAND] }],
   };
 
+  it.each(['orphans', 'supersededResources'])(
+    'a separate rule left in AWS under %s stops a Cloud Control group',
+    (key) => {
+      const kept = { ...rule({ GroupId: GROUP, ...OWN }), dependencies: [] };
+      const entries = siblingRecordEntries(
+        report({}, [OWN], { [key]: [{ logicalId: 'R', state: kept }] }),
+        'Sg'
+      );
+      const live = { SecurityGroupIngress: [{ ...OWN, FromPort: 444, ToPort: 444 }] };
+      const send = (): void =>
+        refuseCcGroupRevertChangingRules(
+          'Sg', GROUP, 'AWS::EC2::SecurityGroup', { SecurityGroupIngress: [] }, live, entries, NAME
+        );
+      expect(send).toThrow('replaces the whole list');
+    }
+  );
+
   it.each([
     ['depends on the group', { dependencies: ['Sg'], properties: {} }],
     ['names the group by name', { dependencies: [], properties: { Create: `{"GroupName":"${NAME}"}` } }],
@@ -350,8 +369,8 @@ describe('every undeclared key another resource type writes has a verdict (#9076
         pair.parent === 'AWS::EC2::SecurityGroup' &&
         pair.verdict !== 'none' &&
         pair.key.split('/').some((part) => part.trim() === 'SecurityGroupIngress')
-    ).map((pair) => pair.child);
+    ).map((pair) => `${pair.child} ${pair.verdict}`);
     // EMR writes its rules itself, so it has no row.
-    expect(writers).toEqual(['AWS::EC2::SecurityGroupIngress']);
+    expect(writers).toEqual(['AWS::EC2::SecurityGroupIngress helper']);
   });
 });
