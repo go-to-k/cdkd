@@ -86,7 +86,7 @@ const SHRINK_BUDGET_MS = 240_000;
 
 describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => {
   it(
-    'kill -9 between any two steps keeps NoUntrackedOrphan, NoStaleReplay, PopOnce and NoStaleJournal',
+    'kill -9 between any two steps keeps NoUntrackedOrphan, NoStaleReplay, PopOnce, NoStaleJournal and DeployConverges',
     async () => {
       await fc.assert(
         fc.asyncProperty(fc.array(cmdArb, { minLength: 1, maxLength: 7 }), fc.boolean(), async (cmds, base) => {
@@ -205,5 +205,32 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
         expect(world.violations, at).toEqual([]);
       }
     }
+  }, 60_000);
+
+  it('a deploy after a killed destroy re-creates what the destroy deleted (every kill point, #9194)', async () => {
+    let recreated = 0;
+    for (let k = 1; k <= 12; k++) {
+      const world = await runWorld(
+        [
+          { kind: 'deploy', change: [true, true, true], failOn: -1, crashAt: 0, deleteFails: false },
+          { kind: 'destroy', crashAt: k },
+          { kind: 'deploy', change: [false, false, false], failOn: -1, crashAt: 0, deleteFails: false },
+        ],
+        false
+      );
+      const at = `destroy killed at ${k}\n${world.trace.join('\n')}`;
+      expect(world.s3.unexpected, at).toEqual([]);
+      expect(world.violations, at).toEqual([]);
+      const record = world.state();
+      expect(record, at).toBeDefined();
+      for (const r of ['A', 'B', 'C']) {
+        const pid = (record!.resources[r] as { physicalId?: string } | undefined)?.physicalId;
+        expect(pid !== undefined && world.aws.has(pid), `${r} recorded live: ${at}`).toBe(true);
+      }
+      const last = world.trace.findLastIndex((step) => step.startsWith('d2:start'));
+      if (world.trace.slice(last).some((step) => step.startsWith('d2:create '))) recreated++;
+    }
+    // Floor: some kill lands after a delete, so the deploy re-creates what it removed.
+    expect(recreated).toBeGreaterThan(0);
   }, 60_000);
 });

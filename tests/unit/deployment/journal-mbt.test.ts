@@ -133,6 +133,12 @@ function anchorOf(step: TraceStep, before: TlaState): Anchor | undefined {
         match: (s, world) => s === 's3 state.json' && world !== undefined && JSON.stringify(codeView(world)['st']) === JSON.stringify(want),
       };
     }
+    case 'DsMark':
+      // The destroyUnsettled save before the first delete: the rows as loaded (#9194).
+      return {
+        label: step.label,
+        match: (s, world) => s === 's3 state.json' && world !== undefined && world.state()?.destroyUnsettled !== undefined,
+      };
     case 'DsDeleteLedger':
       return { label: step.label, match: (s, world) => s === 's3 create-tokens.json' && world !== undefined && world.s3.body(world.keys.ledger) === undefined };
     case 'DsDeleteJournal':
@@ -411,6 +417,12 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps'], bug 
         const want = Object.fromEntries(RES.map((r) => [r, Number(asMap(after['st'])[r.toLowerCase()] ?? 0)]));
         return JSON.stringify(stOf(c.body)) === JSON.stringify(want);
       }
+      case 'DsMark':
+        return (
+          c.kind === 'put' &&
+          fileOf(c.key) === 'state.json' &&
+          (JSON.parse(c.body ?? '{}') as { destroyUnsettled?: unknown }).destroyUnsettled !== undefined
+        );
       case 'DsDeleteLedger':
         return c.kind === 'delete' && fileOf(c.key) === 'create-tokens.json';
       case 'DsDeleteJournal':
@@ -452,8 +464,13 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps'], bug 
       // A rewrite; a forget only after the success save (the model's Settle forgets).
       return now.every((r) => next.includes(r)) || steps.slice(0, cursor).some((x) => x.label === 'FinalSave');
     }
-    // A save that changes no record (a re-save) is no step of the model's.
-    if (file === 'state.json' && c.kind === 'put') return JSON.stringify(stOf(c.body)) === stNow();
+    // A save that changes no record (a re-save) is no step of the model's, but for the
+    // destroyUnsettled save the model has as DsMark (#9194).
+    if (file === 'state.json' && c.kind === 'put') {
+      const marks = (JSON.parse(c.body ?? '{}') as { destroyUnsettled?: unknown }).destroyUnsettled !== undefined;
+      if (destroying && marks && steps.slice(cursor).some((x) => x.label === 'DsMark')) return false;
+      return JSON.stringify(stOf(c.body)) === stNow();
+    }
     return !['state.json', 'rollback-journal.json', 'create-tokens.json'].includes(file);
   };
   /** Whether the failing op's start or call was released (it then throws). */
