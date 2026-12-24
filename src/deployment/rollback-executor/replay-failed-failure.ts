@@ -2,6 +2,8 @@ import { type MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { maskedRollbackEventError } from './messages.js';
 import { rollbackFailedLine } from './failed-line.js';
 import { noteRevertError } from './invalid-refusals.js';
+import { noteUnrestoredSecrets } from './regenerated-scope.js';
+import { regeneratedSecretAddresses, regeneratesOnRevert } from './regenerated-secrets.js';
 import type {
   FailedOperation,
   FailedOpActionKind,
@@ -24,6 +26,7 @@ export function recordFailedOpRevertFailure(
   const { ctx, stackName, result, mask } = s;
   ctx.logger.warn(rollbackFailedLine('failed-op ', op, revertError, mask, ctx));
   result.failures++;
+  if (regeneratesOnRevert(op)) noteUnrestoredSecrets(regeneratedSecretAddresses(op));
   if (action === 'revert-failed-update')
     noteRevertError(stackName, ctx.region, op.logicalId, revertError);
   const failedRoute = createRollbackRoute ?? op.provisionedBy;

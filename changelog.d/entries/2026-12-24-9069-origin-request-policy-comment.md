@@ -1,0 +1,1 @@
+- **`cdkd drift --revert` clears a CloudFront origin request policy comment added outside cdkd (#9069).** Cloud Control keeps the comment when a patch removes it, so the comment stayed and the revert exited 2 with `not applied by AWS`, on every run. cdkd now sends an empty comment, as it does for a cache policy. File: `src/provisioning/nested-unset-revert-verdicts.ts`.

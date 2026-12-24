@@ -76,8 +76,11 @@ export async function revertUnsettledFailedUpdates(
     emitEnvelope: boolean;
     inlinePolicyWriters: RollbackInlinePolicyWriters;
     hooks: UnsettledRevertHooks | undefined;
-    cleanup?: Partial<ReturnType<typeof segmentCleanupOptions>>;
-    regeneratedSecrets?: ReadonlySet<string>;
+    cleanup?: Partial<ReturnType<typeof segmentCleanupOptions>> & {
+      leaveResolvers?: ReadonlySet<string>;
+      resolverRecords?: ReadonlyMap<string, ResourceState>;
+      unrestoredSecrets?: ReadonlySet<string> | undefined;
+    };
   }
 ): Promise<{ handled: number[]; warnings: number; interrupted: boolean }> {
   const out = { handled: [] as number[], warnings: 0, interrupted: false };
@@ -225,7 +228,6 @@ export async function revertUnsettledFailedUpdates(
         inlinePolicyWriters: options.inlinePolicyWriters,
         isInterrupted,
         previousFromRecord: own,
-        regeneratedSecrets: options.regeneratedSecrets,
         ...options.cleanup,
       })
   );

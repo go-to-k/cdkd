@@ -144,6 +144,10 @@ import {
   nestedRowsRefusedForGood,
   noteRevertFailure,
 } from '../../../src/deployment/rollback-executor/invalid-refusals.js';
+import {
+  regeneratedSecretsSoFar,
+  withRegeneratedSecrets,
+} from '../../../src/deployment/rollback-executor/regenerated-scope.js';
 import { noteRetainedResource } from '../../../src/provisioning/providers/create-token-ledger.js';
 
 replay.readNested = getCurrentNestedStackContext;
@@ -277,6 +281,16 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     await h.run('run-1');
 
     expect(replay.calls.map((c) => c.ops)).toEqual([['New1'], ['Old1']]);
+  });
+
+  it("starts from the secrets the child's own journal says were regenerated (#9096)", async () => {
+    const h = harness({ segments: [seg('run-1', ['F'], { regeneratedSecrets: ['s'] })] });
+    let seen: string[] = [];
+    replay.duringReplay = () => {
+      seen = [...regeneratedSecretsSoFar()];
+    };
+    await withRegeneratedSecrets(() => h.run('run-1'));
+    expect(seen).toEqual(['s']);
   });
 
   it('leaves the ops of an id cdkd import adopted out of THAT segment only (go-to-k/cdkd#4523)', async () => {

@@ -1,3 +1,7 @@
+import {
+  regeneratedSecretsSoFar,
+  withRegeneratedSecrets,
+} from '../../rollback-executor/regenerated-scope.js';
 import { holdStartedRotations } from '../../rollback-executor/started-credential-readers.js';
 import { recordStackAccessKeys, withReplaySegmentStart } from '../../stack-access-keys.js';
 import {
@@ -32,6 +36,7 @@ import {
   replacementNeverSwapped,
   replayFailedOperations,
   replayRollback,
+  resolversBeforeCompleted,
 } from '../../rollback-executor.js';
 import { RollbackInlinePolicyWriters } from '../../inline-policy-claims.js';
 import { segmentCleanupOptions } from '../../rollback-executor/replay-moved-id-cleanup.js';
@@ -59,6 +64,7 @@ export interface PerformRollbackResult {
   settledNested: SettledNestedRows;
   remainingFailedOps: FailedOperation[];
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  regeneratedSecrets?: ReadonlySet<string>;
 }
 
 export async function performRollback(
@@ -68,7 +74,7 @@ export async function performRollback(
   // retries.
   // Every key this rollback re-creates is newer than this instant.
   return withReplaySegmentStart(Date.now(), () =>
-    outsideEnclosingDeadlines(() => performRollbackBody(...args))
+    outsideEnclosingDeadlines(() => withRegeneratedSecrets(() => performRollbackBody(...args)))
   );
 }
 
@@ -145,6 +151,7 @@ async function performRollbackBody(
   // records.
   dropHeldSuperseded(previousState, stateResources);
   const cleanup = segmentCleanupOptions(true, supersededHost, previousState);
+  const resolvers = resolversBeforeCompleted(completedOperations, stateResources);
   // stateResources is the deploy's live bag, already a source; rows this rollback adds are not.
   recordStackAccessKeys(supersededHost);
   // Before the failed-op pass, which may reach a rotated key's user first.
@@ -172,6 +179,7 @@ async function performRollbackBody(
               emitEnvelope: false,
               inlinePolicyWriters,
               revisionMoves,
+              ...resolvers,
               newCopyOf: failedFirst?.newCopyOf,
               isInterrupted: () => deps.userInterrupted(),
             })
@@ -229,6 +237,7 @@ async function performRollbackBody(
                   emitEnvelope: completedOperations.length === 0,
                   inlinePolicyWriters,
                   revisionMoves,
+                  ...resolvers,
                 })
             )
           : undefined;
@@ -257,7 +266,7 @@ async function performRollbackBody(
           emitEnvelope: completedOperations.length === 0 && orphanOps.length === 0,
           inlinePolicyWriters,
           hooks: unsettledRevert,
-          cleanup,
+          cleanup: { ...cleanup, ...resolvers },
         }
       );
       const completedResult = await withPrintingSecrets(
@@ -294,10 +303,11 @@ async function performRollbackBody(
                 emitEnvelope: false,
                 inlinePolicyWriters,
                 hooks: unsettledRevert,
-                cleanup,
-                regeneratedSecrets: new Set(
-                  [...(completedResult.regeneratedSecrets?.values() ?? [])].flatMap((a) => [...a])
-                ),
+                cleanup: {
+                  ...cleanup,
+                  ...resolvers,
+                  unrestoredSecrets: completedResult.unrestoredSecrets,
+                },
               }
             );
       return {
@@ -336,5 +346,6 @@ async function performRollbackBody(
     settledNested: run.settled,
     remainingFailedOps: failedOperations.filter((_, i) => !handled.has(i)),
     ...(revisionMoves.size > 0 && { revisionMoves }),
+    ...(regeneratedSecretsSoFar().size > 0 && { regeneratedSecrets: regeneratedSecretsSoFar() }),
   };
 }

@@ -1,7 +1,9 @@
+import type { RollbackOptions } from './options.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import {
   cdkdRemedy,
   pasteableCommand,
+  type PasteableCommand,
   plainOrDescribed,
   withheldTargetClause,
   proseQuoted,
@@ -52,10 +54,28 @@ import {
   nameTakenCreateNote,
 } from '../../../deployment/rollback-executor/plan/name-taken-create.js';
 
-export function rerunRollback(stackName: string): string {
-  const rerun = pasteableCommand('cdkd rollback', [
-    { value: stackName, hole: 'stack', opts: { plainIdent: true } },
-  ]);
+type RunFlags = Pick<RollbackOptions, 'revertFailed' | 'orphan'>;
+
+/**
+ * Must repeat the run's flags: without `--revert-failed` a re-run leaves the failed ops this one
+ * kept and ends clean, and without `--orphan` it reverts what the user left out.
+ */
+function rollbackCommand(stackName: string, flags: RunFlags): PasteableCommand {
+  return pasteableCommand(
+    'cdkd rollback',
+    [
+      { value: stackName, hole: 'stack', opts: { plainIdent: true } },
+      ...(flags.orphan ?? []).map(
+        (id) =>
+          ({ flag: '--orphan', value: id, hole: 'logical id', opts: { plainIdent: true } }) as const
+      ),
+    ],
+    flags.revertFailed === true ? ['--revert-failed'] : []
+  );
+}
+
+export function rerunRollback(stackName: string, flags: RunFlags = {}): string {
+  const rerun = rollbackCommand(stackName, flags);
   return (
     withheldTargetClause(rerun, 'stack', 'cdkd rollback', "This stack's name") +
     `\nRe-run with: ${rerun.command}`
@@ -66,7 +86,8 @@ export function failedRollbackTail(
   stackName: string,
   region: string,
   failedOrphanIds: readonly string[],
-  totalFailures: number
+  totalFailures: number,
+  flags: RunFlags = {}
 ): string {
   const emulatorFailures = customResourcesFailedWithoutApp();
   const drop = dropFailedHint(stackName, region, failedOrphanIds);
@@ -75,7 +96,7 @@ export function failedRollbackTail(
   const nested = nestedRefusalsProse(nestedRevertsRefusedAsInvalid(stackName, region));
   forgetRevertRefusals(stackName, region);
   if (emulatorFailures.length === 0 && refused.length > 0) {
-    const wayOut = refusedRevertsWayOut(stackName, refused);
+    const wayOut = refusedRevertsWayOut(stackName, refused, flags);
     return permanent >= totalFailures
       ? '.' + wayOut.prose + nested + drop + wayOut.lines
       : ' — re-run the rollback to retry.' +
@@ -83,7 +104,7 @@ export function failedRollbackTail(
           nested +
           drop +
           wayOut.lines +
-          rerunRollback(stackName);
+          rerunRollback(stackName, flags);
   }
   if (emulatorFailures.length === 0 && permanent > 0 && permanent >= totalFailures) {
     return '.' + nested + drop + refusedRevertsWayOut(stackName, []).deployLine;
@@ -94,7 +115,7 @@ export function failedRollbackTail(
       nested +
       drop +
       (nested === '' ? '' : refusedRevertsWayOut(stackName, []).deployLine) +
-      rerunRollback(stackName)
+      rerunRollback(stackName, flags)
     );
   }
   const forward = deployForwardForEmulatorCustomResources(stackName, emulatorFailures);
@@ -103,17 +124,15 @@ export function failedRollbackTail(
 
 export function refusedRevertsWayOut(
   stackName: string,
-  refused: readonly string[]
+  refused: readonly string[],
+  flags: RunFlags = {}
 ): { prose: string; lines: string; deployLine: string } {
   const stack = { value: stackName, hole: 'stack', opts: { plainIdent: true } } as const;
   const deploy = pasteableCommand('cdkd deploy', [stack]);
-  const orphan = pasteableCommand('cdkd rollback', [
-    stack,
-    ...refused.map(
-      (id) =>
-        ({ flag: '--orphan', value: id, hole: 'logical id', opts: { plainIdent: true } }) as const
-    ),
-  ]);
+  const orphan = rollbackCommand(stackName, {
+    ...flags,
+    orphan: [...new Set([...(flags.orphan ?? []), ...refused])],
+  });
   const one = refused.length === 1;
   const prose =
     ` AWS refused the revert of ${refused.map((id) => plainOrDescribed(id, 'logical id')).join(', ')} ` +
@@ -378,16 +397,16 @@ export function displacedOpLabel(
  */
 export function failedOpsToReplay(
   ops: FailedOperation[],
-  revertFailed: boolean
+  revertFailed: boolean,
+  orphanLogicalIds: ReadonlySet<string> = new Set()
 ): FailedOperation[] {
-  return revertFailed
-    ? ops
-    : ops.filter(
-        (op) =>
-          isJournaledOrphan(op) ||
-          (op.changeType === 'UPDATE' && replacementNeverSwapped(op, ops)) ||
-          recreatesDeletedOld(op)
-      );
+  return ops.filter(
+    (op) =>
+      (revertFailed && !orphanLogicalIds.has(op.logicalId)) ||
+      isJournaledOrphan(op) ||
+      (op.changeType === 'UPDATE' && replacementNeverSwapped(op, ops)) ||
+      recreatesDeletedOld(op)
+  );
 }
 
 export function failedActionLabel(

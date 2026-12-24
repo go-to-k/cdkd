@@ -762,9 +762,17 @@ export class S3StateBackend {
     stackName: string,
     region: string,
     remaining: FailedOperation[],
-    match?: (segment: RollbackJournalSegment) => boolean
+    match?: (segment: RollbackJournalSegment) => boolean,
+    regenerated?: Iterable<string>
   ): Promise<void> {
-    return setRollbackJournalFailedOperations.call(this, stackName, region, remaining, match);
+    return setRollbackJournalFailedOperations.call(
+      this,
+      stackName,
+      region,
+      remaining,
+      match,
+      regenerated
+    );
   }
 
   dropRollbackJournalFailedOperations(
@@ -800,8 +808,13 @@ export class S3StateBackend {
     );
   }
 
-  popRollbackJournalSegment(stack: string, region: string, m?: RestoredMoves): Promise<number> {
-    return popRollbackJournalSegment.call(this, stack, region, m);
+  popRollbackJournalSegment(
+    stack: string,
+    region: string,
+    moves?: RestoredMoves,
+    regeneratedSecrets?: Iterable<string>
+  ): Promise<number> {
+    return popRollbackJournalSegment.call(this, stack, region, moves, regeneratedSecrets);
   }
 
   markRollbackJournalSuperseded(

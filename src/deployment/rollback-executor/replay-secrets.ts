@@ -27,6 +27,7 @@ import {
   regionLessSecretName,
 } from '../secret-region-classification.js';
 import { type ProducerRegionEvidence } from '../producer-regions-scope.js';
+import { regeneratedRevision, regeneratedSecretsSoFar } from './regenerated-scope.js';
 import { type RollbackExecutorContext } from './types.js';
 import { quotedPlainOr, shownLogicalId, rerunRollbackPhrase } from './messages.js';
 
@@ -43,27 +44,31 @@ export function replayProducerRegionEvidence(ctx: RollbackExecutorContext): Prod
  * that embed their region.
  */
 export class ReplayResolvers {
-  readonly primary: IntrinsicFunctionResolver;
+  private current: IntrinsicFunctionResolver;
   private readonly pinned = new Map<string, IntrinsicFunctionResolver>();
   private readonly stackRegion: string;
-  /**
-   * Set only on a resolver built fresh for the op, so no earlier cache entry answers for a
-   * regenerated secret.
-   */
-  readonly regeneratedSecrets: ReadonlySet<string>;
+  readonly regeneratedSecrets: ReadonlySet<string> = regeneratedSecretsSoFar();
+  private regeneratedAtBuild = regeneratedRevision();
 
-  constructor(
-    stackRegion: string,
-    regeneratedSecrets: ReadonlySet<string> | undefined = new Set()
-  ) {
+  constructor(stackRegion: string) {
     this.stackRegion = stackRegion;
-    this.primary = new IntrinsicFunctionResolver(stackRegion);
-    this.regeneratedSecrets = regeneratedSecrets ?? new Set();
+    this.current = new IntrinsicFunctionResolver(stackRegion);
+  }
+
+  /** Rebuilt once a secret was regenerated: the old one's cache holds its earlier value. */
+  get primary(): IntrinsicFunctionResolver {
+    if (regeneratedRevision() !== this.regeneratedAtBuild) {
+      this.regeneratedAtBuild = regeneratedRevision();
+      this.current = new IntrinsicFunctionResolver(this.stackRegion);
+      this.pinned.clear();
+    }
+    return this.current;
   }
 
   forRegion(region: string): IntrinsicFunctionResolver {
     const target = canonicalizeRegion(region);
-    if (target === canonicalizeRegion(this.stackRegion)) return this.primary;
+    const { primary } = this;
+    if (target === canonicalizeRegion(this.stackRegion)) return primary;
     const cached = this.pinned.get(target);
     if (cached) return cached;
     const scoped = new IntrinsicFunctionResolver(target);

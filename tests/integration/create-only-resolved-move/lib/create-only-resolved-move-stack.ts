@@ -5,6 +5,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as kinesis from 'aws-cdk-lib/aws-kinesis';
 import * as firehose from 'aws-cdk-lib/aws-kinesisfirehose';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as sns from 'aws-cdk-lib/aws-sns';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
@@ -112,5 +113,7 @@ export class CreateOnlyResolvedMoveStack extends cdk.Stack {
       launchTemplate: { launchTemplateName: holder.attrValue, version: '1' },
     });
     hiddenInstance.addDependency(hiddenTemplate);
+    // The same value in a create-only property AWS returns: re-checked, never asked about.
+    new sns.CfnTopic(this, 'HiddenTopic', { topicName: holder.attrValue });
   }
 }

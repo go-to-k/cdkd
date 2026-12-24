@@ -1,3 +1,4 @@
+import { noteRegeneratedSecrets, unrestoredSecretsSoFar } from './regenerated-scope.js';
 import type { ReplayMoves } from './plan/classify.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
@@ -14,6 +15,11 @@ import type {
   SupersededResourceRecord,
 } from '../../types/state.js';
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
+import {
+  inPlaceResolverRecords,
+  isSchemaUpdate,
+  recreateLostResolvers,
+} from './replay-lost-resolvers.js';
 import { restoreHeldInlinePolicies } from './replay-inline-policy-restore.js';
 import {
   type CompletedOperation,
@@ -177,7 +183,6 @@ export async function replayRollbackUnbound(
     operations.filter((op) => startedOf(op).length > 0),
     stateResources
   );
-  const regenerated = new Map<string, Set<string>>();
   const pendingRegenerating = new Map(
     steps
       .filter((step) => step.op.changeType !== 'CREATE' && step.part !== 'delete-new')
@@ -194,6 +199,12 @@ export async function replayRollbackUnbound(
   >();
   const recreatedAhead = new Set<CompletedOperation>();
   const failedOps = new Set<CompletedOperation>();
+  // A skipped restore generates nothing, now or on a re-run: only a failed one is worth waiting for.
+  const failedReverts = new Set<CompletedOperation>();
+  const unrestoredHere = (): string[] =>
+    [...failedReverts]
+      .filter((op) => revertRegeneratesSecret(op, stateResources))
+      .flatMap((op) => [...regeneratedSecretAddresses(op)]);
   const supersededSkips = new Set<CompletedOperation>();
   const keptForReaders = new Set<CompletedOperation>();
   const settledSkips = new Set<CompletedOperation>();
@@ -307,10 +318,6 @@ export async function replayRollbackUnbound(
         safeMsg`Rollback restores ${shownLogicalId(op.logicalId)} before secret ${shownLogicalId(blockedBehind)}, whose restore generates a new value, so it may keep the value from before the deploy. Run ${proseQuoted(cdkdRemedy('cdkd drift', stackName, '--revert'))} after the rollback to restore it from the secret's current value.`
       );
     }
-    const readsRegenerated = new Set<string>();
-    for (const id of revertReferences(op, stateResources)) {
-      for (const address of regenerated.get(id) ?? []) readsRegenerated.add(address);
-    }
     // Read before the revert replaces the record.
     const forward = revertMayMoveRevision(op)
       ? forwardRevisionValues(op, stateResources)
@@ -350,7 +357,7 @@ export async function replayRollbackUnbound(
       stateResources,
       stackName,
       ctx,
-      readsRegenerated.size === 0 ? resolver : new ReplayResolvers(ctx.region, readsRegenerated),
+      resolver,
       orphanLogicalIds,
       result,
       options.onOrphan,
@@ -394,6 +401,7 @@ export async function replayRollbackUnbound(
     }
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
+      if (result.failures > failuresBefore) failedReverts.add(op);
       if (settledLostIds.has(op.logicalId)) {
         supersededSkips.add(op);
         settledSkips.add(op);
@@ -408,7 +416,7 @@ export async function replayRollbackUnbound(
       if (keptForReaders.has(op)) supersededSkips.add(op);
       if (reverses && op.oldDeletedBeforeCreate === true) await repointReaders(op, undefined);
     } else {
-      if (regenerates) regenerated.set(op.logicalId, regeneratedSecretAddresses(op));
+      if (regenerates) noteRegeneratedSecrets(regeneratedSecretAddresses(op));
       noteRevisionMove(revisionMoves, op, stateResources, forward);
       if (reverses) await repointReaders(op, forwardRecord);
       else if (reversedEarlier && typeof op.physicalId === 'string') {
@@ -524,13 +532,28 @@ export async function replayRollbackUnbound(
   const reversalRan = new Set<string>();
   const runReadyLate = async (all: boolean): Promise<void> => {
     if (lateQueue.length === 0 || options.lateFailedOps === undefined) return;
+    const reads = (f: FailedOperation, addresses: Iterable<string>): boolean =>
+      leafReadsSecret(JSON.stringify(f.previousState?.properties ?? {}), new Set(addresses));
+    const waiting = [...pendingRegenerating.values()].flatMap((a) => [...a]);
+    const unrestored = [...unrestoredSecretsSoFar(), ...unrestoredHere()];
     const ready = lateQueue.filter(
       (f) =>
-        all ||
-        stringDependencies(f.previousState?.dependencies).every(
-          (id) => !opIds.has(id) || reversalRan.has(id)
-        )
+        !reads(f, unrestored) &&
+        (all ||
+          (!reads(f, waiting) &&
+            stringDependencies(f.previousState?.dependencies).every(
+              (id) => !opIds.has(id) || reversalRan.has(id)
+            )))
     );
+    if (all) {
+      for (const f of lateQueue.filter((op) => !ready.includes(op))) {
+        ctx.logger.warn(
+          safeMsg`Rollback: ${shownLogicalId(f.logicalId)}, which the failed deploy had deleted, is not re-created until the secret it reads is restored, which generates a new value. Run the rollback again once the secret's failure above is fixed, or pass --orphan with the logical id of the secret to leave the secret as it is.`
+        );
+        // Counted, so the caller keeps the journal entry that re-creates it.
+        result.failures++;
+      }
+    }
     if (ready.length === 0) return;
     for (const f of ready) lateQueue.splice(lateQueue.indexOf(f), 1);
     ctx.logger.debug(
@@ -626,7 +649,9 @@ export async function replayRollbackUnbound(
     await runOp(op);
     reversalRan.add(op.logicalId);
   }
-  if (!result.interrupted && !options.isInterrupted?.()) await runReadyLate(true);
+  // Set it here too: with every step done, nothing else tells the caller to keep the journal.
+  if (lateQueue.length > 0 && options.isInterrupted?.()) result.interrupted = true;
+  if (!result.interrupted) await runReadyLate(true);
   if (!result.interrupted) await sweepReaders();
   // A re-run reads this op as done and would never delete the pending new copy: record it as
   // superseded or delete it now.
@@ -645,6 +670,29 @@ export async function replayRollbackUnbound(
   // Must run even when interrupted.
   await restoreHeldInlinePolicies(inlinePolicyWriters, stateResources, stackName, ctx, result);
 
+  const failedResolvers = inPlaceResolverRecords(failedOps);
+  const unrestoredSecrets = new Set(unrestoredHere());
+  await recreateLostResolvers({
+    revertedSchemas: operations.filter(
+      (op) =>
+        isSchemaUpdate(op) &&
+        reversalRan.has(op.logicalId) &&
+        !failedOps.has(op) &&
+        !orphanLogicalIds.has(op.logicalId)
+    ),
+    leftAlone: new Set([
+      ...orphanLogicalIds,
+      ...[...failedOps].map((op) => op.logicalId).filter((id) => !failedResolvers.has(id)),
+    ]),
+    previousRecords: failedResolvers,
+    unrestoredSecrets,
+    stateResources,
+    stackName,
+    ctx,
+    result,
+    options: { ...options, revisionMoves },
+  });
+
   if (revisionMoves.size > 0) {
     const left = readersLeftOnOldRevision(stateResources, revisionMoves).filter(
       (id) => !namedReaders.has(id)
@@ -661,7 +709,7 @@ export async function replayRollbackUnbound(
     ctx.logger.info('Rollback completed. Some resources may remain if deletion failed.');
     ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
   }
-  if (regenerated.size > 0) result.regeneratedSecrets = regenerated;
+  if (unrestoredSecrets.size > 0) result.unrestoredSecrets = unrestoredSecrets;
   return result;
 }
 

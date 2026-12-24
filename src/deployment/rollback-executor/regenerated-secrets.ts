@@ -1,6 +1,7 @@
 import { dynamicReferenceBody } from '../secret-redaction/recorded-secrecy.js';
 import type { ResourceState } from '../../types/state.js';
-import { type CompletedOperation } from './types.js';
+import { graphQLSchemaApiId, resolverApiId } from '../../provisioning/providers/appsync/shared.js';
+import { type CompletedOperation, type FailedOperation } from './types.js';
 import { deepEqual, isReplacementOp } from './plan/classify.js';
 import { dynamicReferenceTokens } from '../secret-redaction.js';
 
@@ -23,7 +24,18 @@ export function revertRegeneratesSecret(
   return !deepEqual(previousGenerate, forward?.['GenerateSecretString']);
 }
 
-export function regeneratedSecretAddresses(op: CompletedOperation): Set<string> {
+/** The same for a failed update, whose attempt is its forward bag. */
+export function regeneratesOnRevert(op: FailedOperation): boolean {
+  const { attemptedProperties: properties, ...rest } = op;
+  return revertRegeneratesSecret(
+    { ...rest, ...(properties && { properties }) } as CompletedOperation,
+    {}
+  );
+}
+
+export function regeneratedSecretAddresses(
+  op: Pick<CompletedOperation, 'previousState'>
+): Set<string> {
   const out = new Set<string>();
   const id = op.previousState?.physicalId;
   if (typeof id === 'string' && id !== '') out.add(id);
@@ -64,7 +76,33 @@ export function readsRegeneratingSecret(
 ): boolean {
   const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
   if (record === undefined) return false;
-  const text = JSON.stringify(record.properties ?? {});
+  const read = [record];
+  if (
+    record.resourceType === 'AWS::AppSync::GraphQLSchema' &&
+    typeof record.physicalId === 'string'
+  ) {
+    // Its revert re-creates the resolvers AWS deleted with a field.
+    const api = graphQLSchemaApiId(record.physicalId);
+    read.push(
+      ...Object.values(stateResources).filter(
+        (r) =>
+          r.resourceType === 'AWS::AppSync::Resolver' &&
+          typeof r.physicalId === 'string' &&
+          resolverApiId(r.physicalId) === api
+      )
+    );
+    // The re-create sends a completed update's pre-deploy record.
+    read.push(
+      ...completedOps.flatMap((op) =>
+        op.resourceType === 'AWS::AppSync::Resolver' &&
+        typeof op.previousState?.physicalId === 'string' &&
+        resolverApiId(op.previousState.physicalId) === api
+          ? [op.previousState]
+          : []
+      )
+    );
+  }
+  const text = JSON.stringify(read.map((r) => r.properties ?? {}));
   return completedOps.some(
     (op) =>
       revertRegeneratesSecret(op, stateResources) &&

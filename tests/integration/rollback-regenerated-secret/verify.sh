@@ -226,6 +226,63 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
 fi
 echo "    OK: no drift after the v3 rollback"
 
+echo "==> Phase 3b: a later deploy that leaves the secret alone fails -- the rollback must not go back to an older password"
+set +e
+ROLLBACK_SECRET_FAIL=reader-only node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/deploy-v3b.log" 2>&1
+DEPLOY_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/deploy-v3b.log" || true
+if [ "${DEPLOY_RC}" -eq 0 ]; then
+  echo "FAIL: the v3b deploy unexpectedly SUCCEEDED (the failing queue did not fail)" >&2
+  exit 1
+fi
+if ! grep -qE 'Rollback: Fn[A-Za-z0-9]* restored successfully' "${LOG_DIR}/deploy-v3b.log"; then
+  echo "FAIL: premise not reproduced: the rollback did not restore the function" >&2
+  exit 1
+fi
+expect_eq "the secret kept its password" \
+  "$([ "$(secret_password)" = "${RB3_PW}" ] && echo yes || echo no)" "yes"
+expect_eq "function PW equals the secret's current password after v3b" \
+  "$([ "$(function_pw)" = "${RB3_PW}" ] && echo yes || echo no)" "yes"
+
+echo "==> Phase 3c: two kept failed deploys, the newer one changed the secret -- one rollback undoes both"
+for MODE in reader-only true; do
+  set +e
+  ROLLBACK_SECRET_FAIL="${MODE}" node "${LOCAL_DIST}" deploy "${STACK}" --no-rollback \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/deploy-v3c-${MODE}.log" 2>&1
+  DEPLOY_RC=$?
+  set -e
+  if [ "${DEPLOY_RC}" -eq 0 ]; then
+    echo "FAIL: the v3c ${MODE} deploy unexpectedly SUCCEEDED (the failing queue did not fail)" >&2
+    exit 1
+  fi
+done
+V3C_PW="$(secret_password)"
+expect_eq "v3c forward password length" "${#V3C_PW}" "24"
+node "${LOCAL_DIST}" rollback "${STACK}" --force \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${LOG_DIR}/rollback-v3c.log" 2>&1 || {
+  echo "FAIL: cdkd rollback of the two kept deploys failed" >&2
+  sed 's/^/  /' "${LOG_DIR}/rollback-v3c.log" >&2
+  exit 1
+}
+if [ "$(grep -cE 'Rollback: Fn[A-Za-z0-9]* restored successfully' "${LOG_DIR}/rollback-v3c.log")" -ne 2 ]; then
+  echo "FAIL: premise not reproduced: the rollback did not restore the function twice" >&2
+  exit 1
+fi
+RB3C_PW="$(secret_password)"
+expect_eq "v3c rolled-back password length" "${#RB3C_PW}" "20"
+expect_eq "the v3c rollback regenerated the secret" \
+  "$([ "${RB3C_PW}" != "${RB3_PW}" ] && echo yes || echo no)" "yes"
+expect_eq "function PW equals the secret's current password after v3c" \
+  "$([ "$(function_pw)" = "${RB3C_PW}" ] && echo yes || echo no)" "yes"
+expect_eq "rolled-back function PLAIN after v3c" \
+  "$(aws lambda get-function-configuration --function-name "${FN_NAME}" --region "${REGION}" \
+    --query 'Environment.Variables.PLAIN' --output text)" "one"
+assert_gone "the journal remains after both deploys were rolled back" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --key "cdkd/${STACK}/${REGION}/rollback-journal.json"
+
 echo "==> Phase 4: deploy v4 (a parameter moves into the secret's reference, failing queue last) -- expect FAILURE"
 expect_eq "pre-v4 Hold value" "$(hold_value)" "plain-v1"
 set +e

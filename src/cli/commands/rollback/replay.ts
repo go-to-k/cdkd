@@ -1,3 +1,8 @@
+import {
+  noteRegeneratedSecrets,
+  regeneratedSecretsSoFar,
+  withRegeneratedSecrets,
+} from '../../../deployment/rollback-executor/regenerated-scope.js';
 import { holdStartedRotations } from '../../../deployment/rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from '../../../deployment/pending-key-holds.js';
 import { refuseKeyJournalParseFailure } from '../../../deployment/unsettled-key-holds.js';
@@ -72,6 +77,7 @@ import {
   type FailedOpReplayResult,
   type RevisionMoves,
   type RollbackExecutorContext,
+  resolversBeforeCompleted,
 } from '../../../deployment/rollback-executor.js';
 import { RollbackInlinePolicyWriters } from '../../../deployment/inline-policy-claims.js';
 import { makeForeignHolderScan } from '../../../deployment/rollback-executor/journaled-orphans.js';
@@ -155,7 +161,7 @@ export interface RollbackReplayContext {
 export function runRollbackReplay(ctx: RollbackReplayContext): Promise<void> {
   return withStackAccessKeys(
     false,
-    () => runRollbackReplayScoped(ctx),
+    () => withRegeneratedSecrets(() => runRollbackReplayScoped(ctx)),
     bucketKeyRecords(ctx.setup.stateBackend),
     keptAccessKeyWriter(ctx.setup.stateBackend, ctx.stackName, ctx.region)
   );
@@ -192,7 +198,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
   const interruptedError = (): PartialFailureError =>
     new PartialFailureError(
       `Rollback interrupted. Journal preserved — re-run the rollback to finish.` +
-        rerunRollback(stackName)
+        rerunRollback(stackName, options)
     );
   process.on('SIGINT', sigintHandler);
   const unforwardSigterm = forwardSigtermToSigint();
@@ -285,27 +291,31 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     );
     // Refuse before any replay: replaying older parent segments first would revert the child past
     // the completed ops its failed deploy left in its journal.
-    if (!options.revertFailed) {
-      for (const segment of journal.segments) {
-        const failedRows = splitImportedOps(segment.failedOperations ?? [], segment).replay;
-        for (const logicalId of revertedNestedRowIds(failedRows)) {
-          const child = nestedChildStackName(stackName, logicalId);
-          const childJournal = await setup.stateBackend
-            .loadRollbackJournal(child, region)
-            .catch(() => null);
-          const unreverted = (childJournal?.segments ?? []).some(
-            (s) =>
-              s.runId === segment.runId &&
-              s.reason !== NESTED_PENDING_PARENT_REASON &&
-              splitImportedOps(s.operations, s).replay.length > 0
+    for (const segment of journal.segments) {
+      const failedRows = splitImportedOps(segment.failedOperations ?? [], segment).replay;
+      for (const logicalId of revertedNestedRowIds(failedRows)) {
+        const orphaned = options.orphan?.includes(logicalId) === true;
+        if (options.revertFailed && !orphaned) continue;
+        const child = nestedChildStackName(stackName, logicalId);
+        const childJournal = await setup.stateBackend
+          .loadRollbackJournal(child, region)
+          .catch((error: unknown) => {
+            // Without --orphan the child's own revert refuses an unreadable journal.
+            if (orphaned) throw error;
+            return null;
+          });
+        const unreverted = (childJournal?.segments ?? []).some(
+          (s) =>
+            s.runId === segment.runId &&
+            s.reason !== NESTED_PENDING_PARENT_REASON &&
+            splitImportedOps(s.operations, s).replay.length > 0
+        );
+        if (unreverted) {
+          throw new Error(
+            `Nested stack ${plainOrDescribed(child, 'nested stack name')} failed during a deploy this journal records, and its ` +
+              `own journal still holds that deploy's completed operations. Re-run with ` +
+              `--revert-failed${orphaned ? ' and without --orphan for it' : ''} so they are reverted in order with the parent's.`
           );
-          if (unreverted) {
-            throw new Error(
-              `Nested stack ${plainOrDescribed(child, 'nested stack name')} failed during a deploy this journal records, and its ` +
-                `own journal still holds that deploy's completed operations. Re-run with ` +
-                `--revert-failed so they are reverted in order with the parent's.`
-            );
-          }
         }
       }
     }
@@ -553,7 +563,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
               (started
                 ? `The resource was reverted in AWS; re-run the rollback to reconcile state.`
                 : 'No step of the rollback has run.') +
-              rerunRollback(stackName)
+              rerunRollback(stackName, options)
           );
         }
       }
@@ -595,6 +605,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;
         addRestoredMoves(revisionMoves, segment.restoredMoves);
+        noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;
         const cleanup = segmentCleanupOptions(completedOps.length > 0, supersededHost, baseState);
@@ -642,7 +653,11 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     deferred: deferredReaders,
                     late: lateRecreates,
                   } = splitDeferredReaders(
-                    failedOpsToReplay(failedOps.replay, options.revertFailed === true),
+                    failedOpsToReplay(
+                      failedOps.replay,
+                      options.revertFailed === true,
+                      orphanLogicalIds
+                    ),
                     stateResources,
                     completedOps
                   );
@@ -650,7 +665,17 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     segment,
                     writable: () => !declinedRewrite,
                     set: (ops) =>
-                      setup.stateBackend.setRollbackJournalFailedOperations(stackName, region, ops),
+                      setup.stateBackend.setRollbackJournalFailedOperations(
+                        stackName,
+                        region,
+                        ops,
+                        ...((regeneratedSecretsSoFar().size === 0
+                          ? []
+                          : [undefined, regeneratedSecretsSoFar()]) as [
+                          undefined?,
+                          ReadonlySet<string>?,
+                        ])
+                      ),
                     logger,
                     stackName,
                     region,
@@ -671,6 +696,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                       rolledBackCreates.push(create),
                     inlinePolicyWriters,
                     revisionMoves,
+                    ...resolversBeforeCompleted(completedOps, stateResources, orphanLogicalIds),
                   };
                   if (failedToReplay.length > 0) {
                     const failedResult = await firstFailedOpPass(
@@ -763,7 +789,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
             'The rollback kept an access key for resources that may still read it, but could not ' +
               'save that in state, so the rollback journal keeps this step.'
           );
-          logger.error(rerunRollback(stackName));
+          logger.error(rerunRollback(stackName, options));
         }
         totalFailures += result.failures;
         totalWarnings += result.warnings + (nestedRun?.warnings ?? 0) + displaced.length;
@@ -775,7 +801,13 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         if (result.failures > 0) {
           break;
         }
-        await popCarryingMoves(setup.stateBackend, stackName, region, revisionMoves);
+        await popCarryingMoves(
+          setup.stateBackend,
+          stackName,
+          region,
+          revisionMoves,
+          regeneratedSecretsSoFar()
+        );
         journal.segments.pop();
         // Drop after the pop, so after a failed pop the re-run still finds these segments.
         await dropSettledNestedJournals({
@@ -825,7 +857,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     if (totalFailures > 0) {
       throw new PartialFailureError(
         `Rollback completed with ${totalFailures} failed operation(s). Journal preserved` +
-          failedRollbackTail(stackName, region, failedOrphanIds, totalFailures)
+          failedRollbackTail(stackName, region, failedOrphanIds, totalFailures, options)
       );
     }
     if (totalWarnings > 0) {

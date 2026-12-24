@@ -84,7 +84,11 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     for (const op of [...failedOps.displaced, ...completedOps.displaced]) {
       logger.info(displacedOpLabel(op, segment));
     }
-    const failedToReplay = failedOpsToReplay(failedOps.replay, options.revertFailed === true);
+    const failedToReplay = failedOpsToReplay(
+      failedOps.replay,
+      options.revertFailed === true,
+      orphanLogicalIds
+    );
     if (failedOps.replay.length > 0) {
       if (failedToReplay.length > 0) {
         const failedPlan = await inSegmentScope(segment, () =>
@@ -116,7 +120,9 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
             (createRefusedForTakenName(fop)
               ? `— its CREATE FAILED mid-deploy: ${nameTakenCreateNote(fop)}`
               : `— its ${plainOrDescribed(fop.changeType, 'change type')} ` +
-                `FAILED mid-deploy; pass --revert-failed to attempt reverting it`)
+                (orphanLogicalIds.has(fop.logicalId)
+                  ? `FAILED mid-deploy; left out by --orphan`
+                  : `FAILED mid-deploy; pass --revert-failed to attempt reverting it`))
         );
       }
     }

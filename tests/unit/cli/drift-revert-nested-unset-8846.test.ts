@@ -136,18 +136,21 @@ describe('drift --revert of a nested member unset at record time (go-to-k/cdkd#8
     expect(r.withheld).toBeUndefined();
   });
 
-  it('sends the clearing value on the Cloud Control route, and only by that route', async () => {
+  it.each([
+    [CACHE_POLICY, 'CachePolicyConfig'],
+    ['AWS::CloudFront::OriginRequestPolicy', 'OriginRequestPolicyConfig'],
+  ])('sends the clearing value on the Cloud Control route, and only by that route: %s', async (type, block) => {
     const config = { Name: 'n', DefaultTTL: 60 };
     const bags = {
-      type: CACHE_POLICY,
-      template: { CachePolicyConfig: config },
-      observed: { CachePolicyConfig: config },
-      aws: { CachePolicyConfig: { ...config, Comment: 'oob' } },
+      type,
+      template: { [block]: config },
+      observed: { [block]: config },
+      aws: { [block]: { ...config, Comment: 'oob' } },
     };
     const cc = await detectAndRevert({ ...bags, route: 'cc-api' });
-    expect(cc.desired?.['CachePolicyConfig']).toEqual({ ...config, Comment: '' });
+    expect(cc.desired?.[block]).toEqual({ ...config, Comment: '' });
     const sdk = await detectAndRevert({ ...bags, route: 'sdk' });
-    expect(sdk.desired?.['CachePolicyConfig']).toEqual(config);
+    expect(sdk.desired?.[block]).toEqual(config);
   });
 
   it('is clean once AWS holds the cleared spelling, and drifted for any other value', async () => {

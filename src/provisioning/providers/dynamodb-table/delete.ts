@@ -16,6 +16,7 @@ import {
   TABLE_DELETE_INDEX_BUSY_MAX_RETRIES,
   DELETE_INDEX_WAIT_PROCEED_NOTE,
   TABLE_INDEX_NOUN,
+  acceptResentTableDelete,
   deleteTableWithIndexBusyRetry,
   maskedLogger,
   waitForIndexesSettled,
@@ -259,7 +260,9 @@ export async function deleteTableResource(
       maxRetries: TABLE_DELETE_INDEX_BUSY_MAX_RETRIES,
       logger: loopLogger,
       deleteTable: async () => {
-        await this.dynamoDBClient.send(new DeleteTableCommand({ TableName: physicalId }));
+        await acceptResentTableDelete(() =>
+          this.dynamoDBClient.send(new DeleteTableCommand({ TableName: physicalId }))
+        );
         // AWS accepted the delete: nothing after this may re-enable protection.
         flip.deleteAccepted = true;
       },
