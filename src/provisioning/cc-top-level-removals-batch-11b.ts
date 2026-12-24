@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-11b (dated in scripts/cfn-verdicts.ts) */
+import { refused16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_15, RESET_15, refusedViaCc15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_14, RESET_14, refused14, refusedViaCc14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
@@ -58,6 +59,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::Glue::Catalog',
     {
+      TargetRedshiftCatalog: refused16(
+        'Glue refuses every TargetRedshiftCatalog update',
+        'keep TargetRedshiftCatalog in the template'
+      ),
       AllowFullTableExternalDataAccess: RESET_11,
       CreateDatabaseDefaultPermissions: refused11(
         'Glue requires CreateDatabaseDefaultPermissions to stay an empty list or IAM_ALLOWED_PRINCIPALS',
@@ -564,11 +569,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::Transfer::Server',
     {
+      EndpointType: refused16(
+        'without EndpointType the server is PUBLIC, which cannot have EndpointDetails',
+        'keep EndpointType, or remove EndpointDetails as well while the server is OFFLINE',
+        { onlyWhileDeclared: ['EndpointDetails'] }
+      ),
       Certificate: KEPT_14,
       Protocols: RESET_14,
-      EndpointDetails: refused11(
-        'the Transfer Family handler fails on a missing EndpointDetails',
-        'keep EndpointDetails in the template'
+      EndpointDetails: refused16(
+        'Transfer Family requires EndpointDetails while EndpointType is VPC or VPC_ENDPOINT',
+        'keep EndpointDetails, or remove EndpointType as well while the server is OFFLINE',
+        { onlyWhileSiblingValue: { property: 'EndpointType', values: ['VPC', 'VPC_ENDPOINT'] } }
       ),
       IdentityProviderDetails: refused11(
         'Transfer Family requires IdentityProviderDetails for the declared IdentityProviderType',

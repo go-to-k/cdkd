@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-6 (dated in scripts/cfn-verdicts.ts) */
+import { refused16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_14 } from './cc-top-level-removals-batch-14.js';
 import { RESET_13 } from './cc-top-level-removals-batch-13.js';
 import { refused12 } from './cc-top-level-removals-batch-12.js';
@@ -145,6 +146,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
   [
     'AWS::MediaPackageV2::Channel',
     {
+      MultiviewConfiguration: refused16(
+        'MediaPackage requires MultiviewConfiguration on a channel whose InputType is MULTIVIEW',
+        'keep MultiviewConfiguration in the template'
+      ),
       Description: RESET,
       InputSwitchConfiguration: RESET,
       OutputHeaderConfiguration: RESET,
