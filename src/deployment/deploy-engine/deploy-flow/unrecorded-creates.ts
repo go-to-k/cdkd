@@ -26,7 +26,7 @@ export async function warnOfUnrecordedCreates(
         safeMsg`${left.logicalId} (${left.resourceType}): an earlier deploy of this stack was about to ` +
           safeMsg`create it under the name ${left.name} and did not finish, and no record of this stack ` +
           `holds that name. If a resource of that name exists in AWS and is yours, no state file of ` +
-          `this stack names it and no cdkd destroy removes it: delete it by hand.`
+          `this stack names it, so destroying this stack does not remove it: delete it by hand.`
       )
   );
 }

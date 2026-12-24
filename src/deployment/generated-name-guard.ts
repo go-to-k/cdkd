@@ -109,8 +109,10 @@ export class GeneratedNameGuard {
   private readonly writes = new Set<Promise<void>>();
   private evidenceRead: Promise<Evidence> | undefined;
   private abandonedRead: Promise<number | undefined> | undefined;
-  private earlierCreatesByName: Promise<ReadonlyMap<string, RecordedAdoptingCreate> | undefined> =
-    Promise.resolve(undefined);
+  /** `null`: the read failed, so any id may hold an earlier run's intent. */
+  private earlierCreatesByName: Promise<
+    ReadonlyMap<string, RecordedAdoptingCreate> | undefined | null
+  > = Promise.resolve(undefined);
   private historyRead: Promise<readonly KeptInHistory[]> | undefined;
   private recordedRead:
     | Promise<
@@ -178,7 +180,7 @@ export class GeneratedNameGuard {
     for (const c of candidates) guard.candidates.set(c.logicalId, c);
     // Read before this deploy records its own intents: only an earlier run's count.
     if (candidates.some((c) => c.refusesTakenName === true)) {
-      guard.earlierCreatesByName = recordedCreatesByName().catch(() => undefined);
+      guard.earlierCreatesByName = recordedCreatesByName().catch(() => null);
     }
     guard.ask(candidates.filter((c) => !c.deferred));
     return guard;
@@ -412,7 +414,8 @@ export class GeneratedNameGuard {
     const earlier = await this.earlierCreatesByName;
     // An earlier run's intent outlives this run unless this create returned: its resource may exist.
     const earlierHolds = (id: string): boolean =>
-      this.candidates.get(id)?.refusesTakenName === true && earlier?.has(id) === true;
+      this.candidates.get(id)?.refusesTakenName === true &&
+      (earlier === null || earlier?.has(id) === true);
     const drop = [...this.recorded].filter(
       (id) =>
         (!this.sent.has(id) || this.returned.has(id) || this.rejected.has(id)) &&

@@ -151,7 +151,7 @@ export function orphanedNameCollisionAdvice(
       `and re-running collides with it again.`
     : earlierUnfinishedCreate
       ? `${shownLogicalId}: the name AWS reports as taken (${shownId}) is one cdkd DERIVED from ` +
-        `the logical id, and an earlier deploy of this stack sent this create under that name ` +
+        `the logical id, and an earlier deploy of this stack was sending this create under that name ` +
         `but never recorded the resource: that deploy was killed or lost its terminal before ` +
         `the create returned, or the create's outcome was unknown. The holder is most likely ` +
         `the resource that create made, which is in no state file, so no rollback or cdkd ` +

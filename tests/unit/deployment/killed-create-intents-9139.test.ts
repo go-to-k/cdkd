@@ -268,6 +268,18 @@ describe("an earlier deploy's unfinished create", () => {
     }
   });
 
+  it('an unreadable earlier read keeps the entry through an unsent re-run', async () => {
+    const store = storeOf(earlier());
+    store.load.mockRejectedValueOnce(new Error('SlowDown'));
+    await run(store, async () => {
+      const guard = GeneratedNameGuard.start(inputOf([create('S', STREAM)], refusingProvider()))!;
+      guard.recordPlannedIntents();
+      await guard.admit('S', {});
+      await guard.settle();
+    });
+    expect(store.current()!.sent['S']).toBeDefined();
+  });
+
   it('a successful deploy whose template no longer has it warns of it once, then forgets it', async () => {
     const store = storeOf(
       sentDoc({
@@ -381,7 +393,7 @@ describe('the collision advice names the cause', () => {
 
   it('an unfinished earlier deploy of this stack, never a Retain rollback, when the ledger says so', () => {
     const text = advice(true)!;
-    expect(text).toContain('an earlier deploy of this stack sent this create under that name');
+    expect(text).toContain('an earlier deploy of this stack was sending this create under that name');
     expect(text).not.toMatch(/Retain/);
     expect(text).toContain('Adopt with: cdkd import App');
     // The intent is written before the send, so the holder may still be another deployment's.
