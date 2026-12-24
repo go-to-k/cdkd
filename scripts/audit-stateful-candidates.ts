@@ -1301,6 +1301,190 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
       'the instance; a recreate loses only the minted ARN, so an application grant set up outside ' +
       'the template keeps pointing at the old one.',
   ],
+  [
+    'AWS::StepFunctions::StateMachineVersion',
+    '(a) A numbered snapshot of a revision. Replacing it on a new revision is how a definition is published; executions belong to the state machine.',
+  ],
+  [
+    'AWS::StepFunctions::StateMachineAlias',
+    '(b) RoutingConfiguration divides traffic between separate versions.',
+  ],
+  [
+    'AWS::EC2::NetworkInterfaceAttachment',
+    '(b) Connects NetworkInterfaceId to InstanceId. Detaching keeps the interface.',
+  ],
+  [
+    'AWS::EC2::GatewayRouteTableAssociation',
+    '(b) Links RouteTableId to GatewayId. Both outlive the association.',
+  ],
+  [
+    'AWS::EC2::SecurityGroupVpcAssociation',
+    '(b) Links GroupId to VpcId. The group keeps its rules.',
+  ],
+  [
+    'AWS::EC2::TransitGatewayRoute',
+    '(a) DestinationCidrBlock, Blackhole and the attachment id declare one route.',
+  ],
+  [
+    'AWS::EC2::TransitGatewayAttachment',
+    '(b) Connects VpcId and SubnetIds to TransitGatewayId with declared Options. Routes another account made to the old attachment id are lost, as in CloudFormation.',
+  ],
+  [
+    'AWS::EC2::TransitGatewayVpcAttachment',
+    '(b) Connects VpcId and SubnetIds to TransitGatewayId with declared Options. Routes another account made to the old attachment id are lost, as in CloudFormation.',
+  ],
+  [
+    'AWS::EC2::TransitGatewayRouteTableAssociation',
+    '(b) Links an attachment to a transit gateway route table. Both outlive it.',
+  ],
+  [
+    'AWS::EC2::TransitGatewayRouteTablePropagation',
+    '(b) Links an attachment to a transit gateway route table. Propagated routes are derived from it.',
+  ],
+  [
+    'AWS::WAFv2::WebACLAssociation',
+    '(b) Links WebACLArn to ResourceArn. Counts and samples live with the web ACL.',
+  ],
+  [
+    'AWS::WAFRegional::WebACLAssociation',
+    '(b) Links WebACLId to ResourceArn. Both outlive the association.',
+  ],
+  [
+    'AWS::Bedrock::FlowAlias',
+    '(b) RoutingConfiguration selects separate flow versions.',
+  ],
+  [
+    'AWS::Route53Resolver::FirewallRuleGroupAssociation',
+    '(b) Links FirewallRuleGroupId to VpcId with a declared Priority.',
+  ],
+  [
+    'AWS::Route53Resolver::ResolverQueryLoggingConfigAssociation',
+    '(b) Links a logging configuration to a VPC. The logs live in the destination.',
+  ],
+  [
+    'AWS::Route53Resolver::ResolverRuleAssociation',
+    '(b) Links ResolverRuleId to VPCId. Both outlive the association.',
+  ],
+  [
+    'AWS::Route53Profiles::ProfileAssociation',
+    '(b) Links ProfileId to the VPC in ResourceId. Both outlive the association.',
+  ],
+  [
+    'AWS::Route53Profiles::ProfileResourceAssociation',
+    '(b) Links ResourceArn to ProfileId. Both outlive the association.',
+  ],
+  [
+    'AWS::ApiGateway::Deployment',
+    '(a) A copy of the API the template declares on RestApiId. Stages and logs are separate.',
+  ],
+  [
+    'AWS::ApiGatewayV2::Deployment',
+    '(a) A copy of the API the template declares on ApiId. Stages and logs are separate.',
+  ],
+  [
+    'AWS::IoT::PolicyPrincipalAttachment',
+    '(b) Links PolicyName to Principal. Both outlive the attachment.',
+  ],
+  [
+    'AWS::IoT::ThingPrincipalAttachment',
+    '(b) Links ThingName to Principal. Both outlive the attachment.',
+  ],
+  [
+    'AWS::IoT::Policy',
+    '(a) PolicyDocument declares the whole policy. Only a new PolicyName replaces it; principals attached outside the template must be attached again, as in CloudFormation.',
+  ],
+  [
+    'AWS::SSO::Assignment',
+    '(b) Links PermissionSetArn and PrincipalId to TargetId. All three outlive the assignment.',
+  ],
+  [
+    'AWS::IdentityStore::GroupMembership',
+    '(b) Links MemberId to GroupId. The user and the group are independent.',
+  ],
+  [
+    'AWS::VpcLattice::ServiceNetworkServiceAssociation',
+    '(b) Links ServiceIdentifier to ServiceNetworkIdentifier. Both outlive the association.',
+  ],
+  [
+    'AWS::VpcLattice::ServiceNetworkVpcAssociation',
+    '(b) Links VpcIdentifier to ServiceNetworkIdentifier with declared security groups.',
+  ],
+  [
+    'AWS::VpcLattice::ServiceNetworkResourceAssociation',
+    '(b) Links ResourceConfigurationId to ServiceNetworkId. Both outlive the association.',
+  ],
+  [
+    'AWS::VpcLattice::AuthPolicy',
+    '(a) Policy declares access on a separate ResourceIdentifier.',
+  ],
+  [
+    'AWS::VpcLattice::ResourcePolicy',
+    '(a) Policy declares access on a separate ResourceArn.',
+  ],
+  [
+    'AWS::Cognito::UserPoolUserToGroupAttachment',
+    '(b) Links Username to GroupName. The user and the group are independent.',
+  ],
+  [
+    'AWS::SQS::QueueInlinePolicy',
+    '(a) PolicyDocument declares access on a separate Queue. The messages stay in it.',
+  ],
+  [
+    'AWS::SNS::TopicInlinePolicy',
+    '(a) PolicyDocument declares access on a separate TopicArn.',
+  ],
+  [
+    'AWS::S3Express::BucketPolicy',
+    '(a) PolicyDocument declares access on a separate Bucket. The objects stay in it.',
+  ],
+  [
+    'AWS::S3Tables::TableBucketPolicy',
+    '(a) ResourcePolicy declares access on a separate TableBucketARN.',
+  ],
+  [
+    'AWS::S3Tables::TablePolicy',
+    '(a) ResourcePolicy declares access on a separate TableARN.',
+  ],
+  [
+    'AWS::S3ObjectLambda::AccessPointPolicy',
+    '(a) PolicyDocument declares access on a separate ObjectLambdaAccessPoint.',
+  ],
+  [
+    'AWS::S3::MultiRegionAccessPointPolicy',
+    '(a) Policy declares access on the separate access point MrapName.',
+  ],
+  [
+    'AWS::MSK::ClusterPolicy',
+    '(a) Policy declares access on a separate ClusterArn. The topics stay in it.',
+  ],
+  [
+    'AWS::SSM::ResourcePolicy',
+    '(a) Policy declares access on a separate ResourceArn.',
+  ],
+  [
+    'AWS::AmazonMQ::ConfigurationAssociation',
+    '(b) Selects a revision of a separate configuration for Broker.',
+  ],
+  [
+    'AWS::AppStream::ApplicationFleetAssociation',
+    '(b) Links ApplicationArn to FleetName. Both outlive the association.',
+  ],
+  [
+    'AWS::AppStream::ApplicationEntitlementAssociation',
+    '(b) Links ApplicationIdentifier to an entitlement of StackName.',
+  ],
+  [
+    'AWS::ServiceCatalogAppRegistry::AttributeGroupAssociation',
+    '(b) Links AttributeGroup to Application. Both outlive the association.',
+  ],
+  [
+    'AWS::ServiceCatalogAppRegistry::ResourceAssociation',
+    '(b) Links Resource to Application. Both outlive the association.',
+  ],
+  [
+    'AWS::ACMPCA::Permission',
+    '(a) Actions and Principal declare one permission on CertificateAuthorityArn.',
+  ],
 ]);
 
 export const FLOORS = {
@@ -1691,7 +1875,7 @@ const TOP_LEVEL_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-top-le
 export const UNREVIEWED_BASELINE = resolve(REPO_ROOT, 'scripts/stateful-unreviewed-baseline.txt');
 
 /** Ratchet ceiling: lower it when a baseline line leaves; never add a new type to the baseline. */
-export const MAX_UNREVIEWED_BASELINE = 1334;
+export const MAX_UNREVIEWED_BASELINE = 1288;
 
 export const MIN_REGISTRY_POPULATION = 1700;
 

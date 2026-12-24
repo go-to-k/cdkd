@@ -19,6 +19,8 @@ This fixture proves cdkd now **replaces** (DELETE old + CREATE new) on a rename.
 - `AWS::Events::Rule` (Name)
 - `AWS::SSM::Parameter` (Name)
 - `AWS::CloudWatch::Alarm` (AlarmName)
+- `AWS::ECR::Repository` (its replacement is refused at the plan)
+- `AWS::StepFunctions::StateMachineVersion` and the alias routing to it
 
 ## Phases
 
@@ -27,6 +29,11 @@ This fixture proves cdkd now **replaces** (DELETE old + CREATE new) on a rename.
    three stateful renames, and a deploy of v2 WITHOUT
    `--force-stateful-recreation` must refuse before anything is created: no
    `Creating new` line, no rollback, no `-v2` resource, every `-v1` intact.
+   With `CDKD_TEST_MIXED=true`, an ECR repository changes its name (known at the
+   plan) and an encryption type the same deploy moves: it must refuse at the
+   plan too. With `CDKD_TEST_VERSION=true`, a changed definition must replace the
+   `AWS::StepFunctions::StateMachineVersion` WITHOUT the flag, move the alias to
+   version 2 and delete version 1, as CloudFormation does (issue #9080).
 2. **Re-deploy** with `CDKD_TEST_UPDATE=true` renaming all to `-v2` — assert the
    `-v2` resources exist AND the `-v1` resources are **gone** (replacement, not an
    in-place no-op / orphan). A pre-fix run leaves `-v1` alive (and `-v2` absent,

@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
+import * as ecr from 'aws-cdk-lib/aws-ecr';
 import * as kinesis from 'aws-cdk-lib/aws-kinesis';
 import * as secrets from 'aws-cdk-lib/aws-secretsmanager';
 import * as sfn from 'aws-cdk-lib/aws-stepfunctions';
@@ -31,20 +32,33 @@ export class ReplacementImmutableNameStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // CDKD_TEST_MIXED changes the state machine in place, and two create-only
-    // properties of its version: a literal, and one the plan cannot read yet.
+    // CDKD_TEST_MIXED changes the state machine and a parameter in place, and two create-only
+    // properties of the repository: a literal, and one the plan cannot read yet.
     const mixed = process.env.CDKD_TEST_MIXED === 'true';
+    const newDefinition = mixed || process.env.CDKD_TEST_VERSION === 'true';
+    const encryption = new ssm.CfnParameter(this, 'Encryption', {
+      type: 'String',
+      value: mixed ? 'KMS' : 'AES256',
+    });
+    new ecr.CfnRepository(this, 'Repo', {
+      repositoryName: `${this.stackName}-repo-${mixed ? 'mixed' : 'base'}`.toLowerCase(),
+      encryptionConfiguration: { encryptionType: encryption.attrValue },
+    }).applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     const machine = new sfn.StateMachine(this, 'SM', {
       stateMachineName: `${this.stackName}-sm-${suffix}`,
       definitionBody: sfn.DefinitionBody.fromChainable(
-        new sfn.Pass(this, 'Pass', { comment: mixed ? 'mixed' : 'base' })
+        new sfn.Pass(this, 'Pass', { comment: newDefinition ? 'changed' : 'base' })
       ),
     });
-    new sfn.CfnStateMachineVersion(this, 'SMVersion', {
+    const version = new sfn.CfnStateMachineVersion(this, 'SMVersion', {
       stateMachineArn: machine.stateMachineArn,
       stateMachineRevisionId: machine.stateMachineRevisionId,
-      description: mixed ? 'mixed' : 'base',
-    }).applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    });
+    version.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    new sfn.CfnStateMachineAlias(this, 'SMAlias', {
+      name: `live-${suffix}`,
+      routingConfiguration: [{ stateMachineVersionArn: version.attrArn, weight: 100 }],
+    });
 
     new events.Rule(this, 'Rule', {
       ruleName: `${this.stackName}-rule-${suffix}`,

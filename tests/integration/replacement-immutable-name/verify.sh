@@ -110,6 +110,10 @@ cleanup() {
     aws ssm delete-parameter --name "/${STACK}/param-${s}" --region "${REGION}" >/dev/null 2>&1
     aws cloudwatch delete-alarms --alarm-names "${STACK}-alarm-${s}" --region "${REGION}" >/dev/null 2>&1
   done
+  for r in base mixed; do
+    aws ecr delete-repository --region "${REGION}" \
+      --repository-name "$(tr '[:upper:]' '[:lower:]' <<<"${STACK}-repo-${r}")" >/dev/null 2>&1
+  done
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -178,7 +182,7 @@ stream_live  "${STACK}-stream-v1" || { echo "FAIL: stream-v1 gone after the refu
 sm_live      "${STACK}-sm-v1"     || { echo "FAIL: sm-v1 gone after the refused Phase 1b" >&2; exit 1; }
 echo "    refused at the plan: no create, no rollback, v1 intact"
 
-# The version reads its revision id from the state machine the same deploy updates.
+# The repository reads its encryption type from the parameter the same deploy updates.
 echo "==> Phase 1c: a literal and an unresolved replacing change together refuse at the plan"
 sm_revision() {
   aws stepfunctions describe-state-machine --region "${REGION}" --state-machine-arn "$1" \
@@ -193,16 +197,16 @@ CDKD_TEST_MIXED=true node "${LOCAL_DIST}" diff "${STACK}" \
   || { echo "FAIL: cdkd diff exited non-zero in Phase 1c" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
 grep -q 'cdkd deploy refuses this stateful replacement at its plan, before any change' "${MIXED_LOG}" \
   || { echo "FAIL: Phase 1c diff did not warn about the stateful refusal" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
-SMVERSION_ROWS="$(grep -A12 'SMVersion' "${MIXED_LOG}" || true)"
-{ grep -qF -- '- Description: [requires replacement]' <<<"${SMVERSION_ROWS}" \
-  && grep -qF -- '- StateMachineRevisionId: [may require replacement]' <<<"${SMVERSION_ROWS}"; } \
-  || { echo "FAIL: Phase 1c diff shows no proven Description beside a pending StateMachineRevisionId" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
+REPO_ROWS="$(grep -A14 '\] Repo (AWS::ECR::Repository)' "${MIXED_LOG}" || true)"
+{ grep -qF -- '- RepositoryName: [requires replacement]' <<<"${REPO_ROWS}" \
+  && grep -qF -- '- EncryptionConfiguration: [may require replacement]' <<<"${REPO_ROWS}"; } \
+  || { echo "FAIL: Phase 1c diff shows no proven RepositoryName beside a pending EncryptionConfiguration" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
 if CDKD_TEST_MIXED=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${MIXED_LOG}" 2>&1; then
   echo "FAIL: Phase 1c deploy without --force-stateful-recreation succeeded" >&2; cat "${MIXED_LOG}" >&2; exit 1
 fi
-grep -q 'SMVersion (AWS::StepFunctions::StateMachineVersion) requires replacement (immutable property changed: Description)' "${MIXED_LOG}" \
-  || { echo "FAIL: Phase 1c deploy did not refuse the version" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
+grep -q 'Repo (AWS::ECR::Repository) requires replacement (immutable property changed: RepositoryName)' "${MIXED_LOG}" \
+  || { echo "FAIL: Phase 1c deploy did not refuse the repository" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
 if grep -qE 'updated|Creating new|Rolling back' "${MIXED_LOG}"; then
   echo "FAIL: Phase 1c deploy touched resources before refusing (refusal was not at the plan)" >&2
   cat "${MIXED_LOG}" >&2; exit 1
@@ -213,6 +217,27 @@ SM_AFTER="$(sm_revision "${SM_ARN}")"
 [ "${SM_AFTER}" = "${SM_BEFORE}" ] \
   || { echo "FAIL: Phase 1c the refused deploy changed the state machine: ${SM_BEFORE} -> ${SM_AFTER}" >&2; exit 1; }
 echo "    refused at the plan: the state machine was not touched"
+
+echo "==> Phase 1d: a changed definition replaces its version without --force-stateful-recreation (#9080)"
+alias_target() { # the only version the alias live-v1 routes to
+  aws stepfunctions describe-state-machine-alias --region "${REGION}" \
+    --state-machine-alias-arn "${SM_ARN}:live-v1" \
+    --query 'routingConfiguration[0].stateMachineVersionArn' --output text
+}
+versions() {
+  aws stepfunctions list-state-machine-versions --region "${REGION}" --state-machine-arn "${SM_ARN}" \
+    --query 'stateMachineVersions[].stateMachineVersionArn' --output text
+}
+[ "$(alias_target)" = "${SM_ARN}:1" ] \
+  || { echo "FAIL: Phase 1d premise: the alias routes to $(alias_target), expected version 1" >&2; exit 1; }
+CDKD_TEST_VERSION=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  || { echo "FAIL: Phase 1d the changed definition did not deploy" >&2; exit 1; }
+[ "$(alias_target)" = "${SM_ARN}:2" ] \
+  || { echo "FAIL: Phase 1d the alias routes to $(alias_target), expected version 2" >&2; exit 1; }
+[ "$(versions)" = "${SM_ARN}:2" ] \
+  || { echo "FAIL: Phase 1d versions left: $(versions), expected only version 2" >&2; exit 1; }
+echo "    version 2 published, the alias moved to it, version 1 deleted"
 
 echo "==> Phase 2: re-deploy renaming all to -v2 (must replace, not in-place)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \

@@ -1,4 +1,4 @@
-import type { ResourceChange } from '../../types/state.js';
+import type { PropertyChange, ResourceChange } from '../../types/state.js';
 import type { ReplacementRulesRegistry, ReplacementSiblings } from '../replacement-rules.js';
 import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
 import { SECRET_MASK } from '../../deployment/secret-redaction.js';
@@ -17,7 +17,11 @@ export interface SyntheticReads {
   readonly value: unknown;
   readonly upstreams: readonly string[];
   readonly typeOf: (logicalId: string) => string | undefined;
-  readonly writeOnlyThroughReferences: boolean;
+  readonly isPublicParameter: (id: string) => boolean;
+  /** Whether a leaf can move where the deploy, which sees only resolved values, can compare it. */
+  readonly movesVisibly?: (leaf: unknown) => boolean;
+  /** The recorded property, with `movesVisibly`: a leaf recorded masked is never compared. */
+  readonly recorded?: unknown;
 }
 
 export type IntrinsicResolveFn = (value: unknown) => Promise<unknown>;
@@ -605,6 +609,27 @@ export function siblingsOf(change: {
     return undefined;
   }
   return { oldProperties: change.currentProperties, newProperties: change.desiredProperties };
+}
+
+/**
+ * Gives a row an earlier round added for a hidden value the ceiling of a mover found later. Only
+ * ever raises, so the fixpoint ends.
+ */
+export function raiseSyntheticRow(
+  change: ResourceChange,
+  path: string,
+  ceiling: () => Pick<PropertyChange, 'requiresReplacement' | 'nestedCreateOnlyCeiling'>
+): boolean {
+  const row = change.propertyChanges?.find((pc) => pc.path === path);
+  if (row?.inPlacePropagated !== true && row?.replacementPropagated !== true) return false;
+  const recheckOnly = row.noEchoPromoted === true;
+  if (row.requiresReplacement && !recheckOnly) return false;
+  const raised = ceiling();
+  if (!raised.requiresReplacement && !recheckOnly) return false;
+  delete row.noEchoPromoted;
+  delete row.nestedCreateOnlyCeiling;
+  Object.assign(row, raised, { inPlacePropagated: true });
+  return true;
 }
 
 export function markNewValueKnownAfterDeploy(

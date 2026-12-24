@@ -1,3 +1,4 @@
+import { isPublicParameter } from '../../deployment/recreate-target-readers.js';
 import { plannableNameParameter, visitComputedGetAtts } from '../getatt-attribute-names.js';
 import { getAttRefsForPromotion } from './in-place-promotion.js';
 import {
@@ -533,7 +534,7 @@ export async function calculateDiff(
           value: desiredTemplate.Resources[change.logicalId]?.Properties?.[pc.path],
           upstreams,
           typeOf: (logicalId) => desiredTemplate.Resources[logicalId]?.Type,
-          writeOnlyThroughReferences: true,
+          isPublicParameter: (id) => isPublicParameter(desiredTemplate, id),
         },
         siblingsOf(change)
       )
@@ -551,7 +552,8 @@ export async function calculateDiff(
         changes,
         desiredTemplate,
         syntheticCreateOnlyPaths,
-        forcedReplacements
+        forcedReplacements,
+        scalarConversion?.conditions
       );
     } while (
       [
@@ -573,7 +575,8 @@ export async function calculateDiff(
           desiredTemplate,
           rawGetAttRefs,
           syntheticCreateOnlyPaths,
-          currentState
+          currentState,
+          scalarConversion?.conditions
         ),
       ].includes(true)
     );

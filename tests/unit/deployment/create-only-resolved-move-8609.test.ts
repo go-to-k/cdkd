@@ -232,7 +232,7 @@ describe('the diff previews it (syntheticCeiling, go-to-k/cdkd#8609)', () => {
       value,
       upstreams: ['Up'],
       typeOf,
-      writeOnlyThroughReferences: true,
+      isPublicParameter: () => false,
     });
 
   it('every public-reference shape raises the ceiling, nested ones marked; a credential read only when not write-only', () => {

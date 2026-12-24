@@ -121,6 +121,7 @@ function leafMove(a: unknown, b: unknown): 'moved' | 'unmoved' | 'uncomparable' 
   return hidesValue(a) || hidesValue(b) ? 'uncomparable' : 'moved';
 }
 
-function hidesValue(value: unknown): boolean {
+/** A value the deploy's comparison cannot judge: masked, or still a dynamic reference. */
+export function hidesValue(value: unknown): boolean {
   return mentionsMask(value) || valueMentionsDynamicReference(value);
 }

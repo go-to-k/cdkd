@@ -132,19 +132,21 @@ const CASES: readonly Case[] = [
     recorded: (v) => ({ AutoScalingGroupProvider: ASG_PROVIDER(v, 'ENABLED') }),
   },
   {
-    // Nested create-only path of a WRITE-ONLY property, read through a
-    // custom resource: no ceiling in the diff, the backstop decides.
+    // Nested create-only path of a WRITE-ONLY property, recorded plain, so the
+    // deploy compares it: the diff previews the ceiling.
     name: 'a nested create-only path of a write-only property (Glue ConnectionInput.Name)',
     type: 'AWS::Glue::Connection',
     stateful: true,
+    previewed: true,
     properties: (cr) => ({ CatalogId: '123456789012', ConnectionInput: GLUE_INPUT(cr, 'd') }),
     recorded: (v) => ({ CatalogId: '123456789012', ConnectionInput: GLUE_INPUT(v, 'd') }),
   },
   {
     // Write-only whole create-only property built by a Fn::Join of a custom
-    // resource's attribute: no ceiling in the diff (#3803), the backstop decides.
+    // resource's attribute, recorded plain: previewed likewise.
     name: 'a write-only create-only property built by Fn::Join (Firehose source)',
     type: 'AWS::KinesisFirehose::DeliveryStream',
+    previewed: true,
     properties: (cr) => ({
       DeliveryStreamType: 'KinesisStreamAsSource',
       KinesisStreamSourceConfiguration: {
@@ -523,7 +525,8 @@ describe('DeployEngine - a create-only value that moves once resolved (go-to-k/c
   describe('the late question names the readers the cascade then replaces (go-to-k/cdkd#8609 M2)', () => {
     function withNameReader(): CloudFormationTemplate {
       crReturns(ARN_B);
-      const template = arrange(CASES[2]!);
+      // A conditional rule: only the resolved value decides, so the question is late.
+      const template = arrange(CASES[3]!);
       template.Resources['NameReader'] = {
         Type: 'AWS::SSM::Parameter',
         Properties: {

@@ -120,6 +120,20 @@ wait_gone() { # usage: wait_gone "<desc>" aws <service> <read-verb> [args...]; 5
   exit 1
 }
 
+state_id() { # usage: state_id <logicalId>; the recorded physical id
+  state_json | jq -r --arg id "$1" '.resources[$id].physicalId // empty'
+}
+instance_state() { # usage: instance_state <instance id>
+  aws ec2 describe-instances --instance-ids "$1" --region "${REGION}" \
+    --query 'Reservations[0].Instances[0].State.Name' --output text
+}
+assert_instance_gone() { # usage: assert_instance_gone "<desc>" <instance id>
+  local st
+  st="$(instance_state "$2")" || { echo "FAIL: $1: describe-instances failed" >&2; exit 1; }
+  case "${st}" in shutting-down|terminated) ;; *) echo "FAIL: $1 (state ${st})" >&2; exit 1 ;; esac
+}
+
+INSTANCES_SEEN=""
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
@@ -140,6 +154,11 @@ cleanup() {
     sleep 10
     aws batch delete-compute-environment --compute-environment "${ce}" --region "${REGION}" >/dev/null 2>&1
   done
+  if [ -n "${INSTANCES_SEEN}" ]; then
+    # shellcheck disable=SC2086
+    aws ec2 terminate-instances --instance-ids ${INSTANCES_SEEN} --region "${REGION}" >/dev/null 2>&1
+  fi
+  aws ec2 delete-launch-template --launch-template-name cdkd-integ-crm-hidden-lt --region "${REGION}" >/dev/null 2>&1
   sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
   aws kinesis delete-stream --stream-name "${STREAM_A}" --enforce-consumer-deletion --region "${REGION}" >/dev/null 2>&1
   aws kinesis delete-stream --stream-name "${STREAM_B}" --enforce-consumer-deletion --region "${REGION}" >/dev/null 2>&1
@@ -211,6 +230,13 @@ if [ "${P1_QUEUE_ENV}" != "$(ce_arn "${CE_A}")" ]; then
 fi
 echo "    delivery stream ${FH_A} reads ${STREAM_A}; compute environment ${CE_ID} uses ${ROLE_A}; the job queue sends to it"
 
+LT_INSTANCE_A="$(state_id LtInstance)"
+HIDDEN_INSTANCE_A="$(state_id HiddenInstance)"
+INSTANCES_SEEN="${LT_INSTANCE_A} ${HIDDEN_INSTANCE_A}"
+if [ -z "${LT_INSTANCE_A}" ] || [ -z "${HIDDEN_INSTANCE_A}" ]; then
+  echo "FAIL: Phase 1: state records no launch template instances" >&2; exit 1
+fi
+
 echo "==> Phase 2: diff with the stream and the role renamed"
 P2_PLAIN="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')"
@@ -226,10 +252,25 @@ if ! grep -qF '[may require replacement]' <<<"${P2_ROW}"; then
   exit 1
 fi
 set +e
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail-on destructive >/dev/null 2>&1
+P2_DESTRUCTIVE="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail-on destructive 2>&1)"
 P2_RC=$?
 set -e
+if ! grep -qE 'AWS::EC2::Instance .*LtInstance may be replaced' <<<"${P2_DESTRUCTIVE}"; then
+  printf '%s\n' "${P2_DESTRUCTIVE}" | sed 's/^/  /'
+  echo "FAIL: #9079: the instance reading the new launch template version is not reported as a possible replacement (output above)" >&2
+  exit 1
+fi
+if ! grep -qE '^ +\[~\] LtInstanceId ' <<<"${P2_PLAIN}"; then
+  printf '%s\n' "${P2_PLAIN}" | sed 's/^/  /'
+  echo "FAIL: #9079: the reader of the replaced instance is missing from the diff (output above)" >&2
+  exit 1
+fi
+if grep -qE 'HiddenInstance (may|will) be replaced' <<<"${P2_DESTRUCTIVE}"; then
+  printf '%s\n' "${P2_DESTRUCTIVE}" | sed 's/^/  /'
+  echo "FAIL: #9079: an unchanged NoEcho value is reported as a possible replacement (output above)" >&2
+  exit 1
+fi
 if [ "${P2_RC}" -ne 1 ]; then
   echo "FAIL: #8609: diff --fail-on destructive exited ${P2_RC}, expected 1" >&2
   exit 1
@@ -305,6 +346,23 @@ if [ "${P3_STATE_QUEUE_ENV}" != "${CE_B_ARN}" ]; then
   echo "FAIL: #8609: state records the job queue sending to '${P3_STATE_QUEUE_ENV}', not ${CE_B_ARN}" >&2; exit 1
 fi
 
+LT_INSTANCE_B="$(state_id LtInstance)"
+LT_ID="$(state_id Lt)"
+HIDDEN_INSTANCE_B="$(state_id HiddenInstance)"
+INSTANCES_SEEN="${LT_INSTANCE_A} ${LT_INSTANCE_B} ${HIDDEN_INSTANCE_A} ${HIDDEN_INSTANCE_B}"
+if [ "${LT_INSTANCE_B}" = "${LT_INSTANCE_A}" ]; then
+  echo "FAIL: #9079: the instance was not replaced for the new launch template version" >&2; exit 1
+fi
+if [ "${HIDDEN_INSTANCE_B}" != "${HIDDEN_INSTANCE_A}" ]; then
+  echo "FAIL: #9079: the instance reading an unchanged NoEcho value was replaced" >&2; exit 1
+fi
+LT_HOPS="$(aws ec2 describe-instances --instance-ids "${LT_INSTANCE_B}" --region "${REGION}" \
+  --query 'Reservations[0].Instances[0].MetadataOptions.HttpPutResponseHopLimit' --output text)"
+if [ "${LT_HOPS}" != "3" ]; then
+  echo "FAIL: #9079: the replacement has hop limit '${LT_HOPS}', expected 3 from the new version" >&2; exit 1
+fi
+assert_instance_gone "the old instance ${LT_INSTANCE_A} survived the replacement" "${LT_INSTANCE_A}"
+
 wait_gone "the old delivery stream ${FH_A} survived the replacement" \
   aws firehose describe-delivery-stream --delivery-stream-name "${FH_A}" --region "${REGION}"
 wait_ce_gone "the old compute environment ${CE_A} survived the replacement" "${CE_A}"
@@ -322,6 +380,12 @@ wait_gone "stream ${STREAM_A} still exists after destroy" \
   aws kinesis describe-stream-summary --stream-name "${STREAM_A}" --region "${REGION}"
 wait_gone "stream ${STREAM_B} still exists after destroy" \
   aws kinesis describe-stream-summary --stream-name "${STREAM_B}" --region "${REGION}"
+assert_instance_gone "instance ${LT_INSTANCE_B} still exists after destroy" "${LT_INSTANCE_B}"
+assert_instance_gone "instance ${HIDDEN_INSTANCE_B} still exists after destroy" "${HIDDEN_INSTANCE_B}"
+assert_gone "launch template cdkd-integ-crm-hidden-lt still exists after destroy" \
+  aws ec2 describe-launch-templates --launch-template-names cdkd-integ-crm-hidden-lt --region "${REGION}"
+assert_gone "launch template ${LT_ID} still exists after destroy" \
+  aws ec2 describe-launch-templates --launch-template-ids "${LT_ID}" --region "${REGION}"
 assert_gone "role ${ROLE_B} still exists after destroy" aws iam get-role --role-name "${ROLE_B}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    delivery stream, compute environment, streams, roles and cdkd state removed"

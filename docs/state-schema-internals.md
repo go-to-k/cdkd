@@ -2966,7 +2966,9 @@ tell, so:
   readback, or the read fails. The deploy log says which, as a warning. A
   write-only property, which AWS never returns, is replaced only on the few
   resource types cdkd's own replacement rules name. On any other type, it is
-  updated in place and never read back. So is any property of a type whose
+  updated in place and never read back, except a write-only property that is
+  create-only as a whole: no update can write it, so it is left alone with a
+  warning (issue #9085). Updated in place too is any property of a type whose
   write-only list cdkd cannot look up, for example when
   `cloudformation:DescribeType` is denied.
 

@@ -25,7 +25,7 @@ const { types: CREATE_ONLY } = JSON.parse(
   readFileSync(new URL('../../fixtures/cfn-registry-create-only-paths.json', import.meta.url), 'utf8')
 ) as { types: Record<string, string[][]> };
 
-/** The verdicts #8530 moved out of the baseline. */
+/** The verdicts #8530 and #9080 moved out of the baseline. */
 const RECLASSIFIED = [
   'AWS::Lambda::EventSourceMapping',
   'AWS::AutoScaling::WarmPool',
@@ -39,6 +39,8 @@ const RECLASSIFIED = [
   'AWS::CodeDeploy::DeploymentGroup',
   'AWS::Synthetics::Canary',
   'AWS::ECS::Service',
+  'AWS::StepFunctions::StateMachineVersion',
+  'AWS::StepFunctions::StateMachineAlias',
 ];
 
 /** Does the property-replacement guard refuse replacing `type` on `path`? */
@@ -102,7 +104,7 @@ describe('a reviewed stateless type is replaced without the flag (go-to-k/cdkd#8
 
   it('never guards a NOT_GUARDED type, on either predicate or the guard itself', () => {
     // A literal floor the population does not read: an emptied map cannot pass.
-    expect(NOT_GUARDED.size).toBeGreaterThanOrEqual(247);
+    expect(NOT_GUARDED.size).toBeGreaterThanOrEqual(293);
     for (const type of NOT_GUARDED.keys()) {
       expect(STATEFUL_TYPES.has(type), type).toBe(false);
       expect(UNREVIEWED_STATEFUL_TYPES.has(type), type).toBe(false);

@@ -5,8 +5,14 @@ import {
   ReplacementRulesRegistry,
   type ReplacementSiblings,
 } from '../analyzer/replacement-rules.js';
+import { hidesValue } from '../analyzer/diff-calculator/resolved-create-only-move.js';
 import { TemplateParser } from '../analyzer/template-parser.js';
-import { getCreateOnlyPropertyPaths, valueAtPath } from '../provisioning/create-only-properties.js';
+import {
+  getCreateOnlyPropertyPaths,
+  isIntrinsicShaped,
+  valueAtPath,
+} from '../provisioning/create-only-properties.js';
+import { declaresNoEcho } from './noecho-declared.js';
 import { tryGetTopLevelWriteOnlyProperties } from '../provisioning/write-only-properties.js';
 import { plainIdentOr, safeMsg } from '../utils/display-safe.js';
 import { isSecretCapableGetAtt } from '../utils/stringify.js';
@@ -122,7 +128,7 @@ export async function findReplacedReadersOfRecreateTargets(input: {
         value,
         upstreams: [replacedId],
         typeOf: (logicalId) => resources[logicalId]?.Type,
-        writeOnlyThroughReferences: true,
+        isPublicParameter: (id) => isPublicParameter(input.template, id),
       },
       siblings
     ).requiresReplacement;
@@ -269,6 +275,36 @@ export async function syntheticCreateOnlyOf(type: string): Promise<SyntheticCrea
   };
 }
 
+/** Descends to the leaves, as the deploy's comparison does: one hidden leaf hides no other. */
+function leafMovesVisibly(
+  value: unknown,
+  recorded: unknown,
+  movesVisibly: (leaf: unknown) => boolean
+): boolean {
+  if (value !== null && typeof value === 'object' && !isIntrinsicShaped(value)) {
+    const before =
+      recorded !== null && typeof recorded === 'object'
+        ? (recorded as Record<string, unknown>)
+        : undefined;
+    return Object.entries(value).some(([key, member]) =>
+      leafMovesVisibly(
+        member,
+        before !== undefined && Object.hasOwn(before, key) ? before[key] : undefined,
+        movesVisibly
+      )
+    );
+  }
+  return !hidesValue(recorded) && movesVisibly(value);
+}
+
+/** A parameter whose value the diff and the deploy may compare and print. */
+export function isPublicParameter(template: CloudFormationTemplate, id: string): boolean {
+  const parameters = template.Parameters;
+  return (
+    parameters !== undefined && Object.hasOwn(parameters, id) && !declaresNoEcho(parameters[id])
+  );
+}
+
 export function createOnlyCeilingOf(
   rules: Pick<ReplacementRulesRegistry, 'requiresReplacement' | 'isClassified'>,
   extractReferences: (value: unknown) => ReadonlySet<string>,
@@ -285,9 +321,15 @@ export function createOnlyCeilingOf(
     return { requiresReplacement: false };
   }
   const confirmable = createOnly.unconfirmable !== 'all' && !createOnly.unconfirmable.has(propKey);
-  const publicReferences = (value: unknown): boolean =>
-    reads.writeOnlyThroughReferences &&
-    reads.upstreams.some((id) => holdsOnlyPlainReferencesTo(value, id, reads.typeOf));
+  const publicReferences = (value: unknown, path: readonly string[] = []): boolean => {
+    if (reads.movesVisibly !== undefined) {
+      const at = valueAtPath(reads.recorded, path);
+      return leafMovesVisibly(value, at.resolved ? at.value : undefined, reads.movesVisibly);
+    }
+    return reads.upstreams.some((id) =>
+      holdsOnlyPlainReferencesTo(value, id, reads.typeOf, reads.isPublicParameter)
+    );
+  };
   if (createOnly.whole.has(propKey)) {
     return { requiresReplacement: confirmable || publicReferences(reads.value) };
   }
@@ -296,7 +338,7 @@ export function createOnlyCeilingOf(
     if (!at.resolved || at.value === undefined) continue;
     const held = extractReferences(at.value);
     if (!reads.upstreams.some((id) => held.has(id))) continue;
-    if (confirmable || publicReferences(at.value)) {
+    if (confirmable || publicReferences(at.value, path.slice(1))) {
       return { requiresReplacement: true, nestedCreateOnlyCeiling: true };
     }
   }
@@ -350,15 +392,15 @@ function plainReferenceTarget(
 export function holdsOnlyPlainReferencesTo(
   value: unknown,
   id: string,
-  typeOf: (logicalId: string) => string | undefined
+  typeOf: (logicalId: string) => string | undefined,
+  isPublicParameter: (id: string) => boolean = () => false
 ): boolean {
   if (isPlainReferenceTo(value, id, typeOf(id))) return true;
   if (value === null || typeof value !== 'object') return false;
   let referencesId = false;
   const publicReference = (target: { id: string; attribute?: string }): boolean => {
     const type = typeOf(target.id);
-    // Template resources only: a parameter's Ref may be NoEcho.
-    if (type === undefined) return false;
+    if (type === undefined) return target.attribute === undefined && isPublicParameter(target.id);
     if (target.attribute !== undefined) {
       if (!isPlainReferenceTo({ 'Fn::GetAtt': [target.id, target.attribute] }, target.id, type)) {
         return false;

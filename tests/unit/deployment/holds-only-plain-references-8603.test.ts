@@ -178,7 +178,7 @@ describe('every write-only create-only whole property raises the ceiling through
           value,
           upstreams: ['T'],
           typeOf,
-          writeOnlyThroughReferences: true,
+          isPublicParameter: () => false,
         }).requiresReplacement;
       expect([type, key, ask(member)]).toEqual([type, key, true]);
       expect([type, key, ask(built)]).toEqual([type, key, false]);

@@ -2296,6 +2296,7 @@
       "resourceType": "AWS::EC2::Instance",
       "integs": [
         "cc-ec2-dedicated-host-destroy",
+        "create-only-resolved-move",
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "ec2-association-replace",
@@ -2317,6 +2318,9 @@
         "cc-ec2-dedicated-host-destroy": [
           "l1",
           "literal"
+        ],
+        "create-only-resolved-move": [
+          "l1"
         ],
         "creation-policy-cfn-init": [
           "l2"
@@ -7613,6 +7617,7 @@
         "local-start-service",
         "migrate-from-cfn",
         "replace-squatter-refusal",
+        "replacement-immutable-name",
         "replacement-rename-onto-holder",
         "resource-policy-fresh-principal",
         "secret-derived-immutable-names",
@@ -7670,6 +7675,9 @@
         "replace-squatter-refusal": [
           "l1",
           "literal"
+        ],
+        "replacement-immutable-name": [
+          "l1"
         ],
         "replacement-rename-onto-holder": [
           "l1",
@@ -14752,6 +14760,7 @@
         "conditions-and-if",
         "conditions-update-2",
         "context-test",
+        "create-only-resolved-move",
         "created-before-failure-revert",
         "cross-backend-same-stack",
         "cross-backend-same-stack-migration",
@@ -14943,6 +14952,9 @@
         ],
         "context-test": [
           "l2"
+        ],
+        "create-only-resolved-move": [
+          "l1"
         ],
         "created-before-failure-revert": [
           "l1"
@@ -15297,6 +15309,7 @@
           "l2"
         ],
         "replacement-immutable-name": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -16219,6 +16232,7 @@
     "AWS::ServiceCatalog::PortfolioProductAssociation",
     "AWS::ServiceCatalog::ResourceUpdateConstraint",
     "AWS::StepFunctions::Activity",
+    "AWS::StepFunctions::StateMachineAlias",
     "AWS::StepFunctions::StateMachineVersion",
     "AWS::StorageGateway::NFSFileShare",
     "AWS::StorageGateway::SMBFileShare",

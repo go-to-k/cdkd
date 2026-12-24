@@ -1,9 +1,16 @@
+import { isPublicParameter } from '../../deployment/recreate-target-readers.js';
+import { secretEchoOracle, usedParts, visibleMove } from './secret-echo.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { PropertyChange, ResourceChange, StackState } from '../../types/state.js';
 import type { DiffCalculator } from '../diff-calculator.js';
 import { TemplateParser } from '../template-parser.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { type SyntheticCreateOnly, markNewValueKnownAfterDeploy, siblingsOf } from './shared.js';
+import {
+  type SyntheticCreateOnly,
+  markNewValueKnownAfterDeploy,
+  raiseSyntheticRow,
+  siblingsOf,
+} from './shared.js';
 import { COMPUTED_READ, getAttRefsForPromotion } from './in-place-promotion.js';
 
 export interface SiblingMover {
@@ -347,7 +354,8 @@ export function promoteSiblingMovedAttributeDependents(
   desiredTemplate: CloudFormationTemplate,
   rawGetAttRefs: Map<string, Map<string, Map<string, Set<string>>>>,
   syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
-  state: StackState
+  state: StackState,
+  conditions?: Readonly<Record<string, boolean>>
 ): boolean {
   const movesOwner = siblingMoveOracle(changes, desiredTemplate, state);
   const ownerMoved = (ownerId: string, attribute: string): boolean => {
@@ -358,6 +366,7 @@ export function promoteSiblingMovedAttributeDependents(
     return movers !== undefined && movesOwner(ownerId, movers);
   };
 
+  const echoesSecret = secretEchoOracle(desiredTemplate, getAttRefsForPromotion, conditions);
   let added = false;
   for (const [dependentId, perProp] of rawGetAttRefs) {
     const change = changes.get(dependentId);
@@ -373,7 +382,33 @@ export function promoteSiblingMovedAttributeDependents(
         )
         .map(([upstreamId]) => upstreamId);
       if (matchedUpstreams.length === 0) continue;
+      const ceiling = (): Pick<PropertyChange, 'requiresReplacement' | 'nestedCreateOnlyCeiling'> =>
+        this.syntheticCeiling(
+          change.resourceType,
+          propKey,
+          syntheticCreateOnlyPaths,
+          {
+            value: usedParts(
+              desiredTemplate.Resources[dependentId]?.Properties?.[propKey],
+              conditions
+            ),
+            upstreams: matchedUpstreams,
+            typeOf: (logicalId) => desiredTemplate.Resources[logicalId]?.Type,
+            isPublicParameter: (id) => isPublicParameter(desiredTemplate, id),
+            movesVisibly: visibleMove(
+              getAttRefsForPromotion,
+              echoesSecret,
+              (id, attr) => id !== dependentId && ownerMoved(id, attr)
+            ),
+            recorded: change.currentProperties?.[propKey],
+          },
+          siblingsOf(change)
+        );
       if (existingPaths.has(propKey)) {
+        if (raiseSyntheticRow(change, propKey, ceiling)) {
+          added = true;
+          continue;
+        }
         markNewValueKnownAfterDeploy(change, propKey, this.replacementRules);
         continue;
       }
@@ -381,18 +416,7 @@ export function promoteSiblingMovedAttributeDependents(
         path: propKey,
         oldValue: change.currentProperties?.[propKey],
         newValue: change.desiredProperties?.[propKey],
-        ...this.syntheticCeiling(
-          change.resourceType,
-          propKey,
-          syntheticCreateOnlyPaths,
-          {
-            value: desiredTemplate.Resources[dependentId]?.Properties?.[propKey],
-            upstreams: matchedUpstreams,
-            typeOf: (logicalId) => desiredTemplate.Resources[logicalId]?.Type,
-            writeOnlyThroughReferences: false,
-          },
-          siblingsOf(change)
-        ),
+        ...ceiling(),
         inPlacePropagated: true,
       });
     }

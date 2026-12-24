@@ -179,14 +179,16 @@ export class DiffCalculator {
     changes: Map<string, ResourceChange>,
     desiredTemplate: CloudFormationTemplate,
     syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
-    forcedReplacements: ReadonlySet<string>
+    forcedReplacements: ReadonlySet<string>,
+    conditions?: Readonly<Record<string, boolean>>
   ): void {
     return promoteReplacementDependents.call(
       this,
       changes,
       desiredTemplate,
       syntheticCreateOnlyPaths,
-      forcedReplacements
+      forcedReplacements,
+      conditions
     );
   }
 
@@ -218,7 +220,8 @@ export class DiffCalculator {
     desiredTemplate: CloudFormationTemplate,
     rawGetAttRefs: Map<string, Map<string, Map<string, Set<string>>>>,
     syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
-    state: StackState
+    state: StackState,
+    conditions?: Readonly<Record<string, boolean>>
   ): boolean {
     return promoteSiblingMovedAttributeDependents.call(
       this,
@@ -226,7 +229,8 @@ export class DiffCalculator {
       desiredTemplate,
       rawGetAttRefs,
       syntheticCreateOnlyPaths,
-      state
+      state,
+      conditions
     );
   }
 

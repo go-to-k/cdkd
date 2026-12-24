@@ -39,7 +39,7 @@ import {
 import { noEchoLeavesOf, valueAtCoordinate } from '../../secret-redaction.js';
 import { withRebaselinedFingerprints } from '../../masked-property-fingerprints.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
-import { setAtCoordinate } from './helpers.js';
+import { readsProducerReplacedThisRun, setAtCoordinate } from './helpers.js';
 import { resolveUpdateInputs } from './resolve-inputs.js';
 import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
@@ -48,6 +48,8 @@ import { lateReplacementApproval } from './late-approval.js';
 import {
   emptiedKeys,
   filledInByDeploy,
+  holdsHiddenCreateOnly,
+  isUnreadableInPlaceCeiling,
   nestedCeilingMoved,
   raiseResolvedCreateOnlyReplacements,
   readersReplacedWith,
@@ -269,6 +271,8 @@ export async function provisionUpdate(
     desired: desiredForSkipCheckAsWritten,
     physicalId: currentResource.physicalId,
   };
+  const producerReplaced = (property: string): boolean =>
+    readsProducerReplacedThisRun(engine, template, logicalId, stateResources, property);
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
   );
@@ -280,8 +284,18 @@ export async function provisionUpdate(
     for (const row of change.propertyChanges) {
       const { provisionalReplacement: _provisional, ...asked } = row;
       const pc = forced ? asked : row;
-      if (!pc.requiresReplacement || parameterCreateOnlyPaths.has(pc.path)) {
+      if (!pc.requiresReplacement) {
         lowered.push(pc);
+        continue;
+      }
+      if (parameterCreateOnlyPaths.has(pc.path)) {
+        // The parameter block below compares the whole value, where a hidden part always differs.
+        const stays =
+          !forced &&
+          !typeChanged &&
+          (await isUnreadableInPlaceCeiling(createOnlyInputs, pc, producerReplaced)) &&
+          !(await nestedCeilingMoved(createOnlyInputs, pc.path, false));
+        lowered.push(stays ? { ...pc, requiresReplacement: false } : pc);
         continue;
       }
       if (!typeChanged && !forced && filledInByDeploy(createOnlyInputs, pc, resolvedProps)) {
@@ -296,7 +310,9 @@ export async function provisionUpdate(
         lowered.push(pc);
         continue;
       }
-      const nested = pc.nestedCreateOnlyCeiling === true;
+      const nested =
+        pc.nestedCreateOnlyCeiling === true ||
+        (await isUnreadableInPlaceCeiling(createOnlyInputs, pc, producerReplaced));
       const moved = nested
         ? await nestedCeilingMoved(createOnlyInputs, pc.path, freshLeaves.length > 0)
         : movedAsWritten(pc.path);
@@ -368,6 +384,19 @@ export async function provisionUpdate(
       lowered.push({ ...pc, requiresReplacement: false });
     }
     change.propertyChanges = lowered;
+  }
+  if (!typeChanged && !forced) {
+    for (const pc of change.propertyChanges ?? []) {
+      if (
+        !pc.requiresReplacement &&
+        !noEchoHeldPaths.has(pc.path) &&
+        otherFreshAt(pc.path).length > 0 &&
+        (await holdsHiddenCreateOnly(createOnlyInputs, pc.path, ceilingKeys.has(pc.path)))
+      ) {
+        noEchoHeldPaths.add(pc.path);
+        keptNoEchoMacSink(engine, logicalId, noEchoHeldPaths)(pc.path);
+      }
+    }
   }
 
   const parameterSettledPaths = new Set<string>();
