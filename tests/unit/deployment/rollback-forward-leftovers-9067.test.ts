@@ -222,9 +222,12 @@ describe.each(['completed', 'failed'] as const)('the rollback of a %s update', (
   ])('claims no earlier version for the one a put-back %s (#9140)', async (_name, leavesUnsettled, second, expected) => {
     const { record, provider } = await rollBack(
       arm,
-      { declared: { A: '1' }, before: { A: '1', B: 'old' }, forward: { A: '2', B: 'new' } },
+      { declared: { A: '1' }, before: { A: '1', B: 'old', LatestVersionNumber: '1' }, forward: { A: '2', B: 'new' } },
       {
         type: 'AWS::EC2::LaunchTemplate',
+        // Cloud Control answers the version among the properties.
+        current: { A: '2', B: 'new', LatestVersionNumber: '2' },
+        afterRevert: { LatestVersionNumber: '3' },
         attributes: [],
         answers: { LatestVersionNumber: second },
         reverted: { attributes: { LatestVersionNumber: '3' } },
@@ -236,6 +239,7 @@ describe.each(['completed', 'failed'] as const)('the rollback of a %s update', (
     const current = applied ? second : '3';
     const earlier = applied ? expected : ['1'];
     expect(record.attributes).toEqual({ LatestVersionNumber: current });
+    expect(vi.mocked(logger.warn).mock.calls.flat().join('\n')).not.toContain('LatestVersionNumber');
     // An accepted change may have moved the baseline the setting comes from.
     expect(record.sameContentVersions).toEqual(earlier && { LatestVersionNumber: { current, earlier } });
   });
