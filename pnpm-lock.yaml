@@ -397,6 +397,9 @@ importers:
       '@aws-sdk/client-redshift-serverless':
         specifier: ^3.1189.0
         version: 3.1189.0
+      '@aws-sdk/client-resource-groups-tagging-api':
+        specifier: ^3.1189.0
+        version: 3.1196.0
       '@aws-sdk/client-route-53':
         specifier: ^3.1189.0
         version: 3.1189.0
@@ -958,6 +961,10 @@ packages:
 
   '@aws-sdk/client-redshift@3.1189.0':
     resolution: {integrity: sha512-QnNwsJPRNQ/jYK7TBjIWe/5sKuRu9pq4CpZm1V/0F//s5C+7b6A14W6LLf20z57U58TKfVnu6XvpJVLxSirHOQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-resource-groups-tagging-api@3.1196.0':
+    resolution: {integrity: sha512-ghAxsGTxFp/x3UkDN1aPPK5aUBgEfwxxf0e+Pe23Kn2J+lfTt++8IWzVCI9henTg8st2kF6IGqWSf/4ScgUOpQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-route-53@3.1189.0':
@@ -5698,6 +5705,17 @@ snapshots:
       tslib: 2.8.1
 
   '@aws-sdk/client-redshift@3.1189.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/credential-provider-node': 3.973.2
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-resource-groups-tagging-api@3.1196.0':
     dependencies:
       '@aws-sdk/core': 3.982.2
       '@aws-sdk/credential-provider-node': 3.973.2

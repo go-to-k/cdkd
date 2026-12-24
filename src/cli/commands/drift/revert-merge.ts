@@ -51,6 +51,17 @@ export function mergeTagListForRevert(
   return [...baselineTags, ...preserved];
 }
 
+/** Reserved keys only: a `*Tags` map can also hold what is no tag, such as claim mappings. */
+export function mergeTagMapForRevert(
+  baselineTags: Readonly<Record<string, unknown>>,
+  awsTags: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const preserved = Object.entries(awsTags).filter(
+    ([key]) => key.startsWith('aws:') && !hasOwnKey(baselineTags, key)
+  );
+  return { ...baselineTags, ...Object.fromEntries(preserved) };
+}
+
 export function findRevertPreservedTagKeys(
   drifts: readonly PropertyDrift[],
   desiredProperties: Record<string, unknown>,
@@ -68,6 +79,13 @@ export function findRevertPreservedTagKeys(
     if (!isTagListKey(key)) continue;
     const desiredValue = desiredProperties[key];
     const awsValue = ownValue(awsProperties, key);
+    if (isPlainRecord(desiredValue) && isPlainRecord(awsValue)) {
+      const merged = mergeTagMapForRevert(desiredValue, awsValue);
+      for (const tagKey of Object.keys(merged)) {
+        if (!hasOwnKey(desiredValue, tagKey)) preserved.add(`${key}.${tagKey}`);
+      }
+      continue;
+    }
     const baselineIsTagList =
       isCfnTagList(desiredValue) || (Array.isArray(desiredValue) && desiredValue.length === 0);
     if (!baselineIsTagList || !isCfnTagList(awsValue)) continue;

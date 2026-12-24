@@ -151,6 +151,9 @@ export function desiredServiceTags(
   return tags;
 }
 
+/** AWS's limit for one resource; `aws:` tags do not count. */
+const MAX_TAGS = 50;
+
 export async function applyServiceTags(input: ServiceTagsInput): Promise<ServiceTagsResult> {
   const { logicalId, physicalId, resourceType, noun, service } = input;
   const { before, live, context } = input;
@@ -184,6 +187,21 @@ export async function applyServiceTags(input: ServiceTagsInput): Promise<Service
         )
       : [];
 
+  const keys = new Set(held.kind === 'tags' ? held.tags.map((t) => t.Key) : []);
+  for (const key of plan.set.keys()) keys.add(key);
+  const untagFirst =
+    plan.remove.length > 0 && [...keys].filter((key) => !key.startsWith('aws:')).length > MAX_TAGS;
+  if (untagFirst) {
+    // Its own client: `maySet` must judge the tag call alone.
+    const first = await input.open();
+    try {
+      context?.markUnsettled?.('Tags');
+      await first.untag(plan.remove);
+    } finally {
+      live.invalidate();
+      first.destroy();
+    }
+  }
   const client = await input.open();
   try {
     context?.markUnsettled?.('Tags');
@@ -208,7 +226,7 @@ export async function applyServiceTags(input: ServiceTagsInput): Promise<Service
       }
       attempted();
     }
-    if (plan.remove.length) await client.untag(plan.remove);
+    if (plan.remove.length && !untagFirst) await client.untag(plan.remove);
   } finally {
     live.invalidate();
     client.destroy();
