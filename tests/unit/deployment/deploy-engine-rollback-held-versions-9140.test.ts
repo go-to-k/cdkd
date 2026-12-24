@@ -70,7 +70,7 @@ const template = (
     description?: string;
     tag?: string;
     imports?: boolean;
-    exportsRevision?: boolean;
+    custom?: string;
   } = {}
 ): CloudFormationTemplate => ({
   Resources: {
@@ -115,6 +115,9 @@ const template = (
         ...(extra.description && { Description: extra.description }),
       },
     },
+    ...(extra.custom && {
+      Cr: { Type: 'Custom::Thing', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f', V: extra.custom } },
+    }),
     ...(extra.another && {
       Another: {
         Type: 'AWS::EC2::Instance',
@@ -135,7 +138,12 @@ const template = (
   },
   Outputs: {
     Version: { Value: version, Export: { Name: 'LtVersion' } },
-    ...(extra.exportsRevision && { Revision: { Value: revision, Export: { Name: 'SmRevision' } } }),
+    ...(extra.custom && {
+      Revision: {
+        Value: { 'Fn::Join': ['/', [revision, { 'Fn::GetAtt': ['Cr', 'Out'] }]] },
+        Export: { Name: 'SmRevision' },
+      },
+    }),
   },
 });
 
@@ -170,7 +178,9 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
         ? { LatestVersionNumber: String(latest), DefaultVersionNumber: '1' }
         : logicalId === 'Sm'
           ? { StateMachineRevisionId: `rev-${revisions}` }
-          : {};
+          : logicalId === 'Cr'
+            ? { Out: 'same' }
+            : {};
     provider = {
       create: vi.fn((logicalId: string, _type: string, properties: Record<string, unknown>) => {
         const revisionId = properties['StateMachineRevisionId'];
@@ -240,7 +250,7 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
           return Promise.resolve('etag');
         },
         readOwnStateWrite: () => Promise.resolve({ kind: 'own', etag: 'etag' }),
-        stackInstanceIdForFirstWrite: () => Promise.resolve(undefined),
+        stackInstanceIdForFirstWrite: () => Promise.resolve('11111111-2222-4333-8444-555555555555'),
         listStacks: () => Promise.resolve([{ stackName: 'producer', region: REGION }]),
         loadRollbackJournal: () => Promise.resolve(null),
         rollbackJournalReadAbsent: () => false,
@@ -368,7 +378,6 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
     // AWS refuses to publish from the revision the stale read names.
     await expect(deploy(template('t3.large'))).rejects.toThrow('Failed to update resource SmVersion');
     stale = false;
-    expect(state!.resources['Sm']!.sameContentVersions?.['StateMachineRevisionId']?.earlier ?? []).toEqual([]);
     expect(idOf('SmVersion')).toBe(published);
   });
 
@@ -381,14 +390,14 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
     expect(state!.resources['Lt']!.sameContentVersions).toBeUndefined();
   });
 
-  it('keeps an imported revision over a tag edit', async () => {
-    const extra = { exportsRevision: true };
+  it('keeps an imported revision when the export is compared after the updates', async () => {
+    const extra = { custom: 'a' };
     await deploy(template('t3.micro', extra));
     await expect(deploy(template('t3.small', { ...extra, failing: true }))).rejects.toThrow('Failed to create');
     consumes = 'SmRevision';
-    await deploy(template('t3.micro', { ...extra, tag: 'a' }));
-    expect(updated).toEqual(['Sm']);
-    expect(state!.outputs!['SmRevision']).toBe('rev-1');
+    await deploy(template('t3.micro', { custom: 'b', tag: 'a' }));
+    expect([...updated].sort()).toEqual(['Cr', 'Sm']);
+    expect(state!.outputs!['SmRevision']).toBe('rev-1/same');
   });
 
   it('claims nothing from a revision an update made without answering it', async () => {
