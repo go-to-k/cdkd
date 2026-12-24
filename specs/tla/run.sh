@@ -21,7 +21,7 @@ JAR="${TLA_JAR:-$HERE/.tools/tla2tools.jar}"
 CI_CONFIGS="lock/A lock/B lock/C lock/D lock/E journal/P1w journal/P3 journal/P3b
 journal/P2 journal/P2d journal/P4 journal/P24x journal/P5
 dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/S9 dag/S10 dag/S10w dag/D1 dag/D2 dag/L1 dag/L2
-traits/R traits/R-7632 traits/R-7723 traits/R-7725 traits/R-7725b traits/R-7747 traits/R-8534 traits/R-8803 traits/R-9025
+traits/R traits/R-7632 traits/R-7723 traits/R-7725 traits/R-7725b traits/R-7747 traits/R-8534 traits/R-8803 traits/R-9025 traits/R-9121
 rollback-order/O3 rollback-order/O3n rollback-order/O4
 rollback-order/F1 rollback-order/F2 rollback-order/F3 rollback-order/F4 rollback-order/F5
 rollback-order/O3-8001 rollback-order/O3-8632 rollback-order/O3-8674"
@@ -34,7 +34,7 @@ rollback-order/O3-8001 rollback-order/O3-8632 rollback-order/O3-8674"
 BUG_CONFIGS="lock/B-prefix:NoLostUpdate lock/D-prefix:NoLostUpdate
 journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal journal/P1w-prefix:NoUntrackedOrphan journal/P5-prefix:NoUntrackedOrphan
 dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9-prefix:NoLostLearnedResource dag/S10-prefix:NoLostLearnedResource traits/R-prefix:P2 traits/R-7619-prefix:RefusedReplacementKeepsOld traits/R-7653-prefix:P2
-traits/R-7632-prefix:RefusedReplacementKeepsOld traits/R-7723-prefix:ReaderOnLiveCopy traits/R-7725-prefix:ReaderOnLiveCopy traits/R-7747-prefix:RerunConverges traits/R-7725b-prefix:LateRecreateConverges traits/R-8534-prefix:P2 traits/R-8803-prefix:DeployRefusalsRetried traits/R-9025-prefix:DeployRefusalsRetried
+traits/R-7632-prefix:RefusedReplacementKeepsOld traits/R-7723-prefix:ReaderOnLiveCopy traits/R-7725-prefix:ReaderOnLiveCopy traits/R-7747-prefix:RerunConverges traits/R-7725b-prefix:LateRecreateConverges traits/R-8534-prefix:P2 traits/R-8803-prefix:DeployRefusalsRetried traits/R-9025-prefix:DeployRefusalsRetried traits/R-9106-prefix:P2 traits/R-9121-prefix:P2
 rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal rollback-order/O3-7537-prefix:NoRefusal
 rollback-order/F1-prefix:NoRefusal rollback-order/F2-prefix:NoRefusal rollback-order/F3-prefix:NoRefusal rollback-order/F4-prefix:NoRefusal rollback-order/F5-prefix:NoRefusal
 rollback-order/O3-8001-prefix:NoRefusal rollback-order/O3-8632-prefix:NoRefusal rollback-order/O3-8674-prefix:NoRefusal
@@ -101,7 +101,7 @@ BUG_CONFIGS="$BUG_CONFIGS gc-scan/S-prefix:NoLiveAssetDeleted gc-scan/J-prefix:N
 BUG_CONFIGS="$BUG_CONFIGS gc-scan/R-relist-prefix:ReusedAssetKept gc-scan/R-check-prefix:ReusedAssetKept gc-scan/R-cond-prefix:ReusedAssetKept gc-scan/R-ledger-prefix:ReusedAssetKept"
 # failed-update-revert/CdkdFailedUpdateRevert.tla (#8642).
 CI_CONFIGS="$CI_CONFIGS failed-update-revert/FR failed-update-revert/FR-revert-failed"
-BUG_CONFIGS="$BUG_CONFIGS failed-update-revert/FR-prefix:RollbackTruthful failed-update-revert/FR-recreate-prefix:RollbackTruthful failed-update-revert/FR-claim-prefix:RollbackTruthful failed-update-revert/FR-stale-prefix:KeepsOutsideDeletion failed-update-revert/FR-revert-failed-prefix:RevertFailedTruthful failed-update-revert/FR-stop-prefix:RunsAfterFailedUpdate failed-update-revert/FR-refusal-prefix:NextDeployConverges failed-update-revert/FR-legacy-prefix:NextDeployConverges failed-update-revert/FR-second-call-prefix:AppliedIsNotFailed"
+BUG_CONFIGS="$BUG_CONFIGS failed-update-revert/FR-prefix:RollbackTruthful failed-update-revert/FR-recreate-prefix:RollbackTruthful failed-update-revert/FR-claim-prefix:RollbackTruthful failed-update-revert/FR-stale-prefix:KeepsOutsideDeletion failed-update-revert/FR-revert-failed-prefix:RevertFailedTruthful failed-update-revert/FR-stop-prefix:RunsAfterFailedUpdate failed-update-revert/FR-refusal-prefix:NextDeployConverges failed-update-revert/FR-legacy-prefix:NextDeployConverges failed-update-revert/FR-second-call-prefix:AppliedIsNotFailed failed-update-revert/FR-respelled-prefix:NextDeployConverges"
 CI_CONFIGS="$CI_CONFIGS retained-reference/R retained-reference/Connect retained-reference/ApiGateway"
 BUG_CONFIGS="$BUG_CONFIGS retained-reference/ApiGateway-prefix:NoDeleteInUse"
 BUG_CONFIGS="$BUG_CONFIGS retained-reference/Connect-prefix:NoDeleteInUse"
@@ -189,6 +189,7 @@ BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-cleanup-stopped:NoCleanupAbandoned"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-restore-stopped:NoChangeStranded"
 # #9055: a delete outside any resource row has its own deadline.
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-own-scope-prefix:NoCopySendPastLimit"
+BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-throttle-prefix:NoCopyLeftOverThrottle"
 # superseded-entries/CdkdSupersededEntries.tla (#8842, #8977).
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E superseded-entries/E-minted"
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E-taken superseded-entries/E-renamed"

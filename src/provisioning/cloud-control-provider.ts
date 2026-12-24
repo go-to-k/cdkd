@@ -57,6 +57,7 @@ import {
 } from './cloud-control/update.js';
 import { updateWithConflictResend } from './cloud-control/update-conflict-resend.js';
 import { gatedUpdateInIdLogScope } from './cloud-control/ec2-instance-arming.js';
+import { resendingRefusedObjectsWhole } from './cloud-control/whole-object-resend.js';
 import {
   deleteImpl,
   deleteInIdLogScope,
@@ -350,15 +351,21 @@ export class CloudControlProvider implements ResourceProvider {
     context: UpdateContext | undefined,
     idLog: IdScrubLog
   ): Promise<ResourceUpdateResult> {
-    return gatedUpdateInIdLogScope.call(
-      this,
-      logicalId,
-      physicalId,
-      resourceType,
-      properties,
-      previousProperties,
-      context,
-      idLog
+    const attempt = (): Promise<ResourceUpdateResult> =>
+      gatedUpdateInIdLogScope.call(
+        this,
+        logicalId,
+        physicalId,
+        resourceType,
+        properties,
+        previousProperties,
+        context,
+        idLog
+      );
+    return resendingRefusedObjectsWhole(idLog, attempt, (names) =>
+      idLog.debug(
+        `${logicalId}: the update sending ${names} member by member was refused; re-sending ${names} whole (go-to-k/cdkd#9131)`
+      )
     );
   }
 

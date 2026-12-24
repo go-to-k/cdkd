@@ -1350,6 +1350,10 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
     '(b) Links WebACLId to ResourceArn. Both outlive the association.',
   ],
   [
+    'AWS::Connect::ContactFlowAlias',
+    '(b) ContactFlowId and ContactFlowVersion select a separate flow version.',
+  ],
+  [
     'AWS::Bedrock::FlowAlias',
     '(b) RoutingConfiguration selects separate flow versions.',
   ],

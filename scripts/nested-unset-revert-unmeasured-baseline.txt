@@ -176,7 +176,7 @@ cc-api AWS::BedrockAgentCore::ConfigurationBundle 2 071d413b8856d3e8
 cc-api AWS::BedrockAgentCore::ConsentPortal 7 d65aa10b736f87c8
 cc-api AWS::BedrockAgentCore::Dataset 2 071d413b8856d3e8
 cc-api AWS::BedrockAgentCore::Evaluator 59 c4b0e58228fefe85
-cc-api AWS::BedrockAgentCore::Gateway 54 ea6752eb3dcbad7a
+cc-api AWS::BedrockAgentCore::Gateway 55 3987ca83d8b6dbe9
 cc-api AWS::BedrockAgentCore::GatewayRateLimit 9 d82baca7c6c9615d
 cc-api AWS::BedrockAgentCore::GatewayRule 62 71287d1ec7f3188d
 cc-api AWS::BedrockAgentCore::GatewayTarget 134 ec05bef4c1285ade
@@ -376,7 +376,7 @@ cc-api AWS::Connect::RoutingProfile 14 1e499d3edf2050e0
 cc-api AWS::Connect::Rule 73 bdb74e722ce65e61
 cc-api AWS::Connect::SecurityProfile 15 d1adb5730d340bf7
 cc-api AWS::Connect::TaskTemplate 20 7fc4710e79839549
-cc-api AWS::Connect::TestCase 9 a9c524e53c5fec8b
+cc-api AWS::Connect::TestCase 30 4808a9d02b3223b0
 cc-api AWS::Connect::TrafficDistributionGroup 2 071d413b8856d3e8
 cc-api AWS::Connect::UseCase 2 071d413b8856d3e8
 cc-api AWS::Connect::User 32 942b1f33c21f0afe
@@ -996,9 +996,9 @@ cc-api AWS::MediaPackageV2::ChannelGroup 2 071d413b8856d3e8
 cc-api AWS::MediaPackageV2::OriginEndpoint 137 139a7b4f6507f8b3
 cc-api AWS::MediaPackageV2::OriginEndpointPolicy 2 9a83f3a015acef36
 cc-api AWS::MediaTailor::Channel 16 34eb557269d1f657
-cc-api AWS::MediaTailor::Function 45 fb889eeb3bba52ea
+cc-api AWS::MediaTailor::Function 48 6bc33705c11399cc
 cc-api AWS::MediaTailor::LiveSource 5 8b137494454d729c
-cc-api AWS::MediaTailor::PlaybackConfiguration 42 8457a2aecd78d999
+cc-api AWS::MediaTailor::PlaybackConfiguration 43 513d9c0f46dbbac2
 cc-api AWS::MediaTailor::PrefetchSchedule 30 3c84c16bfc2cc5d2
 cc-api AWS::MediaTailor::Program 57 6f79be320ff6a443
 cc-api AWS::MediaTailor::SourceLocation 11 2fbe724509cffa2a

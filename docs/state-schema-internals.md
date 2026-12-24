@@ -1705,7 +1705,10 @@ with members AWS filled in beside the declared ones goes as one `add` per
 declared leaf, so those members stay: issue
 [#8716](https://github.com/go-to-k/cdkd/issues/8716), beside a `remove` of each
 nested member the record declared and the template dropped: issue
-[#8724](https://github.com/go-to-k/cdkd/issues/8724)), then confirms it: the
+[#8724](https://github.com/go-to-k/cdkd/issues/8724); when AWS refuses that as
+invalid and the block lacks a declared member while holding an undeclared one,
+the whole block is sent instead: issue
+[#9131](https://github.com/go-to-k/cdkd/issues/9131)), then confirms it: the
 handler's own read lags too and may write nothing, so the update reads until
 AWS has held the sent value for 60 s, re-sending after the earlier write
 lands; at its bound a rollback revert fails and a deploy warns and keeps the
@@ -1741,7 +1744,8 @@ replaces each such key's previous value with what AWS holds
 still changing; `Tags` keeps the record's side. After the update (the deploy,
 both rollback revert arms and `drift --revert`) the name is cleared only when
 AWS is no longer changing it and holds the requested value under drift's
-comparator; otherwise it stays on the new record. `drift --accept` clears it
+comparator (a block sent whole for #9131 instead when the confirmation above saw
+the value of each declared member AWS does not show held under another name); otherwise it stays on the new record. `drift --accept` clears it
 without that check: it records the live value, so record and AWS agree by
 construction. The record the update writes carries no field, which clears it.
 `recordAfterRollbackUpdate` drops it (a rollback revert, `--revert-failed`,

@@ -3336,7 +3336,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ['AWS::MediaPackageV2::ChannelGroup', ['Tags[]']],
   ['AWS::MediaPackageV2::OriginEndpoint', ['Tags[]']],
   ['AWS::MediaTailor::Channel', ['LogConfiguration.LogTypes[]', 'Outputs[]', 'Tags[]']],
-  ['AWS::MediaTailor::Function', ['Tags[]']],
+  ['AWS::MediaTailor::Function', ['HlsTagProcessorConfiguration.TagFilter[]', 'Tags[]']],
   ['AWS::MediaTailor::LiveSource', ['Tags[]']],
   [
     'AWS::MediaTailor::PlaybackConfiguration',

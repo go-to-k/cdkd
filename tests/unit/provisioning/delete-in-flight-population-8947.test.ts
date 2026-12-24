@@ -58,6 +58,7 @@ const WAITS: Record<string, WaitClass> = {
   ...Object.fromEntries(
     [
       '../deployment/intrinsic-resolver/dynamic-ref-lookups.ts#sendWithThrottleRetry',
+      'cloud-control/handler-settle.ts#waitUnlessInterrupted',
       'final-snapshot/in-flight-delete.ts#sendDeleteOrJoin',
       `${P}agentcore-evaluator-provider.ts#sendDelete`,
       `${P}dynamodb-globaltable/autoscaling.ts#applyAutoScalingDiff`,
@@ -66,6 +67,7 @@ const WAITS: Record<string, WaitClass> = {
       `${P}ec2/gateway-attachment.ts#detachVpcGateway`,
       `${P}ec2/igw-eip.ts#deleteInternetGateway`,
       `${P}ec2/igw-eip.ts#release`,
+      `${P}glue/connection.ts#deleteOnceTested`,
       `${P}lambda-function/delete.ts#deleteImpl`,
       `${P}s3-bucket/adopt.ts#probeBucketRegion`,
       'dynamodb-index-busy-delete.ts#deleteTableWithIndexBusyRetry',

@@ -9,7 +9,7 @@
  *   - "re-send it" (`isRetryableDeleteFailure`): `cdkd destroy`'s loop, the
  *     rollback replay and the protection flip's prediction of that loop
  *     (`isTerminalDeleteFailure`). The deferred delete of a replaced old copy
- *     re-sends only an in-use refusal, by design (#5111).
+ *     re-sends only an in-use refusal or a throttle, by design (#5111, #9134).
  */
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vite-plus/test';
@@ -23,7 +23,6 @@ import {
   markNonRetryable,
 } from '../../../src/deployment/retryable-errors.js';
 import {
-  isInUseRefusal,
   retryWhileInUse,
   supersededInUseRetry,
 } from '../../../src/deployment/superseded-resources.js';
@@ -163,12 +162,11 @@ describe('one "re-send it" verdict for every delete retry (go-to-k/cdkd#8790)', 
   });
 
   it.each(FAILURES)(
-    'the deferred delete of a replaced old copy re-sends on %s only when it is an in-use refusal',
-    async (_label, make) => {
-      // Deliberately narrower than every other path (#5111): a later deploy
-      // retries the kept copy, while a re-send here would need the delete's
-      // started mark, an ownership re-check and the protection compensation
-      // carried across attempts.
+    'the deferred delete of a replaced old copy re-sends on %s only when it is an in-use refusal or a throttle',
+    async (label, make) => {
+      // Deliberately narrower than every other path (#5111): after a server
+      // error the delete may be running, and a later deploy retries the kept
+      // copy. A throttle refused it, as an in-use refusal does (#9134).
       const saved = { ...supersededInUseRetry };
       supersededInUseRetry.attempts = 2;
       supersededInUseRetry.delayMs = 0;
@@ -182,7 +180,7 @@ describe('one "re-send it" verdict for every delete retry (go-to-k/cdkd#8790)', 
           },
           () => false
         ).catch(() => undefined);
-        expect(calls === 2).toBe(isInUseRefusal(make()));
+        expect(calls === 2).toBe(['throttle', '429 text', 'in use'].includes(label));
       } finally {
         Object.assign(supersededInUseRetry, saved);
       }

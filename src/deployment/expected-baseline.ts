@@ -28,6 +28,7 @@ import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { isWithinVersion, keepUnsent } from './unsent-baseline.js';
 import { withoutSiblingBusStatements } from '../provisioning/event-bus-statements.js';
 import { withoutAddedIdMembers, withoutOutsideMembers } from './outside-members.js';
+import { sentAsReadLater } from '../provisioning/cloud-control/kms-key-spelling.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -121,24 +122,27 @@ export async function seedExpected(
 ): Promise<ExpectedBaseline> {
   const { record, read } = args;
   const prior = args.against === 'template' ? undefined : record.observedProperties;
-  const declared = args.claimed ?? record.properties ?? {};
+  const claimed = args.claimed ?? record.properties ?? {};
+  const declaredFor = (answer: Record<string, unknown>): Record<string, unknown> =>
+    sentAsReadLater(record.resourceType, record.physicalId, claimed, answer);
+  const declared = declaredFor(read);
   const expected = prior ?? declared;
   const changes = await compare(args, expected, prior === undefined);
   const byKey = groupByKey(changes, args.keys, expected, read);
   if (byKey.size > 0 && args.proof !== undefined && prior === undefined) {
     const proof = args.proof;
+    const claim = declaredFor(proof);
     const proofChanges = groupByKey(
-      await compare(args, declared, true, proof),
+      await compare(args, claim, true, proof),
       args.keys,
-      declared,
+      claim,
       proof
     );
     for (const key of [...byKey.keys()]) {
       const against = proofChanges.get(key);
       if (
         against !== undefined &&
-        seedKey(structuredClone(proof), proof, declared, key, against, record.resourceType) !==
-          'same'
+        seedKey(structuredClone(proof), proof, claim, key, against, record.resourceType) !== 'same'
       ) {
         byKey.delete(key);
       }
