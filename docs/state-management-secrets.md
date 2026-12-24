@@ -35,6 +35,7 @@ already hold them, use [`cdkd scrub`](cli-scrub.md). This page is part of
 | A value an intrinsic derives from a secret reference: an `Fn::Split` piece or list, a `Fn::Join` / `Fn::Sub` over a piece | `***` |
 | A value in which two secret values overlap, so no single reference renders it | `***` |
 | A value read with `Fn::GetAtt` from another resource's attribute that repeats a property built from a secret, such as an `AWS::SSM::Parameter`'s `Value` | What the record holds for that property: the reference text or `***` |
+| A piece that `Fn::Split` cuts from a custom resource's `NoEcho` attribute or an access key's secret, and text built around it | `***` |
 | A piece that a nested stack cuts with `Fn::Split` from a parameter its parent filled with a whole secret | `***` in the nested stack's properties, attributes and outputs |
 
 A reference can be resolved again on the next deploy, so storing it costs
@@ -60,11 +61,11 @@ An attribute the record does not hold is read from AWS. When it repeats a
 property built from a secret, cdkd does not add it to the record, and reads it
 again on each deploy that needs it.
 
-cdkd also follows a whole secret into an attribute with another name, and into
-longer text such as an ARN. It cannot follow a piece cut from a secret as far:
-a piece inside longer text, or one shorter than 4 characters under another
-name, is stored in plain text. Do not build a resource name from a piece of a
-secret.
+cdkd also follows a secret, and a piece cut from one, into an attribute with
+another name, and into longer text such as an ARN or a URL. The exception is a
+piece shorter than 4 characters: under another name it is stored in plain text.
+A piece that is part of the resource's own name stays in plain text too, so do
+not build a resource name from a piece of a secret.
 
 A nested stack's output that holds such a piece is stored as `***`, so its
 value is known only while that stack runs. When a deploy creates or updates a
@@ -429,6 +430,16 @@ longer string built around the value is stored as `***` whole.
 Resources that depend on the value are still created with the real one, as in
 CloudFormation. Without `NoEcho: true`, the record holds the handler's values
 in the clear.
+
+A piece that `Fn::Select` and `Fn::Split` cut from the value is stored as `***`
+too. A piece of `Data` that repeats the custom resource's `ServiceToken`, the
+region or a property of the custom resource holds no secret and stays readable.
+
+A record an older cdkd wrote can hold such a piece in the clear. cdkd cannot
+tell whether it is still the current one, so a deploy refuses the resource, as
+the older cdkd did. Change one of the custom resource's properties in the same
+deploy, or run [`cdkd scrub`](cli-scrub.md), which masks it. Then rotate the
+value.
 
 ### A later deploy cannot recover the value
 

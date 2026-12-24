@@ -73,6 +73,7 @@ import {
 import { readsNestedOutput, readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
 import {
+  unprovenSecretCoordinates,
   holdReplayValues,
   readsRepeatedSecret,
   repairRepeatedSecretReads,
@@ -381,9 +382,21 @@ export async function compareWithRecord(
       keyOrderFreeJson(stored) === keyOrderFreeJson(valueAtCoordinate(todayAsWritten, full))
     );
   };
+  const unprovenCoordinates = unprovenSecretCoordinates(
+    desiredProps,
+    resolvedProps,
+    updateSecrets,
+    (key) =>
+      [...engine.templateParser.extractReferences(desiredProps[key])].some((id) =>
+        engine.secretsRun.sentUnprovenMask.has(id)
+      )
+  );
   const otherFreshAt = (key: string): FreshNoEchoLeaf[] => {
     const leaves = freshNoEchoLeafPositions(resolvedProps[key], updateSecrets, 'other');
-    for (const leaf of positionalLeavesAt([...attributeCoordinates, ...embeddedCoordinates], key)) {
+    for (const leaf of positionalLeavesAt(
+      [...attributeCoordinates, ...embeddedCoordinates, ...unprovenCoordinates],
+      key
+    )) {
       if (!leaves.some((known) => keyOrderFreeJson(known.path) === keyOrderFreeJson(leaf.path))) {
         leaves.push(leaf);
       }
@@ -518,6 +531,15 @@ export async function compareWithRecord(
           keyOrderFreeJson(heldNow?.get(key)?.value) !== keyOrderFreeJson(resolvedProps[key]))
     )
   );
+  if (
+    Object.keys(resolvedProps).some(
+      (key) =>
+        holdsMaskLeaf(desiredForSkipCheck[key]) &&
+        (movedAsWritten(key) || otherFreshAt(key).length > 0)
+    )
+  ) {
+    engine.secretsRun.sentUnprovenMask.add(logicalId);
+  }
   const applyAttributeOnlyUpdate = (
     attributeChanges: NonNullable<typeof change.attributeChanges>
   ): void => {

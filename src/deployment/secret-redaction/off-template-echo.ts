@@ -25,6 +25,7 @@ export interface OffTemplateEchoRecord {
   observedProperties?: Record<string, unknown>;
   physicalId?: unknown;
   noEchoLeaves?: unknown;
+  derivedSecretLeaves?: unknown;
   observedMaskedLeaves?: unknown;
 }
 
@@ -338,6 +339,17 @@ function declaredValueAt(
     source = isPlainObject(source) ? source[segment] : undefined;
   }
   return source;
+}
+
+/** The positions whose value is a secret or a piece of one, which no reference spells. */
+export function maskedSecretLeavesOf(record: {
+  noEchoLeaves?: unknown;
+  derivedSecretLeaves?: unknown;
+}): NoEchoCoordinate[] {
+  return [
+    ...(noEchoLeavesOf(record) ?? []),
+    ...(noEchoLeavesOf({ noEchoLeaves: record.derivedSecretLeaves }) ?? []),
+  ];
 }
 
 export interface OffTemplateEchoInput {
@@ -827,7 +839,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     ...(raw.readback !== undefined && { readback: raw.readback }),
     properties: record.properties ?? {},
     ...(raw.properties !== undefined && { resolvedProperties: raw.properties }),
-    noEchoLeaves: record.noEchoLeaves,
+    noEchoLeaves: maskedSecretLeavesOf(record),
     physicalId: record.physicalId,
     previous: record.observedMaskedLeaves,
     publicTokens,

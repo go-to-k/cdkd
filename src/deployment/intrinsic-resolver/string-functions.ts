@@ -241,6 +241,9 @@ export async function resolveSelect(
     );
   }
 
+  const maskedAt = maskedPieceOf.get(resolvedList);
+  if (maskedAt !== undefined && position >= maskedAt) return SECRET_MASK;
+
   const loggedPosition = displayMasked(resolver, String(position), context);
   if (position >= resolvedList.length) {
     // A legacy stack id ending in `cdkd` (not a UUID) keeps the old answer, or already-deployed
@@ -393,6 +396,38 @@ function noteCutInheritedSecrets(
   );
 }
 
+/** For a split over a masked read, the index from which every piece is unknown. */
+const maskedPieceOf = new WeakMap<readonly unknown[], number>();
+
+/**
+ * The pieces before the first one a masked attribute fills. Where the mask stands is known, how
+ * many pieces the value under it has is not.
+ */
+function piecesBeforeMask(
+  text: string,
+  delimiter: string,
+  source: unknown,
+  context: ResolverContext
+): string[] | undefined {
+  const at = text.indexOf(SECRET_MASK);
+  if (at < 0 || delimiter === '' || !readsAttribute(source)) return undefined;
+  // Elsewhere nothing refuses to send the mask.
+  if (context.skipDynamicReferences !== true && !context.redactedAttributeReads?.length) {
+    return undefined;
+  }
+  return text.slice(0, at).split(delimiter).slice(0, -1);
+}
+
+function readsAttribute(source: unknown): boolean {
+  if (source === null || typeof source !== 'object') return false;
+  return Object.entries(source).some(
+    ([key, member]) =>
+      key === 'Fn::GetAtt' ||
+      (key === 'Fn::Sub' && /\$\{[^!}][^}]*\./.test(JSON.stringify(member))) ||
+      readsAttribute(member)
+  );
+}
+
 export async function resolveSplit(
   resolver: IntrinsicFunctionResolver,
   splitArgs: [string, unknown],
@@ -470,6 +505,12 @@ export async function resolveSplit(
                 context.secretStandInTokens?.has(token) === true
         )
       : resolvedValue.split(delimiter);
+  const beforeMask = piecesBeforeMask(resolvedValue, String(delimiter), value, context);
+  if (beforeMask !== undefined) {
+    const known = [...beforeMask, SECRET_MASK];
+    maskedPieceOf.set(known, beforeMask.length);
+    return known;
+  }
   noteSplitReferences(result, resolvedValue, String(delimiter));
   // Record pieces of log-only needles BEFORE the debug line; keep them log-only so persist walks
   // never read them.

@@ -94,26 +94,16 @@ export function noteAttributeSecrecy(
   const attributeIsDeclared =
     served || declared === true || (declared !== undefined && declared.has(attributeName));
   if (attributeIsDeclared && context.recordedSecretValues) {
-    recordFreshNoEchoValuesIn(
-      value,
-      context.recordedSecretValues,
-      undefined,
-      publicNoEchoTokens(resolver, context, logicalId)
+    const publicTokens = publicNoEchoTokens(resolver, context, logicalId);
+    recordFreshNoEchoValuesIn(value, context.recordedSecretValues, undefined, publicTokens);
+    // Masked by the `NoEcho` rules: the note is for a reader that cuts a piece of it.
+    const custom = isCustomResourceType(resourceTypeOf(logicalId, context));
+    const secret = [...wholeStringLeavesOf(value)].filter(
+      (leaf) => leaf !== '' && !(custom && publicTokens.has(leaf))
     );
-  }
-  // Masked by the `NoEcho` rules: the note is for a reader that cuts a piece of it. A custom
-  // resource's public values are told apart by those rules alone.
-  if (
-    attributeIsDeclared &&
-    context.recordedSecretValues !== undefined &&
-    !isCustomResourceType(resourceTypeOf(logicalId, context))
-  ) {
-    noteSecretEcho(
-      context.recordedSecretValues,
-      [...wholeStringLeavesOf(value)].filter((leaf) => leaf !== ''),
-      [],
-      false
-    );
+    if (secret.length > 0 || !custom) {
+      noteSecretEcho(context.recordedSecretValues, secret, [], { repeats: false });
+    }
   }
   if (!attributeIsDeclared) {
     noteFreshSecretEcho(

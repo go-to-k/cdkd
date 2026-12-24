@@ -27,6 +27,11 @@ export function hasSecretStamps(secrets: RecordedSecretValues): boolean {
   return (secretStamps.get(secrets)?.size ?? 0) > 0 || (echoes.get(secrets)?.size ?? 0) > 0;
 }
 
+/** Whether a read took a masked value under its own name. Composed text leaves a pair instead. */
+export function hasRepeatedMaskStamp(secrets: RecordedSecretValues): boolean {
+  return [...(echoes.get(secrets)?.values() ?? [])].some((read) => read.masked && !read.composed);
+}
+
 /** Evaluate `fn` as its own outermost expression: its stamps reach no enclosing call. */
 export function withDetachedConsumption<T>(fn: () => Promise<T>): Promise<T> {
   return path.run([], fn);
@@ -42,6 +47,8 @@ interface EchoRead {
   masked: boolean;
   /** False where the `NoEcho` rules alone find the value and repair its records. */
   repeats: boolean;
+  /** Under another name than the property the producer took it from: no fingerprint follows it. */
+  composed: boolean;
 }
 
 /** Calls that read an attribute repeating a secret its producer received. */
@@ -65,6 +72,7 @@ function addEcho(table: Map<object, EchoRead>, node: object, read: EchoRead): vo
   known.direct ||= read.direct;
   known.masked ||= read.masked;
   known.repeats ||= read.repeats;
+  known.composed ||= read.composed;
   for (const text of read.derived) known.derived.add(text);
   for (const text of read.whole) known.whole.add(text);
 }
@@ -74,7 +82,7 @@ export function noteSecretEcho(
   secrets: RecordedSecretValues,
   derived: readonly string[] | undefined,
   whole: readonly string[] = [],
-  repeats = true
+  { repeats = true, composed = false }: { repeats?: boolean; composed?: boolean } = {}
 ): void {
   const nodes = path.getStore() ?? [];
   nodes.forEach((node, i) => {
@@ -84,6 +92,7 @@ export function noteSecretEcho(
       whole: new Set(whole),
       masked: derived !== undefined,
       repeats,
+      composed,
     });
   });
 }

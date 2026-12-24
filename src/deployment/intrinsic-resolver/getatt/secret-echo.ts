@@ -42,7 +42,11 @@ import {
   propertyNamedBy,
   unwalkedPropertyOf,
 } from '../../secret-redaction/repeated-property.js';
-import { valueCarriesSecretText } from '../../secret-redaction/derived-secret-leaves.js';
+import {
+  flattenComposedSecretText,
+  holdsDerivedPiece,
+  valueCarriesSecretText,
+} from '../../secret-redaction/derived-secret-leaves.js';
 import { noEchoParametersOf } from '../cross-stack/derived-name.js';
 import { valueMentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
@@ -110,7 +114,8 @@ function carryStoredForm(
   from: RecordedSecretValues,
   to: RecordedSecretValues,
   context: ResolverContext,
-  sourceKey: string | undefined
+  sourceKey: string | undefined,
+  composed = false
 ): void {
   const hiddenText = derivedTextIn(value, stored);
   const derived = hiddenText ?? [];
@@ -156,7 +161,7 @@ function carryStoredForm(
   if (!masked && whole.length === 0) return;
   const text = derived.filter((leaf) => leaf !== '');
   hideFromLines(resolver, text, to, context);
-  noteSecretEcho(to, masked ? text : undefined, whole);
+  noteSecretEcho(to, masked ? text : undefined, whole, { composed: composed && masked });
 }
 
 /**
@@ -201,7 +206,11 @@ export function noteFreshSecretEcho(
   const repeats = source !== undefined && holdsSent;
   const stored = repeats
     ? storedForm(value, source.value, producer)
-    : redactForState(value, { provenance: 'value-scan', secrets: producer });
+    : flattenComposedSecretText(
+        redactForState(value, { provenance: 'value-scan', secrets: producer }),
+        producer,
+        [record?.physicalId]
+      );
   if (
     holdsProducerName(value, stored, producer, [
       record?.physicalId,
@@ -211,7 +220,17 @@ export function noteFreshSecretEcho(
     return repeats;
   }
   if (!repeats && !mayCarryPairs(value, stored, producer)) return false;
-  carryStoredForm(resolver, value, stored, source?.value, producer, bag, context, sourceKey);
+  carryStoredForm(
+    resolver,
+    value,
+    stored,
+    source?.value,
+    producer,
+    bag,
+    context,
+    sourceKey,
+    !repeats
+  );
   if (!repeats) maskComposedText(value, stored, producer, bag, record?.physicalId);
   return repeats;
 }
@@ -236,7 +255,7 @@ function maskComposedText(
         leaf.includes(plaintext) &&
         !id.includes(plaintext.toLowerCase())
     );
-    if (held) recordDerivedMaskOnlyValue(to, leaf);
+    if (held || holdsDerivedPiece(leaf, from, [physicalId])) recordDerivedMaskOnlyValue(to, leaf);
   }
 }
 
@@ -261,7 +280,7 @@ function mayCarryPairs(value: unknown, stored: unknown, from: RecordedSecretValu
 
 const ARN_FRAME = /^arn:[^:]*:[^:]*:[^:]*:[^:]*:/;
 
-function maskWhole(
+export function maskWhole(
   resolver: IntrinsicFunctionResolver,
   value: unknown,
   bag: RecordedSecretValues,

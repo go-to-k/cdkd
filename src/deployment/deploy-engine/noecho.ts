@@ -1,3 +1,4 @@
+import { derivedSecretTextOf } from '../secret-redaction/consumed-references.js';
 import {
   isMaskLeaf,
   holdsMaskLeaf,
@@ -706,13 +707,18 @@ export async function noEchoAttributeOverridesFor(
     const secrets = deps.perResourceSecrets().get(logicalId)!;
     const fresh = noEchoParameterPlaintextsOf(secrets);
     const positioned = run.noEchoPositionedValues.get(logicalId) ?? new Set<string>();
+    // A piece the producer was sent, which its own pass knows as secret text.
+    const pieces = [...derivedSecretTextOf(secrets)].filter(
+      (piece) => piece.length >= MIN_NEEDLE_LENGTH && positioned.has(keyOrderFreeJson(piece))
+    );
     const served: Record<string, unknown> = {};
     for (const attribute of attributes) {
       if (!Object.hasOwn(live, attribute)) continue;
       const value = live[attribute];
       const matches =
         (typeof value === 'string' &&
-          fresh.some((needle) => value === needle || value.includes(needle))) ||
+          (fresh.some((needle) => value === needle || value.includes(needle)) ||
+            pieces.some((piece) => value.includes(piece)))) ||
         (value !== undefined && positioned.has(keyOrderFreeJson(value)));
       if (matches) served[attribute] = value;
     }

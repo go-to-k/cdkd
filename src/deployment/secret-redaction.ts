@@ -192,6 +192,7 @@ export {
 export {
   withOffTemplateEchoesMasked,
   maskOffTemplateEchoes,
+  maskedSecretLeavesOf,
   observedMaskedLeavesOf,
   leavesInOrderOf,
   withoutObservedMaskedLeaves,

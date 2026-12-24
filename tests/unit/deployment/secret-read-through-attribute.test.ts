@@ -8,6 +8,7 @@
  * reader shape below. Provider attributes repeat the properties sent, as an SSM
  * parameter's `Value` does.
  */
+import { runDriftForStack } from '../../../src/cli/commands/drift/detect.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -2692,5 +2693,485 @@ describe('a child stack that cuts a piece itself', () => {
     expect(child.ops).toEqual(['update R']);
     expect(child.sent.get('R')!['Value']).toBe('LKJHGFDSAM');
     expect(leaks(child, ['LKJHGFDSAM'], undefined)).toEqual([]);
+  });
+});
+
+describe('a piece of a secret an attribute returns', () => {
+  const HELD = 'CCRRTTPPLL-WWQQSSDDFF';
+  const MOVED = 'GGHHJJKKLL-BBNNMMVVCC';
+  const custom = (extra: Record<string, unknown> = {}): unknown => ({
+    Type: 'Custom::Token',
+    Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:handler', ...extra },
+  });
+  interface Shape {
+    make: (read: unknown) => unknown;
+    real: (secret: string) => string;
+  }
+  const at = (i: number) => (s: string) => s.split('-')[i]!;
+  const CUTS: Record<string, Shape> = {
+    first: { make: (r) => split(r), real: at(0) },
+    second: { make: (r) => split(r, 1), real: at(1) },
+    join: { make: (r) => ({ 'Fn::Join': [':', ['pre', split(r, 1)]] }), real: (s) => `pre:${at(1)(s)}` },
+    sub: { make: (r) => ({ 'Fn::Sub': ['h=${X}', { X: split(r, 1) }] }), real: (s) => `h=${at(1)(s)}` },
+    conditional: { make: (r) => ({ 'Fn::If': ['Yes', split(r, 1), 'z'] }), real: at(1) },
+    rejoined: { make: (r) => ({ 'Fn::Join': ['+', { 'Fn::Split': ['-', r] }] }), real: (s) => s.replace('-', '+') },
+    encoded: { make: (r) => ({ 'Fn::Base64': split(r, 1) }), real: (s) => Buffer.from(at(1)(s)).toString('base64') },
+  };
+  const WHOLE: Record<string, Shape> = {
+    whole: { make: (r) => r, real: (s) => s },
+    joined: { make: (r) => ({ 'Fn::Join': ['/', ['x', r]] }), real: (s) => `x/${s}` },
+    head: { make: (r) => split(r), real: at(0) },
+  };
+  CUTS['uncut'] = WHOLE['whole']!;
+  CUTS['uncutJoined'] = WHOLE['joined']!;
+  interface Kind {
+    resources: (note: string) => Record<string, unknown>;
+    levels: string[][];
+    read: unknown;
+    /** What the read returns for the secret. */
+    serve: (secret: string) => string;
+    shapes: Record<string, Shape>;
+    never: (secret: string) => string[];
+    /** The plan's tables say that an update moves the attribute. */
+    moves?: true;
+  }
+  const second = (s: string): string[] => [at(1)(s)];
+  const both = (s: string): string[] => s.split('-');
+  const withProducer = (value: unknown, cr = true) => (note: string): Record<string, unknown> => ({
+    ...(cr && { C: custom({ Note: note }) }),
+    P: parameter(value, cr ? {} : { Description: note }),
+  });
+  const token = attr('C', 'Secret');
+  const url = (s: string): string => `https://h/${at(1)(s)}/x`;
+  const KINDS: Record<string, Kind> = {
+    customResource: { resources: (n) => ({ C: custom({ Note: n }) }), levels: [['C']], read: token, serve: (s) => s, shapes: CUTS, never: both, moves: true },
+    accessKey: { resources: (n) => ({ C: { Type: 'AWS::IAM::AccessKey', Properties: { UserName: 'u', Status: n } } }), levels: [['C']], read: attr('C', 'SecretAccessKey'), serve: (s) => s, shapes: CUTS, never: both },
+    chained: { resources: withProducer(split(token, 1)), levels: [['C'], ['P']], read: attr('P'), serve: at(1), shapes: { whole: WHOLE['whole']!, joined: WHOLE['joined']! }, never: second, moves: true },
+    aliasCustom: { resources: withProducer(split(token, 1)), levels: [['C'], ['P']], read: attr('P', 'Alias'), serve: at(1), shapes: { whole: WHOLE['whole']!, joined: WHOLE['joined']! }, never: second },
+    urlCustom: { resources: withProducer(split(token, 1)), levels: [['C'], ['P']], read: attr('P', 'Url'), serve: url, shapes: { whole: WHOLE['whole']!, joined: WHOLE['joined']! }, never: second },
+    chainedReference: { resources: withProducer(split(TOKEN, 1), false), levels: [['P']], read: attr('P'), serve: at(1), shapes: { whole: WHOLE['whole']!, joined: WHOLE['joined']! }, never: second },
+    aliasNoEcho: { resources: withProducer(split({ Ref: 'Np' }, 1), false), levels: [['P']], read: attr('P', 'Alias'), serve: at(1), shapes: { whole: WHOLE['whole']!, joined: WHOLE['joined']! }, never: second },
+    urlNoEcho: { resources: withProducer(split({ Ref: 'Np' }, 1), false), levels: [['P']], read: attr('P', 'Url'), serve: url, shapes: { whole: WHOLE['whole']!, joined: WHOLE['joined']! }, never: second },
+    aliasReference: { resources: withProducer(split(TOKEN, 1), false), levels: [['P']], read: attr('P', 'Alias'), serve: at(1), shapes: { whole: WHOLE['whole']!, joined: WHOLE['joined']! }, never: second },
+    urlReference: { resources: withProducer(split(TOKEN, 1), false), levels: [['P']], read: attr('P', 'Url'), serve: url, shapes: { whole: WHOLE['whole']!, joined: WHOLE['joined']! }, never: second },
+  };
+  const message = (error: unknown): string => {
+    const texts: string[] = [];
+    for (let at = error as Error | undefined; at; at = at.cause as Error | undefined) texts.push(at.message);
+    return `ERR ${texts.join(' <- ')}`;
+  };
+
+  function start(kind: Kind, shape: Shape, secret = HELD) {
+    const held = { secret };
+    H.secrets.set('s-a', secret);
+    const options: { parameters: Record<string, string> } = { parameters: { Np: secret } };
+    const e = engine([...kind.levels, ['R'], ['Z']], {
+      options,
+      noEchoOf: (id) => (id === 'C' ? ['Secret', 'SecretAccessKey'] : []),
+      attributesOf: (id, props) => {
+        if (id === 'C') return { Secret: held.secret, SecretAccessKey: held.secret };
+        if (id !== 'P') return {};
+        return { Alias: props['Value'], Url: `https://h/${String(props['Value'])}/x` };
+      },
+    });
+    const template = (note = 'a', over: { reader?: unknown; extra?: Record<string, unknown>; last?: string } = {}): CloudFormationTemplate => ({
+      Parameters: { Np: { Type: 'String', NoEcho: true } },
+      Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+      Resources: {
+        ...kind.resources(note),
+        R: parameter(over.reader ?? shape.make(kind.read), over.extra),
+        Z: parameter(attr('R'), over.last === undefined ? {} : { Description: over.last }),
+      },
+      Outputs: { O: { Value: shape.make(kind.read), Export: { Name: 'shared' } }, Through: { Value: attr('R') } },
+    }) as never;
+    const run = async (t: CloudFormationTemplate, fail: string[] = []): Promise<unknown> => {
+      e.ops.length = 0;
+      e.written.length = 0;
+      H.lines.length = 0;
+      return e.deploy(t, fail).catch(message);
+    };
+    const move = (to: string): void => {
+      held.secret = to;
+      H.secrets.set('s-a', to);
+      options.parameters = { Np: to };
+    };
+    return { e, template, run, move };
+  }
+
+  /** The readers as an older cdkd recorded them; `producerMasked` false: their producer too. */
+  const olderReaders = (e: Engine, producerMasked = true): void => {
+    const { P: producer, C } = structuredClone(e.state().resources);
+    writeInTheClear(e, { ...(C && { C: C.properties }), R: e.sent.get('R')!, Z: e.sent.get('Z')! });
+    e.mutate(({ resources }) => {
+      if (C !== undefined) resources['C'] = C;
+      if (producer === undefined) return;
+      resources['P'] = producer;
+      if (producerMasked) return;
+      const value = String(e.sent.get('P')!['Value']);
+      for (const bag of [producer.attributes!, producer.observedProperties!]) {
+        Object.assign(bag, { Alias: value, Url: `https://h/${value}/x` });
+      }
+      delete producer.observedMaskedLeaves;
+    });
+  };
+
+  const masked = (e: Engine): void => {
+    const { R, Z } = e.state().resources;
+    for (const record of [R!, Z!]) {
+      expect(record.properties['Value']).toBe('***');
+      expect(record.attributes!['Value']).toBe('***');
+    }
+  };
+  for (const [kindName, kind] of Object.entries(KINDS)) {
+    for (const [shapeName, shape] of Object.entries(kind.shapes)) {
+      const title = `${kindName} / ${shapeName}`;
+      const real = (secret: string): string => shape.real(kind.serve(secret));
+      const spellings = (...secrets: string[]): string[] => secrets.flatMap(kind.never);
+
+      it(`create: masked in every record, output and line: ${title}`, async () => {
+        const { e, template, run } = start(kind, shape);
+        const result = await run(template());
+        expect(e.sent.get('R')!['Value']).toBe(real(HELD));
+        expect(e.sent.get('Z')!['Value']).toBe(real(HELD));
+        expect(leaks(e, spellings(HELD), result)).toEqual([]);
+        masked(e);
+        expect(e.state().outputs).toEqual({ O: '***', Through: '***', shared: '***' });
+      });
+
+      it(`unchanged: sends nothing: ${title}`, async () => {
+        const { e, template, run } = start(kind, shape);
+        await run(template());
+        for (let i = 0; i < 2; i += 1) {
+          const result = await run(template());
+          expect(e.ops, String(result)).toEqual([]);
+          expect(String(result)).not.toMatch(/^ERR/);
+          expect(leaks(e, spellings(HELD), result)).toEqual([]);
+          masked(e);
+        }
+        const { changes } = await diffOf(e, template(), { Np: HELD });
+        expect([...changes.values()].filter((c) => c.changeType !== 'NO_CHANGE').map((c) => c.logicalId)).toEqual([]);
+      });
+
+      it(`another cut in the template is sent or refused, never unchanged: ${title}`, async () => {
+        const { e, template, run } = start(kind, shape);
+        await run(template());
+        const reader = { 'Fn::Join': ['', ['new-', shape.make(kind.read)]] };
+        const { changes } = await diffOf(e, template('a', { reader }), { Np: HELD });
+        expect(changes.get('R')!.changeType).toBe('UPDATE');
+        e.sent.clear();
+        const result = await run(template('a', { reader }));
+        const sent = e.sent.get('R')?.['Value'];
+        if (/Reference|NoEcho/.test(kindName)) expect(sent, String(result)).toBe(`new-${real(HELD)}`);
+        if (sent === undefined) {
+          expect(String(result)).toMatch(/ERR (Cannot create, replace or update a resource that needs a credential|.*NoEcho|.*masked)/);
+        } else {
+          expect(sent).toBe(`new-${real(HELD)}`);
+        }
+        expect(leaks(e, spellings(HELD), result)).toEqual([]);
+      });
+
+      it(`a producer that returns another value sends the reader, masked: ${title}`, async () => {
+        const { e, template, run, move } = start(kind, shape);
+        await run(template());
+        move(MOVED);
+        const result = await run(template('b'));
+        if (kind.moves) expect(e.sent.get('R')!['Value'], String(result)).toBe(real(MOVED));
+        expect(leaks(e, spellings(HELD, MOVED), result)).toEqual([]);
+        masked(e);
+        await run(template('b'));
+        expect(e.ops).toEqual([]);
+      });
+
+      it(`failed creates and updates leave no trace: ${title}`, async () => {
+        const { e, template, run, move } = start(kind, shape);
+        for (const fail of ['R', 'Z']) {
+          const result = await run(template(), [fail]);
+          expect(String(result)).toMatch(/^ERR/);
+          expect(leaks(e, spellings(HELD), result)).toEqual([]);
+        }
+        const created = await run(template());
+        expect(leaks(e, spellings(HELD), created)).toEqual([]);
+        if (kindName === 'accessKey') return;
+        move(MOVED);
+        for (const fail of ['R', 'Z']) {
+          const result = await run(template('b'), [fail]);
+          if (kind.moves) expect(String(result)).toMatch(/^ERR/);
+          expect(leaks(e, spellings(HELD, MOVED), result)).toEqual([]);
+        }
+        const retried = await run(template('b'));
+        if (kind.moves) expect(e.sent.get('R')!['Value'], String(retried)).toBe(real(MOVED));
+        expect(leaks(e, spellings(HELD, MOVED), retried)).toEqual([]);
+      });
+
+      for (const producerMasked of kindName.endsWith('Reference') ? [false, true] : [true]) {
+        it(`a record an older cdkd wrote in the clear is never sent the mask: ${producerMasked ? '' : 'its producer too, '}${title}`, async () => {
+          const { e, template, run, move } = start(kind, shape);
+          await run(template());
+          olderReaders(e, producerMasked);
+          const result = await run(template());
+          expect(e.ops, String(result)).toEqual([]);
+          if (kindName.endsWith('Reference') || kindName.endsWith('NoEcho')) {
+            expect(String(result)).not.toMatch(/^ERR/);
+            return;
+          }
+          expect(String(result)).toMatch(/ERR (Cannot create, replace or update a resource that needs a credential|.*NoEcho|.*masked)/);
+          if (kindName === 'accessKey') return;
+          move(MOVED);
+          const repaired = await run(template('b'));
+          expect(e.sent.get('R')!['Value'], String(repaired)).toBe(real(MOVED));
+          masked(e);
+          await run(template('b'));
+          expect(e.ops).toEqual([]);
+        });
+      }
+
+      it(`cdkd drift compares nothing of it and prints nothing of it: ${title}`, async () => {
+        const { e, template, run } = start(kind, shape);
+        await run(template());
+        H.lines.length = 0;
+        const registry = { getProvider: () => e.provider, getProviderFor: () => ({ provider: e.provider, provisionedBy: 'sdk' }), shouldSkipResource: () => false, hasProvider: () => true };
+        const report = await runDriftForStack(
+          'stack', 'us-east-1', e.backend as never, registry as never, {} as never,
+          (async () => undefined) as never, 'repair', () => undefined as never, {} as never, (async () => ({ unreadableWriterStacks: [], writers: [] })) as never
+        );
+        // IAM returns no secret key to a later read; the rig's readback does.
+        const outcomes = report.outcomes.filter((o) => kindName !== 'accessKey' || !('logicalId' in o) || o.logicalId !== 'C');
+        expect(outcomes.filter((o) => o.kind === 'drifted')).toEqual([]);
+        expect(leaks({ ...e, written: [JSON.stringify(outcomes)] }, spellings(HELD), undefined)).toEqual([]);
+      });
+
+      it(`a nested stack parameter: ${title}`, async () => {
+        const child = engine([['K']]);
+        const childTemplate = { Parameters: { In: { Type: 'String' } }, Resources: { K: parameter({ Ref: 'In' }) } } as never;
+        const seen: string[] = [];
+        const runChild = async (type: string, props: Record<string, unknown>): Promise<void> => {
+          if (type !== 'AWS::CloudFormation::Stack') return;
+          const bag = getCurrentResourceSecrets();
+          const classes = passedParameterClassesOf(bag);
+          child.configure({
+            parameters: props['Parameters'],
+            ...(bag && carriesInheritedRedaction(bag) && { inheritedSecrets: bag }),
+            inheritedReferenceProvenance: snapshotPassProvenance(bag),
+            ...(classes && { passedParameterClasses: classes }),
+            passedNoEchoParameters: passedNoEchoParametersOf(bag),
+            parentStackInfo: { parentStack: 'stack', parentLogicalId: 'Child', parentRegion: 'us-east-1' },
+          });
+          await child.deploy(childTemplate);
+          seen.push(...leaks(child, spellings(HELD), undefined));
+        };
+        H.secrets.set('s-a', HELD);
+        const parent = engine([...kind.levels, ['Child']], {
+          options: { parameters: { Np: HELD } },
+          noEchoOf: (id) => (id === 'C' ? ['Secret', 'SecretAccessKey'] : []),
+          attributesOf: (id, props) => id === 'C' ? { Secret: HELD, SecretAccessKey: HELD } : id === 'P' ? { Alias: props['Value'], Url: `https://h/${String(props['Value'])}/x` } : {},
+          onCreate: runChild,
+          onUpdate: runChild,
+        });
+        const template = {
+          Parameters: { Np: { Type: 'String', NoEcho: true } },
+          Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+          Resources: {
+            ...kind.resources('a'),
+            Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'https://example.com/t.json', Parameters: { In: shape.make(kind.read) } } },
+          },
+        } as never;
+        const result = await parent.deploy(template);
+        expect(child.sent.get('K')!['Value']).toBe(real(HELD));
+        expect(child.state().resources['K']!.properties['Value']).toBe('***');
+        expect(seen).toEqual([]);
+        expect(leaks(parent, spellings(HELD), result)).toEqual([]);
+        parent.ops.length = 0;
+        const again = await parent.deploy(template).catch(message);
+        expect(parent.ops, String(again)).toEqual([]);
+      });
+
+      it(`an importer in another stack never gets the mask: ${title}`, async () => {
+        const { e, template, run } = start(kind, shape);
+        await run(template());
+        const consumer = engine([['K']], { exports: { shared: (e.state().outputs as Record<string, unknown>)['shared'] } });
+        const outcome = await consumer.deploy(stack({ K: parameter({ 'Fn::Select': [1, { 'Fn::Split': ['-', { 'Fn::ImportValue': 'shared' }] }] }) })).catch(message);
+        expect(consumer.sent.get('K'), String(outcome)).toBeUndefined();
+        expect(String(outcome)).toMatch(/NoEcho|masked/);
+        expect(leaks(consumer, spellings(HELD), outcome)).toEqual([]);
+      });
+
+      it(`cdkd scrub and cdkd import store nothing of it: ${title}`, async () => {
+        const { e, template, run } = start(kind, shape);
+        await run(template());
+        const imported = structuredClone(e.state());
+        const { R } = imported.resources;
+        R!.properties = structuredClone(template().Resources['R']!.Properties!);
+        R!.attributes = {};
+        delete R!.observedProperties;
+        H.lines.length = 0;
+        const outcome = await resolveImportedProperties(imported, structuredClone(template()), 'us-east-1', {} as never, getLogger()).catch(message);
+        expect(leaks({ ...e, written: [JSON.stringify(imported)] }, spellings(HELD), outcome)).toEqual([]);
+        if (kindName.endsWith('NoEcho')) return;
+        olderReaders(e);
+        const held = structuredClone(e.state());
+        let saved: StackState | undefined;
+        await scrubStack(
+          { stackName: 'stack', template: structuredClone(template()) } as never,
+          'us-east-1',
+          {
+            getState: async () => ({ state: structuredClone(held), etag: 'e' }),
+            saveState: async (_s: string, _r: string, s: StackState) => {
+              saved = structuredClone(s);
+              return 'e2';
+            },
+            purgeNoncurrentVersions: async () => undefined,
+            listStacks: async () => [],
+          } as never,
+          { acquireLockWithRetry: async () => undefined, releaseLock: async () => undefined } as never,
+          { dryRun: false, logger: getLogger() } as never
+        ).catch((error: unknown) => H.lines.push(message(error)));
+        expect(saved?.resources['R']?.properties['Value'], H.lines.slice(-3).join(' ')).toBe('***');
+        expect(JSON.stringify(saved?.resources['R'])).not.toContain(real(HELD));
+        e.mutate((state) => {
+          state.resources = structuredClone(saved!.resources);
+        });
+        const after = await run(template());
+        expect(String(after)).not.toMatch(/^ERR/);
+        expect(e.ops).toEqual([]);
+      });
+    }
+  }
+
+  const SERVICE = 'arn:aws:lambda:us-east-1:123456789012:function:handler';
+  const PUBLIC: Record<string, string> = { serviceToken: SERVICE, region: 'us-east-1', templateText: 'plain-template-text' };
+  const READS: Record<string, Shape> = {
+    joined: WHOLE['joined']!,
+    piece: { make: (r) => split(r), real: at(0) },
+  };
+  for (const [name, value] of Object.entries(PUBLIC)) {
+    for (const [readName, shape] of Object.entries(READS)) {
+      it(`public Data of a NoEcho response stays readable: ${name} / ${readName}`, async () => {
+        const e = engine([['C'], ['R']], {
+          noEchoOf: () => ['Data', 'Secret'],
+          attributesOf: (id) => (id === 'C' ? { Data: value, Secret: HELD } : {}),
+        });
+        await e.deploy(stack({ C: custom({ Plain: 'plain-template-text' }), R: parameter(shape.make(attr('C', 'Data'))) }));
+        expect(e.state().resources['R']!.properties['Value']).toBe(shape.real(value));
+      });
+    }
+  }
+
+  it.each(Object.entries({ whole: WHOLE['whole']!, ...READS }))(
+    'an attribute that repeats a public property stays readable and unchanged: %s',
+    async (_name, shape) => {
+      const e = engine([['C'], ['R']], {
+        noEchoOf: (id) => (id === 'C' ? ['Secret'] : []),
+        attributesOf: (id) => (id === 'C' ? { Secret: HELD } : {}),
+      });
+      const template = stack({ C: custom({ Plain: 'plain-template-text' }), R: parameter(shape.make(attr('C', 'Plain'))) });
+      for (const ops of [['create C', 'create R'], []]) {
+        e.ops.length = 0;
+        await e.deploy(template);
+        expect(e.ops).toEqual(ops);
+        expect(e.state().resources['R']!.properties['Value']).toBe(shape.real('plain-template-text'));
+      }
+    }
+  );
+
+  const NESTED: Record<string, unknown> = {
+    listMember: { 'Fn::Select': [1, attr('C', 'List')] },
+    subRead: { 'Fn::Select': [1, { 'Fn::Split': ['-', { 'Fn::Sub': '${C.Secret}' }] }] },
+    splitBeforeText: { 'Fn::Select': [1, { 'Fn::Split': ['-', { 'Fn::Sub': 'pre-${C.Secret}' }] }] },
+  };
+  for (const [name, read] of Object.entries(NESTED)) {
+    it(`other spellings of the read: ${name}`, async () => {
+      const e = engine([['C'], ['R']], {
+        noEchoOf: () => ['Secret', 'List'],
+        attributesOf: (id) => (id === 'C' ? { Secret: HELD, List: HELD.split('-') } : {}),
+      });
+      const template = stack({ C: custom(), R: parameter(read) });
+      const result = await e.deploy(template);
+      expect(leaks(e, HELD.split('-'), result)).toEqual([]);
+      expect(e.state().resources['R']!.properties['Value']).toBe('***');
+      e.ops.length = 0;
+      await e.deploy(template);
+      expect(e.ops).toEqual([]);
+    });
+  }
+
+  it.each([
+    ['Fn::Sub', (text: string): unknown => ({ 'Fn::Sub': `${text}-\${C.Secret}` })],
+    ['Fn::Join', (text: string): unknown => ({ 'Fn::Join': ['-', [text, attr('C', 'Secret')]] })],
+  ])('text before the attribute stays readable and unchanged: %s', async (_name, source) => {
+    const e = engine([['C'], ['R']], { noEchoOf: () => ['Secret'], attributesOf: (id) => (id === 'C' ? { Secret: HELD } : {}) });
+    const of = (text: string): CloudFormationTemplate => stack({ C: custom(), R: parameter(split(source(text))) });
+    await e.deploy(of('pre'));
+    expect(e.state().resources['R']!.properties['Value']).toBe('pre');
+    e.ops.length = 0;
+    await e.deploy(of('pre'));
+    expect(e.ops).toEqual([]);
+    expect(await e.deploy(of('post')).catch(message)).toMatch(/NoEcho/);
+    expect(e.ops).toEqual([]);
+  });
+
+  it('text before a repeated attribute stays readable too', async () => {
+    const e = engine([['P'], ['R']]);
+    const template = stack({ P: parameter(split(TOKEN)), R: parameter(split({ 'Fn::Sub': 'pre-${P.Value}' })) });
+    for (const ops of [['create P', 'create R'], []]) {
+      e.ops.length = 0;
+      await e.deploy(template);
+      expect(e.ops).toEqual(ops);
+      expect(e.state().resources['R']!.properties['Value']).toBe('pre');
+    }
+  });
+
+  const PIECES: Record<string, unknown> = { reference: TOKEN, noEcho: { Ref: 'Np' }, customResource: token };
+  for (const [source, secret] of Object.entries(PIECES)) {
+    it.each(['Alias', 'Url'])(`an output alone reads %s: ${source}`, async (name) => {
+      const e = engine([['C'], ['P']], {
+        options: { parameters: { Np: HELD } },
+        noEchoOf: (id) => (id === 'C' ? ['Secret'] : []),
+        attributesOf: (id, props) =>
+          id === 'C' ? { Secret: HELD } : { Alias: props['Value'], Url: `https://h/${String(props['Value'])}/x` },
+      });
+      H.secrets.set('s-a', HELD);
+      const template = {
+        ...(stack({ C: custom(), P: parameter(split(secret, 1)) }, { O: { Value: attr('P', name) } }) as object),
+        Parameters: { Np: { Type: 'String', NoEcho: true } },
+      } as never;
+      for (const ops of [['create C', 'create P'], []]) {
+        e.ops.length = 0;
+        const result = await e.deploy(template);
+        expect(e.ops).toEqual(ops);
+        expect(e.state().outputs).toEqual({ O: '***' });
+        expect(leaks(e, [at(1)(HELD)], result)).toEqual([]);
+      }
+    });
+  }
+
+  it.each(['Alias', 'Url'])('an unchanged reader of %s costs no read of its producer', async (name) => {
+    const e = engine([['P'], ['R']], {
+      attributesOf: (_id, props) => ({ Alias: props['Value'], Url: `https://h/${String(props['Value'])}/x` }),
+    });
+    const template = stack({ P: parameter(split(TOKEN, 1)), R: parameter(attr('P', name)) });
+    H.secrets.set('s-a', HELD);
+    await e.deploy(template);
+    const provider = e.provider as Record<'readCurrentState' | 'getAttribute', () => unknown>;
+    const reads = [vi.spyOn(provider, 'readCurrentState'), vi.spyOn(provider, 'getAttribute')];
+    e.ops.length = 0;
+    await e.deploy(template);
+    expect(e.ops).toEqual([]);
+    for (const read of reads) expect(read).not.toHaveBeenCalled();
+  });
+
+  it("the resource's own name stays public where a piece spells it", async () => {
+    const e = engine([['P'], ['R']], {
+      attributesOf: (id) => (id === 'P' ? { Arn: 'arn:aws:ssm:us-east-1:123456789012:parameter/param-P', Alias: 'param-P' } : {}),
+    });
+    H.secrets.set('s-a', 'CCRRTTPPLL-param-P');
+    const template = stack({
+      P: parameter({ 'Fn::Join': ['-', ['param', { 'Fn::Select': [2, { 'Fn::Split': ['-', TOKEN] }] }]] }),
+      R: parameter(attr('P', 'Arn')),
+    });
+    await e.deploy(template);
+    expect(e.state().resources['R']!.properties['Value']).toBe('arn:aws:ssm:us-east-1:123456789012:parameter/param-P');
+    e.ops.length = 0;
+    await e.deploy(template);
+    expect(e.ops).toEqual([]);
   });
 });

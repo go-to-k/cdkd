@@ -1126,6 +1126,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'the helper sees only a recorded attribute value, not the record: a provenance answer needs the record threaded in, and would widen the refusal; that needs its own decision',
   },
+  'src/cli/commands/scrub/noecho.ts#holdsMaskedAttribute#isMaskLeaf(attributes[attribute])': {
+    count: 1,
+    why: 'asks whether a producer attribute IS the mask, so that a reader of it is masked too: it needs the marker KIND',
+  },
   'src/cli/commands/scrub/noecho.ts#persisted#holdsMaskLeaf(value)': {
     count: 1,
     why: 'asks whether a value IS a persisted marker (the mask or a whole reference token): it needs the marker KIND',
