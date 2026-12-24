@@ -1231,11 +1231,11 @@ cc-api AWS::MediaConvert::Preset Name SettingsJson
 cc-api AWS::MediaConvert::Queue ConcurrentJobs MaximumConcurrentFeeds Name PricingPlan
 cc-api AWS::MediaLive::Channel AnywhereSettings CdiInputSpecification ChannelClass ChannelEngineVersion ChannelSecurityGroups Destinations DryRun EncoderSettings InferenceSettings InputAttachments InputSpecification JpegXsInputSpecification LinkedChannelSettings LogLevel Maintenance Name RoleArn Tags Vpc
 cc-api AWS::MediaLive::ChannelPlacementGroup ClusterId Name Nodes
-cc-api AWS::MediaLive::CloudWatchAlarmTemplate ComparisonOperator DatapointsToAlarm Description EvaluationPeriods MetricName Name Period Statistic Tags TargetResourceType Threshold TreatMissingData
-cc-api AWS::MediaLive::CloudWatchAlarmTemplateGroup Description Name Tags
+cc-api AWS::MediaLive::CloudWatchAlarmTemplate ComparisonOperator DatapointsToAlarm Description EvaluationPeriods MetricName Name Period Statistic TargetResourceType Threshold TreatMissingData
+cc-api AWS::MediaLive::CloudWatchAlarmTemplateGroup Description Name
 cc-api AWS::MediaLive::Cluster ClusterType InstanceRoleArn Name NetworkSettings
-cc-api AWS::MediaLive::EventBridgeRuleTemplate Description EventType Name Tags
-cc-api AWS::MediaLive::EventBridgeRuleTemplateGroup Description Name Tags
+cc-api AWS::MediaLive::EventBridgeRuleTemplate Description EventType Name
+cc-api AWS::MediaLive::EventBridgeRuleTemplateGroup Description Name
 cc-api AWS::MediaLive::Input Destinations InputDevices InputNetworkLocation MediaConnectFlows MulticastSettings Name RoleArn RouterSettings SdiSources Sources SrtSettings Type
 cc-api AWS::MediaLive::InputSecurityGroup WhitelistRules
 cc-api AWS::MediaLive::Multiplex AvailabilityZones Destinations MultiplexSettings Name
@@ -1589,7 +1589,7 @@ cc-api AWS::Route53Profiles::Profile Name
 cc-api AWS::Route53Profiles::ProfileAssociation Name ProfileId ResourceId
 cc-api AWS::Route53Profiles::ProfileResourceAssociation Name ProfileId ResourceArn ResourceProperties
 cc-api AWS::Route53RecoveryControl::Cluster Name NetworkType Tags
-cc-api AWS::Route53RecoveryControl::ControlPanel ClusterArn Name Tags
+cc-api AWS::Route53RecoveryControl::ControlPanel ClusterArn Name
 cc-api AWS::Route53RecoveryControl::RoutingControl ControlPanelArn Name
 cc-api AWS::Route53RecoveryControl::SafetyRule AssertionRule ControlPanelArn GatingRule Name RuleConfig
 cc-api AWS::Route53RecoveryReadiness::Cell CellName Cells Tags
@@ -1615,9 +1615,9 @@ cc-api AWS::RTBFabric::OutboundExternalLink GatewayId LinkAttributes LinkLogSett
 cc-api AWS::RTBFabric::RequesterGateway Description SecurityGroupIds SubnetIds VpcId
 cc-api AWS::RTBFabric::ResponderGateway AcmCertificateArn Description DomainName GatewayType ListenerConfig ManagedEndpointConfiguration Port Protocol SecurityGroupIds SubnetIds TrustStoreConfiguration VpcId
 cc-api AWS::RUM::AppMonitor AppMonitorConfiguration CustomEvents CwLogEnabled DeobfuscationConfiguration Domain DomainList Name Platform
-cc-api AWS::S3::AccessGrant AccessGrantsLocationConfiguration AccessGrantsLocationId ApplicationArn Grantee Permission Tags
-cc-api AWS::S3::AccessGrantsInstance IdentityCenterArn Tags
-cc-api AWS::S3::AccessGrantsLocation IamRoleArn LocationScope Tags
+cc-api AWS::S3::AccessGrant AccessGrantsLocationConfiguration AccessGrantsLocationId ApplicationArn Grantee Permission
+cc-api AWS::S3::AccessGrantsInstance IdentityCenterArn
+cc-api AWS::S3::AccessGrantsLocation IamRoleArn LocationScope
 cc-api AWS::S3::AccessPoint Bucket BucketAccountId Name PublicAccessBlockConfiguration VpcConfiguration
 cc-api AWS::S3::Bucket AccelerateConfiguration BucketName LifecycleConfiguration MetadataConfiguration MetadataTableConfiguration ObjectLockEnabled ReplicationConfiguration
 cc-api AWS::S3::BucketPolicy Bucket PolicyDocument
@@ -1691,7 +1691,7 @@ cc-api AWS::SageMaker::NotebookInstanceLifecycleConfig NotebookInstanceLifecycle
 cc-api AWS::SageMaker::PartnerApp AppVersion ApplicationConfig AuthType EnableAutoMinorVersionUpgrade EnableIamSessionBasedIdentity ExecutionRoleArn KmsKeyId MaintenanceConfig Name Tags Tier Type
 cc-api AWS::SageMaker::Pipeline ParallelismConfiguration PipelineDefinition PipelineDescription PipelineDisplayName PipelineName RoleArn
 cc-api AWS::SageMaker::ProcessingJob AppSpecification Environment ExperimentConfig NetworkConfig ProcessingInputs ProcessingJobName ProcessingOutputConfig ProcessingResources RoleArn StoppingCondition Tags
-cc-api AWS::SageMaker::Project ProjectDescription ProjectName ServiceCatalogProvisionedProductDetails ServiceCatalogProvisioningDetails Tags TemplateProviderDetails
+cc-api AWS::SageMaker::Project ProjectDescription ProjectName ServiceCatalogProvisionedProductDetails ServiceCatalogProvisioningDetails TemplateProviderDetails
 cc-api AWS::SageMaker::Space DomainId OwnershipSettings SpaceDisplayName SpaceName SpaceSharingSettings
 cc-api AWS::SageMaker::StudioLifecycleConfig StudioLifecycleConfigAppType StudioLifecycleConfigContent StudioLifecycleConfigName Tags
 cc-api AWS::SageMaker::TrialComponent DisplayName InputArtifacts MetadataProperties OutputArtifacts Parameters TrialComponentName

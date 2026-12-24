@@ -37,6 +37,7 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (original) 
 
 import { sendWithEmptyKeyRetry } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import { holdsMember, membersUnderCreateOnly } from '../../../src/provisioning/cc-create-only-empty-member.js';
+import { withoutInPlaceTags } from '../../../src/provisioning/in-place-tag-types.js';
 import { SPEC_REPLACEMENT_PATHS } from '../../../src/analyzer/replacement-rules/spec-replacement-properties.generated.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 
@@ -134,7 +135,7 @@ describe('go-to-k/cdkd#8798: an empty member the read model holds under a create
     for (const [type, captured] of CAPTURE) {
       // The spec-replacement rows are properties Cloud Control updates in place.
       const spec = new Set((SPEC_REPLACEMENT_PATHS.get(type) ?? []).map((p) => p.join('/')));
-      const paths = captured.filter((p) => !spec.has(p.join('/')));
+      const paths = withoutInPlaceTags(type, captured).filter((p) => !spec.has(p.join('/')));
       const covered = (member: readonly string[]) => paths.some((p) => at(p, member));
       for (const path of paths) {
         if (!path.every((t) => MEMBER.test(t))) continue; // `*` and escapes: no pointer names them

@@ -15,6 +15,7 @@ import {
   isCfnTagList,
   isTagListKey,
   mergeTagListForRevert,
+  mergeTagMapForRevert,
   isPlainRecord,
 } from './revert-merge.js';
 
@@ -64,7 +65,9 @@ export function buildRevertNewProperties(
           topLevelKey,
           isTagListKey(topLevelKey) && baselineIsTagList && isCfnTagList(awsValue)
             ? mergeTagListForRevert(desiredValue as Array<Record<string, unknown>>, awsValue)
-            : desiredValue
+            : isTagListKey(topLevelKey) && isPlainRecord(desiredValue) && isPlainRecord(awsValue)
+              ? mergeTagMapForRevert(desiredValue, awsValue)
+              : desiredValue
         );
       }
     } else if (absentMeansDefault.includes(topLevelKey)) {

@@ -10,6 +10,7 @@ import {
   isResourceDeadlineStop,
   withResourceDeadline,
 } from '../../../src/deployment/resource-deadline.js';
+import { IN_PLACE_TAG_TYPES } from '../../../src/provisioning/in-place-tag-types.js';
 import { serviceTagClient } from '../../../src/provisioning/cloud-control/service-tags.js';
 import { markTouchedKeysOnFailure } from '../../../src/provisioning/cloud-control/failed-update-marks.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
@@ -149,7 +150,8 @@ afterEach(() => {
 
 describe('a tags-only update of a type Cloud Control cannot update (#8873)', () => {
   it('covers the measured types', () => {
-    expect([...SERVICE_TAG_TYPES.keys()].sort()).toEqual([
+    const own = [...SERVICE_TAG_TYPES.keys()].filter((type) => !IN_PLACE_TAG_TYPES.has(type));
+    expect(own.sort()).toEqual([
       'AWS::Assurance::Environment',
       'AWS::CertificateManager::AcmeEndpoint',
       'AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation',
