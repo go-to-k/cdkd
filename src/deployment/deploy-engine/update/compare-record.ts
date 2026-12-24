@@ -70,8 +70,13 @@ import {
   redactionRewrittenPaths,
   readsProducerReplacedThisRun,
 } from './helpers.js';
+import { readsNestedOutput } from '../../nested-output-reads.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
-import { markRepairedRecord, repairRepeatedSecretReads } from './repeated-secret-repair.js';
+import {
+  holdReplayValues,
+  readsRepeatedSecret,
+  repairRepeatedSecretReads,
+} from './repeated-secret-repair.js';
 import { tokensIn, tokenVersionMoved } from './legacy-spelling.js';
 
 export async function compareWithRecord(
@@ -246,6 +251,8 @@ export async function compareWithRecord(
     secrets: updateSecrets,
     inputFingerprints: engine.secretsRun.perResourceInputFingerprints.get(logicalId),
     repairKey,
+    hold: (key, value) =>
+      holdReplayValues(engine.secretsRun.replayHeldValues, logicalId, key, value),
   });
   const literalRewrites = secretRerenderPairs(updateSecrets);
   if (literalRewrites.length > 0) {
@@ -457,13 +464,25 @@ export async function compareWithRecord(
     movedMasked.size === 0 &&
     rewrittenPaths.size === 0 &&
     keyOrderFreeJson(desiredForSkipCheckAsWritten) === keyOrderFreeJson(currentPropsAsWritten);
-  if (recordMatchesDesired && repeatedRepairs.size > 0) markRepairedRecord(currentResource);
   const unsettledNames = unsettledPropertiesOf(currentResource);
   const movedAsWritten = (key: string): boolean =>
     movedMasked.has(key) ||
     rewrittenPaths.has(key) ||
     keyOrderFreeJson(desiredForSkipCheckAsWritten[key]) !==
       keyOrderFreeJson(currentPropsAsWritten[key]);
+  for (const key of Object.keys(currentProps)) {
+    if (!holdsMaskLeaf(currentProps[key]) || repeatedRepairs.has(key) || movedAsWritten(key))
+      continue;
+    const source = desiredProps[key];
+    if (
+      change.nestedOutputsRead !== true &&
+      !readsRepeatedSecret(source, updateSecrets) &&
+      !readsNestedOutput(source, stateResources)
+    ) {
+      continue;
+    }
+    holdReplayValues(engine.secretsRun.replayHeldValues, logicalId, key, resolvedProps[key]);
+  }
   const applyAttributeOnlyUpdate = (
     attributeChanges: NonNullable<typeof change.attributeChanges>
   ): void => {
@@ -571,6 +590,7 @@ export async function compareWithRecord(
     suppliesFreshMaskOnlyValue,
     provenanceUnchanged,
     recordMatchesDesired,
+    repairedRepeats: repeatedRepairs.size > 0,
     unsettledNames,
     movedAsWritten,
     applyAttributeOnlyUpdate,

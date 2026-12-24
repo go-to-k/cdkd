@@ -70,6 +70,8 @@ export class SecretsRunState {
   conditionsPassSecrets: RecordedSecretValues | undefined;
   secretNameNeedles = new Map<string, RecordedSecretValues>();
   perResourceTemplateProps = new Map<string, Record<string, unknown>>();
+  /** Per resource and property, the value AWS held before this run. Never written anywhere. */
+  replayHeldValues = new Map<string, Map<string, unknown>>();
   /**
    * Ids whose record may still be the previous generation; the save must not position them by
    * today's template.

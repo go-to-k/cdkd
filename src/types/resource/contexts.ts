@@ -45,6 +45,9 @@ export interface UpdateContext extends SecretMaskingContext {
    */
   replayingState?: boolean;
 
+  /** The nested stack ran only for its outputs: no journal segment means it changed nothing. */
+  nestedOutputsRead?: true | undefined;
+
   restoredObservedProperties?: Readonly<Record<string, unknown>> | undefined;
 
   replayKeptProperties?: ReadonlySet<string> | undefined;

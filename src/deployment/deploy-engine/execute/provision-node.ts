@@ -441,6 +441,8 @@ export async function provisionCreateUpdateNode(
       previousState !== undefined && {
         previousResourceType: previousState.resourceType,
       }),
+    ...(change.nestedOutputsRead === true &&
+      change.propertyChanges?.length === 0 && { nestedOutputsRead: true as const }),
     ...(change.changeType === 'UPDATE' &&
       engine.replacementRun.attemptedNameGeneration.has(logicalId) &&
       newResources[logicalId]?.nameGeneration !== undefined && {

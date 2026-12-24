@@ -35,6 +35,8 @@ import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import { diffTreeToJson } from '../../../src/cli/commands/diff-recursive/json.js';
 import { renderDiffTree } from '../../../src/cli/commands/diff-recursive/render.js';
 import { getLogger } from '../../../src/utils/logger.js';
+import { revertNestedChildFromJournal } from '../../../src/deployment/nested-child-journal.js';
+import { replayRollback } from '../../../src/deployment/rollback-executor.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -45,6 +47,8 @@ const H = vi.hoisted(() => ({
   publicValue: 'public-image-id',
   /** Undoes the refusal of a reference left in a property, as before it existed. */
   sendsReferences: false,
+  /** KMS makes MACs, and `Description` is write-only, so only its MAC tells a change. */
+  macs: false,
 }));
 
 vi.mock('../../../src/deployment/intrinsic-resolver/getatt/secret-echo.js', async (importOriginal) => {
@@ -114,12 +118,28 @@ vi.mock('../../../src/utils/aws-clients.js', () => {
   };
   return { getAwsClients: () => clients };
 });
+vi.mock('../../../src/provisioning/write-only-properties.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/provisioning/write-only-properties.js')>();
+  return {
+    ...actual,
+    tryGetTopLevelWriteOnlyProperties: async (...args: Parameters<typeof actual.tryGetTopLevelWriteOnlyProperties>) =>
+      H.macs ? new Set(['Description']) : actual.tryGetTopLevelWriteOnlyProperties(...args),
+  };
+});
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
   const actual = (await importOriginal()) as object;
   class FencedKMSClient {
-    async send(): Promise<unknown> {
-      throw Object.assign(new Error('fenced'), { name: 'AccessDeniedException' });
+    async send(command: { input: { Message?: Uint8Array } }): Promise<unknown> {
+      if (!H.macs || command.input.Message === undefined) {
+        throw Object.assign(new Error('fenced'), { name: 'AccessDeniedException' });
+      }
+      const { createHmac } = await import('node:crypto');
+      return {
+        KeyId: 'arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555',
+        Mac: new Uint8Array(createHmac('sha256', 'local').update(command.input.Message).digest()),
+      };
     }
     destroy(): void {}
   }
@@ -135,6 +155,7 @@ const NOECHO = 'NNBBVVCCXX-ZZLLKKJJHH';
 
 beforeEach(() => {
   H.sendsReferences = false;
+  H.macs = false;
   H.lines.length = 0;
   H.calls = 0;
   H.publicValue = 'public-image-id';
@@ -197,6 +218,8 @@ interface Engine {
   sent: Map<string, Record<string, unknown>>;
   ops: string[];
   written: string[];
+  provider: unknown;
+  backend: Record<string, unknown>;
   state: () => StackState;
   mutate: (edit: (state: StackState) => void) => void;
   configure: (options: Record<string, unknown>) => void;
@@ -209,7 +232,7 @@ interface EngineOptions {
   attributesOf?: (id: string, props: Record<string, unknown>) => Record<string, unknown>;
   idOf?: (id: string, props: Record<string, unknown>) => string;
   onCreate?: (type: string, props: Record<string, unknown>) => Promise<void>;
-  onUpdate?: (type: string, props: Record<string, unknown>) => Promise<void>;
+  onUpdate?: (type: string, props: Record<string, unknown>, context?: Record<string, unknown>) => Promise<void>;
 }
 
 function engine(levels: string[][], given: EngineOptions = {}): Engine {
@@ -231,8 +254,8 @@ function engine(levels: string[][], given: EngineOptions = {}): Engine {
       live.set(physicalId, { ...attributes, ...structuredClone(props) });
       return { physicalId, attributes: JSON.parse(JSON.stringify(attributes)) as typeof attributes, ...(given.noEchoOf && { noEchoAttributeNames: given.noEchoOf(id) }) };
     },
-    update: async (id: string, physicalId: string, type: string, props: Record<string, unknown>) => {
-      await given.onUpdate?.(type, props);
+    update: async (id: string, physicalId: string, type: string, props: Record<string, unknown>, _previous?: unknown, context?: Record<string, unknown>) => {
+      await given.onUpdate?.(type, props, context);
       if (failing.includes(id)) throw new Error(`update failed: Value '${String(props['Value'])}' at 'value' is not valid`);
       ops.push(`update ${id}`);
       sent.set(id, structuredClone(props));
@@ -315,11 +338,13 @@ function engine(levels: string[][], given: EngineOptions = {}): Engine {
         'us-east-1',
         exportIndex as never
       );
-      return e.deploy('stack', structuredClone(template));
+      return e.deploy((configured['stackName'] as string | undefined) ?? 'stack', structuredClone(template));
     },
     sent,
     ops,
     written,
+    provider,
+    backend,
     state: () => state!,
     configure: (options) => {
       configured = options;
@@ -1250,8 +1275,8 @@ describe('the rollback of a reader that succeeded', () => {
         e.written.length = 0;
         H.lines.length = 0;
         const outcome = await e.deploy(template('b', 'z2'), ['Z']).catch((error: unknown) => String(error));
-        // As for a piece written in the resource itself, the record names no reference to send.
-        expect(e.ops).toEqual(name === 'whole' ? ['update R', 'update R'] : ['update R']);
+        expect(e.ops).toEqual(['update R', 'update R']);
+        expect(e.sent.get('R')).toEqual(before);
         expect(leaks(e, ['QZXWVUTSRP', 'LKJHGFDSAM'], outcome)).toEqual([]);
         await e.deploy(template('a', 'z1'));
         expect(e.sent.get('R')).toEqual(before);
@@ -1960,78 +1985,284 @@ describe('a parent resource that reads a piece back as a nested output', () => {
   };
   for (const [name, [passed, output, value]] of Object.entries(CHILDREN)) {
     for (const [shape, [read, prefix]] of Object.entries(READS)) {
-      const start = (): { parent: Engine; child: Engine; deploy: (description: string, tag: string) => Promise<unknown> } => {
-        const child = engine([['K']]);
-        let attributes: Record<string, unknown> = {};
-        const run = async (type: string, props: Record<string, unknown>): Promise<void> => {
-          if (type !== 'AWS::CloudFormation::Stack') return;
-          const bag = getCurrentResourceSecrets();
-          const classes = passedParameterClassesOf(bag);
-          child.configure({
-            parameters: props['Parameters'],
-            ...(bag && carriesInheritedRedaction(bag) && { inheritedSecrets: bag }),
-            inheritedReferenceProvenance: snapshotPassProvenance(bag),
-            ...(classes && { passedParameterClasses: classes }),
-            passedNoEchoParameters: passedNoEchoParametersOf(bag),
-            parentStackInfo: { parentStack: 'stack', parentLogicalId: 'Child', parentRegion: 'us-east-1' },
-          });
-          await child.deploy({
-            Parameters: { In: { Type: 'String' } },
-            Resources: { K: parameter('k', { Description: JSON.stringify(props['Tags']) }) },
-            Outputs: { Out: { Value: output } },
-          } as never);
-          expect((child.state().outputs as Record<string, unknown>)['Out']).toBe('***');
-          const identity = credentialFingerprint(ambientCredentialConfig());
-          attributes = { 'Outputs.Out': recoverMaskedOutput(identity, 'stack', 'us-east-1', 'Out') };
-        };
-        const parent = engine([['Child'], ['R']], {
-          onCreate: run,
-          onUpdate: run,
-          attributesOf: (id) => (id === 'Child' ? attributes : {}),
-          noEchoOf: (id) => (id === 'Child' ? ['Outputs.Out'] : []),
+      for (const depth of [1, 2]) {
+        const start = (options: Record<string, unknown> = {}) => rig({ passed, output, read, depth, options });
+        const title = `${name} / ${shape} / ${depth === 1 ? 'child' : 'grandchild'}`;
+
+        it(`${title}: masked, and an unchanged redeploy sends nothing, after a rotation too`, async () => {
+          const { parent, deploy, runs, clean } = start();
+          await deploy('a');
+          expect(parent.sent.get('R')!['Value']).toBe(prefix + value);
+          expect(parent.state().resources['R']!.properties['Value']).toBe('***');
+          runs.length = 0;
+          for (const rotated of [false, false, true]) {
+            if (rotated) H.secrets.set('s-a', 'NEWHEADXXX-NEWTAILYYY');
+            await deploy('a');
+            expect(parent.ops).toEqual([]);
+          }
+          expect(runs).toEqual([]);
+          clean();
         });
-        const deploy = async (description: string, tag: string): Promise<unknown> => {
-          // Each `cdkd deploy` is its own process.
-          clearRecoverableMaskedOutputs();
-          parent.ops.length = 0;
-          return parent.deploy(
-            stack({
-              Child: {
-                Type: 'AWS::CloudFormation::Stack',
-                Properties: { TemplateURL: 'https://example.com/t.json', Parameters: { In: passed }, Tags: [{ Key: 'n', Value: tag }] },
-              },
-              R: parameter(read, { Description: description }),
-            })
-          );
-        };
-        return { parent, child, deploy };
-      };
 
-      it(`${name} / ${shape}: masked, and an unchanged redeploy sends nothing, after a rotation too`, async () => {
-        const { parent, child, deploy } = start();
-        await deploy('a', '1');
-        expect(parent.sent.get('R')!['Value']).toBe(prefix + value);
-        expect(parent.state().resources['R']!.properties['Value']).toBe('***');
-        for (const rotated of [false, false, true]) {
-          if (rotated) H.secrets.set('s-a', 'NEWHEADXXX-NEWTAILYYY');
-          await deploy('a', '1');
+        it(`${title}: an edited and a new reader get the value from a run that changes no resource`, async () => {
+          const { parent, deploy, template, runs, clean } = start();
+          await deploy('a');
+          const { changes } = await diffOf(parent, template('b'), {});
+          expect([...changes.values()].filter((c) => c.changeType !== 'NO_CHANGE').map((c) => c.logicalId)).toEqual(['R']);
+          runs.length = 0;
+          await deploy('b');
+          expect(parent.ops).toEqual(['update Child', 'update R']);
+          expect(parent.sent.get('R')).toMatchObject({ Value: prefix + value, Description: 'b' });
+          expect(runs).toEqual(Array.from({ length: depth }, () => []));
+          await deploy('b');
           expect(parent.ops).toEqual([]);
-        }
-        expect(leaks(parent, ['QZXWVUTSRP'], undefined)).toEqual([]);
-        expect(leaks(child, ['QZXWVUTSRP'], undefined)).toEqual([]);
-      });
+          await deploy('b', { N: parameter(read) });
+          expect(parent.ops).toEqual(['update Child', 'create N']);
+          expect(parent.sent.get('N')!['Value']).toBe(prefix + value);
+          clean();
+        });
 
-      it(`${name} / ${shape}: an edited reader is refused until the child runs in the same deploy`, async () => {
-        const { parent, deploy } = start();
-        await deploy('a', '1');
-        const refused = await deploy('b', '1').then(() => undefined, (error: unknown) => error);
-        expect(String((refused as Error).cause)).toContain('Cannot resolve Child.Outputs.Out for R');
-        expect(parent.ops).toEqual([]);
-        await deploy('b', '2');
-        expect(parent.ops).toEqual(['update Child', 'update R']);
-        expect(parent.sent.get('R')).toMatchObject({ Value: prefix + value, Description: 'b' });
+        it(`${title}: a later failure rolls the edited reader back, and the retry works`, async () => {
+          const { parent, deploy, clean } = start();
+          await deploy('a', { Z: parameter('1') });
+          const before = structuredClone(parent.sent.get('R')!);
+          await deploy('b', { Z: parameter('2') }, ['Z']).catch(() => undefined);
+          expect(parent.ops.filter((op) => op.endsWith(' R'))).toEqual(['update R', 'update R']);
+          expect(parent.sent.get('R')).toEqual(before);
+          expect(parent.state().resources['R']!.properties).toMatchObject({ Value: '***', Description: 'a' });
+          await deploy('a', { Z: parameter('1') });
+          expect(parent.ops).toEqual([]);
+          await deploy('b', { Z: parameter('2') });
+          expect(parent.sent.get('R')).toMatchObject({ Value: prefix + value, Description: 'b' });
+          clean();
+        });
+
+        it(`${title}: a failed reader kept by --no-rollback is sent by the retry`, async () => {
+          const { parent, deploy, clean } = start({ noRollback: true });
+          await deploy('a');
+          await deploy('b', {}, ['R']).catch(() => undefined);
+          expect(parent.ops).toEqual(['update Child']);
+          await deploy('b');
+          expect(parent.sent.get('R')).toMatchObject({ Value: prefix + value, Description: 'b' });
+          await deploy('b');
+          expect(parent.ops).toEqual([]);
+          clean();
+        });
+      }
+    }
+  }
+
+  interface Rig {
+    parent: Engine;
+    /** The operations of each nested run since the last reset. */
+    runs: string[][];
+    template: (description: string, more?: Record<string, unknown>) => CloudFormationTemplate;
+    deploy: (description: string, more?: Record<string, unknown>, fail?: string[]) => Promise<unknown>;
+    clean: () => void;
+  }
+  function rig(given: { passed: unknown; output: unknown; read: unknown; depth: number; options: Record<string, unknown> }): Rig {
+    const { passed, output, read, depth, options } = given;
+    const runs: string[][] = [];
+    const engines: Engine[] = [];
+    /** `depth` nested stacks below `parentStack`; the innermost one computes the output. */
+    const nestedRow = (level: number, below: string): EngineOptions => {
+      const inner = level === depth;
+      const stackName = `${below}~Child`;
+      const child = engine(inner ? [['K']] : [['Child'], ['K']], inner ? {} : nestedRow(level + 1, stackName));
+      engines.push(child);
+      let attributes: Record<string, unknown> = {};
+      const run = async (type: string, props: Record<string, unknown>, context?: Record<string, unknown>): Promise<void> => {
+        if (type !== 'AWS::CloudFormation::Stack') return;
+        if (context?.['replayingState'] === true) {
+          expect(context['nestedOutputsRead']).toBe(true);
+          return;
+        }
+        const bag = getCurrentResourceSecrets();
+        const classes = passedParameterClassesOf(bag);
+        child.configure({
+          stackName,
+          parameters: props['Parameters'],
+          ...(bag && carriesInheritedRedaction(bag) && { inheritedSecrets: bag }),
+          inheritedReferenceProvenance: snapshotPassProvenance(bag),
+          ...(classes && { passedParameterClasses: classes }),
+          passedNoEchoParameters: passedNoEchoParametersOf(bag),
+          parentStackInfo: { parentStack: below, parentLogicalId: 'Child', parentRegion: 'us-east-1' },
+        });
+        child.ops.length = 0;
+        await child.deploy({
+          Parameters: { In: { Type: 'String' } },
+          Resources: {
+            K: parameter('k'),
+            ...(!inner && {
+              Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'https://example.com/g.json', Parameters: { In } } },
+            }),
+          },
+          Outputs: { Out: { Value: inner ? output : Out } },
+        } as never);
+        runs.push(child.ops.filter((op) => !op.endsWith(' Child')));
+        expect((child.state().outputs as Record<string, unknown>)['Out']).toBe('***');
+        const identity = credentialFingerprint(ambientCredentialConfig());
+        attributes = { 'Outputs.Out': recoverMaskedOutput(identity, stackName, 'us-east-1', 'Out') };
+      };
+      return {
+        onCreate: run,
+        onUpdate: run,
+        attributesOf: (id) => (id === 'Child' ? attributes : {}),
+        noEchoOf: (id) => (id === 'Child' ? ['Outputs.Out'] : []),
+      };
+    };
+    const parent = engine([['Child'], ['R', 'N'], ['Z']], { ...nestedRow(1, 'stack'), options });
+    engines.push(parent);
+    const template = (description: string, more: Record<string, unknown> = {}): CloudFormationTemplate =>
+      stack({
+        Child: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: { TemplateURL: 'https://example.com/t.json', Parameters: { In: passed } },
+        },
+        R: parameter(read, { Description: description }),
+        ...more,
+      });
+    return {
+      parent,
+      runs,
+      template,
+      deploy: async (description, more = {}, fail = []) => {
+        // Each `cdkd deploy` is its own process.
+        clearRecoverableMaskedOutputs();
+        parent.ops.length = 0;
+        return parent.deploy(template(description, more), fail);
+      },
+      clean: () => {
+        for (const e of engines) expect(leaks(e, ['QZXWVUTSRP'], undefined)).toEqual([]);
+      },
+    };
+  }
+});
+
+describe('an old record repaired by a deploy that also changes the reader', () => {
+  for (const older of [false, true]) {
+    it(`a parent's rollback restores a nested stack's reader of a piece, record of an older cdkd ${older}`, async () => {
+      const e = engine([['P'], ['R']], {
+        options: {
+          eventRecorder: { runId: `child-run-${older}`, record: () => undefined },
+          parentStackInfo: { parentStack: 'stack', parentLogicalId: 'Child', parentRegion: 'us-east-1' },
+        },
+      });
+      e.configure({ stackName: 'stack~Child' });
+      const template = (description: string): CloudFormationTemplate =>
+        stack({ P: parameter(split(TOKEN)), R: parameter(attr('P'), { Description: description }) });
+      await e.deploy(template('a'));
+      const before = structuredClone(e.sent.get('R')!);
+      if (older) writeInTheClear(e, { R: before });
+      e.written.length = 0;
+      await e.deploy(template('b'));
+      const segments = e.written
+        .filter((text) => text.startsWith('journal '))
+        .map((text) => (JSON.parse(text.slice(8)) as unknown[])[2]);
+      expect(segments).toHaveLength(1);
+      e.ops.length = 0;
+      const region = 'us-east-1';
+      const args = {
+        ctx: {
+          stateBackend: {
+            ...e.backend,
+            loadRollbackJournal: async () => ({ segments }),
+            readOwnStateWrite: async () => ({ kind: 'own', etag: 'e' }),
+            stackRef: (name: string) => name,
+            loadCreateTokenLedger: async () => null,
+            saveCreateTokenLedger: async () => undefined,
+          },
+          lockManager: { acquireLockWithRetry: async () => true, releaseLock: async () => undefined },
+          providerRegistry: { getProvider: () => e.provider, getProviderFor: () => ({ provider: e.provider, provisionedBy: 'sdk' }) },
+          parentStackName: 'stack',
+          parentRegion: region,
+          exportIndexStore: { updateForStack: async () => undefined },
+        },
+        logicalId: 'Child',
+        childStackName: 'stack~Child',
+        region,
+        run: { runId: `child-run-${older}`, settled: new Map(), journaled: true, warnings: 0 },
+        logger: getLogger(),
+      };
+      await revertNestedChildFromJournal(args as never);
+      expect(e.ops).toEqual(['update R']);
+      expect(e.sent.get('R')).toEqual(before);
+      expect(leaks(e, ['QZXWVUTSRP'], undefined)).toEqual([]);
+    });
+  }
+
+  for (const [name, value] of Object.entries({ whole: TOKEN, piece: split(TOKEN) })) {
+    for (const older of [false, true]) {
+      it(`a separate rollback after --no-rollback: ${name}, record of an older cdkd ${older}`, async () => {
+        const e = engine([['P'], ['R'], ['Z']], { options: { noRollback: true } });
+        const template = (description: string, last: string): CloudFormationTemplate =>
+          stack({ P: parameter(value), R: parameter(attr('P'), { Description: description }), Z: parameter(last) });
+        await e.deploy(template('a', '1'));
+        const before = structuredClone(e.sent.get('R')!);
+        if (older) writeInTheClear(e, { R: before, Z: e.sent.get('Z')! });
+        e.written.length = 0;
+        await e.deploy(template('b', '2'), ['Z']).catch(() => undefined);
+        expect(e.sent.get('R')!['Description']).toBe('b');
+        const journal = e.written.filter((text) => text.startsWith('journal ')).map((text) => JSON.parse(text.slice(8)) as unknown[]);
+        const { operations } = journal.at(-1)!.find((arg) => (arg as { operations?: unknown })?.operations) as { operations: never[] };
+        const { resources } = structuredClone(e.state());
+        e.ops.length = 0;
+        const registry = {
+          getProvider: () => e.provider,
+          getProviderFor: () => ({ provider: e.provider, provisionedBy: 'sdk' }),
+        };
+        const result = await replayRollback(operations, resources, 'stack', { providerRegistry: registry, region: 'us-east-1', logger: getLogger() } as never, {} as never);
+        if (name === 'whole') {
+          expect(result.failures).toBe(0);
+          expect(e.sent.get('R')).toEqual(before);
+        } else {
+          // Only plain text in the journal could tell this process the piece.
+          expect(result.failures).toBe(1);
+          expect(e.ops).toEqual([]);
+        }
+        await e.deploy(template('a', '1'));
+        expect(e.sent.get('R')).toEqual(before);
+        expect(leaks(e, ['QZXWVUTSRP'], undefined)).toEqual([]);
       });
     }
+  }
+
+  for (const [name, value] of Object.entries({ whole: TOKEN, piece: split(TOKEN) })) {
+    const template = (description: unknown): CloudFormationTemplate =>
+      ({
+        ...stack({ P: parameter(value), R: parameter(attr('P'), { Description: description }) }),
+        Parameters: { Np: { Type: 'String', NoEcho: true } },
+      }) as never;
+
+    it.each([[false, false], [false, true], [true, false], [true, true]])(`${name}: a refused update of a changed NoEcho value is sent again by the retry, MACs %s, --no-rollback %s`, async (macs, noRollback) => {
+      H.macs = macs;
+      const options = { noRollback, parameters: { Np: NOECHO } };
+      const e = engine([['P'], ['R']], { options });
+      await e.deploy(template({ Ref: 'Np' }));
+      const macOf = (): string | undefined => /"noEchoValueMacs":\{[^}]*\}/.exec(JSON.stringify(e.state().resources['R']))?.[0];
+      const sentMac = macOf();
+      expect(sentMac !== undefined).toBe(macs);
+      const plain = e.sent.get('R')!['Value'];
+      e.mutate((state) => {
+        const record = state.resources['R']! as unknown as Record<string, Record<string, unknown>>;
+        for (const field of ['properties', 'attributes', 'observedProperties']) {
+          if (record[field]) record[field]!['Value'] = plain;
+        }
+        for (const field of ['maskedPropertyFingerprints', 'maskedPropertyInputFingerprints']) {
+          if (record[field]) delete record[field]!['Value'];
+        }
+      });
+      options.parameters = { Np: 'RRTTYYUUII-OOPPAASSDD' };
+      e.ops.length = 0;
+      e.written.length = 0;
+      await e.deploy(template({ Ref: 'Np' }), ['R']).catch(() => undefined);
+      expect(e.ops).toEqual([]);
+      // The MAC of the refused value must not stand for the one AWS holds.
+      expect([sentMac, undefined]).toContain(macOf());
+      await e.deploy(template({ Ref: 'Np' }));
+      expect(e.sent.get('R')).toMatchObject({ Value: plain, Description: 'RRTTYYUUII-OOPPAASSDD' });
+      expect(leaks(e, ['QZXWVUTSRP', 'RRTTYYUUII'], undefined)).toEqual([]);
+    });
   }
 });
 

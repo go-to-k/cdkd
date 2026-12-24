@@ -496,7 +496,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       secrets,
       ctx,
       op.logicalId,
-      sending
+      sending,
+      'baseline'
     ),
     baseline: sending,
     live: current,
@@ -587,6 +588,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
             maskStackSecretNames: replayStackMask(s),
             expectedRegion: ctx.region,
             replayingState: true,
+            ...(op.nestedOutputsRead === true && { nestedOutputsRead: true as const }),
             markAttempted: owed.markAttempted,
             restoredObservedProperties: restored.observedProperties,
             ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),

@@ -66,6 +66,17 @@ a piece inside longer text, or one shorter than 4 characters under another
 name, is stored in plain text. Do not build a resource name from a piece of a
 secret.
 
+A nested stack's output that holds such a piece is stored as `***`, so its
+value is known only while that stack runs. When a deploy creates or updates a
+resource that reads the output, cdkd also runs the nested stack, which changes
+none of its resources. `cdkd diff` does not list that run, and an unchanged
+deploy does not start it.
+
+If a deploy fails after it sent a piece to a reader, its automatic rollback
+restores the reader. A later `cdkd rollback` is refused for that reader,
+because the journal holds only `***`; the next `cdkd deploy` sends the value
+again.
+
 > [!WARNING]
 > Versions of cdkd without this rule stored these values in plain text. The
 > next `cdkd deploy` replaces them in the record of each stack it deploys,
@@ -494,7 +505,7 @@ cdkd keeps no copy. See
 | Command | Behaviour |
 | --- | --- |
 | `cdkd drift` | Masks the live value; `--accept` refuses to write it into the baseline |
-| `cdkd rollback` | Refuses to replay a record that holds the mask |
+| `cdkd rollback` | Refuses to replay a record that holds the mask. The automatic rollback of a failed deploy can still restore a value that run resolved |
 | `cdkd export` | Blocks a resource whose properties hold the mask |
 
 ### The `Fn::Base64` encoding of a secret reference

@@ -42,6 +42,8 @@ export interface CompletedOperation {
    * previousState.resourceType.
    */
   previousResourceType?: string | undefined;
+  /** The nested stack ran only for its outputs, so its own journal may hold nothing for this run. */
+  nestedOutputsRead?: true | undefined;
   /**
    * false = updated in place even if physicalId changed (SQS QueuePolicy, SNS TopicPolicy);
    * absent: a changed id means replacement.
@@ -154,6 +156,8 @@ export interface RollbackExecutorContext {
   producerRegionsIncomplete?: boolean | undefined;
   nestedChildRevert?: boolean | undefined;
   nestedChildStack?: string | undefined;
+  /** Set only for the rollback of the running deploy: values its records hold as `***`. */
+  heldValuesFor?: ((logicalId: string) => ReadonlyMap<string, unknown> | undefined) | undefined;
   logOnlyNeedlesFor?: ((logicalId: string) => RecordedSecretValues | undefined) | undefined;
   maskStackSecretNames?:
     | ((own: ReadonlyArray<RecordedSecretValues | undefined>) => (text: string) => string)

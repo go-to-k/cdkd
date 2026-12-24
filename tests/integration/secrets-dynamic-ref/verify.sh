@@ -2391,10 +2391,10 @@ echo_deploy() {
   fi
   echo_no_leak "the --verbose log of $1" "${ECHO_OUT}"
 }
-# echo_deploy_fails <what> <CDKD_TEST_ATTR_ECHO value> -> ECHO_OUT of a deploy whose queue is invalid
+# echo_deploy_fails <what> <CDKD_TEST_ATTR_ECHO value> [flag...] -> ECHO_OUT of a deploy whose queue is invalid
 echo_deploy_fails() {
   if ECHO_OUT=$(CDKD_TEST_ATTR_ECHO="$2" node "${LOCAL_DIST}" deploy "${STACK}" \
-    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes 2>&1); then
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes "${@:3}" 2>&1); then
     echo "FAIL: premise: $1 exited 0 with an invalid SQS queue (issue #9160)" >&2
     exit 1
   fi
@@ -2536,10 +2536,34 @@ fi
 echo_assert_state "state.json after the rolled-back deploy"
 echo "    OK: a failed deploy rolled a reader back to the real value and printed none of it (#9160)"
 
-# The record of a piece holds only the mask, so its rollback is refused, as it is for an inlined piece.
+# The record of a piece holds only the mask; the run that failed still knows the value.
 echo_deploy_fails "the deploy that fails after EchoPiece" fail-piece
+if [[ "${ECHO_OUT}" != *"Updating EchoPiece"* ]]; then
+  echo "FAIL: premise: the failing deploy never updated EchoPiece (issue #9160)" >&2
+  echo_diag "${ECHO_OUT}"
+  exit 1
+fi
+if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] || [ "$(echo_live_description piece)" != "edited" ]; then
+  echo "FAIL: the rollback did not put the reader of a piece back with its real value (issue #9160)" >&2
+  echo_diag "${ECHO_OUT}"
+  exit 1
+fi
+echo_assert_state "state.json after the rollback of a piece's reader"
+echo "    OK: a failed deploy rolled the reader of a piece back to the real value (#9160)"
+
+# A separate rollback has only the journal, which must not hold the piece, so it is refused.
+echo_deploy_fails "the --no-rollback deploy that fails after EchoPiece" fail-piece --no-rollback
+if [ "$(echo_live_description piece)" != "failed" ]; then
+  echo "FAIL: premise: the --no-rollback deploy did not leave EchoPiece updated (issue #9160)" >&2
+  exit 1
+fi
+set +e
+ECHO_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --verbose --force 2>&1)
+set -e
+echo_no_leak "the output of 'cdkd rollback'" "${ECHO_OUT}"
 if [[ "${ECHO_OUT}" != *"Cannot roll EchoPiece back: its recorded baseline holds the redaction mask"* ]]; then
-  echo "FAIL: the rollback of a reader of a piece was not refused (issue #9160)" >&2
+  echo "FAIL: a separate rollback of a reader of a piece was not refused (issue #9160)" >&2
   echo_diag "${ECHO_OUT}"
   exit 1
 fi
@@ -2578,7 +2602,7 @@ if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] || [ "$(echo_live_descriptio
 fi
 echo_assert_state "state.json after the deploy that followed the refused rollback"
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${ECHO_HEALTHY}" --quiet
-echo "    OK: the rollback of a piece's reader is refused, and the next deploy restores it (#9160)"
+echo "    OK: a separate rollback of a piece's reader is refused, and the next deploy restores it (#9160)"
 
 # A record an older cdkd wrote: scrub finds and repairs it.
 echo_seed

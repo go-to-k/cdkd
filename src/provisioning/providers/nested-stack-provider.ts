@@ -139,9 +139,10 @@ export class NestedStackProvider implements ResourceProvider {
   revertFromChildJournal(
     ctx: NestedStackProviderContext,
     logicalId: string,
-    physicalId: string
+    physicalId: string,
+    mayHoldNoSegment = false
   ): Promise<ResourceUpdateResult> {
-    return revertFromChildJournal.call(this, ctx, logicalId, physicalId);
+    return revertFromChildJournal.call(this, ctx, logicalId, physicalId, mayHoldNoSegment);
   }
 
   delete(

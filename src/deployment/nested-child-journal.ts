@@ -242,6 +242,23 @@ export interface NestedRevertRun {
   warnings: number;
 }
 
+type HeldValues = ReadonlyMap<string, ReadonlyMap<string, unknown>>;
+
+const heldByChildRun = new Map<string, HeldValues>();
+
+const childRunKey = (runId: string, childStackName: string, region: string): string =>
+  JSON.stringify([runId, childStackName, region]);
+
+/** For a revert later in this process: the journal and the records hold these values as `***`. */
+export function keepChildRunHeldValues(
+  runId: string,
+  childStackName: string,
+  region: string,
+  held: HeldValues
+): void {
+  if (held.size > 0) heldByChildRun.set(childRunKey(runId, childStackName, region), held);
+}
+
 const revertRunStorage = new AsyncLocalStorage<NestedRevertRun>();
 
 export function withNestedRevertRun<T>(
@@ -512,6 +529,8 @@ async function revertNestedChildScoped(args: {
   childStackName: string;
   region: string;
   run: NestedRevertRun;
+  /** The child ran only for its outputs: one that changed nothing journaled nothing. */
+  mayHoldNoSegment?: boolean;
   logger: Logger;
   /** Absent reads as INCOMPLETE: the child then refuses every region-less secret reference. */
   inheritedProducerRegions?: ProducerRegionEvidence | undefined;
@@ -565,6 +584,7 @@ async function revertNestedChildScoped(args: {
         throw error;
       });
     const segments = (journal?.segments ?? []).filter((segment) => segment.runId === runId);
+    if (segments.length === 0 && args.mayHoldNoSegment === true) return { warnings: 0 };
     if (segments.length === 0) {
       refuse(
         'its rollback journal holds no segment for this deploy run, so there is no record of ' +
@@ -675,6 +695,8 @@ async function revertNestedChildScoped(args: {
       importedProducerRegions: producerRegions.regions,
       producerRegionsIncomplete: !producerRegions.complete,
       nestedChildRevert: true,
+      heldValuesFor: (id) =>
+        heldByChildRun.get(childRunKey(runId ?? '', childStackName, region))?.get(id),
       otherStacks: new OtherStackMembers({
         stateBackend: ctx.stateBackend,
         logger,

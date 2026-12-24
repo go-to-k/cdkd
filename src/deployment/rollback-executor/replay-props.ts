@@ -1,6 +1,10 @@
 import { passProvenanceFor } from '../secret-redaction/reference-provenance.js';
 import type { ResourceState } from '../../types/state.js';
-import { holdsMaskLeaf, mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  isMaskLeaf,
+  mentionsDynamicReference,
+} from '../secret-redaction/recorded-secrecy.js';
 import {
   cdkdRemedy,
   commandHole,
@@ -23,6 +27,7 @@ import { safeMsg } from '../../utils/display-safe.js';
 import {
   dynamicReferenceTokens,
   MIN_NEEDLE_LENGTH,
+  recordDerivedMaskOnlyValue,
   SECRET_MASK,
   type NoEchoCoordinate,
   type RecordedSecretValues,
@@ -48,9 +53,12 @@ export async function resolveReplayProps(
   secrets: RecordedSecretValues,
   execCtx: RollbackExecutorContext,
   logicalId: string,
-  record?: unknown
+  record?: unknown,
+  /** The current side keeps its mask: it may stand for another value than the baseline's. */
+  side?: 'baseline'
 ): Promise<Record<string, unknown> | undefined> {
   if (props === undefined) return undefined;
+  const held = side === 'baseline' ? execCtx.heldValuesFor?.(logicalId) : undefined;
   const recordedRegions = recordedReferenceRegions(record);
   const resolverContext: ResolverContext = {
     template: { Resources: {} },
@@ -89,7 +97,50 @@ export async function resolveReplayProps(
     }
     return v;
   };
-  return (await walk(props, '')) as Record<string, unknown>;
+  const resolved = (await walk(props, '')) as Record<string, unknown>;
+  for (const [key, value] of held ?? []) {
+    if (Object.hasOwn(resolved, key)) {
+      defineOwnKey(resolved, key, withHeldLeaves(resolved[key], value, secrets));
+    }
+  }
+  return resolved;
+}
+
+/**
+ * `held` only where the record is masked. Another shape, or a value too short to be masked again
+ * in the restored record, is left for the refusal.
+ */
+function withHeldLeaves(value: unknown, held: unknown, secrets: RecordedSecretValues): unknown {
+  if (isMaskLeaf(value)) {
+    if (
+      typeof held !== 'string' ||
+      held.length < MIN_NEEDLE_LENGTH ||
+      holdsMaskLeaf(held) ||
+      mentionsDynamicReference(held)
+    ) {
+      return value;
+    }
+    recordDerivedMaskOnlyValue(secrets, held);
+    return held;
+  }
+  if (Array.isArray(value)) {
+    return Array.isArray(held) && held.length === value.length
+      ? value.map((item, i) => withHeldLeaves(item, held[i], secrets))
+      : value;
+  }
+  if (value === null || typeof value !== 'object') return value;
+  if (held === null || typeof held !== 'object' || Array.isArray(held)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    defineOwnKey(
+      out,
+      key,
+      Object.hasOwn(held, key)
+        ? withHeldLeaves(item, (held as Record<string, unknown>)[key], secrets)
+        : item
+    );
+  }
+  return out;
 }
 
 function readsRegenerated(

@@ -9,10 +9,22 @@ import { repairPhysicalNameCopyLeaves, type RecordedSecretValues } from '../../s
 import { holdsMaskLeaf, isMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { secretEchoOf } from '../../secret-redaction/consumed-references.js';
 
-function readsRepeatedSecret(source: unknown, secrets: RecordedSecretValues): boolean {
+export function readsRepeatedSecret(source: unknown, secrets: RecordedSecretValues): boolean {
   if (source === null || typeof source !== 'object') return false;
   if (secretEchoOf(secrets, source)?.repeats === true) return true;
   return Object.values(source).some((child) => readsRepeatedSecret(child, secrets));
+}
+
+/** In memory only: what a rollback in this run sends back where the record holds the mask. */
+export function holdReplayValues(
+  held: Map<string, Map<string, unknown>>,
+  logicalId: string,
+  key: string,
+  value: unknown
+): void {
+  const values = held.get(logicalId) ?? new Map<string, unknown>();
+  if (!values.has(key)) values.set(key, structuredClone(value));
+  held.set(logicalId, values);
 }
 
 /** The stored form of `value` where it equals what the template resolves to now. */
@@ -60,6 +72,7 @@ export function repairRepeatedSecretReads(args: {
   secrets: RecordedSecretValues;
   inputFingerprints: Readonly<Record<string, string>> | undefined;
   repairKey: (bag: Record<string, unknown>, key: string, value: unknown) => void;
+  hold: (key: string, value: unknown) => void;
 }): ReadonlySet<string> {
   const { record, resolvedProps, desired } = args;
   const repaired = new Set<string>();
@@ -75,6 +88,7 @@ export function repairRepeatedSecretReads(args: {
       const next = storedFormOf(bag[key], resolvedProps[key], desired[key]);
       if (next === bag[key]) continue;
       if (!matchesTemplate(bag[key], resolvedProps[key], desired[key])) unproven.add(key);
+      if (bag === record.properties) args.hold(key, bag[key]);
       args.repairKey(bag, key, next);
       repaired.add(key);
     }

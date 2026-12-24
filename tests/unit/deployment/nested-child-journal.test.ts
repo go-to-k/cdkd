@@ -243,7 +243,7 @@ function harness(opts: {
     journaled: opts.journaled ?? true,
     warnings: 0,
   };
-  const run = (runId: string | undefined) => {
+  const run = (runId: string | undefined, more: { mayHoldNoSegment?: boolean } = {}) => {
     (scope as { runId: string | undefined }).runId = runId;
     return revertNestedChildFromJournal({
       ctx: ctx as never,
@@ -252,6 +252,7 @@ function harness(opts: {
       region: REGION,
       run: scope,
       logger: logger as never,
+      ...more,
       ...(opts.inherited && { inheritedProducerRegions: opts.inherited }),
     });
   };
@@ -792,6 +793,14 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     const h = harness({ segments: [seg('run-2', ['Q'])] });
 
     await expect(h.run('run-1')).rejects.toThrow(/no segment for this deploy run/);
+    expect(replay.calls).toHaveLength(0);
+    expect(h.lockManager.releaseLock).toHaveBeenCalledWith(CHILD, REGION);
+  });
+
+  it('is a no-op without a segment where the child ran only for its outputs', async () => {
+    const h = harness({ segments: null });
+
+    await expect(h.run('run-1', { mayHoldNoSegment: true })).resolves.toEqual({ warnings: 0 });
     expect(replay.calls).toHaveLength(0);
     expect(h.lockManager.releaseLock).toHaveBeenCalledWith(CHILD, REGION);
   });

@@ -659,7 +659,8 @@ export async function replayFailedOperationsUnbound(
               secrets,
               ctx,
               op.logicalId,
-              sending
+              sending,
+              'baseline'
             ),
             baseline: sending,
             live: current,

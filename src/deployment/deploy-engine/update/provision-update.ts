@@ -41,6 +41,7 @@ import { withRebaselinedFingerprints } from '../../masked-property-fingerprints.
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { readsProducerReplacedThisRun, setAtCoordinate } from './helpers.js';
 import { resolveUpdateInputs } from './resolve-inputs.js';
+import { markRepairedRecord } from './repeated-secret-repair.js';
 import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
 import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
@@ -133,6 +134,7 @@ export async function provisionUpdate(
     suppliesFreshMaskOnlyValue,
     provenanceUnchanged,
     recordMatchesDesired,
+    repairedRepeats,
     unsettledNames,
     movedAsWritten,
     applyAttributeOnlyUpdate,
@@ -168,20 +170,22 @@ export async function provisionUpdate(
     unchangedApartFromHeal &&
     change.nestedChildHeal !== true &&
     change.nestedStackTagsChanged !== true &&
+    change.nestedOutputsRead !== true &&
     !(change.providerReplacement !== undefined && change.propertyChanges?.length === 0);
   // Sending a redacted read would be refused; skip instead, leaving the parent unmarked so the
   // next deploy rechecks.
   const healRowReadsRedacted =
-    change.nestedChildHeal === true &&
+    (change.nestedChildHeal === true || change.nestedOutputsRead === true) &&
     unchangedApartFromHeal &&
     !suppliesFreshMaskOnlyValue &&
     (context.redactedAttributeReads?.length ?? 0) > 0;
-  if (healRowReadsRedacted) {
+  if (healRowReadsRedacted && change.nestedChildHeal === true) {
     engine.logger.warn(
       safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
     );
   }
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
+    if (repairedRepeats) markRepairedRecord(currentResource);
     if (provenanceUnchanged.length > 0) {
       stateResources[logicalId] = withRefreshedReadVersions(
         stateResources[logicalId] ?? currentResource,
