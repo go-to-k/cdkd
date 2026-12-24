@@ -1,6 +1,10 @@
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { isCreateOnlyCredentialAttribute } from '../../../provisioning/create-only-credential-attributes.js';
-import { getCreateOnlyPropertyPaths } from '../../../provisioning/create-only-properties.js';
+import {
+  cachedCreateOnlyPropertyPaths,
+  createOnlyLookupFellBack,
+  getCreateOnlyPropertyPaths,
+} from '../../../provisioning/create-only-properties.js';
 import type { ResourceState } from '../../../types/state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -237,7 +241,8 @@ export async function evaluateRecordedSecretEcho(
   if (context.inheritedSecrets && carriesInheritedRedaction(context.inheritedSecrets)) {
     inheritNestedStackParameterAssociations(own, context.inheritedSecrets);
   }
-  const ownContext = { ...context, recordedSecretValues: own, redactedAttributeReads: reads };
+  const { provenanceSink: _reader, ...rest } = context;
+  const ownContext = { ...rest, recordedSecretValues: own, redactedAttributeReads: reads };
   let value: unknown;
   try {
     value = await withDetachedConsumption(() => resolver.resolveValue(source.value, ownContext));
@@ -278,6 +283,10 @@ async function stillHeldByProducer(
     return true;
   }
   const property = attributeName.split('.')[0];
-  const createOnly = await getCreateOnlyPropertyPaths(resource.resourceType).catch(() => []);
-  return !createOnly.some((path) => path[0] === property);
+  const paths = await (
+    cachedCreateOnlyPropertyPaths(resource.resourceType) ??
+    getCreateOnlyPropertyPaths(resource.resourceType)
+  ).catch(() => undefined);
+  if (paths === undefined || createOnlyLookupFellBack(resource.resourceType)) return false;
+  return !paths.some((path) => path[0] === property);
 }

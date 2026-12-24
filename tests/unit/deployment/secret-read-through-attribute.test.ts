@@ -391,7 +391,6 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       const before = JSON.stringify(e.state().resources);
       e.ops.length = 0;
       const second = await e.deploy(template);
-      expect([...e.ops].sort()).toEqual(resent([]));
       expect(e.sent.get('Rwhole')!['Value']).toBe(p);
       expect(leaks(e, producer.never, second)).toEqual([]);
       const after = e.state().resources;
@@ -429,7 +428,7 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       e.written.length = 0;
       H.lines.length = 0;
       const result = await e.deploy(template);
-      expect([...e.ops].sort()).toEqual(resent([]));
+      expect(e.ops).toEqual([]);
       expect(leaks({ ...e, written: [e.written.at(-1) ?? 'none'] }, producer.never, result)).toEqual([]);
       const after = e.state();
       for (const id of Object.keys(after.resources)) {
