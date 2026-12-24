@@ -131,6 +131,7 @@ async function runDrift(args: string[]): Promise<{ output: string; error: unknow
 
 
 
+import type { ResourceProvider } from '../../../src/types/resource.js';
 import {
   movedReadbackHarness,
   ROUTES,
@@ -366,6 +367,30 @@ describe('a secret in a definition the service reads back rendered', () => {
       expect(output).toContain('changed');
     }
   );
+
+  it('finds a short value by its place in the template, not by its text', async () => {
+    const h = await movedReadbackHarness(ROUTES.sfn);
+    const body = JSON.stringify({ a: { token: 'x-@-y', plain: 'k9X', named: { k9X: 1 } } });
+    await h.deploy({ DefinitionString: joined({ Ref: 'Pin' }, body) }, { extra: EXTRA });
+    expect(h.states.get(STACK)!.resources['R']!.observedProperties!['Definition']).toEqual({
+      a: { token: '***', plain: 'k9X', named: { k9X: 1 } },
+    });
+  });
+
+  it('names no path of a flow whose object body reads back as written', async () => {
+    const h = await movedReadbackHarness(ROUTES.flow);
+    const aliases = (properties: Bag): string[] =>
+      (h.provider as Required<ResourceProvider>).getDriftSecretPathAliases(
+        ROUTES.flow.type,
+        { ...properties, DefinitionSubstitutions: { T: '***' } },
+        new Set(['DefinitionSubstitutions.T'])
+      );
+    expect(aliases({ Definition: { a: '${T}' } })).toEqual([]);
+    expect(aliases({ DefinitionString: '{"a":"${T}"}' })).toEqual([
+      'DefinitionString',
+      'Definition.a',
+    ]);
+  });
 
   it.each(ROWS)('%s, %s: drift prints none without a snapshot', async (...row) => {
     const [, , shape, kind] = row;

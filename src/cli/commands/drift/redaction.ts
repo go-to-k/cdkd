@@ -501,7 +501,6 @@ export function maskMarkedNoEchoBaseline(
             readback: live,
             properties: record.properties ?? {},
             noEchoLeaves: record.noEchoLeaves,
-            derivedSecretLeaves: record.derivedSecretLeaves,
             physicalId: record.physicalId,
           }).leaves;
     const valueMasked = maskAtCoordinates(positioned, learnedLeaves);

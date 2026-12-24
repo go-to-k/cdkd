@@ -9,7 +9,7 @@ import {
   valueAtCoordinate,
   type NoEchoCoordinate,
 } from './noecho-leaves.js';
-import { mentionsMask, opensDynamicReferenceTo } from './recorded-secrecy.js';
+import { isMaskLeaf, mentionsMask, opensDynamicReferenceTo } from './recorded-secrecy.js';
 import { dynamicReferenceTokens } from './redact-path/reference-tokens.js';
 import {
   isOffTemplateByProperties,
@@ -27,7 +27,6 @@ export interface OffTemplateEchoRecord {
   physicalId?: unknown;
   noEchoLeaves?: unknown;
   observedMaskedLeaves?: unknown;
-  derivedSecretLeaves?: unknown;
 }
 
 export type SecretReferenceTest = (token: string) => boolean;
@@ -348,8 +347,6 @@ export interface OffTemplateEchoInput {
   readonly properties: Record<string, unknown>;
   readonly resolvedProperties?: Record<string, unknown>;
   readonly noEchoLeaves?: unknown;
-  /** Where a value derived from a secret stands, such as one part of a split. */
-  readonly derivedSecretLeaves?: unknown;
   readonly sourceProperties?: Record<string, unknown> | undefined;
   readonly secretTexts?: readonly string[] | undefined;
   readonly physicalId?: unknown;
@@ -458,7 +455,8 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     typeof held !== 'string' || mentionsMask(held) || held === live;
   for (const coordinate of [
     ...(noEchoLeavesOf({ noEchoLeaves: input.noEchoLeaves }) ?? []),
-    ...(noEchoLeavesOf({ noEchoLeaves: input.derivedSecretLeaves }) ?? []),
+    // A value derived from a secret, such as one part of a split, is recorded as the mask only.
+    ...maskedStringLeaves(properties, isMaskLeaf),
   ]) {
     const live = readbackValueAt(readback, resolved, coordinate, isSecretReference);
     const held = valueAtCoordinate(resolved, coordinate);
@@ -845,7 +843,6 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     properties: record.properties ?? {},
     ...(raw.properties !== undefined && { resolvedProperties: raw.properties }),
     noEchoLeaves: record.noEchoLeaves,
-    derivedSecretLeaves: record.derivedSecretLeaves,
     sourceProperties: raw.source,
     secretTexts: raw.secretTexts,
     physicalId: record.physicalId,
