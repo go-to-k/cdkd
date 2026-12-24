@@ -63,7 +63,7 @@ cc-api-fallback-transitions	2026-12-22T13:37:12Z	PASS	90	verify.sh	sha 0606e1969
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-capacity-reservation-end-date	2026-12-20T14:59:54Z	PASS	85	verify.sh	rc ok, orph clean (batch11 #8741)
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
-cc-cognito-removals	2026-12-23T21:04:35Z	PASS	1088	verify.sh	#9041 PR #9044, us-east-1; rc ok, orph clean
+cc-cognito-removals	2026-12-24T17:56:47Z	PASS	1289	verify.sh	us-east-1, PR #9157; rc ok, orph clean
 cc-datasync-object-storage-subdirectory	2026-12-23T03:59:54Z	PASS	807	verify.sh	PR 8974 at ece43d6a; rc ok, orph clean; own bucket
 cc-declared-read-only-create	2026-12-23T22:46:00Z	PASS	262	verify.sh	PR 9062 at 157d21810f, eu-west-3 (refusing Region); rc ok, orph clean
 cc-docdb-rotation	2026-12-20T19:42:50Z	PASS	325	verify.sh	PR #8774 dd83cda8d us-east-1 rc ok, orph clean
@@ -215,7 +215,7 @@ drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
 drift-nested-unset-members	2026-12-24T06:43:51Z	PASS	380	verify.sh	#9068: rc ok, orph clean
-drift-no-snapshot-spellings	2026-12-24T05:44:43Z	PASS	652	verify.sh	PR for #9077 on the b38820a95 build: rc ok, orph clean
+drift-no-snapshot-spellings	2026-12-24T17:48:50Z	PASS	883	verify.sh	PR 9190: rc ok, orph clean
 drift-revert	2026-12-24T14:36:59Z	PASS	992	verify.sh	us-east-1, PR #9158 3b4745e93; rc ok, orph clean
 drift-revert-arrays	2026-12-23T20:59:44Z	PASS	311	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
@@ -622,7 +622,7 @@ rollback-failure-injection	2026-12-24T04:04:00Z	PASS	366	verify.sh	#9067: rc ok,
 rollback-inplace-revert-order	2026-12-24T03:28:27Z	PASS	250	verify.sh	#9067: rc ok, orph clean
 rollback-invalid-refusal	2026-12-24T03:35:03Z	PASS	646	verify.sh	#9067: rc ok, orph clean
 rollback-launch-template-version	2026-12-24T17:43:06Z	PASS	424	verify.sh	us-east-1, PR #9155, Phase 3 red with the fix reverted; rc ok, orph clean
-rollback-leftover-settings	2026-12-24T08:52:58Z	PASS	278	verify.sh	PR 9100: rc ok, orph clean
+rollback-leftover-settings	2026-12-24T17:49:05Z	PASS	828	verify.sh	us-east-1, own bucket, PR #9157, red with the fix reverted; rc ok, orph clean
 rollback-lost-copy-settle	2026-12-23T19:38:55Z	PASS	181	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-minted-id-survivor	2026-12-23T19:40:43Z	PASS	65	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-nested-cross-region-secret	2026-12-23T19:51:02Z	PASS	567	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
@@ -753,7 +753,7 @@ vpc-lookup	2026-11-29T13:02:44Z	PASS	32	standard	rc ok, orph clean; #7208 full s
 vpc-nat-gateway	2026-12-15T22:42:56Z	PASS	2031	verify.sh	us-east-2; SDK and Cloud Control routes, regional zonal-address swap, 26 deleted, 0 errors, 0 orphans
 vpclattice-default-name	2026-12-24T09:13:17Z	PASS	335	verify.sh	rc ok, orph clean; #9083 regression
 vpclattice-rule-update	2026-12-24T08:24:32Z	PASS	152	verify.sh	rc ok, orph clean
-vpclattice-vpc-association-sg	2026-12-12T18:56:39Z	PASS	1057	verify.sh	final sha 6a49a4a rc 0 orph clean
+vpclattice-vpc-association-sg	2026-12-24T17:53:59Z	PASS	1121	verify.sh	us-east-1, PR #9157; rc ok, orph clean
 wafv2	2026-12-05T07:34:16Z	PASS	251	verify.sh	PR #7737 sha 2e1bdc111 (#7731); rc=0, orph clean
 wafv2-sets-update	2026-12-23T18:54:35Z	PASS	191	verify.sh	PR #9053; rc ok, orph clean
 wait-condition-ec2-signal	2026-11-29T11:03:31Z	PASS	292	verify.sh	rc ok, orph clean; #7208 full sweep
