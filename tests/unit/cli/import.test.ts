@@ -5602,6 +5602,44 @@ describe('cdkd import', () => {
       expect(state.exportNames).toEqual(['S:BucketName']);
     });
 
+    it('publishes the exports to the index only after the state save (#9138)', async () => {
+      const { ExportIndexStore } = await import('../../../src/state/export-index-store.js');
+      const publish = vi.spyOn(ExportIndexStore.prototype, 'updateForStack').mockResolvedValue();
+      try {
+        const tmpl = templateWithBucket();
+        tmpl.Outputs = {
+          BucketName: { Value: { Ref: 'MyBucket' }, Export: { Name: 'S:BucketName' } },
+        };
+        mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+        const known = { ...existingState(), exportNames: [] };
+        mockGetState.mockResolvedValueOnce({ state: known, etag: '"existing-etag"' });
+        mockHasProvider.mockReturnValue(true);
+        mockGetProvider.mockImplementation((t: string) => {
+          if (t === 'AWS::S3::Bucket')
+            return { import: vi.fn(async () => ({ physicalId: 'b', attributes: {} })) };
+          return { import: vi.fn(async () => null) };
+        });
+
+        await runImport(['import', '--app', 'x', '--resource', 'MyBucket=b', '--yes']);
+
+        expect(publish).toHaveBeenCalledTimes(1);
+        expect(publish.mock.calls[0]!.slice(0, 3)).toEqual(['S', 'us-east-1', { 'S:BucketName': 'b' }]);
+        expect(publish.mock.invocationCallOrder[0]!).toBeGreaterThan(
+          mockSaveState.mock.invocationCallOrder[0]!
+        );
+
+        publish.mockClear();
+        mockGetState.mockResolvedValueOnce({ state: known, etag: '"existing-etag"' });
+        mockSaveState.mockRejectedValueOnce(new Error('PreconditionFailed'));
+        await runImport(['import', '--app', 'x', '--resource', 'MyBucket=b', '--yes']).catch(
+          () => undefined
+        );
+        expect(publish).not.toHaveBeenCalled();
+      } finally {
+        publish.mockRestore();
+      }
+    });
+
     it('DROPS the existing skipped-outputs record while carrying the outputs bag (#2740)', async () => {
       const record = { Broken: 'digest-recorded-by-the-last-deploy' };
       mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', templateWithBucket())] });

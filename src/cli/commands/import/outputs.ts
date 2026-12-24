@@ -20,6 +20,8 @@ import { isOutputSuppressedByCondition } from '../../../deployment/outputs-expor
 import { bagHoldsSecretExpression } from '../../../deployment/no-change-outputs-merge.js';
 import { secretNamedRecordNeedles } from '../../../deployment/secret-name-needles.js';
 import { withSharedDrainBudget } from '../../../deployment/drain-budget.js';
+import { maskLegacyTaintedRowOutputs } from '../../../deployment/legacy-row-output-mask.js';
+import type { OutputsRunState } from '../../../deployment/deploy-engine/outputs/run-state.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import type { ExportIndexStore } from '../../../state/export-index-store.js';
 import type { LockManager } from '../../../state/lock-manager.js';
@@ -53,7 +55,8 @@ export async function recordImportedOutputs(
   region: string,
   template: CloudFormationTemplate,
   stackState: StackState,
-  existingState: StackState | null
+  existingState: StackState | null,
+  deployedTemplate?: CloudFormationTemplate
 ): Promise<ImportedOutputs> {
   const engine = new DeployEngine(
     deps.stateBackend,
@@ -69,6 +72,7 @@ export async function recordImportedOutputs(
   const previousExports = new Set(existingState ? importableOutputKeys(existingState) : []);
   let indexNames: readonly string[] = [];
   try {
+    maskLegacyTaintedRowOutputs(stackState, template, stackName);
     engine.rebaseline(stackState.resources);
     engine.runProducerRegionEvidence = () =>
       producerRegionEvidence(engine.rollbackDeps(), stackState);
@@ -130,29 +134,44 @@ export async function recordImportedOutputs(
       resolved
     );
     const recorded = keepUnproducedStoredOutputs(
+      engine.outputsRun,
       persisted,
       existingState,
       outputsToPersist,
-      exportNamesToPersist
+      exportNamesToPersist ?? existingState?.exportNames
     );
-    const known =
-      recorded.exportNames !== undefined &&
-      !failedExportLeftUnpublished(effectiveTemplate, conditions, resolved, recorded.exportNames);
+    for (const reason of recorded.refused) deps.logger.warn(reason);
+    let names = recorded.exportNames;
+    // Unknown is written only over an empty bag: an absent `exportNames` reads every key as an
+    // export, and a non-empty bag already makes a destroy scan for consumers.
+    if (
+      names !== undefined &&
+      Object.keys(recorded.outputs).length === 0 &&
+      exportSetInDoubt(template, conditions, resolved, names, deployedTemplate)
+    ) {
+      names = undefined;
+    }
     stackState.outputs = recorded.outputs as Record<string, string>;
-    if (known) stackState.exportNames = [...recorded.exportNames!];
+    if (names !== undefined) stackState.exportNames = [...names];
     else delete stackState.exportNames;
+    const provenance = engine.outputReferenceProvenanceFor(
+      recorded.outputs,
+      redactOutputs(engine.maskingDeps(), recorded.outputs)
+    );
+    if (provenance !== undefined) stackState.outputReferenceProvenance = provenance;
+    else delete stackState.outputReferenceProvenance;
     const skipped = engine.outputsRun.skippedOutputs;
     if (skipped && Object.keys(skipped).length > 0) stackState.skippedOutputs = { ...skipped };
-    indexNames = (recorded.exportNames ?? exportNamesToPersist ?? []).filter((name) =>
-      Object.hasOwn(stackState.outputs, name)
-    );
+    // An unknown set publishes nothing: the index keeps what it holds rather than dropping exports.
+    if (names === undefined) return { publish: async () => undefined };
+    indexNames = names.filter((name) => Object.hasOwn(stackState.outputs, name));
   } catch (err) {
     // The error can quote a resolved value: log its class only.
     deps.logger.warn(
       safeMsg`Could not resolve the stack's Outputs for the imported record (${err instanceof Error ? err.name : typeof err}); ` +
-        `its exports are recorded as unknown until the next cdkd deploy, and a destroy of this stack checks for consumers first.`
+        `its stored outputs are kept, and a destroy of this stack checks for consumers first.`
     );
-    delete stackState.exportNames;
+    if (Object.keys(stackState.outputs ?? {}).length === 0) delete stackState.exportNames;
     return { publish: async () => undefined };
   }
   const store = deps.exportIndexStore;
@@ -184,42 +203,96 @@ export async function recordImportedOutputs(
  * refusing first while a consumer imports it.
  */
 function keepUnproducedStoredOutputs(
+  run: OutputsRunState,
   persisted: Record<string, unknown>,
   existingState: StackState | null,
   outputs: Record<string, unknown>,
   exportNames: readonly string[] | undefined
-): { outputs: Record<string, unknown>; exportNames: readonly string[] | undefined } {
-  const unproduced = Object.keys(persisted).filter((key) => !Object.hasOwn(outputs, key));
-  if (existingState === null || unproduced.length === 0) return { outputs, exportNames };
+): {
+  outputs: Record<string, unknown>;
+  exportNames: readonly string[] | undefined;
+  refused: string[];
+} {
+  const refused: string[] = [];
+  const previous = new Set(existingState ? importableOutputKeys(existingState) : []);
+  const unproduced = Object.keys(persisted).filter((key) => {
+    if (Object.hasOwn(outputs, key)) return false;
+    if (!previous.has(key)) return true;
+    // The same verdict the merge gives a carried alias: a name now holding a secret is dropped.
+    const reason =
+      run.carriedExportAliasRefusal === undefined
+        ? 'An export alias was not carried: no export-name verdict is available.'
+        : run.carriedExportAliasRefusal(key, key);
+    if (reason !== undefined) refused.push(reason);
+    return reason === undefined;
+  });
+  if (existingState === null || unproduced.length === 0) return { outputs, exportNames, refused };
+  if (bagHoldsSecretExpression(outputs) && !bagHoldsSecretExpression(persisted)) {
+    return { outputs: persisted, exportNames: existingState.exportNames, refused };
+  }
   const carried: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   Object.assign(carried, outputs);
   for (const key of unproduced) carried[key] = persisted[key];
-  if (bagHoldsSecretExpression(outputs) && !bagHoldsSecretExpression(persisted)) {
-    return { outputs: persisted, exportNames: existingState.exportNames };
-  }
   if (existingState.exportNames === undefined || exportNames === undefined) {
-    return { outputs: carried, exportNames: undefined };
+    return { outputs: carried, exportNames: undefined, refused };
   }
-  const previous = new Set(importableOutputKeys(existingState));
   return {
     outputs: carried,
     exportNames: [...new Set([...exportNames, ...unproduced.filter((key) => previous.has(key))])],
+    refused,
   };
 }
 
-/** A declared export whose value did not resolve and is not carried leaves the set unknown. */
-function failedExportLeftUnpublished(
+/**
+ * Whether the template may export more than `exportNames` says: a declared export that did not
+ * resolve, one suppressed by a condition read from a parameter (import binds only defaults), or
+ * one the deployed CloudFormation template still declares.
+ */
+function exportSetInDoubt(
   template: CloudFormationTemplate,
   conditions: Record<string, boolean>,
   resolved: Record<string, unknown>,
-  exportNames: readonly string[]
+  exportNames: readonly string[],
+  deployedTemplate: CloudFormationTemplate | undefined
 ): boolean {
   for (const [key, output] of Object.entries(template.Outputs ?? {})) {
-    if (isOutputSuppressedByCondition(output, conditions)) continue;
     const name = output.Export?.Name;
     if (name === undefined) continue;
+    if (isOutputSuppressedByCondition(output, conditions)) {
+      if (conditionReadsParameter(template, output.Condition, new Set())) return true;
+      continue;
+    }
     if (!Object.hasOwn(resolved, key) || resolved[key] !== undefined) continue;
     if (typeof name !== 'string' || !exportNames.includes(name)) return true;
   }
+  for (const output of Object.values(deployedTemplate?.Outputs ?? {})) {
+    const name = output?.Export?.Name;
+    if (name === undefined) continue;
+    if (typeof name !== 'string' || !exportNames.includes(name)) return true;
+  }
   return false;
+}
+
+function conditionReadsParameter(
+  template: CloudFormationTemplate,
+  conditionName: string | undefined,
+  seen: Set<string>
+): boolean {
+  if (conditionName === undefined || seen.has(conditionName)) return false;
+  seen.add(conditionName);
+  const parameters = (template.Parameters ?? {}) as Record<string, unknown>;
+  const walk = (node: unknown): boolean => {
+    if (Array.isArray(node)) return node.some(walk);
+    if (node === null || typeof node !== 'object') return false;
+    const record = node as Record<string, unknown>;
+    const ref = record['Ref'];
+    if (typeof ref === 'string' && Object.hasOwn(parameters, ref)) return true;
+    const nested = record['Condition'];
+    if (typeof nested === 'string' && conditionReadsParameter(template, nested, seen)) return true;
+    return Object.values(record).some(walk);
+  };
+  const definitions = (template.Conditions ?? {}) as Record<string, unknown>;
+  // An unknown condition is treated as reading one: fail closed.
+  if (!Object.hasOwn(definitions, conditionName)) return true;
+  return walk(definitions[conditionName]);
 }

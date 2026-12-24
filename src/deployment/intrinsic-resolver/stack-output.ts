@@ -2,7 +2,7 @@ import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { refuseSecretDerivedName } from './cross-stack/derived-name.js';
 import { crossStackTaintOf, markCrossStackReadTainted } from './display-taint.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
-import { describeAvailableOutputs } from './cfn-fallback.js';
+import { cfnStackNameOfStackId, describeAvailableOutputs } from './cfn-fallback.js';
 import { displayLeaf, displayMaskedIdent, logOperand } from './masking-display.js';
 import { logTextOfLeaf, regionLogText } from './masking.js';
 import { getCrossAccountStackState, getSameAccountStackState } from './stack-state.js';
@@ -320,8 +320,14 @@ export async function resolveGetStackOutput(
             `OutputName=${loggedOutputName} ` +
             `(from CloudFormation stack outputs; weak reference — producer is not cdkd-managed)`
         );
-        // Recorded so the producer is protected once it moves to cdkd; not re-resolved.
-        recordOutputRead(resolver, context, stackName, region, outputName);
+        // Recorded by stack NAME so the producer is protected once it moves to cdkd; not re-resolved.
+        recordOutputRead(
+          resolver,
+          context,
+          cfnStackNameOfStackId(stackName) ?? stackName,
+          region,
+          outputName
+        );
         return value;
       }
     }

@@ -332,6 +332,28 @@ describe('Fn::GetStackOutput - CloudFormation DescribeStacks fallback (#1697)', 
     ]);
   });
 
+  it('records a stack passed by ARN under its stack name (#9138)', async () => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    primeCfn({
+      describeStacks: async () => ({
+        Stacks: [{ Outputs: [{ OutputKey: 'ApiUrl', OutputValue: 'https://api.example.com' }] }],
+      }),
+    });
+    const outputReads: StateOutputReadEntry[] = [];
+    await resolver.resolve(
+      {
+        'Fn::GetStackOutput': {
+          StackName: 'arn:aws:cloudformation:us-east-1:123456789012:stack/CfnProducer/abc',
+          OutputName: 'ApiUrl',
+        },
+      },
+      buildContext({ stateBackend: makeBackend([]), recordedOutputReads: outputReads })
+    );
+    expect(outputReads).toEqual([
+      { sourceStack: 'CfnProducer', sourceRegion: 'us-east-1', outputName: 'ApiUrl' },
+    ]);
+  });
+
   it('prefers cdkd state over CloudFormation (no CFn call on a state hit)', async () => {
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     const outputReads: StateOutputReadEntry[] = [];

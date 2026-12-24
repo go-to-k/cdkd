@@ -15,9 +15,13 @@
 #   5. Order B, producer first: import BProd (CloudFormation refuses the
 #      DeleteStack while the export is in use; cdkd state is written), import
 #      BCons, then delete BProd's CloudFormation stack as cdkd advises.
+#   5b. Pair C, consumer first: the producer declares a parameter with no
+#      Default, so the import cannot resolve its Outputs; its record must leave
+#      the export set unknown (no exportNames) over an empty outputs bag.
 #   6. For each pair, before any producer deploy: `cdkd deploy -e <consumer>`
-#      succeeds; `cdkd state destroy <producer>` and `cdkd destroy -e <producer>`
-#      are refused with StackHasActiveImportsError (exit 2) and the queue lives.
+#      succeeds (pairs A and B: C's producer publishes nothing until it deploys);
+#      `cdkd state destroy <producer>` and `cdkd destroy -e <producer>` are
+#      refused with StackHasActiveImportsError (exit 2) and the queue lives.
 #   7. Destroy every stack, consumers first, and gone-probe every resource, the
 #      state files and the CloudFormation stacks.
 set -euo pipefail
@@ -56,9 +60,12 @@ ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 
 # Consumers first: the order every teardown takes.
-STACKS="CdkdMigXsACons CdkdMigXsBCons CdkdMigXsAProd CdkdMigXsBProd"
-queue_name() { echo "cdkd-integ-migxs-$(echo "$1" | tr 'AB' 'ab')-${REGION}"; }
-param_name() { echo "/cdkd-integ/migxs/$(echo "$1" | tr 'AB' 'ab')/queue-url"; }
+STACKS="CdkdMigXsACons CdkdMigXsBCons CdkdMigXsCCons CdkdMigXsAProd CdkdMigXsBProd CdkdMigXsCProd"
+ORDERS="A B C"
+queue_name() { echo "cdkd-integ-migxs-$(echo "$1" | tr 'ABC' 'abc')-${REGION}"; }
+param_name() { echo "/cdkd-integ/migxs/$(echo "$1" | tr 'ABC' 'abc')/queue-url"; }
+# Set once the pre-flight proved no name is taken: cleanup touches only what this run made.
+OWNS_NAMES=0
 state_key() { echo "cdkd/$1/${REGION}/state.json"; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-import-migrate-cross-stack-protect.XXXXXX")"
@@ -71,6 +78,11 @@ cleanup() {
   set +eu
   if [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) — attempting cleanup"
+  fi
+  if [ "${OWNS_NAMES}" -ne 1 ]; then
+    echo "[verify] cleanup: the pre-flight did not pass, so nothing here is this run's; leaving it"
+    rm -rf "${WORK}"
+    exit "${rc}"
   fi
   for stack in ${STACKS}; do
     if [ -f "${REPO_ROOT}/dist/cli.js" ] && aws s3api head-object \
@@ -86,7 +98,7 @@ cleanup() {
       aws cloudformation wait stack-delete-complete --stack-name "${stack}" --region "${REGION}" || true
     fi
   done
-  for order in A B; do
+  for order in ${ORDERS}; do
     if aws ssm get-parameter --name "$(param_name "${order}")" --region "${REGION}" >/dev/null 2>&1; then
       echo "[verify] cleanup: deleting leftover parameter $(param_name "${order}")"
       aws ssm delete-parameter --name "$(param_name "${order}")" --region "${REGION}" || true
@@ -131,7 +143,7 @@ for stack in ${STACKS}; do
     exit 1
   fi
 done
-for order in A B; do
+for order in ${ORDERS}; do
   if ! gone_probe aws sqs get-queue-url --queue-name "$(queue_name "${order}")" --region "${REGION}"; then
     echo "[verify] FAIL: queue $(queue_name "${order}") already exists — clean up first"
     exit 1
@@ -141,17 +153,19 @@ for order in A B; do
     exit 1
   fi
 done
+OWNS_NAMES=1
 
-echo "[verify] step 3: cdk deploy both pairs"
+echo "[verify] step 3: cdk deploy the three pairs"
 # shellcheck disable=SC2086
 (cd "${TEST_DIR}" && cdk deploy ${STACKS} \
+  --parameters CdkdMigXsCProd:Unbound=bound-by-cdk-deploy \
   --require-approval never \
   --no-version-reporting \
   --no-asset-metadata \
   --no-path-metadata \
   --region "${REGION}")
 aws cloudformation list-exports --region "${REGION}" --output json > "${WORK}/exports.json"
-for order in A B; do
+for order in ${ORDERS}; do
   EXPORTS="$(python3 -c '
 import json, sys
 rows = json.load(open(sys.argv[1])).get("Exports", [])
@@ -172,7 +186,12 @@ record_verdict() { # usage: record_verdict <stack> <mode: producer|consumer> <pr
 import json, sys
 state = json.load(open(sys.argv[1]))
 mode, producer, region = sys.argv[2], sys.argv[3], sys.argv[4]
-if mode == "producer":
+if mode == "unknown-producer":
+    if "exportNames" in state or state.get("outputs"):
+        print("producer record holds outputs %r / exportNames %r, expected an empty bag and no exportNames" % (state.get("outputs"), state.get("exportNames")))
+    else:
+        print("ok")
+elif mode == "producer":
     names = state.get("exportNames")
     outputs = state.get("outputs") or {}
     if not isinstance(names, list) or not names:
@@ -240,6 +259,17 @@ if gone_probe aws sqs get-queue-url --queue-name "$(queue_name B)" --region "${R
 fi
 echo "[verify] step 5 ok: both records hold the export and the read; the CloudFormation stacks are gone"
 
+echo "[verify] step 5b: pair C — a producer whose Outputs the import cannot resolve"
+(cd "${TEST_DIR}" && ${CLI} import CdkdMigXsCCons --state-bucket "${STATE_BUCKET}" \
+  --migrate-from-cloudformation --yes) 2>&1 | tee "${WORK}/import-c-cons.log"
+assert_record CdkdMigXsCCons consumer CdkdMigXsCProd
+(cd "${TEST_DIR}" && ${CLI} import CdkdMigXsCProd --state-bucket "${STATE_BUCKET}" \
+  --migrate-from-cloudformation --yes) 2>&1 | tee "${WORK}/import-c-prod.log"
+assert_gone "CloudFormation stack CdkdMigXsCProd still exists after its migration" \
+  aws cloudformation describe-stacks --stack-name CdkdMigXsCProd --region "${REGION}"
+assert_record CdkdMigXsCProd unknown-producer -
+echo "[verify] step 5b ok: the producer's export set is recorded as unknown"
+
 # StackHasActiveImportsError: exit 2, its message opening, and the consumer it names.
 assert_refused() { # usage: assert_refused <label> <rc> <output> <consumer-stack>
   local label="$1" rc="$2" out="$3" consumer="$4"
@@ -254,10 +284,12 @@ assert_refused() { # usage: assert_refused <label> <rc> <output> <consumer-stack
 }
 
 echo "[verify] step 6: the consumer deploys and the producer cannot be destroyed alone"
-for order in A B; do
+for order in ${ORDERS}; do
   PROD="CdkdMigXs${order}Prod"
   CONS="CdkdMigXs${order}Cons"
-  (cd "${TEST_DIR}" && ${CLI} deploy "${CONS}" -e --state-bucket "${STATE_BUCKET}") 2>&1 | tee "${WORK}/deploy-${order}-cons.log"
+  if [ "${order}" != "C" ]; then
+    (cd "${TEST_DIR}" && ${CLI} deploy "${CONS}" -e --state-bucket "${STATE_BUCKET}") 2>&1 | tee "${WORK}/deploy-${order}-cons.log"
+  fi
   set +e
   (cd "${TEST_DIR}" && ${CLI} state destroy "${PROD}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes) > "${WORK}/state-destroy-${order}.log" 2>&1
   RC=$?
@@ -279,7 +311,7 @@ echo "[verify] step 7: destroy every stack, consumers first"
 for stack in ${STACKS}; do
   (cd "${TEST_DIR}" && ${CLI} destroy "${stack}" -e --state-bucket "${STATE_BUCKET}" --force)
 done
-for order in A B; do
+for order in ${ORDERS}; do
   assert_gone "queue $(queue_name "${order}") still exists after destroy" \
     aws sqs get-queue-url --queue-name "$(queue_name "${order}")" --region "${REGION}"
   assert_gone "parameter $(param_name "${order}") still exists after destroy" \

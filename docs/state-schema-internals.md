@@ -927,15 +927,14 @@ integ test proves the round-trip against real AWS.
 ### `version: 8` adds `outputReads`
 
 Schema `version: 8` adds an optional stack-level `outputReads` array — one
-`StateOutputReadEntry` per `Fn::GetStackOutput` resolution that was served from
-a **cdkd state record** during the consumer stack's deploy. Two resolutions are
-deliberately NOT recorded, so the array is a subset of the references a
-template carries rather than an inventory of them: a **cross-account**
-(`RoleArn`) read (deferred to a future bump alongside a `sourceAccountId`
-field), and one served by the **CloudFormation fallback**
-(the producer is not
-cdkd-managed, so cdkd never recreates it and there is no warning to attach the
-consumer to). Same-account cross-REGION reads ARE recorded (`sourceRegion`
+`StateOutputReadEntry` per same-account `Fn::GetStackOutput` resolution during
+the consumer stack's deploy, whether a cdkd state record or the
+**CloudFormation fallback** served it (a fallback read names the CloudFormation
+stack, so it matches the producer once that stack moves to cdkd under the same
+name). A **cross-account** (`RoleArn`) read is deliberately NOT recorded
+(deferred to a future bump alongside a `sourceAccountId` field), so the array
+is a subset of the references a template carries rather than an inventory of
+them. Same-account cross-REGION reads ARE recorded (`sourceRegion`
 carries the producer's region). It is the sibling of v4's
 `imports`, with one deliberate difference: `outputReads` is **informational
 only**. There is no destroy-time refusal for `Fn::GetStackOutput`, because that
@@ -946,7 +945,7 @@ independently of its consumers. The entries are consumed by
 
 The field is omitted from the JSON when the recorded set is empty, so the
 on-the-wire shape is byte-identical to v7 for a stack whose references were all
-of the two unrecorded kinds above — and for one that uses no
+cross-account — and for one that uses no
 `Fn::GetStackOutput` at all.
 
 **v7 → v8 upgrade is fully transparent** — `outputReads === undefined` on a
@@ -3777,8 +3776,8 @@ is gone — a phantom export the
 [exports index](cross-stack-references.md) or another producer's
 strong-reference consumer scan (`scanActiveConsumers`) could pick up.
 Clearing them removes that hazard. This does **not** affect the destroy's
-own strong-reference check: that reads the *in-memory* `state.outputs`
-*before* the delete loop, and the in-memory `state` object is never mutated
+own strong-reference check: that reads the *in-memory* `state.outputs` and
+`exportNames` *before* the delete loop, and the in-memory `state` object is never mutated
 — only the persisted snapshot copies are cleared. On a clean destroy the
 stack's entry is removed from the exports index outright
 (`exportIndexStore.removeStack`); on a partial destroy the index may briefly

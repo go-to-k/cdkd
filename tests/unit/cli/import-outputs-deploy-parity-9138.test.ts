@@ -155,8 +155,10 @@ const lockManager = () => ({
   releaseLock: vi.fn().mockResolvedValue(undefined),
 });
 
-async function deployed(tmpl: CloudFormationTemplate): Promise<Pick<StackState, 'outputs' | 'exportNames'>> {
-  const base = record();
+async function deployed(
+  tmpl: CloudFormationTemplate,
+  base: StackState = record()
+): Promise<Pick<StackState, 'outputs' | 'exportNames'>> {
   const be = backend(base);
   const noChange = new Map<string, ResourceChange>(
     ['Queue', 'Zone'].map((id) => [
@@ -189,9 +191,9 @@ async function deployed(tmpl: CloudFormationTemplate): Promise<Pick<StackState, 
   return { outputs: written.outputs, exportNames: written.exportNames };
 }
 
-async function imported(tmpl: CloudFormationTemplate): Promise<StackState> {
-  const fresh: StackState = { ...record() };
-  delete fresh.exportNames;
+async function imported(tmpl: CloudFormationTemplate, existing: StackState | null = null): Promise<StackState> {
+  const fresh: StackState = existing === null ? { ...record() } : structuredClone(existing);
+  if (existing === null) delete fresh.exportNames;
   await recordImportedOutputs(
     {
       stateBackend: backend(record()) as never,
@@ -204,7 +206,7 @@ async function imported(tmpl: CloudFormationTemplate): Promise<StackState> {
     REGION,
     tmpl,
     fresh,
-    null
+    existing
   );
   return fresh;
 }
@@ -225,8 +227,6 @@ for (const [valueLabel, value] of Object.entries(VALUE_SHAPES)) {
   }
 }
 
-const tally = { exporting: 0, refusedName: 0, suppressed: 0 };
-
 describe('cdkd import records the outputs a deploy records (#9138 class closure)', () => {
   beforeAll(() => {
     expect(cases.length).toBe(
@@ -242,26 +242,56 @@ describe('cdkd import records the outputs a deploy records (#9138 class closure)
       expect(imp.outputs).toEqual(deploy.outputs);
       expect(imp.exportNames).toEqual(deploy.exportNames);
       expect(JSON.stringify(imp)).not.toContain(PASSWORD);
-      const exports = importableOutputKeys(imp);
-      if (exports.length > 0) {
-        tally.exporting += 1;
-        expect(mayPublishImportedExports(imp)).toBe(true);
-      }
-      if (output.Export !== undefined && output.Condition === undefined && exports.length === 0) {
-        tally.refusedName += 1;
-      }
-      if (output.Condition !== undefined) {
-        tally.suppressed += 1;
-        expect(Object.hasOwn(imp.outputs, 'Out')).toBe(false);
-      }
+      // The export set alone must open the gate, whatever the outputs bag holds.
+      const exportsOnly = { outputs: {}, exportNames: imp.exportNames };
+      expect(mayPublishImportedExports(exportsOnly)).toBe(importableOutputKeys(imp).length > 0);
+      if (output.Condition !== undefined) expect(Object.hasOwn(imp.outputs, 'Out')).toBe(false);
     });
   }
 
-  it('reached every arm: exporting, refused-name and suppressed cases', () => {
-    expect(tally.exporting).toBeGreaterThanOrEqual(15);
-    expect(tally.refusedName).toBeGreaterThanOrEqual(5);
-    expect(tally.suppressed).toBe(cases.length / 2);
+  it('reaches every arm: exporting, secret-refused, NoEcho-refused and suppressed cases', async () => {
+    const tally = { exporting: 0, secret: 0, noEchoParameter: 0, suppressed: 0 };
+    for (const { label, output } of cases) {
+      const imp = await imported(template(output));
+      const exporting = (imp.exportNames ?? []).length > 0;
+      if (exporting) tally.exporting += 1;
+      if (output.Condition !== undefined) tally.suppressed += exporting ? 0 : 1;
+      else if (!exporting && label.includes('x secret')) tally.secret += 1;
+      else if (!exporting && label.includes('x noEchoParameter')) tally.noEchoParameter += 1;
+    }
+    const values = Object.keys(VALUE_SHAPES).length;
+    expect(tally).toEqual({
+      exporting: values * 3,
+      secret: values,
+      noEchoParameter: values,
+      suppressed: cases.length / 2,
+    });
   });
+
+  const STORED: StackState = {
+    ...record(),
+    outputs: { Out: 'stored-out', 'Prod:Out': 'stored-out', Plain: 'Z0PARITY' },
+    exportNames: ['Prod:Out'],
+  };
+  // `retired`: an export the deploy drops (it refuses first while a consumer imports it), which
+  // the import keeps instead.
+  const failing: Array<[string, TemplateOutput, string[]]> = [
+    ['failed value, literal export', { Value: { 'Fn::GetAtt': ['Missing', 'Arn'] }, Export: { Name: 'Prod:Out' } }, []],
+    ['failed value, export dropped', { Value: { 'Fn::GetAtt': ['Missing', 'Arn'] } }, ['Prod:Out']],
+    ['resolved value, literal export', { Value: { Ref: 'Queue' }, Export: { Name: 'Prod:Out' } }, []],
+  ];
+  for (const [label, output, retired] of failing) {
+    it(`over a stored record: ${label}`, async () => {
+      const tmpl = template(output);
+      const deploy = await deployed(structuredClone(tmpl), structuredClone(STORED));
+      const imp = await imported(structuredClone(tmpl), STORED);
+      const kept = Object.fromEntries(retired.map((key) => [key, STORED.outputs[key]]));
+      expect(imp.outputs).toEqual({ ...deploy.outputs, ...kept });
+      expect([...(imp.exportNames ?? [])].sort()).toEqual(
+        [...new Set([...(deploy.exportNames ?? []), ...retired])].sort()
+      );
+    });
+  }
 
   it('publishes at least one export and refuses at least one secret export name', async () => {
     const published = await imported(template({ Value: { Ref: 'Queue' }, Export: { Name: 'Prod:Out' } }));

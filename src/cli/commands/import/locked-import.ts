@@ -668,14 +668,12 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     saveOptions.migrateLegacy = true;
   }
   if (existingState === null) {
-    stackState = {
-      ...stackState,
-      stackInstanceId: await stateBackend.stackInstanceIdForFirstWrite(
-        stackInfo.stackName,
-        targetRegion,
-        { writeAhead: false }
-      ),
-    };
+    // In place: the post-children capture saves this same object again.
+    stackState.stackInstanceId = await stateBackend.stackInstanceIdForFirstWrite(
+      stackInfo.stackName,
+      targetRegion,
+      { writeAhead: false }
+    );
   }
   const importedOutputs = await recordImportedOutputs(
     { stateBackend, lockManager, providerRegistry, exportIndexStore, logger },
@@ -683,7 +681,8 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     targetRegion,
     recordTemplate,
     stackState,
-    existingState
+    existingState,
+    deployedTemplate
   );
   await recordImportOnRollbackJournal(
     stateBackend,

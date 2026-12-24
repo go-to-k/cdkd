@@ -92,7 +92,9 @@ this is called a weak reference.
 The record matters once the producer moves to cdkd. After
 `cdkd import <producer> --migrate-from-cloudformation`, which keeps the stack's
 name, `cdkd destroy <producer>` and `cdkd state destroy <producer>` refuse
-while the consumer still reads the export, as for a producer cdkd deployed.
+while the consumer still reads the export through `Fn::ImportValue`, as for a
+producer cdkd deployed. A producer an older cdkd imported, whose record lists
+no exports, is protected after its first `cdkd deploy` or a new import.
 
 ## Edge cases
 

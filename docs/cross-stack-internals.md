@@ -386,9 +386,13 @@ The record gets `outputs` and `exportNames`, and the exports index gets the
 stack's exports after the state is saved. An import into an existing record
 keeps a stored output the pass did not resolve, and one the template no longer
 produces: the next deploy removes it, refusing first while a consumer imports
-it. When the pass cannot run, or a declared export does not resolve, the record
-leaves `exportNames` out (the export set is unknown) and a destroy of the stack
-scans for consumers. A nested child's record leaves `exportNames` out too: its
+it. When the record ends with an empty `outputs` bag and the import cannot be
+sure the stack exports nothing (the pass could not run; a declared export did
+not resolve and the record does not carry it; an export's condition reads a
+parameter, which an import binds only from its `Default`; or the deployed
+CloudFormation template still declares an export), the record leaves
+`exportNames` out (the export set is unknown) and a destroy of the stack scans
+for consumers. A non-empty `outputs` bag makes the destroy scan anyway. A nested child's record leaves `exportNames` out too: its
 parameters come from the parent's row, which only a deploy resolves.
 
 ### A FAILED consumer deploy used to leave the same hole
@@ -463,7 +467,8 @@ resolveImportValue(exportName):
   if cfnFallback:                                      ← CFn fallback (default on)
     export = await cloudformation.ListExports().find(exportName)
     if export:
-      return export.value        ← WEAK reference: recordImport NOT called
+      recordImport(exportName, stackNameOf(export.ExportingStackId), region)
+      return export.value        ← WEAK reference: recorded, but
                                    NOT re-resolved (see below)
 
   throw "export not found"
@@ -922,7 +927,8 @@ The design points behind it:
   `ExportingStackId`, or the `StackName` the template passed, in the region of
   the lookup. An export whose `ExportingStackId` is missing or is not a stack
   ARN records nothing. Once that stack moves to cdkd under the same name, the
-  destroy-time scan below finds the consumer. No state schema change is
+  destroy-time scan below finds an `Fn::ImportValue` consumer
+  (`state.outputReads` stays informational: it never blocks a destroy). No state schema change is
   involved.
 - **Graceful degradation.** A fallback lookup failure (most commonly a
   caller lacking `cloudformation:ListExports` /
@@ -946,7 +952,8 @@ in [`src/state/active-import-consumers.ts`](https://github.com/go-to-k/cdkd/blob
 1. It runs unless the producing stack's record is known to export nothing:
    an empty `state.outputs` AND an `exportNames` list that is present and
    empty. A record whose export set is unknown (no `exportNames`) or
-   unreadable is scanned.
+   unreadable is scanned. The test runs again on the record read under the
+   lock, so an export added while the destroy waited for confirmation is seen.
 2. `stateBackend.listStacks()` enumerates every stack in the bucket.
 3. `getState` runs in parallel for each, excluding the producer itself.
 4. Each consumer's `imports[]` is filtered for entries matching

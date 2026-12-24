@@ -155,10 +155,10 @@ describe('recordImportedOutputs (#9138)', () => {
     expect(state.outputs).toEqual({});
     await pass.publish(state);
     expect(updateForStack).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('recorded as unknown'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('checks for consumers first'));
   });
 
-  it('leaves the export set unknown when a declared export does not resolve', async () => {
+  it('keeps the resolved export set when another declared export does not resolve', async () => {
     const state = record();
     await recordImportedOutputs(
       deps(),
@@ -171,8 +171,23 @@ describe('recordImportedOutputs (#9138)', () => {
       state,
       null
     );
-    expect('exportNames' in state).toBe(false);
     expect(state.outputs['Prod:Url']).toBe('https://sqs/q');
+    // A non-empty bag keeps the resolved set: an absent one would read every key as an export.
+    expect(state.exportNames).toEqual(['Prod:Url']);
+  });
+
+  it('leaves the export set unknown when the only declared export does not resolve', async () => {
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template({ Gone: { Value: { 'Fn::GetAtt': ['Missing', 'Arn'] }, Export: { Name: 'Prod:Gone' } } }),
+      state,
+      null
+    );
+    expect(state.outputs).toEqual({});
+    expect('exportNames' in state).toBe(false);
   });
 
   it('keeps a stored output the pass did not resolve, and one the template no longer produces', async () => {
@@ -201,6 +216,168 @@ describe('recordImportedOutputs (#9138)', () => {
       'Prod:Old': 'old',
     });
     expect([...(state.exportNames ?? [])].sort()).toEqual(['Prod:Gone', 'Prod:Old', 'Prod:Url']);
+  });
+
+  it('keeps the stored bag whole when carrying it beside a fresh secret would mix generations', async () => {
+    const existing = record({ outputs: { Old: 'old', 'Prod:Old': 'old' }, exportNames: ['Prod:Old'] });
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template({ Pw: { Value: `{{resolve:secretsmanager:${SECRET_ID}:SecretString:password}}` } }),
+      state,
+      existing
+    );
+    expect(state.outputs).toEqual({ Old: 'old', 'Prod:Old': 'old' });
+    expect(state.exportNames).toEqual(['Prod:Old']);
+  });
+
+  it('keeps the carried outputs and export set when the pass cannot run over a stored record', async () => {
+    const state = record({ outputs: { Url: 'stored', 'Prod:Url': 'stored' }, exportNames: ['Prod:Url'] });
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template(
+        { Url: { Value: { Ref: 'Unbound' }, Export: { Name: 'Prod:Url' } } },
+        { Unbound: { Type: 'String' } }
+      ),
+      state,
+      record({ outputs: { Url: 'stored', 'Prod:Url': 'stored' }, exportNames: ['Prod:Url'] })
+    );
+    expect(state.outputs).toEqual({ Url: 'stored', 'Prod:Url': 'stored' });
+    expect(state.exportNames).toEqual(['Prod:Url']);
+  });
+
+  it('drops a known-empty export set when the pass cannot run over an empty stored bag', async () => {
+    const state = record({ exportNames: [] });
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template({ Url: { Value: { Ref: 'Unbound' } } }, { Unbound: { Type: 'String' } }),
+      state,
+      record({ exportNames: [] })
+    );
+    expect('exportNames' in state).toBe(false);
+  });
+
+  it('leaves the export set unknown when the only export is suppressed by a parameter condition', async () => {
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      {
+        Parameters: { Stage: { Type: 'String', Default: 'dev' } },
+        Conditions: { IsProd: { 'Fn::Equals': [{ Ref: 'Stage' }, 'prod'] } },
+        Resources: { Queue: { Type: 'AWS::SQS::Queue', Properties: {} } },
+        Outputs: { Url: { Value: { Ref: 'Queue' }, Export: { Name: 'Prod:Url' }, Condition: 'IsProd' } },
+      } as unknown as CloudFormationTemplate,
+      state,
+      null
+    );
+    expect(state.outputs).toEqual({});
+    expect('exportNames' in state).toBe(false);
+  });
+
+  it('records a known-empty set when the suppressing condition reads no parameter', async () => {
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      {
+        Conditions: { Never: { 'Fn::Equals': ['a', 'b'] } },
+        Resources: { Queue: { Type: 'AWS::SQS::Queue', Properties: {} } },
+        Outputs: { Url: { Value: { Ref: 'Queue' }, Export: { Name: 'Prod:Url' }, Condition: 'Never' } },
+      } as unknown as CloudFormationTemplate,
+      state,
+      null
+    );
+    expect(state.exportNames).toEqual([]);
+  });
+
+  it('leaves the export set unknown when the deployed template still declares an export the code dropped', async () => {
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template({}),
+      state,
+      null,
+      template({ Url: { Value: { Ref: 'Queue' }, Export: { Name: 'Prod:Url' } } })
+    );
+    expect('exportNames' in state).toBe(false);
+  });
+
+  it('does not carry a stored export alias whose name now holds a NoEcho value', async () => {
+    const existing = record({
+      outputs: { 'exp-noecho-9138-value': 'stored' },
+      exportNames: ['exp-noecho-9138-value'],
+    });
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template(
+        { Url: { Value: { Ref: 'Queue' } } },
+        { Hidden: { Type: 'String', NoEcho: true, Default: 'noecho-9138-value' } }
+      ),
+      state,
+      existing
+    );
+    expect(Object.hasOwn(state.outputs, 'exp-noecho-9138-value')).toBe(false);
+    expect(state.exportNames ?? []).not.toContain('exp-noecho-9138-value');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('noecho-9138-value');
+  });
+
+  it('records the skipped outputs of the pass', async () => {
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template({ Gone: { Value: { 'Fn::GetAtt': ['Missing', 'Arn'] } } }),
+      state,
+      null
+    );
+    expect(Object.keys(state.skippedOutputs ?? {})).toEqual(['Gone']);
+  });
+
+  it('publishes the recorded export set, not the saved record\'s, and carried exports too', async () => {
+    const existing = record({ outputs: { Url: 'old', 'Prod:Url': 'old' }, exportNames: ['Prod:Url'] });
+    const state = record();
+    const pass = await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template({ Plain: { Value: { Ref: 'Queue' } } }),
+      state,
+      existing
+    );
+    await pass.publish({ ...state, exportNames: undefined } as unknown as StackState);
+    expect(updateForStack).toHaveBeenCalledTimes(1);
+    expect(updateForStack.mock.calls[0]![2]).toEqual({ 'Prod:Url': 'old' });
+  });
+
+  it('publishes nothing when a legacy record leaves the export set unknown', async () => {
+    const legacy = record({ outputs: { Old: 'old' } });
+    const state = record();
+    const pass = await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template({ Url: { Value: { Ref: 'Queue' }, Export: { Name: 'Prod:Url' } } }),
+      state,
+      legacy
+    );
+    expect('exportNames' in state).toBe(false);
+    await pass.publish(state);
+    expect(updateForStack).not.toHaveBeenCalled();
   });
 
   it('writes nothing to the index when the stack has no export now or before', async () => {
