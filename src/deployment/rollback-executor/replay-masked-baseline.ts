@@ -28,7 +28,7 @@ const textsIn = (value: unknown): string[] => {
   return value === undefined ? [] : [String(value)];
 };
 
-const UNSET_TEXTS = new Set(['', '0', 'false', 'null']);
+const UNSET_TEXTS = new Set(['', 0, false, null].map(String));
 
 /** What a read answers for a setting nothing holds. */
 const isUnset = (value: unknown): boolean =>
