@@ -7,12 +7,44 @@ description: "How cdkd deploy handles a custom resource whose ServiceToken chang
 
 A custom resource is a resource whose create, update and delete are carried
 out by a handler you supply, usually a Lambda function. The resource's
-`ServiceToken` property is the handler's ARN. This page covers the three
-situations where `cdkd deploy` treats a custom resource differently from other
-resources: the `ServiceToken` changed, an update answered a new physical id, or
-cdkd could not send the delete.
+`ServiceToken` property is the handler's ARN. This page covers the response
+module cdkd adds to an inline handler, and the three situations where
+`cdkd deploy` treats a custom resource differently from other resources: the
+`ServiceToken` changed, an update answered a new physical id, or cdkd could not
+send the delete.
 Against an S3 emulator, see
 [The custom-resource response endpoint](troubleshooting-internals.md#the-custom-resource-response-endpoint).
+
+## Inline handlers and the cfn-response module
+
+CloudFormation adds a helper module to an inline function (`Code.fromInline`,
+`Code.ZipFile`) that loads it. cdkd does the same, in the same cases:
+
+| Runtime | Inline code | Files added |
+| --- | --- | --- |
+| Node.js | `require('cfn-response')` or `require('./cfn-response')` | `cfn-response.js`, `node_modules/cfn-response.js` |
+| Python | `import cfnresponse` | `cfnresponse.py` |
+
+An ESM `import` of `cfn-response`, `from cfnresponse import send` and
+`import json, cfnresponse` add nothing, on CloudFormation or on cdkd. Code
+deployed from an asset never gets the module.
+
+The module is cdkd's own, with the interface AWS documents: `SUCCESS`, `FAILED`
+and `send(event, context, responseStatus, responseData, physicalResourceId,
+noEcho)`, plus `reason` in Python. It differs from AWS's in these ways:
+
+- It logs the response status and the HTTP status code, never the response
+  body. AWS's logs the whole body, `Data` included.
+- The Node.js `send` always returns a promise. On Node.js 24 and later, which
+  have no `context.done`, return or await it.
+- The Node.js `send` uses the scheme and port of the response URL, so it also
+  works against an S3 emulator.
+- `send` gives up on an address that is silent for 30 seconds. Python retries
+  it, as it does a refused connection; Node.js does not retry.
+
+A function that Cloud Control API creates or updates gets AWS's module instead.
+A function deployed by a cdkd version without this feature gets the module on
+its next code change.
 
 ## A changed custom-resource ServiceToken
 
