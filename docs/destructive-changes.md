@@ -58,11 +58,12 @@ The AWS CDK CLI reads `requireApproval` from the same file, and its recent
 versions read `allowChange` too, so both settings also apply to `cdk deploy`.
 Only one level applies at a time: `destructive` replaces the AWS CDK CLI's
 default, `broadening`, which asks before IAM permissions or security-group
-rules widen. To keep that check, add `cdk diff --fail-on=broadening` or
-`cdkd diff --fail-on=broadening` to the pull-request check.
+rules widen. To keep that check, add `--fail-on=broadening` to the
+pull-request check: with `cdk diff` for a stack the AWS CDK CLI deploys, and
+with `cdkd diff` for a stack cdkd deploys.
 
 One replacement is not asked about: the one cdkd falls back to when AWS rejects
-an update during the deploy. No plan can show it. To keep the old resource
+an update during the deploy. `cdkd diff` does not list it either. To keep the old resource
 there too, set `RemovalPolicy.RETAIN`.
 
 An allowed change can still be refused: cdkd does not delete and re-create a

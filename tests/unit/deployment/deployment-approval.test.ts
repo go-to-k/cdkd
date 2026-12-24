@@ -100,6 +100,16 @@ describe('requireDeploymentApproval', () => {
       expect(left.length < before.length).toBe(helps);
     });
 
+    it.each([
+      ['destructive', NESTED, 'AWS::SQS::Queue'],
+      ['any-change', NESTED, 'AWS::SQS::Queue'],
+      ['destructive', 'AWS::SQS::Queue', NESTED],
+    ] as const)('%s: not when the type changes from %s to %s', async (level, from, to) => {
+      await run(level, [change('N', 'UPDATE', to)], approve, { records: { N: rec(from) } });
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(approve.mock.calls[0]![0].allowChangeCanHelp).toBeUndefined();
+    });
+
     it('does not when only an old copy is deleted', async () => {
       const state = { supersededResources: [{ logicalId: 'Q', state: rec() }], resources: {} };
       await requireOldCopiesApproval({
@@ -150,6 +160,7 @@ describe('requireDeploymentApproval', () => {
       const request = approve.mock.calls[0]![0];
       expect(request.securityChanges).toContain('s3:DeleteObject');
       expect(request.securityChanges).not.toContain('s3:PutObject');
+      expect(request.allowChangeCanHelp).toBe(true);
       expect(request.allowedChanges).toContain('S/Role/Policy');
       expect(request.allowedChanges).not.toContain('s3:PutObject');
       expect(reportAllowed).not.toHaveBeenCalled();
