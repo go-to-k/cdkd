@@ -322,6 +322,26 @@ describe.each([
     }
   );
 
+  it('a `***` the template itself holds is compared: a hand edit is drift', async () => {
+    const site = SITES['an SSM parameter value']!;
+    const h = secretSplitHarness();
+    await h.deploy(template(site, '***'), { captureObservedState: true });
+    const states = recordsOf(h, older);
+    await drift(states, site.properties('***', 'as-deployed'));
+    expect(exits).toEqual([]);
+    const read = site.properties(EDITED, 'as-deployed');
+    expect((await drift(states, read)).text).toContain('drift detected on');
+    expect(exits).toEqual([1]);
+  });
+
+  it('a mask in a record with no fingerprint is drift, as before', async () => {
+    const { states, live, record } = await deployed(SITES['an SSM parameter value']!, JOIN);
+    delete record.maskedPropertyFingerprints;
+    delete record.derivedSecretLeaves;
+    expect((await drift(states, live)).text).toContain('drift detected on');
+    expect(exits).toEqual([1]);
+  });
+
   it('a masked value AWS no longer reports is still drift', async () => {
     const { states } = await deployed(SITES['an SSM parameter value']!, JOIN);
     const { text } = await drift(states, { Name: '/n', Type: 'String', Description: 'as-deployed' });

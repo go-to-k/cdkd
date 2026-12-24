@@ -45,6 +45,7 @@ import {
   derivedSecretLeavesOf,
   unlistedMaskedLeavesOf,
 } from '../../../deployment/secret-redaction/derived-secret-leaves.js';
+import { maskedPropertyFingerprint } from '../../../deployment/masked-property-fingerprints.js';
 import type { SecretPathSet } from './secret-resolution.js';
 
 export { recordedLiteralsAt, restoreRecordedLiterals };
@@ -148,7 +149,7 @@ export function partitionDerivedSecretChanges(
   const properties = record.properties ?? {};
   const listed = withReadBackSpelling(record, derivedSecretLeavesOf(record) ?? []);
   const first = partitionMarkedMaskChanges(changes, listed, properties, baseline);
-  const unlisted = unlistedMaskedLeavesOf(record);
+  const unlisted = unlistedMasksOf(record);
   if (unlisted.length === 0) return { kept: first.kept, derivedSecretPaths: first.paths };
   const uncertified = first.kept.filter((c) => masksAReference(properties, baseline, c.path));
   const second = partitionMarkedMaskChanges(
@@ -181,11 +182,27 @@ function masksAReference(
   );
 }
 
-/** An older cdkd masked positions without listing them, so an unlisted mask counts as listed. */
+/**
+ * Positions an older cdkd masked without listing them. A fingerprint of the recorded value itself
+ * means the template spells that `***`, so it is compared, as is a mask with no fingerprint.
+ */
+function unlistedMasksOf(record: ResourceState): (string | number)[][] {
+  const fingerprints: unknown = record.maskedPropertyFingerprints;
+  if (fingerprints === null || typeof fingerprints !== 'object') return [];
+  const byProperty = fingerprints as Record<string, unknown>;
+  return unlistedMaskedLeavesOf(record).filter(([key]) => {
+    const name = String(key);
+    return (
+      Object.hasOwn(byProperty, name) &&
+      byProperty[name] !== maskedPropertyFingerprint(record.properties[name])
+    );
+  });
+}
+
 function derivedSecretCoordinatesOf(record: ResourceState): (string | number)[][] {
   return [
     ...(derivedSecretLeavesOf(record) ?? []).map((coordinate) => [...coordinate]),
-    ...unlistedMaskedLeavesOf(record),
+    ...unlistedMasksOf(record),
   ];
 }
 
@@ -288,15 +305,20 @@ function partitionMarkedMaskChanges(
 export function partitionUncertifiedBaselineChanges(
   changes: PropertyDrift[],
   properties: Record<string, unknown>,
-  baseline: Record<string, unknown>
+  baseline: Record<string, unknown>,
+  record?: ResourceState
 ): { kept: PropertyDrift[]; uncertifiedPaths: string[] } {
   const kept: PropertyDrift[] = [];
   const uncertifiedPaths: string[] = [];
+  const maskedKeys = new Set(
+    record === undefined ? [] : unlistedMasksOf(record).map(([key]) => String(key))
+  );
   for (const change of changes) {
     if (
       holdsMaskLeaf(change.stateValue) &&
       (isUncertifiedBaselineMaskPosition(properties, change.path) ||
-        masksAReference(properties, baseline, change.path)) &&
+        (maskedKeys.has(change.path.split('.', 1)[0]!) &&
+          masksAReference(properties, baseline, change.path))) &&
       // A readback-only key containing a dot is invisible to `properties`, so check the baseline
       // for dotted keys too.
       !pathCrossesDottedKey(baseline, change.path) &&

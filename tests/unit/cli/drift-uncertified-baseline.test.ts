@@ -285,7 +285,7 @@ describe('cdkd drift — an uncertified-position baseline mask (issue #3595)', (
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
-  it('a mask in `properties` too is not compared, and is no uncertified baseline', async () => {
+  it('keeps a NoEcho mask (the mask is in `properties` too) as drifted — #2274 disposition', async () => {
     mockGetState.mockResolvedValueOnce(
       makeState({
         Task: taskDef({
@@ -299,18 +299,43 @@ describe('cdkd drift — an uncertified-position baseline mask (issue #3595)', (
 
     assertNoPlaintext(output);
     const payload = JSON.parse(output) as DriftJson[];
-    expect(payload[0]!.drifted).toEqual([]);
-    expect(payload[0]!.notCompared).toEqual([
-      expect.objectContaining({ logicalId: 'Task', cause: 'derivedSecret' }),
-    ]);
-    expect(exitSpy).not.toHaveBeenCalled();
+    expect(payload[0]!.drifted.map((d) => d.logicalId)).toEqual(['Task']);
+    expect(payload[0]!.notCompared).toEqual([]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
-  it('a list masked at a reference beside an unlisted mask is an uncertified baseline', async () => {
+  it('keeps a subtree mixing a reference and a NoEcho mask as drifted', async () => {
+    // `properties` carries a reference AND a mask under the same array: the
+    // mask class there is ambiguous, so the NoEcho disposition wins.
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Task: taskDef({
+          properties: {
+            Family: 'app',
+            ContainerDefinitions: [
+              { Name: 'probe', EntryPoint: ['-p', ALPHA_EXPR, '-p', SECRET_MASK] },
+            ],
+          },
+        }),
+      })
+    );
+    readsBack({ Family: 'app', ContainerDefinitions: liveContainers() });
+
+    const { output } = await runDrift(['TestStack', '--json']);
+
+    assertNoPlaintext(output);
+    const payload = JSON.parse(output) as DriftJson[];
+    expect(payload[0]!.drifted.map((d) => d.logicalId)).toEqual(['Task']);
+    expect(payload[0]!.notCompared).toEqual([]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  it('a list masked at a reference beside a fingerprinted mask is an uncertified baseline', async () => {
     // The reference's own position is unread, which a deploy can fix, so that cause wins.
     mockGetState.mockResolvedValueOnce(
       makeState({
         Task: taskDef({
+          maskedPropertyFingerprints: { ContainerDefinitions: `sha256:${'a'.repeat(64)}` },
           properties: {
             Family: 'app',
             ContainerDefinitions: [
@@ -402,7 +427,7 @@ describe('cdkd drift — an uncertified-position baseline mask (issue #3595)', (
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
-  it('a mask in a properties-fallback baseline is not compared', async () => {
+  it('leaves a properties-fallback baseline alone (no observed baseline, no fail-closed mask)', async () => {
     mockGetState.mockResolvedValueOnce(
       makeState({
         Task: taskDef({
@@ -416,10 +441,8 @@ describe('cdkd drift — an uncertified-position baseline mask (issue #3595)', (
     const { output } = await runDrift(['TestStack', '--json']);
 
     const payload = JSON.parse(output) as DriftJson[];
-    expect(payload[0]!.drifted).toEqual([]);
-    expect(payload[0]!.notCompared).toEqual([
-      expect.objectContaining({ logicalId: 'Task', cause: 'derivedSecret' }),
-    ]);
+    expect(payload[0]!.drifted.map((d) => d.logicalId)).toEqual(['Task']);
+    expect(payload[0]!.notCompared).toEqual([]);
   });
 
   it('--revert leaves the masked array exactly as AWS holds it while reverting the rest', async () => {

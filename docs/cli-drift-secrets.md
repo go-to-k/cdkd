@@ -129,8 +129,11 @@ the property as not compared and goes on. This does not change the exit code.
 Every other property of the resource is compared.
 
 A record an older cdkd wrote does not say where its masks came from. Such a
-mask is listed as `derivedSecret`, whatever its source. No deploy is needed
-for that.
+mask is listed as `derivedSecret`, whatever its source, and no deploy is needed
+for that. A record with no hash of the property's template text (written before
+v0.294.10, or by `cdkd import`) reports the mask as drift on every run, with
+exit code `1`, until a `cdkd deploy` saves the record again. For such a record,
+`--accept` declines the property and `--revert` sends back the value AWS has.
 
 - `--accept` leaves the masked property as it is.
 - `--revert` does nothing for it, also when someone edited the live value: the
@@ -145,7 +148,9 @@ resource and exits `2`. The custom resource or the template has to supply the
 value again. For a custom resource, change one of its properties and redeploy,
 so that its handler runs. A nonce property is the usual way.
 
-A property whose real value is the string `***` is treated the same way; see
+A property the template sets to the string `***` itself is compared like any
+other. Where the same top-level property also reads a parameter or another
+intrinsic, cdkd cannot tell that text from a mask, and does not compare it; see
 [Secrets in state](state-management-secrets.md#custom-resource-responses-marked-noecho). How
 cdkd matches list elements, and the remaining refusal cases, are in
 [cdkd drift internals](cli-drift-internals.md#redacted-noecho-baselines).

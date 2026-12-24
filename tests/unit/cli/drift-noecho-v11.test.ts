@@ -605,18 +605,16 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
-  it('an UNMARKED mask, as an older cdkd wrote it, is not compared', async () => {
+  it('leaves an UNMARKED mask exactly as before: drifted (the #2274 disposition)', async () => {
     mockGetState.mockResolvedValueOnce(makeState({ Token: param({ noEchoLeaves: undefined }) }));
     readsBack({ Name: '/app/token', Type: 'String', Value: LIVE_SECRET });
 
     const { output } = await runDrift(['TestStack', '--json']);
 
     const payload = JSON.parse(output) as DriftJson[];
-    expect(payload[0]!.drifted).toEqual([]);
-    expect(payload[0]!.notCompared).toEqual([
-      expect.objectContaining({ logicalId: 'Token', cause: 'derivedSecret' }),
-    ]);
-    expect(exitSpy).not.toHaveBeenCalled();
+    expect(payload[0]!.drifted.map((d) => d.logicalId)).toEqual(['Token']);
+    expect(payload[0]!.notCompared).toEqual([]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
   // The record an OLDER binary wrote for a leaf that EMBEDS a NoEcho
@@ -635,7 +633,7 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
         noEchoLeaves: undefined,
       });
 
-    it('is not compared, and prints no value', async () => {
+    it('reads drifted at Value only, both sides masked, exit 1', async () => {
       mockGetState.mockResolvedValueOnce(makeState({ Url: embedded() }));
       readsBack({ Name: '/app/url', Type: 'String', Value: LIVE_EMBEDDED });
 
@@ -643,18 +641,21 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
 
       expect(output).not.toContain(LIVE_SECRET);
       const payload = JSON.parse(output) as DriftJson[];
-      expect(payload[0]!.drifted).toEqual([]);
-      expect(payload[0]!.notCompared).toEqual([
-        expect.objectContaining({ logicalId: 'Url', cause: 'derivedSecret' }),
+      expect(payload[0]!.drifted).toEqual([
+        expect.objectContaining({
+          logicalId: 'Url',
+          changes: [{ path: 'Value', stateValue: SECRET_MASK, awsValue: SECRET_MASK }],
+        }),
       ]);
-      expect(exitSpy).not.toHaveBeenCalled();
+      expect(payload[0]!.notCompared).toEqual([]);
+      expect(exitSpy).toHaveBeenCalledWith(1);
     });
 
-    it('--revert of another property re-sends the live value, never the mask', async () => {
+    it('--revert re-sends the live value, never the mask', async () => {
       const update = vi.fn().mockResolvedValue({ physicalId: '/app/url' });
       mockGetState.mockResolvedValueOnce(makeState({ Url: embedded() }));
       mockRegistryGetProvider.mockReturnValue({
-        readCurrentState: async () => ({ Name: '/app/url', Type: 'SecureString', Value: LIVE_EMBEDDED }),
+        readCurrentState: async () => ({ Name: '/app/url', Type: 'String', Value: LIVE_EMBEDDED }),
         update,
       });
 
@@ -662,7 +663,6 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
 
       expect(update).toHaveBeenCalledTimes(1);
       const sent = update.mock.calls[0]![3] as Record<string, unknown>;
-      expect(sent['Type']).toBe('String');
       expect(sent['Value']).toBe(LIVE_EMBEDDED);
       expect(JSON.stringify(sent)).not.toContain(SECRET_MASK);
       // Whatever the revert saves keeps the token out of state.
