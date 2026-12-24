@@ -80,6 +80,7 @@ function context(
   opts: { consumer?: boolean } = {}
 ) {
   const stateBackend = {
+    saveState: vi.fn(async () => '"e"'),
     deleteState: vi.fn().mockResolvedValue(undefined),
     listStacks: vi.fn(async () => [
       { stackName: 'Prod', region: REGION },

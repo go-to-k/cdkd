@@ -1421,6 +1421,11 @@
       "scenarios": []
     },
     {
+      "name": "destroy-force-quit-inflight",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "destroy-interrupt",
       "annotated": true,
       "scenarios": [
@@ -5553,6 +5558,7 @@
     "deploy-force-quit-rollback",
     "destroy-cr-provider-log-group",
     "destroy-failed-delete-keeps-dependencies",
+    "destroy-force-quit-inflight",
     "destroy-nested-cross-region",
     "destroy-network-gaps",
     "detective-graph-tags",
