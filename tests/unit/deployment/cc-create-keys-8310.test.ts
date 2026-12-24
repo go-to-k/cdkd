@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { UNREVIEWED_HELD_KEY_TYPES } from '../../../src/provisioning/unreviewed-safety.generated.js';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { declaredCreateKey } from '../../../src/provisioning/cloud-control/create-held-key.js';
 import { CcCreateKeys } from '../../../src/deployment/cc-create-keys.js';
 import { isNameCollisionErrorFrom } from '../../../src/deployment/retryable-errors.js';
 import {
@@ -87,7 +86,7 @@ describe('CC create holders (#8310)', () => {
   const sdkCases: SdkCase[] = [
     ...sameAddress.filter(([kind]) => UNREVIEWED_HELD_KEY_TYPES.has(kind))
       .map(([kind, field, sdkId]): SdkCase => [
-        kind, sdkId, {}, {}, declaredCreateKey(kind, { [field]: sdkId }) ?? 'missing CC address',
+        kind, sdkId, {}, {}, UNREVIEWED_HELD_KEY_TYPES.get(kind)?.join() === field ? sdkId : 'missing CC address',
       ]),
     ['AWS::IAM::InstanceProfile', 'Profile', {}, {}, 'profile'],
     ['AWS::IAM::ManagedPolicy', 'arn:aws:iam::' + account + ':policy/Policy', {}, {}, 'arn:aws:iam::' + account + ':policy/policy'],

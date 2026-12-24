@@ -12,6 +12,7 @@ import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { runSwap } from '../../deployment/resource-deadline.js';
 import type { IdLogSink } from './id-log.js';
 import { maskCallerIdentity } from './caller-identity.js';
+import { createWithoutReadOnly } from './declared-read-only.js';
 
 /**
  * UpdateResource cannot leave the Lake Formation service-linked role; switch by deregister +
@@ -103,13 +104,25 @@ function createRegistration(
   provider: CloudControlProvider,
   logicalId: string,
   resourceType: string,
-  model: Record<string, unknown>
+  model: Record<string, unknown>,
+  log: IdLogSink
 ): Promise<ProgressEvent> {
-  return runCcOperation(provider, 'CREATE', logicalId, resourceType, () =>
-    provider.cloudControlClient.send(
-      new CreateResourceCommand({ TypeName: resourceType, DesiredState: JSON.stringify(model) })
-    )
-  );
+  return runCcOperation(provider, 'CREATE', logicalId, resourceType, async () => {
+    const { response } = await createWithoutReadOnly({
+      logicalId,
+      resourceType,
+      properties: model,
+      warn: (message) => log.warn(message),
+      send: (desired) =>
+        provider.cloudControlClient.send(
+          new CreateResourceCommand({
+            TypeName: resourceType,
+            DesiredState: JSON.stringify(desired),
+          })
+        ),
+    });
+    return response;
+  });
 }
 
 export async function switchLakeFormationOffServiceLinkedRole(
@@ -123,7 +136,7 @@ export async function switchLakeFormationOffServiceLinkedRole(
     log.warn(
       `${logicalId}: the Lake Formation location is not registered with Lake Formation; registering it with the template's model instead of updating it`
     );
-    return createRegistration(provider, logicalId, resourceType, properties);
+    return createRegistration(provider, logicalId, resourceType, properties, log);
   }
   if (!movesToOwnRole(resourceType, previousProperties, properties)) return undefined;
   if (live === undefined || !isServiceLinkedRoleArn(live['RoleArn'])) return undefined;
@@ -152,7 +165,7 @@ export async function switchLakeFormationOffServiceLinkedRole(
       deregistered = true;
     },
     second: async () => {
-      event = await createRegistration(provider, logicalId, resourceType, properties);
+      event = await createRegistration(provider, logicalId, resourceType, properties, log);
     },
     recover: async (registerError) => {
       if (
@@ -166,7 +179,8 @@ export async function switchLakeFormationOffServiceLinkedRole(
           provider,
           logicalId,
           resourceType,
-          serviceLinkedRestoreModel(physicalId, live)
+          serviceLinkedRestoreModel(physicalId, live),
+          log
         );
       } catch (restoreError) {
         const after = await readLiveRegistration(provider, resourceType, physicalId, log);

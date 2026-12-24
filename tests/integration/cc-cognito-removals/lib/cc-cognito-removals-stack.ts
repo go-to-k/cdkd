@@ -17,7 +17,7 @@ export class CcCognitoRemovalsStack extends cdk.Stack {
     const phase = process.env.CDKD_TEST_UPDATE ?? 'nested';
     const nested = phase === 'nested' && process.env.CDKD_TEST_REMOVAL !== 'true';
     const legacy = phase === 'legacy' || phase === 'siblings';
-    const mfa = phase === 'mfa' || phase === 'mfa-kept';
+    const mfa = phase === 'mfa' || phase === 'mfa-kept' || phase === 'mfa-invalid';
     // #8681: SMS MFA with no declared factor (`sms-mfa`), with SMS_MFA
     // (`sms-factor`), then both removed (`sms`); `rollback-sms` turns it on
     // again and fails after both pools are updated.
@@ -87,9 +87,15 @@ export class CcCognitoRemovalsStack extends cdk.Stack {
         SmsVerificationMessage: legacy ? 'SMS code {####}' : undefined,
         WebAuthnUserVerification: nested ? 'required' : preferred ? 'preferred' : undefined,
         WebAuthnFactorConfiguration: factor ? 'SINGLE_FACTOR' : undefined,
-        // #8672: MFA on with a software-token factor; `mfa-kept` drops only the factor.
+        // #8672: MFA on with a software-token factor; `mfa-kept` drops only the factor, and
+        // `mfa-invalid` (#9041) fails because the pool has no SMS configuration.
         MfaConfiguration: mfa ? 'OPTIONAL' : undefined,
-        EnabledMfas: phase === 'mfa' ? ['SOFTWARE_TOKEN_MFA'] : undefined,
+        EnabledMfas:
+          phase === 'mfa'
+            ? ['SOFTWARE_TOKEN_MFA']
+            : phase === 'mfa-invalid'
+              ? ['SMS_MFA']
+              : undefined,
         ...(sms ? smsMfaProperties : {}),
       },
     });

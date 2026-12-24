@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { READ_ONLY_PATHS_SNAPSHOT } from './read-only-snapshot.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { removedObjectEntries } from './cc-nested-create-only-patch.js';
+import { CC_SWITCHES } from './cc-switch-removals.js';
 import { dropDeclaredReadOnlyPaths } from './cc-declared-read-only-paths.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 import type { ResourceState } from '../types/state.js';
@@ -24,7 +25,9 @@ export function readOnlyMembersUnder(resourceType: string, property: string): st
 
 function dottedReadOnlyPaths(resourceType: string): string[] {
   if (Object.hasOwn(Object.prototype, resourceType)) return [];
-  return (READ_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).map((path) => path.join('.'));
+  return (READ_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? [])
+    .filter((path) => !path.includes('*'))
+    .map((path) => path.join('.'));
 }
 
 function writablePart(resourceType: string, property: string, value: unknown): unknown {
@@ -110,6 +113,10 @@ export function readOnlyRemovalRefusalOn(
 /** What AWS shows for a removed property that has a default its schema does not name. */
 const REMOVED_VALUES: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map([
   ['AWS::Assurance::Environment', { EnvironmentScope: 'SINGLE_ACCOUNT' }],
+  ...[...CC_SWITCHES].map(([type, row]): [string, Record<string, string>] => [
+    type,
+    { [row.property]: row.off },
+  ]),
 ]);
 
 /** A read may omit an empty member, so empty members count as absent on both sides. */

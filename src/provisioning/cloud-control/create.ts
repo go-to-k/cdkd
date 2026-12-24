@@ -26,6 +26,7 @@ import {
 } from './id-log.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
+import { createWithoutReadOnly } from './declared-read-only.js';
 import { captureRemnantCompanions, sweepRemnantCompanions } from './remnant-companions.js';
 import { unmeasuredProtectionPath } from '../unmeasured-protection.js';
 import { markUnnamedReplayCollides } from '../../deployment/retryable-errors/fresh-principal-provenance.js';
@@ -119,24 +120,29 @@ export async function createInIdLogScope(
     const ignoredKeys = await cfnIgnoredKeysOf(resourceType, [properties]);
     const ignoredWarning = cfnIgnoredKeysWarning(logicalId, resourceType, properties, ignoredKeys);
     if (ignoredWarning !== undefined) idLog.warn(ignoredWarning);
-    const cleanProperties = withoutKeys(
-      stripNullValues(properties) as Record<string, unknown>,
-      ignoredKeys
-    );
-    const ccProperties = stringifyJsonProperties(resourceType, cleanProperties);
-    const desiredState = JSON.stringify(ccProperties);
-    // Log top-level keys only, never values: they can hold resolved secrets. Mask before
-    // stringifying.
-    this.logger.debug(
-      `DesiredState for ${logicalId}: keys=${JSON.stringify(maskDeep(Object.keys(ccProperties), mask))}`
-    );
-    const createResponse = await this.cloudControlClient.send(
-      new CreateResourceCommand({
-        TypeName: resourceType,
-        DesiredState: desiredState,
-        ClientToken: createTokenFor(logicalId, injectiveKey(resourceType, desiredState)),
-      })
-    );
+    let ccProperties: Record<string, unknown> = {};
+    const { response: createResponse, sent: cleanProperties } = await createWithoutReadOnly({
+      logicalId,
+      resourceType,
+      properties: withoutKeys(stripNullValues(properties) as Record<string, unknown>, ignoredKeys),
+      warn: (message) => idLog.warn(message),
+      send: (desired) => {
+        ccProperties = stringifyJsonProperties(resourceType, desired);
+        // Log top-level keys only, never values: they can hold resolved secrets. Mask before
+        // stringifying.
+        this.logger.debug(
+          `DesiredState for ${logicalId}: keys=${JSON.stringify(maskDeep(Object.keys(ccProperties), mask))}`
+        );
+        const desiredState = JSON.stringify(ccProperties);
+        return this.cloudControlClient.send(
+          new CreateResourceCommand({
+            TypeName: resourceType,
+            DesiredState: desiredState,
+            ClientToken: createTokenFor(logicalId, injectiveKey(resourceType, desiredState)),
+          })
+        );
+      },
+    });
     noteCreateAnswered(logicalId);
 
     if (!createResponse.ProgressEvent?.RequestToken) {

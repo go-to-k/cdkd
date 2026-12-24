@@ -153,6 +153,15 @@ through Cloud Control for another reason (another unwired property, a
 Cloud Control, with the same warning, and its state record keeps the
 template's value, so the next deploy diffs clean.
 
+The same holds for a read-only property on a resource Cloud Control creates.
+Some Regions refuse the create and name the properties
+(`readOnlyProperties [...] cannot be specified`): cdkd then sends it once more
+without them, with a warning. A read-only property that is the resource's
+identifier is left out in every Region. Where CloudFormation applies such a
+property (a DLM policy's `CrossRegionCopyConfiguration`, a Signer profile's
+`ProfileName`, a CodeArtifact repository's `DomainOwner`), the deploy fails
+instead, and the message names it.
+
 ## `--prefer-sdk-route` (deploy)
 
 `--prefer-sdk-route` keeps a resource on its SDK provider when cdkd would

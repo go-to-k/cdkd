@@ -48,7 +48,8 @@ export function refuseUndeliverableReadOnlyChange(
 export function dropDeclaredReadOnlyPaths(
   bags: ReadonlyArray<Record<string, unknown>>,
   readOnlyPaths: readonly string[] | undefined,
-  refuseFor?: { resourceType: string; logicalId: string; physicalId: string }
+  refuseFor?: { resourceType: string; logicalId: string; physicalId: string },
+  keepEmptied: (at: readonly string[]) => boolean = () => false
 ): boolean {
   if (refuseFor && bags.length === 2) {
     const { resourceType, logicalId, physicalId } = refuseFor;
@@ -59,6 +60,7 @@ export function dropDeclaredReadOnlyPaths(
   let changed = false;
   bags.forEach((bag, index) => {
     const heldElsewhere = (at: readonly string[]): boolean =>
+      keepEmptied(at) ||
       originals.some((other, i) => i !== index && valueAt(other, at) !== undefined);
     for (const path of readOnlyPaths as readonly string[]) {
       const segments: string[] = path.split('.');
@@ -91,8 +93,14 @@ function withoutPath(
   at: readonly string[],
   keep: (at: readonly string[]) => boolean
 ): unknown {
-  if (!isPlainObject(value)) return value;
   const [key, ...rest] = segments as [string, ...string[]];
+  if (key === '*' && rest.length > 0 && Array.isArray(value)) {
+    const elements = value.map((item) => withoutPath(item, rest, [...at, key], keep));
+    if (elements.every((item, index) => item === value[index])) return value;
+    const emptied = elements.every((item) => item === EMPTIED);
+    return emptied && !keep(at) ? EMPTIED : elements.map((item) => (item === EMPTIED ? {} : item));
+  }
+  if (!isPlainObject(value)) return value;
   if (!Object.hasOwn(value, key)) return value;
   const inner = rest.length === 0 ? EMPTIED : withoutPath(value[key], rest, [...at, key], keep);
   if (inner === value[key]) return value;

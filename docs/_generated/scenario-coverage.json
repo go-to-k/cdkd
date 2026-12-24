@@ -721,6 +721,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-declared-read-only-create",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-docdb-rotation",
       "annotated": false,
       "scenarios": []
@@ -3199,6 +3204,11 @@
       "scenarios": []
     },
     {
+      "name": "networkmanager-nat-gateway-removal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nlb-quic-server-id",
       "annotated": false,
       "scenarios": []
@@ -5320,6 +5330,7 @@
     "cc-cleared-sibling-resend",
     "cc-cognito-removals",
     "cc-datasync-object-storage-subdirectory",
+    "cc-declared-read-only-create",
     "cc-docdb-rotation",
     "cc-ec2-dedicated-host-destroy",
     "cc-ec2-volume-iops",
@@ -5623,6 +5634,7 @@
     "nested-stack-rollback",
     "nested-stack-transform",
     "network-firewall-keep-nat-gateways",
+    "networkmanager-nat-gateway-removal",
     "nlb-quic-server-id",
     "no-wait-agentcore-runtime-endpoint",
     "no-wait-agentcore-runtime-v2",

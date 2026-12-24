@@ -32,4 +32,9 @@ export type {
   SurvivorIdentityRead,
   ReadCurrentStateContext,
 } from './resource/read-state.js';
-export type { DeleteContext, ResourceProvider, ProviderRegistry } from './resource/provider.js';
+export type {
+  DeleteContext,
+  MirroredMember,
+  ResourceProvider,
+  ProviderRegistry,
+} from './resource/provider.js';

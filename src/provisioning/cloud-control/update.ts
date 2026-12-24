@@ -104,8 +104,10 @@ import { resendWhileSecretNameHeld, withDataSyncSecretMove } from './datasync-se
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
 import { dropUnsentReadds } from '../cc-kept-removal-revert.js';
 import { restoreCognitoVerification, withCognitoRemovals } from '../cc-cognito-removals.js';
+import { withNatGatewayRulesRemoved } from '../cc-switch-removals.js';
 import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
+import { withReadOnlyElementPaths } from './declared-read-only.js';
 import {
   carryPurpose,
   requireFeatureKeysModel,
@@ -350,7 +352,7 @@ export async function applyUpdateInIdLogScope(
         ...sentNothing,
       };
     }
-    const readOnly = await getReadOnlyPropertyPaths(resourceType);
+    const readOnly = withReadOnlyElementPaths(resourceType, await getReadOnlyPropertyPaths(resourceType)); // prettier-ignore
     const bags = [cleanPreviousProperties, cleanProperties];
     if (dropDeclaredReadOnlyPaths(bags, readOnly, { resourceType, logicalId, physicalId })) {
       patch = gen(cleanPreviousProperties);
@@ -523,6 +525,7 @@ export async function applyUpdateInIdLogScope(
       context
     );
     patch = await shapeKeyRemovals(resourceType, patch, cleanProperties, readLiveModel, context);
+    patch = withNatGatewayRulesRemoved(resourceType, physicalId, patch, cleanPreviousProperties, cleanProperties, context); // prettier-ignore
 
     if (resourceType === 'AWS::Cognito::UserPool') {
       patch = await withCognitoRemovals(

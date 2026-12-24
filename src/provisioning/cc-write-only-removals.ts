@@ -8,6 +8,8 @@ import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.j
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { WRITE_ONLY_DELETE_PARAMETERS } from './cloud-control/write-only-delete-parameters.js';
 import { CC_TOP_LEVEL_REMOVALS, topLevelRequiredDecides } from './cc-top-level-removals.js';
+import { CC_SWITCHES } from './cc-switch-removals.js';
+import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import { coerceCfnBoolean } from './config-shape.js';
 import { isIntrinsicShaped } from './create-only-properties.js';
 import { BATCH_2, RDS_INSTANCE_OMISSIONS } from './cc-write-only-removals-batch-2.js';
@@ -692,6 +694,8 @@ export function findCcWriteOnlyRemovalRefusals(input: {
     const propertyChanges: readonly PropertyChange[] = change.propertyChanges ?? [];
     const candidates: CcWriteOnlyRemovalRefusal[] = [];
     const warned: CcWriteOnlyRemovalRefusal[] = [];
+    // A failed update can have left the switch on AWS with no record.
+    const switched = CC_SWITCHES.get(change.resourceType)?.property;
     for (const pc of propertyChanges) {
       if (pc.newValue !== undefined) continue;
       if (nothingRecorded(record.properties?.[pc.path])) continue;
@@ -706,7 +710,8 @@ export function findCcWriteOnlyRemovalRefusals(input: {
         input.table,
         (sibling, kind) => siblingDeclared(sibling, kind, change, record),
         (sibling) =>
-          !nothingRecorded(record.properties?.[sibling]) &&
+          (!nothingRecorded(record.properties?.[sibling]) ||
+            (sibling === switched && unsettledPropertiesOf(record).has(sibling))) &&
           !siblingDeclared(sibling, 'present', change, record)
       );
       if (!decision.refused) {

@@ -1,21 +1,20 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 
-interface Unanswered {
-  readonly request: string;
-  readonly token: string;
-}
-
 interface CreateTokenScope {
   readonly logicalId: string;
-  unanswered: Unanswered | undefined;
+  /**
+   * Request to token. One attempt can send two requests (the second without the read-only values
+   * AWS refused), so the first must not displace the token of an unanswered second.
+   */
+  readonly unanswered: Map<string, string>;
 }
 
 const store = new AsyncLocalStorage<CreateTokenScope>();
 
 /** Bind around every attempt of one resource operation, so a retry can find the earlier token. */
 export function withCreateTokens<T>(logicalId: string, fn: () => T): T {
-  return store.run({ logicalId, unanswered: undefined }, fn);
+  return store.run({ logicalId, unanswered: new Map() }, fn);
 }
 
 function scopeOf(logicalId: string): CreateTokenScope | undefined {
@@ -30,18 +29,18 @@ function scopeOf(logicalId: string): CreateTokenScope | undefined {
  */
 export function createTokenFor(logicalId: string, request: string): string {
   const scope = scopeOf(logicalId);
-  if (scope?.unanswered?.request === request) return scope.unanswered.token;
+  const earlier = scope?.unanswered.get(request);
+  if (earlier !== undefined) return earlier;
   const token = randomUUID();
-  if (scope) scope.unanswered = { request, token };
+  scope?.unanswered.set(request, token);
   return token;
 }
 
 export function noteCreateAnswered(logicalId: string): void {
-  const scope = scopeOf(logicalId);
-  if (scope) scope.unanswered = undefined;
+  scopeOf(logicalId)?.unanswered.clear();
 }
 
 /** A sent create that AWS has not accepted by an answer cdkd received: it may have landed. */
 export function hasUnansweredCreate(logicalId: string): boolean {
-  return scopeOf(logicalId)?.unanswered !== undefined;
+  return (scopeOf(logicalId)?.unanswered.size ?? 0) > 0;
 }
