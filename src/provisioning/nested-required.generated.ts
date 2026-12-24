@@ -3149,7 +3149,10 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
     'AWS::Connect::TaskTemplate',
     '{"Constraints":{"InvisibleFields":{"$":["Id"],"Id":{"$":["Name"]}},"ReadOnlyFields":{"$":["Id"],"Id":{"$":["Name"]}},"RequiredFields":{"$":["Id"],"Id":{"$":["Name"]}}},"Defaults":{"$":["DefaultValue","Id"],"Id":{"$":["Name"]}},"Fields":{"$":["Id","Type"],"Id":{"$":["Name"]}},"Tags":{"$":["Key","Value"]}}',
   ],
-  ['AWS::Connect::TestCase', '{"Tags":{"$":["Key","Value"]}}'],
+  [
+    'AWS::Connect::TestCase',
+    '{"SyntheticCustomerConfiguration":{"$":["Enabled"],"Scenario":{"KnownInputs":{"$":["InputName","InputValue"]}}},"Tags":{"$":["Key","Value"]}}',
+  ],
   ['AWS::Connect::TrafficDistributionGroup', '{"Tags":{"$":["Key","Value"]}}'],
   ['AWS::Connect::UseCase', '{"Tags":{"$":["Key","Value"]}}'],
   [
@@ -4329,7 +4332,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::MediaTailor::Function',
-    '{"AwsServiceRequestConfiguration":{"$":["MethodType","RequestTimeoutMilliseconds","Runtime","TargetRegion","TargetService","Url"],"Cache":{"$":["TtlMaximumSeconds","TtlMinimumSeconds"]}},"ConcurrentExecutorConfiguration":{"$":["FunctionList","MaxConcurrency","Output","Runtime","TimeoutMilliseconds"]},"CustomOutputConfiguration":{"$":["Runtime"]},"HttpRequestConfiguration":{"$":["MethodType","RequestTimeoutMilliseconds","Runtime","Url"],"Cache":{"$":["TtlMaximumSeconds","TtlMinimumSeconds"]}},"SequentialExecutorConfiguration":{"$":["FunctionList","Runtime","TimeoutMilliseconds"]},"Tags":{"$":["Key","Value"]},"VastRequestConfiguration":{"$":["MethodType","RequestTimeoutMilliseconds","Runtime","Url"],"Cache":{"$":["TtlMaximumSeconds","TtlMinimumSeconds"]}}}',
+    '{"AwsServiceRequestConfiguration":{"$":["MethodType","RequestTimeoutMilliseconds","Runtime","TargetRegion","TargetService","Url"],"Cache":{"$":["TtlMaximumSeconds","TtlMinimumSeconds"]}},"ConcurrentExecutorConfiguration":{"$":["FunctionList","MaxConcurrency","Output","Runtime","TimeoutMilliseconds"]},"CustomOutputConfiguration":{"$":["Runtime"]},"HlsTagProcessorConfiguration":{"$":["Runtime","TagFilter"]},"HttpRequestConfiguration":{"$":["MethodType","RequestTimeoutMilliseconds","Runtime","Url"],"Cache":{"$":["TtlMaximumSeconds","TtlMinimumSeconds"]}},"SequentialExecutorConfiguration":{"$":["FunctionList","Runtime","TimeoutMilliseconds"]},"Tags":{"$":["Key","Value"]},"VastRequestConfiguration":{"$":["MethodType","RequestTimeoutMilliseconds","Runtime","Url"],"Cache":{"$":["TtlMaximumSeconds","TtlMinimumSeconds"]}}}',
   ],
   [
     'AWS::MediaTailor::LiveSource',

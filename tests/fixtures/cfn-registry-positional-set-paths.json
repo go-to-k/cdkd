@@ -44,6 +44,7 @@
     "AWS::Config::StoredQuery": [["Tags"]],
     "AWS::Connect::Rule": [["Actions","CreateCaseActions","Fields"],["Actions","UpdateCaseActions","Fields"]],
     "AWS::Connect::SecurityProfile": [["GranularAccessControlConfiguration","DataTableAccessControlConfiguration","PrimaryAttributeAccessControlConfiguration","PrimaryAttributeValues"],["GranularAccessControlConfiguration","DataTableAccessControlConfiguration","PrimaryAttributeAccessControlConfiguration","PrimaryAttributeValues","Values"]],
+    "AWS::Connect::TestCase": [["EntryPoint","VoiceCallEntryPointParameters","TranscriptionLanguageCodes"]],
     "AWS::Connect::Workspace": [["Associations"],["Media"],["Pages"]],
     "AWS::DataBrew::Job": [["Outputs","PartitionColumns"]],
     "AWS::DataBrew::Schedule": [["JobNames"]],

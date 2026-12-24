@@ -1,7 +1,7 @@
 {
   "summary": {
-    "types": 352,
-    "clean": 259,
+    "types": 353,
+    "clean": 260,
     "refuses": 40,
     "no-mutable-property": 43,
     "not-measured": 0,
@@ -930,6 +930,14 @@
       "result": "clean",
       "issue": 7213,
       "measured": "2026-11-29"
+    },
+    {
+      "type": "AWS::Connect::ContactFlowAlias",
+      "probe": "Description (UpdateContactFlowAlias)",
+      "result": "clean",
+      "issue": 9153,
+      "measured": "2026-12-24",
+      "note": "eu-central-1, the only Region of the six checked that served the type"
     },
     {
       "type": "AWS::Connect::User",
@@ -2596,8 +2604,8 @@
     }
   ],
   "population": {
-    "types": 1863,
-    "measured": 342,
+    "types": 1864,
+    "measured": 343,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",
       "AWS::ACMPCA::Permission",

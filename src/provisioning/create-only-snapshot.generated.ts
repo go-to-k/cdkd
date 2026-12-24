@@ -1064,6 +1064,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::Connect::AgentStatus', []],
   ['AWS::Connect::ApprovedOrigin', [['InstanceId'], ['Origin']]],
   ['AWS::Connect::ContactFlow', [['Type']]],
+  ['AWS::Connect::ContactFlowAlias', [['ContactFlowId']]],
   ['AWS::Connect::ContactFlowModule', []],
   ['AWS::Connect::ContactFlowModuleAlias', [['ContactFlowModuleId']]],
   ['AWS::Connect::ContactFlowModuleVersion', [['ContactFlowModuleId'], ['Description']]],

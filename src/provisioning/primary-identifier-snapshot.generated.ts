@@ -611,6 +611,7 @@ export const PRIMARY_IDENTIFIER_SNAPSHOT: ReadonlyMap<string, readonly string[]>
   ['AWS::Connect::AgentStatus', ['/properties/AgentStatusArn']],
   ['AWS::Connect::ApprovedOrigin', ['/properties/InstanceId', '/properties/Origin']],
   ['AWS::Connect::ContactFlow', ['/properties/ContactFlowArn']],
+  ['AWS::Connect::ContactFlowAlias', ['/properties/ContactFlowAliasArn']],
   ['AWS::Connect::ContactFlowModule', ['/properties/ContactFlowModuleArn']],
   ['AWS::Connect::ContactFlowModuleAlias', ['/properties/ContactFlowModuleAliasARN']],
   ['AWS::Connect::ContactFlowModuleVersion', ['/properties/ContactFlowModuleVersionARN']],

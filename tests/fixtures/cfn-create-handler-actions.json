@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-23",
+  "generatedAt": "2026-12-24",
   "createActions": {
     "AWS::ACMPCA::Certificate": ["acm-pca:GetCertificate","acm-pca:IssueCertificate"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:CreateCertificateAuthority","acm-pca:DescribeCertificateAuthority","acm-pca:GetCertificateAuthorityCsr","acm-pca:TagCertificateAuthority"],
@@ -30,7 +30,7 @@
     "AWS::AWSExternalAnthropic::Workspace": ["aws-external-anthropic:CreateWorkspace","aws-external-anthropic:GetWorkspace","aws-external-anthropic:ListTagsForResource","aws-external-anthropic:TagResource","sts:GetWebIdentityToken","sts:TagGetWebIdentityToken"],
     "AWS::AccessAnalyzer::Analyzer": ["access-analyzer:CreateAnalyzer","access-analyzer:TagResource","iam:CreateServiceLinkedRole","organizations:ListAWSServiceAccessForOrganization","organizations:ListDelegatedAdministrators"],
     "AWS::AccessAnalyzer::ArchiveRule": ["access-analyzer:CreateArchiveRule","access-analyzer:GetArchiveRule"],
-    "AWS::AccountAccess::Application": ["account-access:CreateApplication","account-access:GetApplication","account-access:ListTagsForResource","account-access:TagResource","iam:CreateServiceLinkedRole","kms:Decrypt","organizations:DescribeOrganization","organizations:ListAWSServiceAccessForOrganization","sso:CreateApplication","sso:DescribeApplication","sso:DescribeInstance","sso:DescribeRegion","sso:PutApplicationAccessScope","sso:PutApplicationAssignmentConfiguration","sso:PutApplicationAuthenticationMethod","sso:PutApplicationGrant"],
+    "AWS::AccountAccess::Application": ["account-access:CreateApplication","account-access:GetApplication","account-access:ListTagsForResource","account-access:TagResource","iam:CreateServiceLinkedRole","kms:Decrypt","kms:DescribeKey","kms:GenerateDataKeyWithoutPlaintext","organizations:DescribeOrganization","organizations:ListAWSServiceAccessForOrganization","sso:CreateApplication","sso:DescribeApplication","sso:DescribeInstance","sso:DescribeRegion","sso:PutApplicationAccessScope","sso:PutApplicationAssignmentConfiguration","sso:PutApplicationAuthenticationMethod","sso:PutApplicationGrant"],
     "AWS::AccountAccess::Entitlement": ["account-access:CreateEntitlement","account-access:GetEntitlement","account-access:ListEntitlements"],
     "AWS::AgentRegistry::Publisher": ["agent-registry:CreatePublisher","agent-registry:GetPublisher","agent-registry:ListTagsForResource","agent-registry:TagResource"],
     "AWS::AgentRegistry::Registry": ["agent-registry:CreateRegistry","agent-registry:GetRegistry","agent-registry:ListTagsForResource","agent-registry:TagResource","bedrock-agentcore:CreateWorkloadIdentity","iam:CreateServiceLinkedRole","kms:CreateGrant","kms:Decrypt","kms:DescribeKey","kms:GenerateDataKey","kms:GenerateDataKeyWithoutPlaintext","kms:ReEncryptFrom","kms:ReEncryptTo"],

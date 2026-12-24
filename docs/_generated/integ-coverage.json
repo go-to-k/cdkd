@@ -1145,6 +1145,7 @@
       "resourceType": "AWS::AutoScaling::AutoScalingGroup",
       "integs": [
         "asg-destroy-running-instances",
+        "asg-ecs-capacity-removal",
         "asg-rolling-signals",
         "asg-singular-notification",
         "asg-update-policy",
@@ -1160,6 +1161,10 @@
       ],
       "signals": {
         "asg-destroy-running-instances": [
+          "l2",
+          "literal"
+        ],
+        "asg-ecs-capacity-removal": [
           "l2",
           "literal"
         ],
@@ -2394,6 +2399,7 @@
         "alb-listener-rule-update",
         "apigw-vpclink-integration-target",
         "asg-destroy-running-instances",
+        "asg-ecs-capacity-removal",
         "asg-rolling-signals",
         "asg-update-policy",
         "batch",
@@ -2466,6 +2472,7 @@
         "import-migrate-vpc",
         "infra-security",
         "inline-parent-move",
+        "iot-ecs-daemon-default-name",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -2540,6 +2547,9 @@
           "l2"
         ],
         "asg-destroy-running-instances": [
+          "l2"
+        ],
+        "asg-ecs-capacity-removal": [
           "l2"
         ],
         "asg-rolling-signals": [
@@ -2761,6 +2771,9 @@
         "inline-parent-move": [
           "l1"
         ],
+        "iot-ecs-daemon-default-name": [
+          "l2"
+        ],
         "lambda-accelerator-config": [
           "l2"
         ],
@@ -2951,6 +2964,7 @@
         "alb-listener-rule-update",
         "apigw-vpclink-integration-target",
         "asg-destroy-running-instances",
+        "asg-ecs-capacity-removal",
         "asg-rolling-signals",
         "asg-update-policy",
         "batch",
@@ -3020,6 +3034,7 @@
         "getatt-vpc-managed-policy",
         "import-migrate-vpc",
         "infra-security",
+        "iot-ecs-daemon-default-name",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -3089,6 +3104,9 @@
           "l2"
         ],
         "asg-destroy-running-instances": [
+          "l2"
+        ],
+        "asg-ecs-capacity-removal": [
           "l2"
         ],
         "asg-rolling-signals": [
@@ -3298,6 +3316,9 @@
           "l2"
         ],
         "infra-security": [
+          "l2"
+        ],
+        "iot-ecs-daemon-default-name": [
           "l2"
         ],
         "lambda-accelerator-config": [
@@ -3541,6 +3562,7 @@
         "alb-listener-rule-update",
         "apigw-vpclink-integration-target",
         "asg-destroy-running-instances",
+        "asg-ecs-capacity-removal",
         "asg-rolling-signals",
         "asg-update-policy",
         "batch",
@@ -3610,6 +3632,7 @@
         "getatt-vpc-managed-policy",
         "import-migrate-vpc",
         "infra-security",
+        "iot-ecs-daemon-default-name",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -3681,6 +3704,9 @@
           "l2"
         ],
         "asg-destroy-running-instances": [
+          "l2"
+        ],
+        "asg-ecs-capacity-removal": [
           "l2"
         ],
         "asg-rolling-signals": [
@@ -3893,6 +3919,9 @@
         "infra-security": [
           "l2"
         ],
+        "iot-ecs-daemon-default-name": [
+          "l2"
+        ],
         "lambda-accelerator-config": [
           "l2"
         ],
@@ -4073,6 +4102,7 @@
         "alb-listener-rule-update",
         "apigw-vpclink-integration-target",
         "asg-destroy-running-instances",
+        "asg-ecs-capacity-removal",
         "asg-rolling-signals",
         "asg-update-policy",
         "batch",
@@ -4143,6 +4173,7 @@
         "getatt-vpc-managed-policy",
         "import-migrate-vpc",
         "infra-security",
+        "iot-ecs-daemon-default-name",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -4215,6 +4246,9 @@
           "l2"
         ],
         "asg-destroy-running-instances": [
+          "l2"
+        ],
+        "asg-ecs-capacity-removal": [
           "l2"
         ],
         "asg-rolling-signals": [
@@ -4428,6 +4462,9 @@
           "l2"
         ],
         "infra-security": [
+          "l2"
+        ],
+        "iot-ecs-daemon-default-name": [
           "l2"
         ],
         "lambda-accelerator-config": [
@@ -4611,6 +4648,7 @@
         "alb",
         "alb-advanced",
         "apigw-vpclink-integration-target",
+        "asg-ecs-capacity-removal",
         "batch",
         "bench-cdk-sample",
         "cache-streaming",
@@ -4655,6 +4693,7 @@
         "fsx-lustre",
         "generated-name-security-group",
         "getatt-cache-kinesis-lambda-ec2",
+        "iot-ecs-daemon-default-name",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-vpc-destroy",
@@ -4704,6 +4743,9 @@
           "l2"
         ],
         "apigw-vpclink-integration-target": [
+          "l2"
+        ],
+        "asg-ecs-capacity-removal": [
           "l2"
         ],
         "batch": [
@@ -4854,6 +4896,9 @@
           "literal"
         ],
         "getatt-cache-kinesis-lambda-ec2": [
+          "l2"
+        ],
+        "iot-ecs-daemon-default-name": [
           "l2"
         ],
         "lambda-accelerator-config": [
@@ -5064,6 +5109,7 @@
         "alb-listener-rule-update",
         "apigw-vpclink-integration-target",
         "asg-destroy-running-instances",
+        "asg-ecs-capacity-removal",
         "asg-rolling-signals",
         "asg-singular-notification",
         "asg-update-policy",
@@ -5155,6 +5201,7 @@
         "import-migrate-vpc",
         "infra-security",
         "inline-parent-move",
+        "iot-ecs-daemon-default-name",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -5238,6 +5285,9 @@
           "l2"
         ],
         "asg-destroy-running-instances": [
+          "l2"
+        ],
+        "asg-ecs-capacity-removal": [
           "l2"
         ],
         "asg-rolling-signals": [
@@ -5521,6 +5571,9 @@
         "inline-parent-move": [
           "l1"
         ],
+        "iot-ecs-daemon-default-name": [
+          "l2"
+        ],
         "lambda-accelerator-config": [
           "l2"
         ],
@@ -5773,6 +5826,7 @@
         "alb-listener-rule-update",
         "apigw-vpclink-integration-target",
         "asg-destroy-running-instances",
+        "asg-ecs-capacity-removal",
         "asg-rolling-signals",
         "asg-update-policy",
         "batch",
@@ -5840,6 +5894,7 @@
         "getatt-vpc-managed-policy",
         "import-migrate-vpc",
         "infra-security",
+        "iot-ecs-daemon-default-name",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -5910,6 +5965,9 @@
           "l2"
         ],
         "asg-destroy-running-instances": [
+          "l2"
+        ],
+        "asg-ecs-capacity-removal": [
           "l2"
         ],
         "asg-rolling-signals": [
@@ -6115,6 +6173,9 @@
         "infra-security": [
           "l2"
         ],
+        "iot-ecs-daemon-default-name": [
+          "l2"
+        ],
         "lambda-accelerator-config": [
           "l2"
         ],
@@ -6303,6 +6364,7 @@
         "alb-listener-rule-update",
         "apigw-vpclink-integration-target",
         "asg-destroy-running-instances",
+        "asg-ecs-capacity-removal",
         "asg-rolling-signals",
         "asg-singular-notification",
         "asg-update-policy",
@@ -6408,6 +6470,7 @@
         "import-migrate-vpc",
         "infra-security",
         "inline-parent-move",
+        "iot-ecs-daemon-default-name",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -6496,6 +6559,9 @@
           "l2"
         ],
         "asg-destroy-running-instances": [
+          "l2"
+        ],
+        "asg-ecs-capacity-removal": [
           "l2"
         ],
         "asg-rolling-signals": [
@@ -6835,6 +6901,9 @@
         "inline-parent-move": [
           "l1"
         ],
+        "iot-ecs-daemon-default-name": [
+          "l2"
+        ],
         "lambda-accelerator-config": [
           "l2"
         ],
@@ -7105,6 +7174,7 @@
         "alb-listener-rule-update",
         "apigw-vpclink-integration-target",
         "asg-destroy-running-instances",
+        "asg-ecs-capacity-removal",
         "asg-rolling-signals",
         "asg-update-policy",
         "batch",
@@ -7177,6 +7247,7 @@
         "import-migrate-vpc",
         "infra-security",
         "inline-parent-move",
+        "iot-ecs-daemon-default-name",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -7250,6 +7321,9 @@
           "l2"
         ],
         "asg-destroy-running-instances": [
+          "l2"
+        ],
+        "asg-ecs-capacity-removal": [
           "l2"
         ],
         "asg-rolling-signals": [
@@ -7471,6 +7545,9 @@
         ],
         "inline-parent-move": [
           "l1"
+        ],
+        "iot-ecs-daemon-default-name": [
+          "l2"
         ],
         "lambda-accelerator-config": [
           "l2"
@@ -7763,6 +7840,7 @@
     {
       "resourceType": "AWS::ECS::Cluster",
       "integs": [
+        "asg-ecs-capacity-removal",
         "cc-to-sdk-reroute-ecs-service",
         "diagnose-failed-deploy",
         "drift-ecs-capacity-association",
@@ -7781,6 +7859,7 @@
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
+        "iot-ecs-daemon-default-name",
         "local-ecs-service-connect",
         "local-engine-role-identity",
         "local-run-task-wait",
@@ -7793,6 +7872,9 @@
         "secret-derived-immutable-names"
       ],
       "signals": {
+        "asg-ecs-capacity-removal": [
+          "l2"
+        ],
         "cc-to-sdk-reroute-ecs-service": [
           "l1"
         ],
@@ -7850,6 +7932,9 @@
           "l1",
           "literal"
         ],
+        "iot-ecs-daemon-default-name": [
+          "l1"
+        ],
         "local-ecs-service-connect": [
           "l1"
         ],
@@ -7890,6 +7975,7 @@
     {
       "resourceType": "AWS::ECS::Service",
       "integs": [
+        "asg-ecs-capacity-removal",
         "cc-to-sdk-reroute-ecs-service",
         "diagnose-failed-deploy",
         "drift-nested-unset-members",
@@ -7914,6 +8000,9 @@
         "secret-derived-immutable-names"
       ],
       "signals": {
+        "asg-ecs-capacity-removal": [
+          "l2"
+        ],
         "cc-to-sdk-reroute-ecs-service": [
           "l1",
           "literal"
@@ -7997,6 +8086,7 @@
     {
       "resourceType": "AWS::ECS::TaskDefinition",
       "integs": [
+        "asg-ecs-capacity-removal",
         "cc-to-sdk-reroute-ecs-service",
         "diagnose-failed-deploy",
         "drift-nested-unset-members",
@@ -8031,6 +8121,9 @@
         "secrets-array-nested"
       ],
       "signals": {
+        "asg-ecs-capacity-removal": [
+          "l2"
+        ],
         "cc-to-sdk-reroute-ecs-service": [
           "l1"
         ],
@@ -9167,6 +9260,7 @@
         "imagebuilder-infra-update",
         "import-attribute-readback-misc",
         "import-auto-mode",
+        "iot-ecs-daemon-default-name",
         "propagation-races-2",
         "remove-protection",
         "rollback-deferred-old-gone"
@@ -9222,6 +9316,9 @@
         ],
         "import-auto-mode": [
           "l1"
+        ],
+        "iot-ecs-daemon-default-name": [
+          "l2"
         ],
         "propagation-races-2": [
           "l1"
@@ -9462,6 +9559,7 @@
         "apigw-cloudwatch-role-redeploy",
         "apigw-stage-props",
         "appsync",
+        "asg-ecs-capacity-removal",
         "asg-update-policy",
         "asset-bucket-kms",
         "batch",
@@ -9569,6 +9667,7 @@
         "import-migrate-pending-change",
         "infra-security",
         "intrinsic-functions",
+        "iot-ecs-daemon-default-name",
         "iot-topic-rule-role",
         "lakeformation-data-lake-settings",
         "lakeformation-role-switch",
@@ -9679,6 +9778,9 @@
         ],
         "appsync": [
           "l1",
+          "l2"
+        ],
+        "asg-ecs-capacity-removal": [
           "l2"
         ],
         "asg-update-policy": [
@@ -10021,6 +10123,9 @@
           "l2"
         ],
         "intrinsic-functions": [
+          "l2"
+        ],
+        "iot-ecs-daemon-default-name": [
           "l2"
         ],
         "iot-topic-rule-role": [
@@ -14999,6 +15104,7 @@
         "rollback-cross-region-secret",
         "rollback-deferred-old-gone",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-leftover-settings",
         "rollback-minted-id-survivor",
         "rollback-nested-cross-region-secret",
@@ -15467,6 +15573,10 @@
         ],
         "rollback-failure-injection": [
           "l2"
+        ],
+        "rollback-launch-template-version": [
+          "l1",
+          "literal"
         ],
         "rollback-leftover-settings": [
           "l1"
@@ -16223,7 +16333,10 @@
     "AWS::EC2::VolumeAttachment",
     "AWS::ECR::ReplicationConfiguration",
     "AWS::ECR::RepositoryCreationTemplate",
+    "AWS::ECS::CapacityProvider",
     "AWS::ECS::ClusterCapacityProviderAssociations",
+    "AWS::ECS::Daemon",
+    "AWS::ECS::DaemonTaskDefinition",
     "AWS::ECS::Gateway",
     "AWS::ECS::GatewayClusterAssociations",
     "AWS::EKS::Addon",
@@ -16268,6 +16381,7 @@
     "AWS::ImageBuilder::ImageRecipe",
     "AWS::ImageBuilder::InfrastructureConfiguration",
     "AWS::IoT::AccountAuditConfiguration",
+    "AWS::IoT::MitigationAction",
     "AWS::IoT::ScheduledAudit",
     "AWS::IoT::ThingType",
     "AWS::IoT::TopicRule",
