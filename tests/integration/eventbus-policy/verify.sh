@@ -320,8 +320,49 @@ assert_same "${POLICY_BUS_NAME}'s ARN and CreationTime" "${BUS_ID_BEFORE}" \
 assert_same "PolicyPropBus's state physical id" "${PID_BEFORE}" "$(state_json | jq -r '.resources.PolicyPropBus.physicalId')"
 assert_drift_clean "the phase 3c revert" "${P3C_ENV[@]}"
 
+echo "==> Phase 3c2: a statement added by hand to a bus whose template sets no policy (#9082)"
+OWN_SID="cdkd-integ-buspolicy-stmt"
+BUS_ID_BEFORE="$(aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}" \
+  --query '[Arn, CreationTime]' --output text)"
+bus_sids() {
+  aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}" --query Policy --output text \
+    | jq -r '[.Statement[].Sid] | sort | join(",")'
+}
+aws events put-permission --event-bus-name "${BUS_NAME}" --region "${REGION}" \
+  --statement-id cdkd-9082-hand --principal "${ACCOUNT_ID}" --action events:PutEvents
+DRIFT_9082="$(revert_drift_json "${P3C_ENV[@]}")" || exit 1
+assert_member_drifted "${DRIFT_9082}" AWS::Events::EventBus Policy "a statement added beside the EventBusPolicy's"
+jq -e --arg own "${OWN_SID}" '[.[] | (.drifted // [])[] | .changes[] | tostring | contains($own + "\"")] | any | not' \
+  <<<"${DRIFT_9082}" >/dev/null || { echo "FAIL: #9082: drift reports the EventBusPolicy's own statement" >&2; exit 1; }
+
+# A deploy that updates the bus must not take the statement over.
+env "${P3C_ENV[@]}" CDKD_TEST_BUS_DESCRIPTION=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+P3C2_ENV=("${P3C_ENV[@]}" CDKD_TEST_BUS_DESCRIPTION=true)
+DRIFT_9082="$(revert_drift_json "${P3C2_ENV[@]}")" || exit 1
+assert_member_drifted "${DRIFT_9082}" AWS::Events::EventBus Policy "a deploy that updates the bus"
+
+REVERT_9082_RC=0
+run_revert "${P3C2_ENV[@]}" >"${REVERT_DIR}/revert-9082.log" 2>&1 || REVERT_9082_RC=$?
+cat "${REVERT_DIR}/revert-9082.log"
+[ "${REVERT_9082_RC}" -eq 0 ] || { echo "FAIL: #9082: cdkd drift --revert exited ${REVERT_9082_RC}, want 0" >&2; exit 1; }
+[ "$(bus_sids)" = "${OWN_SID}" ] || { echo "FAIL: #9082: after the revert the bus holds: $(bus_sids)" >&2; exit 1; }
+aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}" --query Policy --output text \
+  | grep -qF '"Condition"' || { echo "FAIL: #9082: the revert dropped the EventBusPolicy's Condition" >&2; exit 1; }
+assert_same "${BUS_NAME}'s ARN and CreationTime" "${BUS_ID_BEFORE}" \
+  "$(aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}" --query '[Arn, CreationTime]' --output text)"
+assert_drift_clean "the phase 3c2 revert" "${P3C2_ENV[@]}"
+
+# Accepted instead, it is expected from then on.
+aws events put-permission --event-bus-name "${BUS_NAME}" --region "${REGION}" \
+  --statement-id cdkd-9082-hand --principal "${ACCOUNT_ID}" --action events:PutEvents
+env "${P3C2_ENV[@]}" node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --accept --yes
+assert_drift_clean "the phase 3c2 --accept" "${P3C2_ENV[@]}"
+aws events remove-permission --event-bus-name "${BUS_NAME}" --region "${REGION}" --statement-id cdkd-9082-hand
+assert_drift_clean "the accepted statement was removed" "${P3C2_ENV[@]}"
+
 echo "==> Phase 3d: a StatementId change with DescribeType failing previews and gates a replacement (#8007)"
-P3D_ENV=(CDKD_TEST_UPDATE=true CDKD_TEST_BUS_POLICY_UPDATE=true CDKD_TEST_BUS_POLICY_SID=true)
+P3D_ENV=(CDKD_TEST_BUS_DESCRIPTION=true CDKD_TEST_UPDATE=true CDKD_TEST_BUS_POLICY_UPDATE=true CDKD_TEST_BUS_POLICY_SID=true)
 UNREACHABLE_CFN="http://127.0.0.1:9"
 P3D_LOG="${REVERT_DIR}/phase-3d.log"
 LOOKUP_8007="Failed to resolve create-only properties for AWS::Events::EventBusPolicy via cloudformation:DescribeType"

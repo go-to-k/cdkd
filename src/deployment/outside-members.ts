@@ -15,6 +15,12 @@ import {
   sgRuleOwnershipIdentity,
 } from '../provisioning/sg-sibling-rules.js';
 import { undeclaredIngressIsAttributable } from '../provisioning/sg-undeclared-ingress.js';
+import {
+  ANALYZER_TYPE,
+  archiveRuleName,
+  undeclaredArchiveRulesComparedKeys,
+} from '../provisioning/undeclared-archive-rules.js';
+import { withoutAddedBusStatements } from '../provisioning/event-bus-statements.js';
 import { stripSiblingOwnedParentMembers } from '../provisioning/sibling-owned-members.js';
 import {
   isStoredExpression,
@@ -52,7 +58,17 @@ const ruleList = (direction: SgDirection): MemberList => ({
       : sgRemovalRuleKey(rule as Bag, direction),
 });
 
-function memberListsOf(resourceType: string, declared: Bag): MemberList[] {
+function memberListsOf(
+  resourceType: string,
+  declared: Bag,
+  context: ReadCurrentStateContext | undefined
+): MemberList[] {
+  if (resourceType === ANALYZER_TYPE) {
+    return undeclaredArchiveRulesComparedKeys(resourceType, declared, context).map((key) => ({
+      key,
+      identityOf: archiveRuleName,
+    }));
+  }
   if (resourceType === 'AWS::EC2::SecurityGroup') return [ruleList('ingress'), ruleList('egress')];
   // Drift compares the principals of a managed policy only where the template lists them.
   if (resourceType === 'AWS::IAM::ManagedPolicy') {
@@ -102,8 +118,8 @@ export function withoutOutsideMembers(
 ): Bag {
   const { resourceType, physicalId } = record;
   const declared = record.properties ?? {};
-  let out = baseline;
-  for (const list of memberListsOf(resourceType, declared)) {
+  let out = withoutAddedBusStatements(record, baseline, earlier, context);
+  for (const list of memberListsOf(resourceType, declared, context)) {
     const { key, identityOf, direction } = list;
     const live = listAt(baseline, key);
     if (live.length === 0) continue;

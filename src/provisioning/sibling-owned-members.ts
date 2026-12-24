@@ -1,5 +1,6 @@
 import type { ReadCurrentStateContext } from '../types/resource.js';
 import { undeclaredIngressComparedKeys } from './sg-undeclared-ingress.js';
+import { busPolicyRevertDesired } from './event-bus-statements.js';
 import { withAwsAddedIpv6Egress, withoutReplacedDefaultEgress } from './sg-egress-holders.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { injectiveKey } from '../state/record-keys.js';
@@ -394,6 +395,7 @@ export function siblingOwnedRevertDesired(
         : setAt(stripped, path, result);
   }
   out = redactedSiblingRevertDesired(resourceType, physicalId, out, aws, properties, context);
+  out = busPolicyRevertDesired({ resourceType, physicalId, properties }, out, aws, context);
   const scaled = scalingOwnedPaths(resourceType, physicalId, properties, context);
   return scaled.length === 0 ? out : withLiveScalingOwnedValues(out, aws, scaled);
 }

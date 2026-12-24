@@ -1,3 +1,4 @@
+import { BUS_POLICY_KEY } from '../../../provisioning/event-bus-statements.js';
 import { isDeepStrictEqual } from 'node:util';
 import { UNREVIEWED_SIBLING_WRITERS } from '../../../provisioning/unreviewed-sibling-writers.generated.js';
 import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
@@ -6,6 +7,10 @@ import { SG_LIST_KEY } from '../../../provisioning/sg-sibling-rules.js';
 import { undeclaredIngressIsAttributable } from '../../../provisioning/sg-undeclared-ingress.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
 import { droppedIngressRules } from '../../../deployment/sibling-redacted-baselines.js';
+import {
+  ANALYZER_TYPE,
+  ARCHIVE_RULES_KEY,
+} from '../../../provisioning/undeclared-archive-rules.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
 import { reportHeading, reportResource } from './report.js';
@@ -211,18 +216,20 @@ export function customWriterRevertRefusal(
   if (record === undefined || baseline === undefined) return undefined;
   const declared = record.properties ?? {};
   // Compared by member, so what a custom resource added since the snapshot is reported too.
-  const isIngress = (key: string): boolean =>
-    record.resourceType === SG_TYPE && key === SG_LIST_KEY.ingress;
+  const isByMember = (key: string): boolean =>
+    (record.resourceType === SG_TYPE && key === SG_LIST_KEY.ingress) ||
+    (record.resourceType === 'AWS::Events::EventBus' && key === BUS_POLICY_KEY) ||
+    (record.resourceType === ANALYZER_TYPE && key === ARCHIVE_RULES_KEY);
   const keys = [...new Set(outcome.changes.map((c) => c.path.split('.', 1)[0]!))].filter(
     (key) =>
       !hasOwnKey(declared, key) &&
-      (!hasOwnKey(baseline, key) || isCapturedEmpty(ownValue(baseline, key)) || isIngress(key))
+      (!hasOwnKey(baseline, key) || isCapturedEmpty(ownValue(baseline, key)) || isByMember(key))
   );
   if (keys.length === 0) return undefined;
   const ids = recordIds(record);
   // A group of the default VPC is addressed by its name too.
   const groupName = ownValue(baseline, 'GroupName');
-  const mayNameGroup = (properties: unknown): boolean =>
+  const mayNameIt = (properties: unknown): boolean =>
     holdsRedaction(properties) ||
     namesRecord(properties, ids, record.resourceType) ||
     (typeof groupName === 'string' && groupName !== '' && holdsName(properties, groupName));
@@ -233,15 +240,15 @@ export function customWriterRevertRefusal(
     (r) =>
       isWriterType(r.resourceType) &&
       ((Array.isArray(r.dependencies) && r.dependencies.includes(outcome.logicalId)) ||
-        (keys.some(isIngress) && mayNameGroup(r.properties)))
+        (keys.some(isByMember) && mayNameIt(r.properties)))
   );
   const crossWriter =
     writer === undefined
       ? Object.values(report.crossStackWriters?.siblings ?? {}).find(
           (r) =>
             isWriterType(r.resourceType) &&
-            (keys.some(isIngress)
-              ? mayNameGroup(r.properties)
+            (keys.some(isByMember)
+              ? mayNameIt(r.properties)
               : holdsRedaction(r.properties) ||
                 namesRecord(r.properties, ids, record?.resourceType))
         )
@@ -254,7 +261,7 @@ export function customWriterRevertRefusal(
       'Check ownership and reconcile the live value manually, or use --accept to keep it.'
     );
   }
-  const link = keys.some(isIngress) ? 'depends on or names' : 'depends on';
+  const link = keys.some(isByMember) ? 'depends on or names' : 'depends on';
   return (
     `custom resource ${writer.resourceType} in this stack ${link} this resource and may manage ` +
     `${keys.sort().join(', ')}, which the template does not declare. ` +

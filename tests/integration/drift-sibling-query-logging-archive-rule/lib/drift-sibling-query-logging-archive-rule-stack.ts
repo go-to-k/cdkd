@@ -66,7 +66,13 @@ export class DriftSiblingQueryLoggingArchiveRuleStack extends cdk.Stack {
     const analyzer = new accessanalyzer.CfnAnalyzer(this, 'Analyzer', {
       analyzerName,
       type: 'ACCOUNT',
-      archiveRules: [{ ruleName: 'cdkd-own', filter: [{ property: 'isPublic', eq: ['false'] }] }],
+      ...(modes.includes('norules')
+        ? {}
+        : {
+            archiveRules: [
+              { ruleName: 'cdkd-own', filter: [{ property: 'isPublic', eq: ['false'] }] },
+            ],
+          }),
     });
     // Must be added by a later deploy with the analyzer unchanged, so its baseline lacks this
     // rule.

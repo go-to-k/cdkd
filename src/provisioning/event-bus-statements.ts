@@ -1,0 +1,173 @@
+import type { ReadCurrentStateContext } from '../types/resource.js';
+import { hasOwnKey } from '../utils/own-keys.js';
+import { isRedactedRecordedValue } from './redacted-delete-address.js';
+
+const BUS_TYPE = 'AWS::Events::EventBus';
+const STATEMENT_TYPE = 'AWS::Events::EventBusPolicy';
+export const BUS_POLICY_KEY = 'Policy';
+
+type Bag = Record<string, unknown>;
+interface Bus {
+  resourceType: string;
+  physicalId: string | undefined;
+  properties: Bag | undefined;
+}
+
+const isBag = (value: unknown): value is Bag =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const sidOf = (statement: unknown): string | undefined =>
+  isBag(statement) && typeof statement['Sid'] === 'string' ? statement['Sid'] : undefined;
+
+const busNameOf = (value: string): string => value.replace(/^arn:[^:]+:events:.*:event-bus\//, '');
+
+/** `undefined` where the value is not a policy cdkd can take apart. */
+export function busStatementsOf(policy: unknown): unknown[] | undefined {
+  if (policy === undefined || policy === null || policy === '') return [];
+  if (!isBag(policy)) return undefined;
+  const statement = policy['Statement'];
+  if (statement === undefined) return [];
+  return Array.isArray(statement) ? (statement as unknown[]) : [statement];
+}
+
+/**
+ * The statement ids other resources write on a bus whose template sets no policy. `undefined`
+ * where the template sets one, or where a resource's statement cannot be told from another.
+ */
+function siblingSids(
+  { resourceType, physicalId, properties }: Bus,
+  context: ReadCurrentStateContext | undefined
+): ReadonlySet<string> | undefined {
+  if (resourceType !== BUS_TYPE || hasOwnKey(properties ?? {}, BUS_POLICY_KEY)) return undefined;
+  if (context?.siblings === undefined || !physicalId) return undefined;
+  const sids = new Set<string>();
+  for (const sibling of Object.values(context.siblings)) {
+    if (sibling.resourceType !== STATEMENT_TYPE) continue;
+    if (!isBag(sibling.properties)) return undefined;
+    const bus = sibling.properties['EventBusName'] ?? 'default';
+    if (typeof bus !== 'string' || isRedactedRecordedValue(bus)) return undefined;
+    if (busNameOf(bus) !== busNameOf(physicalId)) continue;
+    const sid = sibling.properties['StatementId'];
+    if (typeof sid !== 'string' || isRedactedRecordedValue(sid)) return undefined;
+    sids.add(sid);
+  }
+  return sids;
+}
+
+const isOwned = (sids: ReadonlySet<string>, statement: unknown): boolean =>
+  sids.has(sidOf(statement) ?? '');
+
+const without = (bag: Bag, key: string): Bag => {
+  const { [key]: _removed, ...rest } = bag;
+  return rest;
+};
+
+/** Key order says nothing, and a statement without an id is known by its content only. */
+const contentOf = (value: unknown): string =>
+  JSON.stringify(value, (_key, item: unknown) =>
+    isBag(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : item
+  );
+const identityOf = (statement: unknown): string => sidOf(statement) ?? contentOf(statement);
+
+/**
+ * Both sides with only the statements no other resource writes. A recorded one that AWS lost is
+ * left out, so that a revert never grants access again. `undefined`: the policy is not compared.
+ */
+export function comparedBusPolicy(
+  bus: Bus,
+  sides: { baseline: Bag; aws: Bag },
+  context: ReadCurrentStateContext | undefined
+): { baseline: Bag; aws: Bag } | undefined {
+  const sids = siblingSids(bus, context);
+  const live = busStatementsOf(sides.aws[BUS_POLICY_KEY]);
+  const recorded = busStatementsOf(sides.baseline[BUS_POLICY_KEY]);
+  if (sids === undefined || live === undefined || recorded === undefined) return undefined;
+  const added = live.filter((statement) => !isOwned(sids, statement));
+  if (added.length === 0) {
+    return {
+      baseline: without(sides.baseline, BUS_POLICY_KEY),
+      aws: without(sides.aws, BUS_POLICY_KEY),
+    };
+  }
+  const held = new Set(added.map(identityOf));
+  const known = recorded.filter(
+    (statement) => !isOwned(sids, statement) && held.has(identityOf(statement))
+  );
+  const document = sides.aws[BUS_POLICY_KEY] as Bag;
+  return {
+    baseline: { ...sides.baseline, [BUS_POLICY_KEY]: { ...document, Statement: known } },
+    aws: { ...sides.aws, [BUS_POLICY_KEY]: { ...document, Statement: added } },
+  };
+}
+
+/** What a revert sends: AWS's policy, less what was added outside cdkd. */
+export function busPolicyRevertDesired(
+  bus: Bus,
+  desired: Bag,
+  aws: Bag,
+  context: ReadCurrentStateContext | undefined
+): Bag {
+  if (bus.resourceType !== BUS_TYPE || hasOwnKey(bus.properties ?? {}, BUS_POLICY_KEY)) {
+    return desired;
+  }
+  const live = busStatementsOf(aws[BUS_POLICY_KEY]);
+  const recorded = busStatementsOf(desired[BUS_POLICY_KEY]);
+  if (!hasOwnKey(aws, BUS_POLICY_KEY)) return without(desired, BUS_POLICY_KEY);
+  const sids = siblingSids(bus, context);
+  if (sids === undefined || live === undefined || recorded === undefined) {
+    return { ...desired, [BUS_POLICY_KEY]: aws[BUS_POLICY_KEY] };
+  }
+  const expected = new Map(recorded.map((statement) => [identityOf(statement), statement]));
+  const kept = live.flatMap((statement) => {
+    if (isOwned(sids, statement)) return [statement];
+    const was = expected.get(identityOf(statement));
+    return was === undefined ? [] : [was];
+  });
+  return {
+    ...desired,
+    [BUS_POLICY_KEY]: { ...(aws[BUS_POLICY_KEY] as Bag), Statement: kept },
+  };
+}
+
+/** `baseline` without the statements neither the earlier baseline nor another resource explains. */
+export function withoutAddedBusStatements(
+  bus: Bus,
+  baseline: Bag,
+  earlier: Bag,
+  context: ReadCurrentStateContext | undefined
+): Bag {
+  const sids = siblingSids(bus, context);
+  const live = busStatementsOf(baseline[BUS_POLICY_KEY]);
+  const recorded = busStatementsOf(earlier[BUS_POLICY_KEY]);
+  if (sids === undefined || live === undefined || recorded === undefined) return baseline;
+  const known = new Map(recorded.map((statement) => [identityOf(statement), statement]));
+  const kept = live.flatMap((statement) => {
+    if (isOwned(sids, statement)) return [statement];
+    const was = known.get(identityOf(statement));
+    return was === undefined ? [] : [was];
+  });
+  if (contentOf(kept) === contentOf(live)) return baseline;
+  return kept.length === 0
+    ? without(baseline, BUS_POLICY_KEY)
+    : {
+        ...baseline,
+        [BUS_POLICY_KEY]: { ...(baseline[BUS_POLICY_KEY] as Bag), Statement: kept },
+      };
+}
+
+/**
+ * The ids to take off when a write only removes statements. Taking them off one by one leaves
+ * alone what another resource writes on the bus at the same time.
+ */
+export function removedStatementIds(previous: unknown, desired: unknown): string[] | undefined {
+  const before = busStatementsOf(previous);
+  const after = busStatementsOf(desired);
+  if (before === undefined || after === undefined) return undefined;
+  const kept = new Set(after.map(contentOf));
+  const removed = before.filter((statement) => !kept.has(contentOf(statement)));
+  if (before.length - removed.length !== after.length || removed.length === 0) return undefined;
+  const sids = removed.map(sidOf);
+  return sids.every((sid): sid is string => sid !== undefined) ? sids : undefined;
+}

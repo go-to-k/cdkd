@@ -166,6 +166,32 @@ expect_drift_rc() { # usage: expect_drift_rc <want> <phase label>
   fi
 }
 
+echo "==> Phase 0: a rule added by hand to an analyzer whose template lists none (#9082)"
+CDKD_TEST_UPDATE=norules,rule node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes
+expect_rules "Phase 0" "cdkd-sibling"
+run_drift
+expect_drift_rc 0 "Phase 0"
+STRANGER="cdkd-stranger"
+aws accessanalyzer create-archive-rule --region "${REGION}" --analyzer-name "${ANALYZER}" \
+  --rule-name "${STRANGER}" --filter '{"isPublic":{"eq":["true"]}}'
+expect_rules "Phase 0 (out-of-band)" "cdkd-sibling cdkd-stranger"
+run_drift
+expect_drift_rc 1 "Phase 0 (out-of-band)"
+if ! grep -qF "${STRANGER}" "${DRIFT_LOG}" || grep -qF "cdkd-sibling" "${DRIFT_LOG}"; then
+  echo "FAIL: Phase 0: the drift report does not name the added rule alone" >&2
+  exit 1
+fi
+run_drift --revert -y
+expect_drift_rc 0 "Phase 0 (--revert)"
+expect_rules "Phase 0 (after --revert)" "cdkd-sibling"
+STRANGER=""
+run_drift
+expect_drift_rc 0 "Phase 0 (after --revert)"
+CDKD_TEST_UPDATE=norules node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes
+expect_rules "Phase 0 (sibling removed)" ""
+
 echo "==> Phase 1: deploy (no sibling rule yet)"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 ZONE_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.outputs.ZoneId // empty')"
