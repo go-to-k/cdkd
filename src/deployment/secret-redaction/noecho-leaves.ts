@@ -10,7 +10,7 @@ import {
 } from './identity-keys.js';
 import { DYNAMIC_REFERENCE_TOKEN_SCAN } from './redact-path.js';
 import { carriesSecretMask } from './mask-only.js';
-import { maskWholeValue } from './mask-whole-value.js';
+import { maskWhole } from './mask-whole-value.js';
 import { maskSecretMembers } from './unpaired-list-members.js';
 export { maskWholeValue } from './mask-whole-value.js';
 
@@ -383,13 +383,10 @@ export function maskAtCoordinates<T>(bag: T, coordinates: readonly NoEchoCoordin
   if (coordinates.length === 0) return bag;
   let root: unknown = bag;
   for (const coordinate of coordinates) {
-    const mask = (value: unknown): unknown =>
-      hidesReferenceAt.has(coordinate)
-        ? maskReferenceTexts(maskWholeValue(value))
-        : maskWholeValue(value);
+    const hides = hidesReferenceAt.has(coordinate);
     if (!readAt(root, coordinate).found) continue;
     if (coordinate.length === 0) {
-      root = mask(root);
+      root = maskWhole(root, hides);
       continue;
     }
     root = cloneContainer(root);
@@ -401,7 +398,7 @@ export function maskAtCoordinates<T>(bag: T, coordinates: readonly NoEchoCoordin
       node = next as Record<string | number, unknown>;
     }
     const last = coordinate[coordinate.length - 1]!;
-    node[last] = mask(node[last]);
+    node[last] = maskWhole(node[last], hides);
   }
   return root as T;
 }
