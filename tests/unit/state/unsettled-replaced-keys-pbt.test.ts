@@ -1,7 +1,8 @@
 /**
  * go-to-k/cdkd#9108: over generated update results, `unsettledReplacedField` names exactly the
  * provider-left names whose recorded value is not the sent one, and the reader only ever answers
- * names the record still marks unsettled.
+ * names the record still marks unsettled; and the property twin of the late-apply model's
+ * `RevertKeepsDeploy` drives the record through the revert's plan.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import fc from 'fast-check';
@@ -11,7 +12,10 @@ import {
   withoutUnsettledProperties,
   withUnsettledProperties,
 } from '../../../src/state/unsettled-properties.js';
-import type { ResourceState } from '../../../src/types/state.js';
+import { refuseUnappliedMarkChanges } from '../../../src/cli/commands/drift/revert-unapplied-mark.js';
+import type { DriftedOutcome, StackDriftReport } from '../../../src/cli/commands/drift/outcome.js';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
+import { loadProviderRegistries } from '../_provider-registries.js';
 
 const NAMES = ['A', 'B', 'C', 'D'] as const;
 const value = fc.oneof(
@@ -103,5 +107,110 @@ describe('unsettledReplacedField over generated results (go-to-k/cdkd#9108)', ()
       const record = { unsettledProperties: ['A'], unsettledReplacedKeys: bad };
       expect(unsettledReplacedKeysOf(record).size).toBe(0);
     }
+  });
+});
+
+const { realAws } = loadProviderRegistries();
+const TYPE = 'AWS::KinesisFirehose::DeliveryStream';
+const KEYS = ['Alpha', 'Beta', 'Gamma'] as const;
+const revertValue = fc.oneof(
+  fc.integer({ min: 0, max: 2 }),
+  fc.constantFrom('x', 'y'),
+  fc.constantFrom({ p: 1 }, { p: 2 }),
+  fc.constantFrom([1], [1, 2])
+);
+const step = fc.record({
+  previous: revertValue,
+  sent: revertValue,
+  // A provider-left name recorded as sent (no lag), beside the lag detector's own.
+  providerLeft: fc.boolean(),
+  lagged: fc.boolean(),
+  landed: fc.boolean(),
+  failed: fc.boolean(),
+});
+const same = (a: unknown, b: unknown): boolean => sortedJson(a) === sortedJson(b);
+
+/**
+ * The property twin of `RevertKeepsDeploy` (specs/tla/late-apply/CdkdLateApply.tla:421, LV.cfg):
+ * per name, an update of `previous` to `sent` succeeds (its read may lag, the record then keeping
+ * `previous`; the sent write may since have landed) or fails after a partial write (the failure
+ * path marks the name on the deployed record). The record goes through the deploy's write
+ * (`unsettledReplacedField`) and the revert's plan (`refuseUnappliedMarkChanges`): no key the
+ * revert sends carries the replaced value while AWS holds the sent one, and a failed update's mark
+ * still reverts.
+ */
+describe('generated: drift --revert never sends back a value a deploy replaced (go-to-k/cdkd#9108)', () => {
+  it('holds over every name shape, lag, landing and failure', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.tuple(step, step, step), async (steps) => {
+        const properties: Record<string, unknown> = {};
+        const observed: Record<string, unknown> = {};
+        const aws: Record<string, unknown> = {};
+        const left: string[] = [];
+        const providerLeft: string[] = [];
+        const sentBag: Record<string, unknown> = {};
+        const failedMarks: string[] = [];
+        KEYS.forEach((key, i) => {
+          const s = steps[i]!;
+          sentBag[key] = s.sent;
+          if (s.failed) {
+            properties[key] = s.previous;
+            observed[key] = s.previous;
+            aws[key] = s.landed ? s.sent : s.previous;
+            failedMarks.push(key);
+            return;
+          }
+          const flagged = s.lagged && !same(s.sent, s.previous);
+          properties[key] = flagged ? s.previous : s.sent;
+          observed[key] = flagged ? s.previous : s.sent;
+          aws[key] = flagged && !s.landed ? s.previous : s.sent;
+          if (flagged || s.providerLeft) {
+            left.push(key);
+            providerLeft.push(key);
+          }
+        });
+        const written = unsettledReplacedField(left, { leftUnsettled: providerLeft }, sentBag, properties);
+        const record = {
+          physicalId: 'stream',
+          resourceType: TYPE,
+          provisionedBy: 'sdk',
+          properties,
+          observedProperties: observed,
+          ...(left.length + failedMarks.length > 0 && {
+            unsettledProperties: [...new Set([...left, ...failedMarks])].sort(),
+          }),
+          ...written,
+        } as ResourceState;
+        const drifted = KEYS.filter((key) => !same(aws[key], observed[key]));
+        const outcome = {
+          kind: 'drifted',
+          logicalId: 'R',
+          resourceType: TYPE,
+          changes: drifted.map((path) => ({ path, stateValue: observed[path], awsValue: aws[path] })),
+        } as unknown as DriftedOutcome;
+        const report = {
+          stackName: 'S',
+          region: 'us-east-1',
+          outcomes: [outcome],
+          state: { resources: { R: record } } as unknown as StackState,
+        } as unknown as StackDriftReport;
+        const refusals = await refuseUnappliedMarkChanges([report], () => ({ registry: realAws }));
+        const refused = new Set(refusals.get(outcome)?.keys ?? []);
+        const sentByRevert = outcome.changes.map((c) => c.path);
+        KEYS.forEach((key, i) => {
+          const s = steps[i]!;
+          if (!s.failed && sentByRevert.includes(key)) {
+            // RevertKeepsDeploy: the revert sends the snapshot; never the replaced value over the sent one.
+            const undoes = same(aws[key], s.sent) && !same(observed[key], s.sent);
+            expect(undoes, `${key} reverted over the deploy's value`).toBe(false);
+          }
+          if (s.failed && drifted.includes(key)) {
+            expect(refused.has(key), `${key}: a failed update's mark still reverts`).toBe(false);
+            expect(sentByRevert).toContain(key);
+          }
+        });
+      }),
+      { numRuns: 300 }
+    );
   });
 });
