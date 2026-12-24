@@ -66,9 +66,12 @@ export async function findRefusedInPlaceUpdates(input: {
       }
       if (row.againstPhysicalId !== true) {
         // An unsettled property is compared with a live read, which only the deploy makes.
-        if (pc === undefined || pc.unsettled === true) continue;
+        const caused =
+          pc !== undefined ||
+          propertyChanges.some((one) => row.causes?.includes(one.path) && one.unsettled !== true);
+        if (!caused || pc?.unsettled === true) continue;
         // A removal is certain whatever the recorded value is, masked or not.
-        if (row.reads === undefined && next != null && !isPlainTemplateDiffRow(pc)) continue;
+        if (row.reads === undefined && next != null && pc && !isPlainTemplateDiffRow(pc)) continue;
       }
       const reads =
         row.reads?.(desired, recorded) ?? (next == null ? [] : [next, recorded[row.property]]);
@@ -103,7 +106,7 @@ export async function findRefusedInPlaceUpdates(input: {
             stateful,
             retained,
             keptOnDelete: shouldRetainResource(record.deletionPolicy),
-            held: row.oldHolds?.(desired),
+            held: row.oldHolds?.(desired, recorded),
             data:
               DATA_DELETED_WITH.get(change.resourceType) ??
               (stateful ? 'the data it holds' : undefined),
@@ -162,46 +165,52 @@ function remedy(
   }
 ): string {
   if (refusal.remedy !== undefined) return refusal.remedy;
-  const keep = safeMsg`keep the deployed ${row.property}`;
-  const deletes = `deletes the old resource${data === undefined ? '' : ` and ${data}`}`;
   if (refusal.neverReplaced === 'invalid') {
     return safeMsg`Restore the deployed ${refusal.member}: the resource cannot be created without it.`;
   }
+  const keep = row.keep ?? safeMsg`keep the deployed ${row.property}`;
+  const deletes =
+    `which deletes the old resource${data === undefined ? '' : ` and ${data}`}.` +
+    (protection === undefined
+      ? ''
+      : ` AWS refuses that deletion until you turn the protection off: ${protection}.`);
   if (refusal.neverReplaced === 'provider') {
+    if (held !== undefined) {
+      return (
+        `${upperFirst(keep)}. A new logical ID creates the new resource while the old one still ` +
+        `holds ${held}, so it can fail.`
+      );
+    }
     return (
       `Either ${keep}, or give the resource a new logical ID` +
       (row.nameHeld === true ? ' (and a new physical name, if the template declares one)' : '') +
-      (keptOnDelete
-        ? ', which creates a second resource: the DeletionPolicy keeps the old one.'
-        : `, which ${deletes}.`) +
-      (held === undefined ? '' : ` The old resource holds ${held} until it is deleted.`)
-    );
-  }
-  if (retained && held !== undefined) {
-    return (
-      `Either ${keep}, or remove UpdateReplacePolicy: Retain and replace the resource with ` +
-      `${deployReplaceCommand(stateful)}, which ${deletes}. ` +
-      `A kept old resource still holds ${held}, so the new one can fail to create.`
+      (keptOnDelete ? '. Its deployed DeletionPolicy keeps the old resource.' : `, ${deletes}`)
     );
   }
   // `--force-stateful-recreation` covers the whole run, so never advise it where Retain suffices.
-  const command = deployReplaceCommand(stateful && !retained);
-  if (retained) {
+  if (retained && held === undefined) {
     return (
-      `Either ${keep}, or replace the resource with ${command}. UpdateReplacePolicy: Retain keeps ` +
-      `the old resource` +
+      `Either ${keep}, or replace the resource with ${deployReplaceCommand()}. ` +
+      `UpdateReplacePolicy: Retain keeps the old resource` +
       (row.nameHeld === true
         ? ` and its name: change the physical name the template declares, or declare one if the create reports the name as taken.`
         : '.')
     );
   }
+  const command = deployReplaceCommand(stateful);
+  if (retained) {
+    return (
+      `Either ${keep}, or remove UpdateReplacePolicy: Retain and replace the resource with ` +
+      `${command}, ${deletes} With that policy the old resource still holds ${held}, so the new ` +
+      `one can fail to create.`
+    );
+  }
   if (protection !== undefined) {
     return `${recordedProtectionNote(protection, command)} Or ${keep}.`;
   }
-  if (!stateful) {
-    return `Either ${keep}, or replace the resource with ${command}${data === undefined ? '' : `, which ${deletes}`}.`;
-  }
-  return replace
+  return stateful && replace
     ? `Re-run with --force-stateful-recreation to confirm the data loss, or ${keep}.`
-    : `Either ${keep}, or replace the resource with ${command}, which loses the data it holds.`;
+    : `Either ${keep}, or replace the resource with ${command}, ${deletes}`;
 }
+
+const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);

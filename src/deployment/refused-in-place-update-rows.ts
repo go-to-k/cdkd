@@ -24,6 +24,8 @@ export interface RefusedUpdate {
   readonly reads?: (desired: Bag, recorded: Bag) => readonly unknown[];
   /** Other properties the verdict reads: it waits while one of them still moves. */
   readonly siblings?: readonly string[];
+  /** Other properties whose change alone can cause the refusal. */
+  readonly causes?: readonly string[];
   /** Compared with the physical id, so it is judged even when the property did not change. */
   readonly againstPhysicalId?: true;
   /**
@@ -37,8 +39,10 @@ export interface RefusedUpdate {
   ) => Refusal | undefined | Promise<Refusal | undefined>;
   /** The physical name is unique, so a retained old resource blocks a same-name replacement. */
   readonly nameHeld?: true;
-  /** What else an old resource still holds that AWS gives to one resource only. */
-  readonly oldHolds?: (desired: Bag) => string | undefined;
+  /** What both copies would need and AWS gives to one resource only. */
+  readonly oldHolds?: (desired: Bag, recorded: Bag) => string | undefined;
+  /** How to keep the resource, when it takes more than the deployed value. */
+  readonly keep?: string;
 }
 
 /** Data a deleted resource takes with it, for types outside the stateful guard. */
@@ -128,8 +132,15 @@ const graphqlApiImmutable = (property: string): RefusedUpdate => ({
 });
 
 /** One row per destination key, so a switch is reported once, under the key it leaves. */
-const firehoseDestinationLeft = (property: string): RefusedUpdate => ({
+const firehoseDestinationLeft = (
+  property: string,
+  _index: number,
+  all: readonly string[]
+): RefusedUpdate => ({
   property,
+  // Adding a destination beside the deployed one can switch to it.
+  causes: all,
+  keep: `keep ${property} as the only destination`,
   // Only which destination is declared decides, never what it holds.
   reads: () => [],
   nameHeld: true,
@@ -179,21 +190,61 @@ const fsxVariant = (property: string, updatable?: string): RefusedUpdate => {
   };
 };
 
-const instanceHolds = (desired: Bag): string | undefined =>
-  desired['PrivateIpAddress'] == null ? undefined : 'its PrivateIpAddress';
+const strings = (...values: unknown[]): string[] =>
+  values.flat().filter((value): value is string => typeof value === 'string');
 
-const natGatewayHolds = (desired: Bag): string | undefined =>
-  [
-    'AllocationId',
-    'PrivateIpAddress',
-    'SecondaryAllocationIds',
-    'SecondaryPrivateIpAddresses',
-    'AvailabilityZoneAddresses',
-  ].some((key) => desired[key] != null)
-    ? 'its addresses'
-    : undefined;
+const entries = (value: unknown): Bag[] => (Array.isArray(value) ? value.map(asBag) : []);
 
-const mappingHolds = (): string => 'its function and event source';
+/** The first thing both sides declare, which the old resource keeps from the new one. */
+const sharedBy =
+  (held: Readonly<Record<string, (bag: Bag) => string[]>>) =>
+  (desired: Bag, recorded: Bag): string | undefined =>
+    Object.keys(held).find((name) => {
+      const before = new Set(held[name]!(recorded));
+      return held[name]!(desired).some((value) => before.has(value));
+    });
+
+const instanceHolds = sharedBy({
+  'its private IP address': (bag) => [
+    ...strings(bag['PrivateIpAddress']),
+    ...entries(bag['NetworkInterfaces']).flatMap((entry) =>
+      strings(
+        entry['PrivateIpAddress'],
+        entries(entry['PrivateIpAddresses']).map((address) => address['PrivateIpAddress'])
+      )
+    ),
+  ],
+  'its network interface': (bag) =>
+    strings(entries(bag['NetworkInterfaces']).map((entry) => entry['NetworkInterfaceId'])),
+  'its volumes': (bag) => strings(entries(bag['Volumes']).map((entry) => entry['VolumeId'])),
+});
+
+const natGatewayHolds = sharedBy({
+  'its Elastic IP addresses': (bag) =>
+    strings(
+      bag['AllocationId'],
+      bag['SecondaryAllocationIds'],
+      entries(bag['AvailabilityZoneAddresses'])
+        .map((zone) => zone['AllocationIds'])
+        .flat()
+    ),
+  'its private IP addresses': (bag) =>
+    strings(bag['PrivateIpAddress'], bag['SecondaryPrivateIpAddresses']),
+});
+
+/** Lambda refuses a second mapping of one function to one source; another topic is another source. */
+const mappingHolds = (desired: Bag, recorded: Bag): string | undefined => {
+  const functionOf = ({ FunctionName: name }: Bag): string =>
+    String(canonical(name)).replace(/^.*:function:/, '');
+  const topics = strings(recorded['Topics']);
+  const moved =
+    topics.length > 0 &&
+    strings(desired['Topics']).length > 0 &&
+    !strings(desired['Topics']).some((topic) => topics.includes(topic));
+  return moved || functionOf(desired) !== functionOf(recorded)
+    ? undefined
+    : 'its function and event source';
+};
 
 const kafkaConsumerGroupRemoved = async (
   property: string,
@@ -359,7 +410,7 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
                 cloudFormationFails: true,
                 remedy:
                   'Keep HostnameType declared, or declare ip-name, which stops and starts the ' +
-                  'instance.',
+                  'instance and loses the data on its instance store.',
               }
             : undefined;
         },

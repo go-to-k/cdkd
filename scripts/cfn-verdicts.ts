@@ -565,9 +565,9 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     file: 'src/provisioning/providers/ec2/instance-apply.ts',
     subject: 'AWS::EC2::Instance: PrivateDnsNameOptions.HostnameType removed while the block stays (the reset needs a stopped instance)',
     kind: 'plan-time',
-    measuredOn: '2026-12-10',
-    evidence: '#8006',
-    remeasure: 'instance with HostnameType resource-name; UPDATE removing HostnameType only; ModifyPrivateDnsNameOptions on a running instance answers "Cannot modify hostname-type for running instances"',
+    measuredOn: '2026-11-04',
+    evidence: '#5630',
+    remeasure: 'instance with HostnameType resource-name; UPDATE removing HostnameType only; expect UPDATE_FAILED with "No valid attributes specified"',
   },
   {
     id: 'ec2-instance-delete-on-termination-removal',

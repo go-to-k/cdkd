@@ -13,6 +13,7 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
 import { CASES_9113 } from './_refused-update-cases-9113.js';
+import { INSTANCE, NAT, SUBNET, EMR, FSX, FIREHOSE, ESM, DETECTOR, INTEGRATION, rule, eventType, mapping, S3, CASES, type Case, type Bag } from './_refused-update-cases-9117.js';
 
 vi.mock('../../../src/provisioning/describe-type.js', async (original) => ({
   ...(await original<typeof import('../../../src/provisioning/describe-type.js')>()),
@@ -22,275 +23,6 @@ vi.mock('../../../src/provisioning/describe-type.js', async (original) => ({
     cancel: () => false,
   }),
 }));
-
-type Bag = Record<string, unknown>;
-type Lifted = 'replace' | 'provider' | 'invalid';
-
-interface Case {
-  readonly type: string;
-  readonly property: string;
-  readonly shape: string;
-  readonly before: Bag;
-  readonly after: Bag;
-  /** The nearest change the provider takes. */
-  readonly near: Bag;
-  readonly nearBefore?: Bag;
-  readonly lifted?: Lifted;
-  readonly physicalId?: string;
-  /** `--replace` lifts the refusal, but the message names a remedy that keeps the resource. */
-  readonly keeps?: true;
-}
-
-const INSTANCE = 'AWS::EC2::Instance';
-const NAT = 'AWS::EC2::NatGateway';
-const SUBNET = 'AWS::EC2::Subnet';
-const EMR = 'AWS::EMR::Cluster';
-const FSX = 'AWS::FSx::FileSystem';
-const FIREHOSE = 'AWS::KinesisFirehose::DeliveryStream';
-const ESM = 'AWS::Lambda::EventSourceMapping';
-const DETECTOR = 'AWS::FraudDetector::Detector';
-const INTEGRATION = 'AWS::ApiGatewayV2::Integration';
-const SELF = 'SelfManagedKafkaEventSourceConfig';
-
-const row = (type: string, base: Bag, physicalId: string) =>
-  (
-    property: string,
-    shape: string,
-    before: Bag,
-    after: Bag,
-    near: Bag,
-    extra: Pick<Case, 'nearBefore' | 'lifted' | 'keeps'> = {}
-  ): Case => ({
-    type,
-    property,
-    shape,
-    physicalId,
-    before: { ...base, ...before },
-    after: { ...base, ...after },
-    near: { ...base, ...near },
-    ...(extra.nearBefore && { nearBefore: { ...base, ...extra.nearBefore } }),
-    ...(extra.lifted && { lifted: extra.lifted }),
-    ...(extra.keeps && { keeps: extra.keeps }),
-  });
-
-const instance = row(INSTANCE, { ImageId: 'ami-1' }, 'i-0123456789abcdef0');
-const nat = row(NAT, { SubnetId: 'subnet-1' }, 'nat-1');
-const subnet = row(SUBNET, { VpcId: 'vpc-1' }, 'subnet-1');
-const emr = row(EMR, { Name: 'n', JobFlowRole: 'j', ServiceRole: 's', ReleaseLabel: 'emr-7.0.0' }, 'j-ABCDEFGHIJKL');
-const fsx = (kind: string) => row(FSX, { FileSystemType: kind, SubnetIds: ['subnet-1'] }, 'fs-0123456789abcdef0');
-const esm = row(ESM, { FunctionName: 'f' }, '11111111-2222-3333-4444-555555555555');
-const rule = { RuleId: 'r', DetectorId: 'd', Expression: '$x > 1', Language: 'DETECTORPL', Outcomes: [{ Name: 'o', Inline: true }] };
-const detector = row(DETECTOR, { DetectorId: 'd', Rules: [rule] }, 'arn:aws:frauddetector:us-east-1:123456789012:detector/d');
-const variable = (extra: Bag) => ({
-  Name: 'v',
-  Inline: true,
-  DataType: 'STRING',
-  DataSource: 'EVENT',
-  VariableType: 'FREE_FORM_TEXT',
-  ...extra,
-});
-const eventType = (extra: Bag = {}) => ({
-  Name: 'e',
-  Inline: true,
-  EntityTypes: [{ Name: 't', Inline: true }],
-  Labels: [{ Name: 'l', Inline: true }],
-  EventVariables: [variable({})],
-  ...extra,
-});
-const mapping = (Ebs: Bag, DeviceName = '/dev/xvda') => ({ DeviceName, Ebs });
-const instances = (extra: Bag) => ({ MasterInstanceGroup: { InstanceCount: 1, InstanceType: 'm5.xlarge' }, ...extra });
-const S3 = { BucketARN: 'arn:aws:s3:::b', RoleARN: 'arn:aws:iam::123456789012:role/r' };
-const DESTINATIONS = [
-  'ExtendedS3DestinationConfiguration',
-  'S3DestinationConfiguration',
-  'HttpEndpointDestinationConfiguration',
-  'RedshiftDestinationConfiguration',
-  'ElasticsearchDestinationConfiguration',
-  'AmazonopensearchserviceDestinationConfiguration',
-  'SplunkDestinationConfiguration',
-  'AmazonOpenSearchServerlessDestinationConfiguration',
-  'IcebergDestinationConfiguration',
-];
-
-const CASES: readonly Case[] = [
-  row(INTEGRATION, { ApiId: 'api-1', IntegrationType: 'AWS_PROXY' }, 'api-1|i')(
-    'IntegrationSubtype',
-    'removed',
-    { IntegrationSubtype: 'SQS-SendMessage' },
-    {},
-    { IntegrationUri: 'arn:aws:lambda:us-east-1:123456789012:function:f' },
-    { lifted: 'provider' }
-  ),
-  ...(
-    [
-      ['ApiType', 'MERGED', 'GRAPHQL'],
-      ['Visibility', 'PRIVATE', 'GLOBAL'],
-    ] as const
-  ).map(([property, value, byDefault]) =>
-    row('AWS::AppSync::GraphQLApi', { Name: 'n', AuthenticationType: 'API_KEY' }, 'api')(
-      property,
-      'removed',
-      { [property]: value },
-      {},
-      {},
-      { nearBefore: { [property]: byDefault } }
-    )
-  ),
-  row('AWS::DLM::LifecyclePolicy', { Description: 'd', State: 'ENABLED', ExecutionRoleArn: 'r' }, 'policy-1')(
-    'DefaultPolicy',
-    'changed',
-    { DefaultPolicy: 'VOLUME' },
-    { DefaultPolicy: 'INSTANCE' },
-    { DefaultPolicy: 'VOLUME', State: 'DISABLED' }
-  ),
-  instance('InstanceType', 'removed', { InstanceType: 't3.micro' }, {}, { InstanceType: 't3.small' }, { lifted: 'provider' }),
-  instance('EbsOptimized', 'removed', { EbsOptimized: true }, {}, { EbsOptimized: false }, { lifted: 'provider' }),
-  ...['Affinity', 'HostId', 'KernelId', 'RamdiskId'].map((property) =>
-    instance(property, 'removed', { [property]: 'one' }, {}, { [property]: 'two' }, { lifted: 'provider' })
-  ),
-  instance('Tenancy', 'moved', { Tenancy: 'dedicated' }, { Tenancy: 'host' }, { Tenancy: 'host' }, { nearBefore: {} }),
-  instance(
-    'BlockDeviceMappings',
-    'flag removed',
-    { BlockDeviceMappings: [mapping({ VolumeSize: 8, DeleteOnTermination: true })] },
-    { BlockDeviceMappings: [mapping({ VolumeSize: 8 })] },
-    { BlockDeviceMappings: [mapping({ VolumeSize: 8, DeleteOnTermination: false })] },
-    { lifted: 'provider' }
-  ),
-  instance(
-    'PrivateDnsNameOptions',
-    'hostname removed',
-    { PrivateDnsNameOptions: { HostnameType: 'resource-name', EnableResourceNameDnsARecord: true } },
-    { PrivateDnsNameOptions: { EnableResourceNameDnsARecord: true } },
-    { PrivateDnsNameOptions: { EnableResourceNameDnsARecord: true } },
-    {
-      nearBefore: { PrivateDnsNameOptions: { HostnameType: 'ip-name', EnableResourceNameDnsARecord: true } },
-      lifted: 'provider',
-    }
-  ),
-  nat('SecondaryAllocationIds', 'added', {}, { SecondaryAllocationIds: ['eipalloc-1'] }, { Tags: [{ Key: 'k', Value: 'v' }] }),
-  nat('SecondaryPrivateIpAddresses', 'changed', { SecondaryPrivateIpAddresses: ['10.0.0.9'] }, { SecondaryPrivateIpAddresses: ['10.0.0.8'] }, { SecondaryPrivateIpAddresses: ['10.0.0.9'], Tags: [{ Key: 'k', Value: 'v' }] }),
-  nat('SecondaryPrivateIpAddressCount', 'removed', { SecondaryPrivateIpAddressCount: 2 }, {}, { SecondaryPrivateIpAddressCount: 2, Tags: [{ Key: 'k', Value: 'v' }] }),
-  nat(
-    'AvailabilityZoneAddresses',
-    'removed',
-    { AvailabilityZoneAddresses: [{ AvailabilityZone: 'us-east-1a', AllocationIds: ['eipalloc-1'] }] },
-    {},
-    { AvailabilityZoneAddresses: [{ AvailabilityZone: 'us-east-1b', AllocationIds: ['eipalloc-1'] }] },
-    { lifted: 'provider' }
-  ),
-  subnet(
-    'Ipv6CidrBlock',
-    'changed on an IPv6-only subnet',
-    { Ipv6Native: true, Ipv6CidrBlock: '2001:db8::/64' },
-    { Ipv6Native: true, Ipv6CidrBlock: '2001:db8:0:1::/64' },
-    { CidrBlock: '10.0.0.0/24', Ipv6CidrBlock: '2001:db8:0:1::/64' },
-    { nearBefore: { CidrBlock: '10.0.0.0/24', Ipv6CidrBlock: '2001:db8::/64' } }
-  ),
-  row('AWS::ECS::TaskDefinition', { Family: 'f' }, 'arn:aws:ecs:us-east-1:123456789012:task-definition/f:1')(
-    'TrustedExecutionConfiguration',
-    'changed',
-    { TrustedExecutionConfiguration: { IsolationMode: 'one' } },
-    { TrustedExecutionConfiguration: { IsolationMode: 'two' } },
-    { TrustedExecutionConfiguration: { IsolationMode: 'one' }, Tags: [{ Key: 'k', Value: 'v' }] }
-  ),
-  row('AWS::ElasticLoadBalancingV2::TargetGroup', { Name: 'n' }, 'arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/n/0123456789abcdef')(
-    'TargetControlPort',
-    'changed',
-    { TargetControlPort: 80, HealthCheckPath: '/a' },
-    { TargetControlPort: '81', HealthCheckPath: '/a' },
-    { TargetControlPort: '80', HealthCheckPath: '/b' }
-  ),
-  emr('Instances', 'removed', { Instances: instances({}) }, {}, { Instances: instances({ TerminationProtected: true }) }, { nearBefore: { Instances: instances({}) }, lifted: 'invalid' }),
-  emr(
-    'Instances',
-    'instance count removed',
-    { Instances: instances({ CoreInstanceGroup: { InstanceType: 'm5.xlarge', InstanceCount: 2 } }) },
-    { Instances: instances({ CoreInstanceGroup: { InstanceType: 'm5.xlarge' } }) },
-    { Instances: instances({ CoreInstanceGroup: { InstanceType: 'm5.xlarge', InstanceCount: 3 } }) },
-    { lifted: 'invalid' }
-  ),
-  emr(
-    'Instances',
-    'fleet capacity removed',
-    { Instances: { TaskInstanceFleets: [{ Name: 't', TargetOnDemandCapacity: 1, TargetSpotCapacity: 1 }] } },
-    { Instances: { TaskInstanceFleets: [{ Name: 't', TargetOnDemandCapacity: 1 }] } },
-    { Instances: { TaskInstanceFleets: [{ Name: 't', TargetOnDemandCapacity: 1, TargetSpotCapacity: 0 }] } },
-    { keeps: true }
-  ),
-  detector('EventType', 'renamed', { EventType: eventType() }, { EventType: eventType({ Name: 'f' }) }, { EventType: eventType({ Description: 'new' }) }),
-  detector('EventType', 'inline moved', { EventType: { Name: 'e', Inline: false } }, { EventType: eventType() }, { EventType: eventType({ Inline: 'true' }), Description: 'new' }, { nearBefore: { EventType: eventType() } }),
-  detector(
-    'EventType',
-    'a variable retyped',
-    { EventType: eventType() },
-    { EventType: eventType({ EventVariables: [variable({ DataType: 'INTEGER' })] }) },
-    { EventType: eventType({ EventVariables: [variable({ Description: 'new' })] }) }
-  ),
-  fsx('LUSTRE')(
-    'LustreConfiguration',
-    'EFA switched',
-    { LustreConfiguration: { DeploymentType: 'PERSISTENT_2', EfaEnabled: true, PerUnitStorageThroughput: 125 } },
-    { LustreConfiguration: { DeploymentType: 'PERSISTENT_2', EfaEnabled: false, PerUnitStorageThroughput: 125 } },
-    { LustreConfiguration: { DeploymentType: 'PERSISTENT_2', EfaEnabled: 'true', PerUnitStorageThroughput: 250 } },
-    { nearBefore: { LustreConfiguration: { DeploymentType: 'PERSISTENT_2', EfaEnabled: 'true', PerUnitStorageThroughput: 125 } } }
-  ),
-  ...(
-    [
-      ['WINDOWS', 'WindowsConfiguration', { ThroughputCapacity: 32, CopyTagsToBackups: true }, { Aliases: ['a.example.com'] }],
-      ['ONTAP', 'OntapConfiguration', { ThroughputCapacity: 128, DeploymentType: 'MULTI_AZ_1' }, {}],
-      ['OPENZFS', 'OpenZFSConfiguration', { ThroughputCapacity: 160, DeploymentType: 'MULTI_AZ_1' }, { Options: ['DELETE_CHILD_VOLUMES_AND_SNAPSHOTS'] }],
-    ] as const
-  ).map(([kind, property, block, exempt]) =>
-    fsx(kind)(
-      property,
-      'removed with a fixed member',
-      { [property]: block },
-      {},
-      { [property]: { ...block, ThroughputCapacity: 512, ...exempt } }
-    )
-  ),
-  row('AWS::GameLift::GameServerGroup', { RoleArn: 'r', LaunchTemplate: { LaunchTemplateId: 'lt-1' }, InstanceDefinitions: [{ InstanceType: 'c5.large' }, { InstanceType: 'c5.xlarge' }] }, 'arn:aws:gamelift:us-east-1:123456789012:gameservergroup/one')(
-    'GameServerGroupName',
-    'renamed',
-    { GameServerGroupName: 'one' },
-    { GameServerGroupName: 'two' },
-    { GameServerGroupName: 'one', BalancingStrategy: 'SPOT_ONLY' }
-  ),
-  row('AWS::Glue::SecurityConfiguration', { Name: 'n' }, 'n')(
-    'EncryptionConfiguration',
-    'changed',
-    { EncryptionConfiguration: { S3Encryptions: [{ S3EncryptionMode: 'SSE-S3' }] } },
-    { EncryptionConfiguration: { S3Encryptions: [{ S3EncryptionMode: 'DISABLED' }] } },
-    { EncryptionConfiguration: { S3Encryptions: [{ S3EncryptionMode: 'SSE-S3' }] } }
-  ),
-  ...DESTINATIONS.map((property) => {
-    const next = property === 'SplunkDestinationConfiguration' ? 'HttpEndpointDestinationConfiguration' : 'SplunkDestinationConfiguration';
-    return row(FIREHOSE, { DeliveryStreamName: 'n' }, 'n')(property, 'switched', { [property]: S3 }, { [next]: S3 }, { [property]: { ...S3, Prefix: 'p' } });
-  }),
-  esm('Queues', 'changed', { Queues: ['one'] }, { Queues: ['two'] }, { Queues: ['one'], BatchSize: 5 }),
-  esm('Topics', 'changed', { Topics: ['one'] }, { Topics: ['two'] }, { Topics: ['one'], BatchSize: 5 }),
-  esm('Topics', 'removed', { Topics: ['one'] }, {}, { Topics: ['one'], BatchSize: 5 }),
-  esm('AmazonManagedKafkaEventSourceConfig', 'removed', { AmazonManagedKafkaEventSourceConfig: { ConsumerGroupId: 'g' } }, {}, {}, {
-    nearBefore: { AmazonManagedKafkaEventSourceConfig: { SchemaRegistryConfig: { SchemaRegistryURI: 'u' } } },
-  }),
-  esm(SELF, 'removed', { [SELF]: { ConsumerGroupId: 'g' } }, {}, { [SELF]: { ConsumerGroupId: 'g' }, BatchSize: 5 }),
-  esm(SELF, 'mode changed', { [SELF]: { ConsumptionMode: 'Queue' } }, { [SELF]: { ConsumptionMode: 'Stream' } }, { [SELF]: {} }),
-  row('AWS::RDS::DBProxyEndpoint', { DBProxyName: 'p', DBProxyEndpointName: 'e', VpcSubnetIds: ['a'] }, 'e')(
-    'TargetRole',
-    'removed',
-    { TargetRole: 'READ_ONLY' },
-    {},
-    { TargetRole: 'READ_ONLY', VpcSecurityGroupIds: ['sg-1'] }
-  ),
-  row('AWS::Scheduler::Schedule', { Name: 'n', ScheduleExpression: 'rate(1 day)', FlexibleTimeWindow: { Mode: 'OFF' }, Target: { Arn: 'a', RoleArn: 'r' } }, 'n')(
-    'GroupName',
-    'moved',
-    { GroupName: 'one' },
-    { GroupName: 'two' },
-    { GroupName: 'one', State: 'DISABLED' }
-  ),
-];
 
 const absent = (value: unknown) => ({ 'Fn::If': ['Never', value, { Ref: 'AWS::NoValue' }] });
 const spelled = (value: unknown) => ({ 'Fn::If': ['Always', value, { Ref: 'AWS::NoValue' }] });
@@ -482,6 +214,9 @@ const VALUE_CASES: ReadonlyArray<readonly [string, string, Bag, Bag, number]> = 
   ['an event type renamed under a detector id from a parameter', DETECTOR, { DetectorId: 'two', Rules: [{ ...rule, DetectorId: 'two' }], EventType: eventType() }, { DetectorId: { Ref: 'Text' }, Rules: [{ ...rule, DetectorId: { Ref: 'Text' } }], EventType: eventType({ Name: 'f' }) }, 1],
   ['a Windows block removed beside an absent Lustre one', FSX, { WindowsConfiguration: { ThroughputCapacity: 32, CopyTagsToBackups: true } }, { StorageCapacity: 1024, LustreConfiguration: absent({ DeploymentType: 'SCRATCH_2' }) }, 1],
   ['a destination left for one the plan cannot tell is declared', FIREHOSE, { ExtendedS3DestinationConfiguration: S3 }, { HttpEndpointDestinationConfiguration: UNKNOWN }, 0],
+  ['a destination added before the kept one', FIREHOSE, { HttpEndpointDestinationConfiguration: S3 }, { HttpEndpointDestinationConfiguration: S3, ExtendedS3DestinationConfiguration: S3 }, 1],
+  ['a destination added after the kept one', FIREHOSE, { ExtendedS3DestinationConfiguration: S3 }, { HttpEndpointDestinationConfiguration: S3, ExtendedS3DestinationConfiguration: S3 }, 0],
+  ['a destination added that may not be declared', FIREHOSE, { HttpEndpointDestinationConfiguration: S3 }, { HttpEndpointDestinationConfiguration: S3, ExtendedS3DestinationConfiguration: UNKNOWN }, 0],
   ['a default tenancy added', INSTANCE, { ImageId: 'ami-1' }, { ImageId: 'ami-1', Tenancy: 'default' }, 0],
 ];
 
@@ -618,37 +353,39 @@ describe('what the message advises (go-to-k/cdkd#9117)', () => {
   const retain = { attributes: { UpdateReplacePolicy: 'Retain' } };
 
   it.each(CASES.filter((c) => c.type === ESM))(
-    'never replaces beside a kept event source mapping: $property $shape',
+    'a kept event source mapping blocks a second one for its source: $property $shape',
     async (c) => {
       expect(await message(c.type, c.before, c.after)).not.toContain('UpdateReplacePolicy');
       const kept = await message(c.type, c.before, c.after, retain);
-      expect(kept).toContain('remove UpdateReplacePolicy: Retain and replace');
-      expect(kept).toContain('still holds its function and event source');
+      const otherTopic = c.property === 'Topics' && c.shape === 'changed';
+      expect(kept.includes('remove UpdateReplacePolicy: Retain and replace')).toBe(!otherTopic);
     }
   );
 
-  it.each([
-    [{ AllocationId: 'eipalloc-9' }, true],
-    [{}, false],
-  ])('a kept NAT gateway with %j blocks a second one: %s', async (base, blocked) => {
-    const text = await message(NAT, { ...base, SecondaryPrivateIpAddressCount: 2 }, { ...base }, retain);
-    expect(text.includes('still holds its addresses')).toBe(blocked);
-  });
-
-  it('says what a new logical ID deletes, or that the old resource is kept', async () => {
-    const change = [INSTANCE, { ImageId: 'ami-1', KernelId: 'aki-1' }, { ImageId: 'ami-1' }] as const;
-    expect(await message(...change)).toContain(
-      'deletes the old resource and the data on its instance store and on volumes with DeleteOnTermination'
-    );
-    const kept = await message(...change, { recorded: { deletionPolicy: 'Retain' } });
-    expect(kept).toContain('the DeletionPolicy keeps the old one');
-    expect(kept).not.toContain('deletes');
-  });
-
-  it('says a replaced instance loses its data', async () => {
-    expect(await message(INSTANCE, { Tenancy: 'dedicated' }, { Tenancy: 'host' })).toContain(
-      '--replace, which deletes the old resource and the data on its instance store'
-    );
+  const eni = (NetworkInterfaceId: string) => ({ NetworkInterfaces: [{ DeviceIndex: '0', NetworkInterfaceId }] });
+  const addressed = (PrivateIpAddress: string) => ({ NetworkInterfaces: [{ DeviceIndex: '0', PrivateIpAddress }] });
+  const tenancy = (before: Bag, after: Bag = before): [string, Bag, Bag] => [
+    INSTANCE,
+    { ...before, Tenancy: 'dedicated' },
+    { ...after, Tenancy: 'host' },
+  ];
+  const volumes = (id: string) => ({ Volumes: [{ Device: '/dev/sdf', VolumeId: id }] });
+  it.each<[string, [string, Bag, Bag], string | undefined]>([
+    ['a network interface', tenancy(eni('eni-1')), 'its network interface'],
+    ['an address in a network interface', tenancy(addressed('10.0.0.9')), 'its private IP address'],
+    ['an attached volume', tenancy(volumes('vol-1')), 'its volumes'],
+    ['another attached volume', tenancy(volumes('vol-1'), volumes('vol-2')), undefined],
+    ['an instance with nothing fixed', tenancy({}), undefined],
+    ['the same NAT allocation', [NAT, { AllocationId: 'a-1', SecondaryPrivateIpAddressCount: 2 }, { AllocationId: 'a-1' }], 'its Elastic IP addresses'],
+    ['a free secondary allocation', [NAT, { SecondaryAllocationIds: ['a-1'] }, { SecondaryAllocationIds: ['a-2'] }], undefined],
+    ['a private NAT address kept', [NAT, { SecondaryPrivateIpAddresses: ['10.0.0.8', '10.0.0.9'] }, { SecondaryPrivateIpAddresses: ['10.0.0.9'] }], 'its private IP addresses'],
+    ['a free private NAT address', [NAT, { SecondaryPrivateIpAddresses: ['10.0.0.8'] }, { SecondaryPrivateIpAddresses: ['10.0.0.9'] }], undefined],
+    ['a mapping of another function', [ESM, { FunctionName: 'f', Queues: ['one'] }, { FunctionName: 'g', Queues: ['two'] }], undefined],
+    ['a mapping of the same function by ARN', [ESM, { FunctionName: 'f', Queues: ['one'] }, { FunctionName: 'arn:aws:lambda:us-east-1:123456789012:function:f', Queues: ['two'] }], 'its function and event source'],
+  ])('under Retain, %s', async (_name, [type, before, after], held) => {
+    const text = await message(type, before, after, retain);
+    if (held === undefined) expect(text).not.toContain('still holds');
+    else expect(text).toContain(`the old resource still holds ${held}`);
   });
 
   it.each([
@@ -660,5 +397,97 @@ describe('what the message advises (go-to-k/cdkd#9117)', () => {
     const text = await message(c.type, c.before, c.after);
     expect(text).toContain(advice);
     expect(text).not.toContain('logical ID');
+  });
+});
+
+/** Every situation a remedy depends on; `undefined` in a row of the table matches both. */
+interface Situation {
+  readonly retain: boolean;
+  readonly keptOnDelete: boolean;
+  readonly protection: boolean;
+  readonly held: boolean;
+  readonly replace: boolean;
+}
+
+const DATA = 'the data on its instance store and on volumes with DeleteOnTermination';
+const UNTIL =
+  " AWS refuses that deletion until you turn the protection off: cdkd's recorded properties for " +
+  'this resource carry DisableApiTermination: true.';
+const PROTECTED_ALONE = 'alone does not remove the old resource';
+
+describe('the remedy for every situation (go-to-k/cdkd#9117)', () => {
+  const table: Record<string, { holds: boolean; rows: Array<[Partial<Situation>, string | null]> }> = {
+    'never replaced': {
+      holds: true,
+      rows: [
+        [{ held: true }, 'Keep the deployed KernelId. A new logical ID creates the new resource while the old one still holds its private IP address, so it can fail.'],
+        [{ held: false, keptOnDelete: true }, 'Either keep the deployed KernelId, or give the resource a new logical ID. Its deployed DeletionPolicy keeps the old resource.'],
+        [{ held: false, keptOnDelete: false, protection: false }, `Either keep the deployed KernelId, or give the resource a new logical ID, which deletes the old resource and ${DATA}.`],
+        [{ held: false, keptOnDelete: false, protection: true }, `Either keep the deployed KernelId, or give the resource a new logical ID, which deletes the old resource and ${DATA}.${UNTIL}`],
+      ],
+    },
+    'replaced, holding no guarded data': {
+      holds: true,
+      rows: [
+        [{ replace: true }, null],
+        [{ replace: false, retain: true, held: false }, 'Either keep the deployed Tenancy, or replace the resource with cdkd deploy --replace. UpdateReplacePolicy: Retain keeps the old resource.'],
+        [{ replace: false, retain: true, held: true, protection: false }, `Either keep the deployed Tenancy, or remove UpdateReplacePolicy: Retain and replace the resource with cdkd deploy --replace, which deletes the old resource and ${DATA}. With that policy the old resource still holds its private IP address, so the new one can fail to create.`],
+        [{ replace: false, retain: true, held: true, protection: true }, `Either keep the deployed Tenancy, or remove UpdateReplacePolicy: Retain and replace the resource with cdkd deploy --replace, which deletes the old resource and ${DATA}.${UNTIL} With that policy the old resource still holds its private IP address, so the new one can fail to create.`],
+        [{ replace: false, retain: false, protection: false }, `Either keep the deployed Tenancy, or replace the resource with cdkd deploy --replace, which deletes the old resource and ${DATA}.`],
+        [{ replace: false, retain: false, protection: true }, PROTECTED_ALONE],
+      ],
+    },
+    'replaced, stateful': {
+      holds: false,
+      rows: [
+        [{ retain: true, replace: true }, null],
+        [{ retain: true, replace: false }, 'Either keep the deployed KeySchema, or replace the resource with cdkd deploy --replace. UpdateReplacePolicy: Retain keeps the old resource and its name: change the physical name the template declares, or declare one if the create reports the name as taken.'],
+        [{ retain: false, protection: true }, PROTECTED_ALONE],
+        [{ retain: false, protection: false, replace: true }, 'Re-run with --force-stateful-recreation to confirm the data loss, or keep the deployed KeySchema.'],
+        [{ retain: false, protection: false, replace: false }, 'Either keep the deployed KeySchema, or replace the resource with cdkd deploy --replace --force-stateful-recreation, which deletes the old resource and the data it holds.'],
+      ],
+    },
+  };
+  const key = (name: string) => [{ AttributeName: name, KeyType: 'HASH' }];
+  const change = (kind: string, { protection, held }: Situation): [string, Bag, Bag] => {
+    if (kind === 'replaced, stateful') {
+      const base = protection ? { Replicas: [{ Region: 'us-east-1', DeletionProtectionEnabled: true }] } : {};
+      return ['AWS::DynamoDB::GlobalTable', { ...base, KeySchema: key('one') }, { ...base, KeySchema: key('two') }];
+    }
+    const base = {
+      ImageId: 'ami-1',
+      ...(protection && { DisableApiTermination: true }),
+      ...(held && { PrivateIpAddress: '10.0.0.9' }),
+    };
+    return kind === 'never replaced'
+      ? [INSTANCE, { ...base, KernelId: 'aki-1' }, base]
+      : [INSTANCE, { ...base, Tenancy: 'dedicated' }, { ...base, Tenancy: 'host' }];
+  };
+  const situations = Array.from({ length: 32 }, (_, bits): Situation => ({
+    retain: (bits & 1) > 0,
+    keptOnDelete: (bits & 2) > 0,
+    protection: (bits & 4) > 0,
+    held: (bits & 8) > 0,
+    replace: (bits & 16) > 0,
+  }));
+  const all = Object.entries(table).flatMap(([kind, { holds }]) =>
+    situations.filter(({ held }) => holds || !held).map((situation) => [kind, situation] as const)
+  );
+
+  it.each(all)('%s: %j', async (kind, situation) => {
+    const matching = table[kind]!.rows.filter(([when]) =>
+      Object.entries(when).every(([name, value]) => situation[name as keyof Situation] === value)
+    );
+    expect(matching).toHaveLength(1);
+    const [, expected] = matching[0]!;
+    const planned = await plan(...change(kind, situation), {
+      attributes: situation.retain ? { UpdateReplacePolicy: 'Retain' } : {},
+      recorded: situation.keptOnDelete ? { deletionPolicy: 'Retain' } : {},
+    });
+    const hits = await find(planned, { replace: situation.replace });
+    if (expected === null) return expect(hits).toEqual([]);
+    const text = hits[0]!.message.split('No resource was changed. ')[1]!;
+    if (expected === PROTECTED_ALONE) expect(text).toContain(expected);
+    else expect(text).toBe(expected);
   });
 });
