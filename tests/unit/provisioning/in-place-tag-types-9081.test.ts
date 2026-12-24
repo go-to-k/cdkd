@@ -96,6 +96,7 @@ const { findRevertPreservedTagKeys, findRevertUnbaselinedAwsKeys } = await impor
 const { unsetKeyRevertSplit } = await import(
   '../../../src/cli/commands/drift/revert-unset-keys.js'
 );
+const { printRevertPlan } = await import('../../../src/cli/commands/drift/plan.js');
 const { resender } = await import('../../../src/provisioning/cloud-control/unapplied-update.js');
 const { serviceStepWholeKeys } = await import(
   '../../../src/provisioning/cloud-control/omics-workflow-update.js'
@@ -433,6 +434,29 @@ describe('drift --revert of a map-shaped tag property', () => {
       refused: [],
     });
     expect(split({ x: '1' })).toEqual({ reset: ['Tags'], refused: [] });
+  });
+
+  it('names the reserved tag of a map it keeps in the plan', () => {
+    const outcome = {
+      ...{ kind: 'drifted', logicalId: 'Rule', resourceType: 'AWS::MediaLive::EventBridgeRuleTemplate' },
+      changes: [{ path: 'Tags', stateValue: undefined, awsValue: { x: '1', 'aws:x': 's' } }],
+      ...{ awsProperties: { Tags: { x: '1', 'aws:x': 's' } }, secrets: new Map() },
+      ...{ maskedPaths: new Set(), uncertifiedPaths: [], secretsIncomplete: false },
+    };
+    const record = { physicalId: 'r', resourceType: outcome.resourceType, properties: {} };
+    const report = {
+      ...{ stackName: 'S', region: 'us-east-1', etag: '', migrationPending: false, warnings: [] },
+      state: { resources: { Rule: { ...record, observedProperties: {} } } },
+      ...{ producerRegions: { regions: [], complete: true }, outcomes: [outcome] },
+    };
+    const unset = { reset: [], refused: [], resetByValue: { Tags: { 'aws:x': 's' } } };
+    let text = '';
+    const out = { write: (chunk: string) => void (text += chunk), stream: process.stdout };
+    printRevertPlan(
+      ...([[report], out, undefined, undefined, undefined, undefined, new Map([[outcome, unset]])] as never as Parameters<typeof printRevertPlan>)
+    );
+    expect(text).toContain('KEEPS 1 AWS-authored tag');
+    expect(text).toContain('Tags.aws:x');
   });
 
   it('keeps no other key: a claim mapping is no tag', () => {
