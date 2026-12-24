@@ -49,6 +49,17 @@ describe('an ECS service is deleted before what its instances need to report the
     expect(after(stack())).toEqual(['Attach', 'Grants', 'Igw', 'Route', 'TableAssoc']);
   });
 
+  it('keeps the endpoint and its security group rule in a VPC without a route out', () => {
+    const edges = after(
+      stack({
+        EndpointSg: r('AWS::EC2::SecurityGroup', ['Vpc']),
+        EndpointRule: r('AWS::EC2::SecurityGroupIngress', ['EndpointSg', 'Sg']),
+        Endpoint: r('AWS::EC2::VPCEndpoint', ['Vpc', 'Subnet', 'EndpointSg']),
+      })
+    );
+    expect(edges).toEqual(expect.arrayContaining(['Endpoint', 'EndpointRule']));
+  });
+
   it('reaches the group through the cluster association alone (a default strategy)', () => {
     expect(after(stack({ Service: r('AWS::ECS::Service', ['Cluster', 'ClusterAssoc']) }))).toEqual([
       'Attach',

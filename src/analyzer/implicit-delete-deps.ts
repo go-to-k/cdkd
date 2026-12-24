@@ -823,6 +823,8 @@ const HANDLER_NETWORK_PATH_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::VPCGatewayAttachment',
   'AWS::EC2::EgressOnlyInternetGateway',
   'AWS::EC2::SecurityGroupEgress',
+  // An interface endpoint's rule for its callers.
+  'AWS::EC2::SecurityGroupIngress',
   'AWS::EC2::NetworkAclEntry',
   'AWS::EC2::SubnetNetworkAclAssociation',
   'AWS::EC2::TransitGatewayAttachment',
@@ -1034,8 +1036,8 @@ function computeEcsServiceRuntimeEdges(
     return [...seen];
   };
   for (const [serviceId] of services) {
-    // Only a group the service depends on waits for it; any other is deleted beside it, which
-    // ends the instances and the drain.
+    // A group that does not wait for the service is deleted beside it, which ends the instances and
+    // the drain.
     const groups = reach(serviceId).filter(
       (id) => inContext(id)?.resourceType === 'AWS::AutoScaling::AutoScalingGroup'
     );
