@@ -149,8 +149,7 @@ export function leavesCustomResource(
   if (!args.unchanged || changed) {
     throw markNonRetryable(
       new CdkdError(
-        safeMsg`${args.logicalId}: ${keys.join(', ')} read a NoEcho parameter that holds a secure dynamic reference ({{resolve:secretsmanager:...}}, {{resolve:ssm-secure:...}}, or {{resolve:ssm:...}} of a SecureString), which CloudFormation does not support in custom resources. ` +
-          CUSTOM_RESOURCE_ADVICE,
+        safeMsg`${args.logicalId}: ${keys.join(', ')} read a NoEcho parameter that holds a secure dynamic reference ({{resolve:secretsmanager:...}}, {{resolve:ssm-secure:...}}, or {{resolve:ssm:...}} of a SecureString), which CloudFormation does not support in custom resources. ${CUSTOM_RESOURCE_ADVICE}`,
         'CUSTOM_RESOURCE_SECURE_REFERENCE'
       )
     );
@@ -158,8 +157,7 @@ export function leavesCustomResource(
   const told = keys.filter((key) => args.verdicts.get(key) !== 'sent');
   if (told.length > 0) {
     engine.logger.warn(
-      safeMsg`${args.logicalId}: an earlier cdkd gave this custom resource the text of a {{resolve:...}} reference to a secret (${told.join(', ')}). cdkd does not send a secret's value to a custom resource, as CloudFormation does not, so it leaves the resource as it is. ` +
-        CUSTOM_RESOURCE_ADVICE
+      safeMsg`${args.logicalId}: an earlier cdkd gave this custom resource the text of a {{resolve:...}} reference to a secret (${told.join(', ')}). cdkd does not send a secret's value to a custom resource, as CloudFormation does not, so it leaves the resource as it is. ${CUSTOM_RESOURCE_ADVICE}`
     );
   }
   return true;
