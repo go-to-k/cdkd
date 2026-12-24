@@ -124,6 +124,10 @@ function carryStoredForm(
           ? value
           : undefined;
       const plaintext = resolvedPlaintextOf(from, token) ?? inherited;
+      // The producer was sent the text of the reference, which holds no secret.
+      if (plaintext === undefined && scalarLeaves(value).some((text) => text.includes(token))) {
+        continue;
+      }
       if (plaintext === undefined || plaintext.length < MIN_NEEDLE_LENGTH) {
         masked = true;
         derived.push(...scalarLeaves(value));

@@ -208,6 +208,8 @@ export interface Walk {
   covered?: ReadonlySet<string> | undefined;
   /** The properties whose expression a read's form took in. */
   echoed?: RepeatedProperty[] | undefined;
+  /** Lets such a read be proven by what its producer's expression reads. */
+  provesRepeats?: true;
 }
 
 export interface RepeatedProperty {
@@ -478,8 +480,14 @@ async function repeatedPropertyInput(
   if (source === undefined || walk.inProgress.has(step)) return undefined;
   walk.inProgress.add(step);
   try {
-    const { form } = await inputForm(source.value, walk);
-    if (!mentionsDynamicReference(canonicalJson(form))) return undefined;
+    const spelled = walk.spelled?.length;
+    const part = await inputForm(source.value, walk);
+    const { form } = part;
+    const readsSecret =
+      mentionsDynamicReference(canonicalJson(form)) ||
+      walk.spelled?.length !== spelled ||
+      (walk.sources.passedSecretMacs?.readBy(source.value).length ?? 0) > 0;
+    if (!readsSecret) return undefined;
     walk.echoed.push({
       logicalId: target,
       property: Object.hasOwn(properties as object, attribute)
@@ -489,6 +497,7 @@ async function repeatedPropertyInput(
     return {
       form: await publicValuesIn(form, walk),
       concrete: false,
+      ...(walk.provesRepeats === true && proof(walk, () => isProven(part))),
     };
   } catch (error) {
     if (error instanceof UnknownInput) return undefined;

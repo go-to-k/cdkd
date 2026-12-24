@@ -64,6 +64,13 @@ export function isUnverifiedPassedSecret(
   return verdict === 'absent' || verdict === 'unavailable' || verdict === 'unusable';
 }
 
+function propertyOf(
+  template: CloudFormationTemplate,
+  { logicalId, property }: RepeatedProperty
+): unknown {
+  return template.Resources?.[logicalId]?.Properties?.[property];
+}
+
 export function inputFingerprinter(
   templateProps: Record<string, unknown>,
   sources: MaskedInputSources,
@@ -91,20 +98,23 @@ export function inputFingerprinter(
     let pending = passedMemo.get(key);
     if (pending === undefined) {
       const passed = sources.passedSecretMacs;
-      const parameters =
-        passed === undefined || !Object.hasOwn(templateProps, key)
-          ? []
-          : passed.readBy(templateProps[key]);
       pending =
-        parameters.length === 0
+        passed === undefined || !Object.hasOwn(templateProps, key)
           ? Promise.resolve(undefined)
-          : Promise.all([
-              walk(key),
-              everyOtherInputProven(templateProps[key], sources, new Set(parameters)),
-            ]).then(([walked, proven]) => ({
-              parameters,
-              fingerprint: proven ? walked?.fingerprint : undefined,
-            }));
+          : walk(key).then(async (walked) => {
+              const read = [
+                templateProps[key],
+                ...(walked?.repeats ?? []).map((repeat) => propertyOf(sources.template, repeat)),
+              ];
+              const parameters = [...new Set(read.flatMap((value) => passed.readBy(value)))].sort();
+              if (parameters.length === 0) return undefined;
+              const proven = await everyOtherInputProven(
+                templateProps[key],
+                sources,
+                new Set(parameters)
+              );
+              return { parameters, fingerprint: proven ? walked?.fingerprint : undefined };
+            });
       passedMemo.set(key, pending);
     }
     return pending;

@@ -260,6 +260,7 @@ describe.each([
     value: unknown
   ): Promise<{ states: Map<string, StackState>; live: Record<string, any>; record: ResourceState }> => {
     const h = secretSplitHarness();
+    h.readsBack = true;
     await h.deploy(template(site, value), { captureObservedState: true });
     const states = recordsOf(h, older);
     const record = states.get(PARENT)!.resources['R']!;
@@ -325,6 +326,7 @@ describe.each([
   it('a `***` the template itself holds is compared: a hand edit is drift', async () => {
     const site = SITES['an SSM parameter value']!;
     const h = secretSplitHarness();
+    h.readsBack = true;
     await h.deploy(template(site, '***'), { captureObservedState: true });
     const states = recordsOf(h, older);
     await drift(states, site.properties('***', 'as-deployed'));
@@ -352,6 +354,7 @@ describe.each([
   it("a nested child's resource is not compared at the mask, and is beside it", async () => {
     const site = SITES['an SSM parameter value']!;
     const h = secretSplitHarness();
+    h.readsBack = true;
     await h.deploy(
       {
         Resources: {
@@ -381,6 +384,7 @@ describe.each([
 describe('what the writer lists', () => {
   it.each(Object.entries(SITES))('%s: the masked position', async (_name, site) => {
     const h = secretSplitHarness();
+    h.readsBack = true;
     await h.deploy(template(site, JOIN), { captureObservedState: true });
     const { properties, derivedSecretLeaves } = h.states.get(PARENT)!.resources['R']!;
     expect(derivedSecretLeaves).toHaveLength(1);
@@ -390,6 +394,7 @@ describe('what the writer lists', () => {
 
   it('not a `***` the template itself holds', async () => {
     const h = secretSplitHarness();
+    h.readsBack = true;
     await h.deploy(template(SITES['an SSM parameter value']!, '***'));
     expect(h.states.get(PARENT)!.resources['R']!.derivedSecretLeaves).toBeUndefined();
   });

@@ -166,7 +166,13 @@ export function withRepeatedPropertiesMasked<
       const stored = propertyNamedBy(scrubbed.properties, name);
       if (stored === undefined || !holdsMaskLeaf(stored.value)) continue;
       const sent = propertyNamedBy(raw.properties, name);
-      if (sent === undefined || canonicalJson(sent.value) !== canonicalJson(value)) continue;
+      if (sent === undefined) continue;
+      // The value scan may have spelled this one as references already.
+      const read = raw[field]?.[name];
+      const repeats = [value, read].some(
+        (held) => held !== undefined && canonicalJson(sent.value) === canonicalJson(held)
+      );
+      if (!repeats) continue;
       masked ??= { ...bag };
       masked[name] = stored.value;
     }

@@ -471,6 +471,8 @@ export async function everyOtherInputProven(
       await inputForm(templateValue, {
         ...newWalk(sources, undefined, covered),
         tokensConcrete: true,
+        echoed: [],
+        provesRepeats: true,
       })
     );
   } catch {

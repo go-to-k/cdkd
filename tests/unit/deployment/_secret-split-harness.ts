@@ -48,6 +48,8 @@ export interface Harness {
   refused: Set<string>;
   /** Lets a deploy read a resource back from AWS. */
   readsBack: boolean;
+  /** Attributes repeat the properties sent, as an SSM parameter's `Value` does. */
+  repeats: boolean;
   /** The rollback journal segments the last deploy wrote. */
   journal: unknown[];
 }
@@ -73,13 +75,17 @@ export function secretSplitHarness(): Harness {
       h.sent.push(`create ${id}`);
       live.set(id, structuredClone(properties));
       created += 1;
-      return { physicalId: `p-${created}`, attributes: {} };
+      return { physicalId: `p-${created}`, attributes: h.repeats ? structuredClone(properties) : {} };
     },
     update: async (id: string, physicalId: string, _t: string, properties: Record<string, unknown>) => {
       refuse(id);
       h.sent.push(`update ${id}`);
       live.set(id, structuredClone(properties));
-      return { physicalId, wasReplaced: false, attributes: {} };
+      return {
+        physicalId,
+        wasReplaced: false,
+        attributes: h.repeats ? structuredClone(properties) : {},
+      };
     },
     delete: async (id: string) => {
       h.sent.push(`delete ${id}`);
@@ -137,6 +143,7 @@ export function secretSplitHarness(): Harness {
     saves: 0,
     refused: new Set(),
     readsBack: false,
+    repeats: false,
     journal: [],
     deploy: async (template, extra = {}, child) => {
       clearRecordedSecretExpressions();
