@@ -19,6 +19,8 @@ interface RefusedUpdate {
   readonly part?: (value: unknown) => unknown;
   /** Must be true only when the provider's `update()` is certain to refuse the move. */
   readonly refuses: (previous: unknown, desired: unknown, physicalId: string) => boolean;
+  /** CloudFormation was measured failing the same change. */
+  readonly cloudFormationFails?: true;
   /** `--replace` does not lift the provider's refusal. */
   readonly neverReplaced?: true;
 }
@@ -34,8 +36,8 @@ const bothStringsDiffer = (a: unknown, b: unknown): boolean =>
 const asciiLower = (value: string): string => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 /**
- * Updates CloudFormation fails without replacing (kind `refused` in the replacement evidence), so
- * the diff rightly plans no replacement and only the provider would refuse, mid-deploy.
+ * Updates the provider refuses before any call (kind `refused` in the replacement evidence). The
+ * diff plans them in place, so without this they fail mid-deploy.
  */
 export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdate[]> = new Map([
   [
@@ -46,10 +48,14 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
         refuses: (a, b) =>
           immutablePropertyChange({ key: 'KeySchema' }, { KeySchema: b }, { KeySchema: a }) !==
           undefined,
+        cloudFormationFails: true,
       },
     ],
   ],
-  ['AWS::AppSync::GraphQLSchema', [{ property: 'ApiId', refuses: bothStringsDiffer }]],
+  [
+    'AWS::AppSync::GraphQLSchema',
+    [{ property: 'ApiId', refuses: bothStringsDiffer, cloudFormationFails: true }],
+  ],
   [
     'AWS::Glue::Database',
     [
@@ -66,6 +72,7 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
           (typeof b === 'string' || Number.isSafeInteger(b)) &&
           b !== '' &&
           asciiLower(String(b)) !== asciiLower(physicalId),
+        cloudFormationFails: true,
       },
     ],
   ],
@@ -145,8 +152,11 @@ export function findRefusedInPlaceUpdates(input: {
         property: row.property,
         message:
           `${displayIdent(logicalId)} (${displayIdent(change.resourceType)}): ` +
-          safeMsg`${row.property} cannot be changed this way on an existing resource, and ` +
-          `CloudFormation fails the same change. No resource was changed. ` +
+          safeMsg`${row.property} cannot be changed this way on an existing resource. ` +
+          // cfn-verdict: in-place-key-or-api-move (dated in scripts/cfn-verdicts.ts, #8006)
+          // cfn-verdict: glue-database-rename (dated in scripts/cfn-verdicts.ts, #8006)
+          (row.cloudFormationFails === true ? 'CloudFormation fails the same change. ' : '') +
+          'No resource was changed. ' +
           remedy(row, { stateful, retained, protection, replace: input.replace }),
       });
     }
