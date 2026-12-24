@@ -23,6 +23,7 @@ import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 import { readsStatusAgain } from '../../status-read-again.js';
+import { markDeleteAccepted } from '../../delete-started.js';
 
 export async function updateMountTarget(
   this: EFSProvider,
@@ -329,14 +330,16 @@ export async function waitForMountTargetDeleted(
       if (error instanceof MountTargetNotFound) {
         return;
       }
-      if (!readsStatusAgain(error, this.logger, `EFS MountTarget ${logicalId}`)) throw error;
+      if (!readsStatusAgain(error, this.logger, `EFS MountTarget ${logicalId}`)) {
+        throw markDeleteAccepted(error);
+      }
       unread = error;
     }
 
     await deadlineSleep(pollIntervalMs);
   }
 
-  if (unread !== undefined) throw unread;
+  if (unread !== undefined) throw markDeleteAccepted(unread);
   this.logger.warn(
     `Timed out waiting for EFS MountTarget ${mountTargetId} deletion for ${logicalId} (120s)`
   );

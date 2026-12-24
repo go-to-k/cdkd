@@ -97,7 +97,8 @@ import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './update-steps.js';
 import { serviceStepOf } from './service-steps.js';
 import { applyRefusedUpdate, explainRefusedUpdate } from './service-tag-types.js';
-import { applyOmicsWorkflowUpdate, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
+import { applyOmicsWorkflowUpdate } from './omics-workflow-update.js';
+import { noteRefusal, objectResendOf, stopInterruptedResend } from './whole-object-resend.js';
 import { applyRemovalAfterUpdate } from './after-update-steps.js';
 import { settleSystemTableKey } from './redshift-system-tables.js';
 import { confirmNatClear } from './nat-clear.js';
@@ -337,7 +338,8 @@ export async function applyUpdateInIdLogScope(
         cleanPreviousProperties[key] = desired;
       }
     }
-    const gen = resender(this.patchGenerator, cleanProperties, context, whole(resourceType));
+    const resend = objectResendOf(idLog, resourceType);
+    const gen = resender(this.patchGenerator, cleanProperties, context, ...resend);
 
     const shifted =
       (await shiftAliasThroughCodeDeploy(this, {
@@ -357,11 +359,7 @@ export async function applyUpdateInIdLogScope(
 
     if (patch.length === 0) {
       this.logger.debug(`No property changes detected for ${logicalId}, skipping update`);
-      return {
-        physicalId,
-        wasReplaced: false,
-        ...sentNothing,
-      };
+      return { physicalId, wasReplaced: false, ...sentNothing };
     }
     const readOnly = withReadOnlyElementPaths(resourceType, await getReadOnlyPropertyPaths(resourceType)); // prettier-ignore
     const bags = [cleanPreviousProperties, cleanProperties];
@@ -388,7 +386,7 @@ export async function applyUpdateInIdLogScope(
         const desired = { ...cleanProperties };
         const paths = getSettledWriteOnlyPropertyPaths(resourceType).map((path) => path.join('.'));
         if (dropDeclaredReadOnlyPaths([previous, desired], paths)) {
-          changesBeforeReplay = resender(this.patchGenerator, desired, context, whole(resourceType))(previous); // prettier-ignore
+          changesBeforeReplay = resender(this.patchGenerator, desired, context, ...resend)(previous); // prettier-ignore
         }
       }
       const keptWhileUnchanged = new Set([
@@ -770,6 +768,7 @@ export async function applyUpdateInIdLogScope(
               updateSent = true;
               live.invalidate();
               const submitRecorded = (patch: readonly JsonPatchOp[]) => {
+                stopInterruptedResend(idLog);
                 sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(patch));
                 return submit(patch);
               };
@@ -786,7 +785,7 @@ export async function applyUpdateInIdLogScope(
           ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog), idLog),
         }).catch(async (error: unknown) => {
           segment = await applyRefusedUpdate(resourceType, error, stepInput);
-          if (!segment) throw explainRefusedUpdate(resourceType, error);
+          if (!segment) throw noteRefusal(idLog, explainRefusedUpdate(resourceType, error));
           if (segment.sent) idLog.debug(`${logicalId}: Cloud Control refused its own read model; updated through the service's API`); // prettier-ignore
           sent.splice(0, sent.length, ...(segment.sent ? patchWrittenTopLevelKeys(patch) : []));
           return undefined;
@@ -851,6 +850,7 @@ export async function applyUpdateInIdLogScope(
         }
       }
       let unapplied = unappliedDeclaredPaths(resourceType, {
+        physicalId,
         previous: cleanPreviousProperties,
         desired: cleanProperties,
         live: withoutMaskedPlaceholders(resourceType, result.attributes),
@@ -931,6 +931,7 @@ export async function applyUpdateInIdLogScope(
       }
       const cleared = await settleClearedSiblings({
         logicalId,
+        physicalId,
         resourceType,
         previous: cleanPreviousProperties,
         desired: cleanProperties,

@@ -4,6 +4,7 @@
  */
 
 const DELETE_STARTED = Symbol.for('cdkd.deleteStarted');
+const DELETE_ACCEPTED = Symbol.for('cdkd.deleteAccepted');
 
 const MAX_DEPTH = 10;
 
@@ -13,9 +14,18 @@ export interface DeleteProgress {
 }
 
 export function markDeleteStarted<E>(error: E): E {
+  return mark(error, DELETE_STARTED);
+}
+
+/** For a failure after AWS accepted the delete itself: that delete must not be sent again. */
+export function markDeleteAccepted<E>(error: E): E {
+  return mark(markDeleteStarted(error), DELETE_ACCEPTED);
+}
+
+function mark<E>(error: E, symbol: symbol): E {
   try {
     if (typeof error !== 'object' || error === null || !Object.isExtensible(error)) return error;
-    Object.defineProperty(error, DELETE_STARTED, {
+    Object.defineProperty(error, symbol, {
       value: true,
       enumerable: false,
       writable: false,
@@ -28,6 +38,14 @@ export function markDeleteStarted<E>(error: E): E {
 }
 
 export function isDeleteStarted(error: unknown): boolean {
+  return isMarked(error, DELETE_STARTED);
+}
+
+export function isDeleteAccepted(error: unknown): boolean {
+  return isMarked(error, DELETE_ACCEPTED);
+}
+
+function isMarked(error: unknown, symbol: symbol): boolean {
   try {
     let current: unknown = error;
     for (
@@ -35,7 +53,7 @@ export function isDeleteStarted(error: unknown): boolean {
       depth < MAX_DEPTH && typeof current === 'object' && current !== null;
       depth++
     ) {
-      if ((current as Record<symbol, unknown>)[DELETE_STARTED] === true) return true;
+      if ((current as Record<symbol, unknown>)[symbol] === true) return true;
       current = (current as { cause?: unknown }).cause;
     }
   } catch {

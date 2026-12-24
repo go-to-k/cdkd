@@ -244,6 +244,7 @@ const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> 
   'src/provisioning/cloud-control/datasync-secret-move.ts': { count: 1, reason: "re-sends the refused update without a KMS key DataSync cannot use; checks the deadline first" },
   'src/provisioning/cloud-control/delete.ts': { count: 2, reason: "the compensation's reEnable callbacks, which deleteWithProtectionCompensation runs keep-going" },
   'src/provisioning/cloud-control/model-dependent-deletes.ts': { count: 1, reason: "a read (readLive), not a write" },
+  'src/provisioning/cloud-control/whole-object-resend.ts': { count: 1, reason: "re-sends the refused update with the whole object; checks the deadline first" },
   'src/provisioning/providers/apigateway/method.ts': { count: 2, reason: "replaces a prior attempt's leftover, then re-sends the same put" },
   'src/provisioning/providers/apigateway/resource-deployment.ts': { count: 1, reason: "retries the same delete after a canary detach" },
   'src/provisioning/providers/asg/delete.ts': { count: 2, reason: "scales in, then retries the refused delete; reEnableLaunchedInstance is the compensation's reEnable callback (run keep-going)" },

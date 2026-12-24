@@ -33,6 +33,7 @@ import {
   withAliasesRead,
 } from '../cc-read-model-aliases.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
+import { respelledWatch, type RespelledWatch } from './whole-object-resend.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS, keepsRemovedValue } from '../cc-top-level-removals.js';
@@ -56,6 +57,7 @@ import {
   type ClassicElbPolicyClient,
 } from './elb-classic-policy-detach.js';
 import { classicElbListenersShown } from './elb-classic-ownership.js';
+import { sentAsRead } from './kms-key-spelling.js';
 
 export const LATE_APPLY_STABLE_MS = 60_000;
 export const LATE_APPLY_BOUND_MS = 300_000;
@@ -75,6 +77,7 @@ export interface LateApplySettleInput {
   sleep: (ms: number) => Promise<void>;
   pause?: (ms: number) => Promise<boolean>;
   now?: () => number;
+  respelled?: RespelledWatch;
   /** Classic ELB: whether ELB attaches the sent policies; the read model cannot show it. */
   attachmentsHeld?: () => Promise<boolean | undefined>;
   debug: (message: string) => void;
@@ -338,7 +341,7 @@ export async function confirmLateApplyRevert(
                     : !showsSent(
                         input.resourceType,
                         name,
-                        desired[name],
+                        sentAsRead(input.resourceType, input.physicalId, desired, live)[name],
                         live,
                         context,
                         input.previous
@@ -360,6 +363,7 @@ export async function confirmLateApplyRevert(
       }
     }
     const t = now();
+    input.respelled?.see(live, t);
     // Right after the send, a read can still show the failure of an earlier update.
     failing = failed(live);
     if (service && failing && t - lastSend >= LATE_APPLY_STABLE_MS) {
@@ -375,7 +379,8 @@ export async function confirmLateApplyRevert(
           input.resourceType,
           withConfirmed(result, names, desired),
           names,
-          live
+          live,
+          input.respelled?.held(LATE_APPLY_STABLE_MS)
         );
       }
     } else {
@@ -449,7 +454,8 @@ export async function confirmLateApplyRevert(
       leftUnsettled: [...new Set([...(result.leftUnsettled ?? []), ...unheld])].sort(),
     });
     const held = names.filter((name) => !unheld.includes(name));
-    return withConfirmedLists(input.resourceType, left, held, lastLive);
+    const respelled = input.respelled?.held(LATE_APPLY_STABLE_MS);
+    return withConfirmedLists(input.resourceType, left, held, lastLive, respelled);
   }
   throw markNonRetryable(
     new ProvisioningError(
@@ -569,6 +575,7 @@ export async function confirmedUpdate(
       first: await tracked(),
       read: () => read(),
       resend: tracked,
+      respelled: respelledWatch(ids.log, ids.desired),
       sleep: (ms) => provider.sleep(ms),
       debug: (message) => ids.log.debug(message),
       warn: (message) => ids.log.warn(message),
