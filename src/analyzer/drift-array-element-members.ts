@@ -180,6 +180,7 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       ReadWriteType: 'All',
       IncludeManagementEvents: true,
       ExcludeManagementEventSources: [],
+      DataResources: [],
     }),
     ...filled(['EventSelectors', '*', 'DataResources', '*'], { Values: [] }),
   ],
@@ -394,13 +395,6 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
     EvaluationWindowSec: 300,
   }),
   'AWS::ElasticLoadBalancingV2::Listener': elbv2ActionFilledDefaults('DefaultActions'),
-  'AWS::ElasticLoadBalancingV2::TargetGroup': [
-    {
-      // The zone of the target's own subnet; `all` is only ever sent.
-      path: ['Targets', '*', 'AvailabilityZone'],
-      derived: (value) => typeof value === 'string' && value !== 'all',
-    },
-  ],
   'AWS::ElasticLoadBalancingV2::ListenerRule': elbv2ActionFilledDefaults('Actions'),
 };
 

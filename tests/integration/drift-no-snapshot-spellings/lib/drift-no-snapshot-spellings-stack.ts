@@ -265,10 +265,10 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       targetType: 'ip',
       targets: [{ id: '10.0.0.9' }],
     });
-    const forward = (...groups: elbv2.CfnTargetGroup[]) => [
+    const forward = (group: elbv2.CfnTargetGroup) => [
       {
         type: 'forward',
-        forwardConfig: { targetGroups: groups.map((g) => ({ targetGroupArn: g.ref })) },
+        forwardConfig: { targetGroups: [{ targetGroupArn: group.ref }] },
       },
     ];
     const listener = new elbv2.CfnListener(this, 'Listener', {
@@ -277,11 +277,11 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       protocol: 'HTTP',
       defaultActions: forward(target),
     });
-    new elbv2.CfnListenerRule(this, 'SplitRule', {
+    new elbv2.CfnListenerRule(this, 'ForwardRule', {
       listenerArn: listener.ref,
       priority: 1,
       conditions: [{ field: 'path-pattern', values: ['/x'] }],
-      actions: forward(target, other),
+      actions: forward(other),
     });
     const template = new ec2.CfnLaunchTemplate(this, 'LaunchTemplate', {
       launchTemplateData: {

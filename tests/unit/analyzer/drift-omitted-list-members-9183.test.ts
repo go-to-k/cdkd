@@ -9,7 +9,7 @@ import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar
 /**
  * go-to-k/cdkd#9183: every optional scalar member of a list element, of each type with an SDK
  * provider, is one of: filled in by AWS (a row in `src`), measured to stay absent when a template
- * omits it (`clean`), or not measured yet (counted per type, and the count only goes down).
+ * omits it (`clean`), or listed as not measured yet (`unmeasured`), a list that only shrinks.
  *
  * To settle a member: deploy a template that omits it with `--no-capture-observed-state` and run
  * `cdkd drift` on the untouched stack. A report is a row in `drift-array-element-members.ts`;
@@ -17,7 +17,7 @@ import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar
  */
 const ledger = JSON.parse(
   readFileSync(new URL('../../fixtures/drift-omitted-list-members-9183.json', import.meta.url), 'utf8')
-) as { clean: Record<string, string[]>; unmeasured: Record<string, number> };
+) as { clean: Record<string, string[]>; unmeasured: Record<string, string[]> };
 
 const sdkTypes = new Set(
   [
@@ -83,10 +83,9 @@ describe('list-element members a template may omit', () => {
     expect(population.flatMap((p) => p.members).length).toBeGreaterThanOrEqual(850);
   });
 
-  it.each(population)('$type: the unmeasured members only go down', ({ type, members }) => {
+  it.each(population)('$type: every member is settled or listed as not measured', ({ type, members }) => {
     const settled = new Set([...filledMembers(type), ...(ledger.clean[type] ?? [])]);
-    const open = members.filter((member) => !settled.has(member));
-    expect(open.length, `not measured: ${open.join(', ')}`).toBe(ledger.unmeasured[type] ?? 0);
+    expect(members.filter((member) => !settled.has(member)).sort()).toEqual(ledger.unmeasured[type] ?? []);
   });
 
   it('lists only members of the population, and none twice', () => {
@@ -158,10 +157,31 @@ describe('a member whose filled value is not one constant', () => {
 
   it('is the zone of a target', () => {
     const type = 'AWS::ElasticLoadBalancingV2::TargetGroup';
-    const target = (over: Record<string, unknown> = {}) => ({ Targets: [{ Id: '10.0.0.9', ...over }] });
-    expect(drifted(type, target(), target({ AvailabilityZone: 'us-east-1a' }))).toEqual(clean);
-    expect(drifted(type, target(), target({ AvailabilityZone: 'all' }))).toEqual(reported);
-    expect(drifted(type, target({ AvailabilityZone: 'all' }), target({ AvailabilityZone: 'us-east-1a' }))).toEqual(reported);
+    const own = { Id: '10.1.0.5', AvailabilityZone: 'us-east-1a' };
+    const targets = (...Targets: Record<string, unknown>[]) => ({ Targets });
+    const sent = targets(own, { Id: '10.0.0.9' });
+    const zoned = { Id: '10.0.0.9', AvailabilityZone: 'us-east-1c' };
+    expect(drifted(type, sent, targets(own, zoned))).toEqual(clean);
+    expect(drifted(type, sent, targets(zoned, own))).toEqual(clean);
+    expect(drifted(type, sent, targets({ ...own, AvailabilityZone: 'us-east-1b' }, zoned))).toEqual(reported);
+    expect(drifted(type, sent, targets(own, { ...zoned, Port: 81 }))).toEqual(reported);
+    const [change] = calculateResourceDrift(sent, targets(own, zoned, { Id: '10.0.0.77', AvailabilityZone: 'us-east-1c' }), {
+      resourceType: type,
+      declaredProperties: sent,
+    });
+    expect(change?.awsValue).toEqual(expect.arrayContaining([own, zoned]));
+  });
+
+  it('is absent data resources of a CloudTrail selector', () => {
+    const type = 'AWS::CloudTrail::Trail';
+    const selector = { ReadWriteType: 'All', IncludeManagementEvents: true };
+    const read = (DataResources: unknown[]) => ({
+      EventSelectors: [{ ...selector, DataResources, ExcludeManagementEventSources: [] }],
+    });
+    expect(drifted(type, { EventSelectors: [selector] }, read([]))).toEqual(clean);
+    expect(
+      drifted(type, { EventSelectors: [selector] }, read([{ Type: 'AWS::S3::Object', Values: ['arn:aws:s3'] }]))
+    ).toEqual(reported);
   });
 
   it('is the time DLM picks, which a snapshot keeps compared', () => {

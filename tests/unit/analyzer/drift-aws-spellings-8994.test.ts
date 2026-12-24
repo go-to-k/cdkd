@@ -97,7 +97,6 @@ describe('members AWS fills in list elements', () => {
       'AWS::ElasticLoadBalancingV2::Listener TargetGroupArn',
       'AWS::ElasticLoadBalancingV2::ListenerRule ForwardConfig',
       'AWS::ElasticLoadBalancingV2::ListenerRule TargetGroupArn',
-      'AWS::ElasticLoadBalancingV2::TargetGroup AvailabilityZone',
       'AWS::Lightsail::Instance AccessFrom',
       'AWS::Lightsail::Instance AttachedTo',
       'AWS::Lightsail::Instance CidrListAliases',
