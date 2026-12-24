@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as cloudformation from 'aws-cdk-lib/aws-cloudformation';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as s3 from 'aws-cdk-lib/aws-s3';
@@ -70,6 +71,19 @@ export class RollbackObservedBaselineStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
+    // Only the timeout differs under `fail`; Lambda sends the memory with it.
+    const token = new cdk.CfnParameter(this, 'Token', { noEcho: true, default: 'cdkd-rb-9184-token' });
+    const fn = new lambda.CfnFunction(this, 'Fn', {
+      functionName: `cdkd-rb-baseline-${this.region}`,
+      runtime: 'nodejs22.x',
+      handler: 'index.handler',
+      role: role.attrArn,
+      code: { zipFile: 'exports.handler = async () => 1;' },
+      memorySize: 128,
+      timeout: fail ? 9 : 3,
+      environment: { variables: { TOKEN: token.valueAsString } },
+    });
+
     if (fail) {
       // L1, so CDK does not reject the out-of-range value at synth.
       const failing = new sqs.CfnQueue(this, 'FailingQueue', {
@@ -80,6 +94,7 @@ export class RollbackObservedBaselineStack extends cdk.Stack {
       failing.node.addDependency(record);
       failing.node.addDependency(logGroup);
       failing.node.addDependency(role);
+      failing.node.addDependency(fn);
     }
 
     if (kill) {
