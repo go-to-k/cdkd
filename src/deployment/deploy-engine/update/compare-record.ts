@@ -72,7 +72,7 @@ import {
   readsProducerReplacedThisRun,
 } from './helpers.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
-import { rowsAfterSettling, settleSplitPieces } from './settle-split-pieces.js';
+import { settleSplitPieces } from './settle-split-pieces.js';
 import { tokensIn, tokenVersionMoved } from './legacy-spelling.js';
 
 export async function compareWithRecord(
@@ -245,8 +245,6 @@ export async function compareWithRecord(
     desired: desiredForSkipCheck,
     secrets: updateSecrets,
     inherited: engine.options.inheritedSecrets,
-    noEchoValues: engine.secretsRun.fingerprintNoEchoValues,
-    inputFingerprints: engine.secretsRun.perResourceInputFingerprints.get(logicalId),
   });
   const literalRewrites = secretRerenderPairs(updateSecrets);
   if (literalRewrites.length > 0) {
@@ -559,13 +557,6 @@ export async function compareWithRecord(
           !unsettledNames.has(pc.path) &&
           isPlainTemplateDiffRow(pc)
         )
-    );
-  }
-  if (!resolved.typeChanged && judgedPieces.size > 0 && change.propertyChanges !== undefined) {
-    change.propertyChanges = rowsAfterSettling(
-      change.propertyChanges,
-      judgedPieces,
-      (key) => movedAsWritten(key) || unsettledNames.has(key)
     );
   }
   return {

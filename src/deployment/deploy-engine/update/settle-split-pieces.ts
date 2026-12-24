@@ -1,12 +1,5 @@
-import type { PropertyChange, ResourceState } from '../../../types/state.js';
-import { keyOrderFreeJson } from '../../deploy-value-equality.js';
-import { isPlainTemplateDiffRow } from '../../../analyzer/replacement-certainty.js';
-import {
-  maskedPropertyFingerprint,
-  maskedPropertyFingerprintsOf,
-  withRebaselinedFingerprints,
-} from '../../masked-property-fingerprints.js';
-import { templateCarriesNeedle } from '../../masked-property-fingerprints/core.js';
+import type { ResourceState } from '../../../types/state.js';
+import { maskedPropertyFingerprintsOf } from '../../masked-property-fingerprints.js';
 import { holdsSplit } from '../../masked-property-fingerprints/split-reads.js';
 import { dynamicReferenceTokens, type RecordedSecretValues } from '../../secret-redaction.js';
 import { resolvedPlaintextOf } from '../../secret-redaction/pairs.js';
@@ -57,9 +50,9 @@ function settled(
 }
 
 /**
- * Settles the pieces the plan could not read, with the values this deploy resolved, and records the
- * template text so that later plans need no such row. Mutates the record in place: the journal's
- * previousState is a shallow copy of it. Returns the properties it judged.
+ * Settles the pieces the plan could not read, with the values this deploy resolved. Mutates the
+ * record in place: the journal's previousState is a shallow copy of it. Returns the properties it
+ * judged.
  */
 export function settleSplitPieces(args: {
   record: ResourceState;
@@ -69,12 +62,9 @@ export function settleSplitPieces(args: {
   desired: Record<string, unknown>;
   secrets: RecordedSecretValues;
   inherited: RecordedSecretValues | undefined;
-  noEchoValues: RecordedSecretValues | undefined;
-  inputFingerprints: Readonly<Record<string, string>> | undefined;
 }): ReadonlySet<string> {
   const { record, templateProps, resolvedProps, desired, inherited } = args;
   const judged = new Set<string>();
-  const proven: string[] = [];
   const plaintextOf = (token: string): string | undefined =>
     resolvedPlaintextOf(args.secrets, token) ??
     (inherited === undefined ? undefined : resolvedPlaintextOf(inherited, token));
@@ -93,41 +83,6 @@ export function settleSplitPieces(args: {
         bag[key] = settled(bag[key], resolvedProps[key], desired[key], read);
       }
     }
-    if (
-      keyOrderFreeJson(record.properties[key]) === keyOrderFreeJson(desired[key]) &&
-      ![args.secrets, args.noEchoValues].some(
-        (corpus) => corpus !== undefined && templateCarriesNeedle(templateProps[key], corpus)
-      )
-    ) {
-      proven.push(key);
-    }
-  }
-  if (proven.length > 0) {
-    const inputs = Object.entries(args.inputFingerprints ?? {});
-    Object.assign(
-      record,
-      withRebaselinedFingerprints(
-        {
-          ...record,
-          maskedPropertyFingerprints: {
-            ...record.maskedPropertyFingerprints,
-            ...Object.fromEntries(
-              proven.map((key) => [key, maskedPropertyFingerprint(templateProps[key])])
-            ),
-          },
-        },
-        Object.fromEntries(inputs.filter(([key]) => proven.includes(key)))
-      )
-    );
   }
   return judged;
-}
-
-/** Drops the plan's rows for judged properties whose resolved value AWS already holds. */
-export function rowsAfterSettling(
-  rows: readonly PropertyChange[],
-  judged: ReadonlySet<string>,
-  moved: (key: string) => boolean
-): PropertyChange[] {
-  return rows.filter((pc) => !judged.has(pc.path) || !isPlainTemplateDiffRow(pc) || moved(pc.path));
 }

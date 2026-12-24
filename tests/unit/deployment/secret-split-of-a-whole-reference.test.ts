@@ -250,6 +250,21 @@ describe('a record an older cdkd wrote for a split that found no delimiter', () 
     }
   );
 
+  it('updates in place where only another property changed', async () => {
+    store.value = UNDELIMITED;
+    const named = (name: unknown, value: string): CloudFormationTemplate =>
+      ({
+        Resources: {
+          Named: { Type: 'AWS::SSM::Parameter', Properties: { Name: name, Type: 'String', Value: value } },
+        },
+      }) as unknown as CloudFormationTemplate;
+    const h = secretSplitHarness();
+    await h.deploy(named(REF, 'x'));
+    forgetFingerprints(h);
+    await h.deploy(named(select(0, '-', REF), 'y'), ASKED);
+    expect(h.sent).toEqual(['update Named']);
+  });
+
   it('records the split in the same way in a nested stack', async () => {
     store.value = UNDELIMITED;
     const h = secretSplitHarness();
