@@ -699,14 +699,15 @@ export async function provisionUpdate(
   const needsReplacement =
     propertyDrivenReplacement || recreateFlagged || lostWithParent !== undefined;
 
-  if (needsReplacement && lostWithParent === undefined) {
-    await askUnaskedReplacement({
+  const askUnasked = (notUpdatable: boolean): Promise<void> =>
+    askUnaskedReplacement({
       engine,
       change,
       late,
-      readers: () => readersReplacedWith(createOnlyInputs, change, replacementChanges),
+      readers: (rows) => readersReplacedWith(createOnlyInputs, change, rows),
+      notUpdatable,
     });
-  }
+  if (needsReplacement && lostWithParent === undefined) await askUnasked(false);
 
   // Never replace only because a `--prefer-sdk-route` drop flag went away; `--replace` or
   // `--recreate-via-cc-api` opts in.
@@ -802,5 +803,6 @@ export async function provisionUpdate(
     recreateFlagged,
     needsReplacement,
     policyReplacement,
+    askBeforeUpdateReplaces: () => askUnasked(true),
   });
 }

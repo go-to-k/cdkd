@@ -117,9 +117,11 @@ export async function askUnaskedReplacement(input: {
   engine: DeployEngine;
   change: ResourceChange;
   late: LateReplacementApproval;
-  readers: () => Promise<readonly ResourceChange[]>;
+  readers: (rows: readonly PropertyChange[]) => Promise<readonly ResourceChange[]>;
+  /** The provider replaces it only because AWS cannot make the change in place. */
+  notUpdatable?: boolean;
 }): Promise<void> {
-  const { engine, change, late, readers } = input;
+  const { engine, change, late, readers, notUpdatable } = input;
   const { unaskedReplacements: unasked, plan } = engine.replacementRun;
   if (!unasked.has(change.logicalId)) return;
   const covered = new Set([change.logicalId]);
@@ -127,20 +129,41 @@ export async function askUnaskedReplacement(input: {
   for (const id of covered) {
     for (const [reader, reads] of unasked) if (reads.has(id)) covered.add(reader);
   }
-  const rows = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
+  const rows = (change.propertyChanges ?? []).filter(
+    (pc) => notUpdatable === true || pc.requiresReplacement
+  );
   late.replacedAnyway = false;
   let named: Map<string, ResourceChange> | undefined;
   const approved = await late.approve(rows, async () => {
-    named = new Map((await readers()).map((reader) => [reader.logicalId, reader]));
+    named = new Map((await readers(rows)).map((reader) => [reader.logicalId, reader]));
     for (const id of covered) {
       const reader = plan?.get(id);
-      if (id !== change.logicalId && reader !== undefined) named.set(id, reader);
+      if (id !== change.logicalId && reader !== undefined) named.set(id, shownAsReplaced(reader));
     }
     return [...named.values()];
   });
-  if (!approved) throw late.declinedError(rows.map((pc) => pc.path).join(', '));
+  if (!approved) {
+    throw notUpdatable === true
+      ? markNonRetryable(
+          new CdkdError(
+            safeMsg`${change.logicalId}: AWS cannot make this change in place, and ${late.declinedWhy()}. ${change.logicalId} was not replaced. Deploy again and approve the replacement, or change it back.`,
+            'LATE_REPLACEMENT_NOT_APPROVED'
+          )
+        )
+      : late.declinedError(rows.map((pc) => pc.path).join(', '));
+  }
   unasked.delete(change.logicalId);
   // An earlier question this deploy may have answered already, naming only the previewed readers.
-  const shown = named?.keys() ?? (await readers()).map((reader) => reader.logicalId);
+  const shown = named?.keys() ?? (await readers(rows)).map((reader) => reader.logicalId);
   for (const id of shown) unasked.delete(id);
+}
+
+/** The destructive listing drops a `noEchoPromoted` row, so the question would not name it. */
+function shownAsReplaced(reader: ResourceChange): ResourceChange {
+  return {
+    ...reader,
+    propertyChanges: (reader.propertyChanges ?? []).map(
+      ({ noEchoPromoted: _promoted, ...pc }) => pc
+    ),
+  };
 }

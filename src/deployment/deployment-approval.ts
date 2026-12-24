@@ -132,7 +132,9 @@ export async function requireDeploymentApproval(args: {
       asked.size > 0 &&
       destructiveChanges.every((c) => c.impact === 'MAY_REPLACE' && rechecks.has(c.logicalId));
     const open = new Set(
-      (filterAllowed(moving)?.changes ?? moving).map(({ logicalId }) => logicalId)
+      (filterAllowed(moving)?.changes ?? moving)
+        .filter((c) => c.propertyChanges?.some((pc) => pc.requiresReplacement))
+        .map(({ logicalId }) => logicalId)
     );
     args.leaveForLater(
       new Map(

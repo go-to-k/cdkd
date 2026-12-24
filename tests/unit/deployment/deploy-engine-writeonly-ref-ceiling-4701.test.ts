@@ -12,7 +12,8 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import type { ResourceChange, StackState } from '../../../src/types/state.js';
+import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
+import type { StackState } from '../../../src/types/state.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import type { DeployEngineOptions } from '../../../src/deployment/deploy-engine/options.js';
 import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
@@ -697,9 +698,9 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
   describe('a NoEcho value read through another resource into a property AWS returns (go-to-k/cdkd#9086)', () => {
     const run = async (
       live: string,
-      requireApproval: 'destructive' | 'never',
+      requireApproval: 'destructive' | 'any-change' | 'never',
       approves: boolean,
-      shape: { returned?: string; recorded?: string; keyRenamed?: boolean; mixed?: boolean; recreate?: boolean; allow?: boolean } = {}
+      shape: { returned?: string; recorded?: string; keyRenamed?: boolean; mixed?: boolean; recreate?: boolean; allow?: string; edited?: boolean; unsupported?: boolean; hiddenReader?: boolean } = {}
     ): Promise<ReturnType<typeof vi.fn>> => {
       const recordOf = (
         resourceType: string,
@@ -719,6 +720,7 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
             Holder: recordOf('AWS::Test::Up', 'holder-1', { Label: '***' }),
             Instance: recordOf('AWS::EC2::Instance', 'i-1', {
               SubnetId: shape.recorded ?? '***',
+              ...(shape.edited && { Monitoring: false }),
               ...(shape.keyRenamed && { KeyName: 'Key-old' }),
               ...(shape.mixed && {
                 CpuOptions: { CoreCount: shape.recorded, ThreadsPerCore: '***' },
@@ -732,7 +734,12 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
       provider.readCurrentState.mockImplementation((_id: string, logicalId: string) =>
         Promise.resolve(logicalId === 'Instance' ? { SubnetId: live } : undefined)
       );
-      provider.update.mockImplementation((_id: string, physicalId: string) =>
+      provider.update.mockImplementation((id: string, physicalId: string) =>
+        shape.unsupported && id === 'Instance'
+          ? Promise.reject(
+              Object.assign(new Error('no update handler'), { name: 'UnsupportedActionException' })
+            )
+          :
         Promise.resolve({ physicalId, wasReplaced: false, attributes: { Label: shape.returned ?? 'made-up-hidden' } })
       );
       provider.create.mockImplementation((id: string) =>
@@ -743,17 +750,7 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
         requireApproval,
         approveDeployment: approve,
         forceStatefulRecreation: shape.keyRenamed === true,
-        ...(shape.allow && {
-          allowChange: {
-            appliesTo: () => true,
-            filter: ({ changes }: { changes: ResourceChange[] }) => ({
-              changes: changes.filter((c) => c.logicalId !== 'Instance'),
-              allowed: changes
-                .filter((c) => c.logicalId === 'Instance')
-                .map((c) => ({ stackName: STACK, logicalId: c.logicalId, resourceType: c.resourceType })),
-            }),
-          } as never,
-        }),
+        ...(shape.allow && { allowChange: new ChangeAllowance([shape.allow]) }),
         ...(shape.recreate && {
           recreateTargets: {
             stackName: STACK,
@@ -775,6 +772,7 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
                   ThreadsPerCore: { Ref: 'Hidden' },
                 },
               }),
+              ...(shape.edited && { Monitoring: true }),
               ...(shape.keyRenamed && { KeyName: { Ref: 'Key' } }),
             },
           },
@@ -784,7 +782,11 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
           },
           Assoc: {
             Type: 'AWS::EC2::EIPAssociation',
-            Properties: { InstanceId: { Ref: 'Instance' } },
+            Properties: {
+              InstanceId: shape.hiddenReader
+                ? { 'Fn::Join': ['-', [{ Ref: 'Hidden' }, { Ref: 'Instance' }]] }
+                : { Ref: 'Instance' },
+            },
           },
         },
       });
@@ -876,13 +878,57 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
         recorded: 'subnet-old',
         returned: 'subnet-new',
         mixed: true,
-        allow: true,
+        allow: 'AWS::EC2::Instance#CpuOptions',
       }).then(
         (asked) => asked,
         (error: Error) => String((error.cause as Error | undefined)?.message ?? error.message)
       );
       expect(approve).toEqual(expect.any(Function));
       expect(callsFor(provider.create, 'Instance')).toHaveLength(1);
+    });
+
+    it.each(['destructive', 'any-change'] as const)(
+      'asks nothing at %s about a hidden move --allow-change covers beside another edit',
+      async (level) => {
+        const approve = await run('earlier', level, true, {
+          edited: true,
+          allow: 'AWS::EC2::*#{SubnetId,InstanceId}',
+        });
+        expect(approve).toHaveBeenCalledTimes(level === 'destructive' ? 0 : 1);
+        expect(callsFor(provider.create, 'Instance')).toHaveLength(1);
+      }
+    );
+
+    it('asks before replacing a resource AWS cannot update in place, though its value stayed', async () => {
+      const error = await run('made-up-hidden', 'destructive', false, {
+        edited: true,
+        unsupported: true,
+      }).then(
+        () => undefined,
+        (thrown: Error) => thrown
+      );
+      expect((error?.cause as Error | undefined)?.message).toMatch(
+        /Instance: AWS cannot make this change in place, and.*not approved/
+      );
+      expect(callsFor(provider.create, 'Instance')).toHaveLength(0);
+      expect(callsFor(provider.create, 'Assoc')).toHaveLength(0);
+    });
+
+    it('replaces that resource once approved, with one question naming its reader', async () => {
+      const approve = await run('made-up-hidden', 'destructive', true, {
+        edited: true,
+        unsupported: true,
+      });
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(approve.mock.calls)).toContain('Assoc');
+      expect(callsFor(provider.create, 'Instance')).toHaveLength(1);
+    });
+
+    it('names a reader that takes the hidden value itself, too', async () => {
+      const approve = await run('earlier', 'destructive', true, { hiddenReader: true });
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(approve.mock.calls)).toContain('Assoc');
+      expect(callsFor(provider.create, 'Assoc')).toHaveLength(1);
     });
 
     it('asks no second question when another row already replaces the resource', async () => {
