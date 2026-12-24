@@ -39,7 +39,7 @@ DETACH_DONE_LINE="Detached VPC config from Lambda"
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  if [ -f "${LOCAL_DIST}" ] &&
+  if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ] &&
     ! node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     local probe
     if probe="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1)" ||
