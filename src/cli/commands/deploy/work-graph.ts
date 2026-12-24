@@ -102,26 +102,17 @@ export async function addStacksToWorkGraph(args: {
     }
   };
 
-  const resolveAssetMode = async (stack: StackInfo, assetRegion: string): Promise<AssetMode> => {
-    let lookupsStarted = false;
-    try {
-      // Pass the raw region spelling: the marker read's second probe finds keys written by an
-      // unfolded `cdkd bootstrap`.
-      return await assetModeResolver.resolve(
-        stack.region || rawNamedRegion || assetRegion,
-        (marker) => {
-          if (options.skipAssets) return;
-          lookupsStarted = true;
-          lookUpFileAssets(marker, assetRegion);
-        }
-      );
-    } catch (error) {
-      if (lookupsStarted) assetPublisher.cancelFileAssetLookups();
-      throw error;
-    }
-  };
+  let lookupsStarted = false;
+  // Pass the raw region spelling: the marker read's second probe finds keys written by an
+  // unfolded `cdkd bootstrap`.
+  const resolveAssetMode = (stack: StackInfo, assetRegion: string): Promise<AssetMode> =>
+    assetModeResolver.resolve(stack.region || rawNamedRegion || assetRegion, (marker) => {
+      if (options.skipAssets) return;
+      lookupsStarted = true;
+      lookUpFileAssets(marker, assetRegion);
+    });
 
-  for (const stack of targetStacks) {
+  const addStack = async (stack: StackInfo): Promise<void> => {
     const stackNodeId = `stack:${graphKey(stack)}`;
     const stackDeps = new Set<string>();
 
@@ -226,5 +217,12 @@ export async function addStacksToWorkGraph(args: {
       state: 'pending',
       data: { stack },
     });
+  };
+
+  try {
+    for (const stack of targetStacks) await addStack(stack);
+  } catch (error) {
+    if (lookupsStarted) assetPublisher.cancelFileAssetLookups();
+    throw error;
   }
 }

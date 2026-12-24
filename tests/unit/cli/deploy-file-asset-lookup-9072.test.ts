@@ -348,10 +348,11 @@ describe('file assets are looked up while the asset storage is verified (issue #
     expect(ops('PutObject')).toEqual(['a1.zip']);
   });
 
-  it('reports a later malformed manifest at its own turn', async () => {
+  it('reports a later malformed manifest at its own turn, and stops the lookups', async () => {
     app({ A: ['a1'], B: ['b1'] });
     writeFileSync(stacks[1]!.assetManifestPath, '{');
+    aws.answer = (c) => (c.op === 'HeadObject' ? deferred().promise : Promise.resolve({}));
     await expect(build().done).rejects.toThrow(/B\.assets\.json/);
-    expect(ops('HeadObject')).toEqual(['a1.zip']);
+    expect(aws.aborted).toEqual(['a1.zip']);
   });
 });
