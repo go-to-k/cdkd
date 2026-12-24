@@ -193,6 +193,7 @@ describe('DeployEngine and per-resource name generations (go-to-k/cdkd#5064 phas
       {
         updateForStack: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );

@@ -24,7 +24,16 @@ function frame(state: object, others: Record<string, object>) {
     order,
     logger,
     stateBackend,
-    frame: { ctx: { stateBackend, baseAwsClients: {} }, state, stackName: 'S', logger } as never,
+    frame: {
+      ctx: {
+        stateBackend,
+        baseAwsClients: {},
+        exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
+      },
+      state,
+      stackName: 'S',
+      logger,
+    } as never,
   };
 }
 

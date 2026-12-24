@@ -158,6 +158,7 @@ describe('DeployEngine routes each half of a Type-change replacement on its own 
     updateForStack: ReturnType<typeof vi.fn>;
     prefetch: ReturnType<typeof vi.fn>;
     lookup: ReturnType<typeof vi.fn>;
+    loadCount: 1,
     patchEntry: ReturnType<typeof vi.fn>;
   };
 
@@ -218,6 +219,7 @@ describe('DeployEngine routes each half of a Type-change replacement on its own 
       updateForStack: vi.fn().mockResolvedValue(undefined),
       prefetch: vi.fn().mockResolvedValue(undefined),
       lookup: vi.fn().mockResolvedValue(null),
+      loadCount: 1,
       patchEntry: vi.fn().mockResolvedValue(undefined),
     };
   });

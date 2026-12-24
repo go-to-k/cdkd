@@ -873,6 +873,17 @@ the replacement's identity (attributes replaced wholesale), so a later
 `Fn::GetAtt` and `cdkd export` read what AWS holds. A `NoEcho` attribute is
 stored as `***`.
 
+Cloud Control sends its read model back with an update, so AWS can refuse a
+revert because of a member it filled in itself beside one the template declares
+([#9180](https://github.com/go-to-k/cdkd/issues/9180)). cdkd then sends the
+revert once more without the undeclared members of that nested object, and warns
+which it left out. The record's `properties` say what the template declares, so
+this does not run while the record holds unsettled properties, and it never
+leaves out a top-level property. Afterwards cdkd reads the resource again. If AWS
+changed a member that was left out, or the read fails, the resource counts as
+failed and the error names the member. The other reverted values are applied by
+then. Run `cdkd drift` to see what is left.
+
 ### Tags a revert preserves
 
 A drifted **top-level tag list** keeps any AWS-SERVICE-authored entry instead

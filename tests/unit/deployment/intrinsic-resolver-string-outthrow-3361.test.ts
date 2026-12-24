@@ -162,6 +162,7 @@ describe('Fn::ImportValue over cdkd state (#3361)', () => {
   it('an exports-index lookup failure falls back to the state scan', async () => {
     const exportIndex = {
       lookup: () => Promise.reject(unconvertible()),
+      loadCount: 1,
       patchEntry: async () => {},
     };
     const value = await resolver(false).resolve(
@@ -180,6 +181,7 @@ describe('Fn::ImportValue over cdkd state (#3361)', () => {
   it('an exports-index write-through failure is logged and the value still resolves', async () => {
     const exportIndex = {
       lookup: async () => undefined,
+      loadCount: 1,
       patchEntry: () => Promise.reject(unconvertible()),
     };
     const value = await resolver(false).resolve(

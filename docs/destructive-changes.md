@@ -53,7 +53,9 @@ cdkd diff --all --fail-on=destructive && cdkd deploy --all
 ```
 
 Check the same stacks as you deploy. Both commands also take the stacks a named
-stack depends on; pass `--exclusively` (`-e`) to both or to neither:
+stack depends on, and both leave out
+[a dependency CloudFormation manages](mixed-estates.md#both-stacks-in-one-cdk-app).
+Pass `--exclusively` (`-e`) to both or to neither:
 
 ```bash
 cdkd diff MyStack --fail-on=destructive && cdkd deploy MyStack

@@ -125,6 +125,10 @@ patterns are matched.
 | `--all` | `false` | Deploy every top-level stack. |
 | `-e`, `--exclusively` | `false` | Deploy only the requested stacks, without their dependencies. |
 
+Without `-e`, cdkd also deploys the stacks the requested ones depend on. A
+dependency that CloudFormation manages and cdkd holds nothing of is
+[left to CloudFormation](mixed-estates.md#both-stacks-in-one-cdk-app).
+
 ### Concurrency and waits
 
 These six flags are explained on this page.
@@ -185,7 +189,7 @@ flag in this group, except `--skip-final-snapshot`, which is on
 | `--prefer-sdk-route <entries>` | | Keep a resource on the SDK provider when a property would route it to Cloud Control. |
 | `--allow-unsupported-types <types>` | | Attempt types cdkd reports unsupported through Cloud Control. |
 | `--strict-getatt` | `false` | Fail on an `Fn::GetAtt` cdkd cannot construct, or an Output it cannot resolve. |
-| `--no-cfn-fallback` | fallback on | Do not look up cross-stack references in CloudFormation. |
+| `--no-cfn-fallback` | fallback on | Do not look up cross-stack references in CloudFormation, nor whether it manages a dependency stack: that stack is deployed. |
 | `--allow-unaddressed` | `false` | Exit `0` when the deploy left a resource unaddressed. |
 | `--skip-final-snapshot` | `false` | Delete `DeletionPolicy: Snapshot` resources without the final snapshot. |
 

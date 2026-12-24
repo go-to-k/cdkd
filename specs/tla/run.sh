@@ -232,6 +232,9 @@ BUG_CONFIGS="$BUG_CONFIGS reverted-version/RV-prefix:UnmovedReaderKept reverted-
 # ledger-entry/CdkdLedgerEntry.tla (#9145).
 CI_CONFIGS="$CI_CONFIGS ledger-entry/E"
 BUG_CONFIGS="$BUG_CONFIGS ledger-entry/E-prefix:KeptMeansLeft ledger-entry/E-find-prefix:KeptMeansLeft ledger-entry/E-replace-prefix:NoUntracked ledger-entry/E-id-prefix:NoUntracked ledger-entry/E-overwrite-prefix:NoUntracked ledger-entry/E-refused-prefix:NoUntracked ledger-entry/E-newest-prefix:NoUntracked"
+# export-index-removal/CdkdExportIndexRemoval.tla (#9202; K-overlap: a known limit).
+CI_CONFIGS="$CI_CONFIGS export-index-removal/E export-index-removal/K"
+BUG_CONFIGS="$BUG_CONFIGS export-index-removal/E-prefix:NoSilentStaleEntry export-index-removal/K-after-prefix:NoSilentStaleEntry export-index-removal/E-first-only:NoSilentStaleEntry export-index-removal/E-rewrite:NoSilentStaleEntry export-index-removal/E-guard:NoSilentStaleEntry export-index-removal/K-overlap:NoSilentStaleEntry"
 
 module_for() {
   case "$1" in
@@ -299,6 +302,7 @@ module_for() {
     reverted-version) echo CdkdRevertedVersion.tla ;;
     ledger-entry) echo CdkdLedgerEntry.tla ;;
     state-destroy-order) echo MC.tla ;;
+    export-index-removal) echo CdkdExportIndexRemoval.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

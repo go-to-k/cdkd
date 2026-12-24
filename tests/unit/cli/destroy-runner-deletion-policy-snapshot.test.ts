@@ -144,6 +144,7 @@ describe('runDestroyForStack — DeletionPolicy: Snapshot (#1352)', () => {
       baseAwsClients: { ec2: mockEc2Client } as unknown as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       ...extra,
     };

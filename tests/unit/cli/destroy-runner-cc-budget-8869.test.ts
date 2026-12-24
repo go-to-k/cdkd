@@ -124,6 +124,7 @@ async function destroy(
     baseAwsClients: {} as unknown as AwsClients,
     baseRegion: 'us-east-1',
     stateBucket: 'state-bucket',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     skipConfirmation: true,
     ...(viaContext && globalMs !== undefined && { resourceTimeoutMs: globalMs }),
     ...(viaContext && perTypeMs && { resourceTimeoutByType: perTypeMs }),
