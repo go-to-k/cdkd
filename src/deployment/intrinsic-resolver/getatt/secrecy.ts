@@ -108,6 +108,7 @@ export function noteAttributeSecrecy(
   }
   if (!attributeIsDeclared) {
     noteFreshSecretEcho(
+      resolver,
       logicalId,
       attributeName,
       value,

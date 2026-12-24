@@ -418,6 +418,7 @@ export async function resolveGetAtt(
   recordSecretNamedRead(logicalId, value, context);
   recordCredentialAttributeRead(resource.resourceType, attributeName, value, context);
   noteFreshSecretEcho(
+    resolver,
     logicalId,
     attributeName,
     value,

@@ -4,6 +4,7 @@ import { getCreateOnlyPropertyPaths } from '../../../provisioning/create-only-pr
 import type { ResourceState } from '../../../types/state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { rememberLogTwin } from '../masking.js';
 import { displayMasked } from '../masking-display.js';
 import { NESTED_STACK_RESOURCE_TYPE, type ResolverContext } from '../support.js';
 import {
@@ -34,7 +35,8 @@ import {
 import { dispatchedIntrinsicKeyOf } from '../../secret-redaction/dispatched-intrinsic.js';
 import { valueMentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
-import { canonicalJson } from '../../secret-redaction/noecho-leaves.js';
+import { canonicalJson, readsNoEchoSource } from '../../secret-redaction/noecho-leaves.js';
+import { declaresNoEcho } from '../../noecho-declared.js';
 
 /** The property an attribute repeats, by name: `Value`, or `Endpoint.Port` inside `Endpoint`. */
 export function propertyNamedBy(
@@ -80,6 +82,7 @@ function derivedTextIn(value: unknown, stored: unknown): string[] | undefined {
  * and an unchanged redeploy compares equal.
  */
 function carryStoredForm(
+  resolver: IntrinsicFunctionResolver,
   value: unknown,
   stored: unknown,
   from: RecordedSecretValues,
@@ -115,7 +118,11 @@ function carryStoredForm(
   if (!masked && !whole) return;
   const text = derived.filter((leaf) => leaf !== '');
   const printing = context.secretNameSink ?? context.printingSecrets ?? to;
-  for (const leaf of text) recordLogOnlyValue(printing, leaf);
+  for (const leaf of text) {
+    recordLogOnlyValue(printing, leaf);
+    // The needle scan has a length floor; the twin of a whole value has none.
+    rememberLogTwin(resolver, context, leaf, SECRET_MASK);
+  }
   noteSecretEcho(to, masked ? text : undefined);
 }
 
@@ -124,6 +131,7 @@ function carryStoredForm(
  * nothing is looked up. Call before any line that prints the value.
  */
 export function noteFreshSecretEcho(
+  resolver: IntrinsicFunctionResolver,
   logicalId: string,
   attributeName: string,
   value: unknown,
@@ -150,7 +158,7 @@ export function noteFreshSecretEcho(
     ? storedForm(value, source.value, producer)
     : redactForState(value, { provenance: 'value-scan', secrets: producer });
   if (holdsProducerName(value, stored, producer, record)) return;
-  carryStoredForm(value, stored, producer, bag, context, sourceKey);
+  carryStoredForm(resolver, value, stored, producer, bag, context, sourceKey);
 }
 
 function storedForm(value: unknown, source: unknown, secrets: RecordedSecretValues): unknown {
@@ -182,6 +190,16 @@ function holdsProducerName(
   );
 }
 
+function noEchoNamesOf(context: ResolverContext): ReadonlySet<string> {
+  const declared = context.template?.Parameters;
+  if (declared === null || typeof declared !== 'object') return new Set();
+  return new Set(
+    Object.entries(declared).flatMap(([name, definition]) =>
+      declaresNoEcho(definition) ? [name] : []
+    )
+  );
+}
+
 /**
  * A record that holds the mask or a reference where the producer repeats a property: evaluate that
  * property's own expression again. `undefined` leaves the value to the caller's refusals.
@@ -209,14 +227,16 @@ export async function evaluateRecordedSecretEcho(
   ) {
     return undefined;
   }
-  const declared = resource.noEchoAttributeNames as unknown;
-  if (Array.isArray(declared) && declared.includes(attributeName)) return undefined;
   const template = context.template?.Resources;
   const producer =
     template !== undefined && Object.hasOwn(template, logicalId) ? template[logicalId] : undefined;
   if (producer?.Type !== resource.resourceType) return undefined;
   const source = propertyNamedBy(producer.Properties, attributeName);
   if (source === undefined) return undefined;
+  const declared = resource.noEchoAttributeNames as unknown;
+  const noEcho = Array.isArray(declared) && declared.includes(attributeName);
+  const parameters = noEchoNamesOf(context);
+  if (noEcho && !readsNoEchoSource(source.value, { parameters })) return undefined;
   if (!hidden && canonicalJson(recorded) === canonicalJson(source.value)) return undefined;
 
   const reads: NonNullable<ResolverContext['redactedAttributeReads']> = [];
@@ -235,7 +255,8 @@ export async function evaluateRecordedSecretEcho(
     return undefined;
   }
   if (reads.length > 0 || value === undefined) return undefined;
-  const stored = storedForm(value, source.value, own);
+  // A `NoEcho` value is masked by position whatever its length, so the scan does not decide it.
+  const stored = noEcho ? recorded : storedForm(value, source.value, own);
   if (canonicalJson(scalarLeaves(stored)) !== canonicalJson(scalarLeaves(recorded))) {
     if (hidden || canonicalJson(scalarLeaves(value)) !== canonicalJson(scalarLeaves(recorded))) {
       return undefined;
@@ -244,7 +265,7 @@ export async function evaluateRecordedSecretEcho(
   if (hidden && !(await stillHeldByProducer(value, stored, attributeName, resource))) {
     return undefined;
   }
-  carryStoredForm(value, stored, own, bag, context, sourceKey);
+  carryStoredForm(resolver, value, stored, own, bag, context, sourceKey);
   return { value: hidden ? value : recorded };
 }
 
