@@ -413,6 +413,7 @@
         "export-common-shapes",
         "export-imported-bucket-notification",
         "export-nested-stack",
+        "export-stale-import",
         "fifo-sqs-event-source",
         "final-snapshot-delete-parameters",
         "firehose-iceberg-destination",
@@ -948,7 +949,8 @@
     {
       "flag": "--no-cfn-fallback",
       "integs": [
-        "cross-stack-cfn-fallback"
+        "cross-stack-cfn-fallback",
+        "export-stale-import"
       ]
     },
     {
@@ -1381,6 +1383,7 @@
         "export-common-shapes",
         "export-imported-bucket-notification",
         "export-nested-stack",
+        "export-stale-import",
         "fallback-recreate-children",
         "fifo-sqs-event-source",
         "final-snapshot-delete-parameters",
@@ -2258,6 +2261,7 @@
         "export-common-shapes",
         "export-imported-bucket-notification",
         "export-nested-stack",
+        "export-stale-import",
         "fallback-recreate-children",
         "fifo-sqs-event-source",
         "final-snapshot-delete-parameters",
@@ -3156,6 +3160,7 @@
         "export-common-shapes",
         "export-imported-bucket-notification",
         "export-nested-stack",
+        "export-stale-import",
         "fallback-recreate-children",
         "fifo-sqs-event-source",
         "final-snapshot-delete-parameters",
@@ -3568,6 +3573,7 @@
         "cross-backend-same-stack",
         "cross-backend-same-stack-migration",
         "destroy-interrupt",
+        "export-stale-import",
         "importvalue-chain",
         "listener-cert-vgw-propagation",
         "logs-integration-companions",
@@ -4095,6 +4101,7 @@
         "export-common-shapes",
         "export-imported-bucket-notification",
         "export-nested-stack",
+        "export-stale-import",
         "fallback-recreate-children",
         "fifo-sqs-event-source",
         "final-snapshot-delete-parameters",

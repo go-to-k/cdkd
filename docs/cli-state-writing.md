@@ -50,8 +50,16 @@ cdkd state orphan MyStack --stack-region us-east-1 --resource MyQueue
 | `-f`, `--force` | off | Skip the prompt and ignore a lock. Weaker with `--resource`; see below. |
 | `--stack-region <region>` | — | Orphan only the record in this region. |
 
-Orphaning a stack that has no record does nothing and exits `0`, so you can
-run the command again safely.
+Orphaning a stack that has no record exits `0`, so you can run the command
+again safely. It only clears what the stack left elsewhere, as described next.
+
+Orphaning a whole stack also removes its values from the exports index, the
+file `Fn::ImportValue` reads first. A stack that imports one of them reads
+the CloudFormation export of that name on its next deploy, or fails when no
+stack exports it. An older cdkd left those values behind, which made such an
+import keep the old one: run `cdkd state orphan <stack>` once more to remove
+them, even when the record is long gone. The command prints a line when it
+removed any.
 
 Orphaning a whole stack also hands the stack name over. It removes the
 stack's marker in the [stack registry](state-store-registry.md), when the

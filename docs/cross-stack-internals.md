@@ -88,12 +88,38 @@ without index trust).
 
 | Caller | Trust the index? | Why |
 |---|---|---|
-| The resolver's `resolveImportValue` | **Yes**, with state.json fallback on miss | Deploy hot path; stale index just degrades to scan-once-and-patch |
+| The resolver's `resolveImportValue` | **Yes**, with state.json fallback on miss | Deploy hot path. A MISSING entry only costs a scan; an entry nobody updates is read as current |
 | `runDestroyForStack` strong-ref check | **No**, always scan state.json | Safety boundary; a stale index could let a destructive destroy through |
 
-The index is therefore **not load-bearing for correctness** — it can
-disappear entirely without affecting cdkd's safety guarantees, only
-its performance.
+The index can disappear entirely without affecting cdkd's safety
+guarantees, only its performance. The reverse does not hold: an entry that
+outlives its producer's record is silently trusted.
+
+### An entry leaves with its producer's record
+
+Every path that deletes a stack's record goes through `removeStackRecord`
+(`src/state/stack-record-removal.ts`): `cdkd destroy`, `cdkd state destroy`,
+`cdkd state orphan`, `cdkd export`, and the rollback of a first deploy.
+
+- **The entries go first, then the record.** A kill in between leaves a
+  record without entries, which an import finds by scanning.
+- **The entries go once more after the record.** Another process may have
+  scanned the record before it was deleted and be about to write the entry
+  back. This second pass writes the file even with nothing to drop, so its
+  ETag changes, and an import does not write back what it read before the file
+  changed. A destroy runs it beside its other last writes, and skips it for a
+  stack that has no outputs.
+- **Every region's index file is cleaned.** A command names its index file
+  after its own region, not the stack's. Only the entries whose
+  `producerStack` and `producerRegion` both match are dropped. A missing file
+  is never created.
+- **A failed removal is a warning** that prints the `cdkd state orphan` command
+  that finishes it. That command also drops entries an older cdkd left.
+
+One case remains: a removal killed right after it deleted the record, while
+another process is importing from it. `cdkd state orphan` clears that too. The
+model is `specs/tla/export-index-removal/`
+([#9202](https://github.com/go-to-k/cdkd/issues/9202)).
 
 ### Export names share one namespace with output names
 

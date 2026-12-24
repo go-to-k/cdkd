@@ -115,7 +115,12 @@ be a cdkd stack.
 
 After you export a cdkd stack to CloudFormation, the stacks that consume its
 outputs keep working. They now find the values through the CloudFormation
-lookup.
+lookup, and follow them when CloudFormation changes them. The same holds after
+`cdkd state orphan`, once a CloudFormation stack exports the name.
+
+If an older cdkd exported or orphaned the stack, a consumer's
+`Fn::ImportValue` can still get the value cdkd recorded before. Run
+`cdkd state orphan <producer>` once to clear it.
 
 ## Turn the CloudFormation lookup off: `--no-cfn-fallback`
 

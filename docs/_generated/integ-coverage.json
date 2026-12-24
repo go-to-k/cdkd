@@ -13645,6 +13645,7 @@
         "eventbridge-pipes",
         "export",
         "export-common-shapes",
+        "export-stale-import",
         "full-stack-demo",
         "generated-name-lifecycle",
         "getatt-cloudtrail-appsync",
@@ -13810,6 +13811,9 @@
         "export-common-shapes": [
           "l2",
           "literal"
+        ],
+        "export-stale-import": [
+          "l1"
         ],
         "full-stack-demo": [
           "l2"
@@ -15006,6 +15010,7 @@
         "elasticsearch-domain-removal-replace",
         "eventbridge",
         "export-nested-stack",
+        "export-stale-import",
         "fallback-recreate-children",
         "getatt-fallback-guard",
         "getstackoutput-crossregion",
@@ -15288,6 +15293,10 @@
         ],
         "export-nested-stack": [
           "l2",
+          "literal"
+        ],
+        "export-stale-import": [
+          "l1",
           "literal"
         ],
         "fallback-recreate-children": [

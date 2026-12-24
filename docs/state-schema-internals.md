@@ -3791,10 +3791,11 @@ own strong-reference check: that reads the *in-memory* `state.outputs` and
 `exportNames` *before* the delete loop, and the in-memory `state` object is never mutated
 — only the persisted snapshot copies are cleared. On a clean destroy the
 stack's entry is removed from the exports index outright
-(`exportIndexStore.removeStack`); on a partial destroy the index may briefly
-still list stale entries, but that index is a perf-only derived view that
-self-heals on the next deploy / fallback scan, while the canonical
-`state.json` no longer carries the phantom outputs.
+(`removeStackRecord`, see
+[cross-stack internals](cross-stack-internals.md#an-entry-leaves-with-its-producers-record)).
+A partial destroy keeps its record and leaves the entries until the destroy is
+re-run or the stack is deployed again, while the canonical `state.json` no
+longer carries the phantom outputs.
 
 ## Noncurrent-version purges
 
