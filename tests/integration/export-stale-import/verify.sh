@@ -75,7 +75,7 @@ cleanup() {
   echo "==> Cleanup: consumer, producers in both engines, topics, parameters, state"
   set +e
   for stack in "${CONSUMER}" "${OTHER}" "${EXPORTED}" "${ORPHANED}"; do
-    node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET}" \
+    node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET:-}" \
       --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes >/dev/null 2>&1
   done
   for stack in "${EXPORTED}" "${ORPHANED}"; do
