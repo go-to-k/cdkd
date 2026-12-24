@@ -9,7 +9,10 @@ import {
   RemovePermissionCommand,
 } from '@aws-sdk/client-eventbridge';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
-import { pruneMembersSiblingsStoppedWriting } from '../../../src/deployment/deploy-engine/observed-capture.js';
+import {
+  ObservedCapture,
+  pruneMembersSiblingsStoppedWriting,
+} from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
 import { OtherStackMembers } from '../../../src/deployment/other-stack-members.js';
 import { withoutOutsideMembers } from '../../../src/deployment/outside-members.js';
@@ -288,7 +291,7 @@ describe('a statement added to an event bus that sets no policy (#9082)', () => 
   it('a first snapshot records no statement of another resource', async () => {
     const { baseline } = await baselineHoldingExpected({
       logicalId: 'Bus',
-      record: record(bag(undefined)),
+      record: { ...record({}), observedProperties: undefined } as never,
       read: bag(policy(OWN, HAND)),
       provider: undefined,
       readContext: { siblings: ownWriter },
@@ -297,14 +300,44 @@ describe('a statement added to an event bus that sets no policy (#9082)', () => 
   });
 
   it('a selective import seeds no statement of another resource from the old snapshot', async () => {
-    const { baseline } = await baselineHoldingExpected({
-      logicalId: 'Bus',
-      record: record(bag(policy(OWN))),
-      read: bag(policy(OWN, HAND)),
-      provider,
-      readContext: { siblings: ownWriter },
-    });
-    expect(JSON.stringify(baseline)).not.toContain('"own"');
+    const imported = (siblings: Siblings, prior: unknown) =>
+      baselineHoldingExpected({
+        logicalId: 'Bus',
+        record: record(bag(prior)),
+        read: bag(policy(OWN, HAND)),
+        provider,
+        readContext: { siblings },
+      });
+    const known = await imported(ownWriter, policy(OWN));
+    expect(known.compared).toBe(true);
+    expect(known.baseline['Policy']).toBeUndefined();
+    // Not compared, so the addition must not become expected.
+    const hidden = { Q: writer({ EventBusName: '***' }) };
+    expect((await imported(hidden, policy(OWN))).baseline['Policy']).toEqual(policy(OWN));
+    expect((await imported(hidden, '***')).baseline['Policy']).toBeUndefined();
+  });
+
+  it('the first snapshot of a created bus records no statement of another resource', async () => {
+    const live = bag(policy(OWN, HAND));
+    const capture = new ObservedCapture({
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      options: { captureObservedState: true, dryRun: false } as never,
+      resolver: {} as never,
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) } as never,
+      printingSecretsFor: () => undefined,
+      fingerprintNoEchoValues: () => undefined,
+      provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+    } as never);
+    capture.kickOffObservedCapture(
+      { readCurrentState: async () => live } as never, 'Bus', BUS, TYPE, { Name: BUS }
+    );
+    const { observedProperties: _none, ...created } = record({});
+    const next = {
+      Bus: created,
+      P: { ...ownWriter.P, attributes: {}, dependencies: [] },
+    } as unknown as Record<string, ResourceState>;
+    await capture.drainObservedCaptures(next, {}, {}, undefined, { Resources: {} } as never);
+    expect(next['Bus']!.observedProperties!['Policy']).toEqual(policy(HAND));
   });
 
   it('a first snapshot of a deploy records no statement a readable stack writes', async () => {

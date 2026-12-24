@@ -204,9 +204,10 @@ export function busPolicyRevertDesired(
 export function withoutSiblingBusStatements(
   bus: Bus,
   read: Bag,
-  context: ReadCurrentStateContext | undefined
+  context: ReadCurrentStateContext | undefined | (() => ReadCurrentStateContext)
 ): Bag {
-  const sids = writtenSids(bus, context)?.sids;
+  if (bus.resourceType !== BUS_TYPE) return read;
+  const sids = writtenSids(bus, typeof context === 'function' ? context() : context)?.sids;
   const statements = busStatementsOf(read[BUS_POLICY_KEY]);
   if (sids === undefined || statements === undefined) return read;
   const kept = statements.filter((statement) => !isOwned(sids, statement));
@@ -229,7 +230,8 @@ export function withoutAddedBusStatements(
   const live = busStatementsOf(baseline[BUS_POLICY_KEY]);
   const recorded = busStatementsOf(earlier[BUS_POLICY_KEY]);
   if (sids === undefined || live === undefined) return baseline;
-  if (recorded === undefined) return withoutSiblingBusStatements(bus, baseline, context);
+  // What an unreadable earlier policy held is unknown, so nothing live counts as expected.
+  if (recorded === undefined) return without(baseline, BUS_POLICY_KEY);
   const known = new Map(recorded.map((statement) => [identityOf(statement), statement]));
   const kept = live.flatMap((statement) => {
     const was = isOwned(sids, statement) ? undefined : known.get(identityOf(statement));

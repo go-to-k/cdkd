@@ -1,5 +1,7 @@
+import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import {
   busStatementsStoppedWriting,
+  withoutSiblingBusStatements,
   withoutStoppedBusStatements,
 } from '../../provisioning/event-bus-statements.js';
 import type { DeployEngineOptions } from './options.js';
@@ -357,7 +359,13 @@ export class ObservedCapture {
         } else {
           const read = settle ? await settle(carried) : carried;
           target.observedProperties =
-            recapturedFrom !== undefined ? read : markSameGenerationBag({ ...read });
+            recapturedFrom !== undefined
+              ? read
+              : markSameGenerationBag({
+                  ...withoutSiblingBusStatements(target, read, () =>
+                    buildReadCurrentStateContext({ resources: stateResources }, logicalId)
+                  ),
+                });
         }
         const leaves = leavesInOrderOf(target.observedProperties, before);
         if (leaves.length > 0) target.observedMaskedLeaves = leaves;

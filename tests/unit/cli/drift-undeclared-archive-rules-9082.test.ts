@@ -63,6 +63,15 @@ const stored = (live: Bag[], siblings: Siblings | undefined, recorded: Bag[] = [
   )['ArchiveRules'];
 
 describe('an archive rule added to an analyzer that lists none (#9082)', () => {
+  it.each<[string, Bag]>([
+    ['name', { AnalyzerName: 'an', RuleName: { Ref: 'X' } }],
+    ['analyzer', { AnalyzerName: { Ref: 'X' }, RuleName: 'own' }],
+  ])('is neither drift nor recorded beside a separate rule whose %s is unresolved', async (_, properties) => {
+    const hidden = writer(properties);
+    expect(await drifted([OWN, HAND], hidden, [OWN])).toEqual([]);
+    expect(stored([OWN, HAND], hidden, [OWN])).toEqual([OWN]);
+  });
+
   it.each<[string, Bag[], Siblings, Bag[]]>([
     ['alone', [HAND], {}, []],
     ['beside a separate rule', [OWN, HAND], OWNED, []],
@@ -89,7 +98,6 @@ describe('an archive rule added to an analyzer that lists none (#9082)', () => {
     ['the separate resource was removed', [], {}, [OWN]],
     ['an accepted rule', [OWN, HAND], OWNED, [HAND]],
     ['the other resources are unknown', [HAND], undefined, []],
-    ['a separate rule whose analyzer is unresolved', [HAND], writer({ AnalyzerName: { Ref: 'X' }, RuleName: 'own' }), []],
     ['a separate rule whose name is redacted', [HAND], writer({ AnalyzerName: 'an', RuleName: '***' }), []],
   ])('is not drift, and stays as read: %s', async (_label, live, siblings, recorded) => {
     expect(await drifted(live, siblings, recorded)).toEqual([]);
