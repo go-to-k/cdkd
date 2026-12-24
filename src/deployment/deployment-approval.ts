@@ -173,13 +173,23 @@ export async function requireDeploymentApproval(args: {
       found
         .filter((c) => c.oldCopy !== true && REPLACEMENT_IMPACTS.has(c.impact))
         .map((c) => c.logicalId);
-    // A rule approved the replacement the plan showed; a recheck is one the plan only guards against.
+    const listed = new Set(replacedIds(destructiveChanges));
+    const wholeRule = new Set(
+      (filtered?.allowed ?? []).filter((a) => a.property === undefined).map((a) => a.logicalId)
+    );
+    // A property rule leaves an uncertain replacement open: another property may cause it instead.
     const approvedByRule = replacedIds(
-      findDestructiveChanges(args.stackName, planned, args.records, args.template, recreateTargets)
-    ).filter((id) => !asked.has(id) && !rechecks.has(id));
+      findDestructiveChanges(
+        args.stackName,
+        planned,
+        args.records,
+        args.template,
+        recreateTargets
+      ).filter((c) => c.impact === 'WILL_REPLACE' || wholeRule.has(c.logicalId))
+    ).filter((id) => !listed.has(id) && !rechecks.has(id));
     args.leaveForLater(
       unasked,
-      new Set([...(onlyRechecksListed ? [] : replacedIds(destructiveChanges)), ...approvedByRule])
+      new Set([...(onlyRechecksListed ? [] : listed), ...approvedByRule])
     );
     if (onlyRechecksListed) {
       if (allowedChanges !== undefined) args.reportAllowed?.(allowedChanges);

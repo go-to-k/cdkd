@@ -380,7 +380,6 @@ A few replacements inside one update are not asked about:
   afterwards;
 - a Route 53 record set whose type or set identifier changes, which one request
   swaps;
-- a Lambda permission, which is removed and added again;
 - a wait condition handle recorded by an old cdkd version, which gets a new URL
   while nothing is deleted.
 
