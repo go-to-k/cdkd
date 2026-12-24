@@ -7,6 +7,7 @@
  * `DeployEngine.deploy` with the REAL `DiffCalculator`, `DagBuilder` and
  * `IntrinsicFunctionResolver`.
  */
+import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import {
@@ -2027,7 +2028,7 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       expect(lastSaved().resources['Topic']!.noEchoExactEchoLeaves).toEqual([['TopicName']]);
     });
 
-    it('does not bring a declined replacement back when AWS refuses another edit in place', async () => {
+    it.each([undefined, 'AWS::SNS::Topic'])('does not bring a declined replacement back when AWS refuses another edit in place (--allow-change %s)', async (rule) => {
       stateBackend.getState.mockResolvedValue({ state: exactState(), etag: 'etag-old' });
       provider.update.mockRejectedValue(
         Object.assign(new Error('no update handler'), { name: 'UnsupportedActionException' })
@@ -2036,7 +2037,11 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       const tpl = rotatedTemplate();
       tpl.Resources['Topic']!.Properties!['DisplayName'] = 'made-up-label';
       await expect(
-        makeEngine({ requireApproval: 'destructive', approveDeployment }).deploy(STACK, tpl)
+        makeEngine({
+          requireApproval: 'destructive',
+          approveDeployment,
+          ...(rule !== undefined && { allowChange: new ChangeAllowance([rule]) }),
+        }).deploy(STACK, tpl)
       ).rejects.toMatchObject({
         cause: {
           message: expect.stringMatching(/AWS cannot make this change in place.*not approved/),

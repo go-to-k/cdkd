@@ -124,9 +124,16 @@ export async function askUnaskedReplacement(input: {
   const { engine, change, late, readers, notUpdatable } = input;
   const { unaskedReplacements: unasked, plan } = engine.replacementRun;
   const own = unasked.get(change.logicalId);
-  if (own === undefined) return;
+  const notReplaced = (): CdkdError =>
+    markNonRetryable(
+      new CdkdError(
+        safeMsg`${change.logicalId}: AWS cannot make this change in place, and ${late.declinedWhy()}. ${change.logicalId} was not replaced. Deploy again and approve the replacement, or change it back.`,
+        'LATE_REPLACEMENT_NOT_APPROVED'
+      )
+    );
   // A replacement already declined in this deploy must not come back as the fallback.
-  if (notUpdatable === true && !own.listed && late.declined.size === 0) return;
+  if (notUpdatable === true && late.declined.size > 0) throw notReplaced();
+  if (own === undefined || (notUpdatable === true && !own.listed)) return;
   const covered = new Set([change.logicalId]);
   // A `Set` visits what is added while it is walked, so this follows readers of readers.
   for (const id of covered) {
@@ -148,12 +155,7 @@ export async function askUnaskedReplacement(input: {
   });
   if (!approved) {
     throw notUpdatable === true
-      ? markNonRetryable(
-          new CdkdError(
-            safeMsg`${change.logicalId}: AWS cannot make this change in place, and ${late.declinedWhy()}. ${change.logicalId} was not replaced. Deploy again and approve the replacement, or change it back.`,
-            'LATE_REPLACEMENT_NOT_APPROVED'
-          )
-        )
+      ? notReplaced()
       : late.declinedError(rows.map((pc) => pc.path).join(', '));
   }
   unasked.delete(change.logicalId);
