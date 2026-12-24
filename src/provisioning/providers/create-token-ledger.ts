@@ -35,8 +35,13 @@ export interface CreateTokenLedgerStack {
   readonly region: string;
 }
 
-/** One create of a logical id, or (as a bare logical id) every create of it. */
-export type SentCreateRef = string | { readonly logicalId: string; readonly token: string };
+/**
+ * One create of a logical id, or (as a bare logical id) every create of it. Name intents of two
+ * types can hold the same name: `base` tells them apart.
+ */
+export type SentCreateRef =
+  | string
+  | { readonly logicalId: string; readonly token: string; readonly base?: string };
 
 const isTokenCreate = (entry: SentCreateToken): boolean => !isNameIntentBase(entry.base);
 
@@ -374,7 +379,12 @@ export class CreateTokenLedger {
     for (const ref of refs) {
       const logicalId = typeof ref === 'string' ? ref : ref.logicalId;
       const creates = sentCreatesOf(doc.sent[logicalId]);
-      const left = typeof ref === 'string' ? [] : creates.filter((e) => e.token !== ref.token);
+      const left =
+        typeof ref === 'string'
+          ? []
+          : creates.filter(
+              (e) => e.token !== ref.token || (ref.base !== undefined && e.base !== ref.base)
+            );
       if (left.length === creates.length) continue;
       setSentCreates(doc.sent, logicalId, left);
       dropped = true;
@@ -779,7 +789,13 @@ export async function settleUnrecordedCreatesByName(
     warn({ logicalId, resourceType: i.resourceType, name: i.name });
   // Only the intent: a token create under the same logical id is settled on its own.
   if (left.length > 0) {
-    await forgetRecordedCreateTokens(left.map(([logicalId, i]) => ({ logicalId, token: i.name })));
+    await forgetRecordedCreateTokens(
+      left.map(([logicalId, i]) => ({
+        logicalId,
+        token: i.name,
+        base: `${CREATE_BY_NAME_BASE}${i.resourceType}`,
+      }))
+    );
   }
 }
 

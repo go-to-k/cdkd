@@ -916,6 +916,13 @@ describe('a name intent and a token create under one logical id (#9145, #9139)',
     expect(sentOf(w).map((e) => e.token)).toEqual([value]);
   });
 
+  it('settling a create by name leaves an adoptable one of the same name', async () => {
+    const queue = { base: 'adopt-by-name:AWS::SQS::Queue', token: NAME, firstSentAt: SENT_AT };
+    const w = world({ live: [], resources: {}, sent: { Fs: { ...queue, earlier: [byName] } } });
+    await withCreateTokenLedger(w.ledger, () => settleUnrecordedCreatesByName(() => false, () => undefined));
+    expect(sentOf(w)).toEqual([queue]);
+  });
+
   it('a settled name intent uncovers the token create, and a create by name beneath it', async () => {
     const w = put(worldOf(EFS, 'killed create', 'the type', false), 'beneath');
     await w.ledger.recordSent([{ logicalId: 'Fs', ...intentOf('adopt-by-name:') }], 5);
