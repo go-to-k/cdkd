@@ -448,6 +448,37 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
       expect(sent['Tags']).not.toEqual(previous['Tags']);
     });
 
+    it('keeps the MAC of a held property that also reads a NoEcho parameter', async () => {
+      const state = recorded('***');
+      const launchTemplate = { LaunchTemplateName: '***', Version: '***' };
+      state.resources['Location'] = {
+        physicalId: 'i-1',
+        resourceType: 'AWS::EC2::Instance',
+        properties: { LaunchTemplate: launchTemplate, Tags: [{ Key: 'k', Value: 'a' }] },
+        attributes: {},
+        dependencies: ['Up'],
+      };
+      stateBackend.getState.mockResolvedValue({ state, etag: 'e' });
+      upReports('made-up-hidden');
+      const template = desired({ Ref: 'Hidden' });
+      template.Resources['Location'] = {
+        Type: 'AWS::EC2::Instance',
+        Properties: {
+          LaunchTemplate: {
+            LaunchTemplateName: { 'Fn::GetAtt': ['Up', 'Label'] },
+            Version: { Ref: 'Hidden' },
+          },
+          Tags: [{ Key: 'k', Value: 'b' }],
+        },
+      };
+      const engine = makeEngine();
+
+      await engine.deploy(STACK, template);
+
+      expect(callsFor(provider.create, 'Location')).toHaveLength(0);
+      expect(engine['noEchoRun'].noEchoMacKept.get('Location')).toEqual(new Set(['LaunchTemplate']));
+    });
+
     it('sends nothing when only a hidden create-only value was re-checked', async () => {
       stateBackend.getState.mockResolvedValue({ state: recorded('***'), etag: 'e' });
       upReports('made-up-hidden');
@@ -458,7 +489,7 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
     });
 
     describe('a reader of a resource the plan may replace, beside a hidden attribute', () => {
-      const run = async (reported: string): Promise<void> => {
+      const run = async (reported: string, otherReplaced = false): Promise<void> => {
         const state = recorded('label-1');
         // The update changes the property, so the plan expects the attribute to move.
         state.resources['Up']!.properties = { Label: 'earlier', Size: 1 };
@@ -502,12 +533,32 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
         };
         // After Reader, so the plan finds the Location row before the hidden one.
         template.Resources['Holder'] = { Type: UP, Properties: { Label: { Ref: 'Hidden' } } };
+        if (otherReplaced) {
+          state.resources['Other'] = {
+            physicalId: 'old-name',
+            resourceType: 'AWS::CloudWatch::Alarm',
+            properties: { AlarmName: 'old-name' },
+            attributes: {},
+            dependencies: [],
+          };
+          template.Resources['Other'] = {
+            Type: 'AWS::CloudWatch::Alarm',
+            Properties: { AlarmName: 'new-name' },
+          };
+          template.Resources['Reader']!.DependsOn = ['Other'];
+        }
         await makeEngine().deploy(STACK, template);
       };
 
       it('is kept when the deploy keeps that resource', async () => {
         await run('label-1');
         expect(callsFor(provider.create, 'Location')).toHaveLength(0);
+        expect(callsFor(provider.create, 'Reader')).toHaveLength(0);
+      });
+
+      it('is kept when the deploy replaces only another resource it depends on', async () => {
+        await run('label-1', true);
+        expect(callsFor(provider.create, 'Other')).toHaveLength(1);
         expect(callsFor(provider.create, 'Reader')).toHaveLength(0);
       });
 

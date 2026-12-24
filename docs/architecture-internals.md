@@ -283,7 +283,9 @@ the record holds only `***`, so the engine reads the reader back from AWS
 (`readCurrentState`, routed by the record and handed the masked record rather
 than the resolved bag). It lowers the ceiling only when AWS holds exactly that
 value at every such position, and keeps the replacement on any readback that
-cannot confirm it (issue #3729). The same readback settles a create-only
+cannot confirm it (issue #3729). A write-only property has no readback: the
+engine compares its resolved value instead, and a part only a hidden value could
+have moved is left alone with a warning (issues #9079, #9085). The same readback settles a create-only
 consumer of a recovered cross-stack `NoEcho` output, whose change the diff
 reports only because it compares the plaintext with the mask. Nothing from the
 readback is stored.

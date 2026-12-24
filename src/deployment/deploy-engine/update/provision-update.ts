@@ -271,8 +271,8 @@ export async function provisionUpdate(
     desired: desiredForSkipCheckAsWritten,
     physicalId: currentResource.physicalId,
   };
-  const producerReplaced = (): boolean =>
-    readsProducerReplacedThisRun(engine, template, logicalId, stateResources);
+  const producerReplaced = (property: string): boolean =>
+    readsProducerReplacedThisRun(engine, template, logicalId, stateResources, property);
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
   );
@@ -394,7 +394,7 @@ export async function provisionUpdate(
         (await holdsHiddenCreateOnly(createOnlyInputs, pc.path, ceilingKeys.has(pc.path)))
       ) {
         noEchoHeldPaths.add(pc.path);
-        keepMac(pc.path);
+        keptNoEchoMacSink(engine, logicalId, noEchoHeldPaths)(pc.path);
       }
     }
   }

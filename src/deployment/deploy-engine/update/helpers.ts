@@ -96,9 +96,16 @@ export function readsProducerReplacedThisRun(
   engine: DeployEngine,
   template: CloudFormationTemplate | undefined,
   logicalId: string,
-  stateResources: Record<string, ResourceState>
+  stateResources: Record<string, ResourceState>,
+  property?: string
 ): boolean {
-  return (extractAllDependencies(template, logicalId) ?? []).some((id) => {
+  const producers =
+    property === undefined
+      ? extractAllDependencies(template, logicalId)
+      : engine.templateParser.extractReferences(
+          template?.Resources?.[logicalId]?.Properties?.[property]
+        );
+  return [...(producers ?? [])].some((id) => {
     const loaded = Object.hasOwn(engine.healBaseline, id) ? engine.healBaseline[id] : undefined;
     if (loaded === undefined) return false;
     const now = Object.hasOwn(stateResources, id) ? stateResources[id] : undefined;

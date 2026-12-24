@@ -19,7 +19,7 @@ This fixture proves cdkd now **replaces** (DELETE old + CREATE new) on a rename.
 - `AWS::Events::Rule` (Name)
 - `AWS::SSM::Parameter` (Name)
 - `AWS::CloudWatch::Alarm` (AlarmName)
-- `AWS::ECR::Repository` (a refusal only: never created)
+- `AWS::ECR::Repository` (its replacement is refused at the plan)
 - `AWS::StepFunctions::StateMachineVersion` and the alias routing to it
 
 ## Phases
