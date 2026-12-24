@@ -472,7 +472,13 @@ export async function deleteState(
   // Journal before the record, fail-closed: a kill between them leaves a record with no journal,
   // which every command handles; a journal (it may hold secrets) with no record nothing sweeps.
   // Its kept keys were kept (or forgotten) above.
-  if (!(await this.deleteRollbackJournal(stackName, region, { keysKept: true }))) {
+  const [journalGone] = await Promise.all([
+    this.deleteRollbackJournal(stackName, region, { keysKept: true }),
+    this.purgeNoncurrentVersions([this.getStackInstanceKey(stackName, region)], {
+      objectDescription: STACK_INSTANCE_OBJECT_DESCRIPTION,
+    }),
+  ]);
+  if (!journalGone) {
     throw new StateError(
       `Failed to delete the rollback journal for stack ${this.stackRef(stackName, region)} (the ` +
         'warning above names the cause). The state record was left in place; re-run once the ' +
@@ -528,9 +534,6 @@ export async function deleteState(
     );
   } finally {
     this.noteBody(this.getStateKey(stackName, region), undefined);
-    await this.purgeNoncurrentVersions([this.getStackInstanceKey(stackName, region)], {
-      objectDescription: STACK_INSTANCE_OBJECT_DESCRIPTION,
-    });
   }
 }
 

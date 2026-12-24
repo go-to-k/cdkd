@@ -377,7 +377,10 @@ DsToken(r) ==     \* ledger-only-creates.ts#settle find by token, delete
 DsReady ==
   /\ pc = "ds"
   /\ \A p \in aws : ~RecOrJournal(p)
-  /\ GoneRows = {}   \* its saves flushed first (under-lock.ts#destroyStackUnderLock `await saveChain`)
+  \* Its saves flushed first (under-lock.ts#destroyStackUnderLock `await saveChain`). A save
+  \* that fails is warned about and skipped there; that arm is left out (deleteState drops
+  \* every row anyway, and P5 holds without this guard).
+  /\ GoneRows = {}
   /\ DestroyGuard => \A r \in Res : LedgerOnly(r) = {}   \* ledger-only-creates.ts#ledgerOnlyCreatesKeepRecord
 
 DsDeleteLedger ==

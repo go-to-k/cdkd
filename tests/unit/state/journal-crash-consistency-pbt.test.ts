@@ -189,7 +189,7 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
     expect(killedAfterRecordDelete).toBeGreaterThan(0);
   }, 120_000);
 
-  it('a destroy killed before an incremental save, then a rollback, keeps every invariant (every kill point, #9215)', async () => {
+  it('a destroy killed before an incremental save, then a rollback that re-sends its delete, keeps every invariant (every kill point)', async () => {
     for (const failOn of [0, 1]) {
       for (let k = 1; k <= 14; k++) {
         const world = await runWorld(
