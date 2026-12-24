@@ -1545,6 +1545,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-revert-cc-sg-rule-direction",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert-cloudfront-dependents",
       "annotated": false,
       "scenarios": []
@@ -4311,6 +4316,11 @@
       "scenarios": []
     },
     {
+      "name": "state-destroy-consumer-order",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "state-info-command",
       "annotated": true,
       "scenarios": []
@@ -5475,6 +5485,7 @@
     "drift-no-snapshot-spellings",
     "drift-revert-autoscaling",
     "drift-revert-batch-fargate",
+    "drift-revert-cc-sg-rule-direction",
     "drift-revert-cloudfront-dependents",
     "drift-revert-create-only",
     "drift-revert-events-connection-basic",
@@ -5807,6 +5818,7 @@
     "stack-lock-renewal",
     "stage-assets",
     "state-bucket-kms",
+    "state-destroy-consumer-order",
     "stepfunctions-removal-keep",
     "stepfunctions-s3-definition",
     "stepfunctions-sync-managed-rule",

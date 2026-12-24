@@ -4,6 +4,9 @@ import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { sgProtocolKey } from './sg-support.js';
 import { scalarText } from '../../comparable-scalars.js';
 import { sgRevokesHeldBySiblings, sgRulesReadFailure } from './sg-rule-by-id.js';
+import { isDeepStrictEqual } from 'node:util';
+import { getWriteOnlyKeysKeptWhenOmitted } from '../../write-only-properties.js';
+import { writeOnlyKeysSent } from '../../cloud-control/nested-write-only-keys.js';
 import type { SecurityGroupRule } from '@aws-sdk/client-ec2';
 
 export function sgRuleDiffKey(
@@ -119,9 +122,14 @@ export async function refuseRevertRevokingSiblingRules(
   }
 }
 
+const CC_RULE_LIST_SIBLING_TYPE = {
+  SecurityGroupIngress: 'AWS::EC2::SecurityGroupIngress',
+  SecurityGroupEgress: 'AWS::EC2::SecurityGroupEgress',
+} as const;
+
 /**
- * Cloud Control replaces the whole rule list, which would drop live rules owned by standalone rule
- * records.
+ * Cloud Control replaces each rule list it sends whole, which would drop live rules owned by
+ * standalone rule records of the same direction; a list it does not send is left as it is.
  */
 export function refuseCcGroupRevertChangingRules(
   logicalId: string,
@@ -130,17 +138,21 @@ export function refuseCcGroupRevertChangingRules(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   records: Iterable<readonly [string, { resourceType?: unknown; properties?: unknown }]>,
-  groupName?: unknown
+  groupName?: unknown,
+  /** The type's top-level write-only keys; `undefined` (unknown) counts every list as sent. */
+  writeOnly?: ReadonlySet<string>
 ): void {
   // A rule whose target cannot be identified counts as naming this group (fail safe).
   const named = (value: unknown): value is string =>
     typeof value === 'string' && value !== '' && !isRedactedRecordedValue(value);
-  let hasSibling = false;
+  const siblingTypes = new Set<
+    (typeof CC_RULE_LIST_SIBLING_TYPE)[keyof typeof CC_RULE_LIST_SIBLING_TYPE]
+  >();
   for (const [, record] of records) {
     if (typeof record !== 'object' || record === null) continue;
     if (
-      record.resourceType !== 'AWS::EC2::SecurityGroupIngress' &&
-      record.resourceType !== 'AWS::EC2::SecurityGroupEgress'
+      record.resourceType !== CC_RULE_LIST_SIBLING_TYPE.SecurityGroupIngress &&
+      record.resourceType !== CC_RULE_LIST_SIBLING_TYPE.SecurityGroupEgress
     ) {
       continue;
     }
@@ -152,22 +164,40 @@ export function refuseCcGroupRevertChangingRules(
       (named(groupName) && name === groupName) ||
       (!named(id) && !named(name))
     ) {
-      hasSibling = true;
-      break;
+      siblingTypes.add(record.resourceType);
     }
   }
-  if (!hasSibling) return;
-  const list = (bag: Record<string, unknown>, key: string): string =>
-    JSON.stringify(Array.isArray(bag[key]) ? bag[key] : []);
-  const changed = ['SecurityGroupIngress', 'SecurityGroupEgress'].filter(
-    (key) => list(properties, key) !== list(previousProperties, key)
+  if (siblingTypes.size === 0) return;
+  const changedKey = (key: string): boolean =>
+    !isDeepStrictEqual(properties[key], previousProperties[key]);
+  const anyChanged = [
+    ...new Set([...Object.keys(properties), ...Object.keys(previousProperties)]),
+  ].some(changedKey);
+  // Mirrors CloudControlProvider.update: a write-only-carrying key is re-sent unless kept when omitted.
+  const kept =
+    writeOnly === undefined
+      ? undefined
+      : getWriteOnlyKeysKeptWhenOmitted(
+          resourceType,
+          properties,
+          previousProperties,
+          writeOnlyKeysSent(writeOnly, new Set(), properties, previousProperties)
+        );
+  const sent = (key: string): boolean => {
+    if (changedKey(key)) return true;
+    if (properties[key] === undefined) return false;
+    if (writeOnly === undefined) return anyChanged;
+    return writeOnly.has(key) && kept?.has(key) !== true;
+  };
+  const changed = (['SecurityGroupIngress', 'SecurityGroupEgress'] as const).filter(
+    (key) => siblingTypes.has(CC_RULE_LIST_SIBLING_TYPE[key]) && sent(key)
   );
   if (changed.length === 0) return;
   throw markRevertOwnedRefusal(
     new ResourceUpdateNotSupportedError(
       resourceType,
       logicalId,
-      `its ${changed.join(' and ')} would change, and a security group provisioned through Cloud Control replaces the whole list, which would drop the rules this stack's standalone rule resources own. Nothing was changed; ${REVERT_RECREATE_REMEDY}`
+      `its ${changed.join(' and ')} would be sent, and a security group provisioned through Cloud Control replaces the whole list it is sent, which would drop the rules this stack's standalone rule resources own. Nothing was changed; ${REVERT_RECREATE_REMEDY}`
     )
   );
 }

@@ -316,13 +316,13 @@ export function keptRemovalWarning(
       ? `a Cloud Control deploy of a template without ${safe(property)} is refused, before any ` +
         `AWS call while the record holds AWS's read-back of it, else by Cloud Control`
       : !row?.onlyViaCloudControl
-        ? `a deploy of a template without ${safe(property)} is refused`
+        ? `a deploy of a template without ${safe(property)} is refused${row ? besideText(row) : ''}`
         : row.onlyWhileRecordedMember !== undefined
           ? `a Cloud Control deploy of a template without ${safe(property)} is refused` +
             (row.onlyWhileUndeclared
               ? ` while it omits ${row.onlyWhileUndeclared.map(safe).join(' and ')} too`
               : '')
-          : row.onlyWhileUndeclared !== undefined
+          : row.onlyWhileUndeclared !== undefined && row.onlyWhileUndeclared.length > 1
             ? 'Cloud Control deploys are refused if the template omits all mutable settings'
             : `a Cloud Control deploy of a template without ${safe(property)} is refused${besideText(row)}`;
   return (
@@ -335,9 +335,21 @@ export function keptRemovalWarning(
 
 function besideText(row: CcRemovalMeasurement): string {
   const member = row.onlyWhileMemberDeclared;
-  if (member) return ` while ${safe(member.property)} declares ${safe(member.member)}`;
-  const declared = row.onlyWhileDeclared;
-  return declared ? ` while it declares ${declared.map(safe).join(' or ')}` : '';
+  const sibling = row.onlyWhileSiblingValue;
+  const conditions = [
+    member && `${safe(member.property)} declares ${safe(member.member)}`,
+    row.onlyWhileDeclared && `it declares ${row.onlyWhileDeclared.map(safe).join(' or ')}`,
+    row.onlyWhileUndeclared && `it omits ${row.onlyWhileUndeclared.map(safe).join(' and ')} too`,
+    sibling &&
+      `it sets ${safe(sibling.property)} to ${sibling.values.map(String).map(safe).join(' or ')}` +
+        (sibling.orUndeclared ? ', or omits it' : ''),
+  ].filter((text) => text !== undefined);
+  const others = row.unlessSiblingChanges;
+  return (
+    (conditions.length > 0 ? ` while ${conditions.join(' and ')}` : '') +
+    (others ? ` unless it also changes ${others.map(safe).join(' or ')}` : '') +
+    (row.liftNeedsUnchanged ? ` and leaves ${safe(row.liftNeedsUnchanged)} unchanged` : '')
+  );
 }
 
 function withProperties(

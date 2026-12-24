@@ -4607,6 +4607,7 @@
         "drift-cross-stack-writers",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
+        "drift-revert-cc-sg-rule-direction",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-instance",
@@ -4746,6 +4747,10 @@
         ],
         "drift-revert-arrays": [
           "l2"
+        ],
+        "drift-revert-cc-sg-rule-direction": [
+          "l1",
+          "literal"
         ],
         "drift-revert-vpc": [
           "l2"
@@ -4965,6 +4970,7 @@
         "alb",
         "drift-cross-stack-writers",
         "drift-revert-arrays",
+        "drift-revert-cc-sg-rule-direction",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "export",
@@ -4984,6 +4990,10 @@
         ],
         "drift-revert-arrays": [
           "l1"
+        ],
+        "drift-revert-cc-sg-rule-direction": [
+          "l1",
+          "literal"
         ],
         "drift-revert-vpc": [
           "l1"
@@ -6307,6 +6317,7 @@
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
+        "drift-revert-cc-sg-rule-direction",
         "drift-revert-create-only",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
@@ -6598,6 +6609,10 @@
         ],
         "drift-revert-batch-fargate": [
           "l2"
+        ],
+        "drift-revert-cc-sg-rule-direction": [
+          "l1",
+          "literal"
         ],
         "drift-revert-create-only": [
           "l1"
@@ -13382,7 +13397,8 @@
         "sns-sqs-policy-rename",
         "sns-subscription-filter",
         "sns-subscription-replay-policy",
-        "sns-subscription-update"
+        "sns-subscription-update",
+        "state-destroy-consumer-order"
       ],
       "signals": {
         "cc-failed-update-revert": [
@@ -13452,6 +13468,9 @@
         "sns-subscription-update": [
           "l1",
           "literal"
+        ],
+        "state-destroy-consumer-order": [
+          "l1"
         ]
       }
     },
@@ -13543,6 +13562,7 @@
         "sqs-fifo-unnamed",
         "ssm-typed-parameter-not-found",
         "stack-id-uuid",
+        "state-destroy-consumer-order",
         "superseded-sg-destroy-order",
         "tags-propagation",
         "throttle-wide-dag",
@@ -13833,6 +13853,9 @@
         "stack-id-uuid": [
           "l2"
         ],
+        "state-destroy-consumer-order": [
+          "l2"
+        ],
         "superseded-sg-destroy-order": [
           "l2",
           "literal"
@@ -14090,6 +14113,7 @@
         "sqs-fifo-unnamed",
         "ssm-document-replace",
         "ssm-secure-dynamic-ref",
+        "state-destroy-consumer-order",
         "stepfunctions-removal-keep",
         "tags-propagation",
         "update-deleted-outside",
@@ -14663,6 +14687,9 @@
           "l1"
         ],
         "ssm-secure-dynamic-ref": [
+          "l2"
+        ],
+        "state-destroy-consumer-order": [
           "l2"
         ],
         "stepfunctions-removal-keep": [
