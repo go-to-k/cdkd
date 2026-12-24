@@ -314,7 +314,7 @@ describe('a secret in a definition the service reads back rendered', () => {
       provider: input.resourceType === route.type ? h.provider : {},
       provisionedBy: route.provisionedBy,
     }));
-    return (await runDrift([STACK, ...mode])).output;
+    return (await runDrift(['s', ...mode])).output;
   };
 
   /** Every place that shows the secret, over every edit and every form of the command. */
