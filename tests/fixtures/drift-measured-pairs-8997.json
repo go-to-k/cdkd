@@ -2302,5 +2302,569 @@
     "Type": "DENY"
    }
   ]
+ },
+ {
+  "type": "AWS::S3::Bucket",
+  "region": "us-east-1",
+  "path": "AnalyticsConfigurations",
+  "template": [
+   {
+    "Id": "a",
+    "StorageClassAnalysis": {}
+   }
+  ],
+  "aws": [
+   {
+    "Id": "a"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CodeBuild::Project",
+  "region": "us-east-1",
+  "path": "Environment.EnvironmentVariables",
+  "template": [
+   {
+    "Name": "A",
+    "Value": "a"
+   }
+  ],
+  "aws": [
+   {
+    "Name": "A",
+    "Value": "a",
+    "Type": "PLAINTEXT"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CodeBuild::Project",
+  "region": "us-east-1",
+  "path": "SecondaryArtifacts",
+  "template": [
+   {
+    "Type": "S3",
+    "ArtifactIdentifier": "art",
+    "Location": "cdkmomitomitmembersa-b-fefcb1a638ee",
+    "Name": "out"
+   }
+  ],
+  "aws": [
+   {
+    "Type": "S3",
+    "Location": "cdkmomitomitmembersa-b-fefcb1a638ee",
+    "Name": "out",
+    "NamespaceType": "NONE",
+    "Packaging": "NONE",
+    "EncryptionDisabled": false,
+    "ArtifactIdentifier": "art"
+   }
+  ]
+ },
+ {
+  "type": "AWS::ECS::Cluster",
+  "region": "us-east-1",
+  "path": "DefaultCapacityProviderStrategy",
+  "template": [
+   {
+    "CapacityProvider": "FARGATE"
+   }
+  ],
+  "aws": [
+   {
+    "CapacityProvider": "FARGATE",
+    "Weight": 0,
+    "Base": 0
+   }
+  ]
+ },
+ {
+  "type": "AWS::DLM::LifecyclePolicy",
+  "region": "us-east-1",
+  "path": "PolicyDetails.Schedules",
+  "template": [
+   {
+    "Name": "s",
+    "CreateRule": {
+     "Interval": 24,
+     "IntervalUnit": "HOURS"
+    },
+    "RetainRule": {
+     "Count": 1
+    }
+   },
+   {
+    "Name": "f",
+    "CreateRule": {
+     "CronExpression": "cron(0 0 * * ? *)"
+    },
+    "RetainRule": {
+     "Count": 2
+    },
+    "CrossRegionCopyRules": [
+     {
+      "Target": "us-west-2",
+      "Encrypted": false
+     }
+    ]
+   }
+  ],
+  "aws": [
+   {
+    "Name": "s",
+    "CreateRule": {
+     "Interval": 24,
+     "IntervalUnit": "HOURS",
+     "Times": [
+      "04:24"
+     ]
+    },
+    "RetainRule": {
+     "Count": 1
+    }
+   },
+   {
+    "Name": "f",
+    "CreateRule": {
+     "CronExpression": "cron(0 0 * * ? *)"
+    },
+    "RetainRule": {
+     "Count": 2
+    },
+    "CrossRegionCopyRules": [
+     {
+      "Encrypted": false,
+      "Target": "us-west-2",
+      "RetainRule": {
+       "Interval": 7,
+       "IntervalUnit": "DAYS"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "type": "AWS::AppSync::GraphQLApi",
+  "region": "us-east-1",
+  "path": "AdditionalAuthenticationProviders",
+  "template": [
+   {
+    "AuthenticationType": "AWS_IAM"
+   },
+   {
+    "AuthenticationType": "OPENID_CONNECT",
+    "OpenIDConnectConfig": {
+     "Issuer": "https://example.com"
+    }
+   }
+  ],
+  "aws": [
+   {
+    "AuthenticationType": "AWS_IAM"
+   },
+   {
+    "AuthenticationType": "OPENID_CONNECT",
+    "OpenIDConnectConfig": {
+     "Issuer": "https://example.com",
+     "IatTTL": 0,
+     "AuthTTL": 0
+    }
+   }
+  ]
+ },
+ {
+  "type": "AWS::Events::Rule",
+  "region": "us-east-1",
+  "path": "Targets",
+  "template": [
+   {
+    "Id": "e",
+    "Arn": "arn:aws:ecs:us-east-1:123456789012:cluster/CdkmOmitOmitMembersA-Cl-3805cb844f31",
+    "RoleArn": "arn:aws:iam::123456789012:role/CdkmOmitOmitMembersA-Role-40e1e48ae511",
+    "EcsParameters": {
+     "TaskDefinitionArn": "arn:aws:ecs:us-east-1:123456789012:task-definition/cdkmomit:1"
+    }
+   },
+   {
+    "Id": "q",
+    "Arn": "arn:aws:sqs:us-east-1:123456789012:CdkmOmitOmitMembersA-Q-d643a07a874b"
+   },
+   {
+    "Id": "i",
+    "Arn": "arn:aws:sqs:us-east-1:123456789012:CdkmOmitOmitMembersA-Q2-eec04e8f8fa6",
+    "InputTransformer": {
+     "InputTemplate": "\"x\""
+    },
+    "RetryPolicy": {
+     "MaximumRetryAttempts": 3
+    }
+   }
+  ],
+  "aws": [
+   {
+    "Id": "e",
+    "Arn": "arn:aws:ecs:us-east-1:123456789012:cluster/CdkmOmitOmitMembersA-Cl-3805cb844f31",
+    "RoleArn": "arn:aws:iam::123456789012:role/CdkmOmitOmitMembersA-Role-40e1e48ae511",
+    "EcsParameters": {
+     "TaskDefinitionArn": "arn:aws:ecs:us-east-1:123456789012:task-definition/cdkmomit:1",
+     "TaskCount": 1,
+     "EnableECSManagedTags": false,
+     "EnableExecuteCommand": false
+    }
+   },
+   {
+    "Id": "q",
+    "Arn": "arn:aws:sqs:us-east-1:123456789012:CdkmOmitOmitMembersA-Q-d643a07a874b"
+   },
+   {
+    "Id": "i",
+    "Arn": "arn:aws:sqs:us-east-1:123456789012:CdkmOmitOmitMembersA-Q2-eec04e8f8fa6",
+    "InputTransformer": {
+     "InputTemplate": "\"x\""
+    },
+    "RetryPolicy": {
+     "MaximumRetryAttempts": 3
+    }
+   }
+  ]
+ },
+ {
+  "type": "AWS::SecretsManager::Secret",
+  "region": "us-east-1",
+  "path": "ReplicaRegions",
+  "template": [
+   {
+    "Region": "us-west-2"
+   }
+  ],
+  "aws": [
+   {
+    "Region": "us-west-2",
+    "KmsKeyId": "alias/aws/secretsmanager"
+   }
+  ]
+ },
+ {
+  "type": "AWS::ECS::TaskDefinition",
+  "region": "us-east-1",
+  "path": "Volumes",
+  "template": [
+   {
+    "Name": "d",
+    "DockerVolumeConfiguration": {}
+   },
+   {
+    "Name": "h",
+    "Host": {}
+   },
+   {
+    "Name": "v"
+   }
+  ],
+  "aws": [
+   {
+    "Name": "d",
+    "DockerVolumeConfiguration": {
+     "Scope": "task",
+     "Driver": "local"
+    }
+   },
+   {
+    "Name": "h",
+    "Host": {}
+   },
+   {
+    "Name": "v",
+    "Host": {}
+   }
+  ]
+ },
+ {
+  "type": "AWS::ECS::TaskDefinition",
+  "region": "us-east-1",
+  "path": "ContainerDefinitions",
+  "template": [
+   {
+    "Name": "b",
+    "Image": "nginx",
+    "Memory": 64,
+    "Essential": false,
+    "VolumesFrom": [
+     {
+      "SourceContainer": "a"
+     }
+    ],
+    "DependsOn": [
+     {
+      "ContainerName": "a",
+      "Condition": "START"
+     }
+    ],
+    "PortMappings": [
+     {
+      "ContainerPort": 80
+     }
+    ]
+   },
+   {
+    "Name": "a",
+    "Image": "nginx",
+    "Memory": 64,
+    "MountPoints": [
+     {
+      "SourceVolume": "v",
+      "ContainerPath": "/v"
+     }
+    ],
+    "Ulimits": [
+     {
+      "Name": "nofile",
+      "SoftLimit": 9,
+      "HardLimit": 9
+     }
+    ],
+    "HealthCheck": {
+     "Command": [
+      "CMD",
+      "true"
+     ]
+    },
+    "LogConfiguration": {
+     "LogDriver": "json-file"
+    },
+    "LinuxParameters": {
+     "Tmpfs": [
+      {
+       "ContainerPath": "/t",
+       "Size": 1
+      }
+     ],
+     "Devices": [
+      {
+       "HostPath": "/dev/null"
+      }
+     ],
+     "Capabilities": {
+      "Add": [
+       "SYS_PTRACE"
+      ]
+     }
+    },
+    "ExtraHosts": [
+     {
+      "Hostname": "x",
+      "IpAddress": "1.1.1.1"
+     }
+    ],
+    "SystemControls": [
+     {
+      "Namespace": "net.ipv4.tcp_syncookies",
+      "Value": "1"
+     }
+    ],
+    "RestartPolicy": {
+     "Enabled": true
+    }
+   }
+  ],
+  "aws": [
+   {
+    "Name": "b",
+    "Image": "nginx",
+    "Memory": 64,
+    "Essential": false,
+    "PortMappings": [
+     {
+      "ContainerPort": 80
+     }
+    ],
+    "VolumesFrom": [
+     {
+      "SourceContainer": "a"
+     }
+    ],
+    "DependsOn": [
+     {
+      "ContainerName": "a",
+      "Condition": "START"
+     }
+    ]
+   },
+   {
+    "Name": "a",
+    "Image": "nginx",
+    "Memory": 64,
+    "MountPoints": [
+     {
+      "SourceVolume": "v",
+      "ContainerPath": "/v"
+     }
+    ],
+    "Ulimits": [
+     {
+      "Name": "nofile",
+      "SoftLimit": 9,
+      "HardLimit": 9
+     }
+    ],
+    "LogConfiguration": {
+     "LogDriver": "json-file"
+    },
+    "HealthCheck": {
+     "Command": [
+      "CMD",
+      "true"
+     ],
+     "Interval": 30,
+     "Timeout": 5,
+     "Retries": 3
+    },
+    "LinuxParameters": {
+     "Capabilities": {
+      "Add": [
+       "SYS_PTRACE"
+      ]
+     },
+     "Devices": [
+      {
+       "HostPath": "/dev/null"
+      }
+     ],
+     "Tmpfs": [
+      {
+       "ContainerPath": "/t",
+       "Size": 1
+      }
+     ]
+    },
+    "SystemControls": [
+     {
+      "Namespace": "net.ipv4.tcp_syncookies",
+      "Value": "1"
+     }
+    ],
+    "ExtraHosts": [
+     {
+      "Hostname": "x",
+      "IpAddress": "1.1.1.1"
+     }
+    ],
+    "RestartPolicy": {
+     "Enabled": true
+    }
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudTrail::Trail",
+  "region": "us-east-1",
+  "path": "EventSelectors",
+  "template": [
+   {
+    "DataResources": [
+     {
+      "Type": "AWS::S3::Object"
+     }
+    ]
+   }
+  ],
+  "aws": [
+   {
+    "ReadWriteType": "All",
+    "IncludeManagementEvents": true,
+    "DataResources": [
+     {
+      "Type": "AWS::S3::Object",
+      "Values": []
+     }
+    ],
+    "ExcludeManagementEventSources": []
+   }
+  ]
+ },
+ {
+  "type": "AWS::AutoScaling::AutoScalingGroup",
+  "region": "us-east-1",
+  "path": "LifecycleHookSpecificationList",
+  "template": [
+   {
+    "LifecycleHookName": "h",
+    "LifecycleTransition": "autoscaling:EC2_INSTANCE_LAUNCHING"
+   }
+  ],
+  "aws": [
+   {
+    "LifecycleHookName": "h",
+    "LifecycleTransition": "autoscaling:EC2_INSTANCE_LAUNCHING",
+    "HeartbeatTimeout": 3600,
+    "DefaultResult": "ABANDON"
+   }
+  ]
+ },
+ {
+  "type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+  "region": "us-east-1",
+  "path": "Actions",
+  "template": [
+   {
+    "Type": "forward",
+    "ForwardConfig": {
+     "TargetGroups": [
+      {
+       "TargetGroupArn": "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/CdkmOmit-8bbe089f52f2/2dea512475121349"
+      }
+     ]
+    }
+   }
+  ],
+  "aws": [
+   {
+    "TargetGroupArn": "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/CdkmOmit-8bbe089f52f2/2dea512475121349",
+    "Type": "forward",
+    "ForwardConfig": {
+     "TargetGroups": [
+      {
+       "TargetGroupArn": "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/CdkmOmit-8bbe089f52f2/2dea512475121349",
+       "Weight": 1
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "type": "AWS::ECS::Service",
+  "region": "us-east-1",
+  "path": "CapacityProviderStrategy",
+  "template": [
+   {
+    "CapacityProvider": "FARGATE",
+    "Weight": 1
+   }
+  ],
+  "aws": [
+   {
+    "CapacityProvider": "FARGATE",
+    "Weight": 1,
+    "Base": 0
+   }
+  ]
+ },
+ {
+  "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+  "region": "us-east-1",
+  "path": "Targets",
+  "template": [
+   {
+    "Id": "10.8.0.9"
+   }
+  ],
+  "aws": [
+   {
+    "Id": "10.8.0.9",
+    "AvailabilityZone": "us-east-1a"
+   }
+  ]
  }
 ]

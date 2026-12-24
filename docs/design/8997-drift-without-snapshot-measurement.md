@@ -11,6 +11,8 @@ unlisted: true
 
 **What a result covers.** The properties the fixtures declare, with the values they declare. A property no fixture sets is not measured, even on a type listed here.
 
+**Members a list element leaves out** ([#9183](https://github.com/go-to-k/cdkd/issues/9183), us-east-1, 2026-12-25). A second run declared only the required members of 30 types' list elements. 13 types read back a member the template omits; each has a row now. `tests/fixtures/drift-omitted-list-members-9183.json` lists the members measured to stay absent and counts, per type with an SDK provider, those not measured yet.
+
 **Where the knowledge lives.** `src/analyzer/drift-aws-spellings.ts`, `src/analyzer/drift-array-element-members.ts`, `src/provisioning/positional-list-classification.ts` and `src/provisioning/never-read-properties.ts`. `src/analyzer/drift-verbatim-paths.ts` holds the policy texts. Add a row from a measurement, never from a guess. Each holds the exact value AWS fills in, except the size and IOPS of a Lightsail disk, which the disk decides. The measured values are in `tests/fixtures/drift-measured-pairs-8997.json`.
 
 ## Measured: false drift found, now fixed (59 types)

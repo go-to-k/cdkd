@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as appsync from 'aws-cdk-lib/aws-appsync';
+import * as autoscaling from 'aws-cdk-lib/aws-autoscaling';
 import * as backup from 'aws-cdk-lib/aws-backup';
 import * as batch from 'aws-cdk-lib/aws-batch';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
@@ -7,10 +8,12 @@ import * as elb from 'aws-cdk-lib/aws-elasticloadbalancing';
 import * as codebuild from 'aws-cdk-lib/aws-codebuild';
 import * as codecommit from 'aws-cdk-lib/aws-codecommit';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
+import * as dlm from 'aws-cdk-lib/aws-dlm';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as elasticache from 'aws-cdk-lib/aws-elasticache';
+import * as events from 'aws-cdk-lib/aws-events';
 import * as glue from 'aws-cdk-lib/aws-glue';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as kms from 'aws-cdk-lib/aws-kms';
@@ -50,6 +53,8 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     const role = new iam.Role(this, 'Role', {
       assumedBy: new iam.CompositePrincipal(
         new iam.ServicePrincipal('codebuild.amazonaws.com'),
+        new iam.ServicePrincipal('dlm.amazonaws.com'),
+        new iam.ServicePrincipal('events.amazonaws.com'),
         new iam.ServicePrincipal('glue.amazonaws.com'),
         new iam.ServicePrincipal('lambda.amazonaws.com'),
         new iam.ServicePrincipal('scheduler.amazonaws.com')
@@ -67,7 +72,17 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       },
     };
     new codebuild.CfnProject(this, 'Build', { ...project, encryptionKey: key.keyId });
-    new codebuild.CfnProject(this, 'AliasBuild', { ...project, encryptionKey: 'alias/aws/s3' });
+    const artifacts = new s3.CfnBucket(this, 'Artifacts', {
+      analyticsConfigurations: [{ id: 'a', storageClassAnalysis: {} }],
+    });
+    new codebuild.CfnProject(this, 'AliasBuild', {
+      ...project,
+      environment: { ...project.environment, environmentVariables: [{ name: 'A', value: 'a' }] },
+      secondaryArtifacts: [
+        { type: 'S3', artifactIdentifier: 'art', location: artifacts.ref, name: 'out' },
+      ],
+      encryptionKey: 'alias/aws/s3',
+    });
 
     const password = new secretsmanager.CfnSecret(this, 'Password', {
       generateSecretString: { passwordLength: 32, requireEachIncludedType: true },
@@ -120,7 +135,10 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     const group = new ec2.SecurityGroup(this, 'Group', { vpc });
     const subnets = vpc.publicSubnets.map((s) => s.subnetId);
 
-    const cluster = new ecs.CfnCluster(this, 'Cluster');
+    const cluster = new ecs.CfnCluster(this, 'Cluster', {
+      capacityProviders: ['FARGATE', 'FARGATE_SPOT'],
+      defaultCapacityProviderStrategy: [{ capacityProvider: 'FARGATE' }],
+    });
     const image = 'public.ecr.aws/nginx/nginx:latest';
     const fargate = new ecs.CfnTaskDefinition(this, 'FargateTask', {
       family: `${NAME}-fargate`,
@@ -145,8 +163,32 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
           command: [],
           entryPoint: [],
           dockerLabels: {},
+          healthCheck: { command: ['CMD', 'true'] },
         },
       ],
+      volumes: [{ name: 'v' }, { name: 'd', dockerVolumeConfiguration: {} }],
+    });
+    new events.CfnRule(this, 'TaskRule', {
+      scheduleExpression: 'rate(1 day)',
+      state: 'DISABLED',
+      targets: [
+        {
+          id: 'task',
+          arn: cluster.attrArn,
+          roleArn: role.roleArn,
+          ecsParameters: { taskDefinitionArn: fargate.ref },
+        },
+      ],
+    });
+    new ecs.CfnService(this, 'SpotService', {
+      cluster: cluster.ref,
+      taskDefinition: fargate.ref,
+      desiredCount: 0,
+      capacityProviderStrategy: [
+        { capacityProvider: 'FARGATE', weight: 1 },
+        { capacityProvider: 'FARGATE_SPOT' },
+      ],
+      networkConfiguration: { awsvpcConfiguration: { subnets } },
     });
     new ecs.CfnService(this, 'Service', {
       cluster: cluster.ref,
@@ -163,19 +205,20 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       },
     });
 
-    new elbv2.CfnLoadBalancer(this, 'Alb', {
+    const alb = new elbv2.CfnLoadBalancer(this, 'Alb', {
       scheme: 'internal',
       subnets,
       securityGroups: [group.securityGroupId],
       loadBalancerAttributes: [{ key: 'idle_timeout.timeout_seconds', value: '30' }],
     });
-    new elbv2.CfnTargetGroup(this, 'TargetGroup', {
+    const target = new elbv2.CfnTargetGroup(this, 'TargetGroup', {
       vpcId: vpc.vpcId,
       port: 80,
       protocol: 'HTTP',
       targetType: 'ip',
       targetGroupAttributes: [{ key: 'deregistration_delay.timeout_seconds', value: '5' }],
     });
+    this.addOmittedMembers(role, vpc, alb, target);
 
     const zone = new route53.CfnHostedZone(this, 'Zone', {
       name: ZONE,
@@ -204,6 +247,84 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
         maxvCpus: 1,
         subnets,
         securityGroupIds: [group.securityGroupId],
+      },
+    });
+  }
+
+  /** Members of a list element that the template leaves out and AWS fills in. */
+  private addOmittedMembers(
+    role: iam.Role,
+    vpc: ec2.Vpc,
+    alb: elbv2.CfnLoadBalancer,
+    target: elbv2.CfnTargetGroup
+  ): void {
+    const other = new elbv2.CfnTargetGroup(this, 'OtherTargets', {
+      vpcId: vpc.vpcId,
+      port: 80,
+      protocol: 'HTTP',
+      targetType: 'ip',
+      targets: [{ id: '10.0.0.9' }],
+    });
+    const forward = (...groups: elbv2.CfnTargetGroup[]) => [
+      {
+        type: 'forward',
+        forwardConfig: { targetGroups: groups.map((g) => ({ targetGroupArn: g.ref })) },
+      },
+    ];
+    const listener = new elbv2.CfnListener(this, 'Listener', {
+      loadBalancerArn: alb.ref,
+      port: 80,
+      protocol: 'HTTP',
+      defaultActions: forward(target),
+    });
+    new elbv2.CfnListenerRule(this, 'SplitRule', {
+      listenerArn: listener.ref,
+      priority: 1,
+      conditions: [{ field: 'path-pattern', values: ['/x'] }],
+      actions: forward(target, other),
+    });
+    const template = new ec2.CfnLaunchTemplate(this, 'LaunchTemplate', {
+      launchTemplateData: {
+        instanceType: 't3.nano',
+        imageId:
+          '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}',
+      },
+    });
+    new autoscaling.CfnAutoScalingGroup(this, 'Scaling', {
+      minSize: '0',
+      maxSize: '0',
+      vpcZoneIdentifier: vpc.publicSubnets.map((s) => s.subnetId),
+      launchTemplate: {
+        launchTemplateId: template.ref,
+        version: template.attrLatestVersionNumber,
+      },
+      lifecycleHookSpecificationList: [
+        {
+          lifecycleHookName: 'h',
+          lifecycleTransition: 'autoscaling:EC2_INSTANCE_LAUNCHING',
+        },
+      ],
+    });
+    new dlm.CfnLifecyclePolicy(this, 'Snapshots', {
+      description: 'd',
+      state: 'DISABLED',
+      executionRoleArn: role.roleArn,
+      policyDetails: {
+        resourceTypes: ['VOLUME'],
+        targetTags: [{ key: NAME, value: 'none' }],
+        schedules: [
+          {
+            name: 'daily',
+            createRule: { interval: 24, intervalUnit: 'HOURS' },
+            retainRule: { count: 1 },
+          },
+          {
+            name: 'weekly',
+            createRule: { cronExpression: 'cron(0 0 ? * 1 *)' },
+            retainRule: { count: 3 },
+            crossRegionCopyRules: [{ target: 'us-west-2', encrypted: false }],
+          },
+        ],
       },
     });
   }
@@ -271,7 +392,16 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
   }
 
   private addApi(): void {
-    const api = new appsync.CfnGraphQLApi(this, 'Api', { name: NAME, authenticationType: 'API_KEY' });
+    const api = new appsync.CfnGraphQLApi(this, 'Api', {
+      name: NAME,
+      authenticationType: 'API_KEY',
+      additionalAuthenticationProviders: [
+        {
+          authenticationType: 'OPENID_CONNECT',
+          openIdConnectConfig: { issuer: 'https://example.com' },
+        },
+      ],
+    });
     const schema = new appsync.CfnGraphQLSchema(this, 'ApiSchema', {
       apiId: api.attrApiId,
       definition: 'type Query { a: String }',

@@ -1,0 +1,302 @@
+{
+ "clean": {
+  "AWS::ApiGateway::Method": [
+   "Integration.IntegrationResponses.ContentHandling",
+   "Integration.IntegrationResponses.SelectionPattern"
+  ],
+  "AWS::ApiGateway::Stage": [
+   "MethodSettings.CacheDataEncrypted",
+   "MethodSettings.CacheTtlInSeconds",
+   "MethodSettings.CachingEnabled",
+   "MethodSettings.DataTraceEnabled",
+   "MethodSettings.LoggingLevel",
+   "MethodSettings.ThrottlingBurstLimit",
+   "MethodSettings.ThrottlingRateLimit"
+  ],
+  "AWS::AppSync::GraphQLApi": [
+   "AdditionalAuthenticationProviders.OpenIDConnectConfig.ClientId"
+  ],
+  "AWS::AutoScaling::AutoScalingGroup": [
+   "LifecycleHookSpecificationList.NotificationMetadata",
+   "LifecycleHookSpecificationList.NotificationTargetARN",
+   "LifecycleHookSpecificationList.RoleARN",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.ImageId",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.WeightedCapacity"
+  ],
+  "AWS::CloudWatch::Alarm": [
+   "Metrics.AccountId",
+   "Metrics.Expression",
+   "Metrics.Label",
+   "Metrics.MetricStat.Unit",
+   "Metrics.Period",
+   "Metrics.ReturnData"
+  ],
+  "AWS::CloudWatch::AnomalyDetector": [
+   "MetricMathAnomalyDetector.MetricDataQueries.AccountId",
+   "MetricMathAnomalyDetector.MetricDataQueries.Expression",
+   "MetricMathAnomalyDetector.MetricDataQueries.Label",
+   "MetricMathAnomalyDetector.MetricDataQueries.MetricStat.Unit",
+   "MetricMathAnomalyDetector.MetricDataQueries.Period",
+   "MetricMathAnomalyDetector.MetricDataQueries.ReturnData"
+  ],
+  "AWS::CodeBuild::Project": [
+   "SecondaryArtifacts.OverrideArtifactName",
+   "SecondaryArtifacts.Path",
+   "SecondarySources.BuildSpec",
+   "SecondarySources.GitCloneDepth",
+   "SecondarySources.InsecureSsl",
+   "SecondarySources.ReportBuildStatus"
+  ],
+  "AWS::Cognito::UserPool": [
+   "Schema.DeveloperOnlyAttribute",
+   "Schema.Mutable",
+   "Schema.Required"
+  ],
+  "AWS::DLM::LifecyclePolicy": [
+   "PolicyDetails.Schedules.CopyTags",
+   "PolicyDetails.Schedules.CreateRule.CronExpression",
+   "PolicyDetails.Schedules.CreateRule.Interval",
+   "PolicyDetails.Schedules.CreateRule.IntervalUnit",
+   "PolicyDetails.Schedules.CreateRule.Location",
+   "PolicyDetails.Schedules.CrossRegionCopyRules.CmkArn",
+   "PolicyDetails.Schedules.CrossRegionCopyRules.TargetRegion",
+   "PolicyDetails.Schedules.RetainRule.Interval",
+   "PolicyDetails.Schedules.RetainRule.IntervalUnit"
+  ],
+  "AWS::DynamoDB::GlobalTable": [
+   "Replicas.DeletionProtectionEnabled",
+   "Replicas.DisassociationProtectionEnabled",
+   "Replicas.GlobalTableSettingsReplicationMode",
+   "Replicas.TableClass"
+  ],
+  "AWS::EC2::Instance": [
+   "BlockDeviceMappings.Ebs.DeleteOnTermination",
+   "BlockDeviceMappings.Ebs.Encrypted",
+   "BlockDeviceMappings.Ebs.Iops",
+   "BlockDeviceMappings.Ebs.KmsKeyId",
+   "BlockDeviceMappings.Ebs.SnapshotId",
+   "BlockDeviceMappings.Ebs.Throughput",
+   "BlockDeviceMappings.Ebs.VolumeType",
+   "BlockDeviceMappings.VirtualName",
+   "NetworkInterfaces.AssociateCarrierIpAddress",
+   "NetworkInterfaces.AssociatePublicIpAddress",
+   "NetworkInterfaces.DeleteOnTermination",
+   "NetworkInterfaces.Description",
+   "NetworkInterfaces.Ipv6AddressCount",
+   "NetworkInterfaces.NetworkInterfaceId",
+   "NetworkInterfaces.PrivateIpAddress",
+   "NetworkInterfaces.SecondaryPrivateIpAddressCount"
+  ],
+  "AWS::EC2::SecurityGroup": [
+   "SecurityGroupEgress.CidrIpv6",
+   "SecurityGroupEgress.Description",
+   "SecurityGroupEgress.DestinationPrefixListId",
+   "SecurityGroupEgress.DestinationSecurityGroupId",
+   "SecurityGroupEgress.FromPort",
+   "SecurityGroupEgress.ToPort",
+   "SecurityGroupIngress.CidrIpv6",
+   "SecurityGroupIngress.Description",
+   "SecurityGroupIngress.FromPort",
+   "SecurityGroupIngress.SourcePrefixListId",
+   "SecurityGroupIngress.SourceSecurityGroupId",
+   "SecurityGroupIngress.SourceSecurityGroupName",
+   "SecurityGroupIngress.SourceSecurityGroupOwnerId",
+   "SecurityGroupIngress.ToPort"
+  ],
+  "AWS::ECS::Service": [
+   "LoadBalancers.LoadBalancerName",
+   "ServiceConnectConfiguration.Services.ClientAliases.DnsName",
+   "ServiceConnectConfiguration.Services.DiscoveryName",
+   "ServiceConnectConfiguration.Services.IngressPortOverride"
+  ],
+  "AWS::ECS::TaskDefinition": [
+   "ContainerDefinitions.Cpu",
+   "ContainerDefinitions.DisableNetworking",
+   "ContainerDefinitions.HealthCheck.StartPeriod",
+   "ContainerDefinitions.Hostname",
+   "ContainerDefinitions.Interactive",
+   "ContainerDefinitions.LinuxParameters.Devices.ContainerPath",
+   "ContainerDefinitions.LinuxParameters.InitProcessEnabled",
+   "ContainerDefinitions.LinuxParameters.MaxSwap",
+   "ContainerDefinitions.LinuxParameters.SharedMemorySize",
+   "ContainerDefinitions.LinuxParameters.Swappiness",
+   "ContainerDefinitions.Memory",
+   "ContainerDefinitions.MemoryReservation",
+   "ContainerDefinitions.MountPoints.ReadOnly",
+   "ContainerDefinitions.PortMappings.AppProtocol",
+   "ContainerDefinitions.PortMappings.ContainerPortRange",
+   "ContainerDefinitions.PortMappings.Name",
+   "ContainerDefinitions.Privileged",
+   "ContainerDefinitions.PseudoTerminal",
+   "ContainerDefinitions.ReadonlyRootFilesystem",
+   "ContainerDefinitions.RestartPolicy.RestartAttemptPeriod",
+   "ContainerDefinitions.StartTimeout",
+   "ContainerDefinitions.StopTimeout",
+   "ContainerDefinitions.User",
+   "ContainerDefinitions.VersionConsistency",
+   "ContainerDefinitions.VolumesFrom.ReadOnly",
+   "ContainerDefinitions.WorkingDirectory",
+   "Volumes.ConfiguredAtLaunch",
+   "Volumes.DockerVolumeConfiguration.Autoprovision",
+   "Volumes.Host.SourcePath"
+  ],
+  "AWS::EFS::FileSystem": [
+   "LifecyclePolicies.TransitionToArchive",
+   "LifecyclePolicies.TransitionToPrimaryStorageClass"
+  ],
+  "AWS::ElasticLoadBalancingV2::Listener": [
+   "DefaultActions.FixedResponseConfig.MessageBody",
+   "DefaultActions.Order"
+  ],
+  "AWS::ElasticLoadBalancingV2::LoadBalancer": [
+   "SubnetMappings.AllocationId",
+   "SubnetMappings.IPv6Address",
+   "SubnetMappings.PrivateIPv4Address",
+   "SubnetMappings.SourceNatIpv6Prefix"
+  ],
+  "AWS::ElasticLoadBalancingV2::TargetGroup": [
+   "Targets.Port",
+   "Targets.QuicServerId"
+  ],
+  "AWS::Events::Rule": [
+   "Targets.EcsParameters.Group",
+   "Targets.EcsParameters.LaunchType",
+   "Targets.EcsParameters.PlatformVersion",
+   "Targets.EcsParameters.PropagateTags",
+   "Targets.EcsParameters.ReferenceId",
+   "Targets.Input",
+   "Targets.InputPath",
+   "Targets.RetryPolicy.MaximumEventAgeInSeconds",
+   "Targets.RoleArn"
+  ],
+  "AWS::Glue::Crawler": [
+   "Targets.DynamoDBTargets.ScanAll",
+   "Targets.DynamoDBTargets.ScanRate",
+   "Targets.S3Targets.ConnectionName",
+   "Targets.S3Targets.DlqEventQueueArn",
+   "Targets.S3Targets.EventQueueArn",
+   "Targets.S3Targets.SampleSize"
+  ],
+  "AWS::Glue::Table": [
+   "TableInput.PartitionKeys.Comment",
+   "TableInput.PartitionKeys.Type",
+   "TableInput.StorageDescriptor.Columns.Comment",
+   "TableInput.StorageDescriptor.Columns.Type"
+  ],
+  "AWS::Glue::Trigger": [
+   "Actions.CrawlerName",
+   "Actions.SecurityConfiguration",
+   "Actions.Timeout",
+   "Predicate.Conditions.CrawlState",
+   "Predicate.Conditions.CrawlerName",
+   "Predicate.Conditions.JobName",
+   "Predicate.Conditions.State"
+  ],
+  "AWS::Pipes::Pipe": [
+   "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.Cpu",
+   "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.Memory",
+   "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.MemoryReservation",
+   "TargetParameters.EcsTaskParameters.PlacementConstraints.Expression",
+   "TargetParameters.EcsTaskParameters.PlacementStrategy.Field"
+  ],
+  "AWS::S3::Bucket": [
+   "AnalyticsConfigurations.Prefix",
+   "CorsConfiguration.CorsRules.Id",
+   "CorsConfiguration.CorsRules.MaxAge",
+   "IntelligentTieringConfigurations.Prefix",
+   "InventoryConfigurations.Destination.BucketAccountId",
+   "InventoryConfigurations.Destination.Prefix",
+   "InventoryConfigurations.Prefix",
+   "LifecycleConfiguration.Rules.ExpirationDate",
+   "LifecycleConfiguration.Rules.ExpirationInDays",
+   "LifecycleConfiguration.Rules.ExpiredObjectDeleteMarker",
+   "LifecycleConfiguration.Rules.NoncurrentVersionExpiration.NewerNoncurrentVersions",
+   "LifecycleConfiguration.Rules.NoncurrentVersionExpirationInDays",
+   "LifecycleConfiguration.Rules.NoncurrentVersionTransitions.NewerNoncurrentVersions",
+   "LifecycleConfiguration.Rules.ObjectSizeGreaterThan",
+   "LifecycleConfiguration.Rules.ObjectSizeLessThan",
+   "LifecycleConfiguration.Rules.Prefix",
+   "LifecycleConfiguration.Rules.Transitions.TransitionDate",
+   "MetricsConfigurations.AccessPointArn",
+   "MetricsConfigurations.Prefix",
+   "ReplicationConfiguration.Rules.Destination.Account",
+   "ReplicationConfiguration.Rules.Destination.StorageClass",
+   "ReplicationConfiguration.Rules.Prefix"
+  ],
+  "AWS::Scheduler::Schedule": [
+   "Target.EcsParameters.PlacementConstraints.Expression",
+   "Target.EcsParameters.PlacementStrategy.Field"
+  ],
+  "AWS::WAFv2::WebACL": [
+   "Rules.Action.Block.CustomResponse.CustomResponseBodyKey",
+   "Rules.Statement.ByteMatchStatement.SearchStringBase64",
+   "Rules.Statement.ManagedRuleGroupStatement.Version",
+   "Rules.Statement.SqliMatchStatement.FieldToMatch.Body.OversizeHandling",
+   "Rules.Statement.SqliMatchStatement.SensitivityLevel"
+  ]
+ },
+ "unmeasured": {
+  "AWS::ApiGateway::Authorizer": 1,
+  "AWS::ApiGateway::Deployment": 10,
+  "AWS::ApiGateway::Stage": 3,
+  "AWS::AppConfig::Environment": 1,
+  "AWS::AppSync::GraphQLApi": 7,
+  "AWS::AutoScaling::AutoScalingGroup": 29,
+  "AWS::BedrockAgentCore::Runtime": 9,
+  "AWS::Budgets::Budget": 2,
+  "AWS::CertificateManager::Certificate": 3,
+  "AWS::CloudFormation::Stack": 4,
+  "AWS::CloudFront::Distribution": 29,
+  "AWS::CloudTrail::Trail": 2,
+  "AWS::CloudWatch::Alarm": 2,
+  "AWS::CodeBuild::Project": 11,
+  "AWS::CodeCommit::Repository": 1,
+  "AWS::Cognito::UserPool": 8,
+  "AWS::DLM::LifecyclePolicy": 24,
+  "AWS::DynamoDB::GlobalTable": 30,
+  "AWS::DynamoDB::Table": 10,
+  "AWS::EC2::Instance": 5,
+  "AWS::EC2::NatGateway": 2,
+  "AWS::EC2::SecurityGroup": 2,
+  "AWS::ECS::Cluster": 5,
+  "AWS::ECS::Service": 51,
+  "AWS::ECS::TaskDefinition": 37,
+  "AWS::EFS::AccessPoint": 2,
+  "AWS::EFS::FileSystem": 8,
+  "AWS::EMR::Cluster": 94,
+  "AWS::EMR::InstanceFleetConfig": 8,
+  "AWS::EMR::InstanceGroupConfig": 12,
+  "AWS::ElasticLoadBalancingV2::Listener": 6,
+  "AWS::ElasticLoadBalancingV2::LoadBalancer": 3,
+  "AWS::ElasticLoadBalancingV2::TargetGroup": 2,
+  "AWS::Events::Rule": 20,
+  "AWS::FraudDetector::Detector": 38,
+  "AWS::GameLift::GameServerGroup": 3,
+  "AWS::Glue::Crawler": 17,
+  "AWS::Glue::Database": 1,
+  "AWS::Glue::SecurityConfiguration": 2,
+  "AWS::Glue::Table": 7,
+  "AWS::Glue::Trigger": 3,
+  "AWS::KinesisFirehose::DeliveryStream": 2,
+  "AWS::Lambda::EventSourceMapping": 10,
+  "AWS::Lambda::Function": 2,
+  "AWS::Lambda::MicrovmImage": 1,
+  "AWS::Lambda::NetworkConnector": 1,
+  "AWS::Neptune::DBCluster": 2,
+  "AWS::Pipes::Pipe": 14,
+  "AWS::RDS::DBCluster": 2,
+  "AWS::RDS::DBInstance": 15,
+  "AWS::RDS::DBProxy": 6,
+  "AWS::RDS::DBProxyEndpoint": 2,
+  "AWS::RDS::DBProxyTargetGroup": 1,
+  "AWS::RDS::DBSubnetGroup": 1,
+  "AWS::S3::Bucket": 21,
+  "AWS::S3Express::DirectoryBucket": 12,
+  "AWS::S3Tables::Table": 4,
+  "AWS::SNS::Topic": 3,
+  "AWS::SSM::Document": 6,
+  "AWS::Scheduler::Schedule": 4,
+  "AWS::StepFunctions::StateMachine": 1,
+  "AWS::WAFv2::WebACL": 41
+ }
+}
