@@ -134,9 +134,9 @@ export function settleUnreadKeysAtCapture(
   if (left.length > 0) record.unreadKeysAtCapture = left;
 }
 
-/** The top-level key a note is about. */
+/** The top-level key a note is about: `Key`, `Key[Member=value]` or `Key (detail)`. */
 export function unreadKeyOf(name: string): string {
-  return elementNoteOf(name)?.key ?? name;
+  return elementNoteOf(name)?.key ?? name.split(' (')[0]!;
 }
 
 /** After `keys` of the baseline took the value of a read that answered them whole. */

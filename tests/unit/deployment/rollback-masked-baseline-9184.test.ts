@@ -291,7 +291,7 @@ describe.each(['completed', 'failed'] as const)('the revert of a %s update', (ar
     expect(resource.undeclaredWrittenKeys).toBeUndefined();
   });
 
-  it.each(['Note', 'Memory[Id=x]'])('keeps the baseline where the read could not answer %s', async (name) => {
+  it.each(['Note', 'Memory[Id=x]', 'Memory (Policy, us-east-1)'])('keeps the baseline where the read could not answer %s', async (name) => {
     const live = { ...declared, ...clear };
     const { stored } = await rollBack(arm, {
       declared,
@@ -314,7 +314,7 @@ describe.each(['completed', 'failed'] as const)('the revert of a %s update', (ar
       declared,
       forward,
       snapshot: { ...declared, Net: { Late: 'outside' }, ...masked },
-      extra: { unreadKeysAtCapture: ['Net[Id=x]', 'Other'] },
+      extra: { unreadKeysAtCapture: ['Net[Id=x]', 'Net (Policy, us-east-1)', 'Other'] },
       live: { ...declared, ...clear },
       provider: { getDriftLateReadPaths: () => ['Net.Late'] },
     });
