@@ -2866,5 +2866,24 @@
     "AvailabilityZone": "us-east-1a"
    }
   ]
+ },
+ {
+  "type": "AWS::CloudTrail::Trail",
+  "region": "us-east-1",
+  "path": "EventSelectors",
+  "template": [
+   {
+    "ReadWriteType": "All",
+    "IncludeManagementEvents": true
+   }
+  ],
+  "aws": [
+   {
+    "ReadWriteType": "All",
+    "IncludeManagementEvents": true,
+    "DataResources": [],
+    "ExcludeManagementEventSources": []
+   }
+  ]
  }
 ]
