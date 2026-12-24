@@ -243,6 +243,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
             declaredEmptyProperties: declaredEmptyProperties(stateResource.properties),
             declaredTrueProperties: declaredTrueProperties(stateResource.properties),
             declaredSetProperties: declaredSetProperties(stateResource.properties),
+            // An unsettled record can lack a member the template declares.
+            ...(unsettledPropertiesOf(stateResource).size === 0 && {
+              recordedTemplate: stateResource.properties,
+            }),
             ...(outcome.resourceType === 'AWS::EC2::SecurityGroup' && {
               siblingSgRuleIds: new Set(
                 siblingRecordedSgRuleIds(

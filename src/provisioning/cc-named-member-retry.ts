@@ -31,7 +31,7 @@ export function isContentRefusalCode(code: unknown): boolean {
   );
 }
 
-function refusalWords(message: string): string {
+export function refusalWords(message: string): string {
   return TRAILERS.reduce((text, trailer) => text.replace(trailer, ' '), message);
 }
 
@@ -58,7 +58,7 @@ function wordCount(name: string): number {
  * One-word member names are also English words: they count only beside a named ancestor, with some
  * ancestor name compound.
  */
-function namedInRefusal(tokens: readonly string[], words: string): boolean {
+export function namedInRefusal(tokens: readonly string[], words: string): boolean {
   const name = tokens[tokens.length - 1]!;
   if (!nameSpelledIn(name, words)) return false;
   if (wordCount(name) >= 2) return true;

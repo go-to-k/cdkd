@@ -37,6 +37,9 @@ export interface UpdateContext extends SecretMaskingContext {
 
   revertTemplateProperties?: Readonly<Record<string, unknown>> | undefined;
 
+  /** On a drift revert, whose desired bag is a read-back: read only which members it declares. */
+  recordedTemplate?: Readonly<Record<string, unknown>> | undefined;
+
   revertRecordedImageId?: string | undefined;
 
   /**

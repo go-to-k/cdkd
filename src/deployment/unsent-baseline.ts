@@ -12,6 +12,7 @@ import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { withMirroredMembers } from './mirrored-members.js';
+import { valueAtIndexed } from '../provisioning/cc-patch-model.js';
 import { maskedLeafCoordinatesOf } from './secret-redaction.js';
 import {
   type ExpectedBaseline,
@@ -81,6 +82,27 @@ export function keysReadDifferently(
         at(earlier, key) !== at(read, key)
     )
   );
+}
+
+/** The earlier baseline with AWS's value where cdkd's own update made AWS change it. */
+export function withResetMembersAsRead(
+  earlier: Bag,
+  read: Bag,
+  reset: readonly (readonly string[])[]
+): Bag {
+  if (reset.length === 0) return earlier;
+  const out = structuredClone(earlier);
+  for (const path of reset) {
+    const last = path.at(-1)!;
+    const holder = valueAtIndexed(out, path.slice(0, -1));
+    if (!isBag(holder)) continue;
+    // The record lists masked positions by path, so a masked member stays.
+    if (maskedLeafCoordinatesOf(holder[last]).length > 0) continue;
+    const now = valueAtIndexed(read, path);
+    if (now === undefined) delete holder[last];
+    else setOwn(holder, last, structuredClone(now));
+  }
+  return out;
 }
 
 const isBag = (value: unknown): value is Bag =>

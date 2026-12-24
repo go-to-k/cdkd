@@ -354,7 +354,8 @@ export class ObservedCapture {
             prior,
             settle,
             kept,
-            journaled
+            journaled,
+            sent?.resetUndeclared
           );
         } else {
           const read = settle ? await settle(carried) : carried;
