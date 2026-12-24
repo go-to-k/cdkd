@@ -115,13 +115,10 @@ describe.each(Object.entries(CASES))('%s', (_name, { parent, child, grandchild }
     return known;
   };
 
-  it('the change reaches every reader, or without KMS those a hash tells', async () => {
+  it('the change reaches every reader, with and without KMS', async () => {
     const all = [...READERS].sort();
     expect((await unrefused(true)).changed.sort()).toEqual(all);
-    const { changed } = await unrefused(false);
-    // With no MAC a value the parent passed counts as unchanged, and the plan warns.
-    if (child === undefined) expect(changed.sort()).toEqual(all);
-    else expect(changed.length).toBeLessThan(all.length);
+    expect((await unrefused(false)).changed.sort()).toEqual(all);
   });
 
   it.each(

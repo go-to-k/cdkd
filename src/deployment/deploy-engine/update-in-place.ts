@@ -404,7 +404,7 @@ export async function updateInPlace(
     );
     const childChangedNothing =
       getCurrentNestedStackContext()?.childUnaddressed?.last?.changedNothing === true;
-    if (childChangedNothing && nestedInputsUnchanged(change, currentResource)) {
+    if (childChangedNothing && nestedInputsUnchanged(change, currentResource, noEchoHeldPaths)) {
       engine.secretsRun.unchangedChildRuns.add(logicalId);
     }
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);

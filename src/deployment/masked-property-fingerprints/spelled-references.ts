@@ -6,6 +6,7 @@ import type { ResourceState } from '../../types/state.js';
 import { boundSpelledFingerprints, SPELLED_FINGERPRINT_PREFIX } from './core.js';
 import { isPlainObject } from './input-walk.js';
 import type { SpelledTexts } from './nested-outputs.js';
+import { VALUE_TEXT_MARK } from './value-text.js';
 import {
   type BindingFingerprinter,
   type InputFingerprinter,
@@ -30,6 +31,35 @@ async function textsOf(
   } catch {
     return undefined;
   }
+}
+
+export type ValueTextVerdict = 'same' | 'unmoved-text' | 'moved' | 'unrecorded';
+
+/**
+ * Compares what the whole value is written from, whatever the template now spells it as. `'same'`
+ * proves the value; `'unmoved-text'` leaves a part, such as a `NoEcho` value, to its own check.
+ */
+export async function valueTextVerdict(
+  record: unknown,
+  key: string,
+  fingerprinter: InputFingerprinter | undefined
+): Promise<ValueTextVerdict> {
+  const recorded = recordedDigests(record, key)?.find((digest) =>
+    digest.startsWith(VALUE_TEXT_MARK)
+  );
+  if (recorded === undefined) return 'unrecorded';
+  const now = (await textsOf(key, fingerprinter))?.value;
+  if (now === undefined) return 'unrecorded';
+  if (now.digest !== recorded) return 'moved';
+  return now.closed ? 'same' : 'unmoved-text';
+}
+
+function recordedDigests(record: unknown, key: string): string[] | undefined {
+  return maskedPropertySpelledFingerprintsOf(record)
+    .get(key)
+    ?.slice(SPELLED_FINGERPRINT_PREFIX.length)
+    .split('+')[0]!
+    .split(',');
 }
 
 export async function maskedSpelledFingerprintsFor(
@@ -61,9 +91,9 @@ export async function spelledReferencesVerdict(
 ): Promise<SpelledVerdict> {
   const now = await textsOf(key, fingerprinter);
   if (now === undefined) return 'same';
-  const recorded = maskedPropertySpelledFingerprintsOf(record).get(key);
-  if (recorded === undefined) return 'unrecorded';
-  const sent = recorded.slice(SPELLED_FINGERPRINT_PREFIX.length).split('+')[0]!.split(',');
+  const sent = recordedDigests(record, key);
+  if (sent === undefined) return now.used.length === 0 ? 'same' : 'unrecorded';
+  if (now.value !== undefined && sent.includes(now.value.digest)) return 'same';
   return now.used.every((digest) => sent.includes(digest)) ? 'same' : 'moved';
 }
 

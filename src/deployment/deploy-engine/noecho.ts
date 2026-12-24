@@ -69,6 +69,12 @@ export class NoEchoRunState {
    * are dropped.
    */
   noEchoMacSent = new Map<string, Set<string>>();
+
+  /**
+   * The planned readers of each nested stack that takes a `NoEcho` value. Until all are sent, its
+   * record gets no MACs, so a later deploy does not take the value as delivered.
+   */
+  readersToSend = new Map<string, Set<string>>();
   noEchoMacInputBindings = new Map<string, ReadonlyMap<string, string>>();
   passedSecretParameters: ReadonlySet<string> = new Set();
   passedSecretMacEntries = new Map<string, ReadonlyMap<string, PassedSecretMacsMember>>();

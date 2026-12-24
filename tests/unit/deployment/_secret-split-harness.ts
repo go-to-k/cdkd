@@ -119,6 +119,7 @@ export function secretSplitHarness(): Harness {
       const state = h.states.get(name);
       return state === undefined ? null : { state: structuredClone(state), etag: 'e' };
     },
+    listStacks: async () => [...h.states.keys()].map((stackName) => ({ stackName, region: REGION })),
     saveState: async (name: string, _r: string, next: StackState) => {
       h.states.set(name, JSON.parse(JSON.stringify(next)) as StackState);
       h.saves += 1;

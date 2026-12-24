@@ -12,18 +12,20 @@ import { declaresNoEcho } from '../noecho-declared.js';
 import { propertyNamedBy, unwalkedPropertyOf } from '../secret-redaction/repeated-property.js';
 import { canonicalJson } from './core.js';
 import { evaluatedString } from './public-references.js';
+import type { ValueText } from './value-text.js';
 import {
   getAttAttribute,
   isNestedStackRow,
   nestedOutputInput,
   type NestedOutputClass,
+  passedTextsOf,
   type PassedParameterClass,
 } from './nested-outputs.js';
 
 export type ParameterInput =
   | { kind: 'value'; value: unknown }
   /** `spelled`: the text of a public parameter that holds a reference; absent for any secret value. */
-  | { kind: 'secret'; spelled?: unknown }
+  | { kind: 'secret'; spelled?: unknown; passed?: ValueText | undefined }
   | { kind: 'unknown' };
 
 export interface MaskedInputSources {
@@ -117,6 +119,12 @@ export function parameterInputsFor(args: {
   const values = args.values ?? {};
   const inputs = new Map<string, ParameterInput>();
   const bound: Record<string, unknown> = {};
+  const texts = passedTextsOf(args.passedClasses);
+  const passedText = (name: string, noEcho: boolean): { passed?: ValueText } => {
+    const passed = texts?.get(name);
+    // The digest of a short value could confirm it, so a `NoEcho` one counts by its references only.
+    return passed === undefined || (noEcho && !carriesReference(passed.text)) ? {} : { passed };
+  };
   for (const name of Object.keys(declared)) {
     const definition = declared[name] as unknown;
     if (args.unbound?.has(name) || !Object.hasOwn(values, name)) {
@@ -144,7 +152,7 @@ export function parameterInputsFor(args: {
         name,
         !noEcho && !passed && spellsReference(value)
           ? { kind: 'secret', spelled: value }
-          : { kind: 'secret' }
+          : { kind: 'secret', ...(passed && passedText(name, noEcho)) }
       );
     } else {
       inputs.set(name, { kind: 'value', value });
@@ -328,7 +336,7 @@ export function taintOf(logicalId: string, walk: Walk): Taint {
   return result;
 }
 
-function conditionInput(name: string, walk: Walk): boolean | 'secret' | 'unknown' {
+export function conditionInput(name: string, walk: Walk): boolean | 'secret' | 'unknown' {
   const closure = conditionClosure(name, walk);
   if (closure.unknown || closure.unread) return 'unknown';
   if (closure.secret) return 'secret';
@@ -793,7 +801,7 @@ async function subInput(operand: unknown, walk: Walk): Promise<InputForm> {
   }
   if ((walk.echoed?.length ?? 0) > 0) {
     const forms = { ...Object.fromEntries(placeholders), ...(vars.form as object) };
-    return { form: joinOfSub(text, forms), concrete: false };
+    return { form: joinOfSub(text, forms), concrete: false, ...proof(walk, () => proven) };
   }
   return {
     form: { 'Fn::Sub': [text, vars.form, Object.fromEntries(placeholders)] },

@@ -26,7 +26,8 @@ const recheckRows = new WeakSet<PropertyChange>();
 
 export const isRecheckRow = (pc: PropertyChange): boolean => recheckRows.has(pc);
 
-function onlyRechecks(change: ResourceChange | undefined): boolean {
+/** Whether only a `NoEcho` value that may have moved unseen makes this row an update. */
+export function onlyRechecks(change: ResourceChange | undefined): boolean {
   const rows = change?.propertyChanges ?? [];
   return rows.length > 0 && rows.every((pc) => pc.noEchoPromoted === true || recheckRows.has(pc));
 }

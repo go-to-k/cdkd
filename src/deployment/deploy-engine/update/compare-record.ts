@@ -71,6 +71,7 @@ import {
   readsProducerReplacedThisRun,
 } from './helpers.js';
 import { readsNestedOutput, readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
+import { takenFnIfArms } from '../../recreate-target-readers.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
 import {
   holdReplayValues,
@@ -483,7 +484,7 @@ export async function compareWithRecord(
         !(
           recordMatchesDesired &&
           readsOnlyUnchangedChildren(
-            desiredProps[key],
+            takenFnIfArms(desiredProps[key], noEchoSources?.conditions ?? {}),
             engine.secretsRun.unchangedChildRuns,
             engine.replacementRun.plan
           )

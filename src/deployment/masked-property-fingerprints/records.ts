@@ -8,6 +8,7 @@ import {
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 import { passedSecretSendFailed } from '../passed-secret-marks.js';
+import { valueTextVerdict } from './spelled-references.js';
 import { holdsSplit, recordsReferenceUnmasked } from './split-reads.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
@@ -371,14 +372,21 @@ export async function movedMaskedProperties(
   for (const [key, fingerprint] of recorded) {
     if (!Object.hasOwn(templateProps, key) || !Object.hasOwn(properties, key)) continue;
     if (!holdsMaskLeaf((properties as Record<string, unknown>)[key])) continue;
+    const text = await valueTextVerdict(record, key, fingerprinter);
+    const passed =
+      fingerprinter && (await passedSecretVerdictOf(fingerprinter, key, record));
+    if (passed === 'changed') {
+      moved.push(key);
+      continue;
+    }
+    if (text === 'same') continue;
     if (maskedPropertyFingerprint(templateProps[key]) !== fingerprint) {
       moved.push(key);
       continue;
     }
-    if (fingerprinter === undefined) continue;
-    const passed = await passedSecretVerdictOf(fingerprinter, key, record);
-    if (passed === 'changed') {
-      moved.push(key);
+    if (fingerprinter === undefined || passed === undefined) continue;
+    if (text === 'moved') {
+      if (passed !== 'confirmed') moved.push(key);
       continue;
     }
     const bound = inputs.get(key);

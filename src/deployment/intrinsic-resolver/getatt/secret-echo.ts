@@ -27,6 +27,7 @@ import {
   type RecordedSecretValues,
 } from '../../secret-redaction.js';
 import { resolvedPlaintextOf } from '../../secret-redaction/pairs.js';
+import { dynamicReferenceSpans } from '../../secret-redaction/redact-path.js';
 import {
   derivedSecretTextOf,
   noteSecretEcho,
@@ -580,9 +581,22 @@ function isStoredForm(
     held.every(
       (leaf, i) =>
         leaf === forms[i] ||
-        (forms[i] === SECRET_MASK && resolvedPlaintextOf(own, leaf) === plain[i])
+        (forms[i] === SECRET_MASK && plaintextOfReferencesIn(leaf, own) === plain[i])
     )
   );
+}
+
+/** `leaf` with each reference replaced by its value, or `undefined` where one is not known. */
+function plaintextOfReferencesIn(leaf: string, own: RecordedSecretValues): string | undefined {
+  let out = '';
+  let from = 0;
+  for (const { start, end } of dynamicReferenceSpans(leaf)) {
+    const plaintext = resolvedPlaintextOf(own, leaf.slice(start, end));
+    if (plaintext === undefined) return undefined;
+    out += leaf.slice(from, start) + plaintext;
+    from = end;
+  }
+  return from === 0 ? undefined : out + leaf.slice(from);
 }
 
 /** Whether `recorded` holds whole references only, each one spelled in `source`. */
@@ -634,6 +648,16 @@ function namesResource(physicalId: unknown, name: string): boolean {
     names.push(resource, resource.replace(/^[^:/]*[:/]/, ''));
   }
   return names.some((held) => held === name || held === name.toLowerCase());
+}
+
+/** The secrets a recorded text was served with, so that the reader's cut of it is masked. */
+export function noteServedReferences(recorded: unknown, context: ResolverContext): void {
+  const bag = context.recordedSecretValues;
+  if (bag === undefined || !valueMentionsDynamicReference(recorded)) return;
+  const whole = [...wholeStringLeavesOf(recorded)].flatMap((leaf) =>
+    dynamicReferenceTokens(leaf).flatMap((token) => resolvedPlaintextOf(bag, token) ?? [])
+  );
+  if (whole.length > 0) noteSecretEcho(bag, undefined, whole);
 }
 
 /** Whether a read serves a recorded reference that cdkd could not resolve. */
