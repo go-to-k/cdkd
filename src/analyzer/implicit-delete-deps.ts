@@ -972,7 +972,7 @@ const FARGATE_PROVIDERS: ReadonlySet<unknown> = new Set(['FARGATE', 'FARGATE_SPO
 
 /**
  * What else the ECS agent of an instance can need: a way into an endpoint or a NAT instance, a
- * public address, a VPN, and its credentials.
+ * public address, a VPN, and its profile.
  */
 const INSTANCE_RUNTIME_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::SecurityGroupIngress',
@@ -981,8 +981,6 @@ const INSTANCE_RUNTIME_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::VPNConnection',
   'AWS::EC2::VPNConnectionRoute',
   'AWS::IAM::InstanceProfile',
-  'AWS::IAM::Role',
-  ...IAM_ROLE_POLICY_TYPES,
 ]);
 
 function onlyFargate(strategy: unknown): boolean {
@@ -1011,9 +1009,23 @@ function computeEcsServiceRuntimeEdges(
   const own = (id: string) =>
     Object.prototype.hasOwnProperty.call(context, id) ? context[id] : undefined;
   const typeOf = (id: string) => own(id)?.resourceType ?? '';
-  const targets = Object.keys(resources).filter(
-    (id) => HANDLER_NETWORK_PATH_TYPES.has(typeOf(id)) || INSTANCE_RUNTIME_TYPES.has(typeOf(id))
+  const rolesOf = (id: string) =>
+    recordedDependencies(own(id)).filter((dep) => typeOf(dep) === 'AWS::IAM::Role');
+  const instanceRoles = new Set(
+    Object.keys(context)
+      .filter((id) => typeOf(id) === 'AWS::IAM::InstanceProfile')
+      .flatMap(rolesOf)
   );
+  const targets = Object.keys(resources).filter((id) => {
+    const type = typeOf(id);
+    if (type === 'AWS::IAM::Role') return instanceRoles.has(id);
+    if (IAM_ROLE_POLICY_TYPES.has(type)) {
+      // Holding another role's policy would hold every table or database it names.
+      const roles = rolesOf(id);
+      return roles.length === 0 || roles.some((role) => instanceRoles.has(role));
+    }
+    return HANDLER_NETWORK_PATH_TYPES.has(type) || INSTANCE_RUNTIME_TYPES.has(type);
+  });
   if (targets.length === 0) return [];
   const { add, edges } = cycleSafeEdgeAdder(context, existing);
 
@@ -1039,7 +1051,7 @@ function computeEcsServiceRuntimeEdges(
     // of the stack counts. A group that does not wait for the service is deleted beside it, which
     // ends the instances and the drain.
     if (!(anyProvider && !service.properties?.['LaunchType']) && !reachesGroup(serviceId)) continue;
-    // Not traced: roles are named by plain text too, and the way out can lead through another VPC.
+    // Of every VPC: the way out can lead through another one.
     for (const targetId of targets) add(serviceId, targetId);
   }
   return edges;

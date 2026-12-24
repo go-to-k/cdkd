@@ -150,6 +150,17 @@ describe('an ECS service is deleted before what its instances need to report the
     expect(edges).toEqual(expect.arrayContaining(['Submit', 'Address', 'Vpn']));
   });
 
+  it('leaves the role and policy of anything but an instance alone', () => {
+    const edges = after(
+      stack({
+        TaskRole: r('AWS::IAM::Role'),
+        Table: r('AWS::DynamoDB::Table'),
+        TaskGrants: r('AWS::IAM::Policy', ['TaskRole', 'Table']),
+      })
+    );
+    expect(edges).toEqual(HELD);
+  });
+
   it('orders a stack with very many services and rules', () => {
     const many: Record<string, DeleteOrderingResource> = {};
     for (let i = 0; i < 400; i++) {
