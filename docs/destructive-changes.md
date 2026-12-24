@@ -36,7 +36,7 @@ both:
 | On a destructive change | The step exits non-zero and the pipeline stops there | On a terminal the deploy asks; in CI it fails |
 | Stacks checked | Only the stacks you name | Every stack the deploy changes, dependencies included |
 | Compared with | What cdkd had recorded when the step ran | What cdkd has recorded when the deploy starts |
-| A replacement known only during the deploy | Not shown, or shown as `may be replaced` | Asked about, except after a rejected update |
+| A replacement known only during the deploy | Not shown, or shown as `may be replaced` | Asked about, with [a few exceptions](cli-deploy-safety-ci-flags.md#a-question-during-the-deploy) |
 
 Both read `allowChange`, so an expected change is let through in one place.
 
@@ -107,11 +107,14 @@ The consent is then part of the review. Remove an entry meant for one change
 after the deploy, or it also allows the next replacement or deletion. Recent
 versions of the AWS CDK CLI read `allowChange` too.
 
-### What neither check stops
+### What the checks do not stop
 
-Neither catches a replacement cdkd falls back to when AWS rejects an update
-during the deploy. To keep the old resource there too, set
-`RemovalPolicy.RETAIN`.
+`cdkd diff` cannot list a replacement cdkd falls back to when AWS rejects an
+update; `requireApproval` stops before it. Neither stops a [few replacements](cli-deploy-safety-ci-flags.md#a-question-during-the-deploy)
+made inside one update, such as a custom resource whose handler returns a new
+ID. `RemovalPolicy.RETAIN` keeps the old resource through a replacement,
+except one made inside such an update: an SNS subscription or a Route 53 record
+set is swapped, not kept.
 
 An allowed change can still be refused: cdkd does not delete and re-create a
 [resource that holds data](cli-deploy-safety.md#stateful-resource-guard)
@@ -281,7 +284,8 @@ Some changes stay checked whatever the rules say:
 - the removal or replacement of a nested stack, whose children would go
   without their own check;
 - the cleanup of an old copy an earlier deploy replaced;
-- a replacement cdkd discovers only during the deploy.
+- a replacement cdkd discovers only during the deploy, unless a rule names the
+  check and the whole resource, such as `destructive=MyStack/MyTopic`.
 
 While `--fail-on` selects a check, `cdkd diff` warns when a CLI selector
 matches no resource in the selected stacks.

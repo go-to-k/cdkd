@@ -149,6 +149,8 @@ interface Plan {
   template?: CloudFormationTemplate | undefined;
   recreateTargets?: ReadonlySet<string> | undefined;
   undecidedValue?: UndecidedValue | undefined;
+  /** For a replacement found during the deploy: only a prefixed rule for the whole resource. */
+  late?: boolean;
 }
 
 function withoutProperties(
@@ -245,7 +247,11 @@ export class ChangeAllowance {
   }
 
   filter(plan: Plan): { changes: ResourceChange[]; allowed: AllowedChange[] } {
-    const rules = this.rules.filter((rule) => rule.checks.includes(plan.check));
+    const rules = this.rules.filter(
+      (rule) =>
+        rule.checks.includes(plan.check) &&
+        (plan.late !== true || (rule.checks !== checks && rule.property === undefined))
+    );
     const changes: ResourceChange[] = [];
     const allowed: AllowedChange[] = [];
     for (const change of plan.changes) {
