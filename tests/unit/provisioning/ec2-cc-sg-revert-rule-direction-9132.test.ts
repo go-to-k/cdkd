@@ -26,14 +26,25 @@ const TARGETS: Array<[string, Record<string, unknown>, string | undefined]> = [
   ['an unresolved id', { GroupId: { Ref: 'Sg' } }, 'web'],
 ];
 
+// Cloud Control sends SecurityGroupIngress (it holds a write-only member) whenever any key but Tags
+// changes; SecurityGroupEgress only when it changes itself.
+function sentLists(changed: readonly List[]): List[] {
+  return LISTS.filter(
+    (key) =>
+      changed.includes(key) ||
+      (key === 'SecurityGroupIngress' && changed.includes('SecurityGroupEgress'))
+  );
+}
+
 function run(
   changedLists: readonly List[],
   siblingLists: readonly List[],
   target: Record<string, unknown>,
-  groupName: string | undefined
+  groupName: string | undefined,
+  extra: { previous?: Record<string, unknown>; desired?: Record<string, unknown> } = {}
 ): () => void {
-  const previous: Record<string, unknown> = {};
-  const desired: Record<string, unknown> = {};
+  const previous: Record<string, unknown> = { ...extra.previous };
+  const desired: Record<string, unknown> = { ...extra.desired };
   for (const key of LISTS) {
     previous[key] = [rule(443, 'recorded')];
     desired[key] = changedLists.includes(key)
@@ -50,7 +61,7 @@ function run(
 const subsets = <T>(items: readonly T[]): T[][] =>
   items.reduce<T[][]>((acc, item) => [...acc, ...acc.map((s) => [...s, item])], [[]]);
 
-describe("a Cloud Control group's revert refuses only a changed list a same-direction standalone rule targets (go-to-k/cdkd#9132)", () => {
+describe("a Cloud Control group's revert refuses only a list it sends that a same-direction standalone rule targets (go-to-k/cdkd#9132)", () => {
   const cases = subsets(LISTS).flatMap((changed) =>
     subsets(LISTS).flatMap((siblings) =>
       TARGETS.map(([label, target, groupName]) => ({ changed, siblings, label, target, groupName }))
@@ -64,28 +75,45 @@ describe("a Cloud Control group's revert refuses only a changed list a same-dire
   it.each(cases)(
     'changed=$changed siblings=$siblings targeted by $label',
     ({ changed, siblings, target, groupName }) => {
-      const shouldRefuse = changed.some((key) => siblings.includes(key));
+      const refused = sentLists(changed).filter((key) => siblings.includes(key));
       const send = run(changed, siblings, target, groupName);
-      if (shouldRefuse) {
-        expect(send).toThrow(ResourceUpdateNotSupportedError);
-        const refused = changed.filter((key) => siblings.includes(key));
-        try {
-          send();
-        } catch (err) {
-          const message = (err as Error).message;
-          for (const key of LISTS) {
-            if (refused.includes(key)) expect(message).toContain(key);
-            else expect(message).not.toContain(`its ${key}`);
-          }
-        }
-      } else {
+      if (refused.length === 0) {
         expect(send).not.toThrow();
+        return;
       }
+      expect(send).toThrow(ResourceUpdateNotSupportedError);
+      expect(send).toThrow(`its ${refused.join(' and ')} would be sent,`);
     }
   );
 
   it('the reported case: an ingress revert beside a standalone egress rule goes ahead', () => {
-    expect(run(['SecurityGroupIngress'], ['SecurityGroupEgress'], { GroupId: GROUP }, undefined)).not.toThrow();
+    expect(
+      run(['SecurityGroupIngress'], ['SecurityGroupEgress'], { GroupId: GROUP }, undefined)
+    ).not.toThrow();
+  });
+
+  it('an egress revert beside a standalone ingress rule is refused: the ingress list travels with it', () => {
+    expect(
+      run(['SecurityGroupEgress'], ['SecurityGroupIngress'], { GroupId: GROUP }, undefined)
+    ).toThrow('its SecurityGroupIngress would be sent,');
+  });
+
+  it('a Tags-only revert beside a standalone ingress rule goes ahead: the ingress list does not travel with Tags', () => {
+    expect(
+      run([], ['SecurityGroupIngress'], { GroupId: GROUP }, undefined, {
+        previous: { Tags: [{ Key: 'k', Value: 'a' }] },
+        desired: { Tags: [{ Key: 'k', Value: 'b' }] },
+      })
+    ).not.toThrow();
+  });
+
+  it('a change to any other key beside a standalone ingress rule is refused', () => {
+    expect(
+      run([], ['SecurityGroupIngress'], { GroupId: GROUP }, undefined, {
+        previous: { GroupDescription: 'a' },
+        desired: { GroupDescription: 'b' },
+      })
+    ).toThrow('its SecurityGroupIngress would be sent,');
   });
 
   it('a standalone rule on ANOTHER group never refuses', () => {

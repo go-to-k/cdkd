@@ -138,7 +138,7 @@ grep -q 'Revert summary: 1 reverted' "${LOG_DIR}/phase4.log" || {
 }
 grep -q 'SgOpp (AWS::EC2::SecurityGroup): reverted' "${LOG_DIR}/phase4.log" || {
   echo "FAIL: phase 4: SgOpp is not reported reverted" >&2; exit 1; }
-grep 'SgSame (AWS::EC2::SecurityGroup): could not revert' "${LOG_DIR}/phase4.log" | grep -q 'its SecurityGroupIngress would change' || {
+grep 'SgSame (AWS::EC2::SecurityGroup): could not revert' "${LOG_DIR}/phase4.log" | grep -q 'its SecurityGroupIngress would be sent' || {
   echo "FAIL: phase 4: SgSame's refusal is missing or names another list" >&2; exit 1; }
 if grep 'SgOpp (AWS::EC2::SecurityGroup): could not revert' "${LOG_DIR}/phase4.log"; then
   echo "FAIL: phase 4: SgOpp was refused (go-to-k/cdkd#9132)" >&2; exit 1
@@ -159,6 +159,25 @@ aws ec2 revoke-security-group-ingress --region "${REGION}" --group-id "${SAME}" 
 RC="$(drift_rc phase5)"
 [ "${RC}" = "0" ] || { echo "FAIL: phase 5: cdkd drift exited ${RC}, want 0" >&2; exit 1; }
 
+echo "==> Phase 5b: an egress revert of SgSame is refused, since Cloud Control sends its ingress list along"
+aws ec2 authorize-security-group-egress --region "${REGION}" --group-id "${SAME}" \
+  --ip-permissions 'IpProtocol=tcp,FromPort=8443,ToPort=8443,IpRanges=[{CidrIp=10.9.0.0/16,Description=by-hand}]' >/dev/null
+SAME_5B_BEFORE="$(group_rules "${SAME}")"
+grep -qx 'True	8443	10.9.0.0/16	by-hand' <<<"${SAME_5B_BEFORE}" || {
+  echo "FAIL: phase 5b premise: the hand-made egress rule is not on SgSame" >&2; exit 1; }
+RC="$(drift_rc phase5b --revert --yes)"
+[ "${RC}" = "2" ] || { echo "FAIL: phase 5b: cdkd drift --revert exited ${RC}, want 2 (SgSame refused)" >&2; exit 1; }
+grep 'SgSame (AWS::EC2::SecurityGroup): could not revert' "${LOG_DIR}/phase5b.log" | grep -q 'its SecurityGroupIngress would be sent' || {
+  echo "FAIL: phase 5b: SgSame's refusal is missing or names another list" >&2; exit 1; }
+SAME_5B="$(group_rules "${SAME}")"
+[ "${SAME_5B}" = "${SAME_5B_BEFORE}" ] || {
+  printf 'FAIL: phase 5b: the refused revert changed SgSame:\n%s\nwant:\n%s\n' "${SAME_5B}" "${SAME_5B_BEFORE}" >&2; exit 1; }
+aws ec2 revoke-security-group-egress --region "${REGION}" --group-id "${SAME}" \
+  --ip-permissions 'IpProtocol=tcp,FromPort=8443,ToPort=8443,IpRanges=[{CidrIp=10.9.0.0/16}]' >/dev/null
+RC="$(drift_rc phase5b-after)"
+[ "${RC}" = "0" ] || { echo "FAIL: phase 5b: cdkd drift exited ${RC} after the hand revoke, want 0" >&2; exit 1; }
+echo "    OK: SgSame's egress revert refused, rules untouched"
+
 echo "==> Phase 6: destroy"
 VPC_ID="$(state_field '.resources.Vpc.physicalId // ""')"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -176,4 +195,4 @@ assert_gone "state file still exists after destroy" \
 trap - EXIT INT TERM
 rm -rf "${LOG_DIR}"
 echo ""
-echo "[verify] PASS — drift --revert puts back a Cloud Control group's ingress beside a standalone egress rule, and still refuses one beside a standalone ingress rule"
+echo "[verify] PASS — drift --revert puts back a Cloud Control group's ingress beside a standalone egress rule, and refuses a revert that sends a list a standalone rule of the same direction owns"

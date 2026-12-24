@@ -4,6 +4,7 @@ import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { sgProtocolKey } from './sg-support.js';
 import { scalarText } from '../../comparable-scalars.js';
 import { sgRevokesHeldBySiblings, sgRulesReadFailure } from './sg-rule-by-id.js';
+import { NESTED_MEMBER_ROWS, siblingsOf } from '../../write-only-travel.js';
 import type { SecurityGroupRule } from '@aws-sdk/client-ec2';
 
 export function sgRuleDiffKey(
@@ -125,8 +126,8 @@ const CC_RULE_LIST_SIBLING_TYPE = {
 } as const;
 
 /**
- * Cloud Control replaces a changed rule list whole, which would drop live rules owned by standalone
- * rule records of the same direction; the other direction's list is left as it is.
+ * Cloud Control replaces each rule list it sends whole, which would drop live rules owned by
+ * standalone rule records of the same direction; a list it does not send is left as it is.
  */
 export function refuseCcGroupRevertChangingRules(
   logicalId: string,
@@ -140,7 +141,9 @@ export function refuseCcGroupRevertChangingRules(
   // A rule whose target cannot be identified counts as naming this group (fail safe).
   const named = (value: unknown): value is string =>
     typeof value === 'string' && value !== '' && !isRedactedRecordedValue(value);
-  const siblingTypes = new Set<unknown>();
+  const siblingTypes = new Set<
+    (typeof CC_RULE_LIST_SIBLING_TYPE)[keyof typeof CC_RULE_LIST_SIBLING_TYPE]
+  >();
   for (const [, record] of records) {
     if (typeof record !== 'object' || record === null) continue;
     if (
@@ -163,17 +166,27 @@ export function refuseCcGroupRevertChangingRules(
   if (siblingTypes.size === 0) return;
   const list = (bag: Record<string, unknown>, key: string): string =>
     JSON.stringify(Array.isArray(bag[key]) ? bag[key] : []);
+  const keyChanged = (key: string): boolean =>
+    JSON.stringify(properties[key] ?? null) !== JSON.stringify(previousProperties[key] ?? null);
+  // Cloud Control re-sends a list holding write-only members whenever a key it travels with changes.
+  const travel = NESTED_MEMBER_ROWS.find(([type]) => type === resourceType)?.[1];
+  const sent = (key: string): boolean => {
+    if (list(properties, key) !== list(previousProperties, key)) return true;
+    const travelsWith = travel?.get(key);
+    return (
+      travelsWith !== undefined &&
+      siblingsOf(travelsWith, key, [properties, previousProperties]).some(keyChanged)
+    );
+  };
   const changed = (['SecurityGroupIngress', 'SecurityGroupEgress'] as const).filter(
-    (key) =>
-      siblingTypes.has(CC_RULE_LIST_SIBLING_TYPE[key]) &&
-      list(properties, key) !== list(previousProperties, key)
+    (key) => siblingTypes.has(CC_RULE_LIST_SIBLING_TYPE[key]) && sent(key)
   );
   if (changed.length === 0) return;
   throw markRevertOwnedRefusal(
     new ResourceUpdateNotSupportedError(
       resourceType,
       logicalId,
-      `its ${changed.join(' and ')} would change, and a security group provisioned through Cloud Control replaces the whole list, which would drop the rules this stack's standalone rule resources own. Nothing was changed; ${REVERT_RECREATE_REMEDY}`
+      `its ${changed.join(' and ')} would be sent, and a security group provisioned through Cloud Control replaces the whole list it is sent, which would drop the rules this stack's standalone rule resources own. Nothing was changed; ${REVERT_RECREATE_REMEDY}`
     )
   );
 }
