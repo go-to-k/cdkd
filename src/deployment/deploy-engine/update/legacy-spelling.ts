@@ -7,6 +7,17 @@ export function tokensIn(value: unknown): string[] {
   return dynamicReferenceTokens(JSON.stringify(value) ?? '');
 }
 
+/** Whether the versions a record was sent with are known to be the ones served now. */
+export function tokenVersionKept(
+  record: unknown,
+  token: string,
+  secrets: RecordedSecretValues
+): boolean {
+  const was = referenceProvenanceOf(record)?.[token]?.versions;
+  const now = passProvenanceFor(secrets, token)?.versions;
+  return was !== undefined && now?.some((version) => was.includes(version)) === true;
+}
+
 /**
  * After a rotation, matching today's plaintext says nothing about what AWS holds, so callers must
  * keep the change.

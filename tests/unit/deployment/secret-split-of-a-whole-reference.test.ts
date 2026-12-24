@@ -219,16 +219,20 @@ const ASKED = {
 };
 
 describe('a secret rotated since the last deploy', () => {
-  it.each([REF, REFERENCES['ssm-secure']])(
-    'sends a piece equal to the new secret, since AWS holds the old one: %s',
-    async (reference) => {
+  it.each(
+    [REF, REFERENCES['ssm-secure']].flatMap((reference) =>
+      ['first', 'text around removed'].map((after) => [reference, after] as const)
+    )
+  )(
+    'sends a piece equal to the new secret, since AWS holds the old one: %s -> %s',
+    async (reference, after) => {
       store.value = UNDELIMITED;
       const h = secretSplitHarness();
       await h.deploy(templateOf(reference));
       store.value = `${UNDELIMITED}rotated`;
       await h.deploy(templateOf(reference));
       expect(h.sent).toEqual([]);
-      await h.deploy(templateOf(SPELLINGS['first']!.of(reference)), APPROVED);
+      await h.deploy(templateOf(SPELLINGS[after]!.of(reference)), APPROVED);
       expectLive(h, store.value);
     }
   );
@@ -622,8 +626,11 @@ describe('a nested stack whose secret was rotated since the last deploy', () => 
     (['dash', 'slash'] as const).flatMap((read) =>
       names.flatMap((before) =>
         names
-          // Here the child's record holds only a mask on both sides, which shows no move.
+          // The plan shows no change here: the child's record holds only a mask, as does the piece.
           .filter((after) => before !== 'piece' || after === 'piece' || was === DELIMITED)
+          // The plan shows only the new version here, as it does for an unchanged parameter.
+          .filter((after) => read === 'dash' || `${before} ${after}` !== 'whole tail')
+          .filter((after) => read === 'dash' || `${before} ${after}` !== 'tail whole')
           .map((after) => ({ was, now, read, before, after }))
       )
     )
@@ -645,19 +652,30 @@ describe('a nested stack whose secret was rotated since the last deploy', () => 
     const child = childOf(READS[row.read]);
     await h.deploy(parentOf(PASSED[row.before], 1), {}, child);
     store.value = row.now;
-    const old = valueOf(row.read, row.before, row.was);
     await h.deploy(parentOf(PASSED[row.after], 1), APPROVED, child);
     if (row.before === row.after) {
       expect(h.sent).toEqual([]);
       return;
     }
     const today = valueOf(row.read, row.after, row.now);
-    // The same text around the secret reads as a rotation, which sends nothing.
-    const onlyRotated = valueOf(row.read, row.before, row.now) === today;
-    if (!onlyRotated) expectLive(h, today);
-    else expect([old, today]).toContain(h.live.get('Plain')!['Value']);
+    expectLive(h, today);
     await h.deploy(parentOf(PASSED[row.after], 1), APPROVED, child);
     expect(h.sent).toEqual([]);
+  });
+
+  it('replaces nothing for an unchanged piece that is still the whole secret', async () => {
+    const [was, now] = secrets[0];
+    store.value = was;
+    const h = secretSplitHarness();
+    const named = (value: string): CloudFormationTemplate => {
+      const child = childOf(READS.dash);
+      child.Resources['Named']!.Properties!['Value'] = value;
+      return child;
+    };
+    await h.deploy(parentOf(REF, 1), {}, named('x'));
+    store.value = now;
+    await h.deploy(parentOf(REF, 2), APPROVED, named('y'));
+    expect(h.sent).toEqual(['update Named']);
   });
 });
 

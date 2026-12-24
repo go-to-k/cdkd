@@ -1,4 +1,4 @@
-import type { ResourceState } from '../../../types/state.js';
+import type { PropertyChange, ResourceState } from '../../../types/state.js';
 import {
   maskedPropertyFingerprint,
   maskedPropertyFingerprintsOf,
@@ -8,7 +8,7 @@ import {
 import { holdsSplit } from '../../masked-property-fingerprints/split-reads.js';
 import { dynamicReferenceTokens, type RecordedSecretValues } from '../../secret-redaction.js';
 import { resolvedPlaintextOf } from '../../secret-redaction/pairs.js';
-import { tokenVersionMoved } from './legacy-spelling.js';
+import { tokenVersionKept } from './legacy-spelling.js';
 import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,
@@ -17,9 +17,9 @@ import {
 /** What a recorded reference stood for when it was sent, as far as this deploy can tell. */
 interface RecordedValue {
   plaintextOf: (token: string) => string | undefined;
-  /** The secret has another version now. */
-  rotated: (token: string) => boolean;
-  /** Whether the record was written from today's template and inputs; undefined when unknown. */
+  /** The secret has another version now, or that cannot be told. */
+  maybeRotated: (token: string) => boolean;
+  /** Whether the template and its inputs are as recorded; undefined when the record holds no text. */
   sameTemplate: boolean | undefined;
 }
 
@@ -38,8 +38,8 @@ function settled(
     const tokens = [...new Set(dynamicReferenceTokens(recorded))];
     if (tokens.length === 0) return recorded;
     // After a rotation AWS holds another value than today's: a changed template is sent, an
-    // unchanged one is not, as for any rotation. Unknown is judged by the text around the secret.
-    if (was.sameTemplate !== undefined && tokens.some(was.rotated)) {
+    // unchanged one is not, as for any rotation.
+    if (was.sameTemplate !== undefined && tokens.some(was.maybeRotated)) {
       return was.sameTemplate ? stored : recorded;
     }
     let text = recorded;
@@ -84,7 +84,7 @@ export interface SettledPieces {
 }
 
 /** Settles the pieces the plan could not read, with the values this deploy resolved. */
-export async function settleSplitPieces(args: {
+export function settleSplitPieces(args: {
   record: ResourceState;
   recorded: Record<string, unknown>;
   templateProps: Record<string, unknown>;
@@ -93,24 +93,23 @@ export async function settleSplitPieces(args: {
   secrets: RecordedSecretValues;
   inherited: RecordedSecretValues | undefined;
   inputFingerprints: Readonly<Record<string, string>> | undefined;
-  /** Whether the inputs a property reads are all hashed by value. */
-  hashedByValue: ((key: string) => Promise<boolean>) | undefined;
-}): Promise<SettledPieces> {
+  planned: readonly PropertyChange[];
+}): SettledPieces {
   const { record, recorded, templateProps, resolvedProps, desired, inherited } = args;
   const judged = new Set<string>();
   const proven = new Set<string>();
   const compared = { ...recorded };
   const text = maskedPropertyFingerprintsOf(record);
   const inputs = maskedPropertyInputFingerprintsOf(record);
-  const sameTemplate = async (key: string): Promise<boolean | undefined> => {
+  const sameTemplate = (key: string): boolean | undefined => {
     if (!text.has(key)) return undefined;
     if (text.get(key) !== maskedPropertyFingerprint(templateProps[key])) return false;
     const was = inputs.get(key);
     const now = args.inputFingerprints?.[key];
-    if (was === undefined || now === undefined) return undefined;
-    if (was !== now) return false;
-    // A parameter that carries a secret is hashed by name: equal hashes hide what the parent moved.
-    return (await args.hashedByValue?.(key)) === true ? true : undefined;
+    if (was !== undefined && now !== undefined && was !== now) return false;
+    // A parameter that carries a secret is hashed by name: only the plan shows that the parent
+    // moved the text around it.
+    return !args.planned.some((row) => row.path === key);
   };
   for (const key of Object.keys(resolvedProps)) {
     if (!Object.hasOwn(templateProps, key) || !holdsSplit(templateProps[key])) continue;
@@ -123,8 +122,8 @@ export async function settleSplitPieces(args: {
       plaintextOf: (token) =>
         resolvedPlaintextOf(args.secrets, token) ??
         (inherited === undefined ? undefined : resolvedPlaintextOf(inherited, token)),
-      rotated: (token) => tokenVersionMoved(record, [token], args.secrets),
-      sameTemplate: await sameTemplate(key),
+      maybeRotated: (token) => !tokenVersionKept(record, token, args.secrets),
+      sameTemplate: sameTemplate(key),
     });
   }
   return { compared, judged, proven };

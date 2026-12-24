@@ -249,7 +249,7 @@ export async function compareWithRecord(
       }
     }
   }
-  const splitPieces = await settleSplitPieces({
+  const splitPieces = settleSplitPieces({
     record: currentResource,
     recorded: currentProps,
     templateProps: desiredProps,
@@ -258,7 +258,7 @@ export async function compareWithRecord(
     secrets: updateSecrets,
     inherited: engine.options.inheritedSecrets,
     inputFingerprints: engine.secretsRun.perResourceInputFingerprints.get(logicalId),
-    hashedByValue: resolved.fingerprints?.concrete,
+    planned: change.propertyChanges ?? [],
   });
   // Mutate in place: the journal's previousState is a shallow copy of this record.
   const attributes = currentResource.attributes;

@@ -332,7 +332,6 @@ export async function resolveUpdateInputs(
     movedMasked,
     staleUnmovedKeys,
     staleUnprovableKeys,
-    fingerprints,
   };
 }
 
