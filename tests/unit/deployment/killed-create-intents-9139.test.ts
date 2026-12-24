@@ -393,7 +393,7 @@ describe('the collision advice names the cause', () => {
 
   it('an unfinished earlier deploy of this stack, never a Retain rollback, when the ledger says so', () => {
     const text = advice(true)!;
-    expect(text).toContain('an earlier deploy of this stack was sending this create under that name');
+    expect(text).toContain('an earlier deploy of this stack was about to send this create under that name');
     expect(text).not.toMatch(/Retain/);
     expect(text).toContain('Adopt with: cdkd import App');
     // The intent is written before the send, so the holder may still be another deployment's.

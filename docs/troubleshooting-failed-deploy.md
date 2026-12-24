@@ -227,7 +227,7 @@ is in no state file, so no rollback and no `cdkd destroy` removes it.
 
 A third is a deploy that was killed while the create was in progress. cdkd
 records such a create before sending it, so the next deploy's message says
-that an earlier deploy of this stack was sending this create under that name but
+that an earlier deploy of this stack was about to send this create under that name but
 never recorded the resource. See
 [A deploy that was killed](cli-rollback-limitations.md#a-deploy-that-was-killed).
 

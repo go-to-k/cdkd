@@ -574,7 +574,7 @@ rm -f "${LEDGER_FILE}"
 release_lock
 aws dynamodb wait table-exists --region "${REGION}" --table-name "${KILLED_TABLE}"
 deploy_local fail "D3 re-run"
-assert_log_has "D3" "an earlier deploy of this stack was sending this create under that name" "is one cdkd DERIVED from"
+assert_log_has "D3" "an earlier deploy of this stack was about to send this create under that name" "is one cdkd DERIVED from"
 assert_log_has "D3" "Adopt with: cdkd import" "an earlier deploy of this stack sent this create"
 export GNL_KILLED=0
 deploy_local ok "D3 deploy without KilledTable"

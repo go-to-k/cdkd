@@ -162,7 +162,7 @@ describe('killed name-refusing creates through the deploy engine (go-to-k/cdkd#9
     });
     await expect(engine.deploy(STACK, template)).rejects.toThrow();
     expect(lines(vi.mocked(getLogger().error)).join('\n')).toContain(
-      'an earlier deploy of this stack was sending this create under that name'
+      'an earlier deploy of this stack was about to send this create under that name'
     );
     // The failed re-run keeps the earlier intent: the resource it names may still exist.
     expect(Object.keys(ledger().sent)).toEqual(['S']);
