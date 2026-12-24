@@ -151,7 +151,12 @@ jobs:
   # The script reads the PR body and GitHub's own `closingIssuesReferences`
   # (titles and bodies) through GraphQL, and the file list through REST; it
   # fails closed on any unreadable one.
+  # Skipped (which satisfies the required check) on this repository's own
+  # release-please PR: its body is the changelog, so it "closes" issues whose
+  # fix PRs already passed this job. A fork's branch of that name still runs.
   class-closure:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--')
+      && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
