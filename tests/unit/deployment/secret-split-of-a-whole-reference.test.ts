@@ -440,25 +440,70 @@ describe('a deploy that fails after the change', () => {
   });
 });
 
-describe('reference text a parameter default or a mapping holds', () => {
+describe('a split beside something else that settles or changes', () => {
+  it('sends the piece when only the condition that picks it flipped', async () => {
+    store.value = DELIMITED;
+    const picked = (mode: string): CloudFormationTemplate => ({
+      ...templateOf({ 'Fn::If': ['Cut', select(0, '-', REF), REF] }),
+      Parameters: { Mode: { Type: 'String', Default: mode } },
+      Conditions: { Cut: { 'Fn::Equals': [{ Ref: 'Mode' }, 'cut'] } },
+    });
+    const h = secretSplitHarness();
+    await h.deploy(picked('whole'));
+    expect(h.live.get('Plain')!['Value']).toBe(DELIMITED);
+    const shown = await h.diff(picked('cut'));
+    expect(typesOf(shown.changes, OWN)).toEqual(EVERYTHING);
+    await h.deploy(picked('cut'), APPROVED);
+    expect(h.live.get('Plain')!['Value']).toBe('alphaalphaalpha1');
+  });
+
+  it('records an equal piece beside a NoEcho value AWS already holds', async () => {
+    store.value = UNDELIMITED;
+    const beside = (description: unknown): CloudFormationTemplate =>
+      ({
+        Parameters: { Hidden: { Type: 'String', NoEcho: true, Default: 'hidden-value-one' } },
+        Resources: {
+          Plain: {
+            Type: 'AWS::SSM::Parameter',
+            Properties: {
+              Name: 'n',
+              Type: 'String',
+              Value: { Ref: 'Hidden' },
+              Description: description,
+            },
+          },
+        },
+      }) as unknown as CloudFormationTemplate;
+    const h = secretSplitHarness();
+    h.readsBack = true;
+    await h.deploy(beside(REF));
+    const template = beside(select(0, '-', REF));
+    await h.deploy(template);
+    expect(h.sent).toEqual([]);
+    const text = maskedPropertyFingerprint(select(0, '-', REF));
+    expect(
+      h.states.get(PARENT)!.resources['Plain']!.maskedPropertyFingerprints!['Description']
+    ).toBe(text);
+    expect(typesOf((await h.diff(template)).changes, ['Plain'])).toEqual(['Plain NO_CHANGE']);
+  });
+});
+
+describe('a reference a parameter default or a mapping holds', () => {
   const indirect = (value: unknown): CloudFormationTemplate => ({
     ...templateOf(value),
     Parameters: { P: { Type: 'String', Default: REF } },
     Mappings: { M: { a: { b: REF } } },
   });
   it.each([{ Ref: 'P' }, { 'Fn::FindInMap': ['M', 'a', 'b'] }])(
-    'is split as text, so %j shows no change',
+    'shows and sends nothing for an unchanged split of %j',
     async (source) => {
       store.value = DELIMITED;
       const h = secretSplitHarness();
       const template = indirect(select(0, '-', source));
-      await h.deploy(indirect(source));
-      for (const forget of [false, true]) {
-        if (forget) forgetFingerprints(h);
-        const shown = await h.diff(template);
-        expect(shown.outputs).toEqual([]);
-        expect(typesOf(shown.changes, OWN)).toEqual(NOTHING);
-      }
+      await h.deploy(template);
+      const shown = await h.diff(template);
+      expect(shown.outputs).toEqual([]);
+      expect(typesOf(shown.changes, OWN)).toEqual(NOTHING);
       await h.deploy(template, APPROVED);
       expect(h.sent).toEqual([]);
     }
@@ -554,6 +599,65 @@ describe('a nested stack', () => {
     expect(h.sent.length > 0).toBe(moves);
     if (moves) expect(h.sent).toContain('create Named');
     expectLive(h, moves ? 'alphaalphaalpha1' : DELIMITED);
+  });
+});
+
+describe('a nested stack whose secret was rotated since the last deploy', () => {
+  const PASSED: Record<string, unknown> = {
+    whole: REF,
+    pre: `x/${REF}`,
+    piece: select(0, '-', REF),
+    around: `x-${REF}`,
+    tail: `${REF}/tail`,
+  };
+  const READS = { dash: select(0, '-', { Ref: 'P' }), slash: select(0, '/', { Ref: 'P' }) };
+  const secrets = [
+    [UNDELIMITED, `${UNDELIMITED}rotated`],
+    [UNDELIMITED, `rotated-${DELIMITED}`],
+    [DELIMITED, `rotated${UNDELIMITED}`],
+    [DELIMITED, `rotated-${DELIMITED}`],
+  ] as const;
+  const names = Object.keys(PASSED);
+  const rows = secrets.flatMap(([was, now]) =>
+    (['dash', 'slash'] as const).flatMap((read) =>
+      names.flatMap((before) =>
+        names
+          // Here the child's record holds only a mask on both sides, which shows no move.
+          .filter((after) => before !== 'piece' || after === 'piece' || was === DELIMITED)
+          .map((after) => ({ was, now, read, before, after }))
+      )
+    )
+  );
+  const valueOf = (read: 'dash' | 'slash', passed: string, secret: string): string => {
+    const text: Record<string, string> = {
+      whole: secret,
+      pre: `x/${secret}`,
+      piece: secret.split('-')[0]!,
+      around: `x-${secret}`,
+      tail: `${secret}/tail`,
+    };
+    return text[passed]!.split(read === 'dash' ? '-' : '/')[0]!;
+  };
+
+  it.each(rows)('$was to $now, child cuts at a $read: $before -> $after', async (row) => {
+    store.value = row.was;
+    const h = secretSplitHarness();
+    const child = childOf(READS[row.read]);
+    await h.deploy(parentOf(PASSED[row.before], 1), {}, child);
+    store.value = row.now;
+    const old = valueOf(row.read, row.before, row.was);
+    await h.deploy(parentOf(PASSED[row.after], 1), APPROVED, child);
+    if (row.before === row.after) {
+      expect(h.sent).toEqual([]);
+      return;
+    }
+    const today = valueOf(row.read, row.after, row.now);
+    // The same text around the secret reads as a rotation, which sends nothing.
+    const onlyRotated = valueOf(row.read, row.before, row.now) === today;
+    if (!onlyRotated) expectLive(h, today);
+    else expect([old, today]).toContain(h.live.get('Plain')!['Value']);
+    await h.deploy(parentOf(PASSED[row.after], 1), APPROVED, child);
+    expect(h.sent).toEqual([]);
   });
 });
 

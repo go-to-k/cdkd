@@ -209,6 +209,12 @@ fi
 show_log
 expect_parameter "Phase 1b" "Plain" "${PREFIX}/plain" Value "${WHOLE}"
 expect_parameter "Phase 1b" "SamePlain" "${PREFIX}/same-plain" Value "${UNCUT}"
+PLAIN_VERSION="$(aws ssm get-parameter --name "${PREFIX}/plain" --region "${REGION}" \
+  --query Parameter.Version --output text)"
+if [ "${PLAIN_VERSION}" -lt 3 ]; then
+  echo "FAIL (Phase 1b): premise: Plain was not sent and rolled back (version ${PLAIN_VERSION})" >&2
+  exit 1
+fi
 SAME_PLAIN_VERSION="$(aws ssm get-parameter --name "${PREFIX}/same-plain" --region "${REGION}" \
   --query Parameter.Version --output text)"
 if [ "${SAME_PLAIN_VERSION}" -lt 3 ]; then

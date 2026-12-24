@@ -43,6 +43,8 @@ export interface Harness {
   saves: number;
   /** Logical ids whose create and update AWS refuses. */
   refused: Set<string>;
+  /** Lets a deploy read a resource back from AWS. */
+  readsBack: boolean;
   /** The rollback journal segments the last deploy wrote. */
   journal: unknown[];
 }
@@ -80,6 +82,9 @@ export function secretSplitHarness(): Harness {
       h.sent.push(`delete ${id}`);
     },
     getAttribute: async () => undefined,
+    get readCurrentState() {
+      return h.readsBack ? async (_physicalId: string, id: string) => live.get(id) : undefined;
+    },
   };
   class RecordingDiff extends DiffCalculator {
     override async calculateDiff(
@@ -126,6 +131,7 @@ export function secretSplitHarness(): Harness {
     live,
     saves: 0,
     refused: new Set(),
+    readsBack: false,
     journal: [],
     deploy: async (template, extra = {}, child) => {
       clearRecordedSecretExpressions();
