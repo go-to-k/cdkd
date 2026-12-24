@@ -3,7 +3,7 @@ import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
 import { scalarTypeTreeFor } from '../provisioning/schema-scalar-coerce.js';
 import { getSettledWriteOnlyPropertyPaths } from '../provisioning/write-only-properties.js';
 import { CloudControlProvider } from '../provisioning/cloud-control-provider.js';
-import { readModelAliasTarget, withAliasesRead } from '../provisioning/cc-read-model-aliases.js';
+import { withAliasesPrevious, withAliasesRead } from '../provisioning/cc-read-model-aliases.js';
 import {
   unknownListPaths,
   withoutUnreadWriteOnlyLeaves,
@@ -145,26 +145,20 @@ export async function settleUnsettledPrevious(
     throw refusal(args, substituted, 'the resource could not be read to converge it');
   }
   let out = { ...previous };
-  if (provider instanceof CloudControlProvider) {
-    const aliased = withAliasesRead(args.resourceType, live, {
-      desired: args.desired,
-      owners: [args.recordedProperties, previous, args.desired],
-      attempted: args.attemptedItems,
-      unsettled: names,
-    });
-    live = Object.fromEntries(Object.entries(aliased.live).filter(([, value]) => value !== null));
-    // A previous singular makes the patch clear the whole list.
-    if (aliased.kept.length > 0) {
-      for (const name of [...Object.keys(live), ...Object.keys(out)]) {
-        if (readModelAliasTarget(args.resourceType, name) === undefined) continue;
-        delete live[name];
-        delete out[name];
-      }
-    }
-  }
   for (const name of substituted) {
     if (Object.hasOwn(live, name) && live[name] !== undefined) out[name] = live[name];
     else delete out[name];
+  }
+  if (provider instanceof CloudControlProvider) {
+    out = withAliasesPrevious(
+      out,
+      withAliasesRead(args.resourceType, live, {
+        desired: args.desired,
+        owners: [args.recordedProperties, previous, args.desired],
+        attempted: args.attemptedItems,
+        unsettled: names,
+      })
+    );
   }
   // A policy the record or the template defines is cdkd's, whatever an older read held.
   out = withoutKeptHeldBefore(

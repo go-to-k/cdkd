@@ -69,16 +69,20 @@ async function retry(args: {
   live: Bag[];
   marks?: string[];
   attempted?: Record<string, string[]>;
-  lands?: (send: number) => boolean;
+  lands?: (send: number, seconds: number) => boolean;
+  /** Added by someone else once the update is being confirmed. */
+  later?: Bag;
 }) {
   let live = args.live;
+  let later = args.later;
+  let start = Number.POSITIVE_INFINITY;
   const patches: Op[][] = [];
   ccSend.mockImplementation((command: { constructor: { name: string }; input: Bag }) => {
     switch (command.constructor.name) {
       case 'UpdateResourceCommand': {
         const ops = JSON.parse(String(command.input['PatchDocument'])) as Op[];
         patches.push(ops);
-        if (args.lands?.(patches.length) !== false) live = apply(ops, live);
+        if (args.lands?.(patches.length, (Date.now() - start) / 1000) !== false) live = apply(ops, live);
         return Promise.resolve({ ProgressEvent: { RequestToken: 'tok' } });
       }
       case 'GetResourceRequestStatusCommand':
@@ -86,6 +90,10 @@ async function retry(args: {
           ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'asg' },
         });
       default:
+        if (later !== undefined && Date.now() >= start + 20_000) {
+          live = [...live, later];
+          later = undefined;
+        }
         return Promise.resolve({
           ResourceDescription: {
             Identifier: 'asg',
@@ -116,7 +124,7 @@ async function retry(args: {
     desired,
     attemptedItems: items,
   });
-  const start = Date.now();
+  start = Date.now();
   const marked: Record<string, readonly string[]> = {};
   const result = await provider.update('Asg', 'asg', TYPE, desired, previous, {
     unsettledProperties: names,
@@ -141,7 +149,6 @@ afterEach(() => {
 });
 
 const REMOVAL = [
-  { op: 'remove', path: '/NotificationConfiguration' },
   { op: 'remove', path: '/NotificationConfigurations' },
 ];
 
@@ -149,7 +156,7 @@ describe('AutoScalingGroup NotificationConfiguration after a failed update', () 
   it.each<[string, Bag]>([
     ['the failed update added it', {}],
     ['the failed update was removing it', { NotificationConfiguration: ONE }],
-  ])('a template without it removes both spellings when %s', async (_label, recorded) => {
+  ])('a template without it clears the list when %s', async (_label, recorded) => {
     const { patches, live, result } = await retry({
       recorded,
       desired: {},
@@ -184,7 +191,7 @@ describe('AutoScalingGroup NotificationConfiguration after a failed update', () 
       live: [ONE],
       lands: () => false,
     });
-    expect(result.leftUnsettled).toEqual(['NotificationConfiguration']);
+    expect(result.leftUnsettled).toEqual([S, P]);
     expect(warned).toHaveBeenCalledTimes(1);
   });
 
@@ -234,13 +241,35 @@ describe('AutoScalingGroup NotificationConfiguration after a failed update', () 
     expect(withAliasesRead(TYPE, {}, sides).live).toEqual({});
   });
 
-  it('a template that declares both spellings reads the list as it is', () => {
-    const live = { [P]: [ONE, TWO] };
-    const desired = { [S]: ONE, [P]: [TWO] };
-    const unsettled = new Set([S, P]);
-    expect(
-      withAliasesRead(TYPE, live, { desired, owners: [desired], attempted: undefined, unsettled })
-    ).toEqual({ live, kept: [] });
+  it('a template that declares both spellings has each compared', async () => {
+    const both = { [S]: ONE, [P]: [TWO] };
+    const settled = await retry({ recorded: both, desired: both, live: [ONE, TWO], marks: [S, P] });
+    expect(settled.live).toHaveLength(2);
+    expect(settled.result.leftUnsettled).toBeUndefined();
+    const lost = await retry({
+      recorded: both,
+      desired: both,
+      live: [ONE],
+      marks: [S],
+      lands: (send) => send > 1,
+    });
+    expect(lost.live).toHaveLength(2);
+    expect(lost.result.leftUnsettled).toBeUndefined();
+  });
+
+  it('a topic name too long for the record is still known as sent', async () => {
+    const long = { ...ONE, TopicARN: `arn:aws:sns:us-east-1:123456789012:${'x'.repeat(256)}` };
+    const { marked } = await retry({ recorded: {}, desired: { [S]: long }, live: [] });
+    const key = marked[S]![0]!;
+    expect(key).toMatch(/^sha256:[0-9a-f]{64}$/);
+    const done = await retry({
+      recorded: {},
+      desired: {},
+      live: [long],
+      attempted: { [S]: [key] },
+    });
+    expect(done.live).toEqual([]);
+    expect(warned).not.toHaveBeenCalled();
   });
 
   it('one configuration with two topics is confirmed on the two entries AWS shows', async () => {
@@ -251,6 +280,14 @@ describe('AutoScalingGroup NotificationConfiguration after a failed update', () 
       { desired: { [S]: both }, owners: [], attempted: undefined, unsettled: new Set([S]) }
     );
     expect(live).toEqual({ [S]: both });
+    const unequal = [ONE, TWO];
+    expect(
+      withAliasesRead(
+        TYPE,
+        { [P]: unequal },
+        { desired: { [S]: both }, owners: [], attempted: undefined, unsettled: new Set([S]) }
+      ).live
+    ).toEqual({ [S]: unequal });
   });
 
   it('the update names the topics it sends, never a masked one', async () => {
@@ -281,43 +318,72 @@ describe('recorded x attempted x desired x live after a failed update', () => {
   const forms: Form[] = ['none', 'singular', 'plural'];
   const bag = (form: Form, value: Bag): Bag =>
     form === 'none' ? {} : form === 'singular' ? { [S]: value } : { [P]: [value] };
+  const OTHER = { ...ONE, TopicARN: 'arn:aws:sns:us-east-1:123456789012:other' };
+  const lives: Record<string, Bag[]> = {
+    none: [],
+    one: [ONE],
+    'one with other types': [{ ...ONE, NotificationTypes: ['z'] }],
+    two: [ONE, TWO],
+    'two, one with other types': [{ ...ONE, NotificationTypes: ['z'] }, TWO],
+  };
   const rows = forms.flatMap((recorded) =>
     forms.flatMap((attempted) =>
       forms.flatMap((desired) =>
-        [[], [ONE], [ONE, TWO]].map((live) => ({ recorded, attempted, desired, live }))
+        Object.keys(lives).flatMap((shown) =>
+          [true, false].flatMap((lands) =>
+            [false, true].map((later) => ({ recorded, attempted, desired, shown, lands, later }))
+          )
+        )
       )
     )
   );
   // Neither side names a key: nothing is unsettled.
   const reachable = rows.filter((r) => r.recorded !== 'none' || r.attempted !== 'none');
+  const name = (r: (typeof rows)[number]) =>
+    `${r.recorded} / ${r.attempted} / ${r.desired} / ${r.shown}` +
+    `${r.lands ? '' : ', first send lost'}${r.later ? ', another writer adds one' : ''}`;
 
-  it.each(reachable.map((row) => [`${row.recorded} / ${row.attempted} / ${row.desired} / ${row.live.length} live`, row] as const))(
-    '%s',
-    async (_label, { recorded, attempted, desired, live }) => {
-      const keys = [bag(recorded, ONE), bag(attempted, TWO)].flatMap((b) => Object.keys(b));
-      const done = await retry({
-        recorded: bag(recorded, ONE),
-        desired: bag(desired, ONE),
-        live,
-        marks: [...new Set(keys)],
-        attempted: attempted === 'none' ? {} : { [Object.keys(bag(attempted, TWO))[0]!]: [TWO.TopicARN] },
-      });
-      const owned = new Set([
-        ...(recorded !== 'none' || desired === 'singular' ? [ONE.TopicARN] : []),
-        ...(attempted !== 'none' ? [TWO.TopicARN] : []),
-      ]);
-      const others = live.filter((entry) => !owned.has(entry.TopicARN));
-      // A declared or recorded list is the stack's as a whole.
-      const keeps = desired !== 'plural' && recorded !== 'plural' && others.length > 0;
-      const want = desired === 'none' ? [] : [ONE];
-      const expected = keeps ? [...live, ...want.filter((entry) => !live.includes(entry))] : want;
-      const sorted = (list: Bag[]) => list.map(topicOf).sort();
-      expect(sorted(done.live)).toEqual(sorted(expected));
-      expect(warned).toHaveBeenCalledTimes(keeps ? 1 : 0);
-      if (keeps) for (const entry of others) expect(warned.mock.calls[0]![0]).toContain(entry.TopicARN);
-      expect(done.result.leftUnsettled).toBeUndefined();
-      expect(done.patches.length).toBeLessThanOrEqual(1);
-      expect(done.waited).toBe(60);
+  it.each(reachable.map((row) => [name(row), row] as const))('%s', async (_label, row) => {
+    const { recorded, attempted, desired, lands, later } = row;
+    const live = lives[row.shown]!;
+    const keys = [bag(recorded, ONE), bag(attempted, TWO)].flatMap((b) => Object.keys(b));
+    const sentKey = Object.keys(bag(attempted, TWO))[0];
+    const done = await retry({
+      recorded: bag(recorded, ONE),
+      desired: bag(desired, ONE),
+      live,
+      marks: [...new Set(keys)],
+      attempted: sentKey === undefined ? {} : { [sentKey]: [TWO.TopicARN] },
+      lands: (_send, seconds) => lands || seconds > 0,
+      ...(later && { later: OTHER }),
+    });
+    const owned = new Set([
+      ...(recorded !== 'none' || desired === 'singular' ? [ONE.TopicARN] : []),
+      ...(attempted !== 'none' ? [TWO.TopicARN] : []),
+    ]);
+    const want = desired === 'none' ? [] : [ONE];
+    const foreign = live.filter((entry) => !owned.has(topicOf(entry)));
+    const same = (list: Bag[]) => list.map((entry) => JSON.stringify(entry)).sort();
+    const beside = (list: Bag[]) => [
+      ...list.filter((entry) => !want.some((own) => topicOf(own) === topicOf(entry))),
+      ...want,
+    ];
+    let expected: Bag[] = want;
+    if (desired !== 'plural') {
+      if (foreign.length > 0) expected = beside([...live, ...(later ? [OTHER] : [])]);
+      // Cleared before the other writer came, or not at all.
+      else if (later) expected = beside([...(lands ? [] : live), OTHER]);
     }
-  );
+    expect(same(done.live)).toEqual(same(expected));
+    expect(done.result.leftUnsettled).toBeUndefined();
+    const others = expected.filter((entry) => !want.some((own) => own === entry));
+    const kept = warned.mock.calls.filter(([text]) => String(text).includes('AWS also holds'));
+    expect(kept).toHaveLength(others.length > 0 ? 1 : 0);
+    // The first warning names what AWS held then.
+    if (others.length > 0 && !(foreign.length > 0 && later)) {
+      for (const entry of others) expect(kept[0]![0]).toContain(topicOf(entry));
+    }
+    const settledLive = lands ? 1 : 2;
+    expect(done.patches.length).toBeLessThanOrEqual(settledLive + (later ? 1 : 0));
+  });
 });

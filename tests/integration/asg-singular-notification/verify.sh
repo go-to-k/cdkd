@@ -148,6 +148,8 @@ notify "${ONE}"
 notify "${TWO}"
 out="$(deploy none 2>&1)" || fail "the removal beside another notification failed: ${out}"
 [ "$(grep -cF "AWS also holds a notification to ${TWO}" <<<"${out}")" = 1 ] || fail "no single warning: ${out}"
+grep -qF "The notification to ${ONE}, which the template no longer declares, stays too" <<<"${out}" ||
+  fail "the warning does not name the stack's own notification: ${out}"
 assert_topic "$(jq -rn --arg a "${ONE}" --arg b "${TWO}" '[$a, $b] | unique | join(" ")')" "kept notification"
 assert_settled "kept notification"
 

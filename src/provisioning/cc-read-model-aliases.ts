@@ -1,5 +1,8 @@
 /** Add a row only by measurement against CloudFormation. */
+import { createHash } from 'node:crypto';
+import { UNSETTLED_ITEM_LENGTH_CAP } from '../state/unsettled-properties.js';
 import type { UpdateContext } from '../types/resource/contexts.js';
+import { sameUncutValue } from './cloud-control/unapplied-update.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
 
 export const CC_READ_MODEL_ALIASES: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map<
@@ -30,6 +33,21 @@ const topicsOf = (value: unknown): string[] =>
     );
   });
 
+/** `unsettledItems` drops a longer name, and a topic ARN can be longer. */
+const topicKey = (topic: string): string =>
+  topic.length <= UNSETTLED_ITEM_LENGTH_CAP
+    ? topic
+    : `sha256:${createHash('sha256').update(topic).digest('hex')}`;
+
+/** Entries equal but for their topic as the one configuration that sends them; else as they are. */
+function folded(entries: readonly unknown[]): unknown {
+  if (entries.length < 2) return entries[0] ?? null;
+  const others = (entry: unknown) => ({ ...(entry as Bag), [ENTRY_KEY]: undefined });
+  return entries.every((entry) => sameUncutValue(others(entry), others(entries[0])))
+    ? { ...(entries[0] as Bag), [ENTRY_KEY]: topicsOf(entries) }
+    : entries;
+}
+
 export interface AliasSides {
   readonly desired: Bag | undefined;
   /** The bags whose values this stack recorded or sent. */
@@ -38,63 +56,91 @@ export interface AliasSides {
   readonly unsettled: ReadonlySet<string> | undefined;
 }
 
+export interface AliasRead<T> {
+  readonly live: T;
+  /** The two spellings, when `live` was split between them. */
+  readonly names?: readonly [alias: string, readBack: string];
+  /**
+   * Set when AWS holds entries this stack never recorded or sent, and the template declares no
+   * list: no patch may clear the list then.
+   */
+  readonly kept?: { readonly others: string[]; readonly own: string[] };
+}
+
+/** Both spellings of an alias when either is unsettled: a change of spelling moves the value. */
+export function unsettledAliasNames(
+  resourceType: string,
+  unsettled: ReadonlySet<string> | undefined
+): string[] {
+  return Object.entries(CC_READ_MODEL_ALIASES.get(resourceType) ?? {})
+    .filter((names) => names.some((name) => unsettled?.has(name)))
+    .flat();
+}
+
 /**
- * `live` as the declared spelling shows it. `null` under the singular name: AWS shows none.
- * `kept`: entries this stack never recorded or sent, hidden so that no removal clears them.
+ * `live` with the entries of a declared singular under its name (`null`: AWS shows none) and the
+ * others under the list's.
  */
 export function withAliasesRead<T extends Bag | undefined>(
   resourceType: string,
   live: T,
   sides: AliasSides
-): { live: T; kept: string[] } {
-  const row = CC_READ_MODEL_ALIASES.get(resourceType);
-  const same = { live, kept: [] };
-  if (row === undefined || live === undefined) return same;
-  for (const [alias, readBack] of Object.entries(row)) {
-    // Cloud Control leaves the list out when AWS holds none.
-    const list = live[readBack] ?? (Object.keys(live).length > 0 ? [] : undefined);
-    const sent = sides.desired?.[alias] ?? undefined;
-    if (!Array.isArray(list) || live[alias] !== undefined) continue;
-    if ((sides.desired?.[readBack] ?? undefined) !== undefined) continue;
-    if (![alias, readBack].some((name) => sides.unsettled?.has(name))) continue;
-    const listed = sides.owners.some((bag) => (bag?.[readBack] ?? undefined) !== undefined);
-    if (sent === undefined && listed) continue;
+): AliasRead<T> {
+  const [alias, readBack] = unsettledAliasNames(resourceType, sides.unsettled);
+  if (live === undefined || alias === undefined || readBack === undefined) return { live };
+  // Cloud Control leaves the list out when AWS holds none.
+  const list = live[readBack] ?? (Object.keys(live).length > 0 ? [] : undefined);
+  if (!Array.isArray(list) || live[alias] !== undefined) return { live };
+  const single = sides.desired?.[alias] ?? undefined;
+  const declaredList = sides.desired?.[readBack] ?? undefined;
+  const wanted = new Set(topicsOf(single));
+  if (topicsOf(declaredList).some((topic) => wanted.has(topic))) return { live };
 
-    const wanted = new Set(topicsOf(sent));
-    const isWanted = (entry: unknown) => topicsOf(entry).some((topic) => wanted.has(topic));
-    const matched = list.filter(isWanted);
-    const rest = list.filter((entry) => !isWanted(entry));
-    const owned = new Set([
-      ...sides.owners.flatMap((bag) => topicsOf(bag?.[alias])),
-      ...[alias, readBack].flatMap((name) => [...(sides.attempted?.get(name) ?? [])]),
-    ]);
-    const { [readBack]: _list, ...out }: Record<string, unknown> = live;
-    const kept = listed ? [] : topicsOf(rest).filter((topic) => !owned.has(topic));
-    if (kept.length === 0 && rest.length > 0) {
-      out[alias] = list.length === 1 ? list[0] : list;
-      out[readBack] = rest;
-    } else if (matched.length > 0) {
-      out[alias] =
-        matched.length === 1
-          ? matched[0]
-          : { ...(matched[0] as Bag), [ENTRY_KEY]: topicsOf(matched) };
-    } else if (sent !== undefined) {
-      out[alias] = null;
-    }
-    return { live: out as T, kept };
+  const isWanted = (entry: unknown) => topicsOf(entry).some((topic) => wanted.has(topic));
+  const rest = list.filter((entry) => !isWanted(entry));
+  const owned = new Set([
+    ...sides.owners.flatMap((bag) => [alias, readBack].flatMap((name) => topicsOf(bag?.[name]))),
+    ...[alias, readBack].flatMap((name) => [...(sides.attempted?.get(name) ?? [])]),
+  ]);
+  const isOwn = (topic: string) => owned.has(topic) || owned.has(topicKey(topic));
+  const others = declaredList === undefined ? topicsOf(rest).filter((t) => !isOwn(t)) : [];
+  const { [readBack]: _list, ...out }: Record<string, unknown> = live;
+  if (single !== undefined) out[alias] = folded(list.filter(isWanted));
+  if (others.length === 0 && (rest.length > 0 || declaredList !== undefined)) out[readBack] = rest;
+  return {
+    live: out as T,
+    names: [alias, readBack],
+    ...(others.length > 0 && { kept: { others, own: topicsOf(rest).filter(isOwn) } }),
+  };
+}
+
+/** `previous` with both spellings as `read` shows them, so that the patch follows that read. */
+export function withAliasesPrevious(
+  previous: Bag | undefined,
+  read: AliasRead<Bag | undefined>
+): Record<string, unknown> {
+  const out = { ...previous };
+  for (const name of read.names ?? []) {
+    const value = read.live?.[name] ?? undefined;
+    // A previous singular makes the patch clear the whole list.
+    if (value === undefined || read.kept !== undefined) delete out[name];
+    else out[name] = value;
   }
-  return same;
+  return out;
 }
 
 export function keptAliasEntriesWarning(
   logicalId: string,
   resourceType: string,
-  kept: readonly string[]
+  { others, own }: NonNullable<AliasRead<unknown>['kept']>
 ): string {
   return (
-    `${logicalId} (${resourceType}): AWS also holds a notification to ${kept.join(', ')}, which cdkd ` +
-    `has no record of sending, so it left the notifications AWS holds as they are. Remove the ones ` +
-    `you do not want with 'aws autoscaling delete-notification-configuration'.`
+    `${logicalId} (${resourceType}): AWS also holds a notification to ${others.join(', ')}, which ` +
+    `cdkd has no record of sending, so it removed none of them.` +
+    (own.length > 0
+      ? ` The notification to ${own.join(', ')}, which the template no longer declares, stays too.`
+      : '') +
+    ` Remove the ones you do not want with 'aws autoscaling delete-notification-configuration'.`
   );
 }
 
@@ -111,7 +157,7 @@ export function markAttemptedAliasEntries(
       const topics = topicsOf(desired[name]).filter(
         (topic) => context?.maskSecrets === undefined || context.maskSecrets(topic) === topic
       );
-      if (topics.length > 0) context?.markAttempted?.(name, topics);
+      if (topics.length > 0) context?.markAttempted?.(name, topics.map(topicKey));
     }
   }
 }

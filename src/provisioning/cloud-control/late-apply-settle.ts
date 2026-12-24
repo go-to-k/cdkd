@@ -27,7 +27,8 @@ import { SERVICE_UPDATES } from './service-api-update-types.js';
 import { withoutServiceAddedEntries } from '../cc-service-added-entries.js';
 import {
   keptAliasEntriesWarning,
-  readModelAliasTarget,
+  unsettledAliasNames,
+  withAliasesPrevious,
   withAliasesRead,
 } from '../cc-read-model-aliases.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
@@ -209,10 +210,12 @@ export async function confirmLateApplyRevert(
   const serviceTagged =
     input.resourceType === SEGMENT_TYPE || SERVICE_TAG_TYPES.has(input.resourceType);
   const segmentTags = (name: string) => name === 'Tags' && (serviceTagged || omics);
-  const removals = new Set(
-    confirmableRemovals(input.resourceType, desired, context?.unsettledProperties)
-  );
-  const names = [...(context?.unsettledProperties ?? [])].filter(
+  const unsettled = new Set([
+    ...(context?.unsettledProperties ?? []),
+    ...unsettledAliasNames(input.resourceType, context?.unsettledProperties),
+  ]);
+  const removals = new Set(confirmableRemovals(input.resourceType, desired, unsettled));
+  const names = [...unsettled].filter(
     (name) => desired[name] !== undefined || segmentTags(name) || removals.has(name)
   );
   if (names.length === 0) return input.first;
@@ -273,7 +276,7 @@ export async function confirmLateApplyRevert(
         unsettled: context?.unsettledProperties,
       }
     );
-    if (aliased.kept.length > 0 && !keptWarned) {
+    if (aliased.kept !== undefined && !keptWarned) {
       keptWarned = true;
       input.warn(keptAliasEntriesWarning(input.logicalId, input.resourceType, aliased.kept));
     }
@@ -370,26 +373,15 @@ export async function confirmLateApplyRevert(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
         );
         throwIfDeadlineExpired();
-        // With the entry AWS holds as the previous side, the patch also clears the list.
-        const alias = off.find(
-          (name) =>
-            aliased.kept.length === 0 &&
-            readModelAliasTarget(input.resourceType, name) !== undefined &&
-            live[name] != null
-        );
-        const staleAlias =
-          alias === undefined ? undefined : { ...input.previous, [alias]: live[alias] };
+        const base =
+          previous ??
+          (aliased.names === undefined ? undefined : withAliasesPrevious(input.previous, aliased));
         try {
           result = await input.resend(
             removals.size === 0
-              ? (previous ?? staleAlias)
+              ? base
               : withManagedClassicElbPolicies(
-                  withRemovalsToResend(
-                    previous ?? staleAlias ?? input.previous,
-                    removals,
-                    off,
-                    live
-                  ),
+                  withRemovalsToResend(base ?? input.previous, removals, off, live),
                   elbPolicies('Policies') && removals.has('Policies')
                     ? previouslyManaged
                     : undefined
