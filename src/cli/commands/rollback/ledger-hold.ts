@@ -3,7 +3,10 @@
  * by a deploy killed before saving.
  */
 import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
-import type { CreateTokenLedger } from '../../../provisioning/providers/create-token-ledger.js';
+import {
+  CREATE_BY_NAME_BASE,
+  type CreateTokenLedger,
+} from '../../../provisioning/providers/create-token-ledger.js';
 import type { RolledBackCreate } from '../../../state/name-generation.js';
 import {
   nestedStackHolding,
@@ -41,18 +44,23 @@ export async function ledgerHoldsRecord(
   region: string,
   logger: ConsoleLogger
 ): Promise<boolean> {
-  const kept = (why: string): true => {
+  const kept = (why: string, byNameOnly = false): true => {
+    const next = byNameOnly
+      ? `Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next: where such a resource exists, its create refuses the name and prints the ${proseQuoted(cdkdRemedy('cdkd import'))} that adopts it`
+      : `Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, which takes such a resource back by its create token`;
     logger.warn(
-      safeMsg`State for ${stackRegionShown(stackName, region)} kept: ${why} Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, which takes such a resource back by its create token; ${proseQuoted(cdkdRemedy('cdkd destroy'))} of this record would drop the ledger, and with it the only record of that resource.`
+      safeMsg`State for ${stackRegionShown(stackName, region)} kept: ${why} ${next}; ${proseQuoted(cdkdRemedy('cdkd destroy'))} of this record would drop the ledger, and with it the only record of that resource.`
     );
     return true;
   };
   try {
     const ledger = await stateBackend.loadCreateTokenLedger(stackName, region);
-    const unundone = Object.keys(ledger?.sent ?? {});
+    const sent = Object.entries(ledger?.sent ?? {});
+    const unundone = sent.map(([logicalId]) => logicalId);
     if (unundone.length === 0) return false;
     return kept(
-      `the create-token ledger names ${unundone.join(', ')}, whose create no rollback undid, so a resource it made may still exist.`
+      `the create-token ledger names ${unundone.join(', ')}, whose create no rollback undid, so a resource it made may still exist.`,
+      sent.every(([, entry]) => entry.base.startsWith(CREATE_BY_NAME_BASE))
     );
   } catch (error) {
     logger.debug(safeMsg`Create-token ledger read failed: ${asIsMessage(String(error))}`);
