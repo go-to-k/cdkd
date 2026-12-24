@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-23",
+  "generatedAt": "2026-12-24",
   "createVerbs": {
     "AWS::ACMPCA::Certificate": ["acm-pca:Issue"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:Create"],
@@ -30,7 +30,7 @@
     "AWS::AWSExternalAnthropic::Workspace": ["aws-external-anthropic:Create"],
     "AWS::AccessAnalyzer::Analyzer": ["access-analyzer:Create","iam:Create"],
     "AWS::AccessAnalyzer::ArchiveRule": ["access-analyzer:Create"],
-    "AWS::AccountAccess::Application": ["account-access:Create","iam:Create","kms:Decrypt","sso:Create","sso:Put"],
+    "AWS::AccountAccess::Application": ["account-access:Create","iam:Create","kms:Decrypt","kms:Generate","sso:Create","sso:Put"],
     "AWS::AccountAccess::Entitlement": ["account-access:Create"],
     "AWS::AgentRegistry::Publisher": ["agent-registry:Create"],
     "AWS::AgentRegistry::Registry": ["agent-registry:Create","bedrock-agentcore:Create","iam:Create","kms:Create","kms:Decrypt","kms:Generate","kms:Re"],

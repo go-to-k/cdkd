@@ -26,7 +26,12 @@ import {
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { undeclaredGrantDriftKeys } from '../../../analyzer/drift-undeclared-grants.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
-import { isCfnTagList, isServiceManagedTagKey, isTagListKey } from './revert-merge.js';
+import {
+  isCfnTagList,
+  isPlainRecord,
+  isServiceManagedTagKey,
+  isTagListKey,
+} from './revert-merge.js';
 
 export interface UnsetKeyRevert {
   readonly reset: readonly string[];
@@ -89,7 +94,15 @@ export function unsetKeyRevertSplit(
   }
   for (const key of [...measuredReset]) {
     const live = awsProperties[key];
-    if (!isTagListKey(key) || !isCfnTagList(live)) continue;
+    if (!isTagListKey(key)) continue;
+    if (isPlainRecord(live)) {
+      const reserved = Object.entries(live).filter(([name]) => name.startsWith('aws:'));
+      if (reserved.length === 0) continue;
+      measuredReset.splice(measuredReset.indexOf(key), 1);
+      resetByValue[key] = Object.fromEntries(reserved);
+      continue;
+    }
+    if (!isCfnTagList(live)) continue;
     const kept = live.filter(
       (tag) => typeof tag['Key'] === 'string' && isServiceManagedTagKey(tag['Key'])
     );

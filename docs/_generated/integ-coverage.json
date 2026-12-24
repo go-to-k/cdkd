@@ -9453,6 +9453,7 @@
         "cloudwatch-metric-stream-default-name",
         "composite-stack",
         "create-only-resolved-move",
+        "create-only-tags",
         "cross-backend-same-stack",
         "cross-backend-same-stack-migration",
         "cross-stack-export-in-use",
@@ -9737,6 +9738,9 @@
           "l2"
         ],
         "create-only-resolved-move": [
+          "l2"
+        ],
+        "create-only-tags": [
           "l2"
         ],
         "cross-backend-same-stack": [
@@ -12807,6 +12811,7 @@
         "connect-instance",
         "context-test",
         "create-only-resolved-move",
+        "create-only-tags",
         "cross-stack-export-in-use",
         "cross-stack-references",
         "custom-resource-provider",
@@ -12956,6 +12961,9 @@
           "l2"
         ],
         "create-only-resolved-move": [
+          "l2"
+        ],
+        "create-only-tags": [
           "l2"
         ],
         "cross-stack-export-in-use": [
@@ -13397,7 +13405,8 @@
         "sns-sqs-policy-rename",
         "sns-subscription-filter",
         "sns-subscription-replay-policy",
-        "sns-subscription-update"
+        "sns-subscription-update",
+        "state-destroy-consumer-order"
       ],
       "signals": {
         "cc-failed-update-revert": [
@@ -13467,6 +13476,9 @@
         "sns-subscription-update": [
           "l1",
           "literal"
+        ],
+        "state-destroy-consumer-order": [
+          "l1"
         ]
       }
     },
@@ -13558,6 +13570,7 @@
         "sqs-fifo-unnamed",
         "ssm-typed-parameter-not-found",
         "stack-id-uuid",
+        "state-destroy-consumer-order",
         "superseded-sg-destroy-order",
         "tags-propagation",
         "throttle-wide-dag",
@@ -13848,6 +13861,9 @@
         "stack-id-uuid": [
           "l2"
         ],
+        "state-destroy-consumer-order": [
+          "l2"
+        ],
         "superseded-sg-destroy-order": [
           "l2",
           "literal"
@@ -14104,6 +14120,7 @@
         "sqs-fifo-unnamed",
         "ssm-document-replace",
         "ssm-secure-dynamic-ref",
+        "state-destroy-consumer-order",
         "stepfunctions-removal-keep",
         "tags-propagation",
         "update-deleted-outside",
@@ -14674,6 +14691,9 @@
           "l1"
         ],
         "ssm-secure-dynamic-ref": [
+          "l2"
+        ],
+        "state-destroy-consumer-order": [
           "l2"
         ],
         "stepfunctions-removal-keep": [
@@ -16222,6 +16242,8 @@
     "AWS::MSK::ServerlessCluster",
     "AWS::MediaLive::CloudWatchAlarmTemplate",
     "AWS::MediaLive::CloudWatchAlarmTemplateGroup",
+    "AWS::MediaLive::EventBridgeRuleTemplate",
+    "AWS::MediaLive::EventBridgeRuleTemplateGroup",
     "AWS::MediaPackageV2::Channel",
     "AWS::MediaPackageV2::ChannelGroup",
     "AWS::MediaPackageV2::OriginEndpoint",
@@ -16257,10 +16279,14 @@
     "AWS::Route53::CidrCollection",
     "AWS::Route53::HealthCheck",
     "AWS::Route53::QueryLoggingConfig",
+    "AWS::Route53RecoveryControl::ControlPanel",
     "AWS::Route53Resolver::FirewallDomainList",
     "AWS::Route53Resolver::FirewallRuleGroup",
     "AWS::Route53Resolver::FirewallRuleGroupAssociation",
     "AWS::Route53Resolver::ResolverRule",
+    "AWS::S3::AccessGrant",
+    "AWS::S3::AccessGrantsInstance",
+    "AWS::S3::AccessGrantsLocation",
     "AWS::S3::AccessPoint",
     "AWS::S3::StorageLens",
     "AWS::S3Files::FileSystem",
@@ -16284,6 +16310,7 @@
     "AWS::SageMaker::FeatureGroup",
     "AWS::SageMaker::ModelPackage",
     "AWS::SageMaker::ModelPackageGroup",
+    "AWS::SageMaker::Project",
     "AWS::Scheduler::ScheduleGroup",
     "AWS::SecretsManager::ResourcePolicy",
     "AWS::SecretsManager::RotationSchedule",

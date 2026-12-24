@@ -1173,6 +1173,11 @@
       "scenarios": []
     },
     {
+      "name": "create-only-tags",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "created-before-failure-revert",
       "annotated": false,
       "scenarios": []
@@ -4308,6 +4313,11 @@
       "scenarios": []
     },
     {
+      "name": "state-destroy-consumer-order",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "state-info-command",
       "annotated": true,
       "scenarios": []
@@ -5431,6 +5441,7 @@
     "connect-campaigns",
     "connect-instance",
     "create-only-resolved-move",
+    "create-only-tags",
     "created-before-failure-revert",
     "creation-policy-cfn-init",
     "cross-backend-same-stack",
@@ -5803,6 +5814,7 @@
     "stack-lock-renewal",
     "stage-assets",
     "state-bucket-kms",
+    "state-destroy-consumer-order",
     "stepfunctions-removal-keep",
     "stepfunctions-s3-definition",
     "stepfunctions-sync-managed-rule",

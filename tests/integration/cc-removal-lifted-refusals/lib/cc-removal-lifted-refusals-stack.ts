@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as glue from 'aws-cdk-lib/aws-glue';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as iot from 'aws-cdk-lib/aws-iot';
 import * as s3 from 'aws-cdk-lib/aws-s3';
@@ -25,6 +26,8 @@ import type { Construct } from 'constructs';
  * covers: AWS::MediaPackageV2::OriginEndpoint
  * covers: AWS::IoT::AccountAuditConfiguration
  * covers: AWS::IoT::ScheduledAudit
+ * covers: AWS::Glue::Registry
+ * covers: AWS::Glue::Schema
  */
 export class CcRemovalLiftedRefusalsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -195,5 +198,24 @@ export class CcRemovalLiftedRefusalsStack extends cdk.Stack {
       ...(removal ? { frequency: 'DAILY' } : { frequency: 'WEEKLY', dayOfWeek: 'THU' }),
     });
     audit.addDependency(auditConfig);
+
+    // Glue refuses the Description removal alone; the Compatibility change lifts it, and AWS keeps the text.
+    const glueRegistry = new glue.CfnRegistry(this, 'GlueRegistry', { name: `cdkd-clr-${suffix}` });
+    const glueAlone = process.env.CLR_GLUE_ALONE === 'true';
+    const glueSchema = new glue.CfnSchema(this, 'GlueSchema', {
+      name: `cdkd-clr-${suffix}`,
+      registry: { name: `cdkd-clr-${suffix}` },
+      dataFormat: 'AVRO',
+      // Glue refuses a Compatibility change without it.
+      checkpointVersion: { isLatest: true },
+      compatibility: removal ? 'FULL' : 'BACKWARD',
+      schemaDefinition: JSON.stringify({
+        type: 'record',
+        name: 'Event',
+        fields: [{ name: 'id', type: 'string' }],
+      }),
+      ...(removal || glueAlone ? {} : { description: 'cdkd integ glue schema' }),
+    });
+    glueSchema.addDependency(glueRegistry);
   }
 }

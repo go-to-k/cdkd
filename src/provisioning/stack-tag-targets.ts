@@ -5,6 +5,7 @@ import { safeMsg } from '../utils/display-safe.js';
 import { isAwsEmulatorRegistryMiss, scheduleDescribeType } from './describe-type.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { PROPERTY_SHAPES } from './property-shape.generated.js';
+import { IN_PLACE_TAG_TYPES, tagsChangeInPlace } from './in-place-tag-types.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js';
 import {
   applyStackTags,
@@ -59,7 +60,11 @@ export function stackTagTargetFromSchema(resourceType: string, schema: unknown):
   }
   const property = match[1]!;
   const createOnly = schema['createOnlyProperties'];
-  if (Array.isArray(createOnly) && createOnly.includes(`/properties/${property}`)) {
+  if (
+    Array.isArray(createOnly) &&
+    createOnly.includes(`/properties/${property}`) &&
+    !tagsChangeInPlace(resourceType, property)
+  ) {
     if (tagging?.['tagUpdatable'] !== true) return { kind: 'skip' };
     return {
       kind: 'unknown',
@@ -114,6 +119,8 @@ export function stackTagTargetFromSchema(resourceType: string, schema: unknown):
 }
 
 function fallbackTarget(resourceType: string, error: unknown): StackTagTarget {
+  const inPlace = IN_PLACE_TAG_TYPES.get(resourceType);
+  if (inPlace !== undefined) return { kind: 'apply', property: 'Tags', shape: inPlace };
   // The shape table has no tagging flags: tagging a create-only `Tags` here would replace the
   // resource.
   const createOnly =

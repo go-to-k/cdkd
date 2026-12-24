@@ -16,12 +16,12 @@ paths:
 ## `state` — reads the S3 state bucket, no CDK app
 
 - **Module layout.** `state.ts` holds `createStateCommand` and re-exports every
-  public symbol, so callers and tests import from it alone; the code lives in
+  public symbol, the only import; the code lives in
   `state/*.ts`: `refs.ts` (stack-ref rendering, region resolution, the
   `--long` row reasons), `setup.ts` (`setupStateBackend`, `stackRegionOption`,
   `warnOnLiveForeignLock`), one module per subcommand — `list.ts`,
   `resources.ts`, `show.ts` + `show-containers.ts` (the read-only repairs and
-  the `skippedOutputs` block), `orphan.ts`, `destroy.ts`, `info.ts`,
+  the `skippedOutputs` block), `orphan.ts`, `destroy.ts` + `destroy-order.ts`, `info.ts`,
   `refresh-observed.ts` + `refresh-observed-stack.ts` (the per-stack writer),
   `browse.ts`. Source fences read the whole set through
   `tests/unit/cli/_state-source.ts`.

@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-3 (dated in scripts/cfn-verdicts.ts, #8006) */
+import { IN_BATCH_3_16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_15, RESET_15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { IN_BATCH_3 } from './cc-top-level-removals-batch-13.js';
@@ -396,6 +397,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::CodeBuild::Fleet',
     {
+      ...IN_BATCH_3_16.fleet,
       BaseCapacity: KEPT,
       ComputeType: KEPT,
       EnvironmentType: KEPT,
@@ -470,6 +472,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::ECR::RepositoryCreationTemplate',
     {
+      ...IN_BATCH_3_16.repositoryCreationTemplate,
       CustomRoleArn: RESET,
       Description: RESET,
       EncryptionConfiguration: RESET,
@@ -690,7 +693,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  ['AWS::Glue::Schema', { Tags: RESET }],
+  ['AWS::Glue::Schema', { ...IN_BATCH_3_16.schema, Tags: RESET }],
   ['AWS::Glue::Session', { Tags: RESET }],
   [
     'AWS::Glue::UsageProfile',
