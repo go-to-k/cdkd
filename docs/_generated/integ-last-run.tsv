@@ -31,8 +31,8 @@ appconfig	2026-12-12T02:00:25Z	PASS	166	verify.sh	rc ok, orph clean
 appconfig-environment-delete-protection	2026-11-29T12:49:57Z	PASS	88	verify.sh	rc ok, orph clean; #7208 full sweep
 appsync	2026-12-24T07:49:33Z	PASS	246	verify.sh	PR #9120; rc ok, orph clean
 appsync-schema-update-drift	2026-12-24T08:29:34Z	PASS	280	verify.sh	#9099/#9124: rc ok, orph clean
-asg-destroy-running-instances	2026-12-24T08:45:28Z	PASS	361	verify.sh	PR 9125 at 09d2ca13c6: rc ok, orph clean
-asg-ecs-capacity-removal	2026-12-24T08:45:28Z	PASS	994	verify.sh	PR 9125 at 09d2ca13c6: rc ok, orph clean
+asg-destroy-running-instances	2026-12-24T10:19:20Z	PASS	376	verify.sh	rc ok, orph clean; #9123 #9128 336f5854ee
+asg-ecs-capacity-removal	2026-12-24T10:38:09Z	PASS	1508	verify.sh	rc ok, orph clean; #9123 #9128 336f5854ee, whole-stack destroy with the service running
 asg-rolling-signals	2026-12-08T13:54:16Z	PASS	1132	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-west-2
 asg-singular-notification	2026-12-24T01:29:30Z	PASS	667	verify.sh	#9064 at fd42fafcf2, us-east-1; rc ok, orph clean; RED on main (removal not sent)
 asg-update-policy	2026-12-22T09:26:18Z	PASS	926	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
@@ -272,7 +272,7 @@ ecr-replication-destroy	2026-12-17T17:32:44Z	PASS	60	verify.sh	rc ok, orph clean
 ecr-scanning	2026-12-09T03:23:13Z	PASS	176	verify.sh	rc ok, orph clean
 ecs-bluegreen	2026-12-08T18:05:51Z	PASS	491	verify.sh	rc ok, orph clean; #7878 JSON-string HookDetails object + no drift; rebased sha
 ecs-cluster-capacity-settings	2026-12-08T13:12:46Z	PASS	250	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean
-ecs-fargate	2026-12-23T14:57:53Z	PASS	611	verify.sh	rc ok, orph clean
+ecs-fargate	2026-12-24T10:23:19Z	PASS	616	verify.sh	rc ok, orph clean; #9128 336f5854ee, Fargate order unchanged
 ecs-gateway-role-propagation	2026-12-23T13:58:46Z	PASS	100	verify.sh	#9025; rc 0, orph clean
 ecs-schedule-targets	2026-11-29T12:59:18Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 ecs-service-circuit-breaker-rollback	2026-12-24T03:29:18Z	PASS	161	verify.sh	#9067: rc ok, orph clean
@@ -397,7 +397,7 @@ inplace-attr-propagation	2026-12-24T05:01:34Z	PASS	70	verify.sh	PR 9089 at 7eb96
 intrinsic-functions	2026-11-29T13:02:13Z	PASS	28	standard	rc ok, orph clean; #7208 full sweep
 intrinsics-torture	2026-11-29T13:00:54Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 intrinsics-torture-2	2026-11-29T13:01:42Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
-iot-ecs-daemon-default-name	2026-12-24T08:45:28Z	PASS	211	verify.sh	PR 9125 at 09d2ca13c6: rc ok, orph clean
+iot-ecs-daemon-default-name	2026-12-24T10:23:10Z	PASS	231	verify.sh	rc ok, orph clean; #9115 #9128 336f5854ee
 iot-topic-rule-role	2026-12-21T09:00:31Z	PASS	1052	verify.sh	rc ok, orph clean; #8799 Phase 4 + §8-d probe RED
 ivs-ad-configuration-name-replace	2026-12-23T17:15:15Z	PASS	176	verify.sh	PR 9011
 kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)

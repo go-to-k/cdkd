@@ -11,6 +11,8 @@ DAG builder, template parser. `drift-*` normalizers:
 
 - **anomaly-band-delete-edges.ts** — band alarms before anomaly detectors (#8608).
 - **connect-campaign-delete-edges.ts** — offboard by instance ID (#8313).
+- **ecs-service-runtime-edges.ts** — ECS services on instances before the
+  network path and instance roles (#9128); held by type, never traced.
 - **diff-calculator.ts** — [malformed properties](state-malformed-properties.md).
 - **skipped-outputs.ts** — `skippedOutputs`.
 - **replacement-rules/evidence.ts** — each hand-made or disputed verdict's

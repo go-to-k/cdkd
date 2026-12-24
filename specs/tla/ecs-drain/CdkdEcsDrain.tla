@@ -7,12 +7,13 @@
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/analyzer/implicit-delete-deps.ts
+     src/analyzer/ecs-service-runtime-edges.ts
 
    Code map:
      DeleteService  the service's delete; cdkd waits for INACTIVE.
      DeletePath     the delete of a route, a gateway or a role policy. Ordered:
-                    the `ecs-service-runtime` edge of
-                    implicit-delete-deps.ts#IMPLICIT_DELETE_EDGE_KINDS, which
+                    ecs-service-runtime-edges.ts#ecsServiceRuntimeEdges, a kind
+                    of implicit-delete-deps.ts#IMPLICIT_DELETE_EDGE_KINDS, which
                     holds it until the service is gone.
      AgentReports   the agent, still connected, reports the task stopped.
      DeleteGroup    the group's delete, after the service's.
