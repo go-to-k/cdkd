@@ -32,7 +32,7 @@ rollback-order/O3-8001 rollback-order/O3-8632 rollback-order/O3-8674"
 # reproducing with the fix switched off. Not in CI. When the fix for an issue
 # merges, move its configs to CI_CONFIGS and keep a `-prefix` copy here.
 BUG_CONFIGS="lock/B-prefix:NoLostUpdate lock/D-prefix:NoLostUpdate
-journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal journal/P1w-prefix:NoUntrackedOrphan journal/P5-prefix:NoUntrackedOrphan
+journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal journal/P1w-prefix:NoUntrackedOrphan journal/P5-prefix:NoUntrackedOrphan journal/P5j-prefix:NoStaleJournal
 dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9-prefix:NoLostLearnedResource dag/S10-prefix:NoLostLearnedResource traits/R-prefix:P2 traits/R-7619-prefix:RefusedReplacementKeepsOld traits/R-7653-prefix:P2
 traits/R-7632-prefix:RefusedReplacementKeepsOld traits/R-7723-prefix:ReaderOnLiveCopy traits/R-7725-prefix:ReaderOnLiveCopy traits/R-7747-prefix:RerunConverges traits/R-7725b-prefix:LateRecreateConverges traits/R-8534-prefix:P2 traits/R-8803-prefix:DeployRefusalsRetried traits/R-9025-prefix:DeployRefusalsRetried traits/R-9106-prefix:P2 traits/R-9121-prefix:P2
 rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal rollback-order/O3-7537-prefix:NoRefusal
@@ -208,6 +208,9 @@ BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld ge
 # create-intent/CdkdCreateIntent.tla (#9139).
 CI_CONFIGS="$CI_CONFIGS create-intent/I"
 BUG_CONFIGS="$BUG_CONFIGS create-intent/I-prefix:NoSilentLeak create-intent/I-cause-prefix:CauseNamed create-intent/I-warn-prefix:NoSilentLeak create-intent/I-rerun-prefix:NoSilentLeak"
+# unsent-update/CdkdUnsentUpdate.tla (#9195).
+CI_CONFIGS="$CI_CONFIGS unsent-update/U"
+BUG_CONFIGS="$BUG_CONFIGS unsent-update/U-prefix:RecordTruthful unsent-update/U-refused-prefix:RevertRestores unsent-update/U-resend-prefix:RevertRestores unsent-update/U-strip-prefix:NeverSilent"
 # create-slot/CdkdCreateSlot.tla (#9005; C-race: the assumption off).
 CI_CONFIGS="$CI_CONFIGS create-slot/C"
 BUG_CONFIGS="$BUG_CONFIGS create-slot/C-prefix:NoRefusedCreate create-slot/C-slot-only:NoRefusedCreate create-slot/C-list-only:NoRefusedCreate create-slot/C-race:NoRefusedCreate"
@@ -293,6 +296,7 @@ module_for() {
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
     generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
     create-intent) echo CdkdCreateIntent.tla ;;
+    unsent-update) echo CdkdUnsentUpdate.tla ;;
     unread-removal) echo CdkdUnreadRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;
     reverted-version) echo CdkdRevertedVersion.tla ;;

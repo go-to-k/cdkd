@@ -334,6 +334,27 @@ export function getDriftUnorderedPaths(this: ELBv2Provider, resourceType: string
   return ['Targets'];
 }
 
+const PRIVATE_LINK_ENFORCEMENT = 'EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic';
+
+/**
+ * AWS returns the default `on` only while an endpoint service uses the load balancer, and always
+ * returns `off`: an absent value is `on`.
+ */
+function withDefaultPrivateLinkEnforcement(
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): { baseline: Record<string, unknown>; aws: Record<string, unknown> } {
+  const recorded = baseline[PRIVATE_LINK_ENFORCEMENT];
+  const live = aws[PRIVATE_LINK_ENFORCEMENT];
+  if (recorded === undefined && live === 'on') {
+    return { baseline: { ...baseline, [PRIVATE_LINK_ENFORCEMENT]: 'on' }, aws };
+  }
+  if (recorded === 'on' && live === undefined) {
+    return { baseline, aws: { ...aws, [PRIVATE_LINK_ENFORCEMENT]: 'on' } };
+  }
+  return { baseline, aws };
+}
+
 /**
  * AWS can stop returning an undeclared attribute key; that is not drift and `--revert` must not
  * write it back.
@@ -345,6 +366,9 @@ export async function canonicalizeDriftPair(
   aws: Record<string, unknown>,
   properties?: Record<string, unknown>
 ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+  if (resourceType === 'AWS::ElasticLoadBalancingV2::LoadBalancer') {
+    ({ baseline, aws } = withDefaultPrivateLinkEnforcement(baseline, aws));
+  }
   const unchanged = { baseline, aws };
   const bagKey = ATTRIBUTE_BAG_BY_TYPE.get(resourceType);
   if (bagKey === undefined) return unchanged;

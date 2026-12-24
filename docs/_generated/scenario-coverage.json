@@ -1121,6 +1121,11 @@
       "scenarios": []
     },
     {
+      "name": "cognito-domain-replace-revert",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cognito-identity-pool",
       "annotated": false,
       "scenarios": []
@@ -3276,6 +3281,11 @@
     },
     {
       "name": "networkmanager-nat-gateway-removal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "nlb-private-link-enforcement-drift",
       "annotated": false,
       "scenarios": []
     },
@@ -5515,6 +5525,7 @@
     "codebuild-webhook",
     "codedeploy-lambda-deployment-group",
     "cognito-custom-attribute-add",
+    "cognito-domain-replace-revert",
     "cognito-identity-pool",
     "cognito-lambda-triggers",
     "cognito-remove-protection-temp-password",
@@ -5759,6 +5770,7 @@
     "nested-stack-transform",
     "network-firewall-keep-nat-gateways",
     "networkmanager-nat-gateway-removal",
+    "nlb-private-link-enforcement-drift",
     "nlb-quic-server-id",
     "no-wait-agentcore-runtime-endpoint",
     "no-wait-agentcore-runtime-v2",

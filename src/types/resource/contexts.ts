@@ -28,8 +28,11 @@ export interface UpdateContext extends SecretMaskingContext {
   /**
    * An `update()` that replaces the resource itself must await this before it creates or deletes
    * anything. It throws when another stack still imports an export that reads the resource.
+   * 'create-first' promises that the old resource stays as it was until `beforeOldDelete`.
    */
-  beforeReplace?: (() => Promise<void>) | undefined;
+  beforeReplace?: ((order: 'create-first' | 'delete-first') => Promise<void>) | undefined;
+
+  beforeOldDelete?: (() => void) | undefined;
 
   declaredEmptyProperties?: ReadonlySet<string> | undefined;
 

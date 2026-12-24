@@ -516,34 +516,35 @@ describe('S3StateBackend renders a hostile stack name, region and error flattene
     // region belongs to every region, so the sweep runs.
     c.queue('GetObjectCommand', ...keptKeyReads(), lockBody({ version: 1, stackName: STACK, resources: {} }));
     // Deletes: the create-token ledger (#4438, first), the stack-instance
-    // sibling (#5064), state.json, the legacy key, then the rollback journal.
-    c.queue(
-      'DeleteObjectCommand',
-      () => ({}),
-      () => ({}),
-      () => ({}),
-      () => ({}),
-      fail(s3err('InternalError', 500))
-    );
+    // sibling (#5064), the rollback journal (#9215), state.json, the legacy key.
     await backend(c).deleteState(STACK, REGION);
-    const texts = logged();
+    let texts = logged();
     expectFlattened(texts, 'Deleting state:', SHOWN_STACK, SHOWN_REGION);
     expectFlattened(texts, 'Deleted legacy state for stack', SHOWN_STACK);
     expectFlattened(texts, 'State deleted:', SHOWN_STACK, SHOWN_REGION);
+
+    // A journal delete that fails stops before state.json's (#9215).
+    logs.debug.mockClear();
+    const c2 = makeClient();
+    c2.queue('GetObjectCommand', ...keptKeyReads());
+    c2.queue('DeleteObjectCommand', () => ({}), () => ({}), fail(s3err('InternalError', 500)));
+    const failed = await thrownMessage(backend(c2).deleteState(STACK, REGION));
+    expectFlattened([failed], 'Failed to delete the rollback journal for stack', SHOWN_STACK, SHOWN_REGION);
+    texts = logged();
     expectFlattened(texts, 'Failed to delete rollback journal', SHOWN_STACK, SHOWN_REGION, SHOWN_ERROR);
   });
 
   it('deleteState and deleteLegacyState refusals', async () => {
     const c = makeClient();
-    // The create-token ledger delete (#4438, first) and the stack-instance
-    // sibling delete (#5064) succeed, state.json fails, the journal sweep
-    // (#1183) succeeds; then deleteLegacyState's delete fails.
+    // The create-token ledger delete (#4438, first), the stack-instance
+    // sibling delete (#5064) and the journal's (#9215) succeed, state.json
+    // fails; then deleteLegacyState's delete fails.
     c.queue(
       'DeleteObjectCommand',
       () => ({}),
       () => ({}),
-      fail(s3err('InternalError', 500)),
       () => ({}),
+      fail(s3err('InternalError', 500)),
       fail(s3err('InternalError', 500))
     );
     const b = backend(c);
