@@ -1264,6 +1264,13 @@
       ]
     },
     {
+      "name": "custom-resource-inline-response-module",
+      "annotated": true,
+      "scenarios": [
+        "custom-resource-async-poll"
+      ]
+    },
+    {
       "name": "custom-resource-masked-service-token",
       "annotated": true,
       "scenarios": [
@@ -4674,6 +4681,7 @@
       "description": "Custom Resource backed by Lambda + cfn-response via S3 pre-signed URL polling.",
       "fixtures": [
         "cloudfront-function-url",
+        "custom-resource-inline-response-module",
         "custom-resource-provider",
         "destroy-interrupt",
         "vpc-lambda-cr-race"
