@@ -107,6 +107,21 @@ export function listAcceptedRemovals(
   record.ccUnsetKeysAtCapture = [...new Set([...listed, ...removed])].sort();
 }
 
+/** After `taken` keys of the baseline took AWS's value. A list is started where the route has one. */
+export function relistTakenKeys(
+  record: Parameters<typeof stampCcUnsetKeysAtCapture>[0],
+  previousBaseline: Readonly<Record<string, unknown>>,
+  taken: readonly string[],
+  provider: Parameters<typeof stampCcUnsetKeysAtCapture>[1]
+): void {
+  const stamped = { ...record };
+  stampCcUnsetKeysAtCapture(stamped, provider);
+  const listed = record.ccUnsetKeysAtCapture ?? (stamped.ccUnsetKeysAtCapture && []);
+  if (!Array.isArray(listed)) return;
+  record.ccUnsetKeysAtCapture = listed.filter((key) => !taken.includes(key));
+  listAcceptedRemovals(record, previousBaseline);
+}
+
 export function isCapturedEmpty(value: unknown): boolean {
   return (
     value === null ||

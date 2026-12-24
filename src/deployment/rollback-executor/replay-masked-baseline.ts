@@ -1,13 +1,13 @@
 import { driftOnlyReadKeysOf } from '../../provisioning/drift-only-read-keys.js';
+import { isCapturedEmpty, relistTakenKeys } from '../../provisioning/cc-unset-at-capture.js';
 import {
-  isCapturedEmpty,
-  listAcceptedRemovals,
-  stampCcUnsetKeysAtCapture,
-} from '../../provisioning/cc-unset-at-capture.js';
-import { stampUndeclaredWrittenKeys } from '../../provisioning/undeclared-unset-recapture.js';
+  stampUndeclaredWrittenKeys,
+  undeclaredWrittenKeysOf,
+} from '../../provisioning/undeclared-unset-recapture.js';
 import type { ReadCurrentStateContext, ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import { hasOwnKey } from '../../utils/own-keys.js';
+import { scrubResourceRecord, type RecordedSecretValues } from '../secret-redaction.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import {
   baselineHoldingExpected,
@@ -30,6 +30,9 @@ const textsIn = (value: unknown): string[] => {
 
 const UNSET_TEXTS = new Set(['', 0, false, null].map(String));
 
+const pick = (bag: Bag, keys: readonly string[]): Bag =>
+  Object.fromEntries(Object.entries(bag).filter(([key]) => keys.includes(key)));
+
 /** What a read answers for a setting nothing holds. */
 const isUnset = (value: unknown): boolean =>
   isCapturedEmpty(value) ||
@@ -50,6 +53,7 @@ export async function withRevertedPlainKeys(args: {
   reverted: readonly Bag[];
   /** Keys with a value the failed deploy left behind. */
   leftBehind: ReadonlySet<string>;
+  secrets: RecordedSecretValues;
   provider: ResourceProvider;
   readContext: ReadCurrentStateContext;
 }): Promise<ResourceState> {
@@ -91,28 +95,28 @@ export async function withRevertedPlainKeys(args: {
       back.delete(key);
     }
   }
-  const taken = [...unset, ...back];
+  const candidates = [...unset, ...back];
+  const readBag: Bag = {};
+  for (const key of candidates) {
+    if (hasOwnKey(read, key)) setOwn(readBag, key, structuredClone(read[key]));
+  }
+  // Nothing here should need the redaction: a value it changes is not taken.
+  const scrubbed: Bag =
+    scrubResourceRecord(
+      { properties: declared, observedProperties: readBag },
+      args.secrets,
+      undefined,
+      undefined,
+      { observed: 'same-generation' }
+    ).observedProperties ?? {};
+  const taken = candidates.filter(
+    (key) => keyOrderFreeJson(at(scrubbed, key)) === keyOrderFreeJson(at(read, key))
+  );
   if (taken.length === 0) return record;
-  const baseline = { ...earlier };
-  for (const key of taken) {
-    if (hasOwnKey(read, key)) setOwn(baseline, key, structuredClone(read[key]));
-    else delete baseline[key];
-  }
+  const untouched = Object.keys(earlier).filter((key) => !taken.includes(key));
+  const baseline = { ...pick(earlier, untouched), ...pick(scrubbed, taken) };
   const settled = { ...record, observedProperties: baseline };
-  // A record of an older binary has no list: drift would not see a dropped key set again.
-  const stamped = { ...settled };
-  stampCcUnsetKeysAtCapture(stamped, provider);
-  const listed = record.ccUnsetKeysAtCapture ?? (stamped.ccUnsetKeysAtCapture && []);
-  if (Array.isArray(listed)) {
-    settled.ccUnsetKeysAtCapture = listed.filter((key) => !taken.includes(key));
-    listAcceptedRemovals(settled, earlier);
-  }
-  const written = record.undeclaredWrittenKeys;
-  if (Array.isArray(written)) {
-    stampUndeclaredWrittenKeys(
-      settled,
-      written.filter((key) => !taken.includes(key) || !isCapturedEmpty(at(read, key)))
-    );
-  }
+  relistTakenKeys(settled, earlier, taken, provider);
+  stampUndeclaredWrittenKeys(settled, undeclaredWrittenKeysOf(baseline, settled, record));
   return settled;
 }

@@ -22,6 +22,7 @@ import {
   replayRollback,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
+import { withRevertedPlainKeys } from '../../../src/deployment/rollback-executor/replay-masked-baseline.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 type Bag = Record<string, unknown>;
@@ -233,11 +234,11 @@ describe.each(['completed', 'failed'] as const)('the revert of a %s update', (ar
     const world = { declared: { ...declared, Desc: 'd' }, forward: { ...forward, Desc: 'd' } };
     const { resource } = await rollBack(arm, {
       ...world,
-      snapshot: { ...declared, Note: 'outside', ...masked },
+      snapshot: { ...declared, Note: 'outside', Else: 'x', ...masked },
       extra: { ccUnsetKeysAtCapture: ['Desc', 'Other'], undeclaredWrittenKeys: ['Note', 'Else'] },
-      live: { ...world.declared, ...clear },
+      live: { ...world.declared, Else: 'x', ...clear },
     });
-    expect(resource.observedProperties).toEqual({ ...world.declared, ...masked });
+    expect(resource.observedProperties).toEqual({ ...world.declared, Else: 'x', ...masked });
     expect(resource.ccUnsetKeysAtCapture).toEqual(['Note', 'Other']);
     expect(resource.undeclaredWrittenKeys).toEqual(['Else']);
   });
@@ -360,5 +361,33 @@ describe.each(['completed', 'failed'] as const)('the revert of a %s update', (ar
       },
     });
     expect(uncompared.stored).toEqual(snapshot);
+  });
+});
+
+it('does not take a value the redaction changes', async () => {
+  const record: ResourceState = {
+    physicalId: 'r-1',
+    resourceType: TYPE,
+    properties: { Memory: 'plain-9184', Timeout: 3 },
+    observedProperties: { Memory: 'outside', Timeout: 4 },
+    attributes: {},
+    dependencies: [],
+  };
+  const settle = (secrets: Map<string, string>) =>
+    withRevertedPlainKeys({
+      logicalId: ID,
+      record,
+      read: { Memory: 'plain-9184', Timeout: 3 },
+      reverted: [{ Memory: 'plain-9184', Timeout: 3 }],
+      leftBehind: new Set(),
+      secrets,
+      provider: {} as never,
+      readContext: buildReadCurrentStateContext({ resources: { [ID]: record } } as never, ID),
+    });
+  const expression = '{{resolve:secretsmanager:s:SecretString:p}}';
+  expect((await settle(new Map())).observedProperties).toEqual({ Memory: 'plain-9184', Timeout: 3 });
+  expect((await settle(new Map([['plain-9184', expression]]))).observedProperties).toEqual({
+    Memory: 'outside',
+    Timeout: 3,
   });
 });

@@ -272,6 +272,7 @@ export async function withRefreshedObservedBaseline(
             ...leftovers.flatMap(({ path }) => (typeof path[0] === 'string' ? [path[0]] : [])),
             ...putBack.unsettled,
           ]),
+          secrets: refresh.secrets,
           provider,
           readContext,
         })
