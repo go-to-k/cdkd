@@ -10,6 +10,9 @@ import type { CloudFormationTemplate, ResourceProvider } from '../../../src/type
 import type { StackState } from '../../../src/types/state.js';
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
+import { REFUSED_IN_PLACE_UPDATES, type RefusedUpdate } from '../../../src/deployment/refused-in-place-update-rows.js';
+import { REFUSING_TYPES } from './_refusal-verdicts.js';
+import { SEEDS } from './_refused-update-seeds-9117.js';
 
 vi.mock('../../../src/provisioning/describe-type.js', async (original) => ({
   ...(await original<typeof import('../../../src/provisioning/describe-type.js')>()),
@@ -22,13 +25,44 @@ vi.mock('../../../src/provisioning/describe-type.js', async (original) => ({
 
 type Bag = Record<string, unknown>;
 
-/** `<type>#<property>`: why the plan need not report it. An entry nothing hits fails the test. */
-const EXCEPTIONS: Readonly<Record<string, string>> = Object.fromEntries(
-  ['TargetOnDemandCapacity', 'TargetSpotCapacity'].map((name) => [
-    `AWS::EMR::InstanceFleetConfig#${name}`,
-    'a capacity that is not a number, which the scalar conversion before the plan refuses',
-  ])
-);
+interface Update {
+  readonly property: string;
+  readonly before: Bag;
+  readonly after: Bag;
+}
+
+/** Refusals the plan need not report, for the updates `when` names. One nothing hits fails the test. */
+const EXCEPTIONS: Readonly<Record<string, { why: string; when: (update: Update) => boolean }>> = {
+  ...Object.fromEntries(
+    ['TargetOnDemandCapacity', 'TargetSpotCapacity'].map((name) => [
+      `AWS::EMR::InstanceFleetConfig#${name}`,
+      {
+        why: 'the scalar conversion before the plan refuses a capacity that is not a number',
+        when: ({ after }: Update) => typeof after[name] !== 'number',
+      },
+    ])
+  ),
+  'AWS::Glue::Table#TableInput': {
+    why: 'no table is created without a TableInput, so no record lacks one',
+    when: ({ before }) => before['TableInput'] === undefined,
+  },
+};
+
+const PROVISIONING_ERROR =
+  'thrown as a ProvisioningError, which the sweep cannot tell from an input check';
+/** Rows whose refusal the sweep does not see when the table is empty. */
+const UNSEEN_ROWS: Readonly<Record<string, string>> = {
+  'AWS::ApiGatewayV2::Integration#IntegrationSubtype': PROVISIONING_ERROR,
+  ...Object.fromEntries(
+    ['InstanceType', 'EbsOptimized', 'Affinity', 'HostId', 'KernelId', 'RamdiskId', 'BlockDeviceMappings', 'PrivateDnsNameOptions'].map(
+      (name) => [`AWS::EC2::Instance#${name}`, PROVISIONING_ERROR]
+    )
+  ),
+  'AWS::EC2::NatGateway#AvailabilityZoneAddresses': PROVISIONING_ERROR,
+  'AWS::KinesisFirehose::DeliveryStream#IcebergDestinationConfiguration':
+    'the last destination key, so a switch from it is seen under the key that is added',
+  'AWS::Lambda::Function#AcceleratorConfig': PROVISIONING_ERROR,
+};
 
 const { realAws } = loadProviderRegistries();
 const schemaFile = (type: string) => `tests/fixtures/cfn-schemas/${type.replaceAll('::', '-')}.json`;
@@ -72,12 +106,6 @@ afterAll(() => {
   vi.useRealTimers();
 });
 
-interface Update {
-  readonly property: string;
-  readonly before: Bag;
-  readonly after: Bag;
-}
-
 function updatesOf(type: string): Update[] {
   const schema = JSON.parse(readFileSync(schemaFile(type), 'utf8')) as {
     properties: string[];
@@ -89,26 +117,36 @@ function updatesOf(type: string): Update[] {
     .flatMap((property) => {
       const block = (value: string): Bag =>
         Object.fromEntries((schema.nestedProperties?.[property] ?? ['Name']).map((key) => [key, value]));
+      const values = SEEDS[type]?.values?.[property];
       const shapes: ReadonlyArray<readonly [unknown, unknown]> = [
+        ...(values ? [values] : []),
         ['one', 'two'],
         [1, 2],
         [true, false],
         [['one'], ['two']],
         [block('one'), block('two')],
+        [[block('one')], [block('two')]],
       ];
-      return shapes.flatMap(([one, two]) => [
-        { property, before: { [property]: one }, after: { [property]: two } },
-        { property, before: { [property]: one }, after: {} },
-        { property, before: {}, after: { [property]: one } },
-      ]);
+      return (SEEDS[type]?.bases ?? [{}]).flatMap((base) => {
+        const { [property]: _own, ...rest } = base;
+        return shapes.flatMap(([one, two]) => [
+          { property, before: { ...rest, [property]: one }, after: { ...rest, [property]: two } },
+          { property, before: { ...rest, [property]: one }, after: rest },
+          { property, before: rest, after: { ...rest, [property]: one } },
+        ]);
+      });
     });
 }
 
-async function unplanned(type: string, provider: Pick<ResourceProvider, 'update'> & object) {
+/** `sent` = AWS was called, `quiet` = nothing to send, `invalid` = stopped by an input check. */
+type Outcome = 'replaced' | 'planned' | 'sent' | 'quiet' | 'refused' | 'excused' | 'invalid';
+
+async function sweep(type: string, provider: Pick<ResourceProvider, 'update'> & object) {
   const updates = updatesOf(type);
+  const physicalId = SEEDS[type]?.physicalId ?? 'p';
   const id = (index: number) => `R${index}`;
   const record = (properties: Bag) => ({
-    physicalId: 'p',
+    physicalId,
     resourceType: type,
     properties,
     attributes: {},
@@ -143,27 +181,32 @@ async function unplanned(type: string, provider: Pick<ResourceProvider, 'update'
       })
     ).map(({ logicalId }) => logicalId)
   );
-  const missed: string[] = [];
-  let sent = 0;
+  const outcomes = new Map<string, Outcome[]>();
   for (const [i, { property, before, after }] of updates.entries()) {
     const change = changes.get(id(i));
     if (change?.changeType !== 'UPDATE' || !change.propertyChanges?.length) continue;
-    if (change.propertyChanges.some((pc) => pc.requiresReplacement) || planned.has(id(i))) continue;
-    sent++;
+    const seen = outcomes.get(property) ?? [];
+    outcomes.set(property, seen);
+    if (change.propertyChanges.some((pc) => pc.requiresReplacement) || planned.has(id(i))) {
+      seen.push(planned.has(id(i)) ? 'planned' : 'replaced');
+      continue;
+    }
     const { properties, context } = prepareRemovalForUpdate(
       provider as ResourceProvider,
       type,
       structuredClone(after),
       structuredClone(before)
     );
+    const excused = EXCEPTIONS[`${type}#${property}`]?.when({ property, before, after }) === true;
     let reached = false;
     let settled = false;
     let refused = false;
+    let failed = false;
     awsCalled.run(
       () => (reached = true),
       () => {
         provider
-          .update(id(i), 'p', type, properties, structuredClone(before), {
+          .update(id(i), physicalId, type, properties, structuredClone(before), {
             maskSecrets: (text: string) => text,
             ...context,
           })
@@ -171,6 +214,7 @@ async function unplanned(type: string, provider: Pick<ResourceProvider, 'update'
             () => (settled = true),
             (error: unknown) => {
               settled = true;
+              failed = true;
               refused = !reached && error instanceof ResourceUpdateNotSupportedError;
             }
           );
@@ -178,44 +222,83 @@ async function unplanned(type: string, provider: Pick<ResourceProvider, 'update'
     );
     // A provider may pace its first call with a timer.
     for (let wait = 0; !reached && !settled; wait = 60_000) await vi.advanceTimersByTimeAsync(wait);
-    if (refused) missed.push(`${type}#${property}`);
+    seen.push(reached ? 'sent' : refused ? (excused ? 'excused' : 'refused') : failed ? 'invalid' : 'quiet');
   }
-  return { missed: [...new Set(missed)], updates: updates.length, sent };
+  return outcomes;
 }
 
+const withOutcome = (type: string, outcomes: ReadonlyMap<string, Outcome[]>, outcome: Outcome): string[] =>
+  [...outcomes].filter(([, seen]) => seen.includes(outcome)).map(([property]) => `${type}#${property}`);
+
+/** Updates get as far as `update()`, and an input check stops every one of them. */
+const neverJudged = (type: string, outcomes: ReadonlyMap<string, Outcome[]>): string[] =>
+  [...outcomes]
+    .filter(([, seen]) => {
+      const asked = seen.filter((one) => one !== 'replaced' && one !== 'planned');
+      return asked.length > 0 && asked.every((one) => one === 'invalid');
+    })
+    .map(([property]) => `${type}#${property}`);
+
 const providerOf = (type: string) => realAws.getProviderFor({ resourceType: type }).provider;
+
+const ROW_TYPES = [...REFUSED_IN_PLACE_UPDATES.keys()];
+const ROWS = [...REFUSED_IN_PLACE_UPDATES].flatMap(([type, rows]) =>
+  rows.map(({ property }) => `${type}#${property}`)
+);
+
+async function withoutTable<T>(run: () => Promise<T>): Promise<T> {
+  const table = REFUSED_IN_PLACE_UPDATES as Map<string, readonly RefusedUpdate[]>;
+  const rows = [...table];
+  table.clear();
+  try {
+    return await run();
+  } finally {
+    for (const [type, list] of rows) table.set(type, list);
+  }
+}
 
 describe('every top-level property (go-to-k/cdkd#9117)', () => {
   it('is refused at the plan or not at all', { timeout: 60_000 }, async () => {
     const missed: string[] = [];
-    let updates = 0;
+    const excused: string[] = [];
+    const unjudged: string[] = [];
     let sent = 0;
     for (const type of TYPES) {
-      const result = await unplanned(type, providerOf(type));
-      missed.push(...result.missed);
-      updates += result.updates;
-      sent += result.sent;
+      const outcomes = await sweep(type, providerOf(type));
+      missed.push(...withOutcome(type, outcomes, 'refused'));
+      excused.push(...withOutcome(type, outcomes, 'excused'));
+      if (REFUSING_TYPES.includes(type)) unjudged.push(...neverJudged(type, outcomes));
+      sent += [...outcomes.values()].flat().filter((outcome) => outcome === 'sent').length;
     }
-    expect(TYPES.length).toBeGreaterThan(140);
-    expect(updates).toBeGreaterThan(20_000);
-    expect(sent).toBeGreaterThan(15_000);
-    expect(missed.sort(), 'Add a row to refused-in-place-update-rows.ts.').toEqual(
-      Object.keys(EXCEPTIONS).sort()
-    );
+    expect(REFUSING_TYPES.filter((type) => !TYPES.includes(type))).toEqual([]);
+    expect(sent).toBeGreaterThan(12_000);
+    expect(unjudged, 'Give the type a base bag or values in _refused-update-seeds-9117.ts.').toEqual([]);
+    expect(missed, 'Add a row to refused-in-place-update-rows.ts.').toEqual([]);
+    expect(excused.sort()).toEqual(Object.keys(EXCEPTIONS).sort());
   });
 
-  it('catches a property added to an existing guard', async () => {
-    const type = 'AWS::EC2::NatGateway';
+  it('sees every row when the table is empty', { timeout: 60_000 }, async () => {
+    const seen: string[] = [];
+    for (const type of ROW_TYPES) {
+      const outcomes = await withoutTable(() => sweep(type, providerOf(type)));
+      seen.push(...withOutcome(type, outcomes, 'refused'));
+    }
+    expect(ROWS.filter((row) => !seen.includes(row)).sort()).toEqual(Object.keys(UNSEEN_ROWS).sort());
+  });
+
+  it.each([
+    ['AWS::EC2::NatGateway', 'SubnetId', 'MaxDrainDurationSeconds'],
+    ['AWS::ApiGatewayV2::Integration', 'ApiId', 'ConnectionType'],
+  ])('catches %s refusing one more property after its %s check: %s', async (type, needs, key) => {
     const provider = providerOf(type);
     const guarded = Object.create(provider) as ResourceProvider;
     guarded.update = async (logicalId, physicalId, resourceType, properties, previous, context) => {
-      const key = 'MaxDrainDurationSeconds';
-      if (JSON.stringify(properties[key]) !== JSON.stringify(previous[key])) {
+      if (properties[needs] != null && JSON.stringify(properties[key]) !== JSON.stringify(previous[key])) {
         throw new ResourceUpdateNotSupportedError(resourceType, logicalId, key);
       }
       return provider.update(logicalId, physicalId, resourceType, properties, previous, context);
     };
-    expect((await unplanned(type, provider)).missed).toEqual([]);
-    expect((await unplanned(type, guarded)).missed).toEqual([`${type}#MaxDrainDurationSeconds`]);
+    expect(withOutcome(type, await sweep(type, provider), 'refused')).toEqual([]);
+    expect(withOutcome(type, await sweep(type, guarded), 'refused')).toEqual([`${type}#${key}`]);
   });
 });
