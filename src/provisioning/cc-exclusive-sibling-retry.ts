@@ -40,27 +40,31 @@ export function exclusiveSiblingRemovals(
   const words = refusalWords(message);
   const opPaths = patch.map((op) => parsePointer(op.path)!);
   const removals: JsonPatchOp[] = [];
-  const walk = (node: unknown, tokens: readonly string[]): void => {
-    if (opPaths.some((op) => isPrefix(op, tokens))) return;
+  // A message can name a path, so only the innermost named object with something to remove counts.
+  const walk = (node: unknown, tokens: readonly string[]): boolean => {
+    if (opPaths.some((op) => isPrefix(op, tokens))) return false;
     if (Array.isArray(node)) {
-      node.forEach((element, index) => walk(element, [...tokens, String(index)]));
-      return;
+      return node.map((element, i) => walk(element, [...tokens, String(i)])).includes(true);
     }
-    if (!isPlainObject(node)) return;
-    const members = Object.entries(node).map(([key, value]) => ({ at: [...tokens, key], value }));
-    if (
-      tokens.length > 0 &&
-      members.some(({ at }) => declaredAnywhere(template, at) && namedInRefusal(at, words))
-    ) {
-      for (const { at, value } of members) {
-        if (!isNonEmpty(value) || declaredAnywhere(template, at) || !removable(at)) continue;
-        if (opPaths.some((op) => isPrefix(op, at) || isPrefix(at, op))) continue;
-        removals.push({ op: 'remove', path: toPointer(at) });
-      }
-    }
-    for (const { at, value } of members) {
-      if (declaredAnywhere(template, at)) walk(value, at);
-    }
+    if (!isPlainObject(node)) return false;
+    const members = Object.entries(node).map(([key, value]) => ({
+      at: [...tokens, key],
+      value,
+      declared: declaredAnywhere(template, [...tokens, key]),
+    }));
+    const inner = members.map(({ at, value, declared }) => declared && walk(value, at));
+    if (inner.includes(true)) return true;
+    if (tokens.length === 0) return false;
+    if (!members.some(({ at, declared }) => declared && namedInRefusal(at, words))) return false;
+    const siblings = members.filter(
+      ({ at, value, declared }) =>
+        !declared &&
+        isNonEmpty(value) &&
+        !opPaths.some((op) => isPrefix(op, at) || isPrefix(at, op)) &&
+        removable(at)
+    );
+    removals.push(...siblings.map(({ at }) => ({ op: 'remove' as const, path: toPointer(at) })));
+    return siblings.length > 0;
   };
   walk(sent, []);
   return withoutParentEmptyingRemovals(sent, removals);
