@@ -387,13 +387,20 @@ stack's exports after the state is saved. An import into an existing record
 keeps a stored output the pass did not resolve, and one the template no longer
 produces: the next deploy removes it, refusing first while a consumer imports
 it. When the record ends with an empty `outputs` bag and the import cannot be
-sure the stack exports nothing (the pass could not run; a declared export did
-not resolve and the record does not carry it; an export's condition reads a
-parameter, which an import binds only from its `Default`; or the deployed
-CloudFormation template still declares an export), the record leaves
-`exportNames` out (the export set is unknown) and a destroy of the stack scans
-for consumers. A non-empty `outputs` bag makes the destroy scan anyway. A nested child's record leaves `exportNames` out too: its
-parameters come from the parent's row, which only a deploy resolves.
+sure the stack exports nothing, the record leaves `exportNames` out (the export
+set is unknown) and a destroy of the stack scans for consumers. That happens
+when:
+
+- the outputs pass could not run;
+- a declared export did not resolve and the record does not carry it;
+- an export is suppressed by a condition that reads a parameter, which an
+  import binds only from its `Default`;
+- the deployed CloudFormation template still declares an export.
+
+A non-empty `outputs` bag makes the destroy scan anyway. An unknown export set
+publishes nothing to the exports index, which keeps the entries it holds. A
+nested child's record leaves `exportNames` out too: its parameters come from
+the parent's row, which only a deploy resolves.
 
 ### A FAILED consumer deploy used to leave the same hole
 
@@ -924,12 +931,13 @@ The design points behind it:
   read is written to `state.imports` (`Fn::ImportValue`) or
   `state.outputReads` (`Fn::GetStackOutput`) like a cdkd-sourced one. The
   entry names the CloudFormation stack: the stack name in the export's
-  `ExportingStackId`, or the `StackName` the template passed, in the region of
+  `ExportingStackId`, or the `StackName` the template passed (its stack name
+  when it is an ARN), in the region of
   the lookup. An export whose `ExportingStackId` is missing or is not a stack
   ARN records nothing. Once that stack moves to cdkd under the same name, the
   destroy-time scan below finds an `Fn::ImportValue` consumer
-  (`state.outputReads` stays informational: it never blocks a destroy). No state schema change is
-  involved.
+  (`state.outputReads` stays informational: it never blocks a destroy). No
+  state schema change is involved.
 - **Graceful degradation.** A fallback lookup failure (most commonly a
   caller lacking `cloudformation:ListExports` /
   `cloudformation:DescribeStacks`) logs a warning and surfaces the original

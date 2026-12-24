@@ -219,8 +219,13 @@ describe('recordImportedOutputs (#9138)', () => {
   });
 
   it('keeps the stored bag whole when carrying it beside a fresh secret would mix generations', async () => {
-    const existing = record({ outputs: { Old: 'old', 'Prod:Old': 'old' }, exportNames: ['Prod:Old'] });
-    const state = record();
+    const provenance = { Old: { '{{resolve:ssm:/p}}': { region: 'us-west-2' } } };
+    const existing = record({
+      outputs: { Old: 'old', 'Prod:Old': 'old' },
+      exportNames: ['Prod:Old'],
+      outputReferenceProvenance: provenance,
+    });
+    const state = record({ outputReferenceProvenance: provenance });
     await recordImportedOutputs(
       deps(),
       'Prod',
@@ -231,6 +236,8 @@ describe('recordImportedOutputs (#9138)', () => {
     );
     expect(state.outputs).toEqual({ Old: 'old', 'Prod:Old': 'old' });
     expect(state.exportNames).toEqual(['Prod:Old']);
+    // The kept bag is the stored one, so its provenance stays with it.
+    expect(state.outputReferenceProvenance).toEqual(provenance);
   });
 
   it('keeps the carried outputs and export set when the pass cannot run over a stored record', async () => {

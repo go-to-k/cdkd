@@ -23,6 +23,8 @@ import { withSharedDrainBudget } from '../../../deployment/drain-budget.js';
 import { maskLegacyTaintedRowOutputs } from '../../../deployment/legacy-row-output-mask.js';
 import type { OutputsRunState } from '../../../deployment/deploy-engine/outputs/run-state.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
+import { isKnownTokenFreeState } from '../../../state/token-free-state.js';
+import { provenanceBaselineOf } from '../../../deployment/deploy-engine/provenance-capture.js';
 import type { ExportIndexStore } from '../../../state/export-index-store.js';
 import type { LockManager } from '../../../state/lock-manager.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -73,6 +75,12 @@ export async function recordImportedOutputs(
   let indexNames: readonly string[] = [];
   try {
     maskLegacyTaintedRowOutputs(stackState, template, stackName);
+    if (existingState !== null) {
+      engine.provenanceBaseline = provenanceBaselineOf(
+        existingState,
+        isKnownTokenFreeState(existingState)
+      );
+    }
     engine.rebaseline(stackState.resources);
     engine.runProducerRegionEvidence = () =>
       producerRegionEvidence(engine.rollbackDeps(), stackState);
@@ -214,6 +222,7 @@ function keepUnproducedStoredOutputs(
   refused: string[];
 } {
   const refused: string[] = [];
+  const refusedKeys: string[] = [];
   const previous = new Set(existingState ? importableOutputKeys(existingState) : []);
   const unproduced = Object.keys(persisted).filter((key) => {
     if (Object.hasOwn(outputs, key)) return false;
@@ -223,12 +232,26 @@ function keepUnproducedStoredOutputs(
       run.carriedExportAliasRefusal === undefined
         ? 'An export alias was not carried: no export-name verdict is available.'
         : run.carriedExportAliasRefusal(key, key);
-    if (reason !== undefined) refused.push(reason);
+    if (reason !== undefined) {
+      refused.push(reason);
+      refusedKeys.push(key);
+    }
     return reason === undefined;
   });
   if (existingState === null || unproduced.length === 0) return { outputs, exportNames, refused };
   if (bagHoldsSecretExpression(outputs) && !bagHoldsSecretExpression(persisted)) {
-    return { outputs: persisted, exportNames: existingState.exportNames, refused };
+    if (refusedKeys.length === 0) {
+      return { outputs: persisted, exportNames: existingState.exportNames, refused };
+    }
+    const kept: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    for (const [key, value] of Object.entries(persisted)) {
+      if (!refusedKeys.includes(key)) kept[key] = value;
+    }
+    return {
+      outputs: kept,
+      exportNames: existingState.exportNames?.filter((name) => !refusedKeys.includes(name)),
+      refused,
+    };
   }
   const carried: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   Object.assign(carried, outputs);
