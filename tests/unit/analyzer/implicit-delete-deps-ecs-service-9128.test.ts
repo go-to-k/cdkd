@@ -94,14 +94,20 @@ describe('an ECS service is deleted before what its instances need to report the
     expect(after(stack({ Service: r('AWS::ECS::Service', ['Cluster']) }))).toContain('Route');
   });
 
-  it('adds nothing under a default strategy that is Fargate alone', () => {
+  it('follows a Fargate default strategy only for a service that names its own provider', () => {
     const association = r(
       'AWS::ECS::ClusterCapacityProviderAssociations',
       ['Cluster', 'Provider'],
       { DefaultCapacityProviderStrategy: [{ CapacityProvider: 'FARGATE', Weight: 1 }] }
     );
-    const service = r('AWS::ECS::Service', ['Cluster']);
-    expect(after(stack({ ClusterAssoc: association, Service: service }))).toEqual([]);
+    for (const deps of [['Cluster'], ['Cluster', 'ClusterAssoc']]) {
+      const service = r('AWS::ECS::Service', deps);
+      expect(after(stack({ ClusterAssoc: association, Service: service }))).toEqual([]);
+    }
+    const named = r('AWS::ECS::Service', ['Cluster'], {
+      CapacityProviderStrategy: [{ CapacityProvider: 'cp', Weight: 1 }],
+    });
+    expect(after(stack({ ClusterAssoc: association, Service: named }))).toContain('Route');
   });
 
   it('matches an endpoint and its rule by the id of a group outside the stack', () => {

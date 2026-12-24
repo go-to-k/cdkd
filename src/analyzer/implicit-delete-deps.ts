@@ -1076,26 +1076,32 @@ function computeEcsServiceRuntimeEdges(
     return [...seen];
   };
   const associations = Object.keys(context).filter(
-    (id) =>
-      typeOf(id) === 'AWS::ECS::ClusterCapacityProviderAssociations' &&
-      !onlyFargate(inContext(id)?.properties?.['DefaultCapacityProviderStrategy'])
+    (id) => typeOf(id) === 'AWS::ECS::ClusterCapacityProviderAssociations'
   );
 
   for (const [serviceId, service] of services) {
     const direct = reach(serviceId);
-    // The cluster's default strategy places a service that names no capacity of its own.
-    const byDefault =
-      service.properties?.['LaunchType'] || service.properties?.['CapacityProviderStrategy']
-        ? []
-        : associations.filter((id) =>
-            recordedDependencies(inContext(id)).some(
-              (dep) => typeOf(dep) === 'AWS::ECS::Cluster' && direct.includes(dep)
-            )
-          );
+    const { LaunchType, CapacityProviderStrategy } = service.properties ?? {};
+    // A service can name a provider by its plain name, or no capacity at all: the cluster knows both.
+    const ofCluster = LaunchType
+      ? []
+      : associations.filter((id) =>
+          recordedDependencies(inContext(id)).some(
+            (dep) => typeOf(dep) === 'AWS::ECS::Cluster' && direct.includes(dep)
+          )
+        );
+    if (
+      !CapacityProviderStrategy &&
+      ofCluster.some((id) =>
+        onlyFargate(inContext(id)?.properties?.['DefaultCapacityProviderStrategy'])
+      )
+    ) {
+      continue;
+    }
     // A group that does not wait for the service is deleted beside it, which ends the instances and
     // the drain.
     const groups = new Set(
-      [...direct, ...byDefault.flatMap((id) => reach(id))].filter(
+      [...direct, ...ofCluster.flatMap((id) => reach(id))].filter(
         (id) => typeOf(id) === 'AWS::AutoScaling::AutoScalingGroup'
       )
     );
