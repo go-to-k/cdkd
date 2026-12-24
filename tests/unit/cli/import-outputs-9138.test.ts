@@ -716,6 +716,41 @@ describe('recordImportedOutputs (#9138)', () => {
     expect(updateForStack.mock.calls[0]![2]).toEqual({ Old: 'old' });
   });
 
+  for (const [label, where] of [
+    ['an output value', 'output'],
+    ['a condition', 'condition'],
+] as const) {
+    it(`redacts a pass-only read whose name equals a secret ${label} resolved`, async () => {
+      const state = record();
+      const d = deps(false);
+      const up = { ...record(), stackName: 'Up', outputs: { [PASSWORD]: 'up-value' }, exportNames: [PASSWORD] };
+      (d.stateBackend as unknown as { listStacks: unknown }).listStacks = vi.fn(async () => [
+        { stackName: 'Up', region: REGION },
+      ]);
+      (d.stateBackend as unknown as { getState: unknown }).getState = vi.fn(async (name: string) =>
+        name === 'Up' ? { state: up, etag: 'u' } : null
+      );
+      const reference = `{{resolve:secretsmanager:${SECRET_ID}:SecretString:password}}`;
+      await recordImportedOutputs(
+        d,
+        'Prod',
+        REGION,
+        {
+          ...(where === 'condition' && { Conditions: { Probe: { 'Fn::Equals': [reference, 'x'] } } }),
+          Resources: { Queue: { Type: 'AWS::SQS::Queue', Properties: {} } },
+          Outputs: {
+            ...(where === 'output' && { Pw: { Value: reference } }),
+            Re: { Value: { 'Fn::ImportValue': PASSWORD } },
+          },
+        } as unknown as CloudFormationTemplate,
+        state,
+        null
+      );
+      expect(state.imports?.length).toBe(1);
+      expect(JSON.stringify(state.imports)).not.toContain(PASSWORD);
+    });
+  }
+
   it('writes nothing to the index when the stack has no export now or before', async () => {
     const state = record();
     const pass = await recordImportedOutputs(
