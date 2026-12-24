@@ -136,6 +136,26 @@ describe('journal trace validation runs (specs/tla/journal/CdkdJournalTrace.tla)
       expect(world.violations).toEqual([]);
       traces.push(world.events!);
     }
+    // A destroy killed at each step (between a delete and its save, inside
+    // deleteState), then a rollback that may re-send a delete the record still
+    // names, or a deploy (#9215).
+    for (const next of [{ kind: 'rollback' as const, crashAt: 0 }, { kind: 'deploy' as const, change: [true, true], failOn: -1, crashAt: 0, deleteFails: false }]) {
+      for (let k = 1; k <= 12; k++) {
+        const world = await runWorld(
+          [
+            { kind: 'deploy', change: [true, true], failOn: 0, failMode: 'plain', crashAt: 0, deleteFails: false },
+            { kind: 'deploy', change: [true, true], failOn: 1, failMode: 'plain', crashAt: 0, deleteFails: false },
+            { kind: 'destroy', crashAt: k },
+            next,
+          ],
+          false,
+          RES,
+          true
+        );
+        expect(world.violations).toEqual([]);
+        traces.push(world.events!);
+      }
+    }
     writeJournalTraces('journal', traces);
     // The runs reach what the trace spec must explain (a floor, so a harness
     // change that stops reaching one fails here, not by leaving TLC easy traces).
