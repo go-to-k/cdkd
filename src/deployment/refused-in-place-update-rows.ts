@@ -41,8 +41,6 @@ export interface RefusedUpdate {
   readonly nameHeld?: true;
   /** What both copies would need and AWS gives to one resource only. */
   readonly oldHolds?: (desired: Bag, recorded: Bag) => string | undefined;
-  /** How to keep the resource, when it takes more than the deployed value. */
-  readonly keep?: string;
 }
 
 /** Data a deleted resource takes with it, for types outside the stateful guard. */
@@ -140,7 +138,6 @@ const firehoseDestinationLeft = (
   property,
   // Adding a destination beside the deployed one can switch to it.
   causes: all,
-  keep: `keep ${property} as the only destination`,
   // Only which destination is declared decides, never what it holds.
   reads: () => [],
   nameHeld: true,
@@ -154,7 +151,14 @@ const firehoseDestinationLeft = (
     // Unresolved as a whole, it may still turn out not to be declared.
     if (isIntrinsicShaped(asBag(desired[next]))) return undefined;
     if (!refusesDestinationSwitch(next, property)) return undefined;
+    const kept = desired[property];
+    // A replacement would delete the stream, then fail: a create takes one destination.
+    const both = kept != null && !isIntrinsicShaped(asBag(kept));
     return {
+      ...(both && {
+        neverReplaced: 'invalid' as const,
+        remedy: `Declare one destination only: a delivery stream takes no second one. Keep ${property}, or remove it and replace the stream.`,
+      }),
       member: 'The destination type',
       // cfn-verdict: plan-refused-firehose-http-switch (dated in scripts/cfn-verdicts.ts, #8006)
       ...([next, property].includes('HttpEndpointDestinationConfiguration') && {
@@ -214,6 +218,12 @@ const instanceHolds = sharedBy({
       )
     ),
   ],
+  'its IPv6 address': (bag) =>
+    strings(
+      [bag, ...entries(bag['NetworkInterfaces'])]
+        .flatMap((holder) => entries(holder['Ipv6Addresses']))
+        .map((address) => address['Ipv6Address'])
+    ),
   'its network interface': (bag) =>
     strings(entries(bag['NetworkInterfaces']).map((entry) => entry['NetworkInterfaceId'])),
   'its volumes': (bag) => strings(entries(bag['Volumes']).map((entry) => entry['VolumeId'])),
@@ -232,8 +242,18 @@ const natGatewayHolds = sharedBy({
     strings(bag['PrivateIpAddress'], bag['SecondaryPrivateIpAddresses']),
 });
 
+const sharesConsumerGroup = sharedBy({
+  'its consumer group': (bag) =>
+    strings(
+      asBag(bag['SelfManagedKafkaEventSourceConfig'])['ConsumerGroupId'],
+      asBag(bag['AmazonManagedKafkaEventSourceConfig'])['ConsumerGroupId']
+    ),
+});
+
 /** Lambda refuses a second mapping of one function to one source; another topic is another source. */
 const mappingHolds = (desired: Bag, recorded: Bag): string | undefined => {
+  const group = sharesConsumerGroup(desired, recorded);
+  if (group !== undefined) return group;
   const functionOf = ({ FunctionName: name }: Bag): string =>
     String(canonical(name)).replace(/^.*:function:/, '');
   const topics = strings(recorded['Topics']);

@@ -168,7 +168,7 @@ function remedy(
   if (refusal.neverReplaced === 'invalid') {
     return safeMsg`Restore the deployed ${refusal.member}: the resource cannot be created without it.`;
   }
-  const keep = row.keep ?? safeMsg`keep the deployed ${row.property}`;
+  const keep = safeMsg`keep the deployed ${row.property}`;
   const deletes =
     `which deletes the old resource${data === undefined ? '' : ` and ${data}`}.` +
     (protection === undefined

@@ -71,7 +71,7 @@ export async function update(
       throw new ResourceUpdateNotSupportedError(
         resourceType,
         logicalId,
-        `${reason}; deploy with --replace to delete and recreate the mapping. Under UpdateReplacePolicy: Retain, remove that policy too: a mapping it keeps can block the new one`
+        `${reason}; deploy with --replace to delete and recreate the mapping. A mapping that UpdateReplacePolicy: Retain keeps can block the new one`
       );
     }
     log.warn(
@@ -95,7 +95,7 @@ export async function update(
   if (modeCheck.kind === 'refuse') refuseChange(consumptionModeRefusal);
   if (modeCheck.kind === 'kept')
     log.warn(
-      safeMsg`${logicalId} (${resourceType}): SelfManagedKafkaEventSourceConfig.${KAFKA_CONSUMPTION_MODE_KEY} ${restoring ? 'is absent from the configuration being restored' : 'was removed from the template'}; the mapping keeps ${String(modeCheck.mode)}, as CloudFormation keeps it. Declare the mode, or deploy with --replace to recreate the mapping in the default mode (under UpdateReplacePolicy: Retain, remove that policy too: a mapping it keeps can block the new one).`
+      safeMsg`${logicalId} (${resourceType}): SelfManagedKafkaEventSourceConfig.${KAFKA_CONSUMPTION_MODE_KEY} ${restoring ? 'is absent from the configuration being restored' : 'was removed from the template'}; the mapping keeps ${String(modeCheck.mode)}, as CloudFormation keeps it. Declare the mode to keep it. To move to the default mode, remove the mapping from the template, deploy, then add it back.`
     );
   // CloudFormation fails the removal of a block naming ConsumerGroupId (its re-create gets 409),
   // so refuse it too.

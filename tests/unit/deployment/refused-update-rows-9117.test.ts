@@ -363,6 +363,8 @@ describe('what the message advises (go-to-k/cdkd#9117)', () => {
   );
 
   const eni = (NetworkInterfaceId: string) => ({ NetworkInterfaces: [{ DeviceIndex: '0', NetworkInterfaceId }] });
+  const group = (ConsumerGroupId: string) => ({ AmazonManagedKafkaEventSourceConfig: { ConsumerGroupId } });
+  const ipv6 = (Ipv6Address: string) => ({ Ipv6Addresses: [{ Ipv6Address }] });
   const addressed = (PrivateIpAddress: string) => ({ NetworkInterfaces: [{ DeviceIndex: '0', PrivateIpAddress }] });
   const tenancy = (before: Bag, after: Bag = before): [string, Bag, Bag] => [
     INSTANCE,
@@ -373,6 +375,8 @@ describe('what the message advises (go-to-k/cdkd#9117)', () => {
   it.each<[string, [string, Bag, Bag], string | undefined]>([
     ['a network interface', tenancy(eni('eni-1')), 'its network interface'],
     ['an address in a network interface', tenancy(addressed('10.0.0.9')), 'its private IP address'],
+    ['an IPv6 address', tenancy(ipv6('2001:db8::1')), 'its IPv6 address'],
+    ['an IPv6 address in a network interface', tenancy({ NetworkInterfaces: [{ DeviceIndex: '0', ...ipv6('2001:db8::1') }] }), 'its IPv6 address'],
     ['an attached volume', tenancy(volumes('vol-1')), 'its volumes'],
     ['another attached volume', tenancy(volumes('vol-1'), volumes('vol-2')), undefined],
     ['an instance with nothing fixed', tenancy({}), undefined],
@@ -380,12 +384,23 @@ describe('what the message advises (go-to-k/cdkd#9117)', () => {
     ['a free secondary allocation', [NAT, { SecondaryAllocationIds: ['a-1'] }, { SecondaryAllocationIds: ['a-2'] }], undefined],
     ['a private NAT address kept', [NAT, { SecondaryPrivateIpAddresses: ['10.0.0.8', '10.0.0.9'] }, { SecondaryPrivateIpAddresses: ['10.0.0.9'] }], 'its private IP addresses'],
     ['a free private NAT address', [NAT, { SecondaryPrivateIpAddresses: ['10.0.0.8'] }, { SecondaryPrivateIpAddresses: ['10.0.0.9'] }], undefined],
+    ['a consumer group kept on another topic', [ESM, { FunctionName: 'f', Topics: ['one'], ...group('g') }, { FunctionName: 'f', Topics: ['two'], ...group('g') }], 'its consumer group'],
+    ['another consumer group on another topic', [ESM, { FunctionName: 'f', Topics: ['one'], ...group('g') }, { FunctionName: 'f', Topics: ['two'], ...group('h') }], undefined],
     ['a mapping of another function', [ESM, { FunctionName: 'f', Queues: ['one'] }, { FunctionName: 'g', Queues: ['two'] }], undefined],
     ['a mapping of the same function by ARN', [ESM, { FunctionName: 'f', Queues: ['one'] }, { FunctionName: 'arn:aws:lambda:us-east-1:123456789012:function:f', Queues: ['two'] }], 'its function and event source'],
   ])('under Retain, %s', async (_name, [type, before, after], held) => {
     const text = await message(type, before, after, retain);
     if (held === undefined) expect(text).not.toContain('still holds');
     else expect(text).toContain(`the old resource still holds ${held}`);
+  });
+
+  it('refuses a second delivery stream destination even with --replace, whose create would fail', async () => {
+    const http = { HttpEndpointDestinationConfiguration: { RetryOptions: { DurationInSeconds: 60 } } };
+    const both = { ...http, ExtendedS3DestinationConfiguration: { Prefix: 'p' } };
+    const [hit, ...rest] = await find(await plan(FIREHOSE, http, both), { replace: true, force: true });
+    expect(rest).toEqual([]);
+    expect(hit!.message).toContain('Declare one destination only');
+    expect(hit!.message).not.toContain('--replace');
   });
 
   it.each([
