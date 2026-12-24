@@ -88,7 +88,7 @@ import {
 } from './update-in-place/update-failure-remedy.js';
 import { writeOnlySecretsForUpdate } from './update-in-place/write-only-secret-skip.js';
 import { baselinePendingField } from '../observed-capture-missed.js';
-import { takeCurrentVersions } from '../same-content-versions.js';
+import { takeCurrentVersions, versionsAfterUpdate } from '../same-content-versions.js';
 
 export async function updateInPlace(
   engine: DeployEngine,
@@ -644,6 +644,12 @@ export async function updateInPlace(
       currentResource
     ),
     ...(carriedAttributes && { attributes: carriedAttributes }),
+    ...(!result.wasReplaced &&
+      versionsAfterUpdate(
+        { physicalId: result.physicalId, resourceType, attributes: carriedAttributes ?? {} },
+        currentResource,
+        result.attributes
+      )),
     ...secretNamedAttributesField(
       result,
       result.attributes === undefined && !result.wasReplaced ? currentResource : undefined

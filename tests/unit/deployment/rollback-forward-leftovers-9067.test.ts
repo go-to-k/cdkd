@@ -210,7 +210,7 @@ const attributes = (idle: string, more: Bag[] = []) => [{ Key: 'idle', Value: id
 
 describe.each(['completed', 'failed'] as const)('the rollback of a %s update', (arm) => {
   const applied = arm === 'completed';
-  it('keeps the version the readers hold through the update that puts a setting back (#9140)', async () => {
+  it('claims no earlier version for the one an update that puts a setting back makes (#9140)', async () => {
     const { record, provider } = await rollBack(
       arm,
       { declared: { A: '1' }, before: { A: '1', B: 'old' }, forward: { A: '2', B: 'new' } },
@@ -218,14 +218,16 @@ describe.each(['completed', 'failed'] as const)('the rollback of a %s update', (
         type: 'AWS::EC2::LaunchTemplate',
         attributes: [],
         answers: { LatestVersionNumber: '4' },
+        reverted: { attributes: { LatestVersionNumber: '3' } },
         restored: { attributes: { LatestVersionNumber: '1' } },
       }
     );
     expect(provider.update).toHaveBeenCalledTimes(applied ? 2 : 1);
-    expect(record.attributes).toEqual({ LatestVersionNumber: '4' });
-    expect(record.sameContentVersions).toEqual({
-      LatestVersionNumber: { current: '4', earlier: ['1'] },
-    });
+    expect(record.attributes).toEqual({ LatestVersionNumber: applied ? '4' : '3' });
+    // An accepted change may have moved the baseline the setting comes from.
+    expect(record.sameContentVersions).toEqual(
+      applied ? undefined : { LatestVersionNumber: { current: '3', earlier: ['1'] } }
+    );
   });
   it('keeps a tag only the failed deploy declared out of the baseline (#9094)', async () => {
     const tag = (Key: string) => ({ Key, Value: '1' });

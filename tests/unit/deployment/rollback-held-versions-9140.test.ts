@@ -5,6 +5,8 @@
  * `OWNER_VERSION_ATTRS` runs through each entry point that records a revert.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
+import { buildStackState } from '../../../src/cli/commands/import/stack-state.js';
+import { TemplateParser } from '../../../src/analyzer/template-parser.js';
 import fc from 'fast-check';
 import { applyRevertUpdate } from '../../../src/cli/commands/drift/revert-apply.js';
 import type { ApplyRevertUpdateArgs } from '../../../src/cli/commands/drift/revert-outcome.js';
@@ -307,6 +309,32 @@ describe('a revert records the versions with the same content (#9140)', () => {
     });
     expect(heldVersionSources({ Lt: accepted })?.has('Lt.LatestVersionNumber')).toBe(false);
     expect(rolledBack.sameContentVersions).toBeUndefined();
+  });
+
+  it.each<[string, string, string, boolean]>([
+    ['keeps the entry of the same resource and version', 'lt-1', '3', true],
+    ['drops the entry of another version', 'lt-1', '4', false],
+    ['drops the entry of another resource', 'lt-2', '3', false],
+  ])('an import %s', (_name, physicalId, live, kept) => {
+    const sameContentVersions = { LatestVersionNumber: { current: '3', earlier: ['1'] } };
+    const prior = { ...held, physicalId: 'lt-1', attributes: versions('3'), sameContentVersions };
+    const row = {
+      logicalId: 'Lt',
+      resourceType: LT,
+      outcome: 'imported' as const,
+      physicalId,
+      attributes: versions(live),
+    };
+    const saved = buildStackState(
+      'S',
+      'us-east-1',
+      [row],
+      new TemplateParser(),
+      { Resources: { Lt: { Type: LT, Properties: held.properties } } },
+      { version: 19, stackName: 'S', resources: { Lt: prior }, outputs: {}, lastModified: 1 },
+      false
+    );
+    expect(saved.resources['Lt']!.sameContentVersions).toEqual(kept ? sameContentVersions : undefined);
   });
 
   it('takes the new version when the failed update runs on another copy than the journal names', async () => {

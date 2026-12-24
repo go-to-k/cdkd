@@ -51,6 +51,8 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 vi.mock('p-limit', () => ({ default: () => <T>(fn: () => T) => fn() }));
 
+type Bag = Record<string, unknown>;
+
 const REGION = 'us-east-1';
 const version = { 'Fn::GetAtt': ['Lt', 'LatestVersionNumber'] };
 
@@ -65,6 +67,7 @@ const template = (
     imageId?: string;
     another?: boolean;
     description?: string;
+    tag?: string;
   } = {}
 ): CloudFormationTemplate => ({
   Resources: {
@@ -89,7 +92,11 @@ const template = (
     },
     Sm: {
       Type: 'AWS::StepFunctions::StateMachine',
-      Properties: { DefinitionString: instanceType, RoleArn: 'arn:aws:iam::123456789012:role/r' },
+      Properties: {
+        DefinitionString: instanceType,
+        RoleArn: 'arn:aws:iam::123456789012:role/r',
+        ...(extra.tag && { Tags: [{ Key: 'k', Value: extra.tag }] }),
+      },
     },
     SmVersion: {
       Type: 'AWS::StepFunctions::StateMachineVersion',
@@ -125,6 +132,7 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
   let revisions: number;
   let created: Record<string, number>;
   let updated: string[];
+  let unanswered: boolean;
   let provider: Record<string, ReturnType<typeof vi.fn>>;
 
   beforeEach(() => {
@@ -133,6 +141,7 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
     revisions = 1;
     created = {};
     updated = [];
+    unanswered = false;
     const attributes = (logicalId: string) =>
       logicalId === 'Lt'
         ? { LatestVersionNumber: String(latest), DefaultVersionNumber: '1' }
@@ -154,10 +163,12 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
           attributes: attributes(logicalId),
         });
       }),
-      update: vi.fn((logicalId: string, physicalId: string) => {
+      update: vi.fn((logicalId: string, physicalId: string, _type: string, next: Bag, previous: Bag) => {
         updated.push(logicalId);
         if (logicalId === 'Lt') latest++;
-        if (logicalId === 'Sm') revisions++;
+        // A change of the tags alone makes no revision.
+        if (logicalId === 'Sm' && next['DefinitionString'] !== previous['DefinitionString']) revisions++;
+        if (logicalId === 'Sm' && unanswered) return Promise.resolve({ physicalId, wasReplaced: false });
         return Promise.resolve({ physicalId, wasReplaced: false, attributes: attributes(logicalId) });
       }),
       delete: vi.fn(() => Promise.resolve()),
@@ -278,6 +289,39 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
     await deploy(template('t3.small'));
     expect(idOf('SmVersion')).not.toBe(published);
     expect(state!.resources['SmVersion']!.properties['StateMachineRevisionId']).toBe('rev-4');
+  });
+
+  it('keeps a reader over updates of the state machine that make no revision', async () => {
+    await rolledBack();
+    const published = idOf('SmVersion');
+    for (const tag of ['a', 'a', 'b', 'b']) {
+      await deploy(template('t3.micro', { tag }));
+      expect(idOf('SmVersion')).toBe(published);
+      expect(state!.resources['Sm']!.sameContentVersions).toEqual({
+        StateMachineRevisionId: { current: 'rev-3', earlier: ['rev-1'] },
+      });
+    }
+    await expect(deploy(template('t3.small', { failing: true, tag: 'c' }))).rejects.toThrow('Failed to create');
+    await deploy(template('t3.micro', { tag: 'b' }));
+    expect(updated).toEqual([]);
+    expect(idOf('SmVersion')).toBe(published);
+    await deploy(template('t3.small', { tag: 'b' }));
+    expect(idOf('SmVersion')).not.toBe(published);
+    expect(state!.resources['Sm']!.sameContentVersions).toBeUndefined();
+  });
+
+  it('claims nothing from a revision an update made without answering it', async () => {
+    await deploy(template('t3.micro'));
+    unanswered = true;
+    await deploy(template('t3.small'));
+    unanswered = false;
+    expect(state!.resources['Sm']!.attributes).toEqual({ StateMachineRevisionId: 'rev-1' });
+    await expect(deploy(template('t3.large', { failing: true }))).rejects.toThrow('Failed to create');
+    // The reader was published from the first content.
+    const published = idOf('SmVersion');
+    await deploy(template('t3.small'));
+    expect(idOf('SmVersion')).not.toBe(published);
+    expect(state!.resources['SmVersion']!.properties['StateMachineRevisionId']).toBe(`rev-${revisions}`);
   });
 
   it('gives a new reader the current version and keeps the others', async () => {

@@ -14,7 +14,10 @@ const versionAttributesOf = (type: string): readonly string[] =>
   Object.hasOwn(OWNER_VERSION_ATTRS, type) ? OWNER_VERSION_ATTRS[type]! : [];
 
 /** A record holds a dotted attribute flat, nested, or both. */
-function recordedVersion(record: ResourceState, attribute: string): string | undefined {
+function recordedVersion(
+  record: Pick<ResourceState, 'attributes'>,
+  attribute: string
+): string | undefined {
   const attributes: unknown = record.attributes;
   if (!isBag(attributes)) return undefined;
   let value: unknown;
@@ -105,8 +108,8 @@ export function withRevertedVersions(
 }
 
 /**
- * A second update that put earlier settings back minted `record`'s versions from `reverted`'s:
- * what the earlier versions matched there, they match here.
+ * A second update put earlier settings back: they come from the drift baseline, which an accepted
+ * change may have moved, so a version it minted is claimed equal to none.
  */
 export function withVersionsPutBack(
   record: ResourceState,
@@ -120,11 +123,51 @@ export function withVersionsPutBack(
     if (now === undefined) continue;
     if (now === recordedVersion(reverted, attribute)) {
       if (prior !== undefined) entries[attribute] = prior;
-    } else if (!complete || prior !== undefined) {
-      entries[attribute] = { current: now, earlier: complete ? prior!.earlier : [] };
+    } else if (!complete || prior?.earlier.length === 0) {
+      entries[attribute] = { current: now, earlier: [] };
     }
   }
   return withEntries(record, entries);
+}
+
+/** The entries of `previous` that still describe `next`, a later record of the same resource. */
+export function carriedVersions(
+  next: Pick<ResourceState, 'physicalId' | 'resourceType' | 'attributes'>,
+  previous: ResourceState | undefined
+): Pick<ResourceState, 'sameContentVersions'> {
+  if (
+    previous?.sameContentVersions === undefined ||
+    previous.physicalId !== next.physicalId ||
+    previous.resourceType !== next.resourceType
+  ) {
+    return {};
+  }
+  const entries: Record<string, SameContentVersion> = {};
+  for (const attribute of versionAttributesOf(next.resourceType)) {
+    const prior = entryOf(previous, attribute);
+    if (prior !== undefined && prior.current === recordedVersion(next, attribute)) {
+      entries[attribute] = prior;
+    }
+  }
+  return Object.keys(entries).length === 0 ? {} : { sameContentVersions: entries };
+}
+
+/**
+ * `carriedVersions` after an in-place update. One that returned no attributes may have minted a
+ * version nobody read, so the recorded one may not be the content the record declares.
+ */
+export function versionsAfterUpdate(
+  next: Pick<ResourceState, 'physicalId' | 'resourceType' | 'attributes'>,
+  previous: ResourceState,
+  returned: Record<string, unknown> | undefined
+): Pick<ResourceState, 'sameContentVersions'> {
+  if (returned !== undefined) return carriedVersions(next, previous);
+  const entries: Record<string, SameContentVersion> = {};
+  for (const attribute of versionAttributesOf(next.resourceType)) {
+    const current = recordedVersion(next, attribute);
+    if (current !== undefined) entries[attribute] = { current, earlier: [] };
+  }
+  return Object.keys(entries).length === 0 ? {} : { sameContentVersions: entries };
 }
 
 /** Drop the earlier versions that no recorded reader and no output holds; `state` is only read. */

@@ -50,6 +50,7 @@ import {
   customResourceStackIdField,
   recordedCustomResourceStackIdOf,
 } from '../../../provisioning/custom-resource-stack-id.js';
+import { carriedVersions } from '../../../deployment/same-content-versions.js';
 import { migratedStackIdFor } from './migrated-stack-ids.js';
 
 /**
@@ -527,6 +528,10 @@ export function buildStackState(
       resourceType: row.resourceType,
       properties: tmplResource.Properties ?? {},
       attributes,
+      ...carriedVersions(
+        { physicalId: row.physicalId, resourceType: row.resourceType, attributes },
+        prior
+      ),
       // `noEchoLeaves` is not carried: `properties` is rebuilt from the template, so old
       // coordinates don't apply.
       ...noEchoAttributeNamesCarried(
