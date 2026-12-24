@@ -6,7 +6,7 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 /**
  * go-to-k/cdkd#8941: consecutive updates of a resource another stack writes to. A list the resource
- * declares inline, or a grant it does not declare, keeps its earlier baseline, so a member of
+ * declares inline, a grant or an ingress rule it does not declare, keeps its earlier baseline, so a member of
  * another stack costs no read of its state.
  */
 
@@ -136,9 +136,8 @@ describe.each([
     // Listed as [readable, declares the list inline, reads of the other stack].
     ['a readable member', SECRET, true, [0, 0, 0]],
     ['a redacted member', HIDDEN, true, [0, 0, 0]],
-    ['a readable member', SECRET, false, parent === ROLE ? [0, 0, 0] : [1, 0, 0]],
-    // Drift does not compare a group's empty list, so what AWS holds is stored, or asked again.
-    ['a redacted member', HIDDEN, false, parent === ROLE ? [0, 0, 0] : [1, 1, 1]],
+    ['a readable member', SECRET, false, [0, 0, 0]],
+    ['a redacted member', HIDDEN, false, [0, 0, 0]],
   ])('beside %s (%s), declared inline: %s', async (_member, value, inline, expected) => {
     const { record, live } = setUp(parent, value, inline);
     let now = record;
@@ -150,8 +149,7 @@ describe.each([
       now = await update(now, { ...now.properties, Tags: tags }, live(tags));
       reads.push(getState.mock.calls.length);
       expect(listStacks).toHaveBeenCalledTimes(getState.mock.calls.length);
-      const theirs = parent === GROUP && value === SECRET && !inline ? [parent.theirs] : [];
-      expect(now.observedProperties![parent.key]).toEqual([...(inline ? [parent.own] : []), ...theirs]);
+      expect(now.observedProperties![parent.key]).toEqual(inline ? [parent.own] : []);
     }
     expect(reads).toEqual(expected);
   });

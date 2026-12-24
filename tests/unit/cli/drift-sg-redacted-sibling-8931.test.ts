@@ -658,11 +658,18 @@ describe('the shapes EC2 returns, beside an ingress and an egress rule that hold
   const run = async (
     declares: boolean,
     added: boolean,
-    egress: { live?: boolean; recorded?: boolean; id?: string | undefined; other?: boolean } = {},
+    egress: {
+      live?: boolean;
+      recorded?: boolean;
+      id?: string | undefined;
+      ingressId?: string | undefined;
+      other?: boolean;
+    } = {},
     ...flags: string[]
   ) => {
     const { live: defaultLive = false, recorded = false, other = false } = egress;
     const egressId = 'id' in egress ? egress.id : EGRESS_ID;
+    const ingressId = 'ingressId' in egress ? egress.ingressId : RULE_ID;
     const extra = added ? [ADDED_CIDR] : [];
     mockEc2Send.mockImplementation(async (cmd: { constructor: { name: string } }) =>
       cmd.constructor.name === 'DescribeSecurityGroupRulesCommand'
@@ -730,7 +737,7 @@ describe('the shapes EC2 returns, beside an ingress and an egress rule that hold
       }) as unknown as ResourceState;
     state.resources = {
       Group: group,
-      SecretIngress: separate('Ingress', 6443, RULE_ID),
+      SecretIngress: separate('Ingress', 6443, ingressId),
       SecretEgress: separate('Egress', 7443, egressId),
     };
     mockGetState.mockImplementation(async () => ({ state, etag: '"e"' }));
@@ -750,15 +757,26 @@ describe('the shapes EC2 returns, beside an ingress and an egress rule that hold
     expect(text).toContain(ADDED_CIDR);
   });
 
-  it('names the sibling when the group declares no ingress, which drift does not compare', async () => {
+  it('reports a rule added to a group that declares no ingress (go-to-k/cdkd#9076)', async () => {
     const clean = await run(false, false);
     expect(clean.code).toBe(0);
     expect(clean.text).not.toContain('only in part');
     const { code, text } = await run(false, true);
-    expect(code).toBe(0);
-    expect(text).toContain(LIMITED);
-    expect(text).toMatch(/compared only in part — SecretIngress/);
+    expect(code).toBe(1);
+    expect(text).toContain(ADDED_CIDR);
   });
+
+  it.each([true, false])(
+    'names the secret ingress rule when no rule id tells an added one apart (declares: %s)',
+    async (declares) => {
+      const { code, text } = await run(declares, true, { ingressId: undefined });
+      // The separate rule's own record cannot be read without the id either.
+      expect(code).toBe(2);
+      expect(text).toContain(LIMITED);
+      expect(text).toMatch(/compared only in part — SecretIngress/);
+      expect(text).not.toContain(ADDED_CIDR);
+    }
+  );
 
   it.each([true, false])(
     'reports the default egress rule the separate one replaced (recorded: %s)',
