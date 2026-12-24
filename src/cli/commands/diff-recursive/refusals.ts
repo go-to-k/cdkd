@@ -497,6 +497,7 @@ export async function deployRefusalWarnings(
   stateResources: Record<string, ResourceState>,
   options: {
     template: CloudFormationTemplate;
+    createRouteOf?: CreateRouteOf | undefined;
     ccRouteUnavailableReason: CcRouteUnavailableReason | undefined;
     conditionSettled: (name: string) => boolean;
     scalarConversion?: DiffScalarConversion;
@@ -555,14 +556,10 @@ export async function deployRefusalWarnings(
     stateResources,
     template: options.template,
     stackRegion: options.stackRegion,
-    routesToCloudControl: (_logicalId, change, record) =>
-      record.provisionedBy === 'cc-api' ||
-      findActionableSdkUnwired(
-        change.resourceType,
-        change.desiredProperties ?? {},
-        EMPTY_ALLOW_SET,
-        record.properties
-      ).length > 0,
+    routesToCloudControl:
+      options.createRouteOf === undefined
+        ? (_logicalId, _change, record): boolean => record.provisionedBy === 'cc-api'
+        : recordedRoute(options.createRouteOf),
     cannotSettle: planCannotSettle,
     replace: false,
     forceStatefulRecreation: false,

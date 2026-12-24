@@ -1,5 +1,6 @@
-import { isDeepStrictEqual } from 'node:util';
 import { isPlainTemplateDiffRow } from '../analyzer/replacement-certainty.js';
+import { immutablePropertyChange } from '../provisioning/immutable-property-guard.js';
+import { catalogIdForApi } from '../provisioning/providers/glue/ids-catalog.js';
 import {
   recordedProtectionEvidence,
   recordedProtectionNote,
@@ -14,8 +15,10 @@ export const IN_PLACE_UPDATE_REFUSED = 'IN_PLACE_UPDATE_REFUSED';
 
 interface RefusedUpdate {
   readonly property: string;
+  /** The part of the property that decides; the whole of it by default. */
+  readonly part?: (value: unknown) => unknown;
   /** Must be true only when the provider's `update()` is certain to refuse the move. */
-  readonly refuses: (previous: unknown, desired: unknown) => boolean;
+  readonly refuses: (previous: unknown, desired: unknown, physicalId: string) => boolean;
   /** `--replace` does not lift the provider's refusal. */
   readonly neverReplaced?: true;
 }
@@ -28,8 +31,7 @@ const member = (value: unknown, key: string): unknown =>
 const bothStringsDiffer = (a: unknown, b: unknown): boolean =>
   typeof a === 'string' && typeof b === 'string' && a !== b;
 
-const asciiLower = (value: unknown): unknown =>
-  typeof value === 'string' ? value.replace(/[A-Z]/g, (c) => c.toLowerCase()) : value;
+const asciiLower = (value: string): string => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 /**
  * Updates CloudFormation fails without replacing (kind `refused` in the replacement evidence), so
@@ -41,7 +43,9 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
     [
       {
         property: 'KeySchema',
-        refuses: (a, b) => Array.isArray(a) && Array.isArray(b) && !isDeepStrictEqual(a, b),
+        refuses: (a, b) =>
+          immutablePropertyChange({ key: 'KeySchema' }, { KeySchema: b }, { KeySchema: a }) !==
+          undefined,
       },
     ],
   ],
@@ -49,11 +53,19 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
   [
     'AWS::Glue::Database',
     [
-      { property: 'CatalogId', refuses: bothStringsDiffer },
+      {
+        property: 'CatalogId',
+        // A move from or to the default catalog needs the account id, so the provider decides it.
+        refuses: (a, b) => bothStringsDiffer(catalogIdForApi(a), catalogIdForApi(b)),
+      },
       {
         property: 'DatabaseInput',
-        refuses: (a, b) =>
-          bothStringsDiffer(asciiLower(member(a, 'Name')), asciiLower(member(b, 'Name'))),
+        part: (value) => member(value, 'Name'),
+        // Against the physical id, as the provider compares: the record can lack a generated name.
+        refuses: (_, b, physicalId) =>
+          (typeof b === 'string' || Number.isSafeInteger(b)) &&
+          b !== '' &&
+          asciiLower(String(b)) !== asciiLower(physicalId),
       },
     ],
   ],
@@ -103,13 +115,15 @@ export function findRefusedInPlaceUpdates(input: {
     // A replacement never reaches `update()`.
     if (propertyChanges.some((pc) => pc.requiresReplacement)) continue;
     const refused = rows.filter((row) =>
-      propertyChanges.some(
-        (pc) =>
-          pc.path === row.property &&
-          isPlainTemplateDiffRow(pc) &&
-          !input.cannotSettle(pc) &&
-          row.refuses(pc.oldValue, pc.newValue)
-      )
+      propertyChanges.some((pc) => {
+        if (pc.path !== row.property || !isPlainTemplateDiffRow(pc)) return false;
+        const part = row.part ?? ((value: unknown): unknown => value);
+        const [oldValue, newValue] = [part(pc.oldValue), part(pc.newValue)];
+        return (
+          !input.cannotSettle({ oldValue, newValue }) &&
+          row.refuses(oldValue, newValue, record.physicalId)
+        );
+      })
     );
     if (refused.length === 0 || input.routesToCloudControl(logicalId, change, record)) continue;
     const properties = record.properties ?? {};
@@ -133,7 +147,7 @@ export function findRefusedInPlaceUpdates(input: {
           `${displayIdent(logicalId)} (${displayIdent(change.resourceType)}): ` +
           safeMsg`${row.property} cannot be changed this way on an existing resource, and ` +
           `CloudFormation fails the same change. No resource was changed. ` +
-          remedy(row, stateful, protection, input.replace),
+          remedy(row, { stateful, retained, protection, replace: input.replace }),
       });
     }
   }
@@ -142,21 +156,29 @@ export function findRefusedInPlaceUpdates(input: {
 
 function remedy(
   row: RefusedUpdate,
-  stateful: boolean,
-  protection: string | undefined,
-  replace: boolean
+  {
+    stateful,
+    retained,
+    protection,
+    replace,
+  }: { stateful: boolean; retained: boolean; protection: string | undefined; replace: boolean }
 ): string {
   const keep = safeMsg`keep the deployed ${row.property}`;
   if (row.neverReplaced === true) {
     return `Either ${keep}, or give the resource a new logical ID.`;
   }
   const command = deployReplaceCommand(stateful);
+  if (retained) {
+    return (
+      `Either ${keep}, or replace the resource with ${command}. UpdateReplacePolicy: Retain keeps ` +
+      `the old resource and its name, so if the template declares a name, change it as well.`
+    );
+  }
   if (protection !== undefined) {
     return `${recordedProtectionNote(protection, command)} Or ${keep}.`;
   }
   if (!stateful) return `Either ${keep}, or replace the resource with ${command}.`;
   return replace
     ? `Re-run with --force-stateful-recreation to confirm the data loss, or ${keep}.`
-    : `Either ${keep}, or replace the resource with ${command}: the data it holds is lost, ` +
-        `unless UpdateReplacePolicy is Retain.`;
+    : `Either ${keep}, or replace the resource with ${command}, which loses the data it holds.`;
 }

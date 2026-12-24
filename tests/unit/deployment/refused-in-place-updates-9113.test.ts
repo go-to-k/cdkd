@@ -36,8 +36,8 @@ const CASES = [
     type: 'AWS::Glue::Database',
     property: 'CatalogId',
     evidence: 'CatalogId',
-    before: { CatalogId: '111111111111', DatabaseInput: { Name: 'd' } },
-    after: { CatalogId: '222222222222', DatabaseInput: { Name: 'd' } },
+    before: { CatalogId: '111111111111', DatabaseInput: { Name: 'p' } },
+    after: { CatalogId: '222222222222', DatabaseInput: { Name: 'p' } },
     stateful: true,
     liftedByReplace: true,
   },
@@ -45,7 +45,7 @@ const CASES = [
     type: 'AWS::Glue::Database',
     property: 'DatabaseInput',
     evidence: 'DatabaseInput.Name',
-    before: { CatalogId: '111111111111', DatabaseInput: { Name: 'd' } },
+    before: { CatalogId: '111111111111', DatabaseInput: { Name: 'p' } },
     after: { CatalogId: '111111111111', DatabaseInput: { Name: 'e' } },
     stateful: true,
     liftedByReplace: true,
@@ -171,12 +171,40 @@ describe('updates refused in place (go-to-k/cdkd#9113)', () => {
     expect(find(await plan(type, CASES[0].before, after))).toEqual([]);
   });
 
-  it('does not refuse a database name that differs only in case', async () => {
-    const planned = await plan(
-      'AWS::Glue::Database',
-      { DatabaseInput: { Name: 'Db' } },
-      { DatabaseInput: { Name: 'db' } }
-    );
-    expect(find(planned)).toEqual([]);
+  const DB = 'AWS::Glue::Database';
+  it.each<[string, string, Bag, Bag, number]>([
+    ['a name equal to the physical id but not to the record', DB, { DatabaseInput: { Name: 'old' } }, { DatabaseInput: { Name: 'p' } }, 0],
+    ['a name differing only in case', DB, { DatabaseInput: { Name: 'x' } }, { DatabaseInput: { Name: 'P' } }, 0],
+    ['a name added to a generated one', DB, { DatabaseInput: {} }, { DatabaseInput: { Name: 'mine' } }, 1],
+    ['a declared name removed', DB, { DatabaseInput: { Name: 'p' } }, { DatabaseInput: { Description: 'd' } }, 0],
+    ['a rename beside an unsettled description', DB, { DatabaseInput: { Name: 'p' } }, { DatabaseInput: { Name: 'q', Description: '{{resolve:ssm:/d}}' } }, 1],
+    ['an unusable recorded catalog', DB, { CatalogId: '' }, { CatalogId: '222222222222' }, 0],
+    ['a catalog declared over the default', DB, {}, { CatalogId: '222222222222' }, 0],
+    ['a removed key', 'AWS::DynamoDB::GlobalTable', { KeySchema: key('a') }, { BillingMode: 'PROVISIONED' }, 1],
+    ['a key the record lacks', 'AWS::DynamoDB::GlobalTable', { BillingMode: 'PROVISIONED' }, { KeySchema: key('a') }, 1],
+  ])('%s', async (_name, type, before, after, refused) => {
+    expect(find(await plan(type, before, after))).toHaveLength(refused);
+  });
+
+  it('says a retained table keeps its name', async () => {
+    const c = CASES[0];
+    const planned = await plan(c.type, c.before, c.after, { UpdateReplacePolicy: 'Retain' });
+    expect(find(planned)[0]!.message).toContain('change it as well');
+  });
+
+  it.each([
+    ['sdk', 1],
+    ['cc-api', 0],
+  ] as const)('the preview follows a route to %s', async (provisionedBy, refused) => {
+    const c = CASES[0];
+    const { changes, stateResources, template } = await plan(c.type, c.before, c.after, {}, { provisionedBy: 'cc-api' });
+    const reasons = await deployRefusalWarnings(changes, stateResources, {
+      template,
+      createRouteOf: (() => ({ provisionedBy })) as never,
+      ccRouteUnavailableReason: undefined,
+      conditionSettled: () => true,
+      stackRegion: 'us-east-1',
+    });
+    expect(reasons).toHaveLength(refused);
   });
 });
