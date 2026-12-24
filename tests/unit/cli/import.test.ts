@@ -169,6 +169,14 @@ const mockGetState = vi.fn<
     r: string
   ) => Promise<{ state: unknown; etag: string; migrationPending?: boolean } | null>
 >();
+const existingRecord = (stackName: string) => ({
+  version: 19,
+  stackName,
+  region: 'us-east-1',
+  resources: {},
+  outputs: {},
+  lastModified: 1,
+});
 /** What a primed read answered, answered again under the lock as S3 would. */
 const answered = new Map<string, Awaited<ReturnType<typeof mockGetState>>>();
 async function readState(stack: string, region: string) {
@@ -4975,6 +4983,8 @@ describe('cdkd import', () => {
       expect(mockMarkRollbackJournalImported.mock.calls[0]![2]).toEqual([
         { logicalId: 'MyBucket', physicalId: 'b', resourceType: 'AWS::S3::Bucket' },
       ]);
+      // The state it replaces, from which a key only the journal names is found.
+      expect(mockMarkRollbackJournalImported.mock.calls[0]![3]).toMatchObject(existingState());
     });
 
     it('selective merge preserves unlisted existing resources without --force', async () => {
@@ -8846,12 +8856,16 @@ describe('cdkd import', () => {
             ]),
           });
 
+          const childPrior = { ...existingRecord('P~Child'), parentStack: 'P' };
+          mockGetState.mockImplementation((async (s: string) =>
+            s === 'P~Child' ? { state: childPrior, etag: 'e' } : null) as never);
           await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
 
           const saveCalls = mockSaveState.mock.calls.map((c) => (c as unknown[])[0]);
           expect(saveCalls).toContain('P');
           expect(saveCalls).toContain('P~Child');
           expect(saveCalls).toContain('P~Child~Grandchild');
+          expect(mockMarkRollbackJournalImported.mock.calls.find((c) => c[0] === 'P~Child')?.[3]).toEqual(childPrior);
           const markFor = (stack: string) =>
             mockMarkRollbackJournalImported.mock.calls.find((c) => c[0] === stack);
           expect(markFor('P~Child')?.[2]).toEqual([

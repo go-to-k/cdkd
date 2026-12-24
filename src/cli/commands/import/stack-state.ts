@@ -1,5 +1,3 @@
-import { ACCESS_KEY } from '../../../state/kept-access-keys.js';
-import { keepKeyEntries, lostKeyEntries } from '../../../state/s3-state-backend/kept-keys.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction/off-template-echo.js';
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { conditionFingerprint } from '../../../deployment/condition-verdicts.js';
@@ -121,16 +119,12 @@ export async function recordImportOnRollbackJournal(
   });
   let marked: string[];
   try {
-    // The import may replace the record that shows a journal-only key is lost.
-    if (
-      existingState != null &&
-      Object.values(existingState.resources ?? {}).some((r) => r?.resourceType === ACCESS_KEY)
-    ) {
-      const journal = await stateBackend.loadRollbackJournal(stackName, region);
-      const lost = await lostKeyEntries(journal, existingState);
-      await keepKeyEntries(stateBackend, stackName, region, lost);
-    }
-    marked = await stateBackend.markRollbackJournalImported(stackName, region, marks);
+    marked = await stateBackend.markRollbackJournalImported(
+      stackName,
+      region,
+      marks,
+      ...(existingState ? [existingState] : [])
+    );
   } catch (error) {
     throw new Error(
       `Could not record this import on the rollback journal of ${stackShown(stackName)}, so ` +

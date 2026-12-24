@@ -318,8 +318,10 @@ things are outside its reach:
   refusal stays until one finishes; when a reader's revert is what stops it,
   `cdkd rollback --orphan <Reader>` leaves that reader as it is and finishes
   the rest. `cdkd export` and `cdkd import` check each nested stack too, before
-  they change any stack, and `cdkd export` also stops when a stack's state
-  changed between its plan and its lock. `cdkd deploy`, `cdkd destroy` and `cdkd export` refuse the
+  they change any stack; `cdkd import` checks a nested stack again once it holds
+  that stack's lock, after it wrote the parent's state. `cdkd export` also stops
+  when a stack's state changed between its plan and its lock, and `cdkd import`
+  when the top-level stack's did. `cdkd deploy`, `cdkd destroy` and `cdkd export` refuse the
   same way when the journal cannot be read while the stack's state records an
   access key; `cdkd import` does so only while the state keeps a key for readers.
   After a `--no-rollback` or interrupted deploy, or a rollback that refused to

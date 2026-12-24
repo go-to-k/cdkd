@@ -231,7 +231,10 @@ async function destroyStackInRegion(
   if (oldCopies.length > 0) {
     logger.info(safeMsg`\nOld resources a replacement left to delete (${oldCopies.length}):`);
     for (const entry of oldCopies) {
-      logger.info(safeMsg`  - ${entry.logicalId} (${entry.state.resourceType}), superseded`);
+      const held = entry.heldForCredentialReaders !== undefined;
+      logger.info(
+        safeMsg`  - ${entry.logicalId} (${entry.state.resourceType}), ${held ? 'kept for resources that may still read it' : 'superseded'}`
+      );
     }
   }
 

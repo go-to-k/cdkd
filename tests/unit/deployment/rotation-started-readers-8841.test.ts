@@ -1114,17 +1114,19 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
     });
 
     it.each([
-      ['a deploy', false, ['AKIALOSTEXAMPLE']],
-      ['a dry run', true, []],
-    ])('a rotated key no state save recorded goes to retained.json at the start of %s (#9008)', async (_l, dryRun, kept) => {
+      ['a deploy', false, true, ['AKIALOSTEXAMPLE']],
+      ['a dry run', true, true, []],
+      // A top-level stack's own rollback keeps no key for its published Outputs.
+      ['a deploy, unless only its Outputs read it', false, false, []],
+    ])('a rotated key no state save recorded goes to retained.json at the start of %s (#9008)', async (_l, dryRun, readerStarted, kept) => {
       const lost = {
         logicalId: 'Key',
         changeType: 'UPDATE',
         resourceType: 'AWS::IAM::AccessKey',
         physicalId: 'AKIALOSTEXAMPLE',
         readersPresent: true,
-        readerStarted: true,
-        startedReaders: ['Fn'],
+        readerStarted,
+        ...(readerStarted ? { startedReaders: ['Fn'] } : { newCredentialOutputReads: ['Secret'] }),
         previousState: { physicalId: 'AKIAOLDEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
       };
       const written: Array<{ physicalId: string; heldForCredentialReaders?: true }> = [];

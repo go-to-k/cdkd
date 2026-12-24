@@ -393,7 +393,7 @@ export class S3StateBackend {
   deleteState(
     stackName: string,
     region: string,
-    options?: { forgetKeptKeys?: boolean }
+    options?: { forgetKeptKeys?: boolean; deletedKeys?: ReadonlySet<string> }
   ): Promise<void> {
     return deleteState.call(this, stackName, region, options);
   }
@@ -810,9 +810,10 @@ export class S3StateBackend {
   markRollbackJournalImported(
     stackName: string,
     region: string,
-    marks: readonly ImportedResourceMark[]
+    marks: readonly ImportedResourceMark[],
+    replaced?: StackState
   ): Promise<string[]> {
-    return markRollbackJournalImported.call(this, stackName, region, marks);
+    return markRollbackJournalImported.call(this, stackName, region, marks, replaced);
   }
 
   dropRollbackJournalSegments(

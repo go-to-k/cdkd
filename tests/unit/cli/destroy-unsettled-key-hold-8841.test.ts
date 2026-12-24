@@ -43,6 +43,8 @@ vi.mock('../../../src/utils/live-renderer.js', () => {
 });
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import { lostKeyRows } from '../../../src/cli/commands/destroy-runner/helpers.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import { CdkdError } from '../../../src/utils/error-handler.js';
 import {
   ACCESS_KEY_HELD_SKIP_REASON,
@@ -215,7 +217,20 @@ describe('a destroy over a rollback that never saved its result stops before any
   it('an explicit destroy deletes a rotated key only the journal names with the stack (#9008)', async () => {
     const { asked, h } = await destroyLost(true);
     expect(asked.map(([id]) => id).sort()).toEqual(['AKIANEWEXAMPLE', 'AKIAOLDEXAMPLE']);
-    expect(h.deleteState).toHaveBeenCalled();
+    expect(h.deleteState).toHaveBeenCalledWith(STACK, REGION, { deletedKeys: new Set(['AKIANEWEXAMPLE']) });
+    const lines = vi.mocked(getLogger().info).mock.calls.map((c) => String(c[0]));
+    const listed = lines.findIndex((l) => l.includes('Old resources a replacement left to delete (1)'));
+    expect(listed).toBeGreaterThanOrEqual(0);
+    expect(lines[listed + 1]).toBe(`  - Key (${KEY}), kept for resources that may still read it`);
+  });
+
+  it.each([
+    ['a nested stack', { parentStack: 'P' }, 1],
+    ['a top-level stack', {}, 0],
+  ])('a key only published Outputs read is listed for %s alone (#9008)', (_l, extra, rows) => {
+    const read = journal(false);
+    Object.assign(read.segments[0]!.operations[0]!, { newCredentialOutputReads: ['Secret'] });
+    expect(lostKeyRows(read, { ...lostState(), ...extra } as StackState)).toHaveLength(rows);
   });
 
   it("a parent deploy's removal of the child keeps such a key in the state it leaves (#9008)", async () => {

@@ -99,8 +99,8 @@ function journalRecords(file: Record<string, unknown>): FileKeyRecord[] | undefi
   }
   const found: FileKeyRecord[] = [];
   for (const segment of file['segments'] as Array<Record<string, unknown>>) {
-    // A rotation's new key is a record (the user-delete scan counts it), but no removal carries it
-    // over: a rollback that keeps it holds it in the state first.
+    // A rotation's new key is a record the user-delete scan counts. A removal carries it over only
+    // while the state does not record it (`lostKeyEntries`).
     for (const op of segment['operations'] as unknown[]) {
       const id = heldRotationKey(op);
       if (id === undefined) continue;

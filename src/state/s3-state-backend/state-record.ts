@@ -447,20 +447,21 @@ export async function deleteState(
   stackName: string,
   region: string,
   /** `forgetKeptKeys`: drop the stack's kept access keys with it (whole-stack `state orphan`). */
-  options: { forgetKeptKeys?: boolean } = {}
+  options: {
+    forgetKeptKeys?: boolean;
+    /** Key ids this run deleted: the stored record may still name them. */
+    deletedKeys?: ReadonlySet<string>;
+  } = {}
 ): Promise<void> {
   await this.ensureClientForBucket();
   // First, fail-closed: the record and journal may be the last record of a key cdkd kept.
   if (options.forgetKeptKeys !== true) {
-    await keepKeyEntries(
-      this,
-      stackName,
-      region,
-      await keptKeysOfFiles(this, stackName, region, [
-        { key: this.getStateKey(stackName, region), kind: 'state' },
-        { key: this.rollbackJournalKey(stackName, region), kind: 'journal' },
-      ])
-    );
+    const kept = await keptKeysOfFiles(this, stackName, region, [
+      { key: this.getStateKey(stackName, region), kind: 'state' },
+      { key: this.rollbackJournalKey(stackName, region), kind: 'journal' },
+    ]);
+    const live = kept.filter((entry) => options.deletedKeys?.has(entry.physicalId) !== true);
+    await keepKeyEntries(this, stackName, region, live);
   }
   // Ledger first, fail-closed: one outliving its record would hand kept resources' create tokens
   // to the next deploy.

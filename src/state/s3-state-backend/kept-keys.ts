@@ -34,8 +34,37 @@ export async function keepKeyEntries(
   for (const entry of entries) await write({ ...entry, resourceType: ACCESS_KEY });
 }
 
-const namesStartedRotation = (journal: Pick<RollbackJournal, 'segments'>): boolean =>
+export const namesStartedRotation = (journal: Pick<RollbackJournal, 'segments'>): boolean =>
   journal.segments.some((s) => s.operations.some((op) => heldRotationKey(op) !== undefined));
+
+const unreadable = (stackName: string, region: string, kind: KeyFile): StateError =>
+  new StateError(
+    safeMsg`Not removing the ${kind === 'journal' ? 'rollback journal' : 'state record'} ` +
+      safeMsg`of ${displayStackName(stackName)} (${region}): cdkd cannot read it to keep the ` +
+      `access keys it records, so nothing was removed. Inspect it with ${cdkdRemedy('cdkd state show')}, ` +
+      `repair it, or remove the stack's record and its kept keys with ${cdkdRemedy('cdkd state orphan')}.`
+  );
+
+/** `lostKeyEntries` against the stored state, read only when `journal` names a started rotation. */
+export async function lostKeysOfJournal(
+  backend: S3StateBackend,
+  stackName: string,
+  region: string,
+  journal: Pick<RollbackJournal, 'segments'>,
+  loadedState?: string | null
+): Promise<KeptKeyEntry[]> {
+  if (!namesStartedRotation(journal)) return [];
+  // Not `keyBearingBody`: a key that replaced another type leaves a state naming no key.
+  const body = loadedState ?? (await backend.readStackFile(backend.getStateKey(stackName, region)));
+  if (body === null) return [];
+  let state: StackState;
+  try {
+    state = JSON.parse(body) as StackState;
+  } catch {
+    throw unreadable(stackName, region, 'state');
+  }
+  return lostKeyEntries(journal, state);
+}
 
 /** The keys only `journal` names: every state save since their rotation failed. */
 export async function lostKeyEntries(
@@ -69,19 +98,11 @@ export async function keptKeysOfFiles(
 ): Promise<KeptKeyEntry[]> {
   const bodies = await Promise.all(files.map((f) => backend.keyBearingBody(f.key)));
   const out: KeptKeyEntry[] = [];
-  const refuse = (kind: KeyFile): never => {
-    throw new StateError(
-      safeMsg`Not removing the ${kind === 'journal' ? 'rollback journal' : 'state record'} ` +
-        safeMsg`of ${displayStackName(stackName)} (${region}): cdkd cannot read it to keep the ` +
-        `access keys it records, so nothing was removed. Inspect it with ${cdkdRemedy('cdkd state show')}, ` +
-        `repair it, or remove the stack's record and its kept keys with ${cdkdRemedy('cdkd state orphan')}.`
-    );
-  };
   for (const [i, file] of files.entries()) {
     const body = bodies[i] ?? null;
     const records = keptKeysInBody(body, file.kind);
     if (records === undefined && !body!.includes(ACCESS_KEY)) continue;
-    if (records === undefined) return refuse(file.kind);
+    if (records === undefined) throw unreadable(stackName, region, file.kind);
     for (const r of records) {
       if (out.some((e) => e.physicalId === r.keyId)) continue;
       out.push({
@@ -92,20 +113,8 @@ export async function keptKeysOfFiles(
     }
     if (file.kind !== 'journal' || body === null) continue;
     const journal = JSON.parse(body) as RollbackJournal;
-    if (!namesStartedRotation(journal)) continue;
     const at = files.findIndex((f) => f.kind === 'state');
-    const stateBody =
-      at === -1
-        ? await backend.keyBearingBody(backend.getStateKey(stackName, region))
-        : (bodies[at] ?? null);
-    if (stateBody === null) continue;
-    let state: StackState;
-    try {
-      state = JSON.parse(stateBody) as StackState;
-    } catch {
-      return refuse('state');
-    }
-    out.push(...(await lostKeyEntries(journal, state)));
+    out.push(...(await lostKeysOfJournal(backend, stackName, region, journal, bodies[at])));
   }
   return out;
 }
