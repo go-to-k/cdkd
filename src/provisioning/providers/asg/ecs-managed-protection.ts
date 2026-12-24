@@ -94,7 +94,7 @@ export async function readEcsProtection(
       ? {
           kind: 'stopping',
           instanceIds,
-          reason: `tasks are still stopping on ${[...new Set(stopping)].join(', ')}`,
+          reason: `tasks are still stopping on ${[...new Set(stopping)].join(', ')}, or ECS could not describe them`,
         }
       : { kind: 'idle', instanceIds };
   } catch (error) {

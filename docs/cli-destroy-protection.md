@@ -220,6 +220,8 @@ these cases:
   terminating is waited for until the 15 minutes run out);
 - the group's capacity is raised again while it drains, for example by a
   scheduled action (seen on two reads in a row);
+- a task started on an instance of an ECS group after the scale-in, or AWS
+  refused to turn its protection off;
 - the 15 minutes or the per-resource timeout run out, for example because a
   termination lifecycle hook still holds an instance.
 
