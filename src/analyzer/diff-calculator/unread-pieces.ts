@@ -9,59 +9,45 @@ import {
   type InputFingerprinter,
 } from '../../deployment/masked-property-fingerprints/records.js';
 import { holdsSplit } from '../../deployment/masked-property-fingerprints/split-reads.js';
-import { splitOutsideDynamicReferences } from '../../deployment/secret-redaction/nested-stack.js';
 import { dynamicReferenceTokens } from '../../deployment/secret-redaction.js';
 import { dispatchedIntrinsicKeyOf } from '../../deployment/secret-redaction/dispatched-intrinsic.js';
-import {
-  mentionsDynamicReference,
-  valueMentionsDynamicReference,
-} from '../../deployment/secret-redaction/recorded-secrecy.js';
+import { valueMentionsDynamicReference } from '../../deployment/secret-redaction/recorded-secrecy.js';
+import { splitValueResolvesReferences } from '../../deployment/intrinsic-resolver/string-functions.js';
 import { AWS_NO_VALUE } from '../../deployment/intrinsic-function-resolver.js';
 import type { IntrinsicResolveFn } from './shared.js';
-
-/** `around`: the split also removes text outside the secret. `inside`: it can only cut the secret. */
-type SecretSplit = 'none' | 'around' | 'inside';
 
 async function resolved(resolveFn: IntrinsicResolveFn, value: unknown): Promise<unknown> {
   return resolveFn(structuredClone(value)).catch(() => undefined);
 }
 
-async function secretSplitOf(node: unknown, resolveFn: IntrinsicResolveFn): Promise<SecretSplit> {
-  if (node === null || typeof node !== 'object') return 'none';
-  if (Array.isArray(node)) return strongest(node, resolveFn);
-  const key = dispatchedIntrinsicKeyOf(node);
+/**
+ * Whether a split cuts a value the deploy has already put a secret in. Reference text a parameter
+ * default or a mapping holds is cut as text instead, in both passes.
+ */
+type CutsSecret = (operand: unknown) => Promise<boolean>;
+
+async function readsPiece(
+  node: unknown,
+  resolveFn: IntrinsicResolveFn,
+  cutsSecret: CutsSecret
+): Promise<boolean> {
+  if (node === null || typeof node !== 'object') return false;
+  const key = Array.isArray(node) ? undefined : dispatchedIntrinsicKeyOf(node);
   const args = key === undefined ? undefined : (node as Record<string, unknown>)[key];
+  let children: readonly unknown[] = Object.values(node);
   if (key === 'Fn::If' && Array.isArray(args) && args.length === 3) {
     const taken = await resolved(resolveFn, { 'Fn::If': [args[0], 'yes', 'no'] });
-    if (taken === 'yes' || taken === 'no') {
-      return secretSplitOf(taken === 'yes' ? args[1] : args[2], resolveFn);
-    }
+    if (taken === 'yes' || taken === 'no') children = [taken === 'yes' ? args[1] : args[2]];
   }
-  const inner = await strongest(Object.values(node), resolveFn);
-  if (inner === 'inside' || key !== 'Fn::Split' || !Array.isArray(args)) return inner;
+  for (const child of children) {
+    if (await readsPiece(child, resolveFn, cutsSecret)) return true;
+  }
+  if (key !== 'Fn::Split' || !Array.isArray(args)) return false;
   const [delimiter, operand] = args as [unknown, unknown];
-  if (typeof delimiter !== 'string' || delimiter === '') return inner;
-  const text = await resolved(resolveFn, operand);
-  if (typeof text !== 'string' || !mentionsDynamicReference(text)) return inner;
+  if (typeof delimiter !== 'string' || delimiter === '') return false;
   // A piece holding a whole reference is one the comparison did not cut.
   const pieces = await resolved(resolveFn, node);
-  if (!Array.isArray(pieces) || !pieces.some(holdsWholeReference)) return inner;
-  return splitOutsideDynamicReferences(text, delimiter, () => true).length > 1
-    ? 'around'
-    : 'inside';
-}
-
-async function strongest(
-  nodes: readonly unknown[],
-  resolveFn: IntrinsicResolveFn
-): Promise<SecretSplit> {
-  let found: SecretSplit = 'none';
-  for (const node of nodes) {
-    const split = await secretSplitOf(node, resolveFn);
-    if (split === 'inside') return split;
-    if (split === 'around') found = split;
-  }
-  return found;
+  return Array.isArray(pieces) && pieces.some(holdsWholeReference) && (await cutsSecret(operand));
 }
 
 function holdsWholeReference(value: unknown): boolean {
@@ -112,12 +98,15 @@ async function withUnreadPieces(
   return { value: restore(value) };
 }
 
-/** Whether a value comes from a split of text holding a secret, which a comparison keeps whole. */
+/** Whether an output is a piece of a secret its own template names, which the deploy stores masked. */
 export async function readsSplitSecret(
   value: unknown,
   resolveFn: IntrinsicResolveFn
 ): Promise<boolean> {
-  return holdsSplit(value) && (await secretSplitOf(value, resolveFn)) !== 'none';
+  return (
+    holdsSplit(value) &&
+    readsPiece(value, resolveFn, async (operand) => splitValueResolvesReferences(operand))
+  );
 }
 
 /**
@@ -133,6 +122,12 @@ export async function keepUnreadPieces(args: {
   fingerprinter: InputFingerprinter | undefined;
 }): Promise<Record<string, unknown>> {
   const { record, rawDesired, resolveFn } = args;
+  // A delimiter out of the reference's own text cuts it only where the deploy cuts text too.
+  const cutsSecret: CutsSecret = async (operand) => {
+    if (splitValueResolvesReferences(operand)) return true;
+    const probe = await resolved(resolveFn, { 'Fn::Split': ['resolve:', operand] });
+    return Array.isArray(probe) && probe.some(holdsWholeReference);
+  };
   let out: Record<string, unknown> | undefined;
   for (const [key, raw] of Object.entries(rawDesired)) {
     if (!holdsSplit(raw)) continue;
@@ -140,14 +135,10 @@ export async function keepUnreadPieces(args: {
       continue;
     if (!valueMentionsDynamicReference(record.properties[key])) continue;
     if (!valueMentionsDynamicReference(args.resolved[key])) continue;
-    const before = await recordedTemplate(record, key, raw, args.fingerprinter);
-    if (before === 'same') continue;
+    if (await isRecordedTemplate(record, key, raw, args.fingerprinter)) continue;
     const kept = await withUnreadPieces(
       raw,
-      async (node) => {
-        const split = await secretSplitOf(node, resolveFn);
-        return split === 'inside' || (split === 'around' && before === 'other');
-      },
+      (node) => readsPiece(node, resolveFn, cutsSecret),
       resolveFn
     );
     if (kept !== undefined) (out ??= { ...args.resolved })[key] = kept.value;
@@ -155,20 +146,18 @@ export async function keepUnreadPieces(args: {
   return out ?? args.resolved;
 }
 
-async function recordedTemplate(
+async function isRecordedTemplate(
   record: ResourceState,
   key: string,
   raw: unknown,
   fingerprinter: InputFingerprinter | undefined
-): Promise<'same' | 'other' | 'unknown'> {
+): Promise<boolean> {
   const text = maskedPropertyFingerprintsOf(record).get(key);
-  if (text === undefined) {
-    // An entry that is no fingerprint was refused, on every deploy: nothing will ever prove it.
-    return Object.hasOwn(record.maskedPropertyFingerprints ?? {}, key) ? 'same' : 'unknown';
-  }
-  if (text !== maskedPropertyFingerprint(raw)) return 'other';
+  // An entry that is no fingerprint was refused, on every deploy: nothing will ever prove it.
+  if (text === undefined) return Object.hasOwn(record.maskedPropertyFingerprints ?? {}, key);
+  if (text !== maskedPropertyFingerprint(raw)) return false;
   const bound = maskedPropertyInputFingerprintsOf(record).get(key);
   const now = bound === undefined ? undefined : await fingerprinter?.(key).catch(() => undefined);
-  if (bound === undefined || now === undefined) return 'same';
-  return splitInputFingerprint(now).input === splitInputFingerprint(bound).input ? 'same' : 'other';
+  if (bound === undefined || now === undefined) return true;
+  return splitInputFingerprint(now).input === splitInputFingerprint(bound).input;
 }

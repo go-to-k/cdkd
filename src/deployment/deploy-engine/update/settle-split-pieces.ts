@@ -1,10 +1,27 @@
 import type { ResourceState } from '../../../types/state.js';
-import { maskedPropertyFingerprintsOf } from '../../masked-property-fingerprints.js';
+import {
+  maskedPropertyFingerprint,
+  maskedPropertyFingerprintsOf,
+  maskedPropertyInputFingerprintsOf,
+  withRebaselinedFingerprints,
+} from '../../masked-property-fingerprints.js';
 import { holdsSplit } from '../../masked-property-fingerprints/split-reads.js';
 import { dynamicReferenceTokens, type RecordedSecretValues } from '../../secret-redaction.js';
 import { resolvedPlaintextOf } from '../../secret-redaction/pairs.js';
 import { tokenVersionMoved } from './legacy-spelling.js';
-import { valueMentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../../secret-redaction/recorded-secrecy.js';
+
+/** What a recorded reference stood for when it was sent, as far as this deploy can tell. */
+interface RecordedValue {
+  plaintextOf: (token: string) => string | undefined;
+  /** The secret has another version now. */
+  rotated: (token: string) => boolean;
+  /** Whether the record was written from today's template; undefined when it does not say. */
+  sameTemplate: boolean | undefined;
+}
 
 /**
  * Takes the stored form for each recorded reference whose value is what the template's piece
@@ -14,17 +31,24 @@ function settled(
   recorded: unknown,
   resolved: unknown,
   stored: unknown,
-  plaintextOf: (token: string) => string | undefined
+  was: RecordedValue
 ): unknown {
   if (typeof recorded === 'string') {
     if (typeof resolved !== 'string' || recorded === stored) return recorded;
+    const tokens = [...new Set(dynamicReferenceTokens(recorded))];
+    if (tokens.length === 0) return recorded;
+    // After a rotation AWS holds another value than today's: a changed template is sent, an
+    // unchanged one is not, as for any rotation.
+    if (was.sameTemplate !== undefined && tokens.some(was.rotated)) {
+      return was.sameTemplate ? stored : recorded;
+    }
     let text = recorded;
-    for (const token of new Set(dynamicReferenceTokens(recorded))) {
-      const plaintext = plaintextOf(token);
+    for (const token of tokens) {
+      const plaintext = was.plaintextOf(token);
       if (plaintext === undefined) return recorded;
       text = text.split(token).join(plaintext);
     }
-    return text !== recorded && text === resolved ? stored : recorded;
+    return text === resolved ? stored : recorded;
   }
   if (recorded === null || typeof recorded !== 'object') return recorded;
   if (resolved === null || typeof resolved !== 'object') return recorded;
@@ -35,54 +59,95 @@ function settled(
           value,
           (resolved as Record<string, unknown>)[key],
           (stored as Record<string, unknown>)[key],
-          plaintextOf
+          was
         )
       : value;
   if (Array.isArray(recorded)) {
     if (!Array.isArray(resolved) || recorded.length !== resolved.length) return recorded;
-    const items = recorded.map((item, i) => next(String(i), item));
-    return items.some((item, i) => item !== recorded[i]) ? items : recorded;
+    return recorded.map((item, i) => next(String(i), item));
   }
-  const entries = Object.entries(recorded).map(([key, value]) => [key, next(key, value)] as const);
-  return entries.some(([key, value]) => value !== (recorded as Record<string, unknown>)[key])
-    ? Object.fromEntries(entries)
-    : recorded;
+  return Object.fromEntries(
+    Object.entries(recorded).map(([key, value]) => [key, next(key, value)])
+  );
 }
 
-/**
- * Settles the pieces the plan could not read, with the values this deploy resolved. Mutates the
- * record in place: the journal's previousState is a shallow copy of it. Returns the properties it
- * judged.
- */
+export interface SettledPieces {
+  /** The recorded properties to COMPARE with. Never store or send them, nor journal them. */
+  compared: Record<string, unknown>;
+  /** Properties that hold a split over a recorded reference. */
+  judged: ReadonlySet<string>;
+  /** Those of them where every equal secret was proven equal by its value. */
+  proven: ReadonlySet<string>;
+}
+
+/** Settles the pieces the plan could not read, with the values this deploy resolved. */
 export function settleSplitPieces(args: {
   record: ResourceState;
-  bags: ReadonlySet<Record<string, unknown>>;
+  recorded: Record<string, unknown>;
   templateProps: Record<string, unknown>;
   resolvedProps: Record<string, unknown>;
   desired: Record<string, unknown>;
   secrets: RecordedSecretValues;
   inherited: RecordedSecretValues | undefined;
-}): ReadonlySet<string> {
-  const { record, templateProps, resolvedProps, desired, inherited } = args;
+  inputFingerprints: Readonly<Record<string, string>> | undefined;
+}): SettledPieces {
+  const { record, recorded, templateProps, resolvedProps, desired, inherited } = args;
   const judged = new Set<string>();
-  const plaintextOf = (token: string): string | undefined =>
-    resolvedPlaintextOf(args.secrets, token) ??
-    (inherited === undefined ? undefined : resolvedPlaintextOf(inherited, token));
-  // After a rotation AWS holds another value than today's, so a template known to have changed is
-  // sent. Without its recorded text the split may be old, which must not replace anything.
-  const unmovedPlaintextOf = (token: string): string | undefined =>
-    tokenVersionMoved(record, [token], args.secrets) ? undefined : plaintextOf(token);
-  const recordedText = maskedPropertyFingerprintsOf(record);
+  const proven = new Set<string>();
+  const compared = { ...recorded };
+  const text = maskedPropertyFingerprintsOf(record);
+  const inputs = maskedPropertyInputFingerprintsOf(record);
+  const sameTemplate = (key: string): boolean | undefined => {
+    if (!text.has(key)) return undefined;
+    if (text.get(key) !== maskedPropertyFingerprint(templateProps[key])) return false;
+    const was = inputs.get(key);
+    const now = args.inputFingerprints?.[key];
+    return was === undefined || now === undefined || was === now;
+  };
   for (const key of Object.keys(resolvedProps)) {
     if (!Object.hasOwn(templateProps, key) || !holdsSplit(templateProps[key])) continue;
+    if (!Object.hasOwn(recorded, key)) continue;
     if (!valueMentionsDynamicReference(record.properties?.[key])) continue;
     judged.add(key);
-    const read = recordedText.has(key) ? unmovedPlaintextOf : plaintextOf;
-    for (const bag of args.bags) {
-      if (Object.hasOwn(bag, key)) {
-        bag[key] = settled(bag[key], resolvedProps[key], desired[key], read);
-      }
-    }
+    // Two masks prove nothing about each other.
+    if (!holdsMaskLeaf(record.properties?.[key])) proven.add(key);
+    compared[key] = settled(recorded[key], resolvedProps[key], desired[key], {
+      plaintextOf: (token) =>
+        resolvedPlaintextOf(args.secrets, token) ??
+        (inherited === undefined ? undefined : resolvedPlaintextOf(inherited, token)),
+      rotated: (token) => tokenVersionMoved(record, [token], args.secrets),
+      sameTemplate: sameTemplate(key),
+    });
   }
-  return judged;
+  return { compared, judged, proven };
+}
+
+/**
+ * Records today's template text for properties whose recorded values this deploy found equal and
+ * did not send, so that the next plan knows the split.
+ */
+export function withSplitTextRecorded(
+  record: ResourceState,
+  keys: ReadonlySet<string>,
+  templateProps: Record<string, unknown>,
+  inputFingerprints: Readonly<Record<string, string>> | undefined
+): ResourceState {
+  const text = maskedPropertyFingerprintsOf(record);
+  const field = record.maskedPropertyFingerprints ?? {};
+  const added = [...keys]
+    // An entry that is no fingerprint was refused, and stays so.
+    .filter((key) => text.has(key) || !Object.hasOwn(field, key))
+    .map((key) => [key, maskedPropertyFingerprint(templateProps[key])] as const);
+  if (added.length === 0) return record;
+  const inputs = added.flatMap(([key]) => {
+    const input = inputFingerprints?.[key];
+    return input === undefined ? [] : [[key, input] as const];
+  });
+  return withRebaselinedFingerprints(
+    {
+      ...record,
+      maskedPropertyFingerprints: Object.fromEntries([...Object.entries(field), ...added]),
+    },
+    Object.fromEntries(inputs)
+  );
 }

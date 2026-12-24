@@ -41,6 +41,10 @@ export interface Harness {
   sent: string[];
   live: Map<string, Record<string, unknown>>;
   saves: number;
+  /** Logical ids whose create and update AWS refuses. */
+  refused: Set<string>;
+  /** The rollback journal segments the last deploy wrote. */
+  journal: unknown[];
 }
 
 function templateFile(template: CloudFormationTemplate): { path: string; remove: () => void } {
@@ -53,14 +57,21 @@ function templateFile(template: CloudFormationTemplate): { path: string; remove:
 export function secretSplitHarness(): Harness {
   let created = 0;
   const live = new Map<string, Record<string, unknown>>();
+  const refuse = (id: string): void => {
+    if (h.refused.has(id)) {
+      throw Object.assign(new Error('refused by AWS'), { name: 'ValidationException' });
+    }
+  };
   const leaf = {
     create: async (id: string, _type: string, properties: Record<string, unknown>) => {
+      refuse(id);
       h.sent.push(`create ${id}`);
       live.set(id, structuredClone(properties));
       created += 1;
       return { physicalId: `p-${created}`, attributes: {} };
     },
     update: async (id: string, physicalId: string, _t: string, properties: Record<string, unknown>) => {
+      refuse(id);
       h.sent.push(`update ${id}`);
       live.set(id, structuredClone(properties));
       return { physicalId, wasReplaced: false, attributes: {} };
@@ -96,7 +107,9 @@ export function secretSplitHarness(): Harness {
     stackInstanceIdForFirstWrite: vi.fn().mockResolvedValue(undefined),
     warmConnections: vi.fn().mockResolvedValue(undefined),
     saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
-    appendRollbackJournalSegment: vi.fn().mockResolvedValue(undefined),
+    appendRollbackJournalSegment: async (_s: string, _r: string, segment: unknown) => {
+      h.journal.push(structuredClone(segment));
+    },
     popRollbackJournalSegment: vi.fn(),
     deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
   };
@@ -112,9 +125,12 @@ export function secretSplitHarness(): Harness {
     sent: [],
     live,
     saves: 0,
+    refused: new Set(),
+    journal: [],
     deploy: async (template, extra = {}, child) => {
       clearRecordedSecretExpressions();
       h.sent.length = 0;
+      h.journal.length = 0;
       h.plan.clear();
       const nested = new NestedStackProvider();
       const pick = (type: string): unknown =>

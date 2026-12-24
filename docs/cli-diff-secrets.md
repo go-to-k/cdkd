@@ -33,6 +33,12 @@ does not look the secret up:
           new: "{{resolve:secretsmanager:prod/db:SecretString:password::}}"
 ```
 
+Because the diff does not look the secret up, it cannot show a **piece** of
+one. A property changed to `Fn::Select [0, Fn::Split ["-", <reference>]]` is
+shown with that expression as its new value, and an output changed that way as
+`***`. The deploy looks the secret up. If the piece equals what the resource
+already holds, because the secret has no `-`, it sends and replaces nothing.
+
 A **`NoEcho` parameter** is a template parameter declared with
 `NoEcho: true`. Wherever its value is used, the diff prints `***`. That covers
 resource properties, outputs, export names, `--json`, and the `--verbose`

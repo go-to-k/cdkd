@@ -23,8 +23,9 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     sts: { send: async () => ({ Account: '123456789012' }) },
     secretsManager: {
-      send: async () => {
+      send: async (command: { input?: { SecretId?: string } }) => {
         store.lookups += 1;
+        if (command.input?.SecretId === 'other') return { SecretString: 'charlie3', ARN: 'arn:o' };
         const VersionId = `00000000-0000-4000-8000-${String(store.value.length).padStart(12, '0')}`;
         return { SecretString: store.value, ARN: 'arn:db', VersionId };
       },
@@ -33,7 +34,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
       send: async (command: { input?: { Name?: string } }) => {
         store.lookups += 1;
         const Type = command.input?.Name?.includes('open') ? 'String' : 'SecureString';
-        return { Parameter: { Value: store.value, Type, Version: 1 } };
+        return { Parameter: { Value: store.value, Type, Version: store.value.length } };
       },
     },
   }),
@@ -64,6 +65,14 @@ const SPELLINGS: Record<string, { of: (ref: string) => unknown; value: (s: strin
   },
   'first of a longer text': {
     of: (ref) => select(0, '-', `${ref}-tail`),
+    value: (s) => s.split('-')[0]!,
+  },
+  'first of two secrets': {
+    of: (ref) => select(0, '-', `${ref}{{resolve:secretsmanager:other}}`),
+    value: (s) => `${s}charlie3`.split('-')[0]!,
+  },
+  'first of a split of a split': {
+    of: (ref) => select(0, '-', select(1, '/', `x/${ref}`)),
     value: (s) => s.split('-')[0]!,
   },
   'text around removed': { of: (ref) => select(1, '/', `x/${ref}`), value: (s) => s },
@@ -153,6 +162,10 @@ const CASES = Object.keys(REFERENCES).flatMap((kind) =>
         .map((after) => ({ kind: kind as keyof typeof REFERENCES, secret, before, after }))
     )
   )
+).filter(
+  // Main also shows an unchanged public value joined to a secret as changed.
+  ({ kind, before, after }) =>
+    kind !== 'public ssm' || ![before, after].includes('first of two secrets')
 );
 
 describe('a change between a whole secret and its pieces', () => {
@@ -169,7 +182,12 @@ describe('a change between a whole secret and its pieces', () => {
     const shown = await h.diff(template);
     if (kind !== 'public ssm') expect(store.lookups).toBe(0);
     if (moves) expect(typesOf(shown.changes, OWN)).toEqual(EVERYTHING);
-    if (before === after) expect(typesOf(shown.changes, OWN)).toEqual(NOTHING);
+    if (before === after) {
+      expect(typesOf(shown.changes, OWN)).toEqual(NOTHING);
+    } else if (!moves) {
+      const rows = typesOf(shown.changes, OWN);
+      expect([JSON.stringify(EVERYTHING), JSON.stringify(NOTHING)]).toContain(JSON.stringify(rows));
+    }
     // Without a delimiter to cut at, the second piece resolves to nothing the preview can show.
     if (moves && after !== 'second') expect(shown.outputs).toContain('MODIFY Out');
     if (kind !== 'public ssm') expectNoPlaintext(h, shown.printed);
@@ -200,15 +218,35 @@ const ASKED = {
 };
 
 describe('a secret rotated since the last deploy', () => {
-  it('sends a piece equal to the new secret, since AWS holds the old one', async () => {
+  it.each([REF, REFERENCES['ssm-secure']])(
+    'sends a piece equal to the new secret, since AWS holds the old one: %s',
+    async (reference) => {
+      store.value = UNDELIMITED;
+      const h = secretSplitHarness();
+      await h.deploy(templateOf(reference));
+      store.value = `${UNDELIMITED}rotated`;
+      await h.deploy(templateOf(reference));
+      expect(h.sent).toEqual([]);
+      await h.deploy(templateOf(SPELLINGS['first']!.of(reference)), APPROVED);
+      expectLive(h, store.value);
+    }
+  );
+
+  it('does not replace over an unchanged split when another property changes', async () => {
     store.value = UNDELIMITED;
     const h = secretSplitHarness();
-    await h.deploy(templateOf(REF));
-    store.value = `${UNDELIMITED}rotated`;
-    await h.deploy(templateOf(REF));
+    const named = (name: unknown, value: string): CloudFormationTemplate =>
+      ({
+        Resources: {
+          Named: { Type: 'AWS::SSM::Parameter', Properties: { Name: name, Type: 'String', Value: value } },
+        },
+      }) as unknown as CloudFormationTemplate;
+    await h.deploy(named(REF, 'x'));
+    await h.deploy(named(select(0, '-', REF), 'x'), APPROVED);
     expect(h.sent).toEqual([]);
-    await h.deploy(templateOf(SPELLINGS['first']!.of(REF)), APPROVED);
-    expectLive(h, store.value);
+    store.value = DELIMITED;
+    await h.deploy(named(select(0, '-', REF), 'y'), APPROVED);
+    expect(h.sent).toEqual(['update Named']);
   });
 
   it('replaces nothing where the record may only be older than the split', async () => {
@@ -283,17 +321,144 @@ describe('a record an older cdkd wrote for a split that found no delimiter', () 
     expect(typesOf((await h.diff(parentOf(REF, 2), child)).child!.changes, OWN)).toEqual(NOTHING);
   });
 
-  it('keeps a split that removes text around the secret unchanged until its text is recorded', async () => {
+  it.each(['first of a longer text', 'text around removed, secret cut'])(
+    'shows and sends %s, which cuts the secret',
+    async (after) => {
+      store.value = DELIMITED;
+      const h = secretSplitHarness();
+      await h.deploy(templateOf(REF));
+      forgetFingerprints(h);
+      const template = templateOf(SPELLINGS[after]!.of(REF));
+      expect(typesOf((await h.diff(template)).changes, OWN)).toEqual(EVERYTHING);
+      await h.deploy(template, APPROVED);
+      expectLive(h, SPELLINGS[after]!.value(DELIMITED));
+    }
+  );
+
+  it('records a split that only removes text around the secret, and sends nothing', async () => {
     store.value = DELIMITED;
     const h = secretSplitHarness();
     await h.deploy(templateOf(REF));
-    const written = structuredClone(h.states);
     forgetFingerprints(h);
-    const around = templateOf(SPELLINGS['text around removed, secret cut']!.of(REF));
-    expect(typesOf((await h.diff(around)).changes, OWN)).toEqual(NOTHING);
-    h.states = written;
-    expect(typesOf((await h.diff(around)).changes, OWN)).toEqual(EVERYTHING);
+    const template = templateOf(SPELLINGS['text around removed']!.of(REF));
+    await h.deploy(template, ASKED);
+    expect(h.sent).toEqual([]);
+    expect(typesOf((await h.diff(template)).changes, OWN)).toEqual(NOTHING);
   });
+});
+
+describe('a deploy that fails after the change', () => {
+  const failing = (value: unknown, revision: string): CloudFormationTemplate =>
+    ({
+      Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+      Resources: {
+        Plain: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: { Name: 'n', Type: 'String', Value: value, Description: revision },
+        },
+        Members: {
+          Type: 'AWS::Lambda::Function',
+          Properties: {
+            Environment: { Variables: { A: 'a', B: value } },
+            Layers: ['l', value],
+            Description: revision,
+          },
+        },
+        Last: {
+          Type: 'AWS::SSM::Parameter',
+          DependsOn: ['Plain', 'Members'],
+          Properties: { Name: 'last', Type: 'String', Value: revision },
+        },
+      },
+    }) as unknown as CloudFormationTemplate;
+  const rows = [DELIMITED, UNDELIMITED].flatMap((secret) =>
+    Object.keys(SPELLINGS)
+      .filter((after) => secret === DELIMITED || after !== 'second')
+      .flatMap((after) => [false, true].map((noRollback) => ({ secret, after, noRollback })))
+  );
+
+  it.each(rows)('$secret whole -> $after, noRollback $noRollback', async (row) => {
+    store.value = row.secret;
+    const h = secretSplitHarness();
+    await h.deploy(failing(REF, 'one'));
+    const before = structuredClone(h.states.get(PARENT)!.resources);
+    const lives = structuredClone([h.live.get('Plain'), h.live.get('Members')]);
+    const template = failing(SPELLINGS[row.after]!.of(REF), 'two');
+
+    h.refused.add('Last');
+    await expect(h.deploy(template, { noRollback: row.noRollback })).rejects.toThrow();
+    expect(h.sent.slice(0, 2).sort()).toEqual(['update Members', 'update Plain']);
+    // What \`cdkd rollback\` replays must name the secret, never the mask.
+    if (row.noRollback) {
+      const operations = JSON.stringify(h.journal);
+      expect(operations).toContain('"previousState"');
+      const previous = [...operations.matchAll(/"previousState":\{.*?"properties":(\{.*?\}),"/g)];
+      expect(previous.length).toBeGreaterThan(0);
+      for (const [, properties] of previous) expect(properties).not.toContain('***');
+    } else {
+      expect([h.live.get('Plain'), h.live.get('Members')]).toEqual(lives);
+      for (const id of ['Plain', 'Members']) {
+        expect(h.states.get(PARENT)!.resources[id]!.properties).toEqual(before[id]!.properties);
+      }
+    }
+
+    h.refused.clear();
+    await h.deploy(template, APPROVED);
+    expect(h.live.get('Plain')!['Value']).toBe(SPELLINGS[row.after]!.value(row.secret));
+    expect(h.live.get('Plain')!['Description']).toBe('two');
+    expect(h.live.get('Last')!['Value']).toBe('two');
+    for (let again = 0; again < 2; again += 1) {
+      await h.deploy(template, APPROVED);
+      expect(h.sent).toEqual([]);
+    }
+  });
+
+  it('sends a NoEcho value again whose update AWS refused', async () => {
+    store.value = UNDELIMITED;
+    const tagged = (b: unknown, secret: string): CloudFormationTemplate =>
+      ({
+        Parameters: { Hidden: { Type: 'String', NoEcho: true, Default: secret } },
+        Resources: {
+          Plain: {
+            Type: 'AWS::SSM::Parameter',
+            Properties: { Name: 'n', Type: 'String', Value: { Ref: 'Hidden' }, Tags: { A: REF, B: b } },
+          },
+        },
+      }) as unknown as CloudFormationTemplate;
+    const h = secretSplitHarness();
+    await h.deploy(tagged('a', 'hidden-value-one'));
+    const next = tagged(select(0, ':', 'a:b'), 'hidden-value-two');
+    h.refused.add('Plain');
+    await expect(h.deploy(next, { noRollback: true })).rejects.toThrow();
+    h.refused.clear();
+    await h.deploy(next);
+    expect(h.live.get('Plain')!['Value']).toBe('hidden-value-two');
+  });
+});
+
+describe('reference text a parameter default or a mapping holds', () => {
+  const indirect = (value: unknown): CloudFormationTemplate => ({
+    ...templateOf(value),
+    Parameters: { P: { Type: 'String', Default: REF } },
+    Mappings: { M: { a: { b: REF } } },
+  });
+  it.each([{ Ref: 'P' }, { 'Fn::FindInMap': ['M', 'a', 'b'] }])(
+    'is split as text, so %j shows no change',
+    async (source) => {
+      store.value = DELIMITED;
+      const h = secretSplitHarness();
+      const template = indirect(select(0, '-', source));
+      await h.deploy(indirect(source));
+      for (const forget of [false, true]) {
+        if (forget) forgetFingerprints(h);
+        const shown = await h.diff(template);
+        expect(shown.outputs).toEqual([]);
+        expect(typesOf(shown.changes, OWN)).toEqual(NOTHING);
+      }
+      await h.deploy(template, APPROVED);
+      expect(h.sent).toEqual([]);
+    }
+  );
 });
 
 describe('a create-only path inside a property', () => {
@@ -322,6 +487,14 @@ describe('a create-only path inside a property', () => {
     await h.deploy(providerOf(REF, 'DISABLED'));
     await h.deploy(providerOf(select(0, '-', REF), protection), APPROVED);
     expect(h.sent).toEqual(sent);
+  });
+
+  it('replaces where a masked piece moved beside a recorded reference', async () => {
+    store.value = DELIMITED;
+    const h = secretSplitHarness();
+    await h.deploy(providerOf(select(0, '-', REF), REF));
+    await h.deploy(providerOf(select(1, '-', REF), REF), APPROVED);
+    expect(h.sent).toEqual(['create Capacity', 'delete Capacity']);
   });
 });
 
@@ -377,6 +550,47 @@ describe('a nested stack', () => {
     expect(h.sent.length > 0).toBe(moves);
     if (moves) expect(h.sent).toContain('create Named');
     expectLive(h, moves ? 'alphaalphaalpha1' : DELIMITED);
+  });
+});
+
+describe('a parent resource that reads an output of the child', () => {
+  // A piece that really is cut is stored masked, and an unchanged child cannot give it back.
+  const rows = [DELIMITED, UNDELIMITED].flatMap((secret) =>
+    Object.keys(SPELLINGS)
+      .filter((after) => after !== 'second')
+      .filter((after) => secret === UNDELIMITED || SPELLINGS[after]!.value(secret).includes('-'))
+      .map((after) => ({ secret, after }))
+  );
+  it.each(rows)('$secret whole -> $after deploys again unchanged', async ({ secret, after }) => {
+    store.value = secret;
+    const withReader = (value: unknown): CloudFormationTemplate => {
+      const parent = parentOf(value, 1);
+      return {
+        ...parent,
+        Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+        Resources: {
+          ...parent.Resources,
+          Consumer: {
+            Type: 'AWS::SSM::Parameter',
+            Properties: {
+              Name: 'consumer',
+              Type: 'String',
+              Value: { 'Fn::GetAtt': ['Child', 'Outputs.Out'] },
+            },
+          },
+        },
+      } as unknown as CloudFormationTemplate;
+    };
+    const child = childOf({ Ref: 'P' });
+    const h = secretSplitHarness();
+    await h.deploy(withReader(REF), {}, child);
+    const template = withReader(SPELLINGS[after]!.of(REF));
+    await h.deploy(template, APPROVED, child);
+    expect(h.live.get('Consumer')!['Value']).toBe(SPELLINGS[after]!.value(secret));
+    for (let again = 0; again < 2; again += 1) {
+      await h.deploy(template, APPROVED, child);
+      expect(h.sent).toEqual([]);
+    }
   });
 });
 

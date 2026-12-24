@@ -2263,10 +2263,9 @@ CloudFormation does.
   reference whole in an `Fn::Split`, and the hash is what tells
   `Fn::Select [0, Fn::Split ["-", <reference>]]` from the whole reference.
   Where the record has no hash for such a property (an older cdkd wrote it),
-  a split that can only cut the secret itself is planned as a change; the
-  deploy resolves it, sends nothing if AWS already holds the value, and
-  records the hash. A split that also removes text around the reference stays
-  unchanged until the hash is recorded. An older cdkd ignores the entry: it
+  a split over a secret is planned as a change; the deploy resolves it, sends
+  nothing if AWS already holds the value, and then records the hash beside the
+  unchanged reference. An older cdkd ignores the entry: it
   reads the field for masked properties only.
 - `maskedPropertyInputFingerprints` (`inputs-sha256:`, then the text hash it
   belongs to after a `+`) hashes the template value with each NON-SECRET input

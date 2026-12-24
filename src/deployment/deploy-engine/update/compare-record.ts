@@ -62,7 +62,6 @@ import {
   noteNoEchoExactEchoes,
   provesEchoChangeAt,
 } from '../noecho.js';
-import { markWrittenFromDeployedTemplate } from '../../masked-property-fingerprints.js';
 import { unsettledPropertiesOf } from '../../../state/unsettled-properties.js';
 import {
   scalarLeavesOf,
@@ -237,15 +236,6 @@ export async function compareWithRecord(
       }
     }
   }
-  const judgedPieces = settleSplitPieces({
-    record: currentResource,
-    bags: new Set(repairable),
-    templateProps: desiredProps,
-    resolvedProps,
-    desired: desiredForSkipCheck,
-    secrets: updateSecrets,
-    inherited: engine.options.inheritedSecrets,
-  });
   const literalRewrites = secretRerenderPairs(updateSecrets);
   if (literalRewrites.length > 0) {
     for (const bag of new Set(repairable)) {
@@ -259,6 +249,16 @@ export async function compareWithRecord(
       }
     }
   }
+  const splitPieces = settleSplitPieces({
+    record: currentResource,
+    recorded: currentProps,
+    templateProps: desiredProps,
+    resolvedProps,
+    desired: desiredForSkipCheck,
+    secrets: updateSecrets,
+    inherited: engine.options.inheritedSecrets,
+    inputFingerprints: engine.secretsRun.perResourceInputFingerprints.get(logicalId),
+  });
   // Mutate in place: the journal's previousState is a shallow copy of this record.
   const attributes = currentResource.attributes;
   if (attributes !== undefined && attributes !== null && embeddedRewrites.length > 0) {
@@ -280,7 +280,7 @@ export async function compareWithRecord(
   const allowedForRecord = allowedSdkUnwired ?? new Set<string>();
   const createOnlyEvidence = acceptedCreateOnlyDropsOf(currentResource);
   const currentPropsConverted = (
-    await convertScalars(resourceType, currentProps, {
+    await convertScalars(resourceType, splitPieces.compared, {
       secretCorpora: deploySecretCorpora(engine, updateSecrets),
     })
   ).properties;
@@ -456,10 +456,6 @@ export async function compareWithRecord(
     movedMasked.size === 0 &&
     rewrittenPaths.size === 0 &&
     keyOrderFreeJson(desiredForSkipCheckAsWritten) === keyOrderFreeJson(currentPropsAsWritten);
-  // The record now equals the template, so the save may stamp it as written from it.
-  if (recordMatchesDesired && judgedPieces.size > 0) {
-    markWrittenFromDeployedTemplate(currentResource.properties);
-  }
   const unsettledNames = unsettledPropertiesOf(currentResource);
   const movedAsWritten = (key: string): boolean =>
     movedMasked.has(key) ||
@@ -560,7 +556,7 @@ export async function compareWithRecord(
     );
   }
   return {
-    judgedPieces,
+    splitPieces,
     desiredForSkipCheck,
     desiredForSkipCheckAsWritten,
     allowedForRecord,

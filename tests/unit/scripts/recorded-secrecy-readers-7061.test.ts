@@ -1130,6 +1130,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'asks whether the record holds a REFERENCE, which a comparison keeps whole when the template splits it: it needs the marker KIND, and it never unmasks or prints a value',
   },
+  'src/deployment/deploy-engine/update/settle-split-pieces.ts#settleSplitPieces#holdsMaskLeaf(record.properties?.[key])': {
+    count: 1,
+    why: 'two masks prove nothing about each other, so a key holding the MASK never lowers a replacement: it needs the marker KIND',
+  },
   'src/deployment/deploy-engine/update/settle-split-pieces.ts#settleSplitPieces#valueMentionsDynamicReference(record.properties?.[key])': {
     count: 1,
     why: 'asks whether the record holds a REFERENCE, which a comparison keeps whole when the template splits it: it needs the marker KIND, and it never unmasks or prints a value',

@@ -324,11 +324,22 @@ export function describeSplitValueSource(
   return { label: 'Fn::GetAtt', kind: 'getatt' };
 }
 
-function splitValueResolvesReferences(value: unknown): boolean {
+/** Whether the deploy has put a secret in the place of its reference before it splits `value`. */
+export function splitValueResolvesReferences(value: unknown): boolean {
   if (typeof value === 'string') return true;
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const keys = Object.keys(value);
-  return keys.length === 1 && (keys[0] === 'Fn::Join' || keys[0] === 'Fn::Sub');
+  const [key, ...more] = Object.keys(value);
+  if (key === undefined || more.length > 0) return false;
+  if (key === 'Fn::Join' || key === 'Fn::Sub') return true;
+  const args = (value as Record<string, unknown>)[key];
+  if (!Array.isArray(args)) return false;
+  if (key === 'Fn::Split') return splitValueResolvesReferences(args[1]);
+  if (key === 'Fn::If') return args.slice(1).every(splitValueResolvesReferences);
+  if (key !== 'Fn::Select') return false;
+  const list: unknown = args[1];
+  return Array.isArray(list)
+    ? list.every(splitValueResolvesReferences)
+    : splitValueResolvesReferences(list);
 }
 
 /**

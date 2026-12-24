@@ -58,6 +58,7 @@ import {
 import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
 import { macWriteOnlyKeys, noEchoMacVerdicts } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
+import { withSplitTextRecorded } from './settle-split-pieces.js';
 import { updatePolicyReplacementRefusal } from '../update-policy.js';
 import {
   generatedNameInScope,
@@ -121,7 +122,7 @@ export async function provisionUpdate(
     resolved
   );
   const {
-    judgedPieces,
+    splitPieces,
     desiredForSkipCheck,
     desiredForSkipCheckAsWritten,
     allowedForRecord,
@@ -183,13 +184,24 @@ export async function provisionUpdate(
       safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
     );
   }
-  if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
+  const recordUnsent = (): void => {
     if (provenanceUnchanged.length > 0) {
       stateResources[logicalId] = withRefreshedReadVersions(
         stateResources[logicalId] ?? currentResource,
         provenanceUnchanged
       );
     }
+    if (splitPieces.judged.size > 0) {
+      stateResources[logicalId] = withSplitTextRecorded(
+        stateResources[logicalId] ?? currentResource,
+        splitPieces.judged,
+        desiredProps,
+        engine.secretsRun.perResourceInputFingerprints.get(logicalId)
+      );
+    }
+  };
+  if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
+    recordUnsent();
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);
       return;
@@ -275,11 +287,11 @@ export async function provisionUpdate(
   };
   const producerReplaced = (property: string): boolean =>
     readsProducerReplacedThisRun(engine, template, logicalId, stateResources, property);
-  if (!typeChanged && judgedPieces.size > 0 && change.propertyChanges !== undefined) {
+  if (!typeChanged && splitPieces.proven.size > 0 && change.propertyChanges !== undefined) {
     change.propertyChanges = await withoutUnmovedCreateOnly(
       createOnlyInputs,
       change.propertyChanges,
-      judgedPieces
+      splitPieces.proven
     );
   }
   const ceilingKeys = new Set(
@@ -615,12 +627,7 @@ export async function provisionUpdate(
         restamped
       );
     }
-    if (provenanceUnchanged.length > 0) {
-      stateResources[logicalId] = withRefreshedReadVersions(
-        stateResources[logicalId] ?? currentResource,
-        provenanceUnchanged
-      );
-    }
+    recordUnsent();
     engine.attemptedResolvedProps.delete(logicalId);
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);

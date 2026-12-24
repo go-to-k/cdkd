@@ -525,7 +525,11 @@ spells in a literal, `Fn::Join` or `Fn::Sub`, or one the parent itself received
 that way. Reference text the parent passes down as plain text (a `Ref` to its
 own parameter, an `Fn::FindInMap` value) is split as text, as the deploy splits
 it. A secret whose value itself holds the delimiter splits differently on the
-deploy, so a resource reading such a split reports a change on every run.
+deploy. While the record holds the whole reference, `maskedPropertyFingerprints`
+tells such a split from the unsplit value: a resource whose template gained the
+split reports a change, once. An output of the child that starts to split an
+inherited parameter reports none; the parent's row and the child's resource
+rows do.
 
 `cdkd diff` additionally warns for any parameter whose declared `Type` **could**
 lose the plaintext under coercion, because `cdkd deploy` refuses that parameter

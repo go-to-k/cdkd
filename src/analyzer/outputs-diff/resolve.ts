@@ -48,8 +48,6 @@ export async function resolveTemplateOutputs(
     noEchoNameSources?: NoEchoPositionSources;
     noEchoNameParametersAnyVerdict?: ReadonlySet<string>;
     noEchoAttributeIsNoEcho?: (logicalId: string, attribute: string) => boolean;
-    /** A nested child stores a parameter's secret whole where a split found no delimiter in it. */
-    isNestedChild?: boolean;
   }
 ): Promise<ResolvedTemplateOutputs> {
   const resolveValue = outputsPass?.resolveInto(outputsPass.secrets) ?? resolveFn;
@@ -250,7 +248,6 @@ export async function resolveTemplateOutputs(
         ? storedOutputs[outputKey]
         : undefined;
     if (
-      (outputsPass?.isNestedChild !== true || spellsToken(output.Value)) &&
       valueMentionsDynamicReference(stored) &&
       valueMentionsDynamicReference(value) &&
       (await readsSplitSecret(output.Value, resolveValue))

@@ -123,17 +123,17 @@ function canonicalBagsOf(inputs: ResolvedCreateOnlyInputs) {
   return bags;
 }
 
-/** A plan row over a whole property replaces only where a create-only path in it moved. */
+/** `proven` keys were compared by value: such a row replaces only where a create-only path moved. */
 export async function withoutUnmovedCreateOnly(
   inputs: ResolvedCreateOnlyInputs,
   rows: readonly PropertyChange[],
-  judged: ReadonlySet<string>
+  proven: ReadonlySet<string>
 ): Promise<PropertyChange[]> {
   const out: PropertyChange[] = [];
   for (const pc of rows) {
     const lowered =
       pc.requiresReplacement &&
-      judged.has(pc.path) &&
+      proven.has(pc.path) &&
       isPlainTemplateDiffRow(pc) &&
       (await verdictOf(inputs, pc.path)).verdict === 'keep';
     out.push(lowered ? { ...pc, requiresReplacement: false } : pc);
