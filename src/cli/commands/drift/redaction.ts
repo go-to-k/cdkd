@@ -1,4 +1,5 @@
 import {
+  valueMentionsDynamicReference,
   holdsMaskLeaf,
   isMaskLeaf,
   mentionsMask,
@@ -34,6 +35,7 @@ import {
   hasMaskableValues,
   maskSecretsInText,
   maskedLeafCoordinatesOf,
+  maskObservedAtCoordinates,
   maskReadbackAtCoordinates,
   valueAtCoordinate,
   maskAtCoordinates,
@@ -45,11 +47,53 @@ import type { SecretPathSet } from './secret-resolution.js';
 export { recordedLiteralsAt, restoreRecordedLiterals };
 
 export function noEchoPathsClause(record: ResourceState | undefined): string {
-  return pathsClause(record === undefined ? undefined : noEchoLeavesOf(record));
+  return pathsClause(record && unreadPositionsOf(record, noEchoLeavesOf(record) ?? []));
 }
 
 export function maskedEchoPathsClause(record: ResourceState | undefined): string {
   return pathsClause(record === undefined ? undefined : observedMaskedLeavesOf(record));
+}
+
+/** AWS returns a state machine's definition text parsed, under another name. */
+function withReadBackSpelling(
+  record: Pick<ResourceState, 'resourceType' | 'properties'>,
+  marked: readonly (readonly (string | number)[])[]
+): (readonly (string | number)[])[] {
+  const sent = ['DefinitionString', 'DefinitionSubstitutions'];
+  const respelled =
+    record.resourceType === 'AWS::StepFunctions::StateMachine' &&
+    marked.some(([key]) => sent.includes(String(key))) &&
+    // A mask may then stand for a reference cdkd failed to position, which is another cause.
+    ![...sent, 'Definition'].some((key) => valueMentionsDynamicReference(record.properties?.[key]));
+  return respelled ? [...marked, ['Definition']] : [...marked];
+}
+
+/** `marked` as the snapshot masks them: in a list cdkd could not pair, that can be more. */
+function unreadPositionsOf(
+  record: ResourceState,
+  marked: readonly (readonly (string | number)[])[]
+): (string | number)[][] {
+  const observed = record.observedProperties && driftBaselineOf(record);
+  const out = new Map<string, (string | number)[]>();
+  const add = (path: readonly (string | number)[]): void => {
+    out.set(JSON.stringify(path), [...path]);
+  };
+  const addMasked = (value: unknown, path: (string | number)[]): void => {
+    if (isWhollyMask(value)) add(path);
+    else if (Array.isArray(value)) value.forEach((item, i) => addMasked(item, [...path, i]));
+    else if (value !== null && typeof value === 'object') {
+      for (const [key, child] of Object.entries(value)) addMasked(child, [...path, key]);
+    }
+  };
+  for (const leaf of withReadBackSpelling(record, marked)) {
+    const index = leaf.findIndex((segment) => typeof segment === 'number');
+    const list = index < 0 ? leaf : leaf.slice(0, index);
+    const value = observed && valueAtCoordinate(observed, list);
+    const isRespelling = !marked.includes(leaf);
+    if ((index >= 0 || isRespelling) && holdsMaskLeaf(value)) addMasked(value, [...list]);
+    else if (!isRespelling) add(leaf);
+  }
+  return [...out.values()];
 }
 
 function pathsClause(marked: readonly (readonly (string | number)[])[] | undefined): string {
@@ -86,7 +130,7 @@ export function partitionNoEchoParameterChanges(
 ): { kept: PropertyDrift[]; noEchoParameterPaths: string[] } {
   const { kept, paths } = partitionMarkedMaskChanges(
     changes,
-    noEchoLeavesOf(record),
+    withReadBackSpelling(record, noEchoLeavesOf(record) ?? []),
     record.properties ?? {},
     baseline
   );
@@ -99,7 +143,7 @@ export function partitionDerivedSecretChanges(
   baseline: Record<string, unknown>
 ): { kept: PropertyDrift[]; derivedSecretPaths: string[] } {
   const properties = record.properties ?? {};
-  const marked = derivedSecretCoordinatesOf(record);
+  const marked = withReadBackSpelling(record, derivedSecretCoordinatesOf(record));
   const { kept, paths } = partitionMarkedMaskChanges(changes, marked, properties, baseline);
   return { kept, derivedSecretPaths: paths };
 }
@@ -109,7 +153,7 @@ function derivedSecretCoordinatesOf(record: ResourceState): (string | number)[][
 }
 
 export function derivedSecretPathsClause(record: ResourceState | undefined): string {
-  return pathsClause(record === undefined ? undefined : derivedSecretCoordinatesOf(record));
+  return pathsClause(record && unreadPositionsOf(record, derivedSecretCoordinatesOf(record)));
 }
 
 export function partitionMaskedEchoChanges(
@@ -407,7 +451,7 @@ export function maskMarkedNoEchoBaseline(
     const positioned =
       coordinates.length === 0
         ? baseline
-        : maskReadbackAtCoordinates(
+        : maskObservedAtCoordinates(
             baseline,
             record.properties ?? {},
             coordinates,

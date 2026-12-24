@@ -29,7 +29,7 @@ import { nameScopeOf } from '../../../state/name-generation.js';
 import {
   redactForState,
   keepRecordedLiteralLeaves,
-  maskReadbackAtCoordinates,
+  maskObservedAtCoordinates,
   noEchoLeavesOf,
   maskedLeafCoordinatesOf,
   maskOffTemplateEchoes,
@@ -323,7 +323,7 @@ export async function refreshObservedForStack(
             const redacted = keepRecordedLiteralLeaves(
               observed,
               redactForState(
-                maskReadbackAtCoordinates(
+                maskObservedAtCoordinates(
                   observed,
                   resource.properties ?? {},
                   [

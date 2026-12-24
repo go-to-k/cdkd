@@ -8718,6 +8718,7 @@
         "rollback-stacked-renames",
         "scheduled-task",
         "schema-scalar-coerce",
+        "secret-substring-literal",
         "ssm-secure-dynamic-ref"
       ],
       "signals": {
@@ -8783,6 +8784,10 @@
         ],
         "schema-scalar-coerce": [
           "l1"
+        ],
+        "secret-substring-literal": [
+          "l1",
+          "literal"
         ],
         "ssm-secure-dynamic-ref": [
           "l1"
@@ -9572,6 +9577,7 @@
         "schema-v18-to-v19-migration",
         "sdk-ccapi-crossref",
         "secret-derived-immutable-names",
+        "secret-substring-literal",
         "secrets-array-nested",
         "secrets-dynamic-ref",
         "serverless-api",
@@ -10186,6 +10192,9 @@
         "secret-derived-immutable-names": [
           "l1",
           "literal"
+        ],
+        "secret-substring-literal": [
+          "l2"
         ],
         "secrets-array-nested": [
           "l2",
@@ -14041,6 +14050,7 @@
         "schema-scalar-coerce",
         "schema-v11-to-v12-migration",
         "secret-derived-immutable-names",
+        "secret-substring-literal",
         "secrets-dynamic-ref",
         "servicecatalog-product-stack",
         "ses-receipt-rule-head",
@@ -14564,6 +14574,9 @@
         "secret-derived-immutable-names": [
           "l1",
           "literal"
+        ],
+        "secret-substring-literal": [
+          "l1"
         ],
         "secrets-dynamic-ref": [
           "l1"
@@ -15867,6 +15880,7 @@
         "iam-propagation-stress",
         "import-attribute-readback-final",
         "replacement-immutable-name",
+        "secret-substring-literal",
         "stepfunctions",
         "stepfunctions-logging",
         "stepfunctions-removal-keep",
@@ -15886,6 +15900,10 @@
         ],
         "replacement-immutable-name": [
           "l2",
+          "literal"
+        ],
+        "secret-substring-literal": [
+          "l1",
           "literal"
         ],
         "stepfunctions": [

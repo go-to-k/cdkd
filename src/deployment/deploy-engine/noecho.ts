@@ -15,7 +15,7 @@ import {
   canonicalCoordinates,
   isSameGenerationBag,
   maskAtCoordinates,
-  maskReadbackAtCoordinates,
+  maskObservedAtCoordinates,
   maskWholeValue,
   noEchoCoordinatesOf,
   noEchoLeavesOf,
@@ -436,7 +436,7 @@ export function applyNoEchoPersist(
     next.properties = maskAtCoordinates(scrubbed.properties, leaves);
     if (scrubbed.observedProperties !== undefined && leaves.length > 0) {
       Object.assign(next, {
-        observedProperties: maskReadbackAtCoordinates(
+        observedProperties: maskObservedAtCoordinates(
           scrubbed.observedProperties,
           record.properties,
           leaves,

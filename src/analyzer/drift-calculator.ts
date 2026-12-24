@@ -18,6 +18,7 @@ import {
 import type { ScalarTypeTree } from '../provisioning/schema-scalar-coerce.js';
 import { parseJsonDocument } from './drift-json-document.js';
 import { alignAwsSpellings, withoutFilledOnRead } from './drift-aws-spellings.js';
+import { alignMaskedElements } from './drift-masked-elements.js';
 import { alignRespelledDocuments } from './drift-respelled-documents.js';
 import { canonicalPolicyDocument, isPolicyDocument } from './drift-unordered-policy-normalize.js';
 import {
@@ -103,6 +104,11 @@ export function calculateResourceDrift(
     unordered,
     options?.sentScalarTypes
   ) as Record<string, unknown>;
+  awsProperties = alignMaskedElements(stateProperties, awsProperties, {
+    unordered,
+    orderedIds: orderedIdPaths,
+    equal: equalModuloMask,
+  });
   // Top level stays state-keys-only even in union mode: AWS returns many unfiltered read-only
   // fields there.
   for (const key of Object.keys(stateProperties)) {

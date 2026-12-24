@@ -325,6 +325,28 @@ describe('cdkd state refresh-observed on a v11 record with NoEcho coordinates', 
     expect(observed['Name']).toBe('kept');
   });
 
+  it('heals a list an older cdkd masked whole, down to the member a secret can fill', async () => {
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    const record = makeResource({
+      physicalId: 'rule',
+      resourceType: 'AWS::Events::Rule',
+      properties: { Targets: [{ Id: 't', Arn: 'arn:q', Input: '***' }] },
+      observedProperties: { Targets: [{ Id: '***', Arn: '***', Input: '***' }] },
+    });
+    record.derivedSecretLeaves = [['Targets', 0, 'Input']];
+    mockGetState.mockResolvedValueOnce(makeState({ Rule: record }));
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Targets: [{ Id: 't', Arn: 'arn:q', Input: 'hunter2-secret' }] }),
+    });
+
+    const { error } = await runRefresh(['TestStack']);
+    expect(error).toBeUndefined();
+    const [, , savedState] = mockSaveState.mock.calls[0] as unknown as [string, string, StackState];
+    expect(savedState.resources['Rule']!.observedProperties).toEqual({
+      Targets: [{ Id: 't', Arn: 'arn:q', Input: '***' }],
+    });
+  });
+
   it('masks and names a NoEcho value or a secret reference plaintext the readback echoes under a key the template lacks (go-to-k/cdkd#7158, #7152)', async () => {
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
     const record = makeResource({

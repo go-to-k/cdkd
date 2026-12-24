@@ -1,6 +1,7 @@
 import {
   isMaskLeaf,
   holdsMaskLeaf,
+  mayOpenPublicReference,
   mentionsMask,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import {
@@ -40,7 +41,10 @@ export async function maskUnmovedRedactionMasks(
   current: Record<string, unknown>,
   desired: Record<string, unknown>,
   fingerprinter:
-    | (InputFingerprinter & { concrete?: (key: string) => Promise<boolean> })
+    | (InputFingerprinter & {
+        concrete?: (key: string) => Promise<boolean>;
+        form?: (key: string) => Promise<unknown>;
+      })
     | undefined,
   publicReferences?: PublicReferenceOf,
   onUnprovable?: (key: string) => void
@@ -54,7 +58,11 @@ export async function maskUnmovedRedactionMasks(
     if (!Object.hasOwn(desired, key) || !Object.hasOwn(rawDesired, key)) continue;
     if (!holdsMaskLeaf(current[key])) continue;
     if (holdsMaskLeaf(desired[key]) && !isMaskLeaf(current[key])) continue;
-    if (equalJson(maskedWhere(current[key], desired[key]), desired[key])) continue;
+    // A comparison fetches no secret, so a piece taken out of one leaves the whole property as
+    // written.
+    const unresolved = readsAnyInput(rawDesired[key]) && equalJson(desired[key], rawDesired[key]);
+    const masksNothing = equalJson(maskedWhere(current[key], desired[key]), desired[key]);
+    if (masksNothing && !unresolved) continue;
     if (
       dynamicReferenceTokens(JSON.stringify(rawDesired[key]) ?? '').length === 0 &&
       !readsAnyInput(rawDesired[key])
@@ -75,6 +83,16 @@ export async function maskUnmovedRedactionMasks(
     if (comparable && splitInputFingerprint(now!).input !== splitInputFingerprint(bound!).input) {
       continue;
     }
+    if (
+      unresolved &&
+      comparable &&
+      fingerprinter.form !== undefined &&
+      holdsOnlyValuesAndSecrets(await fingerprinter.form(key))
+    ) {
+      (out ??= { ...desired })[key] = current[key];
+      continue;
+    }
+    if (masksNothing) continue;
     // As-written (secret, `NoEcho`) or unknown inputs make equal fingerprints prove nothing;
     // comparing the mask then would differ forever.
     let concrete = false;
@@ -114,6 +132,25 @@ export async function maskUnmovedRedactionMasks(
     (out ??= { ...desired })[key] = maskedWhere(current[key], desired[key]);
   }
   return out ?? desired;
+}
+
+/** Functions of nothing but their operands. */
+const PURE_FUNCTIONS = new Set(['Fn::Join', 'Fn::Select', 'Fn::Split', 'Fn::Sub', 'Fn::Base64']);
+
+/**
+ * Whether a fingerprinted form holds every input as its value or as a reference to a secret. A
+ * lookup kept as written, or a public `ssm` reference, can change while the form stays equal.
+ */
+function holdsOnlyValuesAndSecrets(form: unknown, split = false): boolean {
+  if (form === undefined) return false;
+  if (typeof form === 'string') return !mayOpenPublicReference(form, split);
+  if (Array.isArray(form)) return form.every((item) => holdsOnlyValuesAndSecrets(item, split));
+  if (form === null || typeof form !== 'object') return true;
+  return Object.entries(form).every(([key, member]) => {
+    if (key === 'Ref') return member === 'AWS::NoValue';
+    if (key.startsWith('Fn::') && !PURE_FUNCTIONS.has(key)) return false;
+    return holdsOnlyValuesAndSecrets(member, split || key === 'Fn::Split');
+  });
 }
 
 function readsAnyInput(value: unknown): boolean {

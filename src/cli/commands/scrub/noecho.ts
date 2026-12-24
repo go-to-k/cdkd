@@ -4,7 +4,7 @@ import {
   canonicalCoordinates,
   isSameGenerationBag,
   maskAtCoordinates,
-  maskReadbackAtCoordinates,
+  maskObservedAtCoordinates,
   maskWholeValue,
   noEchoCoordinatesOf,
   noEchoLeavesOf,
@@ -279,7 +279,7 @@ export function applyScrubNoEcho(
     properties: maskAtCoordinates(scrubbed.properties, leaves),
     ...(leaves.length > 0 && { noEchoLeaves: leaves.map((coordinate) => [...coordinate]) }),
     ...(scrubbed.observedProperties !== undefined && {
-      observedProperties: maskReadbackAtCoordinates(
+      observedProperties: maskObservedAtCoordinates(
         scrubbed.observedProperties,
         record.properties,
         leaves,

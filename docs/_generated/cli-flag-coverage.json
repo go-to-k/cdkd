@@ -5301,6 +5301,7 @@
     "--target-parameters",
     "--target-shard-count",
     "--target-type",
+    "--targets",
     "--task-arn",
     "--task-definition",
     "--template",

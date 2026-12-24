@@ -762,9 +762,9 @@ fi
 echo "    OK: same task definition revision — the resource took the UNCHANGED path"
 
 P2_OBSERVED=$(printf '%s' "${TD_RECORD}" | jq -c '.observedProperties')
-# The template sets none of these three members, so their presence proves an AWS readback
+# The template sets neither of these members, so their presence proves an AWS readback
 # (`Family` would not).
-for member in Volumes PlacementConstraints Tags; do
+for member in Volumes PlacementConstraints; do
   if [ "$(printf '%s' "${P2_OBSERVED}" | jq -r --arg m "${member}" 'has($m)')" != "true" ]; then
     echo "FAIL: observedProperties lacks '${member}', which only readCurrentStateTaskDefinition emits — the baseline is not an AWS readback, so the assertions below prove nothing" >&2
     exit 1

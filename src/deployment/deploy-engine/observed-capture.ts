@@ -79,7 +79,7 @@ import {
   leavesInOrderOf,
   carryRedactionMarks,
   markSameGenerationBag,
-  maskReadbackAtCoordinates,
+  maskObservedAtCoordinates,
   maskedLeafCoordinatesOf,
   noEchoLeavesOf,
   type NoEchoCoordinate,
@@ -196,7 +196,7 @@ export class ObservedCapture {
             );
           return maskAt === undefined || observed === undefined || maskAt.coordinates.length === 0
             ? observed
-            : maskReadbackAtCoordinates(
+            : maskObservedAtCoordinates(
                 observed,
                 maskAt.properties,
                 maskAt.coordinates,

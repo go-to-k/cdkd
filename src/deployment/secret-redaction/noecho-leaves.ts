@@ -11,6 +11,7 @@ import {
 import { DYNAMIC_REFERENCE_TOKEN_SCAN } from './redact-path.js';
 import { carriesSecretMask } from './mask-only.js';
 import { maskWholeValue } from './mask-whole-value.js';
+import { maskSecretMembers } from './unpaired-list-members.js';
 export { maskWholeValue } from './mask-whole-value.js';
 
 export type NoEchoCoordinate = readonly (string | number)[];
@@ -433,6 +434,57 @@ export function maskReadbackAtCoordinates(
   for (const coordinate of coordinates) {
     const target = readbackPathFor(result, properties, coordinate, resourceType);
     if (target !== undefined) result = maskAtCoordinates(result, [target]);
+  }
+  return result;
+}
+
+/**
+ * `maskReadbackAtCoordinates` for a drift baseline: in a list whose elements cannot be paired, only
+ * the members a marked position names, or the record does not spell, are masked.
+ */
+export function maskObservedAtCoordinates(
+  readback: Record<string, unknown>,
+  properties: unknown,
+  coordinates: readonly NoEchoCoordinate[],
+  resourceType: string
+): Record<string, unknown> {
+  let result = readback;
+  const unpaired = new Map<string, { path: NoEchoCoordinate; declared: NoEchoCoordinate }>();
+  for (const coordinate of coordinates) {
+    const path = readbackPathFor(readback, properties, coordinate, resourceType);
+    if (path === undefined) continue;
+    const declared = coordinate.slice(0, path.length);
+    if (
+      path.length < coordinate.length &&
+      // A position the record does not spell says nothing about which member is secret.
+      readAt(properties, coordinate).found &&
+      Array.isArray(valueAtCoordinate(readback, path)) &&
+      Array.isArray(valueAtCoordinate(properties, declared)) &&
+      statusCodeKeyedListAt(resourceType, path).length === 0
+    ) {
+      unpaired.set(JSON.stringify([path, declared]), { path, declared });
+    } else {
+      result = maskAtCoordinates(result, [path]);
+    }
+  }
+  const within = (outer: NoEchoCoordinate, inner: NoEchoCoordinate): boolean =>
+    outer.length <= inner.length && outer.every((segment, i) => segment === inner[i]);
+  for (const { path, declared } of unpaired.values()) {
+    const live = valueAtCoordinate(result, path);
+    if (!Array.isArray(live)) continue;
+    const elements = (valueAtCoordinate(properties, declared) as unknown[]).map((_, i) => [
+      ...declared,
+      i,
+    ]);
+    const masked = maskSecretMembers<NoEchoCoordinate>(live, elements, {
+      nodeOf: (at) => valueAtCoordinate(properties, at),
+      childOf: (at, key) => [...at, key],
+      isSecret: (at) => coordinates.some((coordinate) => within(coordinate, at)),
+      holdsSecret: (at) =>
+        coordinates.some((coordinate) => within(coordinate, at) || within(at, coordinate)),
+      isOpaque: () => false,
+    });
+    result = replaceAtCoordinates(result, [{ coordinate: path, value: masked }]);
   }
   return result;
 }

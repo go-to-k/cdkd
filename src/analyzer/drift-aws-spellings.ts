@@ -111,11 +111,13 @@ export type TextSpelling =
   | 'trailing-dot'
   | 'trailing-newline'
   | 'full-version'
+  | 'log-group-arn'
   | 'scalar-text';
 
 /**
  * Strings AWS stores in a normal form of its own. Add a row only from a measurement; a trailing
- * `*` covers the members of a map. `full-version` is a version sent by its leading numbers.
+ * `*` covers the members of a map. `full-version` is a version sent by its leading numbers,
+ * `log-group-arn` one sent with its closing `:*`.
  */
 export const TEXT_SPELLING_PATHS: Readonly<
   Record<string, readonly { readonly path: readonly string[]; readonly as: TextSpelling }[]>
@@ -135,6 +137,9 @@ export const TEXT_SPELLING_PATHS: Readonly<
   'AWS::RDS::DBProxy': [{ path: ['DBProxyName'], as: 'lower-case' }],
   'AWS::RDS::DBProxyEndpoint': [{ path: ['DBProxyName'], as: 'lower-case' }],
   'AWS::Route53::HostedZone': [{ path: ['Name'], as: 'trailing-dot' }],
+  'AWS::Route53Resolver::ResolverQueryLoggingConfig': [
+    { path: ['DestinationArn'], as: 'log-group-arn' },
+  ],
   'AWS::Route53Resolver::ResolverRule': [{ path: ['DomainName'], as: 'trailing-dot' }],
 };
 
@@ -381,6 +386,8 @@ function spelledAs(sent: string, read: string, as: TextSpelling): boolean {
       return read === `${sent}\n`;
     case 'full-version':
       return /^\d+(\.\d+)*$/.test(sent) && read.startsWith(`${sent}.`);
+    case 'log-group-arn':
+      return sent.includes(':log-group:') && sent === `${read}:*`;
     case 'scalar-text':
       return false;
   }

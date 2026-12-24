@@ -175,6 +175,7 @@ export {
   maskAtCoordinates,
   replaceAtCoordinates,
   maskReadbackAtCoordinates,
+  maskObservedAtCoordinates,
   readbackPathFor,
   maskedLeafCoordinatesOf,
   recordPassedNoEchoParameters,
