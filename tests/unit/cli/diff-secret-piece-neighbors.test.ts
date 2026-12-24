@@ -232,6 +232,11 @@ describe('a piece of a secret beside other members that are recorded masked', ()
       { B: 'was-plain' },
     ],
     [
+      'a public reference a split puts together',
+      { 'Fn::Join': ['', { 'Fn::Split': ['$', '${${resolve:ssm:/p}}'] }] },
+      { B: 'was-plain' },
+    ],
+    [
       'a public reference whose path is put together',
       { 'Fn::Join': ['', ['{{resolve:ssm:', { 'Fn::Select': [0, { 'Fn::Split': [',', '/p,/q'] }] }, '}}']] },
       { B: 'was-plain' },

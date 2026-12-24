@@ -141,15 +141,15 @@ const PURE_FUNCTIONS = new Set(['Fn::Join', 'Fn::Select', 'Fn::Split', 'Fn::Sub'
  * Whether a fingerprinted form holds every input as its value or as a reference to a secret. A
  * lookup kept as written, or a public `ssm` reference, can change while the form stays equal.
  */
-function holdsOnlyValuesAndSecrets(form: unknown): boolean {
+function holdsOnlyValuesAndSecrets(form: unknown, split = false): boolean {
   if (form === undefined) return false;
-  if (typeof form === 'string') return !mayOpenPublicReference(form);
-  if (Array.isArray(form)) return form.every(holdsOnlyValuesAndSecrets);
+  if (typeof form === 'string') return !mayOpenPublicReference(form, split);
+  if (Array.isArray(form)) return form.every((item) => holdsOnlyValuesAndSecrets(item, split));
   if (form === null || typeof form !== 'object') return true;
   return Object.entries(form).every(([key, member]) => {
     if (key === 'Ref') return member === 'AWS::NoValue';
     if (key.startsWith('Fn::') && !PURE_FUNCTIONS.has(key)) return false;
-    return holdsOnlyValuesAndSecrets(member);
+    return holdsOnlyValuesAndSecrets(member, split || key === 'Fn::Split');
   });
 }
 
