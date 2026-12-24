@@ -184,7 +184,8 @@ export const aggressiveVpcParallelOption = new Option(
  */
 export const forceStatefulRecreationOption = new Option(
   '--force-stateful-recreation',
-  'Deprecated: removed in v1.0.0, where no flag is needed to replace a resource. ' +
+  'Deprecated: removed in v1.0.0, which replaces a resource without a flag where it can ' +
+    'create the new one first. ' +
     'Accept possible data loss on replacement. Required for stateful types ' +
     'and unreviewed types with create-only properties on the ' +
     '--recreate-via-cc-api / --recreate-via-sdk-provider pre-flight, with ' +
@@ -204,7 +205,8 @@ export const forceStatefulRecreationOption = new Option(
 
 export const replaceOption = new Option(
   '--replace',
-  'Deprecated: removed in v1.0.0, where no flag is needed to replace a resource. ' +
+  'Deprecated: removed in v1.0.0, which replaces a resource without a flag where it can ' +
+    'create the new one first. ' +
     'Replace (DELETE + CREATE) a resource whose in-place update is rejected because an ' +
     'immutable property changed and AWS exposes no update API for it (e.g. Lambda LayerVersion ' +
     'content, EFS AccessPoint, ECS TaskDefinition, ApiGatewayV2 immutable fields). Without this ' +

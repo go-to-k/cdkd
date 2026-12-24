@@ -17,8 +17,9 @@ export function warnDeprecatedReplacementFlags(options: ReplacementFlagOptions):
   getLogger().warn(
     safeMsg`Deprecated, to be removed in v1.0.0: ${used.join(', ')}. ` +
       'Nothing changes until then. From v1.0.0, a change that cannot be made in place replaces ' +
-      'the resource without a flag, and a resource with RemovalPolicy.DESTROY then loses its ' +
-      "data. To stop before a replacement, run 'cdkd diff --fail-on=destructive' before the " +
-      'deploy, or set "requireApproval": "destructive" in cdk.json.'
+      'the resource without a flag where the new one can be created first, and fails the deploy ' +
+      'otherwise. The old resource and its data are deleted unless its policy is RETAIN. To stop ' +
+      "before a replacement, run 'cdkd diff --fail-on=destructive' before the deploy, or set " +
+      '"requireApproval": "destructive" in cdk.json.'
   );
 }

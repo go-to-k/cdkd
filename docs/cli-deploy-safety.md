@@ -144,9 +144,11 @@ Deleted and re-created: all data in the old resource is lost
 ### `--force-stateful-recreation`
 
 > [!WARNING]
-> Deprecated. cdkd warns when you pass it, and v1.0.0 removes it: from then on,
-> a change that cannot be made in place replaces the resource without a flag. To
-> stop before a replacement, see
+> Deprecated. cdkd warns when you pass it, and v1.0.0 removes it. From then on,
+> a change that cannot be made in place replaces the resource without a flag
+> where the new one can be created first. Where it cannot, such as when the old
+> resource holds a fixed name, the deploy fails: change the name or the construct
+> ID. To stop before a replacement, see
 > [Recommended setup](destructive-changes.md#recommended-setup).
 
 `--force-stateful-recreation` confirms that you accept the data loss.
@@ -279,9 +281,11 @@ the same terms when the resource it would replace is stateful.
 ### `--replace-resource` (deploy)
 
 > [!WARNING]
-> Deprecated. cdkd warns when you pass it, and v1.0.0 removes it: from then on,
-> a change that cannot be made in place replaces the resource without a flag. To
-> stop before a replacement, see
+> Deprecated. cdkd warns when you pass it, and v1.0.0 removes it. From then on,
+> a change that cannot be made in place replaces the resource without a flag
+> where the new one can be created first. Where it cannot, such as when the old
+> resource holds a fixed name, the deploy fails: change the name or the construct
+> ID. To stop before a replacement, see
 > [Recommended setup](destructive-changes.md#recommended-setup).
 
 Some properties AWS refuses to update in place are not listed as create-only

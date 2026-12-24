@@ -201,7 +201,8 @@ export function parseReplaceResourceToken(value: string, previous: string[] | un
 
 export const replaceResourceOption = new Option(
   '--replace-resource <logicalId>',
-  'Deprecated: removed in v1.0.0, where no flag is needed to replace a resource. ' +
+  'Deprecated: removed in v1.0.0, which replaces a resource without a flag where it can ' +
+    'create the new one first. ' +
     "Plan the named resource's change (by CloudFormation logical id) as a " +
     'replacement, as a template create-only property change is: shown in the plan, ' +
     'its readers updated or replaced, created first where its name changes. For a ' +

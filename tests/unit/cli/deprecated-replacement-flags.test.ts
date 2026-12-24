@@ -11,10 +11,13 @@ vi.mock('../../../src/utils/logger.js', async (importOriginal) => {
 
 import { createDeployCommand } from '../../../src/cli/commands/deploy.js';
 import { createDiffCommand } from '../../../src/cli/commands/diff.js';
+import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
 import {
   type ReplacementFlagOptions,
   warnDeprecatedReplacementFlags,
 } from '../../../src/cli/deprecated-replacement-flags.js';
+
+await loadProviderClasses();
 
 function parsed(command: ReturnType<typeof createDeployCommand>, args: string[]) {
   command.action(() => {});
@@ -46,6 +49,16 @@ describe('warnDeprecatedReplacementFlags', () => {
   it('diff --replace-resource warns', () => {
     warnDeprecatedReplacementFlags(parsed(createDiffCommand(), ['--replace-resource', 'Topic']));
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('the deploy command itself warns, before it touches AWS', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('__exit__');
+    }) as never);
+    const args = ['--replace', '--resource-timeout', '1m', '--resource-warn-after', '2m'];
+    await expect(createDeployCommand().parseAsync(args, { from: 'user' })).rejects.toThrow('__exit__');
+    exit.mockRestore();
+    expect(warn.mock.calls.filter(([text]) => String(text).startsWith('Deprecated'))).toHaveLength(1);
   });
 
   it('says nothing for a run that passes none of them', () => {

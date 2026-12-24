@@ -120,8 +120,9 @@ without `--force-stateful-recreation`, unless its policy is `RETAIN`.
 > [!WARNING]
 > v1.0.0 removes that refusal, and with it `--force-stateful-recreation`,
 > `--replace` and `--replace-resource`, which are deprecated now. From then on, a
-> resource with `RemovalPolicy.DESTROY` is replaced and its data is lost unless
-> one of the two checks above stops the deploy. Set one up before you upgrade.
+> resource that holds data is replaced like any other, and its data is lost
+> unless its policy is `RETAIN` or one of the two checks above stops the deploy.
+> Set one up before you upgrade.
 
 ## What counts as destructive
 
