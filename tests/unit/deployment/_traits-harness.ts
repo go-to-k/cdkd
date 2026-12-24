@@ -15,6 +15,7 @@ import {
   DeleteEvaluatorCommand,
   ResourceNotFoundException,
 } from '@aws-sdk/client-bedrock-agentcore-control';
+import { DeleteConnectionCommand, EntityNotFoundException } from '@aws-sdk/client-glue';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
@@ -27,6 +28,7 @@ import { markUnnamedReplayCollides } from '../../../src/deployment/retryable-err
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { AgentCoreEvaluatorProvider } from '../../../src/provisioning/providers/agentcore-evaluator-provider.js';
+import { GlueConnectionProvider } from '../../../src/provisioning/providers/glue-provider.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { JournalS3, type Proc } from '../state/_journal-s3.js';
@@ -45,13 +47,16 @@ export const GENERIC = 'AWS::AppSync::Resolver';
 export const DELETE_FIRST = 'AWS::EC2::SubnetRouteTableAssociation';
 /** Deleted through the REAL provider: the concurrent-delete refusal (#7653). */
 export const EVALUATOR = 'AWS::BedrockAgentCore::Evaluator';
+/** Deleted through the REAL provider: refused while AWS tests it after its create (#9121). */
+export const CONNECTION = 'AWS::Glue::Connection';
 /** A principal: only its writes carry provenance (#8106, #8803, #9025). */
 export const ROLE = 'AWS::IAM::Role';
-export type Kind = 'generic' | 'deleteFirst' | 'evaluator' | 'role';
+export type Kind = 'generic' | 'deleteFirst' | 'evaluator' | 'connection' | 'role';
 export const TYPE_OF: Record<Kind, string> = {
   generic: GENERIC,
   deleteFirst: DELETE_FIRST,
   evaluator: EVALUATOR,
+  connection: CONNECTION,
   role: ROLE,
 };
 
@@ -63,7 +68,7 @@ export const SHORT_MAX = 12_000;
 export interface Traits {
   /** Consumers refused for this long after this producer's create (trait 1). */
   prop: number;
-  /** Pending for this long after create (trait 3). */
+  /** Pending for this long after create (trait 3); a connection refuses its delete until then. */
   pend: number;
   /** DELETING for this long after its delete returns (trait 2). */
   asyncDel: number;
@@ -207,11 +212,18 @@ export class FakeAws {
   fired: Fired = { refusals: [], refusedReplacement: false, lostBeforeRefusal: false, missing: [] };
   sched: fc.Scheduler | undefined;
   readonly evaluator: AgentCoreEvaluatorProvider;
+  readonly connection = new GlueConnectionProvider();
+  /** Connections whose refused delete the provider is waiting on. */
+  readonly testing = new Set<string>();
   readonly evaluatorClient = { send: (command: unknown) => this.sendEvaluator(command) };
 
   constructor(readonly sc: Scenario) {
     fakeRef.aws = this;
     this.evaluator = new AgentCoreEvaluatorProvider();
+    this.connection.client = {
+      send: (command: unknown) => this.sendConnection(command),
+      config: { region: () => Promise.resolve(REGION) },
+    } as never;
   }
 
   sleep(ms: number): void {
@@ -248,6 +260,8 @@ export class FakeAws {
   everRefused: string[] = [];
   /** Producer windows whose first refusal was already sent in a wording naming no role (#8803). */
   private readonly unnamedSent = new Set<string>();
+  /** Copies whose first refusal while a user is being deleted was already sent (#9106). */
+  private readonly releaseSent = new Set<string>();
 
   /** Every provider call's outcome, by logical id, in order: `ok` or the refusal (MBT). */
   opLog: Array<{ res: string; op: string; out: string }> = [];
@@ -475,6 +489,14 @@ export class FakeAws {
       );
       if (users.length > 0) {
         const liveUser = users.some((u) => this.status(u) !== 'deleting');
+        // The first refusal of a release names no dependency (#9106, Resilience Hub's system).
+        if (!liveUser && !this.releaseSent.has(physicalId)) {
+          this.releaseSent.add(physicalId);
+          this.refuse(
+            'inuse',
+            awsSdkError(`Cannot delete system with associated services: ${physicalId}`, 'ConflictException')
+          );
+        }
         this.refuse(
           liveUser ? 'inuseLive' : 'inuse',
           awsSdkError(`DependencyViolation: resource ${physicalId} has a dependent object`, 'DependencyViolation')
@@ -520,6 +542,35 @@ export class FakeAws {
     return {};
   }
 
+  /**
+   * The connection's SDK client: `DeleteConnection` against this AWS (#9121).
+   * The test is bounded, as measured: a LONG `pend` holds only its consumers.
+   */
+  private async sendConnection(command: unknown): Promise<unknown> {
+    if (!(command instanceof DeleteConnectionCommand)) {
+      throw new Error(`fake AWS: unexpected Glue call ${String((command as object)?.constructor?.name)}`);
+    }
+    const id = command.input.ConnectionName!;
+    const l = this.live.get(id);
+    const logicalId = id.replace(/-\d+$/, '');
+    await this.step(`DeleteConnection ${logicalId}`);
+    this.cur = { res: logicalId, op: 'delete' };
+    this.testing.delete(id);
+    if (l === undefined || ['gone', 'deleting'].includes(this.status(l))) {
+      throw new EntityNotFoundException({ $metadata: { httpStatusCode: 400 }, message: 'Connection not found' });
+    }
+    if (this.clock < Math.min(l.pendingUntil, l.propFrom + SHORT_MAX)) {
+      this.testing.add(id);
+      this.refuse(
+        'testing',
+        awsSdkError(`Connection ${id} is in progress and cannot be deleted.`, 'InvalidInputException')
+      );
+    }
+    this.deleteNow(logicalId, id);
+    this.effect('delete', logicalId);
+    return {};
+  }
+
   /** The provider the registry hands out for `type`. */
   providerFor(type: string): Record<string, unknown> {
     return {
@@ -530,7 +581,9 @@ export class FakeAws {
       delete:
         type === EVALUATOR
           ? (...args: Parameters<AgentCoreEvaluatorProvider['delete']>) => this.evaluator.delete(...args)
-          : this.delete.bind(this),
+          : type === CONNECTION
+            ? (...args: Parameters<GlueConnectionProvider['delete']>) => this.connection.delete(...args)
+            : this.delete.bind(this),
     };
   }
 }
@@ -872,10 +925,13 @@ export async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>
       .filter((l) => before.get(l.logicalId) === l.physicalId)
       .map((l) => l.logicalId)
   );
-  for (let i = 0; i < world.sc.n; i++) if (cmd.replace[i] && before.has(lid(i))) world.keys[i]++;
+  // A connection counts as stateful: replacing it needs a flag this harness does not pass.
+  const replaced = (i: number): boolean =>
+    cmd.replace[i]! && before.has(lid(i)) && world.sc.kinds[i] !== 'connection';
+  for (let i = 0; i < world.sc.n; i++) if (replaced(i)) world.keys[i]++;
   const template = world.template(cmd);
   const replacedNow = new Set(
-    Array.from({ length: world.sc.n }, (_, i) => i).filter((i) => cmd.replace[i] && before.has(lid(i)))
+    Array.from({ length: world.sc.n }, (_, i) => i).filter(replaced)
   );
   // A refusal of the NEW copy needs a replacement; of the OLD one, a rollback
   // of it: armed on one of this deploy's replacements (`target` picks which).
@@ -1209,7 +1265,7 @@ export const scenarioArb: fc.Arbitrary<Scenario> = fc.integer({ min: 2, max: 5 }
   return fc.record({
     n: fc.constant(n),
     deps: fc.tuple(...idx.map((i) => fc.subarray(Array.from({ length: i }, (_, j) => j)))),
-    kinds: fc.array(fc.constantFrom<Kind>('generic', 'deleteFirst', 'evaluator'), { minLength: n, maxLength: n }),
+    kinds: fc.array(fc.constantFrom<Kind>('generic', 'deleteFirst', 'evaluator', 'connection'), { minLength: n, maxLength: n }),
     // Under the model's Bound (no LONG window) 3 runs in 4.
     traits: fc
       .tuple(fc.array(traitsArb, { minLength: n, maxLength: n }), fc.boolean(), fc.boolean())
@@ -1387,7 +1443,8 @@ export async function runWorld(sc: Scenario, s: fc.Scheduler, onWorld?: (world: 
   onWorld?.(world);
   const realSetTimeout = globalThis.setTimeout;
   const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
-    if (ms !== undefined && isRetryWait(ms)) {
+    // A connection's wait sleeps in one-second slices (`sleepUnlessInterrupted`).
+    if (ms !== undefined && (isRetryWait(ms) || (ms === 1_000 && world.aws.testing.size > 0))) {
       world.aws.sleep(ms);
       void Promise.resolve().then(fn);
       return realSetTimeout(() => undefined, 0);

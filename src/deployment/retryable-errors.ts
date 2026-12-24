@@ -30,6 +30,8 @@ export {
   describeRetryClassificationSignals,
   formatRetryClassificationSignals,
   isRetryableDeleteFailure,
+  isCcHandlerDenial,
+  isThrottleRefusal,
   isRetryableTransientError,
   retryClassificationText,
   isIamPropagationError,

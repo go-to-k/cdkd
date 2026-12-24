@@ -29,6 +29,7 @@
      src/deployment/rollback-executor/replay-failed-replaced-deleted.ts
      src/deployment/rollback-executor/replay-orphan-delete.ts
      src/deployment/rollback-executor/replay-retry.ts
+     src/provisioning/providers/glue/connection.ts
      src/deployment/rollback-executor/revision-readers.ts
      src/deployment/rollback-executor/plan/failed-ops.ts
      src/cli/commands/destroy-runner/delete-resource.ts
@@ -36,6 +37,7 @@
      src/provisioning/providers/agentcore-evaluator-provider.ts
      src/deployment/retry.ts
      src/deployment/retryable-errors/fresh-principal-provenance.ts
+     src/deployment/retryable-errors/dependent-release.ts
 
    Resources: P (producer: role / function / stream / queue), C (consumer of
    P: subscription / ESM / Version / policy user), F (a sibling whose create
@@ -182,7 +184,20 @@
      asyncC/asyncP  a delete returns, the resource stays "deleting" Bound
             ticks, holding its name and its reference to P            trait 2
      pend   P is "pending" Bound ticks after create; C refused        trait 3
+            PendingDelete: "accepted" = no resource refuses its own delete
+            while pending.  Otherwise C is pending Bound ticks after its
+            create too, nothing waits for it, and AWS refuses its delete
+            until then (#9121: Glue testing a connection): the provider
+            "waits" and re-sends (providers/glue/connection.ts
+            `deleteOnceTested`), or "fails" = main before #9121, the
+            `R-9121-prefix` witness.
      inuse  P's delete refused while C exists (active OR deleting)    trait 4
+            ClassifyRelease: the retry knows the wording P's service refuses
+            in while C is being released (dependent-release.ts
+            `DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS`).  TRUE on main;
+            FALSE = main before #9106 for a Resilience Hub system ("Cannot
+            delete system with associated services", 2-8 s after the service's
+            delete succeeded), the `R-9106-prefix` witness.
      refuse  the replacement create refuses its template before any AWS
             call, a refusal the provider mirrors in refuseCreate
             (provider.ts contract, go-to-k/cdkd#7619)                 trait 5
@@ -211,7 +226,7 @@ CONSTANTS Bound, MaxEnv, CrBudget, UpdBudget, RbDelBudget, DestroyDelBudget,
           RefuseRead, RetryConflict, ConflictBudget, RepointReaders,
           RepointRecreated, SettleLost, LateArm, HeldFromSweep,
           ClassifyPolicyWording, ClassifyFreshWording, ProvenanceRetry,
-          IndirectRef, IndirectProvenance
+          IndirectRef, IndirectProvenance, ClassifyRelease, PendingDelete
 
 Res == {"P", "C", "F"}
 Dep(d, r) == d = "C" /\ r = "P"
@@ -277,7 +292,8 @@ AwsOutcome(o) ==
     [] o.k \in {"del", "delOld"} ->
          IF aws[r] \in {"none", "deleting"} THEN "ok"                \* not found = gone
          ELSE IF r = "P" /\ inuse /\ Exists("C") THEN "perm"         \* live user
-         ELSE IF r = "P" /\ inuse /\ aws["C"] = "deleting" THEN "transient" \* trait 4
+         ELSE IF r = "P" /\ inuse /\ aws["C"] = "deleting"   \* trait 4
+              THEN IF ClassifyRelease THEN "transient" ELSE "unmatched"
          ELSE "ok"
 
 \* "refused": the replacement create's own refusal, raised before its first
@@ -296,7 +312,13 @@ Outcome(o) ==
   ELSE IF o.k = "cr" /\ phase = "replace" /\ arm \notin {"rbFail", "rbLost", "rbLate"} /\ (refuse \/ refuseRead)
     THEN "refused"
   ELSE IF o.k \in {"del", "delOld"} /\ Exists(o.r) /\ cw > 0 THEN "conflict"  \* trait 7
+  ELSE IF o.k \in {"del", "delOld"} /\ aws[o.r] = "pending" /\ PendingDelete # "accepted"
+    THEN "testing"
   ELSE AwsOutcome(o)
+
+ProviderResends(out) ==
+  \/ out = "conflict" /\ RetryConflict
+  \/ out = "testing" /\ PendingDelete = "waits"
 
 Budget(o) ==
   CASE phase = "fwd"     -> CrBudget
@@ -307,11 +329,13 @@ Budget(o) ==
                               [] o.k \in {"cr", "crLate"} -> DelFirstNewBudget
                               [] OTHER          -> UpdBudget
 
+SlowCreate(r) == pend /\ (r = "P" \/ (r = "C" /\ PendingDelete # "accepted"))
+
 Apply(o) ==
   LET r == o.r IN
   CASE o.k = "cr" ->
-         /\ aws' = [aws EXCEPT ![r] = IF r = "P" /\ pend THEN "pending" ELSE "active"]
-         /\ tm' = [tm EXCEPT ![r] = IF r = "P" /\ pend THEN Bound ELSE 0]
+         /\ aws' = [aws EXCEPT ![r] = IF SlowCreate(r) THEN "pending" ELSE "active"]
+         /\ tm' = [tm EXCEPT ![r] = IF SlowCreate(r) THEN Bound ELSE 0]
          /\ pc' = IF r = "P" /\ prop THEN Bound ELSE pc
          /\ st' = [st EXCEPT ![r] = TRUE]
          /\ created' = IF phase = "fwd" THEN Append(created, r) ELSE created
@@ -432,15 +456,15 @@ Step ==
         /\ att' = att + 1
         /\ TickAws
         /\ UNCHANGED <<phase, ops, idx, st, created, hardFails, p2bad, ended, catt, gen, cref>>
-     \/ /\ out = "conflict" /\ RetryConflict /\ catt < ConflictBudget  \* the provider re-sends
+     \/ /\ ProviderResends(out) /\ catt < ConflictBudget  \* the provider re-sends
         /\ catt' = catt + 1
         /\ TickAws
         /\ UNCHANGED <<phase, ops, idx, att, st, created, hardFails, p2bad, ended, gen, cref>>
      \/ /\ (out \in {"perm", "refused"} \/ (out = "lost" /\ ~SettleLost)
             \/ (out \in {"transient", "unmatched"} /\ (~Retried(o, out) \/ att >= Budget(o)))
-            \/ (out = "conflict" /\ (~RetryConflict \/ catt >= ConflictBudget)))  \* surfaced
+            \/ (out \in {"conflict", "testing"} /\ (~ProviderResends(out) \/ catt >= ConflictBudget)))  \* surfaced
         /\ hardFails' = hardFails \cup {[ph |-> phase, op |-> o, cause |-> out]}
-        /\ p2bad' = (p2bad \/ out \in {"transient", "conflict", "unmatched"})
+        /\ p2bad' = (p2bad \/ out \in {"transient", "conflict", "testing", "unmatched"})
         /\ att' = 0 /\ catt' = 0
         /\ UNCHANGED <<aws, tm, pc, st, created, cw, gen>>
         \* A reversal that fails while the forward's copy is live and recorded
