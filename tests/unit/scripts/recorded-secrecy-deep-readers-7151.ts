@@ -565,6 +565,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9031: a hit keeps the replacement uncertain; it never unmasks or prints a value",
   },
+  "src/deployment/rollback-executor/replay-earlier-values.ts#earlierValuesOfRefusedRemovals#mentionsMask(earlier)": {
+    count: 1,
+    why: "go-to-k/cdkd#9143: a hit only withholds: the earlier value is not sent, and the removal is handled as before",
+  },
+  "src/deployment/rollback-executor/replay-earlier-values.ts#earlierValuesOfRefusedRemovals#valueMentionsDynamicReference(earlier)": {
+    count: 1,
+    why: "go-to-k/cdkd#9143: a hit only withholds: the earlier value is not sent, and the removal is handled as before",
+  },
   "src/deployment/rollback-executor/forward-leftovers.ts#namesSecret#mentionsMask(sent)": {
     count: 1,
     why: "go-to-k/cdkd#9067: a hit only withholds: the setting is not sent, and drift does not compare it",

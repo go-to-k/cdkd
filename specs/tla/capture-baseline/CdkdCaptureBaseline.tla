@@ -3,7 +3,7 @@
    `cdkd drift` may claim about a record that has none (go-to-k/cdkd#8569,
    #8575), and every later writer that installs a fresh read as the baseline
    while AWS may already disagree with the record's claim (go-to-k/cdkd#8654,
-   #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094).
+   #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141).
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/s3-bucket/read-state.ts
@@ -137,7 +137,8 @@ EXTENDS Naturals
 \* where AWS holds what the template makes it (#9060; FALSE is main before it).
 \* LeftoversKept: whether a revert's re-read keeps the earlier baseline where AWS still
 \* holds a setting only an undone deploy declared (#9067): "none" is main before it,
-\* "newest" only the revert of that deploy itself, "all" an older segment's revert too.
+\* "newest" only the revert of that deploy itself, "moved" not where the resource's own
+\* update failed or changed route, or the revert itself moved it (#9141), "all" every one.
 \* InFlightSeeded: the baseline holds the value sent at a key AWS applies after the
 \* read (#9094; FALSE is main before it).
 CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail, SeedExpected, Rewriters,
@@ -286,7 +287,7 @@ RevertOther ==
   /\ absorbed' = (oob /\ ~UndeclaredKept)
   /\ mirrored' \in (IF MovesFollowed THEN {FALSE} ELSE BOOLEAN)
   /\ rewritten' = TRUE
-  /\ leftover' = (IF leftover = "kept" /\ LeftoversKept # "all" THEN "absorbed" ELSE leftover)
+  /\ leftover' = (IF leftover = "kept" /\ LeftoversKept \in {"none", "newest"} THEN "absorbed" ELSE leftover)
   /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, declOob, journaled, versioned>>
   /\ LateSame
 
@@ -311,7 +312,9 @@ LateDiffers == (late = "pending" /\ ~heldOld) \/ (late = "landed" /\ heldOld)
 \* ("none"), or live with the earlier value in the baseline ("kept") or without.
 RevertLeaves ==
   /\ Rewriters /\ phase = "saved" /\ baseline /\ ~rewritten /\ leftover = "none"
-  /\ leftover' \in (IF LeftoversKept = "none" THEN {"absorbed"} ELSE {"none", "kept"})
+  /\ leftover' \in (CASE LeftoversKept = "none" -> {"absorbed"}
+                       [] LeftoversKept = "moved" -> {"none", "kept", "absorbed"}
+                       [] OTHER -> {"none", "kept"})
   /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, declOob,
                  baseClaim, rewritten, absorbed, journaled, versioned, mirrored>>
   /\ LateSame

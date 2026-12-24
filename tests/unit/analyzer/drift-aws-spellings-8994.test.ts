@@ -86,7 +86,7 @@ describe('members AWS fills in list elements', () => {
     expect(drift(row.type, state, bag(row.path, 'changed-outside', beside))).not.toEqual([]);
   });
 
-  it('has a case here, in the #8430 or in the #8997 test for every derived row', () => {
+  it('has a case here, in the #8430, #8997 or #9183 test for every derived row', () => {
     const derived = Object.entries(ARRAY_ELEMENT_FILLED_DEFAULTS).flatMap(([type, list]) =>
       list.filter((row) => row.derived !== undefined).map((row) => `${type} ${row.path.at(-1)}`)
     );
@@ -94,7 +94,9 @@ describe('members AWS fills in list elements', () => {
       'AWS::ECS::TaskDefinition HostPort',
       'AWS::ElasticLoadBalancing::LoadBalancer InstanceProtocol',
       'AWS::ElasticLoadBalancingV2::Listener ForwardConfig',
+      'AWS::ElasticLoadBalancingV2::Listener TargetGroupArn',
       'AWS::ElasticLoadBalancingV2::ListenerRule ForwardConfig',
+      'AWS::ElasticLoadBalancingV2::ListenerRule TargetGroupArn',
       'AWS::Lightsail::Instance AccessFrom',
       'AWS::Lightsail::Instance AttachedTo',
       'AWS::Lightsail::Instance CidrListAliases',
