@@ -1,3 +1,4 @@
+import { warnOfUnrecordedCreates } from '../unrecorded-creates.js';
 import { retryCarriedSupersededResources } from '../superseded-retry.js';
 import {
   containsCreateOnlyCredential,
@@ -408,6 +409,8 @@ export async function deployWithoutChanges(
 
   // A clean no-change deploy also deletes the rollback journal (e.g. after the failed resource was
   // removed from the template).
+  if (!engine.options.dryRun)
+    await warnOfUnrecordedCreates(engine, currentState.resources, () => false);
   const journaledOrphansLeft = engine.options.dryRun
     ? 0
     : await settleJournalAfterSuccess(
