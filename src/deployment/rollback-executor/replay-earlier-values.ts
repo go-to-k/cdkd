@@ -136,15 +136,18 @@ export const withoutValues = (
     ? record
     : { ...record, properties: withoutKeys(record.properties, values) ?? {} };
 
-/** The record lacks what the failed update sent: a key a call accepted, or all of a late success. */
+/**
+ * What the failed update may have applied: a key a call accepted, or all of a late success. A value
+ * live at any other key is not that deploy's, so the revert must not overwrite it.
+ */
 export function sentByFailedUpdate(
   current: ResourceState,
   op: { readonly attemptedProperties?: Bag | undefined },
   own: { readonly names: ReadonlySet<string>; readonly lateSuccess: boolean } | undefined
-): Bag | undefined {
-  if (own === undefined) return current.properties;
+): Bag {
+  const accepted = own?.names ?? unsettledPropertiesOf(current);
   const sent = Object.entries(op.attemptedProperties ?? {}).filter(
-    ([key]) => own.lateSuccess || own.names.has(key)
+    ([key]) => own?.lateSuccess === true || accepted.has(key)
   );
   return { ...current.properties, ...Object.fromEntries(sent) };
 }

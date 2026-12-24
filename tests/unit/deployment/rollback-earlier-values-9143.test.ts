@@ -134,6 +134,7 @@ async function rollBack(arm: Arm, options: Options = {}) {
         : {
             ...structuredClone(previousState),
             ...(options.currentObserved && { observedProperties: options.currentObserved }),
+            unsettledProperties: options.accepted ?? [property],
           },
   };
   const op = {
@@ -326,7 +327,13 @@ describe.each(ARMS)('the value to send is proven (%s, #9143)', (arm) => {
   });
 });
 
-it('the automatic rollback leaves alone a property no call accepted (#9143)', async () => {
-  const run = await rollBack('automatic', { accepted: ['Description'] });
-  expect(run.sent.every((sent) => !('SourceDestCheck' in sent))).toBe(true);
-});
+it.each(['revert-failed', 'automatic'] as const)(
+  '%s sends no earlier value of a property no call accepted (#9143)',
+  async (arm) => {
+    for (const accepted of [[], ['Description']]) {
+      // AWS refused the update, so the live value is a change made outside cdkd.
+      const run = await rollBack(arm, { accepted });
+      expect(run.sent.map((sent) => sent['SourceDestCheck']), `${accepted}`).not.toContain(true);
+    }
+  }
+);

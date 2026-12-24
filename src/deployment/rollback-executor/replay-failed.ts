@@ -642,7 +642,7 @@ export async function replayFailedOperationsUnbound(
             keepLiveCcRemovals(provider, keepOp, current.physicalId, state, { removedFrom: attemptedBag ?? current.properties, current, mask, held: kept, warn }); // prettier-ignore
           const earlier = await earlierValuesOfRefusedRemovals({
             ...{ resourceType: op.resourceType, restored: prev, current, revertVia },
-            removedFrom: attemptedBag ?? sentByFailedUpdate(current, op, own),
+            removedFrom: sentByFailedUpdate(current, op, own),
           });
           const sending = await keepLive(withValues(prev, earlier), (message) => {
             keptWarnings.push(message);
