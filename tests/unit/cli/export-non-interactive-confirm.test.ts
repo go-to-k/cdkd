@@ -249,6 +249,20 @@ describe('cdkd export prompts REFUSE a non-interactive stdin (issue #2275)', () 
       expect(mockDeleteState).not.toHaveBeenCalled();
     });
 
+    it('stops under its lock when the state changed since it was read (#9008)', async () => {
+      const args = [...baseArgs(), '--yes'];
+      mockGetState.mockImplementation((async () => ({
+        ...stateRecord(),
+        etag: mockAcquireLock.mock.calls.length > 0 ? 'e1' : 'e0',
+      })) as never);
+      const message = await runExport(args);
+      expect(message).toContain('changed while cdkd export was starting');
+      expect(mockAcquireLock).toHaveBeenCalled();
+      expect(mockReleaseLock).toHaveBeenCalled();
+      expect(cfnCalls.filter((name) => /Create|Execute|Update/.test(name))).toEqual([]);
+      expect(mockDeleteState).not.toHaveBeenCalled();
+    });
+
     it("refuses a nested stack whose last rollback never saved its result (#9008)", async () => {
       const row = { physicalId: 'arn:child', resourceType: 'AWS::CloudFormation::Stack', properties: {}, attributes: {}, dependencies: [] };
       const parent = stateRecord();

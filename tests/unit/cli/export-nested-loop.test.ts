@@ -1020,6 +1020,105 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
     expect(info.filter((l) => l.includes('a phase-2 UPDATE restoring its Outputs'))).toHaveLength(1);
   });
 
+  it('submits nothing when a nested state changed between the plan and its lock (#9008)', async () => {
+    const childTemplate = {
+      Resources: {
+        ChildBucket: {
+          Type: 'AWS::S3::Bucket',
+          DeletionPolicy: 'Retain',
+          Properties: { BucketName: 'child-bucket-456' },
+        },
+      },
+    };
+    const childPath = writeFixture('Child.nested.template.json', childTemplate);
+
+    const root = makeState({
+      stackName: 'Root',
+      region: 'us-east-1',
+      resources: {
+        ParentBucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'parent-bucket-789' },
+        Child: { resourceType: 'AWS::CloudFormation::Stack', physicalId: 'arn:cdkd-local:...' },
+      },
+    });
+    const child = makeState({
+      stackName: 'Root~Child',
+      region: 'us-east-1',
+      resources: {
+        ChildBucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'child-bucket-456' },
+      },
+      parentStack: 'Root',
+      parentLogicalId: 'Child',
+    });
+    const { backend: stateBackend, deleted } = buildStateBackend({
+      'Root|us-east-1': root,
+      'Root~Child|us-east-1': child,
+    });
+    const { manager: lockManager, released } = buildLockManager();
+    const { client: cfnClient, calls } = buildCfnClient();
+
+    const rootTemplate = {
+      Resources: {
+        ParentBucket: {
+          Type: 'AWS::S3::Bucket',
+          DeletionPolicy: 'Retain',
+          Properties: { BucketName: 'parent-bucket-789' },
+        },
+        Child: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: { TemplateURL: 'https://cdk-asset/.../Child.template.json' },
+          Metadata: { 'aws:asset:path': 'Child.nested.template.json' },
+        },
+      },
+    };
+    const tree: CdkdStateStackTree = {
+      stackName: 'Root',
+      region: 'us-east-1',
+      state: root,
+      nestedChildren: new Map([
+        [
+          'Child',
+          {
+            stackName: 'Root~Child',
+            region: 'us-east-1',
+            state: child,
+            etag: 'etag-of-an-older-read',
+            nestedChildren: new Map(),
+          },
+        ],
+      ]),
+    };
+
+    await expect(runPerStackImportLoop({
+      lockRecovery: { stateBucket: 'bkt' },
+      rootStackName: 'Root',
+      rootRegion: 'us-east-1',
+      rootStackInfoNestedTemplates: { Child: childPath },
+      rootTemplateFormat: 'json',
+      tree,
+      rootTemplate,
+      cfnStackNameOverrides: { childMap: new Map() },
+      rootParameters: [],
+      deps: {
+        cfnClient,
+        stateBackend,
+        lockManager,
+        uploadOpts: { stateBucket: STATE_BUCKET },
+        lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
+        ssmClient: UNUSED_SSM,
+      },
+      options: {
+        dryRun: false,
+        yes: true,
+        includeNonImportable: false,
+        recreateImportUnsupported: true,
+      },
+    })).rejects.toThrow(/Root~Child.*changed while cdkd export was starting/s);
+    expect(calls.map((c) => c.name).filter((name) => !/^(Describe|List|Get)/.test(name))).toEqual([]);
+    expect(deleted).toEqual([]);
+    expect(released.map((r) => r.stackName)).toContain('Root~Child');
+  });
+
   it('imports leaf first, then parent with child-ARN adoption', async () => {
     const childTemplate = {
       Resources: {

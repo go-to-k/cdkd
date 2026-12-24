@@ -15,7 +15,9 @@ import {
   supersededJournalSegmentsOf,
 } from '../../../types/state/superseded-journal-segments.js';
 import { refuseUnreadableKeyJournal, refuseUnsettledKeyHolds } from '../../unsettled-key-holds.js';
-import { noteJournalKeptAccessKeys } from '../../stack-access-keys.js';
+import { noteJournalKeptAccessKeys, noteKeptAccessKeys } from '../../stack-access-keys.js';
+import { lostRotationKeys } from '../../pending-key-holds.js';
+import { keptAccessKeyWriter } from '../../retained-readoption.js';
 
 export async function settleJournalAtStart(
   engine: DeployEngine,
@@ -55,6 +57,8 @@ export async function settleJournalAtStart(
   }
   engine.replacementRun.ccCreateSegments =
     journalReadError === undefined ? journalAtStart?.segments : null;
+  if (!engine.options.dryRun)
+    await keepLostRotationKeys(engine, stackName, journalAtStart, currentState, gate);
   if (
     !engine.options.dryRun &&
     (await resolvePendingCloudControlRequests({
@@ -182,5 +186,32 @@ export async function settleJournalAtStart(
     }
   } catch {
     // Ignore: the journal is advisory here.
+  }
+}
+
+/** This deploy's success deletes the journal, the only record of a key no state save recorded. */
+async function keepLostRotationKeys(
+  engine: DeployEngine,
+  stackName: string,
+  journal: Awaited<ReturnType<DeployEngine['stateBackend']['loadRollbackJournal']>>,
+  currentState: StackState,
+  gate: Promise<void> | undefined
+): Promise<void> {
+  const stamp = supersededJournalSegmentsOf(currentState);
+  const ops = (journal?.segments ?? [])
+    .filter((segment) => !isSegmentSupersededBySuccess(stamp, segment))
+    .flatMap((segment) => segment.operations ?? []);
+  const lost = lostRotationKeys(currentState, ops, true);
+  if (lost.length === 0) return;
+  await gate;
+  noteKeptAccessKeys(lost.map((op) => op.physicalId!));
+  const write = keptAccessKeyWriter(engine.stateBackend, stackName, engine.stackRegion);
+  for (const { logicalId, resourceType, physicalId } of lost) {
+    await write({
+      logicalId,
+      resourceType,
+      physicalId: physicalId!,
+      heldForCredentialReaders: true,
+    });
   }
 }

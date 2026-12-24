@@ -40,7 +40,8 @@ export function startedCredentialReaders(
     readers.add(UNNAMED_READER);
   } else if (started) {
     for (const name of Array.isArray(names) ? names : []) {
-      if (typeof name === 'string' && /^[A-Za-z0-9]+$/.test(name)) readers.add(name);
+      if (typeof name === 'string' && /^[A-Za-z0-9]+(\.[A-Za-z0-9]+)?$/.test(name))
+        readers.add(name);
     }
     if (readers.size === 0) readers.add(UNNAMED_READER);
   }
@@ -52,6 +53,25 @@ export function startedCredentialReaders(
     }
   }
   return [...readers].sort();
+}
+
+/**
+ * Marks `op` started by every reader it already names, its published Outputs included, and by
+ * `holders`: a replay judging it alone then keeps the key for all of them.
+ */
+export function adoptStartedReaders(
+  op: CompletedOperation,
+  outputsPublished: boolean,
+  holders?: unknown
+): void {
+  const named = (Array.isArray(holders) ? holders : [])
+    .map((h) => (h as { logicalId?: unknown } | null)?.logicalId)
+    .filter((id): id is string => typeof id === 'string');
+  const readers = new Set([...startedCredentialReaders(op, outputsPublished), ...named]);
+  if (readers.size === 0 && !Array.isArray(holders)) return;
+  op.readersPresent = true;
+  op.readerStarted = true;
+  op.startedReaders = [...readers].sort();
 }
 
 /**

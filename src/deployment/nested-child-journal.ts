@@ -1,5 +1,5 @@
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
-import { pendingHoldRows, takePendingHolds, withPendingHolds } from './pending-key-holds.js';
+import { RollbackKeyHolds } from './pending-key-holds.js';
 /**
  * A child's journal segments match the parent's by runId, not position: a self-rolled-back child
  * leaves segments the parent never reverts.
@@ -572,7 +572,7 @@ async function revertNestedChildScoped(args: {
     }
 
     const completedOps = segments.flatMap((segment) => segment.operations ?? []);
-    takePendingHolds(base, completedOps);
+    const keyHolds = new RollbackKeyHolds(base, completedOps, true);
     const stateResources = recordsToReplay(base);
     const mintedOrphans: StackOrphanRecord[] = [];
     const rolledBackCreates: RolledBackCreate[] = [];
@@ -587,16 +587,12 @@ async function revertNestedChildScoped(args: {
     // old exports over unreverted resources.
     let restoring = false;
     const { skippedOutputs: _dropped, ...carried } = withoutSuperseded(base);
-    // Until the last save, each save also holds a rotated key not reverted yet.
-    let replaying = true;
-    const holds = (): SupersededResourceRecord[] =>
-      pendingHoldRows(completedOps, stateResources, true);
     const next = (): StackState => ({
       ...carried,
       ...stackInstanceIdCarriedFrom(withoutSuperseded(base)),
-      ...withPendingHolds(
+      ...keyHolds.apply(
         supersededAfterRollback(base, supersededHost, stateResources),
-        replaying ? holds() : []
+        stateResources
       ),
       version: STATE_SCHEMA_VERSION_CURRENT,
       region,
@@ -699,16 +695,15 @@ async function revertNestedChildScoped(args: {
     let warnings = 0;
     const inlinePolicyWriters = new RollbackInlinePolicyWriters();
     const settledBelow: SettledNestedRows = new Map();
-    const keepsKeys = holds().length > 0;
-    if (keepsKeys) {
+    if (keyHolds.mustSaveAhead(stateResources)) {
       const notStarted =
         'it would keep an access key for resources that may still read it, and cdkd could not ' +
         'save that first, so no step ran.';
       if (!run.journaled) refuse(`no rollback journal of its parent was written. ${notStarted}`);
       await save();
-      saver.throwIfDeclined();
       if (displacedUnsaved || !saver.persisted()) refuse(notStarted);
     }
+    saver.begin();
     await snapshotSegmentSurvivors(execCtx, segments);
     holdStartedRotations(completedOps, true);
     for (let s = segments.length - 1; s >= 0; s--) {
@@ -776,13 +771,13 @@ async function revertNestedChildScoped(args: {
         )
       );
     }
-    replaying = false;
+    keyHolds.end(failures === 0);
     await save();
     saver.throwIfDeclined();
     if (displacedUnsaved) {
       refuse('a kept access key could not be recorded, so its state was not saved.');
     }
-    if (keepsKeys && !saver.persisted()) {
+    if (keyHolds.keepsKeys && !saver.persisted()) {
       refuse(
         'it keeps an access key for resources that may still read it, but its state was not saved.'
       );

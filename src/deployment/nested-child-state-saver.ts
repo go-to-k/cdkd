@@ -12,6 +12,8 @@ export interface ChildStateSaver {
   save: () => Promise<void>;
   persisted: () => boolean;
   throwIfDeclined: () => void;
+  /** The first step is about to run: from here a failed save leaves AWS ahead of the state. */
+  begin: () => void;
 }
 
 function errorText(error: unknown): string {
@@ -32,7 +34,11 @@ export function childStateSaver(args: {
   let currentEtag = args.etag;
   let persisted = false;
   let declined: string | undefined;
+  let started = false;
   return {
+    begin: () => {
+      started = true;
+    },
     persisted: () => persisted,
     save: async () => {
       persisted = false;
@@ -56,8 +62,11 @@ export function childStateSaver(args: {
         } catch (retryError) {
           if (retryError instanceof StateOverwriteRefusedError) declined = errorText(retryError);
           logger.warn(
-            safeMsg`Failed to persist the state of nested stack ${shownChild} after reverting it: ` +
-              safeMsg`${errorText(retryError)}. The resources were reverted in AWS.`
+            started
+              ? safeMsg`Failed to persist the state of nested stack ${shownChild} after reverting it: ` +
+                  safeMsg`${errorText(retryError)}. The resources were reverted in AWS.`
+              : safeMsg`Failed to persist the state of nested stack ${shownChild} before reverting it: ` +
+                  safeMsg`${errorText(retryError)}. Nothing in it was reverted.`
           );
         }
       }

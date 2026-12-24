@@ -1,6 +1,6 @@
 import { ACCESS_KEY } from '../state/kept-access-keys.js';
 import { heldRotationKey } from './credential-rotation-marks.js';
-import { heldAndCurrentKeyIds } from './held-current-keys.js';
+import { isHeldRow, unsavedHoldKeyIds } from './held-current-keys.js';
 import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
@@ -24,30 +24,30 @@ export interface UnsettledKeyHold {
 /** A loaded state, read leniently. */
 type StateLike = unknown;
 
-/**
- * The rotated access keys of a rollback that began and never saved its result: the state records
- * each both as current and as held, and an open journal segment can still replay its rotation.
- */
+const holdsAnyKey = (state: StateLike): boolean => {
+  const rows = (state as { supersededResources?: unknown } | null | undefined)?.supersededResources;
+  return Array.isArray(rows) && rows.some(isHeldRow);
+};
+
+/** The rotated access keys of a rollback that began and never saved its result. */
 export function unsettledKeyHolds(journal: unknown, state: StateLike): UnsettledKeyHold[] {
-  const pending = heldAndCurrentKeyIds(state);
-  if (pending.size === 0) return [];
+  if (!holdsAnyKey(state)) return [];
   const segments = (journal as { segments?: unknown } | null | undefined)?.segments;
   if (!Array.isArray(segments)) return [];
   const stamp = supersededJournalSegmentsOf(state as Pick<StackState, 'supersededJournalSegments'>);
-  const out: UnsettledKeyHold[] = [];
-  for (const segment of segments as Array<{ operations?: unknown } | null>) {
-    if (segment === null || typeof segment !== 'object') continue;
-    if (isSegmentSupersededBySuccess(stamp, segment as never)) continue;
-    for (const op of Array.isArray(segment.operations) ? (segment.operations as unknown[]) : []) {
-      const keyId = heldRotationKey(op);
-      if (keyId === undefined || !pending.has(keyId) || out.some((h) => h.keyId === keyId)) {
-        continue;
-      }
-      const logicalId = stringField(op, 'logicalId') ?? '(unnamed)';
-      out.push({ keyId, logicalId });
-    }
-  }
-  return out;
+  const ops = (segments as Array<{ operations?: unknown } | null>).flatMap((segment) => {
+    if (segment === null || typeof segment !== 'object') return [];
+    if (isSegmentSupersededBySuccess(stamp, segment as never)) return [];
+    return Array.isArray(segment.operations) ? (segment.operations as unknown[]) : [];
+  });
+  return [...unsavedHoldKeyIds(state, ops)].map((keyId) => ({
+    keyId,
+    logicalId:
+      stringField(
+        ops.find((op) => heldRotationKey(op) === keyId),
+        'logicalId'
+      ) ?? '(unnamed)',
+  }));
 }
 
 const stringField = (value: unknown, key: string): string | undefined => {
@@ -87,7 +87,7 @@ export function refuseUnsettledKeyHolds(
       safeMsg`Not running ${command} on ${displayStackName(stackName)}: its last rollback keeps the ` +
         `access ${holds.length === 1 ? 'key' : 'keys'} ${keys} for resources that may still read ` +
         `${holds.length === 1 ? 'it' : 'them'}, but its result was never saved to the stack's state. ` +
-        `Nothing was changed. Run ${rollbackOf(root)}, which finishes and records the rollback, ` +
+        `This stack was not changed. Run ${rollbackOf(root)}, which finishes and records the rollback, ` +
         `then re-run.${own}`,
       'UNSETTLED_ACCESS_KEY_HOLD'
     )
@@ -102,7 +102,7 @@ export async function refuseUnsettledKeyHoldsOf(
   state: StateLike,
   command: string
 ): Promise<void> {
-  if (heldAndCurrentKeyIds(state).size === 0) return;
+  if (!holdsAnyKey(state)) return;
   let journal: unknown;
   try {
     journal = await backend.loadRollbackJournal(stackName, region);

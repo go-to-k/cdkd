@@ -124,9 +124,19 @@ SECRET_ARN=""
 FN_NAME="${USER_NAME}-fn"
 ROLE_NAME="${USER_NAME}-fn-role"
 
+# A rollback whose result was not saved stops the destroy until it is run again.
+settle_rollback() {
+  ( set +eu
+    node "${LOCAL_DIST}" rollback "${STACK}" --orphan Secret \
+      --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1 )
+  return 0
+}
+
 cleanup() {
   rc=$?
   set +eu
+  # The S3 fault must not reach the teardown's own commands.
+  unset NODE_OPTIONS CDKD_TEST_STATE_PUT_FAULT_FROM
   echo "==> cleanup (rc=${rc})"
   case "${STACK}" in
     CdkdSchemaV18ToV19?*) ;;
@@ -137,6 +147,7 @@ cleanup() {
       ;;
   esac
   if [ -f "${LOCAL_DIST}" ]; then
+    settle_rollback
     node "${LOCAL_DIST}" destroy "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   fi
@@ -211,6 +222,7 @@ fi
 echo "==> Pre-run cleanup"
 # A stale state of an earlier run is destroyed by stack name; no user is swept by name.
 if [ -f "${LOCAL_DIST}" ]; then
+  settle_rollback
   CDKD_TEST_USER_NAME="cdkd-schema-v18-v19-0-0" node "${LOCAL_DIST}" destroy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >/dev/null 2>&1 || true
 fi

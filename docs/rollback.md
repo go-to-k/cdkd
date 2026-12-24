@@ -313,16 +313,28 @@ things are outside its reach:
   records the key as kept, so no later command deletes it. `cdkd deploy`,
   `cdkd destroy`, `cdkd export`, `cdkd import` and a parent's removal of the
   nested stack then refuse at their start with `UNSETTLED_ACCESS_KEY_HOLD`,
-  naming the key and the `cdkd rollback` command, and change nothing: run it to
-  finish and record the rollback. `cdkd export` and `cdkd import` check each
-  nested stack too. `cdkd deploy`, `cdkd destroy` and `cdkd export` refuse the
+  naming the key and the `cdkd rollback` command, and do not change that stack:
+  run it to finish and record the rollback. If that rollback stops early, the
+  refusal stays until one finishes; when a reader's revert is what stops it,
+  `cdkd rollback --orphan <Reader>` leaves that reader as it is and finishes
+  the rest. `cdkd export` and `cdkd import` check each nested stack too, before
+  they change any stack, and `cdkd export` also stops when a stack's state
+  changed between its plan and its lock. `cdkd deploy`, `cdkd destroy` and `cdkd export` refuse the
   same way when the journal cannot be read while the stack's state records an
   access key; `cdkd import` does so only while a rollback's result is unsaved.
   After a `--no-rollback` or interrupted deploy, or a rollback that refused to
   revert a reader and left the new key as the stack's current key, nothing is
-  kept, and a fix-forward `cdkd deploy` (or `cdkd destroy`) goes ahead. A cdkd
-  older than the one that ran the rollback refuses such a state with
-  "Upgrade cdkd".
+  kept, and a fix-forward `cdkd deploy` (or `cdkd destroy`) goes ahead.
+
+  When every state save after the rotation failed, only the rollback journal
+  names the new key. `cdkd rollback` records it as kept, and `cdkd deploy`
+  writes it to `retained.json` before it drops the journal.
+
+  A state that keeps a key has schema version 19. A cdkd that reads only older
+  versions refuses it with "Upgrade cdkd". That protects the stacks whose own
+  state such a cdkd reads: one deleting the key's IAM user from another stack
+  does not check for the key and deletes it, so upgrade every cdkd that uses
+  the state bucket.
 
   `cdkd rollback --orphan <Key>` refuses, before it changes anything, when
   `<Key>` is such a rotation (or the journal cannot tell): orphaning would

@@ -1137,6 +1137,128 @@ describe('cdkd import', () => {
     }
   });
 
+  it('writes nothing for the root when a nested stack has an unsettled access key hold (#9008)', async () => {
+    const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-deployed-'));
+    try {
+      const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
+      writeFileSync(
+        childTemplatePath,
+        JSON.stringify({
+          Resources: {
+            ChildPolicy: {
+              Type: 'AWS::IAM::Policy',
+              Properties: { PolicyName: 'p', PolicyDocument: {}, Description: 'synth' },
+            },
+          },
+        })
+      );
+      const tmpl = template({
+        Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'synth-url' } },
+      });
+      mockSynthesize.mockResolvedValue({
+        stacks: [{ ...stackInfo('P', tmpl), nestedTemplates: { Child: childTemplatePath } }],
+      });
+      mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+      const childImport = vi.fn(
+        async (_input: {
+          logicalId: string;
+          properties: Record<string, unknown>;
+          knownPhysicalIdFromCloudFormation?: boolean;
+        }) => ({
+          physicalId: 'p',
+          attributes: {},
+        })
+      );
+      mockGetProvider.mockReturnValue({ import: childImport });
+      const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'P',
+        physicalId: 'P',
+        resources: new Map([['Child', childArn]]),
+        nested: new Map([
+          [
+            'Child',
+            {
+              stackName: childArn,
+              physicalId: childArn,
+              resources: new Map([['ChildPolicy', 'p']]),
+              nested: new Map(),
+            },
+          ],
+        ]),
+      });
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+        args[1] === childArn
+          ? {
+              Resources: {
+                ChildPolicy: {
+                  Type: 'AWS::IAM::Policy',
+                  Properties: { PolicyName: 'p', PolicyDocument: {}, Description: 'deployed' },
+                },
+              },
+            }
+          : {
+              Resources: {
+                Child: {
+                  Type: 'AWS::CloudFormation::Stack',
+                  Properties: { TemplateURL: 'deployed-url' },
+                },
+              },
+            }
+      );
+
+      const key = { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: { UserName: 'u' } };
+      mockGetState.mockImplementation((async (stackName: string) =>
+        stackName !== 'P~Child'
+          ? null
+          : {
+              etag: 'e',
+              state: {
+                version: 19,
+                stackName,
+                region: 'us-east-1',
+                parentStack: 'P',
+                resources: { Key: key },
+                supersededResources: [
+                  { logicalId: 'Key', supersededAt: 1, state: key, heldForCredentialReaders: { holders: [] } },
+                ],
+                outputs: {},
+                lastModified: 1,
+              },
+            }) as never);
+      mockLoadRollbackJournal.mockImplementation((async (stackName: string) =>
+        stackName !== 'P~Child'
+          ? null
+          : {
+              segments: [
+                {
+                  timestamp: 1,
+                  operations: [
+                    {
+                      logicalId: 'Key',
+                      changeType: 'UPDATE',
+                      resourceType: 'AWS::IAM::AccessKey',
+                      physicalId: 'AKIANEWEXAMPLE',
+                      readersPresent: true,
+                      readerStarted: true,
+                      startedReaders: ['Fn'],
+                      previousState: { ...key, physicalId: 'AKIAOLDEXAMPLE' },
+                    },
+                  ],
+                },
+              ],
+            }) as never);
+      await expect(
+        runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation'])
+      ).rejects.toThrow();
+      expect(mockSaveState).not.toHaveBeenCalled();
+      expect(childImport).not.toHaveBeenCalled();
+      expect(mockLoadRollbackJournal.mock.calls.map((c) => (c as unknown[])[0])).toContain('P~Child');
+    } finally {
+      rmSync(tmpdirPath, { recursive: true, force: true });
+    }
+  });
+
   it("records a nested child's properties from the CHILD's deployed template, and the parent's nested row from the parent's (#6840, #7402)", async () => {
     const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-deployed-'));
     try {

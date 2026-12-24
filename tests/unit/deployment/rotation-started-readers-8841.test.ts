@@ -27,8 +27,9 @@ import {
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
+import { getNestedRevertRun } from '../../../src/deployment/nested-child-journal.js';
 import { unsettledKeyHolds } from '../../../src/deployment/unsettled-key-holds.js';
-import { pendingHoldRows, takePendingHolds, withPendingHolds } from '../../../src/deployment/pending-key-holds.js';
+import { pendingHoldRows, RollbackKeyHolds, withPendingHolds } from '../../../src/deployment/pending-key-holds.js';
 import { heldAndCurrentKeyIds } from '../../../src/deployment/held-current-keys.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -735,6 +736,53 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(backend.saveState.mock.calls.length).toBe(withoutHold + 1);
     });
 
+    it.each([
+      ['written', true],
+      ['not written', false],
+    ])("tells a nested row's revert that this stack's journal was %s", async (_l, journaled) => {
+      if (!journaled) backend.appendRollbackJournalSegment.mockImplementation(slowDown);
+      const seen: unknown[] = [];
+      const remove = provider.delete.getMockImplementation() as ((...a: unknown[]) => unknown) | undefined;
+      provider.delete.mockImplementation((...a: unknown[]) => {
+        seen.push(getNestedRevertRun()?.journaled);
+        return remove?.(...a) ?? Promise.resolve(undefined);
+      });
+      await deploy(['Cond']);
+      expect(seen).toEqual([journaled]);
+    });
+
+    it('saves the hold over the etag it read, and the result over the etag of the hold', async () => {
+      const etags: unknown[] = [];
+      let n = 0;
+      backend.saveState.mockImplementation((_s: string, _r: string, state: StackState, opts?: { expectedEtag?: string }) => {
+        saves.push(structuredClone(state));
+        etags.push([heldAndCurrentKeyIds(state).size > 0, opts?.expectedEtag]);
+        return Promise.resolve(`etag-${++n}`);
+      });
+      await deploy(['Param']);
+      const hold = etags.findIndex((e) => (e as unknown[])[0] === true);
+      expect(hold).toBeGreaterThan(0);
+      expect(etags[hold]).toEqual([true, `etag-${hold}`]);
+      expect(etags[hold + 1]).toEqual([false, `etag-${hold + 1}`]);
+    });
+
+    it('starts when the refused hold save turns out to be its own write', async () => {
+      let refused = false;
+      backend.saveState.mockImplementation((_s: string, _r: string, state: StackState) => {
+        if (heldAndCurrentKeyIds(state).size > 0 && !refused) {
+          refused = true;
+          return Promise.reject(new Error('PreconditionFailed'));
+        }
+        saves.push(structuredClone(state));
+        return Promise.resolve('etag-new');
+      });
+      backend['readOwnStateWrite'] = vi.fn().mockResolvedValue({ kind: 'own', etag: 'etag-own' });
+      await deploy(['Param']);
+      expect(refused).toBe(true);
+      expectKept(saves.at(-1)!.supersededResources, ['Param']);
+      expect(logs.lines.some((l) => l.includes('The automatic rollback did not start'))).toBe(false);
+    });
+
     it('a refused overwrite of the result says the journal is kept', async () => {
       backend.saveState.mockImplementation((_s: string, _r: string, state: StackState) =>
         isResultSave(state)
@@ -1066,6 +1114,29 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
     });
 
     it.each([
+      ['a deploy', false, ['AKIALOSTEXAMPLE']],
+      ['a dry run', true, []],
+    ])('a rotated key no state save recorded goes to retained.json at the start of %s (#9008)', async (_l, dryRun, kept) => {
+      const lost = {
+        logicalId: 'Key',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::IAM::AccessKey',
+        physicalId: 'AKIALOSTEXAMPLE',
+        readersPresent: true,
+        readerStarted: true,
+        startedReaders: ['Fn'],
+        previousState: { physicalId: 'AKIAOLDEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+      };
+      const written: string[] = [];
+      backend['loadRetainedRecord'] = vi.fn().mockResolvedValue(null);
+      backend['saveRetainedResources'] = vi.fn(async (_s: string, _r: string, entries: Array<{ physicalId: string }>) => {
+        written.push(...entries.map((e) => e.physicalId));
+      });
+      await deploy([], { dryRun, journal: { segments: [{ runId: 'r0', reason: 'no-rollback', operations: [lost] }] } });
+      expect([...new Set(written)]).toEqual(kept);
+    });
+
+    it.each([
       ['removing the key', 'DELETE'],
       ['rotating it again', 'UPDATE'],
     ])('with its journal settled by the parent, a deploy %s still never deletes the held key (#9008)', async (_l, change) => {
@@ -1262,7 +1333,7 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       // The rollback replays in AWS and its result is lost: S3 still has the hold beside the record.
       await replay(ops, structuredClone(state), failed);
       expect(unsettledKeyHolds(journal, saved)).toEqual([{ keyId: 'AKIANEWEXAMPLE', logicalId: 'Key' }]);
-      takePendingHolds(saved, ops);
+      new RollbackKeyHolds(saved, ops, false);
       expect(saved.supersededResources).toBeUndefined();
       const host = await replay(ops, saved.resources, failed);
       expectKept(host.supersededResources, ['Param']);

@@ -124,6 +124,11 @@
                  settles its children's journals (`ParentSettles`), or nowhere,
                  and an older binary (`OldBinary`), which knows neither, reads
                  the state: a held row makes it version 19, which it refuses.
+     KeepInherited  (go-to-k/cdkd#9008) a re-run over such a state that stops
+                 before its last step (`RerunStops`) writes the held row back
+                 beside the current record (`RollbackKeyHolds`,
+                 pending-key-holds.ts): it takes the row out of the loaded
+                 state to replay, and AWS may already be past that record.
      FailStop    (go-to-k/cdkd#8841) while the state has both and a journal can
                  still replay the rotation, AWS and the state disagree: the
                  stack's deploy, destroy, export, import and a parent's removal
@@ -163,12 +168,14 @@
    `HoldAhead = FALSE` is main before #9008, one witness per route, each enabling
    that route alone: `O-settle-prefix` (a parent's success or rollback drops the
    child's journal over a hold the child could not save), `O-nojournal-prefix` (the
-   journal write failed too) and `O-oldbinary-prefix` (an older cdkd). *)
+   journal write failed too) and `O-oldbinary-prefix` (an older cdkd).
+   `KeepInherited = FALSE` lets a re-run that stops early save the state without the
+   row (the `O-rerun-prefix` witness), found in review. *)
 EXTENDS FiniteSets, Naturals
 
 CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable,
           StartedKeeps, HoldCheck, StripRule, IdentityCheck, LeftoverCheck, DeleteLeftover,
-          BoundCapture, FailStop, HoldAhead,
+          BoundCapture, FailStop, HoldAhead, KeepInherited,
           \* Routes of the environment: all enabled on `O`.
           ParentMaySettle, JournalMayFail, OldBinaryRuns
 
@@ -317,6 +324,15 @@ Rollback ==
                  rotation, fwdFailed, landed, held>>
   /\ UNCHANGED <<keyVars, jVars>>
 
+\* `cdkd rollback` runs again and stops early: a step fails, or the user interrupts it.
+RerunStops ==
+  /\ Unsettled /\ copy = "kept"
+  /\ holdIn = "ahead"
+  /\ holdIn' = IF KeepInherited THEN "ahead" ELSE "journal"
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
+                 rotation, fwdFailed, landed, held>>
+  /\ UNCHANGED <<keyVars, jVars>>
+
 \* The parent stack settles its children's journals: its deploy succeeded over a removal
 \* of the child it could not finish, or its rollback finished.
 ParentSettles ==
@@ -456,7 +472,7 @@ Done == (ran = Readers \/ copy = "unstarted") /\ copy # "live" /\ UNCHANGED vars
 
 Next == (\E r \in Readers : Revert(r) \/ MoveOff(r) \/ RemoveReader(r))
           \/ SaveAhead \/ AheadFails \/ ParentSettles \/ OldBinary
-          \/ Remove \/ SaveHold \/ HoldSaveFails \/ Rollback \/ NextDeploy \/ DeleteInIam \/ ReuseName \/ Capture \/ ReCreate \/ SaveRecreate \/ Done
+          \/ Remove \/ SaveHold \/ HoldSaveFails \/ Rollback \/ RerunStops \/ NextDeploy \/ DeleteInIam \/ ReuseName \/ Capture \/ ReCreate \/ SaveRecreate \/ Done
           \/ (\E op \in {"owner", "other", "none", "ownerDestroy"} : UserCascade(op))
 
 Spec == Init /\ [][Next]_vars

@@ -8,9 +8,9 @@ import { refuseUnsettledChildKeyHolds } from '../../../src/cli/commands/export/s
 import { addSuperseded } from '../../../src/deployment/superseded-resources.js';
 import { heldAndCurrentKeyIds } from '../../../src/deployment/held-current-keys.js';
 import {
+  lostRotationKeys,
   pendingHoldRows,
-  settledHeldKeyIds,
-  takePendingHolds,
+  RollbackKeyHolds,
   withPendingHolds,
 } from '../../../src/deployment/pending-key-holds.js';
 import { refuseUnsettledKeyHoldsOf } from '../../../src/deployment/unsettled-key-holds.js';
@@ -70,21 +70,111 @@ describe('the rows a rollback saves first', () => {
     expect(pendingHoldRows([operation], resources as Record<string, ResourceState>)).toHaveLength(rows);
   });
 
-  it('come out of a loaded state only for its own journal, and leave a settled hold', () => {
-    const loaded = unsaved({ supersededResources: [heldRow(), heldRow('AKIASETTLEDEXAMPLE')] });
-    expect([...settledHeldKeyIds(loaded)]).toEqual(['AKIASETTLEDEXAMPLE']);
-    const other = structuredClone(loaded);
-    takePendingHolds(other, [op({ physicalId: 'AKIAOTHEREXAMPLE' })]);
-    expect(other).toEqual(loaded);
-    takePendingHolds(loaded, [op()]);
-    expect(loaded.supersededResources!.map((r) => r.state.physicalId)).toEqual(['AKIASETTLEDEXAMPLE']);
-  });
-
   it('are not added twice', () => {
     const rows = pendingHoldRows([op(), op()], { Key: record() });
     expect(rows).toHaveLength(1);
     expect(withPendingHolds(unsaved(), rows).supersededResources).toHaveLength(1);
     expect(withPendingHolds(state(), rows).supersededResources).toHaveLength(1);
+  });
+});
+
+/** A later rotation: NEW was replaced by NEXT. */
+const NEXT = 'AKIANEXTEXAMPLE';
+const rotatedOn = (extra: Record<string, unknown> = {}) =>
+  op({ physicalId: NEXT, previousState: record(), startedReaders: ['Later'], ...extra });
+const holders = (row: { heldForCredentialReaders?: { holders: Array<{ logicalId: string }> } } | undefined) =>
+  row?.heldForCredentialReaders?.holders.map((h) => h.logicalId).sort();
+const saved = (host: StackState, holds: RollbackKeyHolds) => {
+  const rows = holds.apply(host, host.resources).supersededResources ?? [];
+  return Object.fromEntries(rows.map((r) => [r.state.physicalId, holders(r)]));
+};
+
+describe('the holds of one rollback', () => {
+  it('leaves a settled hold and one of another journal where they are', () => {
+    const settled = heldRow('AKIASETTLEDEXAMPLE');
+    const host = unsaved({ supersededResources: [heldRow(), settled] });
+    const before = structuredClone(host);
+    new RollbackKeyHolds(host, [op({ physicalId: 'AKIAOTHEREXAMPLE' })], false);
+    expect(host).toEqual(before);
+    const holds = new RollbackKeyHolds(host, [op()], false);
+    expect(host.supersededResources).toEqual([settled]);
+    expect(saved(host, holds)).toEqual({ [NEW]: ['Fn'], AKIASETTLEDEXAMPLE: [] });
+  });
+
+  it.each([
+    ['a hold this run took', state(), [op()], false, {}],
+    ['a hold this run took', state(), [op()], true, {}],
+    ['an earlier run\'s hold', unsaved(), [op()], false, { [NEW]: ['Fn'] }],
+    ['an earlier run\'s hold', unsaved(), [op()], true, {}],
+  ])('ends %s still current, by whether every step ran', (_l, host, ops, finished, rows) => {
+    const holds = new RollbackKeyHolds(host, ops, false);
+    expect(saved(host, holds)).toEqual({ [NEW]: ['Fn'] });
+    holds.end(finished);
+    expect(saved(host, holds)).toEqual(rows);
+  });
+
+  it("keeps an earlier run's holders, published Outputs included, in the hold and on the rotation", () => {
+    const row = { ...heldRow(), heldForCredentialReaders: { holders: [{ logicalId: 'Outputs.Secret' }, { logicalId: 'Old' }] } };
+    const host = state({ supersededResources: [row] });
+    const rotation = op({ startedReaders: undefined, readerStarted: false, newCredentialOutputReads: ['Secret'] });
+    const holds = new RollbackKeyHolds(host, [rotation], false);
+    expect(rotation.startedReaders).toEqual(['Old', 'Outputs.Secret']);
+    expect(rotation.readerStarted).toBe(true);
+    expect(host.supersededResources).toBeUndefined();
+    expect(saved(host, holds)).toEqual({ [NEW]: ['Old', 'Outputs.Secret'] });
+  });
+
+  it('holds a key a later rotation replaced too, and gives its old copy back on the next load', () => {
+    const copy = { logicalId: 'Key', supersededAt: 2, state: record() };
+    const host = state({ resources: { Key: record(NEXT) }, supersededResources: [copy] });
+    const ops = [op(), rotatedOn()];
+    const first = new RollbackKeyHolds(host, ops, false).apply(host, host.resources);
+    expect(first.supersededResources!.map((r) => [r.state.physicalId, holders(r)])).toEqual([
+      [NEW, ['Fn']],
+      [NEXT, ['Later']],
+    ]);
+    const again = new RollbackKeyHolds(first, ops, false);
+    expect(first.supersededResources).toEqual([copy]);
+    again.end(true);
+    expect(again.apply(first, first.resources)).toBe(first);
+    // The later rotation reverted to a re-created key: a reader may still hold the one between.
+    expect(holders(again.apply(first, { Key: record('AKIAREMADEEXAMPLE') }).supersededResources![0])).toEqual(['Fn']);
+  });
+
+  it('a rollback of no rotation neither holds nor saves ahead', () => {
+    const host = state();
+    const holds = new RollbackKeyHolds(host, [op({ resourceType: 'AWS::SQS::Queue' })], false);
+    expect([holds.keepsKeys, holds.mustSaveAhead(host.resources)]).toEqual([false, false]);
+    expect(holds.apply(host, host.resources)).toBe(host);
+  });
+});
+
+describe('a rotation no state save recorded', () => {
+  const old = (extra: Record<string, unknown> = {}) => state({ resources: { Key: record('AKIAOLDEXAMPLE') }, ...extra });
+
+  it('is held for good from the rollback\'s first save', () => {
+    const host = old();
+    const holds = new RollbackKeyHolds(host, [op()], false);
+    expect([holds.keepsKeys, holds.mustSaveAhead(host.resources)]).toEqual([true, true]);
+    holds.end(true);
+    expect(saved(host, holds)).toEqual({ [NEW]: ['Fn'] });
+    expect(new RollbackKeyHolds(host, [op()], false).mustSaveAhead(host.resources)).toBe(false);
+  });
+
+  it.each([
+    ['current', state()],
+    ['an old copy', old({ supersededResources: [{ logicalId: 'Key', supersededAt: 1, state: record() }] })],
+    ['an orphan', old({ orphans: [{ logicalId: 'Key', orphanedAt: 1, state: record() }] })],
+    ['reverted past, its record gone', state({ resources: {} })],
+    ['followed by a key of another deploy', state({ resources: { Key: record('AKIALATEREXAMPLE') } })],
+  ])('is not one whose key is %s', (_l, host) => {
+    expect(lostRotationKeys(host, [op()], false)).toEqual([]);
+  });
+
+  it('is one only when a reader started, the published Outputs counted by the caller', () => {
+    const unread = op({ readerStarted: false, startedReaders: undefined });
+    expect(lostRotationKeys(old(), [unread], false)).toEqual([]);
+    expect(lostRotationKeys(old(), [op(), op()], false)).toHaveLength(1);
   });
 });
 
@@ -115,11 +205,22 @@ describe('the stop', () => {
     ['no state', null],
     ['no key', state({ resources: {} })],
     ['a current key', state()],
-    ['a settled hold', unsaved({ resources: {} })],
   ])('reads no journal for %s', async (_l, body) => {
     const b = backend();
     expect(await run(b, body)).toBeUndefined();
     expect(b.loadRollbackJournal).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a settled hold', unsaved({ resources: {} }), journal],
+    ['a hold whose rotation another key replaced long ago', unsaved({ resources: { Key: record('AKIALATEREXAMPLE') } }), journal],
+  ])('goes ahead for %s', async (_l, body, loaded) => {
+    expect(await run(backend(loaded), body)).toBeUndefined();
+  });
+
+  it('stops for a held key a later journaled rotation, still current, replaced', async () => {
+    const chain = { segments: [{ timestamp: 1, operations: [op()] }, { timestamp: 2, operations: [rotatedOn()] }] };
+    expect(await run(backend(chain), unsaved({ resources: { Key: record(NEXT) } }))).toBe('UNSETTLED_ACCESS_KEY_HOLD');
   });
 
   it('stops while the journal can replay the rotation, and goes ahead once it is gone', async () => {

@@ -1,6 +1,9 @@
+import { heldRotationKey } from './credential-rotation-marks.js';
+
 const ACCESS_KEY = 'AWS::IAM::AccessKey';
 
-type Row = { state?: { physicalId?: unknown } | null; heldForCredentialReaders?: unknown } | null;
+type State = { physicalId?: unknown } | null;
+type Row = { state?: State; heldForCredentialReaders?: unknown } | null;
 
 export function isHeldRow(row: unknown): boolean {
   return (row as Row)?.heldForCredentialReaders !== undefined;
@@ -25,4 +28,32 @@ export function heldAndCurrentKeyIds(state: unknown): Set<string> {
     if (held.has(r.physicalId)) both.add(r.physicalId);
   }
   return both;
+}
+
+/**
+ * The held keys of `state` that say a rollback of `ops` never saved its result: each current one,
+ * and each that a later journaled rotation, still current, replaced.
+ */
+export function unsavedHoldKeyIds(state: unknown, ops: readonly unknown[]): Set<string> {
+  const { resources, supersededResources } = (state ?? {}) as Record<string, unknown>;
+  const started = new Set(ops.map(heldRotationKey).filter((id) => id !== undefined));
+  const ids = new Set([...heldAndCurrentKeyIds(state)].filter((id) => started.has(id)));
+  if (!Array.isArray(supersededResources) || resources === null || typeof resources !== 'object') {
+    return ids;
+  }
+  const held = new Set(
+    supersededResources.filter(isHeldRow).map((row) => (row as Row)?.state?.physicalId)
+  );
+  const current = new Set(
+    Object.values((resources ?? {}) as Record<string, State | undefined>).map((r) => r?.physicalId)
+  );
+  for (const op of ops as Array<{
+    physicalId?: unknown;
+    previousState?: { physicalId?: unknown };
+  }>) {
+    const old = op?.previousState?.physicalId;
+    if (typeof old !== 'string' || old === op.physicalId || !current.has(op.physicalId)) continue;
+    if (held.has(old) && started.has(old)) ids.add(old);
+  }
+  return ids;
 }
