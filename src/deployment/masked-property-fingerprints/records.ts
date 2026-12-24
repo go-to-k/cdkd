@@ -25,6 +25,7 @@ import {
   everyOtherInputConcrete,
   everyOtherInputProven,
   maskedInputWalk,
+  type SpelledTexts,
 } from './nested-outputs.js';
 
 export type InputFingerprinter = (key: string) => Promise<string | undefined>;
@@ -33,8 +34,8 @@ export type BindingFingerprinter = InputFingerprinter & {
   binding(key: string): Promise<string | undefined>;
   form(key: string): Promise<unknown>;
   concrete(key: string): Promise<boolean>;
-  /** Digest of the reference texts the property's kept inputs stood for. */
-  spelled(key: string): Promise<string | undefined>;
+  /** Digests of the reference texts the property's kept inputs stood for. */
+  spelled(key: string): Promise<SpelledTexts | undefined>;
   passedSecretBinding(
     key: string
   ): Promise<{ parameters: readonly string[]; fingerprint: string | undefined } | undefined>;

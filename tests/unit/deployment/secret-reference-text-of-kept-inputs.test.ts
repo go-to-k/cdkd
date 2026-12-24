@@ -138,10 +138,10 @@ const rows = Object.entries(ROWS).map(
 );
 
 function digestOf(pairs: Array<[unknown, unknown]>): string {
-  const digest = createHash('sha256')
-    .update(canonicalJson({ layout: 1, pairs: pairs.map((pair) => canonicalJson(pair)).sort() }))
-    .digest('hex');
-  return `spelled-sha256:${digest}`;
+  const digests = pairs.map(([node, text]) =>
+    createHash('sha256').update(canonicalJson({ layout: 1, node, text })).digest('hex')
+  );
+  return `spelled-sha256:${digests.sort().join(',')}`;
 }
 
 function recordOf(h: ReturnType<typeof secretSplitHarness>, stack = PARENT): ResourceState {
@@ -296,6 +296,153 @@ describe('an input pointed at another secret', () => {
   });
 });
 
+describe('an input the property does not take', () => {
+  const REF_OTHER = { Ref: 'Other' };
+  const PW = { Pw: { Type: 'String', NoEcho: true } };
+  const OVER_SECRET = { Has: { 'Fn::Not': [{ 'Fn::Equals': [{ Ref: 'Pw' }, ''] }] } };
+  const MAPPED = { Mappings: { Names: { dev: { db: A, plain: 'one' } } } };
+  const defaulted = (key: string): unknown => ({
+    'Fn::FindInMap': ['Names', 'dev', key, { DefaultValue: REF_OTHER }],
+  });
+
+  /** `Db` is taken and `Other` is not. */
+  const CASES: Record<string, [unknown, object?]> = {
+    'the other branch of a condition over a NoEcho parameter': [
+      { 'Fn::If': ['Has', REF_DB, REF_OTHER] },
+      { Conditions: OVER_SECRET },
+    ],
+    'the first branch of a condition over a NoEcho parameter': [
+      { 'Fn::If': ['Hasnt', REF_OTHER, REF_DB] },
+      { Conditions: { Hasnt: { 'Fn::Equals': [{ Ref: 'Pw' }, ''] } } },
+    ],
+    'an element a literal index skips': [{ 'Fn::Select': [1, [REF_OTHER, REF_DB]] }],
+    'an element an index in text skips': [{ 'Fn::Select': ['0', [REF_DB, REF_OTHER]] }],
+    'an element an index parameter skips': [{ 'Fn::Select': [{ Ref: 'At' }, [REF_OTHER, REF_DB]] }],
+    'a variable Fn::Sub does not name': [
+      { 'Fn::Sub': ['${Used}', { Used: REF_DB, Spare: REF_OTHER }] },
+    ],
+    'a default beside a present entry': [join(REF_DB, defaulted('plain')), MAPPED],
+  };
+  const at =
+    (value: unknown, extra: object = {}) =>
+    (db: string, other: string, property: string): CloudFormationTemplate =>
+      templateOf(join(value, API), property, {
+        Parameters: {
+          Db: { Type: 'String', Default: db },
+          Other: { Type: 'String', Default: other },
+          At: { Type: 'Number', Default: 1 },
+          Pw: { ...PW.Pw, Default: 'noecho-word' },
+        },
+        ...extra,
+      });
+
+  describe.each(Object.entries(CASES))('%s', (_name, [value, extra]) => {
+    it.each(['Value', CREATE_ONLY])('%s: pointed elsewhere, nothing is planned', async (property) => {
+      const template = at(value, extra);
+      const h = secretSplitHarness();
+      await h.deploy(template(A, API, property));
+      expect(recordOf(h).properties[property]).toBe('***');
+
+      log.lines.length = 0;
+      expect((await h.diff(template(A, B, property))).changes.get('R')!.changeType).toBe('NO_CHANGE');
+      await h.deploy(template(A, B, property));
+      expect(h.sent).toEqual([]);
+      // Nothing proves which branch the last deploy took.
+      const warned = extra !== undefined && 'Conditions' in extra;
+      expect(log.lines.some((line) => line.includes('cannot be proven unchanged'))).toBe(warned);
+
+      const { propertyChanges } = (await h.diff(template(B, B, property))).changes.get('R')!;
+      expect(propertyChanges).toMatchObject([
+        { path: property, requiresReplacement: property === CREATE_ONLY },
+      ]);
+    });
+  });
+
+  it('the entry is the same for both verdicts of a condition over a NoEcho parameter', async () => {
+    const template = (word: string): CloudFormationTemplate => {
+      const t = at({ 'Fn::If': ['Has', REF_DB, REF_OTHER] }, { Conditions: OVER_SECRET })(A, B, 'Value');
+      (t.Parameters!['Pw'] as unknown as Record<string, unknown>)['Default'] = word;
+      return t;
+    };
+    const entries: string[] = [];
+    for (const word of ['noecho-word', '']) {
+      const h = secretSplitHarness();
+      await h.deploy(template(word));
+      entries.push(spelledOf(recordOf(h))['Value']!);
+      expect(h.live.get('R')!['Value']).toBe(
+        `${store.values[word === '' ? 'dbtwo' : 'dbone']!}/${api}`
+      );
+    }
+    expect(entries[0]).toContain(digestOf([[REF_DB, A], [REF_OTHER, B]]));
+    expect(entries[1]).toBe(entries[0]);
+  });
+
+  it.each([
+    ['NoValue may move the elements', { 'Fn::Select': [0, [REF_OTHER, { Ref: 'AWS::NoValue' }]] }, {}],
+    ['the default is taken', defaulted('absent'), MAPPED],
+  ])('%s: the input counts', async (_name, value, extra) => {
+    const template = at(value, extra);
+    const h = secretSplitHarness();
+    await h.deploy(template(A, API, 'Value'));
+    expect((await h.diff(template(A, B, 'Value'))).changes.get('R')!.changeType).toBe('UPDATE');
+  });
+
+  it('an entry beside a default that is not taken is compared', async () => {
+    const template = at(defaulted('plain'), MAPPED);
+    const h = secretSplitHarness();
+    await h.deploy(template(A, API, 'Value'));
+    const next = template(A, API, 'Value');
+    next.Mappings = { Names: { dev: { db: A, plain: 'two' } } } as never;
+    expect((await h.diff(next)).changes.get('R')!.changeType).toBe('UPDATE');
+  });
+});
+
+describe('an older record beside a planned update', () => {
+  const at = (reference: string, tier: string): CloudFormationTemplate => {
+    const template = ROWS['a parameter beside a reference']!.template(reference);
+    template.Resources['R']!.Properties!['Tier'] = tier;
+    return template;
+  };
+  const warnings = (): string[] =>
+    log.lines.filter((line) => line.includes('cannot be proven unchanged'));
+
+  it('a refused update leaves no entry, so the retry still sends or warns', async () => {
+    const h = secretSplitHarness();
+    await h.deploy(at(A, 'Standard'));
+    delete recordOf(h).maskedPropertySpelledFingerprints;
+
+    log.lines.length = 0;
+    h.refuse.add('R');
+    await expect(h.deploy(at(B, 'Advanced'))).rejects.toThrow();
+    h.refuse.clear();
+    expect(spelledOf(recordOf(h))).toEqual({});
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]).toContain('the update planned for this resource sends that change too');
+    expect(warnings()[0]).not.toContain('is not sent');
+
+    await h.deploy(at(B, 'Advanced'));
+    expect(h.live.get('R')!['Value']).toBe(`${store.values['dbtwo']!}/${api}`);
+    expect(spelledOf(recordOf(h))['Value']).toContain(digestOf([[REF_DB, B]]));
+    log.lines.length = 0;
+    await h.deploy(at(B, 'Advanced'));
+    expect(warnings()).toEqual([]);
+  });
+
+  it('the refused edit taken back out: the retry warns that the reference is not sent', async () => {
+    const h = secretSplitHarness();
+    await h.deploy(at(A, 'Standard'));
+    delete recordOf(h).maskedPropertySpelledFingerprints;
+    h.refuse.add('R');
+    await expect(h.deploy(at(B, 'Advanced'))).rejects.toThrow();
+    h.refuse.clear();
+    log.lines.length = 0;
+    await h.deploy(at(B, 'Standard'));
+    expect(h.sent).toEqual([]);
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]).toContain('that change is not sent');
+  });
+});
+
 describe('a parameter recorded as its reference', () => {
   const NAMED = {
     'Fn::Join': ['', ['{{resolve:secretsmanager:', { Ref: 'S' }, '}}']],
@@ -383,6 +530,6 @@ describe('an input whose text must not be hashed', () => {
         resolve: async () => resolved,
       }
     ).spelled('Value');
-    expect(spelled).toBe(hashed ? digestOf([[read, B]]) : undefined);
+    expect(spelled?.entry).toBe(hashed ? digestOf([[read, B]]) : undefined);
   });
 });

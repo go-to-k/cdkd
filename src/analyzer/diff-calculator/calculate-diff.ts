@@ -36,6 +36,7 @@ import {
   publicReferencesMoved,
   maskedSpelledFingerprintsFor,
   spelledReferencesVerdict,
+  type InputFingerprinter,
   type MaskedInputSources,
   type PublicReferenceOf,
   type UnverifiedPassedSecret,
@@ -159,6 +160,12 @@ export async function calculateDiff(
     if (perProp.size > 0) rawGetAttRefs.set(logicalId, perProp);
   }
 
+  const unrecordedSpelled: Array<{
+    logicalId: string;
+    keys: string[];
+    shown: ReadonlySet<string>;
+    fingerprinter: InputFingerprinter;
+  }> = [];
   for (const [logicalId, desiredResource] of Object.entries(desiredResources)) {
     if (desiredResource.Type === 'AWS::CDK::Metadata') {
       this.logger.debug(`Skipping metadata resource: ${logicalId}`);
@@ -378,7 +385,7 @@ export async function calculateDiff(
         rebaselined: new Map(rebaselined),
         warn: (message) => this.logger.warn(message),
       });
-      const spelledBackfill: string[] = [];
+      const unrecorded: string[] = [];
       if (maskedInputs !== undefined) {
         const recordedProps = (currentResource.properties ?? {}) as Record<string, unknown>;
         for (const key of maskedPropertyFingerprintsOf(currentResource).keys()) {
@@ -403,18 +410,16 @@ export async function calculateDiff(
           );
           if (spelled === 'moved') moved.push(key);
           if (spelled !== 'unrecorded') continue;
-          spelledBackfill.push(key);
-          if (reported.has(key)) continue;
-          this.logger.warn(
-            safeMsg`${logicalId}: ${key} is recorded masked by a cdkd version that did not record which secret its inputs refer to, so it cannot be proven unchanged and is treated as unchanged. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, that change is not sent: edit the property's expression in the template to send it. A deploy records the references, and changes made after that deploy are sent.`
-          );
+          unrecorded.push(key);
         }
       }
-      if (spelledBackfill.length > 0 && maskedFingerprinter && maskedInputs?.spelledBackfills) {
-        maskedInputs.spelledBackfills.set(
+      if (unrecorded.length > 0 && maskedFingerprinter) {
+        unrecordedSpelled.push({
           logicalId,
-          await maskedSpelledFingerprintsFor(spelledBackfill, maskedFingerprinter)
-        );
+          keys: unrecorded,
+          shown: reported,
+          fingerprinter: maskedFingerprinter,
+        });
       }
       for (const key of moved) {
         if (reported.has(key)) continue;
@@ -615,6 +620,30 @@ export async function calculateDiff(
   } while (markRenames());
   // Must follow the replacement passes: a resource replaced anyway is not marked.
   dropSupersededProviderReplacements(changes);
+
+  for (const { logicalId, keys, shown, fingerprinter } of unrecordedSpelled) {
+    const change = changes.get(logicalId);
+    const updated =
+      forcedReplacements.has(logicalId) ||
+      (change?.propertyChanges?.length ?? 0) > 0 ||
+      change?.providerReplacement !== undefined ||
+      change?.nestedChildHeal === true;
+    for (const key of keys) {
+      if (shown.has(key)) continue;
+      this.logger.warn(
+        safeMsg`${logicalId}: ${key} is recorded masked by a cdkd version that did not record which secret its inputs refer to, so it cannot be proven unchanged and is ` +
+          (updated
+            ? 'not shown as a change. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, the update planned for this resource sends that change too.'
+            : "treated as unchanged. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, that change is not sent: edit the property's expression in the template to send it. A deploy records the references, and changes made after that deploy are sent.")
+      );
+    }
+    // Stamped before a planned update is sent, the entry would claim the new secret if AWS refuses.
+    if (updated) continue;
+    maskedInputs?.spelledBackfills?.set(
+      logicalId,
+      await maskedSpelledFingerprintsFor(keys, fingerprinter)
+    );
+  }
 
   const summary = this.getSummary(changes);
   this.logger.debug(

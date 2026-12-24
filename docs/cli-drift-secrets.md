@@ -130,7 +130,10 @@ Every other property of the resource is compared.
 
 A record an older cdkd wrote does not say where its masks came from. Such a
 mask is listed as `derivedSecret`, whatever its source, and no deploy is needed
-for that. A record with no hash of the property's template text (written before
+for that. Two shapes are listed as `uncertifiedBaseline` instead, with exit code
+`2`, until a deploy saves the record: a list that also holds a readable
+reference and that AWS returns in another order, and the `DefinitionString` of a
+state machine. A record with no hash of the property's template text (written before
 v0.294.10, or by `cdkd import`) reports the mask as drift on every run, with
 exit code `1`, until a `cdkd deploy` saves the record again. For such a record,
 `--accept` declines the property and `--revert` sends back the value AWS has.

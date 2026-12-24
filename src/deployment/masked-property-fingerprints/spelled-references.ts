@@ -5,6 +5,7 @@
 import type { ResourceState } from '../../types/state.js';
 import { boundSpelledFingerprints, SPELLED_FINGERPRINT_PREFIX } from './core.js';
 import { isPlainObject } from './input-walk.js';
+import type { SpelledTexts } from './nested-outputs.js';
 import {
   type BindingFingerprinter,
   type InputFingerprinter,
@@ -14,16 +15,18 @@ import {
 /** `'unrecorded'`: an older cdkd wrote the record, so nothing tells which secret it was sent with. */
 export type SpelledVerdict = 'same' | 'moved' | 'unrecorded';
 
-async function entryOf(
+async function textsOf(
   key: string,
   fingerprinter: InputFingerprinter | undefined
-): Promise<string | undefined> {
+): Promise<SpelledTexts | undefined> {
   const spelled = (fingerprinter as Partial<BindingFingerprinter> | undefined)?.spelled;
   if (fingerprinter === undefined || spelled === undefined) return undefined;
   try {
-    const digest = await spelled(key);
-    const input = digest === undefined ? undefined : await fingerprinter(key);
-    return input === undefined ? undefined : `${digest}+${input}`;
+    const texts = await spelled(key);
+    const input = texts === undefined ? undefined : await fingerprinter(key);
+    return texts === undefined || input === undefined
+      ? undefined
+      : { ...texts, entry: `${texts.entry}+${input}` };
   } catch {
     return undefined;
   }
@@ -35,8 +38,8 @@ export async function maskedSpelledFingerprintsFor(
 ): Promise<Record<string, string>> {
   const entries: Array<[string, string]> = [];
   for (const key of keys) {
-    const entry = await entryOf(key, fingerprinter);
-    if (entry !== undefined) entries.push([key, entry]);
+    const texts = await textsOf(key, fingerprinter);
+    if (texts !== undefined) entries.push([key, texts.entry]);
   }
   return Object.fromEntries(entries) as Record<string, string>;
 }
@@ -56,13 +59,12 @@ export async function spelledReferencesVerdict(
   key: string,
   fingerprinter: InputFingerprinter | undefined
 ): Promise<SpelledVerdict> {
-  const now = await entryOf(key, fingerprinter);
+  const now = await textsOf(key, fingerprinter);
   if (now === undefined) return 'same';
   const recorded = maskedPropertySpelledFingerprintsOf(record).get(key);
   if (recorded === undefined) return 'unrecorded';
-  const digest = (entry: string): string =>
-    entry.slice(SPELLED_FINGERPRINT_PREFIX.length).split('+')[0]!;
-  return digest(recorded) === digest(now) ? 'same' : 'moved';
+  const sent = recorded.slice(SPELLED_FINGERPRINT_PREFIX.length).split('+')[0]!.split(',');
+  return now.used.every((digest) => sent.includes(digest)) ? 'same' : 'moved';
 }
 
 /** Adds the entries an older record lacks, so the next move is seen. Sends nothing. */

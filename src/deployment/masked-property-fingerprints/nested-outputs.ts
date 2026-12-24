@@ -37,6 +37,7 @@ import {
   type ParameterInput,
   type Taint,
   type Walk,
+  type SpelledInput,
 } from './input-walk.js';
 
 /**
@@ -378,6 +379,13 @@ export async function nestedOutputInput(
   return resolvedInput(node, walk);
 }
 
+export interface SpelledTexts {
+  /** One digest per kept input, taken or not. */
+  entry: string;
+  /** The digests of the inputs the property takes. Compare only; never record. */
+  used: readonly string[];
+}
+
 export async function maskedInputFingerprint(
   templateValue: unknown,
   sources: MaskedInputSources
@@ -385,12 +393,17 @@ export async function maskedInputFingerprint(
   return (await maskedInputWalk(templateValue, sources))?.fingerprint;
 }
 
-function spelledDigest(spelled: ReadonlyArray<[unknown, unknown]>): string | undefined {
+function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefined {
   if (spelled.length === 0) return undefined;
-  const pairs = [...new Set(spelled.map((pair) => canonicalJson(pair)))].sort();
-  return `${SPELLED_FINGERPRINT_PREFIX}${createHash('sha256')
-    .update(canonicalJson({ layout: SPELLED_FINGERPRINT_LAYOUT, pairs }))
-    .digest('hex')}`;
+  const digestOf = ({ node, text }: SpelledInput): string =>
+    createHash('sha256')
+      .update(canonicalJson({ layout: SPELLED_FINGERPRINT_LAYOUT, node, text }))
+      .digest('hex');
+  const digests = [...new Set(spelled.map(digestOf))].sort();
+  return {
+    entry: `${SPELLED_FINGERPRINT_PREFIX}${digests.join(',')}`,
+    used: [...new Set(spelled.filter((input) => input.used).map(digestOf))],
+  };
 }
 
 export async function maskedInputWalk(
@@ -398,10 +411,11 @@ export async function maskedInputWalk(
   sources: MaskedInputSources,
   covered?: ReadonlySet<string>
 ): Promise<
-  { fingerprint: string; form: unknown; proven: boolean; spelled: string | undefined } | undefined
+  | { fingerprint: string; form: unknown; proven: boolean; spelled: SpelledTexts | undefined }
+  | undefined
 > {
   let part: InputForm;
-  const spelled: Array<[unknown, unknown]> = [];
+  const spelled: SpelledInput[] = [];
   try {
     part = await inputForm(templateValue, {
       ...(covered === undefined ? newWalk(sources) : newWalk(sources, undefined, covered)),
@@ -415,7 +429,7 @@ export async function maskedInputWalk(
     fingerprint: inputFingerprintOf(part.form, templateValue),
     form: part.form,
     proven: covered !== undefined && isProven(part),
-    spelled: spelledDigest(spelled),
+    spelled: spelledTexts(spelled),
   };
 }
 

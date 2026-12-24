@@ -162,7 +162,7 @@ export interface ResourceState {
   maskedPropertyReferenceFingerprints?: Record<string, string> | undefined;
 
   /**
-   * Hash of the reference TEXT each kept input stood for, bound to the input hash. Never hash a
+   * One hash per kept input, of the reference TEXT it stood for, bound to the input hash. Never hash a
    * resolved, `NoEcho` or parent-passed value.
    */
   maskedPropertySpelledFingerprints?: Record<string, string> | undefined;
