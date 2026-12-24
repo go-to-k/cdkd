@@ -451,7 +451,7 @@ async function evaluatedEcho(
   );
   if (echoed === undefined) return undefined;
   resolver.logger.debug(
-    `Resolved Fn::GetAtt from the property it repeats: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)}`
+    safeMsg`Resolved Fn::GetAtt from the property it repeats: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)}`
   );
   return echoed;
 }

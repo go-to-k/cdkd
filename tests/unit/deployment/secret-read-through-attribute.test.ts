@@ -413,8 +413,8 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       const after = e.state().resources;
       for (const [id, record] of Object.entries(JSON.parse(before) as typeof after)) {
         // A value under the needle floor gets its input fingerprint on the second save.
-        if (id === 'P') delete (after[id] as Record<string, unknown>)['maskedPropertyInputFingerprints'];
-        if (id === 'P') delete (record as Record<string, unknown>)['maskedPropertyInputFingerprints'];
+        if (id === 'P') delete (after[id] as unknown as Record<string, unknown>)['maskedPropertyInputFingerprints'];
+        if (id === 'P') delete (record as unknown as Record<string, unknown>)['maskedPropertyInputFingerprints'];
         expect(after[id], id).toEqual(record);
       }
     });

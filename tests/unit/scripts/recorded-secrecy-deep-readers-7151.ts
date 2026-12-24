@@ -553,4 +553,28 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9067: a hit only withholds: the setting is not sent, and drift does not compare it",
   },
+  "src/deployment/deploy-engine/update/repeated-secret-repair.ts#storedFormOf#isMaskLeaf(stored)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit replaces a recorded plaintext by the mask; nothing is sent or unmasked",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#noteFreshSecretEcho#carriesSecretMask(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: an attribute that is already stored text is left to the recorded path; it records no secret from it",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#noteFreshSecretEcho#valueMentionsDynamicReference(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: an attribute that is already stored text is left to the recorded path; it records no secret from it",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#evaluateRecordedSecretEcho#carriesSecretMask(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit re-evaluates the producer property's template source, and the result is used only when its stored form equals the record",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#evaluateRecordedSecretEcho#valueMentionsDynamicReference(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit re-evaluates the producer property's template source, and the result is used only when its stored form equals the record",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#withRepeatedPropertiesMasked#holdsMaskLeaf(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the attribute that repeats the property; it never unmasks",
+  },
 };

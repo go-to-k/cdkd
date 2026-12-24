@@ -34,10 +34,26 @@ already hold them, use [`cdkd scrub`](cli-scrub.md). This page is part of
 | The `Fn::Base64` encoding of a secret reference, such as EC2 `UserData` | `***` |
 | A value an intrinsic derives from a secret reference: an `Fn::Split` piece or list, a `Fn::Join` / `Fn::Sub` over a piece | `***` |
 | A value in which two secret values overlap, so no single reference renders it | `***` |
+| A value read with `Fn::GetAtt` from another resource's attribute that repeats a property built from a secret, such as an `AWS::SSM::Parameter`'s `Value` | What the record holds for that property: the reference text or `***` |
 
 A reference can be resolved again on the next deploy, so storing it costs
 nothing. A mask cannot be turned back into the value, and the rest of this
 page describes what follows from that.
+
+### A secret read through another resource's attribute
+
+When a deploy has to send such a value again, cdkd evaluates the property it
+came from again, so the template is the only source of the value. After you
+rotate a secret, a reader that changes for another reason receives today's
+value, even if the resource it reads was not updated.
+
+> [!WARNING]
+> Versions of cdkd without this rule stored these values in plain text. The
+> next `cdkd deploy` replaces them in the record without updating any
+> resource, and [`cdkd scrub`](cli-scrub.md) finds and replaces them too.
+> Rotate the secret afterwards: earlier object versions of `state.json` still
+> hold it. Repair the record first, because neither command can recognise the
+> old value after a rotation.
 
 ## Values that are stored in the clear
 
@@ -280,7 +296,9 @@ select is not refused.
   an attribute;
 - the record of a resource the template no longer names, such as a resource
   being deleted or an `orphans` entry;
-- outputs saved after the deploy failed while resolving outputs.
+- outputs saved after the deploy failed while resolving outputs;
+- a piece of a `{{resolve:...}}` value shorter than 4 characters that is
+  passed to a nested stack's parameter, in the nested stack's record.
 
 The contributor page
 [State schema internals](state-schema-internals.md#version-11-stores-noecho-values-as)

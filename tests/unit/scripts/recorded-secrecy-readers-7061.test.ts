@@ -1127,6 +1127,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: "the import input's Value (the template's, or on the heal path the record's redacted properties): no provenance field arrives in the input",
   },
+  "src/deployment/secret-redaction/repeated-property.ts#withRepeatedPropertiesMasked#holdsMaskLeaf(stored.value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the attribute that repeats the property; it never unmasks",
+  },
 };
 
 const recordFieldTextCache = new Map<string, { text: string; result: ReturnType<typeof recordFieldTextReadsIn> }>();

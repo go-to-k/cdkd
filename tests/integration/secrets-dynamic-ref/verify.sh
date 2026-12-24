@@ -119,6 +119,10 @@ B64_IN_PARAM_NAME="cdkd-test-dynref-b64-in-${ACCOUNT_ID}"
 # Issue #4986: the gated `OverlapSecret` and `OverlapParam` (Phase 1b2e creates
 # them, Phase 1b3 deletes them) share this name. Must match the stack's spelling.
 OVERLAP_NAME="cdkd-test-dynref-overlap-${ACCOUNT_ID}"
+# Issue #9160: the out-of-band secret Phase 1b8's producers read, and the name
+# prefix of its gated parameters. Must match the stack's own spelling.
+ECHO_SECRET_NAME="cdkd-test-dynref-echo-${ACCOUNT_ID}"
+ECHO_SUFFIXES="source piece-source whole piece joined"
 # SecureString counterpart (issue #1901). Created by THIS script, not by the
 # stack: CloudFormation cannot create a SecureString parameter, so the fixture
 # only references it.
@@ -534,6 +538,12 @@ cleanup() {
   # Issue #4986: Phase 1b2e's gated parameter and secret (same name for both).
   aws ssm delete-parameter --name "${OVERLAP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws secretsmanager delete-secret --secret-id "${OVERLAP_NAME}" \
+    --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
+  # Issue #9160: Phase 1b8's gated parameters, and the secret this script creates.
+  for echo_suffix in ${ECHO_SUFFIXES}; do
+    aws ssm delete-parameter --name "cdkd-test-dynref-echo-${echo_suffix}-${ACCOUNT_ID}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
+  aws secretsmanager delete-secret --secret-id "${ECHO_SECRET_NAME}" \
     --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
   # The SecureString parameter is created by this script, so cdkd never deletes
   # it — the ONLY thing that keeps it from being an orphan is this sweep.
@@ -2319,6 +2329,230 @@ if jq -e '.outputs | has("FullWidthExport")' "${FW_DROPPED}" >/dev/null; then
   exit 1
 fi
 aws s3 cp "${FW_DROPPED}" "s3://${STATE_BUCKET}/${STATE_KEY}" --quiet
+
+# --- Phase 1b8: a secret read back through another resource's Fn::GetAtt (issue #9160)
+# `EchoSource` holds a whole secret and `EchoPieceSource` an `Fn::Split` piece of
+# it. `EchoWhole`, `EchoPiece`, `EchoJoined` and two outputs read them through
+# `Fn::GetAtt` only. The secret is created here and named by reference alone, so
+# NO object of this stack may hold any of it: the checks need no exemption.
+echo "==> Phase 1b8: a secret read back through Fn::GetAtt (issue #9160)"
+ECHO_HEAD="echohead7q"
+ECHO_TAIL="echotail9z"
+ECHO_REF="{{resolve:secretsmanager:${ECHO_SECRET_NAME}:SecretString:token}}"
+ECHO_STATE=$(mktemp)
+ECHO_HEALTHY=$(mktemp)
+ECHO_SEEDED=$(mktemp)
+ECHO_VERSIONS_BEFORE=$(mktemp)
+ECHO_OBJECT=$(mktemp)
+SCRATCH_FILES+=("${ECHO_STATE}" "${ECHO_HEALTHY}" "${ECHO_SEEDED}" "${ECHO_VERSIONS_BEFORE}" "${ECHO_OBJECT}")
+
+# echo_diag <text>: the text with this phase's secret withheld, for a failure message.
+echo_diag() {
+  local v="$1"
+  v=${v//"${ECHO_HEAD}"/<head>}
+  v=${v//"${ECHO_TAIL}"/<tail>}
+  diag_output "${v}"
+}
+# echo_no_leak <what> <text>
+echo_no_leak() {
+  if [[ "$2" == *"${ECHO_HEAD}"* ]] || [[ "$2" == *"${ECHO_TAIL}"* ]]; then
+    echo "FAIL: $1 carries a secret read through Fn::GetAtt (issue #9160)" >&2
+    echo_diag "$2"
+    exit 1
+  fi
+}
+# echo_live <suffix> <field> -> Value or Version of one gated parameter
+echo_live() {
+  aws ssm get-parameter --name "cdkd-test-dynref-echo-$1-${ACCOUNT_ID}" --region "${REGION}" \
+    --query "Parameter.$2" --output text
+}
+echo_live_versions() {
+  local suffix
+  for suffix in ${ECHO_SUFFIXES}; do printf '%s=%s ' "${suffix}" "$(echo_live "${suffix}" Version)"; done
+}
+# echo_deploy <what> <CDKD_TEST_ATTR_ECHO value> -> ECHO_OUT
+echo_deploy() {
+  if ! ECHO_OUT=$(CDKD_TEST_ATTR_ECHO="$2" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes 2>&1); then
+    echo "FAIL: $1 exited non-zero (issue #9160)" >&2
+    echo_diag "${ECHO_OUT}"
+    exit 1
+  fi
+  echo_no_leak "the --verbose log of $1" "${ECHO_OUT}"
+}
+# echo_versions -> "<key> <version id>" of every object version under the stack's prefix
+echo_versions() {
+  aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "${STATE_PREFIX}" --output json \
+    | jq -r '.Versions // [] | .[] | "\(.Key) \(.VersionId)"' | sort
+}
+# echo_assert_state <what>: current state holds no plaintext, and each reader and
+# output its stored form.
+echo_assert_state() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${ECHO_STATE}" --quiet
+  if grep -qF -e "${ECHO_HEAD}" -e "${ECHO_TAIL}" "${ECHO_STATE}"; then
+    echo "FAIL: $1 holds a secret read through Fn::GetAtt in plaintext (issue #9160), at:" >&2
+    jq -r --arg h "${ECHO_HEAD}" --arg t "${ECHO_TAIL}" \
+      'paths(type == "string" and (contains($h) or contains($t))) | map(tostring) | join(".")' "${ECHO_STATE}" >&2
+    exit 1
+  fi
+  local forms
+  forms=$(jq -c '[.resources.EchoWhole.properties.Value, .resources.EchoPiece.properties.Value,
+    .resources.EchoJoined.properties.Value, .outputs.EchoWholeOut, .outputs.EchoPieceOut]' "${ECHO_STATE}")
+  if [ "${forms}" != "$(jq -nc --arg ref "${ECHO_REF}" '[$ref, "***", "***", $ref, "***"]')" ]; then
+    echo "FAIL: $1 does not hold [reference, ***, ***, reference, ***] for the readers and outputs (issue #9160)" >&2
+    echo_diag "${forms}"
+    exit 1
+  fi
+}
+# echo_seed: write the readers and outputs the way an older cdkd recorded them.
+echo_seed() {
+  jq --arg whole "${ECHO_HEAD}:${ECHO_TAIL}" --arg piece "${ECHO_TAIL}" '
+    def old($v): .properties.Value = $v
+      | if (.attributes | type) == "object" then .attributes.Value = $v else . end
+      | if (.observedProperties | type) == "object" then .observedProperties.Value = $v else . end
+      | with_entries(select(.key | test("^(masked|derivedSecret|noEcho|referenceProvenance)") | not));
+    .resources.EchoWhole |= old($whole)
+    | .resources.EchoPiece |= old($piece)
+    | .resources.EchoJoined |= old("app-" + $piece)
+    | .outputs.EchoWholeOut = $whole
+    | .outputs.EchoPieceOut = $piece' "${ECHO_HEALTHY}" > "${ECHO_SEEDED}"
+  if [ "$(jq -r '.resources.EchoPiece.properties.Value' "${ECHO_SEEDED}")" != "${ECHO_TAIL}" ]; then
+    echo "FAIL: premise: the seeded record does not hold the piece in plaintext (issue #9160)" >&2
+    exit 1
+  fi
+  aws s3 cp "${ECHO_SEEDED}" "s3://${STATE_BUCKET}/${STATE_KEY}" --quiet
+}
+
+aws secretsmanager create-secret --name "${ECHO_SECRET_NAME}" --region "${REGION}" \
+  --secret-string "{\"token\":\"${ECHO_HEAD}:${ECHO_TAIL}\"}" >/dev/null
+echo_versions > "${ECHO_VERSIONS_BEFORE}"
+
+echo_deploy "the deploy that creates the readers" true
+ECHO_SHAPE=$(jq -r '.Resources as $r
+  | [($r.EchoPieceSource.Properties.Value | .["Fn::Select"][1] | has("Fn::Split")),
+     ($r.EchoWhole.Properties.Value == {"Fn::GetAtt": ["EchoSource", "Value"]}),
+     ($r.EchoPiece.Properties.Value == {"Fn::GetAtt": ["EchoPieceSource", "Value"]}),
+     ($r.EchoJoined.Properties.Value | has("Fn::Join"))] | all' "${SYNTH_TEMPLATE}")
+if [ "${ECHO_SHAPE}" != "true" ]; then
+  echo "FAIL: premise: the readers did not synthesize as Fn::GetAtt over a whole secret and an Fn::Split piece (issue #9160)" >&2
+  exit 1
+fi
+if [ "$(echo_live whole Value)" != "${ECHO_HEAD}:${ECHO_TAIL}" ] || [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] \
+  || [ "$(echo_live joined Value)" != "app-${ECHO_TAIL}" ]; then
+  echo "FAIL: a live reader does not hold the real value (issue #9160)" >&2
+  exit 1
+fi
+echo_assert_state "state.json after the deploy that creates the readers"
+echo "    OK: AWS holds the real values; state and the --verbose log hold none of them (#9160)"
+
+ECHO_LIVE_VERSIONS=$(echo_live_versions)
+echo_deploy "the unchanged redeploy" true
+if [[ "${ECHO_OUT}" != *"No changes detected. Stack is up to date."* ]]; then
+  echo "FAIL: the unchanged redeploy did not report 'No changes detected' (issue #9160)" >&2
+  echo_diag "${ECHO_OUT}"
+  exit 1
+fi
+if [ "$(echo_live_versions)" != "${ECHO_LIVE_VERSIONS}" ]; then
+  echo "FAIL: the unchanged redeploy re-sent a parameter (issue #9160)" >&2
+  exit 1
+fi
+echo_assert_state "state.json after the unchanged redeploy"
+set +e
+ECHO_DIFF_OUT=$(CDKD_TEST_ATTR_ECHO=true node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --fail --verbose 2>&1)
+ECHO_DIFF_RC=$?
+set -e
+echo_no_leak "the 'diff --fail' output" "${ECHO_DIFF_OUT}"
+if [ "${ECHO_DIFF_RC}" -ne 0 ]; then
+  echo "FAIL: 'cdkd diff --fail' exited ${ECHO_DIFF_RC} on the unchanged readers (issue #9160)" >&2
+  echo_diag "${ECHO_DIFF_OUT}"
+  exit 1
+fi
+echo "    OK: the unchanged redeploy sent nothing, and 'diff --fail' is clean (#9160)"
+
+echo_deploy "the deploy that edits EchoPiece's description" edit
+if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] \
+  || [ "$(aws ssm describe-parameters --region "${REGION}" \
+    --parameter-filters "Key=Name,Values=cdkd-test-dynref-echo-piece-${ACCOUNT_ID}" \
+    --query 'Parameters[0].Description' --output text)" != "edited" ]; then
+  echo "FAIL: the edited reader does not hold the real value and the new description (issue #9160)" >&2
+  exit 1
+fi
+echo_assert_state "state.json after the edit"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${ECHO_HEALTHY}" --quiet
+echo "    OK: a reader edited for another reason was sent the real value (#9160)"
+
+# Every object version this phase wrote: state.json, the journal, the events.
+ECHO_SCANNED=0
+while read -r echo_key echo_version; do
+  [ -n "${echo_key}" ] || continue
+  aws s3api get-object --bucket "${STATE_BUCKET}" --key "${echo_key}" --version-id "${echo_version}" "${ECHO_OBJECT}" >/dev/null
+  if grep -qF -e "${ECHO_HEAD}" -e "${ECHO_TAIL}" "${ECHO_OBJECT}"; then
+    echo "FAIL: a version of ${echo_key} holds a secret read through Fn::GetAtt (issue #9160)" >&2
+    exit 1
+  fi
+  ECHO_SCANNED=$((ECHO_SCANNED + 1))
+done < <(echo_versions | comm -13 "${ECHO_VERSIONS_BEFORE}" -)
+if [ "${ECHO_SCANNED}" -lt 2 ]; then
+  echo "FAIL: premise: only ${ECHO_SCANNED} new object version(s) were scanned (issue #9160)" >&2
+  exit 1
+fi
+echo "    OK: none of the ${ECHO_SCANNED} object versions this phase wrote holds the secret (#9160)"
+
+# A record an older cdkd wrote: scrub finds and repairs it.
+echo_seed
+set +e
+ECHO_SCRUB_OUT=$(CDKD_TEST_ATTR_ECHO=edit node "${LOCAL_DIST}" scrub "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --dry-run --fail --verbose 2>&1)
+ECHO_SCRUB_RC=$?
+set -e
+echo_no_leak "the 'scrub --dry-run' output" "${ECHO_SCRUB_OUT}"
+if [ "${ECHO_SCRUB_RC}" -ne 1 ] || [[ "${ECHO_SCRUB_OUT}" != *"hold plaintext secrets and would be scrubbed"* ]]; then
+  echo "FAIL: 'scrub --dry-run --fail' (exit ${ECHO_SCRUB_RC}) did not find the seeded plaintext (issue #9160)" >&2
+  echo_diag "${ECHO_SCRUB_OUT}"
+  exit 1
+fi
+if ! ECHO_SCRUB_OUT=$(CDKD_TEST_ATTR_ECHO=edit node "${LOCAL_DIST}" scrub "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --verbose 2>&1); then
+  echo "FAIL: 'cdkd scrub' over the seeded record exited non-zero (issue #9160)" >&2
+  echo_diag "${ECHO_SCRUB_OUT}"
+  exit 1
+fi
+echo_no_leak "the 'scrub' output" "${ECHO_SCRUB_OUT}"
+echo_assert_state "state.json after 'cdkd scrub'"
+echo "    OK: cdkd scrub found and repaired a record an older cdkd wrote (#9160)"
+
+# The same record, repaired by a deploy that sends nothing.
+echo_seed
+ECHO_LIVE_VERSIONS=$(echo_live_versions)
+set +e
+ECHO_DIFF_OUT=$(CDKD_TEST_ATTR_ECHO=edit node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --verbose 2>&1)
+set -e
+echo_no_leak "the 'diff' output over the seeded record" "${ECHO_DIFF_OUT}"
+echo_deploy "the deploy over the seeded record" edit
+if [ "$(echo_live_versions)" != "${ECHO_LIVE_VERSIONS}" ]; then
+  echo "FAIL: the deploy over the seeded record re-sent a parameter (issue #9160)" >&2
+  exit 1
+fi
+echo_assert_state "state.json after the deploy over the seeded record"
+echo "    OK: a deploy repaired the same record and sent nothing (#9160)"
+
+# Back to the baseline template, which deletes the gated parameters.
+if ! ECHO_OUT=$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --verbose --yes 2>&1); then
+  echo "FAIL: the deploy that undeclares the readers exited non-zero (issue #9160)" >&2
+  echo_diag "${ECHO_OUT}"
+  exit 1
+fi
+echo_no_leak "the --verbose log of the deploy that undeclares the readers" "${ECHO_OUT}"
+for echo_suffix in ${ECHO_SUFFIXES}; do
+  assert_gone "SSM parameter 'cdkd-test-dynref-echo-${echo_suffix}' still exists after the deploy that undeclared it (issue #9160)" \
+    aws ssm get-parameter --name "cdkd-test-dynref-echo-${echo_suffix}-${ACCOUNT_ID}" --region "${REGION}"
+done
+aws secretsmanager delete-secret --secret-id "${ECHO_SECRET_NAME}" --force-delete-without-recovery \
+  --region "${REGION}" >/dev/null
+echo "    OK: the readers are gone from AWS (#9160)"
 
 # --- Assertion: dynamic references resolved on the deployed Lambda ----
 echo "==> Reading consumer Lambda env vars from AWS (GetFunctionConfiguration)"
