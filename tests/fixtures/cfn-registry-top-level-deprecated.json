@@ -1,7 +1,7 @@
 {
   "_comment": ["Every resource type in the public CloudFormation registry schema bundle (us-east-1, then","us-west-2, eu-west-1, eu-central-1, ap-northeast-1, us-east-2 for a type it lacks) with the top-level properties its schema","lists in `deprecatedProperties` (extractTopLevelDeprecated), the population","cc-read-model-aliases-population.test.ts classifies (go-to-k/cdkd#8696). Refresh:","`vp run gen:cfn-registry-create-only-paths` (network)."],
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "homeRegions": {"AWS::CustomerProfiles::IntentDefinition":"us-west-2","AWS::DeviceFarm::DevicePool":"us-west-2","AWS::DeviceFarm::InstanceProfile":"us-west-2","AWS::DeviceFarm::NetworkProfile":"us-west-2","AWS::DeviceFarm::Project":"us-west-2","AWS::DeviceFarm::TestGridProject":"us-west-2","AWS::DeviceFarm::Upload":"us-west-2","AWS::DeviceFarm::VPCEConfiguration":"us-west-2","AWS::GameLiftStreams::Application":"us-west-2","AWS::GameLiftStreams::StreamGroup":"us-west-2","AWS::IoTManagedIntegrations::AccountAssociation":"eu-west-1","AWS::IoTManagedIntegrations::CloudConnector":"eu-west-1","AWS::IoTManagedIntegrations::CredentialLocker":"eu-west-1","AWS::IoTManagedIntegrations::ManagedThing":"eu-west-1","AWS::IoTManagedIntegrations::OtaTask":"eu-west-1","AWS::IoTManagedIntegrations::ProvisioningProfile":"eu-west-1","AWS::NimbleStudio::Studio":"eu-west-1","AWS::QuickSight::Account":"eu-central-1","AWS::SSO::TrustedTokenIssuer":"us-east-2"},
+  "homeRegions": {"AWS::Connect::ContactFlowAlias":"eu-central-1","AWS::CustomerProfiles::IntentDefinition":"us-west-2","AWS::DeviceFarm::DevicePool":"us-west-2","AWS::DeviceFarm::InstanceProfile":"us-west-2","AWS::DeviceFarm::NetworkProfile":"us-west-2","AWS::DeviceFarm::Project":"us-west-2","AWS::DeviceFarm::TestGridProject":"us-west-2","AWS::DeviceFarm::Upload":"us-west-2","AWS::DeviceFarm::VPCEConfiguration":"us-west-2","AWS::GameLiftStreams::Application":"us-west-2","AWS::GameLiftStreams::StreamGroup":"us-west-2","AWS::IoTManagedIntegrations::AccountAssociation":"eu-west-1","AWS::IoTManagedIntegrations::CloudConnector":"eu-west-1","AWS::IoTManagedIntegrations::CredentialLocker":"eu-west-1","AWS::IoTManagedIntegrations::ManagedThing":"eu-west-1","AWS::IoTManagedIntegrations::OtaTask":"eu-west-1","AWS::IoTManagedIntegrations::ProvisioningProfile":"eu-west-1","AWS::NimbleStudio::Studio":"eu-west-1","AWS::QuickSight::Account":"eu-central-1","AWS::SSO::TrustedTokenIssuer":"us-east-2"},
   "types": {
     "AWS::ACMPCA::Certificate": [],
     "AWS::ACMPCA::CertificateAuthority": [],
@@ -444,6 +444,7 @@
     "AWS::Connect::AgentStatus": [],
     "AWS::Connect::ApprovedOrigin": [],
     "AWS::Connect::ContactFlow": [],
+    "AWS::Connect::ContactFlowAlias": [],
     "AWS::Connect::ContactFlowModule": [],
     "AWS::Connect::ContactFlowModuleAlias": [],
     "AWS::Connect::ContactFlowModuleVersion": [],
