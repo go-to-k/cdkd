@@ -24,10 +24,12 @@ import {
   maskedInputFingerprintsFor,
   maskedPropertyFingerprintsOf,
   maskedReferenceFingerprintsFor,
+  maskedSpelledFingerprintsFor,
   movedMaskedProperties,
   maskableKeysOf,
   publicReferencesMoved,
   publicReferencesOf,
+  spelledReferencesVerdict,
   recordPassedParameterClasses,
   staleNoEchoNonProofs,
 } from '../../masked-property-fingerprints.js';
@@ -287,6 +289,10 @@ export async function resolveUpdateInputs(
         )
       ) {
         movedMasked.add(key);
+        continue;
+      }
+      if ((await spelledReferencesVerdict(currentResource, key, fingerprints)) === 'moved') {
+        movedMasked.add(key);
       }
     }
   }
@@ -295,6 +301,10 @@ export async function resolveUpdateInputs(
     engine.secretsRun.perResourceInputFingerprints.set(
       logicalId,
       await maskedInputFingerprintsFor(keys, fingerprints)
+    );
+    engine.secretsRun.perResourceSpelledFingerprints.set(
+      logicalId,
+      await maskedSpelledFingerprintsFor(keys, fingerprints)
     );
     engine.secretsRun.perResourceReferenceFingerprints.set(
       logicalId,

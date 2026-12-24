@@ -4,7 +4,10 @@ import {
   type RecordedSecrecySource,
 } from '../secret-redaction/recorded-secrecy.js';
 import { withRepeatedPropertiesMasked } from '../secret-redaction/repeated-property.js';
-import { derivedSecretCoordinatesOf } from '../secret-redaction/derived-secret-leaves.js';
+import {
+  derivedSecretCoordinatesOf,
+  withAddedMasksListed,
+} from '../secret-redaction/derived-secret-leaves.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import type { SecretsRunState } from './masking.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
@@ -417,8 +420,42 @@ export function applyNoEchoPersist(
   carried = false,
   markEmpty = false
 ): ResourceState {
-  scrubbed = withNoEchoItemsMasked(run, deps, logicalId, scrubbed);
-  scrubbed = withDerivedSecretLeaves(record, scrubbed, templateProps, secrets);
+  const itemsMasked = withNoEchoItemsMasked(run, deps, logicalId, scrubbed);
+  const written =
+    templateProps !== undefined &&
+    secrets !== undefined &&
+    isWrittenFromDeployedTemplate(record.properties);
+  return withDerivedSecretLeaves(
+    record,
+    withNoEchoMasked(
+      run,
+      deps,
+      logicalId,
+      record,
+      written ? withRepeatedPropertiesMasked(record, itemsMasked) : itemsMasked,
+      templateProps,
+      resources,
+      secrets,
+      carried,
+      markEmpty
+    ),
+    templateProps,
+    secrets
+  );
+}
+
+function withNoEchoMasked(
+  run: NoEchoRunState,
+  deps: NoEchoDeps,
+  logicalId: string,
+  record: ResourceState,
+  scrubbed: ResourceState,
+  templateProps: Record<string, unknown> | undefined,
+  resources: Record<string, ResourceState>,
+  secrets: RecordedSecretValues | undefined,
+  carried: boolean,
+  markEmpty: boolean
+): ResourceState {
   const sources = noEchoPositionSources(run, resources);
   if (sources === undefined) return scrubbed;
   const leaves = noEchoLeavesFor(
@@ -476,14 +513,19 @@ function withDerivedSecretLeaves(
   templateProps: Record<string, unknown> | undefined,
   secrets: RecordedSecretValues | undefined
 ): ResourceState {
-  if (templateProps === undefined || secrets === undefined) return scrubbed;
-  if (!isWrittenFromDeployedTemplate(record.properties)) return scrubbed;
+  if (
+    templateProps === undefined ||
+    secrets === undefined ||
+    !isWrittenFromDeployedTemplate(record.properties)
+  ) {
+    return withAddedMasksListed(record, scrubbed);
+  }
+  const { derivedSecretLeaves: _dropped, ...rest } = scrubbed;
   const leaves = derivedSecretCoordinatesOf(templateProps, record.properties, secrets);
-  const masked = withRepeatedPropertiesMasked(record, scrubbed);
-  if (leaves.length > 0) return { ...masked, derivedSecretLeaves: leaves };
-  if (masked.derivedSecretLeaves === undefined) return masked;
-  const { derivedSecretLeaves: _dropped, ...rest } = masked;
-  return rest;
+  return withAddedMasksListed(
+    record,
+    leaves.length > 0 ? { ...rest, derivedSecretLeaves: leaves } : rest
+  );
 }
 
 export function warnNoEchoPhysicalId(

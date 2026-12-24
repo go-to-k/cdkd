@@ -86,7 +86,9 @@ export function secretSplitHarness(): Harness {
     },
     getAttribute: async () => undefined,
     get readCurrentState() {
-      return h.readsBack ? async (_physicalId: string, id: string) => live.get(id) : undefined;
+      return h.readsBack
+        ? async (_physicalId: string, id: string) => structuredClone(live.get(id))
+        : undefined;
     },
   };
   class RecordingDiff extends DiffCalculator {

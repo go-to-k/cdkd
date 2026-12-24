@@ -42,6 +42,7 @@ import type { DeployResult } from './options.js';
 import {
   backfillMaskedPropertyFingerprints,
   withRebaselinedFingerprints,
+  withSpelledBackfill,
 } from '../masked-property-fingerprints.js';
 import { withPassedSecretBackfill } from '../noecho-value-macs.js';
 import { withProducerRegions } from '../producer-regions-scope.js';
@@ -396,6 +397,11 @@ export async function doDeployWithPrefetch(
       const record = currentState.resources[logicalId];
       if (record === undefined) continue;
       currentState.resources[logicalId] = withRebaselinedFingerprints(record, fingerprints);
+    }
+    for (const [logicalId, entries] of maskedInputs?.spelledBackfills ?? []) {
+      const record = currentState.resources[logicalId];
+      if (record === undefined) continue;
+      currentState.resources[logicalId] = withSpelledBackfill(record, entries);
     }
     for (const [logicalId, members] of maskedInputs?.passedSecretBackfills ?? []) {
       const record = currentState.resources[logicalId];

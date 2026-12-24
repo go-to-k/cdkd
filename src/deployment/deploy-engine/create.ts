@@ -72,6 +72,7 @@ import {
   maskedInputFingerprintsFor,
   maskedReferenceFingerprintsFor,
   maskableKeysOf,
+  maskedSpelledFingerprintsFor,
   publicReferencesOf,
   recordPassedParameterClasses,
 } from '../masked-property-fingerprints.js';
@@ -171,6 +172,10 @@ export async function provisionCreate(
     engine.secretsRun.perResourceInputFingerprints.set(
       logicalId,
       await maskedInputFingerprintsFor(keys, fingerprinter)
+    );
+    engine.secretsRun.perResourceSpelledFingerprints.set(
+      logicalId,
+      await maskedSpelledFingerprintsFor(keys, fingerprinter)
     );
     engine.secretsRun.perResourceReferenceFingerprints.set(
       logicalId,

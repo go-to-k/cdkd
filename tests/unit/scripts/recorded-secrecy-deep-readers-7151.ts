@@ -40,6 +40,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'asks which positions of the snapshot are masked, to name them as not compared; a surviving reference is compared, so it must not count',
   },
+  'src/cli/commands/drift/redaction.ts#masksAReference#valueMentionsDynamicReference(at)': {
+    count: 1,
+    why: 'needs the KIND: a readable reference in `properties` where the snapshot is masked makes the change an uncertified baseline (exit 2), not a permanent mask; either way it is not compared, and nothing is printed or stored',
+  },
   "src/deployment/deploy-engine/earlier-secrets.ts#isSecretText#mentionsMask(text)": {
     count: 1,
     why: "go-to-k/cdkd#9001: a hit only makes the deploy take LESS of an earlier drift baseline (the key is compared with the template instead); it never unmasks, stores or prints a value",

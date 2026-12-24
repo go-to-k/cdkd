@@ -1195,7 +1195,7 @@ reports it; none holds any part of a value:
 | `noEchoAttributeNames` | the record's own `attributes` its provider declared `NoEcho`: every attribute of a custom resource that answered `NoEcho: true`, a nested stack's masked outputs, and an attribute that echoes a `NoEcho` value, never one equal to the property of its name that the record stores in the clear (#7847). Each is stored as `***` whatever its type or length |
 | `noEchoExactEchoLeaves` | the `noEchoLeaves` positions, under a create-only property, at which AWS was seen to report exactly what cdkd sent (no version bump; see the table below) |
 | `observedMaskedLeaves` | the positions in `observedProperties`, under a key the template does not set, stored as `***` because the readback echoed a `NoEcho` value or a secret reference's plaintext there, or because the template removed a key the previous record held a secret at (#7602: kept, and re-masked on every readback, until the template sets the key again); `cdkd drift` reports them as `maskedEcho`, never as drift (no version bump: an older binary ignores the field and reports such a position as drift) |
-| `derivedSecretLeaves` | the positions in `properties` (and the same paths of `observedProperties`) a deploy stored as `***` because an intrinsic DERIVED the value from a secret (an `Fn::Split` piece, an `Fn::Base64` encoding), decided by the resolver's provenance stamps when the record was written from its template (#7844); `cdkd drift` reports a difference that is only the mask there as `derivedSecret`, never as drift, and every other mask keeps its class (no version bump: an older binary ignores the field and reports such a position as drift) |
+| `derivedSecretLeaves` | the positions in `properties` (and the same paths of `observedProperties`) a deploy or its rollback stored as `***` and `noEchoLeaves` does not name: a value an intrinsic DERIVED from a secret (an `Fn::Split` piece, an `Fn::Base64` encoding), decided by the resolver's provenance stamps (#7844), and every other position the save masked, such as a second reference after a parameter that holds one (#9210). `cdkd drift` reports a difference that is only the mask there as `derivedSecret`, never as drift, and reads an unlisted mask the same way where `maskedPropertyFingerprints` has an entry for the property that is not the hash of the recorded value itself, which would be a `***` the template spells (no version bump: an older binary ignores the field) |
 
 An ABSENT field means "not known", which is every record an older cdkd wrote.
 
@@ -2374,6 +2374,24 @@ CloudFormation does.
   record without the entry or with one bound to another input or text
   fingerprint, plans the property as changed; once stamped it settles on the
   text and input comparison.
+- `maskedPropertySpelledFingerprints` (`spelled-sha256:`, then after a `+` the
+  property's input fingerprint) covers the inputs that fingerprint keeps as
+  written because their value holds a `{{resolve:...}}` reference: a
+  parameter, a `Mappings` entry, or a cross-stack value recorded as a
+  reference. It holds one hash per such input, of its template node with that
+  TEXT, so a parameter pointed at another secret is sent. Every input counts,
+  also one the property does not take (the other `Fn::If` branch, a skipped
+  `Fn::Select` element, an unused `Fn::Sub` variable or `DefaultValue`); the
+  comparison then asks only about those it takes, so the entry does not tell
+  the verdict of a condition over a secret. The text is hashed, never stored. A resolved secret, a `NoEcho` parameter, a value a parent passed to
+  a nested stack and a condition's verdict never enter it, so a flip of a
+  condition over a reference is still not sent. A record without the entry (an
+  older cdkd wrote it, or rewrote the input fingerprint) does not say which
+  secret was sent: the property counts as unchanged, `cdkd diff` and the
+  deploy warn that a retarget made since the last deploy is not sent, and that
+  deploy records the entry. Where the plan updates the resource anyway, that
+  update sends the retarget and records the entry. Later retargets are sent. An older cdkd ignores
+  the field.
 
 Secrets stay in their template form and never reach the hash, decided by
 where an input comes from, never by comparing its value with a secret it did
@@ -2967,12 +2985,13 @@ interface ResourceState {
   noEchoAttributeNames?: string[]              // v11+: `attributes` the provider declared NoEcho, each stored as `***`
   noEchoExactEchoLeaves?: string[][]           // optional, no bump: `noEchoLeaves` positions AWS reports exactly
   observedMaskedLeaves?: (string | number)[][] // optional, no bump: `observedProperties` positions under template-absent keys stored as `***` (issue #7158)
-  derivedSecretLeaves?: (string | number)[][] // optional, no bump: `properties` positions stored as `***` for a value derived from a secret (issue #7844)
+  derivedSecretLeaves?: (string | number)[][] // optional, no bump: `properties` positions stored as `***` that `noEchoLeaves` does not name (issues #7844, #9210)
   referenceProvenance?: Record<string, ReferenceProvenance> // v12+: token → { region?, versions?, readVersions?, versionsSent? (v18+, written only with one) }; absent = not known
   acceptedCreateOnlyDrops?: string[] // optional, no bump: create-only properties the SDK route was told to drop, so never sent
   maskedPropertyFingerprints?: Record<string, string> // optional, no bump: per property `properties` holds as `***` or as a `{{resolve:...}}` reference, a hash of its template text (issue #4451)
   maskedPropertyInputFingerprints?: Record<string, string> // optional, no bump: per such property, a hash of its template value with its non-secret inputs resolved, bound to the text hash (issue #4543)
   maskedPropertyReferenceFingerprints?: Record<string, string> // optional, no bump: per such property spelling (or assembling) a plain `ssm` reference, a hash of each with its public value, bound to the input fingerprint or else the text hash (issue #7050)
+  maskedPropertySpelledFingerprints?: Record<string, string> // optional, no bump: per such property, one hash per input kept as written, of the reference text it stands for, bound to the input fingerprint (issue #9182)
   noEchoValueMacs?: Record<string, Record<string, string | { fingerprint: string; macs?: Record<string, string> }>> // v17+, written only with a MAC: per property reading a NoEcho parameter, per parameter, a KMS HMAC of the value last sent (issue #6146); `cdkd:inputs` binds it to the input fingerprint it was sent with (no bump, issue #6209); `cdkd:passed` holds the MACs of passed-secret nested-child parameters a masked key reads (issue #7050; an entry holding only it still writes v17)
   secretNamedAttributes?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes holding a child resource's name taken from a secret; keys only, read only to mask log lines (issue #3869)
   nameGeneration?: number                      // v13+, id stacks only: the generation its generated name was derived at; absent = 0

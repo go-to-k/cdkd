@@ -227,7 +227,8 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   const partitioned = partitionUncertifiedBaselineChanges(
     derivedPartitioned.kept,
     resource.properties ?? {},
-    baseline
+    baseline,
+    resource
   );
   // Aliases go into `maskSecretPaths` only: they are readable back, so must not license the
   // `secretPaths` leaf drop.

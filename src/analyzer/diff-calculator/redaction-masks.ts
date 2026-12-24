@@ -1,3 +1,4 @@
+import { spelledReferencesVerdict } from '../../deployment/masked-property-fingerprints/spelled-references.js';
 import {
   isMaskLeaf,
   holdsMaskLeaf,
@@ -148,7 +149,10 @@ export async function maskUnmovedRedactionMasks(
     ) {
       continue;
     }
-    if (unprovable) onUnprovable?.(key);
+    // A moved one is planned as a masked edit, so the row never prints the text around a reference.
+    if (unprovable && (await spelledReferencesVerdict(record, key, fingerprinter)) === 'same') {
+      onUnprovable?.(key);
+    }
     (out ??= { ...desired })[key] = maskedWhere(current[key], desired[key]);
   }
   return out ?? desired;
@@ -195,6 +199,7 @@ export function refuseUnseenRebaselines(
 export interface MaskedDiffInputs {
   sources?: MaskedInputSources | undefined;
   rebaselined?: Map<string, Record<string, string>>;
+  spelledBackfills?: Map<string, Record<string, string>>;
   passedSecretBackfills?: Map<string, Record<string, PassedSecretBackfill>>;
   publicReferences?: PublicReferenceOf;
   members?: MemberResolution;

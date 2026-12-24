@@ -8,7 +8,13 @@ import {
 import { dynamicReferenceSpans, dynamicReferenceTokens } from './redact-path/reference-tokens.js';
 import { SECRET_MASK, resolvedPlaintextOf, type RecordedSecretValues } from './pairs.js';
 import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken } from './rules.js';
-import { readsNoEchoSource } from './noecho-leaves.js';
+import {
+  isMarkedCoordinate,
+  maskedLeafCoordinatesOf,
+  noEchoLeavesOf,
+  readsNoEchoSource,
+  valueAtCoordinate,
+} from './noecho-leaves.js';
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
 import { selectedIndex } from './repeated-property.js';
 
@@ -349,6 +355,37 @@ export function derivedSecretLeavesOf(record: {
       coordinate.every((segment) => typeof segment === 'string' || typeof segment === 'number')
   );
   return ok ? (field as (string | number)[][]) : undefined;
+}
+
+/** Positions in `properties` stored as `***` that the record's own lists do not name. */
+export function unlistedMaskedLeavesOf(record: {
+  properties?: unknown;
+  noEchoLeaves?: unknown;
+  derivedSecretLeaves?: unknown;
+}): (string | number)[][] {
+  const listed = [...(noEchoLeavesOf(record) ?? []), ...(derivedSecretLeavesOf(record) ?? [])];
+  return maskedLeafCoordinatesOf(record.properties)
+    .filter((coordinate) => coordinate.length > 0 && !isMarkedCoordinate(coordinate, listed))
+    .map((coordinate) => [...coordinate]);
+}
+
+/**
+ * Lists in `derivedSecretLeaves` each position `after` masks and `before` did not, whatever masked
+ * it, so `cdkd drift` knows not to compare it. A `***` in `before` is the template's own text, or a
+ * mask an older record left unlisted.
+ */
+export function withAddedMasksListed<
+  T extends {
+    properties?: unknown;
+    noEchoLeaves?: unknown;
+    derivedSecretLeaves?: (string | number)[][] | undefined;
+  },
+>(before: { properties?: unknown }, after: T): T {
+  const added = unlistedMaskedLeavesOf(after).filter(
+    (coordinate) => valueAtCoordinate(before.properties, coordinate) !== SECRET_MASK
+  );
+  if (added.length === 0) return after;
+  return { ...after, derivedSecretLeaves: [...(derivedSecretLeavesOf(after) ?? []), ...added] };
 }
 
 function secretTextWalk(
