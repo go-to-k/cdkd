@@ -200,6 +200,11 @@ if [ -z "${D_CHILD}" ] || [ "$(wc -w <<<"${D_CHILD}" | tr -d ' ')" != "1" ]; the
   echo "[verify] FAIL: CdkdMigXsDProd should hold exactly one nested stack, found '${D_CHILD}'"
   exit 1
 fi
+if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" \
+    --key "$(state_key "CdkdMigXsDProd~${D_CHILD}")" --region "${REGION}"; then
+  echo "[verify] FAIL: cdkd state $(state_key "CdkdMigXsDProd~${D_CHILD}") already exists — clean up first"
+  exit 1
+fi
 echo "[verify] step 3 ok (pair D's nested stack: ${D_CHILD})"
 
 # python3 verdict over a state record: prints "ok" or the problem.
@@ -357,7 +362,11 @@ for order in ${ORDERS}; do
   assert_gone "parameter $(param_name "${order}") still exists after destroy" \
     aws ssm get-parameter --name "$(param_name "${order}")" --region "${REGION}"
 done
-for stack in ${STACKS} "CdkdMigXsDProd~${D_CHILD}"; do
+# CloudFormation refuses a `~` name outright, so the nested record gets the S3 probe only; its
+# CloudFormation stack went with CdkdMigXsDProd's (a stack id would still describe as deleted).
+assert_gone "cdkd state $(state_key "CdkdMigXsDProd~${D_CHILD}") still present" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "CdkdMigXsDProd~${D_CHILD}")" --region "${REGION}"
+for stack in ${STACKS}; do
   assert_gone "cdkd state $(state_key "${stack}") still present" \
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "${stack}")" --region "${REGION}"
   assert_gone "CloudFormation stack ${stack} still exists" \

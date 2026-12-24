@@ -19,6 +19,7 @@ import { positionalNameMask } from './stack-output.js';
 import { DescribeStacksCommand, ListExportsCommand } from '@aws-sdk/client-cloudformation';
 import {
   type CfnStackPlacement,
+  NestedStackNotListedError,
   cdkdRecordNameOfCfnStack,
   cfnStackNameOfStackId,
   describeStacksPlacementReader,
@@ -38,6 +39,8 @@ export class CfnFallbackCache {
   readonly cfnExportsPromises = new Map<string, Promise<CfnExport[]>>();
   readonly cfnStackOutputsCache = new Map<string, Promise<Record<string, string> | undefined>>();
   readonly cfnRecordNames = new Map<string, Promise<string | undefined>>();
+  /** A failed walk is retried on the next read, but warned once per stack. */
+  readonly warnedRecordNames = new Set<string>();
   /** The placement each successful outputs read saw, keyed as `cfnStackOutputsCache`. */
   readonly cfnOutputsPlacements = new Map<string, CfnStackPlacement>();
 
@@ -177,14 +180,15 @@ export class CfnFallbackCache {
     const key = stackReadKey(region, stackId);
     let walk = this.cfnRecordNames.get(key);
     if (!walk) {
-      const client = this.deps.clients.getCfnClient(region);
-      const readPlacement = describeStacksPlacementReader(client);
-      walk = (async () =>
-        cdkdRecordNameOfCfnStack(
+      walk = (async () => {
+        const client = this.deps.clients.getCfnClient(region);
+        const readPlacement = describeStacksPlacementReader(client);
+        return cdkdRecordNameOfCfnStack(
           placement ?? (await readPlacement(stackId)),
           client,
           readPlacement
-        ))();
+        );
+      })();
       this.cfnRecordNames.set(key, walk);
       const settled = walk;
       walk.catch(() => {
@@ -194,16 +198,31 @@ export class CfnFallbackCache {
     try {
       return await walk;
     } catch (error) {
-      // not-in-class(subject): the caller's masked display of the export or stack it read.
-      this.deps
-        .logger()
-        .warn(
-          `Could not tell whether the CloudFormation stack behind ${subject} is a nested stack ` +
-            `(${describeAwsFailure(error).summary}). The read is recorded under that stack's own ` +
-            `name, so once its root stack is migrated with \`cdkd import --migrate-from-cloudformation\`, ` +
-            `destroying the root is not refused while this stack reads it. Grant ` +
-            `cloudformation:DescribeStacks and cloudformation:DescribeStackResources.`
-        );
+      if (this.warnedRecordNames.has(key)) return undefined;
+      this.warnedRecordNames.add(key);
+      if (error instanceof NestedStackNotListedError) {
+        // not-in-class(subject): the caller's masked display of the export or stack it read.
+        this.deps
+          .logger()
+          .warn(
+            `The CloudFormation stack behind ${subject} is a nested stack its parent does not list ` +
+              `(${describeAwsFailure(error).summary}), so the read is recorded under its own name and ` +
+              `does not protect it once its root stack is migrated with ` +
+              `\`cdkd import --migrate-from-cloudformation\`. If the parent stack is being updated, ` +
+              `deploy this stack again once that update finishes.`
+          );
+      } else {
+        // not-in-class(subject): the caller's masked display of the export or stack it read.
+        this.deps
+          .logger()
+          .warn(
+            `Could not tell whether the CloudFormation stack behind ${subject} is a nested stack ` +
+              `(${describeAwsFailure(error).summary}). The read is recorded under that stack's own ` +
+              `name, so once its root stack is migrated with \`cdkd import --migrate-from-cloudformation\`, ` +
+              `destroying the root is not refused while this stack reads it. Grant ` +
+              `cloudformation:DescribeStacks and cloudformation:DescribeStackResources.`
+          );
+      }
       return undefined;
     }
   }

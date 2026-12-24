@@ -202,6 +202,24 @@ describe('Fn::ImportValue fallback: a nested child export records the migrated r
     expect(warned).not.toContain('not authorized');
   });
 
+  it('retries a refused walk on the next read but warns once per stack', async () => {
+    const calls = primeCfn({
+      exports: [
+        { Name: 'A', Value: 'a', ExportingStackId: LEAF },
+        { Name: 'B', Value: 'b', ExportingStackId: LEAF },
+      ],
+      describeStacksFails: true,
+    });
+    const recorded: StateImportEntry[] = [];
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const context = ctx({ recordedImports: recorded });
+
+    await resolver.resolve({ 'Fn::ImportValue': 'A' }, context);
+    await resolver.resolve({ 'Fn::ImportValue': 'B' }, context);
+    expect(calls.describeStacks).toEqual([LEAF, LEAF]);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('warns when the parent stack does not list the nested child', async () => {
     const orphan =
       'arn:aws:cloudformation:us-east-1:123456789012:stack/Parent-GoneNested-CCC/g1';
@@ -221,6 +239,9 @@ describe('Fn::ImportValue fallback: a nested child export records the migrated r
       await resolver.resolve({ 'Fn::ImportValue': 'G' }, ctx({ recordedImports: recorded }));
       expect(recorded.map((e) => e.sourceStack)).toEqual(['Parent-GoneNested-CCC']);
       expect(warnSpy).toHaveBeenCalledTimes(1);
+      const warned = String(warnSpy.mock.calls[0]?.[0]);
+      expect(warned).toContain('its parent does not list');
+      expect(warned).not.toContain('Grant');
     } finally {
       delete PARENT_OF[orphan];
     }

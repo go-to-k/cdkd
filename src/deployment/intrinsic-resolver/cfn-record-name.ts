@@ -11,6 +11,14 @@ export function cfnStackNameOfStackId(stackId: string | undefined): string | und
   return match?.[1];
 }
 
+/** The parent's first `DescribeStackResources` page has no row for the child (mid-update, or past 100 resources). */
+export class NestedStackNotListedError extends Error {
+  constructor() {
+    super('the parent stack does not list this nested stack');
+    this.name = 'NestedStackNotListedError';
+  }
+}
+
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
 /** What a `DescribeStacks` read of one CloudFormation stack says about where it is nested. */
@@ -50,7 +58,7 @@ export async function cdkdRecordNameOfCfnStack(
     (r) => r.ResourceType === NESTED_STACK_TYPE && r.PhysicalResourceId === placement.stackId
   );
   if (row?.LogicalResourceId === undefined || row.LogicalResourceId === '') {
-    throw new Error('the parent stack does not list this nested stack');
+    throw new NestedStackNotListedError();
   }
   const parentName = await cdkdRecordNameOfCfnStack(
     await readPlacement(placement.parentId),
