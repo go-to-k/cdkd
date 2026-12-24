@@ -458,6 +458,7 @@ routed.
 | CreationPolicy | ✅ | See [`CreationPolicy` and `cfn-init`](#creationpolicy-and-cfn-init) |
 | Custom Resources (SNS-backed) | ✅ | SNS Topic ServiceToken + S3 response |
 | Custom Resources (CDK Provider) | ✅ | `isCompleteHandler` / `onEventHandler` async pattern detection |
+| Custom Resources (inline handler) | ✅ | cdkd adds the `cfn-response` / `cfnresponse` module; see [Inline handlers](cli-deploy-custom-resources.md#inline-handlers-and-the-cfn-response-module) |
 
 ### Secrets from dynamic references stay out of state
 

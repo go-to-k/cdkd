@@ -17,6 +17,22 @@ import type { RefactorDiffFn, StackRefactorPlan } from '../../../../src/cli/comm
 import type { ResourceChange, ResourceState, StackState } from '../../../../src/types/state.js';
 
 const queue = 'AWS::SQS::Queue';
+const fsx = 'AWS::FSx::FileSystem';
+
+/** Every stack's ledger holds a killed create of `New` and of `BRen2`. */
+function killedCreates(order: string[]) {
+  const entry = { base: 'b', token: 't', firstSentAt: 1, resourceType: fsx };
+  return {
+    loadCreateTokenLedger: vi.fn(async () => ({
+      ledgerVersion: 1,
+      nonce: 'n',
+      sent: { New: { ...entry }, BRen2: { ...entry }, Other: { ...entry } },
+    })),
+    saveCreateTokenLedger: vi.fn(async (name: string, _r: string, doc: { sent: Record<string, { superseded?: true }> }) => {
+      order.push(`ledger:${name}:${Object.keys(doc.sent).filter((id) => doc.sent[id]!.superseded).join()}`);
+    }),
+  };
+}
 
 function rec(physicalId: string, extra: Partial<ResourceState> = {}): ResourceState {
   return { physicalId, resourceType: queue, properties: { T: 1 }, ...extra };
@@ -488,6 +504,18 @@ describe('applyMoveGroup', () => {
     expect(w.records.get('B')!.state.resources['New']!.physicalId).toBe('p1');
   });
 
+  it('marks a killed create under each logical id that takes a file system, before the save (go-to-k/cdkd#9145)', async () => {
+    const file = { resourceType: fsx };
+    const w = world({ A: { Old: rec('p1', file) }, B: { BRen: rec('pb', file) } });
+    w.move(mv('A', 'Old', 'B', 'New'));
+    w.plans.get('B')!.renames.push({ from: 'BRen', to: 'BRen2', resourceType: fsx, source: 'detected' });
+    Object.assign(w.stateBackend, killedCreates(w.order));
+    await w.run();
+    expect(w.order.filter((o) => /^(ledger|save)/.test(o))).toEqual([
+      'save:A', 'ledger:B:New,BRen2', 'save:B', 'save:A',
+    ]);
+  });
+
   it('applies a stack\'s own rename together with a move', async () => {
     const w = world({ A: { Old: rec('p1'), Ren: rec('pr') }, B: { BRen: rec('pb') } });
     w.move(mv('A', 'Old', 'B', 'New'));
@@ -689,6 +717,22 @@ describe('finishPendingMoves', () => {
     expect(b.records.get('A')!.state.resources).toEqual({});
     expect(b.records.get('A')!.state.pendingMovesOut).toBeUndefined();
     expect(b.stateBackend.saveState.mock.calls.map((c) => c[0])).toEqual(['A']);
+  });
+
+  it('marks a killed create under the logical id the record lands on, before the save (go-to-k/cdkd#9145)', async () => {
+    const b = backend({ A: marked({ Old: rec('p1', { resourceType: fsx }) }), B: stack('B', {}) });
+    const order: string[] = [];
+    const { getState, saveState } = b.stateBackend;
+    b.stateBackend = {
+      getState,
+      saveState: vi.fn(async (...a: Parameters<typeof saveState>) => {
+        order.push(`save:${a[0]}`);
+        return saveState(...a);
+      }) as never,
+      ...killedCreates(order),
+    } as never;
+    await run(b);
+    expect(order).toEqual(['ledger:B:New', 'save:B', 'save:A']);
   });
 
   it('adds the record to the destination first, then drops it from the source', async () => {
