@@ -181,6 +181,22 @@ describe('the intent is written before the create, then settled', () => {
     expect(store.current()!.sent['T']!.failedAt).toEqual(expect.any(Number));
   });
 
+  it('a name the create resolves from an intrinsic records nothing more and refuses nothing', async () => {
+    const store = storeOf();
+    await run(store, async () => {
+      const guard = GeneratedNameGuard.start(
+        inputOf([create('S', STREAM, { Name: { Ref: 'StreamName' } })], refusingProvider())
+      );
+      // An unresolved name counts as declared: no intent at plan time.
+      expect(guard).toBeUndefined();
+    });
+    await run(store, async () => {
+      const guard = GeneratedNameGuard.start(inputOf([create('S', STREAM)], refusingProvider()))!;
+      guard.recordPlannedIntents();
+      await expect(guard.admit('S', { Name: 'resolved-at-create' })).resolves.toBeUndefined();
+    });
+  });
+
   it('a ledger that cannot be written warns and still lets the create go', async () => {
     const store = storeOf();
     store.save.mockRejectedValue(Object.assign(new Error('denied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } }));

@@ -9,7 +9,6 @@ import {
 } from '../provisioning/resource-name.js';
 import { isAccessDeniedError } from '../provisioning/name-lookup.js';
 import {
-  LEDGER_TOKEN_RESOURCE_TYPES,
   ledgerAbandonedAt,
   noteAbandonedRun,
   recordAdoptingCreates,
@@ -744,7 +743,6 @@ export class GeneratedNameGuard {
 /** Whether an SDK create of this type, naming nothing, records a create-by-name intent. */
 export function recordsCreateByName(resourceType: string): boolean {
   if (replacementCreateAdoptsName(resourceType, 'sdk')) return false;
-  if (LEDGER_TOKEN_RESOURCE_TYPES.has(resourceType)) return false;
   // These providers rewrite the derived name (a prefix flag), so the intent would name another.
   if (Object.hasOwn(SENT_NAME_REWRITTEN, resourceType)) return false;
   return fallbackNameRuleTypes().includes(resourceType);
