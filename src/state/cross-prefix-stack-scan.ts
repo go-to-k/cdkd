@@ -400,8 +400,7 @@ const NOTHING: Record<CrossPrefixAction, string> = {
   destroy: 'Nothing was deleted.',
   rollback: 'Nothing was reverted or deleted.',
   'deploy-destructive': 'No resource of this stack was changed.',
-  'deploy-late-replace':
-    'That resource is kept, so the new value is not applied; the rest of the deploy goes on.',
+  'deploy-late-replace': 'That resource is kept, so the new value is not applied.',
 };
 
 export function deployUnderOtherPrefixMessage(

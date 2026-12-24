@@ -124,7 +124,7 @@ async function decide(
     templateProperties: { [key]: template },
     judged: () => false,
     approve: async () => true,
-    declinedWhy: () => 'declined',
+    declinedError: () => new Error('declined'),
   });
   return {
     replaced: change.propertyChanges?.some((pc) => pc.requiresReplacement) === true,

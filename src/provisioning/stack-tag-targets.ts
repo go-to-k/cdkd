@@ -60,7 +60,13 @@ export function stackTagTargetFromSchema(resourceType: string, schema: unknown):
   const property = match[1]!;
   const createOnly = schema['createOnlyProperties'];
   if (Array.isArray(createOnly) && createOnly.includes(`/properties/${property}`)) {
-    return { kind: 'skip' };
+    if (tagging?.['tagUpdatable'] !== true) return { kind: 'skip' };
+    return {
+      kind: 'unknown',
+      reason:
+        `its ${property} can be set only when a resource is created, and a later stack-tag change would replace it. ` +
+        `CloudFormation tags it; to tag it here, declare ${property} on the resource`,
+    };
   }
   const properties = isRecord(schema['properties']) ? schema['properties'] : {};
   const definition = hasOwnKey(properties, property)

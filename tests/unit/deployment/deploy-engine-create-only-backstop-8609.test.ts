@@ -12,6 +12,7 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
+import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { previewReadersReplacedBy } from '../../../src/deployment/deploy-engine/execute/fallback-replaced-readers.js';
@@ -362,12 +363,22 @@ describe('DeployEngine - a create-only value that moves once resolved (go-to-k/c
         await expect(run).rejects.toThrow('was not approved');
         expect(callsFor(provider.update, 'Reader')).toHaveLength(0);
       } else {
-        // Decided only once resolved: the late question, kept in place.
-        await run;
-        expect(callsFor(provider.update, 'Reader')).toHaveLength(1);
-        expect(
-          warned('moved once resolved, and the replacement was not approved (--require-approval=destructive)')
-        ).toBe(true);
+        // Decided only once resolved: going on would record a value AWS does not hold.
+        const error = await run.then(
+          () => undefined,
+          (thrown: Error) => thrown
+        );
+        expect(String((error?.cause as Error | undefined)?.message ?? error?.message)).toContain(
+          'moved once resolved, and the replacement was not approved (--require-approval=destructive)'
+        );
+        // Otherwise rollback and the next deploy take the declined value for one that was sent.
+        expect(isRefusedBeforeApplying(error, 'Reader')).toBe(true);
+        const saved = stateBackend.saveState.mock.calls
+          .flatMap((call) => call as unknown[])
+          .filter((arg) => (arg as StackState | undefined)?.resources?.['Reader'] !== undefined)
+          .map((arg) => (arg as StackState).resources['Reader']!.properties);
+        expect(saved.every((bag) => !JSON.stringify(bag).includes(ARN_B))).toBe(true);
+        expect(callsFor(provider.update, 'Reader')).toHaveLength(0);
       }
       expect(callsFor(provider.create, 'Reader')).toHaveLength(0);
       expect(callsFor(provider.delete, 'Reader')).toHaveLength(0);
@@ -575,11 +586,13 @@ describe('DeployEngine - a create-only value that moves once resolved (go-to-k/c
 
     it('a no keeps both in place', async () => {
       const approve = vi.fn().mockResolvedValue(false);
-      await makeEngine({
-        requireApproval: 'destructive',
-        approveDeployment: approve,
-        forceStatefulRecreation: true,
-      }).deploy(STACK, withNameReader());
+      await expect(
+        makeEngine({
+          requireApproval: 'destructive',
+          approveDeployment: approve,
+          forceStatefulRecreation: true,
+        }).deploy(STACK, withNameReader())
+      ).rejects.toThrow('Failed to update resource Reader');
 
       expect(named(approve).sort()).toEqual(['NameReader', 'Reader']);
       expect(callsFor(provider.create, 'Reader')).toHaveLength(0);

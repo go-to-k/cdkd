@@ -644,7 +644,7 @@ export async function provisionUpdate(
         (!emptied.has(key) && (pendingParameterLeaves.has(key) || otherFreshAt(key).length > 0)) ||
         unsettledNames.has(key),
       approve: approveReplacementOf,
-      declinedWhy: late.declinedWhy,
+      declinedError: late.declinedError,
     });
   }
   // A prefix rename must replace create-first: `update()` would delete the old copy early,

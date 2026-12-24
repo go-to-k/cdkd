@@ -348,6 +348,21 @@ Do you wish to deploy these changes? (y/n)
 If you answer no, that stack's deploy fails with nothing changed, and cdkd
 exits `1`.
 
+### A question during the deploy
+
+Some replacements are known only once cdkd has resolved a value, such as an
+attribute a custom resource returns. Under `any-change` and `destructive`, cdkd
+asks about them when it reaches the resource. If you answer no, or there is no
+terminal:
+
+| What moved | Result |
+| --- | --- |
+| A value cdkd can read | The deploy fails and that resource is left as it was; the other changes are rolled back as after any failure |
+| Only a hidden value (`NoEcho`) | The resource is kept with a warning, and the next deploy asks again |
+
+The same happens at every level, without a question, when another state prefix
+also records the stack: cdkd refuses the replacement.
+
 ### `--allow-change`
 
 Use [the same selectors as diff](cli-diff.md#allow-change) to pre-approve

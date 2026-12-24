@@ -90,7 +90,7 @@ describe('the resolved create-only check compares canonical spellings (go-to-k/c
             templateProperties: place(path, { Ref: 'Up' }),
             judged: () => false,
             approve: async () => true,
-            declinedWhy: () => 'declined',
+            declinedError: () => new Error('declined'),
           });
           expect([type, path.join('.'), sample, change.propertyChanges]).toEqual([
             type,

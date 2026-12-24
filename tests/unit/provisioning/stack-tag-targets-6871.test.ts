@@ -151,8 +151,16 @@ describe('getStackTagTarget / applyStackTagsToTemplate (go-to-k/cdkd#6871)', () 
 
   it('skips a create-only tag property, live and on the fallback (StreamConsumer, review M1)', async () => {
     expect(
-      stackTagTargetFromSchema('AWS::X::Y', { ...sqs, createOnlyProperties: ['/properties/Tags'] })
+      stackTagTargetFromSchema('AWS::X::Y', { ...sqs, tagging: undefined, createOnlyProperties: ['/properties/Tags'] })
     ).toEqual({ kind: 'skip' });
+    // CloudFormation tags a type that says its tags are updatable, so say that cdkd does not.
+    const updatable = stackTagTargetFromSchema('AWS::X::Y', {
+      ...sqs,
+      tagging: { taggable: true, tagUpdatable: true, tagProperty: '/properties/Tags' },
+      createOnlyProperties: ['/properties/Tags'],
+    });
+    expect(updatable).toMatchObject({ kind: 'unknown' });
+    expect((updatable as { reason: string }).reason).toContain('declare Tags on the resource');
     schedule.mockRejectedValue(new Error('AccessDenied'));
     expect(await getStackTagTarget('AWS::Kinesis::StreamConsumer')).toEqual({ kind: 'skip' });
   });

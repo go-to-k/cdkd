@@ -218,7 +218,7 @@ export async function raiseResolvedCreateOnlyReplacements(
       rows: readonly PropertyChange[],
       alsoReplaced: () => Promise<readonly ResourceChange[]>
     ) => Promise<boolean>;
-    readonly declinedWhy: () => string;
+    readonly declinedError: (paths: string) => Error;
   }
 ): Promise<void> {
   const { engine, logicalId, change, current, emptied = new Set<string>() } = inputs;
@@ -257,10 +257,7 @@ export async function raiseResolvedCreateOnlyReplacements(
   const previewCascade = async (): Promise<readonly ResourceChange[]> =>
     (cascade = await readersReplacedWith(inputs, change, rows));
   if (!(await inputs.approve(rows, previewCascade))) {
-    engine.logger.warn(
-      safeMsg`${logicalId}: the create-only ${paths} moved once resolved, and ${inputs.declinedWhy()}. It is updated in place, so the moved value may not be applied.`
-    );
-    return;
+    throw inputs.declinedError(paths);
   }
   const also =
     cascade.length === 0

@@ -137,7 +137,7 @@ describe('raiseResolvedCreateOnlyReplacements (go-to-k/cdkd#8609)', () => {
         templateProperties: { TopicName: { Ref: 'X' }, FifoTopic: { Ref: 'Y' } },
         judged: () => false,
         approve,
-        declinedWhy: () => 'declined',
+        declinedError: () => new Error('declined'),
       }),
     };
   };
