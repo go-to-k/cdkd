@@ -184,8 +184,9 @@
      A1  The failed op applied nothing (`markRefusedBeforeApplying`); its own
          replay (replay-failed.ts) is not modelled.  It runs before this
          order, except a re-create of a deleted old copy whose old record
-         depends on an op replaced here, which runs inside it, right after
-         those ops' steps (plan/failed-ops.ts `failedOpsAfterCompleted`,
+         depends on an op replaced here, or reads a secret whose revert
+         regenerates it (#9096, outside this model by A2), which runs inside
+         it, right after those ops' steps (plan/failed-ops.ts `failedOpsAfterCompleted`,
          replay-completed.ts `lateFailedOps`, #7725).  A skip-mismatch op
          (a record no scenario kind here produces) orders its readers after
          its step too (replay-order.ts, #7746): the replay may re-read it as

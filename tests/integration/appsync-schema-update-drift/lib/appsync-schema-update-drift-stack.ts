@@ -46,11 +46,26 @@ export class AppSyncSchemaUpdateDriftStack extends cdk.Stack {
       });
     }
 
+    const nested = new cdk.NestedStack(this, 'Resolvers');
+    const nestedNone = new appsync.NoneDataSource(nested, 'NestedNoneDs', { api });
+    if (!['v1', 'v3'].includes(variant)) {
+      // `createResolver` would put it in the API's stack.
+      new appsync.Resolver(nested, 'QueryN', {
+        api,
+        dataSource: nestedNone,
+        typeName: 'Query',
+        fieldName: 'n',
+        runtime: appsync.FunctionRuntime.JS_1_0_0,
+        code: code('n'),
+      });
+    }
+
     // SQS refuses the retention period, once the schema change is in (go-to-k/cdkd#9068).
     if (process.env.CDKD_TEST_FAIL_AFTER_SCHEMA) {
-      new sqs.CfnQueue(this, 'FailQueue', { messageRetentionPeriod: 9999999 }).node.addDependency(
-        api
-      );
+      const failing = new sqs.CfnQueue(this, 'FailQueue', { messageRetentionPeriod: 9999999 });
+      failing.node.addDependency(api);
+      // The deploy fails before it reaches the nested stack (go-to-k/cdkd#9099).
+      nested.node.addDependency(failing);
     }
 
     new cdk.CfnOutput(this, 'ApiId', { value: api.apiId });

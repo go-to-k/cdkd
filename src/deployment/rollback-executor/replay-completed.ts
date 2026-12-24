@@ -1,4 +1,8 @@
-import { noteRegeneratedSecrets, unrestoredSecretsSoFar } from './regenerated-scope.js';
+import {
+  noteRegeneratedNow,
+  noteRegeneratedSecrets,
+  unrestoredSecretsSoFar,
+} from './regenerated-scope.js';
 import type { ReplayMoves } from './plan/classify.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
@@ -28,6 +32,7 @@ import {
   type FailedOperation,
 } from './types.js';
 import { ReplayResolvers } from './replay-secrets.js';
+import { warnIfReaderBehind } from './readers-behind.js';
 import {
   leafReadsSecret,
   regeneratedSecretAddresses,
@@ -416,7 +421,10 @@ export async function replayRollbackUnbound(
       if (keptForReaders.has(op)) supersededSkips.add(op);
       if (reverses && op.oldDeletedBeforeCreate === true) await repointReaders(op, undefined);
     } else {
-      if (regenerates) noteRegeneratedSecrets(regeneratedSecretAddresses(op));
+      if (action === 'skip-already-done') {
+        if (regenerates) noteRegeneratedSecrets(regeneratedSecretAddresses(op));
+        else warnIfReaderBehind(op.logicalId, op.previousState, stackName, ctx);
+      } else if (regenerates) noteRegeneratedNow(regeneratedSecretAddresses(op));
       noteRevisionMove(revisionMoves, op, stateResources, forward);
       if (reverses) await repointReaders(op, forwardRecord);
       else if (reversedEarlier && typeof op.physicalId === 'string') {
@@ -684,6 +692,7 @@ export async function replayRollbackUnbound(
       ...orphanLogicalIds,
       ...[...failedOps].map((op) => op.logicalId).filter((id) => !failedResolvers.has(id)),
     ]),
+    leaveNestedStacks: orphanLogicalIds,
     previousRecords: failedResolvers,
     unrestoredSecrets,
     stateResources,

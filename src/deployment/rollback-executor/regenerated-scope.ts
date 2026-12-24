@@ -6,6 +6,8 @@ interface Regenerated {
   revision: number;
   /** Failed updates of such secrets whose revert failed: a later one generates another value. */
   unrestored: Set<string>;
+  /** Those this process regenerated, each with the revision of its last time. */
+  now: Map<string, number>;
 }
 
 const storage = new AsyncLocalStorage<Regenerated>();
@@ -19,7 +21,10 @@ export function withRegeneratedSecrets<T>(fn: () => T, seed: Iterable<string> = 
     noteRegeneratedSecrets(seed);
     return fn();
   }
-  return storage.run({ addresses: new Set(seed), revision: 0, unrestored: new Set() }, fn);
+  return storage.run(
+    { addresses: new Set(seed), revision: 0, unrestored: new Set(), now: new Map() },
+    fn
+  );
 }
 
 export function regeneratedSecretsSoFar(): ReadonlySet<string> {
@@ -47,4 +52,16 @@ export function unrestoredSecretsSoFar(): ReadonlySet<string> {
 
 export function noteUnrestoredSecrets(addresses: Iterable<string>): void {
   for (const address of addresses) storage.getStore()?.unrestored.add(address);
+}
+
+/** By this process, after `revision`. */
+export function secretsRegeneratedSince(revision: number): ReadonlySet<string> {
+  const now = [...(storage.getStore()?.now ?? [])];
+  return new Set(now.filter(([, at]) => at > revision).map(([address]) => address));
+}
+
+export function noteRegeneratedNow(addresses: Iterable<string>): void {
+  const noted = [...addresses];
+  noteRegeneratedSecrets(noted);
+  for (const address of noted) storage.getStore()?.now.set(address, regeneratedRevision());
 }

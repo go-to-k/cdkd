@@ -42,9 +42,13 @@ read it through a `{{resolve:secretsmanager:...}}` reference, and they get its
 new value. That includes the resource whose own update failed, and a reader a
 `cdkd rollback` re-run restores after the secret already was. Where the
 resources' recorded dependencies form a cycle, cdkd keeps the reverse
-completion order for that pair and warns; a reader left ahead of its secret
-that way gets a warning naming `cdkd drift <stack> --revert`, which restores
-the reader from the secret's current value.
+completion order for that pair and warns. A reader can stay ahead of its
+secret that way, when its own update failed and the secret is in a nested
+stack, or when an earlier run of the rollback restored it. It then gets a
+warning naming `cdkd drift <stack> --revert`, which restores the reader from
+the secret's current value. After an interrupt, the re-run no longer knows a
+reader whose own update had failed and which was already restored, so run that
+command if `cdkd drift` reports it.
 
 ```text diagram=guide-rollback-undo
                     A resource fails mid-deploy
@@ -144,8 +148,15 @@ things are outside its reach:
   names the resolver and keeps the journal, so running it again retries;
   `--orphan <logicalId>` leaves the resolver out. A
   resolver of that API that someone deleted outside cdkd is re-created too.
-  Only resolvers in the schema's own stack come back: one in another stack,
-  nested stacks included, stays deleted, as with CloudFormation.
+  A resolver in a nested stack below the schema's stack comes back too. There,
+  `--orphan` takes the logical id of the nested stack and leaves all of it as
+  it is. `--orphan` does not reach below a schema that is itself in a nested
+  stack: fix the cause and roll the top-level stack back again. If such a
+  resolver reads a Secrets Manager secret, cdkd warns: when rolling back also
+  generates a new value for that secret, the resolver may hold the value from
+  before, and changing the resolver in the app (its code, for example) and
+  deploying sends it the new one. A resolver in any other stack stays deleted,
+  as with CloudFormation.
 - **A change made outside cdkd.** An updated resource is set back to the
   properties cdkd recorded at the last deploy. cdkd does not read the live
   resource first. If someone edited the resource in the console before the

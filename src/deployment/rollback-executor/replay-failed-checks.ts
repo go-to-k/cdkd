@@ -137,6 +137,8 @@ export interface ReplayFailedOperationsOptions {
   unrestoredSecrets?: ReadonlySet<string> | undefined;
   /** Resolvers a reverted schema must not re-create: orphaned, or with a completed op to revert. */
   leaveResolvers?: ReadonlySet<string>;
+  /** Nested stacks `--orphan` names. */
+  leaveNestedStacks?: ReadonlySet<string>;
   /** Pre-deploy records of the resolvers a completed op updated in place. */
   resolverRecords?: ReadonlyMap<string, ResourceState>;
   newCopyOf?: ((op: FailedOperation) => NewCopyVerdict) | undefined;

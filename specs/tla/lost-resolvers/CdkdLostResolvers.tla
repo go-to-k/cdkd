@@ -21,7 +21,9 @@
      Check       replay-lost-resolvers.ts#recreateLostResolvers: reads the resolver,
                  re-creates one AWS reports gone; `silent` is the refusal for a
                  missing field, `named` any other failure,
-                 which stops the rollback with its journal kept
+                 which stops the rollback with its journal kept.  A resolver in a
+                 nested stack below the schema's (#9099) takes the same step, from
+                 the nested stack's record, which the step never writes
 
    ASSUMPTIONS: one API, one resolver on one field, recorded before the first
    of the deploys; a schema revert that fails keeps its journal and is retried,

@@ -237,6 +237,23 @@ check_live_field has b "${S3_API_ID}"
 }
 echo "    OK: the S3-sourced schema still holds the seeded v1 baseline"
 
+check_nested_drift() { # <phase label>
+  local child report
+  child=$(state_json | jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::CloudFormation::Stack") | .key') || exit 1
+  [ -n "${child}" ] || { echo "FAIL: no nested stack in the state" >&2; exit 1; }
+  report=$(node "${LOCAL_DIST}" drift "${STACK}~${child}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || {
+    echo "FAIL: the nested stack has drift after $1" >&2
+    printf '%s\n' "${report}" >&2
+    exit 1
+  }
+  jq -e '[.[].clean[] | select(.logicalId | test("QueryN"))] | length == 1' <<<"${report}" >/dev/null || {
+    echo "FAIL: the nested resolver is not drift-clean after $1" >&2
+    printf '%s\n' "${report}" >&2
+    exit 1
+  }
+  echo "    OK: the nested stack's resolver on Query.n is back and drift-clean after $1 (#9099)"
+}
+
 fail_after_schema() { # <v1|v3> <log> [extra deploy args...]
   local variant="$1" log="$2" rc=0
   shift 2
@@ -252,6 +269,9 @@ check_b_restored() { # <log> <phase label>
   }
   check_live_field has b
   check_resolver present b
+  check_live_field has n
+  check_resolver present n
+  check_nested_drift "$2"
   local code
   code=$(aws appsync get-resolver --region "${REGION}" --api-id "${API_ID}" --type-name Query --field-name b --query 'resolver.code' --output text) || return 1
   grep -qF 'return "b"' <<<"${code}" || { echo "FAIL: the resolver on Query.b has other code: ${code}" >&2; exit 1; }
@@ -267,6 +287,7 @@ fail_after_schema v1 "${WORK}/kept.log" --no-rollback
 fail_after_schema v3 "${WORK}/kept2.log" --no-rollback
 check_live_field has c
 check_resolver absent b
+check_resolver absent n
 ROLLBACK_RC=0
 node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --force >"${WORK}/rollback.log" 2>&1 || ROLLBACK_RC=$?
@@ -288,4 +309,4 @@ assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}
 CLEANED_UP=1
 rm -rf "${WORK}"
 trap - EXIT INT TERM
-echo "[verify] PASS: an AppSync schema create, change and refused change were waited for: baseline = deployed schema, drift clean, --revert changed nothing (an S3-sourced schema's seeded pre-#7127 baseline included, #7139), the refused schema failed the deploy and rolled back, a rollback put back the resolver the schema change had deleted (#9068), clean destroy (#7127)"
+echo "[verify] PASS: an AppSync schema create, change and refused change were waited for: baseline = deployed schema, drift clean, --revert changed nothing (an S3-sourced schema's seeded pre-#7127 baseline included, #7139), the refused schema failed the deploy and rolled back, a rollback put back the resolver the schema change had deleted (#9068), in a nested stack too (#9099), clean destroy (#7127)"
