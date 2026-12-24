@@ -233,8 +233,10 @@ kept for readers) moves to the stack's `retained.json` first; when that write
 fails, or a record naming `AWS::IAM::AccessKey` cannot be read, the export
 keeps the record and fails. The export reads the record and journal before it
 takes the stack's lock, and another cdkd could keep a key there in between, so
-it reads both again under the lock: two more S3 reads for each exported stack,
-the root and each nested child.
+it reads both again under the lock, and compares the record with the one it
+planned from: three more S3 reads for each exported stack, the root and each
+nested child. When a record changed in between, the export stops before any
+changeset; re-run it.
 
 ### Stack tags
 

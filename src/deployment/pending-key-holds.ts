@@ -80,28 +80,9 @@ export class RollbackKeyHolds {
     this.outputsPublished = outputsPublished;
     this.rotations = ops.filter(isCredentialRotation);
     this.takeInherited();
-    const lost = lostRotationKeys(state, this.rotations, outputsPublished);
+    const lost = lostRotationRows(state, ops, outputsPublished);
     this.lost = lost.length > 0;
-    for (const op of lost) {
-      state.supersededResources = [
-        ...rowsOf(state),
-        {
-          logicalId: op.logicalId,
-          supersededAt: Date.now(),
-          state: {
-            physicalId: op.physicalId!,
-            resourceType: op.resourceType,
-            properties: op.properties ?? {},
-            ...(op.provisionedBy !== undefined && { provisionedBy: op.provisionedBy }),
-          },
-          heldForCredentialReaders: credentialHoldFor(
-            startedCredentialReaders(op, outputsPublished),
-            ops,
-            state.resources
-          )!,
-        },
-      ];
-    }
+    if (this.lost) state.supersededResources = [...rowsOf(state), ...lost];
   }
 
   /** Whether this rollback keeps any key, so an unsaved result fails it. */
@@ -214,4 +195,27 @@ export function lostRotationKeys(
       state.resources[op.logicalId]?.physicalId === op.previousState?.physicalId &&
       rotations.findIndex((o) => o.physicalId === op.physicalId) === i
   );
+}
+
+/** The held rows that record `lostRotationKeys`. */
+export function lostRotationRows(
+  state: Pick<StackState, 'resources' | 'supersededResources' | 'orphans'>,
+  ops: readonly CompletedOperation[],
+  outputsPublished: boolean
+): SupersededResourceRecord[] {
+  return lostRotationKeys(state, ops, outputsPublished).map((op) => ({
+    logicalId: op.logicalId,
+    supersededAt: Date.now(),
+    state: {
+      physicalId: op.physicalId!,
+      resourceType: op.resourceType,
+      properties: op.properties ?? {},
+      ...(op.provisionedBy !== undefined && { provisionedBy: op.provisionedBy }),
+    },
+    heldForCredentialReaders: credentialHoldFor(
+      startedCredentialReaders(op, outputsPublished),
+      ops,
+      state.resources
+    )!,
+  }));
 }

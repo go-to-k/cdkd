@@ -157,7 +157,7 @@ async function destroyStackInRegion(
   });
   const resourceCount = Object.keys(state.resources).length;
   const orphanCount = (state.orphans ?? []).length;
-  const supersededCount = supersededResourcesOf(state).length;
+  const oldCopies = [...supersededResourcesOf(state), ...(journaledOrphans.lostKeys ?? [])];
   refuseMalformedOutputsForDestroy(state, stackName, regionForState, refusalRecovery);
   if (crossPrefixScan) {
     applyCrossPrefixScan(
@@ -228,9 +228,9 @@ async function destroyStackInRegion(
       );
     }
   }
-  if (supersededCount > 0) {
-    logger.info(safeMsg`\nOld resources a replacement left to delete (${supersededCount}):`);
-    for (const entry of supersededResourcesOf(state)) {
+  if (oldCopies.length > 0) {
+    logger.info(safeMsg`\nOld resources a replacement left to delete (${oldCopies.length}):`);
+    for (const entry of oldCopies) {
       logger.info(safeMsg`  - ${entry.logicalId} (${entry.state.resourceType}), superseded`);
     }
   }

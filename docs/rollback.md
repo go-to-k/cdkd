@@ -321,14 +321,16 @@ things are outside its reach:
   they change any stack, and `cdkd export` also stops when a stack's state
   changed between its plan and its lock. `cdkd deploy`, `cdkd destroy` and `cdkd export` refuse the
   same way when the journal cannot be read while the stack's state records an
-  access key; `cdkd import` does so only while a rollback's result is unsaved.
+  access key; `cdkd import` does so only while the state keeps a key for readers.
   After a `--no-rollback` or interrupted deploy, or a rollback that refused to
   revert a reader and left the new key as the stack's current key, nothing is
   kept, and a fix-forward `cdkd deploy` (or `cdkd destroy`) goes ahead.
 
   When every state save after the rotation failed, only the rollback journal
-  names the new key. `cdkd rollback` records it as kept, and `cdkd deploy`
-  writes it to `retained.json` before it drops the journal.
+  names the new key. `cdkd rollback` records it as kept. `cdkd deploy` (of the
+  stack or its parent), `cdkd import` and `cdkd export` write it to
+  `retained.json` before they drop the journal or the record that shows the key
+  is missing. An explicit `cdkd destroy` deletes it with the stack.
 
   A state that keeps a key has schema version 19. A cdkd that reads only older
   versions refuses it with "Upgrade cdkd". That protects the stacks whose own

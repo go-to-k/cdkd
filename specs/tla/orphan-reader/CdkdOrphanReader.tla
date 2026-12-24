@@ -136,8 +136,8 @@
                  unsettled-key-holds.ts; `heldAndCurrentKeyIds`,
                  held-current-keys.ts) until `cdkd rollback` saves the result
                  (`Rollback`).  A `--no-rollback` or interrupted deploy's
-                 rotation, or one a rollback left current, is never both, and
-                 stops nothing.  Another stack's user delete counts the
+                 rotation, or one a rollback with no inherited hold left
+                 current, is never both, and stops nothing.  Another stack's user delete counts the
                  journal's op as a record either way (`keptKeysInFile`,
                  kept-access-keys.ts; access-key-records.ts).
 

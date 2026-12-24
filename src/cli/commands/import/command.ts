@@ -1,3 +1,4 @@
+import { CdkdError } from '../../../utils/error-handler/base-errors.js';
 import { refuseUnsettledKeyHoldsOf } from '../../../deployment/unsettled-key-holds.js';
 import { resolveStackTagsOverride } from '../../options/stack-tags.js';
 import { parseContextOptions } from '../../options.js';
@@ -478,6 +479,16 @@ export async function importCommand(
     }
 
     try {
+      // Everything above read the state before the lock.
+      const locked = await stateBackend.getState(stackInfo.stackName, targetRegion);
+      if (locked?.etag !== existingEtag) {
+        throw new CdkdError(
+          `The state of ${stackShown(stackInfo.stackName)} (${plainOrDescribed(targetRegion, 'region')}) changed ` +
+            `while cdkd import was starting: another cdkd command ran on it. Nothing was imported. ` +
+            `Re-run the import.`,
+          'STATE_CHANGED'
+        );
+      }
       return await runLockedImport({
         options,
         logger,

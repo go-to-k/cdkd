@@ -19,6 +19,7 @@ import {
   refuseUnsettledKeyHolds,
   unsettledKeyHolds,
 } from '../../../src/deployment/unsettled-key-holds.js';
+import { recordImportOnRollbackJournal } from '../../../src/cli/commands/import/stack-state.js';
 import { JournalS3, type Proc } from './_journal-s3.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -45,7 +46,7 @@ const REGION = 'us-east-1';
 const STATE = `cdkd/${STACK}/${REGION}/state.json`;
 const JOURNAL = `cdkd/${STACK}/${REGION}/rollback-journal.json`;
 const RETAINED = `cdkd/${STACK}/${REGION}/retained.json`;
-const quiet = { warn: vi.fn(), debug: vi.fn() };
+const quiet = { warn: vi.fn(), debug: vi.fn(), info: vi.fn() };
 
 function world(failPutOf?: string, landThenFailPutOf?: string) {
   const s3 = new JournalS3(() => undefined);
@@ -536,5 +537,73 @@ describe('the bucket scan reads a file it cannot parse only when its text names 
     w.seed(STATE, body);
     const scan = await bucketKeyRecords(w.backend)(new Set(['AKIAANYEXAMPLE']));
     expect(scan.unreadable !== undefined).toBe(refused);
+  });
+});
+
+describe('a rotated key only the journal names (#9008)', () => {
+  const rotated = (started = true) => ({
+    logicalId: 'Key',
+    changeType: 'UPDATE',
+    resourceType: KEY,
+    physicalId: 'AKIALOSTEXAMPLE',
+    readersPresent: true,
+    readerStarted: started,
+    ...(started && { startedReaders: ['Fn'] }),
+    previousState: keyState('AKIAOLDEXAMPLE'),
+  });
+  const rotationJournal = (started?: boolean) => ({
+    journalVersion: 1,
+    segments: [{ timestamp: 1, reason: 'no-rollback-failure', initialDeploy: false, operations: [rotated(started)] }],
+  });
+  const old = () => state({ resources: { Key: keyState('AKIAOLDEXAMPLE') } });
+  const LOST = [expect.objectContaining({ logicalId: 'Key', physicalId: 'AKIALOSTEXAMPLE', heldForCredentialReaders: true })];
+  const remove = {
+    'the state record': (w: ReturnType<typeof world>) => w.backend.deleteState(STACK, REGION),
+    'the journal alone': (w: ReturnType<typeof world>) => w.backend.deleteRollbackJournal(STACK, REGION),
+    'an exported stack': (w: ReturnType<typeof world>) => removeExportedStackRecord(w.backend, STACK, REGION, quiet),
+  };
+
+  it.each(Object.entries(remove))('goes to retained.json when %s is removed', async (_l, run) => {
+    const w = world();
+    w.seed(STATE, old());
+    w.seed(JOURNAL, rotationJournal());
+    await run(w);
+    expect(w.s3.body(JOURNAL)).toBeUndefined();
+    expect(w.retained()).toEqual(LOST);
+  });
+
+  it('stays in the journal when retained.json cannot be written', async () => {
+    const w = world('retained.json');
+    w.seed(STATE, old());
+    w.seed(JOURNAL, rotationJournal());
+    await expect(w.backend.deleteRollbackJournal(STACK, REGION)).rejects.toThrow(/AKIALOSTEXAMPLE|kept access key/);
+    expect(w.s3.body(JOURNAL)).toBeDefined();
+  });
+
+  it.each([
+    ['the state records it', state({ resources: { Key: keyState('AKIALOSTEXAMPLE') } }), true],
+    ['no reader started', old(), false],
+    ['the state no longer has the row', state({ orphans: [{ logicalId: 'O', orphanedAt: 1, state: keyState('AKIALOSTEXAMPLE') }] }), true],
+  ])('is not added when %s', async (_l, body, started) => {
+    const w = world();
+    w.seed(STATE, body);
+    w.seed(JOURNAL, rotationJournal(started));
+    await w.backend.deleteRollbackJournal(STACK, REGION);
+    expect(w.retained()).toBeUndefined();
+  });
+
+  it('is kept before an import replaces the record that shows it is lost, and before the journal mark', async () => {
+    const w = world();
+    w.seed(STATE, old());
+    w.seed(JOURNAL, rotationJournal());
+    const existing = (await w.backend.getState(STACK, REGION))!.state;
+    w.sent.length = 0;
+    await recordImportOnRollbackJournal(
+      w.backend, STACK, REGION, ['Key'],
+      { Key: keyState('AKIAIMPORTEDEXAMPLE') } as never, existing, quiet as never
+    );
+    expect(w.retained()).toEqual(LOST);
+    const puts = w.sent.filter((c) => c.startsWith(PutObjectCommand.name));
+    expect(puts.findIndex((c) => c.endsWith(RETAINED))).toBeLessThan(puts.findIndex((c) => c.endsWith(JOURNAL)));
   });
 });

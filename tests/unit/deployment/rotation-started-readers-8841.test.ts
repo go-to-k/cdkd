@@ -650,7 +650,7 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       );
       expect(await deploy(['Param'])).toBeDefined();
       const all = logs.lines.join('\n');
-      const line = logs.lines.find((l) => l.includes('the rollback kept for its readers is NOT recorded'));
+      const line = logs.lines.find((l) => l.includes("the rollback kept for its readers is recorded as kept, but the rollback's result is not"));
       expect(line, all).toBeDefined();
       expect(line).toContain('cdkd rollback');
       expect(line).toContain('move every reader off it first');
@@ -1127,13 +1127,14 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         startedReaders: ['Fn'],
         previousState: { physicalId: 'AKIAOLDEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
       };
-      const written: string[] = [];
+      const written: Array<{ physicalId: string; heldForCredentialReaders?: true }> = [];
       backend['loadRetainedRecord'] = vi.fn().mockResolvedValue(null);
-      backend['saveRetainedResources'] = vi.fn(async (_s: string, _r: string, entries: Array<{ physicalId: string }>) => {
-        written.push(...entries.map((e) => e.physicalId));
+      backend['saveRetainedResources'] = vi.fn(async (_s: string, _r: string, entries: typeof written) => {
+        written.push(...entries);
       });
       await deploy([], { dryRun, journal: { segments: [{ runId: 'r0', reason: 'no-rollback', operations: [lost] }] } });
-      expect([...new Set(written)]).toEqual(kept);
+      expect([...new Set(written.map((e) => e.physicalId))]).toEqual(kept);
+      expect(written.every((e) => e.heldForCredentialReaders === true)).toBe(true);
     });
 
     it.each([

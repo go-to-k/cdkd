@@ -679,6 +679,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     targetRegion,
     importedRows.map((r) => r.logicalId),
     stackState.resources,
+    existingState,
     logger
   );
   const savedEtag = await stateBackend.saveState(

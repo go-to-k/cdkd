@@ -790,7 +790,10 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       }
       const heldAhead = keyHolds.pending(stateResources).length > 0;
       keyHolds.end(journal.segments.length === 0);
-      if (heldAhead) await saveState();
+      if (heldAhead) {
+        await saveState();
+        if (!stateSaved && !declinedRewrite) totalWarnings++;
+      }
     } finally {
       await eventRecorder.finalize(
         totalFailures > 0 || interrupted || declinedRewrite ? 'FAILED' : 'SUCCEEDED'

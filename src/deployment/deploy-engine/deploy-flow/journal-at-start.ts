@@ -203,7 +203,7 @@ async function keepLostRotationKeys(
   gate: Promise<void> | undefined
 ): Promise<void> {
   const ops = openJournalOps(journal, currentState) as CompletedOperation[];
-  const lost = lostRotationKeys(currentState, ops, true);
+  const lost = lostRotationKeys(currentState, ops, engine.options.parentStackInfo !== undefined);
   if (lost.length === 0) return;
   await gate;
   noteKeptAccessKeys(lost.map((op) => op.physicalId!));

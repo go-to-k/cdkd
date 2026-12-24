@@ -169,6 +169,13 @@ const mockGetState = vi.fn<
     r: string
   ) => Promise<{ state: unknown; etag: string; migrationPending?: boolean } | null>
 >();
+/** What a primed read answered, answered again under the lock as S3 would. */
+const answered = new Map<string, Awaited<ReturnType<typeof mockGetState>>>();
+async function readState(stack: string, region: string) {
+  const answer = (await mockGetState(stack, region)) ?? null;
+  if (answer !== null) answered.set(`${stack}|${region}`, answer);
+  return answer ?? answered.get(`${stack}|${region}`) ?? null;
+}
 const mockSaveState = vi.fn<(...args: unknown[]) => Promise<string>>();
 const mockStackInstanceIdForFirstWrite = vi.fn<(...args: unknown[]) => Promise<string>>(async () => '00000000-0000-4000-8000-000000000000');
 const mockPeekStackInstanceSibling = vi.fn<
@@ -186,7 +193,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     prefix: 'cdkd',
     destroyClient: vi.fn(),
     verifyBucketExists: mockVerifyBucketExists,
-    getState: mockGetState,
+    getState: readState,
     saveState: mockSaveState,
     stackInstanceIdForFirstWrite: mockStackInstanceIdForFirstWrite,
     peekStackInstanceSibling: mockPeekStackInstanceSibling,
@@ -348,6 +355,7 @@ describe('cdkd import', () => {
   beforeEach(() => {
     mockVerifyBucketExists.mockReset();
     mockVerifyBucketExists.mockResolvedValue();
+    answered.clear();
     mockGetState.mockReset();
     mockGetState.mockResolvedValue(null);
     mockSaveState.mockReset();
@@ -1137,7 +1145,11 @@ describe('cdkd import', () => {
     }
   });
 
-  it('writes nothing for the root when a nested stack has an unsettled access key hold (#9008)', async () => {
+  it.each([
+    ['writes nothing for the root when a nested stack has an unsettled access key hold (#9008)', true],
+    ['writes nothing for a nested stack whose hold went unsettled after the first check (#9008)', false],
+  ])('%s', async (_l, unsettledAtFirst) => {
+    let childReads = 0;
     const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-deployed-'));
     try {
       const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
@@ -1219,9 +1231,11 @@ describe('cdkd import', () => {
                 region: 'us-east-1',
                 parentStack: 'P',
                 resources: { Key: key },
-                supersededResources: [
-                  { logicalId: 'Key', supersededAt: 1, state: key, heldForCredentialReaders: { holders: [] } },
-                ],
+                ...((unsettledAtFirst || childReads++ > 0) && {
+                  supersededResources: [
+                    { logicalId: 'Key', supersededAt: 1, state: key, heldForCredentialReaders: { holders: [] } },
+                  ],
+                }),
                 outputs: {},
                 lastModified: 1,
               },
@@ -1251,7 +1265,7 @@ describe('cdkd import', () => {
       await expect(
         runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation'])
       ).rejects.toThrow();
-      expect(mockSaveState).not.toHaveBeenCalled();
+      expect(mockSaveState.mock.calls.map((c) => c[0])).toEqual(unsettledAtFirst ? [] : ['P']);
       expect(childImport).not.toHaveBeenCalled();
       expect(mockLoadRollbackJournal.mock.calls.map((c) => (c as unknown[])[0])).toContain('P~Child');
     } finally {
@@ -4917,6 +4931,20 @@ describe('cdkd import', () => {
       await expect(runImport(['import', '--app', 'x', ...flags, '--yes'])).rejects.toThrow();
       expect(mockLoadRollbackJournal).toHaveBeenCalledWith('S', 'us-east-1');
       expect(imported).not.toHaveBeenCalled();
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+
+    it('stops before any write when the state changed between its read and its lock (#9008)', async () => {
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', templateWithBucket())] });
+      mockGetState
+        .mockResolvedValueOnce({ state: existingState(), etag: '"e"' })
+        .mockResolvedValueOnce({ state: existingState(), etag: '"other"' });
+      mockHasProvider.mockReturnValue(true);
+      const imported = vi.fn(async () => ({ physicalId: 'b', attributes: {} }));
+      mockGetProvider.mockImplementation(() => ({ import: imported }));
+      await expect(runImport(['import', '--app', 'x', '--resource', 'MyBucket=b', '--yes'])).rejects.toThrow();
+      expect(imported).not.toHaveBeenCalled();
+      expect(mockMarkRollbackJournalImported).not.toHaveBeenCalled();
       expect(mockSaveState).not.toHaveBeenCalled();
     });
 

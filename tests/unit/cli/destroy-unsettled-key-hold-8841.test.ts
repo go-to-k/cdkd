@@ -44,6 +44,10 @@ vi.mock('../../../src/utils/live-renderer.js', () => {
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
 import { CdkdError } from '../../../src/utils/error-handler.js';
+import {
+  ACCESS_KEY_HELD_SKIP_REASON,
+  accessKeyDeleteRefusal,
+} from '../../../src/deployment/stack-access-keys.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 
 const REGION = 'us-east-1';
@@ -186,6 +190,52 @@ describe('a destroy over a rollback that never saved its result stops before any
     expect(keyed.thrown?.message).toContain('segments[0] must be an object');
     expect(keyed.thrown?.message).not.toMatch(/Remove the stack's rollback-journal\.json|to discard it/);
     expect(keyed.thrown?.message).toContain('Never delete the journal');
+  });
+
+  const lostState = () =>
+    stateWith({ resources: { Key: keyState('AKIAOLDEXAMPLE') } as unknown as StackState['resources'] });
+  const destroyLost = async (stackDestroy: boolean, loads: () => unknown = () => journal(true)) => {
+    const h = makeCtx(async () => loads(), stackDestroy);
+    (h.ctx.stateBackend.getState as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ state: lostState(), etag: 'e' }));
+    const asked: Array<[string, boolean]> = [];
+    h.getProviderFor.mockReturnValue({
+      provider: {
+        delete: vi.fn(async (_l: string, id: string) => {
+          const refused = accessKeyDeleteRefusal(id, 'u') !== undefined;
+          asked.push([id, refused]);
+          return refused ? { outcome: 'skipped', reason: ACCESS_KEY_HELD_SKIP_REASON } : undefined;
+        }),
+      },
+      provisionedBy: 'sdk',
+    });
+    const thrown = await runDestroyForStack(STACK, lostState(), h.ctx).catch((e: unknown) => e);
+    return { h, asked, thrown };
+  };
+
+  it('an explicit destroy deletes a rotated key only the journal names with the stack (#9008)', async () => {
+    const { asked, h } = await destroyLost(true);
+    expect(asked.map(([id]) => id).sort()).toEqual(['AKIANEWEXAMPLE', 'AKIAOLDEXAMPLE']);
+    expect(h.deleteState).toHaveBeenCalled();
+  });
+
+  it("a parent deploy's removal of the child keeps such a key in the state it leaves (#9008)", async () => {
+    const { h } = await destroyLost(false);
+    expect(h.deleteState).not.toHaveBeenCalled();
+    const left = (h.ctx.stateBackend.saveState as ReturnType<typeof vi.fn>).mock.calls.at(-1)![2] as StackState;
+    expect(left.supersededResources).toEqual([
+      expect.objectContaining({
+        state: expect.objectContaining({ physicalId: 'AKIANEWEXAMPLE' }),
+        heldForCredentialReaders: expect.anything(),
+      }),
+    ]);
+  });
+
+  it('refuses such a key that appeared after the confirmation (#9008)', async () => {
+    let reads = 0;
+    const { h, asked, thrown } = await destroyLost(true, () => (++reads === 1 ? null : journal(true)));
+    expect(String(thrown)).toContain('another cdkd process');
+    expect(asked).toEqual([]);
+    expect(h.deleteState).not.toHaveBeenCalled();
   });
 
   it.each([

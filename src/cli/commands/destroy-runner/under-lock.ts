@@ -262,6 +262,7 @@ export async function destroyStackUnderLock({
       journaledOrphans,
       logger,
     });
+    remainingSuperseded = state.supersededResources;
     const noEchoValues = await stackNoEchoValues();
     const printingBagOf = makePrintingBagOf({ ctx, state, noEchoValues, stackName, logger });
     if (journaledUnderLock.count > 0) {

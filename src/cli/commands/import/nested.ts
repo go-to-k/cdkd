@@ -552,6 +552,7 @@ export async function importNestedStackChildrenRecursive(args: {
         childRegion,
         rows.filter((r) => r.outcome === 'imported').map((r) => r.logicalId),
         childStackState.resources,
+        childPrior?.state,
         logger
       );
       const savedEtag = await stateBackend.saveState(childStackName, childRegion, childStackState);

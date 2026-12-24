@@ -413,6 +413,26 @@ describe('cdkd rollback holds a started rotation before its first destructive st
     }
   });
 
+  it('fails when only the save that settles the hold is lost, after the journal is empty (#9008)', async () => {
+    // An imported row runs no step, so nothing else makes this rollback warn.
+    const backend = install([
+      {
+        operations: [rotation],
+        importedResources: [{ logicalId: 'Key', physicalId: 'AKIANEWEXAMPLE', resourceType: KEY }],
+      },
+    ]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    let segments = 1;
+    backend['popRollbackJournalSegment']!.mockImplementation(async () => --segments);
+    backend['readOwnStateWrite'] = vi.fn().mockResolvedValue({ kind: 'own', etag: 'e' });
+    backend['saveState']!.mockImplementation(async () => {
+      if (segments === 0) throw new Error('SlowDown');
+      return 'e';
+    });
+    const thrown = await run();
+    expect(segments).toBe(0);
+    expect(thrown?.code).toBe('PARTIAL_FAILURE');
+  });
+
   it('empties the journal and settles the key when every write lands', async () => {
     const backend = install([{ operations: [rotation] }, { operations: [userCreate] }]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
     expect((await run())?.code).toBe(KEPT);
