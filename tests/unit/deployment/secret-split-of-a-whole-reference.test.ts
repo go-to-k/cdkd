@@ -40,6 +40,9 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 import { CHILD, PARENT, secretSplitHarness, type Harness } from './_secret-split-harness.js';
+import { unmovedMaskedTextKeys } from '../../../src/analyzer/diff-calculator/redaction-masks.js';
+import { maskedPropertyFingerprint } from '../../../src/deployment/masked-property-fingerprints/core.js';
+import type { ResourceState } from '../../../src/types/state.js';
 
 const DELIMITED = 'alphaalphaalpha1-bravobravobravo2';
 const UNDELIMITED = 'alphaalphaalpha1bravobravobravo2';
@@ -374,5 +377,19 @@ describe('a nested stack', () => {
     expect(h.sent.length > 0).toBe(moves);
     if (moves) expect(h.sent).toContain('create Named');
     expectLive(h, moves ? 'alphaalphaalpha1' : DELIMITED);
+  });
+});
+
+describe('the settling of masked members', () => {
+  it('leaves out a property held as a whole reference, though it has a fingerprint', () => {
+    const raw = { Masked: 'text of masked', Whole: REF };
+    const record = {
+      properties: { Masked: '***', Whole: REF },
+      maskedPropertyFingerprints: {
+        Masked: maskedPropertyFingerprint(raw.Masked),
+        Whole: maskedPropertyFingerprint(raw.Whole),
+      },
+    } as unknown as ResourceState;
+    expect([...unmovedMaskedTextKeys(record, raw)]).toEqual(['Masked']);
   });
 });

@@ -34,8 +34,6 @@ import {
   maskedPropertyFingerprintsOf,
   movedMaskedProperties,
   publicReferencesMoved,
-  type MaskedInputSources,
-  type PublicReferenceOf,
   type UnverifiedPassedSecret,
 } from '../../deployment/masked-property-fingerprints.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
@@ -61,7 +59,10 @@ import {
   holdsStaleNoEchoLeafAt,
   maskUnmovedRedactionMasks,
   reportUnverifiedPassedSecrets,
-  type PassedSecretBackfill,
+  unmovedMaskedTextKeys,
+  settleSecretPieces,
+  withSettledPieces,
+  type MaskedDiffInputs,
 } from './redaction-masks.js';
 import {
   type IntrinsicResolveFn,
@@ -108,12 +109,7 @@ export async function calculateDiff(
    */
   maskForLog?: MaskerFn,
   recreateTargets?: ReadonlySet<string>,
-  maskedInputs?: {
-    sources: MaskedInputSources;
-    rebaselined?: Map<string, Record<string, string>>;
-    passedSecretBackfills?: Map<string, Record<string, PassedSecretBackfill>>;
-    publicReferences?: PublicReferenceOf;
-  },
+  maskedInputs?: MaskedDiffInputs,
   refusalRecovery?: LockRecoveryContext,
   noEchoCompare?: NoEchoCompareFn,
   readProvenance?: ReadProvenanceSources,
@@ -198,23 +194,19 @@ export async function calculateDiff(
       );
     } else {
       const rawDesiredProps = desiredResource.Properties || {};
-      // Convert BOTH sides, or an older record's "5" on an integer member plans an update or even
-      // a replacement.
-      const maskedFingerprinter =
-        maskedInputs && inputFingerprinter(rawDesiredProps, maskedInputs.sources);
-      const resolvedDesiredProps = (
-        await convertScalars(
-          desiredResource.Type,
-          resolveFn
-            ? await keepUnreadPieces({
-                record: currentResource,
-                rawDesired: rawDesiredProps,
-                resolved: await this.resolveBestEffort(rawDesiredProps, resolveFn),
-                resolveFn,
-                fingerprinter: maskedFingerprinter,
-              })
-            : rawDesiredProps,
-          {
+      const incomplete = new Set<string>();
+      const unmovedKeys = unmovedMaskedTextKeys(currentResource, rawDesiredProps);
+      const recordedForCompare = (
+        await convertScalars(desiredResource.Type, currentResource.properties, {
+          ...(scalarConversion?.secretCorpora && { secretCorpora: scalarConversion.secretCorpora }),
+        })
+      ).properties;
+      const sdkRouted = currentResource.provisionedBy !== 'cc-api';
+      const sidesOf = async (resolvedProps: Record<string, unknown>) => {
+        // Convert BOTH sides, or an older record's "5" on an integer member plans an update or even
+        // a replacement.
+        const resolvedDesiredProps = (
+          await convertScalars(desiredResource.Type, resolvedProps, {
             ...(scalarConversion?.secretCorpora && {
               secretCorpora: scalarConversion.secretCorpora,
             }),
@@ -225,48 +217,80 @@ export async function calculateDiff(
                 ...(scalarConversion.conditions && { conditions: scalarConversion.conditions }),
               },
             }),
-          }
-        )
-      ).properties;
-      const recordedForCompare = (
-        await convertScalars(desiredResource.Type, currentResource.properties, {
-          ...(scalarConversion?.secretCorpora && { secretCorpora: scalarConversion.secretCorpora }),
-        })
-      ).properties;
-      // Narrow both sides (not cc-api records), or dropped keys read as removed. SDK-unwired:
-      // record drops all but accepted create-only keys, desired only accepted.
-      const sdkRouted = currentResource.provisionedBy !== 'cc-api';
-      const desiredAfterDrops = withoutEmptyNestedName(
-        desiredResource.Type,
-        sdkRouted && allowedUnsupportedProperties
-          ? withoutAcceptedSdkUnwiredProperties(
-              desiredResource.Type,
-              resolvedDesiredProps,
-              allowedUnsupportedProperties,
-              recordedForCompare
-            )
-          : resolvedDesiredProps
-      );
-      const currentAfterDrops = withoutEmptyNestedName(
-        desiredResource.Type,
-        sdkRouted
-          ? withoutUnwrittenSdkUnwiredProperties(
-              desiredResource.Type,
-              recordedForCompare,
-              resolvedDesiredProps,
-              allowedUnsupportedProperties ?? new Set<string>(),
-              acceptedCreateOnlyDropsOf(currentResource)
-            )
-          : recordedForCompare
-      );
-
-      const desiredPropsForCompare = canonicalizeProperties
-        ? canonicalizeProperties(desiredResource.Type, desiredAfterDrops)
-        : desiredAfterDrops;
-      const currentPropsForCompare =
-        canonicalizeProperties && sdkRouted
-          ? canonicalizeProperties(desiredResource.Type, currentAfterDrops)
-          : currentAfterDrops;
+          })
+        ).properties;
+        // Narrow both sides (not cc-api records), or dropped keys read as removed. SDK-unwired:
+        // record drops all but accepted create-only keys, desired only accepted.
+        const desiredAfterDrops = withoutEmptyNestedName(
+          desiredResource.Type,
+          sdkRouted && allowedUnsupportedProperties
+            ? withoutAcceptedSdkUnwiredProperties(
+                desiredResource.Type,
+                resolvedDesiredProps,
+                allowedUnsupportedProperties,
+                recordedForCompare
+              )
+            : resolvedDesiredProps
+        );
+        const currentAfterDrops = withoutEmptyNestedName(
+          desiredResource.Type,
+          sdkRouted
+            ? withoutUnwrittenSdkUnwiredProperties(
+                desiredResource.Type,
+                recordedForCompare,
+                resolvedDesiredProps,
+                allowedUnsupportedProperties ?? new Set<string>(),
+                acceptedCreateOnlyDropsOf(currentResource)
+              )
+            : recordedForCompare
+        );
+        const desiredPropsForCompare = canonicalizeProperties
+          ? canonicalizeProperties(desiredResource.Type, desiredAfterDrops)
+          : desiredAfterDrops;
+        const currentPropsForCompare =
+          canonicalizeProperties && sdkRouted
+            ? canonicalizeProperties(desiredResource.Type, currentAfterDrops)
+            : currentAfterDrops;
+        const noEchoCompared = noEchoCompare?.({
+          logicalId,
+          resourceType: desiredResource.Type,
+          templateProperties: rawDesiredProps,
+          desired: desiredPropsForCompare,
+          current: currentPropsForCompare,
+        });
+        return {
+          resolvedDesiredProps,
+          desiredAfterDrops,
+          currentAfterDrops,
+          desiredPropsForCompare,
+          currentPropsForCompare,
+          noEchoCompared,
+        };
+      };
+      const maskedFingerprinter =
+        maskedInputs?.sources && inputFingerprinter(rawDesiredProps, maskedInputs.sources);
+      const resolvedProps = resolveFn
+        ? await keepUnreadPieces({
+            record: currentResource,
+            rawDesired: rawDesiredProps,
+            resolved: await this.resolveBestEffort(rawDesiredProps, resolveFn, {
+              keys: unmovedKeys,
+              members: maskedInputs?.members,
+              incomplete,
+            }),
+            resolveFn,
+            fingerprinter: maskedFingerprinter,
+          })
+        : rawDesiredProps;
+      const {
+        desiredAfterDrops,
+        currentAfterDrops,
+        desiredPropsForCompare,
+        currentPropsForCompare,
+        noEchoCompared,
+        ...sides
+      } = await sidesOf(resolvedProps);
+      let resolvedDesiredProps = sides.resolvedDesiredProps;
 
       // Warn only on a key-dropping narrowing: an in-place value rewrite is still sent to AWS.
       const droppedKeys = canonicalizeProperties
@@ -293,26 +317,60 @@ export async function calculateDiff(
         );
       }
 
-      const noEchoCompared = noEchoCompare?.({
-        logicalId,
-        resourceType: desiredResource.Type,
-        templateProperties: rawDesiredProps,
-        desired: desiredPropsForCompare,
-        current: currentPropsForCompare,
-      });
       const currentCompared = noEchoCompared?.current ?? currentPropsForCompare;
-      const desiredCompared = await maskUnmovedRedactionMasks(
-        currentResource,
-        rawDesiredProps,
-        currentCompared,
-        noEchoCompared?.desired ?? desiredPropsForCompare,
-        maskedFingerprinter,
-        maskedInputs?.publicReferences,
-        (key) =>
-          this.logger.warn(
-            safeMsg`${logicalId}: ${key} is recorded masked and reads an input cdkd keeps as written or cannot resolve here, so it cannot be proven unchanged and is treated as unchanged. No replacement is planned over it.`
+      const desiredMasked = noEchoCompared?.desired ?? desiredPropsForCompare;
+      const maskWhole = (desired: Record<string, unknown>): Promise<Record<string, unknown>> =>
+        maskUnmovedRedactionMasks(
+          currentResource,
+          rawDesiredProps,
+          currentCompared,
+          desired,
+          maskedFingerprinter,
+          maskedInputs?.publicReferences,
+          (key) =>
+            this.logger.warn(
+              safeMsg`${logicalId}: ${key} is recorded masked and reads an input cdkd keeps as written or cannot resolve here, so it cannot be proven unchanged and is treated as unchanged. No replacement is planned over it.`
+            )
+        );
+      let desiredCompared: Record<string, unknown>;
+      if (unmovedKeys.size === 0) {
+        desiredCompared = await maskWhole(desiredMasked);
+      } else {
+        const settled = await settleSecretPieces(
+          currentResource,
+          rawDesiredProps,
+          currentCompared,
+          desiredMasked,
+          maskedFingerprinter,
+          maskedInputs?.publicReferences,
+          [...unmovedKeys].filter(
+            (key) =>
+              this.valuesEqual(desiredPropsForCompare[key], desiredAfterDrops[key]) &&
+              this.valuesEqual(currentPropsForCompare[key], currentAfterDrops[key])
           )
-      );
+        );
+        let whole = desiredMasked;
+        if (incomplete.size > 0 && maskedInputs?.members !== undefined) {
+          const asWritten = await sidesOf({
+            ...resolvedProps,
+            ...Object.fromEntries([...incomplete].map((key) => [key, rawDesiredProps[key]])),
+          });
+          resolvedDesiredProps = asWritten.resolvedDesiredProps;
+          whole = asWritten.noEchoCompared?.desired ?? asWritten.desiredPropsForCompare;
+        }
+        whole = { ...whole };
+        for (const key of unmovedKeys) {
+          if (Object.hasOwn(whole, key) && this.valuesEqual(settled[key], currentCompared[key])) {
+            whole[key] = currentCompared[key];
+          }
+        }
+        desiredCompared = withSettledPieces(
+          currentCompared,
+          { before: whole, after: await maskWhole(whole) },
+          settled,
+          unmovedKeys
+        );
+      }
       // Called only by a rule that reads it: a malformed name generation must not fail every diff.
       const identity = {
         physicalId: currentResource.physicalId,
@@ -370,7 +428,7 @@ export async function calculateDiff(
         logicalId,
         record: currentResource,
         unverified,
-        fingerprinter: maskedFingerprinter || undefined,
+        fingerprinter: maskedFingerprinter,
         backfills: maskedInputs?.passedSecretBackfills,
         rebaselined: new Map(rebaselined),
         warn: (message) => this.logger.warn(message),
@@ -381,13 +439,15 @@ export async function calculateDiff(
           if (moved.includes(key) || !Object.hasOwn(rawDesiredProps, key)) continue;
           if (!Object.hasOwn(recordedProps, key) || !holdsMaskLeaf(recordedProps[key])) continue;
           if (
-            await publicReferencesMoved(
-              currentResource,
-              key,
-              rawDesiredProps[key],
-              maskedInputs.publicReferences,
-              maskedFingerprinter
-            )
+            (maskedInputs.sources !== undefined &&
+              (await publicReferencesMoved(
+                currentResource,
+                key,
+                rawDesiredProps[key],
+                maskedInputs.publicReferences,
+                maskedFingerprinter
+              ))) ||
+            (await maskedInputs.readsMovedOutput?.(rawDesiredProps[key])) === true
           ) {
             moved.push(key);
           }

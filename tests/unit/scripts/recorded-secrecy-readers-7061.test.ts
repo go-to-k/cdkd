@@ -1122,6 +1122,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'picks which freshly WRITTEN fingerprints need an input binding: reading that provenance here would be circular',
   },
+  'src/analyzer/diff-calculator/redaction-masks.ts#unmovedMaskedTextKeys#holdsMaskLeaf(record.properties?.[key])': {
+    count: 1,
+    why: 'keeps member-by-member mask settling to keys holding the MASK, now that a key holding a reference has a fingerprint too: it needs the marker KIND',
+  },
   'src/analyzer/diff-calculator/unread-pieces.ts#keepUnreadPieces#valueMentionsDynamicReference(record.properties[key])': {
     count: 1,
     why: 'asks whether the record holds a REFERENCE, which a comparison keeps whole when the template splits it: it needs the marker KIND, and it never unmasks or prints a value',
