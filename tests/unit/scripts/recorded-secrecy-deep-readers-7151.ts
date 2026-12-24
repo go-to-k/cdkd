@@ -713,4 +713,8 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9160: a hit masks the reader of a value read from AWS, or in the diff phase serves the stored form; it never unmasks",
   },
+  "src/analyzer/diff-calculator/unread-pieces.ts#keepUnreadPieces#valueMentionsDynamicReference(args.resolved[key])": {
+    count: 1,
+    why: "reads the template value this comparison resolved, not a record; a hit plans the property as a change",
+  },
 };

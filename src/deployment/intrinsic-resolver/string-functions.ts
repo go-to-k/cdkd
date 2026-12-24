@@ -342,6 +342,7 @@ export function splitValueResolvesReferences(value: unknown): boolean {
   const [key, ...more] = Object.keys(value);
   if (key === undefined || more.length > 0) return false;
   if (key === 'Fn::Join' || key === 'Fn::Sub') return true;
+  // allow-template-keyed-bag-read: the key is an own key of the value itself
   const args = (value as Record<string, unknown>)[key];
   if (!Array.isArray(args)) return false;
   if (key === 'Fn::Split') return splitValueResolvesReferences(args[1]);
