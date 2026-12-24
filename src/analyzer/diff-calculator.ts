@@ -179,14 +179,16 @@ export class DiffCalculator {
     changes: Map<string, ResourceChange>,
     desiredTemplate: CloudFormationTemplate,
     syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
-    forcedReplacements: ReadonlySet<string>
+    forcedReplacements: ReadonlySet<string>,
+    conditions?: Readonly<Record<string, boolean>>
   ): void {
     return promoteReplacementDependents.call(
       this,
       changes,
       desiredTemplate,
       syntheticCreateOnlyPaths,
-      forcedReplacements
+      forcedReplacements,
+      conditions
     );
   }
 

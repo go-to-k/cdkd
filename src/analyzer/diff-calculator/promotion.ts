@@ -1,4 +1,6 @@
 import { isPublicParameter } from '../../deployment/recreate-target-readers.js';
+import { getAttRefsForPromotion } from './in-place-promotion.js';
+import { secretEchoOracle, usedParts, visibleMove } from './secret-echo.js';
 import { namesRecreatedParent } from '../../deployment/child-of-recreated-parent.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { StackState, ResourceChange, PropertyChange } from '../../types/state.js';
@@ -20,6 +22,7 @@ import {
   type SyntheticReads,
   containsIntrinsic,
   markNewValueKnownAfterDeploy,
+  raiseSyntheticRow,
   siblingsOf,
 } from './shared.js';
 
@@ -193,7 +196,8 @@ export function promoteReplacementDependents(
   changes: Map<string, ResourceChange>,
   desiredTemplate: CloudFormationTemplate,
   syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
-  forcedReplacements: ReadonlySet<string>
+  forcedReplacements: ReadonlySet<string>,
+  conditions?: Readonly<Record<string, boolean>>
 ): void {
   const queue: string[] = [];
   for (const [logicalId, change] of changes) {
@@ -231,6 +235,40 @@ export function promoteReplacementDependents(
     }
   }
 
+  const echoesSecret = secretEchoOracle(desiredTemplate, getAttRefsForPromotion, conditions);
+  const ceilingUnder = (
+    change: ResourceChange,
+    dependentId: string,
+    propKey: string,
+    replacedId: string,
+    recorded: unknown
+  ): Pick<PropertyChange, 'requiresReplacement' | 'nestedCreateOnlyCeiling'> => {
+    const value = desiredTemplate.Resources[dependentId]?.Properties?.[propKey];
+    const reads: SyntheticReads = {
+      value,
+      upstreams: [replacedId],
+      typeOf: (logicalId) => desiredTemplate.Resources[logicalId]?.Type,
+      isPublicParameter: (id) => isPublicParameter(desiredTemplate, id),
+    };
+    const siblings = siblingsOf(change);
+    const type = change.resourceType;
+    const ceiling = this.syntheticCeiling(type, propKey, syntheticCreateOnlyPaths, reads, siblings);
+    if (ceiling.requiresReplacement) return ceiling;
+    const compared = this.syntheticCeiling(
+      type,
+      propKey,
+      syntheticCreateOnlyPaths,
+      {
+        ...reads,
+        value: usedParts(value, conditions),
+        movesVisibly: visibleMove(getAttRefsForPromotion, echoesSecret, (id) => id === replacedId),
+        recorded,
+      },
+      siblings
+    );
+    // The value may hold a hidden part no readback confirms, so the deploy must compare it.
+    return compared.requiresReplacement ? { ...compared, nestedCreateOnlyCeiling: true } : ceiling;
+  };
   const enqueued = new Set(queue);
   while (queue.length > 0) {
     const replacedId = queue.shift()!;
@@ -244,13 +282,16 @@ export function promoteReplacementDependents(
 
       const existingPaths = new Set((change.propertyChanges ?? []).map((pc) => pc.path));
       const syntheticChanges: PropertyChange[] = [];
+      let raised = false;
       for (const propKey of refPropKeys) {
-        if (existingPaths.has(propKey)) {
-          markNewValueKnownAfterDeploy(change, propKey, this.replacementRules);
-          continue;
-        }
         const oldValue = change.currentProperties?.[propKey];
         const newValue = change.desiredProperties?.[propKey];
+        if (existingPaths.has(propKey)) {
+          const ceiling = () => ceilingUnder(change, dependentId, propKey, replacedId, oldValue);
+          if (raiseSyntheticRow(change, propKey, ceiling)) raised = true;
+          else markNewValueKnownAfterDeploy(change, propKey, this.replacementRules);
+          continue;
+        }
         syntheticChanges.push({
           path: propKey,
           oldValue,
@@ -264,21 +305,10 @@ export function promoteReplacementDependents(
             changes.get(replacedId)?.resourceType
           )
             ? { requiresReplacement: true }
-            : this.syntheticCeiling(
-                change.resourceType,
-                propKey,
-                syntheticCreateOnlyPaths,
-                {
-                  value: desiredTemplate.Resources[dependentId]?.Properties?.[propKey],
-                  upstreams: [replacedId],
-                  typeOf: (logicalId) => desiredTemplate.Resources[logicalId]?.Type,
-                  isPublicParameter: (id) => isPublicParameter(desiredTemplate, id),
-                },
-                siblingsOf(change)
-              )),
+            : ceilingUnder(change, dependentId, propKey, replacedId, oldValue)),
         });
       }
-      if (syntheticChanges.length === 0) continue;
+      if (syntheticChanges.length === 0 && !raised) continue;
 
       if (change.changeType === 'NO_CHANGE') {
         change.changeType = 'UPDATE';
@@ -286,7 +316,7 @@ export function promoteReplacementDependents(
         this.logger.debug(
           `UPDATE (promoted): ${dependentId} references replaced resource ${replacedId} via ${[...refPropKeys].join(', ')}`
         );
-      } else {
+      } else if (syntheticChanges.length > 0) {
         change.propertyChanges = [...(change.propertyChanges ?? []), ...syntheticChanges];
         this.logger.debug(
           `UPDATE (augmented): ${dependentId} references replaced resource ${replacedId} via ${[...refPropKeys].join(', ')}`
@@ -295,7 +325,7 @@ export function promoteReplacementDependents(
 
       if (
         !enqueued.has(dependentId) &&
-        change.propertyChanges.some((pc) => pc.requiresReplacement)
+        change.propertyChanges?.some((pc) => pc.requiresReplacement)
       ) {
         enqueued.add(dependentId);
         queue.push(dependentId);

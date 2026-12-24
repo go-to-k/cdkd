@@ -13,6 +13,7 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -441,6 +442,9 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
         Record<string, unknown>,
       ];
       expect(sent['S3BucketArn']).toBe(previous['S3BucketArn']);
+      const warned = vi.mocked(getLogger().warn).mock.calls.map(([message]) => String(message));
+      expect(warned.filter((text) => /Location.*S3BucketArn/.test(text))).toHaveLength(1);
+      expect(warned.join()).not.toContain('made-up-hidden');
       expect(sent['Tags']).not.toEqual(previous['Tags']);
     });
 
@@ -453,9 +457,129 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
       expect(callsFor(provider.update, 'Location')).toHaveLength(0);
     });
 
-    describe('beside a NoEcho parameter in the same create-only property', () => {
+    describe('a reader of a resource the plan may replace, beside a hidden attribute', () => {
+      const run = async (reported: string): Promise<void> => {
+        const state = recorded('label-1');
+        // The update changes the property, so the plan expects the attribute to move.
+        state.resources['Up']!.properties = { Label: 'earlier', Size: 1 };
+        state.resources['Holder'] = {
+          physicalId: 'holder-1',
+          resourceType: UP,
+          properties: { Label: '***' },
+          attributes: { Label: '***' },
+          dependencies: [],
+        };
+        const launchTemplate = { LaunchTemplateName: '***', Version: 'loc-1' };
+        state.resources['Location']!.physicalId = 'loc-1';
+        state.resources['Reader'] = {
+          physicalId: 'i-1',
+          resourceType: 'AWS::EC2::Instance',
+          properties: { LaunchTemplate: launchTemplate },
+          observedProperties: { LaunchTemplate: launchTemplate },
+          attributes: {},
+          dependencies: ['Holder', 'Location'],
+        };
+        stateBackend.getState.mockResolvedValue({ state, etag: 'e' });
+        provider.update.mockImplementation((id: string, physicalId: string) =>
+          Promise.resolve({
+            physicalId,
+            wasReplaced: false,
+            attributes: { Label: id === 'Holder' ? 'made-up-hidden' : reported },
+          })
+        );
+        provider.create.mockImplementation((id: string) =>
+          Promise.resolve({ physicalId: `${id}-new`, attributes: {} })
+        );
+        const template = desired(reported);
+        template.Resources['Reader'] = {
+          Type: 'AWS::EC2::Instance',
+          Properties: {
+            LaunchTemplate: {
+              LaunchTemplateName: { 'Fn::GetAtt': ['Holder', 'Label'] },
+              Version: { Ref: 'Location' },
+            },
+          },
+        };
+        // After Reader, so the plan finds the Location row before the hidden one.
+        template.Resources['Holder'] = { Type: UP, Properties: { Label: { Ref: 'Hidden' } } };
+        await makeEngine().deploy(STACK, template);
+      };
+
+      it('is kept when the deploy keeps that resource', async () => {
+        await run('label-1');
+        expect(callsFor(provider.create, 'Location')).toHaveLength(0);
+        expect(callsFor(provider.create, 'Reader')).toHaveLength(0);
+      });
+
+      it('is REPLACED when the deploy replaces that resource', async () => {
+        await run('label-2');
+        expect(callsFor(provider.create, 'Location')).toHaveLength(1);
+        expect(callsFor(provider.create, 'Reader')).toHaveLength(1);
+      });
+    });
+
+    describe('a reader of a resource the deploy really replaces, beside a NoEcho parameter', () => {
       const run = async (reported: string): Promise<void> => {
         const state = recorded('1-a');
+        const launchTemplate = { LaunchTemplateName: '***', Version: '1' };
+        state.resources['Location'] = {
+          physicalId: 'i-1',
+          resourceType: 'AWS::EC2::Instance',
+          properties: { LaunchTemplate: launchTemplate },
+          observedProperties: { LaunchTemplate: launchTemplate },
+          attributes: {},
+          dependencies: ['Up'],
+        };
+        state.resources['Up']!.resourceType = 'AWS::CloudWatch::Alarm';
+        state.resources['Up']!.properties = { AlarmName: 'old-name', Label: '1-a' };
+        stateBackend.getState.mockResolvedValue({ state, etag: 'e' });
+        provider.create.mockImplementation((id: string) =>
+          Promise.resolve({ physicalId: `${id}-new`, attributes: { Label: reported } })
+        );
+        const template = desired(reported);
+        template.Resources['Up'] = {
+          Type: 'AWS::CloudWatch::Alarm',
+          Properties: { AlarmName: 'new-name', Label: '1-a' },
+        };
+        template.Resources['Location'] = {
+          Type: 'AWS::EC2::Instance',
+          Properties: {
+            LaunchTemplate: {
+              LaunchTemplateName: { Ref: 'Hidden' },
+              Version: {
+                'Fn::Select': [0, { 'Fn::Split': ['-', { 'Fn::GetAtt': ['Up', 'Label'] }] }],
+              },
+            },
+          },
+        };
+        await makeEngine().deploy(STACK, template);
+        expect(callsFor(provider.create, 'Up')).toHaveLength(1);
+      };
+
+      it('is kept when the value it reads stayed', async () => {
+        await run('1-b');
+        expect(callsFor(provider.create, 'Location')).toHaveLength(0);
+      });
+
+      it('is REPLACED when the value it reads moved', async () => {
+        await run('2-b');
+        expect(callsFor(provider.create, 'Location')).toHaveLength(1);
+      });
+    });
+
+    describe.each([
+      ['a NoEcho parameter', { Ref: 'Hidden' }],
+      ['an attribute that repeats a NoEcho value', { 'Fn::GetAtt': ['Holder', 'Label'] }],
+    ])('beside %s in the same create-only property', (_name, templateName) => {
+      const run = async (reported: string): Promise<void> => {
+        const state = recorded('1-a');
+        state.resources['Holder'] = {
+          physicalId: 'holder-1',
+          resourceType: UP,
+          properties: { Label: '***' },
+          attributes: { Label: '***' },
+          dependencies: [],
+        };
         const before = { LaunchTemplate: { LaunchTemplateName: '***', Version: '1' } };
         state.resources['Location'] = {
           physicalId: 'i-1',
@@ -463,16 +587,24 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
           properties: before,
           observedProperties: before,
           attributes: {},
-          dependencies: ['Up'],
+          dependencies: ['Up', 'Holder'],
         };
         stateBackend.getState.mockResolvedValue({ state, etag: 'e' });
-        upReports(reported);
+        provider.create.mockResolvedValue({ physicalId: 'i-2' });
+        provider.update.mockImplementation((id: string, physicalId: string) =>
+          Promise.resolve({
+            physicalId,
+            wasReplaced: false,
+            attributes: { Label: id === 'Holder' ? 'made-up-hidden' : reported },
+          })
+        );
         const template = desired(reported);
+        template.Resources['Holder'] = { Type: UP, Properties: { Label: { Ref: 'Hidden' } } };
         template.Resources['Location'] = {
           Type: 'AWS::EC2::Instance',
           Properties: {
             LaunchTemplate: {
-              LaunchTemplateName: { Ref: 'Hidden' },
+              LaunchTemplateName: templateName,
               Version: {
                 'Fn::Select': [0, { 'Fn::Split': ['-', { 'Fn::GetAtt': ['Up', 'Label'] }] }],
               },

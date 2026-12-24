@@ -810,7 +810,7 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
         }
       });
 
-      it('keeps it in place when a sibling member is built from a credential attribute (#3803 kept)', async () => {
+      it('announces the visible move beside a credential member, for the deploy to compare', async () => {
         const state = firehoseState();
         state.resources['Role']!.attributes = { Arn: ROLE, Password: ROLE };
         const changes = await diff(
@@ -820,7 +820,8 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
 
         const pc = changeOf(changes, 'Fh', 'KinesisStreamSourceConfiguration');
         expect(pc?.replacementPropagated).toBe(true);
-        expect(pc?.requiresReplacement).toBe(false);
+        expect(pc?.requiresReplacement).toBe(true);
+        expect(pc?.nestedCreateOnlyCeiling).toBe(true);
       });
     });
 
@@ -878,7 +879,7 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
       expect(changeOf(changes, 'Ad', 'Name')?.requiresReplacement).toBe(true);
     });
 
-    it('keeps a Fn::GetAtt of a replaced CUSTOM RESOURCE in place: its Data may be NoEcho', async () => {
+    it('leaves a Fn::GetAtt of a replaced CUSTOM RESOURCE to the deploy comparison: its Data may be NoEcho', async () => {
       const changes = await diff(
         adState('text-a', 'text-a'),
         {
@@ -899,7 +900,8 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
 
       const password = changeOf(changes, 'Ad', 'Password');
       expect(password?.replacementPropagated).toBe(true);
-      expect(password?.requiresReplacement).toBe(false);
+      expect(password?.requiresReplacement).toBe(true);
+      expect(password?.nestedCreateOnlyCeiling).toBe(true);
       expect(changeOf(changes, 'Ad', 'Name')?.requiresReplacement).toBe(true);
     });
   });

@@ -10,10 +10,7 @@ type Echoes = (ownerId: string, attribute: string) => boolean;
 const isNoValue = (item: unknown): boolean =>
   item !== null && typeof item === 'object' && (item as { Ref?: unknown }).Ref === 'AWS::NoValue';
 
-/**
- * The parts of a template value the deploy uses: taken `Fn::If` arms, selected list items and
- * `Fn::Sub` variables its text names.
- */
+/** The parts the deploy uses: taken `Fn::If` arms, selected items, `Fn::Sub` variables in the text. */
 export function usedParts(
   value: unknown,
   conditions: Readonly<Record<string, boolean>> = {}
@@ -78,9 +75,8 @@ function hides(value: unknown, readsOf: ReadsOf, echoes: Echoes): boolean {
 }
 
 /**
- * Whether an attribute repeats a property of its owner that a `NoEcho` parameter, a secret
- * reference or a credential feeds. The deploy records such a value masked and never replaces a
- * resource for it.
+ * Whether an attribute repeats a hidden property of its owner. The deploy records such a value
+ * masked and never replaces a resource for it.
  */
 export function secretEchoOracle(
   template: CloudFormationTemplate,

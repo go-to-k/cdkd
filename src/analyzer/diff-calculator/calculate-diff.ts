@@ -552,7 +552,8 @@ export async function calculateDiff(
         changes,
         desiredTemplate,
         syntheticCreateOnlyPaths,
-        forcedReplacements
+        forcedReplacements,
+        scalarConversion?.conditions
       );
     } while (
       [

@@ -347,6 +347,7 @@ if [ "${P3_STATE_QUEUE_ENV}" != "${CE_B_ARN}" ]; then
 fi
 
 LT_INSTANCE_B="$(state_id LtInstance)"
+LT_ID="$(state_id Lt)"
 HIDDEN_INSTANCE_B="$(state_id HiddenInstance)"
 INSTANCES_SEEN="${LT_INSTANCE_A} ${LT_INSTANCE_B} ${HIDDEN_INSTANCE_A} ${HIDDEN_INSTANCE_B}"
 if [ "${LT_INSTANCE_B}" = "${LT_INSTANCE_A}" ]; then
@@ -381,6 +382,10 @@ wait_gone "stream ${STREAM_B} still exists after destroy" \
   aws kinesis describe-stream-summary --stream-name "${STREAM_B}" --region "${REGION}"
 assert_instance_gone "instance ${LT_INSTANCE_B} still exists after destroy" "${LT_INSTANCE_B}"
 assert_instance_gone "instance ${HIDDEN_INSTANCE_B} still exists after destroy" "${HIDDEN_INSTANCE_B}"
+assert_gone "launch template cdkd-integ-crm-hidden-lt still exists after destroy" \
+  aws ec2 describe-launch-templates --launch-template-names cdkd-integ-crm-hidden-lt --region "${REGION}"
+assert_gone "launch template ${LT_ID} still exists after destroy" \
+  aws ec2 describe-launch-templates --launch-template-ids "${LT_ID}" --region "${REGION}"
 assert_gone "role ${ROLE_B} still exists after destroy" aws iam get-role --role-name "${ROLE_B}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    delivery stream, compute environment, streams, roles and cdkd state removed"

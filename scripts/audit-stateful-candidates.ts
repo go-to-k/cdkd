@@ -1303,7 +1303,7 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
   ],
   [
     'AWS::StepFunctions::StateMachineVersion',
-    '(a) A numbered copy of the definition the template declares on StateMachineArn. Executions belong to the state machine.',
+    '(a) A numbered snapshot of a revision. Replacing it on a new revision is how a definition is published; executions belong to the state machine.',
   ],
   [
     'AWS::StepFunctions::StateMachineAlias',
@@ -1327,11 +1327,11 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
   ],
   [
     'AWS::EC2::TransitGatewayAttachment',
-    '(b) Connects VpcId and SubnetIds to TransitGatewayId with declared Options.',
+    '(b) Connects VpcId and SubnetIds to TransitGatewayId with declared Options. Routes another account made to the old attachment id are lost, as in CloudFormation.',
   ],
   [
     'AWS::EC2::TransitGatewayVpcAttachment',
-    '(b) Connects VpcId and SubnetIds to TransitGatewayId with declared Options.',
+    '(b) Connects VpcId and SubnetIds to TransitGatewayId with declared Options. Routes another account made to the old attachment id are lost, as in CloudFormation.',
   ],
   [
     'AWS::EC2::TransitGatewayRouteTableAssociation',
@@ -1391,7 +1391,7 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
   ],
   [
     'AWS::IoT::Policy',
-    '(a) PolicyDocument declares the whole policy. Principals attach to it separately.',
+    '(a) PolicyDocument declares the whole policy. Only a new PolicyName replaces it; principals attached outside the template must be attached again, as in CloudFormation.',
   ],
   [
     'AWS::SSO::Assignment',

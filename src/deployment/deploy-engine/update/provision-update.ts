@@ -39,7 +39,7 @@ import {
 import { noEchoLeavesOf, valueAtCoordinate } from '../../secret-redaction.js';
 import { withRebaselinedFingerprints } from '../../masked-property-fingerprints.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
-import { setAtCoordinate } from './helpers.js';
+import { readsProducerReplacedThisRun, setAtCoordinate } from './helpers.js';
 import { resolveUpdateInputs } from './resolve-inputs.js';
 import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
@@ -271,6 +271,8 @@ export async function provisionUpdate(
     desired: desiredForSkipCheckAsWritten,
     physicalId: currentResource.physicalId,
   };
+  const producerReplaced = (): boolean =>
+    readsProducerReplacedThisRun(engine, template, logicalId, stateResources);
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
   );
@@ -291,7 +293,7 @@ export async function provisionUpdate(
         const stays =
           !forced &&
           !typeChanged &&
-          (await isUnreadableInPlaceCeiling(createOnlyInputs, pc)) &&
+          (await isUnreadableInPlaceCeiling(createOnlyInputs, pc, producerReplaced)) &&
           !(await nestedCeilingMoved(createOnlyInputs, pc.path, false));
         lowered.push(stays ? { ...pc, requiresReplacement: false } : pc);
         continue;
@@ -310,7 +312,7 @@ export async function provisionUpdate(
       }
       const nested =
         pc.nestedCreateOnlyCeiling === true ||
-        (await isUnreadableInPlaceCeiling(createOnlyInputs, pc));
+        (await isUnreadableInPlaceCeiling(createOnlyInputs, pc, producerReplaced));
       const moved = nested
         ? await nestedCeilingMoved(createOnlyInputs, pc.path, freshLeaves.length > 0)
         : movedAsWritten(pc.path);
@@ -392,6 +394,7 @@ export async function provisionUpdate(
         (await holdsHiddenCreateOnly(createOnlyInputs, pc.path, ceilingKeys.has(pc.path)))
       ) {
         noEchoHeldPaths.add(pc.path);
+        keepMac(pc.path);
       }
     }
   }

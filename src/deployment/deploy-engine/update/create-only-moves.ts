@@ -154,9 +154,15 @@ function warnUncomparable(inputs: ResolvedCreateOnlyInputs, paths: readonly stri
  */
 export async function isUnreadableInPlaceCeiling(
   inputs: ResolvedCreateOnlyInputs,
-  pc: PropertyChange
+  pc: PropertyChange,
+  producerReplaced: () => boolean
 ): Promise<boolean> {
-  if (pc.inPlacePropagated !== true) return false;
+  // A plan can announce a replacement of the producer that the deploy then does not make.
+  const compared =
+    pc.inPlacePropagated === true ||
+    pc.nestedCreateOnlyCeiling === true ||
+    (pc.replacementPropagated === true && !producerReplaced());
+  if (!compared) return false;
   if (rulesOf(inputs.engine).isClassified(inputs.resourceType, pc.path)) return false;
   const writeOnly = await tryGetTopLevelWriteOnlyProperties(inputs.resourceType);
   return writeOnly?.has(pc.path) !== false;

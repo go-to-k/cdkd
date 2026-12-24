@@ -531,6 +531,123 @@ describe('a write-only create-only reader of an attribute that moves in place (g
       expect(rowOf(changes, 'LaunchTemplate')?.requiresReplacement).toBe(expected);
     });
 
+    describe('a reader of an attribute a sibling resource moves', () => {
+      const ip = { 'Fn::GetAtt': ['Up', 'PublicIp'] };
+      const held = { 'Fn::GetAtt': ['Holder', 'Value'] };
+      it.each<[string, unknown, unknown, boolean]>([
+        ['joined with a hidden value', { 'Fn::Join': ['', [held, ip]] }, 'open1', false],
+        ['in the taken Fn::If arm', { 'Fn::If': ['Use', ip, held] }, '1', true],
+        ['in the arm that is not taken', { 'Fn::If': ['Use', held, ip] }, 'open', false],
+        ['alone', ip, '1', true],
+      ])('%s', async (_name, version, recordedVersion, expected) => {
+        const mover = MOVERS['sibling resource'];
+        const changes = await diff(
+          {
+            ...mover.recorded,
+            Holder: recordOf(PARAMETER, { Value: 'open' }, { Value: 'open' }),
+            R: recordOf('AWS::EC2::Instance', {
+              LaunchTemplate: { LaunchTemplateName: 'open', Version: recordedVersion },
+            }),
+          },
+          {
+            ...mover.desired,
+            Holder: { Type: PARAMETER, Properties: { Value: { Ref: 'Hidden' } } },
+            R: {
+              Type: 'AWS::EC2::Instance',
+              Properties: { LaunchTemplate: { LaunchTemplateName: held, Version: version } },
+            },
+          } as Resources,
+          { Hidden: { Type: 'String', NoEcho: true } },
+          undefined,
+          { Use: true }
+        );
+        expect(rowOf(changes, 'LaunchTemplate')?.requiresReplacement).toBe(expected);
+      });
+    });
+
+    it('raises an existing row when a later round finds its other upstream replaced', async () => {
+      const mover = MOVERS['in-place update'];
+      const changes = await diff(
+        {
+          ...mover.recorded,
+          Holder: recordOf(PARAMETER, { Value: 'open' }, { Value: 'open' }),
+          Mid: recordOf('AWS::EC2::Instance', { LaunchTemplate: { Version: '1' } }),
+          R: recordOf('AWS::EC2::Instance', {
+            LaunchTemplate: { LaunchTemplateName: 'open', Version: 'AWS::EC2::Instance-id' },
+          }),
+        },
+        {
+          ...mover.desired,
+          Holder: { Type: PARAMETER, Properties: { Value: { Ref: 'Hidden' } } },
+          Mid: {
+            Type: 'AWS::EC2::Instance',
+            Properties: {
+              LaunchTemplate: { Version: { 'Fn::GetAtt': ['Up', 'LatestVersionNumber'] } },
+            },
+          },
+          R: {
+            Type: 'AWS::EC2::Instance',
+            Properties: {
+              LaunchTemplate: {
+                LaunchTemplateName: { 'Fn::GetAtt': ['Holder', 'Value'] },
+                Version: { Ref: 'Mid' },
+              },
+            },
+          },
+        } as Resources,
+        { Hidden: { Type: 'String', NoEcho: true } }
+      );
+      expect(rowOf(changes, 'LaunchTemplate')?.requiresReplacement).toBe(true);
+    });
+
+    it('raises a value joining a replaced upstream and a public parameter', async () => {
+      const changes = await diff(
+        {
+          P: { ...recordOf(PARAMETER, { Name: 'a', Value: 'v' }), physicalId: 'p' },
+          R: recordOf('AWS::EC2::Instance', { LaunchTemplate: { Version: 'p-***' } }),
+        },
+        {
+          P: { Type: PARAMETER, Properties: { Name: 'b', Value: 'v' } },
+          R: {
+            Type: 'AWS::EC2::Instance',
+            Properties: {
+              LaunchTemplate: { Version: { 'Fn::Join': ['-', [{ Ref: 'P' }, { Ref: 'Public' }]] } },
+            },
+          },
+        } as Resources,
+        { Public: { Type: 'String' } }
+      );
+      expect(rowOf(changes, 'LaunchTemplate')?.requiresReplacement).toBe(true);
+    });
+
+    it.each([
+      ['a plain Ref', { Ref: 'P' }, true],
+      ['a taken Fn::If', { 'Fn::If': ['Use', { Ref: 'P' }, 'x'] }, true],
+      ['an Fn::If arm that is not taken', { 'Fn::If': ['Use', 'p', { Ref: 'P' }] }, false],
+      ['a selected item', { 'Fn::Select': [0, [{ Ref: 'P' }, 'x']] }, true],
+    ])('judges a replaced upstream by the same rule: %s', async (_name, version, expected) => {
+      const launchTemplate = { LaunchTemplateName: '***', Version: 'p' };
+      const changes = await diff(
+        {
+          P: { ...recordOf(PARAMETER, { Name: 'a', Value: 'v' }, { Value: 'v' }), physicalId: 'p' },
+          R: recordOf('AWS::EC2::Instance', { LaunchTemplate: launchTemplate }),
+        },
+        {
+          P: { Type: PARAMETER, Properties: { Name: 'b', Value: 'v' } },
+          R: {
+            Type: 'AWS::EC2::Instance',
+            Properties: {
+              LaunchTemplate: { LaunchTemplateName: { Ref: 'Hidden' }, Version: version },
+            },
+          },
+        } as Resources,
+        { Hidden: { Type: 'String', NoEcho: true } },
+        undefined,
+        { Use: true }
+      );
+      expect(rowOf(changes, 'LaunchTemplate')?.requiresReplacement).toBe(expected);
+    });
+
     it('raises a row that a replaced, unselected upstream added first', async () => {
       const changes = await diff(
         {

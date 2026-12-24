@@ -157,19 +157,25 @@ property, so a mutable sibling moving keeps the in-place update. A nested path
 the template value cannot be walked to (an intrinsic above it, a `*` list)
 raises none; the engine's resolved check below decides it.
 
-A write-only path raises one only when the value holds the replaced resource
-through public references alone: it is exactly a `Ref` or `Fn::GetAtt` of it
+AWS never returns a write-only property, so a fresh `NoEcho` value there could
+not be confirmed, while a public reference resolves to a value the engine
+compares with the record. A write-only path below a replaced resource raises a
+ceiling when the value holds that resource through public references alone: it is exactly a `Ref` or `Fn::GetAtt` of it
 (issue #4701), or a literal object or list, a `Fn::Join` or a `Fn::Sub` (a
 `Stack.formatArn` ARN, issue #8609) whose every part is a literal with no
 `{{resolve:` reference, a pseudo parameter, or a `Ref` / `Fn::GetAtt` /
 `${Id}` / `${Id.Attr}` of a template resource, one of them the replaced one
 (issue #8603, a Firehose `KinesisStreamSourceConfiguration`). A `Fn::GetAtt`
 of a custom resource or nested stack never counts, nor does a credential
-attribute (`SecretAccessKey`, `ClientSecret`) or a parameter. AWS never returns
-a write-only property, so a fresh `NoEcho` value there could not be confirmed
-and would replace the resource, while a public reference resolves to a value
-the engine compares with the record. The in-place passes raise no write-only
-ceiling. The schema is read only for resource types a changed resource, a
+attribute (`SecretAccessKey`, `ClientSecret`) or a `NoEcho` parameter.
+
+Any other write-only value, and every one an in-place pass finds, is judged
+part by part (issue #9079). Only the parts the deploy uses count: the taken
+`Fn::If` arm, the selected list item, the `Fn::Sub` variables the text names. A
+part raises a ceiling when it reads a value that may move and holds nothing
+hidden: no `NoEcho` parameter, secret reference, credential attribute, or
+attribute that repeats one. The engine settles such a ceiling by comparing the
+resolved values, never by a readback. The schema is read only for resource types a changed resource, a
 recreate target or a fresh parameter can reach through references, so an
 unchanged stack makes no `DescribeType` call for it.
 
@@ -210,8 +216,8 @@ proves changed (issue #4656) is handled the same way. Both bags pass through
 the provider's `canonicalizeDesiredProperties` first, as in the diff. A difference only a `***` mask or a
 `{{resolve:` reference could explain is warned and kept in place. This covers
 what the diff cannot preview: a conditional rule's member (a Batch Spot
-compute environment's `ComputeResources.SpotIamFleetRole`), a write-only value
-built from a custom resource, a nested path under an intrinsic.
+compute environment's `ComputeResources.SpotIamFleetRole`), a nested path under
+an intrinsic.
 
 The one exception is a dependent AWS stores INSIDE the replaced resource (a
 Lambda function's `Permission` / `Version` / `Alias`, a layer's `LayerVersion`, an SNS topic's

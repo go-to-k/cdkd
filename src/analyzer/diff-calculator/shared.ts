@@ -18,10 +18,7 @@ export interface SyntheticReads {
   readonly upstreams: readonly string[];
   readonly typeOf: (logicalId: string) => string | undefined;
   readonly isPublicParameter: (id: string) => boolean;
-  /**
-   * For values moved without a replacement: whether a leaf can move where the deploy can compare
-   * it. The deploy judges the resolved value, so how the template builds the leaf does not matter.
-   */
+  /** Whether a leaf can move where the deploy, which sees only resolved values, can compare it. */
   readonly movesVisibly?: (leaf: unknown) => boolean;
   /** The recorded property, with `movesVisibly`: a leaf recorded masked is never compared. */
   readonly recorded?: unknown;
@@ -615,9 +612,8 @@ export function siblingsOf(change: {
 }
 
 /**
- * An earlier round can add a row for a hidden or re-checked value only. When a later round finds
- * an ordinary mover of the same property, the row takes that mover's ceiling. Only ever raises,
- * so the fixpoint ends.
+ * Gives a row an earlier round added for a hidden value the ceiling of a mover found later. Only
+ * ever raises, so the fixpoint ends.
  */
 export function raiseSyntheticRow(
   change: ResourceChange,
