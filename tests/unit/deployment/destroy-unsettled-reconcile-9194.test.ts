@@ -192,6 +192,23 @@ describe('reconcileDestroyUnsettled (go-to-k/cdkd#9194)', () => {
     }
   });
 
+  it('a throttled read that lost to the timeout stops retrying', async () => {
+    guardReadRetryDelays.sleep = (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5)));
+    try {
+      let calls = 0;
+      const { d } = deps(async () => {
+        calls++;
+        await new Promise((r) => setTimeout(r, 10));
+        throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+      }, { readTimeoutMs: 5 });
+      await expect(reconcileDestroyUnsettled(d, 'S', stateWith({ A: rec() }))).rejects.toThrow(/interrupted/);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(calls).toBe(1);
+    } finally {
+      delete guardReadRetryDelays.sleep;
+    }
+  });
+
   it('a custom resource is unreadable without any read', async () => {
     for (const resourceType of ['Custom::Thing', 'AWS::CloudFormation::CustomResource']) {
       const { d, getProviderFor, ccRead } = deps(async () => ({}));

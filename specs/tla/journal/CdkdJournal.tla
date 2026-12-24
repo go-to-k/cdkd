@@ -232,7 +232,9 @@ SaveState ==
   /\ \E k \in {d.n : d \in done} :
        /\ \A d \in Saved : d.n <= k
        /\ \E d \in done : d.n = k /\ d \notin Saved
-       /\ st' = [r \in Res |-> IF \E d \in done : d.r = r /\ d.kind = "C" /\ d.n <= k THEN mem[r] ELSE st[r]]
+       \* A row the deploy dropped as gone (GoneSuspects) is absent from every save it writes.
+       /\ st' = [r \in Res |-> IF \E d \in done : d.r = r /\ d.kind = "C" /\ d.n <= k THEN mem[r]
+                               ELSE IF mem[r] = 0 THEN 0 ELSE st[r]]
        /\ unsaved' = (\E d \in done : d.n > k)
   /\ rec' = TRUE
   /\ UNCHANGED <<mark, dsGone, dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, nextPid,

@@ -230,7 +230,30 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
       const last = world.trace.findLastIndex((step) => step.startsWith('d2:start'));
       if (world.trace.slice(last).some((step) => step.startsWith('d2:create '))) recreated++;
     }
-    // Floor: some kill lands after a delete, so the deploy re-creates what it removed.
-    expect(recreated).toBeGreaterThan(0);
+    // Floor: kills after each of the three deletes and their saves re-create something.
+    expect(recreated).toBeGreaterThanOrEqual(3);
   }, 60_000);
+
+  it('a deploy killed after its first save, after a killed destroy, still leaves the next one converged (#9194)', async () => {
+    for (let k = 1; k <= 12; k++) {
+      for (let j = 1; j <= 6; j++) {
+        const world = await runWorld(
+          [
+            { kind: 'deploy', change: [true, true, true], failOn: -1, crashAt: 0, deleteFails: false },
+            { kind: 'destroy', crashAt: k },
+            { kind: 'deploy', change: [false, false, false], failOn: -1, crashAt: j, deleteFails: false },
+            { kind: 'deploy', change: [false, false, false], failOn: -1, crashAt: 0, deleteFails: false },
+          ],
+          false
+        );
+        const at = `destroy killed at ${k}, deploy at ${j}\n${world.trace.join('\n')}`;
+        expect(world.s3.unexpected, at).toEqual([]);
+        expect(world.violations, at).toEqual([]);
+        for (const r of ['A', 'B', 'C']) {
+          const pid = (world.state()?.resources[r] as { physicalId?: string } | undefined)?.physicalId;
+          expect(pid !== undefined && world.aws.has(pid), `${r} recorded live: ${at}`).toBe(true);
+        }
+      }
+    }
+  }, 120_000);
 });

@@ -30,13 +30,20 @@ export interface DestroyUnsettledDeps {
 /** A delete the destroy sent may still run this long: a resource read present stays suspect. */
 export const DESTROY_SETTLE_WINDOW_MS = LONGEST_DEFAULT_DEADLINE_MS;
 
-async function withinTimeout<T>(work: () => Promise<T>, ms: number): Promise<T | 'timeout'> {
+async function withinTimeout<T>(
+  work: () => Promise<T>,
+  ms: number,
+  onTimeout?: () => void
+): Promise<T | 'timeout'> {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
       Promise.resolve().then(work),
       new Promise<'timeout'>((resolve) => {
-        timer = setTimeout(() => resolve('timeout'), ms);
+        timer = setTimeout(() => {
+          onTimeout?.();
+          resolve('timeout');
+        }, ms);
       }),
     ]);
   } finally {
@@ -70,7 +77,9 @@ export async function readSuspect(
       provisionedBy: record.provisionedBy,
     });
     const properties = record.properties ?? {};
-    // A throttle is asked again: refusing on it would block a deploy that should proceed.
+    // A throttle is asked again: refusing on it would block a deploy that should proceed. A read
+    // that lost to the timeout stops retrying.
+    const stop = new AbortController();
     const read = (): Promise<unknown> =>
       withGuardReadRetry(
         () =>
@@ -85,12 +94,13 @@ export async function readSuspect(
                 .getCloudControlProvider()
                 .readCurrentState(record.physicalId, logicalId, record.resourceType, properties),
         `${logicalId} existence`,
-        { silent: true }
+        { signal: stop.signal, silent: true }
       );
     const printed = deps.withPrinting;
     const result = await withinTimeout(
       printed === undefined ? read : () => printed(logicalId, read),
-      timeoutMs
+      timeoutMs,
+      () => stop.abort()
     );
     if (result === RESOURCE_NOT_FOUND) return 'gone';
     if (result === 'timeout' || result === undefined) return 'unreadable';

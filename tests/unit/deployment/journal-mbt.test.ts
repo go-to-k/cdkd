@@ -137,7 +137,12 @@ function anchorOf(step: TraceStep, before: TlaState): Anchor | undefined {
       // The destroyUnsettled save before the first delete: the rows as loaded (#9194).
       return {
         label: step.label,
-        match: (s, world) => s === 's3 state.json' && world !== undefined && world.state()?.destroyUnsettled !== undefined,
+        // The rows as loaded: a later per-delete save carries the same marker with fewer rows.
+        match: (s, world) =>
+          s === 's3 state.json' &&
+          world !== undefined &&
+          world.state()?.destroyUnsettled !== undefined &&
+          JSON.stringify(codeView(world)['st']) === JSON.stringify(Object.fromEntries(RES.map((r) => [r, Number(asMap(after['st'])[r.toLowerCase()] ?? 0)]))),
       };
     case 'DsDeleteLedger':
       return { label: step.label, match: (s, world) => s === 's3 create-tokens.json' && world !== undefined && world.s3.body(world.keys.ledger) === undefined };
@@ -421,7 +426,8 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps'], bug 
         return (
           c.kind === 'put' &&
           fileOf(c.key) === 'state.json' &&
-          (JSON.parse(c.body ?? '{}') as { destroyUnsettled?: unknown }).destroyUnsettled !== undefined
+          (JSON.parse(c.body ?? '{}') as { destroyUnsettled?: unknown }).destroyUnsettled !== undefined &&
+          JSON.stringify(stOf(c.body)) === stNow()
         );
       case 'DsDeleteLedger':
         return c.kind === 'delete' && fileOf(c.key) === 'create-tokens.json';
