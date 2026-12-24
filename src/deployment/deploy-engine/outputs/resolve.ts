@@ -46,6 +46,7 @@ export async function resolveOutputs(
   digestSource: CloudFormationTemplate,
   parameterValues?: Record<string, unknown>,
   conditions?: Record<string, boolean>,
+  /** What the outputs held before; every caller passes it, so an output can keep its version. */
   storedOutputs?: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
   // Reset before the early return. Do not reset skippedOutputs here: deploy() does, and a second
