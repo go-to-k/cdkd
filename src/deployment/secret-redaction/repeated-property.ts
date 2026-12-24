@@ -167,8 +167,9 @@ export function withRepeatedPropertiesMasked<
       if (stored === undefined || !holdsMaskLeaf(stored.value)) continue;
       const sent = propertyNamedBy(raw.properties, name);
       if (sent === undefined) continue;
-      // The value scan may have spelled this one as references already.
-      const read = raw[field]?.[name];
+      // The value scan may have spelled this one as references already. A reader's record is masked
+      // as the property is; a readback keeps them, for `drift --revert` to send again.
+      const read = field === 'attributes' ? raw[field]?.[name] : undefined;
       const repeats = [value, read].some(
         (held) => held !== undefined && canonicalJson(sent.value) === canonicalJson(held)
       );
