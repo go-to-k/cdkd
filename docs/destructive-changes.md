@@ -25,23 +25,43 @@ flags is the change the deploy asks about.
 ## Recommended setup
 
 A replacement deletes the old resource unless its removal policy is `RETAIN`.
-Like the AWS CDK CLI, cdkd replaces most resources without asking. To be asked
-first, set this once in `cdk.json`:
+Like the AWS CDK CLI, cdkd replaces most resources without asking. To stop
+first, choose where the check belongs. Either one works alone, and you can use
+both:
+
+| | In a separate step | In the deploy |
+| --- | --- | --- |
+| How | `cdkd diff --fail-on=destructive` | `"requireApproval": "destructive"` in `cdk.json` |
+| Choose it when | The deploy should only deploy, or the change should be seen before the merge | One setting should cover the terminal and CI, with no extra step |
+| On a destructive change | The step exits `1` and the pipeline stops there | On a terminal the deploy asks; in CI it fails |
+| Compared with | What was deployed when the step ran | What is deployed when the deploy starts |
+| A replacement known only during the deploy | Not shown, or shown as `may be replaced` | Asked about, except after a rejected update |
+
+Both read `allowChange`, so an expected change is let through in one place.
+
+### Check in a separate step
+
+Run the diff before the deploy, or in the pull-request check:
+
+```bash
+cdkd diff MyStack --fail-on=destructive
+cdkd deploy MyStack
+```
+
+Leave `requireApproval` unset, and the deploy never stops for a replacement.
+When the diff runs only in the pull-request check, another deploy can land in
+between. Run it again right before the deploy to check against what is deployed
+by then.
+
+### Check in the deploy
+
+Set the level once in `cdk.json`:
 
 ```json
 {
-  "requireApproval": "destructive",
-  "allowChange": ["destructive=AWS::ECS::TaskDefinition"]
+  "requireApproval": "destructive"
 }
 ```
-
-- **On a terminal**, the deploy lists the destructive changes and asks.
-- **In CI**, it fails instead of asking, and only when a destructive change is
-  not in `allowChange`. Code updates and new resources deploy as usual.
-- **For an expected change**, add the resource to `allowChange` in the pull
-  request that needs it, such as `"destructive=MyStack/MyTable"`. The consent
-  is then part of the review. Remove it after the deploy, or it also allows the
-  next replacement or deletion.
 
 > [!IMPORTANT]
 > With `--yes` or `--require-approval never`, the deploy no longer stops. Remove
@@ -50,21 +70,37 @@ first, set this once in `cdk.json`:
 > `--require-approval=destructive` itself: cdkd reads the file from the current
 > directory only.
 
-Add [`cdkd diff --fail-on=destructive`](#fail-a-ci-check-cdkd-diff-fail-on-destructive)
-to the pull-request check as well. It reads the same `allowChange` list and
-shows the change before the merge.
-
-The AWS CDK CLI reads `requireApproval` from the same file, and its recent
-versions read `allowChange` too, so both settings also apply to `cdk deploy`.
-Only one level applies at a time: `destructive` replaces the AWS CDK CLI's
-default, `broadening`, which asks before IAM permissions or security-group
-rules widen. To keep that check, add `--fail-on=broadening` to the
-pull-request check: with `cdk diff` for a stack the AWS CDK CLI deploys, and
+The AWS CDK CLI reads `requireApproval` from the same file, so it also applies
+to `cdk deploy`. Only one level applies at a time: `destructive` replaces the
+AWS CDK CLI's default, `broadening`, which asks before IAM permissions or
+security-group rules widen. To keep that check, add `--fail-on=broadening` to
+the pull-request check: with `cdk diff` for a stack the AWS CDK CLI deploys, and
 with `cdkd diff` for a stack cdkd deploys.
 
-One replacement is not asked about: the one cdkd falls back to when AWS rejects
-an update during the deploy. `cdkd diff` does not list it either. To keep the old resource
-there too, set `RemovalPolicy.RETAIN`.
+### Let an expected change through
+
+Code updates and new resources pass either check. For a replacement or a
+deletion you expect, add the resource to `allowChange` in the pull request that
+needs it:
+
+```json
+{
+  "allowChange": [
+    "destructive=AWS::ECS::TaskDefinition",
+    "destructive=MyStack/MyTable"
+  ]
+}
+```
+
+The consent is then part of the review. Remove an entry meant for one change
+after the deploy, or it also allows the next replacement or deletion. Recent
+versions of the AWS CDK CLI read `allowChange` too.
+
+### What neither check stops
+
+Neither catches a replacement cdkd falls back to when AWS rejects an update
+during the deploy. To keep the old resource there too, set
+`RemovalPolicy.RETAIN`.
 
 An allowed change can still be refused: cdkd does not delete and re-create a
 [resource that holds data](cli-deploy-safety.md#stateful-resource-guard)
