@@ -65,7 +65,7 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ] && [ -f "${LOCAL_DIST}" ]; then
     for stack in "${ALL_STACKS[@]}"; do
       if out="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "${stack}")" 2>&1)"; then
-        out="$(node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" ||
+        out="$(node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes 2>&1)" ||
           leftovers+=("cdkd stack ${stack}: $(tail -3 <<<"${out}")")
       elif ! grep -q '(404' <<<"${out}"; then
         leftovers+=("cdkd stack ${stack}, not checked: ${out}")
@@ -103,7 +103,7 @@ cleanup() {
 
 on_exit() {
   local rc=$?
-  trap - EXIT
+  trap - EXIT INT TERM
   cleanup || { [ "${rc}" -ne 0 ] || rc=1; }
   exit "${rc}"
 }
@@ -245,7 +245,7 @@ assert_line "${OUT}" "${APP}"
 cdkd_ok deploy "${APP}" -e --yes -c "literal=${SHARED_ARN}" >/dev/null
 assert_eq "the consumer holds the literal value" "$(param_value shared-queue)" "${SHARED_ARN}"
 assert_eq "the consumer no longer imports" "$(app_imports)" "[]"
-cdkd_ok destroy "${SHARED}" -e --force >/dev/null
+node "${LOCAL_DIST}" destroy "${SHARED}" -e --force --state-bucket "${STATE_BUCKET}" --region "${REGION}" >/dev/null
 assert_eq "the consumer survived the destroy of the copy" "$(param_value shared-queue)" "${SHARED_ARN}"
 assert_gone_eventually "the copy's queue is left" \
   aws sqs get-queue-attributes --queue-url "${COPY_URL}" --region "${REGION}"
@@ -256,7 +256,7 @@ assert_eq "the consumer imports again" "$(app_imports)" "[\"${SHARED}\"]"
 
 echo "==> Phase 5: destroy"
 for stack in "${APP}" "${NAMED_APP}" "${NAMED}"; do
-  cdkd_ok destroy "${stack}" -e --force >/dev/null
+  node "${LOCAL_DIST}" destroy "${stack}" -e --force --state-bucket "${STATE_BUCKET}" --region "${REGION}" >/dev/null
   assert_gone "the state record of ${stack} is left" \
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "${stack}")"
 done
