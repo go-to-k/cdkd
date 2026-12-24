@@ -34,7 +34,24 @@ export function skippedDestroyMessage(
   );
 }
 
+// `refusedStacks` counts stacks refused before any delete; each refusal already printed its remedy.
 export function failedDestroyMessage(
+  totalErrors: number,
+  totalBlocked: number,
+  rerunCommand: 'cdkd destroy' | 'cdkd state destroy',
+  refusedStacks = 0
+): string {
+  const refused =
+    `${refusedStacks} stack(s) refused before any delete keep their state; the error above ` +
+    `each names what to do.`;
+  if (totalErrors === 0) return `Destroy did not complete: ${refused}`;
+  return (
+    failedResourcesMessage(totalErrors, totalBlocked, rerunCommand) +
+    (refusedStacks > 0 ? ` Separately, ${refused}` : '')
+  );
+}
+
+function failedResourcesMessage(
   totalErrors: number,
   totalBlocked: number,
   rerunCommand: 'cdkd destroy' | 'cdkd state destroy'

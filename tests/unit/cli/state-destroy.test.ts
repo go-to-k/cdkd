@@ -399,6 +399,9 @@ describe('cdkd state destroy', () => {
       const messages = errorSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n');
       expect(messages).toContain('terminationProtection: true');
       expect(messages).toContain('cdkd state destroy MyStack --stack-region us-east-1 --remove-protection');
+      expect(messages).toContain('1 stack(s) refused before any delete keep their state');
+      expect(messages).not.toContain('resource error');
+      expect(messages).not.toContain('cdkd state orphan');
     });
 
     it('a protected stack does not stop an unprotected sibling', async () => {
