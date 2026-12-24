@@ -208,7 +208,32 @@ export function noteFreshSecretEcho(
   }
   if (!repeats && !mayCarryPairs(value, stored, producer)) return false;
   carryStoredForm(resolver, value, stored, source?.value, producer, bag, context, sourceKey);
+  if (!repeats) maskComposedText(value, stored, producer, bag, record?.physicalId);
   return repeats;
+}
+
+/**
+ * An output has no record of derived leaves, so text composed around a `NoEcho` value needs its own
+ * pair. A physical id is public, and so is text that holds the same name.
+ */
+function maskComposedText(
+  value: unknown,
+  stored: unknown,
+  from: RecordedSecretValues,
+  to: RecordedSecretValues,
+  physicalId: string | undefined
+): void {
+  const id = physicalId?.toLowerCase() ?? '';
+  for (const leaf of derivedTextIn(value, stored) ?? []) {
+    const held = [...from].some(
+      ([plaintext, form]) =>
+        form === SECRET_MASK &&
+        plaintext.length >= MIN_NEEDLE_LENGTH &&
+        leaf.includes(plaintext) &&
+        !id.includes(plaintext.toLowerCase())
+    );
+    if (held) recordDerivedMaskOnlyValue(to, leaf);
+  }
 }
 
 /**
@@ -506,7 +531,7 @@ export async function evaluateRecordedSecretEcho(
   let evaluated = await evaluate(source.value);
   if (
     evaluated !== undefined &&
-    !isStoredForm(recorded, evaluated.stored) &&
+    !isStoredForm(recorded, evaluated) &&
     spellsReferencesOf(source.value, recorded)
   ) {
     // The template moved on, and this producer was not sent the change: it holds what its record
@@ -515,7 +540,7 @@ export async function evaluateRecordedSecretEcho(
   }
   if (evaluated === undefined) return undefined;
   const { value, stored, own } = evaluated;
-  if (!isStoredForm(recorded, stored)) {
+  if (!isStoredForm(recorded, evaluated)) {
     if (hidden || canonicalJson(scalarLeaves(value)) !== canonicalJson(scalarLeaves(recorded))) {
       return undefined;
     }
@@ -527,8 +552,28 @@ export async function evaluateRecordedSecretEcho(
   return { value: hidden ? value : recorded };
 }
 
-function isStoredForm(recorded: unknown, stored: unknown): boolean {
-  return canonicalJson(scalarLeaves(stored)) === canonicalJson(scalarLeaves(recorded));
+/**
+ * Whether `recorded` is a stored form of the evaluated value. An attribute may keep a reference
+ * where the property walk masks the leaf, as under an `Fn::If`.
+ */
+function isStoredForm(
+  recorded: unknown,
+  { value, stored, own }: { value: unknown; stored: unknown; own: RecordedSecretValues }
+): boolean {
+  const [held, forms, plain] = [recorded, stored, value].map(scalarLeaves) as [
+    string[],
+    string[],
+    string[],
+  ];
+  return (
+    held.length === forms.length &&
+    held.length === plain.length &&
+    held.every(
+      (leaf, i) =>
+        leaf === forms[i] ||
+        (forms[i] === SECRET_MASK && resolvedPlaintextOf(own, leaf) === plain[i])
+    )
+  );
 }
 
 /** Whether `recorded` holds whole references only, each one spelled in `source`. */
@@ -582,23 +627,10 @@ function namesResource(physicalId: unknown, name: string): boolean {
   return names.some((held) => held === name || held === name.toLowerCase());
 }
 
-/** Whether a recorded reference left unresolved stands for a property cdkd could not evaluate. */
-export function leavesRepeatedReference(
-  served: unknown,
-  logicalId: string,
-  attributeName: string,
-  resource: ResourceState,
-  context: ResolverContext
-): boolean {
+/** Whether a resource would be sent a recorded reference that cdkd could not resolve. */
+export function leavesRepeatedReference(served: unknown, context: ResolverContext): boolean {
   if (context.bestEffort === true || context.skipDynamicReferences || context.provenanceCapture) {
     return false;
   }
-  return (
-    valueMentionsDynamicReference(served) &&
-    propertyNamedBy(
-      evaluableProperties(resource, logicalId, attributeName, context),
-      attributeName,
-      context.conditions
-    ) !== undefined
-  );
+  return valueMentionsDynamicReference(served);
 }

@@ -605,6 +605,18 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",
   },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#publicValuesIn#mentionsDynamicReferenceTo(token, 'ssm')": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the producer's template text; a hit adds the value of a public reference to a hash",
+  },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#publicValuesIn#mentionsDynamicReference(canonicalJson(read.form))": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the producer's template text; a hit adds the value of a public reference to a hash",
+  },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#publicValuesIn#mentionsDynamicReferenceTo(text, 'ssm')": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the producer's template text; a hit adds the value of a public reference to a hash",
+  },
   "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#leavesRepeatedReference#valueMentionsDynamicReference(served)": {
     count: 1,
     why: "go-to-k/cdkd#9160: a hit refuses the resource, so the reference text is never sent as a value",

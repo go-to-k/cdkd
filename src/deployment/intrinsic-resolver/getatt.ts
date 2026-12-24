@@ -329,7 +329,6 @@ export async function resolveGetAtt(
         );
       }
       return await servedFromRecord(
-        resource,
         attributeName,
         resolver,
         notedFlatValue,
@@ -376,7 +375,6 @@ export async function resolveGetAtt(
           `Resolved Fn::GetAtt from nested attributes: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, cursor, context), resource.resourceType), context, { structured: isStructured(cursor), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
         );
         return await servedFromRecord(
-          resource,
           attributeName,
           resolver,
           notedCursor,
@@ -438,7 +436,6 @@ export async function resolveGetAtt(
 
 /** AWS takes a `{{resolve:...}}` text as the value itself, so a resource must not be sent one. */
 async function servedFromRecord(
-  resource: ResourceState,
   attributeName: string,
   resolver: IntrinsicFunctionResolver,
   value: unknown,
@@ -455,7 +452,7 @@ async function servedFromRecord(
     display,
     sourceKey
   );
-  if (leavesRepeatedReference(served, logicalId, attributeName, resource, context)) {
+  if (leavesRepeatedReference(served, context)) {
     pushRedactedAttributeRead(resolver, context, {
       kind: 'attribute',
       logicalId,

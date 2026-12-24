@@ -17,7 +17,14 @@ import { snapshotPassProvenance } from '../../../src/deployment/secret-redaction
 import {
   carriesInheritedRedaction,
   passedNoEchoParametersOf,
+  recordSecretResolution,
+  type RecordedSecretValues,
 } from '../../../src/deployment/secret-redaction.js';
+import {
+  evaluateRecordedSecretEcho,
+  noteFreshSecretEcho,
+} from '../../../src/deployment/intrinsic-resolver/getatt/secret-echo.js';
+import type { ResolverContext } from '../../../src/deployment/intrinsic-resolver/context.js';
 import { resolveImportedProperties } from '../../../src/cli/commands/import.js';
 import { scrubStack } from '../../../src/cli/commands/scrub.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
@@ -26,7 +33,7 @@ import { diffTreeToJson } from '../../../src/cli/commands/diff-recursive/json.js
 import { renderDiffTree } from '../../../src/cli/commands/diff-recursive/render.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import type { ResourceChange, StackState } from '../../../src/types/state.js';
+import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 
 const H = vi.hoisted(() => ({
   lines: [] as string[],
@@ -1562,7 +1569,7 @@ describe('a reader that joins a repeated secret to other text', () => {
       await e.deploy(template);
       expect(e.ops).toEqual([]);
       expect(notices('R')).toEqual([]);
-      expect(leaks(e, ['QZXWVUTSRP'])).toEqual([]);
+      expect(leaks(e, ['QZXWVUTSRP'], undefined)).toEqual([]);
     });
 
     it(`${shape}: a reader that failed after its producer moved is sent on the next deploy`, async () => {
@@ -1576,4 +1583,175 @@ describe('a reader that joins a repeated secret to other text', () => {
       expect(e.sent.get('R')!['Value']).toBe('app-moved-image-id-QZXWVUTSRP');
     });
   }
+});
+
+describe('a recorded reference inside an attribute no property names', () => {
+  const attributesOf = (id: string, props: Record<string, unknown>): Record<string, unknown> =>
+    id === 'P' ? { Arn: `arn:aws:ssm:us-east-1:123456789012:parameter/${String(props['Value'])}` } : {};
+  const template = (description: string): CloudFormationTemplate => {
+    const reader = parameter(attr('P', 'Arn')) as { Properties: Record<string, unknown> };
+    reader.Properties['Description'] = description;
+    return stack({ P: parameter(TOKEN), R: reader });
+  };
+
+  it('an edited reader is refused, not sent the text of the reference', async () => {
+    const e = engine([['P'], ['R']], { attributesOf });
+    await e.deploy(template('a'));
+    expect(e.state().resources['P']!.attributes!['Arn']).toContain(TOKEN);
+    e.ops.length = 0;
+    H.lines.length = 0;
+    const failure = await e.deploy(template('b')).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    expect(failure).toBeDefined();
+    expect(H.lines.join('\n')).toContain('cdkd does not send the text of the reference to AWS');
+    expect(e.ops).toEqual([]);
+    expect(leaks(e, ['QZXWVUTSRP'], failure)).toEqual([]);
+  });
+
+  it('an edited reader gets the real value where the physical id proves it', async () => {
+    const e = engine([['P'], ['R']], { attributesOf, idOf: (id) => (id === 'P' ? `/${A}` : id) });
+    await e.deploy(template('a'));
+    e.ops.length = 0;
+    await e.deploy(template('b'));
+    expect(e.ops).toEqual(['update R']);
+    expect(e.sent.get('R')!['Value']).toBe(`arn:aws:ssm:us-east-1:123456789012:parameter/${A}`);
+  });
+
+  it('an unchanged reader is not refused', async () => {
+    const e = engine([['P'], ['R']], { attributesOf });
+    await e.deploy(template('a'));
+    e.ops.length = 0;
+    await e.deploy(template('a'));
+    expect(e.ops).toEqual([]);
+  });
+});
+
+
+describe('text an attribute composes around a whole NoEcho value', () => {
+  const Arn = (value: unknown): string => `arn:aws:ssm:us-east-1:123456789012:parameter/${String(value)}`;
+  const outputs = {
+    O: { Value: attr('P', 'Arn') },
+    J: { Value: { 'Fn::Join': ['-', ['a', attr('P', 'Arn')]] } },
+  };
+  for (const [name, value] of Object.entries({
+    whole: { Ref: 'Np' },
+    joined: { 'Fn::Join': [':', ['pre', { Ref: 'Np' }]] },
+  })) {
+    it(`${name}: no output stores it on the deploy that creates the producer, nor on the next`, async () => {
+      const e = engine([['P'], ['R']], {
+        attributesOf: (id, props) => (id === 'P' ? { Arn: Arn(props['Value']) } : {}),
+      });
+      const template = stack({ P: parameter(value), R: parameter(attr('P', 'Arn')) }, outputs);
+      for (const run of ['first', 'second']) {
+        const result = await e.deploy(template);
+        expect(leaks(e, ['NNBBVVCCXX', 'ZZLLKKJJHH'], result), run).toEqual([]);
+        expect(e.state().outputs['O'], run).toBe('***');
+        expect(e.state().outputs['J'], run).toContain('***');
+      }
+    });
+  }
+
+  it('an output keeps it where the value is the public name of the resource', async () => {
+    const e = engine([['P']], {
+      idOf: () => NOECHO,
+      attributesOf: (_id, props) => ({ Arn: Arn(props['Value']) }),
+    });
+    await e.deploy(stack({ P: parameter({ Ref: 'Np' }) }, outputs));
+    expect(e.state().outputs['O']).toBe(Arn(NOECHO));
+  });
+});
+
+describe('an object attribute that mixes a piece and a whole secret', () => {
+  const variables = { A: split(TOKEN), B: TOKEN };
+  const SHAPES: Record<string, unknown> = {
+    plain: { Variables: variables },
+    ifWhole: { 'Fn::If': ['Yes', { Variables: variables }, { Ref: 'AWS::NoValue' }] },
+    ifMember: { Variables: { 'Fn::If': ['Yes', variables, {}] } },
+    ifLeaf: { Variables: { A: { 'Fn::If': ['Yes', split(TOKEN), 'z'] }, B: TOKEN } },
+  };
+  for (const [name, Environment] of Object.entries(SHAPES)) {
+    it(`${name}: an unchanged redeploy sends nothing, and an edited reader gets the real values`, async () => {
+      const e = engine([['P'], ['R']]);
+      const template = (description: string): CloudFormationTemplate =>
+        stack({
+          P: { Type: 'AWS::Lambda::Function', Properties: { Environment } },
+          R: parameter(attr('P', 'Environment'), { Description: description }),
+        });
+      await e.deploy(template('a'));
+      e.ops.length = 0;
+      await e.deploy(template('a'));
+      expect(e.ops).toEqual([]);
+      const result = await e.deploy(template('b'));
+      expect(e.ops).toEqual(['update R']);
+      expect(e.sent.get('R')!['Value']).toEqual({ Variables: { A: 'QZXWVUTSRP', B: A } });
+      expect(leaks(e, ['QZXWVUTSRP', 'LKJHGFDSAM'], result)).toEqual([]);
+    });
+  }
+});
+
+describe('an output over an attribute whose reference stays as recorded', () => {
+  it('keeps the reference inside the text', async () => {
+    const e = engine([['P', 'X']], {
+      attributesOf: (id, props) => (id === 'P' ? { Arn: `arn:aws:x:::p/${String(props['Value'])}` } : {}),
+    });
+    const template = (x: string): CloudFormationTemplate =>
+      stack({ P: parameter(TOKEN), X: parameter(x) }, { O: { Value: attr('P', 'Arn') } });
+    await e.deploy(template('1'));
+    expect(e.state().outputs['O']).toBe(`arn:aws:x:::p/${TOKEN}`);
+    await e.deploy(template('2'));
+    expect(e.state().outputs['O']).toBe(`arn:aws:x:::p/${TOKEN}`);
+  });
+});
+
+describe('the guards of an evaluated or fresh read', () => {
+  const resolver = new IntrinsicFunctionResolver('us-east-1');
+  const record = (extra: Partial<ResourceState>): ResourceState =>
+    ({
+      physicalId: 'p',
+      resourceType: 'AWS::SSM::Parameter',
+      properties: { Type: 'String', Value: '***' },
+      attributes: { Value: '***' },
+      dependencies: [],
+      ...extra,
+    }) as ResourceState;
+
+  it('an attribute recorded as NoEcho is never answered from the parameter of today', async () => {
+    const read = (resource: ResourceState): Promise<{ value: unknown } | undefined> => {
+      const template = stack({ P: parameter({ Ref: 'Np' }) });
+      const bag: RecordedSecretValues = new Map([[NOECHO, '***']]);
+      const context = {
+        template,
+        resources: { P: resource },
+        parameters: { Np: NOECHO },
+        conditions: { Yes: true, No: false },
+        recordedSecretValues: bag,
+        inheritedSecrets: new Map([[NOECHO, '***']]),
+      } as unknown as ResolverContext;
+      return evaluateRecordedSecretEcho(resolver, 'P', 'Value', '***', resource, context, undefined);
+    };
+    expect(await read(record({ noEchoAttributeNames: ['Value'] }))).toBeUndefined();
+    expect(await read(record({}))).toEqual({ value: NOECHO });
+  });
+
+  it('a secret inside the physical id of its producer is left to the physical-name rules', () => {
+    const read = (physicalId: string): { settled: boolean; carried: number } => {
+      const producer: RecordedSecretValues = new Map();
+      recordSecretResolution(producer, TOKEN, A, { pairEvidence: true });
+      const bag: RecordedSecretValues = new Map();
+      const Arn = `arn:aws:ssm:us-east-1:123456789012:parameter/${A}`;
+      const context = {
+        resources: { P: record({ physicalId, properties: { Value: A }, attributes: { Arn } }) },
+        parameters: {},
+        recordedSecretValues: bag,
+        producerSecrets: () => producer,
+        producerTemplateProperties: () => ({ Value: TOKEN }),
+      } as unknown as ResolverContext;
+      const settled = noteFreshSecretEcho(resolver, 'P', 'Arn', Arn, context, undefined);
+      return { settled, carried: bag.size };
+    };
+    expect(read(`/app/${A}`)).toEqual({ settled: false, carried: 0 });
+    expect(read('p')).toEqual({ settled: false, carried: 1 });
+  });
 });
