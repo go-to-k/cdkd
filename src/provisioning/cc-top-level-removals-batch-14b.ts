@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-14b (dated in scripts/cfn-verdicts.ts) */
+import { RESET_16, refused16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_15, RESET_15, refused15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_8874, RESET_8874, keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -65,7 +66,18 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
     'AWS::KinesisFirehose::DeliveryStream',
     { DeliveryStreamEncryptionConfigurationInput: RESET_14, Tags: RESET_14 },
   ],
-  ['AWS::LakeFormation::Resource', { WithFederation: KEPT_15, HybridAccessEnabled: RESET_14 }],
+  [
+    'AWS::LakeFormation::Resource',
+    {
+      RoleArn: refused16(
+        'Lake Formation requires RoleArn while UseServiceLinkedRole is false',
+        'keep RoleArn, or set UseServiceLinkedRole to true in the same deploy',
+        { onlyWhileSiblingValue: { property: 'UseServiceLinkedRole', values: [false] } }
+      ),
+      WithFederation: KEPT_15,
+      HybridAccessEnabled: RESET_14,
+    },
+  ],
   [
     'AWS::LicenseManager::License',
     {
@@ -96,6 +108,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   [
     'AWS::MSK::Cluster',
     {
+      StorageMode: refused16(
+        'MSK rejects an update that removes StorageMode',
+        'keep StorageMode in the template'
+      ),
       ConfigurationInfo: KEPT_14,
       EncryptionInfo: RESET_8876,
       EnhancedMonitoring: RESET_14,
@@ -110,6 +126,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   [
     'AWS::MWAA::Environment',
     {
+      IdentityCenterConfiguration: refused16(
+        'MWAA refuses to remove IdentityCenterConfiguration from an existing environment',
+        'keep IdentityCenterConfiguration in the template'
+      ),
+      Teams: RESET_16,
       AirflowConfigurationOptions: KEPT_14,
       AirflowVersion: KEPT_14,
       EnvironmentClass: KEPT_14,
@@ -218,7 +239,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
     'AWS::NetworkSecurityManager::Policy',
     { AssociatedTemplateAndRuleList: KEPT_14, PolicyDescription: KEPT_14, Tags: RESET_14 },
   ],
-  ['AWS::NetworkSecurityManager::Rule', { RuleDescription: KEPT_14, Tags: RESET_14 }],
+  [
+    'AWS::NetworkSecurityManager::Rule',
+    {
+      Configuration: refused16(
+        'Network Security Manager requires Configuration on every rule update',
+        'keep Configuration in the template'
+      ),
+      RuleDescription: KEPT_14,
+      Tags: RESET_14,
+    },
+  ],
   [
     'AWS::NetworkSecurityManager::Scope',
     { ScopeConfiguration: KEPT_14, ScopeDescription: KEPT_14, Tags: RESET_14 },
@@ -287,6 +318,22 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   [
     'AWS::PCS::ComputeNodeGroup',
     {
+      CustomLaunchTemplate: refused16(
+        'PCS requires CustomLaunchTemplate while LaunchTemplateMode is CUSTOM',
+        'keep CustomLaunchTemplate, or set LaunchTemplateMode to MANAGED with SecurityGroupIds and AmiId in the same deploy',
+        {
+          onlyWhileSiblingValue: {
+            property: 'LaunchTemplateMode',
+            values: ['CUSTOM'],
+            orUndeclared: true,
+          },
+        }
+      ),
+      SpotOptions: refused16(
+        'PCS requires SpotOptions while PurchaseOption is SPOT',
+        'keep SpotOptions, or set PurchaseOption to a value other than SPOT in the same deploy',
+        { onlyWhileSiblingValue: { property: 'PurchaseOption', values: ['SPOT'] } }
+      ),
       Tags: RESET_15,
       InstanceHealthChecks: RESET_14,
       NodeLifecycleActions: RESET_14,
@@ -446,8 +493,205 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   ],
   ['AWS::Textract::Adapter', { AutoUpdate: KEPT_14, Description: KEPT_14, Tags: RESET_14 }],
   ['AWS::Timestream::InfluxDBBackup', { Tags: RESET_14 }],
-  ['AWS::Timestream::InfluxDBCluster', { Tags: RESET_14 }],
-  ['AWS::Timestream::InfluxDBInstance', { Tags: RESET_14 }],
+  [
+    'AWS::Timestream::InfluxDBCluster',
+    {
+      DbInstanceType: refused16(
+        'AWS drops the removal of DbInstanceType, and Timestream for InfluxDB rejects an update with nothing else to change',
+        'keep DbInstanceType in the template (beside a change to DbParameterGroupIdentifier, DeploymentConfiguration, FailoverMode, LogDeliveryConfiguration, MaintenanceSchedule or Port the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'DbParameterGroupIdentifier',
+            'DeploymentConfiguration',
+            'FailoverMode',
+            'LogDeliveryConfiguration',
+            'MaintenanceSchedule',
+            'Port',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      DbParameterGroupIdentifier: refused16(
+        'AWS drops the removal of DbParameterGroupIdentifier, and Timestream for InfluxDB rejects an update with nothing else to change',
+        'keep DbParameterGroupIdentifier in the template (beside a change to DbInstanceType, DeploymentConfiguration, FailoverMode, LogDeliveryConfiguration, MaintenanceSchedule or Port the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'DbInstanceType',
+            'DeploymentConfiguration',
+            'FailoverMode',
+            'LogDeliveryConfiguration',
+            'MaintenanceSchedule',
+            'Port',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      LogDeliveryConfiguration: refused16(
+        'AWS drops the removal of LogDeliveryConfiguration, and Timestream for InfluxDB rejects an update with nothing else to change',
+        'keep LogDeliveryConfiguration in the template (beside a change to DbInstanceType, DbParameterGroupIdentifier, DeploymentConfiguration, FailoverMode, MaintenanceSchedule or Port the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'DbInstanceType',
+            'DbParameterGroupIdentifier',
+            'DeploymentConfiguration',
+            'FailoverMode',
+            'MaintenanceSchedule',
+            'Port',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      MaintenanceSchedule: refused16(
+        'AWS drops the removal of MaintenanceSchedule, and Timestream for InfluxDB rejects an update with nothing else to change',
+        'keep MaintenanceSchedule in the template (beside a change to DbInstanceType, DbParameterGroupIdentifier, DeploymentConfiguration, FailoverMode, LogDeliveryConfiguration or Port the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'DbInstanceType',
+            'DbParameterGroupIdentifier',
+            'DeploymentConfiguration',
+            'FailoverMode',
+            'LogDeliveryConfiguration',
+            'Port',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      Port: refused16(
+        'AWS drops the removal of Port, and Timestream for InfluxDB rejects an update with nothing else to change',
+        'keep Port in the template (beside a change to DbInstanceType, DbParameterGroupIdentifier, DeploymentConfiguration, FailoverMode, LogDeliveryConfiguration or MaintenanceSchedule the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'DbInstanceType',
+            'DbParameterGroupIdentifier',
+            'DeploymentConfiguration',
+            'FailoverMode',
+            'LogDeliveryConfiguration',
+            'MaintenanceSchedule',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      Tags: RESET_14,
+    },
+  ],
+  [
+    'AWS::Timestream::InfluxDBInstance',
+    {
+      AllocatedStorage: refused16(
+        'AWS drops the removal of AllocatedStorage, and Timestream for InfluxDB rejects an update with nothing else to change',
+        'keep AllocatedStorage in the template (beside a change to DbInstanceType, DbParameterGroupIdentifier, DbStorageType, DeploymentType, LogDeliveryConfiguration, MaintenanceSchedule or Port the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'DbInstanceType',
+            'DbParameterGroupIdentifier',
+            'DbStorageType',
+            'DeploymentType',
+            'LogDeliveryConfiguration',
+            'MaintenanceSchedule',
+            'Port',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      DbInstanceType: refused16(
+        'AWS drops the removal of DbInstanceType, and Timestream for InfluxDB rejects an update with nothing else to change',
+        'keep DbInstanceType in the template (beside a change to AllocatedStorage, DbParameterGroupIdentifier, DbStorageType, DeploymentType, LogDeliveryConfiguration, MaintenanceSchedule or Port the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AllocatedStorage',
+            'DbParameterGroupIdentifier',
+            'DbStorageType',
+            'DeploymentType',
+            'LogDeliveryConfiguration',
+            'MaintenanceSchedule',
+            'Port',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      DbStorageType: refused16(
+        'AWS drops the removal of DbStorageType, and Timestream for InfluxDB rejects an update with nothing else to change',
+        'keep DbStorageType in the template (beside a change to AllocatedStorage, DbInstanceType, DbParameterGroupIdentifier, DeploymentType, LogDeliveryConfiguration, MaintenanceSchedule or Port the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AllocatedStorage',
+            'DbInstanceType',
+            'DbParameterGroupIdentifier',
+            'DeploymentType',
+            'LogDeliveryConfiguration',
+            'MaintenanceSchedule',
+            'Port',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      DeploymentType: refused16(
+        'AWS drops the removal of DeploymentType, and Timestream for InfluxDB rejects an update with nothing else to change',
+        'keep DeploymentType in the template (beside a change to AllocatedStorage, DbInstanceType, DbParameterGroupIdentifier, DbStorageType, LogDeliveryConfiguration, MaintenanceSchedule or Port the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AllocatedStorage',
+            'DbInstanceType',
+            'DbParameterGroupIdentifier',
+            'DbStorageType',
+            'LogDeliveryConfiguration',
+            'MaintenanceSchedule',
+            'Port',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      LogDeliveryConfiguration: refused16(
+        'AWS drops the removal of LogDeliveryConfiguration, and Timestream for InfluxDB rejects an update with nothing else to change',
+        'keep LogDeliveryConfiguration in the template (beside a change to AllocatedStorage, DbInstanceType, DbParameterGroupIdentifier, DbStorageType, DeploymentType, MaintenanceSchedule or Port the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AllocatedStorage',
+            'DbInstanceType',
+            'DbParameterGroupIdentifier',
+            'DbStorageType',
+            'DeploymentType',
+            'MaintenanceSchedule',
+            'Port',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      MaintenanceSchedule: refused16(
+        'AWS drops the removal of MaintenanceSchedule, and Timestream for InfluxDB rejects an update with nothing else to change',
+        'keep MaintenanceSchedule in the template (beside a change to AllocatedStorage, DbInstanceType, DbParameterGroupIdentifier, DbStorageType, DeploymentType, LogDeliveryConfiguration or Port the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AllocatedStorage',
+            'DbInstanceType',
+            'DbParameterGroupIdentifier',
+            'DbStorageType',
+            'DeploymentType',
+            'LogDeliveryConfiguration',
+            'Port',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      Port: refused16(
+        'AWS drops the removal of Port, and Timestream for InfluxDB rejects an update with nothing else to change',
+        'keep Port in the template (beside a change to AllocatedStorage, DbInstanceType, DbParameterGroupIdentifier, DbStorageType, DeploymentType, LogDeliveryConfiguration or MaintenanceSchedule the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AllocatedStorage',
+            'DbInstanceType',
+            'DbParameterGroupIdentifier',
+            'DbStorageType',
+            'DeploymentType',
+            'LogDeliveryConfiguration',
+            'MaintenanceSchedule',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      Tags: RESET_14,
+    },
+  ],
   ['AWS::Transcribe::MedicalVocabulary', { Tags: RESET_14 }],
   ['AWS::Translate::ParallelData', { Tags: RESET_14 }],
   ['AWS::Translate::Terminology', { Description: RESET_14, Tags: RESET_14 }],

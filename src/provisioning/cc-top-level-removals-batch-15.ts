@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-15 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_16, refused16 } from './cc-top-level-removals-batch-16.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 type Condition = Pick<
@@ -116,6 +117,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
   [
     'AWS::Config::RemediationConfiguration',
     {
+      MaximumAutomaticAttempts: refused16(
+        'Config requires MaximumAutomaticAttempts while Automatic is true',
+        'keep MaximumAutomaticAttempts, or remove Automatic in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Automatic', values: [true] } }
+      ),
+      RetryAttemptSeconds: refused16(
+        'Config requires RetryAttemptSeconds while Automatic is true',
+        'keep RetryAttemptSeconds, or remove Automatic in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Automatic', values: [true] } }
+      ),
       Automatic: RESET_15,
       ExecutionControls: RESET_15,
       ResourceType: RESET_15,
@@ -463,9 +474,44 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
       Tags: RESET_15,
     },
   ],
-  ['AWS::RTBFabric::OutboundExternalLink', { Tags: RESET_15 }],
-  ['AWS::RTBFabric::RequesterGateway', { Tags: RESET_15 }],
-  ['AWS::RTBFabric::ResponderGateway', { Tags: RESET_15 }],
+  [
+    'AWS::RTBFabric::OutboundExternalLink',
+    {
+      LinkAttributes: refused16(
+        'RTB Fabric cannot update this setting after creation',
+        'keep LinkAttributes in the template'
+      ),
+      Tags: RESET_15,
+    },
+  ],
+  [
+    'AWS::RTBFabric::RequesterGateway',
+    {
+      Description: refused16(
+        'RTB Fabric cannot update this setting after creation',
+        'keep Description in the template'
+      ),
+      Tags: RESET_15,
+    },
+  ],
+  [
+    'AWS::RTBFabric::ResponderGateway',
+    {
+      Description: refused16(
+        'RTB Fabric cannot update this setting after creation',
+        'keep Description in the template'
+      ),
+      DomainName: refused16(
+        'RTB Fabric cannot update this setting after creation',
+        'keep DomainName in the template'
+      ),
+      TrustStoreConfiguration: refused16(
+        'RTB Fabric cannot update this setting after creation',
+        'keep TrustStoreConfiguration in the template'
+      ),
+      Tags: RESET_15,
+    },
+  ],
   ['AWS::ResourceExplorer2::Index', { Tags: RESET_15 }],
   [
     'AWS::Route53GlobalResolver::AccessSource',
@@ -514,6 +560,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
   [
     'AWS::S3::AccessGrant',
     {
+      ApplicationArn: refused16(
+        'S3 refuses every access grant update except Tags',
+        'keep ApplicationArn in the template'
+      ),
       AccessGrantsLocationConfiguration: refused15(
         'S3 supports no update of an access grant other than its tags',
         'keep AccessGrantsLocationConfiguration in the template'
@@ -534,8 +584,32 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
     'AWS::SSMQuickSetup::ConfigurationManager',
     { Description: KEPT_15, Name: KEPT_15, Tags: RESET_15 },
   ],
-  ['AWS::SageMaker::ClusterSchedulerConfig', { Tags: RESET_15 }],
-  ['AWS::SageMaker::ComputeQuota', { ActivationState: RESET_15, Tags: RESET_15 }],
+  [
+    'AWS::SageMaker::ClusterSchedulerConfig',
+    {
+      Description: refused16(
+        'AWS drops the removal of Description, and SageMaker rejects an update with nothing else to change',
+        'keep Description in the template (beside a change to SchedulerConfig the removal deploys, but AWS keeps the value)',
+        { unlessSiblingChanges: ['SchedulerConfig'], keptWhenAllowed: true }
+      ),
+      Tags: RESET_15,
+    },
+  ],
+  [
+    'AWS::SageMaker::ComputeQuota',
+    {
+      Description: refused16(
+        'AWS drops the removal of Description, and SageMaker rejects an update with nothing else to change',
+        'keep Description in the template (beside a change to ActivationState, ComputeQuotaConfig or ComputeQuotaTarget the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: ['ActivationState', 'ComputeQuotaConfig', 'ComputeQuotaTarget'],
+          keptWhenAllowed: true,
+        }
+      ),
+      ActivationState: RESET_15,
+      Tags: RESET_15,
+    },
+  ],
   ['AWS::SecurityHub::AggregatorV2', { Tags: RESET_15 }],
   [
     'AWS::SecurityHub::AutomationRule',
@@ -573,6 +647,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
   [
     'AWS::WorkSpaces::Directory',
     {
+      SamlProperties: KEPT_16,
       CertificateBasedAuthProperties: KEPT_15,
       EndpointEncryptionMode: KEPT_15,
       StreamingProperties: KEPT_15,

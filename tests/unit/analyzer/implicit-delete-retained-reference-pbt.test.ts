@@ -192,10 +192,16 @@ describe('delete a retained reference before its target (#8260)', () => {
       ['AWS::AutoScaling::AutoScalingGroup.AvailabilityZoneIds', undefined],
       ['AWS::FSx::SnapmirrorRelationship.PolicyId', undefined],
       ['AWS::Connect::SecurityProfile.AllowedAccessControlHierarchyGroupId', undefined],
+      // #8040 batch 16; the first is a user of an external directory.
+      ['AWS::Connect::User.DirectoryUserId', undefined],
+      ['AWS::DAX::Cluster.SecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::DocDBElastic::Cluster.SubnetIds', ['AWS::EC2::Subnet', 'subnet-abcd1234', 'subnet-abcd1234']],
+      ['AWS::DocDBElastic::Cluster.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::SecurityAgent::Application.DefaultKmsKeyId', ['AWS::KMS::Key', kms, kms]],
     ]);
     for (const [resourceType, rows] of CC_TOP_LEVEL_REMOVALS) {
       for (const [key, row] of Object.entries(rows)) {
-        if (row.verdict !== 'kept-cfn-parity' || !/ids?$|^Target$|^SecurityGroups$/i.test(key)) continue;
+        if (!keepsRemovedValue(row) || !/ids?$|^Target$|^SecurityGroups$/i.test(key)) continue;
         const name = `${resourceType}.${key}`;
         const entry = cases.get(name);
         expect(cases.delete(name), name).toBe(true);
@@ -283,12 +289,29 @@ describe('delete a retained reference before its target (#8260)', () => {
       'AWS::NetworkSecurityManager::Template', arnOf('network-security-manager', 'template:t')],
     ['AWS::NetworkSecurityManager::Template', 'AssociatedRuleList', [{ RuleArn: arnOf('network-security-manager', 'rule:r') }],
       'AWS::NetworkSecurityManager::Rule', arnOf('network-security-manager', 'rule:r')],
+    ['AWS::CodeConnections::Host', 'VpcConfiguration', { VpcId: 'vpc-0a1b' }, 'AWS::EC2::VPC', 'vpc-0a1b'],
+    ['AWS::CodeConnections::Host', 'VpcConfiguration', { SubnetIds: ['subnet-0a1b'] }, 'AWS::EC2::Subnet', 'subnet-0a1b'],
+    ['AWS::CodeConnections::Host', 'VpcConfiguration', { SecurityGroupIds: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::DAX::Cluster', 'ParameterGroupName', 'group-1', 'AWS::DAX::ParameterGroup', 'group-1'],
+    ['AWS::DAX::Cluster', 'SecurityGroupIds', ['sg-0a1b'], 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::DocDBElastic::Cluster', 'SubnetIds', ['subnet-0a1b'], 'AWS::EC2::Subnet', 'subnet-0a1b'],
+    ['AWS::DocDBElastic::Cluster', 'VpcSecurityGroupIds', ['sg-0a1b'], 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::EMRServerless::Application', 'IdentityCenterConfiguration', { IdentityCenterInstanceArn: arnOf('sso', 'instance/ssoins-1') },
+      'AWS::SSO::Instance', arnOf('sso', 'instance/ssoins-1')],
+    ['AWS::Redshift::RedshiftIdcApplication', 'AuthorizedTokenIssuerList', [{ TrustedTokenIssuerArn: arnOf('sso', 'trustedTokenIssuer/ssoins-1/tti-1') }], 'AWS::SSO::TrustedTokenIssuer', arnOf('sso', 'trustedTokenIssuer/ssoins-1/tti-1')],
+    ['AWS::ResilienceHubV2::Service', 'AssociatedSystems', [{ SystemArn: arnOf('resiliencehub', 'system/s:1') }],
+      'AWS::ResilienceHubV2::System', arnOf('resiliencehub', 'system/s:1')],
+    ['AWS::ResilienceHubV2::Service', 'DevOpsAgentConfiguration', { AgentSpaceArn: arnOf('aidevops', 'agentspace/a') },
+      'AWS::DevOpsAgent::AgentSpace', arnOf('aidevops', 'agentspace/a')],
+    ['AWS::SecurityAgent::Application', 'DefaultKmsKeyId', arnOf('kms', 'key/00000000-0000-0000-0000-000000000001'), 'AWS::KMS::Key', arnOf('kms', 'key/00000000-0000-0000-0000-000000000001')],
+    ['AWS::SecurityLake::DataLake', 'EncryptionConfiguration', { KmsKeyId: '00000000-0000-0000-0000-000000000001' }, 'AWS::KMS::Key', '00000000-0000-0000-0000-000000000001'],
+    ['AWS::SecurityLake::DataLake', 'ReplicationConfiguration', { Regions: ['us-west-2'], RoleArn: arnOf('iam', 'role/r') }, 'AWS::IAM::Role', arnOf('iam', 'role/r')],
     ['AWS::Redshift::Cluster', 'ElasticIp', '192.0.2.10', 'AWS::EC2::EIP', '192.0.2.10|eipalloc-0abc'],
     ['AWS::Transfer::Connector', 'EgressConfig',
       { VpcLattice: { ResourceConfigurationArn: arnOf('vpc-lattice', 'resourceconfiguration/rcfg-1'), PortNumber: 22 } },
       'AWS::VpcLattice::ResourceConfiguration', arnOf('vpc-lattice', 'resourceconfiguration/rcfg-1')],
   ])('orders %s before the target of its kept %s (#8040)', (resourceType, key, value, type, physicalId, holderId = 'holder') => {
-    expect(CC_TOP_LEVEL_REMOVALS.get(resourceType)?.[key]?.verdict).toBe('kept-cfn-parity');
+    expect(keepsRemovedValue(CC_TOP_LEVEL_REMOVALS.get(resourceType)![key]!)).toBe(true);
     const holder = { resourceType, physicalId: holderId, properties: {}, observedProperties: { [key]: value } };
     const target = { resourceType: type, physicalId, properties: {} };
     const wrongId = physicalId.replace(/^([^|]*)/, '$10');
@@ -301,7 +324,7 @@ describe('delete a retained reference before its target (#8260)', () => {
       SameArn: lookup,
     }).resources)).toEqual([{ before: 'Holder', after: 'Target' }]);
     expect(retainedReferences({ ...holder, properties: { [key]: value } })).toEqual(new Set());
-    for (const invalid of ['invalid/id', 7, null, { Other: 'x' }]) {
+    for (const invalid of ['invalid/id', 7, null, { Other: 'x' }, { VpcId: 'invalid/id', SubnetIds: ['x'] }]) {
       expect(retainedReferences({ ...holder, observedProperties: { [key]: invalid } })).toEqual(new Set());
     }
   });

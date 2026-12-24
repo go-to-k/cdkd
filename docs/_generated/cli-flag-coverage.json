@@ -5191,6 +5191,7 @@
     "--scheduled-action-names",
     "--scheduled-audit-name",
     "--scheduler",
+    "--schema-id",
     "--schema-name",
     "--scheme",
     "--scope",
