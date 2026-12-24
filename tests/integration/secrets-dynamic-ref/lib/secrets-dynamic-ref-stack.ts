@@ -269,20 +269,25 @@ export class SecretsDynamicRefStack extends cdk.Stack {
       );
       const wholeRead = whole.getAtt('Value').toString();
       const pieceRead = piece.getAtt('Value').toString();
-      echoParam('EchoWhole', 'whole', wholeRead);
+      const wholeReader = echoParam(
+        'EchoWhole',
+        'whole',
+        wholeRead,
+        echo === 'fail' ? 'failed' : 'steady'
+      );
       const pieceReader = echoParam(
         'EchoPiece',
         'piece',
         pieceRead,
-        echo === 'edit' ? 'edited' : echo === 'fail' ? 'failed' : undefined
+        echo === 'fail-piece' ? 'failed' : echo === 'true' ? undefined : 'edited'
       );
       echoParam('EchoJoined', 'joined', cdk.Fn.join('-', ['app', pieceRead]));
       // The reader itself cuts the piece, out of an attribute that repeats the whole secret.
       echoParam('EchoSplit', 'split', cdk.Fn.select(1, cdk.Fn.split(':', wholeRead)));
-      if (echo === 'fail') {
+      if (echo === 'fail' || echo === 'fail-piece') {
         // allow-mode-gated-drop: failure-injection queue that never succeeds at CREATE; the rollback and every later phase correctly omit it.
         const failing = new sqs.CfnQueue(this, 'EchoFailQueue', { messageRetentionPeriod: 30 });
-        failing.addDependency(pieceReader);
+        failing.addDependency(echo === 'fail' ? wholeReader : pieceReader);
       }
       new cdk.CfnOutput(this, 'EchoWholeOut', {
         value: wholeRead,

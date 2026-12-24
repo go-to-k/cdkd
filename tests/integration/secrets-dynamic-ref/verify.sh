@@ -2368,6 +2368,11 @@ echo_live() {
   aws ssm get-parameter --name "cdkd-test-dynref-echo-$1-${ACCOUNT_ID}" --region "${REGION}" \
     --query "Parameter.$2" --output text
 }
+echo_live_description() {
+  aws ssm describe-parameters --region "${REGION}" \
+    --parameter-filters "Key=Name,Values=cdkd-test-dynref-echo-$1-${ACCOUNT_ID}" \
+    --query 'Parameters[0].Description' --output text
+}
 echo_live_versions() {
   local suffix version
   for suffix in ${ECHO_SUFFIXES}; do
@@ -2385,6 +2390,20 @@ echo_deploy() {
     exit 1
   fi
   echo_no_leak "the --verbose log of $1" "${ECHO_OUT}"
+}
+# echo_deploy_fails <what> <CDKD_TEST_ATTR_ECHO value> -> ECHO_OUT of a deploy whose queue is invalid
+echo_deploy_fails() {
+  if ECHO_OUT=$(CDKD_TEST_ATTR_ECHO="$2" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes 2>&1); then
+    echo "FAIL: premise: $1 exited 0 with an invalid SQS queue (issue #9160)" >&2
+    exit 1
+  fi
+  echo_no_leak "the --verbose log of $1" "${ECHO_OUT}"
+  if [[ "${ECHO_OUT}" == *"cannot be proven unchanged"* ]]; then
+    echo "FAIL: $1 reported an unchanged reader as unproven (issue #9160)" >&2
+    echo_diag "${ECHO_OUT}"
+    exit 1
+  fi
 }
 # echo_versions -> "<key> <version id>" of every object version under the stack's prefix
 echo_versions() {
@@ -2471,6 +2490,11 @@ if [[ "${ECHO_OUT}" != *"No changes detected. Stack is up to date."* ]]; then
   echo_diag "${ECHO_OUT}"
   exit 1
 fi
+if [[ "${ECHO_OUT}" == *"cannot be proven unchanged"* ]]; then
+  echo "FAIL: the unchanged redeploy reported a reader as unproven (issue #9160)" >&2
+  echo_diag "${ECHO_OUT}"
+  exit 1
+fi
 if [ "$(echo_live_versions)" != "${ECHO_LIVE_VERSIONS}" ]; then
   echo "FAIL: the unchanged redeploy re-sent a parameter (issue #9160)" >&2
   exit 1
@@ -2490,38 +2514,48 @@ fi
 echo "    OK: the unchanged redeploy sent nothing, and 'diff --fail' is clean (#9160)"
 
 echo_deploy "the deploy that edits EchoPiece's description" edit
-if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] \
-  || [ "$(aws ssm describe-parameters --region "${REGION}" \
-    --parameter-filters "Key=Name,Values=cdkd-test-dynref-echo-piece-${ACCOUNT_ID}" \
-    --query 'Parameters[0].Description' --output text)" != "edited" ]; then
+if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] || [ "$(echo_live_description piece)" != "edited" ]; then
   echo "FAIL: the edited reader does not hold the real value and the new description (issue #9160)" >&2
   exit 1
 fi
 echo_assert_state "state.json after the edit"
-aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${ECHO_HEALTHY}" --quiet
 echo "    OK: a reader edited for another reason was sent the real value (#9160)"
 
-# A deploy that fails after it updated a reader: the journal and the rollback.
-set +e
-ECHO_OUT=$(CDKD_TEST_ATTR_ECHO=fail node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes 2>&1)
-ECHO_FAIL_RC=$?
-set -e
-echo_no_leak "the --verbose log of the failing deploy" "${ECHO_OUT}"
-if [ "${ECHO_FAIL_RC}" -eq 0 ]; then
-  echo "FAIL: premise: the deploy with an invalid SQS queue exited 0 (issue #9160)" >&2
+# A deploy that fails after it updated a reader of the whole secret: the journal and the rollback.
+echo_deploy_fails "the deploy that fails after EchoWhole" fail
+if [[ "${ECHO_OUT}" != *"Updating EchoWhole"* ]]; then
+  echo "FAIL: premise: the failing deploy never updated EchoWhole (issue #9160)" >&2
+  echo_diag "${ECHO_OUT}"
   exit 1
 fi
-if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] \
-  || [ "$(aws ssm describe-parameters --region "${REGION}" \
-    --parameter-filters "Key=Name,Values=cdkd-test-dynref-echo-piece-${ACCOUNT_ID}" \
-    --query 'Parameters[0].Description' --output text)" != "edited" ]; then
+if [ "$(echo_live whole Value)" != "${ECHO_HEAD}:${ECHO_TAIL}" ] || [ "$(echo_live_description whole)" != "steady" ]; then
   echo "FAIL: the rollback did not put the reader back with its real value (issue #9160)" >&2
   echo_diag "${ECHO_OUT}"
   exit 1
 fi
 echo_assert_state "state.json after the rolled-back deploy"
 echo "    OK: a failed deploy rolled a reader back to the real value and printed none of it (#9160)"
+
+# The record of a piece holds only the mask, so its rollback is refused, as it is for an inlined piece.
+echo_deploy_fails "the deploy that fails after EchoPiece" fail-piece
+if [[ "${ECHO_OUT}" != *"Cannot roll EchoPiece back: its recorded baseline holds the redaction mask"* ]]; then
+  echo "FAIL: the rollback of a reader of a piece was not refused (issue #9160)" >&2
+  echo_diag "${ECHO_OUT}"
+  exit 1
+fi
+if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] || [ "$(echo_live_description piece)" != "failed" ]; then
+  echo "FAIL: the refused rollback changed the live reader (issue #9160)" >&2
+  exit 1
+fi
+echo_assert_state "state.json after the refused rollback"
+echo_deploy "the deploy after the refused rollback" edit
+if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] || [ "$(echo_live_description piece)" != "edited" ]; then
+  echo "FAIL: the deploy after the refused rollback did not restore the reader (issue #9160)" >&2
+  exit 1
+fi
+echo_assert_state "state.json after the deploy that followed the refused rollback"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${ECHO_HEALTHY}" --quiet
+echo "    OK: the rollback of a piece's reader is refused, and the next deploy restores it (#9160)"
 
 # Every object version this phase wrote: state.json, the journal, the events.
 ECHO_SCANNED=0
