@@ -1075,6 +1075,8 @@ describe('cdkd destroy: terminationProtection guard', () => {
     });
 
     await expect(runDestroy(['--all', '--yes'])).rejects.toThrow();
+    expect(mockRunDestroyForStack).toHaveBeenCalledTimes(1);
+    expect(mockRunDestroyForStack.mock.calls[0]?.[0]).toBe('Plain');
     expect(exitSpy).toHaveBeenCalledWith(2);
     const messages = errorSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n');
     expect(messages).toContain('Destroy completed with 1 resource error(s)');
