@@ -314,6 +314,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
         'keep EncryptionKeyArn, or change EncryptionMode in the same deploy',
         { onlyWhileSiblingValue: { property: 'EncryptionMode', values: ['SSE-KMS'] } }
       ),
+      OutputLocation: refused16(
+        'DataBrew requires OutputLocation on a job whose Type is PROFILE',
+        'keep OutputLocation in the template',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['PROFILE'] } }
+      ),
       DataCatalogOutputs: RESET,
       DatabaseOutputs: RESET,
       DatasetName: KEPT,

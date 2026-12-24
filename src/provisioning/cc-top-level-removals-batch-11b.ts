@@ -569,11 +569,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::Transfer::Server',
     {
+      EndpointType: refused16(
+        'without EndpointType the server is PUBLIC, which cannot have EndpointDetails',
+        'keep EndpointType, or remove EndpointDetails as well while the server is OFFLINE',
+        { onlyWhileDeclared: ['EndpointDetails'] }
+      ),
       Certificate: KEPT_14,
       Protocols: RESET_14,
-      EndpointDetails: refused11(
-        'the Transfer Family handler fails on a missing EndpointDetails',
-        'keep EndpointDetails in the template'
+      EndpointDetails: refused16(
+        'Transfer Family requires EndpointDetails while EndpointType is VPC or VPC_ENDPOINT',
+        'keep EndpointDetails, or remove EndpointType as well while the server is OFFLINE',
+        { onlyWhileSiblingValue: { property: 'EndpointType', values: ['VPC', 'VPC_ENDPOINT'] } }
       ),
       IdentityProviderDetails: refused11(
         'Transfer Family requires IdentityProviderDetails for the declared IdentityProviderType',

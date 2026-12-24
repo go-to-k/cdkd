@@ -109,7 +109,6 @@ AWS::CustomerProfiles::Integration EventTriggerNames ObjectTypeNames Scope
 AWS::CustomerProfiles::Recommender Description RecommenderConfig Tags
 AWS::DMS::Endpoint ElasticsearchSettings NeptuneSettings
 AWS::DataBrew::Dataset Source
-AWS::DataBrew::Job OutputLocation
 AWS::DataExchange::EventAction Tags
 AWS::DataPipeline::Pipeline Activate ParameterObjects ParameterValues PipelineObjects PipelineTags
 AWS::DataZone::Connection Description
@@ -398,7 +397,6 @@ AWS::RDS::DBInstance AvailabilityZone DBSecurityGroups Domain LicenseModel Repli
 AWS::RDS::DBProxyTargetGroup ConnectionPoolConfigurationInfo DBClusterIdentifiers DBInstanceIdentifiers Tags
 AWS::RDS::Integration DataRules
 AWS::RTBFabric::LinkRoutingRule Tags
-AWS::RTBFabric::OutboundExternalLink LinkAttributes
 AWS::RTBFabric::ResponderGateway AcmCertificateArn GatewayType ListenerConfig ManagedEndpointConfiguration
 AWS::Rbin::Rule Status
 AWS::Redshift::Cluster AquaConfigurationStatus ClusterSecurityGroups ClusterVersion Encrypted Endpoint HsmClientCertificateIdentifier HsmConfigurationIdentifier ResourceAction RevisionTarget RotateEncryptionKey SnapshotCopyManual
@@ -494,7 +492,6 @@ AWS::Timestream::InfluxDBCluster DeploymentConfiguration FailoverMode
 AWS::Timestream::InfluxDBInstance DbParameterGroupIdentifier
 AWS::Timestream::ScheduledQuery Tags
 AWS::Timestream::Table MagneticStoreWriteProperties RetentionProperties Schema Tags
-AWS::Transfer::Server EndpointType
 AWS::UXC::AccountCustomization AccountColor VisibleRegions VisibleServices
 AWS::VoiceID::Domain Description Tags
 AWS::VpcLattice::Service DnsEntry

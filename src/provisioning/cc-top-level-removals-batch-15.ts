@@ -474,7 +474,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
       Tags: RESET_15,
     },
   ],
-  ['AWS::RTBFabric::OutboundExternalLink', { Tags: RESET_15 }],
+  [
+    'AWS::RTBFabric::OutboundExternalLink',
+    {
+      LinkAttributes: refused16(
+        'RTB Fabric cannot update this setting after creation',
+        'keep LinkAttributes in the template'
+      ),
+      Tags: RESET_15,
+    },
+  ],
   [
     'AWS::RTBFabric::RequesterGateway',
     {

@@ -129,7 +129,6 @@ removal AWS::ODB::CloudVmCluster DbNodes
 removal AWS::Organizations::Account RoleName
 removal AWS::RDS::DBSecurityGroup DBSecurityGroupIngress
 removal AWS::RTBFabric::Link HttpResponderAllowed
-removal AWS::RTBFabric::OutboundExternalLink LinkAttributes
 removal AWS::RTBFabric::ResponderGateway AcmCertificateArn
 removal AWS::RTBFabric::ResponderGateway GatewayType
 removal AWS::RTBFabric::ResponderGateway ManagedEndpointConfiguration

@@ -117,6 +117,7 @@ const REFUSED_BY_A_SIBLING_VALUE: ReadonlyArray<
   ['AWS::ConnectCampaignsV2::Campaign', 'ChannelSubtypeConfig', 'Type', ['MANAGED'], ['JOURNEY']],
   ['AWS::ConnectCampaignsV2::Campaign', 'ConnectCampaignFlowArn', 'Type', ['JOURNEY'], ['MANAGED'], DEFAULT],
   ['AWS::DataBrew::Job', 'EncryptionKeyArn', 'EncryptionMode', ['SSE-KMS'], ['SSE-S3']],
+  ['AWS::DataBrew::Job', 'OutputLocation', 'Type', ['PROFILE'], ['RECIPE']],
   ['AWS::DynamoDB::Table', 'ProvisionedThroughput', 'BillingMode', ['PROVISIONED'], ['PAY_PER_REQUEST'], DEFAULT],
   ['AWS::ECR::Repository', 'ImageTagMutabilityExclusionFilters', 'ImageTagMutability', EXCLUSIONS, ['IMMUTABLE', 'MUTABLE']],
   ['AWS::ECR::RepositoryCreationTemplate', 'ImageTagMutabilityExclusionFilters', 'ImageTagMutability', EXCLUSIONS, ['IMMUTABLE', 'MUTABLE']],
@@ -194,6 +195,7 @@ const NO_LIFT: ReadonlyArray<[string, readonly string[]]> = [
   ['AWS::MediaPackageV2::Channel', ['MultiviewConfiguration']],
   ['AWS::NetworkSecurityManager::Rule', ['Configuration']],
   ['AWS::RTBFabric::InboundExternalLink', ['LinkAttributes']],
+  ['AWS::RTBFabric::OutboundExternalLink', ['LinkAttributes']],
   ['AWS::RTBFabric::RequesterGateway', ['Description']],
   ['AWS::RTBFabric::ResponderGateway', ['Description', 'DomainName', 'TrustStoreConfiguration']],
   ['AWS::Redshift::Cluster', ['ClusterParameterGroupName']],
@@ -213,7 +215,7 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
         .filter(([, row]) => refusesRemoval(row) && row.measuredOn === '2026-12-24' && row.evidence === '#8040')
         .map(([property]) => `${type}.${property}`)
     );
-    expect(recorded.sort()).toEqual([...pairs, ...plain, 'AWS::DataZone::Domain.SingleSignOn'].sort());
+    expect(recorded.sort()).toEqual([...pairs, ...plain, 'AWS::DataZone::Domain.SingleSignOn', 'AWS::Transfer::Server.EndpointDetails', 'AWS::Transfer::Server.EndpointType'].sort());
   });
 
   it.each(REFUSED_BY_A_SIBLING_VALUE)('%s %s: only while %s takes it', (type, property, sibling, needs, rest, byDefault) => {
@@ -268,6 +270,18 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
       // The new resource never held the value.
       expect(planRefuses(type, property, {}, { Name: ['a', 'b', { requiresReplacement: true }] }), property).toBe(false);
     }
+  });
+
+  it('lets a Transfer server go back to a public endpoint (#9122)', () => {
+    const type = 'AWS::Transfer::Server';
+    const details = { EndpointDetails: { VpcId: 'vpc-1' } };
+    for (const endpoint of ['VPC', 'VPC_ENDPOINT']) {
+      expect(refused(type, 'EndpointDetails', { EndpointType: endpoint }), endpoint).toBe(true);
+      expect(refused(type, 'EndpointDetails', {}, { EndpointType: [endpoint, undefined] }), endpoint).toBe(false);
+      expect(refused(type, 'EndpointDetails', {}, { EndpointType: [endpoint, 'PUBLIC'] }), endpoint).toBe(false);
+    }
+    expect(refused(type, 'EndpointType', details)).toBe(true);
+    expect(refused(type, 'EndpointType', {}, { EndpointDetails: [details.EndpointDetails, undefined] })).toBe(false);
   });
 
   it('refuses the removal of an enabled DataZone single sign-on only', () => {
