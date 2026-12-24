@@ -188,6 +188,7 @@ CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destr
   --force-stateful-recreation
 expect_rc 1 "deploy --require-approval=destructive without a terminal"
 expect_log "requires approval (--require-approval=destructive), but stdin is not interactive"
+expect_log 'add them to "allowChange" in cdk.json'
 expect_log "Destructive changes:"
 param_value "${P_RENAMED_A}" >/dev/null
 param_value "${P_KEPT}" >/dev/null

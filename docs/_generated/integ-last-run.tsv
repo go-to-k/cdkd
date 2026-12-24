@@ -197,7 +197,7 @@ destroy-network-gaps	2026-12-22T09:58:26Z	PASS	531	verify.sh	us-east-1, PR #8839
 destroy-targeted-region	2026-11-30T17:32:59Z	PASS	110	verify.sh	rc ok, orph clean
 detective-graph-tags	2026-12-23T17:06:00Z	PASS	96	verify.sh	PR 9012
 diagnose-failed-deploy	2026-12-24T07:32:14Z	PASS	919	verify.sh	us-east-1, PR 9114 c317487d98; rc ok, orph clean
-diff-fail-on-destructive	2026-12-24T06:52:58Z	PASS	278	verify.sh	#9086 at f27b2ec408: rc ok, orph clean
+diff-fail-on-destructive	2026-12-24T14:55:16Z	PASS	286	verify.sh	PR #9168; rc ok, orph clean
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-12-23T21:14:58Z	PASS	60	verify.sh	construct-path anchors: rc ok, orph clean
 diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
@@ -215,7 +215,7 @@ drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
 drift-nested-unset-members	2026-12-24T06:43:51Z	PASS	380	verify.sh	#9068: rc ok, orph clean
-drift-no-snapshot-spellings	2026-12-24T05:44:43Z	PASS	652	verify.sh	PR for #9077 on the b38820a95 build: rc ok, orph clean
+drift-no-snapshot-spellings	2026-12-24T17:48:50Z	PASS	883	verify.sh	PR 9190: rc ok, orph clean
 drift-revert	2026-12-24T14:36:59Z	PASS	992	verify.sh	us-east-1, PR #9158 3b4745e93; rc ok, orph clean
 drift-revert-arrays	2026-12-23T20:59:44Z	PASS	311	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
@@ -284,7 +284,7 @@ ecs-service-default-desired-count	2026-12-17T17:55:21Z	PASS	746	verify.sh	rc ok,
 ecs-service-gateway-connectors	2026-12-17T18:18:00Z	PASS	927	verify.sh	rc ok, orph clean; rerun after refusal-message change
 ecs-service-update-props	2026-12-23T15:08:34Z	PASS	1252	verify.sh	rc ok, orph clean
 ecs-taskdef-tags-launch-type	2026-12-03T10:42:06Z	PASS	171	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
-efs-immutable-replacement	2026-12-15T13:42:43Z	PASS	84	verify.sh	862a2ecf9 rc ok, orph clean
+efs-immutable-replacement	2026-12-24T16:27:38Z	PASS	95	verify.sh	PR #9168; rc ok, orph clean
 efs-lambda	2026-11-29T01:27:38Z	PASS	467	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 efs-replication	2026-12-17T17:32:44Z	PASS	1603	verify.sh	rc ok, orph clean, e95918b49
 efs-standalone	2026-12-23T01:01:37Z	PASS	817	verify.sh	rc ok, orph clean; #8955 at 496e3071a; own bucket
@@ -597,7 +597,7 @@ rename-refactor	2026-12-13T17:48:50Z	PASS	120	verify.sh	rc ok, orph clean, #8228
 renamed-named-table-create-advice	2026-11-30T10:30:07Z	PASS	70	verify.sh	rc ok, orph clean, own bucket
 replace-delete-first-failed-rollback	2026-12-23T17:34:11Z	PASS	215	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 replace-predelete-snapshot-failed-rollback	2026-12-23T17:37:57Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-replace-resource-flag	2026-12-22T20:42:49Z	PASS	94	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
+replace-resource-flag	2026-12-24T16:24:22Z	PASS	110	verify.sh	PR #9168; rc ok, orph clean
 replace-snapshot-failed-rollback	2026-12-23T18:07:41Z	PASS	1736	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 replace-squatter-refusal	2026-11-29T12:45:47Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 replaced-delete-failed-rollback	2026-12-23T18:12:41Z	PASS	245	verify.sh	PR 8892 at 547d562112: rc ok, orph clean

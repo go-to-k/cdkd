@@ -60,6 +60,7 @@ export const EMPTY_OMITTED_PATHS: Readonly<Record<string, readonly (readonly str
     ...path,
   ]),
   'AWS::Lambda::Function': [['DeadLetterConfig']],
+  'AWS::S3::Bucket': [['AnalyticsConfigurations', '*', 'StorageClassAnalysis']],
   'AWS::Scheduler::Schedule': [['Target', 'SqsParameters']],
 };
 
@@ -182,6 +183,16 @@ interface FilledOnRead {
  * compared. Add a row only from a measurement.
  */
 export const FILLED_ON_READ: Readonly<Record<string, readonly FilledOnRead[]>> = {
+  'AWS::ElasticLoadBalancingV2::TargetGroup': [
+    { path: ['Targets', '*'], members: { AvailabilityZone: ANY_VALUE }, by: 'Id' },
+  ],
+  'AWS::DLM::LifecyclePolicy': [
+    {
+      path: ['PolicyDetails', 'Schedules', '*', 'CreateRule'],
+      members: { Times: ANY_VALUE },
+      by: 'Name',
+    },
+  ],
   'AWS::Lightsail::Instance': [
     {
       path: ['Hardware', 'Disks', '*'],
