@@ -49,23 +49,22 @@ function namesValue(value: unknown, needle: string, foldCase = false): boolean {
   return false;
 }
 
-/** Whether a value, or JSON text in it, holds `word` and not only as a part of a longer name. */
-function namesWord(value: unknown, word: string): boolean {
-  if (word === '') return false;
+/** Whether a value, or one inside its JSON text, is `name`. */
+function holdsName(value: unknown, name: string): boolean {
   if (typeof value === 'string') {
-    return value
-      .split(word)
-      .slice(1)
-      .some((after, i) => {
-        const before = value.split(word)[i]!;
-        return !/[\w-]$/.test(before) && !/^[\w-]/.test(after);
-      });
+    if (value === name) return true;
+    if (!/^\s*[[{]/.test(value)) return false;
+    try {
+      return holdsName(JSON.parse(value), name);
+    } catch {
+      return value.includes(name);
+    }
   }
-  if (Array.isArray(value)) return value.some((v) => namesWord(v, word));
+  if (Array.isArray(value)) return value.some((v) => holdsName(v, name));
   return (
     typeof value === 'object' &&
     value !== null &&
-    Object.values(value).some((v) => namesWord(v, word))
+    Object.values(value).some((v) => holdsName(v, name))
   );
 }
 
@@ -226,7 +225,7 @@ export function customWriterRevertRefusal(
   const mayNameGroup = (properties: unknown): boolean =>
     holdsRedaction(properties) ||
     namesRecord(properties, ids, record.resourceType) ||
-    (typeof groupName === 'string' && namesWord(properties, groupName));
+    (typeof groupName === 'string' && groupName !== '' && holdsName(properties, groupName));
   const isWriterType = (type: string): boolean =>
     (type.startsWith('Custom::') || type === 'AWS::CloudFormation::CustomResource') &&
     !NON_WRITING_CUSTOM_RESOURCES.has(type);
