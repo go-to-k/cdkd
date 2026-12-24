@@ -153,6 +153,7 @@ const DIFF_RECURSIVE_ORDER = [
   'node-refusals.ts',
   'build-tree.ts',
   'stack-trees.ts',
+  'previewed-stacks.ts',
   'routes.ts',
   'tree.ts',
   'json.ts',
