@@ -1,0 +1,1 @@
+- **A Cognito user pool AWS refuses to delete because it has a domain now says so.** The delete, and a `--replace` that needs it, failed with a bare `InvalidParameterException`. The error now names the domain and the steps that work: take the domain out of the app and deploy, replace the pool, then add the domain back. File: `src/provisioning/providers/cognito/delete.ts`. (#9197)

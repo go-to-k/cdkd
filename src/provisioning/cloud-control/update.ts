@@ -741,6 +741,7 @@ export async function applyUpdateInIdLogScope(
           resourceType,
           desiredIsReadBack: context?.desiredFromAwsReadback === true,
           retryNamedUndeclaredMembers: context?.desiredFromAwsReadback !== true,
+          declaredMembers: context?.declaredMembers,
           readLiveModel,
           provenOmitted: context?.readModelOmittedKeys,
           // Must stay innermost, so its one re-send precedes the retries above.

@@ -6,8 +6,12 @@ description: "The shape of cdkd diff --json: one record per stack, its changes, 
 # cdkd diff: JSON output
 
 `cdkd diff --json` prints the diff as JSON for a script or a CI job to read.
-The output is an array with one record per stack you selected. Progress
-messages are suppressed, so stdout holds only the JSON.
+The output is an array with one record per stack: the ones you name and the
+stacks they depend on, without those
+[CloudFormation manages](mixed-estates.md#both-stacks-in-one-cdk-app), each
+before the stacks that need it. Pick a record by its `stack`, not by its
+position, or pass `-e` to leave the dependencies out. Progress messages are
+suppressed, so stdout holds only the JSON.
 
 ```bash
 cdkd diff MyStack --json

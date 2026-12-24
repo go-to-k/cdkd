@@ -93,6 +93,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'ecs-protection/CdkdEcsProtection.tla',
       'ecs-rollout-wait/CdkdEcsRolloutWait.tla',
       'esm-residue/CdkdEsmResidue.tla',
+      'export-index-removal/CdkdExportIndexRemoval.tla',
       'failed-create-recovery/CdkdFailedCreateRecovery.tla',
       'failed-update-revert/CdkdFailedUpdateRevert.tla',
       'gc-scan/CdkdGcScan.tla',
@@ -134,6 +135,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'topic-recreate/CdkdTopicRecreate.tla',
       'traits/CdkdTraits.tla',
       'unread-removal/CdkdUnreadRemoval.tla',
+      'unsent-update/CdkdUnsentUpdate.tla',
       'wiring-lifetime/CdkdWiringLifetime.tla',
     ]);
   });

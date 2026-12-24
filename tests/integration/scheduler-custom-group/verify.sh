@@ -36,6 +36,7 @@ cleanup() {
   set +eu
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws scheduler delete-schedule --name "${SCHED}" --group-name "${GROUP}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws scheduler delete-schedule-group --name "${GROUP}2" --region "${REGION}" >/dev/null 2>&1 || true
   aws scheduler delete-schedule-group --name "${GROUP}" --region "${REGION}" >/dev/null 2>&1 || true
   ACCT=$(aws sts get-caller-identity --query Account --output text 2>/dev/null || true)
   if [ -n "${ACCT}" ]; then
@@ -114,6 +115,23 @@ EXPR=$(aws scheduler get-schedule --name "${SCHED}" --group-name "${GROUP}" --re
   exit 1
 }
 echo "    OK: refused before anything was touched; the schedule is unchanged"
+
+echo "==> Phase 3c: --revert-failed after a refused group move completes (issue #9195)"
+RC=0
+OUT="$(env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVE_SCHED CDKD_TEST_MOVE_GROUP=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback \
+  --force-stateful-recreation --yes 2>&1)" || RC=$?
+printf '%s\n' "${OUT}"
+[ "${RC}" -ne 0 ] && grep -q "GroupName addresses the schedule" <<<"${OUT}" \
+  || { echo "FAIL: #9195 premise: the provider did not refuse the group move" >&2; exit 1; }
+node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  || { echo "FAIL: #9195: --revert-failed could not revert an update that was never sent" >&2; exit 1; }
+REC_GROUP=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg id "${SCHED_LOGICAL}" '.resources[$id].properties.GroupName')
+[ "${REC_GROUP}" = "${GROUP}" ] || { echo "FAIL: #9195: the record names group ${REC_GROUP}" >&2; exit 1; }
+EXPR=$(aws scheduler get-schedule --name "${SCHED}" --group-name "${GROUP}" --region "${REGION}" --query 'ScheduleExpression' --output text)
+[ "${EXPR}" = "rate(1 hour)" ] || { echo "FAIL: #9195: the live schedule is '${EXPR}'" >&2; exit 1; }
+assert_gone "#9195: the new schedule group survived the rollback" aws scheduler get-schedule-group --name "${GROUP}2" --region "${REGION}"
+echo "    OK: the schedule and its record are as before the deploy"
 
 echo "==> Phase 4: Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

@@ -135,6 +135,7 @@ export async function recreateDestroyThenCreate(
       [updateSecrets, secretNameBagFor(engine.secretsRun, logicalId)]
     );
     let recreateDeleteResult: void | ResourceDeleteResult;
+    engine.replacementRun.noteOldDeleteSent(logicalId);
     try {
       recreateDeleteResult = await withPrintingSecrets(updateSecrets, () =>
         oldDeleteProvider.delete(
@@ -166,6 +167,7 @@ export async function recreateDestroyThenCreate(
         )
       );
     } catch (deleteError) {
+      engine.replacementRun.noteOldDeleteFailed(logicalId, deleteError);
       // Mask before flattening (safeMsg), with the printing bag too: a later mask misses a needle
       // holding a newline. Mask `cause` as well.
       const shownSecrets = unionOfSecretBags([

@@ -42,6 +42,8 @@ const sent = (ids: string[]) => ({
   sent: Object.fromEntries(ids.map((id) => [id, { base: id, token: id, firstSentAt: 1 }])),
 });
 
+const exportIndex = { removeStack: async () => ({ ok: true, heldIn: [] }) };
+
 describe('ledgerHoldsRecord (go-to-k/cdkd#7704)', () => {
   it('lets the record go with no ledger or an empty one, silently', async () => {
     for (const doc of [null, sent([])]) {
@@ -156,18 +158,18 @@ describe('removeFullyRolledBackRecord (go-to-k/cdkd#7704)', () => {
 
   it('deletes the record only when emptied and nothing holds it', async () => {
     const free = backend([]);
-    await removeFullyRolledBackRecord(free as never, 'S', 'us-east-1', logger(), true, {}, nothingFindable);
+    await removeFullyRolledBackRecord(free as never, exportIndex, 'S', 'us-east-1', logger(), true, {}, nothingFindable);
     expect(free.deleteState).toHaveBeenCalledWith('S', 'us-east-1');
 
     const notEmptied = backend([]);
-    await removeFullyRolledBackRecord(notEmptied as never, 'S', 'us-east-1', logger(), false, {}, nothingFindable);
+    await removeFullyRolledBackRecord(notEmptied as never, exportIndex, 'S', 'us-east-1', logger(), false, {}, nothingFindable);
     expect(notEmptied.deleteState).not.toHaveBeenCalled();
     expect(notEmptied.loadCreateTokenLedger).not.toHaveBeenCalled();
 
     vi.mocked(recordRetainedForReadoption).mockClear();
     vi.mocked(releaseRegistryMarkerQuietly).mockClear();
     const held = backend(['Files']);
-    await removeFullyRolledBackRecord(held as never, 'S', 'us-east-1', logger(), true, {}, nothingFindable);
+    await removeFullyRolledBackRecord(held as never, exportIndex, 'S', 'us-east-1', logger(), true, {}, nothingFindable);
     expect(held.deleteState).not.toHaveBeenCalled();
     expect(recordRetainedForReadoption).not.toHaveBeenCalled();
     expect(releaseRegistryMarkerQuietly).not.toHaveBeenCalled();
@@ -194,7 +196,7 @@ describe('removeFullyRolledBackRecord keeps the record that names an import (go-
   ])('when %s', async (_name, child, why) => {
     const log = logger();
     const held = backend(child);
-    await removeFullyRolledBackRecord(held as never, 'S', 'us-east-1', log, true, reads, nothingFindable);
+    await removeFullyRolledBackRecord(held as never, exportIndex, 'S', 'us-east-1', log, true, reads, nothingFindable);
     expect(held.deleteState).not.toHaveBeenCalled();
     expect(log.warns.join()).toContain(why);
   });
@@ -202,7 +204,7 @@ describe('removeFullyRolledBackRecord keeps the record that names an import (go-
   it('when it names only an output read', async () => {
     const held = backend({ orphans });
     const outputReads = [{ outputName: 'O', sourceStack: 'P', sourceRegion: 'us-east-1' }];
-    await removeFullyRolledBackRecord(held as never, 'S', 'us-east-1', logger(), true, { outputReads }, nothingFindable);
+    await removeFullyRolledBackRecord(held as never, exportIndex, 'S', 'us-east-1', logger(), true, { outputReads }, nothingFindable);
     expect(held.deleteState).not.toHaveBeenCalled();
   });
 
@@ -212,7 +214,7 @@ describe('removeFullyRolledBackRecord keeps the record that names an import (go-
       getState: vi.fn(async () => null),
       loadCreateTokenLedger: vi.fn(async (name: string) => sent(name === 'S~Child' ? ['Fs'] : [])),
     };
-    await removeFullyRolledBackRecord(world as never, 'S', 'us-east-1', logger(), true, reads, nothingFindable);
+    await removeFullyRolledBackRecord(world as never, exportIndex, 'S', 'us-east-1', logger(), true, reads, nothingFindable);
     expect(world.deleteState).not.toHaveBeenCalled();
   });
 
@@ -227,22 +229,22 @@ describe('removeFullyRolledBackRecord keeps the record that names an import (go-
         })),
       });
       const free = journalOf(refused);
-      await removeFullyRolledBackRecord(free as never, 'S', 'us-east-1', logger(), true, reads, nothingFindable);
+      await removeFullyRolledBackRecord(free as never, exportIndex, 'S', 'us-east-1', logger(), true, reads, nothingFindable);
       expect(free.deleteState).toHaveBeenCalledOnce();
 
       const held = journalOf({ ...refused, physicalId: 'q' });
-      await removeFullyRolledBackRecord(held as never, 'S', 'us-east-1', logger(), true, reads, nothingFindable);
+      await removeFullyRolledBackRecord(held as never, exportIndex, 'S', 'us-east-1', logger(), true, reads, nothingFindable);
       expect(held.deleteState).not.toHaveBeenCalled();
     }
   );
 
   it('but not when its nested stacks hold nothing, or it names no import', async () => {
     const empty = backend({});
-    await removeFullyRolledBackRecord(empty as never, 'S', 'us-east-1', logger(), true, reads, nothingFindable);
+    await removeFullyRolledBackRecord(empty as never, exportIndex, 'S', 'us-east-1', logger(), true, reads, nothingFindable);
     expect(empty.deleteState).toHaveBeenCalledOnce();
 
     const noReads = backend({ orphans });
-    await removeFullyRolledBackRecord(noReads as never, 'S', 'us-east-1', logger(), true, {}, nothingFindable);
+    await removeFullyRolledBackRecord(noReads as never, exportIndex, 'S', 'us-east-1', logger(), true, {}, nothingFindable);
     expect(noReads.deleteState).toHaveBeenCalledOnce();
     expect(noReads.listNestedStackNames).not.toHaveBeenCalled();
   });

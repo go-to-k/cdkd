@@ -126,7 +126,7 @@ function install(orphans: unknown, resources?: unknown) {
     region: REGION,
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: {},
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     dispose: vi.fn(),
   });
   return { saveState };

@@ -83,6 +83,7 @@ function buildContext(recordedSecretValues: RecordedSecretValues): ResolverConte
           }
         : undefined
     ),
+    loadCount: 1,
     patchEntry: vi.fn(async () => undefined),
   } as unknown as ExportIndexStore;
   const stateBackend = {

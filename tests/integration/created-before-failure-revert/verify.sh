@@ -505,18 +505,12 @@ if [ -z "${K1_ARN}" ]; then
   echo "[verify] FAIL: phase K1: PREMISE NOT MET (not a regression): no 'Requested ACM certificate: <arn>' line, so RequestCertificate had not returned when the deadline fired" >&2
   exit 1
 fi
-if ! K1_STATUS="$(aws acm describe-certificate --certificate-arn "${K1_ARN}" --region "${REGION}" \
-    --query 'Certificate.Status' --output text 2>&1)"; then
-  echo "[verify] FAIL: phase K1: PREMISE NOT MET (not a regression): describe-certificate for the requested certificate failed: ${K1_STATUS}" >&2
+if ! grep -qF "Deleted the ACM certificate ${K1_ARN} that the failed create" "${LOG_DIR}/k1.log"; then
+  echo "[verify] FAIL: phase K1: the create the deadline cut short did not delete its certificate" >&2
   exit 1
 fi
-case "${K1_STATUS}" in
-  PENDING_VALIDATION | FAILED) ;;
-  *)
-    echo "[verify] FAIL: phase K1: PREMISE NOT MET (not a regression): the requested certificate is ${K1_STATUS}, not PENDING_VALIDATION or FAILED" >&2
-    exit 1
-    ;;
-esac
+wait_gone "phase K1: ${K1_ARN} still exists after the failed create deleted it" \
+  aws acm describe-certificate --certificate-arn "${K1_ARN}" --region "${REGION}"
 if [ "$(state_has_resource "${DEADLINE_STATE_KEY}" DeadlineCert)" != "false" ]; then
   echo "[verify] FAIL: phase K1: state records DeadlineCert (expected no record for a CREATE the deadline failed)" >&2
   exit 1
@@ -533,25 +527,23 @@ if [ "${DEADLINE_OP_FIELDS}" != "CREATE ${K1_ARN} true" ]; then
   echo "${DEADLINE_OP}" | jq . | sed 's/^/  /' >&2
   exit 1
 fi
-echo "[verify] phase K1 ok: the certificate exists (${K1_STATUS}), the deadline failed its CREATE, and the journal names it"
+echo "[verify] phase K1 ok: the deadline failed the CREATE, which deleted its certificate, and the journal names it"
 
-echo "[verify] phase K2: cdkd rollback ${DEADLINE_STACK} --force --revert-failed (expect exit 0, the certificate DELETED)"
+echo "[verify] phase K2: cdkd rollback ${DEADLINE_STACK} --force --revert-failed (expect exit 0 over a certificate that is already gone)"
 K2_RC="$(run_rollback "${DEADLINE_STACK}" "${LOG_DIR}/k2.log")"
 if [ "${K2_RC}" -ne 0 ]; then
   echo "[verify] FAIL: phase K2: the rollback exited ${K2_RC} (expected 0 -- output above)" >&2
   exit 1
 fi
 if ! grep -qF "deleting partially-created DeadlineCert" "${LOG_DIR}/k2.log"; then
-  echo "[verify] FAIL: phase K2: the rollback did not delete DeadlineCert as a partially-created resource" >&2
+  echo "[verify] FAIL: phase K2: the rollback did not handle DeadlineCert as a partially-created resource" >&2
   exit 1
 fi
-wait_gone "phase K2: ${K1_ARN} still exists after the rollback that deleted it" \
-  aws acm describe-certificate --certificate-arn "${K1_ARN}" --region "${REGION}"
 assert_gone "phase K2: the rollback journal is still present" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${DEADLINE_JOURNAL_KEY}"
 assert_gone "phase K2: state.json is still present after the initial-deploy rollback" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${DEADLINE_STATE_KEY}"
-echo "[verify] phase K2 ok: the rollback deleted the journaled certificate (exit 0), journal and state gone"
+echo "[verify] phase K2 ok: the rollback accepted that the certificate is gone (exit 0), journal and state gone"
 
 # shellcheck disable=SC2046
 assert_gone "${REPO_NAME} still exists at the end of the run" $(repo_probe)
@@ -573,4 +565,4 @@ done
 
 rm -rf "${LOG_DIR}"
 trap - EXIT INT TERM
-echo "[verify] PASS — a created-before-failure resource is journaled and reverted; a self-cleaned one is left alone; a nested child's kept orphan does not keep its parent's state; a create the deadline cut short is journaled from the sink and reverted"
+echo "[verify] PASS — a created-before-failure resource is journaled and reverted; a self-cleaned one is left alone; a nested child's kept orphan does not keep its parent's state; a create the deadline cut short deletes its own certificate"

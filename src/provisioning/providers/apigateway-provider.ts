@@ -382,7 +382,7 @@ export class ApiGatewayProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     log: MaskedLogSinks,
     driftRevert = false,
-    beforeReplace?: UpdateContext['beforeReplace']
+    replaceHooks?: Pick<UpdateContext, 'beforeReplace' | 'beforeOldDelete'>
   ): Promise<ResourceUpdateResult> {
     return updateResource.call(
       this,
@@ -393,7 +393,7 @@ export class ApiGatewayProvider implements ResourceProvider {
       previousProperties,
       log,
       driftRevert,
-      beforeReplace
+      replaceHooks
     );
   }
 

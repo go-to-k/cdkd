@@ -248,6 +248,26 @@ if grep -q "No changes detected for stack ${CONS}" <<<"${DIFF_OUT}"; then
   echo "FAIL: the diff previews ${CONS} as unchanged" >&2
   exit 1
 fi
+
+echo "==> Step 3c: a diff of the consumer alone takes the producer too, and -e leaves it out (go-to-k/cdkd#9172)"
+DEP_RC=0
+DEP_OUT=$(CDKD_TEST_UPDATE=true ${CDKD} diff "${CONS}" --fail-on destructive \
+  --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1) || DEP_RC=$?
+expect_eq "exit code of the consumer's destructive diff" "${DEP_RC}" "1"
+if ! grep -qF "Including dependency stack ${PROD} (required by ${CONS})" <<<"${DEP_OUT}" ||
+  ! grep -qE "^  ${PROD}: AWS::SQS::Queue .* will be replaced" <<<"${DEP_OUT}"; then
+  echo "${DEP_OUT}" | tail -25
+  echo "FAIL: the diff of ${CONS} does not list ${PROD}'s queue as replaced" >&2
+  exit 1
+fi
+ALONE_RC=0
+ALONE_OUT=$(CDKD_TEST_UPDATE=true ${CDKD} diff "${CONS}" -e --fail-on destructive \
+  --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1) || ALONE_RC=$?
+if [ "${ALONE_RC}" -ne 0 ] || ! grep -q "No changes detected for stack ${CONS}" <<<"${ALONE_OUT}"; then
+  echo "${ALONE_OUT}" | tail -25
+  echo "FAIL: diff -e of ${CONS} exited ${ALONE_RC}, or shows a change of ${PROD}" >&2
+  exit 1
+fi
 assert_gone "the diff created ${Q2}" aws sqs get-queue-url --queue-name "${Q2}" --region "${AWS_REGION}"
 aws iam get-role --role-name "${R_NAMED1}" --query Role.RoleName --output text >/dev/null
 

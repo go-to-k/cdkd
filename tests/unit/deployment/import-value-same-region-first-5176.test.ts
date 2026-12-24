@@ -19,6 +19,7 @@ type Entry = { value: unknown; producerStack: string; producerRegion: string };
 function index(hits: Record<string, Entry>): ExportIndexStore {
   return {
     lookup: vi.fn(async (name: string) => hits[name]),
+    loadCount: 1,
     patchEntry: vi.fn(async () => true),
   } as unknown as ExportIndexStore;
 }

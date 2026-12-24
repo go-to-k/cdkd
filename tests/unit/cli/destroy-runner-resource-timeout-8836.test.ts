@@ -105,6 +105,7 @@ function run(
     baseAwsClients: {} as unknown as AwsClients,
     baseRegion: 'us-east-1',
     stateBucket: 'state-bucket',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     skipConfirmation: true,
     resourceWarnAfterMs: 20,
     resourceTimeoutMs: timeoutMs,

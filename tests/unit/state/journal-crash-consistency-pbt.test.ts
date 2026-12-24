@@ -155,4 +155,55 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
       }
     }
   }, 60_000);
+
+  it('a destroy killed inside deleteState leaves no journal without its record (every kill point, #9215)', async () => {
+    let killedAfterRecordDelete = 0;
+    for (let j = 1; j <= 8; j++) {
+      for (let k = 1; k <= 14; k++) {
+        const world = await runWorld(
+          [
+            { kind: 'deploy', change: [true, true, true], failOn: 0, failMode: 'plain', crashAt: 0, deleteFails: false },
+            { kind: 'deploy', change: [true, true, true], failOn: 1, failMode: 'plain', crashAt: j, deleteFails: false },
+            { kind: 'destroy', crashAt: k },
+          ],
+          false
+        );
+        const at = `deploy killed at ${j}, destroy at ${k}\n${world.trace.join('\n')}`;
+        expect(world.s3.unexpected, at).toEqual([]);
+        expect(world.violations, at).toEqual([]);
+        if (world.state() === undefined) expect(world.segments(), at).toEqual([]);
+        if (world.state() === undefined && world.trace.includes('d2:KILL')) killedAfterRecordDelete++;
+        const after = await runWorld(
+          [
+            { kind: 'deploy', change: [true, true, true], failOn: 0, failMode: 'plain', crashAt: 0, deleteFails: false },
+            { kind: 'deploy', change: [true, true, true], failOn: 1, failMode: 'plain', crashAt: j, deleteFails: false },
+            { kind: 'destroy', crashAt: k },
+            { kind: 'deploy', change: [true, true, true], failOn: -1, crashAt: 0, deleteFails: false },
+          ],
+          false
+        );
+        expect(after.violations, `${at}\nthen a deploy`).toEqual([]);
+      }
+    }
+    // Floor: some kill lands after the record's delete, the window this case exists for.
+    expect(killedAfterRecordDelete).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('a destroy killed before an incremental save, then a rollback that re-sends its delete, keeps every invariant (every kill point)', async () => {
+    for (const failOn of [0, 1]) {
+      for (let k = 1; k <= 14; k++) {
+        const world = await runWorld(
+          [
+            { kind: 'deploy', change: [true, true, true], failOn, failMode: 'plain', crashAt: 0, deleteFails: false },
+            { kind: 'destroy', crashAt: k },
+            { kind: 'rollback', crashAt: 0 },
+          ],
+          false
+        );
+        const at = `failOn ${failOn}, destroy killed at ${k}\n${world.trace.join('\n')}`;
+        expect(world.s3.unexpected, at).toEqual([]);
+        expect(world.violations, at).toEqual([]);
+      }
+    }
+  }, 60_000);
 });

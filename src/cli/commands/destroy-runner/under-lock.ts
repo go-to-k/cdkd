@@ -6,6 +6,11 @@ import { getLiveRenderer } from '../../../utils/live-renderer.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
 import { deleteStateAndReceiver } from './state-and-receiver.js';
 import {
+  dropExportsOfClearedRecord,
+  type ExportsRemoval,
+} from '../../../state/stack-record-removal.js';
+import { mayPublishImportedExports } from './helpers.js';
+import {
   isAccessKeySkipReason,
   keepRetainedAccessKeys,
 } from '../../../deployment/stack-access-keys.js';
@@ -220,11 +225,15 @@ export async function destroyStackUnderLock({
     };
   };
 
+  let outputsCleared = false;
+  let exportsDropped: Promise<ExportsRemoval> | undefined;
   let saveChain: Promise<void> = Promise.resolve();
   const persistStateAfterDelete = (logicalId: string): void => {
     saveChain = saveChain.then(async () => {
       try {
         await ctx.stateBackend.saveState(stackName, regionForState, buildDestroySnapshot());
+        outputsCleared = true;
+        exportsDropped ??= ctx.exportIndexStore.removeStack(stackName, regionForState);
         logger.debug(`State persisted after deleting ${displaySafe(logicalId)}`);
       } catch (error) {
         logger.warn(
@@ -580,11 +589,13 @@ export async function destroyStackUnderLock({
       ));
     statePreserved = preserveState;
     if (!preserveState) {
-      result.stateDeleted = await deleteStateAndReceiver(
+      const { indexSettled } = await deleteStateAndReceiver(
         resourceFrame,
         regionForState,
-        deletedKeys
+        deletedKeys,
+        exportsDropped
       );
+      result.stateDeleted = true;
       // Kept list XOR tombstone, written after deleteState and under the stack lock; the history
       // purge must follow this write.
       const writeKept = (): Promise<void> =>
@@ -600,13 +611,9 @@ export async function destroyStackUnderLock({
         releaseRegistryMarkerAfterDestroy(ctx, stackName, regionForState, logger);
       if (ctx.deferRegistryTail !== undefined) {
         heldTail = writeKept().then(releaseMarker);
-        await ctx.exportIndexStore?.removeStack(stackName, regionForState);
+        await indexSettled;
       } else {
-        await Promise.all([
-          writeKept(),
-          releaseMarker(),
-          ctx.exportIndexStore?.removeStack(stackName, regionForState),
-        ]);
+        await Promise.all([writeKept(), releaseMarker(), indexSettled]);
       }
       await retireUnaddressedChildRecords(
         stackName,
@@ -619,6 +626,7 @@ export async function destroyStackUnderLock({
     } else {
       try {
         await ctx.stateBackend.saveState(stackName, regionForState, buildDestroySnapshot());
+        outputsCleared = true;
       } catch (error) {
         logger.warn(
           `Failed to persist remaining state after partial destroy: ${describeAwsFailure(error).detail}. ` +
@@ -691,6 +699,20 @@ export async function destroyStackUnderLock({
 
           // A state write must not land after the lock is released.
           await saveChain;
+          if (outputsCleared && !result.stateDeleted) {
+            // Catch: a throw here would strand the lock.
+            try {
+              await dropExportsOfClearedRecord(
+                ctx.exportIndexStore,
+                { stackName, region: regionForState, mayPublish: mayPublishImportedExports(state) },
+                exportsDropped
+              );
+            } catch (indexError) {
+              logger.debug(
+                safeMsg`Dropping the exports of a kept record failed (continuing to release the lock): ${describeAwsFailure(indexError).detail}`
+              );
+            }
+          }
 
           logger.debug('Releasing lock...');
         },

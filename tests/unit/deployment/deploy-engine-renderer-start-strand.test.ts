@@ -93,6 +93,7 @@ describe('DeployEngine — renderer.start() cannot strand the lock (issue #2171)
     updateForStack: ReturnType<typeof vi.fn>;
     prefetch: ReturnType<typeof vi.fn>;
     lookup: ReturnType<typeof vi.fn>;
+    loadCount: 1,
     patchEntry: ReturnType<typeof vi.fn>;
   };
 
@@ -138,6 +139,7 @@ describe('DeployEngine — renderer.start() cannot strand the lock (issue #2171)
       updateForStack: vi.fn().mockResolvedValue(undefined),
       prefetch: vi.fn().mockResolvedValue(undefined),
       lookup: vi.fn().mockResolvedValue(null),
+      loadCount: 1,
       patchEntry: vi.fn().mockResolvedValue(undefined),
     };
   });

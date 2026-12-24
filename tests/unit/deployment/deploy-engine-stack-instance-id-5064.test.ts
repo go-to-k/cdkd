@@ -147,6 +147,7 @@ describe('DeployEngine and the stack instance id (go-to-k/cdkd#5064)', () => {
       {
         updateForStack: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );

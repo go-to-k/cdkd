@@ -45,6 +45,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `band-recreate/CdkdBandRecreate.tla` | An anomaly detector and an alarm on its metric's ANOMALY_DETECTION_BAND deleted in one pass with no recorded edge, against CloudWatch re-creating the model for a band alarm over no detector | #8608 (fixed: the per-resource delete edge `anomaly-band-alarm` deletes the band alarm first, modelled as `Order`) |
 | `gc-scan/CdkdGcScan.tla` | `cdkd gc` and `cdkd bootstrap --destroy` reading a stack's `state.json` and rollback journal for asset references while a deploy or `cdkd rollback` of that stack moves an old asset between them, then deleting what neither named | #8864 (fixed: the journal is read, modelled as `ReadJournals`; a lock in, or a changed source between, listings taken before and after the scan refuses the run, modelled as `Settle`); #8870 (fixed: a deploy using a cdkd-storage asset, uploaded or found there, and gc deleting it: `ReuseSpec`, with gc's re-list after the prompt as `Relist`, the deploy's marker check as `DeployCheck` and the conditional marker writes as `CondWrite`) |
 | `failed-update-revert/CdkdFailedUpdateRevert.tla` | A Cloud Control update whose handler fails part-way (an SNS subscription attribute applied before the next call failed; an API Gateway method deleted before its put failed), against the automatic rollback, the settle's "deleted outside cdkd" split and its line about the kept op | #8642 (fixed: an accepted patch that did not succeed marks its keys unsettled, `MarkSent`; a revert that finds the resource its own update removed re-creates it, `RecreateOwn`; the settle line no longer claims the failed resource was restored, `TruthfulClaim`; the automatic rollback reads this run's marks and a later `--revert-failed` only a key the pre-deploy record did not name, `OwnMarksOnly`); #8662 (fixed: the journal carries the failed update's own marks, `ownUpdateMarked`, which a later `--revert-failed` reads first, `JournalOwnMarks`); #8707 (fixed: an instance the failed update stopped is started again, `RestartFailedStop`); #8945 (fixed: an update the handler made whole and then reported as failed, over its own second call, succeeds once AWS shows it, `SettleSecondCall`); #9131 (fixed: a member-by-member re-send AWS refuses, because it stores the member under other names, is followed by the whole object, `WholeOnRefusal`) |
+| `unsent-update/CdkdUnsentUpdate.tla` | A failed update whose attempted properties never reached the recorded resource (refused before any call, or sent only to a replacement copy), and the `cdkd rollback --revert-failed` after it | #9195 (fixed: the journal says they were never sent, and the revert compares the record with itself, modelled as `MarkUnsent`; only a first attempt proves it, `FirstOnly`; a live old copy whose delete may have changed it is not reported as reverted, `ProveDelete`) |
 | `sibling-recapture/CdkdSiblingRecapture.tla` | One parent key the template never declares and one other writer of it (a sibling resource, or a service on its behalf): the create-time capture, re-captures after an update or a rollback revert, the writer's removal, and `drift --revert` | #8255 (fixed: an in-place re-capture names an undeclared key the earlier capture recorded unset and another writer set since, and drift skips it, modelled as `Name`; the baseline keeps the read) |
 | `retained-reference/CdkdRetainedReference.tla` | Ordering deletes when a live reference has no template edge | #8260, #8313, #8328 (recover the edge from the recorded identity) |
 | `cognito-removals/CdkdCognitoRemovals.tla` | Cloud Control UserPool updates during forward deploy, rollback replay and drift revert | #8325 (remove both spellings of removed verification text), #8326 (keep the last WebAuthn verification setting, clear a confirmed retained value when a factor is added, and restore it on rollback) |
@@ -67,6 +68,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `lattice-target-drain/CdkdLatticeDrain.tla` | A VPC Lattice target taken off and declared again by Cloud Control updates while AWS drains it | #9083 (fixed: cdkd judges the targets by their states and registers a wanted one AWS does not hold) |
 | `ledger-entry/CdkdLedgerEntry.tla` | One logical id's create-token ledger entry through creates, replacements, dropped templates, rollbacks and destroys | #9145 (fixed: an entry goes once AWS holds nothing its token made, and a destroy looks an undeclared one up) |
 | `state-destroy-order/CdkdStateDestroyOrder.tla` | `cdkd state destroy` over named stacks linked by `Fn::ImportValue`, typed in any order, and the active-import refusal that ends the run | #9137 (fixed: the named stacks are destroyed consumers first) |
+| `export-index-removal/CdkdExportIndexRemoval.tla` | Removing a stack's state record and its entries in the exports index, beside other processes' imports of its export, with a failed index write or a kill in between | #9202 (fixed: the entries go before the record and again after it, and an import does not write back what it read before the file changed) |
 | `create-interval/CdkdCreateInterval.tla` | Creates of a type AWS accepts once per minute per account and Region (`AWS::HealthLake::FHIRDatastore`), sent by one process, with a handler that reaches the service late, and beside another process | #9027 (fixed: the sends of one process are spaced; a create that failed is still never re-sent) |
 | `reverted-version/CdkdRevertedVersion.tla` | A versioned resource (an EC2 launch template, a state machine) and a reader of its version, over deploys, failed deploys with their rollback, and `cdkd drift --revert` before and after an `--accept` | #9140 (fixed: a revert records its new version and the earlier ones it proved to have the same content, and a reader that holds one is kept, modelled as `Rule = "proven"`) |
 
@@ -99,8 +101,9 @@ the model changed so that an invariant that held on main no longer does.
 | `lock/C`, `lock/E` | as B / D with no retry at all | NoLostUpdate | holds (CI) |
 | `lock/B-prefix`, `lock/D-prefix` | as B / D with the blind retry (`RetryMode = "blind"`, main before #7526) | NoLostUpdate | **violated: #7523**, pre-fix witnesses |
 | `journal/P1w-prefix` | as P1w with `LedgerGuard = FALSE` (main before #7704: a rollback that empties a first deploy deletes the record and the ledger, which may alone name a later, killed create) | NoUntrackedOrphan | **violated: #7704**, pre-fix witness |
-| `journal/P5` | `NEXT NextD`: `cdkd destroy` beside deploys, rollbacks and kills; `DestroyGuard` (an operator, TRUE on main: a destroy settles each create only the ledger names before deleting the record and the ledger, #7710) | NoUntrackedOrphan, NoStaleReplay, PopOnce, NoStaleJournal | holds (CI) |
+| `journal/P5` | `NEXT NextD`: `cdkd destroy` beside deploys, rollbacks and kills, a kill allowed between a delete and its save and between deleteState's deletes; `DestroyGuard` (an operator, TRUE on main: a destroy settles each create only the ledger names before deleting the record and the ledger, #7710); `JournalFirst` (an operator, TRUE on main: deleteState deletes the journal before the record, #9215) | NoUntrackedOrphan, NoStaleReplay, PopOnce, NoStaleJournal | holds (CI) |
 | `journal/P5-prefix` | as P5 with `DestroyGuard <- NoDestroyGuard` (main before #7710: destroy deletes the ledger that alone names a killed create) | NoUntrackedOrphan | **violated: #7710**, pre-fix witness |
+| `journal/P5j-prefix` | as P5 with `JournalFirst <- RecordFirst` (main before #9215: deleteState deletes the record, then sweeps the journal) | NoStaleJournal | **violated: #9215**, pre-fix witness |
 | `journal/P1w`, `P3`, `P3b` | write-ahead ledger; crashes; failing journal delete (all journal configs carry `StampSuperseded` and `LedgerGuard`, TRUE on main) | NoUntrackedOrphan, PopOnce | holds (CI) |
 | `journal/P2`, `P2d`, `P24x` | a crash / a failing delete between the success save and the journal delete; `StampSuperseded = TRUE` (#7524's fix: the success save names the segments it superseded, and `cdkd rollback` sets them aside) | NoStaleReplay (`P24x` also NoStaleJournal, PopOnce, 3 deploys) | holds (CI) |
 | `journal/P4` | same, fix on | NoStaleJournal, weakened to "every segment older than the last success is named as superseded" — a stale segment can still survive a kill, but inert | holds (CI) |
@@ -254,6 +257,11 @@ the model changed so that an invariant that held on main no longer does.
 | `failed-update-revert/FR-stale-prefix` | as FR with `OwnMarksOnly = FALSE`, `JournalOwnMarks = FALSE` (#8642's first design: any unsettled name on the record, an earlier deploy's included, was provenance) | KeepsOutsideDeletion | **violated**, design witness |
 | `failed-update-revert/FR-revert-failed` | as FR, checking a later `--revert-failed` | RevertFailedTruthful, KeepsOutsideDeletion | holds (CI) — #8662 fixed |
 | `failed-update-revert/FR-revert-failed-prefix` | as FR-revert-failed with `JournalOwnMarks = FALSE` (record provenance only, main before #8662) | RevertFailedTruthful | **violated: #8662**, pre-fix witness (a re-marked earlier name, then a failed automatic re-create) |
+| `unsent-update/U` | `MarkUnsent`, `FirstOnly`, `ProveDelete` TRUE (main) | RecordTruthful, RevertRestores, NeverSilent | holds (CI) — #9195 fixed |
+| `unsent-update/U-prefix` | `MarkUnsent = FALSE` (main before #9195: the attempted value is read as deployed) | RecordTruthful | **violated: #9195**, pre-fix witness |
+| `unsent-update/U-refused-prefix` | as U-prefix (the provider refuses the revert every time) | RevertRestores | **violated: #9195**, pre-fix witness |
+| `unsent-update/U-resend-prefix` | `FirstOnly = FALSE` (a refusal after an attempt that wrote is read as never sent) | RevertRestores | **violated**, design witness |
+| `unsent-update/U-strip-prefix` | `ProveDelete = FALSE` (a delete that took settings off the old copy and then failed is read as one that changed nothing) | NeverSilent | **violated**, design witness |
 | `sibling-recapture/R` | `Name = TRUE`, `Rewrite = FALSE` (main: an in-place re-capture takes the read and names a key the earlier capture held unset, which drift skips), `Rounds = 2`, an update that may bring an AWS default | NoPhantomDrift, NoOrphanedWrite, BaselineIsRead | holds (CI) — #8255 fixed |
 | `sibling-recapture/R-prefix` | `Name = FALSE` (main before #8255: a re-capture's read becomes the compared baseline) | NoPhantomDrift | **violated: #8255**, pre-fix witness |
 | `sibling-recapture/R-rewrite-prefix` | `Rewrite = TRUE` (#8255's first design: the baseline rewritten to the unset form, which a rollback then restores from) | BaselineIsRead | **violated**, design witness |
@@ -400,6 +408,14 @@ the model changed so that an invariant that held on main no longer does.
 | `state-destroy-order/S` | `ConsumersFirst = TRUE` (main), a chain c→b→a, all three named in any order | TypeOK, AllNamedDestroyed, NoImportedProducerDestroyed | holds (CI) — #9137 fixed |
 | `state-destroy-order/U` | as S, with a consumer that is not named | TypeOK, AllNamedDestroyed, NoImportedProducerDestroyed | holds (CI): the unnamed consumer still blocks its producer |
 | `state-destroy-order/S-prefix` | `ConsumersFirst = FALSE`: the typed order (main before #9137) | AllNamedDestroyed | **violated: #9137**, pre-fix witness |
+| `export-index-removal/E` | all fixes on (main), two imports, index writes may fail | TypeOK, NoSilentStaleEntry | holds (CI) — #9202 fixed |
+| `export-index-removal/K` | as E, with a kill between two steps and no import running | TypeOK, NoSilentStaleEntry | holds (CI) |
+| `export-index-removal/E-prefix` | `First = Again = FALSE` (`state orphan`, `export` before #9202: the entries were left) | NoSilentStaleEntry | **violated: #9202**, pre-fix witness |
+| `export-index-removal/K-after-prefix` | `First = FALSE` (`destroy` before #9202: the entries went only after the record) | NoSilentStaleEntry | **violated**, pre-fix witness — a kill in between |
+| `export-index-removal/E-first-only` | `Again = FALSE` | NoSilentStaleEntry | **violated**, witness — an import scanned the record before it was deleted |
+| `export-index-removal/E-rewrite` | `Rewrite = FALSE` | NoSilentStaleEntry | **violated**, witness — the file did not change, so that import's write is accepted |
+| `export-index-removal/E-guard` | `Guard = FALSE` | NoSilentStaleEntry | **violated**, witness — that import re-sends its write on the new ETag |
+| `export-index-removal/K-overlap` | a kill while an import holds what it read | NoSilentStaleEntry | **violated**, a known limit: `cdkd state orphan` of the stack drops the entry |
 | `lattice-target-drain/D` | `SettleBy = "states"`, `WaitDrain = TRUE` (main), 4 updates that take one target off or declare it again, then a delete; a drain ends at any moment | TypeOK, AppliedIsTrue, NoFalseNoop, NoStuckDelete | holds (CI) — #9083 fixed |
 | `lattice-target-drain/D-prefix` | `SettleBy = "list"`: the Cloud Control list alone decides (main before #9083) | AppliedIsTrue | **violated: #9083**, a target declared again is reported applied and never registered |
 | `lattice-target-drain/D-prefix-noop` | as D-prefix | NoFalseNoop | **violated: #9083**, a target taken off is reported not applied |
@@ -595,6 +611,10 @@ are filtered out where the generator draws the coverage sample (`FILTERS` in
 
 - `destroy-tokens-last`: a destroy settles ledger-only creates after its
   record's rows.
+- `destroy-saves-first`: a destroy flushes its incremental saves before it
+  settles ledger-only creates or ends.
+- `destroy-save-whole`: a destroy's save drops every row whose delete
+  returned; a save dropping fewer reaches a state the sample keeps.
 
 Each target that only filtered behaviors reach is written to
 `targets.unrealizable` with its rule, and the rule's reason is in
@@ -603,8 +623,10 @@ Each target that only filtered behaviors reach is written to
 journal and ledger write, and each provider call, at the model's step. So a
 save can land after the next op, and an intent can be written ahead of
 another op's create, as the real code's trailing, non-awaited
-`saveStateAfterResource` and its concurrency allow. A `DsKeep` with nothing
-live refuses the record's own delete. A deploy that fails with several
+`saveStateAfterResource` and its concurrency allow. A destroy runs under the
+same hold, its provider deletes included, so a save can land between two
+deletes. A `DsKeep` with nothing live refuses deleteState's next delete. A
+deploy that fails with several
 intents written and none created fails every one of those ops (`alsoFail`):
 the executor drains each in-flight op before it rejects.
 
@@ -615,7 +637,8 @@ the executor drains each in-flight op before it rejects.
     never starts waits for the failing one). The hold above releases each
     write and call at its model step (`scheduler` in the test), and the op
     that `Fail` picks fails. A `DsKeep` destroy is refused
-    the deletes the model did not make.
+    the deletes the model did not make. A destroy's delete of a row AWS no
+    longer holds is part of the model's `DsSave`, not an AWS call.
   - Every effect label has an anchor: the S3 write or fake AWS call it is,
     checked against the state the write left. Anchors must land in the
     model's order. A `Crash` kills the process right after the last one, and
@@ -628,8 +651,9 @@ the executor drains each in-flight op before it rejects.
     destroy that makes exactly the model's AWS calls (as a multiset), only in
     another order. The model acts on its ops in any order, while the code's
     plan fixes one. That command is replayed with its effects matched in any
-    order, and its state is still compared; any other divergence fails the
-    trace. A witness never takes it.
+    order (a destroy without its hold), and its state is still compared; any
+    other divergence fails the trace. A witness never takes it; in a
+    witness's last destroy, the fixed code's own writes go through.
   - `RbAct:absent` and `RbAct:mismatch` are the two skips (the record holds
     no copy, or another one): neither sends anything.
 - `segments-mbt.test.ts`, on the traits harness.

@@ -137,6 +137,7 @@ export async function deleteReplacedAfterCreate(
     return;
   }
   if (!isRetry) {
+    run.noteOldDeleteSent(logicalId);
     deps.logger.info(
       safeMsg`  Deleting old ${logicalId} (${displayPhysicalId(oldResourceType, currentResource.physicalId)})...`
     );

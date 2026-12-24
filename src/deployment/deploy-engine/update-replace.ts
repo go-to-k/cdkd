@@ -95,6 +95,7 @@ export async function updateByReplacement(
     exportClearance: ExportClearance;
   }
 ): Promise<ResourceOutcomeSignal | void> {
+  engine.replacementRun.noteReplacementAttempt(logicalId);
   const noEchoDeleteValues = await noEchoDeleteValuesFromResolved({
     record: currentResource,
     templateResource: template?.Resources?.[logicalId],

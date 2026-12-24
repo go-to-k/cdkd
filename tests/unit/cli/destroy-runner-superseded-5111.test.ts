@@ -141,6 +141,7 @@ describe('runDestroyForStack deletes the superseded resources too (#5111)', () =
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
     };
   }

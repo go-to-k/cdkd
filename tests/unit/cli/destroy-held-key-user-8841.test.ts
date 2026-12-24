@@ -93,6 +93,7 @@ describe('a destroy over a superseded user owning a kept key', () => {
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       stackDestroy,
     };
@@ -176,6 +177,7 @@ describe('a destroy over a superseded user owning a kept key', () => {
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       stackDestroy: true,
     });
@@ -229,6 +231,7 @@ describe('a destroy over a superseded user owning a kept key', () => {
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       stackDestroy: true,
     });
@@ -286,6 +289,7 @@ describe('a destroy over a superseded user owning a kept key', () => {
         baseAwsClients: {} as AwsClients,
         baseRegion: REGION,
         stateBucket: 'test-bucket',
+        exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
         skipConfirmation: true,
         stackDestroy: true,
       });
@@ -346,6 +350,7 @@ describe('a destroy over a superseded user owning a kept key', () => {
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       stackDestroy: true,
     });
