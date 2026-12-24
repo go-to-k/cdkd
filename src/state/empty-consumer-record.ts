@@ -1,5 +1,4 @@
 import { revertFailedHasNothingToDo } from '../deployment/deploy-engine/rollback/applied-nothing.js';
-import { isNameIntentBase } from '../provisioning/providers/create-token-ledger.js';
 import type { RollbackJournalSegment } from '../types/rollback-journal.js';
 import type { StackState } from '../types/state.js';
 import { isEmptyList, recordHoldsNothing } from './record-holds-nothing.js';
@@ -39,45 +38,24 @@ async function sidecarsSettled(
   return Object.keys(ledger?.sent ?? {}).length === 0;
 }
 
-/** What an earlier deploy of a stack left although its record holds nothing. */
-export type EmptyRecordLeftover =
-  /**
-   * The command that settles it: `rollback --revert-failed`; `destroy -e`, which deletes by create
-   * token; or `deploy`, the only one that works without a record.
-   */
-  | { settle: 'rollback' | 'destroy' | 'deploy' }
-  /** Creates by name with no recorded result. The holder of a name may be CloudFormation's own. */
-  | { names: string[] }
-  | { nested: string };
-
-export async function emptyRecordLeftover(
+/**
+ * True when an earlier deploy may have left resources that no record names: its journal, token
+ * ledger or a nested stack still holds something, or could not be read.
+ */
+export async function mayHaveUnrecordedLeftovers(
   backend: EmptyConsumerReader,
   stackName: string,
-  region: string,
-  hasRecord: boolean
-): Promise<EmptyRecordLeftover | undefined> {
-  const [journal, ledger, nested] = await Promise.all([
-    backend.loadRollbackJournal(stackName, region),
-    backend.loadCreateTokenLedger(stackName, region),
-    nestedStackHolding(backend, stackName, region),
-  ]);
-  const segments = journal?.segments ?? [];
-  const sent = Object.values(ledger?.sent ?? {});
-  const names = sent.filter((entry) => isNameIntentBase(entry.base)).map((entry) => entry.token);
-  if (!segments.every(segmentLeftNothing)) {
-    // Without a record, the rollback refuses a create whose id nothing recorded.
-    const refused =
-      !hasRecord &&
-      segments.some((segment) =>
-        (segment.failedOperations ?? []).some((op) => op.changeType === 'CREATE' && !op.physicalId)
-      );
-    if (!refused) return { settle: 'rollback' };
-    return names.length > 0 ? { names } : { settle: 'deploy' };
+  region: string
+): Promise<boolean> {
+  try {
+    const [settled, nested] = await Promise.all([
+      sidecarsSettled(backend, stackName, region, segmentLeftNothing),
+      nestedStackHolding(backend, stackName, region),
+    ]);
+    return !settled || nested !== undefined;
+  } catch {
+    return true;
   }
-  if (sent.length > names.length && hasRecord) return { settle: 'destroy' };
-  if (names.length > 0) return { names };
-  if (sent.length > 0) return { settle: 'deploy' };
-  return nested === undefined ? undefined : { nested };
 }
 
 /**

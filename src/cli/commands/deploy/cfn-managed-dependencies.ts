@@ -5,14 +5,12 @@ import {
 } from '@aws-sdk/client-cloudformation';
 import { recordHoldsNothing } from '../../../state/record-holds-nothing.js';
 import {
-  emptyRecordLeftover,
+  mayHaveUnrecordedLeftovers,
   type EmptyConsumerReader,
-  type EmptyRecordLeftover,
 } from '../../../state/empty-consumer-record.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
-import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import { isStackNotFoundError } from '../retire-cfn-stack/resource-tree.js';
 import { dependencyWalker, type ClosureStack } from './dependency-closure.js';
 
@@ -52,7 +50,7 @@ export function isLiveCfnStackStatus(status: string | undefined): boolean {
 
 type Manager =
   | { by: 'cdkd' | 'nobody' }
-  | { by: 'cloudformation'; region: string; leftover: EmptyRecordLeftover | 'unread' | undefined }
+  | { by: 'cloudformation'; region: string; leftovers: boolean }
   | { by: 'unknown'; region: string; reason: string };
 
 async function liveInCloudFormation(
@@ -69,31 +67,8 @@ async function liveInCloudFormation(
   }
 }
 
-function leftoverNote(
-  stackName: string,
-  leftover: EmptyRecordLeftover | 'unread' | undefined
-): string {
-  if (leftover === undefined) return '';
-  if (leftover === 'unread') {
-    return ' cdkd could not read whether an earlier cdkd deploy of it left a resource behind.';
-  }
-  const command = (verb: string, flags: string[] = [], name = stackName): string =>
-    pasteableCommand(verb, [{ value: name, hole: 'stack' }], flags).command;
-  if ('names' in leftover) {
-    return safeMsg` An earlier cdkd deploy of it may have created a resource named ${leftover.names.join(', ')} without recording it. If AWS has one that CloudFormation did not create, delete it by hand.`;
-  }
-  if ('nested' in leftover) {
-    return ` An earlier cdkd deploy of it may have left resources in a nested stack. See them with: ${command('cdkd state show', [], leftover.nested)}`;
-  }
-  switch (leftover.settle) {
-    case 'rollback':
-      return ` An earlier cdkd deploy of it may have left changes in AWS. Undo them with: ${command('cdkd rollback', ['--revert-failed'])}`;
-    case 'destroy':
-      return ` An earlier cdkd deploy of it may have left a resource its state does not name. Delete only cdkd's with: ${command('cdkd destroy', ['-e'])}`;
-    case 'deploy':
-      return ` An earlier cdkd deploy of it may have left a resource, and no state record is left. To find it, run ${command('cdkd deploy')}, which deploys the second copy and takes that resource back, then remove the copy: https://cdkd.dev/mixed-estates/#if-cdkd-already-made-a-second-copy`;
-  }
-}
+const leftoverNote = (stackName: string): string =>
+  safeMsg` An earlier cdkd deploy of ${stackName} may not have finished, and may have left resources in AWS that no cdkd record names. See https://cdkd.dev/mixed-estates/#what-an-unfinished-deploy-left`;
 
 export interface DeployStackSelection<T> {
   /** What `cdkd deploy` of the selection deploys: the selection, then its dependencies. */
@@ -127,12 +102,10 @@ export async function selectDeployStacks<T extends ClosureStack>(input: {
 
   const managerOf = async (stack: T): Promise<Manager> => {
     let region: string;
-    let hasRecord: boolean;
     try {
       region = await regionFor(stack.stackName, stack.region);
       const record = await stateBackend.getState(stack.stackName, region, { readOnly: true });
       if (record && !recordHoldsNothing(record.state)) return { by: 'cdkd' };
-      hasRecord = Boolean(record);
     } catch {
       // The stack's own deploy reads the same record and reports the failure.
       return { by: 'cdkd' };
@@ -152,13 +125,8 @@ export async function selectDeployStacks<T extends ClosureStack>(input: {
     } finally {
       clients.destroy();
     }
-    const leftover = await emptyRecordLeftover(
-      stateBackend,
-      stack.stackName,
-      region,
-      hasRecord
-    ).catch(() => 'unread' as const);
-    return { by: 'cloudformation', region, leftover };
+    const leftovers = await mayHaveUnrecordedLeftovers(stateBackend, stack.stackName, region);
+    return { by: 'cloudformation', region, leftovers };
   };
 
   const managers = new Map<T, Manager>();
@@ -177,7 +145,7 @@ export async function selectDeployStacks<T extends ClosureStack>(input: {
     if (manager?.by === 'cloudformation') {
       leftToCloudFormation.push(dependency);
       logger.info(
-        safeMsg`${dependency.stackName} (${manager.region}) stays with CloudFormation, which manages it: cdkd has no resource of it in its state, so cdkd deploy does not deploy it for ${requiredBy.stackName}. Any value ${requiredBy.stackName} reads from it comes from CloudFormation. To deploy a second copy of it with cdkd, name it on the command line.${asIsMessage(leftoverNote(dependency.stackName, manager.leftover))}`
+        safeMsg`${dependency.stackName} (${manager.region}) stays with CloudFormation, which manages it: cdkd has no resource of it in its state, so cdkd deploy does not deploy it for ${requiredBy.stackName}. Any value ${requiredBy.stackName} reads from it comes from CloudFormation. To deploy a second copy of it with cdkd, name it on the command line.${asIsMessage(manager.leftovers ? leftoverNote(dependency.stackName) : '')}`
       );
       return false;
     }

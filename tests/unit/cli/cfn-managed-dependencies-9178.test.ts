@@ -338,73 +338,34 @@ describe('selectDeployStacks: selection', () => {
 
 describe('selectDeployStacks: the line about a stack left to CloudFormation', () => {
   const app = [stack('App', { dependencyNames: ['Shared'] }), stack('Shared')];
-  const line = async (state?: unknown): Promise<string> => {
-    cfn.stacks.set(SHARED, 'CREATE_COMPLETE');
-    expect(await select([app[0]!], app, state === undefined ? {} : { [SHARED]: state })).toEqual([APP]);
-    return String(log.info.mock.calls[0]![0]);
-  };
-  const segment = (over: Record<string, unknown> = {}) => ({
-    segments: [{ initialDeploy: true, reason: 'no-rollback-failure', operations: [], ...over }],
+  const segment = (operations: unknown[]) => ({
+    segments: [{ initialDeploy: true, reason: 'no-rollback-failure', operations }],
   });
-  const create = (over: Record<string, unknown> = {}) => ({
-    logicalId: 'Q',
-    resourceType: 'AWS::SQS::Queue',
-    changeType: 'CREATE',
-    ...over,
-  });
-  const ROLLBACK = 'Undo them with: cdkd rollback Shared --revert-failed';
-  const DEPLOY = 'run cdkd deploy Shared,';
-  const DESTROY = "Delete only cdkd's with: cdkd destroy Shared -e";
-  const NAMED = 'created a resource named my-topic without recording it';
-  const NESTED = 'cdkd state show ';
+  const CREATE = { logicalId: 'Q', resourceType: 'AWS::SQS::Queue', changeType: 'CREATE' };
   const TOKEN = { base: 'b', token: 't', firstSentAt: 1 };
-  const BY_NAME = { ...TOKEN, base: 'create-by-name:AWS::SNS::Topic', token: 'my-topic' };
-  const ADOPTS = { ...BY_NAME, base: 'adopt-by-name:AWS::SNS::Topic' };
-  const UNREAD = 'could not read whether an earlier cdkd deploy';
+  const NOTE =
+    ' An earlier cdkd deploy of Shared may not have finished, and may have left resources in AWS ' +
+    'that no cdkd record names. See https://cdkd.dev/mixed-estates/#what-an-unfinished-deploy-left';
 
-  it.each<[string, typeof sidecars, unknown, string | undefined]>([
-    ['nothing left', {}, undefined, undefined],
-    ['a journal of a finished rollback', { journal: segment() }, EMPTY, undefined],
-    ['completed operations', { journal: segment({ operations: [create()] }) }, EMPTY, ROLLBACK],
-    [
-      'a failed create with an id',
-      { journal: segment({ failedOperations: [create({ physicalId: 'q' })] }) },
-      EMPTY,
-      ROLLBACK,
-    ],
-    [
-      'no record and a create whose id nothing recorded, which cdkd rollback refuses',
-      { journal: segment({ operations: [create()], failedOperations: [create()] }) },
-      undefined,
-      DEPLOY,
-    ],
-    ['a sent create token', { sent: { Q: TOKEN } }, EMPTY, DESTROY],
-    ['a create token and a create by name', { sent: { Q: TOKEN, T: BY_NAME } }, EMPTY, DESTROY],
-    ['a create token without a record', { sent: { Q: TOKEN } }, undefined, DEPLOY],
-    ['a create by name', { sent: { T: BY_NAME } }, EMPTY, NAMED],
-    ['an adopting create by name', { sent: { T: ADOPTS } }, EMPTY, NAMED],
-    ['a create by name without a record', { sent: { T: BY_NAME } }, undefined, NAMED],
-    [
-      'a create by name in a journal cdkd rollback refuses',
-      { journal: segment({ operations: [create()], failedOperations: [create()] }), sent: { T: BY_NAME } },
-      undefined,
-      NAMED,
-    ],
-    ['a nested stack that holds something', { nested: ['Shared~N'] }, EMPTY, NESTED],
-    ['an unreadable journal', { journal: new Error('AccessDenied') }, EMPTY, UNREAD],
-  ])('%s', async (_name, held, state, note) => {
+  it.each<[string, typeof sidecars, boolean]>([
+    ['nothing left', {}, false],
+    ['the journal of a finished rollback', { journal: segment([]) }, false],
+    ['a journal with an operation', { journal: segment([CREATE]) }, true],
+    ['a create token', { sent: { Q: TOKEN } }, true],
+    ['a create by name', { sent: { T: { ...TOKEN, base: 'create-by-name:AWS::SNS::Topic' } } }, true],
+    ['a nested stack that holds something', { nested: ['Shared~N'] }, true],
+    ['an unreadable journal', { journal: new Error('AccessDenied') }, true],
+  ])('%s', async (_name, held, noted) => {
     Object.assign(sidecars, held);
-    const states = held.nested ? { 'us-east-1/Shared~N': HELD } : {};
     cfn.stacks.set(SHARED, 'CREATE_COMPLETE');
-    await select([app[0]!], app, { ...states, ...(state !== undefined && { [SHARED]: state }) });
-    const text = String(log.info.mock.calls[0]![0]);
-    for (const known of [ROLLBACK, DEPLOY, DESTROY, NAMED, NESTED, UNREAD]) {
-      expect(text.includes(known)).toBe(known === note);
-    }
+    await select([app[0]!], app, held.nested ? { 'us-east-1/Shared~N': HELD } : {});
+    expect(String(log.info.mock.calls[0]![0]).endsWith(NOTE)).toBe(noted);
   });
 
   it('claims no read for a dependency that is only declared', async () => {
-    const text = await line();
+    cfn.stacks.set(SHARED, 'CREATE_COMPLETE');
+    await select([app[0]!], app);
+    const text = String(log.info.mock.calls[0]![0]);
     expect(text).toContain('Any value App reads from it comes from CloudFormation');
     expect(text).not.toContain('reads its outputs');
   });

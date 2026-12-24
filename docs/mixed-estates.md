@@ -75,9 +75,27 @@ The stacks that only `SharedStack` depends on are left alone too. Deploy
 If cdkd cannot ask CloudFormation, it prints a warning and deploys the
 dependency. Pass `-e` to deploy only the stacks you name.
 
-An earlier `cdkd deploy` of the producer that failed can leave a resource
-although its record is empty. The line then also says what may be left and
-what to do about it.
+### What an unfinished deploy left
+
+The line can add that an earlier `cdkd deploy` of the producer may not have
+finished. Its run history shows what that deploy started:
+
+```bash
+cdkd events SharedStack                  # find the run
+cdkd events SharedStack --run '<runId>'
+```
+
+Look for a create with no outcome, or one the rollback did not undo, also in a
+nested stack. A run that was killed can miss its last two seconds. Before you
+delete a resource by hand, check that it is not CloudFormation's own:
+
+```bash
+aws cloudformation describe-stack-resources --stack-name SharedStack
+```
+
+> [!WARNING]
+> Do not run `cdkd deploy SharedStack` to clean up. It makes a second copy of
+> the stack's resources.
 
 ### If cdkd already made a second copy
 
