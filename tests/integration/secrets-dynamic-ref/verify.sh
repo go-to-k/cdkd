@@ -3612,7 +3612,7 @@ ABSENT_ACCEPT_OUT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STAT
   --region "${REGION}" --accept --yes 2>&1)
 set -e
 assert_no_plaintext "'cdkd drift --accept' on a removed secret-bearing property" "${ABSENT_ACCEPT_OUT}"
-if ! grep -F "not accepting" <<< "${ABSENT_ACCEPT_OUT}" | grep -qF "SECRET_PASSWORD"; then
+if ! grep -qE "not accepting '[^']*SECRET_PASSWORD" <<< "${ABSENT_ACCEPT_OUT}"; then
   echo "FAIL: --accept did not refuse the removed SECRET_PASSWORD" >&2
   diag_output "${ABSENT_ACCEPT_OUT}"
   exit 1
