@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import * as cdk from 'aws-cdk-lib';
 import * as appsync from 'aws-cdk-lib/aws-appsync';
 import * as assets from 'aws-cdk-lib/aws-s3-assets';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 export class AppSyncSchemaUpdateDriftStack extends cdk.Stack {
@@ -9,8 +10,8 @@ export class AppSyncSchemaUpdateDriftStack extends cdk.Stack {
     super(scope, id, props);
 
     const variant = process.env.CDKD_TEST_SCHEMA ?? 'v1';
-    if (!['v1', 'v2', 'invalid'].includes(variant)) {
-      throw new Error(`CDKD_TEST_SCHEMA must be v1, v2 or invalid (got ${variant})`);
+    if (!['v1', 'v2', 'v3', 'invalid'].includes(variant)) {
+      throw new Error(`CDKD_TEST_SCHEMA must be v1, v2, v3 or invalid (got ${variant})`);
     }
 
     const api = new appsync.GraphqlApi(this, 'Api', {
@@ -36,13 +37,20 @@ export class AppSyncSchemaUpdateDriftStack extends cdk.Stack {
       runtime: appsync.FunctionRuntime.JS_1_0_0,
       code: code('a'),
     });
-    if (variant !== 'v1') {
+    if (!['v1', 'v3'].includes(variant)) {
       none.createResolver('QueryB', {
         typeName: 'Query',
         fieldName: 'b',
         runtime: appsync.FunctionRuntime.JS_1_0_0,
         code: code('b'),
       });
+    }
+
+    // SQS refuses the retention period, once the schema change is in (go-to-k/cdkd#9068).
+    if (process.env.CDKD_TEST_FAIL_AFTER_SCHEMA) {
+      new sqs.CfnQueue(this, 'FailQueue', { messageRetentionPeriod: 9999999 }).node.addDependency(
+        api
+      );
     }
 
     new cdk.CfnOutput(this, 'ApiId', { value: api.apiId });

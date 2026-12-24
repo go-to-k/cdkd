@@ -20,6 +20,7 @@ import {
   DELETE_INDEX_WAIT_PROCEED_NOTE,
   TABLE_INDEX_NOUN,
   VECTOR_INDEX_BUSY_REARM_MAX_ATTEMPTS,
+  acceptResentTableDelete,
   deleteTableWithIndexBusyRetry,
   hasTransitionalTableIndex,
   maskedLogger,
@@ -557,7 +558,9 @@ export async function deleteGlobalTableResource(
       maxRetries: GLOBAL_TABLE_DELETE_INDEX_BUSY_MAX_RETRIES,
       logger: loopLogger,
       deleteTable: async () => {
-        await this.dynamoDBClient.send(new DeleteTableCommand({ TableName: physicalId }));
+        await acceptResentTableDelete(() =>
+          this.dynamoDBClient.send(new DeleteTableCommand({ TableName: physicalId }))
+        );
         flip.deleteAccepted = true;
       },
       reArm: async () => {

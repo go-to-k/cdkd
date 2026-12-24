@@ -390,6 +390,59 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     expect(older.warnings).toBe(1);
   });
 
+  it('a failed update left out by --orphan keeps the copy its attempt names (#9068)', () => {
+    const { ops, state } = createdKeyShape();
+    const [keyCreate, tblUpdate] = ops as [CompletedOperation, CompletedOperation];
+    state['Tbl'] = tblUpdate.previousState!;
+    const { properties: _forward, ...update } = tblUpdate;
+    const failed = { ...update, attemptedProperties: { V: 2, KmsKeyIdentifier: KEY_ID } };
+    const segments = [{ operations: [keyCreate], failedOperations: [failed] }];
+    expect(orphanReaders(segments, state, new Set(['Tbl'])).get('Tbl')).toEqual(new Set(['Key']));
+    expect(orphanReaders(segments, state, new Set()).size).toBe(0);
+
+    // Named by another of its ids: an ARN where the physical id is a URL, say.
+    const arn = 'arn:aws:kms:us-east-1:123456789012:key/other-spelling';
+    const byArn = { ...failed, attemptedProperties: { V: 2, KmsKeyIdentifier: arn } };
+    const named = (resources: typeof state): unknown =>
+      orphanReaders([{ operations: [keyCreate], failedOperations: [byArn] }], resources, new Set(['Tbl'])).get('Tbl');
+    const withArn = { ...state, Key: { ...state['Key']!, attributes: { Arn: arn, Enabled: 'V' } } };
+    expect(named(withArn)).toEqual(new Set(['Key']));
+    expect(named(state)).toEqual(new Set());
+    const byName = { ...failed, attemptedProperties: { Queue: 'Orders', Vpc: 'vpc-1' } };
+    const attributes = { QueueName: 'Orders', VpcId: 'vpc-1' };
+    const vpc = { ...state['Tbl']!, physicalId: 'vpc-1' };
+    const readers = (props: Record<string, unknown>): unknown =>
+      orphanReaders(
+        [{ operations: [keyCreate], failedOperations: [{ ...byName, attemptedProperties: props }] }],
+        { ...state, Key: { ...state['Key']!, attributes }, Vpc: vpc },
+        new Set(['Tbl'])
+      ).get('Tbl');
+    expect(readers({ Queue: 'Orders' })).toEqual(new Set(['Key']));
+    // A bare name another resource shares still counts.
+    expect(
+      orphanReaders(
+        [{ operations: [keyCreate], failedOperations: [{ ...byName, attemptedProperties: { Queue: 'Orders' } }] }],
+        { ...state, Key: { ...state['Key']!, attributes }, Fn: { ...vpc, physicalId: 'Orders' } },
+        new Set(['Tbl'])
+      ).get('Tbl')
+    ).toEqual(new Set(['Key']));
+    // The reader's own name, which it had before the deploy.
+    const ownName = {
+      ...byName,
+      previousState: { ...byName.previousState!, properties: { TableName: 'Orders' } },
+      attemptedProperties: { TableName: 'Orders' },
+    };
+    expect(
+      orphanReaders(
+        [{ operations: [keyCreate], failedOperations: [ownName] }],
+        { ...state, Key: { ...state['Key']!, attributes } },
+        new Set(['Tbl'])
+      ).get('Tbl')
+    ).toEqual(new Set());
+    // Another resource's id, which this one only sits in.
+    expect(readers({ Vpc: 'vpc-1' })).toEqual(new Set());
+  });
+
   it('a reader whose revert failed beside an orphaned one: the refusal names the next deploy, not a re-run that deletes', async () => {
     const h = harness();
     const { ops, state } = createdKeyShape();

@@ -124,6 +124,7 @@ export async function rollbackFailedDeploy(
   let rollbackSettledNested: SettledNestedRows = new Map();
   let rollbackRemainingFailedOps: FailedOperation[] = failedOperations;
   let rollbackRevisionMoves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
+  let rollbackRegeneratedSecrets: ReadonlySet<string> | undefined;
   const rollbackOutputs = (state: StackState): StackState['outputs'] =>
     movedOutputs(state, rollbackRevisionMoves, stackName, engine.logger, 'rollback');
 
@@ -316,6 +317,7 @@ export async function rollbackFailedDeploy(
     rollbackSettledNested = rollbackResult.settledNested;
     rollbackRemainingFailedOps = rollbackResult.remainingFailedOps;
     rollbackRevisionMoves = rollbackResult.revisionMoves;
+    rollbackRegeneratedSecrets = rollbackResult.regeneratedSecrets;
   }
 
   // If rollback deleted resources, state must reflect it, or the next deploy thinks they still
@@ -379,7 +381,8 @@ export async function rollbackFailedDeploy(
           rollbackRemainingFailedOps,
           initialDeploy,
           rollbackRevisionMoves,
-          ownRunMarked
+          ownRunMarked,
+          rollbackRegeneratedSecrets
         )
       );
     }
@@ -433,7 +436,8 @@ export async function rollbackFailedDeploy(
             rollbackRemainingFailedOps,
             initialDeploy,
             rollbackRevisionMoves,
-            ownRunMarked
+            ownRunMarked,
+            rollbackRegeneratedSecrets
           )
         );
       }

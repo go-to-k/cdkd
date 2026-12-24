@@ -39,6 +39,11 @@ export interface RollbackJournalSegment {
   supersededLogicalIds?: string[];
   /** Must be saved in the same write that pops the newer segment (interrupt safety). */
   restoredMoves?: RestoredMoves;
+  /**
+   * Addresses of secrets a newer segment's rollback made AWS regenerate: this segment's records
+   * name an older version. Saved like `restoredMoves`.
+   */
+  regeneratedSecrets?: string[];
   importedResources?: ImportedResourceMark[];
 }
 
@@ -525,6 +530,16 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
       refuseMalformed(
         shownStack,
         `segments[${s}].supersededLogicalIds must be an array of strings when present.`
+      );
+    }
+    const regenerated = seg['regeneratedSecrets'];
+    if (
+      regenerated !== undefined &&
+      (!Array.isArray(regenerated) || !regenerated.every((a: unknown) => typeof a === 'string'))
+    ) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].regeneratedSecrets must be an array of strings when present.`
       );
     }
     const moves = seg['restoredMoves'];

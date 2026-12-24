@@ -101,7 +101,7 @@ interface Call {
 async function deploy(
   secretLength: number,
   withCreatedSg = false
-): Promise<{ calls: Call[]; thrown: unknown }> {
+): Promise<{ calls: Call[]; thrown: unknown; popRollbackJournalSegment: ReturnType<typeof vi.fn> }> {
   const calls: Call[] = [];
   let fnCalls = 0;
   const provider = {
@@ -183,6 +183,7 @@ async function deploy(
       }),
     },
   } as unknown as CloudFormationTemplate;
+  const popRollbackJournalSegment = vi.fn();
   const engine = new DeployEngine(
     {
       getState: vi.fn(async () => ({ state, etag: 'e0' })),
@@ -193,7 +194,7 @@ async function deploy(
       rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
       warmConnections: vi.fn().mockResolvedValue(undefined),
       appendRollbackJournalSegment: vi.fn(),
-      popRollbackJournalSegment: vi.fn(),
+      popRollbackJournalSegment,
       deleteRollbackJournal: vi.fn(),
     } as never,
     { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
@@ -225,7 +226,7 @@ async function deploy(
   await engine.deploy('s', template).catch((e: unknown) => {
     thrown = e;
   });
-  return { calls, thrown };
+  return { calls, thrown, popRollbackJournalSegment };
 }
 
 const fnPw = (call: Call | undefined): unknown =>
@@ -246,6 +247,9 @@ describe('a failed reader of a regenerated secret (#6597)', () => {
     expect(run.calls.map((c) => c.logicalId)).toEqual(['Sec', 'Fn', 'Sec', 'Fn']);
     expect(secret.version).toBe(RB);
     expect(fnPw(run.calls[3])).toBe('rollback-pw');
+    // The older segments left in the journal name the version from before (#9096).
+    const regenerated = run.popRollbackJournalSegment.mock.calls[0]?.[3] as Set<string>;
+    expect([...regenerated]).toContain('hunt-sec');
   });
 
   it('keeps a failed reader whose attempt uses a resource this deploy created before the replay', async () => {

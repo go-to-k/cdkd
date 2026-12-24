@@ -101,6 +101,20 @@ export function isIndexBusyDeleteError(message: string): boolean {
 }
 
 /**
+ * The SDK sends an accepted DeleteTable again when its answer is lost, and AWS then refuses it: the
+ * delete is under way.
+ */
+export async function acceptResentTableDelete(send: () => Promise<unknown>): Promise<void> {
+  try {
+    await send();
+  } catch (error) {
+    const { name, message } = error as { name?: unknown; message?: unknown };
+    if (name !== 'ResourceInUseException' || !/table is being deleted/i.test(String(message)))
+      throw error;
+  }
+}
+
+/**
  * Do not copy AWS's sentence here: the dynamodb-gsi-update integ greps for it to prove AWS
  * refused.
  */

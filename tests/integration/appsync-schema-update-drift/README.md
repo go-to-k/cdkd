@@ -1,6 +1,6 @@
 # AppSync schema update and drift
 
-Exercises `AWS::AppSync::GraphQLSchema` on the SDK route (Refs #7127, #7139).
+Exercises `AWS::AppSync::GraphQLSchema` on the SDK route (Refs #7127, #7139, #9068).
 One GraphQL API with IAM auth, a None data source and JS resolvers; no key and
 no backing store. A second API (`S3Api` / `S3Schema`) is an L1
 `CfnGraphQLSchema` sourced from `DefinitionS3Location` (an S3 asset of the
@@ -31,7 +31,12 @@ also deleted the resolver of the added field), and a schema AppSync refuses
    non-zero exit naming `AWS AppSync reports FAILED` and AWS's own reason,
    then that the rollback left `v2` live with its resolver and drift clean.
    The S3-sourced schema stays on `v2` and keeps its seeded baseline.
-6. Destroys the stack and checks that both APIs and state are gone.
+6. Deploys `v1` again with a queue SQS refuses (`CDKD_TEST_FAIL_AFTER_SCHEMA`).
+   AppSync deletes the resolver on `Query.b` with the field; the automatic
+   rollback must put both back, and so must `cdkd rollback` after two
+   such failures under `--no-rollback`, the second on `v3` (`Query.a`,
+   `Query.c`), which also lacks `Query.b` (#9068).
+7. Destroys the stack and checks that both APIs and state are gone.
 
 Build the repository first. The maintainer runs this fixture via `/run-integ
 appsync-schema-update-drift`, with `STATE_BUCKET` and `AWS_REGION` set. It

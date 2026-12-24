@@ -3757,6 +3757,33 @@ describe('rollbackCommand — nested-stack rows (issue #3754)', () => {
     }
   }, 120_000);
 
+  it('stops when the journal of a child --orphan leaves out cannot be read', async () => {
+    installSetup({
+      listStacks: vi.fn().mockResolvedValue([{ stackName: 'S', region: 'us-east-1' }]),
+      getState: vi.fn().mockImplementation(async (name: string) => (name === 'S' ? parentState : null)),
+      loadRollbackJournal: vi.fn().mockImplementation(async (name: string) => {
+        if (name === 'S') return parentJournalWith([failedChildSegment()]);
+        throw new Error('SlowDown: Please reduce your request rate');
+      }),
+    });
+    await expect(
+      rollbackCommand('S', { ...baseOpts, revertFailed: true, orphan: ['Child'] })
+    ).rejects.toThrow('SlowDown');
+  });
+
+  it('refuses it under --revert-failed too when --orphan leaves the child out', async () => {
+    installSetup({
+      listStacks: vi.fn().mockResolvedValue([{ stackName: 'S', region: 'us-east-1' }]),
+      getState: vi.fn().mockImplementation(async (name: string) => (name === 'S' ? parentState : null)),
+      loadRollbackJournal: vi.fn().mockImplementation(async (name: string) =>
+        name === 'S' ? parentJournalWith([failedChildSegment()]) : childFailureJournal
+      ),
+    });
+    await expect(
+      rollbackCommand('S', { ...baseOpts, revertFailed: true, orphan: ['Child'] })
+    ).rejects.toThrow('Re-run with --revert-failed and without --orphan for it');
+  });
+
   it('CONTROL: the same journal proceeds with --revert-failed, and the reverted failed row settles its child', async () => {
     const { getNestedRevertRun } = await import('../../../../src/deployment/nested-child-journal.js');
     replayProvider.update.mockReset();

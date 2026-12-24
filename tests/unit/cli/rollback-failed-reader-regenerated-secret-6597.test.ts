@@ -151,7 +151,10 @@ const fnRecord = rec('fn', FN, fnProps('one'), {
 let calls: string[];
 let sent: Record<string, Record<string, unknown>>;
 
-function install(extraFailed: Record<string, unknown> = {}): void {
+function install(
+  extraFailed: Record<string, unknown> = {},
+  olderSegments: Array<Record<string, unknown>> = []
+) {
   const record: StackState = {
     version: 15,
     stackName: STACK,
@@ -178,6 +181,7 @@ function install(extraFailed: Record<string, unknown> = {}): void {
       stackName: STACK,
       region: REGION,
       segments: [
+        ...olderSegments,
         {
           operations: [
             {
@@ -206,7 +210,7 @@ function install(extraFailed: Record<string, unknown> = {}): void {
         },
       ],
     }),
-    saveState: vi.fn(async () => 'etag-2'),
+    saveState: vi.fn(async (..._args: unknown[]) => 'etag-2'),
     popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
     setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
     deleteState: vi.fn().mockResolvedValue(undefined),
@@ -225,6 +229,7 @@ function install(extraFailed: Record<string, unknown> = {}): void {
     exportIndexStore: {},
     dispose: vi.fn(),
   });
+  return backend;
 }
 
 describe('cdkd rollback --revert-failed: a failed reader of a regenerated secret (#6597)', () => {
@@ -250,7 +255,7 @@ describe('cdkd rollback --revert-failed: a failed reader of a regenerated secret
   });
 
   it('reverts the secret first, then the failed reader at the regenerated value', async () => {
-    install();
+    const backend = install();
     await rollbackCommand(STACK, {
       yes: true,
       stateBucket: 'b',
@@ -260,12 +265,45 @@ describe('cdkd rollback --revert-failed: a failed reader of a regenerated secret
     expect(calls).toEqual(['update Sec', 'update Fn']);
     const env = sent['Fn']?.['Environment'] as { Variables: { PW: unknown } } | undefined;
     expect(env?.Variables.PW).toBe('rollback-pw');
+    // Naming the pre-deploy version would make the next rollback send the old password (#9096).
+    const saved = backend.saveState.mock.calls.at(-1)![2] as StackState;
+    expect(saved.resources['Fn']!.referenceProvenance?.[REF]?.versions).toEqual([RB]);
   });
 
-  it('keeps a delete-first failed reader in its place (#4690 journal entry)', async () => {
-    // go-to-k/cdkd#7340: its first pass re-creates the deleted old function.
-    provider.create.mockImplementation(async (logicalId: string) => {
+  it('an older segment of the same run gets the regenerated value too (#9096)', async () => {
+    const older = {
+      operations: [
+        {
+          logicalId: 'Fn',
+          changeType: 'UPDATE',
+          resourceType: FN,
+          provisionedBy: 'sdk',
+          physicalId: 'fn',
+          previousState: { ...structuredClone(fnRecord), properties: fnProps('zero') },
+          properties: fnProps('one'),
+          oldResourceRetained: false,
+        },
+      ],
+    };
+    const backend = install({}, [older]);
+    await rollbackCommand(STACK, {
+      yes: true,
+      stateBucket: 'b',
+      region: REGION,
+      revertFailed: true,
+    } as unknown as Parameters<typeof rollbackCommand>[1]);
+    expect(calls).toEqual(['update Sec', 'update Fn', 'update Fn']);
+    const env = sent['Fn']?.['Environment'] as { Variables: Record<string, unknown> } | undefined;
+    expect(env?.Variables).toEqual({ PW: 'rollback-pw', PLAIN: 'zero' });
+    // A re-run after an interrupt learns it from the journal.
+    expect([...(backend.popRollbackJournalSegment.mock.calls[0]![3] as Set<string>)]).toContain(ARN);
+  });
+
+  it('re-creates a delete-first failed reader after the secret, at the regenerated value (#9096)', async () => {
+    provider.create.mockImplementation(async (...args: unknown[]) => {
+      const logicalId = args[0] as string;
       calls.push(`create ${logicalId}`);
+      sent[logicalId] = args[2] as Record<string, unknown>;
       return { physicalId: `${logicalId}-recreated`, attributes: {} };
     });
     install({ oldDeletedBeforeCreate: true });
@@ -275,7 +313,53 @@ describe('cdkd rollback --revert-failed: a failed reader of a regenerated secret
       region: REGION,
       revertFailed: true,
     } as unknown as Parameters<typeof rollbackCommand>[1]);
-    // Not deferred: whatever the first pass does with it happens before the secret.
-    expect(calls.indexOf('update Sec')).toBe(calls.length - 1);
+    expect(calls).toEqual(['update Sec', 'create Fn']);
+    const env = sent['Fn']?.['Environment'] as { Variables: { PW: unknown } } | undefined;
+    expect(env?.Variables.PW).toBe('rollback-pw');
   });
+
+  it('re-creates it when the secret left the state, so its restore is skipped (#9096)', async () => {
+    provider.create.mockImplementation(async (logicalId: string) => {
+      calls.push(`create ${logicalId}`);
+      return { physicalId: `${logicalId}-recreated`, attributes: {} };
+    });
+    const backend = install({ oldDeletedBeforeCreate: true });
+    const loaded = (await backend.getState()) as { state: StackState };
+    delete loaded.state.resources['Sec'];
+    await rollbackCommand(STACK, {
+      yes: true,
+      stateBucket: 'b',
+      region: REGION,
+      revertFailed: true,
+    } as unknown as Parameters<typeof rollbackCommand>[1]).catch(() => undefined);
+    expect(calls).toEqual(['create Fn']);
+  });
+
+  it.each(['its dependency', 'its text only'])(
+    'does not re-create it while the restore of that secret fails, by %s (#9096)',
+    async (how) => {
+      provider.create.mockImplementation(async (logicalId: string) => {
+        calls.push(`create ${logicalId}`);
+        return { physicalId: `${logicalId}-recreated`, attributes: {} };
+      });
+      provider.update.mockImplementation(async (logicalId: string) => {
+        calls.push(`update ${logicalId}`);
+        throw new Error('AccessDeniedException');
+      });
+      const previousState = structuredClone(fnRecord);
+      if (how === 'its text only') previousState.dependencies = [];
+      const backend = install({ oldDeletedBeforeCreate: true, previousState });
+      await expect(
+        rollbackCommand(STACK, {
+          yes: true,
+          stateBucket: 'b',
+          region: REGION,
+          revertFailed: true,
+        } as unknown as Parameters<typeof rollbackCommand>[1])
+      ).rejects.toThrow();
+      expect(calls).not.toContain('create Fn');
+      expect(backend.popRollbackJournalSegment).not.toHaveBeenCalled();
+      expect(backend.setRollbackJournalFailedOperations).not.toHaveBeenCalled();
+    }
+  );
 });

@@ -1064,10 +1064,10 @@ describe('rollback outcome invariant (go-to-k/cdkd#7313)', () => {
     );
     expect(squashed('src/cli/commands/rollback/replay.ts')).toContain(
       'if (result.interrupted) { interrupted = true; break; } if (result.failures > 0) { break; } ' +
-        'await popCarryingMoves(setup.stateBackend, stackName, region, revisionMoves);'
+        'await popCarryingMoves( setup.stateBackend, stackName, region, revisionMoves, regeneratedSecretsSoFar() );'
     );
     expect(squashed('src/cli/commands/rollback/replay.ts')).toContain(
-      'failedOpsToReplay(failedOps.replay, options.revertFailed === true)'
+      'failedOpsToReplay( failedOps.replay, options.revertFailed === true, orphanLogicalIds )'
     );
   });
 

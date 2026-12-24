@@ -5,6 +5,7 @@
  * completion order reverted the reader first, at the version its record
  * pinned (#4852), leaving it a password the secret no longer holds.
  */
+import fc from 'fast-check';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 const secret = vi.hoisted(() => ({
@@ -55,6 +56,7 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
 });
 
 import {
+  replayFailedOperations,
   replayRollback,
   type CompletedOperation,
   type RollbackExecutorContext,
@@ -68,6 +70,11 @@ import {
   revertRegeneratesSecret,
   secretsManagerTokenSecretId,
 } from '../../../src/deployment/rollback-executor/regenerated-secrets.js';
+import {
+  noteRegeneratedSecrets,
+  regeneratedSecretsSoFar,
+  withRegeneratedSecrets,
+} from '../../../src/deployment/rollback-executor/regenerated-scope.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const SECRET = 'AWS::SecretsManager::Secret';
@@ -136,11 +143,13 @@ describe('rollback of a regenerated secret (#6591)', () => {
   let sent: Record<string, unknown>;
   let ctx: RollbackExecutorContext;
   let failSecret: boolean;
+  let onSecretUpdate: (() => void) | undefined;
 
   beforeEach(() => {
     calls = [];
     sent = {};
     failSecret = false;
+    onSecretUpdate = undefined;
     secret.history = { [PRE]: pw('pre-deploy-pw'), [FWD]: pw('forward-pw-24ch') };
     secret.value = pw('forward-pw-24ch');
     secret.version = FWD;
@@ -153,7 +162,8 @@ describe('rollback of a regenerated secret (#6591)', () => {
           if (logicalId === 'Sec' && failSecret) throw new Error('AccessDeniedException');
           sent[logicalId] = props;
           // Reverting GenerateSecretString makes AWS generate a new value.
-          if (logicalId === 'Sec') {
+          if (logicalId === 'Sec' && onSecretUpdate) onSecretUpdate();
+          else if (logicalId === 'Sec') {
             secret.history[RB] = pw('rollback-pw');
             secret.value = pw('rollback-pw');
             secret.version = RB;
@@ -197,6 +207,8 @@ describe('rollback of a regenerated secret (#6591)', () => {
     expect(s['Fn']!.properties['Environment']).toEqual({
       Variables: { PW: REF, PLAIN: 'one' },
     });
+    // Naming the pre-deploy version would make a later rollback send the old value.
+    expect(s['Fn']!.referenceProvenance).toEqual({ [REF]: { region: 'us-east-1', versions: [RB] } });
   });
 
   it('a token read before the secret reverted does not answer the reader from cache', async () => {
@@ -220,6 +232,96 @@ describe('rollback of a regenerated secret (#6591)', () => {
     expect(fnPw()).toBe('rollback-pw');
   });
 
+  it('nor when an earlier deploy of the same rollback regenerated that secret already (#9096)', async () => {
+    await withRegeneratedSecrets(async () => {
+      const resolvers = new ReplayResolvers('us-east-1');
+      const before = resolvers.primary;
+      expect(resolvers.primary).toBe(before);
+      noteRegeneratedSecrets([ARN]);
+      expect(resolvers.primary).not.toBe(before);
+    }, [ARN, 'hunt-sec']);
+  });
+
+  it('an interrupt during the last step still reports the re-create it left out', async () => {
+    const s = state();
+    const op = secretOp();
+    let ran = false;
+    const { attemptedProperties: _none, ...fn } = { ...fnOp(), attemptedProperties: {} };
+    const late = { ...fn, attemptedProperties: {}, oldDeletedBeforeCreate: true as const };
+    const result = await replayRollback([op], s, 'S', ctx, {
+      isInterrupted: () => s['Sec']!.properties['GenerateSecretString'] !== undefined && calls.length > 0,
+      lateFailedOps: {
+        ops: [late],
+        run: async () => {
+          ran = true;
+          return { interrupted: false, movedUpstreams: [] };
+        },
+      },
+    });
+    expect(ran).toBe(false);
+    expect(result.interrupted).toBe(true);
+  });
+
+  // The property twin of specs/tla/regenerated-secret `NoOldPassword`.
+  it('no restore after a regeneration sends an old value, over kept deploys and interrupts', async () => {
+    const uuid = (n: number): string => `a1b2c3d4-0000-1111-2222-${String(n).padStart(12, '0')}`;
+    const deploys = fc.array(
+      fc.record({ secret: fc.boolean(), reader: fc.boolean(), interruptAfter: fc.boolean() }),
+      { minLength: 1, maxLength: 4 }
+    );
+    await fc.assert(
+      fc.asyncProperty(deploys, async (plan) => {
+        let version = 0;
+        const generate = (): void => {
+          version++;
+          secret.history[uuid(version)] = pw(`pw-${version}`);
+          secret.value = pw(`pw-${version}`);
+          secret.version = uuid(version);
+        };
+        generate();
+        const secretRec = (length: number): ResourceState =>
+          rec(ARN, SECRET, { Name: 'hunt-sec', GenerateSecretString: gen(length) });
+        const fnRec = (plain: number, v: number): ResourceState =>
+          rec('fn', FN, { Environment: { Variables: { PW: REF, PLAIN: `${plain}` } } }, ['Sec'], {
+            referenceProvenance: { [REF]: { region: 'us-east-1', versions: [uuid(v)] } },
+          });
+        const s: Record<string, ResourceState> = { Sec: secretRec(20), Fn: fnRec(0, 1) };
+        const segments = plan.map((deploy, i) => {
+          const ops: CompletedOperation[] = [];
+          if (deploy.secret) {
+            const next = secretRec(21 + i);
+            ops.push({ ...secretOp(), previousState: s['Sec']!, properties: next.properties });
+            s['Sec'] = next;
+            generate();
+          }
+          if (deploy.reader) {
+            const next = fnRec(i + 1, version);
+            ops.push({ ...fnOp(), previousState: s['Fn']!, properties: next.properties });
+            s['Fn'] = next;
+          }
+          return ops;
+        });
+        let carried: string[] = [];
+        let regenerated = false;
+        onSecretUpdate = generate;
+        for (let i = segments.length - 1; i >= 0; ) {
+          // One process: it ends at an interrupt, and only the journal's set outlives it.
+          carried = await withRegeneratedSecrets(async () => {
+            for (let stop = false; i >= 0 && !stop; i--) {
+              delete sent['Fn'];
+              await replayRollback(segments[i]!, s, 'S', ctx);
+              regenerated ||= plan[i]!.secret;
+              if (regenerated && sent['Fn'] !== undefined) expect(fnPw()).toBe(`pw-${version}`);
+              stop = plan[i]!.interruptAfter;
+            }
+            return [...regeneratedSecretsSoFar()];
+          }, carried);
+        }
+      }),
+      { numRuns: 60 }
+    );
+  });
+
   it('keeps the pinned pre-deploy value when the secret revert does not regenerate', async () => {
     const s = state();
     // GenerateSecretString unchanged (a Description-only update): the record
@@ -235,6 +337,48 @@ describe('rollback of a regenerated secret (#6591)', () => {
     // Dependencies first (#7377), the reader still at its pin.
     expect(calls).toEqual(['update Sec', 'update Fn']);
     expect(fnPw()).toBe('pre-deploy-pw');
+    expect(s['Fn']!.referenceProvenance?.[REF]?.versions).toEqual([PRE]);
+  });
+
+  it('an older segment, whose record names the version before that, gets the current value too (#9096)', async () => {
+    const s = state();
+    await withRegeneratedSecrets(async () => {
+      await replayRollback([secretOp(), fnOp()], s, 'S', ctx);
+      s['Fn'] = {
+        ...s['Fn']!,
+        properties: { Environment: { Variables: { PW: REF, PLAIN: 'zero' } } },
+      };
+      await replayRollback([fnOp()], s, 'S', ctx);
+    });
+    expect(fnPw()).toBe('rollback-pw');
+    expect(s['Fn']!.referenceProvenance?.[REF]?.versions).toEqual([RB]);
+  });
+
+  it('a failed secret update whose revert regenerates it passes that on (#9096)', async () => {
+    const s = state();
+    const op = secretOp();
+    const failed = { ...op, attemptedProperties: s['Sec']!.properties };
+    await withRegeneratedSecrets(async () => {
+      await replayFailedOperations([failed], s, 'S', ctx);
+      await replayRollback([fnOp()], s, 'S', ctx);
+    });
+    expect(fnPw()).toBe('rollback-pw');
+  });
+
+  it('a failed secret update reverts before a failed reader, whatever their order (#9096)', async () => {
+    const s = state();
+    const failedOf = (op: CompletedOperation, attemptedProperties: Record<string, unknown>) => ({
+      ...op,
+      attemptedProperties,
+    });
+    const ops = [
+      failedOf(secretOp(), s['Sec']!.properties),
+      failedOf(fnOp(), s['Fn']!.properties),
+    ];
+    s['Fn'] = fnOp().previousState!;
+    await withRegeneratedSecrets(() => replayFailedOperations(ops, s, 'S', ctx));
+    expect(calls).toEqual(['update Sec', 'update Fn']);
+    expect(fnPw()).toBe('rollback-pw');
   });
 
   it('a failed secret revert leaves the reader at its pinned value', async () => {
@@ -428,7 +572,7 @@ describe('the pin skip by recorded Name (#6591)', () => {
     });
     const resolved = await resolveReplayProps(
       record.properties,
-      new ReplayResolvers('us-east-1', new Set(['hunt-sec'])),
+      withRegeneratedSecrets(() => new ReplayResolvers('us-east-1'), ['hunt-sec']),
       new Map(),
       { region: 'us-east-1' } as never,
       'Fn',

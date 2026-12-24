@@ -133,7 +133,11 @@ export interface ReplayFailedOperationsOptions {
    * the next deploy.
    */
   previousFromRecord?: ReadonlyMap<string, OwnUnsettled>;
-  regeneratedSecrets?: ReadonlySet<string> | undefined;
   revisionMoves?: RevisionMoves;
+  unrestoredSecrets?: ReadonlySet<string> | undefined;
+  /** Resolvers a reverted schema must not re-create: orphaned, or with a completed op to revert. */
+  leaveResolvers?: ReadonlySet<string>;
+  /** Pre-deploy records of the resolvers a completed op updated in place. */
+  resolverRecords?: ReadonlyMap<string, ResourceState>;
   newCopyOf?: ((op: FailedOperation) => NewCopyVerdict) | undefined;
 }

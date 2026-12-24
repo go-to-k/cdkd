@@ -1,3 +1,5 @@
+import { noteRegeneratedSecrets } from './regenerated-scope.js';
+import { regeneratedSecretAddresses, regeneratesOnRevert } from './regenerated-secrets.js';
 import { deleteMinTimeoutMs, withOwnDeleteDeadline } from '../own-delete-deadline.js';
 import { createMayReturnTokenHolder } from './orphan-identity.js';
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
@@ -13,19 +15,11 @@ import {
   ownRecord,
   protectionRemovalProven,
   withKeysFrom,
-  type OwnUnsettled,
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
 import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
-import {
-  takePreWriteAttachments,
-  type ClassicElbAttachments,
-} from '../../provisioning/cloud-control/elb-classic-pre-write.js';
+import { takePreWriteAttachments } from '../../provisioning/cloud-control/elb-classic-pre-write.js';
 import { withoutCreatedHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
-import {
-  attachedOnlyPorts,
-  ownedForwardSide,
-} from '../../provisioning/cloud-control/elb-classic-ownership.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { noteRolledBackCreate, replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
@@ -69,7 +63,11 @@ import {
   skipUnaddressableReplay,
   keptForAnotherHolder,
 } from './messages.js';
-import { resolveReplayProps, refuseMaskedReplayBaseline } from './replay-props.js';
+import {
+  resolveReplayProps,
+  refuseMaskedReplayBaseline,
+  withRegeneratedVersions,
+} from './replay-props.js';
 import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
 import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-removal-keep.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
@@ -83,7 +81,6 @@ import {
   owedMarks,
   unsettledContextOf,
   unsettledItemsOf,
-  forwardUnsettledValuesFor,
   recordedUnsettledValues,
   unsettledPropertiesOf,
   withUnsettledItems,
@@ -100,14 +97,20 @@ import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
+import { classicElbForwardValues, classicElbOwnedAttempt } from './replay-failed-classic-elb.js';
 
 export async function replayFailedOperationsUnbound(
-  failedOps: FailedOperation[],
+  journaled: FailedOperation[],
   stateResources: Record<string, ResourceState>,
   stackName: string,
   ctx: RollbackExecutorContext,
   options: ReplayFailedOperationsOptions = {}
 ): Promise<FailedOpReplayResult> {
+  // Replayed last to first. A secret whose revert generates a new value goes before its readers.
+  const failedOps = [
+    ...journaled.filter((op) => !regeneratesOnRevert(op)),
+    ...journaled.filter(regeneratesOnRevert),
+  ];
   const inlinePolicyWriters = options.inlinePolicyWriters ?? new RollbackInlinePolicyWriters();
   const result: FailedOpReplayResult = {
     failures: 0,
@@ -122,7 +125,7 @@ export async function replayFailedOperationsUnbound(
   };
   const { logger } = ctx;
   const rolledBack = { result, onRolledBackCreate: options.onRolledBackCreate };
-  const resolver = new ReplayResolvers(ctx.region, options.regeneratedSecrets);
+  const resolver = new ReplayResolvers(ctx.region);
   const emitEnvelope = options.emitEnvelope === true && failedOps.length > 0;
   if (emitEnvelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
 
@@ -769,10 +772,15 @@ export async function replayFailedOperationsUnbound(
             redactRollbackRecord(
               withNameGenerationReached(
                 await withRefreshedObservedBaseline(
-                  recordAfterRollbackUpdate(
-                    restoredOnUpdatedId(prev, current),
-                    revertFailedResult,
-                    warnIdentity
+                  withRegeneratedVersions(
+                    recordAfterRollbackUpdate(
+                      restoredOnUpdatedId(prev, current),
+                      revertFailedResult,
+                      warnIdentity
+                    ),
+                    resolver,
+                    secrets,
+                    ctx.region
                   ),
                   {
                     provider,
@@ -873,6 +881,7 @@ export async function replayFailedOperationsUnbound(
           } else {
             logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully`);
           }
+          if (regeneratesOnRevert(op)) noteRegeneratedSecrets(regeneratedSecretAddresses(op));
           await queueMovedIdCleanup(
             options.movedIdCleanups,
             skipScope,
@@ -936,50 +945,9 @@ export async function replayFailedOperationsUnbound(
     });
   }
   if (emitEnvelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
-  result.remainingFailedOps = failedOps.filter((op) => pending.has(op));
+  result.remainingFailedOps = journaled.filter((op) => pending.has(op));
   result.newCopyOf = (op) => newCopies.of(op);
   return result;
-}
-
-/** What a failed Classic ELB update sent, so the revert also deletes the policies it added. */
-function classicElbForwardValues(
-  op: FailedOperation,
-  own: OwnUnsettled,
-  preWrite: ClassicElbAttachments | undefined
-): {
-  unsettledForwardValues?: Record<string, unknown>;
-  classicElbAttachedPorts?: Map<string, Set<string>>;
-} {
-  if (op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return {};
-  // A key an earlier failed deploy left unsettled stays as AWS holds it.
-  const earlier = own.lateSuccess ? unsettledPropertiesOf(op.previousState) : new Set<string>();
-  const sent = forwardUnsettledValuesFor(
-    op.attemptedProperties,
-    [...own.names].filter((name) => !earlier.has(name))
-  ).unsettledForwardValues;
-  if (sent === undefined) return {};
-  const recorded = op.previousState?.properties ?? {};
-  const ports = attachedOnlyPorts(sent, recorded, preWrite);
-  return {
-    unsettledForwardValues: ownedForwardSide(sent, recorded, preWrite),
-    ...(ports.size > 0 && { classicElbAttachedPorts: ports }),
-  };
-}
-
-/** `--revert-failed` sends the attempted bag as a recorded side: keep only what that update owned. */
-function classicElbOwnedAttempt<T extends Record<string, unknown> | undefined>(
-  op: FailedOperation,
-  previous: ResourceState,
-  attempted: Record<string, unknown> | undefined,
-  values: T
-): T {
-  if (
-    op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE ||
-    attempted === undefined ||
-    values === undefined
-  )
-    return values;
-  return ownedForwardSide(values, previous.properties ?? {}, undefined) as T;
 }
 
 function keptAccessKeyRecord(op: FailedOperation): ResourceState | undefined {

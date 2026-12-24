@@ -20,7 +20,7 @@ import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-
 
 const BASELINE_FILE = 'scripts/nested-unset-revert-unmeasured-baseline.txt';
 /** Lower it with each measurement; a schema refresh that adds members argues its raise in review. */
-const UNMEASURED_MEMBERS = 30_034;
+const UNMEASURED_MEMBERS = 30_033;
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

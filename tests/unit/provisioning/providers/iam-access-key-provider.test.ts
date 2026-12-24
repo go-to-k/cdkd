@@ -221,7 +221,7 @@ describe('IAMAccessKeyProvider', () => {
       it.each([
         ['src/cli/commands/rollback/replay.ts', 'withReplaySegmentStart(segment.timestamp, () =>\n                inSegmentScope('],
         ['src/deployment/nested-child-journal.ts', 'withReplaySegmentStart(segment.timestamp, () =>\n                withNestedRevertRun('],
-        ['src/deployment/deploy-engine/rollback/perform.ts', 'withReplaySegmentStart(Date.now(), () =>\n    outsideEnclosingDeadlines(() => performRollbackBody('],
+        ['src/deployment/deploy-engine/rollback/perform.ts', 'withReplaySegmentStart(Date.now(), () =>\n    outsideEnclosingDeadlines(() => withRegeneratedSecrets(() => performRollbackBody('],
       ])('every rollback driver binds the segment start around its replay: %s', (file, wrap) => {
         expect(readFileSync(file, 'utf8')).toContain(wrap);
       });
