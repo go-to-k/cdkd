@@ -489,7 +489,7 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
     });
 
     describe('a reader of a resource the plan may replace, beside a hidden attribute', () => {
-      const run = async (reported: string, otherReplaced = false): Promise<void> => {
+      const run = async (reported: string, otherReplaced = false, joined = false): Promise<void> => {
         const state = recorded('label-1');
         // The update changes the property, so the plan expects the attribute to move.
         state.resources['Up']!.properties = { Label: 'earlier', Size: 1 };
@@ -533,6 +533,16 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
         };
         // After Reader, so the plan finds the Location row before the hidden one.
         template.Resources['Holder'] = { Type: UP, Properties: { Label: { Ref: 'Hidden' } } };
+        if (joined) {
+          state.resources['Reader']!.properties = { LaunchTemplate: { LaunchTemplateName: '***-loc-1' } };
+          template.Resources['Reader']!.Properties = {
+            LaunchTemplate: {
+              LaunchTemplateName: {
+                'Fn::Join': ['-', [{ 'Fn::GetAtt': ['Holder', 'Label'] }, { Ref: 'Location' }]],
+              },
+            },
+          };
+        }
         if (otherReplaced) {
           state.resources['Other'] = {
             physicalId: 'old-name',
@@ -565,6 +575,11 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
       it('is REPLACED when the deploy replaces that resource', async () => {
         await run('label-2');
         expect(callsFor(provider.create, 'Location')).toHaveLength(1);
+        expect(callsFor(provider.create, 'Reader')).toHaveLength(1);
+      });
+
+      it('is REPLACED too when the new id is joined to the hidden value', async () => {
+        await run('label-2', false, true);
         expect(callsFor(provider.create, 'Reader')).toHaveLength(1);
       });
     });

@@ -570,6 +570,10 @@ describe('a write-only create-only reader of an attribute that moves in place (g
       const changes = await diff(
         {
           ...mover.recorded,
+          Assoc: recordOf('AWS::EC2::EIPAssociation', {
+            AllocationId: 'a',
+            InstanceId: 'AWS::EC2::Instance-id',
+          }),
           Holder: recordOf(PARAMETER, { Value: 'open' }, { Value: 'open' }),
           Mid: recordOf('AWS::EC2::Instance', { LaunchTemplate: { Version: '1' } }),
           R: recordOf('AWS::EC2::Instance', {
@@ -578,6 +582,10 @@ describe('a write-only create-only reader of an attribute that moves in place (g
         },
         {
           ...mover.desired,
+          Assoc: {
+            Type: 'AWS::EC2::EIPAssociation',
+            Properties: { AllocationId: 'a', InstanceId: { Ref: 'R' } },
+          },
           Holder: { Type: PARAMETER, Properties: { Value: { Ref: 'Hidden' } } },
           Mid: {
             Type: 'AWS::EC2::Instance',
@@ -598,6 +606,38 @@ describe('a write-only create-only reader of an attribute that moves in place (g
         { Hidden: { Type: 'String', NoEcho: true } }
       );
       expect(rowOf(changes, 'LaunchTemplate')?.requiresReplacement).toBe(true);
+      expect(changes.get('Assoc')?.propertyChanges?.[0]).toMatchObject({
+        path: 'InstanceId',
+        requiresReplacement: true,
+      });
+    });
+
+    it('raises none for an unmoved part beside one that joins a hidden value and a replaced id', async () => {
+      const other = recordOf(PARAMETER, { Name: 'o', Value: 'v' }, { Value: 'v' });
+      const changes = await diff(
+        {
+          P: { ...recordOf(PARAMETER, { Name: 'a', Value: 'v' }), physicalId: 'p' },
+          Other: other,
+          R: recordOf('AWS::EC2::Instance', {
+            LaunchTemplate: { LaunchTemplateName: '***p', Version: 'v' },
+          }),
+        },
+        {
+          P: { Type: PARAMETER, Properties: { Name: 'b', Value: 'v' } },
+          Other: { Type: PARAMETER, Properties: other.properties },
+          R: {
+            Type: 'AWS::EC2::Instance',
+            Properties: {
+              LaunchTemplate: {
+                LaunchTemplateName: { 'Fn::Join': ['', [{ Ref: 'Hidden' }, { Ref: 'P' }]] },
+                Version: { 'Fn::GetAtt': ['Other', 'Value'] },
+              },
+            },
+          },
+        } as Resources,
+        { Hidden: { Type: 'String', NoEcho: true } }
+      );
+      expect(rowOf(changes, 'LaunchTemplate')?.requiresReplacement).toBe(false);
     });
 
     it('raises a value joining a replaced upstream and a public parameter', async () => {
