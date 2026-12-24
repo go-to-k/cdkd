@@ -222,7 +222,10 @@ describe.each(['completed', 'failed'] as const)('the rollback of a %s update', (
       }
     );
     expect(provider.update).toHaveBeenCalledTimes(applied ? 2 : 1);
-    expect(record.attributes).toEqual({ LatestVersionNumber: '1' });
+    expect(record.attributes).toEqual({ LatestVersionNumber: '4' });
+    expect(record.sameContentVersions).toEqual({
+      LatestVersionNumber: { current: '4', earlier: ['1'] },
+    });
   });
   it('keeps a tag only the failed deploy declared out of the baseline (#9094)', async () => {
     const tag = (Key: string) => ({ Key, Value: '1' });

@@ -60,7 +60,7 @@ import {
   type LeftoverBags,
 } from './forward-leftovers.js';
 import { type PriorBaseline, withPriorSnapshot } from './prior-baseline.js';
-import { keepVersionsReadersHold } from './reverted-versions.js';
+import { withVersionsPutBack } from '../same-content-versions.js';
 import { baselineAfterRevert } from './replay-revert-unapplied.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import {
@@ -381,19 +381,15 @@ interface PutBack {
 /** The caller redacts the attributes with the rest of the record. */
 function afterPutBack(record: ResourceState, { unsettled, result }: PutBack): ResourceState {
   const settled = unsettled.length === 0 ? record : withUnsettledProperties(record, unsettled);
-  return result?.attributes === undefined
-    ? settled
-    : {
-        ...settled,
-        attributes: keepRecordedIdentity(
-          record.resourceType,
-          record.attributes,
-          keepVersionsReadersHold(record.resourceType, record.attributes, {
-            ...record.attributes,
-            ...result.attributes,
-          })
-        ),
-      };
+  if (result?.attributes === undefined) return settled;
+  const next = {
+    ...settled,
+    attributes: keepRecordedIdentity(record.resourceType, record.attributes, {
+      ...record.attributes,
+      ...result.attributes,
+    }),
+  };
+  return withVersionsPutBack(next, record, unsettled.length === 0);
 }
 
 type Siblings = ReturnType<typeof buildReadCurrentStateContext>['siblings'];

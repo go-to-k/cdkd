@@ -603,7 +603,11 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ? { ...restored, physicalId: current.physicalId }
     : restored;
   const revertedRecord = withRegeneratedVersions(
-    recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op)),
+    recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op), {
+      held: journaledPreviousState(op) ?? previousState,
+      sent: desiredProps,
+      sameCopy: previousState.physicalId === current.physicalId,
+    }),
     resolver,
     secrets,
     ctx.region

@@ -72,7 +72,6 @@ import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-ret
 import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-removal-keep.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter } from './replay-put-back.js';
-import { isSameCopy } from './reverted-versions.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -778,7 +777,11 @@ export async function replayFailedOperationsUnbound(
                       restoredOnUpdatedId(prev, current),
                       revertFailedResult,
                       warnIdentity,
-                      isSameCopy(prev, current)
+                      {
+                        held: op.previousState!,
+                        sent: desiredProps,
+                        sameCopy: op.previousState!.physicalId === current.physicalId,
+                      }
                     ),
                     resolver,
                     secrets,

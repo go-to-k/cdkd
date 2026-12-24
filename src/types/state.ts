@@ -155,7 +155,7 @@ export type {
   HeldCredentialReaders,
   HeldCredentialHolder,
 } from './state/stack-state.js';
-export type { ResourceState } from './state/resource-state.js';
+export type { ResourceState, SameContentVersion } from './state/resource-state.js';
 export {
   hasUnverifiableParameterRefusal,
   hasReasonlessBaselineRefusal,

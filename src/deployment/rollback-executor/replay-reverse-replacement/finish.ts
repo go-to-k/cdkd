@@ -150,6 +150,7 @@ export async function finishReverseReplacement(
     ccUnsetKeysAtCapture: _staleUnsetKeys,
     lateReadPathsUnsetAtCapture: _staleLateReadPaths,
     undeclaredWrittenKeys: _staleWrittenKeys,
+    sameContentVersions: _staleVersions,
     observedCaptureMissed: _staleCaptureMissed,
     ...prevRecord
   } = prev;

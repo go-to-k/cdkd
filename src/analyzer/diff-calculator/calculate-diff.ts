@@ -1,6 +1,7 @@
 import { isPublicParameter } from '../../deployment/recreate-target-readers.js';
 import { plannableNameParameter, visitComputedGetAtts } from '../getatt-attribute-names.js';
 import { getAttRefsForPromotion } from './in-place-promotion.js';
+import { heldVersionSources, holdVersions } from '../../deployment/same-content-versions.js';
 import {
   holdsMaskLeaf,
   mentionsMask,
@@ -138,6 +139,7 @@ export async function calculateDiff(
   this.logger.debug(`Desired resources: ${Object.keys(desiredResources).length}`);
 
   const processedLogicalIds = new Set<string>();
+  const versionSources = heldVersionSources(currentResources);
 
   const nameOf = await attributeNameLookup(
     desiredTemplate,
@@ -202,7 +204,15 @@ export async function calculateDiff(
       const resolvedDesiredProps = (
         await convertScalars(
           desiredResource.Type,
-          resolveFn ? await this.resolveBestEffort(rawDesiredProps, resolveFn) : rawDesiredProps,
+          resolveFn
+            ? await holdVersions(
+                rawDesiredProps,
+                await this.resolveBestEffort(rawDesiredProps, resolveFn),
+                currentResource.properties,
+                versionSources,
+                resolveFn
+              )
+            : rawDesiredProps,
           {
             ...(scalarConversion?.secretCorpora && {
               secretCorpora: scalarConversion.secretCorpora,

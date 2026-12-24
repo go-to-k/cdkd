@@ -8,6 +8,8 @@ import { CdkdError } from '../../../utils/error-handler.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { writeAheadRevertAttestations } from './revert-attestation.js';
 import { LockManager } from '../../../state/lock-manager.js';
+import type { ReRecordedIdentity } from './revert-outcome.js';
+import { withoutSameContentVersions } from '../../../deployment/same-content-versions.js';
 import {
   type LockRecoveryContext,
   buildLockContentionMessage,
@@ -447,7 +449,7 @@ export async function runRevert(
       const narrowedByLogicalId = new Map<string, Record<string, unknown>>();
       const reRecordedByLogicalId = new Map<
         string,
-        { physicalId: string; attributes: Record<string, unknown> | undefined }
+        ReRecordedIdentity
       >();
       const settledByRevert = new Map<string, ResourceState>();
       // Resolve each secret reference in its origin region: the wrong region can succeed and
@@ -589,11 +591,14 @@ export async function runRevert(
             const existing = resources[logicalId];
             if (!existing) continue;
             reRecordedCount++;
-            const { attributes: _replaced, ...rest } = existing;
+            const { attributes: _replaced, ...rest } = withoutSameContentVersions(existing);
             resources[logicalId] = {
               ...rest,
               physicalId: identity.physicalId,
               ...(identity.attributes !== undefined && { attributes: identity.attributes }),
+              ...(identity.sameContentVersions && {
+                sameContentVersions: identity.sameContentVersions,
+              }),
             };
           }
 
@@ -747,7 +752,7 @@ export interface RevertDriftedOutcomeArgs {
   narrowedByLogicalId: Map<string, Record<string, unknown>>;
   reRecordedByLogicalId: Map<
     string,
-    { physicalId: string; attributes: Record<string, unknown> | undefined }
+    ReRecordedIdentity
   >;
   settledByRevert: Map<string, ResourceState>;
   outcome: DriftedOutcome;

@@ -88,6 +88,7 @@ import {
 } from './update-in-place/update-failure-remedy.js';
 import { writeOnlySecretsForUpdate } from './update-in-place/write-only-secret-skip.js';
 import { baselinePendingField } from '../observed-capture-missed.js';
+import { takeCurrentVersions } from '../same-content-versions.js';
 
 export async function updateInPlace(
   engine: DeployEngine,
@@ -445,6 +446,7 @@ export async function updateInPlace(
       if (fallbackGeneration !== undefined) {
         engine.replacementRun.attemptedNameGeneration.set(logicalId, fallbackGeneration);
       }
+      takeCurrentVersions(resolvedProps);
       const replaceFallback = () =>
         replaceFallbackFor(engine, {
           exportClearance,

@@ -36,6 +36,7 @@ import {
   supersededResourcesOf,
   withoutSuperseded,
 } from './superseded-resources.js';
+import { withoutUnheldVersions } from './same-content-versions.js';
 import { segmentCleanupOptions } from './rollback-executor/replay-moved-id-cleanup.js';
 import {
   isMarkFor,
@@ -772,6 +773,9 @@ async function revertNestedChildScoped(args: {
           )
         )
       );
+    }
+    if (restoring) {
+      Object.assign(stateResources, withoutUnheldVersions(stateResources, nextState().outputs));
     }
     keyHolds.end(failures === 0);
     await save();

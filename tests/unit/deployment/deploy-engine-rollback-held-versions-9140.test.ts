@@ -53,9 +53,18 @@ vi.mock('p-limit', () => ({ default: () => <T>(fn: () => T) => fn() }));
 const REGION = 'us-east-1';
 const version = { 'Fn::GetAtt': ['Lt', 'LatestVersionNumber'] };
 
+const revision = { 'Fn::GetAtt': ['Sm', 'StateMachineRevisionId'] };
+
 const template = (
   instanceType: string,
-  extra: { failing?: boolean; pinned?: string } = {}
+  extra: {
+    failing?: boolean;
+    pinned?: string;
+    maxSize?: string;
+    imageId?: string;
+    another?: boolean;
+    description?: string;
+  } = {}
 ): CloudFormationTemplate => ({
   Resources: {
     Lt: {
@@ -66,21 +75,43 @@ const template = (
       Type: 'AWS::EC2::Instance',
       Properties: {
         LaunchTemplate: { LaunchTemplateId: { Ref: 'Lt' }, Version: extra.pinned ?? version },
+        ...(extra.imageId && { ImageId: extra.imageId }),
       },
     },
     Asg: {
       Type: 'AWS::AutoScaling::AutoScalingGroup',
       Properties: {
         MinSize: '0',
-        MaxSize: '0',
+        MaxSize: extra.maxSize ?? '0',
         LaunchTemplate: { LaunchTemplateId: { Ref: 'Lt' }, Version: version },
       },
     },
+    Sm: {
+      Type: 'AWS::StepFunctions::StateMachine',
+      Properties: { DefinitionString: instanceType, RoleArn: 'arn:aws:iam::123456789012:role/r' },
+    },
+    SmVersion: {
+      Type: 'AWS::StepFunctions::StateMachineVersion',
+      Properties: {
+        StateMachineRevisionId: revision,
+        ...(extra.description && { Description: extra.description }),
+      },
+    },
+    ...(extra.another && {
+      Another: {
+        Type: 'AWS::EC2::Instance',
+        Properties: { LaunchTemplate: { LaunchTemplateId: { Ref: 'Lt' }, Version: version } },
+      },
+      AnotherVersion: {
+        Type: 'AWS::StepFunctions::StateMachineVersion',
+        Properties: { StateMachineRevisionId: revision },
+      },
+    }),
     ...(extra.failing && {
       Failing: {
         Type: 'AWS::SQS::Queue',
         Properties: { QueueName: 'failing' },
-        DependsOn: ['Asg', 'Inst'],
+        DependsOn: ['Asg', 'Inst', 'SmVersion'],
       },
     }),
   },
@@ -90,6 +121,7 @@ const template = (
 describe('DeployEngine - a rolled-back launch template and its readers (#9140)', () => {
   let state: StackState | undefined;
   let latest: number;
+  let revisions: number;
   let created: Record<string, number>;
   let updated: string[];
   let provider: Record<string, ReturnType<typeof vi.fn>>;
@@ -97,14 +129,21 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
   beforeEach(() => {
     state = undefined;
     latest = 1;
+    revisions = 1;
     created = {};
     updated = [];
     const attributes = (logicalId: string) =>
       logicalId === 'Lt'
         ? { LatestVersionNumber: String(latest), DefaultVersionNumber: '1' }
-        : {};
+        : logicalId === 'Sm'
+          ? { StateMachineRevisionId: `rev-${revisions}` }
+          : {};
     provider = {
-      create: vi.fn((logicalId: string) => {
+      create: vi.fn((logicalId: string, _type: string, properties: Record<string, unknown>) => {
+        const revisionId = properties['StateMachineRevisionId'];
+        if (revisionId !== undefined && revisionId !== `rev-${revisions}`) {
+          return Promise.reject(new Error(`ConflictException: ${String(revisionId)} is not current`));
+        }
         if (logicalId === 'Failing') {
           return Promise.reject(Object.assign(new Error('refused'), { name: 'InvalidAttributeValue' }));
         }
@@ -117,10 +156,14 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
       update: vi.fn((logicalId: string, physicalId: string) => {
         updated.push(logicalId);
         if (logicalId === 'Lt') latest++;
+        if (logicalId === 'Sm') revisions++;
         return Promise.resolve({ physicalId, wasReplaced: false, attributes: attributes(logicalId) });
       }),
       delete: vi.fn(() => Promise.resolve()),
       getAttribute: vi.fn(),
+      import: vi.fn(({ logicalId, knownPhysicalId }: { logicalId: string; knownPhysicalId: string }) =>
+        Promise.resolve({ physicalId: knownPhysicalId, attributes: attributes(logicalId) })
+      ),
       readCurrentState: vi.fn(() => Promise.resolve(undefined)),
     };
   });
@@ -136,6 +179,11 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
         readOwnStateWrite: () => Promise.resolve({ kind: 'own', etag: 'etag' }),
         stackInstanceIdForFirstWrite: () => Promise.resolve(undefined),
         listStacks: () => Promise.resolve([]),
+        loadRollbackJournal: () => Promise.resolve(null),
+        purgeRollbackJournalVersions: () => Promise.resolve(undefined),
+        appendRollbackJournalSegment: () => Promise.resolve(undefined),
+        popRollbackJournalSegment: () => Promise.resolve(undefined),
+        deleteRollbackJournal: () => Promise.resolve(undefined),
         stackRef: (stack: string, region: string) => `${stack} (${region})`,
       } as never,
       {
@@ -179,7 +227,7 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
     await rolledBack();
     const instance = state!.resources['Inst']!.physicalId;
     const creates = provider.create!.mock.calls.length;
-    expect(state!.resources['Lt']!.attributes?.['LatestVersionNumber']).toBe('1');
+    expect(state!.resources['Lt']!.attributes?.['LatestVersionNumber']).toBe('3');
     await deploy(template('t3.micro'));
     expect(updated).toEqual([]);
     expect(provider.create!.mock.calls.length).toBe(creates);
@@ -215,5 +263,80 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
     expect(state!.resources['Inst']!.physicalId).not.toBe(instance);
     expect(recorded('Inst')).toBe('3');
     expect(recorded('Asg')).toBe('1');
+  });
+
+  const idOf = (logicalId: string): string => state!.resources[logicalId]!.physicalId;
+
+  it('keeps a published state machine version, and publishes the next change', async () => {
+    await rolledBack();
+    const published = idOf('SmVersion');
+    expect(state!.resources['Sm']!.attributes).toEqual({ StateMachineRevisionId: 'rev-3' });
+    await deploy(template('t3.micro'));
+    expect(idOf('SmVersion')).toBe(published);
+    await deploy(template('t3.small'));
+    expect(idOf('SmVersion')).not.toBe(published);
+    expect(state!.resources['SmVersion']!.properties['StateMachineRevisionId']).toBe('rev-4');
+  });
+
+  it('gives a new reader the current version and keeps the others', async () => {
+    await rolledBack();
+    await deploy(template('t3.micro', { another: true }));
+    expect(updated).toEqual([]);
+    expect([recorded('Another'), recorded('Inst'), recorded('Asg')]).toEqual(['3', '1', '1']);
+    expect(state!.resources['AnotherVersion']!.properties['StateMachineRevisionId']).toBe('rev-3');
+    await deploy(template('t3.micro', { another: true }));
+    expect(updated).toEqual([]);
+    expect([recorded('Another'), recorded('Inst')]).toEqual(['3', '1']);
+  });
+
+  it('keeps the version of a reader another property updates in place', async () => {
+    await rolledBack();
+    await deploy(template('t3.micro', { maxSize: '1' }));
+    expect(updated).toEqual(['Asg']);
+    expect(recorded('Asg')).toBe('1');
+    expect(state!.resources['Asg']!.properties['MaxSize']).toBe('1');
+  });
+
+  it('gives a reader that another property replaces the current version', async () => {
+    await rolledBack();
+    const [instance, published] = [idOf('Inst'), idOf('SmVersion')];
+    await deploy(template('t3.micro', { imageId: 'ami-2', description: 'next' }));
+    expect(idOf('Inst')).not.toBe(instance);
+    expect(idOf('SmVersion')).not.toBe(published);
+    expect([recorded('Inst'), recorded('Asg')]).toEqual(['3', '1']);
+    expect(state!.resources['SmVersion']!.properties['StateMachineRevisionId']).toBe('rev-3');
+  });
+
+  it('keeps a reader served by the first read of a record without the attribute', async () => {
+    await deploy(template('t3.micro'));
+    state!.resources['Lt']!.attributes = {};
+    await deploy(template('t3.micro'));
+    expect(state!.resources['Lt']!.attributes?.['LatestVersionNumber']).toBe('1');
+    await expect(deploy(template('t3.small', { failing: true }))).rejects.toThrow('Failed to create');
+    await deploy(template('t3.micro'));
+    expect(updated).toEqual([]);
+    expect(recorded('Inst')).toBe('1');
+  });
+
+  it('keeps a reader when the version cannot be read, and still serves a new one', async () => {
+    await deploy(template('t3.micro'));
+    state!.resources['Lt']!.attributes = {};
+    provider.import!.mockRejectedValue(new Error('AccessDenied'));
+    await deploy(template('t3.micro', { another: true }));
+    expect(updated).toEqual([]);
+    expect([recorded('Another'), recorded('Inst'), recorded('Asg')]).toEqual(['$Latest', '1', '1']);
+    expect(state!.outputs!['Version']).toBe('1');
+  });
+
+  it('keeps no earlier version that nothing holds, over many failed deploys', async () => {
+    await rolledBack();
+    for (let i = 0; i < 4; i++) {
+      await expect(deploy(template(`t3.${i}`, { failing: true }))).rejects.toThrow('Failed to create');
+    }
+    expect(state!.resources['Lt']!.sameContentVersions).toEqual({
+      LatestVersionNumber: { current: String(latest), earlier: ['1'] },
+    });
+    await deploy(template('t3.micro'));
+    expect(updated).toEqual([]);
   });
 });

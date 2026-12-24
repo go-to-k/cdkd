@@ -383,7 +383,8 @@ export const TAKEN_AWAY_MOVED_ATTRS: Readonly<Record<string, ReadonlySet<string>
 /**
  * Attributes naming an immutable version of the resource itself. A revert mints one more version of
  * the restored content, so the earlier name still serves its readers. Not a managed policy's
- * `DefaultVersionId`: an update deletes its oldest version.
+ * `DefaultVersionId` (an update deletes its oldest version) or a launch template's
+ * `DefaultVersionNumber` (a revert mints no default).
  */
 export const OWNER_VERSION_ATTRS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'AWS::AmazonMQ::Configuration': ['Revision'],
@@ -391,7 +392,7 @@ export const OWNER_VERSION_ATTRS: Readonly<Record<string, readonly string[]>> = 
   'AWS::BedrockAgentCore::ConfigurationBundle': ['VersionId'],
   'AWS::BedrockAgentCore::Harness': ['Version'],
   'AWS::BedrockAgentCore::Runtime': ['AgentRuntimeVersion'],
-  'AWS::EC2::LaunchTemplate': ['LatestVersionNumber', 'DefaultVersionNumber'],
+  'AWS::EC2::LaunchTemplate': ['LatestVersionNumber'],
   'AWS::EventSchemas::Schema': ['SchemaVersion'],
   'AWS::GameLift::ContainerGroupDefinition': ['VersionNumber'],
   'AWS::Greengrass::ConnectorDefinition': ['LatestVersionArn'],
@@ -411,4 +412,5 @@ export const OWNER_VERSION_ATTRS: Readonly<Record<string, readonly string[]>> = 
   'AWS::QuickSight::Template': ['Version.VersionNumber'],
   'AWS::QuickSight::Theme': ['Version.Arn', 'Version.VersionNumber'],
   'AWS::Route53::TrafficPolicy': ['Version'],
+  'AWS::StepFunctions::StateMachine': ['StateMachineRevisionId'],
 });

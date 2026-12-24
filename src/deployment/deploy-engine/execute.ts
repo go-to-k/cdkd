@@ -458,7 +458,8 @@ async function executeDeploymentBody(
         stackName,
         outputsDigestSource,
         parameterValues,
-        conditions
+        conditions,
+        currentState.outputs
       )
     );
     const resolvedOutputsBeforeRedaction = outputs;

@@ -46,7 +46,11 @@ import {
   splitUnhandledRemovals,
 } from '../unsettled-convergence.js';
 import { type RollbackExecutorContext } from './types.js';
-import { keepVersionsReadersHold } from './reverted-versions.js';
+import {
+  type RevertProof,
+  withoutSameContentVersions,
+  withRevertedVersions,
+} from '../same-content-versions.js';
 import { keepRecordedIdentity } from '../recorded-identity-attributes.js';
 import { safe } from './messages.js';
 import { withoutVersionAttestation } from '../reference-provenance-record.js';
@@ -356,20 +360,24 @@ export function recordAfterRollbackUpdate(
   restored: ResourceState,
   result: ResourceUpdateResult | undefined,
   onDiffering?: (attribute: string) => void,
-  sameCopy = true
+  proof?: RevertProof
 ): ResourceState {
-  const record = withoutVersionAttestation(
+  const recorded = withoutVersionAttestation(
     withoutNoEchoValueMacs(
       withUnsettledItems(
         withUnsettledProperties(
           withoutUnsettledProperties(
-            recordAfterRollbackUpdateUnsettled(restored, result, onDiffering, sameCopy)
+            recordAfterRollbackUpdateUnsettled(restored, result, onDiffering)
           ),
           withLeftUnsettled([], result)
         ),
         leftUnsettledItemsOf(result)
       )
     )
+  );
+  const record = withRevertedVersions(
+    recorded,
+    result?.wasReplaced === true ? undefined : proof
   );
   if (result?.wasReplaced !== true) return record;
   const { undeclaredWrittenKeys: _oldResourceNames, ...replaced } = record;
@@ -389,8 +397,7 @@ function withoutNoEchoValueMacs(record: ResourceState): ResourceState {
 function recordAfterRollbackUpdateUnsettled(
   restored: ResourceState,
   result: ResourceUpdateResult | undefined,
-  onDiffering: ((attribute: string) => void) | undefined,
-  sameCopy: boolean
+  onDiffering: ((attribute: string) => void) | undefined
 ): ResourceState {
   if (result === undefined) return restored;
   const returned = result.attributes;
@@ -431,12 +438,7 @@ function recordAfterRollbackUpdateUnsettled(
         : keepRecordedIdentity(
             restored.resourceType,
             restored.attributes,
-            sameCopy && movedId === undefined
-              ? keepVersionsReadersHold(restored.resourceType, restored.attributes, {
-                  ...restored.attributes,
-                  ...returned,
-                })
-              : { ...restored.attributes, ...returned },
+            { ...restored.attributes, ...returned },
             onDiffering
           ),
     }),
@@ -484,5 +486,9 @@ export async function preflightWithRollbackRetry(
 export function restoredOnUpdatedId(prev: ResourceState, current: ResourceState): ResourceState {
   return prev.physicalId === current.physicalId
     ? prev
-    : { ...prev, physicalId: current.physicalId, attributes: current.attributes ?? {} };
+    : {
+        ...withoutSameContentVersions(prev),
+        physicalId: current.physicalId,
+        attributes: current.attributes ?? {},
+      };
 }

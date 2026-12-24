@@ -3,6 +3,7 @@ import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine
 import { recreateDirectionFor } from '../routing.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
+import { takeCurrentVersions } from '../../same-content-versions.js';
 import {
   findActionableSdkUnwired,
   findHandledUnwrittenCreateOnly,
@@ -698,6 +699,7 @@ export async function provisionUpdate(
   }
   const needsReplacement =
     propertyDrivenReplacement || recreateFlagged || lostWithParent !== undefined;
+  if (needsReplacement) takeCurrentVersions(resolvedProps);
 
   const askUnasked = (notUpdatable: boolean): Promise<void> =>
     askUnaskedReplacement({

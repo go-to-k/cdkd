@@ -85,6 +85,7 @@ import { RollbackInlinePolicyWriters } from '../../../deployment/inline-policy-c
 import { makeForeignHolderScan } from '../../../deployment/rollback-executor/journaled-orphans.js';
 import { heldFromSweep, orphanReaders } from '../../../deployment/rollback-executor/plan.js';
 import { snapshotSegmentSurvivors } from '../../../deployment/rollback-executor/replaced-survivor.js';
+import { withoutUnheldVersions } from '../../../deployment/same-content-versions.js';
 import { segmentCleanupOptions } from '../../../deployment/rollback-executor/replay-moved-id-cleanup.js';
 import {
   STATE_SCHEMA_VERSION_CURRENT,
@@ -834,7 +835,12 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       }
       const heldAhead = keyHolds.pending(stateResources).length > 0;
       keyHolds.end(journal.segments.length === 0);
-      if (heldAhead) await saveState();
+      const pruned =
+        journal.segments.length === 0
+          ? withoutUnheldVersions(stateResources, baseState.outputs)
+          : stateResources;
+      if (pruned !== stateResources) Object.assign(stateResources, pruned);
+      if (heldAhead || pruned !== stateResources) await saveState();
     } finally {
       await eventRecorder.finalize(
         totalFailures > 0 || interrupted || declinedRewrite ? 'FAILED' : 'SUCCEEDED'
