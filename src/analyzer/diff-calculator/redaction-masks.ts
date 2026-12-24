@@ -1,3 +1,4 @@
+import { containsIntrinsic } from './shared.js';
 import {
   isMaskLeaf,
   holdsMaskLeaf,
@@ -53,7 +54,13 @@ export async function maskUnmovedRedactionMasks(
   for (const key of Object.keys(current)) {
     if (!Object.hasOwn(desired, key) || !Object.hasOwn(rawDesired, key)) continue;
     if (!holdsMaskLeaf(current[key])) continue;
-    if (masksUnrecorded(current[key], desired[key])) continue;
+    if (
+      holdsMaskLeaf(desired[key]) &&
+      !isMaskLeaf(current[key]) &&
+      !masksOnlyAsRecorded(current[key], desired[key])
+    ) {
+      continue;
+    }
     if (equalJson(maskedWhere(current[key], desired[key]), desired[key])) continue;
     if (
       dynamicReferenceTokens(JSON.stringify(rawDesired[key]) ?? '').length === 0 &&
@@ -129,17 +136,20 @@ function equalJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Whether desired holds a mask at a position the record holds no mask for. */
-function masksUnrecorded(recorded: unknown, desired: unknown): boolean {
-  if (isMaskLeaf(recorded)) return false;
-  if (desired === null || typeof desired !== 'object') return isMaskLeaf(desired);
-  return Object.entries(desired).some(([key, member]) =>
-    masksUnrecorded(
-      recorded !== null && typeof recorded === 'object' && Object.hasOwn(recorded, key)
-        ? (recorded as Record<string, unknown>)[key]
-        : undefined,
-      member
-    )
+/**
+ * Whether each mask on one side stands where the other has a mask too, or an intrinsic this
+ * comparison could not resolve. A plain value in place of a recorded mask is a change.
+ */
+function masksOnlyAsRecorded(recorded: unknown, desired: unknown): boolean {
+  if (isMaskLeaf(recorded)) return isMaskLeaf(desired) || containsIntrinsic(desired);
+  if (isMaskLeaf(desired)) return false;
+  if (desired === null || typeof desired !== 'object') return true;
+  const recordedAt = (key: string): unknown =>
+    recorded !== null && typeof recorded === 'object' && Object.hasOwn(recorded, key)
+      ? (recorded as Record<string, unknown>)[key]
+      : undefined;
+  return Object.entries(desired).every(([key, member]) =>
+    masksOnlyAsRecorded(recordedAt(key), member)
   );
 }
 

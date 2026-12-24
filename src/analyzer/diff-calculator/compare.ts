@@ -12,7 +12,7 @@ import {
 import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
 import { defineOwnKey } from '../../utils/own-keys.js';
 import { isSelectOutOfBounds } from '../../deployment/intrinsic-resolver/string-functions.js';
-import { dynamicReferenceTokens } from '../../deployment/secret-redaction/redact-path/reference-tokens.js';
+import { valueMentionsDynamicReference } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { AWS_NO_VALUE } from '../../deployment/intrinsic-function-resolver.js';
 import { maskerOrIdentity, type MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -47,8 +47,7 @@ function takesSecretPiece(value: unknown): boolean {
   if (value === null || typeof value !== 'object') return false;
   return Object.entries(value).some(
     ([key, member]) =>
-      (key === 'Fn::Select' && dynamicReferenceTokens(JSON.stringify(member)).length > 0) ||
-      takesSecretPiece(member)
+      (key === 'Fn::Select' && valueMentionsDynamicReference(member)) || takesSecretPiece(member)
   );
 }
 

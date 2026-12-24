@@ -5,7 +5,10 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
-import { maskedPropertyFingerprint } from '../../../src/deployment/masked-property-fingerprints.js';
+import {
+  maskedInputFingerprint,
+  maskedPropertyFingerprint,
+} from '../../../src/deployment/masked-property-fingerprints.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
@@ -14,7 +17,21 @@ const TOKEN = '{{resolve:secretsmanager:db:SecretString:::}}';
 const piece = (index: number): unknown => ({
   'Fn::Select': [index, { 'Fn::Split': ['"', TOKEN] }],
 });
+type Bag = Record<string, unknown>;
+/** As the CDK writes a reference to a secret of the same app. */
+const joinedPiece = (index: number): unknown => ({
+  'Fn::Select': [
+    index,
+    {
+      'Fn::Split': [
+        '"',
+        { 'Fn::Join': ['', ['{{resolve:secretsmanager:', { Ref: 'Db' }, ':SecretString:::}}']] },
+      ],
+    },
+  ],
+});
 const QUEUE_ARN = 'arn:aws:sqs:us-east-1:123456789012:q';
+const SECRET_ARN = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:db-AbCdEf';
 const ARN = { 'Fn::GetAtt': ['Queue', 'Arn'] };
 
 interface Shape {
@@ -22,6 +39,8 @@ interface Shape {
   key: string;
   value: (arn: unknown, index: number) => unknown;
   recorded: unknown;
+  /** What the deploy resolved each input to, where its record says so. */
+  inputs?: Record<string, string>;
 }
 const SHAPES: Record<string, Shape> = {
   'a function environment': {
@@ -31,6 +50,13 @@ const SHAPES: Record<string, Shape> = {
       Variables: { HOST: piece(index), QUEUE: arn, GONE: { Ref: 'AWS::NoValue' } },
     }),
     recorded: { Variables: { HOST: '***', QUEUE: QUEUE_ARN } },
+  },
+  'a function environment, with a secret of the same app': {
+    type: 'AWS::Lambda::Function',
+    key: 'Environment',
+    value: (arn, index) => ({ Variables: { HOST: joinedPiece(index), QUEUE: arn } }),
+    recorded: { Variables: { HOST: '***', QUEUE: QUEUE_ARN } },
+    inputs: { '{"Ref":"Db"}': SECRET_ARN, '{"Fn::GetAtt":["Queue","Arn"]}': QUEUE_ARN },
   },
   'a rule target': {
     type: 'AWS::Events::Rule',
@@ -48,13 +74,28 @@ async function changeOf(shape: Shape, now: unknown): Promise<string> {
 }
 
 async function diffOf(shape: Shape, now: unknown): Promise<ResourceChange> {
-  const { type, key, value, recorded } = shape;
+  const { type, key, value, recorded, inputs } = shape;
   const template: CloudFormationTemplate = {
+    Parameters: {
+      Hidden: { Type: 'String', NoEcho: true, Default: 'hidden-default' },
+      Plain: { Type: 'String', Default: 'plain-default' },
+    },
     Resources: {
       Queue: { Type: 'AWS::SQS::Queue', Properties: {} },
+      Db: { Type: 'AWS::SecretsManager::Secret', Properties: {} },
       R: { Type: type, Properties: { [key]: now } },
     },
   };
+  const stamped =
+    inputs &&
+    (await maskedInputFingerprint(value(ARN, 7), {
+      template,
+      parameterInput: () => undefined,
+      resolve: async (node: unknown) => ({
+        value: inputs[JSON.stringify(node)],
+        secrets: new Map(),
+      }),
+    } as never));
   const state: StackState = {
     stackName: 'S',
     region: 'us-east-1',
@@ -65,11 +106,17 @@ async function diffOf(shape: Shape, now: unknown): Promise<ResourceChange> {
         properties: {},
         attributes: { Arn: QUEUE_ARN, Sec: '***' },
       },
+      Db: {
+        physicalId: SECRET_ARN,
+        resourceType: 'AWS::SecretsManager::Secret',
+        properties: {},
+      },
       R: {
         physicalId: 'r',
         resourceType: type,
         properties: { [key]: recorded as never },
         maskedPropertyFingerprints: { [key]: maskedPropertyFingerprint(value(ARN, 7)) },
+        ...(stamped && { maskedPropertyInputFingerprints: { [key]: stamped } }),
       },
     },
     outputs: {},
@@ -118,6 +165,28 @@ describe('a piece of a secret beside other members that are recorded masked', ()
     const shape = task(beside, '***');
     expect(await changeOf(shape, shape.value(ARN, 7))).toBe('NO_CHANGE');
     expect(await changeOf(shape, shape.value(ARN, 3))).toBe('UPDATE');
+  });
+
+  it.each<[string, Bag, Bag]>([
+    ['a parameter no longer NoEcho', { A: { Ref: 'Hidden' }, B: { Ref: 'Plain' } }, { A: '***', B: '***' }],
+    [
+      'an attribute read plain beside a NoEcho parameter',
+      { A: { Ref: 'Hidden' }, U: { 'Fn::GetAtt': ['Queue', 'Arn'] } },
+      { A: '***', U: '***' },
+    ],
+    [
+      'an attribute read plain beside a masked one',
+      { S: { 'Fn::GetAtt': ['Queue', 'Sec'] }, U: { 'Fn::GetAtt': ['Queue', 'Arn'] } },
+      { S: '***', U: '***' },
+    ],
+  ])('still plans the update of %s', async (_, variables, recorded) => {
+    const shape: Shape = {
+      type: 'AWS::Lambda::Function',
+      key: 'Environment',
+      value: () => ({ Variables: variables }),
+      recorded: { Variables: recorded },
+    };
+    expect(await changeOf(shape, shape.value(ARN, 7))).toBe('UPDATE');
   });
 
   it('still plans the update where another member cannot be resolved', async () => {
