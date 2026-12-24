@@ -217,7 +217,17 @@ expect_parameter "Phase 4" "Plain" "${PREFIX}/plain" Version 2
 expect_parameter "Phase 4" "SamePlain" "${PREFIX}/same-plain" Version 1
 
 echo "==> Phase 5: destroy"
-run_cdkd "destroy" destroy "${STACK}" --force
+if ! node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force >"${LOG}" 2>&1; then
+  echo "FAIL: destroy exited non-zero" >&2
+  show_log >&2
+  exit 1
+fi
+if has_secret "$(cat "${LOG}")"; then
+  echo "FAIL: destroy printed a secret value (output withheld)" >&2
+  exit 1
+fi
+show_log
 for name in "${PREFIX}/plain" "${PREFIX}/reader" "${PREFIX}/same-plain" "${FIRST}" "${UNCUT}"; do
   assert_gone "a parameter still exists after destroy" aws ssm get-parameter --name "${name}" --region "${REGION}"
 done
