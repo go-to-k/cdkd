@@ -361,8 +361,7 @@ export async function calculateDiff(
           currentCompared,
           { before: whole, after: await maskWhole(whole) },
           settled,
-          unmovedKeys,
-          incomplete
+          unmovedKeys
         );
       }
       // Called only by a rule that reads it: a malformed name generation must not fail every diff.

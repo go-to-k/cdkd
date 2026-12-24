@@ -206,15 +206,12 @@ export function withSettledPieces(
   current: Record<string, unknown>,
   whole: { before: Record<string, unknown>; after: Record<string, unknown> },
   settled: Record<string, unknown>,
-  keys: Iterable<string>,
-  /** Keys `whole` compares as written, because a member did not resolve. */
-  asWritten: ReadonlySet<string>
+  keys: Iterable<string>
 ): Record<string, unknown> {
   const out = { ...whole.after };
   for (const key of keys) {
     if (!Object.hasOwn(out, key) || !Object.hasOwn(current, key)) continue;
     if (equalJson(out[key], current[key])) continue;
-    if (!asWritten.has(key) && settled[key] === whole.before[key]) continue;
     if (equalJson(settled[key], current[key])) {
       out[key] = current[key];
       continue;
@@ -223,7 +220,8 @@ export function withSettledPieces(
       whole.after[key] === whole.before[key]
         ? settled[key]
         : maskedWhere(current[key], settled[key]);
-    if (!asWritten.has(key) || !equalJson(masked, current[key])) out[key] = masked;
+    // A leaf this rule masks without proof must not hide the row the rule itself leaves.
+    if (!equalJson(masked, current[key])) out[key] = masked;
   }
   return out;
 }

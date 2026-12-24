@@ -32,20 +32,21 @@ interface Member {
 const M = (source: unknown, recorded: unknown = '***'): Member => ({ source, recorded });
 const HIDDEN_PARAMETER: Member = { source: { Ref: 'Hidden' }, recorded: '***', noEcho: true };
 
-const parameters = (hidden = HIDDEN, plain = 'plain-1') => ({
+const parameters = (hidden = HIDDEN, plain = 'plain-1', fed = TOKEN) => ({
   Hidden: { Type: 'String', NoEcho: true, Default: hidden },
   Plain: { Type: 'String', Default: plain },
-  SecretFed: { Type: 'String', Default: TOKEN },
+  SecretFed: { Type: 'String', Default: fed },
 });
 const template = (
   properties: Record<string, unknown>,
   type: string,
   hidden?: string,
   queue: Record<string, unknown> = {},
-  plain?: string
+  plain?: string,
+  fed?: string
 ) =>
   ({
-    Parameters: parameters(hidden, plain),
+    Parameters: parameters(hidden, plain, fed),
     Conditions: {
       OnPlain: { 'Fn::Equals': [{ Ref: 'Plain' }, 'plain-1'] },
       OnHidden: { 'Fn::Equals': [{ Ref: 'Hidden' }, HIDDEN] },
@@ -109,6 +110,7 @@ async function rowOf(
     inputs?: false;
     hidden?: string;
     plain?: string;
+    fed?: string;
     getState?: (name: string) => void;
     now?: unknown;
     queue?: Record<string, unknown>;
@@ -184,7 +186,7 @@ async function rowOf(
   }
   const { changes } = await computeStackDiff(
     state,
-    template({ [key]: over.now ?? deployed }, type, over.hidden, over.queue, over.plain),
+    template({ [key]: over.now ?? deployed }, type, over.hidden, over.queue, over.plain, over.fed),
     'us-east-1',
     'S',
     backend,
@@ -380,6 +382,39 @@ describe('a changed value of a plain parameter', () => {
       }
     }
   });
+});
+
+const BESIDE: Record<string, Member> = {
+  attribute: M({ 'Fn::GetAtt': ['Queue', 'Arn'] }, 'arn-old'),
+  plain: M({ Ref: 'Plain' }, 'plain-1'),
+  secret: M(TOKEN, TOKEN),
+  piece: M(pieceOf(TOKEN, 3)),
+  literal: M('x', 'x'),
+  NoEcho: HIDDEN_PARAMETER,
+};
+/** The verdicts of the comparison of the whole property, which the unprovable piece must keep. */
+it.each(WHERE)('a piece of a parameter that holds a secret, beside every mix of members in a %s', async (where) => {
+  const names = Object.keys(BESIDE);
+  const moved = TOKEN.replace(':db:', ':other:');
+  for (let mix = 0; mix < 2 ** names.length; mix++) {
+    const beside = names.filter((_, i) => mix & (1 << i));
+    const has = (...any: string[]) => any.some((name) => beside.includes(name));
+    const rest = beside.map((name) => BESIDE[name]!);
+    for (const index of [0, 7]) {
+      const leaf = M(pieceOf({ Ref: 'SecretFed' }, index));
+      const shown =
+        has('NoEcho') ||
+        !has('secret', 'piece') ||
+        (has('attribute', 'plain') && (has('piece') || index === 7));
+      for (const fed of [TOKEN, moved]) {
+        for (const members of [[leaf, ...rest], [...rest, leaf]]) {
+          expect(verdictOf(await rowOf(where, members, { fed })), `${beside} ${index} ${fed}`).toBe(
+            shown ? shownIn(where) : 'NO_CHANGE'
+          );
+        }
+      }
+    }
+  }
 });
 
 describe('an input this run moves inside the stack', () => {
