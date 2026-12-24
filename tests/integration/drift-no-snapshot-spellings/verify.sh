@@ -35,7 +35,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK_DIR=""
 
 # Each is changed out of band in Phase 3, and nothing else may drift there.
-CHANGED="Addresses BackupPlan Bucket Build EventDestination Job KeyAlias Parameters PatchBaseline ResourceServer TargetGroup User"
+CHANGED="Addresses AliasBuild BackupPlan Bucket Build EventDestination Job KeyAlias Parameters PatchBaseline ResourceServer TargetGroup User"
 
 run_drift() { # usage: run_drift <json file>
   local rc
@@ -61,7 +61,7 @@ assert_clean() { # usage: assert_clean "<phase>" <json file>
     exit 1
   fi
   compared="$(jq '[.[] | .clean[]?] | length' "$2")"
-  if [ "${compared}" -lt 74 ]; then
+  if [ "${compared}" -lt 85 ]; then
     echo "FAIL: $1: only ${compared} resources were compared" >&2
     exit 1
   fi
@@ -116,7 +116,7 @@ fi
 echo "==> Phase 2: drift on an untouched stack reports nothing"
 assert_clean "Phase 2" "${WORK_DIR}/drift2.json"
 
-echo "==> Phase 3: change twelve resources out of band; drift names exactly those"
+echo "==> Phase 3: change thirteen resources out of band; drift names exactly those"
 BUCKET="$(physical_id Bucket)"
 KEY_ARN="$(jq -er '.resources.Bucket.properties.BucketEncryption.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.KMSMasterKeyID' "${WORK_DIR}/state.json")"
 aws s3api put-bucket-encryption --region "${REGION}" --bucket "${BUCKET}" \
@@ -124,6 +124,11 @@ aws s3api put-bucket-encryption --region "${REGION}" --bucket "${BUCKET}" \
     '{Rules: [{ApplyServerSideEncryptionByDefault: {SSEAlgorithm: "aws:kms", KMSMasterKeyID: $k}, BucketKeyEnabled: true}]}')"
 aws codebuild update-project --region "${REGION}" --name "$(physical_id Build)" \
   --encryption-key alias/aws/s3 >/dev/null
+aws codebuild batch-get-projects --region "${REGION}" --names "$(physical_id AliasBuild)" \
+  --query 'projects[0].environment' --output json >"${WORK_DIR}/environment.json"
+jq '.environmentVariables[0].type = "PARAMETER_STORE"' "${WORK_DIR}/environment.json" >"${WORK_DIR}/environment-new.json"
+aws codebuild update-project --region "${REGION}" --name "$(physical_id AliasBuild)" \
+  --environment "file://${WORK_DIR}/environment-new.json" >/dev/null
 USER_NAME="$(physical_id User)"
 aws iam delete-login-profile --user-name "${USER_NAME}"
 OTHER_KEY="$(jq -er '.resources | to_entries[] | select(.key | startswith("OtherKey")) | .value.physicalId' "${WORK_DIR}/state.json")"
@@ -175,9 +180,9 @@ if [ "${RC}" != "1" ] || [ "${DRIFTED}" != "${CHANGED}" ]; then
   cat "${WORK_DIR}/drift3.json.err" >&2
   exit 1
 fi
-echo "    drift exit 1, exactly the twelve changed resources"
+echo "    drift exit 1, exactly the thirteen changed resources"
 
-echo "==> Phase 4: --revert puts all twelve back"
+echo "==> Phase 4: --revert puts all thirteen back"
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 WINDOW="$(aws backup get-backup-plan --region "${REGION}" --backup-plan-id "${PLAN_ID}" \
   --query "BackupPlan.Rules[?RuleName=='defaults'].StartWindowMinutes | [0]" --output text)"
@@ -194,6 +199,12 @@ if [ "${FORCE_SSL}" != "1" ] || [ "${TEAM}" != "a" ] || [ "${ADDRESSES}" != "3" 
   echo "FAIL: Phase 4: AWS holds rds.force_ssl '${FORCE_SSL}' (want 1), tag team '${TEAM}' (want a) and ${ADDRESSES} addresses (want 3)" >&2
   exit 1
 fi
+VARIABLE_TYPE="$(aws codebuild batch-get-projects --region "${REGION}" --names "$(physical_id AliasBuild)" \
+  --query 'projects[0].environment.environmentVariables[0].type' --output text)"
+if [ "${VARIABLE_TYPE}" != "PLAINTEXT" ]; then
+  echo "FAIL: Phase 4: the build variable has type '${VARIABLE_TYPE}' (want PLAINTEXT)" >&2
+  exit 1
+fi
 if [ "${WINDOW}" != "480" ] || [ "${DELAY}" != "5" ]; then
   echo "FAIL: Phase 4: AWS holds start window '${WINDOW}' (want 480) and delay '${DELAY}' (want 5)" >&2
   exit 1
@@ -203,7 +214,7 @@ assert_clean "Phase 4" "${WORK_DIR}/drift4.json"
 echo "==> Phase 5: an ordinary deploy records snapshots that hold no false drift"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 SNAPSHOTS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq '[.resources[] | select(has("observedProperties"))] | length')"
-if [ "${SNAPSHOTS}" -lt 74 ]; then
+if [ "${SNAPSHOTS}" -lt 85 ]; then
   echo "FAIL: Phase 5 premise: only ${SNAPSHOTS} records hold a snapshot" >&2
   exit 1
 fi
@@ -236,4 +247,4 @@ trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "drift-no-snapshot-spellings state teardown"
-echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, twelve real changes are named and reverted (issues #8993, #8994, #8997), all 6 phases passed"
+echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, thirteen real changes are named and reverted (issues #8993, #8994, #8997, #9183), all 6 phases passed"
