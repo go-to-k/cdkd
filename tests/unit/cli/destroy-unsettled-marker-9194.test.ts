@@ -123,6 +123,7 @@ function run(
     baseRegion: 'us-east-1',
     stateBucket: 'b',
     skipConfirmation: true,
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     stackDestroy: true,
   });
   return { done, log, saved, deleteState, provider };
@@ -244,6 +245,7 @@ describe('destroy records destroyUnsettled (go-to-k/cdkd#9194)', () => {
       baseRegion: 'us-east-1',
       stateBucket: 'b',
       skipConfirmation: true,
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       stackDestroy: true,
     });
     await vi.waitFor(() => expect(held).toHaveLength(1));

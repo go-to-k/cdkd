@@ -141,6 +141,7 @@ describe('a stopped destroy leaves no unmarked gone record (CdkdDestroyInterrupt
             baseRegion: 'us-east-1',
             stateBucket: 'b',
             skipConfirmation: true,
+            exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
             stackDestroy: true,
           });
           await vi.waitFor(() => expect(calls).toBe(outcomes.length));
