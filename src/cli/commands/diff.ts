@@ -61,7 +61,7 @@ import {
 } from './diff-recursive.js';
 import { formatDestructiveChange } from '../../analyzer/destructive-changes.js';
 import { checkReplaceResourceOptions } from './deploy/replace-resource-checks.js';
-import { withDependencyStacks } from './deploy/dependency-closure.js';
+import { stacksTheDeployRuns } from './diff-recursive/previewed-stacks.js';
 import { createStackTreeReader, type StackTreeReader } from './diff-recursive/stack-trees.js';
 
 function treeNodes(node: DiffTreeNode): DiffTreeNode[] {
@@ -285,13 +285,18 @@ async function runDiff(
     if (targetStacks.length === 0) {
       throw new Error(renderNoStackMatch(stackPatterns, allStacks));
     }
-    if (options.exclusively !== true) {
-      targetStacks = withDependencyStacks(targetStacks, allStacks, (dep, by) =>
+    targetStacks = await stacksTheDeployRuns({
+      selected: targetStacks,
+      allStacks,
+      options,
+      effectiveRegion,
+      awsClients,
+      stateBucket: async () => stateBucket,
+      onIncluded: (dep, by) =>
         logger.info(
           safeMsg`Including dependency stack ${dep.stackName} (required by ${by.stackName})`
-        )
-      );
-    }
+        ),
+    });
     const included = new Set(targetStacks);
     const leftOut = leftOutStageStacks.filter((stack) => !included.has(stack));
     if (leftOut.length > 0) logger.info(renderAllLeftOutStageStacks(leftOut));

@@ -145,7 +145,7 @@ describe('runDestroyForStack graceful SIGINT (issue #816)', () => {
     mockProviderDelete.mockReset();
     mockAcquireLock.mockReset().mockResolvedValue(true);
     mockReleaseLock.mockReset();
-    mockRemoveStack.mockReset().mockResolvedValue(undefined);
+    mockRemoveStack.mockReset().mockResolvedValue({ ok: true, heldIn: [] });
     warnSpy.mockReset();
 
     capturedSigintHandlers = [];
@@ -200,7 +200,10 @@ describe('runDestroyForStack graceful SIGINT (issue #816)', () => {
     expect(result.interrupted).toBe(true);
 
     expect(mockDeleteState).not.toHaveBeenCalled();
-    expect(mockRemoveStack).not.toHaveBeenCalled();
+    expect(mockRemoveStack).toHaveBeenLastCalledWith('TestStack', REGION, {
+      recordIs: 'cleared',
+      rewriteIn: [REGION],
+    });
     const lastSave = savedResourcesAt(mockSaveState.mock.calls.length - 1);
     expect(Object.keys(lastSave)).toEqual(['A']);
 
@@ -414,7 +417,7 @@ describe('runDestroyForStack non-interactive confirmation (issue #2259)', () => 
     mockProviderDelete.mockReset().mockResolvedValue(undefined);
     mockAcquireLock.mockReset().mockResolvedValue(true);
     mockReleaseLock.mockReset().mockResolvedValue(undefined);
-    mockRemoveStack.mockReset().mockResolvedValue(undefined);
+    mockRemoveStack.mockReset().mockResolvedValue({ ok: true, heldIn: [] });
     readlineQuestion.mockReset().mockResolvedValue('y');
     readlineClose.mockReset();
   });

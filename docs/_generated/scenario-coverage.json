@@ -141,6 +141,10 @@
       "description": "cdkd → CloudFormation migration via 2-phase IMPORT changeset + phase-2 UPDATE."
     },
     {
+      "tag": "exports-index-entries-leave-with-record",
+      "description": "A producer whose state record goes away (issue #9202) takes its exports-index entries with it: `cdkd export` and `cdkd state orphan` both drop them, so after CloudFormation moves the export the consumer's `cdkd diff` and `cdkd deploy` follow the new value, and `--no-cfn-fallback` refuses instead of using the old one. Also covers a leftover entry of a stack with no record, dropped by `cdkd state orphan`, while another producer's entry stays, and a destroy that fails part-way, after which a new consumer of the deleted resource's export is refused."
+    },
+    {
       "tag": "exports-index-region-resolve",
       "description": "Exports index store (`Fn::ImportValue` tracking, `_index/{region}/exports.json`) auto-detects the bucket region via `GetBucketLocation` before its write/remove, so a cross-region state bucket no longer hits S3 301 PermanentRedirect (issue #819)."
     },
@@ -755,6 +759,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-exclusive-filled-member",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-failed-update-revert",
       "annotated": false,
       "scenarios": []
@@ -1036,6 +1045,11 @@
     },
     {
       "name": "cdk-cross-account-lookup-role",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "cfn-managed-dependency",
       "annotated": false,
       "scenarios": []
     },
@@ -2060,6 +2074,14 @@
       "name": "export-nested-stack",
       "annotated": false,
       "scenarios": []
+    },
+    {
+      "name": "export-stale-import",
+      "annotated": true,
+      "scenarios": [
+        "cfn-fallback-cross-stack",
+        "exports-index-entries-leave-with-record"
+      ]
     },
     {
       "name": "fallback-recreate-children",
@@ -4652,7 +4674,8 @@
       "scenario": "cfn-fallback-cross-stack",
       "description": "CloudFormation fallback for cross-stack references (issue #1697): a cdkd-deployed consumer references a producer stack managed by CloudFormation ONLY (no cdkd state record) — `Fn::ImportValue` via the `ListExports` fallback AND `Fn::GetStackOutput` via the `DescribeStacks` outputs fallback — plus the weak-reference contract (no imports[]/outputReads[] recorded) and the `--no-cfn-fallback` opt-out failing at resolve time.",
       "fixtures": [
-        "cross-stack-cfn-fallback"
+        "cross-stack-cfn-fallback",
+        "export-stale-import"
       ]
     },
     {
@@ -4850,6 +4873,13 @@
         "export",
         "export-common-shapes",
         "export-imported-bucket-notification"
+      ]
+    },
+    {
+      "scenario": "exports-index-entries-leave-with-record",
+      "description": "A producer whose state record goes away (issue #9202) takes its exports-index entries with it: `cdkd export` and `cdkd state orphan` both drop them, so after CloudFormation moves the export the consumer's `cdkd diff` and `cdkd deploy` follow the new value, and `--no-cfn-fallback` refuses instead of using the old one. Also covers a leftover entry of a stack with no record, dropped by `cdkd state orphan`, while another producer's entry stays, and a destroy that fails part-way, after which a new consumer of the deleted resource's export is refused.",
+      "fixtures": [
+        "export-stale-import"
       ]
     },
     {
@@ -5432,6 +5462,7 @@
     "cc-ec2-dedicated-host-destroy",
     "cc-ec2-volume-iops",
     "cc-elbv2-attributes",
+    "cc-exclusive-filled-member",
     "cc-failed-update-revert",
     "cc-final-snapshot-handlers",
     "cc-glue-catalog-encryption",
@@ -5486,6 +5517,7 @@
     "cc-write-only-reapplied-inputs",
     "cc-write-only-secret-version",
     "cdk-cross-account-lookup-role",
+    "cfn-managed-dependency",
     "cloudtrail-trail",
     "cloudwatch-metric-stream-default-name",
     "codebuild-drift-readback",

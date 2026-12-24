@@ -195,6 +195,7 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
         updateForStack: vi.fn().mockResolvedValue(undefined),
         prefetch: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );
@@ -1410,6 +1411,7 @@ describe('DeployEngine - a create-only consumer of a recovered NoEcho output', (
         lookup: vi
           .fn()
           .mockResolvedValue({ value: '***', producerStack: 'Producer', producerRegion: REGION }),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );

@@ -42,7 +42,6 @@ const {
   stackRegionResolver,
   legacyStateBucketFallbackRegion,
   reconcileExportIndexRegion,
-  withOtherIndexRemoval,
   reconcileMarkerRegionWithLegacyDefault,
   regionNeedsReconciliation,
   LEGACY_DEFAULT_REGION,
@@ -615,117 +614,5 @@ describe('reconcileExportIndexRegion', () => {
     ).resolves.toBe('ap-northeast-1');
     // n10: said at warn, not buried in debug.
     expect(logger.warn).toHaveBeenCalled();
-  });
-});
-
-describe('withOtherIndexRemoval', () => {
-  const logger = { warn: vi.fn() };
-  const fixture = (otherExists: boolean) => {
-    const calls: string[][] = [];
-    const runStore = {
-      tag: 'run',
-      removeStack: vi.fn(async (stack: string, region: string) => {
-        calls.push(['run', stack, region]);
-      }),
-      lookup: vi.fn(function (this: { tag: string }) {
-        return this.tag;
-      }),
-    };
-    const createStore = vi.fn((indexRegion: string) => ({
-      removeStackIfPresent: vi.fn(async (stack: string, region: string) => {
-        calls.push([indexRegion, stack, region]);
-      }),
-    }));
-    const probe = { rawObjectExists: vi.fn(async () => otherExists) };
-    return { calls, runStore, createStore, probe };
-  };
-  beforeEach(() => logger.warn.mockClear());
-
-  it('removes from the run file AND the other one, building the other store ONCE (R4-2)', async () => {
-    const f = fixture(true);
-    const store = withOtherIndexRemoval(f.runStore, {
-      effective: { region: 'ap-northeast-1', source: 'profile' },
-      runIndexRegion: 'us-east-1',
-      statePrefix: 'cdkd',
-      probe: f.probe,
-      createStore: f.createStore,
-      logger,
-    });
-    await store.removeStack('Parent', 'ap-northeast-1');
-    await store.removeStack('Parent~Child', 'ap-northeast-1');
-    expect(f.calls).toEqual([
-      ['run', 'Parent', 'ap-northeast-1'],
-      ['ap-northeast-1', 'Parent', 'ap-northeast-1'],
-      ['run', 'Parent~Child', 'ap-northeast-1'],
-      ['ap-northeast-1', 'Parent~Child', 'ap-northeast-1'],
-    ]);
-    expect(f.createStore).toHaveBeenCalledTimes(1);
-    expect(f.probe.rawObjectExists).toHaveBeenCalledTimes(1);
-    expect(f.probe.rawObjectExists).toHaveBeenCalledWith('cdkd/_index/ap-northeast-1/exports.json');
-  });
-
-  it('delegates every other member to the run store itself', async () => {
-    const f = fixture(true);
-    const store = withOtherIndexRemoval(f.runStore, {
-      effective: { region: 'ap-northeast-1', source: 'profile' },
-      runIndexRegion: 'ap-northeast-1',
-      statePrefix: 'cdkd',
-      probe: f.probe,
-      createStore: f.createStore,
-      logger,
-    });
-    expect(store.lookup()).toBe('run');
-    expect(store.tag).toBe('run');
-    await store.removeStack('A', 'us-east-1');
-    // The run picked the profile file: the other candidate is us-east-1.
-    expect(f.calls).toEqual([
-      ['run', 'A', 'us-east-1'],
-      ['us-east-1', 'A', 'us-east-1'],
-    ]);
-  });
-
-  it('never builds a store for, and so never creates, an other file that does not exist (n11)', async () => {
-    const f = fixture(false);
-    const store = withOtherIndexRemoval(f.runStore, {
-      effective: { region: 'ap-northeast-1', source: 'profile' },
-      runIndexRegion: 'us-east-1',
-      statePrefix: 'cdkd',
-      probe: f.probe,
-      createStore: f.createStore,
-      logger,
-    });
-    await store.removeStack('A', 'ap-northeast-1');
-    expect(f.createStore).not.toHaveBeenCalled();
-    expect(f.calls).toEqual([['run', 'A', 'ap-northeast-1']]);
-  });
-
-  it('a NAMED region gets the run store unchanged', () => {
-    const f = fixture(true);
-    const store = withOtherIndexRemoval(f.runStore, {
-      effective: { region: 'ap-northeast-1', source: 'env' },
-      runIndexRegion: 'ap-northeast-1',
-      statePrefix: 'cdkd',
-      probe: f.probe,
-      createStore: f.createStore,
-      logger,
-    });
-    expect(store).toBe(f.runStore);
-  });
-
-  it('a failing other-file removal warns and does not throw', async () => {
-    const f = fixture(true);
-    f.probe.rawObjectExists.mockRejectedValueOnce(
-      Object.assign(new Error('denied'), { name: 'AccessDenied' })
-    );
-    const store = withOtherIndexRemoval(f.runStore, {
-      effective: { region: 'ap-northeast-1', source: 'profile' },
-      runIndexRegion: 'us-east-1',
-      statePrefix: 'cdkd',
-      probe: f.probe,
-      createStore: f.createStore,
-      logger,
-    });
-    await expect(store.removeStack('A', 'ap-northeast-1')).resolves.toBeUndefined();
-    expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 });

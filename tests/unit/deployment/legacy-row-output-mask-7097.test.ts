@@ -488,6 +488,7 @@ describe('a deploy over a legacy mixed-fed row record persists no plaintext (#70
         updateForStack: indexWrites,
         prefetch: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );

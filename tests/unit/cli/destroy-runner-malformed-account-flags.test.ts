@@ -97,6 +97,7 @@ function makeCtx(account: { profile?: string; statePrefix?: string } = {
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       skipConfirmation: true,
       ...account,
     } as unknown as Parameters<typeof runDestroyForStack>[2],

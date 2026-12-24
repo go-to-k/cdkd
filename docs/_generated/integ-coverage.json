@@ -12288,6 +12288,7 @@
         "ecs-service-update-props",
         "elasticache-snapshot-arns",
         "export",
+        "export-stale-import",
         "fallback-recreate-children",
         "fsx-lustre",
         "full-stack-demo",
@@ -12439,6 +12440,9 @@
         ],
         "export": [
           "l2"
+        ],
+        "export-stale-import": [
+          "l1"
         ],
         "fallback-recreate-children": [
           "l1",
@@ -13805,6 +13809,7 @@
         "cc-removal-lifted-refusals",
         "cc-to-sdk-reroute",
         "cc-update-read-back-defaults",
+        "cfn-managed-dependency",
         "cloudtrail-trail",
         "cloudwatch",
         "codecommit",
@@ -13826,6 +13831,7 @@
         "eventbridge-pipes",
         "export",
         "export-common-shapes",
+        "export-stale-import",
         "full-stack-demo",
         "generated-name-lifecycle",
         "getatt-cloudtrail-appsync",
@@ -13926,6 +13932,9 @@
           "l1",
           "literal"
         ],
+        "cfn-managed-dependency": [
+          "l2"
+        ],
         "cloudtrail-trail": [
           "l2"
         ],
@@ -13992,6 +14001,9 @@
         "export-common-shapes": [
           "l2",
           "literal"
+        ],
+        "export-stale-import": [
+          "l1"
         ],
         "full-stack-demo": [
           "l2"
@@ -14285,6 +14297,7 @@
         "cc-to-sdk-reroute-common-types-11",
         "cc-write-only-create-only",
         "cc-write-only-secret-version",
+        "cfn-managed-dependency",
         "cloudwatch-anomaly-detector",
         "cloudwatch-metric-stream-default-name",
         "codedeploy-lambda-deployment-group",
@@ -14509,6 +14522,9 @@
         ],
         "cc-write-only-secret-version": [
           "l1"
+        ],
+        "cfn-managed-dependency": [
+          "l2"
         ],
         "cloudwatch-anomaly-detector": [
           "l2"
@@ -15166,6 +15182,7 @@
         "cc-refused-update-shapes",
         "cc-to-sdk-reroute-common-types",
         "cdk-cross-account-lookup-role",
+        "cfn-managed-dependency",
         "codecommit",
         "composite-stack",
         "conditions-and-if",
@@ -15208,6 +15225,7 @@
         "elasticsearch-domain-removal-replace",
         "eventbridge",
         "export-nested-stack",
+        "export-stale-import",
         "fallback-recreate-children",
         "getatt-fallback-guard",
         "getstackoutput-crossregion",
@@ -15356,6 +15374,9 @@
           "l1",
           "literal"
         ],
+        "cfn-managed-dependency": [
+          "l1"
+        ],
         "codecommit": [
           "l2"
         ],
@@ -15494,6 +15515,10 @@
         ],
         "export-nested-stack": [
           "l2",
+          "literal"
+        ],
+        "export-stale-import": [
+          "l1",
           "literal"
         ],
         "fallback-recreate-children": [

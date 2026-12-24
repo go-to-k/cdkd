@@ -85,6 +85,7 @@ describe('runDestroyForStack - #808 deployment events', () => {
       baseAwsClients,
       baseRegion: 'us-east-1',
       stateBucket: 'state-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       eventRecorder: opts.recorder,
     };

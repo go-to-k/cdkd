@@ -38,8 +38,36 @@ vi.mock('../../../src/cli/config-loader.js', () => ({
   resolveUseCdkBootstrapAssets: vi.fn(() => false),
 }));
 
+/** The real selection, watched for what the command hands it. */
+const selections = vi.hoisted(() => [] as { profile?: string; cfnFallback: boolean }[]);
+vi.mock('../../../src/cli/commands/deploy/cfn-managed-dependencies.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import('../../../src/cli/commands/deploy/cfn-managed-dependencies.js')
+    >();
+  return {
+    ...actual,
+    selectDeployStacks: (input: Parameters<typeof actual.selectDeployStacks>[0]) => {
+      selections.push(input as { profile?: string; cfnFallback: boolean });
+      return actual.selectDeployStacks(input);
+    },
+  };
+});
+
+const inCloudFormation = vi.hoisted(() => ({ value: false }));
 vi.mock('../../../src/utils/aws-clients.js', () => ({
-  AwsClients: vi.fn(() => ({ s3: {}, destroy: vi.fn() })),
+  AwsClients: vi.fn(() => ({
+    s3: {},
+    destroy: vi.fn(),
+    cloudFormation: {
+      send: vi.fn(async () => {
+        if (!inCloudFormation.value) {
+          throw Object.assign(new Error('Stack does not exist'), { name: 'ValidationError' });
+        }
+        return { Stacks: [{ StackStatus: 'CREATE_COMPLETE' }] };
+      }),
+    },
+  })),
   setAwsClients: vi.fn(),
   getAwsClients: vi.fn(() => ({ destroy: vi.fn() })),
 }));
@@ -204,6 +232,36 @@ describe('cdkd diff --replace-resource command wiring (go-to-k/cdkd#7089)', () =
     const reported = await runDiff([STACK, '--replace-resource', 'Fn']);
     expect(lastExitCode).toBe(1);
     expect(reported).toContain('Fn: declared by TopStack, Dep');
+  });
+
+  it('asks with the profile of the run', async () => {
+    synthesized(appStack(STACK, topTemplate(), ['Dep']), appStack('Dep', topTemplate()));
+    selections.length = 0;
+    await runDiff([STACK, '--replace-resource', 'Fn', '--profile', 'dev']);
+    expect(selections[0]?.profile).toBe('dev');
+  });
+
+  it('refuses it under --no-cfn-fallback, whose deploy asks CloudFormation nothing', async () => {
+    synthesized(appStack(STACK, topTemplate(), ['Dep']), appStack('Dep', topTemplate()));
+    inCloudFormation.value = true;
+    try {
+      const reported = await runDiff([STACK, '--replace-resource', 'Fn', '--no-cfn-fallback']);
+      expect(reported).toContain('Fn: declared by TopStack, Dep');
+    } finally {
+      inCloudFormation.value = false;
+    }
+  });
+
+  it('accepts it when CloudFormation manages the dependency, which the deploy leaves alone', async () => {
+    synthesized(appStack(STACK, topTemplate(), ['Dep']), appStack('Dep', topTemplate()));
+    inCloudFormation.value = true;
+    try {
+      const reported = await runDiff([STACK, '--replace-resource', 'Fn', '--fail-on', 'destructive']);
+      expect(reported).not.toContain('declared by TopStack, Dep');
+      expect(reported).toContain('Found 2 destructive change(s)');
+    } finally {
+      inCloudFormation.value = false;
+    }
   });
 
   it('previews the replacement of an id only a dependency declares, as the deploy makes it', async () => {

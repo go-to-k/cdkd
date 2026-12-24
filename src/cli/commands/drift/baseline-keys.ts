@@ -2,6 +2,7 @@ import { natSecondaryReadback } from './nat-secondary-readback.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { holdsPrincipalForm } from '../../../analyzer/drift-principal-normalize.js';
 import type { ResourceState } from '../../../types/state.js';
+import type { DeclaredMembers, DeclaredNode } from '../../../types/resource.js';
 import { coerceCfnBoolean } from '../../../provisioning/config-shape.js';
 import {
   readStreamPolicy,
@@ -591,6 +592,17 @@ export function declaredSetProperties(properties: unknown): ReadonlySet<string> 
     if (hasValue(value)) out.add(key);
   }
   return out;
+}
+
+/** An empty object or list stays one: it declares no member, where a scalar counts as declared whole. */
+export function declaredMembers(properties: Readonly<Record<string, unknown>>): DeclaredMembers {
+  const node = (value: unknown): DeclaredNode => {
+    if (Array.isArray(value)) return value.map(node);
+    return typeof value === 'object' && value !== null ? members(value) : true;
+  };
+  const members = (value: object): DeclaredMembers =>
+    Object.fromEntries(Object.entries(value).map(([name, member]) => [name, node(member)]));
+  return members(properties);
 }
 
 export function declaredTrueProperties(properties: unknown): ReadonlySet<string> {

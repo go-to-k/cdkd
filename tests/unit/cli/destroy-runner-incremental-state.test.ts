@@ -104,6 +104,7 @@ describe('runDestroyForStack incremental state persistence (issue #804)', () => 
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
     };
   }

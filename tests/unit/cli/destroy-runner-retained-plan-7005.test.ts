@@ -84,6 +84,7 @@ describe('cdkd destroy plan: retained records are listed apart (#7005)', () => {
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       eventRecorder: { record: vi.fn(), finalize: vi.fn() },
     };
@@ -164,6 +165,7 @@ describe('cdkd destroy plan: retained records are listed apart (#7005)', () => {
     try {
       await runDestroyForStack('TestStack', state, {
         ...ctx(),
+        exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
         skipConfirmation: false,
         removeProtection: true,
       });
