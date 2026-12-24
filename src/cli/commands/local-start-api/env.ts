@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { readEnvVarsFileText } from 'cdk-local/internal';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -11,7 +11,7 @@ import {
 } from '../../../utils/json-parse-failure.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import type { EnvOverrideFile } from '../../../local/env-resolver.js';
-import { resolveInlineCodeFilePath } from '../local-invoke.js';
+import { resolveInlineCodeFilePath, writeInlineCodeFiles } from '../local-invoke/inline-code.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
   applyCallerIdentityCredentials,
@@ -32,8 +32,7 @@ export function materializeInlineCode(
   const dir = mkdtempSync(path.join(tmpdir(), 'cdkd-local-start-api-'));
   tmpDirsOut.add(dir);
   const filePath = resolveInlineCodeFilePath(dir, modulePath, fileExtension, handler);
-  mkdirSync(path.dirname(filePath), { recursive: true });
-  writeFileSync(filePath, source, 'utf-8');
+  writeInlineCodeFiles(dir, filePath, source, fileExtension);
   return dir;
 }
 

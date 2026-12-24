@@ -14,9 +14,11 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import {
   earliestDefined,
+  noteTokenCreated,
   reserveStackCreateToken,
   type StackCreateToken,
 } from '../create-token-ledger.js';
+import { sendTokenCreate } from '../create-token-send.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
   isAmbiguousOutcomeError,
@@ -94,6 +96,7 @@ export async function createFileSystem(
   // only create-only inputs.
   const reservation = await reserveStackCreateToken({
     logicalId,
+    resourceType,
     immutableInputs: [
       properties['AvailabilityZoneName'],
       properties['Encrypted'],
@@ -127,6 +130,7 @@ export async function createFileSystem(
     });
 
     fileSystemId = created.fileSystemId;
+    noteTokenCreated(creationToken, resourceType, fileSystemId);
     reportCreatedResource(logicalId, resourceType, fileSystemId);
 
     const available = await this.waitForFileSystemAvailable(
@@ -223,7 +227,7 @@ export async function sendCreateFileSystem(
   const firstSentAt = earlierSentAt ?? sentAt;
   const command = withServerClock(new CreateFileSystemCommand(input));
   try {
-    const response = await this.getClient().send(command);
+    const response = await sendTokenCreate(token, () => this.getClient().send(command));
     if (!response.FileSystemId) {
       throw new ProvisioningError(
         `EFS CreateFileSystem for ${logicalId} returned no FileSystemId`,
