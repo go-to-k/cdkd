@@ -36,6 +36,7 @@ cd "$(dirname "$0")"
 
 STACK="CdkdOsApplicationTags"
 APP_NAME="cdkd-os-app-tags"
+BARE_NAME="cdkd-os-app-bare"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -71,9 +72,9 @@ if aws s3 ls "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1; then
   exit 1
 fi
 
-app_arn() {
+app_arn() { # usage: app_arn <application name>
   aws opensearch list-applications --region "${REGION}" \
-    --query "ApplicationSummaries[?name=='${APP_NAME}'].arn | [0]" --output text
+    --query "ApplicationSummaries[?name=='$1'].arn | [0]" --output text
 }
 deploy_phase() { # usage: deploy_phase <label> [CDKD_TEST_UPDATE value]
   local label="$1" phase="${2:-}" rc
@@ -93,16 +94,28 @@ deploy_phase() { # usage: deploy_phase <label> [CDKD_TEST_UPDATE value]
 }
 
 deploy_phase "Step 1: deploy the application with Tags k1=v1"
-ARN="$(app_arn)"
+ARN="$(app_arn "${APP_NAME}")"
+BARE_ARN="$(app_arn "${BARE_NAME}")"
 case "${ARN}" in arn:aws:opensearch:*) ;; *) echo "FAIL: application ${APP_NAME} not found (${ARN})" >&2; exit 1 ;; esac
+case "${BARE_ARN}" in arn:aws:opensearch:*) ;; *) echo "FAIL: application ${BARE_NAME} not found (${BARE_ARN})" >&2; exit 1 ;; esac
 TAGS="$(aws opensearch list-tags --arn "${ARN}" --region "${REGION}" --query "TagList[?Key=='k1'].Value | [0]" --output text)"
 [ "${TAGS}" = "v1" ] || { echo "FAIL: the application lacks tag k1=v1 (${TAGS})" >&2; exit 1; }
 echo "    OK: ${APP_NAME} tagged k1=v1"
+BARE_TAG="$(aws opensearch list-tags --arn "${BARE_ARN}" --region "${REGION}" --query "TagList[?Key=='k1'].Value | [0]" --output text)"
+[ "${BARE_TAG}" = "v1" ] || { echo "FAIL: ${BARE_NAME} holds k1=${BARE_TAG} before the update, expected v1" >&2; exit 1; }
+BARE_MODEL="$(aws cloudcontrol get-resource --type-name AWS::OpenSearchService::Application --identifier "${BARE_NAME}" \
+  --region "${REGION}" --query 'ResourceDescription.Properties' --output text)"
+[ "$(jq -c '.AppConfigs' <<<"${BARE_MODEL}")" = "[]" ] \
+  || { echo "FAIL: ${BARE_NAME} reads back no empty AppConfigs, so step 2 proves nothing for #9103" >&2; exit 1; }
+echo "    OK: ${BARE_NAME} tagged k1=v1, AppConfigs read back empty"
 
-deploy_phase "Step 2 (#8708): remove Tags" no-tags
+deploy_phase "Step 2 (#8708, #9103): remove Tags, and change the tag of an application without AppConfigs" no-tags
 TAGS="$(aws opensearch list-tags --arn "${ARN}" --region "${REGION}" --query "TagList[?Key=='k1'] | length(@)" --output text)"
 [ "${TAGS}" = "0" ] || { echo "FAIL: tag k1 is still on the application after its removal" >&2; exit 1; }
 echo "    OK: the tag is gone"
+BARE_TAG="$(aws opensearch list-tags --arn "${BARE_ARN}" --region "${REGION}" --query "TagList[?Key=='k1'].Value | [0]" --output text)"
+[ "${BARE_TAG}" = "v2" ] || { echo "FAIL: ${BARE_NAME} holds k1=${BARE_TAG}, expected v2" >&2; exit 1; }
+echo "    OK: the tag of ${BARE_NAME} changed"
 
 deploy_phase "Step 3: redeploy the same template (no change)" no-tags
 
@@ -122,8 +135,8 @@ echo "    OK: destroy exited 0"
 echo "==> Step 5: assert 0 orphans"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 LEFT="$(aws opensearch list-applications --region "${REGION}" \
-  --query "ApplicationSummaries[?name=='${APP_NAME}'] | length(@)" --output text)"
-[ "${LEFT}" = "0" ] || { echo "FAIL: application ${APP_NAME} still exists after destroy (orphan)" >&2; exit 1; }
+  --query "ApplicationSummaries[?contains(['${APP_NAME}', '${BARE_NAME}'], name)] | length(@)" --output text)"
+[ "${LEFT}" = "0" ] || { echo "FAIL: an application still exists after destroy (orphan)" >&2; exit 1; }
 echo "    OK: 0 orphans (state + application gone)"
 
 echo ""

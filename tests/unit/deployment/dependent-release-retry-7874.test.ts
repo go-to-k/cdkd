@@ -91,6 +91,13 @@ const MEASURED = {
     'Certificate: ASCAXXXJN2LNRPNQ2QDL6 is currently in use by ' +
     'arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/app/b7-fix-7874-alb2/6b99b8fdecb2189b. ' +
     'Please remove it first before deleti',
+  // go-to-k/cdkd#9106: the first destroy of a system whose service had just been deleted
+  // (us-east-1, 2026-12-24). AWS words a standing hold the same way, so one spends the budget.
+  resilienceHubSystem:
+    "Resource of type 'AWS::ResilienceHubV2::System' with identifier " +
+    "'arn:aws:resiliencehub:us-east-1:123456789012:system/b16-l05-sys-k:87x700' has a conflict. " +
+    'Reason: Cannot delete system with associated services: 87x700 ' +
+    '(Service: Resiliencehubv2, Status Code: 409, Request ID: 3ecdd86a-7fbf-43ea-8b42-0b052ace7fa1) (SDK Attempt Count: 1)',
   latticeTargetGroup:
     'DELETE failed for TargetGroup: TargetGroup has targets registered with it. ' +
     '(Service: VpcLattice, Status Code: 409, Request ID: 7bc61a95-c8ce-46c4-8533-17087d77cae9) (SDK Attempt Count: 1)',
@@ -162,6 +169,18 @@ function serverCertificateRefusal(): CloudControlOperationFailedError {
   );
 }
 
+/** The Resilience Hub system's refusal as the Cloud Control route throws it. */
+function resilienceHubSystemRefusal(): CloudControlOperationFailedError {
+  return new CloudControlOperationFailedError(
+    `DELETE failed for Sys: ${MEASURED.resilienceHubSystem}`,
+    'AWS::ResilienceHubV2::System',
+    'Sys',
+    'arn:aws:resiliencehub:us-east-1:123456789012:system/b16f-sys:xfjkbp',
+    'ResourceConflict',
+    'DELETE'
+  );
+}
+
 /** The certificate's refusal as the ACM provider's delete throws it (the real wrap). */
 async function certificateRefusal(): Promise<unknown> {
   const sdk = new Error(MEASURED.certificate);
@@ -192,6 +211,10 @@ describe('each route keeps the refusal classifiable', () => {
     expect(classifies(serverCertificateRefusal())).toBe(true);
   });
 
+  it('the Cloud Control failure (Resilience Hub system)', () => {
+    expect(classifies(resilienceHubSystemRefusal())).toBe(true);
+  });
+
   it("the ACM provider's wrapped refusal (certificate)", async () => {
     expect(classifies(await certificateRefusal())).toBe(true);
   });
@@ -201,6 +224,7 @@ const ROUTES: Array<[string, () => Promise<unknown>]> = [
   ['trust store (Cloud Control)', async () => trustStoreRefusal()],
   ['certificate (ACM provider)', certificateRefusal],
   ['IAM server certificate (Cloud Control)', async () => serverCertificateRefusal()],
+  ['Resilience Hub system (Cloud Control)', async () => resilienceHubSystemRefusal()],
   ['VPC Lattice target group (Cloud Control)', async () => new Error(MEASURED.latticeTargetGroup)],
 ];
 

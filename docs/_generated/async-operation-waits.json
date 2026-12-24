@@ -3224,7 +3224,7 @@
       ],
       "classification": {
         "verdict": "no-wait-by-design",
-        "reason": "settled when AWS answers: GetConnection reads a JDBC or NETWORK connection with no Status on the first read (3 of 3 each); only managed connector types carry one (#7132)"
+        "reason": "settled when AWS answers: GetConnection reads a JDBC or NETWORK connection with no Status on the first read (3 of 3 each); one with AuthenticationConfiguration and a subnet reads IN_PROGRESS for minutes, and only its delete waits (#7132, #9121)"
       }
     },
     {

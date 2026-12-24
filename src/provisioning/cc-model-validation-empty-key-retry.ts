@@ -32,7 +32,7 @@ import {
   unreadDeclaredWarnings,
   type UnreadDeclaredInput,
 } from './cc-unread-declared-keys.js';
-import { refusalText } from './cc-up-front-removal-fallback.js';
+import { isRefusal, refusalText } from './cc-up-front-removal-fallback.js';
 import { throwIfDeadlineExpired } from '../deployment/resource-deadline.js';
 import { keptUndeclaredLog, unnamedRefusalFallbacks } from './cc-kept-undeclared-retry.js';
 import {
@@ -566,6 +566,63 @@ export async function sendWithEmptyKeyRetry<T>(args: {
     }
   }
   let preRemovals = patch.slice(base.length);
+  const kept: JsonPatchOp[] = [];
+  // The refusal that kept naming a kept member, with what cdkd still removed when AWS gave it.
+  let stalled: { error: unknown; removals: JsonPatchOp[] } | undefined;
+  const answers = new Map<string, unknown>();
+  // An error that is not AWS's verdict on the update, which may still run: nothing more is sent.
+  let open: { error: unknown; message: string } | undefined;
+  const send = async (ops: readonly JsonPatchOp[]): Promise<T> => {
+    throwIfDeadlineExpired([...answers.values()].at(-1));
+    try {
+      return await args.send(ops);
+    } catch (error) {
+      answers.set(patchKey(ops), error);
+      if (refusalText(error) === undefined) open = { error, message: (error as Error).message };
+      throw error;
+    }
+  };
+  const resend = async (
+    error: unknown,
+    removals: readonly JsonPatchOp[],
+    ownOpsAsSent: boolean
+  ) => {
+    throwIfDeadlineExpired(error);
+    const from = [...base, ...removals];
+    const announcements: Array<() => void> = [];
+    // A repeated request gets the answer AWS gave it, and is not sent or announced again.
+    const guarded = async (ops: readonly JsonPatchOp[]): Promise<T> => {
+      const announced = announcements.splice(0);
+      if (open !== undefined) throw open.error;
+      const key = patchKey(ops);
+      if (answers.has(key)) throw answers.get(key);
+      if (ownOpsAsSent && !base.every((op, i) => isDeepStrictEqual(op, ops[i]))) throw error;
+      for (const announce of announced) announce();
+      return send(ops);
+    };
+    const announcedWhenSent = Object.fromEntries(
+      Object.entries(args).map(([name, hook]) => [
+        name,
+        typeof hook === 'function' && name.startsWith('on')
+          ? (...of: unknown[]) => announcements.push(() => Reflect.apply(hook, args, of))
+          : hook,
+      ])
+    ) as typeof args;
+    const using = stalled === undefined ? args : { ...announcedWhenSent, send: guarded };
+    const empty = parseEmptyMemberRefusals(error) !== undefined;
+    const fallbacks = unnamedRefusalFallbacks(error, empty, from, removals, base, using);
+    return retryEmptyMemberRefusal(using, from, error).catch(fallbacks);
+  };
+  // The engine classifies an error by its text too: only what AWS answered to it may stand there.
+  const asAnswered = (thrown: unknown): unknown => {
+    if (open === undefined) return thrown;
+    try {
+      (open.error as Error).message = open.message;
+    } catch {
+      // A frozen error: propagate it as it is.
+    }
+    return open.error;
+  };
   let lastRefusal: unknown;
   let unread: UnreadDeclaredInput | undefined;
   if (templateBag && preRead !== undefined) {
@@ -577,20 +634,40 @@ export async function sendWithEmptyKeyRetry<T>(args: {
     if (unread !== undefined) args.onUnreadDeclared?.(unread);
     unread = undefined;
     try {
-      return await args.send(patch);
+      return await send(patch);
     } catch (error) {
       const named = removalsNamedIn(error, preRemovals);
+      // A member already kept is named again: another removal of ours causes it, so keep them all.
+      if (named.length === 0 && isRefusal(error) && removalsNamedIn(error, kept).length > 0) {
+        if (preRemovals.length > 0) stalled = { error, removals: preRemovals };
+        named.push(...preRemovals);
+      }
       if (named.length === 0) {
-        const empty = parseEmptyMemberRefusals(error) !== undefined;
-        const fallbacks = unnamedRefusalFallbacks(error, empty, patch, preRemovals, base, args);
-        return retryEmptyMemberRefusal(args, patch, error).catch(fallbacks);
+        const before = stalled;
+        if (before === undefined) return resend(error, preRemovals, false);
+        const own = refusalText(error);
+        return resend(error, preRemovals, true).catch((last: unknown) => {
+          if (refusalText(last) === undefined) throw asAnswered(last);
+          // The retries this refusal got before cdkd sent the template's own patch.
+          return resend(before.error, before.removals, false).catch((thrown: unknown) => {
+            if (open !== undefined || own === undefined) throw asAnswered(thrown);
+            if (!isRefusal(thrown) || (thrown as Error).message.includes(own)) throw thrown;
+            throw withAppendedCause(thrown, `\ncdkd: the template's own patch was refused: ${own}`);
+          });
+        });
       }
       lastRefusal = error;
+      kept.push(...named);
       preRemovals = preRemovals.filter((op) => !named.includes(op));
       patch = [...base, ...preRemovals];
       args.onRemovalRefused?.(named.map((op) => op.path));
     }
   }
+}
+
+/** The order of cdkd's own removals does not make another request. */
+function patchKey(ops: readonly JsonPatchOp[]): string {
+  return JSON.stringify(ops.map((op) => JSON.stringify(op)).sort());
 }
 
 function removalsNamedIn(error: unknown, candidates: readonly JsonPatchOp[]): JsonPatchOp[] {
@@ -717,6 +794,7 @@ async function retryNamedMemberRefusal<T>(
   try {
     return await args.send(retry);
   } catch (retryError) {
+    if (retryError === error) throw error;
     const changes = [
       ...(removed.length > 0
         ? [`without ${removed.map((p) => displayIdent(p)).join(', ')} (go-to-k/cdkd#8165)`]

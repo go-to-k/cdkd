@@ -8,6 +8,7 @@
  * back the stack. setPrototypeOf keeps instanceof working.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { markNonRetryable } from '../deployment/retryable-errors/marks.js';
 import { pasteableCommand } from '../utils/pasteable-command.js';
 
 export class InterruptedWaitError extends Error {
@@ -19,6 +20,8 @@ export class InterruptedWaitError extends Error {
     );
     this.name = 'InterruptedWaitError';
     Object.setPrototypeOf(this, InterruptedWaitError.prototype);
+    // A wrapper's text can hold a transient pattern, in a logical id for one.
+    markNonRetryable(this);
   }
 }
 
