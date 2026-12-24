@@ -1,0 +1,1 @@
+- **`cdkd drift` no longer reports the log group ARN of an `AWS::Route53Resolver::ResolverQueryLoggingConfig`** -- `src/analyzer/drift-aws-spellings.ts`. A CDK log group's ARN ends in `:*` and AWS returns `DestinationArn` without it, so drift against the template reported a change on every run, which `--revert` could not clear because the property is create-only.

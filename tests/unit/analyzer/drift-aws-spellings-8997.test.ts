@@ -44,6 +44,11 @@ describe('strings AWS stores in its own form', () => {
     'trailing-dot': { sent: 'a.internal', read: 'a.internal.', others: ['b.internal.', 'a.internal..'] },
     'trailing-newline': { sent: 'KEY', read: 'KEY\n', others: ['KEY2\n', 'KEY\n\n', 'KEY '] },
     'full-version': { sent: '15', read: '15.17', others: ['16.1', '150.1', '1.5', '14'] },
+    'log-group-arn': {
+      sent: 'arn:aws:logs:us-east-1:1:log-group:a:*',
+      read: 'arn:aws:logs:us-east-1:1:log-group:a',
+      others: ['arn:aws:logs:us-east-1:1:log-group:b', 'arn:aws:logs:us-east-1:1:log-group:a:x', 'arn:aws:s3:::a'],
+    },
     'scalar-text': { sent: 1, read: '1', others: ['01', '2', 'true'] },
   };
   const rows = Object.entries(TEXT_SPELLING_PATHS).flatMap(([type, list]) =>

@@ -18,6 +18,7 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as rds from 'aws-cdk-lib/aws-rds';
 import * as route53 from 'aws-cdk-lib/aws-route53';
+import * as route53resolver from 'aws-cdk-lib/aws-route53resolver';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as scheduler from 'aws-cdk-lib/aws-scheduler';
 import * as ses from 'aws-cdk-lib/aws-ses';
@@ -290,6 +291,9 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     });
     resolver.addDependency(schema);
     const group = new logs.CfnLogGroup(this, 'Logs', { retentionInDays: 1 });
+    new route53resolver.CfnResolverQueryLoggingConfig(this, 'QueryLogging', {
+      destinationArn: group.attrArn,
+    });
     new logs.CfnMetricFilter(this, 'Filter', {
       logGroupName: group.ref,
       filterPattern: 'ERROR',
