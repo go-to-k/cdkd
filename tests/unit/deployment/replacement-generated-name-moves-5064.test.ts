@@ -98,9 +98,9 @@ describe('replacementGeneratedNameMoves', () => {
     expect(atNext({ logicalId: 'Table', desiredProperties: { TableName: 'mine' } })).toBeUndefined();
     expect(
       atNext({
-        logicalId: 'Sg',
-        oldResourceType: 'AWS::EC2::SecurityGroup',
-        newResourceType: 'AWS::EC2::SecurityGroup',
+        logicalId: 'Archive',
+        oldResourceType: 'AWS::Events::Archive',
+        newResourceType: 'AWS::Events::Archive',
       })
     ).toBeUndefined();
   });

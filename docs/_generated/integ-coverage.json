@@ -4717,6 +4717,7 @@
         "rds-full-stack",
         "rds-instance-managed-ad",
         "rds-multiaz-cluster",
+        "recreate-sdk-generated-name-readers",
         "redshift-cluster-getatt",
         "remove-protection",
         "remove-protection-journaled-orphan",
@@ -4965,6 +4966,10 @@
         "rds-multiaz-cluster": [
           "l2"
         ],
+        "recreate-sdk-generated-name-readers": [
+          "l1",
+          "literal"
+        ],
         "redshift-cluster-getatt": [
           "l2"
         ],
@@ -5049,6 +5054,7 @@
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "export",
+        "recreate-sdk-generated-name-readers",
         "rollback-replay-effective-props",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
@@ -5079,6 +5085,10 @@
         ],
         "export": [
           "l1"
+        ],
+        "recreate-sdk-generated-name-readers": [
+          "l1",
+          "literal"
         ],
         "rollback-replay-effective-props": [
           "l1"
@@ -6517,6 +6527,7 @@
         "rds-full-stack",
         "rds-late-applied-update",
         "rds-multiaz-cluster",
+        "recreate-sdk-generated-name-readers",
         "redshift-cluster-getatt",
         "ref-shape-vector-namespace-attachment",
         "remove-protection",
@@ -7041,6 +7052,10 @@
         ],
         "rds-multiaz-cluster": [
           "l2"
+        ],
+        "recreate-sdk-generated-name-readers": [
+          "l1",
+          "literal"
         ],
         "redshift-cluster-getatt": [
           "l2"
