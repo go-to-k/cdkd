@@ -17,13 +17,13 @@
 #
 # SCOPE OF THE BLOCK DECISION (issue #1615 for `git commit`):
 #   * `gh pr merge` blocks on the caller's own file, the legacy flat
-#     sentinel, and every OTHER owner's file that is this SESSION's, carries no
-#     session record, or is stale (go-to-k/cdkd#7473). A hunt lands its fix
+#     sentinel, and every OTHER owner's file that is this SESSION's
+#     (go-to-k/cdkd#7473). A hunt lands its fix
 #     from a LANE worktree that is not its own tree — `work-issues` creates
 #     parallel lanes under the MAIN checkout's `.claude/worktrees/`, not under
 #     an IN-PLACE hunt's tree — so no owner key identifies the hunt's lanes;
-#     the session does. A peer's fresh, attributed hunt only prints a notice:
-#     waiting on it protects nothing, and a forgotten one goes stale.
+#     the session does. Any other owner's file only prints a notice: waiting
+#     on it protects nothing, and the leftover inventory catches a forgotten one.
 #   * `gh pr create` and `git commit` are scoped to the CALLER'S OWNER only:
 #     neither lands anything on the shared branch, so a lane's PR (and its CI
 #     and review) may proceed while a hunt runs; the merge above is where it
@@ -34,8 +34,8 @@
 #     it does not own is exactly the cross-session trespass the worktree-owner
 #     rules forbid). When a command is allowed while OTHER owners still have
 #     pending stacks, a NON-blocking notice is printed to stderr so the
-#     information is not lost; a merge held only by an unattributed or stale
-#     owner is told to wait or ask, never to destroy or clear.
+#     information is not lost; it is told to wait or ask, never to destroy
+#     or clear.
 #   * The legacy flat sentinel `.markgate-bughunt-pending` carries no owner
 #     attribution, so it stays conservative and blocks every verb for every
 #     caller.
@@ -104,7 +104,9 @@ session_id=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || ech
 # command text can follow in general. Stack arguments this parse cannot read
 # (quoted, `$`-expanded, globbed) list the SESSION in `+unreadable` instead
 # (`+` is outside the key charset), which holds that session's merges on
-# every other owner file; it lapses only with the session id. A resumed
+# every other owner file; it lapses with the session id, or once
+# `bughunt-track.sh add` records the expanded names itself (`+recorded`,
+# from CLAUDE_CODE_SESSION_ID). A resumed
 # session (`claude -r` / `-c`) gets a NEW id: re-running the idempotent `add`
 # of its stacks re-binds them (hunt-bugs SKILL.md).
 _bh_key() { printf '%s' "$1" | sed 's#[^A-Za-z0-9._-]#_#g'; }
@@ -315,14 +317,13 @@ done
 #   * a file listing a stack THIS SESSION armed (its stack list above) -- a
 #     hunt lands its fix from a lane worktree with no owner key of its own, so
 #     the session's stack names are what tie the lane to the hunt;
-#   * a file listing a stack NO session recorded, any file when this payload
-#     has no session id, and every file for an `+unreadable` session: nothing
-#     says whose it is, so it may be this session's -- fail closed;
-#   * a STALE file (unchanged for CDKD_BUGHUNT_STALE_MINUTES, default 720 =
-#     12h; `bughunt-track.sh add` touches it only when it appends a NEW stack):
-#     a forgotten hunt, which any session's merge keeps surfacing.
-# A FRESH file whose stacks other sessions armed is a peer's live hunt: the
-# merge proceeds with a notice, since waiting on it protects nothing.
+#   * any file when this payload has no session id, and every file for an
+#     `+unreadable` session that `bughunt-track.sh add` never recorded
+#     (`+recorded`): it may be this session's -- fail closed.
+# Every other file -- a peer's hunt, a stack no session recorded, or one
+# STALE (unchanged for CDKD_BUGHUNT_STALE_MINUTES, default 720 = 12h) -- only
+# prints a notice: waiting on another session's stacks protects nothing, and
+# the account's leftover inventory catches a forgotten one.
 # git commit / pr create block on the caller's own sources only.
 stale_min="${CDKD_BUGHUNT_STALE_MINUTES:-720}"
 case "$stale_min" in '' | *[!0-9]*) stale_min=720 ;; esac
@@ -330,40 +331,29 @@ sessions_dir="${main_root}/.markgate-bughunt-sessions.d"
 session_sources=()
 held_sources=()
 live_sources=()
+stale_sources=()
 # A session whose `add` arguments could not be read holds on every file.
 unreadable=0
-[ -n "$session_id" ] && grep -qxF -- "$session_id" "${sessions_dir}/+unreadable" 2>/dev/null && unreadable=1
+[ -n "$session_id" ] && grep -qxF -- "$session_id" "${sessions_dir}/+unreadable" 2>/dev/null \
+  && ! grep -qxF -- "$session_id" "${sessions_dir}/+recorded" 2>/dev/null && unreadable=1
 my_list="${sessions_dir}/$(printf '%s' "$session_id" | sed 's#[^A-Za-z0-9._-]#_#g')"
-peer_lists=()
-if [ -d "$sessions_dir" ]; then
-  while IFS= read -r l; do
-    [ "$l" = "$my_list" ] || peer_lists+=("$l")
-  done < <(find "$sessions_dir" -maxdepth 1 -type f ! -name '+unreadable' 2>/dev/null)
-fi
 for f in ${other_sources[@]+"${other_sources[@]}"}; do
-  # Per stack: this session armed it (mine), another session did (peer), or
-  # nobody is recorded for it (unrecorded).
   mine=0
-  unrecorded=0
   while IFS= read -r stack; do
-    # A blank line is no stack; any other line no list can match exactly
-    # (whitespace included) counts as unrecorded below.
-    case "$stack" in '' | *[![:space:]]*) ;; *) continue ;; esac
     [ -n "$stack" ] || continue
     if [ -n "$session_id" ] && grep -qxF -- "$stack" "$my_list" 2>/dev/null; then
       mine=1
-    elif [ "${#peer_lists[@]}" -eq 0 ] || ! grep -qxF -- "$stack" "${peer_lists[@]}" 2>/dev/null; then
-      unrecorded=1
     fi
   done <"$f"
   if [ "$mine" -eq 1 ]; then
     session_sources+=("$f")
-  elif [ -z "$session_id" ] || [ "$unrecorded" -eq 1 ] || [ "$unreadable" -eq 1 ]; then
-    held_sources+=("$f")
-  elif [ -n "$(find "$f" -mmin +"$stale_min" 2>/dev/null)" ]; then
+  elif [ -z "$session_id" ] || [ "$unreadable" -eq 1 ]; then
     held_sources+=("$f")
   else
     live_sources+=("$f")
+    if [ -n "$(find "$f" -mmin +"$stale_min" 2>/dev/null)" ]; then
+      stale_sources+=("$f")
+    fi
   fi
 done
 
@@ -406,6 +396,13 @@ if [ "$pending" -eq 0 ]; then
         echo "yours to act on: only the owning session (or a human) may destroy them."
         echo "Resumed your own hunt? Re-run bughunt-track.sh add <its stacks> from the"
         echo "tree that armed it, so the merge gate knows this session again."
+        if [ "${#stale_sources[@]}" -gt 0 ]; then
+          echo "Unchanged for ${stale_min}+ minutes, so possibly forgotten (tell the"
+          echo "maintainer; never destroy them yourself):"
+          for f in "${stale_sources[@]}"; do
+            echo "  - $(basename "$f")"
+          done
+        fi
       } >&2
     fi
   fi
@@ -434,8 +431,8 @@ if [ "$own_pending" -eq 0 ] && [ "${#session_sources[@]}" -gt 0 ]; then
     echo "CDKD_BUGHUNT_OWNER set to that owner)."
     if [ "${#held_sources[@]}" -gt 0 ]; then
       echo
-      echo "The merge also waits on other owners' stacks with no session record or"
-      echo "unchanged for ${stale_min} minutes (NOT yours to destroy):"
+      echo "The merge also waits on other owners' stacks this gate cannot attribute"
+      echo "(NOT yours to destroy unless the run id is yours):"
       for f in "${held_sources[@]}"; do
         ob="$(basename "$f")"
         grep -vE '^[[:space:]]*$' "$f" 2>/dev/null | sed "s|^|  - |;s|\$| (owner file: ${ob})|"
@@ -461,18 +458,16 @@ if [ "$own_pending" -eq 0 ] && [ "$unreadable" -eq 1 ]; then
 fi
 if [ "$own_pending" -eq 0 ]; then
   {
-    echo "Blocked by bughunt-clean-gate: gh pr merge waits on another owner's"
-    echo "bug-hunt stacks that carry no session record or have not changed for"
-    echo "${stale_min} minutes (${pending} stack(s)):"
+    echo "Blocked by bughunt-clean-gate: this gh pr merge carries no session id, so"
+    echo "the gate cannot tell whether these bug-hunt stacks are this session's"
+    echo "(${pending} stack(s)):"
     for f in "${held_sources[@]}"; do
       ob="$(basename "$f")"
       grep -vE '^[[:space:]]*$' "$f" 2>/dev/null | sed "s|^|  - |;s|\$| (owner file: ${ob})|"
     done
     echo
-    echo "These are NOT yours to act on: do not destroy them or run"
-    echo "bughunt-track.sh clear. A fresh one is a hunt still running: wait for"
-    echo "it (poll ${pending_dir}/). A stale one may be forgotten: ask the"
-    echo "maintainer before anyone destroys it."
+    echo "Do not destroy them or run bughunt-track.sh clear unless the run id is"
+    echo "yours; otherwise wait for them (poll ${pending_dir}/)."
   } >&2
   exit 2
 fi

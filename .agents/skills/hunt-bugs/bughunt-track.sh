@@ -39,6 +39,18 @@ case "${cmd}" in
         echo "${stack}" >>"${OWNER_FILE}"
       fi
     done
+    # The gate cannot read `$`-expanded names from the command text, so record
+    # this session's stacks here; `+recorded` lifts its `+unreadable` hold.
+    if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+      SESSIONS_DIR="${REPO_ROOT}/.markgate-bughunt-sessions.d"
+      SESSION_FILE="${SESSIONS_DIR}/$(printf '%s' "${CLAUDE_CODE_SESSION_ID}" | sed 's#[^A-Za-z0-9._-]#_#g')"
+      mkdir -p "${SESSIONS_DIR}"
+      for stack in "$@"; do
+        grep -qxF -- "${stack}" "${SESSION_FILE}" 2>/dev/null || echo "${stack}" >>"${SESSION_FILE}"
+      done
+      grep -qxF -- "${CLAUDE_CODE_SESSION_ID}" "${SESSIONS_DIR}/+recorded" 2>/dev/null \
+        || echo "${CLAUDE_CODE_SESSION_ID}" >>"${SESSIONS_DIR}/+recorded"
+    fi
     echo "tracked $# stack(s) under owner '${OWNER_KEY}'; bughunt-clean gate is now ARMED"
     ;;
 

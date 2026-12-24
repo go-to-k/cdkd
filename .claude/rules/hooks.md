@@ -77,8 +77,8 @@ refused for any commit**, and a merge waits on the seven contexts.
   `gh pr merge` while `/hunt-bugs` has un-destroyed AWS resources in its
   sentinel, until `bughunt-track.sh clear` after a verified destroy.
   `git commit` / `gh pr create` block on the CALLER's owner file; `gh pr merge`
-  on THIS session's in any tree (lane trees have no owner key), unattributed or
-  12h-stale ones; a peer's live hunt only notes (#7473).
+  on THIS session's in any tree (lane trees have no owner key); every other
+  session's stacks only note (#7473).
 
 ## Maintainer-approved exception (meets neither clause)
 
