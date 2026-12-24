@@ -332,6 +332,9 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
     expect(text('AWS::DynamoDB::Table', 'ProvisionedThroughput')).toContain(
       'while it sets BillingMode to PROVISIONED, or omits it'
     );
+    expect(text('AWS::ConnectCampaignsV2::Campaign', 'ConnectCampaignFlowArn')).toMatch(
+      /is refused while it omits ChannelSubtypeConfig too and it sets Type to \w+, or omits it/
+    );
     expect(text('AWS::DynamoDB::Table', 'BillingMode')).toContain(
       'without BillingMode is refused while it omits ProvisionedThroughput too'
     );

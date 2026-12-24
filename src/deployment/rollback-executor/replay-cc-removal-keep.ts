@@ -335,21 +335,20 @@ export function keptRemovalWarning(
 
 function besideText(row: CcRemovalMeasurement): string {
   const member = row.onlyWhileMemberDeclared;
-  if (member) return ` while ${safe(member.property)} declares ${safe(member.member)}`;
-  const declared = row.onlyWhileDeclared;
-  if (declared) return ` while it declares ${declared.map(safe).join(' or ')}`;
-  const absent = row.onlyWhileUndeclared;
-  return absent ? ` while it omits ${absent.map(safe).join(' and ')} too` : siblingText(row);
-}
-
-function siblingText(row: CcRemovalMeasurement): string {
   const sibling = row.onlyWhileSiblingValue;
-  if (sibling) {
-    const omitted = sibling.orUndeclared ? ', or omits it' : '';
-    return ` while it sets ${safe(sibling.property)} to ${sibling.values.map(String).map(safe).join(' or ')}${omitted}`;
-  }
+  const conditions = [
+    member && `${safe(member.property)} declares ${safe(member.member)}`,
+    row.onlyWhileDeclared && `it declares ${row.onlyWhileDeclared.map(safe).join(' or ')}`,
+    row.onlyWhileUndeclared && `it omits ${row.onlyWhileUndeclared.map(safe).join(' and ')} too`,
+    sibling &&
+      `it sets ${safe(sibling.property)} to ${sibling.values.map(String).map(safe).join(' or ')}` +
+        (sibling.orUndeclared ? ', or omits it' : ''),
+  ].filter((text) => text !== undefined);
   const others = row.unlessSiblingChanges;
-  return others ? ` unless it also changes ${others.map(safe).join(' or ')}` : '';
+  return (
+    (conditions.length > 0 ? ` while ${conditions.join(' and ')}` : '') +
+    (others ? ` unless it also changes ${others.map(safe).join(' or ')}` : '')
+  );
 }
 
 function withProperties(
