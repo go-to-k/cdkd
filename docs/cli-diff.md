@@ -13,8 +13,11 @@ so it is safe to run at any time.
 # the single stack in the app
 cdkd diff
 
-# one stack by name
+# one stack by name, and the stacks it depends on
 cdkd diff MyStack
+
+# that stack alone
+cdkd diff MyStack --exclusively
 
 # every stack under a stage
 cdkd diff 'MyStage/*'
@@ -282,8 +285,8 @@ the same stacks shows it on this line, with the stacks that still use it,
 instead of on the line above. It is no
 change: `--fail` and `--fail-on=destructive` ignore it, and
 `--require-approval` does not ask about it. A diff whose run also takes in
-those stacks lists it to delete, as a deploy of them all deletes it. The diff
-has no `-e`, so it lists to delete a copy a `cdkd deploy -e` would keep. The diff reads
+those stacks lists it to delete, as a deploy of them all deletes it. Pass `-e`
+to the diff when you deploy with `-e`. The diff reads
 the other stacks' state only while such a copy is kept; one it cannot read
 leaves the copy listed to delete.
 
@@ -440,6 +443,7 @@ The full rules are in
 | `--all` | off | Diff every top-level stack in the app. Use `'**'` to include Stage stacks. |
 | `--stack <name>` | — | A single stack name, as an alternative to the positional argument. |
 | `--output <path>` | `cdk.out` | Synthesis output directory. |
+| `-e`, `--exclusively` | off | Diff only the stacks you name, not the stacks they depend on. |
 | `--recursive` | off | Diff every nested stack against its own state. See [`--recursive`](#recursive-nested-stacks). |
 | `--allow-change <selector>` | `cdk.json` | Exclude expected changes from [the selected check](#allow-change). Repeatable. |
 | `--fail-on <kind>` | `never` | Exit `1` on `any-change`, `broadening` or `destructive` changes. See [`--fail-on`](#fail-on). |

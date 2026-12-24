@@ -124,8 +124,7 @@ async function diffProducer(opts: { held: boolean; selection: string[] }) {
     backend,
     opts.selection.map((name) => app[name]!),
     Object.values(app),
-    async () => 'us-east-1',
-    { cfnFallback: false, profile: undefined }
+    async () => 'us-east-1'
   );
   const tree = await buildDiffTree({
     stackName: 'Prod',

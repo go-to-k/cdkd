@@ -403,7 +403,7 @@ for stack in "${STACK}" "${CONSUMER}"; do
     extra=()
     rc=0
     [ "${fmt}" = json ] && extra=(--json)
-    env -u CDKD_TEST_UPDATE CDKD_TEST_CONSUMER_SUFFIX=true node "${LOCAL_DIST}" diff "${stack}" \
+    env -u CDKD_TEST_UPDATE CDKD_TEST_CONSUMER_SUFFIX=true node "${LOCAL_DIST}" diff "${stack}" -e \
       --state-bucket "${STATE_BUCKET}" --region "${REGION}" ${extra[@]+"${extra[@]}"} >"${DIFF_OUT}" 2>&1 || rc=$?
     assert_no_key "cdkd diff ${stack} (${fmt})" "${DIFF_OUT}" "${rc}"
     if ! grep -q 'Value' "${DIFF_OUT}" || ! grep -qF '"***-x"' "${DIFF_OUT}"; then

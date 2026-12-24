@@ -63,6 +63,8 @@ This applies to a stack that meets all three conditions:
 - CloudFormation has it in that stack's region, and the stack was created
   successfully or is being created.
 
+`cdkd diff AppStack` and `cdkd validate AppStack` leave it out in the same way.
+
 The stacks that only `SharedStack` depends on are left alone too. Deploy
 `SharedStack` with `cdk deploy` before `AppStack` when both change.
 

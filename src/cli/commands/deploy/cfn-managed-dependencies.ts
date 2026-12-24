@@ -92,6 +92,8 @@ export async function selectDeployStacks<T extends ClosureStack>(input: {
   logger: Record<'debug' | 'info' | 'warn', (message: string) => void>;
   /** Called as the lookups start, with every stack the run may deploy. */
   whileAsking?: (stacks: readonly T[]) => void;
+  /** Called once per dependency the deploy takes, with the stack that needs it. */
+  onIncluded?: (dependency: T, requiredBy: T) => void;
 }): Promise<DeployStackSelection<T>> {
   const { selected, allStacks, stateBackend, regionFor, logger } = input;
   const walk = dependencyWalker(allStacks);
@@ -157,6 +159,7 @@ export async function selectDeployStacks<T extends ClosureStack>(input: {
     logger.debug(
       safeMsg`Auto-including dependency stack: ${dependency.stackName} (required by ${requiredBy.stackName})`
     );
+    input.onIncluded?.(dependency, requiredBy);
     return true;
   });
   return { stacks, leftToCloudFormation };

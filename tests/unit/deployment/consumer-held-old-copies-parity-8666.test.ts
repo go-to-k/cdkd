@@ -191,7 +191,7 @@ async function previews(c: Case): Promise<Record<string, string[]>> {
     ...(c.where === 'viaDependent' ? [app.Dep] : []),
   ];
   const diffBackend = backend(c, false);
-  const diffKept = await keptOldCopiesReaders(diffBackend as never, selected, Object.values(app), async () => REGION, { cfnFallback: false, profile: undefined })(
+  const diffKept = await keptOldCopiesReaders(diffBackend, selected, Object.values(app), async () => REGION)(
     'Prod',
     REGION
   )(state);
@@ -288,7 +288,7 @@ describe('old copies held for consumers: preview and gates match the deploy (#86
     const state = producerState(c);
     expect((await oldCopiesKeptByThisDeploy(engine, 'Prod', state)).size).toBe(0);
     expect(
-      (await keptOldCopiesReaders(diffBackend as never, [app.Prod], Object.values(app), regionOf, { cfnFallback: false, profile: undefined })('Prod', REGION)(state))
+      (await keptOldCopiesReaders(diffBackend, [app.Prod], Object.values(app), regionOf)('Prod', REGION)(state))
         .size
     ).toBe(0);
     expect(engine.stateBackend.listStacks).not.toHaveBeenCalled();
@@ -313,21 +313,19 @@ describe('old copies held for consumers: preview and gates match the deploy (#86
     // `Cons` in eu-west-1 is selected; the one in us-east-1 naming the copy is not.
     const diffBackend = backend(c, false);
     const kept = await keptOldCopiesReaders(
-      diffBackend as never,
+      diffBackend,
       [app.Prod, app.Cons],
       Object.values(app),
-      regionOf,
-      { cfnFallback: false, profile: undefined }
+      regionOf
     )('Prod', REGION)(state);
     expect(keptOldCopies('Prod', state, kept).map((k) => k.heldBy)).toEqual([['Cons']]);
     // With `Cons` resolved to us-east-1 it is in the run, so not read.
     regions['Cons'] = REGION;
     const inRunKept = await keptOldCopiesReaders(
-      backend(c, false) as never,
+      backend(c, false),
       [app.Prod, app.Cons],
       Object.values(app),
-      regionOf,
-      { cfnFallback: false, profile: undefined }
+      regionOf
     )('Prod', REGION)(state);
     expect(inRunKept.size).toBe(0);
   });

@@ -953,6 +953,7 @@
     {
       "flag": "--no-cfn-fallback",
       "integs": [
+        "cfn-managed-dependency",
         "cross-stack-cfn-fallback"
       ]
     },

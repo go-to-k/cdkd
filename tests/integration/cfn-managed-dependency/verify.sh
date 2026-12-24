@@ -179,6 +179,16 @@ done
 SHARED_ARN="$(cfn_output "${SHARED}" QueueArn)"
 NAMED_ARN="$(cfn_output "${NAMED}" TopicArn)"
 
+echo "==> Phase 1a: cdkd diff and validate ${APP} leave ${SHARED} out, as the deploy will"
+OUT="$(cdkd_ok diff "${APP}")"
+assert_line "${OUT}" "${SHARED} (${REGION}) stays with CloudFormation"
+assert_no_line "${OUT}" "AWS::SQS::Queue"
+OUT="$(cdkd_ok validate "${APP}")"
+assert_line "${OUT}" "Validating 1 of"
+OUT="$(cdkd_ok diff "${APP}" --no-cfn-fallback)"
+assert_line "${OUT}" "Including dependency stack ${SHARED}"
+assert_line "${OUT}" "AWS::SQS::Queue"
+
 echo "==> Phase 1: cdkd deploy ${APP} leaves ${SHARED} to CloudFormation"
 OUT="$(cdkd_ok deploy "${APP}" --yes)"
 assert_line "${OUT}" "${SHARED} (${REGION}) stays with CloudFormation"
