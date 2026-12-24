@@ -100,7 +100,6 @@ export interface UnderLockFrame {
   refusalRecovery: LockRecoveryContext;
   stackLockBase: StackLockBase;
   journaledOrphans: Awaited<ReturnType<typeof loadJournaledOrphans>>;
-  needsStrongRefCheck: boolean;
   stackNoEchoValues: () => Promise<RecordedSecretValues | undefined>;
   destroyProviderRegistry: DestroyRunnerContext['providerRegistry'];
   destroyAwsClients: AwsClients | undefined;
@@ -117,7 +116,6 @@ export async function destroyStackUnderLock({
   refusalRecovery,
   stackLockBase,
   journaledOrphans,
-  needsStrongRefCheck,
   stackNoEchoValues,
   destroyProviderRegistry,
   destroyAwsClients,
@@ -167,7 +165,6 @@ export async function destroyStackUnderLock({
     refusalRecovery,
     lock,
     restoreBaseRegionAndClients,
-    needsStrongRefCheck,
   });
 
   const remainingResources: Record<string, ResourceState> = { ...state.resources };

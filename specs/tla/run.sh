@@ -217,6 +217,9 @@ BUG_CONFIGS="$BUG_CONFIGS lattice-target-drain/D-prefix:AppliedIsTrue lattice-ta
 # state-destroy-order/CdkdStateDestroyOrder.tla (#9137).
 CI_CONFIGS="$CI_CONFIGS state-destroy-order/S state-destroy-order/U"
 BUG_CONFIGS="$BUG_CONFIGS state-destroy-order/S-prefix:AllNamedDestroyed"
+# destroy-consumer-recheck/CdkdDestroyConsumerRecheck.tla (#9169).
+CI_CONFIGS="$CI_CONFIGS destroy-consumer-recheck/R"
+BUG_CONFIGS="$BUG_CONFIGS destroy-consumer-recheck/R-prefix:NoImportedProducerDestroyed destroy-consumer-recheck/R-orphans-prefix:NoUnlistedOrphanDropped"
 # create-interval/CdkdCreateInterval.tla (#9027; I-foreign: the assumption off).
 CI_CONFIGS="$CI_CONFIGS create-interval/I"
 BUG_CONFIGS="$BUG_CONFIGS create-interval/I-prefix:NoRefusedCreate create-interval/I-split-prefix:NoRefusedCreate create-interval/I-late-prefix:NoRefusedCreate create-interval/I-foreign:NoRefusedCreate"
@@ -283,6 +286,7 @@ module_for() {
     unread-removal) echo CdkdUnreadRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;
     state-destroy-order) echo MC.tla ;;
+    destroy-consumer-recheck) echo CdkdDestroyConsumerRecheck.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

@@ -47,6 +47,7 @@ import {
   SKIPPED_REMEDY,
   holdsSameResourcesAs,
   lostKeyRows,
+  mayPublishImportedExports,
   refuseNewPendingRequests,
   scanActiveConsumers,
 } from './helpers.js';
@@ -60,7 +61,6 @@ export interface RecheckFrame {
   refusalRecovery: LockRecoveryContext;
   lock: HeldStackLock;
   restoreBaseRegionAndClients: () => void;
-  needsStrongRefCheck: boolean;
 }
 
 export async function recheckUnderLock({
@@ -71,8 +71,8 @@ export async function recheckUnderLock({
   refusalRecovery,
   lock,
   restoreBaseRegionAndClients,
-  needsStrongRefCheck,
 }: RecheckFrame): Promise<void> {
+  let underLock: StackState;
   try {
     const [current, marker] = await Promise.all([
       ctx.stateBackend.getState(stackName, regionForState),
@@ -86,6 +86,7 @@ export async function recheckUnderLock({
         'STATE_CHANGED'
       );
     }
+    underLock = current.state;
     // Turning termination protection on leaves the rows unchanged, so check it again under the
     // lock.
     if (current.state.terminationProtection === true && ctx.removeProtection !== true) {
@@ -110,7 +111,8 @@ export async function recheckUnderLock({
     throw error;
   }
 
-  if (needsStrongRefCheck) {
+  // From both reads: a deploy can add an export while the prompt waits, leaving the rows unchanged.
+  if (mayPublishImportedExports(state) || mayPublishImportedExports(underLock)) {
     // Before the main try/finally: release the lock here on any exit, including a scan failure.
     const releaseThenUnregister = async (): Promise<void> => {
       await lock.release({
