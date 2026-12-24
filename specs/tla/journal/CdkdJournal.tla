@@ -296,7 +296,7 @@ RbPop ==          \* replay.ts#runRollbackReplay -> deferred-readers.ts#popCarry
           \* is left -> deleteState, which deletes the ledger first
           \* (state-record.ts#deleteState); with LedgerGuard, not while the ledger names a
           \* create whose token a live resource holds (ledger-hold.ts#ledgerHoldsRecord ->
-          \* create-token-holders.ts#nothingLeftOf). One step: the record and ledger
+          \* create-token-holders.ts#unsettledCreates). One step: the record and ledger
           \* deletes are the replay's last writes.
           /\ IF /\ jr[1].initial
                 /\ \A r \in Res : st[r] = 0

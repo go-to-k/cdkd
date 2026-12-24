@@ -50,7 +50,13 @@ sweep_orphans() {
       --output text 2>/dev/null); do
       [ "${fs}" = "None" ] && continue
       echo "    sweeping file system ${fs}"
-      aws efs delete-file-system --file-system-id "${fs}" --region "${REGION}" >/dev/null 2>&1
+      # EFS refuses the delete while the file system is still being created.
+      for _i in $(seq 1 24); do
+        aws efs delete-file-system --file-system-id "${fs}" --region "${REGION}" >/dev/null 2>&1 && break
+        [ "$(aws efs describe-file-systems --file-system-id "${fs}" --region "${REGION}" \
+          --query 'FileSystems[0].LifeCycleState' --output text 2>/dev/null)" = "creating" ] || break
+        sleep 5
+      done
     done
     for oai in $(aws cloudfront list-cloud-front-origin-access-identities \
       --query "CloudFrontOriginAccessIdentityList.Items[?Comment=='${OAI_COMMENT}'].Id" \
@@ -403,10 +409,6 @@ if [ -z "${FS_DROPPED}" ] || [ -z "${OLD_ENTRY}" ]; then
   echo "FAIL: the failed deploy kept no file system ('${FS_DROPPED}') or no ledger entry ('${OLD_ENTRY}') (premise)" >&2
   exit 1
 fi
-if [ "$(jq -r '.resourceType // empty' <<<"${OLD_ENTRY}")" != "AWS::EFS::FileSystem" ]; then
-  echo "FAIL: the ledger entry does not name its resource type: ${OLD_ENTRY}" >&2
-  exit 1
-fi
 
 CDKD_TEST_DROP_FS=true node "${LOCAL_DIST}" deploy "${STACK_A}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -420,21 +422,32 @@ if jq -e '.sent.TokenScopeFs' <<<"${LEDGER_NOW}" >/dev/null; then
 fi
 echo "    OK: the deploy that deleted ${FS_DROPPED} forgot its ledger entry"
 
-# What a cdkd before #9145 leaves: the entry of the deleted file system, with no type.
-jq -c --argjson e "${OLD_ENTRY}" '.sent.TokenScopeFs = ($e | del(.resourceType))' <<<"${LEDGER_NOW}" \
+# What a cdkd before #9145 leaves: the entry of the deleted file system, with no type and no id.
+jq -c --argjson e "${OLD_ENTRY}" '.sent.TokenScopeFs = ($e | del(.resourceType, .createdId))' <<<"${LEDGER_NOW}" \
   | aws s3 cp - "s3://${STATE_BUCKET}/$(ledger_key "${STACK_A}")" --content-type application/json
 DESTROY_RC=0
 CDKD_TEST_DROP_FS=true node "${LOCAL_DIST}" destroy "${STACK_A}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --force || DESTROY_RC=$?
+  --force > "${DEPLOY_LOG}" 2>&1 || DESTROY_RC=$?
+cat "${DEPLOY_LOG}"
 if [ "${DESTROY_RC}" -ne 0 ]; then
+  # An entry with no type may be an FSx one, and FSx does not say which create made a file system.
+  if grep -q "AWS::FSx::FileSystem .* was created about when its create was sent" "${DEPLOY_LOG}"; then
+    echo "FAIL: another run's FSx file system in this account and Region, created meanwhile, holds the untyped entry (not issue #9145); run this fixture again without it" >&2
+    exit 1
+  fi
   echo "FAIL: the destroy exited ${DESTROY_RC} with an old ledger entry of a file system AWS no longer has (issue #9145 NOT closed)" >&2
   exit 1
 fi
 assert_gone "state file for ${STACK_A} still exists after the dropped-file-system arm" aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "${STACK_A}")"
 assert_gone "create-token ledger for ${STACK_A} still exists after the dropped-file-system arm (#9145)" aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(ledger_key "${STACK_A}")"
 echo "    OK: the destroy finished"
+if [ "$(jq -r '.resourceType // empty' <<<"${OLD_ENTRY}")" != "AWS::EFS::FileSystem" ] \
+  || [ "$(jq -r '.createdId // empty' <<<"${OLD_ENTRY}")" != "${FS_DROPPED}" ]; then
+  echo "FAIL: the ledger entry does not name its resource type and ${FS_DROPPED}: ${OLD_ENTRY}" >&2
+  exit 1
+fi
 
 echo "==> Phase 6: deploy ${STACK_NET}, then ${STACK_FSX_A} and ${STACK_FSX_B} (shared subnet + security group)"
 node "${LOCAL_DIST}" deploy "${STACK_NET}" \

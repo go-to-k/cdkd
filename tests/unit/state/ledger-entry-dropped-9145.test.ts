@@ -141,8 +141,12 @@ describe('a stack whose resources are all gone can be destroyed (#9145)', () => 
 
 let ids = 9_145_000;
 /** As FSx: no token to look up, and another stack's file systems made after this one's. */
-const runTokenless = async (cmds: Cmd[], strangers = ['fs-900']): Promise<World> => {
-  const w = new World(++ids, false, RES);
+const runTokenless = async (
+  cmds: Cmd[],
+  strangers = ['fs-900'],
+  base = false
+): Promise<World> => {
+  const w = new World(++ids, base, RES);
   w.tokenless = { strangers };
   for (const [i, cmd] of cmds.entries()) await runCommand(w, cmd, i);
   return w;
@@ -158,12 +162,13 @@ describe("another stack's file system never holds an entry whose own is known (#
   });
 
   it('also when nothing was sent after the create', async () => {
-    const w = await runTokenless([
-      deploy({ change: [false, true] }),
-      deploy({ change: [true, false], failOn: 0, failMode: 'partial' }),
-    ]);
+    const w = await runTokenless(
+      [deploy({ bootstrap: true }), deploy({ failOn: 1, failMode: 'partial' })],
+      [],
+      true
+    );
     const sent = w.json<{ sent: Record<string, { createdId?: string }> }>(w.keys.ledger)!.sent;
-    expect(sent['A']!.createdId).toBe([...w.aws].find(([, l]) => l.logicalId === 'A')![0]);
+    expect(sent['B']!.createdId).toBe([...w.aws].find(([, l]) => l.logicalId === 'B')![0]);
   });
 
   it.each([

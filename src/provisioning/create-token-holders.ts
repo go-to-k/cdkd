@@ -253,10 +253,7 @@ export async function forgetSettledCreates(
           if (recorded !== undefined) unknown.push(ref);
         } else {
           getLogger().warn(
-            safeMsg`${logicalId}: an earlier deploy may have left a resource behind: ` +
-              `${describeHolders(verdict.holders)}. This stack does not track it. Delete it in AWS ` +
-              `if this stack made it and you do not need it; until then ` +
-              `${proseQuoted(cdkdRemedy('cdkd destroy'))} may keep this stack's record.`
+            safeMsg`${logicalId}: an earlier deploy may have left a resource behind: ${describeHolders(verdict.holders)}. This stack does not track it. Delete it in AWS if this stack made it and you do not need it; until then ${proseQuoted(cdkdRemedy('cdkd destroy'))} may keep this stack's record.`
           );
         }
       }
