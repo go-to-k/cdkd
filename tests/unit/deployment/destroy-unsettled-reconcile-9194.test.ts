@@ -9,6 +9,7 @@ import {
   type DestroyUnsettledDeps,
 } from '../../../src/deployment/deploy-engine/deploy-flow/destroy-unsettled.js';
 import { refuseDestroyUnsettledForRefactor } from '../../../src/state/destroy-unsettled.js';
+import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -171,6 +172,23 @@ describe('reconcileDestroyUnsettled (go-to-k/cdkd#9194)', () => {
       );
       expect(state.resources['A'], label).toBeDefined();
       expect(state.destroyUnsettled, label).toEqual({ since: 1 });
+    }
+  });
+
+  it('asks a throttled read again instead of refusing', async () => {
+    guardReadRetryDelays.sleep = async () => undefined;
+    try {
+      let calls = 0;
+      const { d } = deps(async () => {
+        calls++;
+        if (calls === 1) throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+        return RESOURCE_NOT_FOUND;
+      });
+      const state = stateWith({ A: rec() });
+      expect(await reconcileDestroyUnsettled(d, 'S', state)).toBe(1);
+      expect(calls).toBe(2);
+    } finally {
+      delete guardReadRetryDelays.sleep;
     }
   });
 

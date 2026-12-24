@@ -8,6 +8,7 @@ import { CdkdError } from '../../../utils/error-handler.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import { retiredNameGenerationsAfter } from '../../../state/name-generation.js';
+import { withGuardReadRetry } from '../../guard-read-retry.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import { LONGEST_DEFAULT_DEADLINE_MS } from '../../../provisioning/slow-cc-operation-timeouts.js';
 
@@ -69,15 +70,23 @@ export async function readSuspect(
       provisionedBy: record.provisionedBy,
     });
     const properties = record.properties ?? {};
-    let read: () => Promise<unknown>;
-    if (provider.readCurrentState !== undefined) {
-      const own = provider.readCurrentState.bind(provider);
-      read = () => own(record.physicalId, logicalId, record.resourceType, properties);
-    } else {
-      const cc = deps.providerRegistry.getCloudControlProvider();
-      read = () =>
-        cc.readCurrentState(record.physicalId, logicalId, record.resourceType, properties);
-    }
+    // A throttle is asked again: refusing on it would block a deploy that should proceed.
+    const read = (): Promise<unknown> =>
+      withGuardReadRetry(
+        () =>
+          provider.readCurrentState !== undefined
+            ? provider.readCurrentState(
+                record.physicalId,
+                logicalId,
+                record.resourceType,
+                properties
+              )
+            : deps.providerRegistry
+                .getCloudControlProvider()
+                .readCurrentState(record.physicalId, logicalId, record.resourceType, properties),
+        `${logicalId} existence`,
+        { silent: true }
+      );
     const printed = deps.withPrinting;
     const result = await withinTimeout(
       printed === undefined ? read : () => printed(logicalId, read),

@@ -111,11 +111,14 @@ export async function loadStateOrEmpty(
       );
     }
     if (markerRefusal !== undefined) deployRefusals.push(markerRefusal);
+    // A possible refusal: the deploy refuses when it cannot read a suspect.
     if (destroySuspectsOf(result.state) !== undefined) {
-      logger.warn(
+      warnOfRefusal(
+        logger,
+        stackName,
         safeMsg`The last cdkd destroy of ${stackName} was interrupted: its state may name resources ` +
           'that destroy deleted, which this preview shows unchanged. cdkd deploy checks each one ' +
-          'in AWS first and re-creates what is gone.'
+          'in AWS first, re-creates what is gone, and refuses when it cannot read one.'
       );
     }
     const newerVersion = readOnlyStateVersionOf(result.state);

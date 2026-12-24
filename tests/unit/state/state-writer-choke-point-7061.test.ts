@@ -183,8 +183,10 @@ const SITES: Record<string, Site> = {
     { kind: 'carry', why: 'removes moved records and their marks from the source stack', count: 1 },
   ['src/cli/commands/destroy-runner/under-lock.ts#destroyStackUnderLock#buildDestroySnapshot()']: {
     kind: 'carry',
-    why: 'the loaded records minus the deleted ones, with outputs and exports emptied',
-    count: 1,
+    why:
+      'the loaded records minus the deleted ones, with outputs and exports emptied: the final ' +
+      'preserve save, the destroyUnsettled save before the first delete and the force-quit save',
+    count: 3,
   },
   ['src/cli/commands/destroy-runner/under-lock.ts#persistStateAfterDelete#buildDestroySnapshot()']: {
     kind: 'carry',
