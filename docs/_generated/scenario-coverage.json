@@ -3456,6 +3456,11 @@
       "scenarios": []
     },
     {
+      "name": "rds-late-applied-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rds-multiaz-cluster",
       "annotated": false,
       "scenarios": []
@@ -5694,6 +5699,7 @@
     "rds-express-cluster",
     "rds-fix-forward-orphan",
     "rds-instance-managed-ad",
+    "rds-late-applied-update",
     "rds-multiaz-cluster",
     "rds-option-group-revert",
     "recreate-mixed-direction",

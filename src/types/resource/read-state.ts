@@ -37,4 +37,6 @@ export interface ReadCurrentStateContext {
   driftBaseline?: Readonly<Record<string, unknown>>;
   /** The baseline an in-place update's own capture replaces. */
   previousBaseline?: Readonly<Record<string, unknown>>;
+  /** What the write started from, on the read after an in-place update or its revert. */
+  previousProperties?: Readonly<Record<string, unknown>>;
 }

@@ -78,7 +78,7 @@ cleanup() {
   LEFT_BY_NAME=""
   case "${NAME_PREFIX}" in
     cdkdvpclatticedefaultname-)
-      for id in $(tg_ids_by_prefix) $(service_ids_by_prefix); do
+      for id in $(service_ids_by_prefix) $(tg_ids_by_prefix); do
         if [ "${PRE_RUN}" = "1" ]; then
           LEFT_BY_NAME="${LEFT_BY_NAME} ${id}"
         else
@@ -132,6 +132,40 @@ tg_field() { # usage: tg_field <query>; strict, no fallback
 }
 service_field() { # usage: service_field <query>; strict, no fallback
   aws vpc-lattice get-service --region "${REGION}" --service-identifier "${SERVICE_ARN}" --query "$1" --output text
+}
+target_states() { # prints `<id>=<status>` per target
+  aws vpc-lattice list-targets --region "${REGION}" --target-group-identifier "${TG_ARN}" \
+    --query 'items[].[id,status]' --output text | awk '{print $1 "=" $2}' | sort | tr '\n' ' '
+}
+# Cloud Control must still list the draining target, or the phase proves nothing.
+assert_draining_premise() { # $1 = phase label
+  local states listed
+  states="$(target_states)" || return 1
+  listed="$(aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::VpcLattice::TargetGroup \
+    --identifier "${TG_ARN}" --query 'ResourceDescription.Properties' --output text)" || return 1
+  if ! grep -qF '10.0.0.11=DRAINING' <<<"${states}" || ! grep -qF '10.0.0.11' <<<"${listed}"; then
+    echo "FAIL: premise gone $1: 10.0.0.11 is not draining on AWS and listed by Cloud Control (${states}/ ${listed})" >&2
+    exit 1
+  fi
+  echo "    premise $1: ${states}"
+}
+assert_target_registered() { # $1 = phase label
+  local states=""
+  for _ in $(seq 1 60); do
+    states="$(target_states)" || return 1
+    if grep -qE '10\.0\.0\.11=(INITIAL|HEALTHY|UNHEALTHY|UNAVAILABLE)' <<<"${states}"; then return 0; fi
+    sleep 5
+  done
+  echo "FAIL: 10.0.0.11 is not registered $1 (${states})" >&2
+  exit 1
+}
+run_drift() { # usage: run_drift <expected exit code> <phase label> [args...]
+  local want="$1" label="$2" rc=0
+  shift 2
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" "$@" >"${WORK_DIR}/drift.log" 2>&1 || rc=$?
+  cat "${WORK_DIR}/drift.log"
+  [ "${rc}" -eq "${want}" ] ||
+    { echo "FAIL: drift ${label} exited ${rc}, expected ${want} (go-to-k/cdkd#9083)" >&2; exit 1; }
 }
 wait_active() { # $1 = label, $2 = field function
   local s=""
@@ -199,8 +233,16 @@ echo "==> Phase 2: diff (expect no changes)"
 CDKD_TEST_UPDATE= assert_clean_diff "after the create"
 echo "    diff reports no changes"
 
-echo "==> Phase 3: update (health check path /healthz, service auth type AWS_IAM)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+echo "==> Phase 3: update (health check path /healthz, one target taken off, service auth type AWS_IAM)"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${WORK_DIR}/update.log" 2>&1 ||
+  { cat "${WORK_DIR}/update.log"; echo "FAIL: the update failed" >&2; exit 1; }
+assert_draining_premise "after the update"
+cat "${WORK_DIR}/update.log"
+if grep -qF 'cc-silent-noop' "${WORK_DIR}/update.log"; then
+  echo "FAIL: the update reports the draining target as not applied (go-to-k/cdkd#9083)" >&2
+  exit 1
+fi
+run_drift 0 "after the update"
 wait_active "target group" tg_field
 wait_active "service" service_field
 [ "$(tg_field config.healthCheck.path)" = "/healthz" ] ||
@@ -218,7 +260,26 @@ STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION
 CDKD_TEST_UPDATE=true assert_clean_diff "after the update"
 echo "    both updated in place under their generated names; diff under the update mode is clean"
 
-echo "==> Phase 4: destroy"
+echo "==> Phase 3b: register the target again by hand, then drift --revert"
+UNREGISTERED="$(aws vpc-lattice register-targets --region "${REGION}" --target-group-identifier "${TG_ARN}" \
+  --targets id=10.0.0.11,port=80 --query 'length(unsuccessful || `[]`)' --output text)"
+[ "${UNREGISTERED}" = "0" ] || { echo "FAIL: 10.0.0.11 could not be registered by hand" >&2; exit 1; }
+assert_target_registered "by hand"
+run_drift 1 "after the hand registration"
+grep -qF '10.0.0.11' "${WORK_DIR}/drift.log" || { echo "FAIL: drift does not name the added target" >&2; exit 1; }
+run_drift 0 "--revert" --revert --yes
+assert_draining_premise "after the revert"
+run_drift 0 "after the revert"
+
+echo "==> Phase 3c: deploy the target again while it drains, then take it off again"
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+grep -qE '10\.0\.0\.11=(INITIAL|HEALTHY|UNHEALTHY|UNAVAILABLE)' <<<"$(target_states)" ||
+  { echo "FAIL: the deploy left 10.0.0.11 unregistered: $(target_states)" >&2; exit 1; }
+CDKD_TEST_UPDATE= run_drift 0 "after the target was declared again"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_draining_premise "before the destroy"
+
+echo "==> Phase 4: destroy (while the target drains)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 # Lattice deletes are asynchronous.

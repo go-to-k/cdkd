@@ -129,6 +129,7 @@
     "@aws-sdk/client-ssm": "^3.1195.0",
     "@aws-sdk/client-sts": "^3.1195.0",
     "@aws-sdk/client-supplychain": "^3.1189.0",
+    "@aws-sdk/client-vpc-lattice": "^3.1196.0",
     "@aws-sdk/client-wafv2": "^3.1189.0",
     "@aws-sdk/client-workspaces-instances": "^3.1189.0",
     "@aws-sdk/credential-provider-node": "^3.973.2",

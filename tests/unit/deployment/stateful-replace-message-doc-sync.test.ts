@@ -129,6 +129,7 @@ describe('the stateful-replace refusal and its documented example stay in sync',
       'src/deployment/deploy-engine/update-replace/preflight.ts',
       'src/deployment/recreate-target-readers.ts',
       'src/deployment/recreate-targets/validate.ts',
+      'src/deployment/refused-in-place-updates.ts',
       'src/deployment/replace-resource-targets.ts',
       'src/deployment/rollback-executor/replay-reverse-replacement.ts',
     ]);
@@ -138,6 +139,6 @@ describe('the stateful-replace refusal and its documented example stay in sync',
     const afterMarker = doc.slice(doc.indexOf(marker) + marker.length);
     const table = afterMarker.slice(0, afterMarker.indexOf('\n#'));
     const rows = table.split('\n').filter((line) => line.startsWith('| ') && line.includes(' | '));
-    expect(rows).toHaveLength(2 + 8);
+    expect(rows).toHaveLength(2 + 9);
   });
 });

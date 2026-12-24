@@ -18,6 +18,14 @@ const mockCloudControlSend = vi.fn();
 const mockLoggerWarn = vi.fn();
 const mockLoggerInfo = vi.fn();
 
+vi.mock('@aws-sdk/client-vpc-lattice', () => ({
+  VPCLatticeClient: class {
+    send = async () => ({ items: [] });
+    destroy(): void {}
+  },
+  ListTargetsCommand: class {},
+}));
+
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     cloudControl: {

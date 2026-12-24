@@ -1,4 +1,5 @@
 import type { CloudControlProvider } from '../cloud-control-provider.js';
+import { withoutDrainingTargets } from './lattice-draining-targets.js';
 import { underDeclaredKeys } from '../readback-key-aliases.js';
 import { GetResourceCommand, type GetResourceCommandOutput } from '@aws-sdk/client-cloudcontrol';
 import {
@@ -305,7 +306,12 @@ export async function readCurrentState(
       );
       recordDetectedCcInstanceVolumes(physicalId, parsed as Record<string, unknown>);
     }
-    return underDeclaredKeys(resourceType, properties, parsed as Record<string, unknown>);
+    const model = await withoutDrainingTargets(resourceType, parsed as Record<string, unknown>, {
+      physicalId,
+      region: () => this.cloudControlClient.config.region(),
+      debug: (message) => this.logger.debug(message),
+    });
+    return underDeclaredKeys(resourceType, properties, model);
   } catch (error) {
     const err = error as { name?: string };
     if (err.name === 'ResourceNotFoundException') {

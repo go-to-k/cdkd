@@ -384,7 +384,15 @@ export class ObservedCapture {
             target,
             undeclaredWrittenKeysOf(target.observedProperties!, target, since)
           );
-          await markUnappliedSentKeys(this.deps.logger, route, logicalId, target, prior, observed);
+          await markUnappliedSentKeys(
+            this.deps.logger,
+            route,
+            logicalId,
+            target,
+            prior,
+            observed,
+            () => buildReadCurrentStateContext({ resources: stateResources }, logicalId)
+          );
           const mask = createUnionSecretMasker([
             this.deps.printingSecretsFor(logicalId),
             this.deps.fingerprintNoEchoValues(),

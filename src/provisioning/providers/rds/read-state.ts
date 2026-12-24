@@ -1,6 +1,7 @@
 import { DescribeDBClustersCommand, DescribeDBInstancesCommand } from '@aws-sdk/client-rds';
 import { resolveExplicitPhysicalId } from '../../import-helpers.js';
 import type {
+  ReadCurrentStateContext,
   ResourceImportInput,
   ResourceImportResult,
   ResourceIdentityVerdict,
@@ -17,6 +18,12 @@ import { readAdditionalStorageVolumes } from './additional-storage-volumes.js';
 import { isDbIdentifier } from './shared.js';
 import { pendingMovedAttributeKeys } from './instance-moved-attributes.js';
 import { clusterNetworkingReadback } from './cluster-networking.js';
+import {
+  dropsManagedPassword,
+  holdsPendingValue,
+  isUnmovingDbStatus,
+  overlayOwnPendingValues,
+} from '../db-transition.js';
 
 /**
  * Keeps only recorded, templated or attempted roles: convergence would detach any other role
@@ -50,13 +57,15 @@ export async function readCurrentState(
   this: RDSProvider,
   physicalId: string,
   _logicalId: string,
-  resourceType: string
+  resourceType: string,
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   switch (resourceType) {
     case 'AWS::RDS::DBInstance':
-      return this.readCurrentStateDBInstance(physicalId);
+      return this.readCurrentStateDBInstance(physicalId, properties, context);
     case 'AWS::RDS::DBCluster':
-      return this.readCurrentStateDBCluster(physicalId);
+      return this.readCurrentStateDBCluster(physicalId, properties, context);
     case 'AWS::RDS::DBSubnetGroup':
       return this.readCurrentStateDBSubnetGroup(physicalId);
     default:
@@ -147,9 +156,31 @@ export async function readDbResourceIdIfExists(
   return found.resourceId;
 }
 
+/** Not `unsettledInTransition`: a deploy over a moving database waits in the modify's own retry. */
+export async function ownUpdateInTransition(
+  this: RDSProvider,
+  physicalId: string,
+  resourceType: string,
+  names: ReadonlySet<string>
+): Promise<ReadonlySet<string>> {
+  const settled = (status: string | undefined, pending: unknown): boolean =>
+    isUnmovingDbStatus(status) && !holdsPendingValue(pending);
+  if (resourceType === 'AWS::RDS::DBCluster') {
+    const cluster = await this.describeDBCluster(physicalId);
+    return settled(cluster?.Status, cluster?.PendingModifiedValues) ? new Set() : names;
+  }
+  if (resourceType === 'AWS::RDS::DBInstance') {
+    const instance = await this.describeDBInstance(physicalId);
+    return settled(instance?.DBInstanceStatus, instance?.PendingModifiedValues) ? new Set() : names;
+  }
+  return new Set();
+}
+
 export async function readCurrentStateDBInstance(
   this: RDSProvider,
-  physicalId: string
+  physicalId: string,
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let inst;
   try {
@@ -204,12 +235,15 @@ export async function readCurrentStateDBInstance(
   if (inst.IAMDatabaseAuthenticationEnabled !== undefined) {
     result['EnableIAMDatabaseAuthentication'] = inst.IAMDatabaseAuthenticationEnabled;
   }
-  if (inst.MasterUserSecret?.KmsKeyId !== undefined) {
-    result['MasterUserSecret'] = { KmsKeyId: inst.MasterUserSecret.KmsKeyId };
+  const managedSecret = dropsManagedPassword(properties, context)
+    ? undefined
+    : inst.MasterUserSecret;
+  if (managedSecret?.KmsKeyId !== undefined) {
+    result['MasterUserSecret'] = { KmsKeyId: managedSecret.KmsKeyId };
   }
   // RDS has a MasterUserSecret exactly while it manages the master password; there is no Describe
   // member for the flag.
-  result['ManageMasterUserPassword'] = inst.MasterUserSecret !== undefined;
+  result['ManageMasterUserPassword'] = managedSecret !== undefined;
   const sameName = [
     'BackupRetentionPeriod',
     'PreferredBackupWindow',
@@ -233,6 +267,7 @@ export async function readCurrentStateDBInstance(
   for (const key of sameName) {
     if (inst[key] !== undefined) result[key] = inst[key];
   }
+  overlayOwnPendingValues(result, inst.PendingModifiedValues, properties, context);
   if (inst.PerformanceInsightsEnabled !== undefined) {
     result['EnablePerformanceInsights'] = inst.PerformanceInsightsEnabled;
   }
@@ -278,7 +313,7 @@ export async function readCurrentStateDBInstance(
   }
   // Zone only for single-AZ: a Multi-AZ instance changes zone on every failover.
   if (inst.DBName !== undefined) result['DBName'] = inst.DBName;
-  if (inst.AvailabilityZone !== undefined && inst.MultiAZ !== true) {
+  if (inst.AvailabilityZone !== undefined && result['MultiAZ'] !== true) {
     result['AvailabilityZone'] = inst.AvailabilityZone;
   }
   for (const key of ['CharacterSetName', 'NcharCharacterSetName', 'Timezone'] as const) {
@@ -316,7 +351,9 @@ export async function readCurrentStateDBInstance(
 
 export async function readCurrentStateDBCluster(
   this: RDSProvider,
-  physicalId: string
+  physicalId: string,
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let cluster;
   try {
@@ -364,10 +401,13 @@ export async function readCurrentStateDBCluster(
   if (cluster.PubliclyAccessible !== undefined) {
     result['PubliclyAccessible'] = cluster.PubliclyAccessible;
   }
-  if (cluster.MasterUserSecret?.KmsKeyId !== undefined) {
-    result['MasterUserSecret'] = { KmsKeyId: cluster.MasterUserSecret.KmsKeyId };
+  const managedSecret = dropsManagedPassword(properties, context)
+    ? undefined
+    : cluster.MasterUserSecret;
+  if (managedSecret?.KmsKeyId !== undefined) {
+    result['MasterUserSecret'] = { KmsKeyId: managedSecret.KmsKeyId };
   }
-  result['ManageMasterUserPassword'] = cluster.MasterUserSecret !== undefined;
+  result['ManageMasterUserPassword'] = managedSecret !== undefined;
   // Emit only when AWS returns it: ModifyDBCluster rejects ServerlessV2ScalingConfiguration on
   // non-Serverless v2 clusters.
   if (
@@ -474,6 +514,9 @@ export async function readCurrentStateDBCluster(
   Object.assign(result, clusterNetworkingReadback(cluster));
   result['AssociatedRoles'] = associatedRolesReadback(cluster.AssociatedRoles);
   if (cluster.DBClusterArn) await this.attachTags(result, cluster.DBClusterArn);
+  overlayOwnPendingValues(result, cluster.PendingModifiedValues, properties, context, [
+    'BackupRetentionPeriod',
+  ]);
   return result;
 }
 

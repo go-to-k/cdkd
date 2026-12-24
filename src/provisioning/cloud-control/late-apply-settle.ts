@@ -14,6 +14,7 @@ import { FEATURE_GROUP_TYPE, showsFeatures } from './feature-group-second-call.j
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import { isRefusedBeforeSend } from './update-live-read.js';
+import { withoutDrainingTargets } from './lattice-draining-targets.js';
 import { holdsStandIn, sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagsHeld } from './segment-tags.js';
 import { SERVICE_TAG_TYPES, withListedTags } from './service-tag-types.js';
@@ -549,7 +550,14 @@ export async function confirmedUpdate(
   };
   let confirmed = false;
   const read = async (listTags = ids.context?.unsettledProperties?.has('Tags')) => {
-    const model = await provider.readCcResourceModel(ids.resourceType, current, ids.log);
+    const read = await provider.readCcResourceModel(ids.resourceType, current, ids.log);
+    const model =
+      read &&
+      (await withoutDrainingTargets(ids.resourceType, read, {
+        physicalId: current,
+        region: async () => provider.cloudControlClient?.config.region(),
+        debug: (message) => ids.log.debug(message),
+      }));
     if (!listTags) return model;
     const names = ids.context?.unsettledProperties;
     const others = [...(names ?? [])].some((name) => name !== 'Tags');

@@ -60,6 +60,10 @@ import {
   isPlainTemplateDiffRow,
 } from '../../../analyzer/replacement-certainty.js';
 import { refuseStatefulPropertyReplacement } from '../update-replace/preflight.js';
+import {
+  findRefusedInPlaceUpdates,
+  IN_PLACE_UPDATE_REFUSED,
+} from '../../refused-in-place-updates.js';
 import { isNameDerivedPropagatedReplacement } from '../../propagated-name-replacement.js';
 import {
   findNestedStackTypeChanges,
@@ -338,6 +342,29 @@ export async function refuseUnsafePlan(
   }
   for (const hit of memberHits.resent) engine.logger.warn(ccUpdateResentMemberWarning(hit));
 
+  const refusedUpdates = await findRefusedInPlaceUpdates({
+    changes,
+    stateResources: currentState.resources,
+    template: effectiveTemplate,
+    stackRegion: engine.stackRegion,
+    routesToCloudControl,
+    cannotSettle: planCannotSettle,
+    replace: engine.options.replace === true,
+    forceStatefulRecreation: engine.options.forceStatefulRecreation === true,
+    exempt: new Set([
+      ...(replaceResourceIds ?? []),
+      ...(recreateTargetIdsFor(engine.options.recreateTargets, stackName) ?? []),
+    ]),
+  });
+  if (refusedUpdates.length > 0) {
+    throw markNonRetryable(
+      new CdkdError(
+        refusedUpdates.map(({ message }) => message).join('\n'),
+        IN_PLACE_UPDATE_REFUSED
+      )
+    );
+  }
+
   // Must run before `hasChanges`, or a run with only a NO_CHANGE recreate target reports no
   // changes.
   const recreatePromotion = promoteRecreateTargets(
@@ -446,7 +473,7 @@ export function findStatefulTemplateReplacementRefusals(input: {
   return refusals;
 }
 
-function planCannotSettle(pc: { oldValue?: unknown; newValue?: unknown }): boolean {
+export function planCannotSettle(pc: { oldValue?: unknown; newValue?: unknown }): boolean {
   return [pc.oldValue, pc.newValue].some(
     (value) =>
       mentionsMask(value) ||

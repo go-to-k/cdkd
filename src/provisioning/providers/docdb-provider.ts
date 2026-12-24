@@ -14,6 +14,7 @@ import type {
   ResourceImportInput,
   ResourceImportResult,
   ResourceIdentityVerdict,
+  ReadCurrentStateContext,
   ResourceNotFound,
 } from '../../types/resource.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
@@ -779,22 +780,26 @@ export class DocDBProvider implements ResourceProvider {
     physicalId: string,
     _logicalId: string,
     resourceType: string,
-    properties?: Record<string, unknown>
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties);
+    return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties, context);
   }
 
   readCurrentStateDBInstance(
-    physicalId: string
+    physicalId: string,
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentStateDBInstance.call(this, physicalId);
+    return readCurrentStateDBInstance.call(this, physicalId, properties, context);
   }
 
   readCurrentStateDBCluster(
     physicalId: string,
-    properties?: Record<string, unknown>
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentStateDBCluster.call(this, physicalId, properties);
+    return readCurrentStateDBCluster.call(this, physicalId, properties, context);
   }
 
   importDBInstance(input: ResourceImportInput): Promise<ResourceImportResult | null> {

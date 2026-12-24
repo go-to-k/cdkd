@@ -913,6 +913,25 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'an UPDATE declaring each as {}; expect MalformedXML',
   },
   {
+    id: 'in-place-key-or-api-move',
+    file: 'src/deployment/refused-in-place-updates.ts',
+    subject: 'AWS::DynamoDB::GlobalTable: KeySchema changed; AWS::AppSync::GraphQLSchema: ApiId moved to another API',
+    kind: 'plan-time',
+    measuredOn: '2026-11-26',
+    evidence: '#7038',
+    remeasure:
+      'an UPDATE adding a range key to a GlobalTable; expect "KeySchema cannot be modified after table creation". An UPDATE moving a GraphQLSchema to a second API; expect UPDATE_FAILED',
+  },
+  {
+    id: 'glue-database-rename',
+    file: 'src/deployment/refused-in-place-updates.ts',
+    subject: 'AWS::Glue::Database: DatabaseInput.Name changed',
+    kind: 'plan-time',
+    measuredOn: '2026-09-25',
+    evidence: '#3750',
+    remeasure: 'an UPDATE renaming the database; expect UPDATE_FAILED with "Database <new name> not found"',
+  },
+  {
     id: 'undeclared-property-refusal',
     file: 'src/provisioning/undeclared-properties.ts',
     subject: 'any type: a property the type does not declare',

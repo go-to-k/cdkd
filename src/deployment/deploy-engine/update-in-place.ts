@@ -717,6 +717,10 @@ export async function updateInPlace(
       {
         ...updateCaptureSiblings,
         afterOwnWrite: true,
+        ...(currentResource.properties !== undefined &&
+          result.physicalId === currentResource.physicalId && {
+            previousProperties: currentResource.properties,
+          }),
         ...(currentResource.observedProperties !== undefined && {
           previousBaseline: currentResource.observedProperties,
         }),

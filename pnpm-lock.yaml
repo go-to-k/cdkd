@@ -448,6 +448,9 @@ importers:
       '@aws-sdk/client-supplychain':
         specifier: ^3.1189.0
         version: 3.1189.0
+      '@aws-sdk/client-vpc-lattice':
+        specifier: ^3.1196.0
+        version: 3.1196.0
       '@aws-sdk/client-wafv2':
         specifier: ^3.1189.0
         version: 3.1189.0
@@ -1029,6 +1032,10 @@ packages:
 
   '@aws-sdk/client-supplychain@3.1189.0':
     resolution: {integrity: sha512-ZScWJ6J+Qts2l3Qi5kVsKCbQGOUSLm9Rr+3VXJZu2M7hrH5SKfz/Slt03hQ55napKLLvdVEANOfS28Rjgp10Zw==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-vpc-lattice@3.1196.0':
+    resolution: {integrity: sha512-MPDprblxDEwtmT1mLDt19Rd7ku/8NBHkdtcl0oGILxaXfBklvz+7x1OFURXbp2AG80aTt5x3zQx6Gvsmhjv+Bg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-wafv2@3.1189.0':
@@ -5901,6 +5908,17 @@ snapshots:
       tslib: 2.8.1
 
   '@aws-sdk/client-supplychain@3.1189.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/credential-provider-node': 3.973.2
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-vpc-lattice@3.1196.0':
     dependencies:
       '@aws-sdk/core': 3.982.2
       '@aws-sdk/credential-provider-node': 3.973.2

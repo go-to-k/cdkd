@@ -52,6 +52,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/deploy-engine/update-replace/recreate.ts': 3,
   'src/deployment/kept-in-history.ts': 1,
   'src/deployment/recreate-target-readers.ts': 1,
+  'src/deployment/refused-in-place-updates.ts': 1,
   'src/deployment/replace-resource-targets.ts': 1,
   'src/deployment/rollback-executor/journaled-orphans/success-rule.ts': 1,
   'src/deployment/rollback-executor/messages.ts': 2,
@@ -103,6 +104,7 @@ const REVIEWED: Record<string, string> = {
   'src/deployment/deploy-engine/update-in-place.ts': 'names the set in a comment only',
   'src/deployment/kept-in-history.ts': 'history license reads',
   'src/deployment/recreate-target-readers.ts': 'reader analysis only',
+  'src/deployment/refused-in-place-updates.ts': 'plan refusals only',
   'src/deployment/replace-resource-targets.ts': 'plan targets only',
   'src/deployment/rollback-executor/journaled-orphans/success-rule.ts':
     'gates an EIP / KMS alias warning; the Retain arm goes on to the journaled-orphan keep',
