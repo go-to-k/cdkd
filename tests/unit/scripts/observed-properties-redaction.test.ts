@@ -105,6 +105,7 @@ describe('check-observed-properties-redaction (go-to-k/cdkd#6765)', () => {
       'src/deployment/deploy-engine/observed-capture-expected.ts#installExpectedBaseline',
       'src/deployment/deploy-engine/observed-capture-unapplied.ts#holdSentValues',
       'src/deployment/unsent-baseline.ts#keepUnsent',
+      'src/provisioning/unread-keys.ts#settleUnreadKeysAtCapture',
       'src/deployment/rollback-executor/prior-baseline.ts#withPriorSnapshot',
       'src/deployment/rollback-executor/replay-observed-refresh.ts#withRefreshedObservedBaseline',
       'src/cli/commands/scrub/twin-references.ts#withObservedTwinsPositioned',

@@ -1,3 +1,4 @@
+import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import {
   GlueClient,
   CreateJobCommand,
@@ -343,7 +344,9 @@ export async function jobReadCurrentState(
   this: GlueJobProvider,
   physicalId: string,
   _logicalId: string,
-  _resourceType: string
+  _resourceType: string,
+  _properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let job;
   try {
@@ -387,13 +390,17 @@ export async function jobReadCurrentState(
       ? pickDefined(job.SourceControlDetails as Record<string, unknown>)
       : {},
   };
-  result['Tags'] = await fetchGlueTags(
-    this.getClient(),
-    this.getStsClient(),
-    'job',
-    job.Name ?? physicalId,
-    this.cachedAccountId,
-    this.logger
+  Object.assign(
+    result,
+    await fetchGlueTags(
+      this.getClient(),
+      this.getStsClient(),
+      'job',
+      job.Name ?? physicalId,
+      this.cachedAccountId,
+      this.logger,
+      context
+    )
   );
   return result;
 }

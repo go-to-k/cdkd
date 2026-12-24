@@ -37,9 +37,17 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       '`installExpectedBaseline` (go-to-k/cdkd#8661) — the deploy-start refresh of a record ' +
       'with no baseline, split out of `drainObservedCaptures`; see UNREDACTED_AT_SITE below.',
   },
+  'src/provisioning/unread-keys.ts': {
+    sites: 2,
+    why:
+      'NOT a persisted read (go-to-k/cdkd#9150): a local alias in `settleUnreadKeysAtCapture`, and ' +
+      'the in-memory copy `withFailedTagCaptureUnread` hands the comparator, without its `Tags`.',
+  },
   'src/cli/commands/state/refresh-observed-stack.ts': {
-    sites: 1,
-    why: '`cdkd state refresh-observed` — the issue #1926 site, the first of this class.',
+    sites: 2,
+    why:
+      '`cdkd state refresh-observed` — the issue #1926 site, the first of this class; and the ' +
+      'in-memory earlier record `settleUnreadKeysAtCapture` compares with.',
   },
   'src/deployment/secret-redaction/off-template-echo.ts': {
     sites: 1,
@@ -318,8 +326,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(43);
-    expect(Object.keys(EXPECTED)).toHaveLength(30);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(46);
+    expect(Object.keys(EXPECTED)).toHaveLength(31);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {

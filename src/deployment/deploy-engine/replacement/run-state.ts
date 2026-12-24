@@ -48,6 +48,9 @@ export class ReplacementRunState {
 
   unaskedReplacements: UnaskedReplacements = new Map();
 
+  /** The replacements the question before the deploy named, or an `allowChange` rule approved. */
+  listedReplacements: ReadonlySet<string> = new Set();
+
   lateExports: LateExportWatch | undefined = undefined;
 
   plan: ReadonlyMap<string, ResourceChange> | undefined = undefined;

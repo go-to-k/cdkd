@@ -72,6 +72,9 @@ CI_CONFIGS="$CI_CONFIGS remnant-settle/R"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-prefix:NoSettlingRemnantLeft"
 CI_CONFIGS="$CI_CONFIGS table-tags/T"
 BUG_CONFIGS="$BUG_CONFIGS table-tags/T-prefix:FinishTagChanges"
+# late-approval/CdkdLateApproval.tla (#9171).
+CI_CONFIGS="$CI_CONFIGS late-approval/A"
+BUG_CONFIGS="$BUG_CONFIGS late-approval/A-prefix:ReplacedOnlyAfterYes"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-8310-prefix:SafeCleanup"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-8375-prefix:NoBlindRetry"
 CI_CONFIGS="$CI_CONFIGS nat-clear/N"
@@ -116,9 +119,9 @@ observed-restore/K1-prefix:DeclaredIsApplied observed-restore/K2:RollbackRestore
 observed-restore/L:UnsettledRetryNeverInvents
 observed-restore/LL-prefix:RollbackRestoresPreDeploy
 observed-restore/RX-prefix:RevertCompletes"
-# late-apply/CdkdLateApply.tla (#8098; SR: #8453; removals: #8464, #8493, #8509; DR: #8610).
-CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/SR late-apply/DR late-apply/DR-add"
-BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RecordTruthful late-apply/LA-fwd-prefix:RollbackRestores late-apply/DR-prefix:RecordTruthful late-apply/DR-add-prefix:RecordTruthful"
+# late-apply/CdkdLateApply.tla (#8098; SR: #8453; removals: #8464, #8493, #8509; DR: #8610; LV: #9108).
+CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/SR late-apply/DR late-apply/DR-add late-apply/LV"
+BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RecordTruthful late-apply/LA-fwd-prefix:RollbackRestores late-apply/DR-prefix:RecordTruthful late-apply/DR-add-prefix:RecordTruthful late-apply/LV-prefix:RevertKeepsDeploy late-apply/LV-removal:RevertKeepsRemoval"
 # ecs-rollout-wait/CdkdEcsRolloutWait.tla (#9024, #9029).
 CI_CONFIGS="$CI_CONFIGS ecs-rollout-wait/E"
 BUG_CONFIGS="$BUG_CONFIGS ecs-rollout-wait/E-prefix:NoBrokenPassed ecs-rollout-wait/E-drain-prefix:DrainWaitedOut"
@@ -243,6 +246,7 @@ module_for() {
     replica-scaling) echo CdkdReplicaScaling.tla ;;
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     table-tags) echo CdkdTableTags.tla ;;
+    late-approval) echo CdkdLateApproval.tla ;;
     nat-clear) echo CdkdNatClear.tla ;;
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;
     cc-update-settle) echo CdkdCcUpdateSettle.tla ;;

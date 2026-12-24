@@ -429,6 +429,7 @@
         "cc-to-sdk-reroute-rest-api",
         "destroy-nested-cross-region",
         "drift-nested-unset-members",
+        "drift-unread-properties",
         "local-invoke-nested-stack-from-state",
         "local-start-api-user-pool-authorizer",
         "noecho-restapi-body-mac",
@@ -489,6 +490,9 @@
           "literal"
         ],
         "drift-nested-unset-members": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "local-invoke-nested-stack-from-state": [
@@ -1739,6 +1743,7 @@
         "cognito-schema-rollback",
         "cognito-userpool-user-ref",
         "drift-no-snapshot-spellings",
+        "drift-unread-properties",
         "export-common-shapes",
         "import-attribute-readback-final",
         "local-start-alb-cognito-from-state",
@@ -1805,6 +1810,9 @@
           "l2"
         ],
         "drift-no-snapshot-spellings": [
+          "l2"
+        ],
+        "drift-unread-properties": [
           "l2"
         ],
         "export-common-shapes": [
@@ -1974,6 +1982,7 @@
       "integs": [
         "cc-mrsc-global-table-destroy",
         "cc-update-read-back-defaults",
+        "drift-unread-properties",
         "dynamodb-globaltable",
         "dynamodb-globaltable-implied-stream",
         "dynamodb-globaltable-replica-settings",
@@ -1999,6 +2008,9 @@
         "cc-update-read-back-defaults": [
           "l1",
           "literal"
+        ],
+        "drift-unread-properties": [
+          "l1"
         ],
         "dynamodb-globaltable": [
           "l1",
@@ -2070,6 +2082,7 @@
         "data-pipeline",
         "drift-revert",
         "drift-revert-autoscaling",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "dynamodb-autoscaling",
         "dynamodb-fix-forward-orphan",
@@ -2136,6 +2149,9 @@
         "drift-revert-autoscaling": [
           "l2",
           "literal"
+        ],
+        "drift-unread-properties": [
+          "l1"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -6411,6 +6427,7 @@
         "drift-sg-sibling-rules",
         "drift-sibling-recapture-subnet-ipv6",
         "drift-unapplied-update",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "ec2-association-replace",
         "ec2-eip-instance-association",
@@ -6721,6 +6738,9 @@
           "literal"
         ],
         "drift-unapplied-update": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "drift-verbatim-readback": [
@@ -7141,6 +7161,7 @@
       "resourceType": "AWS::EC2::VPCEndpoint",
       "integs": [
         "cc-to-sdk-reroute-vpc-endpoint",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "ec2-vpc-endpoint"
       ],
@@ -7148,6 +7169,9 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l1",
           "literal"
+        ],
+        "drift-unread-properties": [
+          "l1"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -8251,6 +8275,7 @@
       "integs": [
         "cc-to-sdk-reroute-mount-target",
         "drift-revert-vpc",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "ecs-fargate",
         "efs-immutable-replacement",
@@ -8267,6 +8292,9 @@
           "l1"
         ],
         "drift-revert-vpc": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "drift-verbatim-readback": [
@@ -8990,9 +9018,13 @@
     {
       "resourceType": "AWS::Glue::Connection",
       "integs": [
+        "drift-unread-properties",
         "glue-update-hardening"
       ],
       "signals": {
+        "drift-unread-properties": [
+          "l1"
+        ],
         "glue-update-hardening": [
           "l1"
         ]
@@ -9003,6 +9035,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-4",
         "drift-no-snapshot-spellings",
+        "drift-unread-properties",
         "glue-update-hardening"
       ],
       "signals": {
@@ -9011,6 +9044,9 @@
           "literal"
         ],
         "drift-no-snapshot-spellings": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "glue-update-hardening": [
@@ -9062,6 +9098,7 @@
         "cc-to-sdk-reroute-common-types-3",
         "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
+        "drift-unread-properties",
         "glue-update-hardening"
       ],
       "signals": {
@@ -9077,6 +9114,9 @@
           "l1"
         ],
         "drift-revert-readback-placeholders": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "glue-update-hardening": [
@@ -9123,10 +9163,14 @@
       "resourceType": "AWS::Glue::Trigger",
       "integs": [
         "drift-revert-readback-placeholders",
+        "drift-unread-properties",
         "glue-update-hardening"
       ],
       "signals": {
         "drift-revert-readback-placeholders": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "glue-update-hardening": [
@@ -9138,12 +9182,16 @@
       "resourceType": "AWS::Glue::Workflow",
       "integs": [
         "cc-to-sdk-reroute-common-types-4",
+        "drift-unread-properties",
         "glue-update-hardening"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-4": [
           "l1",
           "literal"
+        ],
+        "drift-unread-properties": [
+          "l1"
         ],
         "glue-update-hardening": [
           "l1"
@@ -9613,6 +9661,7 @@
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
         "drift-sdk-unset-keys",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "ec2-instance",
         "ec2-instance-fanout",
@@ -9955,6 +10004,9 @@
         ],
         "drift-sdk-unset-keys": [
           "l1"
+        ],
+        "drift-unread-properties": [
+          "l2"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -12138,6 +12190,7 @@
         "drift-rotation-schedule-revert",
         "drift-sdk-unset-keys",
         "drift-sibling-query-logging-archive-rule",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "ec2-vpc",
         "ecs-fargate",
@@ -12273,6 +12326,9 @@
         "drift-sibling-query-logging-archive-rule": [
           "l1",
           "literal"
+        ],
+        "drift-unread-properties": [
+          "l1"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -14167,6 +14223,7 @@
         "drift-s3-fresh-bucket-baseline",
         "drift-sdk-unset-keys",
         "drift-sns-sibling-subscription",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "dynamodb-globaltable",
         "dynamodb-stream-filter",
@@ -14457,6 +14514,9 @@
           "l1"
         ],
         "drift-sns-sibling-subscription": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "drift-verbatim-readback": [
@@ -16300,6 +16360,7 @@
     "AWS::CodeStarConnections::Connection",
     "AWS::CodeStarNotifications::NotificationRule",
     "AWS::Cognito::IdentityPool",
+    "AWS::Cognito::IdentityPoolRoleAttachment",
     "AWS::Cognito::ManagedLoginBranding",
     "AWS::Cognito::UserPoolClient",
     "AWS::Cognito::UserPoolDomain",

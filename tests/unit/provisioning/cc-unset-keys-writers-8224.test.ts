@@ -59,6 +59,8 @@ const LEAVES: Readonly<Record<string, string>> = {
     'puts the sent value at keys the stored read holds, so no key becomes unset (go-to-k/cdkd#9094)',
   'src/deployment/unsent-reference-heal.ts':
     'puts a public value in place of its reference text at a key the bag already holds; keys unchanged',
+  'src/provisioning/unread-keys.ts':
+    'called after the stamp: takes the keys the read could not get out of the bag and out of the list',
   'src/deployment/unsent-baseline.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#8969)',
   'src/deployment/rollback-executor/revision-readers.ts':
     'restores an older revision whole, its own list with it',
@@ -90,7 +92,14 @@ describe('who writes the unset-key list (#8224)', () => {
 
   it('stamps only through the helper, at each full-read writer', () => {
     const assigners = [...code].filter(([, t]) => WRITES_LIST.test(t)).map(([f]) => f);
-    expect(assigners).toEqual(['src/provisioning/cc-unset-at-capture.ts']);
+    // An unread key is not an unset one, so unread-keys.ts only takes keys out of the list.
+    expect(assigners).toEqual([
+      'src/provisioning/cc-unset-at-capture.ts',
+      'src/provisioning/unread-keys.ts',
+    ]);
+    expect(code.get('src/provisioning/unread-keys.ts')).toMatch(
+      /ccUnsetKeysAtCapture = record\.ccUnsetKeysAtCapture\.filter\(\(key\) => !unread\.has\(key\)\)/
+    );
     // The two rollback re-create paths drop the deleted copy's list with its bag.
     for (const file of [
       'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts',

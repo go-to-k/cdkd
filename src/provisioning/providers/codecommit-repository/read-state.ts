@@ -1,3 +1,5 @@
+import { noteUnreadKeys } from '../../unread-keys.js';
+import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import {
   GetRepositoryCommand,
   GetRepositoryTriggersCommand,
@@ -22,7 +24,9 @@ export async function readCurrentState(
   this: CodeCommitRepositoryProvider,
   physicalId: string,
   _logicalId: string,
-  _resourceType: string
+  _resourceType: string,
+  _properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let metadata: RepositoryMetadata | undefined;
   try {
@@ -53,6 +57,7 @@ export async function readCurrentState(
           this.logger.warn(
             safeMsg`CodeCommit repository ${repositoryName}: Triggers not read (${errorClass}${hint}), so they are not compared.`
           );
+          noteUnreadKeys(context, ['Triggers']);
           return undefined;
         }),
     ]);

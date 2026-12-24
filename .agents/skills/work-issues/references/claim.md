@@ -32,7 +32,8 @@ an open PR holds the lines its fix needs (triage.md §2) — **stand it down**:
 say it is unclaimed, carry the four classification fields, and **when the
 blocker is EXTERNAL name the query that clears it** via `--body-file` (a
 backticked query in `--body` executes) and, **while the run lives, ARM it**
-(Monitor `gh pr view <N> --json state` until not `OPEN`), then resume unasked (#7491).
+(ONE `run_in_background` loop until `gh pr view <N> --json state` leaves `OPEN`,
+never a Monitor: it stops at 30 min), then resume unasked (#7491).
 
 ```bash
 cat > "$SCRATCH/standdown-<n>.md" <<'EOF'
@@ -60,8 +61,7 @@ Claiming to avoid collision with parallel agents."
 ```
 
 A lane's `Agent` call goes in
-a LATER message, after the read-back below: sent beside a refused post, two
-lanes launched briefed "claim posted" (#5637). Before it, `git worktree list`
+a LATER message, after the read-back below (#5637). Before it, `git worktree list`
 and this run's claims show no live tree or branch on that slice already.
 A tests- or scripts-only fix runs every grep below too: such a fix can make a
 suite or a `.claude/rules` file false (#5889).
@@ -71,7 +71,9 @@ that list**: beside the fix, its unit test and (user-visible) its
 assertions the fix changes (`grep -rl '<[dir/]basename, no
 extension>' tests/unit` hits; suites need not mirror `src/`; a new drift-unknown
 path changes the type's `getDriftUnknownPaths` pin, `grep -rl
-getDriftUnknownPaths tests/unit | grep '<provider basename>'`), the fixture §8-c
+getDriftUnknownPaths tests/unit | grep '<provider basename>'`), a behavioral
+fix's model files by path (`grep -rl '<each src basename>' specs/tla`, plus
+`run.sh` for a new config; #9108), the fixture §8-c
 will extend (`grep -rl '<type's last segment>' tests/integration/*/lib`; a NEW
 one, a `--<flag>` token no `verify.sh` used before, or a provider wiring a
 member, adds `gen:all-matrices`' outputs in `docs/` — a backfill rewrites

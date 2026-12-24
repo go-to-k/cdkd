@@ -57,6 +57,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
     'puts the sent value at keys the stored read holds, after the drain listed the keys (go-to-k/cdkd#9094)',
   'src/deployment/unsent-reference-heal.ts':
     'puts a public value in place of its reference text at a key the bag already holds; keys unchanged',
+  'src/provisioning/unread-keys.ts':
+    'takes the keys a read could not get out of the same bag; the own-write key list is separate',
   'src/deployment/unsent-baseline.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#8969)',
   'src/deployment/rollback-executor/prior-baseline.ts':
     'a copy the rollback re-read is compared with, never saved (go-to-k/cdkd#9067)',

@@ -7,10 +7,15 @@ import { hasPlainPrototype, nullPrototypeRecord } from '../utils/own-keys.js';
 import type { ScalarTypeTree } from '../provisioning/schema-scalar-coerce.js';
 import { scalarChildNode, type ScalarNode } from './drift-scalar-text.js';
 
-export function canonicalizeTagListsDeep(v: unknown): unknown {
+export function canonicalizeTagListsDeep(
+  v: unknown,
+  orderedPaths: readonly string[] = [],
+  path = ''
+): unknown {
   if (Array.isArray(v)) {
-    const mapped = v.map(canonicalizeTagListsDeep);
+    const mapped = v.map((el) => canonicalizeTagListsDeep(el, orderedPaths, path));
     const allKeyed =
+      !matchesPathPrefix(path, orderedPaths) &&
       mapped.length > 0 &&
       mapped.every(
         (t) => t && typeof t === 'object' && typeof (t as { Key?: unknown }).Key === 'string'
@@ -29,7 +34,7 @@ export function canonicalizeTagListsDeep(v: unknown): unknown {
     if (!hasPlainPrototype(v)) return v;
     const out = nullPrototypeRecord();
     for (const [k, val] of Object.entries(v as Record<string, unknown>))
-      out[k] = canonicalizeTagListsDeep(val);
+      out[k] = canonicalizeTagListsDeep(val, orderedPaths, path === '' ? k : `${path}.${k}`);
     return out;
   }
   return v;
@@ -65,6 +70,7 @@ const ORDER_SIGNIFICANT_ID_ARRAY_PATHS: Readonly<Record<string, readonly string[
     'NodeProperties.NodeRangeProperties.EksProperties.PodProperties.Containers.Args',
     'NodeProperties.NodeRangeProperties.EksProperties.PodProperties.InitContainers.Command',
     'NodeProperties.NodeRangeProperties.EksProperties.PodProperties.InitContainers.Args',
+    'RetryStrategy.EvaluateOnExit[]',
   ],
   'AWS::EMR::Step': ['HadoopJarStep.Args'],
   'AWS::Glue::Table': [
@@ -84,7 +90,33 @@ const ORDER_SIGNIFICANT_ID_ARRAY_PATHS: Readonly<Record<string, readonly string[
     'IcebergMetadata.IcebergPartitionSpec.Fields[]',
     'IcebergMetadata.IcebergSortOrder.Fields[]',
   ],
-  'AWS::Logs::Transformer': ['TransformerConfig.Csv.Columns[]'],
+  'AWS::Cognito::IdentityPoolRoleAttachment': ['RoleMappings.<key>.RulesConfiguration.Rules[]'],
+  'AWS::EntityResolution::IdMappingWorkflow': ['IdMappingTechniques.RuleBasedProperties.Rules[]'],
+  'AWS::EntityResolution::IdNamespace': ['IdMappingWorkflowProperties.RuleBasedProperties.Rules[]'],
+  'AWS::EntityResolution::MatchingWorkflow': [
+    'ResolutionTechniques.RuleBasedProperties.Rules[]',
+    'ResolutionTechniques.RuleConditionProperties.Rules[]',
+  ],
+  'AWS::FraudDetector::Detector': ['Rules[]'],
+  'AWS::Lightsail::Distribution': ['CacheBehaviors[]'],
+  'AWS::Logs::Transformer': [
+    'TransformerConfig[]',
+    'TransformerConfig.Csv.Columns[]',
+    'TransformerConfig.AddKeys.Entries[]',
+    'TransformerConfig.DateTimeConverter.MatchPatterns[]',
+    'TransformerConfig.CopyValue.Entries[]',
+    'TransformerConfig.MoveKeys.Entries[]',
+    'TransformerConfig.RenameKeys.Entries[]',
+    'TransformerConfig.SplitString.Entries[]',
+    'TransformerConfig.SubstituteString.Entries[]',
+    'TransformerConfig.TypeConverter.Entries[]',
+  ],
+  'AWS::ObservabilityAdmin::OrganizationTelemetryRule': [
+    'Rule.DestinationConfiguration.WAFLoggingParameters.LoggingFilter.Filters[]',
+  ],
+  'AWS::ObservabilityAdmin::TelemetryRule': [
+    'Rule.DestinationConfiguration.WAFLoggingParameters.LoggingFilter.Filters[]',
+  ],
   'AWS::Cassandra::Type': ['Fields[]'],
   'AWS::Kinesis::Channel': [
     'S3TablesDestinationConfiguration.S3TablesConfigurationList.PartitionSpec.PartitionFields[]',
@@ -102,7 +134,11 @@ const ORDER_SIGNIFICANT_ID_ARRAY_PATHS: Readonly<Record<string, readonly string[
   ],
   'AWS::Scheduler::Schedule': ['Target.EcsParameters.PlacementStrategy[]'],
   'AWS::Lightsail::Container': ['ContainerServiceDeployment.Containers.Command[]'],
-  'AWS::SageMaker::ProcessingJob': ['AppSpecification.ContainerArguments[]'],
+  'AWS::SageMaker::Model': ['Containers[]'],
+  'AWS::SageMaker::ProcessingJob': [
+    'AppSpecification.ContainerArguments[]',
+    'AppSpecification.ContainerEntrypoint[]',
+  ],
   'AWS::SSMContacts::Plan': ['Stages[]'],
   // AWS returns the definition text as it was sent.
   'AWS::StepFunctions::StateMachine': ['Definition'],

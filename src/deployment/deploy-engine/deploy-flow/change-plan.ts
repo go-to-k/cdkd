@@ -183,8 +183,9 @@ export async function prepareChangeExecution(
     outputsMayChange: (targets) =>
       outputsMayChange(engine, currentState, changes, diffResolverContext, targets),
     reportAllowed: (message) => engine.logger.info(message),
-    leaveForLater: (unasked) => {
+    leaveForLater: (unasked, listed) => {
       engine.replacementRun.unaskedReplacements = unasked;
+      engine.replacementRun.listedReplacements = listed;
     },
     stackName,
     changes: changes.values(),

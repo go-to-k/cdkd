@@ -1,3 +1,4 @@
+import type { ReadCurrentStateContext } from '../../types/resource.js';
 import {
   CodeCommitClient,
   GetRepositoryCommand,
@@ -334,9 +335,11 @@ export class CodeCommitRepositoryProvider implements ResourceProvider {
   readCurrentState(
     physicalId: string,
     _logicalId: string,
-    _resourceType: string
+    _resourceType: string,
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, _logicalId, _resourceType);
+    return readCurrentState.call(this, physicalId, _logicalId, _resourceType, properties, context);
   }
 
   getDriftReadbackKeys(resourceType: string): readonly string[] {
