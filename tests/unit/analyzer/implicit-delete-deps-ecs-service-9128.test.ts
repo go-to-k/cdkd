@@ -94,6 +94,28 @@ describe('an ECS service is deleted before what its instances need to report the
     expect(after(stack({ Service: r('AWS::ECS::Service', ['Cluster']) }))).toContain('Route');
   });
 
+  it('adds nothing under a default strategy that is Fargate alone', () => {
+    const association = r(
+      'AWS::ECS::ClusterCapacityProviderAssociations',
+      ['Cluster', 'Provider'],
+      { DefaultCapacityProviderStrategy: [{ CapacityProvider: 'FARGATE', Weight: 1 }] }
+    );
+    const service = r('AWS::ECS::Service', ['Cluster']);
+    expect(after(stack({ ClusterAssoc: association, Service: service }))).toEqual([]);
+  });
+
+  it('matches an endpoint and its rule by the id of a group outside the stack', () => {
+    const edges = after(
+      stack({
+        Endpoint: r('AWS::EC2::VPCEndpoint', ['Vpc'], { SecurityGroupIds: ['sg-1'] }),
+        Rule: r('AWS::EC2::SecurityGroupIngress', ['Sg'], { GroupId: 'sg-1' }),
+        OtherRule: r('AWS::EC2::SecurityGroupIngress', ['Sg'], { GroupId: 'sg-2' }),
+      })
+    );
+    expect(edges).toContain('Rule');
+    expect(edges).not.toContain('OtherRule');
+  });
+
   it('ignores what the user data names: another VPC, another role', () => {
     const edges = after(
       stack({
@@ -151,7 +173,8 @@ describe('an ECS service is deleted before what its instances need to report the
   it('adds no edge against a recorded dependency', () => {
     const resources = stack();
     resources['Route'] = r('AWS::EC2::Route', ['Table', 'Service']);
-    expect(after(resources)).not.toContain('Table');
+    expect(after(resources)).toContain('Igw');
+    expect(after(resources)).not.toContain('Route');
     resources['Service'] = { ...resources['Service']!, dependencies: ['Provider', 'Grants'] };
     expect(after(resources)).not.toContain('Grants');
   });

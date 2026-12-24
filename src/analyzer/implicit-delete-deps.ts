@@ -1004,15 +1004,20 @@ const INSTANCE_ROLE_PATH_TYPES: ReadonlySet<string> = new Set([
   'AWS::IAM::Role',
 ]);
 
-function runsOnFargate(service: DeleteOrderingResource): boolean {
-  if (service.properties?.['LaunchType'] === 'FARGATE') return true;
-  const strategy: unknown = service.properties?.['CapacityProviderStrategy'];
+function onlyFargate(strategy: unknown): boolean {
   return (
     Array.isArray(strategy) &&
     strategy.length > 0 &&
     strategy.every((item: unknown) =>
       FARGATE_PROVIDERS.has((item as Record<string, unknown> | null)?.['CapacityProvider'])
     )
+  );
+}
+
+function runsOnFargate(service: DeleteOrderingResource): boolean {
+  return (
+    service.properties?.['LaunchType'] === 'FARGATE' ||
+    onlyFargate(service.properties?.['CapacityProviderStrategy'])
   );
 }
 
@@ -1032,17 +1037,28 @@ function computeEcsServiceRuntimeEdges(
   const inContext = (id: string) => ownResource(context, id);
   const { policiesOfRole, networkPath } = runtimeTargets(resources, inContext);
   const typeOf = (id: string) => inContext(id)?.resourceType;
-  // From the context: an endpoint that stays still loses its rule.
-  const endpointGroups = new Set(
+  // From the context: an endpoint that stays still loses its rule. A group of another stack is
+  // known by its id alone.
+  const endpointGroups = new Set<unknown>(
     Object.keys(context)
       .filter((id) => typeOf(id) === 'AWS::EC2::VPCEndpoint')
-      .flatMap((id) => recordedDependencies(inContext(id)))
+      .flatMap((id): unknown[] => {
+        const groupIds: unknown = inContext(id)?.properties?.['SecurityGroupIds'];
+        return [
+          ...recordedDependencies(inContext(id)),
+          ...(Array.isArray(groupIds) ? (groupIds as unknown[]) : []),
+        ];
+      })
   );
-  const endpointRules = Object.keys(resources).filter(
-    (id) =>
-      typeOf(id) === 'AWS::EC2::SecurityGroupIngress' &&
-      recordedDependencies(inContext(id)).some((dep) => endpointGroups.has(dep))
-  );
+  const endpointRules = Object.keys(resources).filter((id) => {
+    if (typeOf(id) !== 'AWS::EC2::SecurityGroupIngress') return false;
+    const rule = inContext(id);
+    const groupId = rule?.properties?.['GroupId'];
+    return (
+      (typeof groupId === 'string' && endpointGroups.has(groupId)) ||
+      recordedDependencies(rule).some((dep) => endpointGroups.has(dep))
+    );
+  });
   const targets = [...networkPath, ...endpointRules];
   if (policiesOfRole.size === 0 && targets.length === 0) return [];
   const { add, edges } = cycleSafeEdgeAdder(context, existing);
@@ -1058,7 +1074,9 @@ function computeEcsServiceRuntimeEdges(
     return [...seen];
   };
   const associations = Object.keys(context).filter(
-    (id) => typeOf(id) === 'AWS::ECS::ClusterCapacityProviderAssociations'
+    (id) =>
+      typeOf(id) === 'AWS::ECS::ClusterCapacityProviderAssociations' &&
+      !onlyFargate(inContext(id)?.properties?.['DefaultCapacityProviderStrategy'])
   );
 
   for (const [serviceId, service] of services) {
