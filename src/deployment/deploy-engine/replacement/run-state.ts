@@ -45,6 +45,9 @@ export class ReplacementRunState {
 
   replacedFromInPlaceRow = new Set<string>();
 
+  /** Possible replacements the approval question left out, each with the others it reads. */
+  unaskedReplacements: Map<string, ReadonlySet<string>> = new Map();
+
   lateExports: LateExportWatch | undefined = undefined;
 
   plan: ReadonlyMap<string, ResourceChange> | undefined = undefined;

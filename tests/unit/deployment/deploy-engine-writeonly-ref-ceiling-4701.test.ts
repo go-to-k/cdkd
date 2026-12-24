@@ -12,8 +12,10 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import type { StackState } from '../../../src/types/state.js';
+import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { getLogger } from '../../../src/utils/logger.js';
+import type { DeployEngineOptions } from '../../../src/deployment/deploy-engine/options.js';
+import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -183,7 +185,7 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
     );
   }
 
-  function makeEngine(): DeployEngine {
+  function makeEngine(options: Partial<DeployEngineOptions> = {}): DeployEngine {
     return new DeployEngine(
       stateBackend as never,
       {
@@ -199,7 +201,7 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
         validateResourceTypes: vi.fn(),
         validateResourceProperties: vi.fn(),
       } as never,
-      { dryRun: false },
+      { dryRun: false, ...options },
       REGION,
       {
         updateForStack: vi.fn().mockResolvedValue(undefined),
@@ -689,6 +691,204 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
         await run('2-b');
         expect(callsFor(provider.create, 'Location')).toHaveLength(1);
       });
+    });
+  });
+
+  describe('a NoEcho value read through another resource into a property AWS returns (go-to-k/cdkd#9086)', () => {
+    const run = async (
+      live: string,
+      requireApproval: 'destructive' | 'never',
+      approves: boolean,
+      shape: { returned?: string; recorded?: string; keyRenamed?: boolean; mixed?: boolean; recreate?: boolean; allow?: boolean } = {}
+    ): Promise<ReturnType<typeof vi.fn>> => {
+      const recordOf = (
+        resourceType: string,
+        physicalId: string,
+        properties: Record<string, unknown>,
+        dependencies: string[] = []
+      ) => ({ resourceType, physicalId, properties, attributes: { Label: shape.recorded ?? '***' }, dependencies });
+      stateBackend.getState.mockResolvedValue({
+        etag: 'e',
+        state: {
+          version: STATE_SCHEMA_VERSION_CURRENT,
+          region: REGION,
+          stackName: STACK,
+          outputs: {},
+          lastModified: 0,
+          resources: {
+            Holder: recordOf('AWS::Test::Up', 'holder-1', { Label: '***' }),
+            Instance: recordOf('AWS::EC2::Instance', 'i-1', {
+              SubnetId: shape.recorded ?? '***',
+              ...(shape.keyRenamed && { KeyName: 'Key-old' }),
+              ...(shape.mixed && {
+                CpuOptions: { CoreCount: shape.recorded, ThreadsPerCore: '***' },
+              }),
+            }, ['Holder', 'Key']),
+            Key: recordOf('AWS::EC2::KeyPair', 'Key-old', { KeyName: 'Key-old' }),
+            Assoc: recordOf('AWS::EC2::EIPAssociation', 'as-1', { InstanceId: 'i-1' }, ['Instance']),
+          },
+        },
+      });
+      provider.readCurrentState.mockImplementation((_id: string, logicalId: string) =>
+        Promise.resolve(logicalId === 'Instance' ? { SubnetId: live } : undefined)
+      );
+      provider.update.mockImplementation((_id: string, physicalId: string) =>
+        Promise.resolve({ physicalId, wasReplaced: false, attributes: { Label: shape.returned ?? 'made-up-hidden' } })
+      );
+      provider.create.mockImplementation((id: string) =>
+        Promise.resolve({ physicalId: `${id}-new`, attributes: {} })
+      );
+      const approve = vi.fn().mockResolvedValue(approves);
+      await makeEngine({
+        requireApproval,
+        approveDeployment: approve,
+        forceStatefulRecreation: shape.keyRenamed === true,
+        ...(shape.allow && {
+          allowChange: {
+            appliesTo: () => true,
+            filter: ({ changes }: { changes: ResourceChange[] }) => ({
+              changes: changes.filter((c) => c.logicalId !== 'Instance'),
+              allowed: changes
+                .filter((c) => c.logicalId === 'Instance')
+                .map((c) => ({ stackName: STACK, logicalId: c.logicalId, resourceType: c.resourceType })),
+            }),
+          } as never,
+        }),
+        ...(shape.recreate && {
+          recreateTargets: {
+            stackName: STACK,
+            viaCcApi: new Set(['Instance']),
+            viaSdkProvider: new Set<string>(),
+          },
+        }),
+      }).deploy(STACK, {
+        Parameters: { Hidden: { Type: 'String', NoEcho: true, Default: 'made-up-hidden' } },
+        Resources: {
+          Holder: { Type: 'AWS::Test::Up', Properties: { Label: { Ref: 'Hidden' } } },
+          Instance: {
+            Type: 'AWS::EC2::Instance',
+            Properties: {
+              SubnetId: shape.mixed ? 'subnet-old' : { 'Fn::GetAtt': ['Holder', 'Label'] },
+              ...(shape.mixed && {
+                CpuOptions: {
+                  CoreCount: { 'Fn::GetAtt': ['Holder', 'Label'] },
+                  ThreadsPerCore: { Ref: 'Hidden' },
+                },
+              }),
+              ...(shape.keyRenamed && { KeyName: { Ref: 'Key' } }),
+            },
+          },
+          Key: {
+            Type: 'AWS::EC2::KeyPair',
+            Properties: { KeyName: shape.keyRenamed ? 'Key-new' : 'Key-old' },
+          },
+          Assoc: {
+            Type: 'AWS::EC2::EIPAssociation',
+            Properties: { InstanceId: { Ref: 'Instance' } },
+          },
+        },
+      });
+      return approve;
+    };
+
+    it('asks for no approval while AWS holds the value', async () => {
+      const approve = await run('made-up-hidden', 'destructive', false);
+      expect(approve).not.toHaveBeenCalled();
+      expect(provider.create).not.toHaveBeenCalled();
+      expect(callsFor(provider.update, 'Instance')).toHaveLength(0);
+    });
+
+    it('asks once the value moved, naming the readers, and replaces them all', async () => {
+      const approve = await run('earlier', 'destructive', true);
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(approve.mock.calls)).toContain('Assoc');
+      expect(JSON.stringify(approve.mock.calls)).not.toContain('made-up-hidden');
+      expect(callsFor(provider.create, 'Instance')).toHaveLength(1);
+      expect(callsFor(provider.create, 'Assoc')).toHaveLength(1);
+    });
+
+    it('stops, and changes nothing there, when the replacement is declined', async () => {
+      const error = await run('earlier', 'destructive', false).then(
+        () => undefined,
+        (thrown: Error) => thrown
+      );
+      expect((error?.cause as Error | undefined)?.message).toMatch(/SubnetId.*not approved/);
+      expect(isRefusedBeforeApplying(error, 'Instance')).toBe(true);
+      expect(JSON.stringify((error?.cause as Error).message)).not.toContain('made-up-hidden');
+      expect(callsFor(provider.create, 'Instance')).toHaveLength(0);
+      expect(callsFor(provider.create, 'Assoc')).toHaveLength(0);
+      expect(callsFor(provider.update, 'Instance')).toHaveLength(0);
+    });
+
+    it('asks before the deploy for a --recreate-via-cc-api target, moved or not', async () => {
+      await expect(
+        run('made-up-hidden', 'destructive', false, { recreate: true })
+      ).rejects.toThrow('was not approved');
+      expect(provider.update).not.toHaveBeenCalled();
+      expect(provider.create).not.toHaveBeenCalled();
+    });
+
+    it('replaces a moved value without a question when none is required', async () => {
+      const approve = await run('earlier', 'never', false);
+      expect(approve).not.toHaveBeenCalled();
+      expect(callsFor(provider.create, 'Instance')).toHaveLength(1);
+      expect(callsFor(provider.create, 'Assoc')).toHaveLength(1);
+    });
+
+    it('fails, and records nothing new, when a readable move is declined', async () => {
+      const error = await run('subnet-old', 'destructive', false, {
+        recorded: 'subnet-old',
+        returned: 'subnet-new',
+      }).then(
+        () => undefined,
+        (thrown: Error) => thrown
+      );
+      expect((error?.cause as Error | undefined)?.message).toMatch(
+        /create-only SubnetId moved.*not approved/
+      );
+      // Otherwise rollback and the next deploy take the declined value for one that was sent.
+      expect(isRefusedBeforeApplying(error, 'Instance')).toBe(true);
+      expect(callsFor(provider.create, 'Instance')).toHaveLength(0);
+      expect(callsFor(provider.update, 'Instance')).toHaveLength(0);
+      const saved = stateBackend.saveState.mock.calls.map(
+        (call) =>
+          (call.find((arg: unknown) => (arg as { resources?: unknown })?.resources) as StackState)
+            .resources['Instance']?.properties['SubnetId']
+      );
+      expect(saved.every((value) => value === 'subnet-old')).toBe(true);
+    });
+
+    it('asks when a readable part moves beside a NoEcho parameter in one property', async () => {
+      await expect(
+        run('subnet-old', 'destructive', false, {
+          recorded: 'subnet-old',
+          returned: 'subnet-new',
+          mixed: true,
+        })
+      ).rejects.toMatchObject({
+        cause: { message: expect.stringMatching(/create-only CpuOptions moved.*not approved/) },
+      });
+      expect(callsFor(provider.create, 'Instance')).toHaveLength(0);
+    });
+
+    it('asks nothing about a readable part --allow-change covers', async () => {
+      const approve = await run('subnet-old', 'destructive', false, {
+        recorded: 'subnet-old',
+        returned: 'subnet-new',
+        mixed: true,
+        allow: true,
+      }).then(
+        (asked) => asked,
+        (error: Error) => String((error.cause as Error | undefined)?.message ?? error.message)
+      );
+      expect(approve).toEqual(expect.any(Function));
+      expect(callsFor(provider.create, 'Instance')).toHaveLength(1);
+    });
+
+    it('asks no second question when another row already replaces the resource', async () => {
+      const approve = await run('earlier', 'destructive', true, { keyRenamed: true });
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(callsFor(provider.create, 'Instance')).toHaveLength(1);
     });
   });
 });

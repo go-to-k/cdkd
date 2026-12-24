@@ -351,15 +351,16 @@ exits `1`.
 ### A question during the deploy
 
 Some replacements are known only once cdkd has resolved a value, such as the
-ARN of a renamed role inside a Batch compute environment's `ComputeResources`.
-Under `any-change` and `destructive`, cdkd
+ARN of a renamed role inside a Batch compute environment's `ComputeResources`,
+or whether a hidden value differs from the one AWS holds. Under `any-change` and `destructive`, cdkd
 asks about them when it reaches the resource. If you answer no, or there is no
 terminal:
 
 | What moved | Result |
 | --- | --- |
 | A value cdkd can read | The deploy fails and that resource is left as it was; the other changes are rolled back as after any failure |
-| Only a hidden value (`NoEcho`) | The resource is kept with a warning, and the next deploy asks again |
+| A hidden value (`NoEcho`) read from another resource | The same |
+| A hidden value the resource takes from its own parameter | The resource is kept with a warning, and the next deploy asks again |
 
 The same happens at every level, without a question, when another state prefix
 also records the stack: cdkd refuses the replacement.

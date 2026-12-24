@@ -111,3 +111,36 @@ export function lateReplacementApproval(
   };
   return state;
 }
+
+/** The plan left this replacement out of its question, so nobody approved it or its readers yet. */
+export async function askUnaskedReplacement(input: {
+  engine: DeployEngine;
+  change: ResourceChange;
+  late: LateReplacementApproval;
+  readers: () => Promise<readonly ResourceChange[]>;
+}): Promise<void> {
+  const { engine, change, late, readers } = input;
+  const { unaskedReplacements: unasked, plan } = engine.replacementRun;
+  if (!unasked.has(change.logicalId)) return;
+  const covered = new Set([change.logicalId]);
+  // A `Set` visits what is added while it is walked, so this follows readers of readers.
+  for (const id of covered) {
+    for (const [reader, reads] of unasked) if (reads.has(id)) covered.add(reader);
+  }
+  const rows = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
+  late.replacedAnyway = false;
+  let named: Map<string, ResourceChange> | undefined;
+  const approved = await late.approve(rows, async () => {
+    named = new Map((await readers()).map((reader) => [reader.logicalId, reader]));
+    for (const id of covered) {
+      const reader = plan?.get(id);
+      if (id !== change.logicalId && reader !== undefined) named.set(id, reader);
+    }
+    return [...named.values()];
+  });
+  if (!approved) throw late.declinedError(rows.map((pc) => pc.path).join(', '));
+  unasked.delete(change.logicalId);
+  // An earlier question this deploy may have answered already, naming only the previewed readers.
+  const shown = named?.keys() ?? (await readers()).map((reader) => reader.logicalId);
+  for (const id of shown) unasked.delete(id);
+}

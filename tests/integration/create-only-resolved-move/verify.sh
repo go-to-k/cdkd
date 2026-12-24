@@ -158,6 +158,7 @@ cleanup() {
     # shellcheck disable=SC2086
     aws ec2 terminate-instances --instance-ids ${INSTANCES_SEEN} --region "${REGION}" >/dev/null 2>&1
   fi
+  aws sns delete-topic --topic-arn "arn:aws:sns:${REGION}:$(aws sts get-caller-identity --query Account --output text 2>/dev/null):cdkd-integ-crm-hidden-lt" --region "${REGION}" >/dev/null 2>&1
   aws ec2 delete-launch-template --launch-template-name cdkd-integ-crm-hidden-lt --region "${REGION}" >/dev/null 2>&1
   sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
   aws kinesis delete-stream --stream-name "${STREAM_A}" --enforce-consumer-deletion --region "${REGION}" >/dev/null 2>&1
@@ -236,6 +237,25 @@ INSTANCES_SEEN="${LT_INSTANCE_A} ${HIDDEN_INSTANCE_A}"
 if [ -z "${LT_INSTANCE_A}" ] || [ -z "${HIDDEN_INSTANCE_A}" ]; then
   echo "FAIL: Phase 1: state records no launch template instances" >&2; exit 1
 fi
+
+echo "==> Phase 1a: the same app again under --require-approval destructive, with nobody to answer"
+TOPIC_A="$(state_id HiddenTopic)"
+if [ -z "${TOPIC_A}" ]; then echo "FAIL: Phase 1a: state records no topic" >&2; exit 1; fi
+P1B="$(env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --require-approval destructive </dev/null 2>&1)" || {
+  printf '%s\n' "${P1B:-}" | sed 's/^/  /'
+  echo "FAIL: #9086: an unchanged NoEcho value asked for a destructive approval (output above)" >&2
+  exit 1
+}
+if grep -qE "was not approved|may be replaced" <<<"${P1B}"; then
+  printf '%s\n' "${P1B}" | sed 's/^/  /'
+  echo "FAIL: #9086: an unchanged NoEcho value was taken for a replacement (output above)" >&2
+  exit 1
+fi
+if [ "$(state_id HiddenTopic)" != "${TOPIC_A}" ] || [ "$(state_id HiddenInstance)" != "${HIDDEN_INSTANCE_A}" ]; then
+  echo "FAIL: #9086: a resource reading an unchanged NoEcho value was replaced" >&2; exit 1
+fi
+echo "    nothing asked, nothing replaced"
 
 echo "==> Phase 1b: rename only the role, with nobody to answer the question asked during the deploy"
 set +e
@@ -409,6 +429,7 @@ wait_gone "stream ${STREAM_B} still exists after destroy" \
   aws kinesis describe-stream-summary --stream-name "${STREAM_B}" --region "${REGION}"
 assert_instance_gone "instance ${LT_INSTANCE_B} still exists after destroy" "${LT_INSTANCE_B}"
 assert_instance_gone "instance ${HIDDEN_INSTANCE_B} still exists after destroy" "${HIDDEN_INSTANCE_B}"
+assert_gone "topic ${TOPIC_A} still exists after destroy" aws sns get-topic-attributes --topic-arn "${TOPIC_A}" --region "${REGION}"
 assert_gone "launch template cdkd-integ-crm-hidden-lt still exists after destroy" \
   aws ec2 describe-launch-templates --launch-template-names cdkd-integ-crm-hidden-lt --region "${REGION}"
 assert_gone "launch template ${LT_ID} still exists after destroy" \
