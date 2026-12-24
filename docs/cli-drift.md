@@ -179,8 +179,11 @@ For the types cdkd has measured, a value AWS only writes differently is not
 drift either, with or without a snapshot:
 
 - a member AWS fills in on a list element with its default, such as
-  `BucketKeyEnabled: false` on a bucket encryption rule or `Essential: true` on
-  an ECS container
+  `BucketKeyEnabled: false` on a bucket encryption rule, `Essential: true` on
+  an ECS container or `Type: PLAINTEXT` on a CodeBuild environment variable
+- a value AWS picks for a list element that leaves it out: the start time of a
+  DLM schedule and the Availability Zone of a load balancer target. With a
+  snapshot, a later change of it is reported
 - a list AWS returns in its own order, such as the scopes of a Cognito app
   client or the headers of a CloudFront cache policy
 - a value in another letter case, such as an SES event type
