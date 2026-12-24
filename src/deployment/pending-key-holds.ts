@@ -203,19 +203,22 @@ export function lostRotationRows(
   ops: readonly CompletedOperation[],
   outputsPublished: boolean
 ): SupersededResourceRecord[] {
-  return lostRotationKeys(state, ops, outputsPublished).map((op) => ({
-    logicalId: op.logicalId,
-    supersededAt: Date.now(),
-    state: {
+  return lostRotationKeys(state, ops, outputsPublished).map((op) => {
+    const record: ResourceState = {
       physicalId: op.physicalId!,
       resourceType: op.resourceType,
       properties: op.properties ?? {},
       ...(op.provisionedBy !== undefined && { provisionedBy: op.provisionedBy }),
-    },
-    heldForCredentialReaders: credentialHoldFor(
-      startedCredentialReaders(op, outputsPublished),
-      ops,
-      state.resources
-    )!,
-  }));
+    };
+    return {
+      logicalId: op.logicalId,
+      supersededAt: Date.now(),
+      state: record,
+      heldForCredentialReaders: credentialHoldFor(
+        startedCredentialReaders(op, outputsPublished),
+        ops,
+        state.resources
+      )!,
+    };
+  });
 }
