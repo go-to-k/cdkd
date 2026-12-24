@@ -218,9 +218,11 @@ export async function computeStackDiff(
       template,
       stillUnknown,
       Object.entries(parameters ?? {})
-        .filter(([, value]) =>
+        .filter(([name, value]) =>
           [...referenceTokensIn(value)].some(
-            (token) => options.inheritedReferenceProvenance?.get(token)?.throughParameter === true
+            (token) =>
+              inheritedNoEchoParameters?.has(name) === true ||
+              options.inheritedReferenceProvenance?.get(token)?.throughParameter === true
           )
         )
         .map(([name]) => name),

@@ -677,10 +677,15 @@ export function noEchoComparison(options: {
 }) => { desired: Record<string, unknown>; current: Record<string, unknown> } | undefined {
   const { sources, values, minNeedleLength, publicTokens } = options;
   return ({ templateProperties, desired, current, resourceType }) => {
+    const coordinatesOfParameters: NoEchoCoordinate[] = [];
+    const parametersOnly: NoEchoPositionSources = { ...sources, attributeIsNoEcho: () => false };
     const coordinates = noEchoCoordinatesOf(
       templateProperties,
       desired,
-      resourceType ? { ...sources, resourceType, resolverOrder: true } : sources
+      resourceType ? { ...sources, resourceType, resolverOrder: true } : sources,
+      (coordinate, node) => {
+        if (readsNoEchoSource(node, parametersOnly)) coordinatesOfParameters.push(coordinate);
+      }
     );
     const needles: string[] = [];
     for (const name of noEchoParametersReadBy(templateProperties, sources)) {
@@ -698,17 +703,13 @@ export function noEchoComparison(options: {
     }
     if (coordinates.length === 0 && needles.length === 0) return undefined;
     let masked = maskAtCoordinates(desired, coordinates);
-    // `maskAtCoordinates` keeps the text of a reference, which a masked record never equals.
-    const kept = coordinates
-      .map((coordinate) => ({
-        coordinate,
-        value: maskReferencesLike(
-          valueAtCoordinate(masked, coordinate),
-          valueAtCoordinate(current, coordinate)
-        ),
-      }))
-      .filter(({ coordinate, value }) => value !== valueAtCoordinate(masked, coordinate));
-    if (kept.length > 0) masked = replaceAtCoordinates(masked, kept);
+    // `maskAtCoordinates` keeps the text of a reference, and that of a NoEcho parameter is hidden.
+    const texts = coordinatesOfParameters.flatMap((coordinate) => {
+      const value = valueAtCoordinate(masked, coordinate);
+      const hidden = maskReferenceTexts(value);
+      return hidden === value ? [] : [{ coordinate, value: hidden }];
+    });
+    if (texts.length > 0) masked = replaceAtCoordinates(masked, texts);
     if (needles.length > 0) {
       const walk = (node: unknown): unknown => {
         if (typeof node === 'string') {
@@ -781,24 +782,18 @@ export function maskHeldTexts<T>(
   return entries.length === 0 ? recorded : replaceAtCoordinates(recorded, entries);
 }
 
-/** `desired` with the mask in place of a reference text wherever `recorded` holds the mask. */
-function maskReferencesLike(desired: unknown, recorded: unknown): unknown {
-  if (typeof desired === 'string') {
-    return recorded === SECRET_MASK && desired.includes('{{resolve:') ? SECRET_MASK : desired;
+/** The mask in place of every string that holds a `{{resolve:...}}` reference. */
+export function maskReferenceTexts(value: unknown): unknown {
+  if (typeof value === 'string') return value.includes('{{resolve:') ? SECRET_MASK : value;
+  if (Array.isArray(value)) {
+    const out = value.map(maskReferenceTexts);
+    return out.some((item, i) => item !== value[i]) ? out : value;
   }
-  if (Array.isArray(desired)) {
-    if (!Array.isArray(recorded) || recorded.length !== desired.length) return desired;
-    const out = desired.map((item, i) => maskReferencesLike(item, recorded[i]));
-    return out.some((item, i) => item !== desired[i]) ? out : desired;
-  }
-  if (!isPlainObject(desired) || !isPlainObject(recorded)) return desired;
-  const entries = Object.entries(desired).map(
-    ([key, item]) =>
-      [key, Object.hasOwn(recorded, key) ? maskReferencesLike(item, recorded[key]) : item] as const
-  );
-  return entries.some(([key, item]) => item !== desired[key])
+  if (!isPlainObject(value)) return value;
+  const entries = Object.entries(value).map(([key, item]) => [key, maskReferenceTexts(item)]);
+  return entries.some(([key, item]) => item !== value[key as string])
     ? Object.fromEntries(entries)
-    : desired;
+    : value;
 }
 
 function maskAtCoordinatesWith<T>(

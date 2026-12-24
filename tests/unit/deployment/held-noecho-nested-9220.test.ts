@@ -105,6 +105,7 @@ vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { buildDiffTree } from '../../../src/cli/commands/diff-recursive.js';
+import { diffTreeToJson } from '../../../src/cli/commands/diff-recursive/json.js';
 import { renderChangeLines } from '../../../src/cli/commands/diff-recursive/render.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import {
@@ -309,7 +310,9 @@ class World {
     };
     walk(root);
     expect(aws.calls).toBe(reads);
-    return { changed: changed.sort(), text: [...lines, ...logged.all].join('\n') };
+    const json = JSON.stringify(diffTreeToJson(root));
+    return {
+      json, changed: changed.sort(), text: [...lines, ...logged.all].join('\n') };
   }
 
   expectHidden(...values: string[]): void {
@@ -445,7 +448,10 @@ describe.each(cells)('$level (reported $reported)', ({ level, reported }) => {
     w.sentTheText('R', 'C', 'Parameters', 'P', SECRET);
     const preview = await w.diff(template);
     expect(preview.changed).toContain('R/C');
+    expect(preview.changed).toContain(`${stack}/F`);
+    expect(preview.text).toMatch(/F\.Environment hold the text of a/);
     expect(preview.text).not.toContain('plain-secret-value');
+    expect(preview.text).not.toContain(SECRET);
     expect(await w.deploy(template)).toBeUndefined();
     expect(variable(w)).toBe('plain-secret-value');
     w.expectHidden('plain-secret-value');
@@ -601,5 +607,143 @@ describe('a custom resource in a child', () => {
     expect(w.live.get('F')?.['Secret']).toBe('public-text');
     expect(await w.deploy(template(w, PUBLIC, noEcho))).toBeUndefined();
     expect(w.sent).toEqual([]);
+  });
+});
+
+describe('cdkd diff hides the text of a NoEcho parameter', () => {
+  const NODES: Record<string, unknown> = {
+    Ref: { Ref: 'P' },
+    Sub: { 'Fn::Sub': 'a-${P}' },
+    Join: { 'Fn::Join': ['-', ['a', { Ref: 'P' }]] },
+    'Select of a Split': { 'Fn::Select': [0, { 'Fn::Split': ['|', { Ref: 'P' }] }] },
+  };
+  const template = (token: string, resources: Bag, Outputs?: Bag): Bag => ({
+    Parameters: { P: { Type: 'String', NoEcho: true, Default: token } },
+    Resources: {
+      F: { Type: FUNCTION, Properties: { Description: 'd', ...resources } },
+    },
+    ...(Outputs && { Outputs }),
+  });
+  const cell = Object.keys(NODES).flatMap((shape) =>
+    [SECRET, SHORT, SECURE, PUBLIC].map((token) => ({ shape, token }))
+  );
+
+  it.each(cell)('$shape of $token: added, in an output, and moved', async ({ shape, token }) => {
+    const node = NODES[shape];
+    const w = new World();
+    await w.deploy(template(token, {}));
+    const withValue = template(
+      token,
+      { Environment: { Variables: { X: node } } },
+      { O: { Value: node, Export: { Name: 'exported' } } }
+    );
+    const added = await w.diff(withValue);
+    expect(added.changed).toEqual(['R/F']);
+    expect(added.text + added.json).not.toContain('{{resolve:');
+    await w.deploy(withValue);
+    const unchanged = await w.diff(withValue);
+    expect(unchanged.changed).toEqual([]);
+    expect(unchanged.json).not.toMatch(/"outputChanges":\[\{/);
+    const moved = await w.diff(template(token, { Environment: { Variables: { Y: node } } }));
+    expect(moved.text + moved.json).not.toContain('{{resolve:');
+  });
+
+  it('in a new nested stack', async () => {
+    const w = new World();
+    await w.deploy(template(SECRET, {}));
+    const next = template(SECRET, {});
+    (next['Resources'] as Bag)['C'] = w.nested(
+      { Parameters: { Q: { Type: 'String' } }, ...reader('Q') },
+      { Q: { Ref: 'P' } }
+    );
+    const { text, json } = await w.diff(next);
+    expect(text + json).not.toContain('{{resolve:');
+  });
+});
+
+describe('a condition of a nested stack', () => {
+  const template = (w: World, token: string, noEcho: boolean): Bag => ({
+    Parameters: { P: { Type: 'String', NoEcho: true, Default: token } },
+    Resources: {
+      C: w.nested(
+        {
+          Parameters: { Q: { Type: 'String', ...(noEcho && { NoEcho: true }) } },
+          Conditions: {
+            IsText: { 'Fn::Not': [{ 'Fn::Equals': [{ Ref: 'Q' }, 'plain-secret-value'] }] },
+          },
+          Resources: {
+            Always: { Type: FUNCTION, Properties: { Description: { Ref: 'Q' } } },
+            Gated: { Type: FUNCTION, Condition: 'IsText', Properties: { Description: 'd' } },
+          },
+        },
+        { Q: { Ref: 'P' } }
+      ),
+    },
+  });
+
+  it.each([true, false])('is named with what it gates until a deploy compared the value (NoEcho %s)', async (noEcho) => {
+    const w = new World();
+    const t = template(w, SECRET, noEcho);
+    await w.deploy(t);
+    // As an earlier cdkd left it: it compared the text, and created the resource.
+    const child = w.states.get('R~C')!;
+    child.resources['Gated'] = {
+      physicalId: 'Gated-1',
+      resourceType: FUNCTION,
+      properties: { Description: 'd' },
+      attributes: {},
+    } as never;
+    const before = await w.diff(t);
+    expect(before.text).toMatch(/Gated depend on a condition over a parameter that receives a secret or a hidden/);
+    w.sentTheText('R', 'C', 'Parameters', 'P', SECRET);
+    expect(await w.deploy(t)).toBeUndefined();
+    expect(w.states.get('R~C')!.resources['Gated']).toBeUndefined();
+  });
+});
+
+describe.each([true, false])('a child given one value twice (reported %s)', (reported) => {
+  const both = (w: World, hidden: string, open: string, noEcho: boolean): Bag => ({
+    Parameters: {
+      P: { Type: 'String', NoEcho: true, Default: hidden },
+      O: { Type: 'String', Default: open },
+    },
+    Resources: {
+      Src: { Type: FUNCTION, Properties: { Description: 'd' } },
+      C: w.nested(
+        {
+          Parameters: {
+            Q: { Type: 'String', ...(noEcho && { NoEcho: true }) },
+            N: { Type: 'String' },
+            Src: { Type: 'String' },
+          },
+          Resources: {
+            F: {
+              Type: FUNCTION,
+              Properties: { Role: { Ref: 'Src' }, Environment: { Variables: { X: { Ref: 'Q' } } } },
+            },
+            G: {
+              Type: FUNCTION,
+              Properties: { Role: { Ref: 'Src' }, Environment: { Variables: { X: { Ref: 'N' } } } },
+            },
+          },
+        },
+        { Q: { Ref: 'P' }, N: { Ref: 'O' }, Src: { Ref: 'Src' } }
+      ),
+    },
+  });
+
+  it.each([
+    ['one secret, hidden and not', SECRET, SECRET, true],
+    ['one secret, hidden and not, a child parameter without NoEcho', SECRET, SECRET, false],
+    ['one plain parameter', PUBLIC, PUBLIC, false],
+    ['a literal that equals the secret', 'plain-secret-value', SECRET, false],
+    ['two secrets', SECURE, SECRET, false],
+  ])('is sent each once: %s', async (_label, hidden, open, noEcho) => {
+    const w = new World(reported ? [] : ['Environment']);
+    const template = both(w, hidden, open, noEcho);
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.sent).toEqual([]);
+    expect((await w.diff(template)).changed).toEqual([]);
   });
 });

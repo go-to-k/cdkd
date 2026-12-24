@@ -141,7 +141,7 @@ export function warnConditionsOverResolvedText(
   const gated = gatedOn(template, new Set(undecided.filter((name) => reading.has(name))));
   if (gated.length === 0) return;
   logger.warn(
-    safeMsg`Stack ${displayStackName(stackName)}: ${gated.map((name) => displayIdent(name)).join(', ')} depend on a condition over a parameter that receives a secret. An earlier cdkd compared the text of the {{resolve:...}} reference there; the deploy compares the secret's value, as CloudFormation does, so it may create or delete them. This diff reads no secret and shows no such change.`
+    safeMsg`Stack ${displayStackName(stackName)}: ${gated.map((name) => displayIdent(name)).join(', ')} depend on a condition over a parameter that receives a secret or a hidden (NoEcho) value. An earlier cdkd compared the text of the {{resolve:...}} reference there; the deploy compares the value, as CloudFormation does, so it may create or delete them. This diff does not read the value and shows no such change.`
   );
 }
 
