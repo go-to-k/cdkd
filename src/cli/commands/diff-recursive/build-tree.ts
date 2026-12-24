@@ -54,7 +54,6 @@ import type { LockRecoveryContext } from '../../../state/lock-contention-message
 import type { ReferenceProvenance } from '../../../types/state.js';
 import { inheritedProvenanceForChildDiff } from '../../../deployment/read-provenance-sources.js';
 import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
-import { IntrinsicFunctionResolver } from '../../../deployment/intrinsic-function-resolver.js';
 import {
   nestedRowsHoldingSentText,
   nestedSentTextNote,
@@ -261,7 +260,7 @@ export async function buildDiffTree(args: {
     nestedTemplates,
     readRecord: async (name, childRegion) =>
       (await stateBackend.getState(name, childRegion, { readOnly: true }))?.state,
-    resolver: new IntrinsicFunctionResolver(region),
+    withoutMacs: false,
     compareProperties: (...args) => diffCalculator.compareProperties(...args),
   });
   for (const row of sentTextRows) logger.info(nestedSentTextNote(row));

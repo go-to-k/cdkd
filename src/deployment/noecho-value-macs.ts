@@ -262,23 +262,28 @@ export function noEchoValueMacsOf(record: unknown): Map<string, Map<string, stri
 
 const SENT_TEXT = 'cdkd:text:';
 
-/** Whether a MAC shows that the text of a held reference was sent, not its value. */
-export function heldTextWasSent(
+/**
+ * `current` with the MAC of the text in place of the value's, for each parameter whose text the
+ * record shows was sent. `undefined` where there is none. Comparing with it tells whether another
+ * parameter of the property changed.
+ */
+export function macsOfSentTexts(
   recorded: ReadonlyMap<string, string> | undefined,
   parameters: readonly string[],
   current: ReadonlyMap<string, NoEchoMac> | undefined
-): boolean {
-  return parameters.some((name) => {
+): ReadonlyMap<string, NoEchoMac> | undefined {
+  const sent = parameters.flatMap((name) => {
     const text = current?.get(`${SENT_TEXT}${name}`);
     const before = parseNoEchoMac(recorded?.get(name));
-    return (
-      text !== undefined &&
+    return text !== undefined &&
       before !== undefined &&
       before.keyArn === text.keyArn &&
       before.mac.length === text.mac.length &&
       timingSafeEqual(before.mac, text.mac)
-    );
+      ? [[name, text] as const]
+      : [];
   });
+  return sent.length === 0 ? undefined : new Map([...(current ?? []), ...sent]);
 }
 
 export type NoEchoMacVerdict = 'confirmed' | 'changed' | 'none';

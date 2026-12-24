@@ -58,6 +58,7 @@ export function heldNoEchoTexts(
       continue;
     }
     if (suppliedByParent !== undefined && Object.hasOwn(suppliedByParent, name)) continue;
+    // Never an SSM-typed one: Parameter Store refuses to store a `{{...}}` value.
     if (holdsReferenceText(values[name])) texts.set(name, values[name]);
   }
   return texts;

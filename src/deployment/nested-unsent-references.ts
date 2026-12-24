@@ -4,12 +4,12 @@ import { isReadableBag, type ResourceState, type StackState } from '../types/sta
 import { safeMsg } from '../utils/display-safe.js';
 import type { ResolverContext } from './intrinsic-resolver/context.js';
 import { coerceParameterTypedValue } from './intrinsic-resolver/support.js';
-import type { IntrinsicFunctionResolver } from './intrinsic-function-resolver.js';
+import { IntrinsicFunctionResolver } from './intrinsic-function-resolver.js';
 import type { ChildTemplateLoader } from './masked-property-fingerprints.js';
 import { childTemplateLoader } from './nested-output-templates.js';
 import { mayForceNestedRow, type NestedRecordReader } from './nested-ssm-name-check.js';
 import { heldNoEchoReadBy, heldNoEchoTexts, readsHeldTextAlone } from './held-noecho-references.js';
-import { createNoEchoValueMacs, heldTextWasSent, noEchoValueMacsOf } from './noecho-value-macs.js';
+import { createNoEchoValueMacs, macsOfSentTexts, noEchoValueMacsOf } from './noecho-value-macs.js';
 import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
 import { getCreateOnlyPropertyPaths } from '../provisioning/create-only-properties.js';
@@ -23,8 +23,16 @@ interface NestedReferenceCheck {
   stackName: string;
   region: string;
   readRecord: NestedRecordReader;
-  resolver: Pick<IntrinsicFunctionResolver, 'resolve' | 'evaluateConditions'>;
   compareProperties: DiffCalculator['compareProperties'];
+  /**
+   * What to answer about a hidden value where no MAC can be computed. The deploy runs the child,
+   * which then does what a top-level stack does.
+   */
+  withoutMacs: boolean;
+}
+
+interface LevelCheck extends NestedReferenceCheck {
+  resolver: IntrinsicFunctionResolver;
 }
 
 /**
@@ -36,7 +44,10 @@ export async function nestedRowsHoldingSentText(
   args: NestedReferenceCheck & { nestedTemplates: Readonly<Record<string, string>> | undefined }
 ): Promise<Set<string>> {
   const loader = childTemplateLoader(args.nestedTemplates);
-  return loader === undefined ? new Set() : checkLevel(args, loader, new Set());
+  if (loader === undefined) return new Set();
+  // It does not have what the parent hands down, and would report each such `Ref` as not found.
+  const resolver = new IntrinsicFunctionResolver(args.region, { quiet: true });
+  return checkLevel({ ...args, resolver }, loader, new Set());
 }
 
 export function nestedSentTextNote(logicalId: string): string {
@@ -44,7 +55,7 @@ export function nestedSentTextNote(logicalId: string): string {
 }
 
 async function checkLevel(
-  args: NestedReferenceCheck,
+  args: LevelCheck,
   loader: ChildTemplateLoader,
   chain: ReadonlySet<string>
 ): Promise<Set<string>> {
@@ -127,7 +138,7 @@ function ownParameters(
 }
 
 async function holdsSentText(
-  args: NestedReferenceCheck,
+  args: LevelCheck,
   state: StackState,
   parameters: Record<string, unknown>
 ): Promise<boolean> {
@@ -169,7 +180,7 @@ async function holdsSentText(
 
 /** Compares MACs, as the record of a property that reads a NoEcho parameter holds only a mask. */
 async function holdsSentNoEchoText(
-  { template, stackName, region }: NestedReferenceCheck,
+  { template, stackName, region, withoutMacs }: NestedReferenceCheck,
   state: StackState,
   parameters: Record<string, unknown>
 ): Promise<boolean> {
@@ -209,10 +220,10 @@ async function holdsSentNoEchoText(
     logger: { debug: () => undefined, info: () => undefined },
     purpose: 'diff',
   })?.macs();
-  // Without a MAC to compare, the child's own run could not tell either.
-  if (current === undefined) return false;
+  if (current === undefined) return withoutMacs;
   return candidates.some(
-    ({ recorded, reads }) => recorded === undefined || heldTextWasSent(recorded, reads, current)
+    ({ recorded, reads }) =>
+      recorded === undefined || macsOfSentTexts(recorded, reads, current) !== undefined
   );
 }
 

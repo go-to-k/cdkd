@@ -379,7 +379,7 @@ export async function doDeployWithPrefetch(
       region: engine.stackRegion,
       nestedTemplates: getCurrentNestedStackContext()?.nestedTemplates,
       readRecord: async (name, region) => (await engine.stateBackend.getState(name, region))?.state,
-      resolver: engine.resolver,
+      withoutMacs: true,
       compareProperties: (...args) => engine.diffCalculator.compareProperties(...args),
     });
     for (const row of sentTextRows) engine.logger.info(nestedSentTextNote(row));

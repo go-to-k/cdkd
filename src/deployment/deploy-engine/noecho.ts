@@ -153,6 +153,7 @@ export function noEchoPositionSources(
   const declared = run.noEchoAttributeResources;
   return {
     parameters: new Set([...noEchoParameterNamesOf(template), ...run.inheritedNoEchoParameters]),
+    hidesReferences: new Set(run.heldReferences.texts.keys()),
     attributeIsNoEcho: (logicalId, attribute) => {
       const live = declared.get(logicalId);
       if (live === true || (live !== undefined && live.has(attribute))) return true;

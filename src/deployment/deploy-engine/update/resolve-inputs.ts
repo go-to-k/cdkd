@@ -186,6 +186,9 @@ export async function resolveUpdateInputs(
       : canonicalCoordinates(
           noEchoCoordinatesOf(desiredProps, resolvedProps, {
             parameters: noEchoSources.parameters,
+            ...(noEchoSources.hidesReferences !== undefined && {
+              hidesReferences: noEchoSources.hidesReferences,
+            }),
             ...(noEchoSources.conditions !== undefined && {
               conditions: noEchoSources.conditions,
             }),

@@ -11,7 +11,7 @@ import {
 } from '../held-noecho-references.js';
 import type { ResolverContext } from '../intrinsic-resolver/context.js';
 import {
-  heldTextWasSent,
+  macsOfSentTexts,
   noEchoMacParametersOf,
   noEchoValueMacsFor,
   noEchoValueMacsOf,
@@ -85,17 +85,16 @@ export function heldKeyVerdicts(
       verdicts.set(key, 'no-mac');
       continue;
     }
-    if (heldTextWasSent(recorded.get(key), read, current)) {
-      verdicts.set(key, readsHeldTextAlone(node, texts) ? 'text' : 'sent');
-      continue;
-    }
+    const sentTexts = macsOfSentTexts(recorded.get(key), read, current);
     const { confirmed, changed } = noEchoMacVerdicts({
       ...args,
       candidates: new Set([key]),
-      current,
+      current: sentTexts ?? current,
       inputBindings: engine.noEchoRun.noEchoMacInputBindings.get(args.logicalId),
     });
-    verdicts.set(key, confirmed.has(key) ? 'sent' : changed.has(key) ? 'changed' : 'unrecorded');
+    if (changed.has(key)) verdicts.set(key, 'changed');
+    else if (sentTexts !== undefined && readsHeldTextAlone(node, texts)) verdicts.set(key, 'text');
+    else verdicts.set(key, confirmed.has(key) ? 'sent' : 'unrecorded');
   }
   return verdicts;
 }

@@ -13,7 +13,7 @@ import {
 } from '../../../deployment/masked-property-fingerprints.js';
 import {
   createNoEchoValueMacs,
-  heldTextWasSent,
+  macsOfSentTexts,
   noEchoMacBinding,
   noEchoMacParametersOf,
   noEchoMacVerdict,
@@ -163,11 +163,10 @@ export async function previewNoEchoMacChanges(args: {
       if (fingerprints.get(key) !== maskedPropertyFingerprint(templateProps[key])) continue;
       if ((change.propertyChanges ?? []).some((pc) => pc.path === key)) continue;
       const parameters = noEchoMacParametersOf(templateProps[key], args.sources);
-      const sentText = heldTextWasSent(entry, parameters, current);
-      if (args.nestedChild) {
-        if (!sentText) continue;
-      } else if (noEchoMacVerdict(entry, parameters, current) !== 'changed') continue;
-      if (sentText && !readsHeldTextAlone(templateProps[key], held)) continue;
+      const sentTexts = macsOfSentTexts(entry, parameters, current);
+      const sentText = sentTexts !== undefined && readsHeldTextAlone(templateProps[key], held);
+      const verdict = noEchoMacVerdict(entry, parameters, sentTexts ?? current);
+      if (!sentText && (args.nestedChild || verdict !== 'changed')) continue;
       if (sentText) texts.add(key);
       if (
         readsOnlyNoEchoParameters(templateProps[key], args.sources.parameters) ||
