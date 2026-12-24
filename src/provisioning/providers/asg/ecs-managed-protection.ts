@@ -151,8 +151,11 @@ async function hasStoppingTask(
   for await (const { taskArns } of pages) {
     throwIfDeadlineExpired();
     if (!taskArns?.length) continue;
-    const { tasks } = await client.send(new DescribeTasksCommand({ cluster, tasks: taskArns }));
-    if ((tasks ?? []).some((task) => task.lastStatus !== 'STOPPED')) return true;
+    const { tasks, failures } = await client.send(
+      new DescribeTasksCommand({ cluster, tasks: taskArns })
+    );
+    if (failures?.length || (tasks ?? []).some((task) => task.lastStatus !== 'STOPPED'))
+      return true;
   }
   return false;
 }

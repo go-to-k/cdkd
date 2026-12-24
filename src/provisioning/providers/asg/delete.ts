@@ -711,7 +711,7 @@ export async function scaleInThenDelete(
     ).length;
     provider.logger.info(
       mask(
-        `Scaling AutoScalingGroup ${logicalId} to 0 and waiting for its ${draining} instance(s) to terminate before deleting it`
+        `Scaling AutoScalingGroup ${logicalId} to 0 and waiting for its ${draining} instance(s) to terminate before deleting it (it had ${capacityOf(group)})`
       )
     );
     // Zero MaxSize too, so no policy or scheduled action relaunches; AWS refuses with
@@ -756,7 +756,14 @@ export async function scaleInThenDelete(
     try {
       // The scale to 0 can wait minutes for a scaling activity, so a task may have started since.
       for (;;) {
-        const live = await provider.describeGroup(physicalId);
+        let live: Awaited<ReturnType<typeof provider.describeGroup>>;
+        try {
+          live = await provider.describeGroup(physicalId);
+        } catch (error) {
+          if (!withinBudget() || !readsStatusAgain(error, provider.logger, logicalId)) throw error;
+          await pause();
+          continue;
+        }
         if (!live) return;
         assertRecordedGroup(live, context, logicalId, resourceType, physicalId, refusalCause);
         held.instances = instancesScaleInCannotTerminate(live.Instances ?? []);
@@ -764,7 +771,9 @@ export async function scaleInThenDelete(
           held.instances.length === 0
             ? { kind: 'idle', instanceIds: [] }
             : await readEcsProtection(provider, live, held.instances);
-        if (answer.kind === 'idle') {
+        throwIfDeadlineExpired();
+        // A release past the budget would strip the protection and then not delete the group.
+        if (answer.kind === 'idle' && (withinBudget() || answer.instanceIds.length === 0)) {
           toRelease = answer.instanceIds;
           break;
         }
@@ -773,7 +782,7 @@ export async function scaleInThenDelete(
         if (!readAgain || !withinBudget()) {
           throw new ScaleInRefusal(
             refusalText(
-              `after scaling it to 0, ${held.instances.length} instance(s) stay protected from scale in, in Standby or retained: ${describeInstances(held.instances)}.${answer.kind === 'not-ecs' ? '' : ` ECS manages this group, and ${answer.reason}.`} ${STUCK_REMEDY}`
+              `after scaling it to 0, ${held.instances.length} instance(s) stay protected from scale in, in Standby or retained: ${describeInstances(held.instances)}.${answer.kind === 'not-ecs' || answer.kind === 'idle' ? '' : ` ECS manages this group, and ${answer.reason}.`} ${STUCK_REMEDY}`
             ),
             resourceType,
             logicalId,
@@ -797,13 +806,21 @@ export async function scaleInThenDelete(
       if (error instanceof ScaleInRefusal) throw error;
       const cause = error instanceof Error ? error : undefined;
       if (enclosingDeadlineExpired()) {
-        throw new ScaleInRefusal(deadlineText(true), resourceType, logicalId, physicalId, cause);
+        throw new ScaleInRefusal(
+          refusalText(
+            'the per-resource timeout (--resource-timeout) ran out after scaling it to 0, before cdkd had turned off the scale-in protection ECS left on its instances. Re-run the delete.'
+          ),
+          resourceType,
+          logicalId,
+          physicalId,
+          cause
+        );
       }
       // The error can be about an instance that left, so only a read proves the group gone.
       if (provider.isNotFoundError(error) && !(await provider.describeGroup(physicalId))) return;
       throw new ScaleInRefusal(
         refusalText(
-          `after scaling it to 0, turning off the scale-in protection of ${describeInstances(held.instances)} failed: ${describeAwsFailure(error).summary}. ${STUCK_REMEDY}`
+          `after scaling it to 0, cdkd could not turn off the scale-in protection of ${describeInstances(held.instances)}: ${describeAwsFailure(error).summary}. ${STUCK_REMEDY}`
         ),
         resourceType,
         logicalId,

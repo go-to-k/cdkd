@@ -51,8 +51,12 @@ interface Setup {
   releaseError?: Error;
   /** The read after the scale to 0 fails this many times. */
   throttledReads?: number;
+  /** The group read after the scale to 0 fails this many times. */
+  throttledDescribes?: number;
   /** This instance leaves the group while the group is scaled to 0. */
   leaves?: string;
+  /** Reads in which ECS could not describe a listed task. */
+  missingReads?: number;
   /** Reads in which a task is still shutting down. */
   stoppingReads?: number;
   /** A second, idle record of each instance, listed last. */
@@ -78,7 +82,9 @@ function run(setup: Setup): Promise<unknown> {
   let zero = false;
   let stale = setup.staleReads;
   let stopping = setup.stoppingReads ?? 0;
+  let missing = setup.missingReads ?? 0;
   let throttled = setup.throttledReads ?? 0;
+  let throttledDescribes = setup.throttledDescribes ?? 0;
   const states = structuredClone(setup.states);
   asgSend.mockImplementation((command: Cmd) => {
     switch (command.constructor.name) {
@@ -103,6 +109,12 @@ function run(setup: Setup): Promise<unknown> {
         return Promise.resolve({});
       case 'DescribeAutoScalingGroupsCommand': {
         if (gone) return Promise.resolve({ AutoScalingGroups: [] });
+        if (zero && throttledDescribes > 0) {
+          throttledDescribes--;
+          const error = new Error('Rate exceeded');
+          error.name = 'ThrottlingException';
+          return Promise.reject(error);
+        }
         const released = Object.values(states).some((s) => !s.protected);
         const lagging = released && stale > 0 && stale-- > 0;
         const Instances = Object.entries(states).map(([InstanceId, s]) => ({
@@ -173,6 +185,9 @@ function run(setup: Setup): Promise<unknown> {
       case 'ListTasksCommand':
         return Promise.resolve({ taskArns: ['old', 'last'] });
       case 'DescribeTasksCommand':
+        if (missing > 0 && missing-- > 0) {
+          return Promise.resolve({ tasks: [], failures: [{ reason: 'MISSING' }] });
+        }
         return Promise.resolve({
           tasks: [
             { lastStatus: 'STOPPED' },
@@ -296,9 +311,20 @@ describe('deleting a group whose instances ECS protected (#9123)', () => {
     expect(input('SetInstanceProtection')).toHaveLength(1);
   });
 
+  it('reads the group again after a throttled read once it is at 0', async () => {
+    expect(await run({ ...IDLE, throttledDescribes: 2 })).toBeUndefined();
+    expect(input('SetInstanceProtection')).toHaveLength(1);
+  });
+
   it('releases only the instances still in the group', async () => {
     expect(await run({ ...IDLE, leaves: I2 })).toBeUndefined();
     expect(input('SetInstanceProtection').map((i) => i['InstanceIds'])).toEqual([[I1]]);
+  });
+
+  it('asks again while ECS cannot describe a listed task', async () => {
+    expect(await run({ ...IDLE, missingReads: 3 })).toBeUndefined();
+    expect(input('SetInstanceProtection')).toHaveLength(1);
+    expect(ecsSend.mock.calls.filter((c) => (c[0] as Cmd).constructor.name === 'DescribeTasksCommand').length).toBeGreaterThan(3);
   });
 
   it('refuses when a task never finishes stopping', async () => {
@@ -329,7 +355,7 @@ describe('deleting a group whose instances ECS protected (#9123)', () => {
     releaseError.name = 'AccessDenied';
     const error = await run({ ...IDLE, releaseError });
     expect(error).toBeInstanceOf(ScaleInRefusal);
-    expect((error as Error).message).toContain('turning off the scale-in protection');
+    expect((error as Error).message).toContain('could not turn off the scale-in protection');
     expect((error as Error).message).toContain('MaxSize 2');
     expect((error as Error).message).not.toContain('cdkd also turned off');
   });

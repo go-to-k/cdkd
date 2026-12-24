@@ -224,10 +224,10 @@ these cases:
   termination lifecycle hook still holds an instance.
 
 The group then stays at capacity `0`, and cdkd does not put the old capacity
-back. The error states the minimum, maximum and desired capacity the group
-had before cdkd scaled it in. Only the first failed delete can state it: a
-re-run finds the group already at `0`, so its error has no capacity to
-report. Note the values from the first error.
+back. The log line that announces the scale-in states the minimum, maximum and
+desired capacity the group had, and so does the error, unless the per-resource
+timeout cut the delete off. Only the first failed delete can state it: a re-run
+finds the group already at `0`. Note the values from the first run.
 
 In `cdkd destroy` the group's state record is kept, and a re-run continues
 the delete. In a deploy (a replacement that deletes the old group first, or a

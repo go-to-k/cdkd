@@ -95,7 +95,8 @@ deploy_capacity() {
   TASK_DEFINITION="$(read_state "s['outputs']['TaskDefinitionArn']")"
   INSTANCES="$(group_field 'Instances[].InstanceId')"
   [ -n "${INSTANCES}" ] && [ "${INSTANCES}" != "None" ] || { echo "FAIL: the group has no instance: the arm proves nothing" >&2; exit 1; }
-  if grep -q False <<<"$(group_field 'Instances[].ProtectedFromScaleIn')"; then
+  PROTECTED="$(group_field 'Instances[].ProtectedFromScaleIn')"
+  if ! grep -q True <<<"${PROTECTED}" || grep -q False <<<"${PROTECTED}"; then
     echo "FAIL: an instance is not protected from scale in: the arm proves nothing" >&2
     exit 1
   fi
