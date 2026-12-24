@@ -10,6 +10,10 @@ template it could only deploy as something other than what the template
 declares. For every entry on this page the fix is in the CDK app. Only the
 unsupported-type refusal has a flag that overrides it.
 
+[`cdkd validate`](cli-validate.md) (experimental) finds most of these before a deploy,
+over every stack in one run. The Glue table and Kafka event source mapping
+refusals appear only during the deploy.
+
 On this page:
 
 - [An unsupported resource type](#an-unsupported-resource-type)
