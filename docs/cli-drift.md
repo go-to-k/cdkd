@@ -259,7 +259,12 @@ deploy applies it (each deploy sends it again). `--revert` sends the value once
 more, and exits 2 and keeps the property unsettled if AWS still does not hold it.
 With a snapshot that holds AWS's value (an older cdkd took it, or the resource is
 deployed through Cloud Control), `--revert` refuses the property and exits 2, but
-still tries the other drifted properties. A removed property, a value
+still tries the other drifted properties. A Cloud Control update whose read
+right after it still shows the previous value keeps that value in state and
+records the property as unsettled; once AWS applies the sent value, drift
+reports it, and `--revert` refuses the property and exits 2, since a revert
+would undo the deploy: `cdkd deploy` sends the template's value again,
+`--accept` records what AWS holds. A removed property, a value
 holding a dynamic reference or a mask, and a property the read cannot return
 are never recorded this way. Neither is one the provider reports AWS is
 still applying, nor any under `--no-wait`: the snapshot holds the sent value

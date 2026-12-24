@@ -13,8 +13,11 @@ so it is safe to run at any time.
 # the single stack in the app
 cdkd diff
 
-# one stack by name
+# one stack by name, and the stacks it depends on
 cdkd diff MyStack
+
+# that stack alone
+cdkd diff MyStack --exclusively
 
 # every stack under a stage
 cdkd diff 'MyStage/*'
@@ -282,8 +285,8 @@ the same stacks shows it on this line, with the stacks that still use it,
 instead of on the line above. It is no
 change: `--fail` and `--fail-on=destructive` ignore it, and
 `--require-approval` does not ask about it. A diff whose run also takes in
-those stacks lists it to delete, as a deploy of them all deletes it. The diff
-has no `-e`, so it lists to delete a copy a `cdkd deploy -e` would keep. The diff reads
+those stacks lists it to delete, as a deploy of them all deletes it. Pass `-e`
+to the diff when you deploy with `-e`. The diff reads
 the other stacks' state only while such a copy is kept; one it cannot read
 leaves the copy listed to delete.
 
@@ -440,6 +443,7 @@ The full rules are in
 | `--all` | off | Diff every top-level stack in the app. Use `'**'` to include Stage stacks. |
 | `--stack <name>` | — | A single stack name, as an alternative to the positional argument. |
 | `--output <path>` | `cdk.out` | Synthesis output directory. |
+| `-e`, `--exclusively` | off | Diff only the stacks you name, not the stacks they depend on. |
 | `--recursive` | off | Diff every nested stack against its own state. See [`--recursive`](#recursive-nested-stacks). |
 | `--allow-change <selector>` | `cdk.json` | Exclude expected changes from [the selected check](#allow-change). Repeatable. |
 | `--fail-on <kind>` | `never` | Exit `1` on `any-change`, `broadening` or `destructive` changes. See [`--fail-on`](#fail-on). |
@@ -447,7 +451,7 @@ The full rules are in
 | `--security-only` | off | Print only the security changes of stacks that broaden permissions. See [`--security-only`](#security-only). |
 | `--json` | off | Emit the diff as JSON. See [cdkd diff: JSON output](cli-diff-json.md). |
 | `--use-cdk-bootstrap-assets` | off | Compare against the CDK bootstrap asset destinations verbatim, skipping cdkd's asset-storage redirection. |
-| `--no-cfn-fallback` | fallback on | Do not fall back to CloudFormation when a cross-stack reference is missing from cdkd state. See [`--no-cfn-fallback` (deploy / diff)](cli-deploy-safety-ci-flags.md#no-cfn-fallback-deploy-diff). |
+| `--no-cfn-fallback` | fallback on | Do not fall back to CloudFormation when a cross-stack reference is missing from cdkd state, and diff a dependency stack CloudFormation manages. See [`--no-cfn-fallback` (deploy / diff)](cli-deploy-safety-ci-flags.md#no-cfn-fallback-deploy-diff). |
 | `--update-policy`, `--no-update-policy` | skipped | Preview the `UpdatePolicy` attributes `cdkd deploy --update-policy` honors: an Auto Scaling group's `AutoScalingReplacingUpdate` shows as a replacement. Per-app: `cdk.json` `context.cdkd.updatePolicy`. See [`UpdatePolicy` is opt-in](supported-features.md#updatepolicy-is-opt-in). |
 | `--replace-resource <logicalId>` | — | Deprecated, removed in v1.0.0. Preview `cdkd deploy --replace-resource`: the named resource shows as the replacement that deploy plans, its readers updated or replaced, with the same refusals. Repeatable. See [`--replace-resource`](cli-deploy-safety.md#replace-resource-deploy). |
 | `--prefix-user-supplied-names` | off | Preview `cdkd deploy --prefix-user-supplied-names`: keep the stack-name prefix on declared names. Without it, a role or managed policy an earlier deploy prefixed shows as the replacement the deploy makes when it updates it. Also read from `CDKD_PREFIX_USER_SUPPLIED_NAMES` and `cdk.json`. See [Names prefixed with the stack name](#names-prefixed-with-the-stack-name). |

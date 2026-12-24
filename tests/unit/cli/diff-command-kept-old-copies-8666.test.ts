@@ -247,6 +247,25 @@ describe('cdkd diff and an old copy a consumer holds (go-to-k/cdkd#8666)', () =>
     expect(selections.map((s) => [s.profile, s.cfnFallback])).toEqual([['dev', cfnFallback]]);
   }, 30_000);
 
+  it('under -e: kept, as `cdkd deploy -e` leaves the consumer out of its run', async () => {
+    const { out, code } = await runDiff([
+      'Prod',
+      'Dep',
+      '-e',
+      '--state-bucket',
+      'b',
+      '--json',
+      '--fail-on',
+      'destructive',
+    ]);
+    const nodes = JSON.parse(out);
+    expect(nodes.map((n: { stack: string }) => n.stack).sort()).toEqual(['Dep', 'Prod']);
+    const prod = nodes.find((n: { stack: string }) => n.stack === 'Prod');
+    expect(oldCopies(prod)).toEqual([]);
+    expect(prod.keptOldCopies).toHaveLength(1);
+    expect(code ?? 0).toBe(0);
+  }, 30_000);
+
   it('reads no other stack when no entry is held', async () => {
     const prod = states.byName['Prod']!;
     prod.supersededResources = prod.supersededResources!.map(
