@@ -27,6 +27,19 @@ vi.mock('../../../src/utils/logger.js', () => ({
   }),
 }));
 
+vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-cloudformation')>();
+  return {
+    ...actual,
+    CloudFormationClient: vi.fn(() => ({
+      send: vi.fn(async () => {
+        throw Object.assign(new Error('Stack does not exist'), { name: 'ValidationError' });
+      }),
+      destroy: vi.fn(),
+    })),
+  };
+});
+
 vi.mock('@aws-sdk/client-sts', () => ({
   STSClient: vi.fn(() => ({
     send: vi.fn(async () => ({ Account: '111122223333' })),
@@ -119,6 +132,7 @@ vi.mock('../../../src/assets/asset-publisher.js', () => ({
 }));
 
 vi.mock('../../../src/assets/asset-storage.js', () => ({
+  readBootstrapMarkerBody: vi.fn(async () => ({ body: null, resolvedKey: 'k' })),
   AssetModeResolver: vi.fn(() => ({
     resolve: vi.fn(async () => ({ mode: 'legacy' })),
   })),

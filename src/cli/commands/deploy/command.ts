@@ -25,7 +25,7 @@ import {
 import { refuseFailedLookups } from '../../../synthesis/failed-lookups.js';
 import { processStackMessages } from '../../../synthesis/stack-messages.js';
 import { AssetPublisher } from '../../../assets/asset-publisher.js';
-import { AssetModeResolver } from '../../../assets/asset-storage.js';
+import { AssetModeResolver, type AssetStorageRead } from '../../../assets/asset-storage.js';
 import type { AssetRedirectMap } from '../../../assets/asset-redirect.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { DagBuilder } from '../../../analyzer/dag-builder.js';
@@ -83,7 +83,8 @@ import { addStacksToWorkGraph, dryRunPredictsAutoCreatedStorage } from './work-g
 import { deployStackInScope, type DeployStackContext } from './stack-deploy.js';
 import { checkPinCcApiOptions } from './pin-cc-api-checks.js';
 import { checkReplaceResourceOptions } from './replace-resource-checks.js';
-import { withDependencyStacks } from './dependency-closure.js';
+import { selectDeployStacks } from './cfn-managed-dependencies.js';
+import { startReadAhead } from './read-ahead.js';
 import { confirmAutoAssetStorageCreate, createDeploySigintHandler } from './helpers.js';
 
 export async function deployCommand(
@@ -284,13 +285,35 @@ export async function deployCommand(
       return deps;
     };
 
+    const regionForStack = stackRegionResolver({
+      effective: effectiveRegion,
+      probe: preflightStateBackend,
+      logger,
+      siblings: allStacks.filter((s) => !s.region).map((s) => s.stackName),
+    });
+    const storageReads = new Map<string, AssetStorageRead>();
     if (!options.exclusively) {
-      const withDependencies = withDependencyStacks(targetStacks, allStacks, (dep, by) =>
-        logger.debug(
-          `Auto-including dependency stack: ${dep.stackName} (required by ${by.stackName})`
-        )
-      );
-      targetStacks.splice(0, targetStacks.length, ...withDependencies);
+      const { stacks: deployStacks } = await selectDeployStacks({
+        selected: targetStacks,
+        allStacks,
+        stateBackend: preflightStateBackend,
+        regionFor: regionForStack,
+        cfnFallback: options.cfnFallback !== false,
+        profile: options.profile,
+        logger,
+        whileAsking: (stacks) =>
+          startReadAhead({
+            stacks,
+            regionFor: regionForStack,
+            stateBackend: preflightStateBackend,
+            rawNamedRegion,
+            accountId: async () => (await callerIdentityPromise).Account!,
+            profile: options.profile,
+            readAssetStorage: !resolveUseCdkBootstrapAssets(options.useCdkBootstrapAssets),
+            storageReads,
+          }),
+      });
+      targetStacks.splice(0, targetStacks.length, ...deployStacks);
     }
     const selectedNames = new Set(targetStacks.map((s) => s.stackName));
     const selectedSet = new Set(targetStacks);
@@ -337,12 +360,6 @@ export async function deployCommand(
 
     const baseRegion = region;
     // Resolve each stack's region once so assets and resources never go to different regions.
-    const regionForStack = stackRegionResolver({
-      effective: effectiveRegion,
-      probe: preflightStateBackend,
-      logger,
-      siblings: allStacks.filter((s) => !s.region).map((s) => s.stackName),
-    });
     const stackRegions = new Map(
       await Promise.all(
         targetStacks.map(async (s) => [s, await regionForStack(s.stackName, s.region)] as const)
@@ -374,6 +391,7 @@ export async function deployCommand(
     const assetModeResolver = new AssetModeResolver(preflightStateBackend, accountId, {
       ...(options.profile && { profile: options.profile }),
       ...(useCdkBootstrapAssets && { useCdkBootstrapAssets: true }),
+      storageReads,
       // Never under --skip-assets: assets would be redirected to new empty storage with nothing
       // publishing them.
       ...(autoAssetStorage &&

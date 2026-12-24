@@ -1040,6 +1040,11 @@
       "scenarios": []
     },
     {
+      "name": "cfn-managed-dependency",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ci-cd",
       "annotated": true,
       "scenarios": []
@@ -5458,6 +5463,7 @@
     "cc-write-only-reapplied-inputs",
     "cc-write-only-secret-version",
     "cdk-cross-account-lookup-role",
+    "cfn-managed-dependency",
     "cloudtrail-trail",
     "cloudwatch-metric-stream-default-name",
     "codebuild-drift-readback",

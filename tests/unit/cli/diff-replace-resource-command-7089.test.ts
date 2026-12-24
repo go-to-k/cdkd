@@ -38,8 +38,20 @@ vi.mock('../../../src/cli/config-loader.js', () => ({
   resolveUseCdkBootstrapAssets: vi.fn(() => false),
 }));
 
+const inCloudFormation = vi.hoisted(() => ({ value: false }));
 vi.mock('../../../src/utils/aws-clients.js', () => ({
-  AwsClients: vi.fn(() => ({ s3: {}, destroy: vi.fn() })),
+  AwsClients: vi.fn(() => ({
+    s3: {},
+    destroy: vi.fn(),
+    cloudFormation: {
+      send: vi.fn(async () => {
+        if (!inCloudFormation.value) {
+          throw Object.assign(new Error('Stack does not exist'), { name: 'ValidationError' });
+        }
+        return { Stacks: [{ StackStatus: 'CREATE_COMPLETE' }] };
+      }),
+    },
+  })),
   setAwsClients: vi.fn(),
   getAwsClients: vi.fn(() => ({ destroy: vi.fn() })),
 }));
@@ -203,6 +215,18 @@ describe('cdkd diff --replace-resource command wiring (go-to-k/cdkd#7089)', () =
     const reported = await runDiff([STACK, '--replace-resource', 'Fn']);
     expect(lastExitCode).toBe(1);
     expect(reported).toContain('Fn: declared by TopStack, Dep');
+  });
+
+  it('accepts it when CloudFormation manages the dependency, which the deploy leaves alone', async () => {
+    synthesized(appStack(STACK, topTemplate(), ['Dep']), appStack('Dep', topTemplate()));
+    inCloudFormation.value = true;
+    try {
+      const reported = await runDiff([STACK, '--replace-resource', 'Fn', '--fail-on', 'destructive']);
+      expect(reported).not.toContain('declared by TopStack, Dep');
+      expect(reported).toContain('Found 2 destructive change(s)');
+    } finally {
+      inCloudFormation.value = false;
+    }
   });
 
   it('names an id only a dependency declares, which the deploy replaces there', async () => {

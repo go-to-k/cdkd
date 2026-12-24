@@ -1,6 +1,7 @@
 import { revertFailedHasNothingToDo } from '../deployment/deploy-engine/rollback/applied-nothing.js';
 import type { RollbackJournalSegment } from '../types/rollback-journal.js';
-import { isReadableBag, type StackState } from '../types/state.js';
+import type { StackState } from '../types/state.js';
+import { isEmptyList, recordHoldsNothing } from './record-holds-nothing.js';
 import type { S3StateBackend } from './s3-state-backend.js';
 
 export type EmptyConsumerReader = Pick<
@@ -13,24 +14,6 @@ export type EmptyConsumerReader = Pick<
   | 'lockUnderPrefix'
   | 'prefix'
 >;
-
-const isEmptyBag = (value: object): boolean =>
-  isReadableBag(value) && Object.keys(value).length === 0;
-
-const isEmptyList = (value: unknown): boolean =>
-  value === undefined || (Array.isArray(value) && value.length === 0);
-
-/** A resource-free stack still imports when an output reads the import, so outputs count too. */
-function recordHoldsNothing(state: StackState): boolean {
-  return (
-    isEmptyBag(state.resources) &&
-    isEmptyBag(state.outputs) &&
-    (state.skippedOutputs === undefined || isEmptyBag(state.skippedOutputs)) &&
-    isEmptyList(state.orphans) &&
-    isEmptyList(state.supersededResources) &&
-    isEmptyList(state.pendingMovesOut)
-  );
-}
 
 type SegmentTest = (segment: RollbackJournalSegment) => boolean;
 

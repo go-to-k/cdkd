@@ -44,10 +44,41 @@ cdk deploy SharedStack
 cdkd deploy AppStack
 ```
 
+## Both stacks in one CDK app
+
+`cdkd deploy AppStack` also deploys the stacks `AppStack` depends on, when they
+are in the same app. A stack CloudFormation manages is the exception: cdkd
+leaves it alone and prints a line that says so.
+
+```text
+SharedStack (us-east-1) stays with CloudFormation, which manages it: ...
+```
+
+This applies to a stack that meets all three conditions:
+
+- It is only added as a dependency. You did not name it, and `--all` did not
+  select it.
+- cdkd holds nothing of it: it has no cdkd state, or only the empty record that
+  a rolled-back first deploy leaves.
+- CloudFormation has it in that stack's region, and the stack was created
+  successfully or is being created.
+
+The stacks that only `SharedStack` depends on are left alone too. Deploy
+`SharedStack` with `cdk deploy` before `AppStack` when both change.
+
+> [!WARNING]
+> `cdkd deploy SharedStack` and `cdkd deploy --all` still deploy it with cdkd,
+> which creates a second copy of its resources. The stacks that import from it
+> then read the copy's values. To move the stack to cdkd without a copy, use
+> [`cdkd import --migrate-from-cloudformation`](import.md).
+
+If cdkd cannot ask CloudFormation, it prints a warning and deploys the
+dependency. Pass `-e` to deploy only the stacks you name.
+
 ## How cdkd finds the value
 
 cdkd looks for the value in its own state first, and asks CloudFormation only
-when it is not there:
+when it is not there, or when the producer's record holds nothing:
 
 ```text diagram=guide-mixed-estates
   Fn::ImportValue / Fn::GetStackOutput in a stack cdkd deploys
@@ -103,7 +134,8 @@ no exports, is protected after its first `cdkd deploy` or a new import.
 The credentials that deploy the consumer need `cloudformation:ListExports`
 and `cloudformation:DescribeStacks`. Without them, cdkd prints a warning and
 then fails with the same not-found error it gives for a value that does not
-exist.
+exist. Without `cloudformation:DescribeStacks`, cdkd also cannot tell that a
+dependency in the same app is managed by CloudFormation, and deploys it.
 
 ### The producer is in another account
 
@@ -130,6 +162,10 @@ state only. There are two reasons to use it:
 - The deploy role can do without the two CloudFormation permissions.
 - A mistyped export name fails immediately. Without the flag, the mistyped
   name could match an unrelated CloudFormation export.
+
+The flag also stops cdkd from checking whether CloudFormation manages a
+dependency, so `cdkd deploy AppStack --no-cfn-fallback` deploys every stack
+`AppStack` depends on. Add `-e` to leave them out.
 
 Pass the flag to `cdkd diff` as well, so that the preview and the deploy
 resolve references the same way.

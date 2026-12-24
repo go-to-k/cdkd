@@ -125,6 +125,10 @@ patterns are matched.
 | `--all` | `false` | Deploy every top-level stack. |
 | `-e`, `--exclusively` | `false` | Deploy only the requested stacks, without their dependencies. |
 
+Without `-e`, cdkd also deploys the stacks the requested ones depend on. A
+dependency that CloudFormation manages and cdkd holds nothing of is
+[left to CloudFormation](mixed-estates.md#both-stacks-in-one-cdk-app).
+
 ### Concurrency and waits
 
 These six flags are explained on this page.
