@@ -1,4 +1,3 @@
-import { containsIntrinsic } from './shared.js';
 import {
   isMaskLeaf,
   holdsMaskLeaf,
@@ -41,7 +40,10 @@ export async function maskUnmovedRedactionMasks(
   current: Record<string, unknown>,
   desired: Record<string, unknown>,
   fingerprinter:
-    | (InputFingerprinter & { concrete?: (key: string) => Promise<boolean> })
+    | (InputFingerprinter & {
+        concrete?: (key: string) => Promise<boolean>;
+        othersProven?: (key: string) => Promise<boolean>;
+      })
     | undefined,
   publicReferences?: PublicReferenceOf,
   onUnprovable?: (key: string) => void
@@ -54,14 +56,12 @@ export async function maskUnmovedRedactionMasks(
   for (const key of Object.keys(current)) {
     if (!Object.hasOwn(desired, key) || !Object.hasOwn(rawDesired, key)) continue;
     if (!holdsMaskLeaf(current[key])) continue;
-    if (
-      holdsMaskLeaf(desired[key]) &&
-      !isMaskLeaf(current[key]) &&
-      !masksOnlyAsRecorded(current[key], desired[key])
-    ) {
-      continue;
-    }
-    if (equalJson(maskedWhere(current[key], desired[key]), desired[key])) continue;
+    if (holdsMaskLeaf(desired[key]) && !isMaskLeaf(current[key])) continue;
+    // A comparison fetches no secret, so a piece taken out of one leaves the whole property as
+    // written.
+    const unresolved = readsAnyInput(rawDesired[key]) && equalJson(desired[key], rawDesired[key]);
+    const masksNothing = equalJson(maskedWhere(current[key], desired[key]), desired[key]);
+    if (masksNothing && !unresolved) continue;
     if (
       dynamicReferenceTokens(JSON.stringify(rawDesired[key]) ?? '').length === 0 &&
       !readsAnyInput(rawDesired[key])
@@ -82,6 +82,16 @@ export async function maskUnmovedRedactionMasks(
     if (comparable && splitInputFingerprint(now!).input !== splitInputFingerprint(bound!).input) {
       continue;
     }
+    if (
+      unresolved &&
+      comparable &&
+      (await fingerprinter.othersProven?.(key)) === true &&
+      !(await publicReferencesMoved(record, key, rawDesired[key], publicReferences, fingerprinter))
+    ) {
+      (out ??= { ...desired })[key] = current[key];
+      continue;
+    }
+    if (masksNothing) continue;
     // As-written (secret, `NoEcho`) or unknown inputs make equal fingerprints prove nothing;
     // comparing the mask then would differ forever.
     let concrete = false;
@@ -134,23 +144,6 @@ function readsAnyInput(value: unknown): boolean {
 
 function equalJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
-}
-
-/**
- * Whether each mask on one side stands where the other has a mask too, or an intrinsic this
- * comparison could not resolve. A plain value in place of a recorded mask is a change.
- */
-function masksOnlyAsRecorded(recorded: unknown, desired: unknown): boolean {
-  if (isMaskLeaf(recorded)) return isMaskLeaf(desired) || containsIntrinsic(desired);
-  if (isMaskLeaf(desired)) return false;
-  if (desired === null || typeof desired !== 'object') return true;
-  const recordedAt = (key: string): unknown =>
-    recorded !== null && typeof recorded === 'object' && Object.hasOwn(recorded, key)
-      ? (recorded as Record<string, unknown>)[key]
-      : undefined;
-  return Object.entries(desired).every(([key, member]) =>
-    masksOnlyAsRecorded(recordedAt(key), member)
-  );
 }
 
 function maskedWhere(recorded: unknown, desired: unknown): unknown {

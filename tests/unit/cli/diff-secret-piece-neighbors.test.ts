@@ -1,6 +1,6 @@
 /**
- * `cdkd diff` cannot resolve a piece taken out of a secret. The members beside it in the same
- * property are still compared at their resolved values.
+ * `cdkd diff` cannot resolve a piece taken out of a secret, which leaves its whole property as
+ * written. The input fingerprint of the last deploy tells whether anything in it changed.
  */
 import { describe, expect, it } from 'vite-plus/test';
 import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
@@ -42,6 +42,7 @@ interface Shape {
   /** What the deploy resolved each input to, where its record says so. */
   inputs?: Record<string, string>;
 }
+const QUEUE_INPUT = { '{"Fn::GetAtt":["Queue","Arn"]}': QUEUE_ARN };
 const SHAPES: Record<string, Shape> = {
   'a function environment': {
     type: 'AWS::Lambda::Function',
@@ -50,13 +51,14 @@ const SHAPES: Record<string, Shape> = {
       Variables: { HOST: piece(index), QUEUE: arn, GONE: { Ref: 'AWS::NoValue' } },
     }),
     recorded: { Variables: { HOST: '***', QUEUE: QUEUE_ARN } },
+    inputs: QUEUE_INPUT,
   },
   'a function environment, with a secret of the same app': {
     type: 'AWS::Lambda::Function',
     key: 'Environment',
     value: (arn, index) => ({ Variables: { HOST: joinedPiece(index), QUEUE: arn } }),
     recorded: { Variables: { HOST: '***', QUEUE: QUEUE_ARN } },
-    inputs: { '{"Ref":"Db"}': SECRET_ARN, '{"Fn::GetAtt":["Queue","Arn"]}': QUEUE_ARN },
+    inputs: { '{"Ref":"Db"}': SECRET_ARN, ...QUEUE_INPUT },
   },
   'a rule target': {
     type: 'AWS::Events::Rule',
@@ -66,6 +68,7 @@ const SHAPES: Record<string, Shape> = {
       { Ref: 'AWS::NoValue' },
     ],
     recorded: [{ Id: 't', Arn: QUEUE_ARN, Input: '***' }],
+    inputs: QUEUE_INPUT,
   },
 };
 
@@ -83,6 +86,7 @@ async function diffOf(shape: Shape, now: unknown): Promise<ResourceChange> {
     Resources: {
       Queue: { Type: 'AWS::SQS::Queue', Properties: {} },
       Db: { Type: 'AWS::SecretsManager::Secret', Properties: {} },
+      Tainted: { Type: 'AWS::SQS::Queue', Properties: { QueueName: TOKEN } },
       R: { Type: type, Properties: { [key]: now } },
     },
   };
@@ -90,7 +94,7 @@ async function diffOf(shape: Shape, now: unknown): Promise<ResourceChange> {
     inputs &&
     (await maskedInputFingerprint(value(ARN, 7), {
       template,
-      parameterInput: () => undefined,
+      parameterInput: () => ({ kind: 'secret' }),
       resolve: async (node: unknown) => ({
         value: inputs[JSON.stringify(node)],
         secrets: new Map(),
@@ -179,12 +183,49 @@ describe('a piece of a secret beside other members that are recorded masked', ()
       { S: { 'Fn::GetAtt': ['Queue', 'Sec'] }, U: { 'Fn::GetAtt': ['Queue', 'Arn'] } },
       { S: '***', U: '***' },
     ],
+    [
+      'a removed mapping beside a NoEcho parameter',
+      { A: { Ref: 'Hidden' }, B: { 'Fn::FindInMap': ['Gone', 'a', 'b'] } },
+      { A: '***', B: '***' },
+    ],
+    [
+      'an attribute of a missing resource beside a NoEcho parameter',
+      { A: { Ref: 'Hidden' }, B: { 'Fn::GetAtt': ['Gone', 'Arn'] } },
+      { A: '***', B: '***' },
+    ],
+    [
+      'a removed mapping in the text of a piece',
+      {
+        A: { 'Fn::Sub': ['${P}${M}', { P: piece(7), M: { 'Fn::FindInMap': ['Gone', 'a', 'b'] } }] },
+        R: { Ref: 'AWS::Region' },
+      },
+      { A: '***', R: 'us-east-1' },
+    ],
+    [
+      'a piece whose record holds no input fingerprint',
+      { A: piece(7), U: { 'Fn::GetAtt': ['Queue', 'Arn'] } },
+      { A: '***', U: QUEUE_ARN },
+    ],
   ])('still plans the update of %s', async (_, variables, recorded) => {
     const shape: Shape = {
       type: 'AWS::Lambda::Function',
       key: 'Environment',
       value: () => ({ Variables: variables }),
       recorded: { Variables: recorded },
+    };
+    expect(await changeOf(shape, shape.value(ARN, 7))).toBe('UPDATE');
+  });
+
+  it.each<[string, Bag, Bag]>([
+    ['a NoEcho parameter', { Ref: 'Hidden' }, { B: '***' }],
+    ['an attribute that carries a secret', { 'Fn::GetAtt': ['Tainted', 'Arn'] }, { B: 'was-plain' }],
+  ])('takes equal inputs for no proof beside %s', async (_, beside, recorded) => {
+    const shape: Shape = {
+      type: 'AWS::Lambda::Function',
+      key: 'Environment',
+      value: () => ({ Variables: { A: piece(7), B: beside } }),
+      recorded: { Variables: { A: '***', ...recorded } },
+      inputs: {},
     };
     expect(await changeOf(shape, shape.value(ARN, 7))).toBe('UPDATE');
   });
@@ -197,18 +238,5 @@ describe('a piece of a secret beside other members that are recorded masked', ()
     const recorded = shape.recorded as Array<Record<string, unknown>>;
     const withRegion = { ...shape, value: () => beside, recorded: [{ ...recorded[0], Image: 'us-east-1' }] };
     expect(await changeOf(withRegion, beside)).toBe('UPDATE');
-  });
-
-  it('resolves each member once', async () => {
-    const seen: string[] = [];
-    const calculator = new DiffCalculator();
-    await calculator.resolveBestEffort(
-      { Environment: { Variables: { A: { Ref: 'A' }, H: piece(7), B: { Ref: 'B' } } } },
-      async (value) => {
-        seen.push(JSON.stringify(value));
-        return value;
-      }
-    );
-    expect(seen).toEqual([{ Ref: 'A' }, piece(7), { Ref: 'B' }].map((v) => JSON.stringify(v)));
   });
 });

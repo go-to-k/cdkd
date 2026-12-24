@@ -31,6 +31,8 @@ export type BindingFingerprinter = InputFingerprinter & {
   binding(key: string): Promise<string | undefined>;
   form(key: string): Promise<unknown>;
   concrete(key: string): Promise<boolean>;
+  /** Whether equal fingerprints prove every input but the secret references equal. */
+  othersProven(key: string): Promise<boolean>;
   passedSecretBinding(
     key: string
   ): Promise<{ parameters: readonly string[]; fingerprint: string | undefined } | undefined>;
@@ -109,6 +111,9 @@ export function inputFingerprinter(
     concrete: async (key: string) =>
       Object.hasOwn(templateProps, key) &&
       (await everyOtherInputConcrete(templateProps[key], sources)),
+    othersProven: async (key: string) =>
+      Object.hasOwn(templateProps, key) &&
+      (await everyOtherInputProven(templateProps[key], sources, new Set())),
     passedSecretBinding,
     passedSecretVerdict: async (key: string, record: unknown): Promise<PassedSecretVerdict> => {
       const bound = await passedSecretBinding(key);
