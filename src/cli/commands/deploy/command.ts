@@ -84,6 +84,7 @@ import { deployStackInScope, type DeployStackContext } from './stack-deploy.js';
 import { checkPinCcApiOptions } from './pin-cc-api-checks.js';
 import { checkReplaceResourceOptions } from './replace-resource-checks.js';
 import { withDependencyStacks } from './dependency-closure.js';
+import { warnDeprecatedReplacementFlags } from '../../deprecated-replacement-flags.js';
 import { confirmAutoAssetStorageCreate, createDeploySigintHandler } from './helpers.js';
 
 export async function deployCommand(
@@ -102,6 +103,7 @@ export async function deployCommand(
     process.env['CDKD_NO_LIVE'] = '1';
   }
 
+  warnDeprecatedReplacementFlags(options);
   validateResourceTimeouts(options);
   setResolvedResourceTimeouts(options.resourceTimeout, options.resourceWarnAfter);
 

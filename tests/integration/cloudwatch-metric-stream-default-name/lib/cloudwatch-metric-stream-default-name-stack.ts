@@ -4,6 +4,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as firehose from 'aws-cdk-lib/aws-kinesisfirehose';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
@@ -13,7 +14,10 @@ import type { Construct } from 'constructs';
 export class CloudWatchMetricStreamDefaultNameStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
-    const updating = process.env.CDKD_TEST_UPDATE === 'true';
+    const excluding = process.env.CDKD_TEST_EXCLUDE === 'true';
+    // Switches back to include filters in a deploy that fails after the stream's update.
+    const failing = process.env.CDKD_TEST_FAIL === 'true';
+    const updating = excluding || process.env.CDKD_TEST_UPDATE === 'true';
 
     const bucket = new s3.Bucket(this, 'MetricBucket', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
@@ -40,12 +44,22 @@ export class CloudWatchMetricStreamDefaultNameStack extends cdk.Stack {
       firehoseArn: delivery.deliveryStreamArn,
       roleArn: role.roleArn,
       outputFormat: updating ? 'opentelemetry1.0' : 'json',
-      includeFilters: updating
-        ? [{ namespace: 'AWS/Lambda' }, { namespace: 'AWS/S3' }]
-        : [{ namespace: 'AWS/Lambda' }],
+      ...(excluding && !failing
+        ? { excludeFilters: [{ namespace: 'AWS/EC2' }] }
+        : {
+            includeFilters: updating
+              ? [{ namespace: 'AWS/Lambda' }, { namespace: 'AWS/S3' }]
+              : [{ namespace: 'AWS/Lambda' }],
+          }),
     });
     // The role's policy must exist before the stream starts delivering.
     stream.node.addDependency(role);
+
+    if (failing) {
+      // Out of range on purpose (60..1209600).
+      const queue = new sqs.CfnQueue(this, 'FailingQueue', { messageRetentionPeriod: 30 });
+      queue.addDependency(stream);
+    }
 
     new cdk.CfnOutput(this, 'MetricStreamName', { value: stream.ref });
     new cdk.CfnOutput(this, 'MetricStreamArn', { value: stream.attrArn });
