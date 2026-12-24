@@ -10,6 +10,7 @@ import {
   appOptions,
   commonOptions,
   contextOptions,
+  exclusivelyOption,
   noCfnFallbackOption,
   parseContextOptions,
   regionOption,
@@ -131,11 +132,12 @@ async function runValidate(
     failedLookupsCheckedByCaller: true,
   });
   const allStacks = result.stacks;
-  const stacks =
+  const named =
     stackPatterns.length > 0
       ? matchStacks(allStacks, stackPatterns, { dedupe: 'identity' })
       : allStacks;
-  if (stacks.length === 0) throw new Error(renderNoStackMatch(stackPatterns, allStacks));
+  if (named.length === 0) throw new Error(renderNoStackMatch(stackPatterns, allStacks));
+  const stacks = options.exclusively === true ? named : withDependencyStacks(named, allStacks);
 
   logger.info(safeMsg`Validating ${stacks.length} of ${allStacks.length} stack(s)...`);
   const sections: Array<[title: string, findings: Finding[]]> = [
@@ -210,7 +212,7 @@ function nameCollisionFindings(
   /** Unset when the declared regions already decide every shared name. */
   resolved?: (regionOf: (stack: StackInfo) => Promise<string>) => Promise<Finding[]>;
 } {
-  const deployed = new Set(withDependencyStacks(stacks, allStacks));
+  const deployed = new Set(stacks);
   const check = (
     sharing: readonly StackInfo[],
     regionOf: (stack: StackInfo) => string | undefined
@@ -436,6 +438,7 @@ export function createValidateCommand(): Command {
       "Stack name(s) to validate; every stack of the app when omitted. Accepts CDK display paths (e.g. 'MyStage/Api') with wildcards ('MyStage/*'), or exact physical CloudFormation names (e.g. 'MyStage-Api')."
     )
     .addOption(new Option('--strict', 'Exit with code 1 on warnings too').default(false))
+    .addOption(exclusivelyOption('validate'))
     .addOption(useCdkBootstrapAssetsOption)
     .addOption(noCfnFallbackOption)
     .action(withErrorHandling(validateCommand));

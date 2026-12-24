@@ -257,12 +257,15 @@ export const annotationMessageOptions = [
   ).default(false),
 ];
 
-export function exclusivelyOption(command: 'deploy' | 'destroy'): Option {
+export function exclusivelyOption(command: 'deploy' | 'destroy' | 'diff' | 'validate'): Option {
   return new Option(
     '-e, --exclusively',
-    command === 'deploy'
-      ? 'Only deploy requested stacks, do not include dependencies'
-      : 'Only destroy requested stacks, do not include the stacks that depend on them'
+    {
+      deploy: 'Only deploy requested stacks, do not include dependencies',
+      diff: 'Only diff requested stacks, do not include dependencies',
+      validate: 'Only validate requested stacks, do not include dependencies',
+      destroy: 'Only destroy requested stacks, do not include the stacks that depend on them',
+    }[command]
   ).default(false);
 }
 

@@ -31,14 +31,18 @@ both:
 
 | | In a separate step | In the deploy |
 | --- | --- | --- |
-| How | `cdkd diff --fail-on=destructive` | `"requireApproval": "destructive"` in `cdk.json` |
+| How | `cdkd diff --fail-on=destructive` | `"requireApproval": "destructive"` in `cdk.json` (recommended), or `cdkd deploy --require-approval=destructive` |
 | Choose it when | The deploy should only deploy, or the change should be seen before the merge | One setting should cover the terminal and CI, with no extra step |
 | On a destructive change | The step exits non-zero and the pipeline stops there | On a terminal the deploy asks; in CI it fails |
-| Stacks checked | Only the stacks you name | Every stack the deploy changes, dependencies included |
+| Stacks checked | The stacks you name and the stacks they depend on | The same |
 | Compared with | What cdkd had recorded when the step ran | What cdkd has recorded when the deploy starts |
 | A replacement known only during the deploy | Not shown, or shown as `may be replaced` | Asked about, with [a few exceptions](cli-deploy-safety-ci-flags.md#a-question-during-the-deploy) |
 
 Both read `allowChange`, so an expected change is let through in one place.
+
+The deploy check is best set in `cdk.json`: nobody can forget the flag, and no
+pipeline changes. `--fail-on` is a command-line option only, so looking at a
+diff never fails unless you ask for it.
 
 ### Check in a separate step
 
@@ -48,12 +52,11 @@ Run the diff before the deploy, or in the pull-request check:
 cdkd diff --all --fail-on=destructive && cdkd deploy --all
 ```
 
-Check the same stacks as you deploy. `cdkd deploy MyStack` also deploys the
-stacks `MyStack` depends on, and `cdkd diff MyStack` does not show them. For a
-single stack, name its dependencies in the diff too, or deploy it alone:
+Check the same stacks as you deploy. Both commands also take the stacks a named
+stack depends on; pass `--exclusively` (`-e`) to both or to neither:
 
 ```bash
-cdkd diff MyStack --fail-on=destructive && cdkd deploy MyStack --exclusively
+cdkd diff MyStack --fail-on=destructive && cdkd deploy MyStack
 ```
 
 Leave `requireApproval` unset, and the deploy does not ask about a replacement.

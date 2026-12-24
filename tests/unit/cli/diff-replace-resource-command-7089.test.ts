@@ -206,31 +206,22 @@ describe('cdkd diff --replace-resource command wiring (go-to-k/cdkd#7089)', () =
     expect(reported).toContain('Fn: declared by TopStack, Dep');
   });
 
-  it('names an id only a dependency declares, which the deploy replaces there', async () => {
+  it('previews the replacement of an id only a dependency declares, as the deploy makes it', async () => {
     synthesized(
       appStack(STACK, { Resources: { Q: { Type: 'AWS::SQS::Queue' } } }, ['Dep']),
       appStack('Dep', topTemplate())
     );
-    const reported = await runDiff([STACK, '--replace-resource', 'Fn']);
-    expect(reported).toBe('');
-    expect(warned.mock.calls.map((c) => String(c[0]))).toContain(
-      '--replace-resource Fn: declared by Dep, a dependency stack the deploy includes unless -e is passed; diff that stack to preview its replacement.'
-    );
-    // The dependency's template is expanded, as the deploy expands it.
+    const reported = await runDiff([STACK, '--replace-resource', 'Fn', '--fail-on', 'destructive']);
+    expect(reported).toContain('Found 2 destructive change(s)');
     expect(mockExpandMacros.mock.calls.flatMap((c) => (c[0] as Array<{ stackName: string }>).map((s) => s.stackName))).toContain('Dep');
   });
 
-  it("walks a dependency's dependencies too, as the deploy does", async () => {
-    const queue = { Resources: { Q: { Type: 'AWS::SQS::Queue' } } };
+  it('refuses that id under -e, as the deploy does', async () => {
     synthesized(
-      appStack(STACK, structuredClone(queue), ['Mid']),
-      appStack('Mid', structuredClone(queue), ['Leaf']),
-      appStack('Leaf', topTemplate())
+      appStack(STACK, { Resources: { Q: { Type: 'AWS::SQS::Queue' } } }, ['Dep']),
+      appStack('Dep', topTemplate())
     );
-    await runDiff([STACK, '--replace-resource', 'Fn']);
-    expect(warned.mock.calls.map((c) => String(c[0]))).toContain(
-      '--replace-resource Fn: declared by Leaf, a dependency stack the deploy includes unless -e is passed; diff that stack to preview its replacement.'
-    );
+    expect(await runDiff([STACK, '-e', '--replace-resource', 'Fn'])).toContain('no stack of this deploy declares it');
   });
 
   it('checks the macro-expanded template', async () => {
@@ -282,7 +273,8 @@ describe('cdkd diff reads an SSM parameter a dependency stack writes first (go-t
   it.each([
     ['a dependency writes it', ['Writer'], undefined],
     ['an unrelated stack writes it', [], 3],
-  ])('%s', async (_name, dependencyNames, exitCode) => {
+    ['a dependency -e leaves out writes it', ['Writer'], 3, '-e'],
+  ] as [string, string[], number | undefined, string?][])('%s', async (_name, dependencyNames, exitCode, flag) => {
     mockLoggerError.mockReset();
     warned.mockReset();
     state.current = null;
@@ -294,7 +286,7 @@ describe('cdkd diff reads an SSM parameter a dependency stack writes first (go-t
       manifest: {},
       assemblyDir: '/tmp/cdk.out',
     });
-    await runDiff(['Reader']);
+    await runDiff(['Reader', ...(flag ? [flag] : [])]);
     expect(lastExitCode).toBe(exitCode);
   });
 });

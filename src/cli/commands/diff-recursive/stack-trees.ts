@@ -51,6 +51,7 @@ export interface StackTreeOptions {
   updatePolicy?: boolean;
   useCdkBootstrapAssets?: boolean;
   replaceResource?: string[];
+  exclusively?: boolean;
 }
 
 export interface StackTreeReader {
@@ -218,8 +219,9 @@ export function createStackTreeReader(args: {
   const sharedNames = new Set(
     ordered.map((s) => s.stackName).filter((name, i, names) => names.indexOf(name) !== i)
   );
-  const keptFor = keptOldCopiesReaders(diffTreeBackend, ordered, allStacks, regionForStack);
-  const mayWriteSsmBefore = otherStacksMayWriteSsm(ordered, allStacks);
+  const runStacks = options.exclusively === true ? targetStacks : allStacks;
+  const keptFor = keptOldCopiesReaders(diffTreeBackend, ordered, runStacks, regionForStack);
+  const mayWriteSsmBefore = otherStacksMayWriteSsm(ordered, runStacks);
 
   const shownNameOf = (stack: StackInfo): string =>
     sharedNames.has(stack.stackName) ? describeStack(stack) : stack.stackName;

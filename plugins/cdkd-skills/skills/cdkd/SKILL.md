@@ -136,7 +136,7 @@ A replacement the diff could not show — a create-only property that moves only
 
 When the user wants to stop before a resource is lost, offer both places to check. Either works alone:
 
-- **A separate step**: `cdkd diff '<stack>' --fail-on=destructive` before the deploy (joined with `&&`), or in the pull-request check. The diff checks only the stacks it names, while `cdkd deploy '<stack>'` also deploys the stacks that one depends on: name those in the diff too, use `--all` on both, or deploy with `--exclusively`. For users who want the deploy only to deploy: leave `requireApproval` unset. It cannot show a replacement known only during the deploy, and what is deployed can change between the diff and the deploy.
+- **A separate step**: `cdkd diff '<stack>' --fail-on=destructive` before the deploy (joined with `&&`), or in the pull-request check. Both commands also take the stacks the named one depends on; pass `-e` to both or to neither. For users who want the deploy only to deploy: leave `requireApproval` unset. It cannot show a replacement known only during the deploy, and what is deployed can change between the diff and the deploy.
 - **The deploy itself**: `"requireApproval": "destructive"` in `cdk.json`. No extra step, and it covers the terminal and CI.
 
 Both read `allowChange` from `cdk.json`, so the consent to an expected change is reviewed in the pull request:
