@@ -180,50 +180,55 @@ it.each([
   });
 });
 
-it('keeps only the earlier launch template versions a reader holds (#9140)', async () => {
-  const LT = 'AWS::EC2::LaunchTemplate';
-  const lt = (Name: string, LatestVersionNumber: string) => ({
-    physicalId: 'lt-1',
-    resourceType: LT,
+it.each<[string, boolean, string[]]>([
+  ['only the earlier launch template versions a reader holds', false, ['1']],
+  ['them all while a reader is not reverted', true, ['1', '3', '5']],
+])('keeps %s (#9140)', async (_name, refused, earlier) => {
+  const rec = (resourceType: string, properties: object, attributes: object = {}) => ({
+    physicalId: 'id',
+    resourceType,
     provisionedBy: 'sdk',
-    properties: { Name },
-    attributes: { LatestVersionNumber },
+    properties,
+    attributes,
+    dependencies: resourceType === LT ? [] : ['Lt'],
   });
-  const op = {
+  const LT = 'AWS::EC2::LaunchTemplate';
+  const GROUP = 'AWS::AutoScaling::AutoScalingGroup';
+  const version = (LatestVersionNumber: string) => ({ LatestVersionNumber });
+  const op = (logicalId: string, properties: object, previousState: ReturnType<typeof rec> & { sameContentVersions?: object }) => ({
     ...update,
-    logicalId: 'Lt',
-    resourceType: LT,
-    previousResourceType: LT,
-    physicalId: 'lt-1',
-    properties: { Name: 'v2' },
-    previousState: {
-      ...lt('v1', '5'),
+    logicalId,
+    resourceType: previousState.resourceType,
+    previousResourceType: previousState.resourceType,
+    physicalId: 'id',
+    properties,
+    previousState,
+  });
+  const ops = [
+    op('Lt', { Name: 'v2' }, {
+      ...rec(LT, { Name: 'v1' }, version('5')),
       sameContentVersions: { LatestVersionNumber: { current: '5', earlier: ['1', '3'] } },
-    },
+    }),
+    op('Asg', { Version: '6' }, rec(GROUP, { Version: '1' })),
+  ];
+  const own = {
+    ...stateOf({}),
+    resources: { Lt: rec(LT, { Name: 'v2' }, version('6')), Asg: rec(GROUP, { Version: '6' }) },
   };
-  const Inst = {
-    physicalId: 'i-1',
-    resourceType: 'AWS::EC2::Instance',
-    provisionedBy: 'sdk',
-    properties: { Version: '1' },
-    attributes: {},
-    dependencies: ['Lt'],
-  };
-  const own = { ...stateOf({}), resources: { Lt: lt('v2', '6'), Inst } };
   const reverting = {
     ...provider,
-    update: vi.fn(async () => ({
-      physicalId: 'lt-1',
-      wasReplaced: false,
-      attributes: { LatestVersionNumber: '7' },
-    })),
+    update: vi.fn(async (logicalId: string, physicalId: string) => {
+      if (logicalId === 'Asg' && refused) throw new Error('refused');
+      return { physicalId, wasReplaced: false, ...(logicalId === 'Lt' && { attributes: version('7') }) };
+    }),
     readCurrentState: vi.fn(async () => undefined),
   };
   saveState.mockClear();
-  await run(loadState(own), [[op]], reverting);
+  await run(loadState(own), [ops], reverting).catch(() => undefined);
   const saved = saveState.mock.calls.at(-1)![2] as { resources: Record<string, object> };
+  expect(saved.resources['Asg']).toMatchObject({ properties: { Version: refused ? '6' : '1' } });
   expect(saved.resources['Lt']).toMatchObject({
-    attributes: { LatestVersionNumber: '7' },
-    sameContentVersions: { LatestVersionNumber: { current: '7', earlier: ['1'] } },
+    attributes: version('7'),
+    sameContentVersions: { LatestVersionNumber: { current: '7', earlier } },
   });
 });

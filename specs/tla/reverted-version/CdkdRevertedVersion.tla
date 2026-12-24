@@ -18,6 +18,8 @@
                     replay-retry.ts#recordAfterRollbackUpdate records the revert
      DriftRevert    a change made outside cdkd and its `drift --revert`, which
                     records through the same function
+     TagEdit        an in-place update that makes no version (a tag edit of a
+                    state machine): versionsAfterUpdate carries `equal`
      AcceptRevert   the same after `drift --accept`: the revert sends the
                     accepted content, not the one the template declares
      Reverted       same-content-versions.ts#withRevertedVersions: `equal` is
@@ -31,6 +33,7 @@ CONSTANTS
   \* "proven": main.  "never": no version is known equal (main before #9140).
   \* "assumed": every revert is taken for the earlier content.
   \* "keep": the record goes on naming the earlier version.
+  \* "rebuilt": every update drops `equal`, one that makes no version too.
   Rule,
   Contents, MaxVersions
 
@@ -67,7 +70,7 @@ Reverted(out, sent) ==
   /\ Len(versions) + 1 < MaxVersions
   /\ versions' = versions \o <<out, sent>>
   /\ recorded' = IF Rule = "keep" THEN recorded ELSE Len(versions')
-  /\ equal' = IF Rule \in {"proven", "assumed"} /\ same /\ declared
+  /\ equal' = IF Rule \in {"proven", "assumed", "rebuilt"} /\ same /\ declared
                 THEN equal \cup {recorded}
                 ELSE {}
   /\ declared' = same
@@ -78,9 +81,13 @@ FailedDeploy == \E c \in Contents \ {applied} : Reverted(c, applied)
 DriftRevert == \E c \in Contents \ {applied} : Reverted(c, applied)
 AcceptRevert == \E c \in Contents \ {applied} : Reverted(c, c)
 
+TagEdit ==
+  /\ equal' = IF Rule = "rebuilt" THEN {} ELSE equal
+  /\ UNCHANGED <<versions, recorded, declared, held, applied, doubt, movedUnchanged>>
+
 Next ==
   \/ \E c \in Contents : Deploy(c)
-  \/ FailedDeploy \/ DriftRevert \/ AcceptRevert
+  \/ FailedDeploy \/ DriftRevert \/ AcceptRevert \/ TagEdit
 
 Spec == Init /\ [][Next]_vars
 

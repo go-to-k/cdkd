@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import { buildStackState } from '../../../src/cli/commands/import/stack-state.js';
 import { TemplateParser } from '../../../src/analyzer/template-parser.js';
 import fc from 'fast-check';
+import { findChangedDeferredExports } from '../../../src/deployment/export-change-guard.js';
 import { applyRevertUpdate } from '../../../src/cli/commands/drift/revert-apply.js';
 import type { ApplyRevertUpdateArgs } from '../../../src/cli/commands/drift/revert-outcome.js';
 import {
@@ -220,18 +221,17 @@ describe('a revert records the versions with the same content (#9140)', () => {
   const versions = (n: string): Attributes => ({ LatestVersionNumber: n });
   const held = record(LT, 'old', versions('1'));
 
-  it.each<[string, Partial<ResourceState>, Record<string, unknown> | undefined, boolean, unknown]>([
-    ['the same content', {}, { Setting: 'old' }, true, { current: '3', earlier: ['1'] }],
-    ['other content', {}, { Setting: 'accepted' }, true, { current: '3', earlier: [] }],
-    ['one more member', {}, { Setting: 'old', More: 1 }, true, { current: '3', earlier: [] }],
-    ['nothing known', {}, undefined, true, { current: '3', earlier: [] }],
-    ['an unsettled record', { unsettledProperties: ['Setting'] }, { Setting: 'old' }, true, undefined],
-    ['another copy', {}, { Setting: 'old' }, false, undefined],
-  ])('sending %s', (_name, extra, sent, sameCopy, expected) => {
+  it.each<[string, Partial<ResourceState>, Record<string, unknown> | undefined, unknown]>([
+    ['the same content', {}, { Setting: 'old' }, { current: '3', earlier: ['1'] }],
+    ['other content', {}, { Setting: 'accepted' }, { current: '3', earlier: [] }],
+    ['one more member', {}, { Setting: 'old', More: 1 }, { current: '3', earlier: [] }],
+    ['nothing known', {}, undefined, { current: '3', earlier: [] }],
+    ['an unsettled record', { unsettledProperties: ['Setting'] }, { Setting: 'old' }, undefined],
+    ['another copy', { physicalId: 'other' }, { Setting: 'old' }, undefined],
+  ])('sending %s', (_name, extra, sent, expected) => {
     const next = recordAfterRollbackUpdate(held, inPlace(versions('3')), undefined, {
       held: { ...held, ...extra },
       sent,
-      sameCopy,
     });
     expect(next.attributes).toEqual(versions('3'));
     expect(next.sameContentVersions?.['LatestVersionNumber']).toEqual(expected);
@@ -242,7 +242,6 @@ describe('a revert records the versions with the same content (#9140)', () => {
     const next = recordAfterRollbackUpdate(moved, inPlace(versions('3')), undefined, {
       held: record(LT, 'arn:job:1', versions('1')),
       sent: { Setting: 'arn:job:3' },
-      sameCopy: true,
     });
     expect(next.sameContentVersions).toBeUndefined();
     expect(next.attributes).toEqual(versions('3'));
@@ -300,12 +299,10 @@ describe('a revert records the versions with the same content (#9140)', () => {
     const accepted = recordAfterRollbackUpdate(held, inPlace(versions('3')), undefined, {
       held,
       sent: { Setting: 'accepted' },
-      sameCopy: true,
     });
     const rolledBack = recordAfterRollbackUpdate(accepted, inPlace(versions('5')), undefined, {
       held: accepted,
       sent: { Setting: 'old' },
-      sameCopy: true,
     });
     expect(heldVersionSources({ Lt: accepted })?.has('Lt.LatestVersionNumber')).toBe(false);
     expect(rolledBack.sameContentVersions).toBeUndefined();
@@ -486,6 +483,30 @@ describe('what an unchanged reader keeps (#9140)', () => {
     const resolve = vi.fn();
     expect(await holdVersion(GET_ATT, '1', '0', heldVersionSources({ Lt }), resolve)).toBe('1');
     expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it('resolves again only the members that read the version', async () => {
+    const Lt = { ...record('AWS::EC2::LaunchTemplate', 'old', {}), ...reverted };
+    const raw = { V: GET_ATT, Imported: { 'Fn::ImportValue': 'x' }, L: [GET_ATT, 'y'] };
+    const resolve = vi.fn(resolveWith('5'));
+    const now = { V: '5', Imported: 'z', L: ['5', 'y'] };
+    const recorded = { V: '1', Imported: 'z', L: ['1', 'y'] };
+    expect(await holdVersion(raw, now, recorded, heldVersionSources({ Lt }), resolve)).toEqual(recorded);
+    for (const [value] of resolve.mock.calls) expect(value).not.toHaveProperty('Imported');
+  });
+
+  it.each<[string, Recorded, string[]]>([
+    ['the producer did not move', reverted, []],
+    ['the producer moved', { attributes: { LatestVersionNumber: '6' } }, ['V']],
+  ])('compares an export after the updates when %s', async (_name, producer, expected) => {
+    const Lt = { ...record('AWS::EC2::LaunchTemplate', 'old', {}), ...producer };
+    const changed = await findChangedDeferredExports(
+      [{ exportName: 'V', reason: 'deferred', value: GET_ATT }],
+      { outputs: { V: '1' } },
+      resolveWith(String(producer.attributes!['LatestVersionNumber'])),
+      { Lt }
+    );
+    expect(changed.map(({ exportName }) => exportName)).toEqual(expected);
   });
 
   it.each<[string, unknown, unknown, string[]]>([

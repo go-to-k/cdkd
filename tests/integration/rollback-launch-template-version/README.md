@@ -17,14 +17,19 @@ still hold version 1, so the original template must change nothing.
    and version 1 for the group, the instance and the output.
 3. **Phase 3 (the original template)**: `cdkd diff --fail` exits 0, and the
    deploy keeps the instance and the state machine version.
-4. **Phase 4 (`LT_VERSION_ANOTHER=true`)**: a new group gets version 3 and a new
+4. **Phase 4 (`LT_VERSION_TAG=edited`, twice)**: a tag edit of the state machine
+   makes no revision, and neither deploy replaces the state machine version.
+5. **Phase 5 (`CdkdRollbackLaunchTemplateVersionConsumer`)**: another stack
+   imports the exported version, which is still 1.
+6. **Phase 6 (`LT_VERSION_ANOTHER=true`)**: a new group gets version 3 and a new
    state machine version is published from the current revision. The first group
-   takes another maximum size and keeps version 1.
-5. **Phase 5 (`LT_VERSION_HOPS=3`)**: a real change makes version 4.
-   `cdkd diff --fail-on destructive` exits 1, the instance is replaced by one
-   with the new hop limit, the group moves to version 4, and the state machine
-   version is published again.
-6. **Phase 6 (destroy)**: everything and the state file are gone.
+   takes another maximum size and keeps version 1. The deploy is not refused for
+   the imported export, whose value stays 1.
+7. **Phase 7 (`LT_VERSION_HOPS=3`)**: once the importer is destroyed, a real
+   change makes version 4. `cdkd diff --fail-on destructive` exits 1, the
+   instance is replaced by one with the new hop limit, the group moves to
+   version 4, and the state machine version is published again.
+8. **Phase 8 (destroy)**: everything and the state file are gone.
 
 ## Run
 

@@ -552,7 +552,7 @@ function recordReturnedIdentity(
         updateResult,
         (key) =>
           logger.warn(differingIdentityWarning(outcome.logicalId, outcome.resourceType, key)),
-        { held: stateResource, sent: newProperties, sameCopy: verdict === 'reverted' }
+        { held: stateResource, sent: newProperties }
       );
       const keptAttributes =
         next.attributes === undefined

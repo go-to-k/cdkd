@@ -28,11 +28,7 @@ import { rowValueTrusted } from './trust.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import type { CrossStackPreview } from '../../../analyzer/cross-stack-preview.js';
 import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
-import {
-  heldVersionSources,
-  holdVersion,
-  withoutReadRecords,
-} from '../../../deployment/same-content-versions.js';
+import { heldVersionSources, holdVersion } from '../../../deployment/same-content-versions.js';
 
 export function noEchoFedChildParameters(
   parentStackRow: { Properties?: Record<string, unknown> },
@@ -174,7 +170,7 @@ export async function resolveChildStackParameters(
         await resolver.resolve(value, context),
         recordedParameters[name],
         versionSources,
-        (one) => resolver.resolve(one, withoutReadRecords(context))
+        (one) => resolver.resolve(one, context)
       );
       if (resolvedValue === AWS_NO_VALUE) continue;
       const childValue = isScalarList(resolvedValue)

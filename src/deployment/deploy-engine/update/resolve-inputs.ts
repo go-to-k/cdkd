@@ -46,7 +46,6 @@ import {
   heldVersionSources,
   holdVersions,
   noteCurrentVersions,
-  withoutReadRecords,
 } from '../../same-content-versions.js';
 import { aliasPolicySecretGuard, resolveAliasUpdatePolicy } from '../update-policy.js';
 
@@ -114,8 +113,8 @@ export async function resolveUpdateInputs(
     desiredProps,
     current,
     currentResource.properties,
-    typeChanged ? undefined : heldVersionSources(stateResources),
-    (value) => engine.resolver.resolve(value, withoutReadRecords(context))
+    heldVersionSources(stateResources),
+    (value) => engine.resolver.resolve(value, context)
   );
   const resolvedProps = await coerced(held);
   if (held !== current) noteCurrentVersions(resolvedProps, await coerced(current));

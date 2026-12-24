@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
+import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
@@ -68,6 +69,7 @@ const template = (
     another?: boolean;
     description?: string;
     tag?: string;
+    imports?: boolean;
   } = {}
 ): CloudFormationTemplate => ({
   Resources: {
@@ -87,7 +89,14 @@ const template = (
       Properties: {
         MinSize: '0',
         MaxSize: extra.maxSize ?? '0',
-        LaunchTemplate: { LaunchTemplateId: { Ref: 'Lt' }, Version: version },
+        LaunchTemplate: {
+          LaunchTemplateId: { Ref: 'Lt' },
+          Version: version,
+          ...(extra.imports && {
+            Imported: { 'Fn::ImportValue': 'Shared' },
+            Read: { 'Fn::GetStackOutput': { StackName: 'producer', OutputName: 'Out' } },
+          }),
+        },
       },
     },
     Sm: {
@@ -133,6 +142,9 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
   let created: Record<string, number>;
   let updated: string[];
   let unanswered: boolean;
+  let refused: string | undefined;
+  let producerReads: number;
+  let consumes: boolean;
   let provider: Record<string, ReturnType<typeof vi.fn>>;
 
   beforeEach(() => {
@@ -142,6 +154,9 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
     created = {};
     updated = [];
     unanswered = false;
+    refused = undefined;
+    producerReads = 0;
+    consumes = false;
     const attributes = (logicalId: string) =>
       logicalId === 'Lt'
         ? { LatestVersionNumber: String(latest), DefaultVersionNumber: '1' }
@@ -164,6 +179,9 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
         });
       }),
       update: vi.fn((logicalId: string, physicalId: string, _type: string, next: Bag, previous: Bag) => {
+        if (logicalId === refused && next['MaxSize'] === '0') {
+          return Promise.reject(Object.assign(new Error('refused'), { name: 'ValidationError' }));
+        }
         updated.push(logicalId);
         if (logicalId === 'Lt') latest++;
         // A change of the tags alone makes no revision.
@@ -183,14 +201,34 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
   async function deploy(desired: CloudFormationTemplate, options = {}): Promise<void> {
     const engine = new DeployEngine(
       {
-        getState: () => Promise.resolve(state && { state: structuredClone(state), etag: 'etag' }),
+        getState: (stack: string) => {
+          if (stack !== 'producer') {
+            return Promise.resolve(state && { state: structuredClone(state), etag: 'etag' });
+          }
+          producerReads++;
+          const record = { physicalId: 'p', resourceType: 'AWS::SSM::Parameter', properties: {} };
+          const consumed = { sourceStack: 'lt-stack', sourceRegion: REGION, exportName: 'LtVersion' };
+          return Promise.resolve({
+            state: {
+              version: 19,
+              stackName: stack,
+              region: REGION,
+              resources: { Reader: record },
+              outputs: { Out: 'shared', Shared: 'shared' },
+              exportNames: ['Shared'],
+              ...(consumes && { imports: [consumed] }),
+              lastModified: 1,
+            },
+            etag: 'etag',
+          });
+        },
         saveState: (_stack: string, _region: string, next: StackState) => {
           state = structuredClone(next);
           return Promise.resolve('etag');
         },
         readOwnStateWrite: () => Promise.resolve({ kind: 'own', etag: 'etag' }),
         stackInstanceIdForFirstWrite: () => Promise.resolve(undefined),
-        listStacks: () => Promise.resolve([]),
+        listStacks: () => Promise.resolve([{ stackName: 'producer', region: REGION }]),
         loadRollbackJournal: () => Promise.resolve(null),
         rollbackJournalReadAbsent: () => false,
         purgeRollbackJournalVersions: () => Promise.resolve(undefined),
@@ -383,6 +421,57 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
     expect(updated).toEqual([]);
     expect([recorded('Another'), recorded('Inst'), recorded('Asg')]).toEqual(['$Latest', '1', '1']);
     expect(state!.outputs!['Version']).toBe('1');
+  });
+
+  it('asks no approval for outputs that keep their version', async () => {
+    await rolledBack();
+    const approveDeployment = vi.fn(() => Promise.resolve(false));
+    await deploy(template('t3.micro', { maxSize: '1' }), {
+      requireApproval: 'any-change',
+      approveDeployment,
+      allowChange: new ChangeAllowance(['AWS::AutoScaling::AutoScalingGroup']),
+    });
+    expect(approveDeployment).not.toHaveBeenCalled();
+    expect(updated).toEqual(['Asg']);
+  });
+
+  it('keeps every earlier version while a reader is not reverted', async () => {
+    await rolledBack();
+    refused = 'Asg';
+    await expect(deploy(template('t3.large', { failing: true, maxSize: '1' }))).rejects.toThrow('Failed to create');
+    expect(recorded('Asg')).toBe('4');
+    expect(state!.resources['Lt']!.sameContentVersions).toEqual({
+      LatestVersionNumber: { current: '5', earlier: ['1', '3'] },
+    });
+  });
+
+  it('deploys another change while a stack imports the held version, and refuses to move it', async () => {
+    await rolledBack();
+    consumes = true;
+    await deploy(template('t3.micro', { maxSize: '1' }));
+    expect(updated).toEqual(['Asg']);
+    expect(state!.outputs!['LtVersion']).toBe('1');
+    await expect(deploy(template('t3.small', { maxSize: '1' }))).rejects.toThrow('LtVersion');
+    expect(updated).toEqual([]);
+  });
+
+  it('records each cross-stack read of a held reader once', async () => {
+    await deploy(template('t3.micro', { imports: true }));
+    const { imports, outputReads } = state!;
+    expect([imports?.length, outputReads?.length]).toEqual([1, 1]);
+    producerReads = 0;
+    await deploy(template('t3.micro', { imports: true, maxSize: '2' }));
+    const reads = producerReads;
+    await expect(
+      deploy(template('t3.small', { failing: true, imports: true, maxSize: '2' }))
+    ).rejects.toThrow('Failed to create');
+    producerReads = 0;
+    await deploy(template('t3.micro', { imports: true, maxSize: '1' }));
+    expect(updated).toEqual(['Asg']);
+    expect(recorded('Asg')).toBe('1');
+    expect({ imports: state!.imports, outputReads: state!.outputReads }).toEqual({ imports, outputReads });
+    // Holding the version reads the producer no more often than the same update without one.
+    expect(producerReads).toBe(reads);
   });
 
   it('keeps no earlier version that nothing holds, over many failed deploys', async () => {

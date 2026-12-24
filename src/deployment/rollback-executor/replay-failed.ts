@@ -780,7 +780,6 @@ export async function replayFailedOperationsUnbound(
                       {
                         held: op.previousState!,
                         sent: desiredProps,
-                        sameCopy: op.previousState!.physicalId === current.physicalId,
                       }
                     ),
                     resolver,

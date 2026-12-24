@@ -28,11 +28,7 @@ import {
   type RecordedSecretValues,
 } from '../../secret-redaction.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import {
-  heldVersionSources,
-  holdVersion,
-  withoutReadRecords,
-} from '../../same-content-versions.js';
+import { heldVersionSources, holdVersion } from '../../same-content-versions.js';
 
 /** Inline type-only alias is required by vi.mock; see deploy-engine.ts. */
 type RedactedAttributeRead = import('../../intrinsic-function-resolver.js').RedactedAttributeRead;
@@ -149,7 +145,7 @@ export async function resolveOutputs(
           }),
           storedOutputs?.[outputKey],
           versionSources,
-          (value) => deps.resolver.resolve(value, withoutReadRecords(context))
+          (value) => deps.resolver.resolve(value, context)
         );
         refuseMaskedOutputReads(outputKey, ownReads);
         if (ownReads.length > 0) run.maskReadOutputs.add(outputKey);

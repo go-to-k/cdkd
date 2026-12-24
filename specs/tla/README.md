@@ -392,6 +392,7 @@ the model changed so that an invariant that held on main no longer does.
 | `reverted-version/RV-prefix` | `Rule = "never"`: no version is known equal to the one the revert made (main before #9140) | UnmovedReaderKept | **violated: #9140**, pre-fix witness |
 | `reverted-version/RV-assumed` | `Rule = "assumed"`: every revert is taken for the earlier content | KeptReaderSameContent | **violated**: why the sent content must prove it (`--accept`, then `--revert`) |
 | `reverted-version/RV-keep` | `Rule = "keep"`: the record goes on naming the earlier version | NewReaderCurrent | **violated**: a state machine version publishes only from the current revision |
+| `reverted-version/RV-rebuilt` | `Rule = "rebuilt"`: an update that makes no version drops the claim too | UnmovedReaderKept | **violated**: a tag edit of the state machine, then the same template again |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to

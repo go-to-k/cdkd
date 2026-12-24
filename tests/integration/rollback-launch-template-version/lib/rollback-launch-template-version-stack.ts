@@ -3,6 +3,7 @@ import * as autoscaling from 'aws-cdk-lib/aws-autoscaling';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as stepfunctions from 'aws-cdk-lib/aws-stepfunctions';
 import type { Construct } from 'constructs';
 
@@ -12,12 +13,16 @@ import type { Construct } from 'constructs';
  * covers: AWS::AutoScaling::AutoScalingGroup
  * covers: AWS::StepFunctions::StateMachine
  * covers: AWS::StepFunctions::StateMachineVersion
+ * covers: AWS::SSM::Parameter
  *
  * `LT_VERSION_HOPS` changes the launch template and the state machine in place.
  * `LT_VERSION_FAIL=true` adds a queue AWS refuses, after both and the group and before the instance
  * and the state machine version: those two are never touched. `LT_VERSION_ANOTHER=true` adds a new
- * reader of each and changes another property of the group.
+ * reader of each and changes another property of the group. `LT_VERSION_TAG` tags the state machine,
+ * which makes no revision.
  */
+export const EXPORT_NAME = 'cdkd-rollback-launch-template-version';
+
 export class RollbackLaunchTemplateVersionStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -53,6 +58,8 @@ export class RollbackLaunchTemplateVersionStack extends cdk.Stack {
       launchTemplate: latest,
     });
     const instance = new ec2.CfnInstance(this, 'Inst', { subnetId, launchTemplate: latest });
+    // verify.sh finds a leftover instance by this tag.
+    cdk.Tags.of(instance).add('cdkd-fixture', 'rollback-launch-template-version');
 
     const machine = new stepfunctions.CfnStateMachine(this, 'Sm', {
       roleArn: new iam.Role(this, 'SmRole', {
@@ -64,6 +71,8 @@ export class RollbackLaunchTemplateVersionStack extends cdk.Stack {
         States: { Done: { Type: 'Succeed' } },
       }),
     });
+    const tag = process.env['LT_VERSION_TAG'];
+    if (tag) cdk.Tags.of(machine).add('edit', tag);
     const published = {
       stateMachineArn: machine.attrArn,
       stateMachineRevisionId: machine.attrStateMachineRevisionId,
@@ -89,6 +98,20 @@ export class RollbackLaunchTemplateVersionStack extends cdk.Stack {
       version.addDependency(failing);
     }
 
-    new cdk.CfnOutput(this, 'LtVersion', { value: launchTemplate.attrLatestVersionNumber });
+    new cdk.CfnOutput(this, 'LtVersion', {
+      value: launchTemplate.attrLatestVersionNumber,
+      exportName: EXPORT_NAME,
+    });
+  }
+}
+
+/** Imports the launch template version the other stack exports. */
+export class LaunchTemplateVersionConsumerStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    new ssm.CfnParameter(this, 'Imported', {
+      type: 'String',
+      value: cdk.Fn.importValue(EXPORT_NAME),
+    });
   }
 }

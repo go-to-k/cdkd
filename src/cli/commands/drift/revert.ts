@@ -593,11 +593,7 @@ export async function runRevert(
             const existing = resources[logicalId];
             if (!existing) continue;
             reRecordedCount++;
-            const {
-              attributes: _replaced,
-              sameContentVersions: _replacedVersions,
-              ...rest
-            } = existing;
+            const { attributes: _replaced, ...rest } = existing;
             resources[logicalId] = {
               ...rest,
               physicalId: identity.physicalId,

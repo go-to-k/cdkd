@@ -251,7 +251,7 @@ the revert sent is exactly the content the earlier record describes. The diff,
 the deploy and the outputs then keep an unchanged reader on the version it was
 given (`src/deployment/same-content-versions.ts`). A new reader, a reader that is
 replaced, and a literal version take what the template gives now. The next update
-of the launch template drops the field and moves every reader (issue #9140). The
+that makes a version drops the field and moves every reader (issue #9140). The
 attributes this covers are `OWNER_VERSION_ATTRS` in
 `src/analyzer/diff-calculator/moved-attr-lifetime.ts`.
 

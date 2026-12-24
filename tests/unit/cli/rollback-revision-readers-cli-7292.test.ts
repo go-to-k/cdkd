@@ -218,29 +218,42 @@ describe('cdkd rollback of a job definition revision (#7292)', () => {
     ]);
   });
 
-  it('keeps only the earlier launch template versions a reader holds (#9140)', async () => {
+  it.each<[string, boolean, string[]]>([
+    ['only the earlier launch template versions a reader holds', false, ['1']],
+    ['them all while a reader is not reverted', true, ['1', '2', '5']],
+  ])('keeps %s (#9140)', async (_name, refused, expected) => {
     const LT = 'AWS::EC2::LaunchTemplate';
+    const GROUP = 'AWS::AutoScaling::AutoScalingGroup';
     const version = (n: string) => ({ LatestVersionNumber: n });
     const previousState = {
       ...rec('lt-1', LT, { Name: 'v1' }, [], version('5')),
       sameContentVersions: { LatestVersionNumber: { current: '5', earlier: ['1', '2'] } },
     };
-    const op = { logicalId: 'Lt', changeType: 'UPDATE', resourceType: LT, provisionedBy: 'sdk', physicalId: 'lt-1', previousState };
-    provider.update.mockResolvedValue({ physicalId: 'lt-1', wasReplaced: false, attributes: version('7') });
-    install([op], {
-      Lt: rec('lt-1', LT, { Name: 'v2' }, [], version('6')),
-      Inst: rec('i-1', 'AWS::EC2::Instance', { Version: '1' }, ['Lt']),
+    const op = { changeType: 'UPDATE', provisionedBy: 'sdk', wasReplaced: false };
+    provider.update.mockImplementation(async (logicalId: string, physicalId: string) => {
+      if (logicalId === 'Asg' && refused) throw new Error('refused');
+      return { physicalId, wasReplaced: false, ...(logicalId === 'Lt' && { attributes: version('7') }) };
     });
+    install(
+      [
+        { ...op, logicalId: 'Lt', resourceType: LT, physicalId: 'lt-1', previousState },
+        { ...op, logicalId: 'Asg', resourceType: GROUP, physicalId: 'g', previousState: rec('g', GROUP, { Version: '1' }, ['Lt']) },
+      ],
+      {
+        Lt: rec('lt-1', LT, { Name: 'v2' }, [], version('6')),
+        Asg: rec('g', GROUP, { Version: '6' }, ['Lt']),
+      }
+    );
     await rollbackCommand(STACK, {
       yes: true,
       stateBucket: 'b',
       region: REGION,
-    } as unknown as Parameters<typeof rollbackCommand>[1]);
-    const saved = saves.map((one) => one.resources['Lt']);
-    expect(saved[0]?.sameContentVersions?.['LatestVersionNumber']?.earlier).toEqual(['1', '2', '5']);
-    expect(saved.at(-1)).toMatchObject({ attributes: version('7') });
-    expect(saved.at(-1)?.sameContentVersions).toEqual({
-      LatestVersionNumber: { current: '7', earlier: ['1'] },
+    } as unknown as Parameters<typeof rollbackCommand>[1]).catch(() => undefined);
+    const saved = saves.at(-1)!.resources;
+    expect(saved['Asg']!.properties['Version']).toBe(refused ? '6' : '1');
+    expect(saved['Lt']!.attributes).toEqual(version('7'));
+    expect(saved['Lt']!.sameContentVersions).toEqual({
+      LatestVersionNumber: { current: '7', earlier: expected },
     });
   });
 });

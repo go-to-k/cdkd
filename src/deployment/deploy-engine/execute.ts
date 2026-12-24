@@ -386,6 +386,7 @@ async function executeDeploymentBody(
       stackName,
       deferred: exportsToCompareAfterUpdates(engine, deferredExports),
       currentState,
+      resources: newResources,
       resolve: (value) => {
         const context = engine.outputsDeps().buildResolverContext(
           {

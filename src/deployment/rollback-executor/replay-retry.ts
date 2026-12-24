@@ -46,11 +46,7 @@ import {
   splitUnhandledRemovals,
 } from '../unsettled-convergence.js';
 import { type RollbackExecutorContext } from './types.js';
-import {
-  type RevertProof,
-  withoutSameContentVersions,
-  withRevertedVersions,
-} from '../same-content-versions.js';
+import { type RevertProof, withRevertedVersions } from '../same-content-versions.js';
 import { keepRecordedIdentity } from '../recorded-identity-attributes.js';
 import { safe } from './messages.js';
 import { withoutVersionAttestation } from '../reference-provenance-record.js';
@@ -484,7 +480,7 @@ export function restoredOnUpdatedId(prev: ResourceState, current: ResourceState)
   return prev.physicalId === current.physicalId
     ? prev
     : {
-        ...withoutSameContentVersions(prev),
+        ...prev,
         physicalId: current.physicalId,
         attributes: current.attributes ?? {},
       };

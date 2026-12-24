@@ -606,7 +606,6 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op), {
       held: heldRecordOf(op) ?? previousState,
       sent: desiredProps,
-      sameCopy: previousState.physicalId === current.physicalId,
     }),
     resolver,
     secrets,

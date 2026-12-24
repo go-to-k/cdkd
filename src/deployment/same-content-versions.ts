@@ -1,7 +1,6 @@
 import { OWNER_VERSION_ATTRS } from '../analyzer/diff-calculator/moved-attr-lifetime.js';
 import type { ResourceState, SameContentVersion, StackState } from '../types/state.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
-import type { ResolverContext } from './intrinsic-resolver/context.js';
 import { identityText, isUsableIdentityValue } from './recorded-identity-attributes.js';
 
 type Bag = Record<string, unknown>;
@@ -63,8 +62,6 @@ export interface RevertProof {
   /** The record as it was before the deploy that is reverted. */
   held: ResourceState;
   sent: Record<string, unknown> | undefined;
-  /** False when the revert updated another copy, whose version numbers mean nothing here. */
-  sameCopy: boolean;
 }
 
 /**
@@ -76,7 +73,12 @@ export function withRevertedVersions(
   proof: RevertProof | undefined
 ): ResourceState {
   const attributes = versionAttributesOf(record.resourceType);
-  if (attributes.length === 0 || proof === undefined || !proof.sameCopy) {
+  if (
+    attributes.length === 0 ||
+    proof === undefined ||
+    // Another copy's version numbers mean nothing here.
+    proof.held.physicalId !== record.physicalId
+  ) {
     return withoutSameContentVersions(record);
   }
   const { held, sent } = proof;
@@ -275,6 +277,27 @@ function mapReferences(value: unknown, replace: (name: string) => string | undef
   return { ...out };
 }
 
+/** `value` without the members that read none of `sources`, so nothing else is resolved again. */
+function readingPart(value: unknown, sources: HeldVersionSources): unknown {
+  if (!isBag(value)) return value;
+  const keys = Object.keys(value);
+  if (keys.length === 1 && /^(?:Fn::|Ref$|Condition$)/.test(keys[0]!)) return value;
+  return Object.fromEntries(
+    keys
+      .filter((key) => referencesIn(value[key], sources).size > 0)
+      .map((key) => [key, readingPart(value[key], sources)])
+  );
+}
+
+function referencesIn(value: unknown, sources: HeldVersionSources): Set<string> {
+  const read = new Set<string>();
+  mapReferences(value, (name) => {
+    if (sources.has(name)) read.add(name);
+    return undefined;
+  });
+  return read;
+}
+
 /** `now`, holding the recorded value at each leaf the earlier version explains. */
 function mergeHeld(now: unknown, earlier: unknown, recorded: unknown): unknown {
   if (Array.isArray(now)) {
@@ -328,12 +351,9 @@ export async function holdVersion(
   resolve: (value: unknown) => Promise<unknown>
 ): Promise<unknown> {
   if (sources === undefined || recorded === undefined || resolved === undefined) return resolved;
-  const read = new Set<string>();
-  mapReferences(raw, (name) => {
-    if (sources.has(name)) read.add(name);
-    return undefined;
-  });
+  const read = referencesIn(raw, sources);
   if (read.size === 0) return resolved;
+  const part = readingPart(raw, sources);
   const recordedText = keyOrderFreeJson(recorded);
   const unread = UNREAD_VERSION.test(keyOrderFreeJson(resolved) ?? '');
   const options = [...read].flatMap((name): Array<[string, readonly string[]]> => {
@@ -345,7 +365,7 @@ export async function holdVersion(
   for (const chosen of assignmentsOf(options)) {
     if (keyOrderFreeJson(held) === recordedText) break;
     try {
-      const earlier = await resolve(mapReferences(raw, (name) => chosen.get(name)));
+      const earlier = await resolve(mapReferences(part, (name) => chosen.get(name)));
       held = mergeHeld(held, earlier, recorded);
     } catch {
       // Nothing is held from a value that cannot be resolved.
@@ -394,10 +414,4 @@ export function noteCurrentVersions(held: Bag, current: Bag): void {
 export function takeCurrentVersions(properties: Bag): void {
   Object.assign(properties, currentValues.get(properties));
   currentValues.delete(properties);
-}
-
-/** For a second resolve of the same value, whose cross-stack reads are recorded already. */
-export function withoutReadRecords(context: ResolverContext): ResolverContext {
-  const { provenanceSink: _recorded, ...rest } = context;
-  return { ...rest, recordedImports: [], recordedOutputReads: [], redactedAttributeReads: [] };
 }

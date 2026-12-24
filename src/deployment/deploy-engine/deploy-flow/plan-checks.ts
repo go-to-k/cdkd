@@ -591,16 +591,18 @@ export async function refuseDeferredExportChanges(
     stackName,
     deferred,
     currentState,
+    resources,
     resolve,
   }: {
     stackName: string;
     deferred: readonly AffectedExport[];
     currentState: Pick<StackState, 'outputs'>;
+    resources: StackState['resources'];
     resolve: (value: unknown) => Promise<unknown>;
   }
 ): Promise<void> {
   if (deferred.length === 0) return;
-  const changed = await findChangedDeferredExports(deferred, currentState, resolve);
+  const changed = await findChangedDeferredExports(deferred, currentState, resolve, resources);
   await refuseInUseExports(engine, stackName, changed, { afterProvisioning: true });
 }
 
