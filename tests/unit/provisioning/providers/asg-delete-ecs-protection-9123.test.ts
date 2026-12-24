@@ -57,6 +57,8 @@ interface Setup {
   leaves?: string;
   /** Reads in which ECS could not describe a listed task. */
   missingReads?: number;
+  /** The ECS agent of every instance is disconnected. */
+  agentGone?: boolean;
   /** Reads in which a task is still shutting down. */
   stoppingReads?: number;
   /** A second, idle record of each instance, listed last. */
@@ -175,6 +177,7 @@ function run(setup: Setup): Promise<unknown> {
             const record = {
               ec2InstanceId: id,
               containerInstanceArn: `ci-${id}`,
+              agentConnected: !setup.agentGone,
               capacityProviderName: setup.registered[id]!.provider,
               runningTasksCount: zero && setup.taskAfterScale ? 1 : setup.registered[id]!.running,
               pendingTasksCount: setup.registered[id]!.pending,
@@ -325,6 +328,17 @@ describe('deleting a group whose instances ECS protected (#9123)', () => {
     expect(await run({ ...IDLE, missingReads: 3 })).toBeUndefined();
     expect(input('SetInstanceProtection')).toHaveLength(1);
     expect(ecsSend.mock.calls.filter((c) => (c[0] as Cmd).constructor.name === 'DescribeTasksCommand').length).toBeGreaterThan(3);
+  });
+
+  it('stops waiting for a task whose agent is disconnected', async () => {
+    expect(
+      await run({ ...IDLE, agentGone: true, stoppingReads: Number.POSITIVE_INFINITY })
+    ).toBeUndefined();
+    expect(input('SetInstanceProtection')).toHaveLength(1);
+    const reads = ecsSend.mock.calls.filter(
+      (c) => (c[0] as Cmd).constructor.name === 'DescribeTasksCommand'
+    );
+    expect(reads.length).toBeGreaterThan(6);
   });
 
   it('refuses when a task never finishes stopping', async () => {

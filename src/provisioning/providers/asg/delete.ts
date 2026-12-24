@@ -543,6 +543,8 @@ export class ScaleInRefusal extends ProvisioningError {
 export const SCALE_IN_WAIT_MS = 900_000;
 /** Polls in which a read may still show a protection cdkd just turned off. */
 const RELEASE_LAG_POLLS = 4;
+/** Polls at 5 to 15 s: well past the 30 s ECS gives a container to stop by default. */
+const AGENT_GONE_POLLS = 6;
 
 type GroupInstance = {
   InstanceId?: string | undefined;
@@ -753,6 +755,7 @@ export async function scaleInThenDelete(
 
   if (toRelease.length > 0) {
     const held: { instances: readonly GroupInstance[] } = { instances: stuck };
+    let agentGonePolls = 0;
     try {
       // The scale to 0 can wait minutes for a scaling activity, so a task may have started since.
       for (;;) {
@@ -767,10 +770,16 @@ export async function scaleInThenDelete(
         if (!live) return;
         assertRecordedGroup(live, context, logicalId, resourceType, physicalId, refusalCause);
         held.instances = instancesScaleInCannotTerminate(live.Instances ?? []);
-        const answer: EcsProtection =
+        let answer: EcsProtection =
           held.instances.length === 0
             ? { kind: 'idle', instanceIds: [] }
             : await readEcsProtection(provider, live, held.instances);
+        // A disconnected agent (a stack delete removes its route first) never reports the task as
+        // stopped, though ECS already told it to stop.
+        agentGonePolls = answer.kind === 'stopping' && answer.agentGone ? agentGonePolls + 1 : 0;
+        if (answer.kind === 'stopping' && agentGonePolls > AGENT_GONE_POLLS) {
+          answer = { kind: 'idle', instanceIds: answer.instanceIds };
+        }
         throwIfDeadlineExpired();
         // A release past the budget would strip the protection and then not delete the group.
         if (answer.kind === 'idle' && (withinBudget() || answer.instanceIds.length === 0)) {

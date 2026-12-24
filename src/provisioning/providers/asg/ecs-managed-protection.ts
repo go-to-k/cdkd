@@ -30,7 +30,7 @@ export type EcsProtection =
   /** ECS set the protection and no instance runs or waits for a task, so it holds nothing. */
   | { kind: 'idle'; instanceIds: string[] }
   /** A deleted service's tasks count as not running while their containers still shut down. */
-  | { kind: 'stopping'; instanceIds: string[]; reason: string }
+  | { kind: 'stopping'; instanceIds: string[]; reason: string; agentGone: boolean }
   | { kind: 'held'; reason: string; transient?: boolean };
 
 function chunks(ids: readonly string[]): string[][] {
@@ -84,17 +84,18 @@ export async function readEcsProtection(
         reason: `ECS still runs tasks on ${busy.join(', ')} (stop them first)`,
       };
     }
-    const stopping: string[] = [];
+    const stopping: Registration[] = [];
     for (const id of instanceIds) {
       for (const registration of registered.get(id)!) {
-        if (await hasStoppingTask(client, registration)) stopping.push(id);
+        if (await hasStoppingTask(client, registration)) stopping.push(registration);
       }
     }
     return stopping.length > 0
       ? {
           kind: 'stopping',
           instanceIds,
-          reason: `tasks are still stopping on ${[...new Set(stopping)].join(', ')}, or ECS could not describe them`,
+          reason: `tasks are still stopping on ${[...new Set(stopping.map((r) => r.instance.ec2InstanceId))].join(', ')}, or ECS could not describe them`,
+          agentGone: stopping.every((r) => r.instance.agentConnected === false),
         }
       : { kind: 'idle', instanceIds };
   } catch (error) {

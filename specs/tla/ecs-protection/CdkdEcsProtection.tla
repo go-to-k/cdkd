@@ -13,11 +13,13 @@
    Code map:
      DeleteProvider  the provider's own delete, before the group's.
      DeleteGroup     `scaleInThenDelete`: every instance idle and protected by
-                     ECS (`readEcsProtection`: Fix) has its protection turned
+                     ECS (`readEcsProtection`, asked again after
+                     the scale to 0: Fix) has its protection turned
                      off (`releaseScaleInProtection`) and terminates; an
                      unprotected one terminates; anything else is refused.
      StartTask       a task placed on the instance with the EC2 launch type.
-     StopTask        the task ends.
+     StopTask        the task has stopped; `task` stays TRUE while it is still
+                     stopping, which cdkd waits for.
 
    `owner = "user"` stands for a protection in a group whose provider does not
    manage it; inside a managed group AWS does not tell the two apart.
