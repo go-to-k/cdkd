@@ -7,12 +7,15 @@
    consumer C that imports it; neither write changes P's resource rows, so
    the row comparison under the lock lets the destroy through. A failed
    deploy can likewise add a rollback orphan (a Retain resource the prompt
-   never listed) and leave the rows as they were.
+   never listed) and leave the rows as they were. A record with no
+   resources takes the empty-stack path: no pre-prompt scan and no prompt,
+   only the lock and a second read.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/cli/commands/destroy-runner/run.ts
      src/cli/commands/destroy-runner/under-lock-steps.ts
      src/cli/commands/destroy-runner/helpers.ts
+     src/cli/commands/destroy-runner/preflight.ts
      src/state/active-import-consumers.ts
 
    Code map:
@@ -29,7 +32,12 @@
                    (under-lock-steps.ts#recheckUnderLock). UnderLock =
                    "snapshot" scans on the verdict of the pre-prompt read
                    (main before #9169); "current" re-derives it from both
-                   reads.
+                   reads. The pre-prompt leg is defensive: under
+                   imports => exports the under-lock read alone suffices,
+                   so only the unit test pins it.
+     empty         P's record has no resources: preflight.ts#destroyEmptyStack,
+                   which scans under its lock when EmptyScan = TRUE (main;
+                   FALSE before #9169).
      orphanAdded   P's record gained a rollback orphan (state.orphans) after
                    the pre-prompt read. CompareOrphans = TRUE is the row
                    comparison covering it (helpers.ts#holdsSameResourcesAs);
@@ -44,14 +52,15 @@
    path. *)
 EXTENDS Naturals
 
-CONSTANTS UnderLock, CompareOrphans
+CONSTANTS UnderLock, CompareOrphans, EmptyScan
 
 ASSUME UnderLock \in {"snapshot", "current"}
 ASSUME CompareOrphans \in BOOLEAN
+ASSUME EmptyScan \in BOOLEAN
 
-VARIABLES exports, imports, snap, pc, orphanAdded
+VARIABLES exports, imports, snap, pc, orphanAdded, empty
 
-vars == <<exports, imports, snap, pc, orphanAdded>>
+vars == <<exports, imports, snap, pc, orphanAdded, empty>>
 
 Init ==
   /\ exports \in BOOLEAN
@@ -60,46 +69,50 @@ Init ==
   /\ snap = FALSE
   /\ pc = "start"
   /\ orphanAdded = FALSE
+  /\ empty \in BOOLEAN
 
 Read ==
   /\ pc = "start"
   /\ snap' = exports
-  /\ pc' = IF exports /\ imports THEN "refused" ELSE "prompt"
-  /\ UNCHANGED <<exports, imports, orphanAdded>>
+  /\ pc' = IF ~empty /\ exports /\ imports THEN "refused" ELSE "prompt"
+  /\ UNCHANGED <<exports, imports, orphanAdded, empty>>
 
 Unlocked == pc \in {"start", "prompt"}
 
 WriteAddExport ==
   /\ Unlocked /\ ~exports
   /\ exports' = TRUE
-  /\ UNCHANGED <<imports, snap, pc, orphanAdded>>
+  /\ UNCHANGED <<imports, snap, pc, orphanAdded, empty>>
 
 WriteRemoveExport ==
   /\ Unlocked /\ exports /\ ~imports
   /\ exports' = FALSE
-  /\ UNCHANGED <<imports, snap, pc, orphanAdded>>
+  /\ UNCHANGED <<imports, snap, pc, orphanAdded, empty>>
 
 WriteConsumerImports ==
   /\ Unlocked /\ exports /\ ~imports
   /\ imports' = TRUE
-  /\ UNCHANGED <<exports, snap, pc, orphanAdded>>
+  /\ UNCHANGED <<exports, snap, pc, orphanAdded, empty>>
 
 WriteConsumerDestroyed ==
   /\ Unlocked /\ imports
   /\ imports' = FALSE
-  /\ UNCHANGED <<exports, snap, pc, orphanAdded>>
+  /\ UNCHANGED <<exports, snap, pc, orphanAdded, empty>>
 
 WriteOrphan ==
   /\ pc = "prompt" /\ ~orphanAdded
   /\ orphanAdded' = TRUE
-  /\ UNCHANGED <<exports, imports, snap, pc>>
+  /\ UNCHANGED <<exports, imports, snap, pc, empty>>
 
-Scans == IF UnderLock = "snapshot" THEN snap ELSE snap \/ exports
+Scans ==
+  IF empty THEN EmptyScan /\ exports
+  ELSE IF UnderLock = "snapshot" THEN snap
+  ELSE snap \/ exports
 
 Lock ==
   /\ pc = "prompt"
   /\ pc' = IF (CompareOrphans /\ orphanAdded) \/ (Scans /\ imports) THEN "refused" ELSE "deleted"
-  /\ UNCHANGED <<exports, imports, snap, orphanAdded>>
+  /\ UNCHANGED <<exports, imports, snap, orphanAdded, empty>>
 
 Done == pc \in {"refused", "deleted"}
 
@@ -117,6 +130,7 @@ TypeOK ==
   /\ snap \in BOOLEAN
   /\ pc \in {"start", "prompt", "refused", "deleted"}
   /\ orphanAdded \in BOOLEAN
+  /\ empty \in BOOLEAN
 
 \* P is never deleted while a live C imports one of its exports.
 NoImportedProducerDestroyed == pc = "deleted" => ~imports
@@ -124,6 +138,4 @@ NoImportedProducerDestroyed == pc = "deleted" => ~imports
 \* The destroy never drops a rollback orphan the prompt did not list.
 NoUnlistedOrphanDropped == pc = "deleted" => ~orphanAdded
 
-\* A record that exported nothing at both reads costs no scan under the lock.
-NoNeedlessScan == (pc = "deleted" /\ ~snap /\ ~exports) => ~Scans
 =============================================================================

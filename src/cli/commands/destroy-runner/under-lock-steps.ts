@@ -81,8 +81,8 @@ export async function recheckUnderLock({
     if (current === null || !holdsSameResourcesAs(state, current.state)) {
       throw new CdkdError(
         safeMsg`cdkd destroy refused stack ${stackName} (${regionForState}): its state ` +
-          'changed after it was read (another command wrote it while this one waited for ' +
-          `confirmation), so nothing was deleted. Re-run ${cdkdRemedy('cdkd destroy')}.`,
+          'changed after it was read (another command wrote it before this one took the ' +
+          `stack lock), so nothing was deleted. Re-run ${cdkdRemedy('cdkd destroy')}.`,
         'STATE_CHANGED'
       );
     }

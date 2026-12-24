@@ -5,11 +5,12 @@
  * `specs/tla/destroy-consumer-recheck/CdkdDestroyConsumerRecheck.tla`, over the real
  * `runDestroyForStack`, every export-set shape at each read, both consumer timings and every
  * route (`cdkd destroy` and `cdkd state destroy`, prompt or `--yes`, with and without
- * `--remove-protection`):
+ * `--remove-protection`), and a record with no resources (the empty-stack path):
  *
  *   NoImportedProducerDestroyed -> nothing is deleted while a live consumer imports the producer
  *     at the lock (the generator keeps the model's imports => exports).
- *   NoNeedlessScan -> no stack listing under the lock when neither read may publish an export.
+ *   (performance, unit test only) no stack listing under the lock when neither read may publish
+ *     an export.
  *   NoUnlistedOrphanDropped -> a rollback orphan added while the prompt waited refuses the destroy.
  */
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vite-plus/test';
@@ -256,6 +257,28 @@ describe('the consumer scan under the destroy lock re-derives its gate (#9169)',
       );
       expect(thrown, JSON.stringify(route)).toBeInstanceOf(StackHasActiveImportsError);
       expect(deleted).toBe(false);
+    }
+  });
+
+  it('scans a record with no resources under its lock, over every shape and route', async () => {
+    for (const [, before] of SHAPES) {
+      for (const [, after] of SHAPES) {
+        for (const consumerAfterWrite of [false, true]) {
+          if (consumerAfterWrite && !mayPublishImportedExports(after)) continue;
+          for (const stateDestroy of [false, true]) {
+            const label = JSON.stringify({ before, after, consumerAfterWrite, stateDestroy });
+            const { thrown, w } = await destroy(
+              producer(before, { resources: {} }),
+              producer(after, { resources: {} }),
+              { consumerBefore: false, consumerAfterWrite },
+              { prompt: false, stateDestroy, removeProtection: false }
+            );
+            if (consumerAfterWrite) expect(thrown, label).toBeInstanceOf(StackHasActiveImportsError);
+            else expect(thrown, label).toBeUndefined();
+            if (!mayPublishImportedExports(after)) expect(w.listingsAfterWrite(), label).toBe(0);
+          }
+        }
+      }
     }
   });
 
