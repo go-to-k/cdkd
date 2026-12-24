@@ -199,6 +199,21 @@ describe('cdkd validate', () => {
     expect(said).not.toContain('Tags');
   });
 
+  it('also checks the stacks a selected one depends on, as its deploy runs them', async () => {
+    app(
+      stack('Main', { Q: QUEUE }, { dependencyNames: ['Mid'] }),
+      stack('Mid', { Q: QUEUE }, { dependencyNames: ['Leaf'] }),
+      stack('Leaf', { Q: BAD_SHAPE }),
+      stack('Other', { Q: BAD_SHAPE })
+    );
+    const all = await run('Main');
+    expect(all.code).toBe(1);
+    expect(all.said).toContain('Validating 3 of 4 stack(s)');
+    const alone = await run('Main', '-e');
+    expect(alone.code).toBe(0);
+    expect(alone.said).toContain('Validating 1 of 4 stack(s)');
+  });
+
   it('exits 0 on a warning, and 1 with --strict', async () => {
     const warned = stack(
       'A',
