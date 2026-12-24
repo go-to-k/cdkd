@@ -63,12 +63,8 @@ import {
   skipUnaddressableReplay,
   keptForAnotherHolder,
 } from './messages.js';
-import {
-  resolveReplayProps,
-  refuseMaskedReplayBaseline,
-  withRegeneratedVersions,
-} from './replay-props.js';
-import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
+import { resolveReplayProps, refuseMaskedReplayBaseline, withRegeneratedVersions } from './replay-props.js'; // prettier-ignore
+import { deleteWithRollbackRetry, recordAfterRollbackUpdate, restoredOnUpdatedId, updateWithRollbackRetry } from './replay-retry.js'; // prettier-ignore
 import {
   earlierValuesOfRefusedRemovals,
   sendEarlierOrKeep,
@@ -97,9 +93,9 @@ import {
 import { namesToConfirm } from '../confirmed-lists.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { withForwardRemovals } from './forward-removals.js';
+import { assertOldResourceIntact, replacedOldResource, withNothingAttempted } from '../deleted-outside-cdkd.js'; // prettier-ignore
 import { settleFailedOpRevertError } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
-import { deleteWithRollbackRetry, restoredOnUpdatedId } from './replay-retry.js';
 import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
@@ -604,7 +600,10 @@ export async function replayFailedOperationsUnbound(
           }
           const own = options.previousFromRecord?.get(op.logicalId);
           const fromRecord = own !== undefined;
-          const attemptedBag = fromRecord ? undefined : op.attemptedProperties;
+          const neverAttempted = replacedOldResource(op);
+          const attemptedBag = fromRecord || neverAttempted ? undefined : op.attemptedProperties;
+          const undoneOp = neverAttempted ? withNothingAttempted(op) : op;
+          if (neverAttempted) await assertOldResourceIntact(ctx, op, current, fromRecord);
           // Ownership needs ELB's read just before the update wrote: a saved observation can be stale.
           const preWrite =
             fromRecord &&
@@ -637,13 +636,13 @@ export async function replayFailedOperationsUnbound(
           });
           const keptWarnings: string[] = [];
           const kept: string[] = [];
-          const keepOp = { ...op, revertVia, unsettledNames: own?.names };
+          const keepOp = { ...undoneOp, revertVia, unsettledNames: own?.names };
           const keepLive = (state: ResourceState, warn: (message: string) => void) =>
             keepLiveCcRemovals(provider, keepOp, current.physicalId, state, { removedFrom: attemptedBag ?? current.properties, current, mask, held: kept, warn }); // prettier-ignore
           const earlier = await earlierValuesOfRefusedRemovals({
             ...{ provider, logicalId: op.logicalId, resourceType: op.resourceType },
             ...{ restored: prev, current, revertVia },
-            removedFrom: sentByFailedUpdate(current, op, own),
+            removedFrom: sentByFailedUpdate(current, undoneOp, own),
           });
           const sending = await keepLive(withValues(prev, earlier), (message) => {
             keptWarnings.push(message);
@@ -663,7 +662,7 @@ export async function replayFailedOperationsUnbound(
               sending,
               sentNow
             ),
-            op,
+            op: undoneOp,
             baseline: sending,
             live: current,
             logicalId: op.logicalId,
@@ -817,7 +816,7 @@ export async function replayFailedOperationsUnbound(
                     provider,
                     routedTo: revertVia,
                     providerRegistry: ctx.providerRegistry,
-                    op,
+                    op: undoneOp,
                     sent: own && { from: current.properties, names: own.names },
                     desiredProps: reverted.template,
                     sentBeside: reverted.beside,
@@ -833,7 +832,7 @@ export async function replayFailedOperationsUnbound(
                     publicTokens: new Set([ctx.region, stackName]),
                     ...putBackAfter(revertFailedResult, {
                       provider,
-                      op,
+                      op: undoneOp,
                       physicalId: current.physicalId,
                       forwardProps: attemptedProps,
                       applied: false,

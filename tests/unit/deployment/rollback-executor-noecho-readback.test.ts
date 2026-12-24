@@ -589,6 +589,41 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
       expect(text).not.toContain('Readable');
     });
 
+    it.each([
+      ['went to a replacement copy: the old one still holds it', 'old-untouched', 0],
+      ['may have been applied: refused', undefined, 1],
+    ] as const)('a moved value whose update %s', async (_label, replacementAttempt, failures) => {
+      const update = vi.fn().mockResolvedValue({ physicalId: 'phys', wasReplaced: false });
+      const readCurrentState = vi.fn().mockResolvedValue({ Name: '/app/token', Value: LIVE });
+      const { prev, state } = marked();
+      const failed: FailedOperation[] = [
+        {
+          logicalId: 'Param',
+          changeType: 'UPDATE',
+          resourceType: PARAM_TYPE,
+          physicalId: 'phys',
+          previousState: prev,
+          attemptedProperties: { Name: '/app/other', Value: SECRET_MASK },
+          movedKeys: ['Value'],
+          ...(replacementAttempt && { replacementAttempt }),
+        },
+      ];
+
+      const result = await replayFailedOperations(
+        failed,
+        state,
+        'S',
+        makeCtx({ update, readCurrentState }),
+        {}
+      );
+
+      expect(result.failures).toBe(failures);
+      expect(update.mock.calls.map((call) => (call[3] as Record<string, unknown>)['Value'])).toEqual(
+        failures === 0 ? [LIVE] : []
+      );
+      if (failures === 1) expect(lines.join('\n')).toContain('the deploy changed Value');
+    });
+
     it('--revert-failed refuses an unreadable leaf too, sending nothing', async () => {
       const update = vi.fn();
       const { prev, state } = marked();

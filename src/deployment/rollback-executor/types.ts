@@ -1,3 +1,4 @@
+import type { ReplacementAttempt } from '../../types/rollback-journal.js';
 import type { OtherStackMembers } from '../other-stack-members.js';
 import type { CcCreateHistory } from '../cc-create-keys.js';
 import type { RolledBackCreate } from '../../state/name-generation.js';
@@ -123,6 +124,11 @@ export interface FailedOperation {
   attemptedProperties?: Record<string, unknown> | undefined;
   /** As on `CompletedOperation`. */
   movedKeys?: string[] | undefined;
+  /**
+   * attemptedProperties were for a replacement copy: the resource physicalId names never got them,
+   * so a revert must not read them as what AWS holds.
+   */
+  replacementAttempt?: ReplacementAttempt | undefined;
   updatePolicy?: Record<string, unknown> | undefined;
 }
 

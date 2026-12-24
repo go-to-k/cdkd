@@ -101,7 +101,7 @@ export async function update(
         `its ${changedImmutable} differs from the live certificate's and cannot change in place`
       );
     }
-    await context?.beforeReplace?.();
+    await context?.beforeReplace?.('create-first');
     this.logger.debug(`${changedImmutable} changed, replacing ACM certificate: ${physicalId}`);
     const createResult = await this.create(
       logicalId,
@@ -112,6 +112,7 @@ export async function update(
     let orphanReason: string | undefined;
     let oldResourceSurvivor: 'kept' | 'unconfirmed' = 'unconfirmed';
     try {
+      context?.beforeOldDelete?.();
       const deleteResult = await this.delete(
         logicalId,
         physicalId,

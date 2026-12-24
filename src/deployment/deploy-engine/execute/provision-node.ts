@@ -265,6 +265,8 @@ export async function provisionCreateUpdateNode(
         engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {
           oldDeletedBeforeCreate: true,
         }),
+      ...(change.changeType === 'UPDATE' &&
+        engine.replacementRun.replacementAttemptField(logicalId)),
       ...(attemptedGeneration !== undefined && {
         nameGeneration: attemptedGeneration,
       }),

@@ -73,7 +73,9 @@ finish, so it removed the resource, and the rollback creates it again from
 its recorded properties. Properties an earlier deploy left unsettled count
 only when the failed update sent them again: the rollback journal records that
 the update reached AWS, so `cdkd rollback --revert-failed` decides as the
-automatic rollback did.
+automatic rollback did. The entry is also kept when the update was a
+replacement that had sent the delete of the old resource: the resource is gone
+because of cdkd, and `cdkd rollback --revert-failed` creates it again.
 
 An automatic rollback that failed or skipped an operation keeps the whole
 segment instead. If its failed update's resource is gone, the deploy names it
@@ -82,15 +84,23 @@ the same way and does not suggest `--revert-failed` for it.
 `--revert-failed` itself checks the same thing: when forcing a failed update
 back fails and AWS reports the resource gone, the operation is skipped with
 that warning (exit `2`) and leaves the journal, so a re-run does not try it
-again, unless the failed update itself left properties unsettled: then it
-creates the resource again from its pre-deploy record. A replacement that deleted the old resource itself is not treated this
-way; see the edge cases below.
+again, unless the failed update itself left properties unsettled, or its
+replacement had sent the delete of the old resource: then it creates the
+resource again from its pre-deploy record. A replacement whose delete of the
+old resource succeeded is not treated this way; see the edge cases below.
 
 ### Edge cases
 
 - **A failed update that changed the resource's `Type`.** It is skipped with a
   warning. The update was a replacement in progress, and a replacement cannot
   be reverted in place.
+- **A replacement whose delete of the old resource failed.** When AWS refused
+  that delete and nothing had changed, there is nothing to revert, and the
+  operation completes. When the delete may have changed the resource first (an
+  IAM role loses its policies before it is deleted) or may still be running,
+  the operation fails and stays in the journal (exit `2`). Put back what is
+  missing with `cdkd drift --revert`, then deploy again. If AWS deletes the
+  resource after all, `--revert-failed` creates it again.
 - **A failed update that was a replacement, and the new resource was made.**
   The update is not forced back, because nothing was applied to the old
   resource. cdkd acts on the new resource's own journal entry instead; see
