@@ -329,7 +329,7 @@ full-stack-demo	2026-11-29T13:00:44Z	PASS	41	standard	rc ok, orph clean; #7208 f
 gamelift-game-server-group	2026-12-23T01:18:31Z	PASS	205	verify.sh	PR 8958 at 897b0ca49: rc ok, orph clean
 gamelift-realtime-fleet-ports	2026-12-23T17:03:40Z	PASS	1310	verify.sh	PR 9012
 gc-custom-asset-names	2026-12-24T02:17:12Z	PASS	316	verify.sh	#9072 eu-west-2; own state bucket; first try stopped on a registry rate limit; rc 0, orph clean
-generated-name-lifecycle	2026-12-24T14:36:59Z	PASS	982	verify.sh	us-east-1, PR #9158 3b4745e93, D3 reached; rc ok, orph clean
+generated-name-lifecycle	2026-12-24T16:12:32Z	PASS	1038	verify.sh	us-east-1, PR #9158 7316cc2d1, D3 reached; rc ok, orph clean
 generated-name-security-group	2026-12-23T14:18:14Z	PASS	125	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
 getatt-appsync-s3express-s3tables	2026-11-29T12:57:27Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 getatt-asg-arn-rule-name	2026-11-29T12:31:40Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -719,7 +719,7 @@ stack-lock-renewal	2026-12-23T14:25:31Z	PASS	271	verify.sh	#9026 us-east-1; rc 0
 stage-assets	2026-12-24T02:05:15Z	PASS	160	verify.sh	#9072 us-east-1; rc 0, orph clean
 stale-attribute-heal	2026-11-29T13:00:45Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 state-bucket-kms	2026-12-22T09:55:29Z	PASS	125	verify.sh	306436374 us-east-1; rc ok, orph clean
-state-destroy	2026-12-24T14:36:59Z	PASS	30	standard	us-east-1, PR #9158 3b4745e93; rc ok, orph clean
+state-destroy	2026-12-24T16:12:32Z	PASS	30	standard	us-east-1, PR #9158 7316cc2d1; rc ok, orph clean
 state-destroy-consumer-order	2026-12-24T12:05:46Z	PASS	70	verify.sh	rc ok, orph clean
 state-info-command	2026-11-29T13:47:11Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 stepfunctions	2026-12-24T03:55:10Z	PASS	195	verify.sh	PR for #9077 on the 63f7ab643 build: rc ok, orph clean
