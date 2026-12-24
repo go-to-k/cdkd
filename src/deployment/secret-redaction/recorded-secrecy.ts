@@ -33,6 +33,17 @@ export function valueMentionsDynamicReference(value: unknown): boolean {
   return mentionsDynamicReference(JSON.stringify(value) ?? '');
 }
 
+/**
+ * Whether `text` may hold a reference to a public value, or a part of one: a reference may be put
+ * together from several texts, so any brace but a secret reference's, `${` or `{"` may open one.
+ */
+export function mayOpenPublicReference(text: string): boolean {
+  return ['secretsmanager', 'ssm-secure']
+    .reduce((left, service) => left.replaceAll(`${DYNAMIC_REFERENCE_OPENER}${service}:`, ''), text)
+    .replace(/\$\{(?!\{)|\{(?=")/g, '')
+    .includes('{');
+}
+
 export function mentionsDynamicReferenceTo(text: string, service: string): boolean {
   return text.includes(`${DYNAMIC_REFERENCE_OPENER}${service}:`);
 }

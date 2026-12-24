@@ -1,6 +1,7 @@
 import {
   isMaskLeaf,
   holdsMaskLeaf,
+  mayOpenPublicReference,
   mentionsMask,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import {
@@ -42,7 +43,7 @@ export async function maskUnmovedRedactionMasks(
   fingerprinter:
     | (InputFingerprinter & {
         concrete?: (key: string) => Promise<boolean>;
-        othersProven?: (key: string) => Promise<boolean>;
+        form?: (key: string) => Promise<unknown>;
       })
     | undefined,
   publicReferences?: PublicReferenceOf,
@@ -85,8 +86,8 @@ export async function maskUnmovedRedactionMasks(
     if (
       unresolved &&
       comparable &&
-      (await fingerprinter.othersProven?.(key)) === true &&
-      !(await publicReferencesMoved(record, key, rawDesired[key], publicReferences, fingerprinter))
+      fingerprinter.form !== undefined &&
+      holdsOnlyValuesAndSecrets(await fingerprinter.form(key))
     ) {
       (out ??= { ...desired })[key] = current[key];
       continue;
@@ -131,6 +132,25 @@ export async function maskUnmovedRedactionMasks(
     (out ??= { ...desired })[key] = maskedWhere(current[key], desired[key]);
   }
   return out ?? desired;
+}
+
+/** Functions of nothing but their operands. */
+const PURE_FUNCTIONS = new Set(['Fn::Join', 'Fn::Select', 'Fn::Split', 'Fn::Sub', 'Fn::Base64']);
+
+/**
+ * Whether a fingerprinted form holds every input as its value or as a reference to a secret. A
+ * lookup kept as written, or a public `ssm` reference, can change while the form stays equal.
+ */
+function holdsOnlyValuesAndSecrets(form: unknown): boolean {
+  if (form === undefined) return false;
+  if (typeof form === 'string') return !mayOpenPublicReference(form);
+  if (Array.isArray(form)) return form.every(holdsOnlyValuesAndSecrets);
+  if (form === null || typeof form !== 'object') return true;
+  return Object.entries(form).every(([key, member]) => {
+    if (key === 'Ref') return member === 'AWS::NoValue';
+    if (key.startsWith('Fn::') && !PURE_FUNCTIONS.has(key)) return false;
+    return holdsOnlyValuesAndSecrets(member);
+  });
 }
 
 function readsAnyInput(value: unknown): boolean {

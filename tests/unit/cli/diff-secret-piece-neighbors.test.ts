@@ -83,6 +83,7 @@ async function diffOf(shape: Shape, now: unknown): Promise<ResourceChange> {
       Hidden: { Type: 'String', NoEcho: true, Default: 'hidden-default' },
       Plain: { Type: 'String', Default: 'plain-default' },
     },
+    Mappings: { Sizes: { a: { b: 'now' } } },
     Resources: {
       Queue: { Type: 'AWS::SQS::Queue', Properties: {} },
       Db: { Type: 'AWS::SecretsManager::Secret', Properties: {} },
@@ -216,9 +217,25 @@ describe('a piece of a secret beside other members that are recorded masked', ()
     expect(await changeOf(shape, shape.value(ARN, 7))).toBe('UPDATE');
   });
 
-  it.each<[string, Bag, Bag]>([
+  it.each<[string, unknown, Bag]>([
     ['a NoEcho parameter', { Ref: 'Hidden' }, { B: '***' }],
     ['an attribute that carries a secret', { 'Fn::GetAtt': ['Tainted', 'Arn'] }, { B: 'was-plain' }],
+    [
+      'a mapping whose default is a secret',
+      { 'Fn::FindInMap': ['Sizes', 'a', 'b', { DefaultValue: TOKEN }] },
+      { B: 'was-plain' },
+    ],
+    ['a public reference', '{{resolve:ssm:/p}}', { B: 'was-plain' }],
+    [
+      'a public reference put together from its pieces',
+      { 'Fn::Join': ['', ['{', '{resolve:ssm:/p}}']] },
+      { B: 'was-plain' },
+    ],
+    [
+      'a public reference whose path is put together',
+      { 'Fn::Join': ['', ['{{resolve:ssm:', { 'Fn::Select': [0, { 'Fn::Split': [',', '/p,/q'] }] }, '}}']] },
+      { B: 'was-plain' },
+    ],
   ])('takes equal inputs for no proof beside %s', async (_, beside, recorded) => {
     const shape: Shape = {
       type: 'AWS::Lambda::Function',
