@@ -1,4 +1,8 @@
 import {
+  healUnsentReferences,
+  type UnsentReferenceHealInput,
+} from '../../../deployment/unsent-reference-heal.js';
+import {
   healSlashedSsmParameterNames,
   slashedSsmNameHealNote,
   slashedSsmNameHealPendingNote,
@@ -56,4 +60,13 @@ export async function previewZonelessDbInstanceHeal(
     log: (line, level) => logger[level](line),
   });
   return healed.length === 0 ? state : { ...state, resources };
+}
+
+export async function previewUnsentReferenceHeal(
+  state: StackState,
+  input: Omit<UnsentReferenceHealInput, 'resources' | 'warn'>
+): Promise<StackState> {
+  const resources = { ...state.resources };
+  await healUnsentReferences({ ...input, resources, warn: (line) => logger.warn(line) });
+  return { ...state, resources };
 }

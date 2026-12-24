@@ -2919,7 +2919,7 @@ interface ResourceState {
   noEchoExactEchoLeaves?: string[][]           // optional, no bump: `noEchoLeaves` positions AWS reports exactly
   observedMaskedLeaves?: (string | number)[][] // optional, no bump: `observedProperties` positions under template-absent keys stored as `***` (issue #7158)
   derivedSecretLeaves?: (string | number)[][] // optional, no bump: `properties` positions stored as `***` for a value derived from a secret (issue #7844)
-  referenceProvenance?: Record<string, ReferenceProvenance> // v12+: token → { region?, versions?, readVersions?, versionsSent? (v18+, written only with one) }; absent = not known
+  referenceProvenance?: Record<string, ReferenceProvenance> // v12+: token → { region?, versions?, readVersions?, versionsSent? (v18+, written only with one), throughParameter? (no bump) }; absent = not known
   acceptedCreateOnlyDrops?: string[] // optional, no bump: create-only properties the SDK route was told to drop, so never sent
   maskedPropertyFingerprints?: Record<string, string> // optional, no bump: per property `properties` holds as `***`, a hash of its template text (issue #4451)
   maskedPropertyInputFingerprints?: Record<string, string> // optional, no bump: per such property, a hash of its template value with its non-secret inputs resolved, bound to the text hash (issue #4543)

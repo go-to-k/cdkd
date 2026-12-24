@@ -128,6 +128,7 @@ export class ProvenanceCapture {
       const entry =
         validateReferenceProvenance(token, {
           ...(pass?.region !== undefined && { region: pass.region }),
+          ...(pass?.throughParameter === true && { throughParameter: true }),
           ...(named && pass?.versions !== undefined && { versions: pass.versions }),
         }) ?? {};
       if (entry.region === undefined && entry.versions === undefined) unattributed = true;

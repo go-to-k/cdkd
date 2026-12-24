@@ -200,7 +200,7 @@ export function renderChangeLines(
                   : propChange.maskedExpressionChanged === true
                     ? ' [masked input or expression changed]'
                     : propChange.unsettled === true
-                      ? ' [unsettled after a failed update; sent again]'
+                      ? ' [AWS may not hold this value; sent again]'
                       : propChange.newValueKnownAfterDeploy === true
                         ? ' [reads a resource this deploy changes]'
                         : '';

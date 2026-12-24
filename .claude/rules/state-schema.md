@@ -68,7 +68,7 @@ interface ResourceState {
   observedBaselineRefusalReason?: 'unverifiable-parameter' | 'incomplete-resolution'; // no bump: only the first survives an in-place UPDATE
   noEchoLeaves?: (string | number)[][]; // v11+: coordinates in `properties` stored `***` for a NoEcho parameter / declared-NoEcho GetAtt
   noEchoAttributeNames?: string[]; // v11+: own `attributes` declared NoEcho, each stored `***`
-  referenceProvenance?: Record<string, ReferenceProvenance>; // v12+: token -> { region?, versions?, readVersions? }
+  referenceProvenance?: Record<string, ReferenceProvenance>; // v12+: token -> { region?, versions?, readVersions?, throughParameter? }
   noEchoExactEchoLeaves?: string[][]; // no bump: `noEchoLeaves` echoed exactly (#4656)
   secretNamedAttributes?: string[]; // no bump: nested-stack row's `Outputs.<Key>` holding a child's secret-derived name (#3869)
   acceptedCreateOnlyDrops?: string[]; // no bump: create-only keys in `properties` the SDK route was told to drop (#2790)

@@ -3,6 +3,8 @@ import { numberParameterText } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
 import { healLegacyLiteralSpellings } from '../legacy-literal-heal.js';
 import { healZonelessDbInstanceRecords } from '../../zoneless-db-instance-heal.js';
+import { healUnsentReferences } from '../../unsent-reference-heal.js';
+import { standsForInheritedSecret } from '../../secret-redaction/nested-stack/reread.js';
 import { healMovedCcIdentifiers } from '../../../provisioning/cloud-control/moved-identifier.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { readDbInstanceAvailabilityZone } from '../../../provisioning/providers/rds/live-zone.js';
@@ -73,6 +75,17 @@ export async function calculateDeployDiff(
     resolve: diffResolveFn,
     readLiveZone: (identifier) => readDbInstanceAvailabilityZone(identifier, engine.stackRegion),
     log: (line, level) => engine.logger[level](line),
+  });
+  await healUnsentReferences({
+    resources: currentState.resources,
+    template: effectiveTemplate,
+    conditions,
+    resolve: diffResolveFn,
+    compareProperties: (...args) => engine.diffCalculator.compareProperties(...args),
+    isInheritedSecret: (token) => standsForInheritedSecret(engine.options.inheritedSecrets, token),
+    inheritedProvenance: engine.options.inheritedReferenceProvenance,
+    region: engine.stackRegion,
+    warn: (line) => engine.logger.warn(line),
   });
   for (const logicalId of healMovedCcIdentifiers(currentState.resources)) {
     engine.logger.debug(

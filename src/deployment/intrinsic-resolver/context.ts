@@ -124,6 +124,10 @@ export interface ResolverContext {
   recordedReadVersions?: ReadonlyMap<string, readonly string[]>;
   crossStackReads?: Map<string, CrossStackRead>;
   provenanceSuppressed?: true;
+  /** The text being resolved came out of a parameter or a mapping. */
+  provenanceThroughParameter?: true;
+  /** The caller resolves the references itself, member by member. */
+  keepHeldText?: true;
   /** Print-only, log-only needles: read by the render mask, never used to detect or decide. */
   printingSecrets?: RecordedSecretValues;
   /**

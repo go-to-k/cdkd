@@ -1,3 +1,6 @@
+import { resolvedThroughParameter } from '../../../deployment/secret-redaction/reference-provenance.js';
+import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { importedReferenceProvenance } from '../../../deployment/reference-provenance-record.js';
 import { subTarget } from '../../../utils/sub-target.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -202,6 +205,8 @@ export async function resolveImportedProperties(
               generation: 'same-generation',
             })
           : resolved;
+      const provenance = importedReferenceProvenance(resource.properties, recordedSecretValues);
+      if (provenance !== undefined) resource.referenceProvenance = provenance;
       // NoEcho is positioned after the loop: a GetAtt consumer resolved before its producer must
       // still see the producer's declaration.
       noEchoInputs.set(logicalId, {
@@ -269,6 +274,8 @@ export async function resolveImportedProperties(
       rawOpeners === undefined ||
       persistedOpeners === undefined ||
       persistedOpeners < rawOpeners ||
+      // The reference is not in the raw bag, so the count above cannot see that it was dropped.
+      (resolvedThroughParameter(recordedSecretValues) && holdsMaskLeaf(resource.properties)) ||
       discardsNonInertSubtree
     ) {
       unsafeObservedBaselineLogicalIds.add(logicalId);

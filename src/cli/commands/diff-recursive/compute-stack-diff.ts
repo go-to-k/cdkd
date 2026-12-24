@@ -1,3 +1,4 @@
+import { standsForInheritedSecret } from '../../../deployment/secret-redaction/nested-stack/reread.js';
 import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { settleStackTagChildRuns } from '../../../deployment/nested-stack-tags.js';
 import { diffScalarConversion } from '../../../deployment/scalar-coerce.js';
@@ -61,6 +62,7 @@ import { warnLegacySpelling } from '../../../deployment/deploy-engine/deploy-flo
 import {
   noteAdoptedSsmNameHeals,
   previewSsmNameHeal,
+  previewUnsentReferenceHeal,
   previewZonelessDbInstanceHeal,
 } from './preview-record-heals.js';
 import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
@@ -411,11 +413,24 @@ export async function computeStackDiff(
     scope: conditionScope,
   });
   const { adoptedOrphans, adoptedRecords, deployRefusals, unreadableOrphans } = orphanSplice;
-  const stateForDiff = await previewZonelessDbInstanceHeal(
-    orphanSplice.stateForDiff,
-    effectiveTemplate,
-    resolveFn,
-    readLiveDbInstanceZone
+  const stateForDiff = await previewUnsentReferenceHeal(
+    await previewZonelessDbInstanceHeal(
+      orphanSplice.stateForDiff,
+      effectiveTemplate,
+      resolveFn,
+      readLiveDbInstanceZone
+    ),
+    {
+      template: effectiveTemplate,
+      conditions,
+      resolve: resolveFn,
+      compareProperties: (...args) => diffCalculator.compareProperties(...args),
+      isInheritedSecret: (token) =>
+        secretStandInTokens?.has(token) === true ||
+        standsForInheritedSecret(inheritedForResolver, token),
+      inheritedProvenance: options.inheritedReferenceProvenance,
+      region,
+    }
   );
   noteAdoptedSsmNameHeals(currentState, adoptedRecords, template, stackName);
   let { blocking } = orphanSplice;

@@ -8,6 +8,7 @@ import { dynamicReferenceSpans, dynamicReferenceTokens } from './redact-path/ref
 import { SECRET_MASK, resolvedPlaintextOf, type RecordedSecretValues } from './pairs.js';
 import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken } from './rules.js';
 import { readsNoEchoSource } from './noecho-leaves.js';
+import { carriesHeldReference } from './held-lists.js';
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
 
 /**
@@ -55,7 +56,8 @@ export function derivesTransformedSecret(source: unknown, secrets: RecordedSecre
       key !== undefined &&
       Object.hasOwn(SECRET_OPERAND_ROLES, key) &&
       SECRET_OPERAND_ROLES[key] === 'transforms' &&
-      secretReferencesConsumedBy(secrets, node).size > 0
+      secretReferencesConsumedBy(secrets, node).size > 0 &&
+      !((key === 'Fn::FindInMap' || key === 'Fn::Split') && carriesHeldReference(node, secrets))
     ) {
       return true;
     }

@@ -7,6 +7,7 @@ export interface ReferenceResolution {
   region: string | undefined;
   version: string | undefined;
   route: ReferenceRoute;
+  throughParameter?: true;
 }
 
 interface PassEntry {
@@ -15,6 +16,7 @@ interface PassEntry {
   versions: Set<string>;
   versionUnknown: boolean;
   readVersions: Set<string>;
+  throughParameter?: true;
 }
 
 const passProvenanceOf = new WeakMap<RecordedSecretValues, Map<string, PassEntry>>();
@@ -59,6 +61,7 @@ export function recordReferenceResolution(
   resolution: ReferenceResolution
 ): void {
   const entry = entryFor(secrets, token);
+  if (resolution.throughParameter === true) entry.throughParameter = true;
   if (resolution.region === undefined) entry.regionUnknown = true;
   else entry.regions.add(resolution.region);
   if (resolution.version === undefined) {
@@ -77,6 +80,7 @@ export function recordReferenceProvenanceEntry(
   route: ReferenceRoute
 ): void {
   const entry = entryFor(secrets, token);
+  if (provenance.throughParameter === true) entry.throughParameter = true;
   if (provenance.region === undefined) entry.regionUnknown = true;
   else entry.regions.add(provenance.region);
   if (provenance.versions === undefined || provenance.versions.length === 0) {
@@ -105,6 +109,7 @@ export function mergeReferenceProvenance(
     for (const version of entry.versions) target.versions.add(version);
     target.versionUnknown ||= entry.versionUnknown;
     for (const version of entry.readVersions) target.readVersions.add(version);
+    if (entry.throughParameter === true) target.throughParameter = true;
   }
 }
 
@@ -112,6 +117,12 @@ export function hasPassProvenance(secrets: RecordedSecretValues | undefined): bo
   if (secrets === undefined) return false;
   const table = passProvenanceOf.get(secrets);
   return table !== undefined && table.size > 0;
+}
+
+export function resolvedThroughParameter(secrets: RecordedSecretValues): boolean {
+  return [...(passProvenanceOf.get(secrets)?.values() ?? [])].some(
+    (entry) => entry.throughParameter === true
+  );
 }
 
 export function passProvenanceFor(
@@ -146,6 +157,7 @@ function finalize(entry: PassEntry): ReferenceProvenance {
     out.versions = [...entry.versions].sort();
     if (entry.readVersions.size > 0) out.readVersions = [...entry.readVersions].sort();
   }
+  if (entry.throughParameter === true) out.throughParameter = true;
   return out;
 }
 

@@ -53,6 +53,7 @@ import {
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import type { ReferenceProvenance } from '../../../types/state.js';
 import { inheritedProvenanceForChildDiff } from '../../../deployment/read-provenance-sources.js';
+import { withTokensThroughParameter } from '../../../deployment/unsent-reference-heal.js';
 import type {
   DiffTreeNode,
   ParentRowInputs,
@@ -67,7 +68,7 @@ import {
   indexNestedChildTemplates,
 } from './nested-template.js';
 import { loadStateOrEmpty } from './load-state.js';
-import { diffPrintingSecrets } from './printing.js';
+import { diffPrintingSecrets, standInTokensOf } from './printing.js';
 import {
   calculatorMaskingPassedSecretLines,
   maskPassedSecretChanges,
@@ -532,7 +533,7 @@ export async function buildDiffTree(args: {
       nodeStateNames,
       passedSecretNeedles,
     ]);
-    const childReferenceProvenance = inheritedProvenanceForChildDiff({
+    const recordedRowProvenance = inheritedProvenanceForChildDiff({
       row: resource,
       rowRecord: Object.hasOwn(stateAfterAdoption.resources, logicalId)
         ? stateAfterAdoption.resources[logicalId]
@@ -541,6 +542,17 @@ export async function buildDiffTree(args: {
       parentRecords: stateAfterAdoption.resources,
       parentTemplate: effectiveTemplate,
     });
+    const childReferenceProvenance = withTokensThroughParameter(
+      recordedRowProvenance,
+      resource.Properties?.['Parameters'],
+      childSecretTokens,
+      {
+        template: effectiveTemplate,
+        conditions: settledConditions,
+        isInheritedSecret: (token) => standInTokensOf(inheritedSecretTokens)?.has(token) === true,
+        inheritedProvenance: inheritedReferenceProvenance,
+      }
+    );
     // Unpruned: a condition this diff settles as false may hold on deploy.
     const rowsBesideMayWriteSsm = templatesMayWriteSsm(() => [
       template,

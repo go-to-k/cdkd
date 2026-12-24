@@ -287,6 +287,24 @@ describe('cdkd drift — secret dynamic references (issue #1914)', () => {
     expect(output).not.toContain(SECRET_PLAINTEXT);
   });
 
+  it.each([
+    ['a secret', SECRET_EXPR, SECRET_EXPR],
+    ['a public parameter', PUBLIC_SSM_VALUE, PUBLIC_SSM_EXPR],
+  ])('reports that AWS holds the text of a reference to %s', async (_kind, recorded, live) => {
+    const bag = (value: string): Record<string, unknown> => ({
+      FunctionName: 'fn',
+      Environment: { Variables: { SECRET_PASSWORD: value, PLAIN: 'ok' } },
+    });
+    const resource = { ...lambdaResource(bag(recorded)), properties: bag(recorded) };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(makeState({ Consumer: resource }));
+    mockRegistryGetProvider.mockReturnValue({ readCurrentState: async () => bag(live) });
+    const { output } = await runDrift(['TestStack']);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(output).toContain('SECRET_PASSWORD');
+    expect(output).not.toContain(SECRET_PLAINTEXT);
+  });
+
   it('MASKS the previous version of a rotated secret instead of printing it', async () => {
     const ROTATED_AWAY = 'cdkd-previous-pw-000';
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
