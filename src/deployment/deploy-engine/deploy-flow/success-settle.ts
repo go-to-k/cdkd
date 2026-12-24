@@ -3,7 +3,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { settleJournalAfterSuccess } from '../rollback.js';
 import { publishStackExports } from '../outputs/publish-index.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { forgetRecordedCreateTokens } from '../../../provisioning/providers/create-token-ledger.js';
+import { forgetSettledCreates, sdkProviders } from '../../../provisioning/create-token-holders.js';
 import { warnOfUnrecordedCreates } from '../unrecorded-creates.js';
 import { buildDisplayOutputs } from '../outputs.js';
 import type { DeployEngine } from '../../deploy-engine.js';
@@ -50,7 +50,7 @@ export async function settleSuccessfulDeploy(
       newState.resources,
       (logicalId) => changes.get(logicalId)?.changeType === 'CREATE'
     );
-    await forgetRecordedCreateTokens(Object.keys(newState.resources));
+    await forgetSettledCreates(newState, sdkProviders(engine.providerRegistry));
     const readopted = (await engine.generatedNameGuard?.readoptedFromRetained()) ?? [];
     if (readopted.length > 0) {
       try {
