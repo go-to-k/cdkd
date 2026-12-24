@@ -49,7 +49,9 @@ export async function settleSuccessfulDeploy(
 ): Promise<DeployResult> {
   const ledgerAndKeptCleanup = (async (): Promise<void> => {
     await forgetRecordedCreateTokens(Object.keys(newState.resources));
-    for (const left of await forgetUnrecordedCreatesByName(new Set(Object.keys(newState.resources)))) {
+    for (const left of await forgetUnrecordedCreatesByName(
+      new Set(Object.keys(newState.resources))
+    )) {
       engine.logger.warn(
         safeMsg`${left.logicalId} (${left.resourceType}): an earlier deploy of this stack sent its create ` +
           safeMsg`under the name ${left.name} but never recorded the resource, and this template no ` +
