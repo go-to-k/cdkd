@@ -534,7 +534,7 @@ describe('cdkd drift on a parent a sibling resource writes into (go-to-k/cdkd#66
           resourceType: 'Custom::Writer', physicalId: 'cr', properties: {}, dependencies: [...dependencies],
         },
       }));
-      const refusal = 'custom resource Custom::Writer in this stack depends on or names this resource and may manage Tags';
+      const refusal = 'custom resource Custom::Writer in this stack depends on this resource and may manage Tags';
       expect(await runDrift([])).toBe(1);
       expect((await runDrift(['--revert', '--dry-run'])) ?? 0).toBe(0);
       if (exit === 2) expect(stdout).toContain(`NOT reverted — ${refusal}`);

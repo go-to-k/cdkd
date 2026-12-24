@@ -4,6 +4,7 @@ import {
   customWriterRevertRefusal,
   unattributableIngressRevertRefusal,
 } from '../../../src/cli/commands/drift/revert-sibling.js';
+import { createCrossStackWriterLoader } from '../../../src/deployment/cross-stack-writers.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { withoutOutsideMembers } from '../../../src/deployment/outside-members.js';
 import { siblingWrittenKeys } from '../../../src/provisioning/cc-unset-at-capture.js';
@@ -227,6 +228,44 @@ describe('--revert never removes a rule something else may own (#9076)', () => {
     for (const [label, , siblings] of REPORTED) {
       expect(unattributableIngressRevertRefusal(outcome, report(siblings)), label).toBeUndefined();
     }
+  });
+
+  it('a custom resource that only names a resource leaves the revert of its other keys alone', () => {
+    const tagged = { ...outcome, changes: [{ path: 'Tags', stateValue: [], awsValue: [{ Key: 'k', Value: 'v' }] }] };
+    const names = { resourceType: 'Custom::AWS', physicalId: 'c', dependencies: [], properties: { G: GROUP } };
+    const untagged = report({ C: names });
+    untagged.state.resources['Sg']!.observedProperties = { Tags: [] };
+    expect(customWriterRevertRefusal(tagged, untagged)).toBeUndefined();
+    names.dependencies = ['Sg'] as never;
+    expect(customWriterRevertRefusal(tagged, untagged)).toContain('depends on this resource');
+  });
+
+  it.each(['orphans', 'supersededResources'])('another stack leaves a separate rule under %s', async (key) => {
+    const kept = { logicalId: 'R', state: { ...rule({ GroupId: GROUP, ...OWN }), dependencies: [] } };
+    const load = createCrossStackWriterLoader(
+      { getState: async () => ({ state: { resources: {}, [key]: [kept] }, etag: 'e' }) } as never,
+      [{ stackName: 'Other', region: 'us-east-1' }]
+    );
+    const { siblings } = await load('Own', 'us-east-1', { resources: { Sg: record({}, {}) } } as never);
+    expect(await drifted([OWN], siblings as Siblings)).toEqual([]);
+    expect(await drifted([OWN, HAND], siblings as Siblings)).toEqual(['SecurityGroupIngress']);
+  });
+
+  it.each([
+    ['the snapshot', { GroupName: NAME }, [HAND], ['SecurityGroupIngress']],
+    ['the read', { GroupName: NAME, SecurityGroupIngress: [] }, undefined, []],
+    ['both', { GroupName: NAME }, undefined, []],
+  ])('an empty list left out of %s, as Cloud Control may', async (_label, observed, live, expected) => {
+    const changes = await computeDriftChanges({
+      resource: record({}, observed),
+      logicalId: 'Sg',
+      provider,
+      comparisonBaseline: observed,
+      aws: { GroupName: NAME, ...(live && { SecurityGroupIngress: live }) },
+      resolvePrincipalUniqueId: async () => undefined,
+      readContext: { siblings: {} },
+    });
+    expect(changes.map((c) => c.path)).toEqual(expected);
   });
 
   it.each(['orphans', 'supersededResources'])('a separate rule left in AWS under %s', async (key) => {

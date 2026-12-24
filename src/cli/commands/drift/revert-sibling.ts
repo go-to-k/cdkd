@@ -189,13 +189,13 @@ export function customWriterRevertRefusal(
   const baseline = record?.observedProperties;
   if (record === undefined || baseline === undefined) return undefined;
   const declared = record.properties ?? {};
+  // Compared by member, so what a custom resource added since the snapshot is reported too.
+  const isIngress = (key: string): boolean =>
+    record.resourceType === SG_TYPE && key === SG_LIST_KEY.ingress;
   const keys = [...new Set(outcome.changes.map((c) => c.path.split('.', 1)[0]!))].filter(
     (key) =>
       !hasOwnKey(declared, key) &&
-      (!hasOwnKey(baseline, key) ||
-        isCapturedEmpty(ownValue(baseline, key)) ||
-        // Compared by member, so what the custom resource added since is reported too.
-        (record.resourceType === SG_TYPE && key === SG_LIST_KEY.ingress))
+      (!hasOwnKey(baseline, key) || isCapturedEmpty(ownValue(baseline, key)) || isIngress(key))
   );
   if (keys.length === 0) return undefined;
   const ids = recordIds(record);
@@ -206,7 +206,7 @@ export function customWriterRevertRefusal(
     (r) =>
       isWriterType(r.resourceType) &&
       ((Array.isArray(r.dependencies) && r.dependencies.includes(outcome.logicalId)) ||
-        namesRecord(r.properties, ids, record.resourceType))
+        (keys.some(isIngress) && namesRecord(r.properties, ids, record.resourceType)))
   );
   const crossWriter =
     writer === undefined
@@ -224,8 +224,9 @@ export function customWriterRevertRefusal(
       'Check ownership and reconcile the live value manually, or use --accept to keep it.'
     );
   }
+  const link = keys.some(isIngress) ? 'depends on or names' : 'depends on';
   return (
-    `custom resource ${writer.resourceType} in this stack depends on or names this resource and may manage ` +
+    `custom resource ${writer.resourceType} in this stack ${link} this resource and may manage ` +
     `${keys.sort().join(', ')}, which the template does not declare. ` +
     'Check ownership and reconcile the live value manually, or use --accept to keep it.'
   );

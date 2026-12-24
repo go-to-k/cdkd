@@ -100,6 +100,18 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // Siblings fill keys after capture: undeclared captured-empty keys are skipped, or `--revert`
   // strips the sibling's config.
   const grantKeys = undeclaredGrantDriftKeys(resource.resourceType, resource.properties);
+  const ingressKeys = undeclaredIngressComparedKeys(
+    resource.resourceType,
+    resource.physicalId,
+    resource.properties,
+    aws,
+    readContext
+  );
+  // Cloud Control may leave the key out of a read of a group without rules.
+  const withEmptyIngress = (bag: Record<string, unknown>): Record<string, unknown> =>
+    useObserved && ingressKeys.some((key) => !hasOwnKey(bag, key))
+      ? { ...Object.fromEntries(ingressKeys.map((key) => [key, []])), ...bag }
+      : bag;
   const comparedEmpty = [
     ...undeclaredEmptyComparedDriftKeys(resource.resourceType),
     ...separateEgressComparedKeys(
@@ -108,13 +120,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       resource.properties,
       readContext
     ),
-    ...undeclaredIngressComparedKeys(
-      resource.resourceType,
-      resource.physicalId,
-      resource.properties,
-      aws,
-      readContext
-    ),
+    ...ingressKeys,
   ];
   const observedIgnorePaths = useObserved
     ? [
@@ -123,10 +129,12 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       ].filter((key) => !grantKeys.includes(key))
     : [];
   const normalized = await canonicalizePrincipalUniqueIds(
-    useObserved
-      ? withLateReadPathsHealed(resource, provider, comparisonBaseline, aws)
-      : comparisonBaseline,
-    aws,
+    withEmptyIngress(
+      useObserved
+        ? withLateReadPathsHealed(resource, provider, comparisonBaseline, aws)
+        : comparisonBaseline
+    ),
+    withEmptyIngress(aws),
     resolvePrincipalUniqueId
   );
   // EC2 renames some `IpProtocol` numbers and lower-cases names. Canonicalize both sides, on

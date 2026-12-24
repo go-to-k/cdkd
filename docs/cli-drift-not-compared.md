@@ -324,10 +324,10 @@ A security group's ingress rules are compared even when your template declares
 none on the group itself. A rule that a separate `AWS::EC2::SecurityGroupIngress`
 of any stack in the same state bucket and region declares is left out, and any
 other rule, such as one added in the console, is drift that
-`cdkd drift --revert` removes. That includes a rule cdkd left in AWS because
-its resource has `DeletionPolicy: Retain` and a deploy dropped it from the
-template: no stack declares it any more. If you want to keep it, record it with
-`cdkd drift --accept`.
+`cdkd drift --revert` removes. That can include a rule cdkd left in AWS because
+its resource has `DeletionPolicy: Retain` and a deploy that did not change the
+group dropped it from the template: no stack declares it any more. If you want
+to keep it, record it with `cdkd drift --accept`.
 
 The rules are not compared while a resource in the bucket may write one that
 cdkd cannot recognize:
@@ -339,9 +339,9 @@ cdkd cannot recognize:
 - an EMR cluster that manages the group, because EMR adds its own rules
 
 Where such a resource appears after cdkd recorded a rule, the list is still
-compared, and `--revert` refuses it. `--revert` also refuses the list when a
-custom resource depends on the group or names it, and when the state of another
-stack cannot be read.
+compared, and `--revert` leaves the whole group as it is. It does the same when
+a custom resource depends on the group or names it, and when the state of
+another stack cannot be read.
 
 A key your template did not declare is still compared when cdkd recorded a
 real value for it, such as a default AWS applied. An IAM role's, user's or
