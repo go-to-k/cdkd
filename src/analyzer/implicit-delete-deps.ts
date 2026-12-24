@@ -1030,36 +1030,11 @@ function computeEcsServiceRuntimeEdges(
   const inContext = (id: string) => ownResource(context, id);
   const { policiesOfRole, networkPath } = runtimeTargets(resources, inContext);
   const typeOf = (id: string) => inContext(id)?.resourceType;
-  // From the context: an endpoint that stays still loses its rule. A group of another stack is
-  // known by its id alone.
-  const endpointGroups = new Set<unknown>(
-    Object.keys(context)
-      .filter((id) => typeOf(id) === 'AWS::EC2::VPCEndpoint')
-      .flatMap((id): unknown[] => {
-        const endpoint = inContext(id);
-        // AWS picks the VPC's default group when none is declared.
-        const groupIds = [
-          endpoint?.properties?.['SecurityGroupIds'],
-          endpoint?.observedProperties?.['SecurityGroupIds'],
-        ];
-        return [
-          ...recordedDependencies(inContext(id)).filter(
-            (dep) => typeOf(dep) === 'AWS::EC2::SecurityGroup'
-          ),
-          ...groupIds.flatMap((ids): unknown[] => (Array.isArray(ids) ? ids : [])),
-        ];
-      })
+  // Any of them can let the instances into an endpoint or a NAT instance, also one of another stack.
+  const ingressRules = Object.keys(resources).filter(
+    (id) => typeOf(id) === 'AWS::EC2::SecurityGroupIngress'
   );
-  const endpointRules = Object.keys(resources).filter((id) => {
-    if (typeOf(id) !== 'AWS::EC2::SecurityGroupIngress') return false;
-    const rule = inContext(id);
-    const groupId = rule?.properties?.['GroupId'];
-    return (
-      (typeof groupId === 'string' && endpointGroups.has(groupId)) ||
-      recordedDependencies(rule).some((dep) => endpointGroups.has(dep))
-    );
-  });
-  const targets = [...networkPath, ...endpointRules];
+  const targets = [...networkPath, ...ingressRules];
   if (policiesOfRole.size === 0 && targets.length === 0) return [];
   const { add, edges } = cycleSafeEdgeAdder(context, existing);
   const { vpcsOf, targetVpcs } = vpcReach(context, inContext);
@@ -1080,13 +1055,17 @@ function computeEcsServiceRuntimeEdges(
   for (const [serviceId, service] of services) {
     const direct = reach(serviceId);
     const own = recordedDependencies(service);
+    const clusterName = service.properties?.['Cluster'];
     // A service can name a provider by its plain name, or no capacity at all: the cluster knows both.
     const ofCluster = service.properties?.['LaunchType']
       ? []
-      : associations.filter((id) =>
-          recordedDependencies(inContext(id)).some(
-            (dep) => typeOf(dep) === 'AWS::ECS::Cluster' && own.includes(dep)
-          )
+      : associations.filter(
+          (id) =>
+            (typeof clusterName === 'string' &&
+              inContext(id)?.properties?.['Cluster'] === clusterName) ||
+            recordedDependencies(inContext(id)).some(
+              (dep) => typeOf(dep) === 'AWS::ECS::Cluster' && own.includes(dep)
+            )
         );
     // The cluster's current default proves nothing: the service keeps the one it was created with.
     const strategy =
@@ -1104,10 +1083,10 @@ function computeEcsServiceRuntimeEdges(
       for (const roleId of reach(groupId, INSTANCE_ROLE_PATH_TYPES)) {
         for (const policyId of policiesOfRole.get(roleId) ?? []) add(serviceId, policyId);
       }
-      // The group's own subnets when it names them: user data can name a resource in another VPC.
+      // Not through the launch template, whose user data can name a resource in another VPC.
       const groupVpcs = new Set(
         recordedDependencies(inContext(groupId))
-          .filter((dep) => typeOf(dep) === 'AWS::EC2::Subnet')
+          .filter((dep) => !INSTANCE_ROLE_PATH_TYPES.has(typeOf(dep) ?? ''))
           .flatMap((dep) => [...vpcsOf(dep)])
       );
       if (groupVpcs.size === 0) for (const vpc of vpcsOf(groupId)) groupVpcs.add(vpc);

@@ -55,11 +55,9 @@ describe('an ECS service is deleted before what its instances need to report the
         EndpointSg: r('AWS::EC2::SecurityGroup', ['Vpc']),
         EndpointRule: r('AWS::EC2::SecurityGroupIngress', ['EndpointSg', 'Sg']),
         Endpoint: r('AWS::EC2::VPCEndpoint', ['Vpc', 'Subnet', 'EndpointSg']),
-        SshRule: r('AWS::EC2::SecurityGroupIngress', ['Sg', 'Vpc']),
       })
     );
     expect(edges).toEqual(expect.arrayContaining(['Endpoint', 'EndpointRule']));
-    expect(edges).not.toContain('SshRule');
   });
 
   it('holds the rule of an endpoint that stays when only the capacity is removed', () => {
@@ -111,7 +109,9 @@ describe('an ECS service is deleted before what its instances need to report the
     const edges = after(
       stack({
         Param: r('AWS::SSM::Parameter', ['Subnet']),
-        Asg: r('AWS::AutoScaling::AutoScalingGroup', ['Lt', 'Param']),
+        Vpc2: r('AWS::EC2::VPC'),
+        Subnet2: r('AWS::EC2::Subnet', ['Vpc2']),
+        Asg: r('AWS::AutoScaling::AutoScalingGroup', ['Lt', 'Param', 'Subnet2']),
       })
     );
     expect(edges).toContain('Route');
@@ -141,29 +141,33 @@ describe('an ECS service is deleted before what its instances need to report the
     expect(after(stack({ Service: created('FARGATE') }))).toEqual([]);
   });
 
-  it("holds a rule on the VPC's default group for an endpoint that declares none", () => {
+  it('holds every ingress rule of the VPC, whatever it opens, and none of another VPC', () => {
     const edges = after(
       stack({
-        Endpoint: {
-          ...r('AWS::EC2::VPCEndpoint', ['Vpc'], { SecurityGroupIds: [] }),
-          observedProperties: { SecurityGroupIds: ['sg-default'] },
-        },
-        Rule: r('AWS::EC2::SecurityGroupIngress', ['Vpc', 'Sg'], { GroupId: 'sg-default' }),
+        NatSg: r('AWS::EC2::SecurityGroup', ['Vpc']),
+        NatRule: r('AWS::EC2::SecurityGroupIngress', ['NatSg'], { CidrIp: '0.0.0.0/0' }),
+        DefaultRule: r('AWS::EC2::SecurityGroupIngress', ['Vpc', 'Sg']),
+        OutsideEndpointRule: r('AWS::EC2::SecurityGroupIngress', ['Sg'], { GroupId: 'sg-1' }),
+        Vpc2: r('AWS::EC2::VPC'),
+        Sg2: r('AWS::EC2::SecurityGroup', ['Vpc2']),
+        Rule2: r('AWS::EC2::SecurityGroupIngress', ['Sg2']),
       })
     );
-    expect(edges).toContain('Rule');
+    expect(edges).toEqual(
+      expect.arrayContaining(['NatRule', 'DefaultRule', 'OutsideEndpointRule'])
+    );
+    expect(edges).not.toContain('Rule2');
   });
 
-  it('matches an endpoint and its rule by the id of a group outside the stack', () => {
+  it('matches a cluster outside the stack by its name', () => {
+    const shared = { Cluster: 'shared' };
     const edges = after(
       stack({
-        Endpoint: r('AWS::EC2::VPCEndpoint', ['Vpc'], { SecurityGroupIds: ['sg-1'] }),
-        Rule: r('AWS::EC2::SecurityGroupIngress', ['Sg'], { GroupId: 'sg-1' }),
-        OtherRule: r('AWS::EC2::SecurityGroupIngress', ['Sg'], { GroupId: 'sg-2' }),
+        ClusterAssoc: r('AWS::ECS::ClusterCapacityProviderAssociations', ['Provider'], shared),
+        Service: r('AWS::ECS::Service', [], shared),
       })
     );
-    expect(edges).toContain('Rule');
-    expect(edges).not.toContain('OtherRule');
+    expect(edges).toContain('Route');
   });
 
   it('ignores what the user data names: another VPC, another role', () => {
