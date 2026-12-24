@@ -18,6 +18,7 @@ import {
   carriesInheritedRedaction,
   passedNoEchoParametersOf,
 } from '../../../src/deployment/secret-redaction.js';
+import { resolveImportedProperties } from '../../../src/cli/commands/import.js';
 import { scrubStack } from '../../../src/cli/commands/scrub.js';
 import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import { getLogger } from '../../../src/utils/logger.js';
@@ -400,6 +401,9 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
         expect(records[id]!.attributes!['Value'], id).toBe(stored);
       }
       expect(records['Public']!.properties['Value']).toBe('String');
+      if (producer.stored === 'mask' && !name.startsWith('noEcho')) {
+        expect((records['Rwhole'] as { derivedSecretLeaves?: unknown }).derivedSecretLeaves).toEqual([['Value']]);
+      }
 
       const before = JSON.stringify(e.state().resources);
       e.ops.length = 0;
@@ -494,6 +498,22 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       expect(e.ops).toEqual([]);
     });
 
+    it('cdkd import stores nothing of it', async () => {
+      if (name.startsWith('noEcho')) return;
+      const e = engine(LEVELS);
+      const template = templateFor(producer.value);
+      await e.deploy(template);
+      const state = structuredClone(e.state());
+      for (const [id, record] of Object.entries(state.resources)) {
+        record.properties = structuredClone(template.Resources[id]!.Properties!);
+        record.attributes = structuredClone(e.sent.get(id)!);
+        delete record.observedProperties;
+      }
+      H.lines.length = 0;
+      await resolveImportedProperties(state, structuredClone(template), 'us-east-1', {} as never, getLogger());
+      expect(leaks({ ...e, written: [JSON.stringify(state)] }, producer.never, undefined)).toEqual([]);
+    });
+
     it('cdkd diff reports no change, and prints nothing of it', async () => {
       const e = engine(LEVELS);
       const template = templateFor(producer.value);
@@ -540,6 +560,9 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
         .deploy(templateFor(producer.value, { extra: { Description: 'new' }, producerExtra: { Description: 'new' } }), ['Chain'])
         .catch((error: unknown) => H.lines.push(String(error)));
       expect(e.ops).toContain('update Rwhole');
+      for (const [id, props] of e.sent) {
+        expect(JSON.stringify(props), id).not.toMatch(/\*\*\*|\{\{resolve|Kioq/);
+      }
       expect(leaks(e, producer.never, undefined)).toEqual([]);
     });
   });
@@ -601,6 +624,57 @@ describe('a nested stack parameter', () => {
       if (name !== 'shortPiece') expect(childLeaks).toEqual([]);
       expect(childOps).toEqual([]);
     });
+  }
+});
+
+describe('one reader alone', () => {
+  for (const [name, producer] of Object.entries(PRODUCERS)) {
+    if (name.startsWith('noEcho')) continue;
+    for (const [shape, reader] of Object.entries(READERS)) {
+      it(`${shape} of ${name}, in a resource, an output and an export name`, async () => {
+        const e = engine([['P'], ['R']]);
+        const template = {
+          Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+          Resources: { P: parameter(producer.value), R: parameter(reader) },
+          Outputs: { O: { Value: structuredClone(reader), Export: { Name: 'plain' } } },
+        } as unknown as CloudFormationTemplate;
+        expect(leaks(e, producer.never, await e.deploy(template))).toEqual([]);
+        e.ops.length = 0;
+        expect(leaks(e, producer.never, await e.deploy(template))).toEqual([]);
+        expect(e.ops).toEqual([]);
+
+        const named = engine([['P']]);
+        const outcome = await named
+          .deploy({
+            Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+            Resources: { P: parameter(producer.value) },
+            Outputs: { O: { Value: 'v', Export: { Name: structuredClone(reader) } } },
+          } as never)
+          .catch((error: unknown) => String(error));
+        const inlined = engine([['P']]);
+        const twin = await inlined
+          .deploy({
+            Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+            Resources: { P: parameter(producer.value) },
+            Outputs: {
+              O: {
+                Value: 'v',
+                Export: {
+                  Name: JSON.parse(
+                    JSON.stringify(reader).replaceAll(/\{"Fn::GetAtt":(\["P","Value"\]|"P.Value")\}/g, () =>
+                      JSON.stringify(producer.value)
+                    )
+                  ),
+                },
+              },
+            },
+          } as never)
+          .catch((error: unknown) => String(error));
+        expect(leaks(named, producer.never, outcome).length > 0, String(outcome)).toBe(
+          name === 'shortPiece' && leaks(inlined, producer.never, twin).length > 0
+        );
+      });
+    }
   }
 });
 

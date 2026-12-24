@@ -31,6 +31,7 @@ import { resolvedPlaintextOf } from '../../secret-redaction/pairs.js';
 import {
   derivedSecretTextOf,
   noteSecretEcho,
+  secretReferencesConsumedBy,
   withDetachedConsumption,
 } from '../../secret-redaction/consumed-references.js';
 import {
@@ -64,6 +65,22 @@ function derivedTextIn(value: unknown, stored: unknown): string[] | undefined {
   return found;
 }
 
+function carryConsumedPairs(
+  source: unknown,
+  from: RecordedSecretValues,
+  to: RecordedSecretValues
+): void {
+  const consumed =
+    source !== null && typeof source === 'object'
+      ? secretReferencesConsumedBy(from, source)
+      : new Set<string>();
+  for (const [plaintext, expression] of [...from]) {
+    if (!expression.startsWith('{{resolve:')) continue;
+    if (consumed.size > 0 && !consumed.has(expression)) continue;
+    recordSecretResolution(to, expression, plaintext, { pairEvidence: true });
+  }
+}
+
 function hideFromLines(
   resolver: IntrinsicFunctionResolver,
   text: readonly string[],
@@ -86,6 +103,7 @@ function carryStoredForm(
   resolver: IntrinsicFunctionResolver,
   value: unknown,
   stored: unknown,
+  source: unknown,
   from: RecordedSecretValues,
   to: RecordedSecretValues,
   context: ResolverContext,
@@ -120,6 +138,9 @@ function carryStoredForm(
   for (const leaf of derived) {
     if (from.get(leaf) === SECRET_MASK) recordDerivedMaskOnlyValue(to, leaf);
   }
+  // As if the reader had consumed them itself: readers of a pass take one without a pair as one
+  // that met no secret.
+  if (masked) carryConsumedPairs(source, from, to);
   if (!masked && !whole) return;
   const text = derived.filter((leaf) => leaf !== '');
   hideFromLines(resolver, text, to, context);
@@ -158,7 +179,7 @@ export function noteFreshSecretEcho(
     ? storedForm(value, source.value, producer)
     : redactForState(value, { provenance: 'value-scan', secrets: producer });
   if (holdsProducerName(value, stored, producer, record)) return;
-  carryStoredForm(resolver, value, stored, producer, bag, context, sourceKey);
+  carryStoredForm(resolver, value, stored, source?.value, producer, bag, context, sourceKey);
 }
 
 function storedForm(value: unknown, source: unknown, secrets: RecordedSecretValues): unknown {
@@ -266,7 +287,7 @@ export async function evaluateRecordedSecretEcho(
   if (hidden && !(await stillHeldByProducer(value, stored, attributeName, resource))) {
     return undefined;
   }
-  carryStoredForm(resolver, value, stored, own, bag, context, sourceKey);
+  carryStoredForm(resolver, value, stored, source.value, own, bag, context, sourceKey);
   return { value: hidden ? value : recorded };
 }
 
