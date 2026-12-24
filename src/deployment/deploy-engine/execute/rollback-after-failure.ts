@@ -323,7 +323,7 @@ export async function rollbackFailedDeploy(
 
   // Only once every reader is back: one left forward may still return to an earlier version.
   if (autoRollbackClean) {
-    Object.assign(newResources, withoutUnheldVersions(newResources, currentState.outputs));
+    Object.assign(newResources, withoutUnheldVersions(newResources, currentState));
   }
 
   // If rollback deleted resources, state must reflect it, or the next deploy thinks they still

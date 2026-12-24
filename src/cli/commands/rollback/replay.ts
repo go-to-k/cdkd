@@ -837,7 +837,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       keyHolds.end(journal.segments.length === 0);
       const pruned =
         journal.segments.length === 0
-          ? withoutUnheldVersions(stateResources, baseState.outputs)
+          ? withoutUnheldVersions(stateResources, baseState)
           : stateResources;
       if (pruned !== stateResources) Object.assign(stateResources, pruned);
       if (heldAhead || pruned !== stateResources) await saveState();

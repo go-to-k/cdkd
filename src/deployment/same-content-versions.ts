@@ -1,5 +1,5 @@
 import { OWNER_VERSION_ATTRS } from '../analyzer/diff-calculator/moved-attr-lifetime.js';
-import type { ResourceState, SameContentVersion } from '../types/state.js';
+import type { ResourceState, SameContentVersion, StackState } from '../types/state.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
 import type { ResolverContext } from './intrinsic-resolver/context.js';
 import { identityText, isUsableIdentityValue } from './recorded-identity-attributes.js';
@@ -127,15 +127,15 @@ export function withVersionsPutBack(
   return withEntries(record, entries);
 }
 
-/** Drop the earlier versions that no recorded reader and no output holds any more. */
+/** Drop the earlier versions that no recorded reader and no output holds; `state` is only read. */
 export function withoutUnheldVersions(
   resources: Record<string, ResourceState>,
-  outputs: Readonly<Record<string, unknown>> | undefined
+  state: Pick<StackState, 'outputs'>
 ): Record<string, ResourceState> {
   let next = resources;
   for (const [logicalId, record] of Object.entries(resources)) {
     if (record?.sameContentVersions === undefined) continue;
-    const held: unknown[] = [outputs];
+    const held: unknown[] = [state.outputs];
     for (const reader of Object.values(resources)) {
       if (Array.isArray(reader?.dependencies) && reader.dependencies.includes(logicalId)) {
         held.push(reader.properties);

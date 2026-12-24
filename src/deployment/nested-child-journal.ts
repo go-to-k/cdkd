@@ -775,7 +775,7 @@ async function revertNestedChildScoped(args: {
       );
     }
     if (restoring) {
-      Object.assign(stateResources, withoutUnheldVersions(stateResources, nextState().outputs));
+      Object.assign(stateResources, withoutUnheldVersions(stateResources, nextState()));
     }
     keyHolds.end(failures === 0);
     await save();

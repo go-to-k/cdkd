@@ -356,7 +356,7 @@ describe('a revert records the versions with the same content (#9140)', () => {
             reader = next;
             const pruned = withoutUnheldVersions(
               { Lt: { ...held, ...recorded }, R: { ...held, properties: { V: reader }, dependencies: ['Lt'] } },
-              {}
+              { outputs: {} }
             );
             recorded = pruned['Lt']!;
             expect(recorded.sameContentVersions?.['LatestVersionNumber']?.earlier ?? [reader]).toEqual([reader]);
@@ -465,10 +465,13 @@ describe('what an unchanged reader keeps (#9140)', () => {
     ['a reader through text', { V: 'lt-1:3' }, {}, ['1', '3']],
     ['an output', {}, { Out: '3' }, ['3']],
     ['no one', { V: '31' }, {}, []],
+    ['a damaged text output bag', {}, 'v3', []],
+    ['a damaged list output bag', {}, ['3', null], ['3']],
+    ['a reader beside no output bag', { V: '1' }, null, ['1']],
   ])('keeps the versions held by %s', (_name, properties, outputs, expected) => {
     const Lt = { ...record('AWS::EC2::LaunchTemplate', 'old', {}), ...reverted };
     const R = { ...record('AWS::EC2::Instance', '', {}), properties, dependencies: ['Lt'] };
-    const next = withoutUnheldVersions({ Lt, R } as never, outputs as never)['Lt']!;
+    const next = withoutUnheldVersions({ Lt, R } as never, { outputs } as never)['Lt']!;
     expect(next.sameContentVersions?.['LatestVersionNumber']?.earlier ?? []).toEqual(expected);
     expect(next.sameContentVersions === undefined).toBe(expected.length === 0);
   });
