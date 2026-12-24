@@ -37,6 +37,7 @@ import { DuplicateRequest, ServiceDiscoveryClient } from '@aws-sdk/client-servic
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { mayReadAsAlreadyDeleted } from '../../../src/deployment/already-deleted.js';
 import { isRetryableTransientError } from '../../../src/deployment/retryable-errors.js';
+import { retryWhileInUse } from '../../../src/deployment/superseded-resources.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { LakeFormationClient } from '@aws-sdk/client-lakeformation';
 import { LakeFormationDataLakeSettingsProvider } from '../../../src/provisioning/providers/lakeformation-data-lake-settings-provider.js';
@@ -464,6 +465,19 @@ describe('a wait after an accepted delete (go-to-k/cdkd#8947)', () => {
       acceptedThenFailedRead(d, failure);
       expect(await run(type)).toBeUndefined();
       expect(deletes).toBe(1);
+    });
+
+    it('a throttle through every status read does not send the delete of an old copy again (#9134)', async () => {
+      acceptedThenFailedRead(d, TRANSIENT[1]![1], Number.POSITIVE_INFINITY);
+      const error = await run(type);
+      expect(deletes).toBe(1);
+      // Lake Formation reads the settings first and writes only what is still to be taken out.
+      if (error === undefined || type === 'AWS::LakeFormation::DataLakeSettings') return;
+      const send = vi.fn(() => Promise.reject(error as Error));
+      const ended = retryWhileInUse(send, () => false).catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(120_000);
+      await ended;
+      expect(send).toHaveBeenCalledTimes(1);
     });
 
     it('ten failed status reads in a row do not end the wait', async () => {

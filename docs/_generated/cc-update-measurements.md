@@ -13,8 +13,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 ## Summary
 
 - Types: **353**
-- clean: **260**
-- refuses: **40**
+- clean: **259**
+- refuses: **41**
 - no-mutable-property: **43**
 - not-measured: **0**
 - excluded: **10**
@@ -430,7 +430,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::Athena::WorkGroup | clean | Description (UpdateWorkGroup); WorkGroupConfiguration.BytesScannedCutoffPerQuery (UpdateWorkGroup ConfigurationUpdates) |  | #6676 | 2026-11-20 |  |
 | AWS::AutoScaling::AutoScalingGroup | refuses | MaxSize (UpdateAutoScalingGroup) | `cc-read-back-default-paths` | #8335 | 2026-12-16 | A pinned group with zero instances refused MaxSize 1 to 2 with SuspendedProcesses: []. Removing the empty list in the same patch succeeded and read back MaxSize 2 and the empty list. |
 | AWS::AutoScaling::LifecycleHook | clean | HeartbeatTimeout (PutLifecycleHook) |  | #7213 | 2026-11-29 |  |
-| AWS::AutoScaling::ScalingPolicy | clean | TargetTrackingConfiguration.TargetValue (PutScalingPolicy) |  | #6676 | 2026-11-20 |  |
+| AWS::AutoScaling::ScalingPolicy | refuses | PolicyType from StepScaling to SimpleScaling (PutScalingPolicy) | `cc-read-back-shape-keys` | #9105 | 2026-12-24 | a step policy reads back the MetricAggregationType Auto Scaling filled in, which it refuses on a simple policy; the same patch without it succeeds. The other direction and a TargetTrackingConfiguration.TargetValue change update clean (#6676) |
 | AWS::AutoScaling::ScheduledAction | refuses | Recurrence / MaxSize (PutScheduledUpdateGroupAction), deploy and drift --revert | `cc-read-back-default-paths` | #7212 | 2026-11-28 | read-back EndTime is the string "null" ("Text 'null' could not be parsed"); the read-back StartTime is the computed next run, refused once past |
 | AWS::AutoScaling::WarmPool | clean | MinSize (PutWarmPool) |  | #7213 | 2026-11-29 |  |
 | AWS::Backup::BackupPlan | clean | Rule Lifecycle.DeleteAfterDays (UpdateBackupPlan) |  | #6676 | 2026-11-20 |  |

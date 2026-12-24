@@ -342,7 +342,7 @@ export const ASYNC_OPERATION_CLASSIFICATION: Readonly<Record<string, AsyncOperat
     'settled when AWS answers: the group stays ACTIVE and DescribeGameServerGroup read the new BalancingStrategy / GameServerProtectionPolicy right after the call (integ gamelift-game-server-group, #7549)'
   ),
   'glue:CreateConnection': byDesign(
-    'settled when AWS answers: GetConnection reads a JDBC or NETWORK connection with no Status on the first read (3 of 3 each); only managed connector types carry one (#7132)'
+    'settled when AWS answers: GetConnection reads a JDBC or NETWORK connection with no Status on the first read (3 of 3 each); one with AuthenticationConfiguration and a subnet reads IN_PROGRESS for minutes, and only its delete waits (#7132, #9121)'
   ),
   'glue:StartCrawlerSchedule': byDesign(
     'sent by no create / update / delete (only the exported startSchedule()); settled when AWS answers: GetCrawler read SCHEDULED on the first read after the call (3 of 3) (#7132)'
