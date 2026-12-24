@@ -113,8 +113,11 @@ onMounted(async () => {
             >Also requires unchanged membership in {{ row.measurement.onlyWhileSetUnchanged }}. Reordering does not change membership.</div>
             <div v-if="row.measurement.onlyWhileSiblingValue"
             >The refusal applies only while the template sets {{ row.measurement.onlyWhileSiblingValue.property }} to {{ row.measurement.onlyWhileSiblingValue.values.join(' or ') }}{{ row.measurement.onlyWhileSiblingValue.orUndeclared ? ', or omits it' : '' }}.</div>
-            <div v-if="row.measurement.unlessSiblingChanges"
-            >The refusal applies unless the same update gives one of these settings a different value — {{ row.measurement.unlessSiblingChanges.join(', ') }}. Removing one of them, or changing only the tags, does not count.{{ row.measurement.liftNeedsUnchanged ? ` The removal stays refused while ${row.measurement.liftNeedsUnchanged} changes too.` : '' }}</div>
+            <div v-if="row.measurement.unlessSiblingChanges">The refusal applies unless the same update gives one of these settings a different value — {{ row.measurement.unlessSiblingChanges.join(', ') }}. Removing one of them, or changing only the tags, does not count.{{
+                row.measurement.liftNeedsUnchanged
+                  ? ` The removal stays refused while ${row.measurement.liftNeedsUnchanged} changes too.`
+                  : ''
+              }}</div>
             <div v-if="row.measurement.keptWhenAllowed"
             >When the conditions above allow the removal, it keeps the old value in AWS in both updates.</div>
             <div v-if="row.measurement.refusedWhenEmptied"
