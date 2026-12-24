@@ -20,6 +20,8 @@ import { isOutputSuppressedByCondition } from '../../../deployment/outputs-expor
 import { bagHoldsSecretExpression } from '../../../deployment/no-change-outputs-merge.js';
 import { secretNamedRecordNeedles } from '../../../deployment/secret-name-needles.js';
 import { withSharedDrainBudget } from '../../../deployment/drain-budget.js';
+import { conditionsAssumedFalse } from '../../../deployment/assumed-conditions.js';
+import { persistCrossStackReads } from './resolve-properties.js';
 import { maskLegacyTaintedRowOutputs } from '../../../deployment/legacy-row-output-mask.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import type { OutputsRunState } from '../../../deployment/deploy-engine/outputs/run-state.js';
@@ -167,6 +169,16 @@ export async function recordImportedOutputs(
       names = undefined;
     }
     stackState.outputs = recorded.outputs as Record<string, string>;
+    // A read only this pass made (an output the import's property pass skipped) is recorded too.
+    persistCrossStackReads(
+      stackState,
+      engine.recordedImports,
+      engine.recordedOutputReads,
+      new Map([
+        ...engine.outputsRun.outputSecrets,
+        ...engine.outputsRun.outputsPassSecretMaps.flatMap((bag) => [...bag]),
+      ])
+    );
     if (names !== undefined) stackState.exportNames = [...names];
     else delete stackState.exportNames;
     const provenance = engine.outputReferenceProvenanceFor(
@@ -263,9 +275,8 @@ function keepUnproducedStoredOutputs(
   const carried: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   Object.assign(carried, outputs);
   for (const key of unproduced) carried[key] = persisted[key];
-  if (existingState.exportNames === undefined || exportNames === undefined) {
-    return { outputs: carried, exportNames: undefined, refused };
-  }
+  // A legacy record lists no exportNames: every stored key it carries counts as an export.
+  if (exportNames === undefined) return { outputs: carried, exportNames: undefined, refused };
   return {
     outputs: carried,
     exportNames: [...new Set([...exportNames, ...unproduced.filter((key) => previous.has(key))])],
@@ -289,6 +300,12 @@ function exportSetInDoubt(
     const name = output.Export?.Name;
     if (name === undefined) continue;
     if (isOutputSuppressedByCondition(output, conditions)) {
+      if (
+        output.Condition !== undefined &&
+        conditionsAssumedFalse(conditions).has(output.Condition)
+      ) {
+        return true;
+      }
       if (conditionReadsParameter(template, output.Condition, new Set())) return true;
       continue;
     }
@@ -317,6 +334,13 @@ function conditionReadsParameter(
     const record = node as Record<string, unknown>;
     const ref = record['Ref'];
     if (typeof ref === 'string' && Object.hasOwn(parameters, ref)) return true;
+    const sub = record['Fn::Sub'];
+    const subText = typeof sub === 'string' ? sub : Array.isArray(sub) ? sub[0] : undefined;
+    if (typeof subText === 'string') {
+      for (const name of Object.keys(parameters)) {
+        if (subText.includes('${' + name + '}')) return true;
+      }
+    }
     const nested = record['Condition'];
     if (typeof nested === 'string' && conditionReadsParameter(template, nested, seen)) return true;
     return Object.values(record).some(walk);

@@ -47,7 +47,6 @@ import {
   SKIPPED_REMEDY,
   holdsSameResourcesAs,
   lostKeyRows,
-  mayPublishImportedExports,
   refuseNewPendingRequests,
   scanActiveConsumers,
 } from './helpers.js';
@@ -74,7 +73,6 @@ export async function recheckUnderLock({
   restoreBaseRegionAndClients,
   needsStrongRefCheck,
 }: RecheckFrame): Promise<void> {
-  let scanUnderLock = needsStrongRefCheck;
   try {
     const [current, marker] = await Promise.all([
       ctx.stateBackend.getState(stackName, regionForState),
@@ -106,15 +104,13 @@ export async function recheckUnderLock({
     }
     refusePendingMovesOut(current.state, stackName, regionForState, 'cdkd destroy');
     refuseRefactorMarker(marker, stackName, regionForState, 'cdkd destroy');
-    // An export added while this run waited for confirmation leaves the resources unchanged.
-    scanUnderLock ||= mayPublishImportedExports(current.state);
   } catch (error) {
     await lock.release({ failureMessage: 'Failed to release lock after a state re-check refusal' });
     restoreBaseRegionAndClients();
     throw error;
   }
 
-  if (scanUnderLock) {
+  if (needsStrongRefCheck) {
     // Before the main try/finally: release the lock here on any exit, including a scan failure.
     const releaseThenUnregister = async (): Promise<void> => {
       await lock.release({

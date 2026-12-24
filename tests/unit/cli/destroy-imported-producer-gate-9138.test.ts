@@ -77,7 +77,7 @@ const consumer: StackState = {
 function context(
   state: StackState,
   provider: { delete: ReturnType<typeof vi.fn> },
-  opts: { consumer?: boolean; underLock?: StackState } = {}
+  opts: { consumer?: boolean } = {}
 ) {
   const stateBackend = {
     deleteState: vi.fn().mockResolvedValue(undefined),
@@ -86,7 +86,7 @@ function context(
       ...(opts.consumer === false ? [] : [{ stackName: 'Cons', region: REGION }]),
     ]),
     getState: vi.fn(async (name: string) => ({
-      state: name === 'Cons' ? consumer : (opts.underLock ?? state),
+      state: name === 'Cons' ? consumer : state,
       etag: 'e',
     })),
   } as unknown as S3StateBackend;
@@ -141,16 +141,6 @@ describe('destroy of an imported producer whose consumer imports its export (#91
     const result = await runDestroyForStack('Prod', state, ctx);
     expect(result.deletedCount).toBe(1);
     expect(ctx.stateBackend.listStacks).toHaveBeenCalled();
-  });
-
-  it('scans under the lock when the record re-read there gained an export', async () => {
-    const state = producer({ exportNames: [] });
-    const provider = { delete: vi.fn().mockResolvedValue(undefined) };
-    const ctx = context(state, provider, { underLock: producer({ exportNames: ['Prod:QueueUrl'] }) });
-    await expect(runDestroyForStack('Prod', state, ctx)).rejects.toThrow(
-      StackHasActiveImportsError
-    );
-    expect(provider.delete).not.toHaveBeenCalled();
   });
 
   it('gates on outputs or an export set that is not known to be empty', () => {

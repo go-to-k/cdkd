@@ -5520,7 +5520,7 @@ describe('cdkd import', () => {
       expect(state.exportNames).toEqual(['ExistingOutput']);
     });
 
-    it('does not invent an export set for a pre-v9 existing record (#2193)', async () => {
+    it('keeps a pre-v9 record\'s exports: every carried key it stored (#2193, #9138)', async () => {
       mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', templateWithBucket())] });
       mockGetState.mockResolvedValueOnce({ state: existingState(), etag: '"existing-etag"' });
       mockHasProvider.mockReturnValue(true);
@@ -5537,7 +5537,8 @@ describe('cdkd import', () => {
         string,
         { exportNames?: string[] },
       ];
-      expect('exportNames' in state).toBe(false);
+      // A legacy record's every stored key is an export; carrying it keeps that set, now listed.
+      expect(state.exportNames).toEqual(['ExistingOutput']);
     });
 
     it('records the Outputs a selective import resolves beside the stored ones (#9138)', async () => {

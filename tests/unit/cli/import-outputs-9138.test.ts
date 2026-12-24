@@ -338,8 +338,23 @@ describe('recordImportedOutputs (#9138)', () => {
       existing
     );
     expect(Object.hasOwn(state.outputs, 'exp-noecho-9138-value')).toBe(false);
-    expect(state.exportNames ?? []).not.toContain('exp-noecho-9138-value');
+    expect(state.exportNames).toEqual([]);
     expect(JSON.stringify(warn.mock.calls)).not.toContain('noecho-9138-value');
+    // The stack exported before and exports nothing now: the index entry is retired.
+    const pass = await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template(
+        { Url: { Value: { Ref: 'Queue' } } },
+        { Hidden: { Type: 'String', NoEcho: true, Default: 'noecho-9138-value' } }
+      ),
+      record(),
+      existing
+    );
+    await pass.publish(state);
+    expect(updateForStack).toHaveBeenCalledTimes(1);
+    expect(updateForStack.mock.calls[0]![2]).toEqual({});
   });
 
   it('records the skipped outputs of the pass', async () => {
@@ -371,20 +386,165 @@ describe('recordImportedOutputs (#9138)', () => {
     expect(updateForStack.mock.calls[0]![2]).toEqual({ 'Prod:Url': 'old' });
   });
 
-  it('publishes nothing when a legacy record leaves the export set unknown', async () => {
-    const legacy = record({ outputs: { Old: 'old' } });
-    const state = record();
+  it('publishes nothing when the export set is unknown', async () => {
+    const state = record({ exportNames: [] });
     const pass = await recordImportedOutputs(
       deps(),
       'Prod',
       REGION,
-      template({ Url: { Value: { Ref: 'Queue' }, Export: { Name: 'Prod:Url' } } }),
+      template({ Url: { Value: { Ref: 'Unbound' } } }, { Unbound: { Type: 'String' } }),
       state,
-      legacy
+      record({ exportNames: [] })
     );
     expect('exportNames' in state).toBe(false);
     await pass.publish(state);
     expect(updateForStack).not.toHaveBeenCalled();
+  });
+
+  it('carries a legacy record\'s stored keys as its exports, never a fresh plain output', async () => {
+    const legacy = record({ outputs: { Old: 'old' } });
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template({ Shared: { Value: { Ref: 'Queue' } } }),
+      state,
+      legacy
+    );
+    expect(state.outputs).toEqual({ Shared: 'https://sqs/q', Old: 'old' });
+    expect(state.exportNames).toEqual(['Old']);
+  });
+
+  it('leaves the export set unknown when the suppressing condition reads a parameter through Fn::Sub', async () => {
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      {
+        Parameters: { Stage: { Type: 'String', Default: 'dev' } },
+        Conditions: { IsProd: { 'Fn::Equals': [{ 'Fn::Sub': '${Stage}' }, 'prod'] } },
+        Resources: { Queue: { Type: 'AWS::SQS::Queue', Properties: {} } },
+        Outputs: { Url: { Value: { Ref: 'Queue' }, Export: { Name: 'Prod:Url' }, Condition: 'IsProd' } },
+      } as unknown as CloudFormationTemplate,
+      state,
+      null
+    );
+    expect('exportNames' in state).toBe(false);
+  });
+
+  it('records a cross-stack read only the outputs pass makes', async () => {
+    const state = record();
+    const d = deps(false);
+    (d.stateBackend as unknown as { listStacks: unknown; getState: unknown }).listStacks = vi.fn(
+      async () => [{ stackName: 'Up', region: REGION }]
+    );
+    (d.stateBackend as unknown as { getState: unknown }).getState = vi.fn(async (name: string) =>
+      name === 'Up'
+        ? {
+            state: {
+              ...record(),
+              stackName: 'Up',
+              outputs: { 'Up:V': 'up-value' },
+              exportNames: ['Up:V'],
+            },
+            etag: 'u',
+          }
+        : null
+    );
+    await recordImportedOutputs(
+      d,
+      'Prod',
+      REGION,
+      template({ Re: { Value: { 'Fn::ImportValue': 'Up:V' } } }),
+      state,
+      null
+    );
+    expect(state.outputs['Re']).toBe('up-value');
+    expect(state.imports).toEqual([{ exportName: 'Up:V', sourceStack: 'Up', sourceRegion: REGION }]);
+  });
+
+  it('keeps the stored export set when the merge keeps the whole stored bag', async () => {
+    const existing = record({ outputs: { Url: 'stored', 'Prod:Url': 'stored' }, exportNames: ['Prod:Url'] });
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template({
+        Url: {
+          Value: { 'Fn::GetAtt': ['Missing', 'Arn'] },
+          Export: { Name: { 'Fn::Sub': '${AWS::StackName}:Url' } },
+        },
+      }),
+      state,
+      existing
+    );
+    expect(state.outputs).toEqual({ Url: 'stored', 'Prod:Url': 'stored' });
+    expect(state.exportNames).toEqual(['Prod:Url']);
+  });
+
+  it('drops a stored provenance a merged bag no longer carries', async () => {
+    const provenance = { Old: { '{{resolve:ssm:/p}}': { region: 'us-west-2' } } };
+    const existing = record({ outputs: { Old: 'old' }, exportNames: [], outputReferenceProvenance: provenance });
+    const state = record({ outputReferenceProvenance: provenance });
+    await recordImportedOutputs(deps(), 'Prod', REGION, template({ Url: { Value: { Ref: 'Queue' } } }), state, existing);
+    expect(state.outputs).toEqual({ Url: 'https://sqs/q', Old: 'old' });
+    expect('outputReferenceProvenance' in state).toBe(false);
+  });
+
+  it('follows a condition that reads a parameter through another condition', async () => {
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      {
+        Parameters: { Stage: { Type: 'String', Default: 'dev' } },
+        Conditions: {
+          IsProd: { 'Fn::Equals': [{ Ref: 'Stage' }, 'prod'] },
+          Wrapped: { 'Fn::And': [{ Condition: 'IsProd' }, { 'Fn::Equals': ['a', 'a'] }] },
+        },
+        Resources: { Queue: { Type: 'AWS::SQS::Queue', Properties: {} } },
+        Outputs: { Url: { Value: { Ref: 'Queue' }, Export: { Name: 'Prod:Url' }, Condition: 'Wrapped' } },
+      } as unknown as CloudFormationTemplate,
+      state,
+      null
+    );
+    expect('exportNames' in state).toBe(false);
+  });
+
+  it('masks a legacy nested row\'s plaintext output before the pass reads it', async () => {
+    const reference = `pre-{{resolve:secretsmanager:${SECRET_ID}:SecretString:password}}`;
+    const state = record({
+      resources: {
+        Row: {
+          physicalId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/Prod-Row/1',
+          resourceType: 'AWS::CloudFormation::Stack',
+          properties: { TemplateURL: 'https://t', Parameters: { P: reference } },
+          attributes: { 'Outputs.K': 'legacy-plaintext-9138' },
+          dependencies: [],
+        },
+      },
+    });
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      {
+        Resources: {
+          Row: {
+            Type: 'AWS::CloudFormation::Stack',
+            Properties: { TemplateURL: 'https://t', Parameters: { P: reference } },
+          },
+        },
+        Outputs: { Leak: { Value: { 'Fn::GetAtt': ['Row', 'Outputs.K'] } } },
+      } as unknown as CloudFormationTemplate,
+      state,
+      null
+    );
+    expect(JSON.stringify(state.outputs)).not.toContain('legacy-plaintext-9138');
   });
 
   it('writes nothing to the index when the stack has no export now or before', async () => {
