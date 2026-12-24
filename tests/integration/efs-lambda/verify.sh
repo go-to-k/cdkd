@@ -64,9 +64,9 @@ if [ ! -d node_modules ]; then npm install; fi
 echo "==> Phase 1: deploy a VPC Lambda that mounts an EFS access point"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
   --outputs-file "${OUTPUTS}"
-FN="$(node -e 'const o=require(process.argv[1]); process.stdout.write(o[process.argv[2]].FunctionName)' "${OUTPUTS}" "${STACK}")"
-VPC_ID="$(node -e 'const o=require(process.argv[1]); process.stdout.write(o[process.argv[2]].VpcId)' "${OUTPUTS}" "${STACK}")"
-FS_ID="$(node -e 'const o=require(process.argv[1]); process.stdout.write(o[process.argv[2]].FileSystemId)' "${OUTPUTS}" "${STACK}")"
+FN="$(node -e 'const o=JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(o[process.argv[2]].FunctionName)' "${OUTPUTS}" "${STACK}")"
+VPC_ID="$(node -e 'const o=JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(o[process.argv[2]].VpcId)' "${OUTPUTS}" "${STACK}")"
+FS_ID="$(node -e 'const o=JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(o[process.argv[2]].FileSystemId)' "${OUTPUTS}" "${STACK}")"
 # A function still Pending from its create refuses the detach for that reason instead; wait it out.
 STATE=""
 for _ in $(seq 1 60); do
