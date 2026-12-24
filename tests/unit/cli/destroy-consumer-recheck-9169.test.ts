@@ -246,6 +246,19 @@ describe('the consumer scan under the destroy lock re-derives its gate (#9169)',
     expect(destroyedWithoutScan).toBe(ROUTES.length);
   });
 
+  it('still scans under the lock on the pre-prompt verdict when the record now exports nothing', async () => {
+    for (const route of ROUTES) {
+      const { thrown, deleted } = await destroy(
+        producer({ outputs: {}, exportNames: ['Prod:QueueUrl'] }),
+        producer({ outputs: {}, exportNames: [] }),
+        { consumerBefore: false, consumerAfterWrite: true },
+        route
+      );
+      expect(thrown, JSON.stringify(route)).toBeInstanceOf(StackHasActiveImportsError);
+      expect(deleted).toBe(false);
+    }
+  });
+
   it('refuses a rollback orphan a failed deploy added while the prompt waited', async () => {
     const orphan = {
       logicalId: 'Kept',
