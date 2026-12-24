@@ -124,6 +124,7 @@ function stateOf(resources: Record<string, ResourceState>, stackInstanceId?: str
     region: REGION,
     resources,
     outputs: {},
+    exportNames: [],
     lastModified: 1,
     ...(stackInstanceId !== undefined && { stackInstanceId }),
   };

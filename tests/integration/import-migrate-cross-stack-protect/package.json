@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-import-migrate-cross-stack-protect",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-AWS test: after cdkd import --migrate-from-cloudformation of a producer/consumer pair, in either order, destroying the producer alone is refused while the consumer imports its export (issue #9138)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1135.1",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

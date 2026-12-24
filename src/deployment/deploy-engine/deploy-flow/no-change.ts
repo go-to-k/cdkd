@@ -2,7 +2,6 @@ import { retryCarriedSupersededResources } from '../superseded-retry.js';
 import {
   containsCreateOnlyCredential,
   holdsPlaintextCreateOnlyCredential,
-  maskCreateOnlyCredentialCopies,
 } from '../../secret-redaction/create-only-credential-copies.js';
 import { owedOldCopies, queueNestedCleanup } from '../nested-cleanup.js';
 import {
@@ -26,18 +25,14 @@ import {
   exportNamesCarriedFrom,
   stackInstanceIdCarriedFrom,
   importableOutputKeys,
-  importableOutputs,
   orphansCarriedFrom,
 } from '../../../types/state.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { outputMapsEqual } from '../../deploy-value-equality.js';
 import { withSharedDrainBudget } from '../../drain-budget.js';
-import {
-  type NoChangeOutputsMerge,
-  bagHoldsSecretExpression,
-  keptWholeReasonText,
-  mergeNoChangeOutputs,
-} from '../../no-change-outputs-merge.js';
+import { type NoChangeOutputsMerge, keptWholeReasonText } from '../../no-change-outputs-merge.js';
+import { mergeResolvedOutputs, settleOutputsMerge } from '../outputs/settle.js';
+import { publishStackExports } from '../outputs/publish-index.js';
 import { requireOldCopiesApproval, requireOutputsOnlyApproval } from '../../deployment-approval.js';
 import {
   conditionVerdictRecordsEqual,
@@ -123,22 +118,14 @@ export async function deployWithoutChanges(
         { now: currentState }
       )) > 0;
 
-    const resolutionFailed = Object.values(resolvedOutputs).some((v) => v === undefined);
     const currentEffectiveExports = new Set(importableOutputKeys(currentState));
     // Persist what resolved; a failed key keeps its stored value, never overwritten with nothing.
-    let merge: NoChangeOutputsMerge | undefined = resolutionFailed
-      ? mergeNoChangeOutputs({
-          persisted: persistedOutputs,
-          resolved: resolvedOutputs,
-          declaredOutputs: effectiveTemplate.Outputs,
-          previousExportNames: currentEffectiveExports,
-          resolvedExportNames: engine.outputsRun.resolvedExportNames,
-          refusesCarriedAlias: (outputKey, exportName) =>
-            engine.outputsRun.carriedExportAliasRefusal === undefined
-              ? 'An export alias was not carried: no export-name verdict is available.'
-              : engine.outputsRun.carriedExportAliasRefusal(outputKey, exportName),
-        })
-      : undefined;
+    const asMerged = mergeResolvedOutputs(engine.outputsRun, {
+      persisted: persistedOutputs,
+      resolved: resolvedOutputs,
+      declaredOutputs: effectiveTemplate.Outputs,
+      previousExportNames: currentEffectiveExports,
+    });
     const outputsPlan = (m: NoChangeOutputsMerge | undefined) => {
       const bag =
         m === undefined ? resolvedOutputs : m.kind === 'merged' ? m.outputs : persistedOutputs;
@@ -161,7 +148,7 @@ export async function deployWithoutChanges(
     };
     // Ask approval from the pre-recheck bag: it may over-name an Outputs change, never miss one.
     // Old copies are deleted only after outputs resolve.
-    const asked = outputsPlan(merge);
+    const asked = outputsPlan(asMerged);
     const level = engine.options.requireApproval;
     const oldCopiesApproved = await requireOldCopiesApproval({
       options: engine.options,
@@ -222,38 +209,14 @@ export async function deployWithoutChanges(
       supersededResourcesOf(currentState)
     );
 
-    // Carried keys must not be positioned by today's template: the save would persist references
-    // their stored values never came from.
-    if (merge?.kind === 'merged') {
-      for (const key of merge.carriedKeys) {
-        Reflect.deleteProperty(engine.outputsRun.outputsTemplateSource, key);
-      }
-      // Re-check mixed generations as the save will write it; no await may separate this check
-      // from the save's redaction.
-      if (
-        merge.carriedKeys.length > 0 &&
-        !bagHoldsSecretExpression(persistedOutputs) &&
-        bagHoldsSecretExpression(redactOutputs(engine.maskingDeps(), merge.outputs))
-      ) {
-        merge = { kind: 'kept', reason: 'mixed-generation' };
-      }
-    }
-    if (merge?.kind === 'kept') engine.outputsRun.outputsSourceUsable = false;
-    if (merge?.kind === 'merged') {
-      for (const { reason } of merge.refusedAliases) engine.logger.warn(reason);
-    }
-    const outputsToPersist =
-      merge === undefined
-        ? resolvedOutputs
-        : merge.kind === 'merged'
-          ? merge.outputs
-          : persistedOutputs;
-    const exportNamesToPersist: readonly string[] | undefined =
-      merge === undefined
-        ? engine.outputsRun.resolvedExportNames
-        : merge.kind === 'merged'
-          ? merge.exportNames
-          : undefined;
+    const { merge, outputsToPersist, exportNamesToPersist } = settleOutputsMerge(
+      engine.outputsRun,
+      engine.maskingDeps(),
+      engine.logger,
+      asMerged,
+      persistedOutputs,
+      resolvedOutputs
+    );
     const outputsChanged = !outputMapsEqual(persistedOutputs, outputsToPersist);
     // The export set can change with identical values (pre-v9 record, self-named export); keep
     // this out of `outputsChanged`.
@@ -406,19 +369,12 @@ export async function deployWithoutChanges(
           }
           // Inside the try so a failed state save never publishes an unpersisted export.
           if (engine.exportIndexStore) {
-            await engine.exportIndexStore.updateForStack(
+            await publishStackExports(
+              engine.exportIndexStore,
+              { maskingDeps: engine.maskingDeps(), outputsRun: engine.outputsRun },
               stackName,
               engine.stackRegion,
-              // Redact again: a drain can record a secret after the outputs pass, and the index
-              // must not be less redacted than state.
-              importableOutputs(
-                maskCreateOnlyCredentialCopies(refreshedState.resources, {
-                  ...refreshedState,
-                  outputs: redactOutputs(engine.maskingDeps(), refreshedState.outputs),
-                })
-              ),
-              refreshedState,
-              engine.outputsRun.importedCredentialNeedles()
+              refreshedState
             );
           }
         } else if (observedRefresh) {

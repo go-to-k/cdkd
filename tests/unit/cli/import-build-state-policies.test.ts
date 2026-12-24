@@ -82,4 +82,12 @@ describe('buildStackState records the template policies (issue #3645)', () => {
     expect(resources['Kept']!.constructPath).toBe('Stack/Kept/Resource');
     expect(JSON.parse(JSON.stringify(resources['Plain']))).not.toHaveProperty('constructPath');
   });
+
+  // go-to-k/cdkd#9138: a nested child is built this way and gets no outputs pass, so its export
+  // set must read as unknown, never as known-empty.
+  it('leaves a fresh record\'s export set unknown (no exportNames)', () => {
+    const state = build();
+    expect(state.outputs).toEqual({});
+    expect('exportNames' in state).toBe(false);
+  });
 });

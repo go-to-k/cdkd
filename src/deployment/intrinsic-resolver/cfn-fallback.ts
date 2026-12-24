@@ -26,6 +26,13 @@ export interface CfnFallbackCacheDeps {
   readonly resolver: ResolverMasker;
 }
 
+/** The stack name of a CloudFormation `ExportingStackId` ARN, or `undefined` when it is not one. */
+export function cfnStackNameOfStackId(stackId: string | undefined): string | undefined {
+  if (stackId === undefined) return undefined;
+  const match = /^arn:[^:]+:cloudformation:[^:]*:[^:]*:stack\/([^/]+)\/[^/]+$/.exec(stackId);
+  return match?.[1];
+}
+
 export class CfnFallbackCache {
   readonly cfnExportsPromises = new Map<string, Promise<CfnExport[]>>();
   readonly cfnStackOutputsCache = new Map<string, Promise<Record<string, string> | undefined>>();
