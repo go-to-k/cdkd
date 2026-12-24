@@ -130,6 +130,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['delete', 'delete', 'deleteImpl', 5],
   ['toDeleteOpenZFSOptions', 'delete', 'toDeleteOpenZFSOptions', 1],
   ['isSameResource', 'lifecycle', 'isSameResource', 4],
+  ['findCreatedSince', 'lifecycle', 'fileSystemsCreatedSince', 2],
   ['readFileSystemForIdentity', 'lifecycle', 'readFileSystemForIdentity', 1],
   ['describeForPoll', 'lifecycle', 'describeForPoll', 3],
   ['waitForFileSystemAvailable', 'lifecycle', 'waitForFileSystemAvailable', 4],
