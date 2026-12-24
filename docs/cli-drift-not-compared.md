@@ -295,9 +295,8 @@ tag added to an untagged queue, a website or access logging turned on for a
 bucket, or a dead-letter queue attached to a queue. It is not drift when the
 value is still empty, the schema's own default, made only of read-only members
 or of AWS service tags, or when the key is one that another resource type
-writes onto this one (such as a cluster's `CapacityProviders`, a topic's
-`Subscription` or the rules of a security group declared as separate
-resources), wherever that resource lives. An OpenSearch or Elasticsearch
+writes onto this one (such as a cluster's `CapacityProviders` or a topic's
+`Subscription`), wherever that resource lives. An OpenSearch or Elasticsearch
 domain's `AccessPolicies` is not compared either while the stack holds the
 custom resource CDK's `accessPolicies` creates for that domain. On a resource cdkd manages through
 its own SDK code, only the properties that type's read reports whenever they
@@ -320,6 +319,33 @@ the first reading counts only when another resource type writes it onto this
 one; any other key that appears there (a default AWS applies because of the
 update itself) is compared from then on. A snapshot an older cdkd recorded with
 the writer's value is cleared by `cdkd drift --accept` once the writer is gone.
+
+A security group's ingress rules are compared even when your template declares
+none on the group itself. A rule that a separate `AWS::EC2::SecurityGroupIngress`
+of any stack in the same state bucket and region declares is left out, and any
+other rule, such as one added in the console, is drift.
+`cdkd drift --revert` removes it, except in the cases below. That can include a
+rule cdkd left in AWS because its resource has `DeletionPolicy: Retain` and a
+deploy that did not change the group dropped it from the template: no stack
+declares it any more. If you want to keep it, record it with
+`cdkd drift --accept`.
+
+The rules are not compared while a resource in the bucket may write one that
+cdkd cannot recognize:
+
+- a separate rule that names its group, or its source group, by name instead of
+  id, or whose group is recorded as a secret reference
+- a separate rule with two sources (`CidrIp` and `CidrIpv6`), which AWS holds
+  as two rules, or with ports on a protocol other than TCP, UDP, ICMP or all
+  traffic
+- an EMR cluster that manages the group, because EMR adds its own rules
+
+Where such a resource appears after cdkd recorded a rule in its snapshot, the
+list can still be compared, and then `--revert` leaves the whole group as it
+is. It does the same when a custom resource depends on the group, names it or
+holds a secret reference, when the state of another stack cannot be read, and
+when a separate rule names a group that cdkd manages through Cloud Control,
+which can only replace the whole list.
 
 A key your template did not declare is still compared when cdkd recorded a
 real value for it, such as a default AWS applied. An IAM role's, user's or

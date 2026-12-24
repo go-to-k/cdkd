@@ -870,7 +870,7 @@ const CLEAN: Record<string, Clean> = {
     steps: [
       step(1, { SecurityGroupIngress: [] }),
       step(2, { SecurityGroupIngress: [rule(22, '10.0.0.0/8')] }, {
-        siblings: { I: record('AWS::EC2::SecurityGroupIngress', { ...rule(22, '10.0.0.0/8'), GroupId: NAME }, { physicalId: 'sgr-1' }) },
+        siblings: { I: record('AWS::EC2::SecurityGroupIngress', { ...rule(22, '10.0.0.0/8'), GroupId: NAME }, { physicalId: `${NAME}|tcp|22|22` }) },
       }),
       step(3, { SecurityGroupIngress: [] }),
     ],

@@ -2,6 +2,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { UNREVIEWED_SIBLING_WRITERS } from '../../../provisioning/unreviewed-sibling-writers.generated.js';
 import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
 import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
+import { SG_LIST_KEY } from '../../../provisioning/sg-sibling-rules.js';
+import { undeclaredIngressIsAttributable } from '../../../provisioning/sg-undeclared-ingress.js';
+import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
+import { droppedIngressRules } from '../../../deployment/sibling-redacted-baselines.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
 import { reportHeading, reportResource } from './report.js';
@@ -22,6 +26,8 @@ function holdsRedaction(value: unknown): boolean {
   return holdsMaskLeaf(value) || valueMentionsDynamicReference(value);
 }
 
+const SG_TYPE = 'AWS::EC2::SecurityGroup';
+
 /** IAM compares names and ARNs ignoring case; every other type compares them as written. */
 function namesRecord(
   properties: unknown,
@@ -41,6 +47,25 @@ function namesValue(value: unknown, needle: string, foldCase = false): boolean {
     return Object.values(value).some((v) => namesValue(v, needle, foldCase));
   }
   return false;
+}
+
+/** Whether a value, or one inside its JSON text, is `name`. */
+function holdsName(value: unknown, name: string): boolean {
+  if (typeof value === 'string') {
+    if (value === name) return true;
+    if (!/^\s*[[{]/.test(value)) return false;
+    try {
+      return holdsName(JSON.parse(value), name);
+    } catch {
+      return value.includes(name);
+    }
+  }
+  if (Array.isArray(value)) return value.some((v) => holdsName(v, name));
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    Object.values(value).some((v) => holdsName(v, name))
+  );
 }
 
 /**
@@ -70,6 +95,7 @@ export function siblingRecordEntries(
 ): Array<[string, WriterRecordLike]> {
   return [
     ...Object.entries(report.state.resources ?? {}).filter(([lid]) => lid !== logicalId),
+    ...Object.entries(droppedIngressRules(report.state)),
     ...Object.entries(report.crossStackWriters?.siblings ?? {}),
   ] as Array<[string, WriterRecordLike]>;
 }
@@ -184,28 +210,40 @@ export function customWriterRevertRefusal(
   const baseline = record?.observedProperties;
   if (record === undefined || baseline === undefined) return undefined;
   const declared = record.properties ?? {};
+  // Compared by member, so what a custom resource added since the snapshot is reported too.
+  const isIngress = (key: string): boolean =>
+    record.resourceType === SG_TYPE && key === SG_LIST_KEY.ingress;
   const keys = [...new Set(outcome.changes.map((c) => c.path.split('.', 1)[0]!))].filter(
     (key) =>
       !hasOwnKey(declared, key) &&
-      (!hasOwnKey(baseline, key) || isCapturedEmpty(ownValue(baseline, key)))
+      (!hasOwnKey(baseline, key) || isCapturedEmpty(ownValue(baseline, key)) || isIngress(key))
   );
   if (keys.length === 0) return undefined;
+  const ids = recordIds(record);
+  // A group of the default VPC is addressed by its name too.
+  const groupName = ownValue(baseline, 'GroupName');
+  const mayNameGroup = (properties: unknown): boolean =>
+    holdsRedaction(properties) ||
+    namesRecord(properties, ids, record.resourceType) ||
+    (typeof groupName === 'string' && groupName !== '' && holdsName(properties, groupName));
   const isWriterType = (type: string): boolean =>
     (type.startsWith('Custom::') || type === 'AWS::CloudFormation::CustomResource') &&
     !NON_WRITING_CUSTOM_RESOURCES.has(type);
   const writer = Object.values(resources).find(
     (r) =>
       isWriterType(r.resourceType) &&
-      Array.isArray(r.dependencies) &&
-      r.dependencies.includes(outcome.logicalId)
+      ((Array.isArray(r.dependencies) && r.dependencies.includes(outcome.logicalId)) ||
+        (keys.some(isIngress) && mayNameGroup(r.properties)))
   );
-  const ids = recordIds(record);
   const crossWriter =
     writer === undefined
       ? Object.values(report.crossStackWriters?.siblings ?? {}).find(
           (r) =>
             isWriterType(r.resourceType) &&
-            (holdsRedaction(r.properties) || namesRecord(r.properties, ids, record?.resourceType))
+            (keys.some(isIngress)
+              ? mayNameGroup(r.properties)
+              : holdsRedaction(r.properties) ||
+                namesRecord(r.properties, ids, record?.resourceType))
         )
       : undefined;
   if (writer === undefined && crossWriter === undefined) return undefined;
@@ -216,9 +254,43 @@ export function customWriterRevertRefusal(
       'Check ownership and reconcile the live value manually, or use --accept to keep it.'
     );
   }
+  const link = keys.some(isIngress) ? 'depends on or names' : 'depends on';
   return (
-    `custom resource ${writer.resourceType} in this stack depends on this resource and may manage ` +
+    `custom resource ${writer.resourceType} in this stack ${link} this resource and may manage ` +
     `${keys.sort().join(', ')}, which the template does not declare. ` +
+    'Check ownership and reconcile the live value manually, or use --accept to keep it.'
+  );
+}
+
+/** A recorded list keeps being compared after a writer cdkd cannot tell apart appears. */
+export function unattributableIngressRevertRefusal(
+  outcome: Pick<DriftedOutcome, 'logicalId' | 'changes'>,
+  report: Pick<StackDriftReport, 'state' | 'crossStackWriters'>
+): string | undefined {
+  const { state, crossStackWriters } = report;
+  const record = hasOwnKey(state.resources, outcome.logicalId)
+    ? state.resources[outcome.logicalId]
+    : undefined;
+  if (
+    record?.resourceType !== SG_TYPE ||
+    hasOwnKey(record.properties ?? {}, SG_LIST_KEY.ingress) ||
+    !outcome.changes.some((c) => c.path.split('.', 1)[0] === SG_LIST_KEY.ingress)
+  ) {
+    return undefined;
+  }
+  const context = buildReadCurrentStateContext(
+    state,
+    outcome.logicalId,
+    crossStackWriters?.siblings
+  );
+  const group = {
+    physicalId: record.physicalId,
+    groupName: ownValue(record.observedProperties ?? {}, 'GroupName'),
+  };
+  if (undeclaredIngressIsAttributable(group, context)) return undefined;
+  return (
+    'a separate ingress rule or an EMR cluster in the state bucket may write ' +
+    'SecurityGroupIngress, and cdkd cannot tell its rules from ones added outside cdkd. ' +
     'Check ownership and reconcile the live value manually, or use --accept to keep it.'
   );
 }

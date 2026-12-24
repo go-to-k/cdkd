@@ -1,7 +1,7 @@
 import { isReadableResourceEntry } from '../state/malformed-resources-bag.js';
 import type { ReadCurrentStateContext } from '../types/resource.js';
 import type { StackState } from '../types/state.js';
-import { droppedRedactedSiblings } from './sibling-redacted-baselines.js';
+import { droppedIngressRules, droppedRedactedSiblings } from './sibling-redacted-baselines.js';
 
 export function buildReadCurrentStateContext(
   state: Pick<StackState, 'resources'> &
@@ -12,7 +12,10 @@ export function buildReadCurrentStateContext(
   const siblings: NonNullable<ReadCurrentStateContext['siblings']> = {
     ...otherStackWriters,
   };
-  for (const [key, res] of Object.entries(droppedRedactedSiblings(state))) {
+  for (const [key, res] of Object.entries({
+    ...droppedIngressRules(state),
+    ...droppedRedactedSiblings(state),
+  })) {
     siblings[key] = {
       resourceType: res.resourceType,
       ...(res.physicalId !== undefined && { physicalId: res.physicalId }),

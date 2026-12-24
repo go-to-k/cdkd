@@ -344,7 +344,9 @@ an `AwsCustomResource` that turns on a bucket's website or tags a queue. While
 a custom resource of the stack depends on a resource, a drifted property of it
 that your template does not declare and that cdkd recorded unset or empty is
 not reverted either: the custom resource may own the value. Drift still
-reports it. The same holds for a custom resource of another stack in the same
+reports it. For the ingress rules of a security group that declares none, the
+same holds for a custom resource of any readable stack that names the group by
+id or name or holds a secret reference, and for a rule cdkd recorded. The same holds for a custom resource of another stack in the same
 state bucket and region whose properties contain the resource's physical id
 or an ARN it recorded,
 when drift read that stack (see

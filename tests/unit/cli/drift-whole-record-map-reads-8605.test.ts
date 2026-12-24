@@ -49,6 +49,10 @@ const PINNED: Readonly<Record<string, { count: number; why: string }>> = {
     count: 1,
     why: 'own-stack custom resources by dependency edge; other stacks are checked beside it through crossStackWriters',
   },
+  'src/cli/commands/drift/revert-sibling.ts#unattributableIngressRevertRefusal#state.resources': {
+    count: 1,
+    why: 'reads the resource\'s own record by id; the writers come from the read context, other stacks included',
+  },
   'src/deployment/cross-stack-writers.ts#createCrossStackWriterLoader#state.resources': {
     count: 2,
     why: 'whether the stack holds a type some writer can write into (the loader gate), and whether it holds a type of a global service',
