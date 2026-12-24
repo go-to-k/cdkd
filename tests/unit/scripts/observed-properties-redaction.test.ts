@@ -28,6 +28,7 @@ import {
   keepRecordedLiteralLeaves,
   storedReferenceLeavesPutBack,
   markSameGenerationBag,
+  maskObservedAtCoordinates,
   maskReadbackAtCoordinates,
   redactForState,
 } from '../../../src/deployment/secret-redaction.js';
@@ -700,6 +701,7 @@ export async function f(rec: any, provider: any, ok: boolean) {
         return markSameGenerationBag({ Auth: EXPR });
       },
       carryRedactionMarks: () => carryRedactionMarks(markSameGenerationBag({ Auth: PLAIN }), { A: 'kept' }),
+      maskObservedAtCoordinates: () => maskObservedAtCoordinates({ A: 'kept' }, { Auth: PLAIN, A: '***' }, [['A']], 'Custom::Test'),
       maskReadbackAtCoordinates: () => maskReadbackAtCoordinates({ A: 'kept' }, { Auth: PLAIN, A: '***' }, [['A']], 'Custom::Test'),
       keepTemplateLiteralLeaves: () =>
         // The template spells the reference: the readback's plaintext stays out.

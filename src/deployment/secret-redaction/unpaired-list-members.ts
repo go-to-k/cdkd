@@ -8,8 +8,8 @@ import { hasPlainPrototype } from './redact-path/json-equality.js';
 export interface DeclaredElements<T> {
   nodeOf: (declared: T) => unknown;
   childOf: (declared: T, key: string | number) => T;
-  /** The value here is a secret's, whole. */
-  isSecret: (declared: T) => boolean;
+  /** What AWS holds here is, or may be, a secret's value. */
+  isSecret: (declared: T, live: unknown) => boolean;
   /** A secret's value is here or anywhere below. */
   holdsSecret: (declared: T) => boolean;
   /** An unresolved value whose shape says nothing about AWS's. */
@@ -44,7 +44,7 @@ export function maskSecretMembers<T>(
     );
   };
   const walk = (value: unknown, among: readonly T[]): unknown => {
-    if (among.length === 0 || among.some(isSecret)) return maskWholeValue(value);
+    if (among.length === 0 || among.some((d) => isSecret(d, value))) return maskWholeValue(value);
     if (!among.some(holdsSecret)) return value;
     const containers = among.filter((d) => !isOpaque(d));
     if (Array.isArray(value)) {

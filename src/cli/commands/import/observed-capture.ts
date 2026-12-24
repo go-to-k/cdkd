@@ -5,7 +5,7 @@ import { getLogger } from '../../../utils/logger.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import {
   keepRecordedLiteralLeaves,
-  maskReadbackAtCoordinates,
+  maskObservedAtCoordinates,
   maskOffTemplateEchoes,
   leavesInOrderOf,
   noEchoLeavesOf,
@@ -191,7 +191,7 @@ export async function captureObservedForImportedResources(
               observed,
               redactForState(
                 marked.length > 0
-                  ? maskReadbackAtCoordinates(
+                  ? maskObservedAtCoordinates(
                       observed,
                       resource.properties ?? {},
                       marked,

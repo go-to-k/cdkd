@@ -27,6 +27,7 @@ export const CARRIERS: Readonly<Record<string, { arg: number; why: string }>> = 
   markSameGenerationBag: { arg: 0, why: 'returns its argument with a generation mark' },
   carryRedactionMarks: { arg: 1, why: 'returns its second argument with the first one\'s marks' },
   maskReadbackAtCoordinates: { arg: 0, why: 'masks the NoEcho coordinates of its first argument' },
+  maskObservedAtCoordinates: { arg: 0, why: 'masks the NoEcho coordinates of its first argument' },
   keepTemplateLiteralLeaves: {
     arg: 0,
     why: "returns its first argument, a leaf put back only where it equals the TEMPLATE's own plain literal",

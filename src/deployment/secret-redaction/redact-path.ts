@@ -2,6 +2,7 @@ import { referencesConsumedBy } from './consumed-references.js';
 import { derivesTransformedSecret, holdsDerivedSecret } from './derived-secret-leaves.js';
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
 import { maskSecretMembers } from './unpaired-list-members.js';
+import { mentionsDynamicReference, valueMentionsDynamicReference } from './recorded-secrecy.js';
 import { maskWholeValue } from './noecho-leaves.js';
 import { SECRET_MASK, resolvedPlaintextOf, type RecordedSecretValues } from './pairs.js';
 import {
@@ -270,8 +271,13 @@ export function redactByPath(
       const masked = maskSecretMembers<unknown>(placed, source, {
         nodeOf: (node) => node,
         childOf: (node, key) => (node as Record<string | number, unknown>)[key],
-        isSecret: (node) => derivesTransformedSecret(node, secrets),
-        holdsSecret: (node) => holdsDerivedSecret(node, secrets),
+        // A reference's value counts too, unless the walk above put the reference back.
+        isSecret: (node, live) =>
+          derivesTransformedSecret(node, secrets) ||
+          (mentionsReferenceItself(node) &&
+            !(typeof live === 'string' && mentionsDynamicReference(live))),
+        holdsSecret: (node) =>
+          holdsDerivedSecret(node, secrets) || valueMentionsDynamicReference(node),
         isOpaque: (node) => isPlainObject(node) && dispatchedIntrinsicKeyOf(node) !== undefined,
       });
       // The template spells such an element whole.
@@ -358,4 +364,13 @@ function listHoldsConsumedSecret(
 
 function listValueScan(secrets: RecordedSecretValues): (value: unknown) => unknown {
   return (value) => redactForState(value, { provenance: 'value-scan', secrets });
+}
+
+function mentionsReferenceItself(node: unknown): boolean {
+  if (typeof node === 'string') return mentionsDynamicReference(node);
+  return (
+    isPlainObject(node) &&
+    dispatchedIntrinsicKeyOf(node) !== undefined &&
+    valueMentionsDynamicReference(node)
+  );
 }

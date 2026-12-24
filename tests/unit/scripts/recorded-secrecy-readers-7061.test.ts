@@ -946,6 +946,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'go-to-k/cdkd#8832: collects a create-only credential still held in plaintext (a legacy record) as a needle to mask; an already-masked attribute is no needle',
   },
+  'src/cli/commands/drift/redaction.ts#withReadBackSpelling#valueMentionsDynamicReference(record.properties?.[key])': {
+    count: 1,
+    why: 'a definition holding a plain reference may be masked for another cause than the marks name',
+  },
   'src/cli/commands/drift/revert-sibling.ts#holdsRedaction#holdsMaskLeaf(value)': {
     count: 1,
     why: "go-to-k/cdkd#8605: another stack's writer record as the sibling map carries it (no provenance fields in hand); any mask or reference counts as possibly naming the resource, so a hit only REFUSES the revert (fails closed)",

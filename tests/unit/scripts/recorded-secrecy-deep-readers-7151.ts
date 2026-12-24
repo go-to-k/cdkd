@@ -28,6 +28,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9079: a hit makes the value uncomparable, so neither the diff announces nor the deploy performs a replacement for it; it never unmasks, stores or prints a value",
   },
+  'src/cli/commands/drift/redaction.ts#unreadPositionsOf#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'asks which positions of the snapshot are masked, to name them as not compared; a surviving reference is compared, so it must not count',
+  },
   "src/deployment/deploy-engine/earlier-secrets.ts#isSecretText#mentionsMask(text)": {
     count: 1,
     why: "go-to-k/cdkd#9001: a hit only makes the deploy take LESS of an earlier drift baseline (the key is compared with the template instead); it never unmasks, stores or prints a value",

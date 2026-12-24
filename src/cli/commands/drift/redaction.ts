@@ -1,4 +1,5 @@
 import {
+  valueMentionsDynamicReference,
   holdsMaskLeaf,
   isMaskLeaf,
   mentionsMask,
@@ -55,12 +56,15 @@ export function maskedEchoPathsClause(record: ResourceState | undefined): string
 
 /** AWS returns a state machine's definition text parsed, under another name. */
 function withReadBackSpelling(
-  record: Pick<ResourceState, 'resourceType'>,
+  record: Pick<ResourceState, 'resourceType' | 'properties'>,
   marked: readonly (readonly (string | number)[])[]
 ): (readonly (string | number)[])[] {
+  const sent = ['DefinitionString', 'DefinitionSubstitutions'];
   const respelled =
     record.resourceType === 'AWS::StepFunctions::StateMachine' &&
-    marked.some(([key]) => key === 'DefinitionString' || key === 'DefinitionSubstitutions');
+    marked.some(([key]) => sent.includes(String(key))) &&
+    // A mask may then stand for a reference cdkd failed to position, which is another cause.
+    !sent.some((key) => valueMentionsDynamicReference(record.properties?.[key]));
   return respelled ? [...marked, ['Definition']] : [...marked];
 }
 
@@ -69,7 +73,7 @@ function unreadPositionsOf(
   record: ResourceState,
   marked: readonly (readonly (string | number)[])[]
 ): (string | number)[][] {
-  const observed = record.observedProperties;
+  const observed = record.observedProperties && driftBaselineOf(record);
   const out = new Map<string, (string | number)[]>();
   const add = (path: readonly (string | number)[]): void => {
     out.set(JSON.stringify(path), [...path]);
@@ -83,10 +87,11 @@ function unreadPositionsOf(
   };
   for (const leaf of withReadBackSpelling(record, marked)) {
     const index = leaf.findIndex((segment) => typeof segment === 'number');
-    const list = index < 0 ? undefined : leaf.slice(0, index);
-    const value = list && observed && valueAtCoordinate(observed, list);
-    if (list !== undefined && holdsMaskLeaf(value)) addMasked(value, list);
-    else if (marked.includes(leaf) || holdsMaskLeaf(observed?.['Definition'])) add(leaf);
+    const list = index < 0 ? leaf : leaf.slice(0, index);
+    const value = observed && valueAtCoordinate(observed, list);
+    const isRespelling = !marked.includes(leaf);
+    if ((index >= 0 || isRespelling) && holdsMaskLeaf(value)) addMasked(value, [...list]);
+    else if (!isRespelling) add(leaf);
   }
   return [...out.values()];
 }

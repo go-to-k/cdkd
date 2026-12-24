@@ -456,6 +456,8 @@ export function maskObservedAtCoordinates(
     const declared = coordinate.slice(0, path.length);
     if (
       path.length < coordinate.length &&
+      // A position the record does not spell says nothing about which member is secret.
+      readAt(properties, coordinate).found &&
       Array.isArray(valueAtCoordinate(readback, path)) &&
       Array.isArray(valueAtCoordinate(properties, declared)) &&
       statusCodeKeyedListAt(resourceType, path).length === 0

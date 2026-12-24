@@ -3,6 +3,8 @@
  * drift baseline, so an edit to a plain member beside it was never reported. The real resolver and
  * the real create-path scrub, then the refresh of an unchanged resource.
  */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   IntrinsicFunctionResolver,
@@ -145,6 +147,22 @@ const CASES: Record<string, Case> = {
     live: (sent) => sent,
     baseline: [{ Id: 'a', Input: M, Token: REF }],
   },
+  'a whole reference AWS returns in another form': {
+    declared: [
+      { Id: 'a', Input: input(0), Token: REF },
+      { Id: 'b', Input: 'public', Token: 'tok-b' },
+    ],
+    live: ([a, b]) => [b, { ...a, Token: (a!['Token'] as string).toUpperCase() }],
+    baseline: [
+      { Id: 'b', Input: 'public', Token: 'tok-b' },
+      { Id: 'a', Input: M, Token: M },
+    ],
+    // Without the template, no element is known to be free of the secret.
+    refreshed: [
+      { Id: 'b', Input: M, Token: M },
+      { Id: 'a', Input: M, Token: M },
+    ],
+  },
   'pieces in a list of text': {
     declared: [{ Id: 'a', Args: [piece(0), 'public'] }],
     live: ([a]) => [{ Id: 'a', Args: [...(a!['Args'] as unknown[])].reverse() }],
@@ -185,11 +203,13 @@ async function capture(declared: unknown[], live: Case['live']) {
 const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
 describe('the baseline of a list with a secret-derived value (#9077)', () => {
-  it.each(Object.entries(CASES))('%s', async (_name, { declared, live, baseline }) => {
+  it.each(Object.entries(CASES))('%s', async (_name, { declared, live, baseline, refreshed }) => {
     const { readback, out, marks } = await capture(declared, live);
     expect(plain(out.observedProperties)).toEqual({ Targets: baseline });
     // A deploy that leaves the resource alone reads it again, with only the record to go by.
-    const token = JSON.stringify(baseline).includes(REF) ? [['Targets', 0, 'Token']] : [];
+    const token = declared.some((d) => (d as Bag)['Token'] === REF)
+      ? [['Targets', 0, 'Token']]
+      : [];
     const again = maskObservedAtCoordinates(
       readback,
       out.properties,
@@ -199,11 +219,11 @@ describe('the baseline of a list with a secret-derived value (#9077)', () => {
     const text = JSON.stringify(again);
     for (const secret of PIECES) expect(text).not.toContain(secret);
     expect(plain(again)).toEqual({
-      Targets: JSON.parse(JSON.stringify(baseline).replaceAll(REF, M)),
+      Targets: JSON.parse(JSON.stringify(refreshed ?? baseline).replaceAll(REF, M)),
     });
   });
 
-  it('masks every element whole where a condition supplies one with a secret', async () => {
+  it('masks whole each element it cannot tell from one a condition supplies with a secret', async () => {
     const node = { 'Fn::If': ['C', { Id: 'a', Input: input(0) }, { Id: 'z' }] };
     const { out } = await capture([node, { Id: 'b', Arn: 'arn:b' }], ([a, b]) => [b, a]);
     expect(plain(out.observedProperties)).toEqual({
@@ -219,6 +239,39 @@ describe('the baseline of a list with a secret-derived value (#9077)', () => {
     const properties = [{ Id: 'a', Input: input(0) }, { Ref: 'AWS::NoValue' }];
     const { marks } = await capture(properties, (sent) => sent);
     expect(marks).toEqual([['Targets']]);
+  });
+});
+
+describe('every baseline writer masks by member (#9077)', () => {
+  it('only a rollback, which sends what it reads, still masks a whole list', () => {
+    const root = join(import.meta.dirname, '../../../src');
+    const callers = readdirSync(root, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.ts'))
+      .filter((file) =>
+        /(?<!function )maskReadbackAtCoordinates\(/.test(readFileSync(join(root, file), 'utf8'))
+      );
+    expect(callers.sort()).toEqual([
+      // Only positions already paired by index.
+      'cli/commands/drift/redaction.ts',
+      'deployment/rollback-executor/replay-noecho.ts',
+    ]);
+  });
+
+  it('a position the record does not spell masks the list whole', () => {
+    const declared = { L: [{ Id: 'a', Pw: 'plain' }, { Id: 'z' }] };
+    const live = { L: [{ Id: 'a', Pw: PIECES[0] }] };
+    expect(maskObservedAtCoordinates(live, declared, [['L', 1, 'Pw']], 'Custom::X')).toEqual({
+      L: [{ Id: M, Pw: M }],
+    });
+  });
+
+  it('a method response list cdkd cannot pair stays masked whole, as the comparison restores it', () => {
+    const declared = { MethodResponses: [{ StatusCode: '200', Models: { a: M } }] };
+    const live = { MethodResponses: [{ StatusCode: 'x', Models: { a: PIECES[0] } }] };
+    const at = [['MethodResponses', 0, 'Models', 'a']];
+    expect(maskObservedAtCoordinates(live, declared, at, 'AWS::ApiGateway::Method')).toEqual({
+      MethodResponses: [{ StatusCode: M, Models: { a: M } }],
+    });
   });
 });
 

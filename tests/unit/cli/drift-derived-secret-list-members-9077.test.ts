@@ -304,10 +304,36 @@ describe('cdkd drift beside a secret-derived value in a list element (#9077)', (
 
     it('sends no mask on --revert, and stores no piece on --accept', async () => {
       const live = { Name: 'r', Targets: [target('arn:other', PIECE)] };
-      await drift({ ...RULE, ...marks }, live, '--revert', '--yes');
-      expect(JSON.stringify(update.mock.calls)).not.toContain(M);
+      expect((await drift({ ...RULE, ...marks }, live, '--revert', '--yes')).code).toBe(2);
+      expect(update).not.toHaveBeenCalled();
       exitSpy.mockClear();
-      await drift({ ...RULE, ...marks }, live, '--accept', '--yes');
+      expect((await drift({ ...RULE, ...marks }, live, '--accept', '--yes')).code).toBe(0);
+      for (const [, , saved] of mockSaveState.mock.calls as Array<[string, string, StackState]>) {
+        expect(saved.resources['R']!.observedProperties).toEqual(RULE.observedProperties);
+      }
+    });
+
+    it('is clean for an unordered list whose masked values sort against the rest', async () => {
+      const rule = (CidrIp: string, port: number): Bag => ({
+        CidrIp,
+        FromPort: port,
+        IpProtocol: 'tcp',
+        ToPort: port,
+      });
+      const recorded = { SecurityGroupIngress: [rule(M, 22), rule(M, 443), rule(M, 80)] };
+      const record = {
+        resourceType: 'AWS::EC2::SecurityGroup',
+        properties: recorded,
+        observedProperties: recorded,
+        ...marks,
+        ...Object.fromEntries(
+          Object.keys(marks).map((key) => [key, [['SecurityGroupIngress', 0, 'CidrIp']]])
+        ),
+      };
+      const live = [rule('9.9.9.9/32', 22), rule('5.5.5.5/32', 443), rule('1.1.1.1/32', 80)];
+      expect((await drift(record, { SecurityGroupIngress: live })).code).toBe(0);
+      const edited = [live[0], live[1], rule('1.1.1.1/32', 8080)];
+      expect((await drift(record, { SecurityGroupIngress: edited })).code).toBe(1);
     });
   });
 
@@ -332,6 +358,33 @@ describe('cdkd drift beside a secret-derived value in a list element (#9077)', (
     expect(code).toBe(0);
     expect(text).toContain('Definition');
     expect(text).not.toContain('could not pair');
+  });
+
+  it('a state machine that also holds a plain reference stays incomplete', async () => {
+    const record = {
+      resourceType: MACHINE,
+      properties: {
+        DefinitionString: `{"a":"${SECRET_EXPR}"}`,
+        DefinitionSubstitutions: { h: M },
+      },
+      observedProperties: { Definition: { a: M, b: M } },
+      derivedSecretLeaves: [['DefinitionSubstitutions', 'h']],
+    } as never;
+    expect((await drift(record, { Definition: { a: SECRET_PLAINTEXT, b: PIECE } })).code).toBe(2);
+  });
+
+  it('a state machine names the masked part of its definition, and reports the rest', async () => {
+    const record = {
+      resourceType: MACHINE,
+      properties: { DefinitionString: M },
+      observedProperties: { Definition: definition(M) },
+      derivedSecretLeaves: [['DefinitionString']],
+    } as never;
+    const clean = await drift(record, { Definition: definition(PIECE) });
+    expect(clean.code).toBe(0);
+    expect(clean.text).toContain('at DefinitionString, Definition.States,');
+    exitSpy.mockClear();
+    expect((await drift(record, { Definition: definition(PIECE, 'T') })).code).toBe(1);
   });
 
   it('a state machine whose mask stands for a plain reference stays incomplete', async () => {

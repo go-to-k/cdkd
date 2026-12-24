@@ -124,10 +124,18 @@ export function canonicalizeIdArraysDeep(
   return walkIdArrays(v, '', orderedPaths);
 }
 
+export function isSortedIdArray(
+  list: readonly unknown[],
+  path: string,
+  orderedPaths: readonly string[]
+): boolean {
+  return list.length > 1 && list.every(isIdLike) && !matchesPathPrefix(path, orderedPaths);
+}
+
 function walkIdArrays(v: unknown, path: string, orderedPaths: readonly string[]): unknown {
   if (Array.isArray(v)) {
     const mapped = v.map((el) => walkIdArrays(el, path, orderedPaths));
-    if (mapped.length > 1 && mapped.every(isIdLike) && !matchesPathPrefix(path, orderedPaths))
+    if (isSortedIdArray(mapped, path, orderedPaths))
       return [...(mapped as string[])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     return mapped;
   }
@@ -202,7 +210,7 @@ interface UnorderedMatcher {
   }>;
 }
 
-function unorderedMatcher(
+export function unorderedMatcher(
   paths: readonly string[],
   scalarTypes?: ScalarTypeTree
 ): UnorderedMatcher {
@@ -219,7 +227,7 @@ function unorderedMatcher(
   return { plain, tokened, scalarTypes };
 }
 
-function matchesUnordered(
+export function matchesUnordered(
   path: string,
   segments: readonly string[],
   nested: boolean,
