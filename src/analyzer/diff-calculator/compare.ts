@@ -11,6 +11,8 @@ import {
 } from '../replacement-rules/removal-arm.js';
 import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
 import { defineOwnKey } from '../../utils/own-keys.js';
+import { isSelectOutOfBounds } from '../../deployment/intrinsic-resolver/string-functions.js';
+import { dynamicReferenceTokens } from '../../deployment/secret-redaction/redact-path/reference-tokens.js';
 import { AWS_NO_VALUE } from '../../deployment/intrinsic-function-resolver.js';
 import { maskerOrIdentity, type MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -25,41 +27,59 @@ export async function resolveBestEffort(
   const resolved: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(properties)) {
     try {
-      // Resolve a clone: callers reuse this template, and a resolved value written into it reads
-      // as a literal at deploy, skipping real changes.
-      const resolvedValue = await resolveFn(structuredClone(value));
+      const resolvedValue = takesSecretPiece(value)
+        ? await resolveAroundSecretPieces(value, resolveFn)
+        : // Resolve a clone: callers reuse this template, and a resolved value written into it reads
+          // as a literal at deploy, skipping real changes.
+          await resolveFn(structuredClone(value));
       // The resolver drops AWS::NoValue only inside an enclosing object; a top-level symbol kept
       // here diffs as a change.
       if (resolvedValue === AWS_NO_VALUE) continue;
       resolved[key] = resolvedValue;
     } catch {
-      resolved[key] = await resolveMembers(value, resolveFn);
+      resolved[key] = value;
     }
   }
   return resolved;
 }
 
-/** One member that cannot be resolved must not leave its neighbors unresolved: each reads as moved. */
-async function resolveMembers(value: unknown, resolveFn: IntrinsicResolveFn): Promise<unknown> {
-  if (value === null || typeof value !== 'object' || isIntrinsicShaped(value)) return value;
-  const resolveOne = async (member: unknown): Promise<unknown> => {
+function takesSecretPiece(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return false;
+  return Object.entries(value).some(
+    ([key, member]) =>
+      (key === 'Fn::Select' && dynamicReferenceTokens(JSON.stringify(member)).length > 0) ||
+      takesSecretPiece(member)
+  );
+}
+
+/**
+ * A comparison leaves a secret unresolved, so a piece taken out of one selects nothing. Kept as
+ * written, it must not leave the members beside it unresolved, which would read as changed. Any
+ * other failure is thrown: the whole property then reads as changed and the deploy reports it.
+ */
+async function resolveAroundSecretPieces(
+  value: unknown,
+  resolveFn: IntrinsicResolveFn
+): Promise<unknown> {
+  if (value === null || typeof value !== 'object' || isIntrinsicShaped(value)) {
     try {
-      return await resolveFn(structuredClone(member));
-    } catch {
-      return resolveMembers(member, resolveFn);
+      return await resolveFn(structuredClone(value));
+    } catch (error) {
+      if (takesSecretPiece(value) && isSelectOutOfBounds(error)) return value;
+      throw error;
     }
-  };
+  }
   if (Array.isArray(value)) {
     const members: unknown[] = [];
     for (const member of value as unknown[]) {
-      const resolved = await resolveOne(member);
+      const resolved = await resolveAroundSecretPieces(member, resolveFn);
       if (resolved !== AWS_NO_VALUE) members.push(resolved);
     }
     return members;
   }
   const out: Record<string, unknown> = {};
   for (const [key, member] of Object.entries(value)) {
-    const resolved = await resolveOne(member);
+    const resolved = await resolveAroundSecretPieces(member, resolveFn);
     if (resolved !== AWS_NO_VALUE) defineOwnKey(out, key, resolved);
   }
   return out;

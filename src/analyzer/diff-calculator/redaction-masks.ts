@@ -53,7 +53,7 @@ export async function maskUnmovedRedactionMasks(
   for (const key of Object.keys(current)) {
     if (!Object.hasOwn(desired, key) || !Object.hasOwn(rawDesired, key)) continue;
     if (!holdsMaskLeaf(current[key])) continue;
-    if (holdsMaskLeaf(desired[key]) && !isMaskLeaf(current[key])) continue;
+    if (masksUnrecorded(current[key], desired[key])) continue;
     if (equalJson(maskedWhere(current[key], desired[key]), desired[key])) continue;
     if (
       dynamicReferenceTokens(JSON.stringify(rawDesired[key]) ?? '').length === 0 &&
@@ -127,6 +127,20 @@ function readsAnyInput(value: unknown): boolean {
 
 function equalJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Whether desired holds a mask at a position the record holds no mask for. */
+function masksUnrecorded(recorded: unknown, desired: unknown): boolean {
+  if (isMaskLeaf(recorded)) return false;
+  if (desired === null || typeof desired !== 'object') return isMaskLeaf(desired);
+  return Object.entries(desired).some(([key, member]) =>
+    masksUnrecorded(
+      recorded !== null && typeof recorded === 'object' && Object.hasOwn(recorded, key)
+        ? (recorded as Record<string, unknown>)[key]
+        : undefined,
+      member
+    )
+  );
 }
 
 function maskedWhere(recorded: unknown, desired: unknown): unknown {

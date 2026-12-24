@@ -7,7 +7,7 @@ import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { maskedPropertyFingerprint } from '../../../src/deployment/masked-property-fingerprints.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import type { StackState } from '../../../src/types/state.js';
+import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 
 const TOKEN = '{{resolve:secretsmanager:db:SecretString:::}}';
@@ -44,6 +44,10 @@ const SHAPES: Record<string, Shape> = {
 };
 
 async function changeOf(shape: Shape, now: unknown): Promise<string> {
+  return (await diffOf(shape, now)).changeType;
+}
+
+async function diffOf(shape: Shape, now: unknown): Promise<ResourceChange> {
   const { type, key, value, recorded } = shape;
   const template: CloudFormationTemplate = {
     Resources: {
@@ -59,7 +63,7 @@ async function changeOf(shape: Shape, now: unknown): Promise<string> {
         physicalId: 'https://sqs.us-east-1.amazonaws.com/123456789012/q',
         resourceType: 'AWS::SQS::Queue',
         properties: {},
-        attributes: { Arn: QUEUE_ARN },
+        attributes: { Arn: QUEUE_ARN, Sec: '***' },
       },
       R: {
         physicalId: 'r',
@@ -78,7 +82,7 @@ async function changeOf(shape: Shape, now: unknown): Promise<string> {
     state, template, 'us-east-1', 'S', backend, new DiffCalculator(), { previewMaskedInputs: true }
   );
   expect(JSON.stringify(template)).toBe(before);
-  return changes.get('R')!.changeType;
+  return changes.get('R')!;
 }
 
 describe.each(Object.entries(SHAPES))('a piece of a secret beside a GetAtt in %s', (_, shape) => {
@@ -92,5 +96,50 @@ describe.each(Object.entries(SHAPES))('a piece of a secret beside a GetAtt in %s
 
   it('is an update where another piece is taken', async () => {
     expect(await changeOf(shape, shape.value(ARN, 3))).toBe('UPDATE');
+  });
+});
+
+describe('a piece of a secret beside other members that are recorded masked', () => {
+  const task = (beside: unknown, recorded: unknown): Shape => ({
+    type: 'AWS::ECS::TaskDefinition',
+    key: 'ContainerDefinitions',
+    value: (_arn, index) => [
+      { Name: 'c', Image: 'i', Environment: [{ Name: 'H', Value: piece(index) }, { Name: 'S', Value: beside }] },
+    ],
+    recorded: [
+      { Name: 'c', Image: 'i', Environment: [{ Name: 'H', Value: '***' }, { Name: 'S', Value: recorded }] },
+    ],
+  });
+
+  it.each<[string, unknown]>([
+    ['an attribute recorded masked', { 'Fn::GetAtt': ['Queue', 'Sec'] }],
+    ['the whole secret in Base64', { 'Fn::Base64': TOKEN }],
+  ])('plans no replacement: %s', async (_, beside) => {
+    const shape = task(beside, '***');
+    expect(await changeOf(shape, shape.value(ARN, 7))).toBe('NO_CHANGE');
+    expect(await changeOf(shape, shape.value(ARN, 3))).toBe('UPDATE');
+  });
+
+  it('still plans the update where another member cannot be resolved', async () => {
+    const missing = { 'Fn::FindInMap': ['Gone', 'a', 'b'] };
+    const shape = task({ 'Fn::Base64': { 'Fn::Join': ['', [missing, TOKEN]] } }, '***');
+    const beside = shape.value(ARN, 7) as Array<Record<string, unknown>>;
+    beside[0]!['Image'] = { Ref: 'AWS::Region' };
+    const recorded = shape.recorded as Array<Record<string, unknown>>;
+    const withRegion = { ...shape, value: () => beside, recorded: [{ ...recorded[0], Image: 'us-east-1' }] };
+    expect(await changeOf(withRegion, beside)).toBe('UPDATE');
+  });
+
+  it('resolves each member once', async () => {
+    const seen: string[] = [];
+    const calculator = new DiffCalculator();
+    await calculator.resolveBestEffort(
+      { Environment: { Variables: { A: { Ref: 'A' }, H: piece(7), B: { Ref: 'B' } } } },
+      async (value) => {
+        seen.push(JSON.stringify(value));
+        return value;
+      }
+    );
+    expect(seen).toEqual([{ Ref: 'A' }, piece(7), { Ref: 'B' }].map((v) => JSON.stringify(v)));
   });
 });
