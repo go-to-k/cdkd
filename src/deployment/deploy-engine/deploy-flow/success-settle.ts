@@ -48,14 +48,18 @@ export async function settleSuccessfulDeploy(
   }
 ): Promise<DeployResult> {
   const ledgerAndKeptCleanup = (async (): Promise<void> => {
+    // Before the forget below, which drops every recorded id's intent unread.
+    const unrecordedCreates = await forgetUnrecordedCreatesByName(
+      new Set(Object.keys(newState.resources)),
+      (logicalId) => engine.generatedNameGuard?.candidate(logicalId)?.name
+    );
     await forgetRecordedCreateTokens(Object.keys(newState.resources));
-    for (const left of await forgetUnrecordedCreatesByName(
-      new Set(Object.keys(newState.resources))
-    )) {
+    for (const left of unrecordedCreates) {
       engine.logger.warn(
         safeMsg`${left.logicalId} (${left.resourceType}): an earlier deploy of this stack sent its create ` +
-          safeMsg`under the name ${left.name} but never recorded the resource, and this template no ` +
-          `longer declares it. If that resource exists in AWS, no state file names it and no cdkd ` +
+          safeMsg`under the name ${left.name} but never recorded the resource, and this deploy did ` +
+          `not create it under that name: the template no longer declares it, or names it ` +
+          `otherwise. If that resource exists in AWS, no state file names it and no cdkd ` +
           `destroy removes it: delete it by hand.`
       );
     }

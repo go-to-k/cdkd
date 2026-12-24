@@ -239,9 +239,21 @@ describe("an earlier deploy's unfinished create", () => {
         A: { base: `${ADOPTING_CREATE_BASE}${QUEUE}`, token: 'App-A-abc', firstSentAt: 1 },
       })
     );
-    const left = await run(store, () => forgetUnrecordedCreatesByName(new Set(['T'])));
+    const left = await run(store, () =>
+      forgetUnrecordedCreatesByName(new Set(['T']), (id) => (id === 'T' ? 'App-T-abc' : undefined))
+    );
     expect(left).toEqual([{ logicalId: 'S', resourceType: STREAM, name: 'App-S-abc' }]);
     expect(Object.keys(store.current()!.sent).sort()).toEqual(['A', 'T']);
+  });
+
+  it('one this deploy recorded under another name is warned of too', async () => {
+    const store = storeOf(
+      sentDoc({ T: { base: `${CREATE_BY_NAME_BASE}${TABLE}`, token: 'App-T-abc', firstSentAt: 1 } })
+    );
+    // The template now names T explicitly: this deploy made T, but not as App-T-abc.
+    const left = await run(store, () => forgetUnrecordedCreatesByName(new Set(['T']), () => undefined));
+    expect(left).toEqual([{ logicalId: 'T', resourceType: TABLE, name: 'App-T-abc' }]);
+    expect(store.current()!.sent).toEqual({});
   });
 });
 
@@ -268,6 +280,8 @@ describe('the collision advice names the cause', () => {
     expect(text).toContain('an earlier deploy of this stack sent this create under that name');
     expect(text).not.toMatch(/Retain/);
     expect(text).toContain('Adopt with: cdkd import App');
+    // The intent is written before the send, so the holder may still be another deployment's.
+    expect(text).toContain('If that deploy stopped before the create reached AWS, the holder is another resource');
   });
 
   it('both causes when it cannot tell', () => {

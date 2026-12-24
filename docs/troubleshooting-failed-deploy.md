@@ -219,7 +219,7 @@ ApiGatewayAccountCloudWatchRole: the name AWS reports as taken (mystack-apigatew
 Adopt with: cdkd import MyStack --resource 'ApiGatewayAccountCloudWatchRole=mystack-apigatewayaccountcl-19184149'
 ```
 
-The same message covers two more situations. A create can fail in a way that
+The same advice, with its own explanation, covers two more situations. A create can fail in a way that
 does not say whether AWS made the resource, and cdkd's retry then finds the
 name taken by the resource its own first attempt made. The message then opens
 with `... is most likely held by a resource THIS create made`. That resource

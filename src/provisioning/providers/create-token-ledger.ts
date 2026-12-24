@@ -511,9 +511,13 @@ export async function forgetRecordedCreateTokens(logicalIds: readonly string[]):
   await ledgerStore.getStore()?.forget(logicalIds);
 }
 
-/** After a successful deploy: drops the create-by-name intents no state record names, returning them. */
+/**
+ * After a successful deploy: drops, returning them, the create-by-name intents whose resource no
+ * record names, including one this deploy recorded under another name.
+ */
 export async function forgetUnrecordedCreatesByName(
-  recorded: ReadonlySet<string>
+  recorded: ReadonlySet<string>,
+  createdUnder: (logicalId: string) => string | undefined = () => undefined
 ): Promise<Array<{ logicalId: string; resourceType: string; name: string }>> {
   let intents: ReadonlyMap<string, RecordedAdoptingCreate> | undefined;
   try {
@@ -522,7 +526,7 @@ export async function forgetUnrecordedCreatesByName(
     return [];
   }
   const left = [...(intents ?? [])]
-    .filter(([logicalId]) => !recorded.has(logicalId))
+    .filter(([logicalId, i]) => !recorded.has(logicalId) || createdUnder(logicalId) !== i.name)
     .map(([logicalId, i]) => ({ logicalId, resourceType: i.resourceType, name: i.name }));
   if (left.length > 0) await forgetRecordedCreateTokens(left.map((l) => l.logicalId));
   return left;
