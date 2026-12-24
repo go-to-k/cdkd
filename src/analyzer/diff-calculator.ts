@@ -90,6 +90,7 @@ export class DiffCalculator {
     maskedInputs?: {
       sources: MaskedInputSources;
       rebaselined?: Map<string, Record<string, string>>;
+      spelledBackfills?: Map<string, Record<string, string>>;
       passedSecretBackfills?: Map<string, Record<string, PassedSecretBackfill>>;
       publicReferences?: PublicReferenceOf;
     },

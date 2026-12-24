@@ -121,11 +121,6 @@ param_field() { # usage: param_field <jq path under the Param record>
   state="$(state_json)" || return 1
   printf '%s' "${state}" | jq -r ".resources.Param${1} // \"\""
 }
-param_field_of() { # usage: param_field_of <logical id> <jq path under it>
-  local state
-  state="$(state_json)" || return 1
-  jq -r ".resources.${1}${2} // \"\"" <<<"${state}"
-}
 seed_mangled() {
   local state token seeded
   state="$(state_json)" || return 1
@@ -437,17 +432,29 @@ assert_diff_clean "Phase 4e"
 deploy_quiet
 assert_eq "Phase 4e PointedParam live Version (unchanged deploy)" "$((POINTED_VERSION + 1))" "$(ssm_live "${POINTED_PARAM_NAME}" Version)"
 
-# A record an older cdkd wrote: sent once, never replaced, then settled.
+# A record an older cdkd wrote: warned of and recorded, never sent; the next retarget is sent.
+pointed_entries() {
+  state_json | jq '.resources.PointedParam.maskedPropertySpelledFingerprints // {} | length'
+}
+assert_eq "Phase 4e the entry was there to remove" "1" "$(pointed_entries)"
 POINTED_STATE="$(state_json | jq 'del(.resources.PointedParam.maskedPropertySpelledFingerprints)')"
-assert_eq "Phase 4e the entry was there to remove" "1" \
-  "$(state_json | jq '.resources.PointedParam.maskedPropertySpelledFingerprints // {} | length')"
 printf '%s\n' "${POINTED_STATE}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
-deploy_quiet
-assert_eq "Phase 4e PointedParam live Version (older record, sent once)" "$((POINTED_VERSION + 2))" "$(ssm_live "${POINTED_PARAM_NAME}" Version)"
-assert_eq "Phase 4e PointedParam physicalId (older record)" "${POINTED_PARAM_NAME}" "$(param_field_of PointedParam .physicalId)"
+assert_eq "Phase 4e the entry is removed" "0" "$(pointed_entries)"
 assert_diff_clean "Phase 4e (older record)"
-assert_pointed_live "Phase 4e (older record)" second
-echo "    the retargeted parameter was shown and sent once; an older record was sent once and settled"
+POINTED_OUT="$(deploy_quiet 2>&1)" || { printf '%s\n' "${POINTED_OUT}" >&2; echo "FAIL: Phase 4e deploy over the older record exited non-zero" >&2; exit 1; }
+if ! grep -q "PointedParam: Value .*cannot be proven unchanged" <<<"${POINTED_OUT}"; then
+  printf '%s\n' "${POINTED_OUT}" >&2
+  echo "FAIL: Phase 4e the deploy over the older record did not warn about PointedParam" >&2
+  exit 1
+fi
+assert_eq "Phase 4e PointedParam live Version (older record, not sent)" "$((POINTED_VERSION + 1))" "$(ssm_live "${POINTED_PARAM_NAME}" Version)"
+assert_eq "Phase 4e the entry is recorded again" "1" "$(pointed_entries)"
+export POINTED_KEY=first
+deploy_quiet
+assert_eq "Phase 4e PointedParam live Version (retarget after the entry)" "$((POINTED_VERSION + 2))" "$(ssm_live "${POINTED_PARAM_NAME}" Version)"
+assert_pointed_live "Phase 4e (retarget after the entry)" first
+assert_diff_clean "Phase 4e (retarget after the entry)"
+echo "    the retargeted parameter was sent once; an older record was warned of, not sent, and recorded"
 
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

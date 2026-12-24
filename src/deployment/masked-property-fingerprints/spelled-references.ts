@@ -2,6 +2,7 @@
  * A kept input stands in the input fingerprint as its template node, so pointing it at another
  * secret moves only the text hashed here.
  */
+import type { ResourceState } from '../../types/state.js';
 import { boundSpelledFingerprints, SPELLED_FINGERPRINT_PREFIX } from './core.js';
 import { isPlainObject } from './input-walk.js';
 import {
@@ -62,4 +63,16 @@ export async function spelledReferencesVerdict(
   const digest = (entry: string): string =>
     entry.slice(SPELLED_FINGERPRINT_PREFIX.length).split('+')[0]!;
   return digest(recorded) === digest(now) ? 'same' : 'moved';
+}
+
+/** Adds the entries an older record lacks, so the next move is seen. Sends nothing. */
+export function withSpelledBackfill(
+  record: ResourceState,
+  entries: Readonly<Record<string, string>>
+): ResourceState {
+  const spelled = boundSpelledFingerprints(maskedPropertyInputFingerprintsOf(record), {
+    ...Object.fromEntries(maskedPropertySpelledFingerprintsOf(record)),
+    ...entries,
+  });
+  return spelled === undefined ? record : { ...record, maskedPropertySpelledFingerprints: spelled };
 }

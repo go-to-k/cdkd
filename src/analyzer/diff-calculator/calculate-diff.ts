@@ -34,6 +34,7 @@ import {
   maskedPropertyFingerprintsOf,
   movedMaskedProperties,
   publicReferencesMoved,
+  maskedSpelledFingerprintsFor,
   spelledReferencesVerdict,
   type MaskedInputSources,
   type PublicReferenceOf,
@@ -112,6 +113,7 @@ export async function calculateDiff(
   maskedInputs?: {
     sources: MaskedInputSources;
     rebaselined?: Map<string, Record<string, string>>;
+    spelledBackfills?: Map<string, Record<string, string>>;
     passedSecretBackfills?: Map<string, Record<string, PassedSecretBackfill>>;
     publicReferences?: PublicReferenceOf;
   },
@@ -302,10 +304,6 @@ export async function calculateDiff(
         current: currentPropsForCompare,
       });
       const currentCompared = noEchoCompared?.current ?? currentPropsForCompare;
-      const warnUnprovable = (key: string): void =>
-        this.logger.warn(
-          safeMsg`${logicalId}: ${key} is recorded masked and reads an input cdkd keeps as written or cannot resolve here, so it cannot be proven unchanged and is treated as unchanged. No replacement is planned over it.`
-        );
       const desiredCompared = await maskUnmovedRedactionMasks(
         currentResource,
         rawDesiredProps,
@@ -313,7 +311,10 @@ export async function calculateDiff(
         noEchoCompared?.desired ?? desiredPropsForCompare,
         maskedFingerprinter,
         maskedInputs?.publicReferences,
-        warnUnprovable
+        (key) =>
+          this.logger.warn(
+            safeMsg`${logicalId}: ${key} is recorded masked and reads an input cdkd keeps as written or cannot resolve here, so it cannot be proven unchanged and is treated as unchanged. No replacement is planned over it.`
+          )
       );
       // Called only by a rule that reads it: a malformed name generation must not fail every diff.
       const identity = {
@@ -377,7 +378,7 @@ export async function calculateDiff(
         rebaselined: new Map(rebaselined),
         warn: (message) => this.logger.warn(message),
       });
-      const unrecordedSpelled = new Set<string>();
+      const spelledBackfill: string[] = [];
       if (maskedInputs !== undefined) {
         const recordedProps = (currentResource.properties ?? {}) as Record<string, unknown>;
         for (const key of maskedPropertyFingerprintsOf(currentResource).keys()) {
@@ -400,9 +401,20 @@ export async function calculateDiff(
             key,
             maskedFingerprinter || undefined
           );
-          if (spelled !== 'same') moved.push(key);
-          if (spelled === 'unrecorded') unrecordedSpelled.add(key);
+          if (spelled === 'moved') moved.push(key);
+          if (spelled !== 'unrecorded') continue;
+          spelledBackfill.push(key);
+          if (reported.has(key)) continue;
+          this.logger.warn(
+            safeMsg`${logicalId}: ${key} is recorded masked by a cdkd version that did not record which secret its inputs refer to, so it cannot be proven unchanged and is treated as unchanged. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, that change is not sent: edit the property's expression in the template to send it. A deploy records the references, and changes made after that deploy are sent.`
+          );
         }
+      }
+      if (spelledBackfill.length > 0 && maskedFingerprinter && maskedInputs?.spelledBackfills) {
+        maskedInputs.spelledBackfills.set(
+          logicalId,
+          await maskedSpelledFingerprintsFor(spelledBackfill, maskedFingerprinter)
+        );
       }
       for (const key of moved) {
         if (reported.has(key)) continue;
@@ -410,27 +422,21 @@ export async function calculateDiff(
         if (!Object.hasOwn(desiredCompared, key)) continue;
         const oldValue = currentCompared[key];
         const newValue = desiredCompared[key];
-        const requiresReplacement = await this.maskedEditRequiresReplacement(
-          desiredResource.Type,
-          key,
-          oldValue,
-          newValue,
-          {
-            oldProperties: currentCompared,
-            newProperties: desiredCompared,
-            ...identity,
-          }
-        );
-        // Nothing proves a move where an older cdkd wrote the record, so it must replace nothing.
-        if (requiresReplacement && unrecordedSpelled.has(key)) {
-          warnUnprovable(key);
-          continue;
-        }
         propertyChanges.push({
           path: key,
           oldValue,
           newValue,
-          requiresReplacement,
+          requiresReplacement: await this.maskedEditRequiresReplacement(
+            desiredResource.Type,
+            key,
+            oldValue,
+            newValue,
+            {
+              oldProperties: currentCompared,
+              newProperties: desiredCompared,
+              ...identity,
+            }
+          ),
           maskedExpressionChanged: true,
         });
         this.logger.debug(

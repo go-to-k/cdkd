@@ -2302,10 +2302,10 @@ CloudFormation does.
   a nested stack and a condition's verdict never enter it, so a flip of a
   condition over a reference is still not sent. A record without the entry (an
   older cdkd wrote it, or rewrote the input fingerprint) does not say which
-  secret was sent: the property is sent once and the entry recorded. A
-  property whose change would replace the resource is then left as it is, with
-  a warning and no entry, until something else proves the change. An older cdkd
-  ignores the field.
+  secret was sent: the property counts as unchanged, `cdkd diff` and the
+  deploy warn that a retarget made since the last deploy is not sent, and that
+  deploy records the entry. Later retargets are sent. An older cdkd ignores
+  the field.
 
 Secrets stay in their template form and never reach the hash, decided by
 where an input comes from, never by comparing its value with a secret it did

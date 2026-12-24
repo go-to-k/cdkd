@@ -60,6 +60,9 @@ const piece = (value: unknown): unknown => ({
   'Fn::Select': [0, { 'Fn::Split': ['-', value] }],
 });
 
+/** Replaces its resource, which holds no data, so no approval is asked for. */
+const CREATE_ONLY = 'Endpoint';
+
 interface Row {
   template: (text: string, property?: string) => CloudFormationTemplate;
   /** What the entry must hash for a reference text. */
@@ -72,10 +75,16 @@ function templateOf(value: unknown, property: string, extra: object = {}): Cloud
   return {
     ...extra,
     Resources: {
-      R: {
-        Type: 'AWS::SSM::Parameter',
-        Properties: { Name: '/n', Type: 'String', Value: 'v', [property]: value },
-      },
+      R:
+        property === CREATE_ONLY
+          ? {
+              Type: 'AWS::SNS::Subscription',
+              Properties: { Protocol: 'https', TopicArn: 't', [property]: value },
+            }
+          : {
+              Type: 'AWS::SSM::Parameter',
+              Properties: { Name: '/n', Type: 'String', Value: 'v', [property]: value },
+            },
     },
   } as unknown as CloudFormationTemplate;
 }
@@ -189,50 +198,65 @@ describe('an input pointed at another secret', () => {
     expect(spelledOf(recordOf(rotated))['Value']).toBe(entry);
   });
 
-  it.each(rows)('%s: an older record is sent once', async (_name, row, text) => {
-    const h = secretSplitHarness();
-    await h.deploy(row.template(text(A)));
-    delete recordOf(h).maskedPropertySpelledFingerprints;
-    const shown = (await h.diff(row.template(text(A)))).changes.get('R')!;
-    expect(shown.changeType).toBe('UPDATE');
-    expect(shown.propertyChanges!.some((pc) => pc.requiresReplacement)).toBe(false);
-    await h.deploy(row.template(text(A)));
-    expect(h.sent).toEqual(['update R']);
-    expect(spelledOf(recordOf(h))).toHaveProperty('Value');
-    await h.deploy(row.template(text(A)));
-    expect(h.sent).toEqual([]);
-  });
+  describe.each(['Value', CREATE_ONLY])('an older record of a masked %s', (property) => {
+    const replaces = property === CREATE_ONLY;
 
-  it.each(rows)(
-    '%s: a create-only property is replaced on proof only',
-    async (_name, row, text) => {
-      const h = secretSplitHarness();
-      const at = (reference: string): CloudFormationTemplate =>
-        row.template(text(reference), 'Name');
-      await h.deploy(at(A));
-      const moved = (await h.diff(at(B))).changes.get('R')!;
-      expect(moved.propertyChanges).toMatchObject([{ path: 'Name', requiresReplacement: true }]);
-
-      delete recordOf(h).maskedPropertySpelledFingerprints;
-      log.lines.length = 0;
+    it.each(rows)('%s: warned of, never sent, then recorded', async (_name, row, text) => {
       for (const reference of [A, B]) {
+        const h = secretSplitHarness();
+        const at = (now: string): CloudFormationTemplate => row.template(text(now), property);
+        await h.deploy(at(A));
+        delete recordOf(h).maskedPropertySpelledFingerprints;
+        const { physicalId } = recordOf(h);
+        const warnings = (): string[] =>
+          log.lines.filter((line) => line.includes('cannot be proven unchanged'));
+
+        log.lines.length = 0;
         expect((await h.diff(at(reference))).changes.get('R')!.changeType).toBe('NO_CHANGE');
+        expect(warnings()).toHaveLength(1);
+        log.lines.length = 0;
+        await h.deploy(at(reference));
+        expect(h.sent).toEqual([]);
+        expect(warnings()).toEqual([expect.stringContaining(`R: ${property} `)]);
+        expect(warnings()[0]).toContain("edit the property's expression");
+        expect(recordOf(h).physicalId).toBe(physicalId);
+        expect(spelledOf(recordOf(h))[property]).toContain(digestOf(row.pairs(text(reference))));
+
+        log.lines.length = 0;
+        await h.deploy(at(reference));
+        expect(h.sent).toEqual([]);
+        expect(warnings()).toEqual([]);
+        const next = await h.diff(at(reference === A ? B : A));
+        expect(next.changes.get('R')!.propertyChanges).toMatchObject([
+          { path: property, requiresReplacement: replaces },
+        ]);
+        await h.deploy(at(reference === A ? B : A));
+        expect(h.sent.filter((line) => !line.startsWith('delete'))).toEqual([
+          replaces ? 'create R' : 'update R',
+        ]);
       }
-      expect(log.lines.join('\n')).toContain('cannot be proven unchanged');
-      // An update of another property proves nothing about the name, so it records nothing.
-      const other = at(A);
-      other.Resources['R']!.Properties!['Value'] = 'w';
-      await h.deploy(other);
+    });
+
+    it.each(rows)('%s: recorded by an update of another property', async (_name, row, text) => {
+      const h = secretSplitHarness();
+      const at = (reference: string, type: string): CloudFormationTemplate => {
+        const template = row.template(text(reference), property);
+        template.Resources['R']!.Properties!['Tier'] = type;
+        return template;
+      };
+      await h.deploy(at(A, 'Standard'));
+      delete recordOf(h).maskedPropertySpelledFingerprints;
+      await h.deploy(at(A, 'Advanced'));
       expect(h.sent).toEqual(['update R']);
-      expect(spelledOf(recordOf(h))).not.toHaveProperty('Name');
-    }
-  );
+      expect(spelledOf(recordOf(h))).toHaveProperty(property);
+    });
+  });
 
   describe.each([
     // A masked value cannot be written back, so the rollback leaves the new one and its record.
     ['its own update went through', 'Value', 'Z', 'dbtwo'],
     ['its own update failed', 'Value', 'R', 'dbone'],
-    ['it was replaced', 'Name', 'Z', 'dbone'],
+    ['it was replaced', CREATE_ONLY, 'Z', 'dbone'],
   ] as const)('a failed deploy, where %s', (_when, property, refused, held) => {
     it.each(rows)('%s: the entry names the secret AWS holds', async (_name, row, text) => {
       const h = secretSplitHarness();
@@ -250,7 +274,8 @@ describe('an input pointed at another secret', () => {
       h.refuse.add(refused);
       await expect(h.deploy(at(B, 'two'))).rejects.toThrow();
       h.refuse.clear();
-      if (property === 'Name') expect(recordOf(h).physicalId).toBe(physicalId);
+      if (refused === 'Z') expect(h.sent).toContain(property === CREATE_ONLY ? 'create R' : 'update R');
+      if (property === CREATE_ONLY) expect(recordOf(h).physicalId).toBe(physicalId);
       expect(spelledOf(recordOf(h))[property]).toContain(
         digestOf(row.pairs(text(held === 'dbone' ? A : B)))
       );

@@ -56,6 +56,7 @@ export type { StaleLeafInputsVerdict } from './masked-property-fingerprints/stal
 export {
   maskedSpelledFingerprintsFor,
   spelledReferencesVerdict,
+  withSpelledBackfill,
 } from './masked-property-fingerprints/spelled-references.js';
 export {
   maskedPropertyReferenceFingerprintsOf,
