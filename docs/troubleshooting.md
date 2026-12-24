@@ -125,7 +125,7 @@ Replace `cdkd-state-123456789012` with the name of your state bucket.
       "Effect": "Allow",
       "Action": [
         "cloudformation:DescribeType", "cloudformation:ListExports",
-        "cloudformation:DescribeStacks"
+        "cloudformation:DescribeStacks", "cloudformation:DescribeStackResources"
       ],
       "Resource": "*"
     },

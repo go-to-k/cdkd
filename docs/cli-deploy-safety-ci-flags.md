@@ -300,7 +300,8 @@ resolve alike.
   the consumer's state under the CloudFormation stack's name, but it cannot
   stop CloudFormation deleting that stack, and deleting it breaks the
   consumer's next deploy. Once the producer moves to cdkd under the same name,
-  an `Fn::ImportValue` read protects it from `cdkd destroy`.
+  an `Fn::ImportValue` read protects it from `cdkd destroy`; a nested stack's
+  read is recorded as `<root>~<logicalId>`, the migrated record's name.
 - **A failed lookup is not an error of its own.** Without
   `cloudformation:ListExports` or `cloudformation:DescribeStacks`, cdkd warns
   and reports the original not-found error.
