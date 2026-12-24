@@ -181,6 +181,7 @@ async function stateDestroyCommand(
     );
 
     let totalErrors = 0;
+    let totalRefused = 0;
     let totalSkipped = 0;
     let totalBlocked = 0;
     let totalOrphanSkips = 0;
@@ -278,7 +279,7 @@ async function stateDestroyCommand(
               }
             );
             logger.error(safeMsg`  ✗ ${asIsMessage(err.message)}`);
-            totalErrors++;
+            totalRefused++;
             continue;
           }
         }
@@ -411,9 +412,9 @@ async function stateDestroyCommand(
       }
     }
 
-    if (totalErrors > 0) {
+    if (totalErrors > 0 || totalRefused > 0) {
       throw new PartialFailureError(
-        failedDestroyMessage(totalErrors, totalBlocked, 'cdkd state destroy')
+        failedDestroyMessage(totalErrors, totalBlocked, 'cdkd state destroy', totalRefused)
       );
     }
     if (interrupted || (interruptWatch.interrupted() && stoppedEarly)) {
