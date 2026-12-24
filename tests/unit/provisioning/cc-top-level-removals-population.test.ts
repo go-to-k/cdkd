@@ -46,6 +46,7 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_11B } from '../../../src/provisioning/cc-to
 import { CC_TOP_LEVEL_REMOVALS_BATCH_12 } from '../../../src/provisioning/cc-top-level-removals-batch-12.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_13 } from '../../../src/provisioning/cc-top-level-removals-batch-13.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_14 } from '../../../src/provisioning/cc-top-level-removals-batch-14.js';
+import { withoutInPlaceTags } from '../../../src/provisioning/in-place-tag-types.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_14B } from '../../../src/provisioning/cc-top-level-removals-batch-14b.js';
 import { removalMeasuredToReplace } from '../../../src/analyzer/replacement-rules/removal-arm.js';
 import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
@@ -157,7 +158,10 @@ function alwaysReplacedOnRemoval(type: string, key: string): boolean {
 const population = new Map<string, Set<string>>();
 for (const type of ccTypes) {
   const keys = TOP_LEVEL_PROPERTIES.get(type) ?? [];
-  const fixed = new Set([...topLevelOnly(createOnly[type]), ...topLevelOnly(readOnly[type])]);
+  const fixed = new Set([
+    ...topLevelOnly(withoutInPlaceTags(type, createOnly[type] ?? [])),
+    ...topLevelOnly(readOnly[type]),
+  ]);
   // A write-only key the #8081 ledger owns is decided there, never here.
   // A removal measured to replace never sends an update patch, on any route
   // (#8040 batch 10). A conditional predicate keeps some removals in place,

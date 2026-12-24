@@ -90,7 +90,7 @@ const { applyStackTagsToTemplate, clearStackTagTargetCache } = await import(
 const { buildRevertNewProperties } = await import(
   '../../../src/cli/commands/drift/revert-payload.js'
 );
-const { findRevertPreservedTagKeys } = await import(
+const { findRevertPreservedTagKeys, findRevertUnbaselinedAwsKeys } = await import(
   '../../../src/cli/commands/drift/revert-merge.js'
 );
 const { resender } = await import('../../../src/provisioning/cloud-control/unapplied-update.js');
@@ -147,6 +147,9 @@ const ROWS: Record<string, Row> = {
 };
 const TYPES = Object.keys(ROWS);
 
+const tagsOf = (count: number) =>
+  Object.fromEntries(Array.from({ length: count }, (_, i) => [`k${i}`, 'v']));
+
 const SET = { change: 'new', add: 'y' };
 const WIRE: Record<string, (arn: string) => [unknown, unknown]> = {
   tagging: (arn) => [
@@ -163,7 +166,7 @@ const WIRE: Record<string, (arn: string) => [unknown, unknown]> = {
   ],
 };
 
-function run(type: string, over: { previous?: Bag; desired?: Bag; model?: Bag; patch?: string[]; context?: object } = {}) {
+function run(type: string, over: { previous?: Bag; desired?: Bag; model?: Bag; patch?: string[]; context?: object; invalidate?: () => void } = {}) {
   const { shape, model, arn, id } = ROWS[type]!;
   const read = () =>
     Promise.resolve({ ...model(arn), Tags: shape(Object.fromEntries(state.held)), ...over.model });
@@ -175,7 +178,7 @@ function run(type: string, over: { previous?: Bag; desired?: Bag; model?: Bag; p
     patch: (over.patch ?? ['/Tags']).map((path) => ({ op: 'add' as const, path, value: {} })),
     context: over.context as never,
     unapplied: [],
-    live: { read, readRequired: read, invalidate: () => undefined },
+    live: { read, readRequired: read, invalidate: over.invalidate ?? (() => undefined) },
     region: () => Promise.resolve('eu-west-1'),
     warn: () => undefined,
     sleep: () => Promise.resolve(),
@@ -234,7 +237,7 @@ describe('the types whose create-only Tags change in place (#9081)', () => {
     '%s: swaps a tag at the 50-tag limit by removing first',
     async (type) => {
       const { shape } = ROWS[type]!;
-      const full = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`k${i}`, 'v']));
+      const full = tagsOf(50);
       state.held = new Map([...Object.entries(full), ['aws:reserved', 'r']]);
       const { k0: _dropped, ...rest } = full;
       await run(type, {
@@ -246,8 +249,43 @@ describe('the types whose create-only Tags change in place (#9081)', () => {
     }
   );
 
+  it.each([
+    ['49 tags and a reserved one', 49, { 'aws:reserved': 'r' }, 1],
+    ['a swap that leaves too many anyway', 50, {}, 2],
+  ])('tags first with %s', async (_, count, reserved, added) => {
+    const full = tagsOf(count);
+    state.held = new Map(Object.entries({ ...full, ...reserved }));
+    const { k0: _dropped, ...rest } = full;
+    const fresh = Object.fromEntries(Array.from({ length: added }, (_, i) => [`new${i}`, 'v']));
+    await run('AWS::SageMaker::Project', {
+      previous: { Tags: list(full) },
+      desired: { Tags: list({ ...rest, ...fresh }) },
+    });
+    expect(calls.map((c) => c.command)).toEqual(['TagResourcesCommand', 'UntagResourcesCommand']);
+  });
+
+  it('marks the tags unsettled and drops the cached read when the first removal fails', async () => {
+    const full = tagsOf(50);
+    state.held = new Map(Object.entries(full));
+    const { k0: _dropped, ...rest } = full;
+    state.refuse = { StatusCode: 400, ErrorCode: 'Refused', ErrorMessage: 'no untag' };
+    const markUnsettled = vi.fn();
+    const invalidate = vi.fn();
+    await expect(
+      run('AWS::SageMaker::Project', {
+        previous: { Tags: list(full) },
+        desired: { Tags: list({ ...rest, swapped: 'v' }) },
+        context: { markUnsettled },
+        invalidate,
+      })
+    ).rejects.toThrow('no untag');
+    expect(calls.map((c) => c.command)).toEqual(['UntagResourcesCommand']);
+    expect(markUnsettled).toHaveBeenCalledWith('Tags');
+    expect(invalidate).toHaveBeenCalled();
+  });
+
   it('counts a recorded key AWS no longer holds against the limit', async () => {
-    const full = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`k${i}`, 'v']));
+    const full = tagsOf(50);
     const { k0: _gone, ...live } = full;
     state.held = new Map(Object.entries(live));
     const { k1: _dropped, ...rest } = full;
@@ -260,7 +298,7 @@ describe('the types whose create-only Tags change in place (#9081)', () => {
   });
 
   it('does not hold an ambiguous first removal against a refused addition', async () => {
-    const full = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`k${i}`, 'v']));
+    const full = tagsOf(50);
     state.held = new Map(Object.entries(full));
     const { k0: _dropped, ...rest } = full;
     const marked = vi.fn();
@@ -344,6 +382,17 @@ describe('drift --revert of a map-shaped tag property', () => {
   it('keeps the reserved tags AWS holds and removes the others', () => {
     const next = buildRevertNewProperties(drifts, { Tags: { team: 'a' } }, { Tags: held });
     expect(next).toEqual({ Tags: { team: 'a', 'aws:cloudformation:stack-name': 's' } });
+  });
+
+  it('keeps the baseline value of a reserved key both hold, and lists a kept one once', () => {
+    const aws = { Tags: { 'aws:a': 'live', 'aws:b': 'b', other: 'o' } };
+    const base = { Tags: { 'aws:a': 'recorded' } };
+    expect(buildRevertNewProperties([{ path: 'Tags.aws:a' }] as never, base, aws)).toEqual({
+      Tags: { 'aws:a': 'recorded', 'aws:b': 'b' },
+    });
+    expect(findRevertUnbaselinedAwsKeys([{ path: 'Tags.aws:a' }] as never, base, aws)).toEqual([
+      'Tags.other',
+    ]);
   });
 
   it('keeps no other key: a claim mapping is no tag', () => {

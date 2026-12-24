@@ -216,7 +216,7 @@ too.
 | Case | What the revert does |
 | --- | --- |
 | A tag someone added by hand | Removes it. |
-| A tag AWS manages (`AmazonECSManaged`, any `aws:` prefix) | Keeps it. |
+| A tag AWS manages (`AmazonECSManaged` in a tag list, any `aws:` prefix) | Keeps it. |
 | A resource with no snapshot | Leaves values AWS set on its own. |
 | A drifted IAM Role or ManagedPolicy name | Reverts the rest, leaves the name. |
 | A drifted IAM `Path`, or a managed policy's `Description` | Fails that resource. |

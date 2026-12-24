@@ -8,6 +8,11 @@ type Condition = Pick<
 const BATCH_15 = { measuredOn: '2026-12-23', evidence: '#8040' } as const;
 export const RESET_15: CcRemovalMeasurement = { ...BATCH_15, verdict: 'reset' };
 export const KEPT_15: CcRemovalMeasurement = { ...BATCH_15, verdict: 'kept-cfn-parity' };
+export const TAGS_RESET_9081: CcRemovalMeasurement = {
+  measuredOn: '2026-12-24',
+  verdict: 'reset',
+  evidence: '#9081',
+};
 export function refused15(cause: string, nextStep: string, when?: Condition): CcRemovalMeasurement {
   return { ...BATCH_15, verdict: 'refuse-cfn-fails', cause, nextStep, ...when };
 }
@@ -518,8 +523,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
         'S3 supports no update of an access grant other than its tags',
         'keep AccessGrantsLocationConfiguration in the template'
       ),
+      Tags: TAGS_RESET_9081,
     },
   ],
+  ['AWS::S3::AccessGrantsInstance', { Tags: TAGS_RESET_9081 }],
+  ['AWS::S3::AccessGrantsLocation', { Tags: TAGS_RESET_9081 }],
+  ['AWS::SageMaker::Project', { Tags: TAGS_RESET_9081 }],
+  ['AWS::Route53RecoveryControl::ControlPanel', { Tags: TAGS_RESET_9081 }],
   [
     'AWS::SSM::DefaultHostManagementConfiguration',
     {

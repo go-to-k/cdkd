@@ -159,6 +159,8 @@ function collectMissingPaths(
   for (const [key, value] of Object.entries(awsValue)) {
     const childPath = `${path}.${key}`;
     if (!hasOwnKey(desiredValue, key)) {
+      // `mergeTagMapForRevert` keeps it.
+      if (isPreservedKey !== undefined && key.startsWith('aws:')) continue;
       out.add(childPath);
       continue;
     }

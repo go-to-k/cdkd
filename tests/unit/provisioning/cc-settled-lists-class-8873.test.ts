@@ -14,6 +14,7 @@ import {
   isOwnTagList,
   withConfirmedLists,
 } from '../../../src/provisioning/cloud-control/settled-lists.js';
+import { IN_PLACE_TAG_TYPES } from '../../../src/provisioning/in-place-tag-types.js';
 import { SEGMENT_TYPE } from '../../../src/provisioning/cloud-control/segment-tags.js';
 import { SERVICE_TAG_TYPES } from '../../../src/provisioning/cloud-control/service-tag-types.js';
 
@@ -322,9 +323,14 @@ describe('attribute lists AWS reads back whole (go-to-k/cdkd#8873)', () => {
 
 describe('the types whose tags change through their service (go-to-k/cdkd#8873)', () => {
   it.each([...SERVICE_TAG_TYPES.keys()])('%s: settles beside a tag of another owner', async (type) => {
-    const context = { unsettledRecordedValues: { Tags: [entry('gone', 'x')] } };
+    const shaped = (tags: Array<{ Key: string; Value: string }>) =>
+      IN_PLACE_TAG_TYPES.get(type) === 'object'
+        ? Object.fromEntries(tags.map((tag) => [tag.Key, tag.Value]))
+        : tags;
+    const gone = shaped([entry('gone', 'x')]);
+    const context = { unsettledRecordedValues: { Tags: gone } };
     const at = (live: unknown[]) =>
-      settles(type, 'Tags', [entry('a', 'b')], live, [entry('gone', 'x')], context);
+      settles(type, 'Tags', shaped([entry('a', 'b')]), shaped(live as never), gone, context);
     expect(await at([entry('a', 'b'), entry('other', 'o'), SYSTEM])).toBe(true);
     expect(await at([entry('a', 'old'), entry('other', 'o')])).toBe(false);
     expect(await at([entry('a', 'b'), entry('gone', 'x')])).toBe(false);
@@ -333,9 +339,14 @@ describe('the types whose tags change through their service (go-to-k/cdkd#8873)'
   const identifiers = capture<string[]>('primary-identifiers');
   const readOnly = capture<string[][] | null>('read-only-paths');
 
-  it.each([...SERVICE_TAG_TYPES.keys()])('%s: a tag list, and a physical id AWS assigns', (type) => {
-    expect(shapes[type]?.['Tags']).toBe('array');
+  it.each([...SERVICE_TAG_TYPES])('%s: its tag shape, and an ARN AWS assigns', (type, row) => {
+    expect(shapes[type]?.['Tags']).toBe(IN_PLACE_TAG_TYPES.get(type) ?? 'array');
     const assigned = (readOnly[type] ?? []).map((path) => path.join('/'));
+    if (row.arn) {
+      const model = Object.fromEntries(assigned.map((path) => [path, path]));
+      expect(row.arn(model), String(assigned)).toMatch(/Arn$/);
+      return;
+    }
     const id = JSON.stringify(identifiers[type]);
     expect(assigned.some((path) => /Arn$/.test(path) && id.includes(path)), id).toBe(true);
   });

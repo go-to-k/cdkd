@@ -189,8 +189,10 @@ export async function applyServiceTags(input: ServiceTagsInput): Promise<Service
 
   const keys = new Set(held.kind === 'tags' ? held.tags.map((t) => t.Key) : []);
   for (const key of plan.set.keys()) keys.add(key);
+  const own = [...keys].filter((key) => !key.startsWith('aws:'));
+  // Not when the removal makes too little room: the resource would lose a tag for a refused call.
   const untagFirst =
-    plan.remove.length > 0 && [...keys].filter((key) => !key.startsWith('aws:')).length > MAX_TAGS;
+    own.length > MAX_TAGS && own.filter((key) => !plan.remove.includes(key)).length <= MAX_TAGS;
   if (untagFirst) {
     // Its own client: `maySet` must judge the tag call alone.
     const first = await input.open();

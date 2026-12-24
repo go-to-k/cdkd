@@ -55,7 +55,8 @@ cleanup() {
   local rc=$?
   set +e
   echo "==> Cleanup (errors tolerated)"
-  node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET}" --yes >/dev/null 2>&1
+  node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET}" --yes >"${WORK}/cleanup" 2>&1 \
+    || { echo "WARNING: the cleanup failed; resources may be left in ${REGION}" >&2; tail -20 "${WORK}/cleanup" >&2; }
   rm -rf "${WORK}"
   exit "${rc}"
 }
@@ -89,6 +90,11 @@ deploy() { # usage: deploy <label> <stack tags JSON> <declared tag value> <descr
     fail "$1: deploy failed"
   fi
   ! grep -q 'Stack tags were not applied' "${LOG}" || fail "$1: cdkd left the stack tags off"
+}
+assert_drift() { # usage: assert_drift <label> <stack tags JSON> <declared tag value>
+  local rc=0
+  cdkd "$2" "$3" second drift || rc=$?
+  [ "${rc}" -eq 2 ] || { cat "${LOG}" >&2; fail "$1: drift exited ${rc}, want 2"; }
 }
 read_state() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"; }
 physical_ids() {
@@ -124,8 +130,12 @@ assert_tags "phase 2" '{"team":"a"}'
 
 echo "==> Phase 3: diff a stack-tag change"
 cdkd '{"team":"b","cost":"1"}' '' second diff || { tail -40 "${LOG}" >&2; fail "phase 3: diff failed"; }
-grep -q 'Tags' "${LOG}" || { cat "${LOG}" >&2; fail "phase 3: diff shows no tag change"; }
-! grep -q 'requires replacement' "${LOG}" || { cat "${LOG}" >&2; fail "phase 3: diff plans a replacement"; }
+for id in "${IDS[@]}"; do
+  # The lines from this resource's own row to the next row.
+  awk -v id="${id}" '/^ *\[[~+-]\]/ { own = ($2 == id) } own && /Tags/ { found = 1 } END { exit !found }' \
+    <(perl -pe 's/\e\[[0-9;]*m//g' "${LOG}") || { cat "${LOG}" >&2; fail "phase 3: diff shows no tag change of ${id}"; }
+done
+! grep -qE '(requires|require) replacement' "${LOG}" || { cat "${LOG}" >&2; fail "phase 3: diff plans a replacement"; }
 echo "    OK: in place"
 
 deploy "Phase 4: change and add stack tags, beside a description" '{"team":"b","cost":"1"}' '' second
@@ -142,7 +152,7 @@ ALARM_ARN="$(jq -er '.resources.AlarmGroup.attributes.Arn' "${WORK}/state.json")
 INSTANCE_ARN="$(jq -er '.resources.Instance.physicalId' "${WORK}/state.json")"
 aws medialive create-tags --resource-arn "${ALARM_ARN}" --tags team=outside --region "${REGION}"
 aws s3control tag-resource --account-id "${ACCOUNT}" --resource-arn "${INSTANCE_ARN}" --tags Key=team,Value=outside --region "${REGION}"
-if cdkd '{"team":"b"}' x second drift; then cat "${LOG}" >&2; fail "phase 6: drift not reported"; fi
+assert_drift "phase 6" '{"team":"b"}' x
 cdkd '{"team":"b"}' x second drift --revert --yes || { tail -40 "${LOG}" >&2; fail "phase 6: revert failed"; }
 assert_tags "phase 6" '{"declared":"x","team":"b"}'
 cdkd '{"team":"b"}' x second drift || { cat "${LOG}" >&2; fail "phase 6: drift left after the revert"; }
@@ -150,10 +160,17 @@ cdkd '{"team":"b"}' x second drift || { cat "${LOG}" >&2; fail "phase 6: drift l
 deploy "Phase 7: remove every tag" '{}' '' second
 assert_tags "phase 7" '{}'
 
-deploy "Phase 8: deploy the same template" '{}' '' second
-grep -qi 'no changes' "${LOG}" || { tail -20 "${LOG}" >&2; fail "phase 8: the deploy found changes"; }
+echo "==> Phase 8: revert a tag added where the record holds none"
+aws medialive create-tags --resource-arn "${ALARM_ARN}" --tags stray=x --region "${REGION}"
+aws s3control tag-resource --account-id "${ACCOUNT}" --resource-arn "${INSTANCE_ARN}" --tags Key=stray,Value=x --region "${REGION}"
+assert_drift "phase 8" '{}' ''
+cdkd '{}' '' second drift --revert --yes || { tail -40 "${LOG}" >&2; fail "phase 8: revert failed"; }
+assert_tags "phase 8" '{}'
 
-echo "==> Phase 9: destroy"
+deploy "Phase 9: deploy the same template" '{}' '' second
+grep -qi 'no changes' "${LOG}" || { tail -20 "${LOG}" >&2; fail "phase 9: the deploy found changes"; }
+
+echo "==> Phase 10: destroy"
 cdkd '{}' '' second destroy --force || { tail -60 "${LOG}" >&2; fail "destroy failed"; }
 assert_gone "state file still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
