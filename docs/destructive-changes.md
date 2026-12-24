@@ -117,6 +117,12 @@ An allowed change can still be refused: cdkd does not delete and re-create a
 [resource that holds data](cli-deploy-safety.md#stateful-resource-guard)
 without `--force-stateful-recreation`, unless its policy is `RETAIN`.
 
+> [!WARNING]
+> v1.0.0 removes that refusal, and with it `--force-stateful-recreation`,
+> `--replace` and `--replace-resource`, which are deprecated now. From then on, a
+> resource with `RemovalPolicy.DESTROY` is replaced and its data is lost unless
+> one of the two checks above stops the deploy. Set one up before you upgrade.
+
 ## What counts as destructive
 
 A change is destructive when it replaces, deletes or orphans a resource that

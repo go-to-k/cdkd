@@ -184,7 +184,8 @@ export const aggressiveVpcParallelOption = new Option(
  */
 export const forceStatefulRecreationOption = new Option(
   '--force-stateful-recreation',
-  'Accept possible data loss on replacement. Required for stateful types ' +
+  'Deprecated: removed in v1.0.0, where no flag is needed to replace a resource. ' +
+    'Accept possible data loss on replacement. Required for stateful types ' +
     'and unreviewed types with create-only properties on the ' +
     '--recreate-via-cc-api / --recreate-via-sdk-provider pre-flight, with ' +
     '--replace, AND on the paths a plain deploy reaches with no flag: a ' +
@@ -203,7 +204,8 @@ export const forceStatefulRecreationOption = new Option(
 
 export const replaceOption = new Option(
   '--replace',
-  'Replace (DELETE + CREATE) a resource whose in-place update is rejected because an ' +
+  'Deprecated: removed in v1.0.0, where no flag is needed to replace a resource. ' +
+    'Replace (DELETE + CREATE) a resource whose in-place update is rejected because an ' +
     'immutable property changed and AWS exposes no update API for it (e.g. Lambda LayerVersion ' +
     'content, EFS AccessPoint, ECS TaskDefinition, ApiGatewayV2 immutable fields). Without this ' +
     'flag such a change fails the deploy. Stateful types (RDS / DynamoDB / EFS / any S3 bucket / ' +

@@ -201,7 +201,8 @@ export function parseReplaceResourceToken(value: string, previous: string[] | un
 
 export const replaceResourceOption = new Option(
   '--replace-resource <logicalId>',
-  "Plan the named resource's change (by CloudFormation logical id) as a " +
+  'Deprecated: removed in v1.0.0, where no flag is needed to replace a resource. ' +
+    "Plan the named resource's change (by CloudFormation logical id) as a " +
     'replacement, as a template create-only property change is: shown in the plan, ' +
     'its readers updated or replaced, created first where its name changes. For a ' +
     'property AWS refuses to update in place that cdkd does not yet know replaces ' +
@@ -212,7 +213,8 @@ export const replaceResourceOption = new Option(
 
 export const diffReplaceResourceOption = new Option(
   '--replace-resource <logicalId>',
-  'Preview the deploy option of the same name: show the named resource (by ' +
+  'Deprecated: removed in v1.0.0. ' +
+    'Preview the deploy option of the same name: show the named resource (by ' +
     'CloudFormation logical id) as the replacement the deploy plans, its readers ' +
     'updated or replaced, and the refusals it makes. Repeatable — pass the flag once ' +
     'per resource.'
