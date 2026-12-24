@@ -182,6 +182,7 @@ export async function askUnaskedReplacement(input: {
       : late.declinedError(rows.map((pc) => pc.path).join(', '));
   }
   unasked.delete(change.logicalId);
+  if (unasked.size === 0) return;
   // An earlier question this deploy may have answered already, naming only the previewed readers.
   const shown = named?.keys() ?? (await readers(rows)).map((reader) => reader.logicalId);
   for (const id of shown) unasked.delete(id);
