@@ -695,7 +695,17 @@ describe('providers that replace inside update()', () => {
   });
 
   it.each(replacing.filter(([file]) => !exempt.has(file)))('%s awaits beforeReplace', (_f, text) => {
-    expect(text).toMatch(/await (context\?\.)?beforeReplace\?\.\(\)/);
+    const asked = /await (?:\w+\?\.)?beforeReplace\?\.\('(create|delete)-first'\)/.exec(text);
+    expect(asked).not.toBeNull();
+    // 'create-first' lets a failure be read as "the old resource was never touched".
+    const firstCall = /this\.(create|delete)\w*\(/.exec(text.slice(asked!.index))?.[1];
+    expect(asked![1]).toBe(firstCall ?? 'delete');
+    if (asked![1] === 'create') {
+      const afterAsk = text.slice(asked!.index);
+      const noted = afterAsk.search(/\w+\?\.beforeOldDelete\?\.\(\)/);
+      expect(noted).toBeGreaterThan(-1);
+      expect(noted).toBeLessThan(afterAsk.search(/await this\.delete\w*\(/));
+    }
   });
 });
 
