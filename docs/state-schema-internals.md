@@ -125,8 +125,9 @@ The `create-tokens.json` sibling is the stack's create-token ledger. EFS file sy
 file systems and CloudFront origin access identities are created with a token
 the service binds to the resource for its whole life, so the token decides which
 resource a create gets back. The ledger holds a random `nonce` folded into those
-tokens, and a `sent` entry per logical id: the token its latest create sent and
-when it was first sent, written BEFORE the create is sent. It holds no secret.
+tokens, and a `sent` entry per logical id: the token its latest create sent,
+when it was first sent and the resource type (absent in an entry an older cdkd
+wrote), written BEFORE the create is sent. It holds no secret.
 
 - The nonce is replaced whenever cdkd lets go of a resource it made while the
   resource still exists. The ledger is deleted, BEFORE `state.json`, with the
@@ -140,7 +141,13 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   does not hold the token the stack's next create sends, and that create makes
   a new one, as the AWS CDK CLI does.
 - A `sent` entry is kept until the deploy that wrote it SUCCEEDS and its state
-  record names the resource. So a deploy interrupted anywhere -- during the
+  record names the resource. An entry an earlier run left goes only once AWS
+  shows that nothing its token made exists outside the record: after a
+  successful deploy (also one with no changes, or one whose template dropped
+  the resource), after `cdkd rollback` deleted the resource, and in a destroy
+  ([#9145](https://github.com/go-to-k/cdkd/issues/9145)). EFS and origin access
+  identities are looked up by the token; for FSx, no live file system may have
+  been created since the create was sent. A failed lookup keeps the entry. So a deploy interrupted anywhere -- during the
   create, or after it but before the state record named the resource -- is
   re-run with the same token, and takes the resource that interrupted run made.
 - A deploy that finds no state record but a ledger that one was saved under
@@ -172,17 +179,20 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   a resource was kept leaves the kept copy's token in the ledger. Such a
   holder, or a history that cannot be read, keeps the record as below. An entry whose logical id the record did not
   name and whose `DeletionPolicy` keeps it (`Retain` / `RetainExceptOnCreate`)
-  is let go of, unlooked-up. One that cannot be settled -- an FSx file system,
-  no synthesized template and no record row giving its type (`cdkd state
-  destroy`), a logical id the template lacks, a failed lookup or delete --
-  keeps the record and the ledger: the destroy exits 2, and the next
-  `cdkd deploy` takes the resource back by its token
-  ([#7710](https://github.com/go-to-k/cdkd/issues/7710)). FSx has no lookup by
-  token, so an FSx entry whose logical id the record names is left alone: a
-  killed FSx replacement's new file system goes unrecorded with the ledger (a
-  known residual). This needs `elasticfilesystem:DescribeFileSystems` and
+  is let go of, unlooked-up. An entry that neither the template nor the record
+  gives a policy for (`cdkd state destroy`, a logical id the template dropped)
+  is looked up by its recorded type, or as every token type when it has none:
+  nothing found settles it, and a holder is named and never deleted. A holder
+  that was not deleted, an FSx file system created since the create was sent,
+  or a failed lookup or delete keeps the record and the ledger: the destroy
+  exits 2, and the next `cdkd deploy` takes the resource back by its token
+  ([#7710](https://github.com/go-to-k/cdkd/issues/7710)). An FSx entry whose
+  logical id the record names only warns about such a file system: a killed FSx
+  replacement's new one goes unrecorded with the ledger (a known residual).
+  This needs `elasticfilesystem:DescribeFileSystems`,
   `cloudfront:ListCloudFrontOriginAccessIdentities` /
-  `GetCloudFrontOriginAccessIdentityConfig` only when such an entry exists, and
+  `GetCloudFrontOriginAccessIdentityConfig` and `fsx:DescribeFileSystems` (for
+  an FSx entry, or one with no type) only when such an entry exists, and
   `s3:ListBucketVersions` / `s3:GetObjectVersion` on the state bucket only when
   a token holder is found (without them the record is kept). Residuals of that
   history: on an unversioned bucket the earlier records are not there, so only

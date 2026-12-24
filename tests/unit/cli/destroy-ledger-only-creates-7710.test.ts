@@ -40,6 +40,12 @@ function provider(held: Record<string, string[]> = {}) {
   };
 }
 
+/** FSx reports no token, only what is young enough: here, one file system that may be it. */
+const fsxProvider = () => ({
+  findCreatedSince: vi.fn(async () => ['fs-young']),
+  delete: vi.fn(async () => undefined),
+});
+
 function frame(opts: {
   doc: CreateTokenLedgerDoc | null | 'unreadable';
   resources?: Record<string, { Type: string; DeletionPolicy?: string }>;
@@ -83,7 +89,7 @@ function frame(opts: {
     stackName: 'MyStack',
     region: 'us-east-1',
     named: namedAtStart({ resources: (opts.named ?? {}) as never }, { segments: [] }),
-    providerFor: (type) => (opts.providers?.[type] ?? provider()) as never,
+    providerFor: (type) => (opts.providers?.[type] ?? (type === FSX ? fsxProvider() : provider())) as never,
     isInterrupted: () => opts.interrupted === true,
     recordedBefore: vi.fn(async () => {
       if (opts.history === 'unreadable') throw new Error('AccessDenied');
@@ -149,36 +155,29 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
     expect(t.stored().nonce).not.toBe('n0');
   });
 
-  it('FSx cannot be found by its token: the record and the ledger are kept', async () => {
+  it('FSx: a file system young enough to be the one the token made keeps the record and the ledger', async () => {
     const t = frame({ doc: ledger(['Fsx']), resources: { Fsx: { Type: FSX } } });
     expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
     expect(t.result.skippedCount).toBe(1);
-    expect(t.warns[0]).toContain('Fsx (an FSx file system cannot be found');
+    expect(t.warns[0]).toContain('Fsx (AWS::FSx::FileSystem fs-young was created after its create was sent');
     expect(t.stateBackend.saveCreateTokenLedger).not.toHaveBeenCalled();
   });
 
-  it('no template (cdkd state destroy), or an id the template lacks: kept', async () => {
-    const none = frame({ doc: ledger(['Fs']), noTemplate: true });
-    expect(await ledgerOnlyCreatesKeepRecord(none.f)).toBe(true);
-    expect(none.warns[0]).toContain('no synthesized template');
-    const lacking = frame({ doc: ledger(['Fs']), resources: { Other: { Type: EFS } } });
-    expect(await ledgerOnlyCreatesKeepRecord(lacking.f)).toBe(true);
-    expect(lacking.warns[0]).toContain('does not declare it');
-  });
-
-  it("another stack's template is never read: a child record's retire under its parent keeps the record", async () => {
-    const efs = provider();
-    efs.findByCreateToken.mockResolvedValue(['fs-1']);
-    const t = frame({
-      doc: ledger(['Fs']),
-      resources: { Fs: { Type: EFS } },
-      templateStack: 'Parent',
-      providers: { [EFS]: efs },
-    });
-    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
-    expect(efs.findByCreateToken).not.toHaveBeenCalled();
-    expect(efs.delete).not.toHaveBeenCalled();
-    expect(t.warns[0]).toContain('no synthesized template');
+  it('no template (cdkd state destroy), an id the template lacks, or another stack\'s template: a holder is kept, nothing deleted', async () => {
+    const cases: Array<Omit<Parameters<typeof frame>[0], 'doc'>> = [
+      { noTemplate: true },
+      { resources: { Other: { Type: EFS } } },
+      { resources: { Fs: { Type: EFS } }, templateStack: 'Parent' },
+    ];
+    for (const opts of cases) {
+      const efs = provider({ 'tok-Fs': ['fs-1'] });
+      const t = frame({ doc: ledger(['Fs']), ...opts, providers: { [EFS]: efs } });
+      expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
+      expect(efs.delete).not.toHaveBeenCalled();
+      expect(t.warns[0]).toContain(
+        'fs-1 holds its create token, and neither the template nor the state record says whether to keep it'
+      );
+    }
   });
 
   it('a DeletionPolicy cdkd does not know fails closed: kept, nothing deleted', async () => {
@@ -234,7 +233,7 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
     const t = frame({ doc: ledger(['Fsx']), resources: { Fsx: { Type: FSX } } });
     await ledgerOnlyCreatesKeepRecord(t.f);
     expect(t.warns).toEqual([
-      "Stack MyStack (us-east-1): state kept, with its create-token ledger: the create-token ledger names creates no state record names, and these could not be settled: Fsx (an FSx file system cannot be found by the client request token it was created with). Run 'cdkd deploy' next, with an app that declares them, which takes such a resource back by its create token; then 'cdkd destroy' again. Deleting the state now would drop the ledger, and with it the only record of that resource.",
+      "Stack MyStack (us-east-1): state kept, with its create-token ledger: the create-token ledger names creates no state record names, and these could not be settled: Fsx (AWS::FSx::FileSystem fs-young was created after its create was sent, and AWS does not report which create token made it; nothing was deleted. If it is not this stack's, 'cdkd state orphan' drops this record). If AWS still holds such a resource, delete it there, or run 'cdkd deploy' with an app that declares it, which takes it back by its create token; then run 'cdkd destroy' again. Deleting the state now would drop the ledger, and with it the only record of that resource.",
     ]);
   });
 
@@ -289,13 +288,15 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
     expect(efs.delete).not.toHaveBeenCalled();
   });
 
-  it("a FSx entry the record's logical id names is left alone (no lookup by token)", async () => {
+  it("a FSx entry the record's logical id names never blocks the destroy, but a possible second file system is named", async () => {
     const t = frame({
       doc: ledger(['Fsx']),
       resources: { Fsx: { Type: FSX } },
       named: { Fsx: { physicalId: 'fs-0123', resourceType: FSX } },
     });
     expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(false);
+    expect(t.warns.join()).toContain('An interrupted deploy may have made another AWS::FSx::FileSystem for Fsx');
+    expect(t.warns.join()).toContain('fs-young');
   });
 
   it("the keep path lets go only of settled entries: not the record's own holder, nor a name-adopting intent", async () => {
@@ -336,7 +337,7 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
     expect(t.stateBackend.saveCreateTokenLedger).toHaveBeenCalled();
     expect(t.debug).toHaveBeenCalledWith('Could not let go of the settled create-token ledger entries');
     expect(Object.keys(t.stored().sent).sort()).toEqual(['Gone', 'X']);
-    expect(t.warns[0]).toContain('X (an FSx file system');
+    expect(t.warns[0]).toContain('X (AWS::FSx::FileSystem fs-young');
   });
 
   it('history: a holder this stack recorded before is kept, nothing deleted', async () => {

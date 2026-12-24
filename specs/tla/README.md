@@ -62,6 +62,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `create-slot/CdkdCreateSlot.tla` | Creates of a type AWS makes one at a time per account and Region (`AWS::PCS::Cluster`), in one app, in several stacks of one command, and beside one another process creates | #9005 (fixed: the creates of one process wait in line, and each lists what is still creating before it is sent; a create that failed with that code is still never re-sent) |
 | `unread-removal/CdkdUnreadRemoval.tla` | Removing a readable switch together with its write-only settings on Cloud Control (a Cloud WAN attachment's NAT gateway, a Cognito pool's MFA) across failed updates and their retries or reverts | #9041 (fixed: the removal turns off what this stack recorded, or sent while AWS showed it off, and nothing else) |
 | `lattice-target-drain/CdkdLatticeDrain.tla` | A VPC Lattice target taken off and declared again by Cloud Control updates while AWS drains it | #9083 (fixed: cdkd judges the targets by their states and registers a wanted one AWS does not hold) |
+| `ledger-entry/CdkdLedgerEntry.tla` | One logical id's create-token ledger entry through creates, replacements, dropped templates, rollbacks and destroys | #9145 (fixed: an entry goes once AWS holds nothing its token made, and a destroy looks an undeclared one up) |
 | `create-interval/CdkdCreateInterval.tla` | Creates of a type AWS accepts once per minute per account and Region (`AWS::HealthLake::FHIRDatastore`), sent by one process, with a handler that reaches the service late, and beside another process | #9027 (fixed: the sends of one process are spaced; a create that failed is still never re-sent) |
 
 ## Running
@@ -378,6 +379,10 @@ the model changed so that an invariant that held on main no longer does.
 | `lattice-target-drain/D-prefix` | `SettleBy = "list"`: the Cloud Control list alone decides (main before #9083) | AppliedIsTrue | **violated: #9083**, a target declared again is reported applied and never registered |
 | `lattice-target-drain/D-prefix-noop` | as D-prefix | NoFalseNoop | **violated: #9083**, a target taken off is reported not applied |
 | `lattice-target-drain/D-prefix-draining` | `SettleBy = "draining"`: only a target read DRAINING is registered again | AppliedIsTrue | **violated**: the drain ends between the update and the read |
+| `ledger-entry/E` | `SettleBy = "aws"`, `FindUndeclared = TRUE` (main), 4 deploys | NoUntracked, KeptMeansLeft | holds (CI) — #9145 fixed |
+| `ledger-entry/E-prefix`, `E-find-prefix` | main before #9145, and main with `FindUndeclared = FALSE` | KeptMeansLeft | **violated: #9145**, pre-fix witnesses: a destroy keeps the record of a stack with nothing left |
+| `ledger-entry/E-replace-prefix` | `SettleBy = "record"`: a success forgets every logical id its record names (main before #9145) | NoUntracked | **violated**: a killed replacement's resource, once the template is put back |
+| `ledger-entry/E-id-prefix` | `SettleBy = "id"`: a delete of the logical id's resource forgets the entry | NoUntracked | **violated**, design witness: the entry was a killed replacement's |
 | `create-interval/I` | `Spaced = Atomic = TRUE`, `Gap = Minute + Late` (main) | NoRefusedCreate, EveryCreateEnds | holds (CI) — #9027 fixed |
 | `create-interval/I-prefix` | `Spaced = FALSE` (main before #9027: every create was sent at once) | NoRefusedCreate | **violated: #9027**, pre-fix witness |
 | `create-interval/I-split-prefix` | `Atomic = FALSE` (the send is recorded in a later step than the check) | NoRefusedCreate | **violated**, witness — two waiters take the same minute |

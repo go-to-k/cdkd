@@ -15,6 +15,7 @@ import {
   isTransientFsxError,
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import { earliestOwnCreationTime, serverClockReading, withServerClock } from '../server-clock.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export async function isSameResource(
@@ -64,6 +65,43 @@ export async function readFileSystemForIdentity(
     throw new Error('DescribeFileSystems did not return exactly the file system asked for');
   }
   return { id: fileSystems[0].FileSystemId, lifecycle: fileSystems[0].Lifecycle };
+}
+
+/**
+ * FSx reports no client request token. Every live file system created since `sentAt` can be the one
+ * that create made, so only an empty answer proves something.
+ */
+export async function fileSystemsCreatedSince(
+  this: FSxFileSystemProvider,
+  resourceType: string,
+  sentAt: number
+): Promise<string[]> {
+  if (resourceType !== 'AWS::FSx::FileSystem') {
+    throw new Error(`${resourceType} takes no create token`);
+  }
+  const ids: string[] = [];
+  let nextToken: string | undefined;
+  do {
+    const command = withServerClock(
+      new DescribeFileSystemsCommand({ ...(nextToken !== undefined && { NextToken: nextToken }) })
+    );
+    const page = await this.getClient().send(command);
+    const earliest = Math.min(
+      earliestOwnCreationTime(sentAt, undefined),
+      earliestOwnCreationTime(sentAt, serverClockReading(command))
+    );
+    for (const fs of page.FileSystems ?? []) {
+      if (fs.Lifecycle === 'DELETING') continue;
+      const createdAt = fs.CreationTime?.getTime();
+      if (createdAt !== undefined && createdAt < earliest) continue;
+      if (fs.FileSystemId === undefined) {
+        throw new Error('DescribeFileSystems answered a file system with no FileSystemId');
+      }
+      ids.push(fs.FileSystemId);
+    }
+    nextToken = page.NextToken;
+  } while (nextToken !== undefined && nextToken !== '');
+  return ids;
 }
 
 export async function describeForPoll(

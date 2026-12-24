@@ -46,6 +46,7 @@ export class CreateTokenLedger {
    * these ids are refused.
    */
   private readonly unrecordedLetGo = new Map<string, unknown>();
+  private readonly sentNow = new Set<string>();
   private chain: Promise<unknown> = Promise.resolve();
   private readonly logger = getLogger().child('CreateTokenLedger');
 
@@ -103,7 +104,8 @@ export class CreateTokenLedger {
     logicalId: string,
     base: string,
     derive: (nonce: string) => string,
-    firstSentAt: number
+    firstSentAt: number,
+    resourceType?: string
   ): Promise<{
     value: string;
     earlierFirstSentAt: number | undefined;
@@ -113,6 +115,7 @@ export class CreateTokenLedger {
       if (this.unrecordedLetGo.has(logicalId)) {
         throw this.wrapLedgerError(logicalId, this.unrecordedLetGo.get(logicalId));
       }
+      this.sentNow.add(logicalId);
       const earlier = this.doc?.sent[logicalId];
       if (earlier !== undefined && earlier.base === base) {
         return {
@@ -145,7 +148,12 @@ export class CreateTokenLedger {
       }
       const value = derive(doc.nonce);
       const previous = doc.sent[logicalId];
-      doc.sent[logicalId] = { base, token: value, firstSentAt };
+      doc.sent[logicalId] = {
+        base,
+        token: value,
+        firstSentAt,
+        ...(resourceType !== undefined && { resourceType }),
+      };
       try {
         await this.persist(doc);
       } catch (error) {
@@ -211,6 +219,10 @@ export class CreateTokenLedger {
         return false;
       }
     });
+  }
+
+  sentThisRun(logicalId: string): boolean {
+    return this.sentNow.has(logicalId);
   }
 
   sentEntries(): Promise<Record<string, SentCreateToken>> {
@@ -316,7 +328,10 @@ export class CreateTokenLedger {
     });
   }
 
-  /** Only after the deploy has succeeded and its state record names each id. */
+  /**
+   * Only after the deploy has succeeded, and only for an id whose created resource its state record
+   * names or AWS proved gone.
+   */
   forget(logicalIds: readonly string[]): Promise<void> {
     return this.serialized(async () => {
       try {
@@ -328,11 +343,7 @@ export class CreateTokenLedger {
         await this.persist(doc);
       } catch (error) {
         this.stale = true;
-        this.logger.warn(
-          safeMsg`Could not clear recorded creates from this stack's create-token ledger (${
-            describeAwsFailure(error).summary
-          }); they stay until a later successful deploy clears them.`
-        );
+        warnCreatesNotForgotten(error);
       }
     });
   }
@@ -368,6 +379,16 @@ export class CreateTokenLedger {
   }
 }
 
+export function warnCreatesNotForgotten(error: unknown): void {
+  getLogger()
+    .child('CreateTokenLedger')
+    .warn(
+      safeMsg`Could not clear recorded creates from this stack's create-token ledger (${
+        describeAwsFailure(error).summary
+      }); they stay until a later successful deploy clears them.`
+    );
+}
+
 export interface CreateTokenLedgerBackend {
   loadCreateTokenLedger(stackName: string, region: string): Promise<CreateTokenLedgerDoc | null>;
   saveCreateTokenLedger(
@@ -392,6 +413,10 @@ export function ledgerForStack(
 }
 
 const ledgerStore = new AsyncLocalStorage<CreateTokenLedger>();
+
+export function boundCreateTokenLedger(): CreateTokenLedger | undefined {
+  return ledgerStore.getStore();
+}
 
 /** No token type's base may start with this prefix. */
 export const ADOPTING_CREATE_BASE = 'adopt-by-name:';
@@ -500,7 +525,7 @@ export async function noteRetainedResource(
 }
 
 export async function reserveStackCreateToken(
-  options: StackScopedCreateTokenOptions
+  options: StackScopedCreateTokenOptions & { resourceType?: string }
 ): Promise<StackCreateToken> {
   const base = stackScopedCreateToken(options);
   const ledger = ledgerStore.getStore();
@@ -512,6 +537,12 @@ export async function reserveStackCreateToken(
       ...options,
       immutableInputs: [...options.immutableInputs, { createTokenNonce: nonce }],
     });
-  const reserved = await ledger.reserve(options.logicalId, base, derive, Date.now());
+  const reserved = await ledger.reserve(
+    options.logicalId,
+    base,
+    derive,
+    Date.now(),
+    options.resourceType
+  );
   return { ...reserved, base };
 }

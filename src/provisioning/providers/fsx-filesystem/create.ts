@@ -89,6 +89,7 @@ export async function create(
   // gets a new one.
   const reservation = await reserveStackCreateToken({
     logicalId,
+    resourceType,
     immutableInputs: [
       properties['FileSystemType'],
       properties['SubnetIds'],

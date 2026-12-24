@@ -14,6 +14,7 @@ import { carriedRecordsHoldNoEchoPlaintext } from '../carried-noecho.js';
 import { redactOutputs } from '../masking.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { settleJournalAfterSuccess } from '../rollback.js';
+import { forgetSettledCreates, sdkProviders } from '../../../provisioning/create-token-holders.js';
 import {
   supersededJournalSegmentsField,
   supersededJournalStampPending,
@@ -451,17 +452,20 @@ export async function deployWithoutChanges(
 
   // A clean no-change deploy also deletes the rollback journal (e.g. after the failed resource was
   // removed from the template).
-  const journaledOrphansLeft = engine.options.dryRun
-    ? 0
-    : await settleJournalAfterSuccess(
-        engine.rollbackDeps(),
-        stackName,
-        [],
-        currentState,
-        currentState.resources,
-        currentEtag === undefined,
-        effectiveTemplate
-      );
+  const [journaledOrphansLeft] = engine.options.dryRun
+    ? [0]
+    : await Promise.all([
+        settleJournalAfterSuccess(
+          engine.rollbackDeps(),
+          stackName,
+          [],
+          currentState,
+          currentState.resources,
+          currentEtag === undefined,
+          effectiveTemplate
+        ),
+        forgetSettledCreates(currentState.resources, sdkProviders(engine.providerRegistry)),
+      ]);
   clock.lap('no-change path');
 
   return {

@@ -94,6 +94,7 @@ export async function createFileSystem(
   // only create-only inputs.
   const reservation = await reserveStackCreateToken({
     logicalId,
+    resourceType,
     immutableInputs: [
       properties['AvailabilityZoneName'],
       properties['Encrypted'],

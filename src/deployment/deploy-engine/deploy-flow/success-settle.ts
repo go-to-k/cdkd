@@ -4,7 +4,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { settleJournalAfterSuccess } from '../rollback.js';
 import { importableOutputs } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { forgetRecordedCreateTokens } from '../../../provisioning/providers/create-token-ledger.js';
+import { forgetSettledCreates, sdkProviders } from '../../../provisioning/create-token-holders.js';
 import { buildDisplayOutputs } from '../outputs.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { StackState, ResourceChange } from '../../../types/state.js';
@@ -45,7 +45,7 @@ export async function settleSuccessfulDeploy(
   }
 ): Promise<DeployResult> {
   const ledgerAndKeptCleanup = (async (): Promise<void> => {
-    await forgetRecordedCreateTokens(Object.keys(newState.resources));
+    await forgetSettledCreates(newState.resources, sdkProviders(engine.providerRegistry));
     const readopted = (await engine.generatedNameGuard?.readoptedFromRetained()) ?? [];
     if (readopted.length > 0) {
       try {

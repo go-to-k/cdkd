@@ -473,6 +473,9 @@ gates:
       - "src/deployment/replacement-name-holder/holder.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"
+      # ledger-entry/CdkdLedgerEntry.tla (#9145).
+      - "src/provisioning/create-token-holders.ts"
+      - "src/deployment/deploy-engine/deploy-flow/no-change.ts"
       # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
       - "src/provisioning/cloud-control/lattice-draining-targets.ts"
       # unread-removal/CdkdUnreadRemoval.tla (#9041).

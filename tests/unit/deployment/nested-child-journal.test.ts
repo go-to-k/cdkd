@@ -403,6 +403,34 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     );
   });
 
+  it.each([
+    ['gone', [], []],
+    ['held by a resource a killed deploy made', ['fs-2'], ['Q']],
+  ])(
+    'a create the revert took back leaves the ledger only once its token is %s (go-to-k/cdkd#9145)',
+    async (_name, holders, left) => {
+      replay.deletedCreateFor.set('Q', 1);
+      const findByCreateToken = vi.fn(async () => holders);
+      const h = harness({
+        segments: [seg('run-1', ['Q'])],
+        ctxExtra: {
+          providerRegistry: { getProviderFor: () => ({ provider: { findByCreateToken } }) },
+        },
+      });
+      const type = 'AWS::EFS::FileSystem';
+      let doc: { sent: Record<string, unknown> } = {
+        sent: { Q: { base: 'b', token: 'tok', firstSentAt: 1, resourceType: type } },
+      };
+      h.stateBackend.loadCreateTokenLedger.mockImplementation(async () => structuredClone(doc));
+      h.stateBackend.saveCreateTokenLedger.mockImplementation(async (_s, _r, next) => {
+        doc = structuredClone(next);
+      });
+      await h.run('run-1');
+      expect(findByCreateToken).toHaveBeenCalledWith(type, 'tok');
+      expect(Object.keys(doc.sent)).toEqual(left);
+    }
+  );
+
   it("replays in a scope owning the child's access keys, never the enclosing one's", async () => {
     const h = harness({
       segments: [seg('run-1', ['Q'])],

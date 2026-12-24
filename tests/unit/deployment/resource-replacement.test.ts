@@ -93,6 +93,7 @@ describe('DeployEngine - Resource Replacement', () => {
     getState: ReturnType<typeof vi.fn>;
     saveState: ReturnType<typeof vi.fn>;
     stackInstanceIdForFirstWrite: ReturnType<typeof vi.fn>;
+    loadCreateTokenLedger: ReturnType<typeof vi.fn>;
   };
 
   let mockLockManager: {
@@ -172,6 +173,7 @@ describe('DeployEngine - Resource Replacement', () => {
       stackInstanceIdForFirstWrite: vi
         .fn()
         .mockResolvedValue('00000000-0000-4000-8000-000000000000'),
+      loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     };
 
     mockLockManager = {

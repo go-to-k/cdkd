@@ -3,8 +3,8 @@
  * by a deploy killed before saving.
  */
 import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
-import type { CreateTokenLedger } from '../../../provisioning/providers/create-token-ledger.js';
-import type { RolledBackCreate } from '../../../state/name-generation.js';
+import { nothingLeftOf, type ProviderSource } from '../../../provisioning/create-token-holders.js';
+import { ADOPTING_CREATE_BASE } from '../../../provisioning/providers/create-token-ledger.js';
 import {
   nestedStackHolding,
   type EmptyConsumerReader,
@@ -17,29 +17,12 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { releaseRegistryMarkerQuietly } from '../registry-release.js';
 import { stackRegionShown } from './render.js';
 
-/**
- * Use the replay's own ledger instance: its cached copy is persisted later and would undo a second
- * writer.
- */
-export async function letGoTakenBackCreates(
-  ledger: Pick<CreateTokenLedger, 'letGo'>,
-  creates: readonly RolledBackCreate[],
-  from: number
-): Promise<number> {
-  // Capture the length before the await, so a create noted meanwhile is handled next time.
-  const through = creates.length;
-  const letGo = creates
-    .slice(from, through)
-    .filter((create) => create.record !== undefined)
-    .map((create) => create.logicalId);
-  return letGo.length === 0 || (await ledger.letGo(letGo)) ? through : from;
-}
-
 export async function ledgerHoldsRecord(
   stateBackend: Pick<S3StateBackend, 'loadCreateTokenLedger'>,
   stackName: string,
   region: string,
-  logger: ConsoleLogger
+  logger: ConsoleLogger,
+  providerFor: ProviderSource
 ): Promise<boolean> {
   const kept = (why: string): true => {
     logger.warn(
@@ -49,7 +32,16 @@ export async function ledgerHoldsRecord(
   };
   try {
     const ledger = await stateBackend.loadCreateTokenLedger(stackName, region);
-    const unundone = Object.keys(ledger?.sent ?? {});
+    const unundone: string[] = [];
+    // The record this guards is empty, so it tracks no resource.
+    for (const [logicalId, entry] of Object.entries(ledger?.sent ?? {})) {
+      if (
+        entry.base.startsWith(ADOPTING_CREATE_BASE) ||
+        !(await nothingLeftOf(logicalId, entry, new Set(), providerFor))
+      ) {
+        unundone.push(logicalId);
+      }
+    }
     if (unundone.length === 0) return false;
     return kept(
       `the create-token ledger names ${unundone.join(', ')}, whose create no rollback undid, so a resource it made may still exist.`
@@ -96,9 +88,12 @@ export async function removeFullyRolledBackRecord(
   region: string,
   logger: ConsoleLogger,
   emptied: boolean,
-  record: Pick<StackState, 'imports' | 'outputReads'>
+  record: Pick<StackState, 'imports' | 'outputReads'>,
+  providerFor: ProviderSource
 ): Promise<void> {
-  if (!emptied || (await ledgerHoldsRecord(stateBackend, stackName, region, logger))) return;
+  if (!emptied || (await ledgerHoldsRecord(stateBackend, stackName, region, logger, providerFor))) {
+    return;
+  }
   if (await nestedStacksHoldRecord(stateBackend, stackName, region, record, logger)) return;
   await stateBackend.deleteState(stackName, region);
   // Order matters: delete the record, then write the empty retained.json tombstone, then release

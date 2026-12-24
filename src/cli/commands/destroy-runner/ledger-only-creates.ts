@@ -23,23 +23,16 @@ import { shouldRetainResource, type StackState } from '../../../types/state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displaySafe, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy, plainOrDescribed, proseQuoted } from '../../../utils/pasteable-command.js';
+import {
+  possibleTypes,
+  tokenHolders,
+  type TokenHolders,
+} from '../../../provisioning/create-token-holders.js';
 import type { DeleteResourceFrame } from './delete-resource.js';
 import { loadEverRecordedPhysicalIds } from '../../../deployment/kept-in-history.js';
 import { DeploymentEventsReader } from '../../../state/deployment-events-store.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { DestroyLogger, DestroyRunnerContext, DestroyRunnerResult } from './types.js';
-
-interface TokenLookup {
-  findByCreateToken(resourceType: string, token: string): Promise<string[]>;
-}
-
-function findsByToken(provider: unknown): provider is ResourceProvider & TokenLookup {
-  return (
-    typeof provider === 'object' &&
-    provider !== null &&
-    typeof (provider as Partial<TokenLookup>).findByCreateToken === 'function'
-  );
-}
 
 export interface LedgerOnlyCreatesFrame {
   ctx: Pick<DestroyRunnerContext, 'noEchoReresolver' | 'removeProtection' | 'stackDestroy'> & {
@@ -194,7 +187,7 @@ export async function ledgerOnlyCreatesKeepRecord(frame: LedgerOnlyCreatesFrame)
   for (const [logicalId, entry] of entries) {
     const outcome: Settled = frame.isInterrupted()
       ? unsettledBecause('the destroy was interrupted first')
-      : await settle(frame, logicalId, entry.token);
+      : await settle(frame, logicalId, entry);
     if (outcome === 'drop') drop.push(logicalId);
     else if (outcome !== 'hold') unsettled.set(logicalId, outcome.why);
   }
@@ -220,7 +213,7 @@ const KNOWN_DELETION_POLICIES: ReadonlySet<string> = new Set([
 async function settle(
   frame: LedgerOnlyCreatesFrame,
   logicalId: string,
-  token: string
+  entry: SentCreateToken
 ): Promise<Settled> {
   const { ctx, logger, result, named } = frame;
   const recordNamesId = named.logicalIds.has(logicalId);
@@ -230,25 +223,28 @@ async function settle(
   );
   const declared: unknown = template?.Resources?.[logicalId];
   const declaredType = (declared as { Type?: unknown } | null | undefined)?.Type;
-  const fromTemplate = typeof declaredType === 'string';
-  const resourceType = fromTemplate ? (declaredType as string) : recorded?.resourceType;
-  if (resourceType === undefined) {
-    if (recordNamesId) return 'hold';
-    return unsettledBecause(
-      template === undefined
-        ? 'no synthesized template of this stack is at hand'
-        : 'the synthesized template does not declare it'
-    );
+  const rows = [
+    ...(typeof declaredType === 'string'
+      ? [
+          {
+            resourceType: declaredType,
+            deletionPolicy: (declared as { DeletionPolicy?: unknown }).DeletionPolicy,
+          },
+        ]
+      : []),
+    ...(recorded !== undefined ? [recorded] : []),
+  ];
+  // Only a row of the type the token was sent for says whether to keep the resource.
+  const row =
+    entry.resourceType === undefined
+      ? rows[0]
+      : rows.find((r) => r.resourceType === entry.resourceType);
+  if (row === undefined || !LEDGER_TOKEN_RESOURCE_TYPES.has(row.resourceType)) {
+    if (recordNamesId && entry.resourceType === undefined) return 'hold';
+    return settleWithoutPolicy(frame, entry);
   }
-  if (!LEDGER_TOKEN_RESOURCE_TYPES.has(resourceType)) {
-    if (recordNamesId) return 'hold';
-    return unsettledBecause(
-      safeMsg`the template declares it as ${resourceType}, which takes no create token`
-    );
-  }
-  const policy = fromTemplate
-    ? (declared as { DeletionPolicy?: unknown }).DeletionPolicy
-    : recorded?.deletionPolicy;
+  const resourceType = row.resourceType;
+  const policy = row.deletionPolicy;
   // An unknown DeletionPolicy value fails closed: it may have meant Retain.
   if (policy !== undefined && !KNOWN_DELETION_POLICIES.has(policy as string)) {
     return unsettledBecause(
@@ -265,18 +261,18 @@ async function settle(
     return 'drop';
   }
   if (resourceType === 'AWS::FSx::FileSystem') {
-    if (recordNamesId) return 'hold';
-    return unsettledBecause(
-      'an FSx file system cannot be found by the client request token it was created with'
+    const settled = await settleWithoutPolicy(frame, entry, resourceType);
+    if (!recordNamesId || typeof settled === 'string') return settled;
+    // The record's own file system is the likely one, so this only tells the user.
+    logger.warn(
+      safeMsg`  ⚠ An interrupted deploy may have made another ${resourceType} for ${logicalId}: ${settled.why}`
     );
+    return 'hold';
   }
   let holdsRecorded = false;
   try {
     const provider = await frame.providerFor(resourceType);
-    if (!findsByToken(provider)) {
-      return unsettledBecause('its provider cannot find it by its create token');
-    }
-    const ids = await provider.findByCreateToken(resourceType, token);
+    const { ids } = await tokenHolders(resourceType, entry, () => provider);
     for (const physicalId of ids) {
       if (named.physicalIds.has(physicalId)) {
         holdsRecorded = true;
@@ -344,6 +340,36 @@ async function settle(
   return holdsRecorded ? 'hold' : 'drop';
 }
 
+/** Deletes nothing: settles the entry only when AWS holds nothing its token can have made. */
+async function settleWithoutPolicy(
+  frame: LedgerOnlyCreatesFrame,
+  entry: SentCreateToken,
+  fallbackType?: string
+): Promise<Settled> {
+  let holdsRecorded = false;
+  for (const resourceType of possibleTypes(entry, fallbackType)) {
+    let holders: TokenHolders;
+    try {
+      holders = await tokenHolders(resourceType, entry, frame.providerFor);
+    } catch (error) {
+      return unsettledBecause(
+        safeMsg`the lookup of an ${resourceType} by its create token failed: ${describeAwsFailure(error).summary}`
+      );
+    }
+    const left = holders.ids.filter((id) => !frame.named.physicalIds.has(id));
+    if (left.length > 0) {
+      const shown = left.map((id) => displayPhysicalId(resourceType, id)).join(', ');
+      return unsettledBecause(
+        holders.exact
+          ? safeMsg`${shown} holds its create token, and neither the template nor the state record says whether to keep it; it was not deleted`
+          : safeMsg`${resourceType} ${shown} was created after its create was sent, and AWS does not report which create token made it; nothing was deleted. If it is not this stack's, ${proseQuoted(cdkdRemedy('cdkd state orphan'))} drops this record`
+      );
+    }
+    if (holders.ids.length > 0) holdsRecorded = true;
+  }
+  return holdsRecorded ? 'hold' : 'drop';
+}
+
 function keep(
   frame: Pick<LedgerOnlyCreatesFrame, 'stackName' | 'region' | 'logger' | 'result'>,
   why: string,
@@ -351,7 +377,7 @@ function keep(
 ): true {
   frame.result.skippedCount += count;
   frame.logger.warn(
-    safeMsg`Stack ${displayStackName(frame.stackName)} (${displaySafe(frame.region, { asciiOnly: true })}): state kept, with its create-token ledger: ${why} Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, with an app that declares them, which takes such a resource back by its create token; then ${proseQuoted(cdkdRemedy('cdkd destroy'))} again. Deleting the state now would drop the ledger, and with it the only record of that resource.`
+    safeMsg`Stack ${displayStackName(frame.stackName)} (${displaySafe(frame.region, { asciiOnly: true })}): state kept, with its create-token ledger: ${why} If AWS still holds such a resource, delete it there, or run ${proseQuoted(cdkdRemedy('cdkd deploy'))} with an app that declares it, which takes it back by its create token; then run ${proseQuoted(cdkdRemedy('cdkd destroy'))} again. Deleting the state now would drop the ledger, and with it the only record of that resource.`
   );
   return true;
 }

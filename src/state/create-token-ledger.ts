@@ -12,6 +12,8 @@ export interface SentCreateToken {
   token: string;
   /** Local epoch ms. */
   firstSentAt: number;
+  /** Absent in an entry an older cdkd wrote. */
+  resourceType?: string;
   /**
    * Local epoch ms when a name-adopting create with unknown outcome (timeout, 5xx) came back
    * failed.
@@ -79,6 +81,9 @@ export function parseCreateTokenLedger(body: string): CreateTokenLedgerDoc | nul
           base: entry.base,
           token: entry.token,
           firstSentAt: entry.firstSentAt,
+          ...(typeof (entry as { resourceType?: unknown }).resourceType === 'string' && {
+            resourceType: entry.resourceType,
+          }),
           ...(typeof (entry as { failedAt?: unknown }).failedAt === 'number' &&
             Number.isFinite((entry as { failedAt: number }).failedAt) && {
               failedAt: (entry as { failedAt: number }).failedAt,

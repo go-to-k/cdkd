@@ -92,6 +92,11 @@ import { childStateSaver } from './nested-child-state-saver.js';
 import { trackNestedRevert } from './rollback-executor/invalid-refusals.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import {
+  letGoTakenBackCreates,
+  physicalIdsOf,
+  sdkProviders,
+} from '../provisioning/create-token-holders.js';
+import {
   ledgerForStack,
   withCreateTokenLedger,
 } from '../provisioning/providers/create-token-ledger.js';
@@ -778,6 +783,17 @@ async function revertNestedChildScoped(args: {
     saver.throwIfDeclined();
     if (displacedUnsaved) {
       refuse('a kept access key could not be recorded, so its state was not saved.');
+    }
+    if (saver.persisted()) {
+      await letGoTakenBackCreates(
+        ledgerForStack(ctx.stateBackend, childStackName, region),
+        rolledBackCreates,
+        0,
+        {
+          tracked: physicalIdsOf(stateResources),
+          providerFor: sdkProviders(execCtx.providerRegistry),
+        }
+      );
     }
     if (keyHolds.keepsKeys && !saver.persisted()) {
       refuse(

@@ -1051,6 +1051,7 @@
         "secrets-dynamic-ref",
         "sns-sqs-event",
         "sns-subscription-filter",
+        "stack-copy-create-tokens",
         "stream-delete-redeploy",
         "type-change-replacement",
         "vpc-nat-gateway",

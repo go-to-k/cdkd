@@ -14104,6 +14104,7 @@
         "sqs-fifo-unnamed",
         "ssm-document-replace",
         "ssm-secure-dynamic-ref",
+        "stack-copy-create-tokens",
         "stepfunctions-removal-keep",
         "tags-propagation",
         "update-deleted-outside",
@@ -14675,6 +14676,9 @@
         ],
         "ssm-secure-dynamic-ref": [
           "l2"
+        ],
+        "stack-copy-create-tokens": [
+          "l1"
         ],
         "stepfunctions-removal-keep": [
           "l1"

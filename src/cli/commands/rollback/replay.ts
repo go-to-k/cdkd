@@ -54,7 +54,12 @@ import {
 import { withSkipPrefix, withStackScope } from '../../../provisioning/resource-name.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { recordForReplay } from './first-deploy-record.js';
-import { letGoTakenBackCreates, removeFullyRolledBackRecord } from './ledger-hold.js';
+import {
+  letGoTakenBackCreates,
+  physicalIdsOf,
+  sdkProviders,
+} from '../../../provisioning/create-token-holders.js';
+import { removeFullyRolledBackRecord } from './ledger-hold.js';
 import {
   nameScopeOf,
   retiredAfterRollback,
@@ -527,7 +532,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         ledgerLetGo = await letGoTakenBackCreates(
           createTokenLedger,
           rolledBackCreates,
-          ledgerLetGo
+          ledgerLetGo,
+          { tracked: physicalIdsOf(stateResources), providerFor: sdkProviders(providerRegistry) }
         );
       };
       try {
@@ -852,7 +858,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         Object.keys(stateResources).length === 0 &&
         survivingOrphans.length === 0 &&
         ![baseState, supersededHost].some(holdsSupersededResources),
-      baseState
+      baseState,
+      sdkProviders(providerRegistry)
     );
 
     if (declinedRewrite) {

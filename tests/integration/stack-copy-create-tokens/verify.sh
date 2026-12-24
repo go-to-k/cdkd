@@ -382,6 +382,60 @@ assert_gone "state file for ${STACK_A} still exists after the orphan arm" aws s3
 assert_gone "create-token ledger for ${STACK_A} still exists after the orphan arm (#4438)" aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(ledger_key "${STACK_A}")"
 echo "    OK: orphan arm cleaned up"
 
+echo "==> Phase 5c: a failed deploy keeps its file system, the next one drops it, then destroy"
+if CDKD_TEST_FAIL=true node "${LOCAL_DIST}" deploy "${STACK_A}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --no-rollback \
+  --yes > "${DEPLOY_LOG}" 2>&1; then
+  cat "${DEPLOY_LOG}"
+  echo "FAIL: the deploy with the refused queue succeeded (premise)" >&2
+  exit 1
+fi
+cat "${DEPLOY_LOG}"
+if ! grep -q "FailingQueue" "${DEPLOY_LOG}"; then
+  echo "FAIL: the deploy failed on something else than FailingQueue (premise)" >&2
+  exit 1
+fi
+FS_DROPPED=$(aws s3 cp "s3://${STATE_BUCKET}/$(state_key "${STACK_A}")" - | jq -r '.resources.TokenScopeFs.physicalId // empty')
+OLD_ENTRY=$(aws s3 cp "s3://${STATE_BUCKET}/$(ledger_key "${STACK_A}")" - | jq -c '.sent.TokenScopeFs // empty')
+if [ -z "${FS_DROPPED}" ] || [ -z "${OLD_ENTRY}" ]; then
+  echo "FAIL: the failed deploy kept no file system ('${FS_DROPPED}') or no ledger entry ('${OLD_ENTRY}') (premise)" >&2
+  exit 1
+fi
+if [ "$(jq -r '.resourceType // empty' <<<"${OLD_ENTRY}")" != "AWS::EFS::FileSystem" ]; then
+  echo "FAIL: the ledger entry does not name its resource type: ${OLD_ENTRY}" >&2
+  exit 1
+fi
+
+CDKD_TEST_DROP_FS=true node "${LOCAL_DIST}" deploy "${STACK_A}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+assert_gone "file system ${FS_DROPPED} still exists after the deploy that drops it" aws efs describe-file-systems --file-system-id "${FS_DROPPED}" --region "${REGION}"
+LEDGER_NOW=$(aws s3 cp "s3://${STATE_BUCKET}/$(ledger_key "${STACK_A}")" -)
+if jq -e '.sent.TokenScopeFs' <<<"${LEDGER_NOW}" >/dev/null; then
+  echo "FAIL: the ledger still names the deleted file system ${FS_DROPPED} (issue #9145 NOT closed)" >&2
+  exit 1
+fi
+echo "    OK: the deploy that deleted ${FS_DROPPED} forgot its ledger entry"
+
+# What a cdkd before #9145 leaves: the entry of the deleted file system, with no type.
+jq -c --argjson e "${OLD_ENTRY}" '.sent.TokenScopeFs = ($e | del(.resourceType))' <<<"${LEDGER_NOW}" \
+  | aws s3 cp - "s3://${STATE_BUCKET}/$(ledger_key "${STACK_A}")" --content-type application/json
+DESTROY_RC=0
+CDKD_TEST_DROP_FS=true node "${LOCAL_DIST}" destroy "${STACK_A}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --force || DESTROY_RC=$?
+if [ "${DESTROY_RC}" -ne 0 ]; then
+  echo "FAIL: the destroy exited ${DESTROY_RC} with an old ledger entry of a file system AWS no longer has (issue #9145 NOT closed)" >&2
+  exit 1
+fi
+assert_gone "state file for ${STACK_A} still exists after the dropped-file-system arm" aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "${STACK_A}")"
+assert_gone "create-token ledger for ${STACK_A} still exists after the dropped-file-system arm (#9145)" aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(ledger_key "${STACK_A}")"
+echo "    OK: the destroy finished"
+
 echo "==> Phase 6: deploy ${STACK_NET}, then ${STACK_FSX_A} and ${STACK_FSX_B} (shared subnet + security group)"
 node "${LOCAL_DIST}" deploy "${STACK_NET}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -490,4 +544,4 @@ for stack in "${STACK_FSX_A}" "${STACK_FSX_B}" "${STACK_NET}"; do
 done
 echo "    OK: FSx arm destroyed cleanly"
 
-echo "[verify] PASS -- two copies of one stack each own their EFS file system, CloudFront OAI and FSx file system (#4428); a redeploy after a RETAIN destroy or a cdkd orphan creates anew, and a re-run after a killed create takes what it made (#4438)"
+echo "[verify] PASS -- two copies of one stack each own their EFS file system, CloudFront OAI and FSx file system (#4428); a redeploy after a RETAIN destroy or a cdkd orphan creates anew, and a re-run after a killed create takes what it made (#4438); a stack that dropped its file system can be destroyed (#9145)"

@@ -96,6 +96,7 @@ export class CloudFrontOAIProvider implements ResourceProvider {
     try {
       const reservation = await reserveStackCreateToken({
         logicalId,
+        resourceType,
         immutableInputs: [],
         maxLength: 64,
       });
