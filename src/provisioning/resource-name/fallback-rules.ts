@@ -61,6 +61,37 @@ export const FALLBACK_NAME_RULES: Record<string, GeneratedNameRule> = {
     options: { maxLength: 255 },
     notAdopted: true,
   },
+  // These handlers fail without a name, which CloudFormation builds from the logical id.
+  'AWS::IoT::CustomMetric': {
+    nameProperty: 'MetricName',
+    options: { maxLength: 128 },
+    notAdopted: true,
+  },
+  'AWS::IoT::Dimension': {
+    nameProperty: 'Name',
+    options: { maxLength: 128 },
+    notAdopted: true,
+  },
+  'AWS::IoT::MitigationAction': {
+    nameProperty: 'ActionName',
+    options: { maxLength: 128 },
+    notAdopted: true,
+  },
+  'AWS::IoT::ScheduledAudit': {
+    nameProperty: 'ScheduledAuditName',
+    options: { maxLength: 128 },
+    notAdopted: true,
+  },
+  'AWS::IoT::SecurityProfile': {
+    nameProperty: 'SecurityProfileName',
+    options: { maxLength: 128 },
+    notAdopted: true,
+  },
+  'AWS::ECS::Daemon': {
+    nameProperty: 'DaemonName',
+    options: { maxLength: 255 },
+    notAdopted: true,
+  },
 
   'AWS::IAM::Role': { nameProperty: 'RoleName', options: { maxLength: 64 } },
   'AWS::IAM::Policy': { nameProperty: 'PolicyName', options: { maxLength: 64 } },

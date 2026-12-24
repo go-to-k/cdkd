@@ -1670,6 +1670,7 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::Connect::AgentStatus', [['AgentStatusArn'], ['LastModifiedRegion'], ['LastModifiedTime']]],
   ['AWS::Connect::ApprovedOrigin', []],
   ['AWS::Connect::ContactFlow', [['ContactFlowArn']]],
+  ['AWS::Connect::ContactFlowAlias', [['AliasId'], ['ContactFlowAliasArn']]],
   ['AWS::Connect::ContactFlowModule', [['ContactFlowModuleArn'], ['Status']]],
   ['AWS::Connect::ContactFlowModuleAlias', [['AliasId'], ['ContactFlowModuleAliasARN']]],
   [

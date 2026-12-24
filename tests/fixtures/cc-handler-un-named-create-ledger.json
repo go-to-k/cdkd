@@ -44,8 +44,9 @@
     },
     "AWS::AmplifyUIBuilder::Component.Name": {
       "verdict": "serviceRequiresName",
-      "detail": "omitted Name: 400 InternalFailure x2, not client token; with Name SUCCESS (handler does not generate)",
-      "region": "ap-southeast-1"
+      "detail": "omitted Name: 400 InternalFailure x2, not client token; with Name SUCCESS (handler does not generate); CloudFormation 2026-12-24 (us-east-1): HTTP 400 InternalFailure",
+      "region": "ap-southeast-1",
+      "cfnFailsTheSame": true
     },
     "AWS::AmplifyUIBuilder::Component.SourceId": {
       "verdict": "notGenerated",
@@ -61,8 +62,9 @@
     },
     "AWS::AmplifyUIBuilder::Form.Name": {
       "verdict": "serviceRequiresName",
-      "detail": "omitted Name: 400 InternalFailure x2, not client token; with Name SUCCESS (handler does not generate)",
-      "region": "ap-southeast-1"
+      "detail": "omitted Name: 400 InternalFailure x2, not client token; with Name SUCCESS (handler does not generate); CloudFormation 2026-12-24 (us-east-1): HTTP 400 InternalFailure",
+      "region": "ap-southeast-1",
+      "cfnFailsTheSame": true
     },
     "AWS::AmplifyUIBuilder::Theme.AppId": {
       "verdict": "notGenerated",
@@ -400,8 +402,9 @@
     },
     "AWS::BedrockAgentCore::GatewayTarget.Name": {
       "verdict": "serviceRequiresName",
-      "detail": "Target name is required for non-runtime targets; not generated",
-      "region": "eu-west-2"
+      "detail": "Target name is required for non-runtime targets; not generated; CloudFormation 2026-12-24 (us-east-1): \"Target name is required for non-runtime targets\"",
+      "region": "eu-west-2",
+      "cfnFailsTheSame": true
     },
     "AWS::BillingConductor::BillingGroup.PrimaryAccountId": {
       "verdict": "notGenerated",
@@ -451,8 +454,9 @@
     },
     "AWS::Chime::AppInstanceUser.Name": {
       "verdict": "serviceRequiresName",
-      "detail": "Name omitted: BadRequestException (API requires Name); handler did not generate",
-      "region": "us-east-1"
+      "detail": "Name omitted: BadRequestException (API requires Name); handler did not generate; CloudFormation 2026-12-24 (us-east-1): BadRequestException",
+      "region": "us-east-1",
+      "cfnFailsTheSame": true
     },
     "AWS::Chime::Channel.ChannelId": {
       "verdict": "handlerNamed",
@@ -662,8 +666,9 @@
       "region": "ap-southeast-1"
     },
     "AWS::Cognito::UserPoolUser.Username": {
-      "verdict": "unmeasured",
-      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+      "verdict": "handlerNamed",
+      "detail": "dIfqyTQ7kUzV91vtBPROfwROH-VMGg7grkqo6r",
+      "region": "us-east-1"
     },
     "AWS::Comprehend::DocumentClassifier.ModelKmsKeyId": {
       "verdict": "notGenerated",
@@ -1185,8 +1190,10 @@
       "region": "us-east-1"
     },
     "AWS::ECR::PullThroughCacheRule.EcrRepositoryPrefix": {
-      "verdict": "unmeasured",
-      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+      "verdict": "serviceRequiresName",
+      "detail": "\"EcrRepositoryPrefix is a required property\"; CloudFormation 2026-12-24 (us-east-1): the same",
+      "region": "us-east-1",
+      "cfnFailsTheSame": true
     },
     "AWS::ECS::CapacityProvider.ClusterName": {
       "verdict": "notGenerated",
@@ -1196,11 +1203,6 @@
       "verdict": "handlerNamed",
       "detail": "xQHj2CvxTgAkQCeKU0CqAsKP8-aNstgZBMwlQR",
       "region": "eu-central-1"
-    },
-    "AWS::ECS::Daemon.DaemonName": {
-      "verdict": "serviceRequiresName",
-      "detail": "A SUCCESS (no instances launched); B FAILED InternalFailure \"Resource Handler Internal Failure\" twice, no remnant; DaemonName is required by API, handler does not generate it, not client-token",
-      "region": "us-east-1"
     },
     "AWS::ECS::ExpressGatewayService.ServiceName": {
       "verdict": "unmeasured",
@@ -1700,13 +1702,15 @@
     },
     "AWS::ImageBuilder::ContainerRecipe.Name": {
       "verdict": "serviceRequiresName",
-      "detail": "Name required by schema oneOf; CC rejects omission",
-      "region": "us-west-2"
+      "detail": "Name required by schema oneOf; CC rejects omission; CloudFormation 2026-12-24 (us-east-1): template validation refuses it",
+      "region": "us-west-2",
+      "cfnFailsTheSame": true
     },
     "AWS::ImageBuilder::ImagePipeline.Name": {
       "verdict": "serviceRequiresName",
-      "detail": "Name required by schema oneOf; CC rejects omission",
-      "region": "us-west-2"
+      "detail": "Name required by schema oneOf; CC rejects omission; CloudFormation 2026-12-24 (us-east-1): model validation refuses it",
+      "region": "us-west-2",
+      "cfnFailsTheSame": true
     },
     "AWS::ImageBuilder::InfrastructureConfiguration.SubnetId": {
       "verdict": "notGenerated",
@@ -1762,20 +1766,6 @@
       "verdict": "notGenerated",
       "detail": "display label, never generated"
     },
-    "AWS::IoT::CustomMetric.DisplayName": {
-      "verdict": "notGenerated",
-      "detail": "display label, never generated"
-    },
-    "AWS::IoT::CustomMetric.MetricName": {
-      "verdict": "serviceRequiresName",
-      "detail": "no name -> InternalFailure NPE 'this.text is null' (not CLIENT_TOKEN; handler needs name); with name: feature unavailable to new customers",
-      "region": "us-east-1"
-    },
-    "AWS::IoT::Dimension.Name": {
-      "verdict": "serviceRequiresName",
-      "detail": "no name -> InternalFailure NPE 'this.text is null' x2 (not CLIENT_TOKEN); with name: Device Defender unavailable to new customers",
-      "region": "us-east-1"
-    },
     "AWS::IoT::DomainConfiguration.DomainConfigurationName": {
       "verdict": "handlerNamed",
       "detail": "HNadfHVBYWggzOAEGKmo7Nn0M-G05IGcRWp3fp (ServiceType DATA)",
@@ -1789,11 +1779,6 @@
       "verdict": "notGenerated",
       "detail": "defaults to AWS_Things index"
     },
-    "AWS::IoT::MitigationAction.ActionName": {
-      "verdict": "serviceRequiresName",
-      "detail": "no name -> InternalFailure with no message x2 (not CLIENT_TOKEN); with name: SUCCESS. handler needs name",
-      "region": "us-east-1"
-    },
     "AWS::IoT::Policy.PolicyName": {
       "verdict": "handlerNamed",
       "detail": "iOq9thl0JjHKnkfR5yMo51dvM_aV9fGehlFFIc",
@@ -1805,17 +1790,8 @@
       "region": "us-east-1"
     },
     "AWS::IoT::RoleAlias.RoleAlias": {
-      "verdict": "unmeasured",
-      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
-    },
-    "AWS::IoT::ScheduledAudit.ScheduledAuditName": {
-      "verdict": "serviceRequiresName",
-      "detail": "no name -> InternalFailure NPE 'this.text is null' (not CLIENT_TOKEN); with name: audit config not set up",
-      "region": "us-east-1"
-    },
-    "AWS::IoT::SecurityProfile.SecurityProfileName": {
-      "verdict": "serviceRequiresName",
-      "detail": "no name -> InternalFailure NPE 'this.text is null' (not CLIENT_TOKEN); with name: unavailable to new customers",
+      "verdict": "handlerNamed",
+      "detail": "ZpBgz0Y5ginhRxX8PU0w8e86M_P19st0dX1exw",
       "region": "us-east-1"
     },
     "AWS::IoT::SoftwarePackage.PackageName": {
@@ -1868,8 +1844,9 @@
     },
     "AWS::IoTFleetWise::SignalCatalog.Name": {
       "verdict": "serviceRequiresName",
-      "detail": "service requires name (\"name Member must not be null\"); handler does not generate",
-      "region": "us-east-1"
+      "detail": "service requires name (\"name Member must not be null\"); handler does not generate; CloudFormation 2026-12-24 (us-east-1): \"name ... must not be null\"",
+      "region": "us-east-1",
+      "cfnFailsTheSame": true
     },
     "AWS::IoTSiteWise::Asset.AssetExternalId": {
       "verdict": "createdUnnamed",
@@ -2549,8 +2526,9 @@
     },
     "AWS::Proton::ServiceTemplate.Name": {
       "verdict": "serviceRequiresName",
-      "detail": "Proton requires name (null name validation error); handler does not generate",
-      "region": "eu-west-1"
+      "detail": "Proton requires name (null name validation error); handler does not generate; CloudFormation 2026-12-24 (us-east-1): \"name ... must not be null\"",
+      "region": "eu-west-1",
+      "cfnFailsTheSame": true
     },
     "AWS::QBusiness::Plugin.ApplicationId": {
       "verdict": "notGenerated",
@@ -3005,8 +2983,9 @@
       "detail": "S3 Object Lambda closed to new customers (403)"
     },
     "AWS::S3Vectors::Index.IndexName": {
-      "verdict": "unmeasured",
-      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+      "verdict": "handlerNamed",
+      "detail": "gdz3eshxie9ack3lg2irtx4qv-gyjgosbiiwpt",
+      "region": "us-east-1"
     },
     "AWS::S3Vectors::Index.VectorBucketName": {
       "verdict": "notGenerated",
@@ -3603,8 +3582,9 @@
       "region": "ap-northeast-1"
     },
     "AWS::WAFv2::IPSet.Name": {
-      "verdict": "unmeasured",
-      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+      "verdict": "handlerNamed",
+      "detail": "WhNp7b65ZjE5jB3YNcwCn9TdK-ciwPYPkq9ZDh",
+      "region": "us-east-1"
     },
     "AWS::WAFv2::RegexPatternSet.Name": {
       "verdict": "handlerNamed",
@@ -3612,8 +3592,9 @@
       "region": "eu-west-2"
     },
     "AWS::WAFv2::RuleGroup.Name": {
-      "verdict": "unmeasured",
-      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+      "verdict": "handlerNamed",
+      "detail": "WnsktqciCh7lI9HOslf0P3zTj-f1VVkFbMnX6B",
+      "region": "us-east-1"
     },
     "AWS::WellArchitected::AgentOrganizationalProfile.DisplayName": {
       "verdict": "notGenerated",

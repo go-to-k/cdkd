@@ -779,7 +779,7 @@
     "AWS::MediaPackageV2::ChannelGroup": [["Tags"]],
     "AWS::MediaPackageV2::OriginEndpoint": [["Tags"]],
     "AWS::MediaTailor::Channel": [["LogConfiguration","LogTypes"],["Outputs"],["Tags"]],
-    "AWS::MediaTailor::Function": [["Tags"]],
+    "AWS::MediaTailor::Function": [["HlsTagProcessorConfiguration","TagFilter"],["Tags"]],
     "AWS::MediaTailor::LiveSource": [["Tags"]],
     "AWS::MediaTailor::PlaybackConfiguration": [["BeaconingConfiguration","ClientSide","AdditionalEventTypes"],["Tags"]],
     "AWS::MediaTailor::Program": [["AdBreaks"],["AdBreaks","AdBreakMetadata"],["AdBreaks","TimeSignalMessage","SegmentationDescriptors"],["AudienceMedia"],["AudienceMedia","AlternateMedia"],["AudienceMedia","AlternateMedia","AdBreaks"],["AudienceMedia","AlternateMedia","AdBreaks","AdBreakMetadata"],["AudienceMedia","AlternateMedia","AdBreaks","TimeSignalMessage","SegmentationDescriptors"]],
