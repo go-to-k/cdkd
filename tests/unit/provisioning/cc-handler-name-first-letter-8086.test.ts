@@ -198,7 +198,7 @@ const limits = JSON.parse(
 ) as { types: Record<string, { apiMaxLength: number }> };
 
 /** The baseline's exact size: lowered when a row is decided, never raised. */
-const BASELINE_CEILING = 993;
+const BASELINE_CEILING = 987;
 const baseline = readFileSync(
   new URL('../../fixtures/cc-handler-name-unreviewed-baseline.txt', import.meta.url),
   'utf8'

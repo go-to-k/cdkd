@@ -173,6 +173,12 @@ BUG_CONFIGS="$BUG_CONFIGS destroy-holdback/H-prefix:NoLostDependency"
 # kms-pending-deletion/CdkdKmsPendingDeletion.tla (#8786).
 CI_CONFIGS="$CI_CONFIGS kms-pending-deletion/P"
 BUG_CONFIGS="$BUG_CONFIGS kms-pending-deletion/P-prefix:NoSilentPending kms-pending-deletion/P-destroy-prefix:NoStuckDestroy"
+# ecs-protection/CdkdEcsProtection.tla (#9123).
+CI_CONFIGS="$CI_CONFIGS ecs-protection/E"
+BUG_CONFIGS="$BUG_CONFIGS ecs-protection/E-prefix:NoStuckGroup ecs-protection/E-owner:NoStrippedProtection ecs-protection/E-task:NoKilledTask"
+# ecs-drain/CdkdEcsDrain.tla (#9128).
+CI_CONFIGS="$CI_CONFIGS ecs-drain/D"
+BUG_CONFIGS="$BUG_CONFIGS ecs-drain/D-prefix:NoStuckDrain"
 # deadline-retry/CdkdDeadlineRetry.tla (#8836).
 CI_CONFIGS="$CI_CONFIGS deadline-retry/D"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-prefix:NoAttemptAfterTimeout"
@@ -207,6 +213,9 @@ BUG_CONFIGS="$BUG_CONFIGS unread-removal/U-prefix:RecordedTurnsOff unread-remova
 # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
 CI_CONFIGS="$CI_CONFIGS lattice-target-drain/D"
 BUG_CONFIGS="$BUG_CONFIGS lattice-target-drain/D-prefix:AppliedIsTrue lattice-target-drain/D-prefix-noop:NoFalseNoop lattice-target-drain/D-prefix-draining:AppliedIsTrue lattice-target-drain/D-prefix-delete:NoStuckDelete"
+# state-destroy-order/CdkdStateDestroyOrder.tla (#9137).
+CI_CONFIGS="$CI_CONFIGS state-destroy-order/S state-destroy-order/U"
+BUG_CONFIGS="$BUG_CONFIGS state-destroy-order/S-prefix:AllNamedDestroyed"
 # create-interval/CdkdCreateInterval.tla (#9027; I-foreign: the assumption off).
 CI_CONFIGS="$CI_CONFIGS create-interval/I"
 BUG_CONFIGS="$BUG_CONFIGS create-interval/I-prefix:NoRefusedCreate create-interval/I-split-prefix:NoRefusedCreate create-interval/I-late-prefix:NoRefusedCreate create-interval/I-foreign:NoRefusedCreate"
@@ -262,6 +271,8 @@ module_for() {
     arming-identity) echo CdkdArmingIdentity.tla ;;
     destroy-holdback) echo CdkdDestroyHoldback.tla ;;
     kms-pending-deletion) echo CdkdKmsPendingDeletion.tla ;;
+    ecs-drain) echo CdkdEcsDrain.tla ;;
+    ecs-protection) echo CdkdEcsProtection.tla ;;
     deadline-retry) echo CdkdDeadlineRetry.tla ;;
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
@@ -270,6 +281,7 @@ module_for() {
     create-intent) echo CdkdCreateIntent.tla ;;
     unread-removal) echo CdkdUnreadRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;
+    state-destroy-order) echo MC.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

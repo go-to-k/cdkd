@@ -10,6 +10,7 @@ import { parseCreateOnlyPropertyPointers } from './create-only-paths.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js';
 import { SPEC_REPLACEMENT_PATHS } from '../analyzer/replacement-rules/spec-replacement-properties.generated.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
+import { withoutInPlaceTags } from './in-place-tag-types.js';
 import { getLogger } from '../utils/logger.js';
 import { parseJsonNamingNoBody } from '../utils/json-parse-failure.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -187,6 +188,7 @@ export function withSpecReplacementPaths(
   resourceType: string,
   paths: ReadonlyArray<readonly string[]>
 ): ReadonlyArray<readonly string[]> {
+  paths = withoutInPlaceTags(resourceType, paths);
   const extra = SPEC_REPLACEMENT_PATHS.get(resourceType);
   if (extra === undefined) return paths;
   const seen = new Set(paths.map((path) => JSON.stringify(path)));

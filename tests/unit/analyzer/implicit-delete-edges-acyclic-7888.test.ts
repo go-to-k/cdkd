@@ -309,6 +309,19 @@ const KIND_FIXTURES: Record<string, { records: Records; before: string; after: s
     before: 'Cr',
     after: 'Grants',
   },
+  'ecs-service-runtime': {
+    records: {
+      Service: { resourceType: 'AWS::ECS::Service', dependencies: ['Provider'] },
+      Provider: { resourceType: 'AWS::ECS::CapacityProvider', dependencies: ['Asg'] },
+      Asg: { resourceType: 'AWS::AutoScaling::AutoScalingGroup', dependencies: ['Subnet'] },
+      Subnet: { resourceType: 'AWS::EC2::Subnet', dependencies: ['Vpc'] },
+      Vpc: { resourceType: 'AWS::EC2::VPC' },
+      Table: { resourceType: 'AWS::EC2::RouteTable', dependencies: ['Vpc'] },
+      Route: { resourceType: 'AWS::EC2::Route', dependencies: ['Table'] },
+    },
+    before: 'Service',
+    after: 'Route',
+  },
   'connect-campaigns': {
     records: {
       Campaign: {

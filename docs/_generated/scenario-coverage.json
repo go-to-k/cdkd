@@ -546,6 +546,11 @@
       "scenarios": []
     },
     {
+      "name": "asg-ecs-capacity-removal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "asg-rolling-signals",
       "annotated": false,
       "scenarios": []
@@ -1169,6 +1174,11 @@
     },
     {
       "name": "create-only-resolved-move",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "create-only-tags",
       "annotated": false,
       "scenarios": []
     },
@@ -2523,6 +2533,11 @@
       "scenarios": [
         "intrinsic-hard-arg-shapes"
       ]
+    },
+    {
+      "name": "iot-ecs-daemon-default-name",
+      "annotated": false,
+      "scenarios": []
     },
     {
       "name": "iot-topic-rule-role",
@@ -4308,6 +4323,11 @@
       "scenarios": []
     },
     {
+      "name": "state-destroy-consumer-order",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "state-info-command",
       "annotated": true,
       "scenarios": []
@@ -5339,6 +5359,7 @@
     "appconfig-environment-delete-protection",
     "appsync-schema-update-drift",
     "asg-destroy-running-instances",
+    "asg-ecs-capacity-removal",
     "asg-rolling-signals",
     "asg-singular-notification",
     "asg-update-policy",
@@ -5431,6 +5452,7 @@
     "connect-campaigns",
     "connect-instance",
     "create-only-resolved-move",
+    "create-only-tags",
     "created-before-failure-revert",
     "creation-policy-cfn-init",
     "cross-backend-same-stack",
@@ -5591,6 +5613,7 @@
     "import-secret-observed",
     "inline-parent-move",
     "inplace-attr-propagation",
+    "iot-ecs-daemon-default-name",
     "iot-topic-rule-role",
     "ivs-ad-configuration-name-replace",
     "kinesis-esm-filter",
@@ -5803,6 +5826,7 @@
     "stack-lock-renewal",
     "stage-assets",
     "state-bucket-kms",
+    "state-destroy-consumer-order",
     "stepfunctions-removal-keep",
     "stepfunctions-s3-definition",
     "stepfunctions-sync-managed-rule",

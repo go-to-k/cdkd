@@ -18,10 +18,12 @@ import {
   type ServiceTagClient,
   type ServiceTagsResult,
 } from './service-tags.js';
+import { tagMapAsList } from '../tag-list.js';
+import { CREATE_ONLY_TAG_ROWS } from './create-only-tag-services.js';
 
 type Model = Record<string, unknown>;
 
-interface ServiceTagType {
+export interface ServiceTagType {
   readonly noun: string;
   readonly service: string;
   /** What Cloud Control answers when it cannot change the tags, as measured on AWS. */
@@ -32,6 +34,8 @@ interface ServiceTagType {
    */
   readonly refusal?: string;
   readonly open: (region: string, arn: string) => Promise<ServiceTagClient>;
+  /** Reads the ARN from the model, for a type whose physical id is not one. */
+  readonly arn?: (model: Model) => unknown;
   /** For a type whose Cloud Control read answers `Tags: []` whatever AWS holds, or fails. */
   readonly list?: (arn: string) => Promise<unknown[]>;
   /**
@@ -47,7 +51,7 @@ const GLOBAL_ACCELERATOR_REGION = 'us-west-2';
 /**
  * Types whose tags Cloud Control cannot change. The read model can fail its own schema, which no patch
  * corrects: always for a credential provider, whose refused member is never read back, else depending
- * on the resource's values. Or the handler fails the tag calls. Each physical id is an ARN.
+ * on the resource's values. Or the handler fails the tag calls, or the schema makes `Tags` create-only.
  */
 export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
   string,
@@ -235,7 +239,29 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       },
     },
   ],
+  ...CREATE_ONLY_TAG_ROWS,
 ]);
+
+/** `live`, answering its tags as a list; `raw` is the model last read, in the type's own shape. */
+function listingTags(live: UpdateLiveModel, before: Model) {
+  let raw = before;
+  const listed: UpdateLiveModel = {
+    ...live,
+    read: async () => withTagList(await live.read()),
+    readRequired: async (purpose, requireModel) => {
+      const model = await live.readRequired(purpose, requireModel);
+      raw = model ?? raw;
+      return withTagList(model);
+    },
+  };
+  return { listed, raw: () => raw };
+}
+
+function withTagList<T extends Model | undefined>(model: T): T {
+  return model === undefined || !Object.hasOwn(model, 'Tags')
+    ? model
+    : { ...model, Tags: tagMapAsList(model['Tags']) };
+}
 
 export interface TypeTagsInput {
   readonly logicalId: string;
@@ -323,28 +349,37 @@ export async function applyTypeTags(
       ? type.unread.model(physicalId)
       : await live.readRequired(`find the current ${type.noun} tags`, true);
   const region = canonicalizeRegion((await input.region())?.trim());
-  if (!before || !region || !physicalId.startsWith('arn:')) {
+  const arn = before && type.arn ? type.arn(before) : physicalId;
+  if (!before || !region || typeof arn !== 'string' || !arn.startsWith('arn:')) {
     return fail(
       `Cannot identify the ${type.noun} for tagging. Check its ARN and stack region before retrying.`
     );
   }
+  const { listed, raw } = listingTags(live, before);
+  const tagInput = {
+    ...input,
+    previous: withTagList(input.previous),
+    desired: withTagList(input.desired),
+    live: listed,
+    resourceType,
+    noun: type.noun,
+  };
   const apply = async (): Promise<ServiceTagsResult> => {
     const { list } = type;
-    const held = list && { ...before, Tags: await list(physicalId) };
-    return applyServiceTags({
-      ...input,
-      resourceType,
-      noun: type.noun,
+    const held = list && { ...before, Tags: await list(arn) };
+    const result = await applyServiceTags({
+      ...tagInput,
       service: type.service,
-      before: held ?? before,
-      open: () => type.open(region, physicalId),
+      before: held ?? withTagList(before),
+      open: () => type.open(region, arn),
       ...(list && {
-        confirm: async () => ({ ...((await live.read()) ?? before), Tags: await list(physicalId) }),
+        confirm: async () => ({ ...((await live.read()) ?? before), Tags: await list(arn) }),
       }),
     });
+    return type.arn ? { ...result, model: raw() } : result;
   };
   if (onlyTags) return apply();
-  desiredServiceTags({ ...input, resourceType, noun: type.noun });
+  desiredServiceTags(tagInput);
   const patch = rest.filter((op) => !alreadyLanded(op, before, input));
   // AWS took these properties from the update before this one: not a resource left as it was.
   if (patch.length === 0) return { ...(await apply()), sent: true };

@@ -157,6 +157,7 @@ gates:
       - "src/analyzer/implicit-delete-retained-tables.ts"
       - "src/analyzer/connect-campaign-delete-edges.ts"
       - "src/analyzer/anomaly-band-delete-edges.ts"
+      - "src/analyzer/ecs-service-runtime-edges.ts"
       - "src/analyzer/lambda-vpc-deps.ts"
       # The retry classifier sits UNDER every mutating AWS call cdkd makes:
       # `withRetry` wraps every provider's create/update/delete, and
@@ -377,6 +378,7 @@ gates:
       - "src/analyzer/implicit-delete-deps.ts"
       - "src/analyzer/connect-campaign-delete-edges.ts"
       - "src/analyzer/anomaly-band-delete-edges.ts"
+      - "src/analyzer/ecs-service-runtime-edges.ts"
       - "src/provisioning/created-resource-sink.ts"
       - "src/provisioning/providers/custom-resource/delete.ts"
       - "src/provisioning/providers/nested-stack/delete.ts"
@@ -468,6 +470,9 @@ gates:
       - "src/provisioning/providers/lambda-microvm-image-provider.ts"
       - "src/provisioning/providers/lambda-web-function-endpoint-provider.ts"
       - "src/provisioning/status-read-again.ts"
+      # ecs-protection/CdkdEcsProtection.tla (#9123).
+      - "src/provisioning/providers/asg/delete.ts"
+      - "src/provisioning/providers/asg/ecs-managed-protection.ts"
       # generated-name-order/CdkdGeneratedNameOrder.tla (#9017).
       - "src/deployment/replacement-name-holder/rewritten.ts"
       - "src/deployment/replacement-name-holder/holder-probe.ts"
@@ -481,6 +486,11 @@ gates:
       - "src/deployment/deploy-engine/create-over-leftover.ts"
       # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
       - "src/provisioning/cloud-control/lattice-draining-targets.ts"
+      # state-destroy-order/CdkdStateDestroyOrder.tla (#9137).
+      - "src/cli/commands/state/destroy.ts"
+      - "src/cli/commands/state/destroy-order.ts"
+      - "src/cli/commands/destroy/helpers.ts"
+      - "src/state/active-import-consumers.ts"
       # unread-removal/CdkdUnreadRemoval.tla (#9041).
       - "src/provisioning/cc-unread-previous.ts"
       - "src/provisioning/cc-switch-removals.ts"

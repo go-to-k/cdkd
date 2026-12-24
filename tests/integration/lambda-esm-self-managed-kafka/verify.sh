@@ -426,7 +426,7 @@ if [ "${TOPIC_RC}" = "0" ]; then
   rm -f "${TOPIC_LOG}"
   exit 1
 fi
-if ! grep -qF 'Topics cannot be changed on an existing event source mapping' "${TOPIC_LOG}"; then
+if ! grep -qF 'Topics cannot be changed this way on an existing resource' "${TOPIC_LOG}"; then
   echo "FAIL: the Topics deploy failed (exit ${TOPIC_RC}) without the Topics refusal (issue #5356)" >&2
   tail -n 40 "${TOPIC_LOG}" >&2
   rm -f "${TOPIC_LOG}"
@@ -613,7 +613,7 @@ if [ "${CG_RC}" = "0" ]; then
   rm -f "${CG_LOG}"
   exit 1
 fi
-if ! grep -qF 'SelfManagedKafkaEventSourceConfig (with its ConsumerGroupId) cannot be removed' "${CG_LOG}"; then
+if ! grep -qF 'SelfManagedKafkaEventSourceConfig cannot be changed this way on an existing resource' "${CG_LOG}"; then
   echo "FAIL: the deploy failed (exit ${CG_RC}) without the ConsumerGroupId refusal (issue #7538)" >&2
   tail -n 40 "${CG_LOG}" >&2
   rm -f "${CG_LOG}"

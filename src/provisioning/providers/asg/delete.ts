@@ -42,6 +42,11 @@ import {
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { readsStatusAgain } from '../../status-read-again.js';
+import {
+  readEcsProtection,
+  releaseScaleInProtection,
+  type EcsProtection,
+} from './ecs-managed-protection.js';
 
 export async function deleteImpl(
   this: ASGProvider,
@@ -536,6 +541,10 @@ export class ScaleInRefusal extends ProvisioningError {
 }
 
 export const SCALE_IN_WAIT_MS = 900_000;
+/** Polls in which a read may still show a protection cdkd just turned off. */
+const RELEASE_LAG_POLLS = 4;
+/** Polls at 5 to 15 s: well past the 30 s ECS gives a container to stop by default. */
+const AGENT_GONE_POLLS = 6;
 
 type GroupInstance = {
   InstanceId?: string | undefined;
@@ -634,12 +643,17 @@ export async function scaleInThenDelete(
   // Construct each ScaleInRefusal at its own site so the secret-mask critic sees every error
   // construction.
   let scaledFrom: string | undefined;
+  let released = 0;
   const refusalText = (text: string): string =>
     mask(
       `Cannot delete AutoScalingGroup ${logicalId}: ${text}${
         scaledFrom === undefined
           ? ''
           : ` The group stays at capacity 0; before cdkd scaled it in it had ${scaledFrom}. Set that back (UpdateAutoScalingGroup) if the group is to keep running.`
+      }${
+        released === 0
+          ? ''
+          : ` cdkd also turned off the scale-in protection of ${released} instance(s); turn it back on (SetInstanceProtection) if the group is to keep running.`
       }${forceDeleteRemedy(context)}`
     );
   const deadlineText = (scaled: boolean): string =>
@@ -655,10 +669,12 @@ export async function scaleInThenDelete(
   const protection = group.DeletionProtection;
   if (typeof protection === 'string' && protection !== 'none') throw refusal;
   const stuck = instancesScaleInCannotTerminate(group.Instances ?? []);
-  if (stuck.length > 0) {
+  const ecs = stuck.length > 0 ? await readEcsProtection(provider, group, stuck) : undefined;
+  let toRelease = ecs?.kind === 'idle' || ecs?.kind === 'stopping' ? ecs.instanceIds : [];
+  if (stuck.length > toRelease.length) {
     throw new ScaleInRefusal(
       refusalText(
-        `scaling it to 0 cannot terminate ${stuck.length} instance(s) protected from scale in, in Standby or retained: ${describeInstances(stuck)}. ${STUCK_REMEDY}`
+        `scaling it to 0 cannot terminate ${stuck.length} instance(s) protected from scale in, in Standby or retained: ${describeInstances(stuck)}.${ecs?.kind === 'held' ? ` ECS manages this group, and ${ecs.explanation}.` : ''} ${STUCK_REMEDY}`
       ),
       resourceType,
       logicalId,
@@ -697,7 +713,7 @@ export async function scaleInThenDelete(
     ).length;
     provider.logger.info(
       mask(
-        `Scaling AutoScalingGroup ${logicalId} to 0 and waiting for its ${draining} instance(s) to terminate before deleting it`
+        `Scaling AutoScalingGroup ${logicalId} to 0 and waiting for its ${draining} instance(s) to terminate before deleting it (it had ${capacityOf(group)})`
       )
     );
     // Zero MaxSize too, so no policy or scheduled action relaunches; AWS refuses with
@@ -737,8 +753,100 @@ export async function scaleInThenDelete(
     }
   }
 
+  if (toRelease.length > 0) {
+    const held: { instances: readonly GroupInstance[] } = { instances: stuck };
+    let agentGonePolls = 0;
+    try {
+      // The scale to 0 can wait minutes for a scaling activity, so a task may have started since.
+      for (;;) {
+        let live: Awaited<ReturnType<typeof provider.describeGroup>>;
+        try {
+          live = await provider.describeGroup(physicalId);
+        } catch (error) {
+          if (!withinBudget() || !readsStatusAgain(error, provider.logger, logicalId)) throw error;
+          await pause();
+          continue;
+        }
+        if (!live) return;
+        assertRecordedGroup(live, context, logicalId, resourceType, physicalId, refusalCause);
+        held.instances = instancesScaleInCannotTerminate(live.Instances ?? []);
+        let answer: EcsProtection =
+          held.instances.length === 0
+            ? { kind: 'idle', instanceIds: [] }
+            : await readEcsProtection(provider, live, held.instances);
+        // A disconnected agent (a stack delete removes its route first) can never confirm the stop of
+        // a task that ECS has marked to stop.
+        agentGonePolls = answer.kind === 'stopping' && answer.agentGone ? agentGonePolls + 1 : 0;
+        if (answer.kind === 'stopping' && agentGonePolls > AGENT_GONE_POLLS) {
+          provider.logger.warn(
+            mask(
+              `AutoScalingGroup ${logicalId}: ${answer.explanation}. The ECS agent there is disconnected and cannot confirm the stop, so cdkd goes on without it`
+            )
+          );
+          answer = { kind: 'idle', instanceIds: answer.instanceIds };
+        }
+        throwIfDeadlineExpired();
+        // A release past the budget would strip the protection and then not delete the group.
+        if (answer.kind === 'idle' && (withinBudget() || answer.instanceIds.length === 0)) {
+          toRelease = answer.instanceIds;
+          break;
+        }
+        const readAgain =
+          answer.kind === 'stopping' || (answer.kind === 'held' && answer.transient === true);
+        if (!readAgain || !withinBudget()) {
+          throw new ScaleInRefusal(
+            refusalText(
+              `after scaling it to 0, ${held.instances.length} instance(s) stay protected from scale in, in Standby or retained: ${describeInstances(held.instances)}.${answer.kind === 'not-ecs' || answer.kind === 'idle' ? '' : ` ECS manages this group, and ${answer.explanation}.`} ${STUCK_REMEDY}`
+            ),
+            resourceType,
+            logicalId,
+            physicalId,
+            refusalCause
+          );
+        }
+        await pause();
+      }
+      if (toRelease.length > 0) {
+        provider.logger.info(
+          mask(
+            `Turning off the scale-in protection ECS left on ${toRelease.length} idle instance(s) of AutoScalingGroup ${logicalId}`
+          )
+        );
+        await releaseScaleInProtection(provider, physicalId, toRelease, (count) => {
+          released += count;
+        });
+      }
+    } catch (error) {
+      if (error instanceof ScaleInRefusal) throw error;
+      const cause = error instanceof Error ? error : undefined;
+      if (enclosingDeadlineExpired()) {
+        throw new ScaleInRefusal(
+          refusalText(
+            'the per-resource timeout (--resource-timeout) ran out after scaling it to 0, before cdkd had turned off the scale-in protection ECS left on its instances. Re-run the delete.'
+          ),
+          resourceType,
+          logicalId,
+          physicalId,
+          cause
+        );
+      }
+      // The error can be about an instance that left, so only a read proves the group gone.
+      if (provider.isNotFoundError(error) && !(await provider.describeGroup(physicalId))) return;
+      throw new ScaleInRefusal(
+        refusalText(
+          `after scaling it to 0, cdkd could not turn off the scale-in protection of ${describeInstances(held.instances)}: ${describeAwsFailure(error).summary}. ${STUCK_REMEDY}`
+        ),
+        resourceType,
+        logicalId,
+        physicalId,
+        cause
+      );
+    }
+  }
+
   let remaining: GroupInstance[] = group.Instances ?? [];
   let raisedPolls = 0;
+  let lagPolls = toRelease.length > 0 ? RELEASE_LAG_POLLS : 0;
   while (withinBudget()) {
     throwIfDeadlineExpired();
     await pause();
@@ -761,7 +869,11 @@ export async function scaleInThenDelete(
     }
     remaining = current.Instances ?? [];
     if (remaining.length > 0) {
-      const nowStuck = instancesScaleInCannotTerminate(remaining);
+      const lagging = lagPolls-- > 0;
+      const nowStuck = instancesScaleInCannotTerminate(remaining).filter(
+        (i) =>
+          !(lagging && i.LifecycleState === 'InService' && toRelease.includes(i.InstanceId ?? ''))
+      );
       if (nowStuck.length === remaining.length) {
         throw new ScaleInRefusal(
           refusalText(

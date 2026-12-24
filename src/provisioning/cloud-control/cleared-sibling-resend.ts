@@ -91,6 +91,7 @@ const REFUSING_EXCEPTIONS: ReadonlySet<string> = new Set([
   'InvalidRequestException',
   'UnsupportedActionException',
   'TypeNotFoundException',
+  'NotUpdatableException',
 ]);
 
 export function isExplicitRefusal(error: unknown): boolean {

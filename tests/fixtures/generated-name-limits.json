@@ -492,6 +492,46 @@
       "nameProperty": "CertificateIdentifier",
       "apiMaxLength": 255,
       "apiSource": "ImportCertificate CertificateIdentifier: DMS identifier rule, at most 255 (go-to-k/cdkd#8086)"
+    },
+    "AWS::IoT::CustomMetric": {
+      "nameProperty": "MetricName",
+      "schemaMaxLength": 128,
+      "schemaPattern": "[a-zA-Z0-9:_-]+",
+      "apiMaxLength": 128,
+      "apiSource": "CreateCustomMetric metricName: 1-128 (go-to-k/cdkd#9115)"
+    },
+    "AWS::IoT::Dimension": {
+      "nameProperty": "Name",
+      "schemaMaxLength": 128,
+      "schemaPattern": "[a-zA-Z0-9:_-]+",
+      "apiMaxLength": 128,
+      "apiSource": "CreateDimension name: 1-128 (go-to-k/cdkd#9115)"
+    },
+    "AWS::IoT::MitigationAction": {
+      "nameProperty": "ActionName",
+      "schemaMaxLength": 128,
+      "schemaPattern": "[a-zA-Z0-9:_-]+",
+      "apiMaxLength": 128,
+      "apiSource": "CreateMitigationAction actionName: 1-128 (go-to-k/cdkd#9115)"
+    },
+    "AWS::IoT::ScheduledAudit": {
+      "nameProperty": "ScheduledAuditName",
+      "schemaMaxLength": 128,
+      "schemaPattern": "[a-zA-Z0-9:_-]+",
+      "apiMaxLength": 128,
+      "apiSource": "CreateScheduledAudit scheduledAuditName: 1-128 (go-to-k/cdkd#9115)"
+    },
+    "AWS::IoT::SecurityProfile": {
+      "nameProperty": "SecurityProfileName",
+      "schemaMaxLength": 128,
+      "schemaPattern": "[a-zA-Z0-9:_-]+",
+      "apiMaxLength": 128,
+      "apiSource": "CreateSecurityProfile securityProfileName: 1-128 (go-to-k/cdkd#9115)"
+    },
+    "AWS::ECS::Daemon": {
+      "nameProperty": "DaemonName",
+      "apiMaxLength": 255,
+      "apiSource": "CreateDaemon daemonName: up to 255 of [A-Za-z0-9_-] (go-to-k/cdkd#9115)"
     }
   }
 }

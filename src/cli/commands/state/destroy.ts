@@ -56,6 +56,7 @@ import {
 } from './refs.js';
 import { setupStateBackend, renderRecovery, stackRegionOption } from './setup.js';
 import { refuseDestroyTargetsWithoutApp } from '../destroy-runner/emulator-custom-resources.js';
+import { orderNamedConsumersFirst } from './destroy-order.js';
 
 async function protectedRootOf(
   stackName: string,
@@ -168,7 +169,12 @@ async function stateDestroyCommand(
           `Run ${proseQuoted(cdkdRemedy('cdkd state list'))} to see available stacks.`
       );
     }
-    const stackNames = stackArgs;
+    const stackNames = await orderNamedConsumersFirst(
+      stackArgs,
+      stateRefs,
+      options.stackRegion,
+      setup
+    );
 
     logger.info(
       safeMsg`Found ${stackNames.length} stack(s) to destroy: ${stackNames.map(listedStackName).join(', ')}`

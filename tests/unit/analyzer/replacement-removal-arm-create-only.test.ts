@@ -30,6 +30,7 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async () => {
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { REPLACEMENT_EVIDENCE } from '../../../src/analyzer/replacement-rules/evidence.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
+import { withoutInPlaceTags } from '../../../src/provisioning/in-place-tag-types.js';
 import type { StackState } from '../../../src/types/state.js';
 
 /** Old values a removal is tried from: one of each JSON shape. */
@@ -54,7 +55,7 @@ async function removalReplaces(type: string, key: string, sample: unknown): Prom
 }
 
 const population = [...CREATE_ONLY_PATHS_SNAPSHOT].flatMap(([type, paths]) =>
-  paths.filter((path) => path.length === 1).map((path) => ({ type, key: path[0]! }))
+  withoutInPlaceTags(type, paths).filter((path) => path.length === 1).map((path) => ({ type, key: path[0]! }))
 );
 
 describe('a create-only top-level property replaces on its removal (go-to-k/cdkd#8648)', () => {

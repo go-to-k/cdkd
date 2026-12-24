@@ -132,7 +132,7 @@ if ! grep -qE 'Replacing Group[0-9A-F]+ \(AWS::Scheduler::ScheduleGroup\)' <<<"$
   echo "FAIL: Phase 2 never replaced the group; the deferred delete was not exercised" >&2
   exit 1
 fi
-if ! grep -qF 'GroupName addresses the schedule' <<<"${P2_PLAIN}"; then
+if ! grep -qF 'GroupName cannot be changed this way on an existing resource' <<<"${P2_PLAIN}"; then
   echo "FAIL: Phase 2 did not fail on child B's schedule refusing its GroupName change" >&2
   exit 1
 fi
