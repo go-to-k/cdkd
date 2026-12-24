@@ -44,6 +44,7 @@ import {
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
+import { SIBLING_WRITE_PAIRS } from '../../../src/provisioning/sibling-owned-members/pairs.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 guardReadRetryDelays.sleep = async () => undefined;
@@ -227,7 +228,12 @@ describe('every removal AWS refuses is undone with the earlier value (#9143)', (
       const fixed =
         reaches(await cachedCreateOnlyPropertyPaths(row.type), row.property) ||
         reaches(WRITE_ONLY_PATHS_SNAPSHOT.get(row.type), row.property) ||
-        reaches(READ_ONLY_PATHS_SNAPSHOT.get(row.type), row.property);
+        reaches(READ_ONLY_PATHS_SNAPSHOT.get(row.type), row.property) ||
+        // Another resource can have written it since the snapshot.
+        SIBLING_WRITE_PAIRS.some(
+          ({ parent, key, verdict }) =>
+            verdict !== 'none' && parent === row.type && new RegExp(`\\b${row.property}\\b`).test(key)
+        );
       const holds = (bag: Bag | undefined): boolean =>
         JSON.stringify(bag?.[row.property]) === JSON.stringify(earlier);
       const wasSent = holds(run.sent[0]);
