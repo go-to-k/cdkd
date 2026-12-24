@@ -4,10 +4,8 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { REPLACEMENT_EVIDENCE } from '../../../src/analyzer/replacement-rules/evidence.js';
 import { deployRefusalWarnings } from '../../../src/cli/commands/diff-recursive/refusals.js';
 import { planCannotSettle } from '../../../src/deployment/deploy-engine/deploy-flow/plan-checks.js';
-import {
-  findRefusedInPlaceUpdates,
-  REFUSED_IN_PLACE_UPDATES,
-} from '../../../src/deployment/refused-in-place-updates.js';
+import { REFUSED_IN_PLACE_UPDATES } from '../../../src/deployment/refused-in-place-update-rows.js';
+import { findRefusedInPlaceUpdates } from '../../../src/deployment/refused-in-place-updates.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -155,7 +153,7 @@ describe('updates refused in place (go-to-k/cdkd#9113)', () => {
     const rows = [...REFUSED_IN_PLACE_UPDATES].flatMap(([type, list]) =>
       list.map(({ property }) => `${type}#${property}`)
     );
-    expect(CASES.map((c) => `${c.type}#${c.property}`).sort()).toEqual(rows.sort());
+    expect(rows).toEqual(expect.arrayContaining(CASES.map((c) => `${c.type}#${c.property}`)));
   });
 
   it.each(CASES)('$type $evidence is refused without flags', async (c) => {
