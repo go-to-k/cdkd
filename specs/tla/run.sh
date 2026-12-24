@@ -220,6 +220,9 @@ BUG_CONFIGS="$BUG_CONFIGS state-destroy-order/S-prefix:AllNamedDestroyed"
 # create-interval/CdkdCreateInterval.tla (#9027; I-foreign: the assumption off).
 CI_CONFIGS="$CI_CONFIGS create-interval/I"
 BUG_CONFIGS="$BUG_CONFIGS create-interval/I-prefix:NoRefusedCreate create-interval/I-split-prefix:NoRefusedCreate create-interval/I-late-prefix:NoRefusedCreate create-interval/I-foreign:NoRefusedCreate"
+# export-index-removal/CdkdExportIndexRemoval.tla (#9202; K-overlap: a known limit).
+CI_CONFIGS="$CI_CONFIGS export-index-removal/E export-index-removal/K"
+BUG_CONFIGS="$BUG_CONFIGS export-index-removal/E-prefix:NoSilentStaleEntry export-index-removal/K-after-prefix:NoSilentStaleEntry export-index-removal/E-first-only:NoSilentStaleEntry export-index-removal/E-rewrite:NoSilentStaleEntry export-index-removal/E-guard:NoSilentStaleEntry export-index-removal/K-overlap:NoSilentStaleEntry"
 
 module_for() {
   case "$1" in
@@ -283,6 +286,7 @@ module_for() {
     unread-removal) echo CdkdUnreadRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;
     state-destroy-order) echo MC.tla ;;
+    export-index-removal) echo CdkdExportIndexRemoval.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

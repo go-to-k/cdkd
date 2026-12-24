@@ -179,8 +179,8 @@ describe('the state-file GETs a key-less stack costs', () => {
     gets = [];
     expect(await locks.acquireLock(ROOT, REGION)).toBe(true);
     await locks.acquireLockWithRetry(CHILD, REGION);
-    await removeExportedStackRecord(backend, CHILD, REGION, quiet);
-    await removeExportedStackRecord(backend, ROOT, REGION, quiet);
+    await removeExportedStackRecord(backend, { removeStack: async () => ({ ok: true }) }, CHILD, REGION, quiet);
+    await removeExportedStackRecord(backend, { removeStack: async () => ({ ok: true }) }, ROOT, REGION, quiet);
     await locks.releaseLock(CHILD, REGION);
     await locks.releaseLock(ROOT, REGION);
     // main reads only the legacy-layout probes and the registry marker.

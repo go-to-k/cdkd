@@ -211,7 +211,7 @@ function installSetup(backend: Partial<FakeBackend>): FakeBackend {
     region: 'us-east-1',
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: {},
+    exportIndexStore: { removeStack: async () => ({ ok: true }) },
     dispose: vi.fn(),
   });
   return full;

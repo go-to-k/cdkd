@@ -156,7 +156,7 @@ function install(): void {
     region: AMBIENT_REGION,
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: {},
+    exportIndexStore: { removeStack: async () => ({ ok: true }) },
     dispose: vi.fn(),
   });
 }

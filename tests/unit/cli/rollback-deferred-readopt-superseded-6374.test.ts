@@ -173,7 +173,7 @@ function install(opts: { superseded?: boolean } = {}): void {
     region: REGION,
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: {},
+    exportIndexStore: { removeStack: async () => ({ ok: true }) },
     dispose: vi.fn(),
   });
 }

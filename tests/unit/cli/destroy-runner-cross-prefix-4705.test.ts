@@ -305,7 +305,7 @@ describe('runDestroyForStack -- what a destroy keeps, and the registry marker (g
     h.ensureRetainedTombstone.mockImplementation(async () => {
       await gate;
     });
-    const removeStack = vi.fn(async () => undefined);
+    const removeStack = vi.fn(async (..._args: unknown[]) => ({ ok: true }));
     const deferred: Array<Promise<void>> = [];
     const provider = { delete: vi.fn(async () => undefined) };
     const ctx = {
@@ -329,7 +329,10 @@ describe('runDestroyForStack -- what a destroy keeps, and the registry marker (g
     expect(result.errorCount).toBe(0);
     // Returned with the tombstone still in flight: the next stack is not held.
     expect(h.deleteState).toHaveBeenCalledTimes(1);
-    expect(removeStack).toHaveBeenCalledTimes(1);
+    expect(removeStack.mock.calls).toEqual([
+      ['App', REGION],
+      ['App', REGION, { recordDeleted: true, rewrite: true }],
+    ]);
     expect(deferred).toHaveLength(1);
     expect(releaseLock).not.toHaveBeenCalled();
     // Deferred, so serialized: no marker release while the tombstone is open.
@@ -532,9 +535,12 @@ describe('runDestroyForStack -- what a destroy keeps, and the registry marker (g
       await gate;
       return 'released' as const;
     });
-    const removeStack = vi.fn(async () => {
-      started++;
-      await gate;
+    const removeStack = vi.fn(async (_stack: string, _region?: string, opts?: { recordDeleted?: boolean }) => {
+      if (opts?.recordDeleted === true) {
+        started++;
+        await gate;
+      }
+      return { ok: true };
     });
     (h.ctx as unknown as { exportIndexStore: unknown }).exportIndexStore = { removeStack };
     const deleted: StackState = {
@@ -557,7 +563,7 @@ describe('runDestroyForStack -- what a destroy keeps, and the registry marker (g
     const result = await run;
     expect(result.errorCount).toBe(0);
     expect(provider.delete).toHaveBeenCalledTimes(1);
-    expect(removeStack).toHaveBeenCalledWith('App', REGION);
+    expect(removeStack).toHaveBeenCalledTimes(2);
   });
 
   it('G5: a destroy that keeps the record (a delete failed) keeps the marker', async () => {

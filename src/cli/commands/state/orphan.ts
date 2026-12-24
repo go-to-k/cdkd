@@ -36,6 +36,7 @@ import {
   refuseMalformedState,
   withheldAccountClause,
 } from '../../../state/malformed-resources-bag.js';
+import { removeStackRecord } from '../../../state/stack-record-removal.js';
 import { AwsClients, runWithStackAwsClients } from '../../../utils/aws-clients.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import {
@@ -56,6 +57,7 @@ import {
   noStateInRegionError,
   resolveSingleRegion,
 } from './refs.js';
+import type { StateSetup } from './setup.js';
 import { setupStateBackend, stackRegionOption, warnOnLiveForeignLock } from './setup.js';
 
 interface StateOrphanOptions {
@@ -137,6 +139,24 @@ async function clearRetainedWithoutRecord(
   return { cleared, attempted: regions.length };
 }
 
+/** Drops what an older cdkd, or a killed run, left in the exports index of a stack with no record. */
+async function clearExportsWithoutRecord(
+  exportIndex: Pick<StateSetup['exportIndexStore'], 'removeStack'>,
+  stackName: string,
+  stackRegion: string | undefined,
+  logger: { info(message: string): void }
+): Promise<boolean> {
+  const { removed } = await exportIndex.removeStack(stackName, stackRegion, {
+    recordDeleted: true,
+  });
+  if (removed.length === 0) return false;
+  logger.info(
+    safeMsg`Removed ${removed.length} leftover export(s) of ${plainOrDescribed(stackName, 'stack name')} ` +
+      `from the exports index: an Fn::ImportValue in another stack no longer reads their old values.`
+  );
+  return true;
+}
+
 async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptions): Promise<void> {
   const logger = getLogger();
   if (options.verbose) logger.setLevel('debug');
@@ -165,6 +185,12 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
     for (const stackName of stackArgs) {
       const stackRefs = refs.filter((r) => r.stackName === stackName);
       if (stackRefs.length === 0) {
+        const clearedExports = await clearExportsWithoutRecord(
+          setup.exportIndexStore,
+          stackName,
+          options.stackRegion,
+          logger
+        );
         const { cleared, attempted } = await clearRetainedWithoutRecord(
           setup.stateBackend,
           stackName,
@@ -180,6 +206,7 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
           );
           continue;
         }
+        if (clearedExports) continue;
         logger.info(
           safeMsg`No state found for stack: ${plainOrDescribed(stackName, 'stack name')}, skipping` +
             (isPasteableIdent(stackName) ? '' : safeMsg`. ${stateListPointer()}`)
@@ -195,6 +222,16 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
           : stackRefs;
 
       if (targets.length === 0) {
+        if (
+          await clearExportsWithoutRecord(
+            setup.exportIndexStore,
+            stackName,
+            options.stackRegion,
+            logger
+          )
+        ) {
+          continue;
+        }
         throw noStateInRegionError(stackName, options.stackRegion ?? '', stackRefs, {
           described: true,
         });
@@ -266,16 +303,25 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
           // unremovable; warn first.
           await warnOnLiveForeignLock(setup.lockManager, stackName, target.region, logger);
           await noteOrphanedSignalReceiver(setup.stateBackend, stackName, target.region, logger);
-          await setup.stateBackend.deleteState(stackName, target.region, {
-            forgetKeptKeys: true,
-          });
+          const { indexSettled } = await removeStackRecord(
+            setup.stateBackend,
+            setup.exportIndexStore,
+            { stackName, region: target.region, mayPublish: true },
+            { forgetKeptKeys: true }
+          );
+          await indexSettled;
           await setup.lockManager.forceReleaseLock(stackName, target.region);
           // Order: delete record, write tombstone, then release the registry marker.
           await clearRetainedQuietly(setup.stateBackend, stackName, target.region, logger);
           await releaseRegistryMarkerQuietly(setup.stateBackend, stackName, target.region, logger);
         } else {
           await warnOnLiveForeignLock(setup.lockManager, stackName, undefined, logger);
-          await setup.stateBackend.deleteLegacyState(stackName);
+          const { indexSettled } = await removeStackRecord(
+            setup.stateBackend,
+            setup.exportIndexStore,
+            { stackName, region: undefined, mayPublish: true }
+          );
+          await indexSettled;
           await setup.lockManager.forceReleaseLock(stackName, undefined);
           await clearRetainedWithoutRecord(setup.stateBackend, stackName, undefined, logger);
         }

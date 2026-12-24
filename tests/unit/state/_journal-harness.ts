@@ -570,7 +570,7 @@ async function rollback(world: World, proc: RunProc) {
     region: REGION,
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: {},
+    exportIndexStore: { removeStack: async () => ({ ok: true }) },
     dispose: vi.fn(),
   };
   await rollbackCommand(STACK, {

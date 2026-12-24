@@ -57,6 +57,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     stateExistsOwnedBy: vi.fn(async (stack: string, region: string) =>
       world.state.has(`${stack}/${region}`)
     ),
+    listRawKeys: vi.fn(async () => [...world.index]),
     rawObjectExists: vi.fn(async (key: string) => world.index.has(key)),
   })),
 }));
@@ -73,9 +74,7 @@ vi.mock('../../../src/state/export-index-store.js', () => ({
     return {
       removeStack: async (stack: string, region: string) => {
         removals.push([args[3] as string, stack, region]);
-      },
-      removeStackIfPresent: async (stack: string, region: string) => {
-        removals.push([`${args[3] as string} (if present)`, stack, region]);
+        return { ok: true, removed: [] };
       },
     };
   }),
@@ -152,20 +151,23 @@ describe("setupStateBackend's index store also clears the OTHER candidate file (
       await setup.exportIndexStore.removeStack('Parent~Child', 'ap-northeast-1');
       expect(removals).toEqual([
         ['us-east-1', 'Parent~Child', 'ap-northeast-1'],
-        ['ap-northeast-1 (if present)', 'Parent~Child', 'ap-northeast-1'],
+        ['ap-northeast-1', 'Parent~Child', 'ap-northeast-1'],
       ]);
     } finally {
       setup.dispose();
     }
   });
 
-  it('a NAMED region gets the plain store', async () => {
+  it('a NAMED region clears the other file too', async () => {
     process.env['AWS_REGION'] = 'ap-northeast-1';
     world.index.add('cdkd/_index/us-east-1/exports.json');
     const setup = await setupStateBackend({ statePrefix: 'cdkd' });
     try {
       await setup.exportIndexStore.removeStack('S', 'ap-northeast-1');
-      expect(removals).toEqual([['ap-northeast-1', 'S', 'ap-northeast-1']]);
+      expect(removals).toEqual([
+        ['ap-northeast-1', 'S', 'ap-northeast-1'],
+        ['us-east-1', 'S', 'ap-northeast-1'],
+      ]);
     } finally {
       setup.dispose();
     }

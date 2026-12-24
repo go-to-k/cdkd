@@ -13,6 +13,10 @@ import {
   type EmptyConsumerReader,
 } from '../../../state/empty-consumer-record.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
+import {
+  removeStackRecord,
+  type StackExportsRemover,
+} from '../../../state/stack-record-removal.js';
 import type { StackState } from '../../../types/state.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
@@ -100,6 +104,7 @@ export async function removeFullyRolledBackRecord(
     Parameters<typeof releaseRegistryMarkerQuietly>[0] &
     EmptyConsumerReader &
     Pick<S3StateBackend, 'loadCreateTokenLedger' | 'deleteState'>,
+  exportIndex: StackExportsRemover,
   stackName: string,
   region: string,
   logger: ConsoleLogger,
@@ -108,11 +113,16 @@ export async function removeFullyRolledBackRecord(
 ): Promise<void> {
   if (!emptied || (await ledgerHoldsRecord(stateBackend, stackName, region, logger))) return;
   if (await nestedStacksHoldRecord(stateBackend, stackName, region, record, logger)) return;
-  await stateBackend.deleteState(stackName, region);
+  const { indexSettled } = await removeStackRecord(stateBackend, exportIndex, {
+    stackName,
+    region,
+    mayPublish: true,
+  });
   // Order matters: delete the record, then write the empty retained.json tombstone, then release
   // the registry marker.
   await recordRetainedForReadoption(stateBackend, stackName, region, [], logger);
   await releaseRegistryMarkerQuietly(stateBackend, stackName, region, logger);
+  await indexSettled;
   logger.info(
     safeMsg`State for ${stackRegionShown(stackName, region)} removed (stack fully rolled back).`
   );

@@ -29,7 +29,6 @@ const TARGETS: ReadonlyMap<string, number> = new Map([
   ['patchEntry', 1],
   ['writeIndex', 0],
   ['removeStack', 0],
-  ['removeStackIfPresent', 0],
 ]);
 
 const GUARDS = new Set([
@@ -263,13 +262,11 @@ const SITES: Record<string, Site> = {
     why: 'writes the entries updateForStack / patchEntry / removeStack produced (each classified at its caller)',
     count: 1,
   },
-  ['src/cli/region-options.ts#removeFromOther#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
-  ['src/cli/region-options.ts#get#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
-  ['src/cli/commands/destroy-runner/under-lock.ts#destroyStackUnderLock#stackName']: {
-    kind: 'carry',
-    why: "removes a destroyed stack's entries",
-    count: 2,
-  },
+  ['src/cli/export-index.ts#removeFromOthers#...args']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
+  ['src/cli/export-index.ts#get#...args']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
+  ['src/state/stack-record-removal.ts#removeStackRecord#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
+  ['src/state/stack-record-removal.ts#settle#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
+  ['src/cli/commands/state/orphan.ts#clearExportsWithoutRecord#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
 
   ['src/state/s3-state-backend.ts#saveState#<ref>']: { kind: 'definition', count: 1 },
   ['src/state/s3-state-backend.ts#putRawObject#<ref>']: { kind: 'definition', count: 1 },

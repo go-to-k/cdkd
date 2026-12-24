@@ -567,11 +567,12 @@ export async function destroyStackUnderLock({
       ));
     statePreserved = preserveState;
     if (!preserveState) {
-      result.stateDeleted = await deleteStateAndReceiver(
+      const { indexSettled } = await deleteStateAndReceiver(
         resourceFrame,
         regionForState,
         deletedKeys
       );
+      result.stateDeleted = true;
       // Kept list XOR tombstone, written after deleteState and under the stack lock; the history
       // purge must follow this write.
       const writeKept = (): Promise<void> =>
@@ -587,13 +588,9 @@ export async function destroyStackUnderLock({
         releaseRegistryMarkerAfterDestroy(ctx, stackName, regionForState, logger);
       if (ctx.deferRegistryTail !== undefined) {
         heldTail = writeKept().then(releaseMarker);
-        await ctx.exportIndexStore?.removeStack(stackName, regionForState);
+        await indexSettled;
       } else {
-        await Promise.all([
-          writeKept(),
-          releaseMarker(),
-          ctx.exportIndexStore?.removeStack(stackName, regionForState),
-        ]);
+        await Promise.all([writeKept(), releaseMarker(), indexSettled]);
       }
       await retireUnaddressedChildRecords(
         stackName,
