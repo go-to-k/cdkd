@@ -165,7 +165,8 @@ export async function recordImportedOutputs(
     if (
       names !== undefined &&
       Object.keys(recorded.outputs).length === 0 &&
-      exportSetInDoubt(template, conditions, resolved, names, deployedTemplate)
+      (recorded.refused.length > 0 ||
+        exportSetInDoubt(template, conditions, resolved, names, deployedTemplate))
     ) {
       names = undefined;
     }
@@ -260,11 +261,13 @@ function keepUnproducedStoredOutputs(
     }
   }
   const previous = new Set(importableOutputKeys(existingState));
+  // A whole stored bag owns every key, freshly resolved ones too: their values were discarded.
+  const wholeStore = bag === persisted;
   const fromStore = Object.keys(bag).filter(
     (key) =>
       previous.has(key) &&
       Object.hasOwn(persisted, key) &&
-      !(Object.hasOwn(resolved, key) && resolved[key] !== undefined)
+      (wholeStore || !(Object.hasOwn(resolved, key) && resolved[key] !== undefined))
   );
   const refused: string[] = [];
   const refusedKeys = new Set<string>();
@@ -285,9 +288,15 @@ function keepUnproducedStoredOutputs(
     }
     bag = kept;
   }
-  if (names === undefined) return { outputs: bag, exportNames: undefined, refused };
   // A legacy record lists no exportNames: every stored key it carries is one of its exports.
   const carriedExports = fromStore.filter((key) => !refusedKeys.has(key));
+  if (names === undefined) {
+    return {
+      outputs: bag,
+      exportNames: refusedKeys.size > 0 ? carriedExports : undefined,
+      refused,
+    };
+  }
   return {
     outputs: bag,
     exportNames: [...new Set([...names, ...carriedExports])].filter(

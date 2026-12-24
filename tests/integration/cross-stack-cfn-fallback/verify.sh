@@ -140,10 +140,11 @@ echo "    OK: Fn::GetStackOutput resolved via DescribeStacks fallback (${GSO_VAL
 
 echo "==> Phase 3: assert the consumer state records both reads under the CloudFormation producer's name (#9138)"
 CONSUMER_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" - --region "${REGION}")
+# The whole entry: CdkdCfnFallbackExport and SharedValue are the names lib/ spells.
 IMPORTS_HIT=$(echo "${CONSUMER_STATE}" | jq --arg s "${PRODUCER_STACK}" --arg r "${REGION}" \
-  '[.imports // [] | .[] | select(.sourceStack == $s and .sourceRegion == $r)] | length')
-OUTPUT_READS_HIT=$(echo "${CONSUMER_STATE}" | jq --arg s "${PRODUCER_STACK}" \
-  '[.outputReads // [] | .[] | select(.sourceStack == $s)] | length')
+  '[.imports // [] | .[] | select(. == {exportName: "CdkdCfnFallbackExport", sourceStack: $s, sourceRegion: $r})] | length')
+OUTPUT_READS_HIT=$(echo "${CONSUMER_STATE}" | jq --arg s "${PRODUCER_STACK}" --arg r "${REGION}" \
+  '[.outputReads // [] | .[] | select(. == {sourceStack: $s, sourceRegion: $r, outputName: "SharedValue"})] | length')
 if [ "${IMPORTS_HIT}" != "1" ] || [ "${OUTPUT_READS_HIT}" != "1" ]; then
   echo "FAIL: the CFn-sourced reads were not recorded under ${PRODUCER_STACK} (imports=${IMPORTS_HIT}, outputReads=${OUTPUT_READS_HIT}; each must be 1)" >&2
   echo "${CONSUMER_STATE}" | jq '{imports, outputReads}' >&2

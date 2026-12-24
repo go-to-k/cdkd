@@ -612,6 +612,72 @@ describe('recordImportedOutputs (#9138)', () => {
     expect(state.exportNames ?? []).not.toContain('exp-noecho-9138-value');
   });
 
+  it('refuses a stored alias the whole stored bag carries even when a fresh output shares its key', async () => {
+    const existing = record({
+      outputs: { Url: 'stored', 'exp-noecho-9138-value': 'stored-alias' },
+      exportNames: ['exp-noecho-9138-value'],
+    });
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template(
+        {
+          'exp-noecho-9138-value': { Value: { Ref: 'Queue' } },
+          Url: {
+            Value: { 'Fn::GetAtt': ['Missing', 'Arn'] },
+            Export: { Name: { 'Fn::Sub': 'x-${AWS::StackName}' } as unknown as string },
+          },
+        },
+        { Hidden: { Type: 'String', NoEcho: true, Default: 'noecho-9138-value' } }
+      ),
+      state,
+      existing
+    );
+    expect(state.exportNames ?? []).not.toContain('exp-noecho-9138-value');
+  });
+
+  it('leaves the export set unknown when a refusal removes the last stored export', async () => {
+    const existing = record({
+      outputs: { 'exp-noecho-9138-value': 'stored' },
+      exportNames: ['exp-noecho-9138-value'],
+    });
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template({}, { Hidden: { Type: 'String', NoEcho: true, Default: 'noecho-9138-value' } }),
+      state,
+      existing
+    );
+    expect(state.outputs).toEqual({});
+    expect('exportNames' in state).toBe(false);
+  });
+
+  it('lists and publishes a legacy record\'s surviving keys when a refusal trims its kept bag', async () => {
+    const legacy = record({
+      outputs: { Old: 'old', 'exp-noecho-9138-value': 'stored' },
+    });
+    const state = record();
+    const pass = await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template(
+        { Pw: { Value: `{{resolve:secretsmanager:${SECRET_ID}:SecretString:password}}` } },
+        { Hidden: { Type: 'String', NoEcho: true, Default: 'noecho-9138-value' } }
+      ),
+      state,
+      legacy
+    );
+    expect(state.outputs).toEqual({ Old: 'old' });
+    expect(state.exportNames).toEqual(['Old']);
+    await pass.publish(state);
+    expect(updateForStack.mock.calls[0]![2]).toEqual({ Old: 'old' });
+  });
+
   it('writes nothing to the index when the stack has no export now or before', async () => {
     const state = record();
     const pass = await recordImportedOutputs(
