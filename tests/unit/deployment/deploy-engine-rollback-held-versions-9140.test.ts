@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
+import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 
@@ -168,7 +169,7 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
     };
   });
 
-  async function deploy(desired: CloudFormationTemplate): Promise<void> {
+  async function deploy(desired: CloudFormationTemplate, options = {}): Promise<void> {
     const engine = new DeployEngine(
       {
         getState: () => Promise.resolve(state && { state: structuredClone(state), etag: 'etag' }),
@@ -200,7 +201,7 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
         validateResourceTypes: () => undefined,
         validateResourceProperties: () => undefined,
       } as never,
-      { dryRun: false },
+      { dryRun: false, ...options },
       REGION,
       {
         updateForStack: () => Promise.resolve(undefined),
@@ -306,6 +307,17 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
     expect(idOf('SmVersion')).not.toBe(published);
     expect([recorded('Inst'), recorded('Asg')]).toEqual(['3', '1']);
     expect(state!.resources['SmVersion']!.properties['StateMachineRevisionId']).toBe('rev-3');
+  });
+
+  it('gives a reader `--replace` replaces after a refused update the current version', async () => {
+    await rolledBack();
+    provider.update!.mockRejectedValue(
+      new ResourceUpdateNotSupportedError('AWS::AutoScaling::AutoScalingGroup', 'Asg')
+    );
+    const group = idOf('Asg');
+    await deploy(template('t3.micro', { maxSize: '1' }), { replace: true });
+    expect(idOf('Asg')).not.toBe(group);
+    expect(recorded('Asg')).toBe('3');
   });
 
   it('keeps a reader served by the first read of a record without the attribute', async () => {

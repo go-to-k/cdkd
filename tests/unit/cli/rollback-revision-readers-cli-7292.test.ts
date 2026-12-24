@@ -121,12 +121,12 @@ const OPS = [
 let calls: string[];
 let saves: StackState[];
 
-function install(): void {
+function install(ops: unknown[] = OPS, resources?: StackState['resources']): void {
   const record: StackState = {
     version: 9,
     stackName: STACK,
     region: REGION,
-    resources: {
+    resources: resources ?? {
       Jd: rec('hunt-jd', JD, { Command: 'v2' }, [], { JobDefinitionArn: `${BASE}:4` }),
       Param: rec('/p', PARAM, { Value: `${BASE}:4` }, ['Jd']),
     },
@@ -148,7 +148,7 @@ function install(): void {
       journalVersion: 1,
       stackName: STACK,
       region: REGION,
-      segments: [{ operations: structuredClone(OPS), failedOperations: [] }],
+      segments: [{ operations: structuredClone(ops), failedOperations: [] }],
     }),
     saveState: vi.fn(async (_s: string, _r: string, state: StackState) => {
       saves.push(structuredClone(state));
@@ -216,5 +216,31 @@ describe('cdkd rollback of a job definition revision (#7292)', () => {
     expect(exportLines).toEqual([
       'S: the rollback moved export ExportJd to the current physical id, revision or address; stacks importing it keep the previous one until they are redeployed.',
     ]);
+  });
+
+  it('keeps only the earlier launch template versions a reader holds (#9140)', async () => {
+    const LT = 'AWS::EC2::LaunchTemplate';
+    const version = (n: string) => ({ LatestVersionNumber: n });
+    const previousState = {
+      ...rec('lt-1', LT, { Name: 'v1' }, [], version('5')),
+      sameContentVersions: { LatestVersionNumber: { current: '5', earlier: ['1', '2'] } },
+    };
+    const op = { logicalId: 'Lt', changeType: 'UPDATE', resourceType: LT, provisionedBy: 'sdk', physicalId: 'lt-1', previousState };
+    provider.update.mockResolvedValue({ physicalId: 'lt-1', wasReplaced: false, attributes: version('7') });
+    install([op], {
+      Lt: rec('lt-1', LT, { Name: 'v2' }, [], version('6')),
+      Inst: rec('i-1', 'AWS::EC2::Instance', { Version: '1' }, ['Lt']),
+    });
+    await rollbackCommand(STACK, {
+      yes: true,
+      stateBucket: 'b',
+      region: REGION,
+    } as unknown as Parameters<typeof rollbackCommand>[1]);
+    const saved = saves.map((one) => one.resources['Lt']);
+    expect(saved[0]?.sameContentVersions?.['LatestVersionNumber']?.earlier).toEqual(['1', '2', '5']);
+    expect(saved.at(-1)).toMatchObject({ attributes: version('7') });
+    expect(saved.at(-1)?.sameContentVersions).toEqual({
+      LatestVersionNumber: { current: '7', earlier: ['1'] },
+    });
   });
 });

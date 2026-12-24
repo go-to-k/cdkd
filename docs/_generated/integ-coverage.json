@@ -9629,6 +9629,7 @@
         "rollback-deferred-old-gone",
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-lost-copy-settle",
         "rollback-observed-baseline-refresh",
         "rollback-orphan-reader-keep",
@@ -10211,6 +10212,9 @@
           "literal"
         ],
         "rollback-failure-injection": [
+          "l2"
+        ],
+        "rollback-launch-template-version": [
           "l2"
         ],
         "rollback-lost-copy-settle": [
@@ -15986,6 +15990,7 @@
         "iam-propagation-stress",
         "import-attribute-readback-final",
         "replacement-immutable-name",
+        "rollback-launch-template-version",
         "secret-substring-literal",
         "stepfunctions",
         "stepfunctions-logging",
@@ -16006,6 +16011,10 @@
         ],
         "replacement-immutable-name": [
           "l2",
+          "literal"
+        ],
+        "rollback-launch-template-version": [
+          "l1",
           "literal"
         ],
         "secret-substring-literal": [

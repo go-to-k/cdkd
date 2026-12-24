@@ -179,3 +179,51 @@ it.each([
     Subscription: [],
   });
 });
+
+it('keeps only the earlier launch template versions a reader holds (#9140)', async () => {
+  const LT = 'AWS::EC2::LaunchTemplate';
+  const lt = (Name: string, LatestVersionNumber: string) => ({
+    physicalId: 'lt-1',
+    resourceType: LT,
+    provisionedBy: 'sdk',
+    properties: { Name },
+    attributes: { LatestVersionNumber },
+  });
+  const op = {
+    ...update,
+    logicalId: 'Lt',
+    resourceType: LT,
+    previousResourceType: LT,
+    physicalId: 'lt-1',
+    properties: { Name: 'v2' },
+    previousState: {
+      ...lt('v1', '5'),
+      sameContentVersions: { LatestVersionNumber: { current: '5', earlier: ['1', '3'] } },
+    },
+  };
+  const Inst = {
+    physicalId: 'i-1',
+    resourceType: 'AWS::EC2::Instance',
+    provisionedBy: 'sdk',
+    properties: { Version: '1' },
+    attributes: {},
+    dependencies: ['Lt'],
+  };
+  const own = { ...stateOf({}), resources: { Lt: lt('v2', '6'), Inst } };
+  const reverting = {
+    ...provider,
+    update: vi.fn(async () => ({
+      physicalId: 'lt-1',
+      wasReplaced: false,
+      attributes: { LatestVersionNumber: '7' },
+    })),
+    readCurrentState: vi.fn(async () => undefined),
+  };
+  saveState.mockClear();
+  await run(loadState(own), [[op]], reverting);
+  const saved = saveState.mock.calls.at(-1)![2] as { resources: Record<string, object> };
+  expect(saved.resources['Lt']).toMatchObject({
+    attributes: { LatestVersionNumber: '7' },
+    sameContentVersions: { LatestVersionNumber: { current: '7', earlier: ['1'] } },
+  });
+});
