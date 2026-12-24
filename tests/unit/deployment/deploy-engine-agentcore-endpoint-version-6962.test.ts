@@ -189,6 +189,7 @@ describe('DeployEngine - a runtime endpoint follows its runtime to the new versi
         updateForStack: () => Promise.resolve(undefined),
         prefetch: () => Promise.resolve(undefined),
         lookup: () => Promise.resolve(null),
+        loadCount: 1,
         patchEntry: () => Promise.resolve(undefined),
       } as never
     );

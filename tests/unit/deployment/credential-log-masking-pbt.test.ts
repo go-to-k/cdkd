@@ -210,6 +210,7 @@ function exportIndex(): ExportIndexStore {
       Object.hasOwn(world.indexEntries, name)
         ? structuredClone(world.indexEntries[name])
         : await chain.lookup(name),
+    loadCount: 1,
     patchEntry: async () => true,
   } as unknown as ExportIndexStore;
 }

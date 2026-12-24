@@ -198,6 +198,40 @@ describe('removing a record leaves no exports-index entry an import would trust 
     expect(w.entries()).toEqual(KEPT);
   });
 
+  it('an import whose scan outlasts a reload by another import does not write the entry back', async () => {
+    const w = world(false);
+    const gate = () => {
+      let open!: () => void;
+      const passed = new Promise<void>((resolve) => (open = resolve));
+      return { open, passed };
+    };
+    const [held, removed, firstDone] = [gate(), gate(), gate()];
+    const consumer = w.open('c0', async (command) => {
+      if (command instanceof PutObjectCommand && command.input.Key === INDEX) {
+        held.open();
+        await removed.passed;
+      }
+    });
+    const read = consumer.backend.getState.bind(consumer.backend);
+    let reads = 0;
+    vi.spyOn(consumer.backend, 'getState').mockImplementation(async (...args) => {
+      const second = ++reads === 2;
+      const got = await read(...args);
+      if (second) await firstDone.passed;
+      return got;
+    });
+    const patch = vi.spyOn(consumer.index, 'patchEntry');
+    const values = Promise.all([importOnce(consumer), importOnce(consumer)]);
+    await held.passed;
+    await remove(w.open('remover'));
+    removed.open();
+    await patch.mock.results[0]!.value;
+    firstDone.open();
+    expect(await values).toEqual(['old', 'old']);
+    expect(patch).toHaveBeenCalledTimes(2);
+    expect(w.entries()).toEqual(KEPT);
+  });
+
   it('after a kill at any write, a missing record never leaves its entry behind', async () => {
     const whole = world(true);
     await remove(whole.open('remover'));

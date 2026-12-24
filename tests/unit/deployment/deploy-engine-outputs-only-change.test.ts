@@ -120,6 +120,7 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
     updateForStack: ReturnType<typeof vi.fn>;
     prefetch: ReturnType<typeof vi.fn>;
     lookup: ReturnType<typeof vi.fn>;
+    loadCount: 1,
     patchEntry: ReturnType<typeof vi.fn>;
   };
 
@@ -175,6 +176,7 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
       updateForStack: vi.fn().mockResolvedValue(undefined),
       prefetch: vi.fn().mockResolvedValue(undefined),
       lookup: vi.fn().mockResolvedValue(null),
+      loadCount: 1,
       patchEntry: vi.fn().mockResolvedValue(undefined),
     };
   });
