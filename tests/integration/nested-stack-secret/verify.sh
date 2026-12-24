@@ -1688,7 +1688,40 @@ if grep -qE 'Cannot (roll|revert) ' <<<"${PIECE_OUT}"; then
   diag_output "${PIECE_OUT}"
   exit 1
 fi
+if ! grep -qE 'PieceReader restored successfully' <<<"${PIECE_OUT}"; then
+  echo "FAIL: the rollback did not restore PieceReader (issue #9160)" >&2
+  diag_output "${PIECE_OUT}"
+  exit 1
+fi
 piece_assert "after the rolled-back deploy" "edited"
+
+echo "==> Phase 2f: #9160, the property that holds the piece is itself changed by a deploy that fails"
+PIECE_VERSION="$(piece_live Version)"
+set +e
+PIECE_OUT="$(CDKD_TEST_UPDATE="${PIECE_BASE_MODE},piece-moved,piece-fail" node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes 2>&1)"
+PIECE_RC=$?
+set -e
+if [ "${PIECE_RC}" -eq 0 ]; then
+  echo "FAIL: premise: the deploy with an invalid SQS queue exited 0 (issue #9160)" >&2
+  exit 1
+fi
+scan_verbose_output "phase 2f failing deploy" "${PIECE_OUT}"
+if [ "$(piece_live Version)" = "${PIECE_VERSION}" ]; then
+  echo "FAIL: premise: the failing deploy never updated PieceReader (issue #9160)" >&2
+  diag_output "${PIECE_OUT}"
+  exit 1
+fi
+if [ "$(piece_live Value)" != "${PIECE_TAIL_VALUE}" ]; then
+  if grep -qE 'PieceReader restored' <<<"${PIECE_OUT}" ||
+    ! grep -qF 'Cannot roll PieceReader back: the deploy changed Value' <<<"${PIECE_OUT}"; then
+    echo "FAIL: AWS holds the new value, and the rollback does not say so (issue #9160)" >&2
+    diag_output "${PIECE_OUT}"
+    exit 1
+  fi
+fi
+deploy_2d "${PIECE_BASE_MODE},piece-edit" "the earlier template after the refused rollback"
+piece_assert "after deploying the earlier template again" "edited"
 
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \

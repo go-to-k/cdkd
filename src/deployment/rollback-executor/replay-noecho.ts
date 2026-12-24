@@ -58,6 +58,12 @@ interface FailedRead {
   readonly denied?: ReadDenial;
 }
 
+interface ReplayedUpdate {
+  readonly movedKeys?: readonly string[] | undefined;
+  /** Set on a failed update only: whether AWS applied it is not known. */
+  readonly attemptedProperties?: Record<string, unknown> | undefined;
+}
+
 export interface SubstitutedLeaf {
   readonly coordinate: NoEchoCoordinate;
   readonly value: unknown;
@@ -101,6 +107,54 @@ function unreadableNoEchoLeafRefusal(
         `deploy).`,
       'ROLLBACK_REDACTED_BASELINE'
     )
+  );
+}
+
+/** The journal of an older cdkd names no moved property; the saved records then tell. */
+function movedKeyTest(
+  op: ReplayedUpdate,
+  baseline: ResourceState,
+  live: ResourceState,
+  inMemory: boolean
+): (key: string) => boolean {
+  if (op.movedKeys !== undefined) return (key) => op.movedKeys!.includes(key);
+  // Those records hold plain text and carry no fingerprint yet.
+  if (inMemory) return () => false;
+  const before = maskedPropertyFingerprintsOf(baseline);
+  const after = maskedPropertyFingerprintsOf(live);
+  return (key) =>
+    (before.has(key) && after.has(key) && before.get(key) !== after.get(key)) ||
+    (Object.hasOwn(live.properties ?? {}, key) && !holdsMaskLeaf(live.properties[key]));
+}
+
+function movedLeafRefusal(logicalId: string, coordinates: readonly NoEchoCoordinate[]): CdkdError {
+  return markNonRetryable(
+    new CdkdError(
+      `Cannot roll ${shownLogicalId(logicalId)} back: the deploy changed ` +
+        `${shownPaths(coordinates)}, and its recorded baseline holds the earlier value only as ` +
+        `the redaction mask ('${SECRET_MASK}'). AWS now holds the new value, so cdkd cannot read ` +
+        `the earlier one back and sent nothing. Restore the property with ` +
+        `${proseQuoted(cdkdRemedy('cdkd deploy'))} of the earlier template, which sends its value again.`,
+      'ROLLBACK_REDACTED_BASELINE'
+    )
+  );
+}
+
+/** What a restore line adds for properties that were sent the value AWS holds now. */
+export function sentNowNote(
+  keys: ReadonlySet<string>,
+  substituted: readonly SubstitutedLeaf[]
+): string {
+  const paths = [
+    ...new Set([
+      ...[...keys].map((key) => shownPaths([[key]])),
+      ...substituted.map(({ coordinate }) => shownPaths([coordinate])),
+    ]),
+  ].sort();
+  if (paths.length === 0) return '';
+  return (
+    `; ${paths.join(', ')} ${paths.length === 1 ? 'keeps' : 'keep'} the value AWS holds now, ` +
+    `because state records the earlier one only as '${SECRET_MASK}'`
   );
 }
 
@@ -228,6 +282,7 @@ async function readLive(
 
 export async function substituteMarkedNoEchoLeaves(input: {
   desired: Record<string, unknown> | undefined;
+  op: ReplayedUpdate;
   baseline: ResourceState;
   live: ResourceState;
   logicalId: string;
@@ -308,6 +363,16 @@ export async function substituteMarkedNoEchoLeaves(input: {
   ) {
     return { ...identity, inert: pending };
   }
+  const movedKey = movedKeyTest(input.op, baseline, live, ctx.liveRecordsInMemory === true);
+  const moved = pending.filter((coordinate) => movedKey(String(coordinate[0])));
+  // A failed update may not have reached AWS; its attempted value tells the two apart.
+  const attemptedAt = (coordinate: NoEchoCoordinate): unknown =>
+    valueAtCoordinate(input.op.attemptedProperties, coordinate);
+  const undecidable = moved.filter((coordinate) => {
+    const attempted = attemptedAt(coordinate);
+    return attempted === undefined || holdsMaskLeaf(attempted);
+  });
+  if (undecidable.length > 0) throw movedLeafRefusal(logicalId, undecidable);
   const read = await readLive(live, baseline, pending, logicalId, ctx);
   if ('failure' in read) {
     throw unreadableNoEchoLeafRefusal(logicalId, pending, read.failure, read.denied);
@@ -333,6 +398,17 @@ export async function substituteMarkedNoEchoLeaves(input: {
   }
   if (unreadable.length > 0)
     throw unreadableNoEchoLeafRefusal(logicalId, unreadable, 'not-readable');
+  const applied = values.filter(
+    ({ coordinate, value }) =>
+      moved.includes(coordinate) &&
+      canonicalJson(scalarText(attemptedAt(coordinate))) === canonicalJson(scalarText(value))
+  );
+  if (applied.length > 0) {
+    throw movedLeafRefusal(
+      logicalId,
+      applied.map(({ coordinate }) => coordinate)
+    );
+  }
   let substituted: Record<string, unknown> = desired;
   for (const { coordinate, value } of values) {
     for (const leaf of loggableLeavesOf(value)) recordLogOnlyParameterValue(secrets, leaf);
@@ -367,6 +443,9 @@ export async function substituteMarkedNoEchoLeaves(input: {
     },
   };
 }
+
+const scalarText = (value: unknown): unknown =>
+  typeof value === 'number' || typeof value === 'boolean' ? String(value) : value;
 
 function loggableLeavesOf(value: unknown): unknown[] {
   if (value === null || typeof value !== 'object') return [value];

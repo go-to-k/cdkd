@@ -144,6 +144,7 @@ describe('withGuardReadRetry (#7269)', () => {
       .mockRejectedValueOnce(throttle())
       .mockResolvedValueOnce({ MasterUserPassword: 'live-value' });
     const out = await substituteMarkedNoEchoLeaves({
+      op: {},
       desired: { MasterUserPassword: '***' },
       baseline: record,
       live: record,

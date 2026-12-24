@@ -80,7 +80,7 @@ import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-remo
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter } from './replay-put-back.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
-import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
+import { maskRestoredNoEchoRecord, sentNowNote, substituteMarkedNoEchoLeaves } from './replay-noecho.js'; // prettier-ignore
 import { safeMsg } from '../../utils/display-safe.js';
 import { deleteLeftInPlace } from '../delete-outcome.js';
 import {
@@ -652,6 +652,7 @@ export async function replayFailedOperationsUnbound(
           const converge = withForwardRemovals(revertUnsettled, prev, attemptedBag ?? current.properties, revertVia); // prettier-ignore
           // The provider's previous side is the ATTEMPTED properties, not `prev`, so a patch-based
           // provider generates ops that undo what was partially applied.
+          const sentNow = new Set<string>();
           const noEcho = await substituteMarkedNoEchoLeaves({
             desired: await resolveReplayProps(
               sending.properties,
@@ -660,8 +661,9 @@ export async function replayFailedOperationsUnbound(
               ctx,
               op.logicalId,
               sending,
-              'baseline'
+              sentNow
             ),
+            op,
             baseline: sending,
             live: current,
             logicalId: op.logicalId,
@@ -912,7 +914,7 @@ export async function replayFailedOperationsUnbound(
               )
             );
           } else {
-            logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully`);
+            logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully${sentNowNote(sentNow, noEcho.substituted)}`); // prettier-ignore
           }
           if (regeneratesOnRevert(op)) noteRegeneratedNow(regeneratedSecretAddresses(op));
           await queueMovedIdCleanup(

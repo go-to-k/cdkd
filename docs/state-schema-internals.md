@@ -341,6 +341,10 @@ added to `startedReaders` (names only, never a value). The mark is in memory
 until the failure-time journal write, which records it. The rotation itself
 writes `readerStarted: false` with `readersPresent`. The mark sits on the
 rotation op, so filtering or dropping the reader's own entry loses nothing.
+An UPDATE whose `previousState` holds `***` records `movedKeys`, the names of the
+masked properties it changed (empty when none). A rollback refuses those, because
+reading AWS back returns the new value. Without the field, the saved property
+fingerprints of the two records decide.
 The rollback keeps the new copy when the mark is set, or when either field is
 absent, malformed or contradicts `startedReaders` (an older binary's
 journal). All additive, no `journalVersion` bump: a bump makes an older binary

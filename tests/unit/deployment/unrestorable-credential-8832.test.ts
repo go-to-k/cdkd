@@ -104,6 +104,7 @@ describe('the inert Secrets Manager arm of a rollback revert (go-to-k/cdkd#8832)
   ): Promise<unknown> {
     const readCurrentState = vi.fn().mockResolvedValue({ Description: 'd2' });
     return substituteMarkedNoEchoLeaves({
+      op: {},
       desired: { SecretString: '***', Description: 'd1' },
       baseline: secret(source, 'd1'),
       live: liveRecord(secret(liveSource, 'd2')),
@@ -156,7 +157,7 @@ describe('the inert Secrets Manager arm of a rollback revert (go-to-k/cdkd#8832)
         { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] },
         { 'Fn::GetAtt': ['OtherKey', 'SecretAccessKey'] }
       )
-    ).rejects.toThrow(/cannot read the value AWS holds/);
+    ).rejects.toThrow(/the deploy changed SecretString/);
   });
 
   it('refuses when SecretString comes from a NoEcho parameter (its value may have changed)', async () => {

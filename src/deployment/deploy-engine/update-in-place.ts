@@ -1,3 +1,5 @@
+import { nestedInputsUnchanged, runsForOutputsOnly } from '../nested-output-reads.js';
+import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';
 import { withLatestHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { rollingSignalsFor, warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -50,7 +52,11 @@ import {
   withoutInjectedRemovals,
 } from '../../provisioning/update-removal.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
-import { type ResourceState, hasUnverifiableParameterRefusal } from '../../types/state.js';
+import {
+  type ResourceChange,
+  type ResourceState,
+  hasUnverifiableParameterRefusal,
+} from '../../types/state.js';
 import { customResourceStackIdField } from '../../provisioning/custom-resource-stack-id.js';
 import { recordedTypedPayloadLeavesOf } from '../../provisioning/custom-resource-payload-types.js';
 import { customResourcePayloadLeaves } from './custom-resource-payload-leaves.js';
@@ -93,6 +99,7 @@ import { baselinePendingField } from '../observed-capture-missed.js';
 export async function updateInPlace(
   engine: DeployEngine,
   {
+    change,
     changedProperties,
     noEchoOnlyChangedProperties,
     conditions,
@@ -117,6 +124,7 @@ export async function updateInPlace(
     reattach,
     askBeforeUpdateReplaces,
   }: {
+    change: ResourceChange;
     changedProperties: ReadonlySet<string>;
     noEchoOnlyChangedProperties?: ReadonlySet<string>;
     conditions: Record<string, boolean> | undefined;
@@ -382,6 +390,11 @@ export async function updateInPlace(
       undefined,
       updateProvider
     );
+    const childChangedNothing =
+      getCurrentNestedStackContext()?.childUnaddressed?.last?.changedNothing === true;
+    if (childChangedNothing && nestedInputsUnchanged(change, currentResource)) {
+      engine.secretsRun.unchangedChildRuns.add(logicalId);
+    }
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
     engine.unsettledMarks.delete(logicalId);
     attemptMarks = engine.unsettledItemMarks.get(logicalId);
@@ -736,7 +749,9 @@ export async function updateInPlace(
   const updatePartial = updatePartialReason(result);
   if (counts) {
     if (updatePartial !== undefined) counts.updatePartial++;
-    else counts.updated++;
+    else if (!runsForOutputsOnly(change) || !engine.secretsRun.unchangedChildRuns.has(logicalId)) {
+      counts.updated++;
+    }
   }
   if (progress) progress.current++;
   const updatePrefix = progress ? `[${progress.current}/${progress.total}] ` : '  ';

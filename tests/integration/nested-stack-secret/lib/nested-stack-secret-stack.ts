@@ -761,7 +761,9 @@ export class NestedStackSecretStack extends cdk.Stack {
     const pieceReader = new ssm.CfnParameter(this, 'PieceReader', {
       name: `cdkd-nested-parent-piece-${account}`,
       type: 'String',
-      value: cdk.Fn.getAtt('Child', 'Outputs.ChildPieceOutput').toString(),
+      value: updateMode.includes('piece-moved')
+        ? cdk.Fn.sub('moved/${Child.Outputs.ChildPieceOutput}')
+        : cdk.Fn.getAtt('Child', 'Outputs.ChildPieceOutput').toString(),
       description: pieceDescription,
     });
     if (updateMode.includes('piece-fail')) {

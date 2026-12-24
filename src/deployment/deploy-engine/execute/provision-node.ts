@@ -277,6 +277,7 @@ export async function provisionCreateUpdateNode(
           ? ('delete-first' as const)
           : ('create-first' as const),
       }),
+      ...movedKeysField(engine, logicalId, change),
       ...(!refused && {
         attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
       }),
@@ -443,6 +444,7 @@ export async function provisionCreateUpdateNode(
       }),
     ...(change.nestedOutputsRead === true &&
       change.propertyChanges?.length === 0 && { nestedOutputsRead: true as const }),
+    ...movedKeysField(engine, logicalId, change),
     ...(change.changeType === 'UPDATE' &&
       engine.replacementRun.attemptedNameGeneration.has(logicalId) &&
       newResources[logicalId]?.nameGeneration !== undefined && {
@@ -485,6 +487,16 @@ export async function provisionCreateUpdateNode(
   const created =
     change.changeType === 'CREATE' || newResources[logicalId]?.physicalId !== physicalIdBefore;
   await awaitCreationSignals(engine, logicalId, signalWaitStart, created);
+}
+
+function movedKeysField(
+  engine: DeployRun['engine'],
+  logicalId: string,
+  change: ResourceChange
+): { movedKeys?: string[] } {
+  const movedKeys =
+    change.changeType === 'UPDATE' ? engine.secretsRun.movedKeys.get(logicalId) : undefined;
+  return movedKeys === undefined ? {} : { movedKeys };
 }
 
 function journaledUpdatePolicyField(

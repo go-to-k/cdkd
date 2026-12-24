@@ -30,7 +30,9 @@ before any AWS write; the remedy is a rotation (bump `Serial`).
    exists. **1e** — a pre-#8832 record (plaintext, planted with s3api) is
    masked by a no-change deploy, and again by `cdkd scrub`. **1f**
    (`CDKD_TEST_LATE_READER=true`) — a new parameter reading the existing key:
-   `cdkd diff` warns, `cdkd deploy` refuses, the parameter never exists.
+   `cdkd diff` warns, `cdkd deploy` refuses, the parameter never exists. The
+   same for a new reader of the nested child's key (`=nested`): the deploy
+   refuses with no operation, and the nested stack does not run.
    **1g** (`CDKD_TEST_ROTATE=true`, kept from here on) — the Serial bump
    rotates the key without `--force-stateful-recreation`: the deploy
    succeeds, the secret takes the new key, the old key is deleted. **1i**

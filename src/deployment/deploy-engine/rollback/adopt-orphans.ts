@@ -23,6 +23,7 @@ import {
   maskAtCoordinates,
   noEchoCoordinatesOf,
 } from '../../secret-redaction.js';
+import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import type { RollbackDeps } from './deps.js';
 
 export function redactOperationsForJournal<T extends CompletedOperation | FailedOperation>(
@@ -115,6 +116,14 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
         undefined,
         true
       );
+      const before: unknown = next.previousState.properties;
+      if (op.changeType !== 'UPDATE' || op.movedKeys === undefined || !holdsMaskLeaf(before)) {
+        delete next.movedKeys;
+      } else {
+        next.movedKeys = op.movedKeys.filter((key) =>
+          holdsMaskLeaf((before as Record<string, unknown>)[key])
+        );
+      }
     }
     return next as unknown as T;
   });

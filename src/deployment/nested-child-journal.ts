@@ -1,3 +1,4 @@
+import type { HeldValue } from './rollback-executor/types.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
 /**
@@ -248,7 +249,7 @@ export interface NestedRevertRun {
   warnings: number;
 }
 
-type HeldValues = ReadonlyMap<string, ReadonlyMap<string, unknown>>;
+type HeldValues = ReadonlyMap<string, ReadonlyMap<string, HeldValue>>;
 
 const heldByChildRun = new Map<string, HeldValues>();
 

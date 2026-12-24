@@ -68,14 +68,21 @@ secret.
 
 A nested stack's output that holds such a piece is stored as `***`, so its
 value is known only while that stack runs. When a deploy creates or updates a
-resource that reads the output, cdkd also runs the nested stack, which changes
-none of its resources. `cdkd diff` does not list that run, and an unchanged
-deploy does not start it.
+resource that reads the output, cdkd also runs the nested stack with its
+template and parameters unchanged. That run updates only what every run of it
+would send, such as a custom resource that reads a `NoEcho` parameter. The plan
+line counts it apart from the updates, `cdkd diff` does not list it, and an
+unchanged deploy does not start it. A run cannot give an output that AWS or a
+custom resource returned only once, such as an access key's secret, so cdkd
+refuses to create a resource that reads one.
 
 If a deploy fails after it sent a piece to a reader, its automatic rollback
-restores the reader. A later `cdkd rollback` is refused for that reader,
-because the journal holds only `***`; the next `cdkd deploy` sends the value
-again.
+restores the reader's other properties and sends the piece again. After a
+rotation that is today's value, and the rollback says so. It refuses the reader
+when the deploy changed the property that holds the piece, or when the piece is
+shorter than 4 characters, because the record holds the earlier value only as
+`***`. A later `cdkd rollback` is refused for every such reader. In each case
+`cdkd deploy` of the earlier template sends the value again.
 
 > [!WARNING]
 > Versions of cdkd without this rule stored these values in plain text. The
@@ -288,7 +295,8 @@ when a record holds one, and never for a nested stack.
   neither the stored nor the live value. The position does not affect the exit
   code, and `--accept` and `--revert` leave it alone.
 - **`cdkd rollback`** reads a masked position back from AWS and sends that
-  value. It refuses when it cannot read the position.
+  value, and says so. It refuses when it cannot read the position, and when the
+  deploy changed that property, because AWS then holds the new value.
 - **`cdkd import` and `cdkd scrub`** store `***` at every position that
   today's template fills from a `NoEcho` parameter.
 - **`cdkd export`** exports the record. The exported template reads the

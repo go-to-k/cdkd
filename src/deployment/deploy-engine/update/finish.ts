@@ -309,6 +309,7 @@ export async function finishUpdate(
   );
   return markRestored(
     await updateInPlace(engine, {
+      change,
       conditions,
       counts,
       currentProps,

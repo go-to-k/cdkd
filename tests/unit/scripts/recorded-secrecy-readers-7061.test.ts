@@ -930,6 +930,26 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'go-to-k/cdkd#9160: a hit only runs the nested stack again for a reader this deploy sends; a public literal costs that run',
   },
+  'src/deployment/nested-output-supply.ts#read#holdsMaskLeaf(record.attributes)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: an attribute named only at deploy; a hit REFUSES the reader (fails closed)',
+  },
+  'src/deployment/rollback-executor/plan/classify.ts#maskHidesMove#holdsMaskLeaf(current.properties[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: needs a moved key as well; a hit sends the operation to the replay, which refuses or restores it, instead of skipping it as already reverted',
+  },
+  'src/deployment/rollback-executor/replay-noecho.ts#movedKeyTest#holdsMaskLeaf(live.properties[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: asked only for a leaf the baseline holds masked, in a journal without `movedKeys`; a live side that is no mask is a value the deploy put there, so it only REFUSES (fails closed)',
+  },
+  'src/deployment/deploy-engine/rollback/adopt-orphans.ts#redactOperationsForJournal#holdsMaskLeaf(before)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: a hit WRITES the names of the changed properties to the journal, never a value',
+  },
+  'src/deployment/deploy-engine/rollback/adopt-orphans.ts#redactOperationsForJournal#holdsMaskLeaf((before as Record<string, unknown>)[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: a hit WRITES the name of a changed property to the journal, never a value',
+  },
   "src/deployment/deploy-engine/observed-capture-unapplied.ts#comparableRecordedValue#valueMentionsDynamicReference(value)": {
     count: 1,
     why: "go-to-k/cdkd#8610: a hit EXCLUDES the key from the unapplied-write comparison (the capture names nothing, drift adds no change), so the key keeps its pre-#8610 treatment; it never unmasks or prints a value",

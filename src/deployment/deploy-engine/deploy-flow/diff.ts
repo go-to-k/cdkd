@@ -1,5 +1,4 @@
 import { settleStackTagChildRuns } from '../../nested-stack-tags.js';
-import { markNestedOutputReadRuns } from '../../nested-output-reads.js';
 import { numberParameterText } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
 import { healLegacyLiteralSpellings } from '../legacy-literal-heal.js';
@@ -174,14 +173,6 @@ export async function calculateDeployDiff(
     resolve: diffResolveFn,
     secrets: diffResolverContext.recordedSecretValues,
   });
-  if (engine.options.dryRun !== true) {
-    markNestedOutputReadRuns({
-      changes,
-      template: effectiveTemplate,
-      resources: currentState.resources,
-      nestedChild: engine.options.parentStackInfo !== undefined,
-    });
-  }
   return {
     diffResolverContext,
     maskedInputs,

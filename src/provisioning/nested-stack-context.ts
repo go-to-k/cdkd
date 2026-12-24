@@ -63,6 +63,8 @@ export interface NestedChildUnaddressed {
   queuedRemovals?: number;
   /** Must be written before the row's skip or throw. */
   holdsBlocked?: boolean;
+  /** The child's deploy changed no resource. */
+  changedNothing?: true;
 }
 
 /**

@@ -54,6 +54,7 @@ import {
   findCcUpdateRefusedMembers,
   renderCcUpdateRefusedMembers,
 } from '../../../provisioning/cc-update-refused-members.js';
+import type { NestedOutputSupply } from '../../nested-output-supply.js';
 import { isPinnedToCcApi, peekRoutingForLabel } from '../routing.js';
 import {
   isCertainReplacement,
@@ -104,6 +105,7 @@ export async function refuseUnsafePlan(
     conditions,
     changes,
     diffResolverContext,
+    outputSupply,
   }: {
     stackName: string;
     ssmNameHeals?: readonly SlashedSsmNameHeal[];
@@ -114,6 +116,7 @@ export async function refuseUnsafePlan(
     conditions: Record<string, boolean>;
     changes: Map<string, ResourceChange>;
     diffResolverContext: ResolverContext;
+    outputSupply?: NestedOutputSupply | undefined;
   }
 ): Promise<{ deferredExports: AffectedExport[]; lateExports: LateExportWatch }> {
   for (const id of legacyIpv6EgressGroups(currentState)) {
@@ -191,6 +194,7 @@ export async function refuseUnsafePlan(
     template: effectiveTemplate,
     conditions,
     recreateTargets,
+    supply: outputSupply,
     resolve: (node, reads) =>
       engine.resolver.resolve(node, {
         ...diffResolverContext,

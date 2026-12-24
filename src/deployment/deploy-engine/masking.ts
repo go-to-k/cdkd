@@ -2,6 +2,7 @@
 // is loading.
 export { maskedRecordRemedyFor } from './masking/remedy.js';
 import { DeployEngine, EMPTY_SECRETS } from '../deploy-engine.js';
+import type { HeldValue } from '../rollback-executor/types.js';
 import type { ChildTemplateLoader, parameterInputsFor } from '../masked-property-fingerprints.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
@@ -70,8 +71,12 @@ export class SecretsRunState {
   conditionsPassSecrets: RecordedSecretValues | undefined;
   secretNameNeedles = new Map<string, RecordedSecretValues>();
   perResourceTemplateProps = new Map<string, Record<string, unknown>>();
-  /** Per resource and property, the value AWS held before this run. Never written anywhere. */
-  replayHeldValues = new Map<string, Map<string, unknown>>();
+  /** Per resource and property, what a rollback in this run sends. Never written anywhere. */
+  replayHeldValues = new Map<string, Map<string, HeldValue>>();
+  /** Per resource, the properties this run's update changes. */
+  movedKeys = new Map<string, string[]>();
+  /** Nested stacks whose run changed nothing. */
+  unchangedChildRuns = new Set<string>();
   /**
    * Ids whose record may still be the previous generation; the save must not position them by
    * today's template.

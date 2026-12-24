@@ -51,6 +51,7 @@ import {
   publicReferencesOf,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
+import { nestedOutputSupply } from '../../../deployment/nested-output-supply.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import type { CrossStackRead } from '../../../deployment/intrinsic-resolver/context.js';
 import { producerStatesFrom } from './producer-states-from.js';
@@ -631,6 +632,16 @@ export async function computeStackDiff(
     ...(options.replaceResources !== undefined && { replaceResources: options.replaceResources }),
     knownConditions,
     parameters: mergedParameters,
+    outputSupply: nestedOutputSupply({
+      stackName,
+      region,
+      template: effectiveTemplate,
+      resources: stateForDiff.resources,
+      loader: childTemplateLoader(options.nestedTemplates),
+      changes,
+      readRecord: async (name, childRegion) =>
+        (await stateBackend.getState(name, childRegion, { readOnly: true }))?.state,
+    }),
     resolveForRedactedReads: (node, reads) =>
       resolveRecordingInto(
         new Map(),

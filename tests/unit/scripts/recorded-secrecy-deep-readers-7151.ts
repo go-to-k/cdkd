@@ -633,6 +633,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",
   },
+  "src/deployment/nested-output-supply.ts#read#holdsMaskLeaf(recordedAttribute(record, attribute))": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit asks whether a run can give the value and REFUSES the reader when it cannot; a public literal is refused only as a new reader of custom resource data",
+  },
   "src/deployment/masked-property-fingerprints/nested-outputs.ts#expressionClass#mentionsDynamicReference(text)": {
     count: 1,
     why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",

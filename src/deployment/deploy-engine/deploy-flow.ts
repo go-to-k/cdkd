@@ -1,4 +1,8 @@
 import { recordNestedStackTags } from '../nested-stack-tags.js';
+import { markNestedOutputReadRuns } from '../nested-output-reads.js';
+import { nestedOutputSupply } from '../nested-output-supply.js';
+import { childTemplateLoader } from '../nested-output-templates.js';
+import { recreateTargetIdsFor } from '../recreate-target-promotion.js';
 import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
 import { maskLegacyTaintedRowOutputs } from '../legacy-row-output-mask.js';
 import { armSignalReceiver, ensureSignalReceiver, settledAfter } from './signal-receiver-run.js';
@@ -399,6 +403,15 @@ export async function doDeployWithPrefetch(
       currentState.resources[logicalId] = withPassedSecretBackfill(record, members);
     }
 
+    const outputSupply = nestedOutputSupply({
+      stackName,
+      region: engine.stackRegion,
+      template: effectiveTemplate,
+      resources: currentState.resources,
+      loader: childTemplateLoader(getCurrentNestedStackContext()?.nestedTemplates),
+      changes,
+      readRecord: async (name, region) => (await engine.stateBackend.getState(name, region))?.state,
+    });
     const { deferredExports, lateExports } = await refuseUnsafePlan(engine, {
       stackName,
       ssmNameHeals,
@@ -409,7 +422,18 @@ export async function doDeployWithPrefetch(
       conditions,
       changes,
       diffResolverContext,
+      outputSupply,
     });
+    if (engine.options.dryRun !== true) {
+      await markNestedOutputReadRuns({
+        changes,
+        template: effectiveTemplate,
+        resources: currentState.resources,
+        recreated: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
+        nestedChild: engine.options.parentStackInfo !== undefined,
+        supply: outputSupply,
+      });
+    }
 
     if (firstDeployStateGate !== undefined) {
       const gate = firstDeployStateGate;
@@ -519,7 +543,8 @@ export async function doDeployWithPrefetch(
       keptForConsumers,
     });
 
-    const totalOperations = planned.create + planned.update + planned.delete;
+    const totalOperations =
+      planned.create + planned.update + planned.delete + (planned.outputRuns ?? 0);
     const progress = { current: 0, total: totalOperations };
 
     await armSignalReceiver(

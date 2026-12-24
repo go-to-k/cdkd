@@ -235,12 +235,68 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
     );
     const { state, ops } = marked();
     state['Param']!.properties['Value'] = 'failed-deploy-plaintext';
+    ops[0]!.movedKeys = [];
 
     const result = await replayRollback(ops, state, 'S', makeCtx({ update, readCurrentState }));
 
     expect(update).not.toHaveBeenCalled();
     expect(result.failures).toBe(1);
     expect(lines.join('\n')).toContain('holds a NoEcho value only as the redaction mask');
+  });
+
+  describe('a property the deploy itself changed', () => {
+    const refusal = 'the deploy changed Value';
+    const run = async (
+      edit: (state: Record<string, ResourceState>, op: CompletedOperation) => void
+    ): Promise<{ update: ReturnType<typeof vi.fn>; failures: number }> => {
+      const update = vi.fn().mockResolvedValue({ physicalId: 'phys', wasReplaced: false });
+      const readCurrentState = vi.fn().mockResolvedValue({ Name: '/app/token', Value: LIVE });
+      const { state, ops } = marked();
+      edit(state, ops[0]!);
+      const { failures } = await replayRollback(ops, state, 'S', makeCtx({ update, readCurrentState }));
+      return { update, failures };
+    };
+    const prints = (before: string, after: string) => (state: Record<string, ResourceState>, op: CompletedOperation): void => {
+      (op.previousState as { maskedPropertyFingerprints?: unknown }).maskedPropertyFingerprints = { Value: `sha256:${before}` };
+      (state['Param'] as { maskedPropertyFingerprints?: unknown }).maskedPropertyFingerprints = { Value: `sha256:${after}` };
+    };
+
+    it.each<[string, (state: Record<string, ResourceState>, op: CompletedOperation) => void]>([
+      ['named by the journal', (_state, op) => void (op.movedKeys = ['Value'])],
+      ['told by the fingerprints, in an older journal', prints('a', 'b')],
+      ['now a literal, in an older journal', (state) => void (state['Param']!.properties['Value'] = 'literal')],
+      [
+        'the only change, named by the journal, without a fingerprint',
+        (state, op) => {
+          op.movedKeys = ['Value'];
+          state['Param']!.properties['Description'] = 'old';
+        },
+      ],
+      [
+        'the only change, in an older journal',
+        (state, op) => {
+          prints('a', 'b')(state, op);
+          state['Param']!.properties['Description'] = 'old';
+        },
+      ],
+    ])('%s: refused, and nothing is sent', async (_name, edit) => {
+      const { update, failures } = await run(edit);
+      expect(failures).toBe(1);
+      expect(update).not.toHaveBeenCalled();
+      expect(lines.join('\n')).toContain(refusal);
+      expect(lines.join('\n')).not.toMatch(/Param (restored|already reverted)/);
+    });
+
+    it.each<[string, (state: Record<string, ResourceState>, op: CompletedOperation) => void]>([
+      ['the journal names another one', (_state, op) => void (op.movedKeys = ['Description'])],
+      ['equal fingerprints', prints('a', 'a')],
+      ['an older journal without fingerprints', () => undefined],
+    ])('%s: the value AWS holds is sent, and the line says so', async (_name, edit) => {
+      const { update, failures } = await run(edit);
+      expect(failures).toBe(0);
+      expect((update.mock.calls[0]![3] as Record<string, unknown>)['Value']).toBe(LIVE);
+      expect(lines.join('\n')).toContain('Param restored successfully; Value keeps the value AWS holds now');
+    });
   });
 
   it('a provider with no readback refuses with the NoEcho remedy', async () => {
@@ -559,6 +615,7 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
       const readCurrentState = vi.fn().mockResolvedValue({ Name: '/app/token', Value: LIVE });
       const { state, ops } = marked();
       state['Param']!.properties['Value'] = 'failed-deploy-value';
+      ops[0]!.movedKeys = [];
 
       await replayRollback(ops, state, 'S', makeCtx({ update, readCurrentState }));
 
