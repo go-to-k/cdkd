@@ -76,6 +76,7 @@ export class DriftSiblingQueryLoggingArchiveRuleStack extends cdk.Stack {
     });
     // Must be added by a later deploy with the analyzer unchanged, so its baseline lacks this
     // rule.
+    // allow-mode-gated-drop: Phase 0 removes the rule on purpose, and Phase 1 starts without it.
     if (modes.includes('rule')) {
       const rule = new cdk.CfnResource(this, 'SiblingRule', {
         type: 'AWS::AccessAnalyzer::ArchiveRule',

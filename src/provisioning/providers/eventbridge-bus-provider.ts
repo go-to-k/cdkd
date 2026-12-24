@@ -71,7 +71,7 @@ import {
   settleDeclaredMember,
   warnUnsettledMember,
 } from '../settle-after-own-write.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 function policyDocument(value: unknown): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
@@ -478,6 +478,7 @@ export class EventBridgeBusProvider implements ResourceProvider {
   }
 
   private async removeStatement(EventBusName: string, StatementId: string): Promise<void> {
+    throwIfDeadlineExpired();
     try {
       await this.eventBridgeClient.send(new RemovePermissionCommand({ EventBusName, StatementId }));
     } catch (err) {
