@@ -389,6 +389,7 @@ the model changed so that an invariant that held on main no longer does.
 | `ledger-entry/E-id-prefix` | `SettleBy = "id"`: a delete of the logical id's resource forgets the entry | NoUntracked | **violated**, design witness: the entry was a killed replacement's |
 | `ledger-entry/E-overwrite-prefix` | `KeepEarlier = FALSE`: a changed create overwrites the killed one's entry (main before #9145) | NoUntracked | **violated**: the killed create's resource |
 | `ledger-entry/E-refused-prefix` | `KeepRefused = FALSE`: a destroy drops the ledger although AWS refused its lookup (main before #9145) | NoUntracked | **violated**: a killed replacement's resource |
+| `ledger-entry/E-newest-prefix` | `ByNewest = TRUE`: the recorded file system settles the newest entry left, also one a later create superseded | NoUntracked | **violated**, design witness: a killed replacement's file system, one deploy after the next replacement |
 | `create-interval/I` | `Spaced = Atomic = TRUE`, `Gap = Minute + Late` (main) | NoRefusedCreate, EveryCreateEnds | holds (CI) — #9027 fixed |
 | `create-interval/I-prefix` | `Spaced = FALSE` (main before #9027: every create was sent at once) | NoRefusedCreate | **violated: #9027**, pre-fix witness |
 | `create-interval/I-split-prefix` | `Atomic = FALSE` (the send is recorded in a later step than the check) | NoRefusedCreate | **violated**, witness — two waiters take the same minute |

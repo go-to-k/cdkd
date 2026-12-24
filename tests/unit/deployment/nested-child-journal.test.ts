@@ -148,7 +148,7 @@ import {
   regeneratedSecretsSoFar,
   withRegeneratedSecrets,
 } from '../../../src/deployment/rollback-executor/regenerated-scope.js';
-import { noteRetainedResource } from '../../../src/provisioning/providers/create-token-ledger.js';
+import { noteRetainedResource, noteTokenCreated } from '../../../src/provisioning/providers/create-token-ledger.js';
 
 replay.readNested = getCurrentNestedStackContext;
 replay.readRun = getNestedRevertRun;
@@ -439,6 +439,18 @@ describe('revertNestedChildFromJournal (#3754)', () => {
       expect(Object.keys(doc.sent)).toEqual(left);
     }
   );
+
+  it('writes what a create sent again by the revert returned (go-to-k/cdkd#9145)', async () => {
+    replay.duringReplay = () => noteTokenCreated('tok', 'AWS::EFS::FileSystem', 'fs-9');
+    const h = harness({ segments: [seg('run-1', ['Q'])] });
+    h.stateBackend.loadCreateTokenLedger.mockResolvedValue({
+      sent: { Q: { base: 'b', token: 'tok', firstSentAt: 1 } },
+    });
+    await h.run('run-1').catch(() => undefined);
+    expect(h.stateBackend.saveCreateTokenLedger.mock.calls.at(-1)?.[2]).toMatchObject({
+      sent: { Q: { createdId: 'fs-9' } },
+    });
+  });
 
   it('retries a let-go the replay could not write, though its resource is live (go-to-k/cdkd#9145)', async () => {
     replay.deletedCreateFor.set('Q', 1);

@@ -84,8 +84,10 @@ export interface TokenHolders {
 export interface TokenHolderQuery {
   tracked: TrackedCopies;
   providerFor: ProviderSource;
-  /** What the state record names under the logical id; only for the newest create of that id. */
+  /** What the state record names under the logical id. */
   recorded?: { resourceType: string; physicalId: string } | undefined;
+  /** Types the record, the template or the journal names, for an entry that records none. */
+  namedTypes?: readonly string[];
 }
 
 /** `undefined`: AWS holds nothing, untracked, of this type that the token made. Throws when AWS cannot tell. */
@@ -112,8 +114,10 @@ async function holdersOfType(
       : { typeKnown: true };
   }
   const since = await provider.findCreatedSince(resourceType, entry.firstSentAt);
-  // One token makes one resource, so the recorded one accounts for the whole entry.
+  // One token makes one resource, so the recorded one accounts for the whole entry, unless a later
+  // create made it.
   if (
+    entry.superseded !== true &&
     recorded?.resourceType === resourceType &&
     since.some(({ id, afterSend }) => afterSend && id === recorded.physicalId)
   ) {
@@ -128,8 +132,9 @@ async function holdersOfType(
 
 /**
  * What the token made and `tracked` does not name; `undefined` proves there is nothing. Throws when
- * AWS cannot tell. An entry an older cdkd wrote names no type, so it can be of any token type,
- * whatever the record or the template says of its logical id.
+ * AWS cannot tell. An entry an older cdkd wrote names no type, so it can be of any token type. Where
+ * `namedTypes` has a token type, only an exact answer counts for another one: a role may lack that
+ * service's permissions, and any FSx file system can be a stranger's.
  */
 export async function untrackedHolders(
   entry: SentCreateToken,
@@ -141,11 +146,19 @@ export async function untrackedHolders(
     }
     return (await holdersOfType(entry.resourceType, entry, query)).holders;
   }
+  const named = (query.namedTypes ?? []).filter((type) => LEDGER_TOKEN_RESOURCE_TYPES.has(type));
+  const strict = named.length > 0 ? new Set(named) : LEDGER_TOKEN_RESOURCE_TYPES;
   let possible: TokenHolders | undefined;
   for (const resourceType of LEDGER_TOKEN_RESOURCE_TYPES) {
-    const { holders, typeKnown } = await holdersOfType(resourceType, entry, query);
-    if (typeKnown) return holders;
-    possible ??= holders;
+    let answer: Awaited<ReturnType<typeof holdersOfType>>;
+    try {
+      answer = await holdersOfType(resourceType, entry, query);
+    } catch (error) {
+      if (strict.has(resourceType)) throw error;
+      continue;
+    }
+    if (answer.typeKnown) return answer.holders;
+    if (strict.has(resourceType)) possible ??= answer.holders;
   }
   return possible;
 }
@@ -245,15 +258,20 @@ export async function forgetSettledCreates(
         const verdict = await judge(logicalId, entry, {
           tracked,
           providerFor,
-          ...(entry === latest && { recorded }),
+          ...(recorded !== undefined && { recorded, namedTypes: [recorded.resourceType] }),
         });
         if (verdict === 'settled') {
           settled.push(ref);
         } else if ('failed' in verdict) {
           if (recorded !== undefined) unknown.push(ref);
         } else {
+          const { resourceType, exact } = verdict.holders;
+          const next =
+            exact && recorded?.resourceType === resourceType
+              ? safeMsg`Delete it in AWS if you do not need it: ${proseQuoted(cdkdRemedy('cdkd destroy'))} may delete it too. To keep it, set DeletionPolicy: Retain on ${logicalId} and deploy before any destroy; a destroy then keeps what the record names as well.`
+              : safeMsg`Delete it in AWS if this stack made it and you do not need it; until then ${proseQuoted(cdkdRemedy('cdkd destroy'))} may keep this stack's record.`;
           getLogger().warn(
-            safeMsg`${logicalId}: an earlier deploy may have left a resource behind: ${describeHolders(verdict.holders)}. This stack does not track it. Delete it in AWS if this stack made it and you do not need it; until then ${proseQuoted(cdkdRemedy('cdkd destroy'))} may keep this stack's record.`
+            safeMsg`${logicalId}: an earlier deploy may have left a resource behind: ${describeHolders(verdict.holders)}. This stack does not track it. ${next}`
           );
         }
       }
@@ -271,21 +289,20 @@ export async function letGoTakenBackCreates(
   ledger: Pick<CreateTokenLedger, 'letGo' | 'sentEntries' | 'retryLetGo'>,
   creates: readonly RolledBackCreate[],
   from: number,
-  query: Omit<TokenHolderQuery, 'recorded'>
+  query: Omit<TokenHolderQuery, 'recorded' | 'namedTypes'>
 ): Promise<number> {
   // Capture the length before the await, so a create noted meanwhile is handled next time.
   const through = creates.length;
-  const takenBack = [
-    ...new Set(
-      creates
-        .slice(from, through)
-        .filter((create) => create.record !== undefined)
-        .map((create) => create.logicalId)
-    ),
-  ];
-  if (takenBack.length === 0) return through;
+  const takenBack = new Map<string, Set<string>>();
+  for (const { logicalId, resourceType, record } of creates.slice(from, through)) {
+    if (record === undefined) continue;
+    const types = takenBack.get(logicalId) ?? new Set();
+    if (resourceType !== undefined) types.add(resourceType);
+    takenBack.set(logicalId, types);
+  }
+  if (takenBack.size === 0) return through;
   // A resource the user let go of stays in AWS, so no lookup may hold on to its entry.
-  for (const logicalId of takenBack) if (!(await ledger.retryLetGo(logicalId))) return from;
+  for (const logicalId of takenBack.keys()) if (!(await ledger.retryLetGo(logicalId))) return from;
   let sent: Record<string, SentCreateToken>;
   try {
     sent = await ledger.sentEntries();
@@ -293,11 +310,14 @@ export async function letGoTakenBackCreates(
     return from;
   }
   const letGo: SentCreateRef[] = [];
-  for (const logicalId of takenBack) {
+  for (const [logicalId, types] of takenBack) {
     const creates = sentCreatesOf(Object.hasOwn(sent, logicalId) ? sent[logicalId] : undefined);
     if (creates.length === 0) letGo.push(logicalId);
     for (const entry of creates) {
-      if (isNameIntent(entry) || (await judge(logicalId, entry, query)) === 'settled') {
+      if (
+        isNameIntent(entry) ||
+        (await judge(logicalId, entry, { ...query, namedTypes: [...types] })) === 'settled'
+      ) {
         letGo.push({ logicalId, token: entry.token });
       }
     }

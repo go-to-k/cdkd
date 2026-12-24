@@ -1430,7 +1430,8 @@ stack's create-token ledger nonce -- replaced whenever cdkd lets go of a
 resource that still holds a token (#4438) -- and records the send before the
 create is sent, so a re-run after an interruption sends the same token and
 reports when that earlier attempt was first sent. Add the type to
-`LEDGER_TOKEN_RESOURCE_TYPES`, pass `resourceType` to the reserve, call
+`LEDGER_TOKEN_RESOURCE_TYPES`, pass `resourceType` to the reserve, send
+the create through `sendTokenCreate`, call
 `noteTokenCreated` as soon as the created id is known to be this create's, and give the provider a
 lookup: `findByCreateToken`, or `findCreatedSince` and `createdResourceExists` when the service never
 reports the token (`src/provisioning/create-token-holders.ts` reads them; without one, no entry of

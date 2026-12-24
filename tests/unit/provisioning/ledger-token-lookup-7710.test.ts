@@ -247,6 +247,78 @@ describe('every token type records its resource type before its create is sent',
     expect(doc?.sent['Res']?.resourceType).toBe(type);
   });
 
+  const scope = { stackName: 'S', stackInstanceId: undefined, nameGenerations: new Map() };
+  const awsError = (name: string, httpStatusCode: number | undefined, attempts = 1): Error =>
+    Object.assign(new Error(name), {
+      name,
+      $metadata: { ...(httpStatusCode !== undefined && { httpStatusCode }), attempts },
+    });
+  /** Sends once per error, in runs: each inner list is one run of the ledger. */
+  const runs = async (type: string, errors: Error[][]): Promise<CreateTokenLedgerDoc | null> => {
+    let doc: CreateTokenLedgerDoc | null = null;
+    for (const run of errors) {
+      const ledger = new CreateTokenLedger({
+        load: async () => structuredClone(doc),
+        save: async (next) => {
+          doc = structuredClone(next);
+        },
+      });
+      for (const error of run) {
+        for (const send of [efsSend, cfSend, fsxSend]) {
+          send.mockImplementation(async (command: { constructor: { name: string } }) => {
+            if (command.constructor.name.startsWith('Create')) throw error;
+            return { FileSystems: [] };
+          });
+        }
+        await expect(
+          withStackScope(scope, () => withCreateTokenLedger(ledger, () => creates[type]!()))
+        ).rejects.toThrow();
+      }
+      await ledger.saveOutcomes();
+    }
+    return doc;
+  };
+  const refusal = awsError('BadRequest', 400);
+  const lost = awsError('InternalServerError', 500);
+
+  describe.each([...LEDGER_TOKEN_RESOURCE_TYPES])('a create of %s that AWS refused', (type) => {
+    it.each([
+      ['refused', [[refusal]], false],
+      ['refused twice', [[refusal, refusal]], false],
+      ['denied', [[awsError('AccessDeniedException', 403)]], false],
+      ['refused in each of two runs', [[refusal], [refusal]], false],
+      ['its outcome lost', [[lost]], true],
+      ['the outcome of an earlier send lost', [[lost, refusal]], true],
+      ['the outcome of an earlier run lost', [[lost], [refusal]], true],
+      ['refused, then its outcome lost', [[refusal, lost]], true],
+      ['refused after a retry inside the SDK', [[awsError('BadRequest', 400, 2)]], true],
+      ['throttled', [[awsError('ThrottlingException', 429)]], true],
+      ['throttled as a 400', [[awsError('ThrottlingException', 400)]], true],
+      ['a server error of no known kind', [[awsError('NotImplemented', 501)]], true],
+      ['no answer', [[awsError('TimeoutError', undefined)]], true],
+      ['the token already used with other values', [[awsError('IncompatibleParameterError', 400)]], true],
+      ['the token already used by an identity', [[awsError('CloudFrontOriginAccessIdentityAlreadyExists', 409)]], true],
+    ] as Array<[string, Error[][], boolean]>)('%s', async (_name, errors, kept) => {
+      const doc = await runs(type, errors);
+      expect(doc?.sent['Res'] !== undefined).toBe(kept);
+    });
+  });
+
+  it('a refused create from an FSx backup leaves none either', async () => {
+    fsxSend.mockRejectedValue(refusal);
+    const ledger = new CreateTokenLedger({ load: async () => null, save: async () => undefined });
+    await expect(
+      withStackScope(scope, () =>
+        withCreateTokenLedger(ledger, () =>
+          new FSxFileSystemProvider().create('Res', FSX, { BackupId: 'backup-1', SubnetIds: ['s'] })
+        )
+      )
+    ).rejects.toThrow();
+    expect(Object.keys(await ledger.sentEntries())).toEqual(['Res']);
+    await ledger.saveOutcomes();
+    expect(await ledger.sentEntries()).toEqual({});
+  });
+
   it.each([...LEDGER_TOKEN_RESOURCE_TYPES])('and what the create of %s returned, though it then fails', async (type) => {
     const ledger = new CreateTokenLedger({ load: async () => null, save: async () => undefined });
     let created = false;
@@ -265,7 +337,6 @@ describe('every token type records its resource type before its create is sent',
         throw Object.assign(new Error('refused'), { name: 'AccessDenied' });
       });
     }
-    const scope = { stackName: 'S', stackInstanceId: undefined, nameGenerations: new Map() };
     await withStackScope(scope, () => withCreateTokenLedger(ledger, () => creates[type]!())).catch(
       () => undefined
     );

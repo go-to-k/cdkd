@@ -44,7 +44,7 @@ import { withProducerRegions } from '../producer-regions-scope.js';
 import {
   noteDeployStateRecord,
   prefetchCreateTokenLedger,
-  saveCreatedIds,
+  saveCreateOutcomes,
 } from '../../provisioning/providers/create-token-ledger.js';
 import { secretNamedRecordNeedles } from '../secret-name-needles.js';
 import { isKnownTokenFreeState } from '../../state/token-free-state.js';
@@ -661,7 +661,7 @@ export async function doDeployWithPrefetch(
     try {
       await flushKeptForReadoption(engine);
       await engine.generatedNameGuard?.settle();
-      await saveCreatedIds();
+      await saveCreateOutcomes();
     } catch {
       // Each reports its own failure.
     }

@@ -14,7 +14,7 @@ export interface SentCreateToken {
   firstSentAt: number;
   /** Absent in an entry an older cdkd wrote. */
   resourceType?: string;
-  /** What the create returned; absent when the run was killed before it could write this. */
+  /** What the create returned; absent when the run did not learn or could not write it. */
   createdId?: string;
   /**
    * A deploy succeeded without learning whether its record names what this token made: the token's
@@ -23,6 +23,11 @@ export interface SentCreateToken {
   holderUnknown?: true;
   /** Local epoch ms of the first send after `holderUnknown`: an older holder is not taken. */
   resentAt?: number;
+  /**
+   * Another create of the logical id came after this one, so what the record names may be that
+   * one's. Never cleared, also when this token is sent again.
+   */
+  superseded?: true;
   /**
    * Creates of the same logical id sent before this one and not settled yet, newest first. An older
    * cdkd drops them when it next writes the ledger, as it did before this field existed.
@@ -95,6 +100,7 @@ function parseSent(entry: SentCreateToken): SentCreateToken {
     ...(typeof raw['resourceType'] === 'string' && { resourceType: raw['resourceType'] }),
     ...(typeof raw['createdId'] === 'string' && { createdId: raw['createdId'] }),
     ...(raw['holderUnknown'] === true && { holderUnknown: true as const }),
+    ...(raw['superseded'] === true && { superseded: true as const }),
     ...(typeof raw['resentAt'] === 'number' &&
       Number.isFinite(raw['resentAt']) && { resentAt: raw['resentAt'] }),
     ...(typeof raw['failedAt'] === 'number' &&

@@ -780,7 +780,7 @@ async function revertNestedChildScoped(args: {
       );
     }
     keyHolds.end(failures === 0);
-    await childLedger.saveCreatedIds();
+    await childLedger.saveOutcomes();
     await save();
     saver.throwIfDeclined();
     if (displacedUnsaved) {

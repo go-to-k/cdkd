@@ -849,7 +849,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       keyHolds.end(journal.segments.length === 0);
       if (heldAhead) await saveState();
     } finally {
-      await createTokenLedger.saveCreatedIds();
+      await createTokenLedger.saveOutcomes();
       await eventRecorder.finalize(
         totalFailures > 0 || interrupted || declinedRewrite ? 'FAILED' : 'SUCCEEDED'
       );

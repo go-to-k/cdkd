@@ -99,13 +99,14 @@ function world(opts: {
   live: Copy[];
   resources: Record<string, ResourceState>;
   sent: Record<string, SentCreateToken>;
-  refused?: boolean;
+  /** All, or the types whose lookups AWS refuses. */
+  refused?: boolean | readonly string[];
 }) {
   const { live, resources } = opts;
   const lookups = vi.fn();
-  const ask = <T>(answer: () => T): T => {
-    lookups();
-    if (opts.refused === true) throw new Error('AccessDenied');
+  const ask = <T>(type: string, answer: () => T): T => {
+    lookups(type);
+    if (opts.refused === true || (Array.isArray(opts.refused) && opts.refused.includes(type))) throw new Error('AccessDenied');
     return answer();
   };
   const remove = (type: string, id: string): void => {
@@ -118,23 +119,23 @@ function world(opts: {
       ...(type === FSX
         ? {
             findCreatedSince: async (t: string, at: number) =>
-              ask(() =>
+              ask(t, () =>
                 live
                   .filter((r) => r.type === t && r.createdAt >= at)
                   .map((r) => ({ id: r.id, afterSend: true }))
               ),
             createdResourceExists: async (t: string, id: string) =>
-              ask(() => live.some((r) => r.type === t && r.id === id)),
+              ask(t, () => live.some((r) => r.type === t && r.id === id)),
           }
         : {
             findByCreateToken: async (t: string, token: string) =>
-              ask(() => live.filter((r) => r.type === t && r.token === token).map((r) => r.id)),
+              ask(t, () => live.filter((r) => r.type === t && r.token === token).map((r) => r.id)),
           }),
     }) as never;
   let doc: CreateTokenLedgerDoc | null = { ledgerVersion: 1, nonce: 'n', sent: opts.sent };
   const saves = vi.fn();
   const backend = {
-    loadCreateTokenLedger: async () => structuredClone(doc),
+    loadCreateTokenLedger: async () => (doc === null ? null : parseCreateTokenLedger(JSON.stringify(doc))),
     saveCreateTokenLedger: async (_s: string, _r: string, next: CreateTokenLedgerDoc) => {
       saves();
       doc = structuredClone(next);
@@ -176,7 +177,7 @@ function worldOf(type: string, life: Life, knows: Knows, refused: boolean): Worl
 const logger = () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() });
 
 /** Whether the entry (or the whole ledger, with the record) is let go of. */
-async function run(route: Route, w: World, declared: string): Promise<boolean> {
+async function run(route: Route, w: World, declared: string, policy?: string): Promise<boolean> {
   if (route === 'deploy') {
     await withCreateTokenLedger(w.ledger, () => forgetSettledCreates(w, w.providerFor));
     return w.sent()['Fs'] === undefined;
@@ -192,7 +193,8 @@ async function run(route: Route, w: World, declared: string): Promise<boolean> {
     const row = w.resources['Fs'];
     if (row !== undefined) w.remove(row.resourceType, row.physicalId);
     const { Fs: _taken, ...left } = w.resources;
-    await letGoTakenBackCreates(w.ledger, [{ logicalId: 'Fs', record: {} }], 0, {
+    const create = { logicalId: 'Fs', record: {}, ...(row && { resourceType: row.resourceType }) };
+    await letGoTakenBackCreates(w.ledger, [create], 0, {
       tracked: TrackedCopies.of({ resources: left }),
       providerFor: w.providerFor,
     });
@@ -205,7 +207,20 @@ async function run(route: Route, w: World, declared: string): Promise<boolean> {
   const template =
     route === 'state destroy'
       ? undefined
-      : { Resources: route === 'destroy' ? { Fs: { Type: declared } } : {} };
+      : {
+          Resources:
+            route === 'destroy'
+              ? { Fs: { Type: declared, ...(policy !== undefined && { DeletionPolicy: policy }) } }
+              : {},
+        };
+  return destroyWith(w, named, template);
+}
+
+async function destroyWith(
+  w: World,
+  named: ReturnType<typeof namedAtStart>,
+  template: object | undefined
+): Promise<boolean> {
   return !(await ledgerOnlyCreatesKeepRecord({
     ctx: {
       stateBackend: w.backend,
@@ -247,9 +262,21 @@ describe('a create-token ledger entry goes exactly when AWS holds nothing its to
     const destroys = route.includes('destroy');
     // The record still holds it after a deploy; a destroy counts what the record held at its start.
     const mineTracked = mineRecorded && (route === 'deploy' || destroys);
+    // What names the type of an entry that records none.
+    const known = [
+      ...(route === 'destroy' ? [type] : []),
+      ...(route !== 'rollback empties' && w.resources['Fs'] !== undefined
+        ? [w.resources['Fs'].resourceType]
+        : []),
+    ];
     const letGo = await run(route, w, type);
     const left = w.live.some((r) => r.id === 'mine' && r.type === type) && !mineTracked;
 
+    // FSx never says for sure, so its answer counts for such an entry only when nothing names another type.
+    if (type === FSX && knows === 'nothing' && known.length > 0 && !known.includes(FSX)) {
+      expect(letGo).toBe(!refused);
+      return;
+    }
     // The one rule that may never break: a live resource nothing else names keeps its entry.
     if (left) expect(letGo).toBe(false);
 
@@ -301,6 +328,12 @@ describe('a create-token ledger entry goes exactly when AWS holds nothing its to
     });
     expect(await run('destroy', w, EFS)).toBe(true);
     expect(w.live).toEqual([]);
+  });
+
+  it("another type's Retain does not let go of a live FSx file system", async () => {
+    const w = worldOf(FSX, 'killed create', 'the id', false);
+    expect(await run('destroy', w, EFS, 'Retain')).toBe(false);
+    expect(w.live.map((r) => r.id)).toEqual(['mine']);
   });
 
   it("a destroy never deletes a holder by another type's policy", async () => {
@@ -368,6 +401,22 @@ describe('creates of one logical id sent before the last one was settled (#9145)
     expect(w.sent()['Fs']!.earlier!.map((e) => e.token)).toEqual([second.value]);
   });
 
+  it('the time from which a holder is taken survives a change and a change back', async () => {
+    let w = world({ live: [], resources: {}, sent: {} });
+    await inStack(w, () => send('plain'));
+    w.sent()['Fs']!.holderUnknown = true;
+    w.sent()['Fs']!.firstSentAt = SENT_AT;
+    w = again(w);
+    await inStack(w, () => send('plain'));
+    const { resentAt } = w.sent()['Fs']!;
+    expect(resentAt).toBeGreaterThan(SENT_AT);
+    for (const input of ['encrypted', 'plain']) {
+      w = again(w);
+      const { earlierFirstSentAt } = await inStack(w, () => send(input));
+      if (input === 'plain') expect(earlierFirstSentAt).toBe(resentAt);
+    }
+  });
+
   it('a create by name keeps the token create before it', async () => {
     const w = world({ live: [], resources: {}, sent: {} });
     const first = await inStack(w, () => send('plain'));
@@ -396,7 +445,7 @@ describe('what a create returned (#9145)', () => {
     const token = await inStack(w, async () => {
       const { value } = await send('plain');
       noteTokenCreated(value, EFS, 'fs-1');
-      if (saveIt) await w.ledger.saveCreatedIds();
+      if (saveIt) await w.ledger.saveOutcomes();
       return value;
     });
     return { w, token };
@@ -406,7 +455,7 @@ describe('what a create returned (#9145)', () => {
     const { w } = await createdBy(true);
     expect(w.sent()['Fs']!.createdId).toBe('fs-1');
     expect(w.saves).toHaveBeenCalledTimes(2);
-    await w.ledger.saveCreatedIds();
+    await w.ledger.saveOutcomes();
     expect(w.saves).toHaveBeenCalledTimes(2);
   });
 
@@ -422,8 +471,43 @@ describe('what a create returned (#9145)', () => {
   it('is forgotten in the same run too', async () => {
     const { w } = await createdBy(false);
     await inStack(w, () => send('plain'));
-    await w.ledger.saveCreatedIds();
+    await w.ledger.saveOutcomes();
     expect(w.sent()['Fs']!.createdId).toBeUndefined();
+  });
+
+  it('comes back when the write that unwrites it fails', async () => {
+    const { w } = await createdBy(false);
+    let fail = true;
+    const ledger = new CreateTokenLedger({
+      load: w.backend.loadCreateTokenLedger,
+      save: async (doc) => {
+        if (fail) throw new Error('SlowDown');
+        await w.backend.saveCreateTokenLedger('S', 'r', doc);
+      },
+    });
+    const { token } = w.sent()['Fs']!;
+    ledger.noteCreated(token, EFS, 'fs-1');
+    await expect(inStack({ ledger }, () => send('plain'))).rejects.toThrow('was not sent');
+    fail = false;
+    await ledger.saveOutcomes();
+    expect(w.sent()['Fs']!.createdId).toBe('fs-1');
+  });
+
+  it('a let-go of every create lets a refused logical id be created again', async () => {
+    const w = worldOf(EFS, 'killed create', 'the type', false);
+    let fail = true;
+    const ledger = new CreateTokenLedger({
+      load: w.backend.loadCreateTokenLedger,
+      save: async (doc) => {
+        if (fail) throw new Error('SlowDown');
+        await w.backend.saveCreateTokenLedger('S', 'r', doc);
+      },
+    });
+    await ledger.rotate('Fs', ['mine']);
+    await expect(inStack({ ledger }, () => send('i'))).rejects.toThrow('was not sent');
+    fail = false;
+    expect(await ledger.letGo(['Fs'])).toBe(true);
+    await expect(inStack({ ledger }, () => send('i'))).resolves.toBeDefined();
   });
 
   it('a kept resource takes its own entry only', async () => {
@@ -487,6 +571,12 @@ describe('a deploy that keeps an entry (#9145)', () => {
   });
 });
 
+it('a refused lookup marks no entry whose logical id no record names (#9145)', async () => {
+  const w = worldOf(EFS, 'killed create', 'the type', true);
+  expect(await run('deploy', w, EFS)).toBe(false);
+  expect(w.sent()['Fs']!.holderUnknown).toBeUndefined();
+});
+
 describe('what a deploy pays for the settle (#9145)', () => {
   it('asks AWS nothing for an entry this run sent, writes nothing for its id, and forgets it', async () => {
     const w = world({ live: [], resources: {}, sent: {} });
@@ -495,7 +585,7 @@ describe('what a deploy pays for the settle (#9145)', () => {
       noteTokenCreated(value, EFS, 'fs-1');
       w.resources['Fs'] = { physicalId: 'fs-1', resourceType: EFS } as ResourceState;
       await forgetSettledCreates(w, w.providerFor);
-      await w.ledger.saveCreatedIds();
+      await w.ledger.saveOutcomes();
     });
     expect(w.lookups).not.toHaveBeenCalled();
     expect(w.saves).toHaveBeenCalledTimes(2);
@@ -513,14 +603,14 @@ describe('what a deploy pays for the settle (#9145)', () => {
 describe('the ledger file (#9145)', () => {
   it('round-trips each new field, and drops a malformed one', () => {
     const plain = { base: 'b', token: 't', firstSentAt: 1 };
-    const full = { ...plain, resourceType: FSX, createdId: 'fs', holderUnknown: true, resentAt: 2 };
+    const full = { ...plain, resourceType: FSX, createdId: 'fs', holderUnknown: true, resentAt: 2, superseded: true };
     const body = JSON.stringify({
       ledgerVersion: 1,
       nonce: 'n',
       sent: {
         A: { ...full, earlier: [full, { base: 1 }] },
         B: plain,
-        C: { ...plain, resourceType: 7, createdId: 7, holderUnknown: 'x', resentAt: 'x', earlier: 7 },
+        C: { ...plain, resourceType: 7, createdId: 7, holderUnknown: 'x', resentAt: 'x', superseded: 'x', earlier: 7 },
       },
     });
     expect(parseCreateTokenLedger(body)!.sent).toEqual({
@@ -528,5 +618,202 @@ describe('the ledger file (#9145)', () => {
       B: plain,
       C: plain,
     });
+  });
+});
+
+describe('a killed replacement that a later create superseded (#9145)', () => {
+  const killedThenReplaced = async (): Promise<{ w: World; killed: string }> => {
+    const old = { physicalId: 'fs-a', resourceType: FSX } as ResourceState;
+    let w = world({ live: [], resources: { Fs: old }, sent: {} });
+    const killed = (await inStack(w, () => send('b', FSX))).value;
+    w.live.push({ id: 'fs-b', type: FSX, token: killed, createdAt: Date.now() + 1 });
+    w = again(w);
+    await inStack(w, async () => {
+      const { value } = await send('c', FSX);
+      w.live.push({ id: 'fs-c', type: FSX, token: value, createdAt: Date.now() + 2 });
+      noteTokenCreated(value, FSX, 'fs-c');
+      w.resources['Fs'] = { physicalId: 'fs-c', resourceType: FSX } as ResourceState;
+      await forgetSettledCreates(w, w.providerFor);
+    });
+    expect(w.sent()['Fs']!.token).toBe(killed);
+    return { w: again(w), killed };
+  };
+
+  it('is not settled by the file system the later create made: no-change deploys, then a destroy', async () => {
+    let { w, killed } = await killedThenReplaced();
+    for (let i = 0; i < 2; i++) {
+      await inStack(w, () => forgetSettledCreates(w, w.providerFor));
+      expect(w.sent()['Fs']?.token).toBe(killed);
+      w = again(w);
+    }
+    expect(await run('state destroy', w, FSX)).toBe(false);
+    expect(w.live.map((c) => c.id)).toEqual(['fs-b']);
+  });
+
+  it('nor once its own token is sent again', async () => {
+    const { w, killed } = await killedThenReplaced();
+    expect((await inStack(w, () => send('b', FSX))).value).toBe(killed);
+    const next = again(w);
+    await inStack(next, () => forgetSettledCreates(next, next.providerFor));
+    expect(next.sent()['Fs']?.token).toBe(killed);
+  });
+
+  it('nor once it is written again for that send', async () => {
+    const { w } = await killedThenReplaced();
+    w.sent()['Fs']!.holderUnknown = true;
+    await inStack(w, () => send('b', FSX));
+    expect(w.sent()['Fs']).toMatchObject({ superseded: true, resentAt: expect.any(Number) });
+  });
+
+  it('nor when a create by name came after it', async () => {
+    let w = world({ live: [], resources: {}, sent: {} });
+    const { value } = await inStack(w, () => send('b', FSX));
+    w.live.push({ id: 'fs-b', type: FSX, token: value, createdAt: Date.now() + 1 });
+    const base = `${ADOPTING_CREATE_BASE}AWS::S3::Bucket`;
+    await w.ledger.recordSent([{ logicalId: 'Fs', base, token: 'name' }], 5);
+    await w.ledger.settleAdoptingCreates(['Fs'], new Map());
+    w.live.push({ id: 'fs-c', type: FSX, token: 'c', createdAt: Date.now() + 2 });
+    w.resources['Fs'] = { physicalId: 'fs-c', resourceType: FSX } as ResourceState;
+    w = again(w);
+    await inStack(w, () => forgetSettledCreates(w, w.providerFor));
+    expect(w.sent()['Fs']?.token).toBe(value);
+  });
+});
+
+describe('an entry an older cdkd wrote, whose type something else names (#9145)', () => {
+  const entry = { base: 'b', token: 'tok', firstSentAt: SENT_AT };
+  const row = (type: string, deletionPolicy?: string) =>
+    ({ physicalId: 'mine', resourceType: type, deletionPolicy }) as ResourceState;
+  const untyped = (type: string, over: Partial<Parameters<typeof world>[0]> = {}): World =>
+    world({ live: [], resources: { Fs: row(type) }, sent: { Fs: entry }, ...over });
+  const others = (type: string): string[] => TYPES.filter((t) => t !== type);
+  const stranger = { ...copyOf('stranger', FSX), type: FSX };
+
+  it.each(TYPES.flatMap((type) => (['deploy', 'rollback', 'destroy', 'destroy, dropped', 'state destroy'] as const).map((route) => ({ type, route }))))(
+    '$type, $route: a refusal for another type does not hold it',
+    async ({ type, route }) => {
+      const w = untyped(type, { refused: others(type) });
+      expect(await run(route, w, type)).toBe(true);
+    }
+  );
+
+  it.each([EFS, OAI].flatMap((type) => (['deploy', 'rollback', 'destroy', 'destroy, dropped', 'state destroy'] as const).map((route) => ({ type, route }))))(
+    '$type, $route: nor does another person\'s FSx file system',
+    async ({ type, route }) => {
+      expect(await run(route, untyped(type, { live: [stranger] }), type)).toBe(true);
+    }
+  );
+
+  it.each(['deploy', 'rollback', 'destroy', 'state destroy'] as const)(
+    '%s: a refusal for the named type holds it',
+    async (route) => {
+      expect(await run(route, untyped(EFS, { refused: [EFS] }), EFS)).toBe(false);
+    }
+  );
+
+  it('the template alone, or a journal op alone, names the type', async () => {
+    const make = () => untyped(EFS, { resources: {}, refused: [FSX, OAI], live: [stranger] });
+    expect(await run('destroy', make(), EFS)).toBe(true);
+    const op = { logicalId: 'Fs', resourceType: EFS, physicalId: 'mine' };
+    const named = namedAtStart(undefined, { segments: [{ ops: [op] }] });
+    expect(await destroyWith(make(), named, undefined)).toBe(true);
+  });
+
+  it.each(
+    TYPES.flatMap((type) => others(type).flatMap((other) => ROUTES.filter((r) => r !== 'rollback empties').map((route) => ({ type, other, route }))))
+  )('$type, $route: nor does a refusal for $other alone', async ({ type, other, route }) => {
+    expect(await run(route, untyped(type, { refused: [other] }), type)).toBe(true);
+  });
+
+  it('with no type named anywhere, every type counts', async () => {
+    for (const over of [{ refused: [FSX] }, { live: [stranger] }]) {
+      const w = untyped(EFS, { resources: {}, ...over });
+      expect(await run('state destroy', w, EFS)).toBe(false);
+    }
+  });
+
+  it('a type that takes no create token names nothing', async () => {
+    const w = untyped('AWS::S3::Bucket', { live: [stranger] });
+    expect(await run('state destroy', w, EFS)).toBe(false);
+  });
+
+  it.each(['Retain', 'RetainExceptOnCreate'])('%s lets it go before any lookup', async (policy) => {
+    const declared = untyped(EFS, { resources: {}, refused: true });
+    expect(await run('destroy', declared, EFS, policy)).toBe(true);
+    const recorded = untyped(EFS, { resources: { Fs: row(EFS, policy) }, refused: true });
+    expect(await run('state destroy', recorded, EFS)).toBe(true);
+    for (const w of [declared, recorded]) expect(w.lookups).not.toHaveBeenCalled();
+  });
+});
+
+describe('the warning of a deploy that leaves a resource (#9145)', () => {
+  const lineOf = async (w: World): Promise<string> => {
+    warn.mockClear();
+    await run('deploy', w, EFS);
+    return String(warn.mock.calls[0]![0]);
+  };
+
+  it('says that a destroy may delete it, and the way to keep it that it names works', async () => {
+    const make = () => worldOf(EFS, 'killed replacement', 'the type', false);
+    const line = await lineOf(make());
+    expect(line).toMatch(/'cdkd destroy' may delete it/);
+    expect(line).toContain('DeletionPolicy: Retain');
+
+    const deleted = make();
+    await run('destroy', deleted, EFS);
+    expect(deleted.live).toEqual([]);
+
+    const row = { ...make().resources['Fs']!, deletionPolicy: 'Retain' } as ResourceState;
+    for (const route of ['destroy', 'state destroy'] as const) {
+      const kept = make();
+      kept.resources['Fs'] = row;
+      expect(await run(route, kept, EFS, 'Retain')).toBe(true);
+      expect(kept.live.map((c) => c.id)).toEqual(['mine']);
+    }
+  });
+
+  it('does not say so of one no destroy deletes', async () => {
+    for (const [type, life, knows] of [
+      [EFS, 'killed create', 'the type'],
+      [FSX, 'killed create', 'the type'],
+      [FSX, 'killed replacement', 'the type'],
+      [OAI, 'killed replacement by another type', 'the type'],
+    ] as const) {
+      expect(await lineOf(worldOf(type, life, knows, false))).not.toContain('may delete it');
+    }
+  });
+});
+
+describe('an id noted while the ledger is being written (#9145)', () => {
+  it.each([
+    [false, 'during'],
+    [true, 'during'],
+    [true, 'before'],
+  ] as const)('reaches the next write (the first one fails: %s, noted %s it)', async (fails, when) => {
+    const docs: CreateTokenLedgerDoc[] = [];
+    let during: (() => void) | undefined;
+    const ledger = new CreateTokenLedger({
+      load: async () => structuredClone(docs.at(-1) ?? null),
+      save: async (doc) => {
+        const copy = structuredClone(doc);
+        await Promise.resolve();
+        during?.();
+        if (during !== undefined && fails) {
+          during = undefined;
+          throw new Error('SlowDown');
+        }
+        during = undefined;
+        docs.push(copy);
+      },
+    });
+    await inStack({ ledger }, async () => {
+      const { value } = await send('plain');
+      const note = (): void => noteTokenCreated(value, EFS, 'fs-1');
+      if (when === 'before') note();
+      during = when === 'before' ? () => undefined : note;
+      await reserveStackCreateToken({ logicalId: 'Other', immutableInputs: [], maxLength: 64, resourceType: EFS }).catch(() => undefined);
+      await ledger.saveOutcomes();
+    });
+    expect(docs.at(-1)!.sent['Fs']!.createdId).toBe('fs-1');
   });
 });

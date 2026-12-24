@@ -194,16 +194,18 @@ describe("another stack's file system never holds an entry whose own is known (#
   });
 });
 
-it('a rollback lets go of an entry whose resource the record names under another id (#9145)', async () => {
+it.each(['resources', 'orphans'])('a rollback lets go of an entry whose resource %s of the record name under another id (#9145)', async (where) => {
   const w = await run([failed]);
   const token = w.json<{ sent: Record<string, { token: string }> }>(w.keys.ledger)!.sent['A']!.token;
   w.aws.set('fs-moved', { logicalId: 'Moved', token, gen: 1 });
   const stored = w.s3.objects.get(w.keys.state)!;
   const state = JSON.parse(stored.body);
-  state.resources.Moved = { ...state.resources.A, physicalId: 'fs-moved', resourceType: TYPE };
+  const moved = { ...state.resources.A, physicalId: 'fs-moved', resourceType: TYPE };
+  if (where === 'resources') state.resources.Moved = moved;
+  else state.orphans = [{ logicalId: 'Moved', state: moved, orphanedAt: 1 }];
   stored.body = JSON.stringify(state);
   await runCommand(w, rollback, 1);
-  expect(Object.keys(w.state()!.resources)).toEqual(['Moved']);
+  expect(Object.keys(w.state()!.resources)).toEqual(where === 'resources' ? ['Moved'] : []);
   expect(sentIds(w)).not.toContain('A');
 });
 

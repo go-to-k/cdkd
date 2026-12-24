@@ -17,6 +17,7 @@ import { errorNamed, readGlobalAbsence } from '../resource-absence.js';
 import { readConfigString } from '../config-shape.js';
 import { hasOwnKey } from '../../utils/own-keys.js';
 import { noteTokenCreated, reserveStackCreateToken } from './create-token-ledger.js';
+import { sendTokenCreate } from './create-token-send.js';
 import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../types/resource.js';
 import type {
   ResourceProvider,
@@ -100,15 +101,17 @@ export class CloudFrontOAIProvider implements ResourceProvider {
         immutableInputs: [],
         maxLength: 64,
       });
-      const response = await this.cloudFrontClient.send(
-        new CreateCloudFrontOriginAccessIdentityCommand({
-          CloudFrontOriginAccessIdentityConfig: {
-            // CloudFront returns the original identity for a repeated CallerReference
-            // account-wide, so scope it to stack and region.
-            CallerReference: reservation.value,
-            Comment: comment,
-          },
-        })
+      const response = await sendTokenCreate(reservation.value, () =>
+        this.cloudFrontClient.send(
+          new CreateCloudFrontOriginAccessIdentityCommand({
+            CloudFrontOriginAccessIdentityConfig: {
+              // CloudFront returns the original identity for a repeated CallerReference
+              // account-wide, so scope it to stack and region.
+              CallerReference: reservation.value,
+              Comment: comment,
+            },
+          })
+        )
       );
 
       const oai = response.CloudFrontOriginAccessIdentity!;

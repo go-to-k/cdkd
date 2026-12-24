@@ -5,6 +5,7 @@
 import { withOwnDeleteDeadline } from '../../../deployment/own-delete-deadline.js';
 import {
   ADOPTING_CREATE_BASE,
+  LEDGER_TOKEN_RESOURCE_TYPES,
   ledgerForStack,
   type CreateTokenLedgerBackend,
   type SentCreateRef,
@@ -199,7 +200,7 @@ export async function ledgerOnlyCreatesKeepRecord(frame: LedgerOnlyCreatesFrame)
       if (entry.base.startsWith(ADOPTING_CREATE_BASE)) continue;
       const outcome: Settled = frame.isInterrupted()
         ? unsettledBecause('the destroy was interrupted first')
-        : await settle(frame, logicalId, entry, entry === latest);
+        : await settle(frame, logicalId, entry);
       if (outcome === 'drop') drop.push({ logicalId, token: entry.token });
       else if (outcome !== 'hold') unsettled.push({ logicalId, why: outcome.why });
     }
@@ -228,8 +229,7 @@ const KNOWN_DELETION_POLICIES: ReadonlySet<string> = new Set([
 async function settle(
   frame: LedgerOnlyCreatesFrame,
   logicalId: string,
-  entry: SentCreateToken,
-  newest: boolean
+  entry: SentCreateToken
 ): Promise<Settled> {
   const { ctx, logger, result, named } = frame;
   const recorded = named.recorded.get(logicalId);
@@ -249,8 +249,13 @@ async function settle(
       : []),
     ...(recorded !== undefined ? [recorded] : []),
   ];
-  // Only a row of the type the token was sent for says whether to keep the resource.
-  const typed = rows.find((row) => row.resourceType === entry.resourceType);
+  // Only a row of the type the token was sent for says whether to keep the resource. An entry with
+  // no type goes by the first row that can be a token's.
+  const typed = rows.find((row) =>
+    entry.resourceType === undefined
+      ? LEDGER_TOKEN_RESOURCE_TYPES.has(row.resourceType)
+      : row.resourceType === entry.resourceType
+  );
   if (
     typed !== undefined &&
     !KNOWN_DELETION_POLICIES.has((typed.deletionPolicy ?? 'Delete') as string)
@@ -266,10 +271,10 @@ async function settle(
     holders = await untrackedHolders(entry, {
       tracked: named.copies,
       providerFor: frame.providerFor,
-      ...(newest &&
-        recorded?.physicalId !== undefined && {
-          recorded: { resourceType: recorded.resourceType, physicalId: recorded.physicalId },
-        }),
+      namedTypes: rows.map((row) => row.resourceType),
+      ...(recorded?.physicalId !== undefined && {
+        recorded: { resourceType: recorded.resourceType, physicalId: recorded.physicalId },
+      }),
     });
   } catch (error) {
     // A failed lookup is never "not found": it cannot tell the token is unheld.

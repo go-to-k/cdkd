@@ -18,6 +18,7 @@ import {
   reserveStackCreateToken,
   type StackCreateToken,
 } from '../create-token-ledger.js';
+import { sendTokenCreate } from '../create-token-send.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
   isAmbiguousOutcomeError,
@@ -226,7 +227,7 @@ export async function sendCreateFileSystem(
   const firstSentAt = earlierSentAt ?? sentAt;
   const command = withServerClock(new CreateFileSystemCommand(input));
   try {
-    const response = await this.getClient().send(command);
+    const response = await sendTokenCreate(token, () => this.getClient().send(command));
     if (!response.FileSystemId) {
       throw new ProvisioningError(
         `EFS CreateFileSystem for ${logicalId} returned no FileSystemId`,

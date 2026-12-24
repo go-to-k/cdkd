@@ -23,6 +23,7 @@ import {
   noteTokenCreated,
   reserveStackCreateToken,
 } from '../create-token-ledger.js';
+import { sendTokenCreate } from '../create-token-send.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
@@ -148,7 +149,9 @@ export async function create(
         new CreateFileSystemFromBackupCommand({ ...common, BackupId: backupId })
       );
       createCommand = command;
-      const response = await this.getClient().send(command);
+      const response = await sendTokenCreate(clientRequestToken, () =>
+        this.getClient().send(command)
+      );
       created = response.FileSystem;
     } else {
       const command = withServerClock(
@@ -158,7 +161,9 @@ export async function create(
         })
       );
       createCommand = command;
-      const response = await this.getClient().send(command);
+      const response = await sendTokenCreate(clientRequestToken, () =>
+        this.getClient().send(command)
+      );
       created = response.FileSystem;
     }
 

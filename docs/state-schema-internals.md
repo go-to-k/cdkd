@@ -132,10 +132,14 @@ fields are optional, and an older cdkd ignores them and drops them on its next
 write:
 
 - `createdId`: the physical id the create returned, written by a run that ends
-  without forgetting the entry. An entry without one is a killed create's. It is
-  removed before the same token is sent again.
+  without forgetting the entry. An entry has none when the run was killed, or
+  ended without learning what its create made (a timeout, a failed ledger
+  write), or when an older cdkd wrote it. It is removed before the same token is
+  sent again.
 - `earlier`: the unsettled creates of the same logical id that were sent with
   other create-only properties. A changed create does not overwrite them.
+- `superseded`: another create of the logical id was sent after this one, so the
+  resource the record names may be that one's and never settles this entry.
 - `holderUnknown` and `resentAt`: a successful deploy could not ask AWS about
   the entry. The next create under that token then accepts only a resource made
   after it is sent, not one as old as the entry.
@@ -163,9 +167,14 @@ The rules:
   a `createdId` is settled by that file system alone, and one without it (a
   killed create) only when no untracked live file system was created since the
   create was sent, less 24 hours for a wrong clock, or when the file system the
-  record names under that logical id was. An entry with no type is looked up as
-  every token type, whatever the record says of its logical id. A failed lookup
-  keeps the entry. A successful deploy that finds a resource left warns with its
+  record names under that logical id was and no later create superseded the
+  entry. An entry with no type is looked up as every token type. When the record,
+  the template or the journal names one of them for its logical id, a failed
+  lookup or an FSx candidate of another type is ignored, and only a resource
+  found by the token counts there. Any other failed lookup
+  keeps the entry. An entry goes too when AWS refused every create sent with its
+  token: a 4xx answer to a single attempt, other than throttling, a timeout or a
+  token already in use. A successful deploy that finds a resource left warns with its
   id. So a deploy interrupted anywhere -- during the
   create, or after it but before the state record named the resource -- is
   re-run with the same token, and takes the resource that interrupted run made.
@@ -196,9 +205,11 @@ The rules:
   carries a physical id (a replacement's surviving old copy is recorded by a
   `RESOURCE_SKIPPED` row) -- is never deleted: a rotation that failed when
   a resource was kept leaves the kept copy's token in the ledger. Such a
-  holder, or a history that cannot be read, keeps the record as below. An entry whose logical id the record did not
-  name and whose `DeletionPolicy` keeps it (`Retain` / `RetainExceptOnCreate`)
-  is let go of, unlooked-up. An entry that neither the template nor the record
+  holder, or a history that cannot be read, keeps the record as below. An entry goes
+  without a lookup when the template, or else the record, keeps a resource of
+  the entry's type under that logical id (`DeletionPolicy: Retain` /
+  `RetainExceptOnCreate`); for an entry with no type, the first of the two that
+  names a token type decides. A policy for another type decides nothing. An entry that neither the template nor the record
   gives a policy for (`cdkd state destroy`, a logical id the template dropped)
   is looked up by its recorded type, or as every token type when it has none:
   nothing found settles it, and a holder is named and never deleted. The same

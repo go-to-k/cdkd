@@ -41,6 +41,9 @@ export type SentCreateRef = string | { readonly logicalId: string; readonly toke
 const isTokenCreate = (entry: SentCreateToken): boolean =>
   !entry.base.startsWith(ADOPTING_CREATE_BASE);
 
+const supersededBy = (creates: readonly SentCreateToken[]): SentCreateToken[] =>
+  creates.map((entry) => ({ ...entry, superseded: true }));
+
 export class CreateTokenLedger {
   private doc: CreateTokenLedgerDoc | undefined;
   private loadedAbsent = false;
@@ -61,6 +64,9 @@ export class CreateTokenLedger {
   /** What this run's creates returned, by token; written with the next write of the ledger. */
   private readonly createdNow = new Map<string, { physicalId: string; resourceType: string }>();
   private createdUnsaved = false;
+  /** Sends of a token that AWS did not provably refuse. One an earlier run left counts as one. */
+  private readonly openSends = new Map<string, number>();
+  private readonly refusedNow = new Set<string>();
   private chain: Promise<unknown> = Promise.resolve();
   private readonly logger = getLogger().child('CreateTokenLedger');
 
@@ -115,8 +121,15 @@ export class CreateTokenLedger {
 
   private async persist(doc: CreateTokenLedgerDoc): Promise<void> {
     if (this.stateRecorded) doc.stateRecorded = true;
-    await this.store.save(this.withCreatedIds(doc));
+    const unsaved = this.createdUnsaved;
+    // Cleared first: a create can return while the write is on its way.
     this.createdUnsaved = false;
+    try {
+      await this.store.save(this.withCreatedIds(doc));
+    } catch (error) {
+      this.createdUnsaved ||= unsaved;
+      throw error;
+    }
     this.replaceRecordedLedger = false;
     if (doc.stateRecorded === true) this.stateRecordedPersisted = true;
   }
@@ -147,11 +160,14 @@ export class CreateTokenLedger {
         entry.createdId === undefined &&
         entry.holderUnknown === undefined &&
         !this.createdNow.has(entry.token);
-      const resumed = (entry: SentCreateToken) => ({
-        value: entry.token,
-        earlierFirstSentAt: entry.resentAt ?? entry.firstSentAt,
-        ledgerStartedThisDeploy: false,
-      });
+      const resumed = (entry: SentCreateToken) => {
+        this.noteSend(entry.token, true);
+        return {
+          value: entry.token,
+          earlierFirstSentAt: entry.resentAt ?? entry.firstSentAt,
+          ledgerStartedThisDeploy: false,
+        };
+      };
       if (resumable(cached)) return resumed(cached);
       let doc: CreateTokenLedgerDoc;
       try {
@@ -186,9 +202,13 @@ export class CreateTokenLedger {
         ...(unknown
           ? { resentAt: firstSentAt }
           : same?.resentAt !== undefined && { resentAt: same.resentAt }),
+        ...(same?.superseded === true && { superseded: true }),
         ...(resourceType !== undefined && { resourceType }),
       };
-      setSentCreates(doc.sent, logicalId, [latest, ...sentBefore.filter((e) => e !== same)]);
+      setSentCreates(doc.sent, logicalId, [
+        latest,
+        ...supersededBy(sentBefore.filter((e) => e !== same)),
+      ]);
       try {
         await this.persist(doc);
       } catch (error) {
@@ -198,14 +218,27 @@ export class CreateTokenLedger {
         this.stale = true;
         throw this.wrapLedgerError(logicalId, error);
       }
-      return same !== undefined && !unknown
-        ? resumed(latest)
-        : {
-            value,
-            earlierFirstSentAt: undefined,
-            ledgerStartedThisDeploy: this.startedThisDeploy,
-          };
+      if (same !== undefined && !unknown) return resumed(latest);
+      this.noteSend(value, same !== undefined);
+      return {
+        value,
+        earlierFirstSentAt: undefined,
+        ledgerStartedThisDeploy: this.startedThisDeploy,
+      };
     });
+  }
+
+  private noteSend(token: string, sentBefore: boolean): void {
+    this.openSends.set(token, (this.openSends.get(token) ?? (sentBefore ? 1 : 0)) + 1);
+    this.refusedNow.delete(token);
+  }
+
+  /** AWS refused the last send of `token`. Makes no call: `saveOutcomes` drops its entry. */
+  noteRefused(token: string): void {
+    const open = (this.openSends.get(token) ?? 0) - 1;
+    if (open < 0) return;
+    this.openSends.set(token, open);
+    if (open === 0) this.refusedNow.add(token);
   }
 
   /** What the create of `token` returned. Makes no call: the next write of the ledger holds it. */
@@ -214,13 +247,25 @@ export class CreateTokenLedger {
     this.createdUnsaved = true;
   }
 
-  /** For a run that ends without letting go of its entries. Must run under the stack lock. */
-  saveCreatedIds(): Promise<void> {
+  /**
+   * What each create returned, and nothing for one AWS refused. For a run that ends without letting
+   * go of its entries. Must run under the stack lock.
+   */
+  saveOutcomes(): Promise<void> {
     return this.serialized(async () => {
-      if (!this.createdUnsaved) return;
+      if (!this.createdUnsaved && this.refusedNow.size === 0) return;
       try {
         const doc = await this.current();
-        if (doc !== null) await this.persist(doc);
+        if (doc === null) return;
+        const refused = [...this.refusedNow];
+        const dropped = this.drop(
+          doc,
+          Object.keys(doc.sent).flatMap((logicalId) =>
+            refused.map((token) => ({ logicalId, token }))
+          )
+        );
+        if (dropped || this.createdUnsaved) await this.persist(doc);
+        for (const token of refused) this.refusedNow.delete(token);
       } catch (error) {
         this.stale = true;
         this.logger.debug(
@@ -359,7 +404,7 @@ export class CreateTokenLedger {
           if (recorded?.base === entry.base && recorded.token === entry.token) continue;
           setSentCreates(doc.sent, entry.logicalId, [
             { base: entry.base, token: entry.token, firstSentAt },
-            ...sentCreatesOf(recorded).filter(isTokenCreate),
+            ...supersededBy(sentCreatesOf(recorded).filter(isTokenCreate)),
           ]);
           changed = true;
         }
@@ -628,8 +673,12 @@ export function noteTokenCreated(token: string, resourceType: string, physicalId
   ledgerStore.getStore()?.noteCreated(token, resourceType, physicalId);
 }
 
-export async function saveCreatedIds(): Promise<void> {
-  await ledgerStore.getStore()?.saveCreatedIds();
+export function noteTokenRefused(token: string): void {
+  ledgerStore.getStore()?.noteRefused(token);
+}
+
+export async function saveCreateOutcomes(): Promise<void> {
+  await ledgerStore.getStore()?.saveOutcomes();
 }
 
 /** Must list every type whose provider calls reserveStackCreateToken. */
