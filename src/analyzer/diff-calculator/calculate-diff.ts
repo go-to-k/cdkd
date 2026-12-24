@@ -60,6 +60,7 @@ import {
   holdsStaleNoEchoLeafAt,
   maskUnmovedRedactionMasks,
   reportUnverifiedPassedSecrets,
+  unmovedMaskedTextKeys,
   type PassedSecretBackfill,
 } from './redaction-masks.js';
 import {
@@ -202,7 +203,13 @@ export async function calculateDiff(
       const resolvedDesiredProps = (
         await convertScalars(
           desiredResource.Type,
-          resolveFn ? await this.resolveBestEffort(rawDesiredProps, resolveFn) : rawDesiredProps,
+          resolveFn
+            ? await this.resolveBestEffort(
+                rawDesiredProps,
+                resolveFn,
+                unmovedMaskedTextKeys(currentResource, rawDesiredProps)
+              )
+            : rawDesiredProps,
           {
             ...(scalarConversion?.secretCorpora && {
               secretCorpora: scalarConversion.secretCorpora,

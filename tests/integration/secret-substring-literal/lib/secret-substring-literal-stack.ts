@@ -4,6 +4,7 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as stepfunctions from 'aws-cdk-lib/aws-stepfunctions';
 
@@ -11,7 +12,7 @@ import * as stepfunctions from 'aws-cdk-lib/aws-stepfunctions';
  * Param.Description must stay a plain literal that contains the secret's username `postgres` as a
  * substring.
  * covers: AWS::SecretsManager::Secret, AWS::SSM::Parameter, AWS::Events::Rule,
- * AWS::StepFunctions::StateMachine
+ * AWS::StepFunctions::StateMachine, AWS::Lambda::Function
  */
 export class SecretSubstringLiteralStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -62,6 +63,35 @@ export class SecretSubstringLiteralStack extends cdk.Stack {
         cdk.Fn.select(7, pieces),
         '"}}}',
       ]),
+    });
+
+    if (process.env.CDKD_TEST_PIECE_FUNCTION === 'true') this.addPieceFunction(secret);
+  }
+
+  /** Pieces of the secret beside a NoEcho parameter, all in one property. */
+  private addPieceFunction(secret: secretsmanager.Secret): void {
+    const password = new cdk.CfnParameter(this, 'Password', {
+      type: 'String',
+      noEcho: true,
+      default: 'cdkd-integ-hidden-value',
+    });
+    // Part of the username: two pieces in either key order, and no text of the reference itself.
+    const parts = cdk.Fn.split('post', secret.secretValue.unsafeUnwrap());
+    const last = process.env.CDKD_TEST_PIECE_CHANGED === 'true' ? 0 : 1;
+    new lambda.CfnFunction(this, 'PieceFunction', {
+      runtime: 'nodejs22.x',
+      handler: 'index.handler',
+      code: { zipFile: 'exports.handler = async () => {};' },
+      role: new iam.Role(this, 'FunctionRole', {
+        assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+      }).roleArn,
+      environment: {
+        variables: {
+          PASSWORD: password.valueAsString,
+          FIRST: cdk.Fn.select(0, parts),
+          LAST: cdk.Fn.select(last, parts),
+        },
+      },
     });
   }
 }

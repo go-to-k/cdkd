@@ -88,6 +88,18 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "copies the record's mask leaves into desired at their exact sub-positions: a wider `masked` would mask desired positions and hide real changes",
   },
+  "src/analyzer/diff-calculator/redaction-masks.ts#settledSecretPieces#holdsMaskLeaf(recorded)": {
+    count: 1,
+    why: "needs the marker itself: a hit takes the recorded value back only where the source is proven unmoved, and a wider `masked` would do so on plaintext leaves",
+  },
+  "src/analyzer/diff-calculator/redaction-masks.ts#settledSecretPieces#isMaskLeaf(recorded)": {
+    count: 1,
+    why: "needs the marker SHAPE (a whole leaf, not a partial one); a hit only counts with a source proven unmoved",
+  },
+  "src/analyzer/diff-calculator/redaction-masks.ts#settledSecretPieces#valueMentionsDynamicReference(source)": {
+    count: 1,
+    why: "the template text or its input form, not a record: a hit requires a secret reference before the leaf is taken for one",
+  },
   "src/analyzer/drift-calculator.ts#diffAt#mentionsDynamicReference(stateValue)": {
     count: 1,
     why: "the baseline re-resolved by drift before the compare; a hit skips the compare, so a wider `masked` would hide drift, and the shown values are redacted downstream",

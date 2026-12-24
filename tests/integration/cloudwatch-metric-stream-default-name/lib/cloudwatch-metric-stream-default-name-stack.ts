@@ -13,7 +13,8 @@ import type { Construct } from 'constructs';
 export class CloudWatchMetricStreamDefaultNameStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
-    const updating = process.env.CDKD_TEST_UPDATE === 'true';
+    const excluding = process.env.CDKD_TEST_EXCLUDE === 'true';
+    const updating = excluding || process.env.CDKD_TEST_UPDATE === 'true';
 
     const bucket = new s3.Bucket(this, 'MetricBucket', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
@@ -40,9 +41,13 @@ export class CloudWatchMetricStreamDefaultNameStack extends cdk.Stack {
       firehoseArn: delivery.deliveryStreamArn,
       roleArn: role.roleArn,
       outputFormat: updating ? 'opentelemetry1.0' : 'json',
-      includeFilters: updating
-        ? [{ namespace: 'AWS/Lambda' }, { namespace: 'AWS/S3' }]
-        : [{ namespace: 'AWS/Lambda' }],
+      ...(excluding
+        ? { excludeFilters: [{ namespace: 'AWS/EC2' }] }
+        : {
+            includeFilters: updating
+              ? [{ namespace: 'AWS/Lambda' }, { namespace: 'AWS/S3' }]
+              : [{ namespace: 'AWS/Lambda' }],
+          }),
     });
     // The role's policy must exist before the stream starts delivering.
     stream.node.addDependency(role);

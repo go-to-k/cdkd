@@ -40,6 +40,8 @@ SPLIT_PARAM_NAME=""
 PIECE_PARAM_NAME=""
 RULE_NAME=""
 MACHINE_ARN=""
+FUNCTION_NAME=""
+FUNCTION_ROLE_NAME=""
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -57,6 +59,12 @@ cleanup() {
   if [ -n "${SECRET_ID}" ]; then
     aws secretsmanager delete-secret --secret-id "${SECRET_ID}" \
       --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
+  fi
+  if [ -n "${FUNCTION_NAME}" ]; then
+    aws lambda delete-function --function-name "${FUNCTION_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  fi
+  if [ -n "${FUNCTION_ROLE_NAME}" ]; then
+    aws iam delete-role --role-name "${FUNCTION_ROLE_NAME}" >/dev/null 2>&1 || true
   fi
   for name in "${PARAM_NAME}" "${SPLIT_PARAM_NAME}" "${PIECE_PARAM_NAME}"; do
     if [ -n "${name}" ]; then
@@ -394,6 +402,65 @@ assert_targets_partly_masked "Phase 4d"
 assert_password_absent "Phase 4d"
 echo "    the edited retry limit was reported, the piece was not, and --revert sent no mask"
 
+echo "==> Phase 4e: secret pieces beside a NoEcho parameter in one property"
+export CDKD_TEST_PIECE_FUNCTION=true
+deploy_plain() { # the deploy's output, colours stripped
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 \
+    | sed $'s/\x1b\\[[0-9;]*m//g'
+}
+function_modified() {
+  aws lambda get-function-configuration --function-name "${FUNCTION_NAME}" --region "${REGION}" \
+    --query LastModified --output text
+}
+assert_function_masked() { # usage: assert_function_masked "<phase>"
+  assert_eq "$1 PieceFunction recorded variables" "FIRST=*** LAST=*** PASSWORD=***" \
+    "$(state_json | jq -r '[.resources.PieceFunction.properties.Environment.Variables | to_entries[] | "\(.key)=\(.value)"] | sort | join(" ")')"
+}
+deploy_plain >/dev/null || { echo "FAIL: Phase 4e deploy adding PieceFunction exited non-zero" >&2; exit 1; }
+STATE_4E="$(state_json)"
+FUNCTION_NAME="$(jq -r '.resources.PieceFunction.physicalId // ""' <<<"${STATE_4E}")"
+FUNCTION_ROLE_NAME="$(jq -r '[.resources | to_entries[] | select(.key | startswith("FunctionRole")) | .value.physicalId] | if length == 1 then .[0] else "" end' <<<"${STATE_4E}")"
+STATE_4E=""
+assert_nonempty "Phase 4e PieceFunction physicalId" "${FUNCTION_NAME}"
+assert_nonempty "Phase 4e FunctionRole physicalId" "${FUNCTION_ROLE_NAME}"
+assert_function_masked "Phase 4e"
+assert_password_absent "Phase 4e"
+assert_diff_clean "Phase 4e (nothing changed)"
+MODIFIED_1="$(function_modified)"
+assert_nonempty "Phase 4e PieceFunction LastModified" "${MODIFIED_1}"
+OUT_4E="$(deploy_plain)" || { printf '%s\n' "${OUT_4E}" >&2; echo "FAIL: Phase 4e unchanged deploy exited non-zero" >&2; exit 1; }
+if ! grep -qE '^ +Updated: 0$' <<<"${OUT_4E}"; then
+  printf '%s\n' "${OUT_4E}" >&2
+  echo "FAIL: Phase 4e an unchanged deploy did not report 'Updated: 0'" >&2
+  exit 1
+fi
+assert_eq "Phase 4e PieceFunction LastModified (an unchanged deploy sent an update)" "${MODIFIED_1}" "$(function_modified)"
+
+export CDKD_TEST_PIECE_CHANGED=true
+OUT_4E="$(diff_out)" || { echo "FAIL: Phase 4e cdkd diff of a changed piece exited non-zero" >&2; exit 1; }
+if ! grep -qF 'PieceFunction' <<<"${OUT_4E}" || grep -qF "No changes detected for stack ${STACK}" <<<"${OUT_4E}"; then
+  printf '%s\n' "${OUT_4E}" >&2
+  echo "FAIL: Phase 4e cdkd diff does not report the changed piece of PieceFunction" >&2
+  exit 1
+fi
+PASSWORD="$(aws secretsmanager get-secret-value --secret-id "${SECRET_ID}" --region "${REGION}" \
+  --query SecretString --output text | jq -r '.password')"
+assert_nonempty "Phase 4e generated password" "${PASSWORD}"
+if grep -qF -e "${PASSWORD}" -e 'cdkd-integ-hidden-value' <<<"${OUT_4E}"; then
+  echo "FAIL: Phase 4e cdkd diff prints a secret value" >&2
+  exit 1
+fi
+PASSWORD=""
+deploy_plain >/dev/null || { echo "FAIL: Phase 4e deploy of a changed piece exited non-zero" >&2; exit 1; }
+if [ "$(function_modified)" = "${MODIFIED_1}" ]; then
+  echo "FAIL: Phase 4e the changed piece never reached the function" >&2
+  exit 1
+fi
+assert_function_masked "Phase 4e (after the change)"
+assert_password_absent "Phase 4e (after the change)"
+assert_diff_clean "Phase 4e (after the change)"
+echo "    unchanged pieces are no change and nothing is sent; a changed piece is reported and sent"
+
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -419,6 +486,8 @@ assert_gone "SSM parameter ${PARAM_NAME} still exists after destroy" aws ssm get
 assert_gone "SSM parameter ${SPLIT_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${SPLIT_PARAM_NAME}" --region "${REGION}"
 assert_gone "SSM parameter ${PIECE_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${PIECE_PARAM_NAME}" --region "${REGION}"
 assert_gone "rule ${RULE_NAME} still exists after destroy" aws events describe-rule --name "${RULE_NAME}" --region "${REGION}"
+assert_gone "function ${FUNCTION_NAME} still exists after destroy" aws lambda get-function --function-name "${FUNCTION_NAME}" --region "${REGION}"
+assert_gone "role ${FUNCTION_ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${FUNCTION_ROLE_NAME}"
 MACHINE_STATUS=DELETING
 for _ in $(seq 1 24); do
   if gone_probe aws stepfunctions describe-state-machine --state-machine-arn "${MACHINE_ARN}" --query status --output text --region "${REGION}"; then

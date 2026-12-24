@@ -11034,6 +11034,7 @@
         "schema-v10-to-v11-migration",
         "schema-v18-to-v19-migration",
         "sdk-ccapi-crossref",
+        "secret-substring-literal",
         "secrets-dynamic-ref",
         "secrets-rotation-schedule",
         "serverless-api",
@@ -11577,6 +11578,10 @@
         ],
         "sdk-ccapi-crossref": [
           "l1"
+        ],
+        "secret-substring-literal": [
+          "l1",
+          "literal"
         ],
         "secrets-dynamic-ref": [
           "l2"

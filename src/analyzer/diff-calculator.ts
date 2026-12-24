@@ -240,9 +240,10 @@ export class DiffCalculator {
 
   resolveBestEffort(
     properties: Record<string, unknown>,
-    resolveFn: IntrinsicResolveFn
+    resolveFn: IntrinsicResolveFn,
+    memberwise?: ReadonlySet<string>
   ): Promise<Record<string, unknown>> {
-    return resolveBestEffort.call(this, properties, resolveFn);
+    return resolveBestEffort.call(this, properties, resolveFn, memberwise);
   }
 
   compareAttributes(

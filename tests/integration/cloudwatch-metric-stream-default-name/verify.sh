@@ -219,6 +219,47 @@ echo "    update reached AWS; ${STREAM_NAME} updated in place"
 CDKD_TEST_UPDATE=true assert_clean_diff "after the update"
 echo "    diff under the update mode reports no changes"
 
+echo "==> Phase 3b: switch from include filters to exclude filters"
+export CDKD_TEST_EXCLUDE=true
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+SWITCHED="$(stream_field "[length(IncludeFilters || \`[]\`), join(' ', ExcludeFilters[].Namespace || \`[]\`)]")"
+[ "${SWITCHED}" = $'0\tAWS/EC2' ] ||
+  { echo "FAIL: filters after the switch are '${SWITCHED}', expected no include filter and the exclude filter AWS/EC2" >&2; exit 1; }
+assert_clean_diff "after the switch to exclude filters"
+assert_no_drift() { # $1 = phase label
+  local rc=0
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1 || rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    echo "FAIL: drift $1 exited ${rc}, expected 0. Tail:" >&2
+    tail -20 "${DIFF_LOG}" >&2
+    exit 1
+  fi
+}
+assert_no_drift "after the switch to exclude filters"
+SWITCH_UPDATED="$(stream_field LastUpdateDate)"
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DIFF_LOG}" 2>&1 ||
+  { echo "FAIL: the unchanged deploy after the switch failed. Tail:" >&2; tail -20 "${DIFF_LOG}" >&2; exit 1; }
+[ "$(stream_field LastUpdateDate)" = "${SWITCH_UPDATED}" ] ||
+  { echo "FAIL: an unchanged deploy after the switch updated the metric stream" >&2; exit 1; }
+if grep -qF "does not yet show" "${DIFF_LOG}"; then
+  echo "FAIL: an unchanged deploy after the switch still waits for ${STREAM_LOGICAL}" >&2
+  exit 1
+fi
+echo "    switched in place; the next deploy sent nothing; diff and drift are clean"
+
+echo "==> Phase 3c: a metric name added to the exclude filter outside cdkd is drift"
+aws cloudwatch put-metric-stream --name "${STREAM_NAME}" --region "${REGION}" \
+  --firehose-arn "${DELIVERY_ARN}" --role-arn "$(stream_field RoleArn)" --output-format opentelemetry1.0 \
+  --exclude-filters 'Namespace=AWS/EC2,MetricNames=CPUUtilization' >/dev/null
+DRIFT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1 || DRIFT_RC=$?
+if [ "${DRIFT_RC}" -ne 1 ] || ! grep -qF "ExcludeFilters" "${DIFF_LOG}"; then
+  echo "FAIL: drift exited ${DRIFT_RC} for an added metric name, expected 1 naming ExcludeFilters. Tail:" >&2
+  tail -20 "${DIFF_LOG}" >&2
+  exit 1
+fi
+echo "    the added metric name is reported"
+
 echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

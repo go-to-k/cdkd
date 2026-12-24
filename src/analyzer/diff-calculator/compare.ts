@@ -10,6 +10,10 @@ import {
   switchedOffReplacingMember,
 } from '../replacement-rules/removal-arm.js';
 import { AWS_NO_VALUE } from '../../deployment/intrinsic-function-resolver.js';
+import {
+  intrinsicKey,
+  isPlainObject,
+} from '../../deployment/masked-property-fingerprints/input-walk.js';
 import { maskerOrIdentity, type MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { DiffCalculator } from '../diff-calculator.js';
@@ -18,7 +22,8 @@ import { type IntrinsicResolveFn, replacementSidesForLog } from './shared.js';
 export async function resolveBestEffort(
   this: DiffCalculator,
   properties: Record<string, unknown>,
-  resolveFn: IntrinsicResolveFn
+  resolveFn: IntrinsicResolveFn,
+  memberwise?: ReadonlySet<string>
 ): Promise<Record<string, unknown>> {
   const resolved: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(properties)) {
@@ -31,10 +36,32 @@ export async function resolveBestEffort(
       if (resolvedValue === AWS_NO_VALUE) continue;
       resolved[key] = resolvedValue;
     } catch {
-      resolved[key] = value;
+      resolved[key] = memberwise?.has(key) ? await resolveMembers(value, resolveFn) : value;
     }
   }
   return resolved;
+}
+
+/** Leaves only the members that do not resolve as written. */
+async function resolveMembers(value: unknown, resolveFn: IntrinsicResolveFn): Promise<unknown> {
+  const resolveMember = async (member: unknown): Promise<unknown> => {
+    try {
+      return await resolveFn(structuredClone(member));
+    } catch {
+      return resolveMembers(member, resolveFn);
+    }
+  };
+  if (Array.isArray(value)) {
+    const items: unknown[] = [];
+    for (const item of value) items.push(await resolveMember(item));
+    return items.filter((item) => item !== AWS_NO_VALUE);
+  }
+  if (!isPlainObject(value) || intrinsicKey(value) !== undefined) return value;
+  const entries: Array<[string, unknown]> = [];
+  for (const [key, member] of Object.entries(value)) {
+    entries.push([key, await resolveMember(member)]);
+  }
+  return Object.fromEntries(entries.filter(([, member]) => member !== AWS_NO_VALUE));
 }
 
 /** State from older cdkd lacks these fields, so undefined on both sides must read as unchanged. */
