@@ -184,14 +184,15 @@ export function warnLeftUnheld(logicalId: string, holders: TokenHolders): void {
 
 /**
  * Must run BEFORE a destroy or a rollback deletes what the records name: a service that reports no
- * token shows only while the resource lives that the entry's create made it. Never throws: what it
- * cannot tell stays unsettled.
+ * token shows only while the resource lives that the entry's create made it. Saved at once, for a
+ * run that deletes the resource and then fails. Never throws: what it cannot tell stays unsettled.
  */
 export async function noteRecordedCreates(
-  ledger: Pick<CreateTokenLedger, 'sentEntries' | 'noteCreated'>,
+  ledger: Pick<CreateTokenLedger, 'sentEntries' | 'noteCreated' | 'saveOutcomes'>,
   rows: Iterable<{ logicalId: unknown; resourceType?: unknown; physicalId?: unknown }>,
   providerFor: ProviderSource
 ): Promise<void> {
+  let noted = false;
   try {
     for (const { logicalId, resourceType, physicalId } of rows) {
       if (typeof logicalId !== 'string' || typeof physicalId !== 'string') continue;
@@ -210,6 +211,7 @@ export async function noteRecordedCreates(
         const since = await provider.findCreatedSince(resourceType, entry.firstSentAt);
         if (since.some(({ id, afterSend }) => afterSend && id === physicalId)) {
           ledger.noteCreated(entry.token, resourceType, physicalId);
+          noted = true;
         }
       }
     }
@@ -218,6 +220,7 @@ export async function noteRecordedCreates(
       safeMsg`Could not tell which create made a recorded resource: ${describeAwsFailure(error).summary}`
     );
   }
+  if (noted) await ledger.saveOutcomes();
 }
 
 export function describeHolders({ resourceType, ids, exact }: TokenHolders): string {

@@ -22,6 +22,7 @@ import { ledgerHoldsRecord } from '../../../src/cli/commands/rollback/ledger-hol
 import {
   ledgerOnlyCreatesKeepRecord,
   namedAtStart,
+  namedRows,
 } from '../../../src/cli/commands/destroy-runner/ledger-only-creates.js';
 import { recordImportOnRollbackJournal } from '../../../src/cli/commands/import/stack-state.js';
 import { applyStackRefactor } from '../../../src/cli/commands/refactor/apply.js';
@@ -207,7 +208,6 @@ async function run(route: Route, w: World, declared: string, policy?: string): P
   }
   takeBack();
   if (route === 'rollback empties') {
-    await w.ledger.saveOutcomes();
     return !(await ledgerHoldsRecord(w.backend, 'S', 'us-east-1', logger() as never, w.providerFor));
   }
   const template =
@@ -353,7 +353,7 @@ describe('a create-token ledger entry goes exactly when AWS holds nothing its to
   it('nor does one within the clock margin only account for it before a destroy', async () => {
     const noteCreated = vi.fn();
     const w = worldOf(FSX, 'recorded', 'the type', false);
-    const ledger = { sentEntries: async () => w.sent(), noteCreated };
+    const ledger = { sentEntries: async () => w.sent(), noteCreated, saveOutcomes: async () => undefined };
     const row = [{ logicalId: 'Fs', resourceType: FSX, physicalId: 'mine' }];
     for (const afterSend of [false, true]) {
       const providerFor = (() => ({ findCreatedSince: async () => [{ id: 'mine', afterSend }] })) as never;
@@ -362,9 +362,28 @@ describe('a create-token ledger entry goes exactly when AWS holds nothing its to
     }
   });
 
+  it('nor does a recorded one account for a create of another type', async () => {
+    const w = worldOf(EFS, 'killed create', 'the type', false);
+    const fsx = { ...copyOf('stranger', FSX), id: 'fs-new' };
+    w.live.push(fsx);
+    await noteRecordedCreates(w.ledger, [{ logicalId: 'Fs', resourceType: FSX, physicalId: 'fs-new' }], w.providerFor);
+    expect(w.sent()['Fs']!.createdId).toBeUndefined();
+    expect((await w.ledger.sentEntries())['Fs']).toMatchObject({ resourceType: EFS });
+    expect((await w.ledger.sentEntries())['Fs']!.createdId).toBeUndefined();
+  });
+
+  it('a destroy asks for what only the journal names too', async () => {
+    const op = { logicalId: 'Fs', resourceType: FSX, physicalId: 'mine' };
+    const journaled = { segments: [{ ops: [op] }] };
+    const w = worldOf(FSX, 'recorded, and a stranger', 'the type', false);
+    await noteRecordedCreates(w.ledger, namedRows({ resources: {} }, journaled), w.providerFor);
+    w.remove(FSX, 'mine');
+    expect(await destroyWith(w, namedAtStart({ resources: {} } as never, journaled), undefined)).toBe(true);
+  });
+
   it('what is asked before the deletes costs nothing without such an entry', async () => {
     const providerFor = vi.fn();
-    const ledger = { sentEntries: vi.fn(async () => ({})), noteCreated: vi.fn() };
+    const ledger = { sentEntries: vi.fn(async () => ({})), noteCreated: vi.fn(), saveOutcomes: vi.fn() };
     await noteRecordedCreates(ledger, [{ logicalId: 'B', resourceType: 'AWS::S3::Bucket', physicalId: 'b' }], providerFor);
     expect(ledger.sentEntries).not.toHaveBeenCalled();
     const done = worldOf(FSX, 'recorded', 'the id', false);
