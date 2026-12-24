@@ -611,7 +611,8 @@ if [ "${UPDATE_RC}" -ne 0 ]; then
   for refusal in "StageName is immutable" "Cannot update ServiceName" \
     "DataSource.Name is immutable" \
     "A policy called" "createOnlyProperties [/properties/FilterName] cannot be updated" \
-    "GroupName addresses the schedule" "GroupName of Schedule"; do
+    "GroupName addresses the schedule" "GroupName of Schedule" \
+    "cannot be changed this way on an existing resource"; do
     if grep -qF "${refusal}" "${DEPLOY_LOG}"; then
       echo "FAIL: the update failed with '${refusal}': the recorded secret reference was compared with the resolved value (go-to-k/cdkd#4275)" >&2
     fi

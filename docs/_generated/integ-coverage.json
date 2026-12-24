@@ -9453,6 +9453,7 @@
         "cloudwatch-metric-stream-default-name",
         "composite-stack",
         "create-only-resolved-move",
+        "create-only-tags",
         "cross-backend-same-stack",
         "cross-backend-same-stack-migration",
         "cross-stack-export-in-use",
@@ -9737,6 +9738,9 @@
           "l2"
         ],
         "create-only-resolved-move": [
+          "l2"
+        ],
+        "create-only-tags": [
           "l2"
         ],
         "cross-backend-same-stack": [
@@ -12807,6 +12811,7 @@
         "connect-instance",
         "context-test",
         "create-only-resolved-move",
+        "create-only-tags",
         "cross-stack-export-in-use",
         "cross-stack-references",
         "custom-resource-provider",
@@ -12956,6 +12961,9 @@
           "l2"
         ],
         "create-only-resolved-move": [
+          "l2"
+        ],
+        "create-only-tags": [
           "l2"
         ],
         "cross-stack-export-in-use": [
@@ -16238,6 +16246,8 @@
     "AWS::MSK::ServerlessCluster",
     "AWS::MediaLive::CloudWatchAlarmTemplate",
     "AWS::MediaLive::CloudWatchAlarmTemplateGroup",
+    "AWS::MediaLive::EventBridgeRuleTemplate",
+    "AWS::MediaLive::EventBridgeRuleTemplateGroup",
     "AWS::MediaPackageV2::Channel",
     "AWS::MediaPackageV2::ChannelGroup",
     "AWS::MediaPackageV2::OriginEndpoint",
@@ -16273,10 +16283,14 @@
     "AWS::Route53::CidrCollection",
     "AWS::Route53::HealthCheck",
     "AWS::Route53::QueryLoggingConfig",
+    "AWS::Route53RecoveryControl::ControlPanel",
     "AWS::Route53Resolver::FirewallDomainList",
     "AWS::Route53Resolver::FirewallRuleGroup",
     "AWS::Route53Resolver::FirewallRuleGroupAssociation",
     "AWS::Route53Resolver::ResolverRule",
+    "AWS::S3::AccessGrant",
+    "AWS::S3::AccessGrantsInstance",
+    "AWS::S3::AccessGrantsLocation",
     "AWS::S3::AccessPoint",
     "AWS::S3::StorageLens",
     "AWS::S3Files::FileSystem",
@@ -16300,6 +16314,7 @@
     "AWS::SageMaker::FeatureGroup",
     "AWS::SageMaker::ModelPackage",
     "AWS::SageMaker::ModelPackageGroup",
+    "AWS::SageMaker::Project",
     "AWS::Scheduler::ScheduleGroup",
     "AWS::SecretsManager::ResourcePolicy",
     "AWS::SecretsManager::RotationSchedule",

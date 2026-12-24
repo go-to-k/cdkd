@@ -2,7 +2,7 @@ import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
-import { readTagList } from '../tag-list.js';
+import { readTagList, tagMapAsList } from '../tag-list.js';
 
 type Model = Readonly<Record<string, unknown>>;
 
@@ -35,8 +35,9 @@ export function serviceTagBaseline(
 ): Record<string, unknown> {
   previous = withoutUnprovenTags(previous, desired, context);
   const attempted = context?.unsettledItems?.get('Tags');
-  const recorded = readTagList(previous['Tags'], 'recorded');
-  const held = readTagList(live['Tags'], 'recorded');
+  const own = tagMapAsList(previous['Tags']);
+  const recorded = readTagList(own, 'recorded');
+  const held = readTagList(tagMapAsList(live['Tags']), 'recorded');
   if (recorded.kind !== 'tags' || held.kind !== 'tags') return previous;
   if (!attempted?.size) return previous;
   const additions = held.tags.filter(
@@ -44,7 +45,7 @@ export function serviceTagBaseline(
       attempted.has(Key) && isUsableAttemptedName(Key) && !recorded.tags.some((t) => t.Key === Key)
   );
   return additions.length
-    ? { ...previous, Tags: [...((previous['Tags'] as unknown[]) ?? []), ...additions] }
+    ? { ...previous, Tags: [...((own as unknown[] | undefined) ?? []), ...additions] }
     : previous;
 }
 

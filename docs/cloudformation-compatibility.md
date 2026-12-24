@@ -62,6 +62,16 @@ resource that starts reading it later; cdkd refuses that deploy and asks you to
 rotate the key by changing its `Serial`
 ([An access key's secret](state-management-secrets.md#an-access-key-s-secret)).
 
+### Tags changed in place
+
+The registry schema of a few types, such as `AWS::S3::AccessGrantsInstance`
+and `AWS::MediaLive::EventBridgeRuleTemplate`, makes their tags create-only.
+CloudFormation applies a stack-tag change to them in place, but replaces the
+resource when a tag in its own `Tags` changes. For a resource with a fixed name
+that replacement fails, because the name is still in use. cdkd changes both
+kinds of tag in place and keeps the resource. [Stack tags](cli-deploy.md#stack-tags)
+lists the types.
+
 ### A cdkd success can still fail through CloudFormation
 
 Removing the last mutable setting from an EventBridge archive can leave the

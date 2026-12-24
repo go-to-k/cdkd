@@ -24,7 +24,7 @@ On this page:
 - ["Properties validation failed": a scalar of the wrong type](#properties-validation-failed-a-scalar-of-the-wrong-type)
 - ["The following custom resources pass a secure dynamic reference"](#the-following-custom-resources-pass-a-secure-dynamic-reference)
 - ["OpenTableFormatInput.IcebergInput.IcebergTableInput cannot be deployed" on a Glue table](#opentableformatinput-iceberginput-icebergtableinput-cannot-be-deployed-on-a-glue-table)
-- ["SelfManagedKafkaEventSourceConfig.ConsumptionMode cannot be changed on an existing event source mapping"](#selfmanagedkafkaeventsourceconfig-consumptionmode-cannot-be-changed-on-an-existing-event-source-mapping)
+- ["SelfManagedKafkaEventSourceConfig.ConsumptionMode cannot be changed"](#selfmanagedkafkaeventsourceconfig-consumptionmode-cannot-be-changed)
 
 ## An unsupported resource type
 
@@ -342,11 +342,20 @@ Glue writes the Iceberg metadata itself. The created table comes back with
 See "Glue table Iceberg support" in
 [Supported Resources](supported-resources.md) for the background.
 
-## "SelfManagedKafkaEventSourceConfig.ConsumptionMode cannot be changed on an existing event source mapping"
+## "SelfManagedKafkaEventSourceConfig.ConsumptionMode cannot be changed"
 
 Lambda fixes a self-managed Kafka mapping's `ConsumptionMode` at creation, and an
-omitted value means `Stream`. A change of the mode alone is refused before any
-AWS call. `cdkd deploy --replace` deletes the mapping and creates it again.
+omitted value means `Stream`. A change of the mode alone is refused, with one of
+two messages:
+
+- `... cannot be changed this way on an existing resource`: the state record
+  names the old mode, so the deploy stops at its plan, before any change.
+- `... cannot be changed on an existing event source mapping`: the record names
+  no mode, so the deploy reads the live mapping when it reaches it.
+
+`cdkd deploy --replace` deletes the mapping and creates it again. With
+`UpdateReplacePolicy: Retain` the old mapping stays and Lambda can refuse the new
+one, so also remove that policy.
 
 Removing `ConsumptionMode` from a `SelfManagedKafkaEventSourceConfig` block that
 stays in the template is not a change: the mapping keeps its current mode, as

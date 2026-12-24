@@ -68,6 +68,14 @@ vi.mock('@aws-sdk/client-supplychain', async (original) => ({
   ...(await original<object>()),
   SupplyChainClient: refusedClient(() => fakeAttempts()),
 }));
+vi.mock('@aws-sdk/client-s3-control', async (original) => ({
+  ...(await original<object>()),
+  S3ControlClient: refusedClient(() => fakeAttempts()),
+}));
+vi.mock('@aws-sdk/client-resource-groups-tagging-api', async (original) => ({
+  ...(await original<object>()),
+  ResourceGroupsTaggingAPIClient: refusedClient(() => fakeAttempts()),
+}));
 vi.mock('@aws-sdk/client-omics', async (original) => ({
   ...(await original<object>()),
   OmicsClient: class {
@@ -87,6 +95,7 @@ import {
 import { unprovenTagsWarning } from '../../../src/provisioning/cloud-control/rollback-tag-ownership.js';
 import { OMICS_WORKFLOW_FIELDS } from '../../../src/provisioning/cloud-control/omics-workflow-update.js';
 import { SERVICE_TAG_TYPES } from '../../../src/provisioning/cloud-control/service-tag-types.js';
+import { IN_PLACE_TAG_TYPES } from '../../../src/provisioning/in-place-tag-types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 type Tags = Record<string, string>;
@@ -185,6 +194,32 @@ const WORLDS: Record<string, World> = {
   },
 };
 
+Object.assign(WORLDS, {
+  'an access grants location (create-only tag list)': {
+    type: 'AWS::S3::AccessGrantsLocation',
+    id: 'l-1',
+    other: 'IamRoleArn',
+    bag: (IamRoleArn, t) => ({ IamRoleArn, Tags: asList(t) }),
+    model: () => ({
+      AccessGrantsLocationArn: 'arn:aws:s3:us-east-1:account:access-grants/default/location/l-1',
+      IamRoleArn: name,
+      Tags: asList(shown()),
+    }),
+  },
+  'a MediaLive rule template (create-only tag map)': {
+    type: 'AWS::MediaLive::EventBridgeRuleTemplate',
+    id: '3509567',
+    other: 'Description',
+    bag: (Description, t) => ({ Name: 'n', Description, Tags: t }),
+    model: () => ({
+      Arn: 'arn:aws:medialive:us-east-1:account:eventbridge-rule-template:3509567',
+      Name: 'n',
+      Description: name,
+      Tags: shown(),
+    }),
+  },
+} satisfies Record<string, World>);
+
 interface Row {
   /** Who set the tag `k`, as far as cdkd can know. */
   who: string;
@@ -241,7 +276,9 @@ const ROWS: Row[] = [
 it('covers every type whose tags a service step changes beside another property', () => {
   const covered = new Set(Object.values(WORLDS).map(({ type }) => type));
   const all = [...SERVICE_TAG_TYPES.keys(), ...OMICS_WORKFLOW_FIELDS.keys()];
-  expect(all.filter((type) => !covered.has(type))).toEqual([
+  // The worlds above drive one create-only type per tag shape; in-place-tag-types-9081 drives each.
+  const left = all.filter((type) => !covered.has(type) && !IN_PLACE_TAG_TYPES.has(type));
+  expect(left).toEqual([
     // It can update nothing but its tags, through the same step.
     'AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation',
     // Beside its other property Cloud Control updates the tags too, or refuses both.
@@ -272,7 +309,7 @@ describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (lab
         if (world.refusal)
           return Promise.reject(Object.assign(new Error(world.refusal), { name: 'ValidationException' }));
         for (const op of JSON.parse(command.input['PatchDocument'] as string) as Array<{ path: string; value: string }>)
-          if (op.path === '/Name') name = op.value;
+          if (op.path === `/${world.other}`) name = op.value;
         return Promise.resolve({ ProgressEvent });
       }
       if (command.constructor.name === 'GetResourceRequestStatusCommand')
@@ -296,7 +333,8 @@ describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (lab
     });
     refused.mockImplementation((command: Command) => {
       const { input } = command;
-      if (command.constructor.name === 'TagResourceCommand') {
+      const kind = command.constructor.name.replace('Resources', 'Resource');
+      if (kind === 'TagResourceCommand') {
         const sent = (input['tags'] ?? input['Tags']) as Tags | Array<Record<string, string>>;
         return setTags(
           Array.isArray(sent)
@@ -304,7 +342,7 @@ describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (lab
             : sent
         );
       }
-      if (command.constructor.name === 'UntagResourceCommand')
+      if (kind === 'UntagResourceCommand')
         return removeTags((input['tagKeys'] ?? input['TagKeys']) as string[]);
       name = (input['description'] ?? input['Contact'] ?? input['name']) as string;
       return Promise.resolve({ status: 'READY' });

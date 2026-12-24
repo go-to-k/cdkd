@@ -98,10 +98,39 @@ if [ "$(schedule_group_of "${G1}")" != "${G1}" ]; then
 fi
 echo "    schedule is in ${G1}"
 
-echo "==> Phase 2: rename the group without --replace (must fail and roll back)"
-P2_LOG="$(mktemp -t cdkd-sgrr-p2.XXXXXX)"
+echo "==> Phase 1b: rename the group without --replace (must be refused at the plan, #9117)"
+P1B_LOG="$(mktemp -t cdkd-sgrr-p1b.XXXXXX)"
 set +e
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes >"${P1B_LOG}" 2>&1
+P1B_RC=$?
+set -e
+cat "${P1B_LOG}"
+P1B_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${P1B_LOG}")"
+if [ "${P1B_RC}" -eq 0 ]; then
+  echo "FAIL: Phase 1b deploy succeeded, but the schedule's GroupName change should have been refused" >&2
+  exit 1
+fi
+if ! grep -qF 'GroupName cannot be changed this way on an existing resource' <<<"${P1B_PLAIN}"; then
+  echo "FAIL: Phase 1b failed without the plan refusal (issue #9117)" >&2
+  exit 1
+fi
+if grep -qE 'Replacing Group[0-9A-F]+ ' <<<"${P1B_PLAIN}"; then
+  echo "FAIL: Phase 1b replaced the group before refusing the schedule (issue #9117)" >&2
+  exit 1
+fi
+if [ "$(schedule_group_of "${G1}")" != "${G1}" ]; then
+  echo "FAIL: schedule ${SCHEDULE} is not in ${G1} after the plan refusal" >&2
+  exit 1
+fi
+assert_gone "group ${G2} created by a deploy the plan refused" aws scheduler get-schedule-group --name "${G2}" --region "${REGION}"
+echo "    refused before any change"
+rm -f "${P1B_LOG}"
+
+echo "==> Phase 2: the same rename through the group's ARN, unknown at the plan (must fail and roll back)"
+P2_LOG="$(mktemp -t cdkd-sgrr-p2.XXXXXX)"
+set +e
+CDKD_TEST_UPDATE=true CDKD_TEST_GROUP_FROM_ARN=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes >"${P2_LOG}" 2>&1
 P2_RC=$?
 set -e

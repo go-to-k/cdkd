@@ -57,6 +57,7 @@ import {
   EMPTY_INSTANCES_PLAN,
   FLEET_IN_PLACE_MEMBERS,
   planInstancesInPlace,
+  removesCapacity,
   ENDING_STATES,
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
@@ -404,7 +405,7 @@ export async function update(
       if (resize.next[key] !== undefined && toNumber(resize.next[key]) === undefined) {
         return safeMsg`Instances.${resize.path}.${key} is not a number, so cdkd cannot resize to it.`;
       }
-      if (refuseRemoval && resize.next[key] === undefined && resize.prev[key] !== undefined) {
+      if (refuseRemoval && removesCapacity(resize, key)) {
         return key === 'InstanceCount'
           ? safeMsg`removing Instances.${resize.path}.${key} is refused: CloudFormation requires it, and sending none would scale the group to 0. Declare it explicitly instead.`
           : safeMsg`removing Instances.${resize.path}.${key} fails under CloudFormation too (ModifyInstanceFleet needs both capacities). Declare it explicitly instead (0 for none).`;
