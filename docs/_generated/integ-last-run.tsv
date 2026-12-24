@@ -330,7 +330,7 @@ full-stack-demo	2026-11-29T13:00:44Z	PASS	41	standard	rc ok, orph clean; #7208 f
 gamelift-game-server-group	2026-12-23T01:18:31Z	PASS	205	verify.sh	PR 8958 at 897b0ca49: rc ok, orph clean
 gamelift-realtime-fleet-ports	2026-12-23T17:03:40Z	PASS	1310	verify.sh	PR 9012
 gc-custom-asset-names	2026-12-24T02:17:12Z	PASS	316	verify.sh	#9072 eu-west-2; own state bucket; first try stopped on a registry rate limit; rc 0, orph clean
-generated-name-lifecycle	2026-12-24T16:12:32Z	PASS	1038	verify.sh	us-east-1, PR #9158 7316cc2d1, D3 reached; rc ok, orph clean
+generated-name-lifecycle	2026-12-24T17:38:37Z	PASS	1227	verify.sh	us-east-1, PR #9156; rc ok, orph clean
 generated-name-security-group	2026-12-23T14:18:14Z	PASS	125	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
 getatt-appsync-s3express-s3tables	2026-11-29T12:57:27Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 getatt-asg-arn-rule-name	2026-11-29T12:31:40Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -716,7 +716,7 @@ ssm-document-replace	2026-12-23T07:26:49Z	PASS	186	verify.sh	#8987 e0562e542 us-
 ssm-generated-name-grant	2026-12-04T19:47:19Z	PASS	150	verify.sh	rc ok, orph clean (PR #7696)
 ssm-secure-dynamic-ref	2026-11-29T20:15:47Z	PASS	185	verify.sh	#7330 2e217ae71 rc ok, orph clean
 ssm-typed-parameter-not-found	2026-12-22T17:01:48Z	PASS	351	verify.sh	rc ok, orph clean, #8912
-stack-copy-create-tokens	2026-12-23T18:33:15Z	PASS	1616	verify.sh	rc ok, orph clean, own bucket (#9055)
+stack-copy-create-tokens	2026-12-24T17:49:11Z	PASS	1863	verify.sh	us-east-1, own bucket, PR #9156, Phase 5c red with the fix reverted; rc ok, orph clean
 stack-id-uuid	2026-11-29T12:51:56Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 stack-lock-renewal	2026-12-23T14:25:31Z	PASS	271	verify.sh	#9026 us-east-1; rc 0, orph clean
 stage-assets	2026-12-24T02:05:15Z	PASS	160	verify.sh	#9072 us-east-1; rc 0, orph clean

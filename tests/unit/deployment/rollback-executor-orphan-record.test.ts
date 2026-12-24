@@ -410,7 +410,7 @@ describe('a CREATE taken back reaches the caller BEFORE the per-op save (go-to-k
       );
       expect(order).toEqual(['rolledBack', 'afterOp']);
       expect(result.rolledBackCreates).toEqual([
-        { logicalId: 'PartialRole', record, nameGeneration: 3 },
+        { logicalId: 'PartialRole', resourceType: 'AWS::IAM::Role', record, nameGeneration: 3 },
       ]);
     }
   });
@@ -444,7 +444,7 @@ describe('a CREATE taken back reaches the caller BEFORE the per-op save (go-to-k
     expect(del).not.toHaveBeenCalled();
     expect(order).toEqual(['rolledBack', 'afterOp']);
     expect(result.rolledBackCreates).toEqual([
-      { logicalId: 'Lost', record: undefined, nameGeneration: 3 },
+      { logicalId: 'Lost', resourceType: 'AWS::SQS::Queue', record: undefined, nameGeneration: 3 },
     ]);
   });
 
