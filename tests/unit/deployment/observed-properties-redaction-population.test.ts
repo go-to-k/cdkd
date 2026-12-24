@@ -56,7 +56,7 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'choke point and `cdkd scrub`. Redacts by construction.',
   },
   'src/deployment/deploy-engine/observed-capture.ts': {
-    sites: 4,
+    sites: 5,
     why:
       '`drainObservedCaptures`, a method of the engine\'s `ObservedCapture` collaborator ' +
       '— the one ASSIGNMENT site that legitimately does NOT redact at the call ' +
@@ -64,7 +64,8 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       '`pruneMembersSiblingsStoppedWriting` (go-to-k/cdkd#6343), which drops IAM list ' +
       'members from a bag already on the record and so adds no leaf, and its twin ' +
       'for security-group rules (go-to-k/cdkd#6420), which likewise only drops rules, ' +
-      'and its table-driven twin (go-to-k/cdkd#6610), which drops or empties a member list; ' +
+      'and its table-driven twin (go-to-k/cdkd#6610), which drops or empties a member list, ' +
+      'and its twin for event bus statements (go-to-k/cdkd#9082), which only drops statements; ' +
       "the record persists through the same engine choke point.",
   },
   'src/deployment/stack-records-scope.ts': {

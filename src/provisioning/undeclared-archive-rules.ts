@@ -1,4 +1,5 @@
 import type { ReadCurrentStateContext } from '../types/resource.js';
+import { analyzerName } from './sibling-owned-members/rows.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 
 type Bag = Record<string, unknown>;
@@ -12,6 +13,7 @@ export const ARCHIVE_RULES_KEY = 'ArchiveRules';
  */
 export function undeclaredArchiveRulesComparedKeys(
   resourceType: string,
+  physicalId: string | undefined,
   properties: Record<string, unknown> | undefined,
   context: ReadCurrentStateContext | undefined
 ): readonly string[] {
@@ -21,7 +23,8 @@ export function undeclaredArchiveRulesComparedKeys(
     (sibling) =>
       sibling.resourceType !== 'AWS::AccessAnalyzer::ArchiveRule' ||
       (typeof sibling.properties?.['AnalyzerName'] === 'string' &&
-        typeof sibling.properties['RuleName'] === 'string')
+        (typeof sibling.properties['RuleName'] === 'string' ||
+          analyzerName(sibling.properties['AnalyzerName']) !== analyzerName(physicalId ?? '')))
   );
   return attributable ? [ARCHIVE_RULES_KEY] : [];
 }

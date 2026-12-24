@@ -111,7 +111,12 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   );
   const memberListKeys = [
     ...ingressKeys,
-    ...undeclaredArchiveRulesComparedKeys(resource.resourceType, resource.properties, readContext),
+    ...undeclaredArchiveRulesComparedKeys(
+      resource.resourceType,
+      resource.physicalId,
+      resource.properties,
+      readContext
+    ),
   ];
   // Cloud Control may leave the key out of a read of a resource without members.
   const withEmptyLists = (bag: Record<string, unknown>): Record<string, unknown> =>
@@ -167,11 +172,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       resource.properties
     ),
   };
-  // A sibling with a redacted value takes the whole policy off above. Its id still tells its
-  // statement from the others.
-  const busPolicy = useObserved
-    ? comparedBusPolicy(resource, withoutLost, protocolNormalized, readContext)
-    : undefined;
+  const busPolicy = useObserved ? comparedBusPolicy(resource, withoutLost, readContext) : undefined;
   const siblingStripped = busPolicy ?? withoutLost;
   const scaledAway = scalingOwnedDifferences(
     protocolNormalized.baseline,

@@ -1,5 +1,14 @@
 import type { ReadCurrentStateContext } from '../types/resource.js';
 import { hasOwnKey } from '../utils/own-keys.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  previousMaySurvive,
+  type TemplatePolicies,
+  type WriterRecord,
+} from './iam-sibling-managed-policies.js';
 import { isRedactedRecordedValue } from './redacted-delete-address.js';
 
 const BUS_TYPE = 'AWS::Events::EventBus';
@@ -15,6 +24,9 @@ interface Bus {
 
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const holdsRedaction = (value: unknown): boolean =>
+  holdsMaskLeaf(value) || valueMentionsDynamicReference(value);
 
 const sidOf = (statement: unknown): string | undefined =>
   isBag(statement) && typeof statement['Sid'] === 'string' ? statement['Sid'] : undefined;
@@ -48,7 +60,8 @@ function siblingSids(
     if (typeof bus !== 'string' || isRedactedRecordedValue(bus)) return undefined;
     if (busNameOf(bus) !== busNameOf(physicalId)) continue;
     const sid = sibling.properties['StatementId'];
-    if (typeof sid !== 'string' || isRedactedRecordedValue(sid)) return undefined;
+    // Every state write drops the policy of a bus beside such a resource.
+    if (typeof sid !== 'string' || holdsRedaction(sibling.properties)) return undefined;
     sids.add(sid);
   }
   return sids;
@@ -78,12 +91,11 @@ const identityOf = (statement: unknown): string => sidOf(statement) ?? contentOf
 export function comparedBusPolicy(
   bus: Bus,
   sides: { baseline: Bag; aws: Bag },
-  read: { baseline: Bag; aws: Bag },
   context: ReadCurrentStateContext | undefined
 ): { baseline: Bag; aws: Bag } | undefined {
   const sids = siblingSids(bus, context);
-  const live = busStatementsOf(read.aws[BUS_POLICY_KEY]);
-  const recorded = busStatementsOf(read.baseline[BUS_POLICY_KEY]);
+  const live = busStatementsOf(sides.aws[BUS_POLICY_KEY]);
+  const recorded = busStatementsOf(sides.baseline[BUS_POLICY_KEY]);
   if (sids === undefined || live === undefined || recorded === undefined) return undefined;
   const added = live.filter((statement) => !isOwned(sids, statement));
   if (added.length === 0) {
@@ -96,7 +108,7 @@ export function comparedBusPolicy(
   const known = recorded.filter(
     (statement) => !isOwned(sids, statement) && held.has(identityOf(statement))
   );
-  const document = read.aws[BUS_POLICY_KEY] as Bag;
+  const document = sides.aws[BUS_POLICY_KEY] as Bag;
   return {
     baseline: { ...sides.baseline, [BUS_POLICY_KEY]: { ...document, Statement: known } },
     aws: { ...sides.aws, [BUS_POLICY_KEY]: { ...document, Statement: added } },
@@ -139,6 +151,8 @@ export function busPolicyRevertDesired(
   const live = busStatementsOf(aws[BUS_POLICY_KEY]);
   const recorded = busStatementsOf(desired[BUS_POLICY_KEY]);
   const sids = siblingSids(bus, context);
+  // Left out, it is left as AWS has it.
+  if (sids === undefined && !hasOwnKey(desired, BUS_POLICY_KEY)) return desired;
   const kept =
     sids === undefined || live === undefined || recorded === undefined
       ? undefined
@@ -199,4 +213,62 @@ export function removedStatementIds(previous: unknown, desired: unknown): string
   if (!onlyAddsRemovableStatements(desired, previous)) return undefined;
   const removed = before.filter((statement) => !holds(after, statement)).map(sidOf);
   return removed.length === 0 ? undefined : (removed as string[]);
+}
+
+type Records = Readonly<Record<string, WriterRecord>>;
+
+/** The bus and the statement id a resource writes, `undefined` where they cannot be read. */
+function writtenSid(record: WriterRecord): { bus: string; sid: string } | undefined {
+  const bus = record.properties?.['EventBusName'] ?? 'default';
+  const sid = record.properties?.['StatementId'];
+  return typeof bus !== 'string' ||
+    typeof sid !== 'string' ||
+    isRedactedRecordedValue(bus) ||
+    isRedactedRecordedValue(sid)
+    ? undefined
+    : { bus: busNameOf(bus), sid };
+}
+
+/** By bus, the ids of the statements whose resource this deploy removed. */
+export function busStatementsStoppedWriting(
+  previous: Records,
+  next: Records,
+  oldMaySurvive: (logicalId: string) => boolean,
+  templatePolicies: TemplatePolicies | undefined
+): Map<string, ReadonlySet<string>> {
+  const out = new Map<string, ReadonlySet<string>>();
+  const writers = Object.values(next).filter((record) => record.resourceType === STATEMENT_TYPE);
+  const still = writers.map(writtenSid);
+  if (still.includes(undefined)) return out;
+  const stopped = Object.entries(previous).flatMap(([logicalId, record]) => {
+    if (record.resourceType !== STATEMENT_TYPE) return [];
+    const was = writtenSid(record);
+    if (was === undefined) return [];
+    if (still.some((now) => now!.bus === was.bus && now!.sid === was.sid)) return [];
+    return previousMaySurvive(logicalId, record, next, oldMaySurvive, templatePolicies)
+      ? []
+      : [was];
+  });
+  if (stopped.length === 0) return out;
+  for (const [logicalId, { resourceType, physicalId }] of Object.entries(next)) {
+    if (resourceType !== BUS_TYPE || typeof physicalId !== 'string') continue;
+    const sids = stopped.filter(({ bus }) => bus === busNameOf(physicalId)).map(({ sid }) => sid);
+    if (sids.length > 0) out.set(logicalId, new Set(sids));
+  }
+  return out;
+}
+
+/** Left in the snapshot, the same access granted again by hand would count as expected. */
+export function withoutStoppedBusStatements(
+  observed: Bag,
+  stopped: ReadonlySet<string>,
+  properties: Bag | undefined
+): Bag {
+  const recorded = busStatementsOf(observed[BUS_POLICY_KEY]);
+  if (recorded === undefined || hasOwnKey(properties ?? {}, BUS_POLICY_KEY)) return observed;
+  const kept = recorded.filter((statement) => !isOwned(stopped, statement));
+  if (kept.length === recorded.length) return observed;
+  if (kept.length === 0) return without(observed, BUS_POLICY_KEY);
+  const document = observed[BUS_POLICY_KEY] as Bag;
+  return { ...observed, [BUS_POLICY_KEY]: { ...document, Statement: kept } };
 }

@@ -9,6 +9,7 @@ import {
   RemovePermissionCommand,
 } from '@aws-sdk/client-eventbridge';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { pruneMembersSiblingsStoppedWriting } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { withoutOutsideMembers } from '../../../src/deployment/outside-members.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { siblingOwnedRevertDesired } from '../../../src/provisioning/sibling-owned-members.js';
@@ -169,6 +170,17 @@ describe('a statement added to an event bus that sets no policy (#9082)', () => 
     expect(await compare(desired['Policy'], siblings, recorded)).toEqual([]);
   });
 
+  it('is refused on Cloud Control, which writes the whole policy', async () => {
+    const changes = await compare(policy(OWN, HAND), ownWriter);
+    const refusal = (provisionedBy: string): string | undefined =>
+      busStatementRevertRefusal(
+        { resourceType: TYPE, logicalId: 'Bus', changes },
+        { state: { resources: { Bus: { ...record({}), provisionedBy } } } } as never
+      );
+    expect(refusal('cc-api')).toContain('put-permission');
+    expect(refusal('sdk')).toBeUndefined();
+  });
+
   it('never grants access again once a separate resource is gone', async () => {
     const reused = policy({ ...OWN, Principal: { AWS: 'arn:aws:iam::123456789012:role/other' } });
     // Recorded by an earlier cdkd, while the resource was there.
@@ -190,22 +202,44 @@ describe('a statement added to an event bus that sets no policy (#9082)', () => 
     expect(await compare(policy(OWN, HAND), siblings)).not.toEqual([]);
   });
 
-  it('is drift beside a separate statement whose content is redacted', async () => {
-    const siblings = {
-      P: writer({ EventBusName: BUS, StatementId: 'own', Statement: { ...OWN, Principal: '***' } }),
+  it.each(['***', '{{resolve:secretsmanager:s:SecretString:p}}'])(
+    'nothing is compared, sent or lost beside a separate statement that holds %s',
+    async (Principal) => {
+      const siblings = {
+        P: writer({ EventBusName: BUS, StatementId: 'own', Statement: { ...OWN, Principal } }),
+      };
+      const live = policy(OWN, HAND, statement('second'));
+      expect(await compare(live, siblings, policy(OWN, HAND))).toEqual([]);
+      const desired = siblingOwnedRevertDesired(
+        TYPE, BUS, bag(policy(OWN, HAND)), bag(live), { Name: BUS }, { siblings }
+      );
+      expect(desired['Policy'] ?? live).toEqual(live);
+    }
+  );
+
+  it('the snapshot forgets a separate statement with its resource', async () => {
+    const bus = record(bag(policy(OWN, HAND)));
+    const P = { ...ownWriter.P, dependencies: [] } as never as ResourceState;
+    const after = (next: Record<string, ResourceState>, previous = { Bus: bus, P }): unknown => {
+      pruneMembersSiblingsStoppedWriting(previous, next);
+      return next['Bus']!.observedProperties!['Policy'];
     };
-    expect(await compare(policy(OWN), siblings)).toEqual([]);
-    const changes = await compare(policy(OWN, HAND), siblings);
-    expect(changes).not.toEqual([]);
-    expect(JSON.stringify(changes)).not.toContain('role/own');
+    expect(after({ Bus: bus })).toEqual(policy(HAND));
+    expect(after({ Bus: bus, P })).toEqual(policy(OWN, HAND));
+    expect(after({ Bus: bus, Q: P })).toEqual(policy(OWN, HAND));
+    const retained = { ...P, deletionPolicy: 'Retain' } as ResourceState;
+    expect(after({ Bus: bus }, { Bus: bus, P: retained })).toEqual(policy(OWN, HAND));
+    const only = record(bag(policy(OWN)));
+    expect(after({ Bus: only }, { Bus: only, P })).toBeUndefined();
+    expect(only.observedProperties!['Policy']).toEqual(policy(OWN));
   });
 
   it('a revert of another setting leaves the policy as AWS holds it', () => {
     for (const siblings of [ownWriter, { P: writer({ EventBusName: '***' }) }]) {
       const live = bag(policy(OWN, HAND));
-      expect(
-        siblingOwnedRevertDesired(TYPE, BUS, { ...live }, live, { Name: BUS }, { siblings })
-      ).toEqual(live);
+      const desired = siblingOwnedRevertDesired(TYPE, BUS, { ...live }, live, { Name: BUS }, { siblings });
+      // A key the desired bag lacks is left as AWS has it.
+      expect({ ...live, ...desired }).toEqual(live);
     }
   });
 

@@ -1,3 +1,7 @@
+import {
+  busStatementsStoppedWriting,
+  withoutStoppedBusStatements,
+} from '../../provisioning/event-bus-statements.js';
 import type { DeployEngineOptions } from './options.js';
 import { stampRemovalShownKeys } from './removal-shown-keys.js';
 import { withCarriedKeys } from '../../provisioning/drift-only-read-keys.js';
@@ -688,6 +692,23 @@ export function pruneMembersSiblingsStoppedWriting(
     const observed = record?.observedProperties;
     if (record === undefined || observed === undefined) continue;
     const pruned = withoutStoppedTableMembers(observed, stopped, record.properties);
+    if (pruned === observed) continue;
+    next[logicalId] = {
+      ...record,
+      observedProperties: carryRedactionMarks(observed, pruned),
+    };
+    changed++;
+  }
+  for (const [logicalId, stopped] of busStatementsStoppedWriting(
+    previous,
+    next,
+    oldMaySurvive,
+    templatePolicies
+  )) {
+    const record = next[logicalId];
+    const observed = record?.observedProperties;
+    if (record === undefined || observed === undefined) continue;
+    const pruned = withoutStoppedBusStatements(observed, stopped, record.properties);
     if (pruned === observed) continue;
     next[logicalId] = {
       ...record,

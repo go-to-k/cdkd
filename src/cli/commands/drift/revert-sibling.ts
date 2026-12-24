@@ -319,13 +319,15 @@ export function busStatementRevertRefusal(
   const unsafe = outcome.changes.some(
     ({ path, stateValue, awsValue }) =>
       path.split('.', 1)[0] === BUS_POLICY_KEY &&
-      !onlyAddsRemovableStatements(policyOf(path, stateValue), policyOf(path, awsValue))
+      (record?.provisionedBy === 'cc-api' ||
+        !onlyAddsRemovableStatements(policyOf(path, stateValue), policyOf(path, awsValue)))
   );
   if (!unsafe) return undefined;
   return (
-    'a statement of its policy has no Sid, or differs from the one cdkd recorded under the same ' +
-    'Sid. cdkd takes off only an added statement that has its own Sid, because writing the whole ' +
-    'policy could undo what another writer puts there. ' +
+    'cdkd can only take off an added statement by its own Sid, and not on a bus managed through ' +
+    'Cloud Control: writing the whole policy could undo what another writer puts there. A ' +
+    'statement here has no Sid, or differs from the one recorded under the same Sid, or the bus ' +
+    'is managed that way. ' +
     'Correct it with `aws events put-permission` or `remove-permission`, or use --accept to keep it.'
   );
 }

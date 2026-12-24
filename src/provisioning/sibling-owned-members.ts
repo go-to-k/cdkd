@@ -328,7 +328,7 @@ export function siblingOwnedRevertDesired(
   // A key the desired bag lacks is left as AWS has it.
   const unset = [
     ...undeclaredIngressComparedKeys(resourceType, physicalId, properties, aws, context),
-    ...undeclaredArchiveRulesComparedKeys(resourceType, properties, context),
+    ...undeclaredArchiveRulesComparedKeys(resourceType, physicalId, properties, context),
   ]
     .filter((key) => hasOwnKey(aws, key) && !hasOwnKey(desired, key))
     .map((key) => [key, []]);

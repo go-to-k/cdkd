@@ -107,7 +107,7 @@ export function withoutOutsideMembers(
 ): Bag {
   const { resourceType, physicalId } = record;
   const declared = record.properties ?? {};
-  if (undeclaredArchiveRulesComparedKeys(resourceType, declared, context).length > 0) {
+  if (undeclaredArchiveRulesComparedKeys(resourceType, physicalId, declared, context).length > 0) {
     const { aws } = stripSiblingOwnedParentMembers(
       resourceType,
       physicalId,
