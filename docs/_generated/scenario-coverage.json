@@ -1173,6 +1173,11 @@
       "scenarios": []
     },
     {
+      "name": "create-only-tags",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "created-before-failure-revert",
       "annotated": false,
       "scenarios": []
@@ -5436,6 +5441,7 @@
     "connect-campaigns",
     "connect-instance",
     "create-only-resolved-move",
+    "create-only-tags",
     "created-before-failure-revert",
     "creation-policy-cfn-init",
     "cross-backend-same-stack",

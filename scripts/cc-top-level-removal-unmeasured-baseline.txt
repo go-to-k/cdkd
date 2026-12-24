@@ -300,6 +300,7 @@ AWS::MediaLive::ChannelPlacementGroup Nodes
 AWS::MediaLive::Input InputDevices
 AWS::MediaLive::Multiplex Destinations
 AWS::MediaLive::Multiplexprogram PacketIdentifiersMap PipelineDetails
+AWS::MediaLive::SignalMap Tags
 AWS::MediaPackage::Asset EgressEndpoints PackagingGroupId ResourceId SourceArn SourceRoleArn
 AWS::MediaPackage::Channel HlsIngest
 AWS::MediaPackage::OriginEndpoint CmafPackage
@@ -333,9 +334,9 @@ AWS::ObservabilityAdmin::Connector Tags TelemetryManifest
 AWS::ObservabilityAdmin::OrganizationCentralizationRule Tags
 AWS::ObservabilityAdmin::OrganizationTelemetryRule Tags
 AWS::ObservabilityAdmin::S3TableIntegration LogSources
-AWS::Omics::AnnotationStore Description
+AWS::Omics::AnnotationStore Description Tags
 AWS::Omics::Configuration Description Tags
-AWS::Omics::VariantStore Description
+AWS::Omics::VariantStore Description Tags
 AWS::OpenSearchServerless::SecurityConfig IamIdentityCenterOptions
 AWS::OpenSearchService::Application Endpoint IamIdentityCenterOptions
 AWS::OpenSearchService::Domain EncryptionAtRestOptions IdentityCenterOptions NodeToNodeEncryptionOptions SkipShardMigrationWait VPCOptions
