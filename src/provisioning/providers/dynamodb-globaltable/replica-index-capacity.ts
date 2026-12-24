@@ -44,7 +44,8 @@ export async function readReplicaIndexReadCapacity(
   region: string,
   regionalIndexes: readonly GlobalSecondaryIndexDescription[] | undefined,
   autoScalingClient: ApplicationAutoScalingClient | undefined,
-  served: boolean
+  served: boolean,
+  notRead?: () => void
 ): Promise<Array<Record<string, unknown>> | undefined> {
   const entries: Array<Record<string, unknown>> = [];
   for (const gsi of regionalIndexes ?? []) {
@@ -54,7 +55,8 @@ export async function readReplicaIndexReadCapacity(
       'dynamodb:index:ReadCapacityUnits',
       autoScalingClient,
       gsi.IndexName,
-      served
+      served,
+      notRead
     );
     const read = gsi.ProvisionedThroughput?.ReadCapacityUnits;
     if (autoScaling) {

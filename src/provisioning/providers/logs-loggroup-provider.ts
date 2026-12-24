@@ -57,6 +57,7 @@ const LOG_GROUP_READBACK_KEYS = [
   'FieldIndexPolicies',
   'KmsKeyId',
   'LogGroupClass',
+  'ResourcePolicyDocument',
   'RetentionInDays',
   'Tags',
 ] as const;

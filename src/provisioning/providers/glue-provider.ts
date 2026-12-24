@@ -1,3 +1,4 @@
+import type { ReadCurrentStateContext } from '../../types/resource.js';
 import { GlueClient } from '@aws-sdk/client-glue';
 import { STSClient } from '@aws-sdk/client-sts';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
@@ -294,9 +295,18 @@ export class GlueWorkflowProvider implements ResourceProvider {
   readCurrentState(
     physicalId: string,
     _logicalId: string,
-    _resourceType: string
+    _resourceType: string,
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return workflowReadCurrentState.call(this, physicalId, _logicalId, _resourceType);
+    return workflowReadCurrentState.call(
+      this,
+      physicalId,
+      _logicalId,
+      _resourceType,
+      properties,
+      context
+    );
   }
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     return workflowImport.call(this, input);
@@ -484,9 +494,18 @@ export class GlueJobProvider implements ResourceProvider {
   readCurrentState(
     physicalId: string,
     _logicalId: string,
-    _resourceType: string
+    _resourceType: string,
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return jobReadCurrentState.call(this, physicalId, _logicalId, _resourceType);
+    return jobReadCurrentState.call(
+      this,
+      physicalId,
+      _logicalId,
+      _resourceType,
+      properties,
+      context
+    );
   }
   resourceArn(physicalId: string): Promise<string> {
     return jobResourceArn.call(this, physicalId);
@@ -592,9 +611,18 @@ export class GlueCrawlerProvider implements ResourceProvider {
   readCurrentState(
     physicalId: string,
     _logicalId: string,
-    _resourceType: string
+    _resourceType: string,
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return crawlerReadCurrentState.call(this, physicalId, _logicalId, _resourceType);
+    return crawlerReadCurrentState.call(
+      this,
+      physicalId,
+      _logicalId,
+      _resourceType,
+      properties,
+      context
+    );
   }
   startSchedule(physicalId: string): Promise<void> {
     return crawlerStartSchedule.call(this, physicalId);
@@ -684,9 +712,17 @@ export class GlueConnectionProvider implements ResourceProvider {
     physicalId: string,
     _logicalId: string,
     _resourceType: string,
-    properties?: Record<string, unknown>
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return connectionReadCurrentState.call(this, physicalId, _logicalId, _resourceType, properties);
+    return connectionReadCurrentState.call(
+      this,
+      physicalId,
+      _logicalId,
+      _resourceType,
+      properties,
+      context
+    );
   }
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     return connectionImport.call(this, input);
@@ -808,9 +844,18 @@ export class GlueTriggerProvider implements ResourceProvider {
   readCurrentState(
     physicalId: string,
     _logicalId: string,
-    _resourceType: string
+    _resourceType: string,
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return triggerReadCurrentState.call(this, physicalId, _logicalId, _resourceType);
+    return triggerReadCurrentState.call(
+      this,
+      physicalId,
+      _logicalId,
+      _resourceType,
+      properties,
+      context
+    );
   }
   resourceArn(physicalId: string): Promise<string> {
     return triggerResourceArn.call(this, physicalId);

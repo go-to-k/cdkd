@@ -15,7 +15,10 @@ import { inDeclaredOrder } from '../../declared-order.js';
 import { withoutOidcClientSecret, withoutOidcSecretMembers } from './oidc-secret.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
-import type { ResourceNotFound } from '../../../types/resource.js';
+import type { ReadCurrentStateContext, ResourceNotFound } from '../../../types/resource.js';
+import { safeMsg } from '../../../utils/display-safe.js';
+import { isPermissionDenial } from '../../identity-read-denied.js';
+import { noteUnreadKeys, unreadCause } from '../../unread-keys.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import {
   type CfnTargetDescription,
@@ -29,11 +32,12 @@ export async function readCurrentState(
   physicalId: string,
   _logicalId: string,
   resourceType: string,
-  properties?: Record<string, unknown>
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   switch (resourceType) {
     case 'AWS::ElasticLoadBalancingV2::LoadBalancer':
-      return this.readLoadBalancer(physicalId, properties);
+      return this.readLoadBalancer(physicalId, properties, context);
     case 'AWS::ElasticLoadBalancingV2::TargetGroup':
       return this.readTargetGroup(physicalId);
     case 'AWS::ElasticLoadBalancingV2::Listener':
@@ -46,7 +50,8 @@ export async function readCurrentState(
 export async function readLoadBalancer(
   this: ELBv2Provider,
   physicalId: string,
-  properties?: Record<string, unknown>
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let lb;
   try {
@@ -101,6 +106,12 @@ export async function readLoadBalancer(
     if (isElbv2NotFoundName(err)) return RESOURCE_NOT_FOUND;
     if (this.isNotFoundError(err)) return undefined;
     if (lb.Type !== 'gateway') throw err;
+    if (isPermissionDenial(err)) {
+      this.logger.warn(
+        safeMsg`The MinimumLoadBalancerCapacity of ${physicalId} was not read (${unreadCause(err, 'elasticloadbalancing:DescribeCapacityReservation')}), so it is not compared.`
+      );
+      noteUnreadKeys(context, ['MinimumLoadBalancerCapacity']);
+    }
   }
 
   try {

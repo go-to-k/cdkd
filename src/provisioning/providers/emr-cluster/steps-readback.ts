@@ -1,3 +1,5 @@
+import { noteUnreadKeys } from '../../unread-keys.js';
+import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import {
   InvalidRequestException,
   ListBootstrapActionsCommand,
@@ -97,7 +99,8 @@ export async function readDeclaredLists(
   this: EMRClusterProvider,
   clusterId: string,
   properties: Bag | undefined,
-  clusterReadyAt?: Date
+  clusterReadyAt?: Date,
+  context?: ReadCurrentStateContext
 ): Promise<Bag> {
   const declaredSteps = properties?.['Steps'];
   const declaredActions = properties?.['BootstrapActions'];
@@ -113,6 +116,7 @@ export async function readDeclaredLists(
         this.logger.warn(
           safeMsg`EMR cluster ${clusterId}: ${key} not read (${errorClass}${hint}).`
         );
+        noteUnreadKeys(context, [key]);
         return undefined;
       }
     );

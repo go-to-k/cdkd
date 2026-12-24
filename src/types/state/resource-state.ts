@@ -63,6 +63,11 @@ export interface ResourceState {
    */
   lateReadPathsUnsetAtCapture?: string[];
 
+  /**
+   * Keys the baseline lacks because the call reading them failed. Key names only.
+   */
+  unreadKeysAtCapture?: string[];
+
   observedCaptureMissed?: true;
 
   attributes?: Record<string, unknown>;

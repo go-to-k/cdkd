@@ -1,10 +1,16 @@
 import { refusedBaselineRemedy } from '../refused-baseline-remedy.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
+import { unreadKeyLabel } from '../../../provisioning/unread-keys.js';
+import { displaySafe } from '../../../utils/display-safe.js';
 import type { ResourceState } from '../../../types/state.js';
 import type { NotComparedCause } from './outcome.js';
 import { derivedSecretPathsClause, maskedEchoPathsClause, noEchoPathsClause } from './redaction.js';
 
-export function notComparedReason(cause: NotComparedCause, record?: ResourceState): string {
+export function notComparedReason(
+  cause: NotComparedCause,
+  record?: ResourceState,
+  unreadKeys: readonly string[] = []
+): string {
   const refusedRemedy = cause === 'baselineRefused' ? refusedBaselineRemedy(record) : undefined;
   const REASONS: Record<NotComparedCause, string> = {
     refused:
@@ -47,6 +53,11 @@ export function notComparedReason(cause: NotComparedCause, record?: ResourceStat
       'its recorded baseline holds the redaction mask at a position cdkd could not pair ' +
       'with the secret reference there, so that position was not compared — every other ' +
       'property was (deploy a change to this resource to re-capture the baseline)',
+    propertyNotRead:
+      `${unreadKeys.length > 0 ? unreadKeys.map((key) => displaySafe(unreadKeyLabel(key))).join(', ') : 'a property'} ` +
+      'could not be read, now or when its baseline was captured, so that was not compared — ' +
+      'every other property was (allow the call the warning names; if the capture missed it, then run ' +
+      `${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))} for this stack)`,
     captureMissed:
       'the read right after cdkd created or updated it found it missing or failed, or the ' +
       'deploy failed before recording it, so it has no observed baseline and only the ' +
