@@ -85,16 +85,7 @@ cleanup() {
           case "${id}" in
             tg-*) aws vpc-lattice delete-target-group --region "${REGION}" --target-group-identifier "${id}" >/dev/null 2>&1 ||
               echo "WARN: could not delete VPC Lattice target group ${id}" >&2 ;;
-            svc-*)
-              # Only this run's own service may lose its listener.
-              if [ "${SERVICE_ARN:-}" != "" ] && [ "${id}" = "${SERVICE_ARN##*/}" ]; then
-                for lid in $(aws vpc-lattice list-listeners --region "${REGION}" --service-identifier "${id}" \
-                  --query 'items[].id' --output text 2>/dev/null); do
-                  aws vpc-lattice delete-listener --region "${REGION}" --service-identifier "${id}" \
-                    --listener-identifier "${lid}" >/dev/null 2>&1
-                done
-              fi
-              aws vpc-lattice delete-service --region "${REGION}" --service-identifier "${id}" >/dev/null 2>&1 ||
+            svc-*) aws vpc-lattice delete-service --region "${REGION}" --service-identifier "${id}" >/dev/null 2>&1 ||
               echo "WARN: could not delete VPC Lattice service ${id}" >&2 ;;
           esac
         fi

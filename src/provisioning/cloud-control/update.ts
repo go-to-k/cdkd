@@ -864,6 +864,7 @@ export async function applyUpdateInIdLogScope(
           physicalId,
           region: () => this.cloudControlClient.config.region(),
           debug: (message) => idLog.debug(message),
+          warn: (message) => idLog.warn(message),
         }
       ));
       // The read model spells Classic ELB policies apart from the template; the settle confirms their ports with ELB.

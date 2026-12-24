@@ -24,6 +24,8 @@ interface Group {
   physicalId: string;
   region: () => Promise<string | undefined>;
   debug: (message: string) => void;
+  /** Told why AWS refused to register a target. */
+  warn?: (message: string) => void;
 }
 
 const keyOf = ({ id, port }: { id?: string | undefined; port?: number | undefined }): string =>
@@ -83,14 +85,18 @@ export async function settleLatticeTargets(
 ): Promise<{ live: Record<string, unknown>; unapplied: UnappliedPath[] }> {
   const { previous, desired } = sides;
   if (!changesTargets(resourceType, previous, desired)) return read;
-  const wanted = targetsOf(desired);
+  const inGroup = (side: Model): Model => ({
+    Config: read.live['Config'],
+    Targets: side['Targets'],
+  });
+  const wanted = targetsOf(inGroup(desired));
   const wantedKeys = new Set(wanted.map(keyOf));
   try {
     return await withClient(group, async (client) => {
       const { draining, registered } = await targetStates(client, group.physicalId);
       const again = wanted.filter((target) => !registered.has(keyOf(target)));
       const refused = await registerTargets(client, group, again);
-      const kept = targetsOf(previous).some(
+      const kept = targetsOf(inGroup(previous)).some(
         (target) => !wantedKeys.has(keyOf(target)) && registered.has(keyOf(target))
       );
       const gone = new Set([...draining].filter((key) => refused || !wantedKeys.has(key)));
@@ -101,16 +107,24 @@ export async function settleLatticeTargets(
       };
     });
   } catch (error) {
-    group.debug(
-      `Could not read the target states of a target group: ${describeAwsFailure(error).detail}`
-    );
-    return read;
+    const reason = describeAwsFailure(error).detail;
+    const before = new Set(targetsOf(inGroup(previous)).map(keyOf));
+    // Cloud Control lists a draining target it did not register, so an added one is not proven.
+    if (
+      wanted.every((target) => before.has(keyOf(target))) ||
+      read.unapplied.some((path) => path[0] === LATTICE_TARGETS_KEY)
+    ) {
+      group.debug(`Could not read the target states of a target group: ${reason}`);
+      return read;
+    }
+    group.warn?.(`Could not confirm that VPC Lattice registered the added targets: ${reason}`);
+    return { ...read, unapplied: [...read.unapplied, [LATTICE_TARGETS_KEY]] };
   }
 }
 
 async function registerTargets(
   client: VPCLatticeClient,
-  { physicalId, debug }: Group,
+  { physicalId, debug, warn }: Group,
   targets: readonly Target[]
 ): Promise<boolean> {
   if (targets.length === 0) return false;
@@ -125,11 +139,17 @@ async function registerTargets(
           targets: targets.slice(from, from + REGISTER_BATCH),
         })
       );
-      if ((answer.unsuccessful ?? []).length > 0) return true;
+      const [refused] = answer.unsuccessful ?? [];
+      if (refused !== undefined) {
+        warn?.(
+          `VPC Lattice did not register a target again: ${refused.failureMessage ?? refused.failureCode ?? 'no reason given'}`
+        );
+        return true;
+      }
     }
     return false;
   } catch (error) {
-    debug(`Could not register the targets again: ${describeAwsFailure(error).detail}`);
+    warn?.(`Could not register the targets again: ${describeAwsFailure(error).detail}`);
     return true;
   }
 }

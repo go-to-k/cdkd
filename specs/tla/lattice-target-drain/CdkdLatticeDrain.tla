@@ -20,7 +20,8 @@
    SettleBy: "list"     the Cloud Control list alone (main before #9083)
              "draining" registers again only a target it reads DRAINING
              "states"   registers again any wanted target not registered (main)
-   Not modelled: a refused RegisterTargets, reported as not applied
+   Not modelled: a refused RegisterTargets and a failed ListTargets, both
+   reported as not applied for an added target
    (unit-pinned: lattice-draining-targets-9083.test.ts).
 
    AWS trait: a drain ends at any moment, or not within the run. *)

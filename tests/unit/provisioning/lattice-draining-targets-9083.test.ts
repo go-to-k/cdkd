@@ -156,6 +156,20 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
     expect(warned()).toContain(CC_SILENT_NOOP_TAG);
   });
 
+  it('does not hide a target without a port that is still registered', async () => {
+    serve({ Arn: ARN, Config: { Port: 80 }, Targets: [KEPT, TAKEN_OFF] });
+    latticeSend.mockResolvedValue({ items: [status(KEPT, 'HEALTHY'), status(TAKEN_OFF, 'HEALTHY')] });
+    const result = await new CloudControlProvider().update(
+      'Tg',
+      ARN,
+      TYPE,
+      { Targets: [{ Id: KEPT.Id }] },
+      { Targets: [{ Id: KEPT.Id }, { Id: TAKEN_OFF.Id }] }
+    );
+    expect(result.leftUnsettled).toEqual(['Targets']);
+    expect(latticeSend).toHaveBeenCalledTimes(1);
+  });
+
   it('asks nothing where the targets do not change', async () => {
     await new CloudControlProvider().update(
       'Tg',
@@ -168,6 +182,7 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
   });
 
   describe('that the update declares again', () => {
+    beforeEach(() => serve({ Arn: ARN, Config: { Port: 80 }, Targets: [KEPT, TAKEN_OFF] }));
     const again = (target: object = TAKEN_OFF, context?: Parameters<typeof takeOff>[0]) =>
       new CloudControlProvider().update(
         'Tg',
@@ -201,7 +216,10 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
     });
 
     it.each([
-      ['refuses it', () => ({ unsuccessful: [{ id: TAKEN_OFF.Id }] })],
+      [
+        'refuses it',
+        () => ({ unsuccessful: [{ id: TAKEN_OFF.Id, failureMessage: 'AccessDeniedException' }] }),
+      ],
       [
         'fails',
         () => {
@@ -213,6 +231,14 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
       const result = await again();
       expect(result.leftUnsettled).toEqual(['Targets']);
       expect(result.effectiveProperties).toMatchObject({ Targets: [KEPT] });
+      expect(warned()).toContain('AccessDeniedException');
+    });
+
+    it('is not taken as registered where the states cannot be read', async () => {
+      latticeSend.mockRejectedValue(new Error('InternalServerException'));
+      const result = await again();
+      expect(result.leftUnsettled).toEqual(['Targets']);
+      expect(warned()).toContain('InternalServerException');
     });
 
     it('fails a revert where AWS refuses it', async () => {

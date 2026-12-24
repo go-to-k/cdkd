@@ -56,6 +56,7 @@ import {
   isRetryableTransientError,
   retryClassificationText,
 } from '../../../src/deployment/retryable-errors.js';
+import { isInUseRefusal } from '../../../src/deployment/superseded-resources.js';
 import { withRetry } from '../../../src/deployment/retry.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control-provider.js';
 import { ACMCertificateProvider } from '../../../src/provisioning/providers/acm-certificate-provider.js';
@@ -200,7 +201,12 @@ const ROUTES: Array<[string, () => Promise<unknown>]> = [
   ['trust store (Cloud Control)', async () => trustStoreRefusal()],
   ['certificate (ACM provider)', certificateRefusal],
   ['IAM server certificate (Cloud Control)', async () => serverCertificateRefusal()],
+  ['VPC Lattice target group (Cloud Control)', async () => new Error(MEASURED.latticeTargetGroup)],
 ];
+
+it('the delete of a replaced VPC Lattice target group is retried as in use', () => {
+  expect(isInUseRefusal(new Error(MEASURED.latticeTargetGroup))).toBe(true);
+});
 
 describe("the deploy engine's and rollback's delete loop (withRetry)", () => {
   beforeEach(() => mockAcmSend.mockReset());
