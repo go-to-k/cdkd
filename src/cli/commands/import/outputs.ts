@@ -21,6 +21,7 @@ import { bagHoldsSecretExpression } from '../../../deployment/no-change-outputs-
 import { secretNamedRecordNeedles } from '../../../deployment/secret-name-needles.js';
 import { withSharedDrainBudget } from '../../../deployment/drain-budget.js';
 import { maskLegacyTaintedRowOutputs } from '../../../deployment/legacy-row-output-mask.js';
+import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import type { OutputsRunState } from '../../../deployment/deploy-engine/outputs/run-state.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { isKnownTokenFreeState } from '../../../state/token-free-state.js';
@@ -58,7 +59,8 @@ export async function recordImportedOutputs(
   template: CloudFormationTemplate,
   stackState: StackState,
   existingState: StackState | null,
-  deployedTemplate?: CloudFormationTemplate
+  deployedTemplate?: CloudFormationTemplate,
+  nestedTemplates?: Readonly<Record<string, string>>
 ): Promise<ImportedOutputs> {
   const engine = new DeployEngine(
     deps.stateBackend,
@@ -74,7 +76,12 @@ export async function recordImportedOutputs(
   const previousExports = new Set(existingState ? importableOutputKeys(existingState) : []);
   let indexNames: readonly string[] = [];
   try {
-    maskLegacyTaintedRowOutputs(stackState, template, stackName);
+    maskLegacyTaintedRowOutputs(
+      stackState,
+      template,
+      stackName,
+      childTemplateLoader(nestedTemplates)
+    );
     if (existingState !== null) {
       engine.provenanceBaseline = provenanceBaselineOf(
         existingState,

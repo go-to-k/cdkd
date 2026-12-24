@@ -682,7 +682,8 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     recordTemplate,
     stackState,
     existingState,
-    deployedTemplate
+    deployedTemplate,
+    stackInfo.nestedTemplates
   );
   await recordImportOnRollbackJournal(
     stateBackend,
