@@ -1430,12 +1430,17 @@ stack's create-token ledger nonce -- replaced whenever cdkd lets go of a
 resource that still holds a token (#4438) -- and records the send before the
 create is sent, so a re-run after an interruption sends the same token and
 reports when that earlier attempt was first sent. Add the type to
-`LEDGER_TOKEN_RESOURCE_TYPES`, and pass any new site that keeps such a resource
-alive while dropping it from state to `noteRetainedResource(type, logicalId)`,
-which rotates the nonce and drops that logical id's entry. The entry is kept
-until the deploy that wrote it succeeds (`forgetRecordedCreateTokens` after the
+`LEDGER_TOKEN_RESOURCE_TYPES`, pass `resourceType` to the reserve, call
+`noteTokenCreated` as soon as the created id is known to be this create's, and give the provider a
+lookup: `findByCreateToken`, or `findCreatedSince` and `createdResourceExists` when the service never
+reports the token (`src/provisioning/create-token-holders.ts` reads them; without one, no entry of
+that type is ever settled). Pass any new site that keeps such a resource
+alive while dropping it from state to `noteRetainedResource(type, logicalId, ...ids)`,
+which rotates the nonce and drops the entry of the kept resource. The entry is kept
+until the deploy that wrote it succeeds (`forgetSettledCreates` after the
 final save): a re-run of an interrupted deploy needs it, and a later let-go
-must not find it. When the ledger cannot be read or written,
+must not find it. One an earlier run left goes only when AWS shows that nothing
+its token made exists outside the record. When the ledger cannot be read or written,
 `reserveStackCreateToken` throws: a create sent with any other token could not
 be found again by the re-run, and its resource would leak. A
 token stable across runs can still be held by a resource cdkd did not make, so a create takes a

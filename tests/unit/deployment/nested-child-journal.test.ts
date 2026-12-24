@@ -43,7 +43,7 @@ const replay = vi.hoisted(() => ({
   recordFor: new Map<string, unknown>(),
   /** Runs inside the replay, with the scope the replay was bound in. */
   duringReplay: undefined as
-    | ((inner: NestedRevertRun, ctx: Record<string, unknown>) => void)
+    | ((inner: NestedRevertRun, ctx: Record<string, unknown>) => void | Promise<void>)
     | undefined,
   readNested: (() => undefined) as () =>
     | { parentStackName: string; nestedTemplates?: unknown }
@@ -70,7 +70,7 @@ vi.mock('../../../src/deployment/rollback-executor.js', () => ({
         onRolledBackCreate?: (create: unknown) => void;
       }
     ) => {
-      replay.duringReplay?.(replay.readRun() as NestedRevertRun, ctx);
+      await replay.duringReplay?.(replay.readRun() as NestedRevertRun, ctx);
       const nested = replay.readNested();
       replay.calls.push({
         ops: ops.map((o) => o.logicalId),
@@ -439,6 +439,31 @@ describe('revertNestedChildFromJournal (#3754)', () => {
       expect(Object.keys(doc.sent)).toEqual(left);
     }
   );
+
+  it('retries a let-go the replay could not write, though its resource is live (go-to-k/cdkd#9145)', async () => {
+    replay.deletedCreateFor.set('Q', 1);
+    const type = 'AWS::EFS::FileSystem';
+    replay.duringReplay = () => noteRetainedResource(type, 'Q', 'kept');
+    const h = harness({
+      segments: [seg('run-1', ['Q'])],
+      ctxExtra: {
+        providerRegistry: {
+          getProviderFor: () => ({ provider: { findByCreateToken: async () => ['kept'] } }),
+        },
+      },
+    });
+    let doc: { sent: Record<string, unknown> } = {
+      sent: { Q: { base: 'b', token: 'tok', firstSentAt: 1, resourceType: type } },
+    };
+    h.stateBackend.loadCreateTokenLedger.mockImplementation(async () => structuredClone(doc));
+    h.stateBackend.saveCreateTokenLedger
+      .mockRejectedValueOnce(new Error('SlowDown'))
+      .mockImplementation(async (_s: string, _r: string, next: typeof doc) => {
+        doc = structuredClone(next);
+      });
+    await h.run('run-1').catch(() => undefined);
+    expect(doc.sent).toEqual({});
+  });
 
   it("replays in a scope owning the child's access keys, never the enclosing one's", async () => {
     const h = harness({
@@ -1417,7 +1442,7 @@ describe('revertNestedChildFromJournal — review round (#3754)', () => {
   it('a COMPLETED replay registers the row as settled, with the grandchildren its replay completed', async () => {
     const h = harness({ segments: [seg('r', ['Q'])] });
     // What a grandchild revert inside the child's replay does.
-    replay.duringReplay = (inner) => inner.settled.set('Grand', new Map());
+    replay.duringReplay = (inner) => void inner.settled.set('Grand', new Map());
 
     await expect(h.run('r')).resolves.toEqual({ warnings: 0 });
 

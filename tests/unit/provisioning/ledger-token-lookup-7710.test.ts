@@ -246,4 +246,30 @@ describe('every token type records its resource type before its create is sent',
     ).rejects.toThrow();
     expect(doc?.sent['Res']?.resourceType).toBe(type);
   });
+
+  it.each([...LEDGER_TOKEN_RESOURCE_TYPES])('and what the create of %s returned, though it then fails', async (type) => {
+    const ledger = new CreateTokenLedger({ load: async () => null, save: async () => undefined });
+    let created = false;
+    for (const send of [efsSend, cfSend, fsxSend]) {
+      send.mockImplementation(async (command: { constructor: { name: string } }) => {
+        if (command.constructor.name.startsWith('Create')) {
+          created = true;
+          const fs = { FileSystemId: 'made', CreationTime: new Date(Date.now() + 1000) };
+          return {
+            ...fs,
+            FileSystem: fs,
+            CloudFrontOriginAccessIdentity: { Id: 'made', S3CanonicalUserId: 'u' },
+          };
+        }
+        if (!created) return { FileSystems: [] };
+        throw Object.assign(new Error('refused'), { name: 'AccessDenied' });
+      });
+    }
+    const scope = { stackName: 'S', stackInstanceId: undefined, nameGenerations: new Map() };
+    await withStackScope(scope, () => withCreateTokenLedger(ledger, () => creates[type]!())).catch(
+      () => undefined
+    );
+    expect(created).toBe(true);
+    expect((await ledger.sentEntries())['Res']?.createdId).toBe('made');
+  });
 });

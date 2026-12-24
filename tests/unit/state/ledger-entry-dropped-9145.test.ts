@@ -157,6 +157,15 @@ describe("another stack's file system never holds an entry whose own is known (#
     expect(sent['A']!.createdId).toBe(w.state()!.resources['A']!.physicalId);
   });
 
+  it('also when nothing was sent after the create', async () => {
+    const w = await runTokenless([
+      deploy({ change: [false, true] }),
+      deploy({ change: [true, false], failOn: 0, failMode: 'partial' }),
+    ]);
+    const sent = w.json<{ sent: Record<string, { createdId?: string }> }>(w.keys.ledger)!.sent;
+    expect(sent['A']!.createdId).toBe([...w.aws].find(([, l]) => l.logicalId === 'A')![0]);
+  });
+
   it.each([
     ['rolled back', [failed, rollback]],
     ['dropped, then destroyed', [failed, deploy(), dropAll, stateDestroy]],

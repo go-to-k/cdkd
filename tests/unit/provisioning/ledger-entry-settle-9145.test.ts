@@ -279,6 +279,30 @@ describe('a create-token ledger entry goes exactly when AWS holds nothing its to
     }
   });
 
+  it('a recorded FSx file system too old for the create does not account for it', async () => {
+    const w = worldOf(FSX, 'recorded, and a stranger', 'the type', false);
+    const providerFor = ((type: string) => ({
+      ...(w.providerFor(type) as object),
+      findCreatedSince: async () => [
+        { id: 'mine', afterSend: false },
+        { id: 'stranger', afterSend: true },
+      ],
+    })) as never;
+    await withCreateTokenLedger(w.ledger, () => forgetSettledCreates(w, providerFor));
+    expect(w.sent()['Fs']).toBeDefined();
+  });
+
+  it('a destroy settles every create of a logical id, not only the newest', async () => {
+    const entry = { firstSentAt: SENT_AT, resourceType: EFS };
+    const w = world({
+      live: [copyOf('mine', EFS), copyOf('old', EFS)],
+      resources: {},
+      sent: { Fs: { ...entry, base: 'b', token: 'tok', earlier: [{ ...entry, base: 'a', token: 'tok-old' }] } },
+    });
+    expect(await run('destroy', w, EFS)).toBe(true);
+    expect(w.live).toEqual([]);
+  });
+
   it("a destroy never deletes a holder by another type's policy", async () => {
     const w = worldOf(OAI, 'killed create', 'the type', false);
     expect(await run('destroy', w, EFS)).toBe(false);
