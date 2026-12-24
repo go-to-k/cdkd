@@ -9,6 +9,8 @@ import {
   removalMeasuredToReplace,
   switchedOffReplacingMember,
 } from '../replacement-rules/removal-arm.js';
+import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
+import { defineOwnKey } from '../../utils/own-keys.js';
 import { AWS_NO_VALUE } from '../../deployment/intrinsic-function-resolver.js';
 import { maskerOrIdentity, type MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -31,10 +33,36 @@ export async function resolveBestEffort(
       if (resolvedValue === AWS_NO_VALUE) continue;
       resolved[key] = resolvedValue;
     } catch {
-      resolved[key] = value;
+      resolved[key] = await resolveMembers(value, resolveFn);
     }
   }
   return resolved;
+}
+
+/** One member that cannot be resolved must not leave its neighbors unresolved: each reads as moved. */
+async function resolveMembers(value: unknown, resolveFn: IntrinsicResolveFn): Promise<unknown> {
+  if (value === null || typeof value !== 'object' || isIntrinsicShaped(value)) return value;
+  const resolveOne = async (member: unknown): Promise<unknown> => {
+    try {
+      return await resolveFn(structuredClone(member));
+    } catch {
+      return resolveMembers(member, resolveFn);
+    }
+  };
+  if (Array.isArray(value)) {
+    const members: unknown[] = [];
+    for (const member of value as unknown[]) {
+      const resolved = await resolveOne(member);
+      if (resolved !== AWS_NO_VALUE) members.push(resolved);
+    }
+    return members;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, member] of Object.entries(value)) {
+    const resolved = await resolveOne(member);
+    if (resolved !== AWS_NO_VALUE) defineOwnKey(out, key, resolved);
+  }
+  return out;
 }
 
 /** State from older cdkd lacks these fields, so undefined on both sides must read as unchanged. */
