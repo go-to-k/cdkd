@@ -4049,6 +4049,9 @@ describe('buildCdkdStateStackTree (issue #464 PR B1)', () => {
     const tree = await buildCdkdStateStackTree('Root', 'us-east-1', backend);
     expect([...tree.nestedChildren.keys()].sort()).toEqual(['ChildA', 'ChildB']);
     expect(tree.nestedChildren.get('ChildA')!.stackName).toBe('Root~ChildA');
+    // Export compares it under the lock.
+    expect(tree.nestedChildren.get('ChildA')!.etag).toBe((await backend.getState('Root~ChildA', 'us-east-1'))!.etag);
+    expect(tree.nestedChildren.get('ChildA')!.etag).toBeDefined();
     expect(tree.nestedChildren.get('ChildB')!.stackName).toBe('Root~ChildB');
   });
 

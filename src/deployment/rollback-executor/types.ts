@@ -68,8 +68,6 @@ export interface CompletedOperation {
   readerStarted?: boolean | undefined;
   /** The logical ids of those ops, for display only. */
   startedReaders?: string[] | undefined;
-  /** Set in the journal before a rollback saves this rotation's new key as held for readers. */
-  rotationHoldDecided?: true | undefined;
   /** This stack's Outputs that read the new copy's credential (a parent stack may hold it). */
   newCredentialOutputReads?: string[] | undefined;
 }

@@ -14,6 +14,7 @@ const { mockS3Send, mockStsSend, stateBackendMocks, loggerMocks } = vi.hoisted(
       saveState: vi.fn(),
       listStacks: vi.fn(),
       verifyBucketExists: vi.fn(),
+      keepLostKeysOfState: vi.fn(async () => undefined),
       rotateCreateTokenNonce: vi.fn(),
       loadRollbackJournal: vi.fn(async () => null),
     },

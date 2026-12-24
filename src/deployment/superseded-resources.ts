@@ -223,9 +223,17 @@ export function addSuperseded(
   host: Pick<StackState, 'supersededResources'>,
   entry: SupersededResourceRecord
 ): void {
-  const others = (Array.isArray(host.supersededResources) ? host.supersededResources : []).filter(
-    (row) => !isSupersededResourceRecord(row) || !namesSameResource(row.state, entry.state)
-  );
+  const rows = Array.isArray(host.supersededResources) ? host.supersededResources : [];
+  const isSame = (row: SupersededResourceRecord): boolean =>
+    isSupersededResourceRecord(row) && namesSameResource(row.state, entry.state);
+  // An ordinary old copy is one to delete: it never takes the place of a hold on the same key.
+  if (
+    entry.heldForCredentialReaders === undefined &&
+    rows.some((row) => isSame(row) && row.heldForCredentialReaders !== undefined)
+  ) {
+    return;
+  }
+  const others = rows.filter((row) => !isSame(row));
   host.supersededResources = [...others, entry];
 }
 

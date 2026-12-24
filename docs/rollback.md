@@ -283,17 +283,16 @@ things are outside its reach:
   the step then fails and the record (or journal entry) stays. A rollback
   journal's failed CREATE of a key under `DeletionPolicy: Retain` keeps the
   key from every delete of the next deploy but the stack's explicit destroy.
-  Any change that drops such a journal entry, or a rotation a rollback
-  decided to keep, writes the key to `retained.json` first, unless the stack's state
-  already keeps it for readers; when that write fails, the journal is left as
+  Any change that drops such a journal entry writes the key to
+  `retained.json` first; when that write fails, the journal is left as
   it was. `--dry-run` writes nothing. A
   destroy, export or rollback that removes a stack's state record or journal
-  first moves the keys they keep (rollback orphans, keys kept for readers,
-  the journal's `Retain` failed creates and the started rotations a rollback
-  decided to keep) to `retained.json`, a key kept for
+  first moves the keys they keep (rollback orphans, keys kept for readers and
+  the journal's `Retain` failed creates) to `retained.json`, a key kept for
   readers staying marked so. When it cannot write the keys, or cannot read a
   file that names `AWS::IAM::AccessKey`, it removes nothing and fails, naming
-  `cdkd state show`; a file naming no access key is removed as before. A
+  `cdkd state show`; a file naming no access key is removed as before, except a
+  state it cannot parse beside a journal that names a rotated key. A
   whole-stack `cdkd state orphan` forgets the stack's kept keys along with
   its record and `retained.json`. A rollback orphan or a deploy
   that would drop an earlier kept key's orphan row writes the key there first,
@@ -302,19 +301,45 @@ things are outside its reach:
   record of the same stack also holds is refused (exit 2) with the
   `cdkd state orphan` command for the record.
 
-  When a rollback keeps such a key but cannot save the state that records
-  it, the journal alone still records the rotation. Until `cdkd rollback`
-  saves the kept key into the state, `cdkd deploy`, `cdkd destroy`,
-  `cdkd export` and a parent's removal of the nested stack refuse at their
-  start, naming the key and the `cdkd rollback` command, and change nothing.
-  A journal that cannot be read refuses them the same way while the stack's
-  state records an access key. Importing the key into the stack is refused
-  too. Only a rollback's decision to keep the key stops them: every rollback
-  marks the rotation in the journal just before the save that keeps the key,
-  and warns when that mark fails. After a `--no-rollback` or interrupted
-  deploy, or a rollback that refused to revert a reader and left the new key
-  as the stack's current key, nothing is kept, and a fix-forward
-  `cdkd deploy` (or `cdkd destroy`) goes ahead.
+  A rollback that will keep such a key saves that to the stack's state before
+  its first step. When it cannot, it does not start and reverts nothing: a
+  failed `cdkd deploy` warns, names the key and leaves the stack as the
+  failure left it, and `cdkd rollback` fails with `ROLLBACK_KEY_HOLD_UNSAVED`.
+  Run `cdkd rollback` once the state bucket accepts writes. The automatic
+  rollback also does not start when its journal could not be written; run
+  `cdkd deploy` to converge the stack then. A rollback that keeps no key is
+  not affected and makes no extra S3 write.
+
+  When the rollback ran but its result could not be saved, the state still
+  records the key as kept, so no later command deletes it. `cdkd deploy`,
+  `cdkd destroy`, `cdkd export`, `cdkd import` and a parent's removal of the
+  nested stack then refuse at their start with `UNSETTLED_ACCESS_KEY_HOLD`,
+  naming the key and the `cdkd rollback` command, and do not change that stack:
+  run it to finish and record the rollback. If that rollback stops early, the
+  refusal stays until one finishes; when a reader's revert is what stops it,
+  `cdkd rollback --orphan <Reader>` leaves that reader as it is and finishes
+  the rest. `cdkd export` and `cdkd import` check each nested stack too, before
+  they change any stack; `cdkd import` checks a nested stack again once it holds
+  that stack's lock, after it wrote the parent's state. `cdkd export` also stops
+  when a stack's state changed between its plan and its lock, and `cdkd import`
+  when the top-level stack's did. `cdkd deploy`, `cdkd destroy` and `cdkd export` refuse the
+  same way when the journal cannot be read while the stack's state records an
+  access key; `cdkd import` does so only while the state keeps a key for readers.
+  After a `--no-rollback` or interrupted deploy, or a rollback that refused to
+  revert a reader and left the new key as the stack's current key, nothing is
+  kept, and a fix-forward `cdkd deploy` (or `cdkd destroy`) goes ahead.
+
+  When every state save after the rotation failed, only the rollback journal
+  names the new key. `cdkd rollback` records it as kept. `cdkd deploy` (of the
+  stack or its parent), `cdkd import`, `cdkd export`, `cdkd orphan` and
+  `cdkd state orphan --resource` write it to `retained.json` before they drop the journal or the record that shows the key
+  is missing. An explicit `cdkd destroy` deletes it with the stack.
+
+  A state that keeps a key has schema version 19. A cdkd that reads only older
+  versions refuses it with "Upgrade cdkd". That protects the stacks whose own
+  state such a cdkd reads: one deleting the key's IAM user from another stack
+  does not check for the key and deletes it, so upgrade every cdkd that uses
+  the state bucket.
 
   `cdkd rollback --orphan <Key>` refuses, before it changes anything, when
   `<Key>` is such a rotation (or the journal cannot tell): orphaning would

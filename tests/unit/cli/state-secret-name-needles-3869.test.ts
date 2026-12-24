@@ -59,6 +59,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     listStacks: vi.fn(async () => [{ stackName: 'App', region: 'us-east-1' }]),
     deleteState: vi.fn(),
     verifyBucketExists: vi.fn(async () => undefined),
+    keepLostKeysOfState: vi.fn(async () => undefined),
     rotateCreateTokenNonce: vi.fn(async () => undefined),
   })),
 }));

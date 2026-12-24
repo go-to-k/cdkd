@@ -4,7 +4,8 @@ import type { DeleteResourceFrame } from './delete-resource.js';
 
 export async function deleteStateAndReceiver(
   frame: Pick<DeleteResourceFrame, 'ctx' | 'state' | 'stackName' | 'logger' | 'destroyAwsClients'>,
-  region: string
+  region: string,
+  deletedKeys: ReadonlySet<string> = new Set()
 ): Promise<true> {
   const { ctx, state, stackName, logger } = frame;
   if (typeof state.signalReceiverStackId === 'string') {
@@ -14,7 +15,11 @@ export async function deleteStateAndReceiver(
       logger
     );
   }
-  await ctx.stateBackend.deleteState(stackName, region);
+  await ctx.stateBackend.deleteState(
+    stackName,
+    region,
+    ...(deletedKeys.size > 0 ? [{ deletedKeys }] : [])
+  );
   logger.debug('State deleted');
   const notes = await noEchoMacKeyRetireNotes(
     state,

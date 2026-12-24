@@ -30,6 +30,8 @@ import {
   buildPerStackImportNodes,
   cdkd2cfnStackName,
   flattenCdkdStateTreeLeafFirst,
+  nestedNodes,
+  refuseStateChangedSincePlan,
 } from './stack-tree.js';
 import { CHILD_LOCK_RETRY_DELAY_MS, CHILD_LOCK_RETRY_MAX_ATTEMPTS } from './plan-types.js';
 import {
@@ -403,6 +405,9 @@ export async function runPerStackImportLoop(args: {
       acquiredChildLocks.push({ stackName: node.stackName, region: node.region });
       args.interruptGuard?.lockHeld(node.stackName, node.region);
     }
+    await Promise.all(
+      nestedNodes(tree).map((node) => refuseStateChangedSincePlan(deps.stateBackend, node))
+    );
 
     const cfnArnByCdkdName = new Map<string, string>();
     const uploadCleanups: Array<() => Promise<void>> = [];

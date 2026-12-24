@@ -375,7 +375,7 @@ describe('cdkd export over a nested child whose resources bag is unreadable (iss
       expect(message).not.toContain('block migration');
       // The child was LOADED (the walker returned it, childless) and nothing
       // below it was asked for.
-      expect(mockGetState.mock.calls.map((c) => c[0])).toEqual([STACK, CHILD]);
+      expect(mockGetState.mock.calls.map((c) => c[0])).toEqual([STACK, STACK, CHILD]);
       expectNothingWritten();
       // The root lock the command took is released on the way out.
       expect(mockAcquireLock).toHaveBeenCalledTimes(1);
@@ -441,7 +441,7 @@ describe('cdkd export over a nested child whose resources bag is unreadable (iss
     );
     expect(message).not.toContain('TypeError');
     expect(message).not.toContain('block migration');
-    expect(mockGetState.mock.calls.map((c) => c[0])).toEqual([STACK, CHILD, GRANDCHILD]);
+    expect(mockGetState.mock.calls.map((c) => c[0])).toEqual([STACK, STACK, CHILD, GRANDCHILD]);
     expectNothingWritten();
   });
 

@@ -80,7 +80,8 @@ async function performRollbackBody(
   previousState: StackState,
   failedOperations: readonly FailedOperation[] = [],
   priorOrphans: readonly StackOrphanRecord[] = [],
-  unsettledRevert?: UnsettledRevertHooks
+  unsettledRevert?: UnsettledRevertHooks,
+  journaled = true
 ): Promise<PerformRollbackResult> {
   for (const op of completedOperations) deps.secretsRun().previousGenerationIds.add(op.logicalId);
   // Replay COPIES: the supersede pass rewrites the flag, and the journal records the originals.
@@ -155,162 +156,166 @@ async function performRollbackBody(
   // A re-create whose producer a completed op's reversal may re-create must run after that replay.
   const lateOps = failedOpsAfterCompleted(orphanOps, completedOperations);
   const firstOps = orphanOps.filter((op) => !lateOps.includes(op));
-  const { result, failed, unsettled, run } = await withNestedRevertRun(runId, async (scope) => {
-    const lateRuns: Array<{ ops: FailedOperation[]; result: FailedOpReplayResult }> = [];
-    const replayLateRecreates = async (ops: FailedOperation[]): Promise<LateFailedOpsRun> => {
-      const late = await withPrintingSecrets(
-        replayPrintingBag(
-          deps,
-          ops.map((op) => ({ ...op, properties: op.attemptedProperties })),
-          stateResources
-        ),
-        () =>
-          replayFailedOperations(ops, stateResources, stackName, ctx, {
-            emitEnvelope: false,
-            inlinePolicyWriters,
-            revisionMoves,
-            newCopyOf: failedFirst?.newCopyOf,
-            isInterrupted: () => deps.userInterrupted(),
-          })
-      );
-      lateRuns.push({ ops, result: late });
-      return { interrupted: late.interrupted, movedUpstreams: late.movedUpstreams ?? [] };
-    };
-    const mergeFailed = (
-      first: FailedOpReplayResult | undefined
-    ): FailedOpReplayResult | undefined => {
-      if (lateOps.length === 0) return first;
-      const lateResults = lateRuns.map((r) => r.result);
-      const ran = lateResults.flatMap((r) => r.remainingFailedOps);
-      const reached = new Set(lateRuns.flatMap((r) => r.ops));
-      const unreached = lateOps.filter((op) => !reached.has(op));
-      const sum = (pick: (r: FailedOpReplayResult) => number): number =>
-        lateResults.reduce((n, r) => n + pick(r), 0);
-      const base: FailedOpReplayResult = first ?? {
-        failures: 0,
-        warnings: 0,
-        skipped: 0,
-        interrupted: false,
-        orphaned: [],
-        rolledBackCreates: [],
-        remainingFailedOps: [],
-        leftInPlace: 0,
-      };
-      return {
-        ...base,
-        failures: base.failures + sum((r) => r.failures),
-        warnings: base.warnings + sum((r) => r.warnings),
-        skipped: base.skipped + sum((r) => r.skipped),
-        interrupted:
-          base.interrupted || lateResults.some((r) => r.interrupted) || unreached.length > 0,
-        orphaned: [...base.orphaned, ...lateResults.flatMap((r) => r.orphaned)],
-        rolledBackCreates: [
-          ...base.rolledBackCreates,
-          ...lateResults.flatMap((r) => r.rolledBackCreates),
-        ],
-        remainingFailedOps: [...base.remainingFailedOps, ...ran, ...unreached],
-        leftInPlace: base.leftInPlace + sum((r) => r.leftInPlace),
-      };
-    };
-    // The failed op replays first: it may depend on completed CREATEs, never the reverse.
-    const failedFirst =
-      firstOps.length > 0
-        ? await withPrintingSecrets(
-            replayPrintingBag(
-              deps,
-              firstOps.map((op) => ({ ...op, properties: op.attemptedProperties })),
-              stateResources
-            ),
-            () =>
-              replayFailedOperations(firstOps, stateResources, stackName, ctx, {
-                emitEnvelope: completedOperations.length === 0,
-                inlinePolicyWriters,
-                revisionMoves,
-              })
-          )
-        : undefined;
-    // Failed updates revert before completed ops, unless they read a secret those reverts
-    // regenerate and their attempt uses no completed CREATE's resource.
-    const deferred = new Set<number>();
-    failedOperations.forEach((op, i) => {
-      if (
-        op.changeType === 'UPDATE' &&
-        !orphanIndexes.includes(i) &&
-        !seedsDeleteFirstGuard(op) &&
-        readsRegeneratingSecret(op.logicalId, stateResources, completedOperations) &&
-        !attemptUsesCompletedCreate(op.attemptedProperties, completedOperations)
-      ) {
-        deferred.add(i);
-      }
-    });
-    const unsettledFirst = await revertUnsettledFailedUpdates(
-      deps,
-      ctx,
-      stackName,
-      stateResources,
-      failedOperations,
-      new Set([...orphanIndexes, ...deferred]),
-      {
-        emitEnvelope: completedOperations.length === 0 && orphanOps.length === 0,
-        inlinePolicyWriters,
-        hooks: unsettledRevert,
-        cleanup,
-      }
-    );
-    const completedResult = await withPrintingSecrets(
-      replayPrintingBag(deps, completedReplayEntries(completedOperations), stateResources),
-      () =>
-        replayRollback(completedOperations, stateResources, stackName, ctx, {
-          inlinePolicyWriters,
-          failedOperations,
-          // A failed UPDATE deferred past this replay is restored after it.
-          onOrphan: (record) => mintedOrphans.push(record),
-          // Only the user's Ctrl-C: the engine's other interrupt flag is held by the failure that
-          // started this rollback.
-          isInterrupted: () => deps.userInterrupted(),
-          revisionMoves,
-          reversalUpstreams: failedFirst?.movedUpstreams ?? [],
-          heldReaders: heldFromSweep(lateOps, failedOperations, stateResources),
-          ...(lateOps.length > 0 && {
-            lateFailedOps: { ops: lateOps, run: replayLateRecreates },
-          }),
-          ...cleanup,
-        })
-    );
-    const unsettledDeferred =
-      deferred.size === 0
-        ? undefined
-        : await revertUnsettledFailedUpdates(
+  const { result, failed, unsettled, run } = await withNestedRevertRun(
+    runId,
+    async (scope) => {
+      const lateRuns: Array<{ ops: FailedOperation[]; result: FailedOpReplayResult }> = [];
+      const replayLateRecreates = async (ops: FailedOperation[]): Promise<LateFailedOpsRun> => {
+        const late = await withPrintingSecrets(
+          replayPrintingBag(
             deps,
-            ctx,
-            stackName,
-            stateResources,
-            failedOperations,
-            new Set(failedOperations.map((_, i) => i).filter((i) => !deferred.has(i))),
-            {
+            ops.map((op) => ({ ...op, properties: op.attemptedProperties })),
+            stateResources
+          ),
+          () =>
+            replayFailedOperations(ops, stateResources, stackName, ctx, {
               emitEnvelope: false,
               inlinePolicyWriters,
-              hooks: unsettledRevert,
-              cleanup,
-              regeneratedSecrets: new Set(
-                [...(completedResult.regeneratedSecrets?.values() ?? [])].flatMap((a) => [...a])
+              revisionMoves,
+              newCopyOf: failedFirst?.newCopyOf,
+              isInterrupted: () => deps.userInterrupted(),
+            })
+        );
+        lateRuns.push({ ops, result: late });
+        return { interrupted: late.interrupted, movedUpstreams: late.movedUpstreams ?? [] };
+      };
+      const mergeFailed = (
+        first: FailedOpReplayResult | undefined
+      ): FailedOpReplayResult | undefined => {
+        if (lateOps.length === 0) return first;
+        const lateResults = lateRuns.map((r) => r.result);
+        const ran = lateResults.flatMap((r) => r.remainingFailedOps);
+        const reached = new Set(lateRuns.flatMap((r) => r.ops));
+        const unreached = lateOps.filter((op) => !reached.has(op));
+        const sum = (pick: (r: FailedOpReplayResult) => number): number =>
+          lateResults.reduce((n, r) => n + pick(r), 0);
+        const base: FailedOpReplayResult = first ?? {
+          failures: 0,
+          warnings: 0,
+          skipped: 0,
+          interrupted: false,
+          orphaned: [],
+          rolledBackCreates: [],
+          remainingFailedOps: [],
+          leftInPlace: 0,
+        };
+        return {
+          ...base,
+          failures: base.failures + sum((r) => r.failures),
+          warnings: base.warnings + sum((r) => r.warnings),
+          skipped: base.skipped + sum((r) => r.skipped),
+          interrupted:
+            base.interrupted || lateResults.some((r) => r.interrupted) || unreached.length > 0,
+          orphaned: [...base.orphaned, ...lateResults.flatMap((r) => r.orphaned)],
+          rolledBackCreates: [
+            ...base.rolledBackCreates,
+            ...lateResults.flatMap((r) => r.rolledBackCreates),
+          ],
+          remainingFailedOps: [...base.remainingFailedOps, ...ran, ...unreached],
+          leftInPlace: base.leftInPlace + sum((r) => r.leftInPlace),
+        };
+      };
+      // The failed op replays first: it may depend on completed CREATEs, never the reverse.
+      const failedFirst =
+        firstOps.length > 0
+          ? await withPrintingSecrets(
+              replayPrintingBag(
+                deps,
+                firstOps.map((op) => ({ ...op, properties: op.attemptedProperties })),
+                stateResources
               ),
-            }
-          );
-    return {
-      failed: mergeFailed(failedFirst),
-      unsettled:
-        unsettledDeferred === undefined
-          ? unsettledFirst
-          : {
-              handled: [...unsettledFirst.handled, ...unsettledDeferred.handled],
-              warnings: unsettledFirst.warnings + unsettledDeferred.warnings,
-              interrupted: unsettledFirst.interrupted || unsettledDeferred.interrupted,
-            },
-      result: completedResult,
-      run: scope,
-    };
-  });
+              () =>
+                replayFailedOperations(firstOps, stateResources, stackName, ctx, {
+                  emitEnvelope: completedOperations.length === 0,
+                  inlinePolicyWriters,
+                  revisionMoves,
+                })
+            )
+          : undefined;
+      // Failed updates revert before completed ops, unless they read a secret those reverts
+      // regenerate and their attempt uses no completed CREATE's resource.
+      const deferred = new Set<number>();
+      failedOperations.forEach((op, i) => {
+        if (
+          op.changeType === 'UPDATE' &&
+          !orphanIndexes.includes(i) &&
+          !seedsDeleteFirstGuard(op) &&
+          readsRegeneratingSecret(op.logicalId, stateResources, completedOperations) &&
+          !attemptUsesCompletedCreate(op.attemptedProperties, completedOperations)
+        ) {
+          deferred.add(i);
+        }
+      });
+      const unsettledFirst = await revertUnsettledFailedUpdates(
+        deps,
+        ctx,
+        stackName,
+        stateResources,
+        failedOperations,
+        new Set([...orphanIndexes, ...deferred]),
+        {
+          emitEnvelope: completedOperations.length === 0 && orphanOps.length === 0,
+          inlinePolicyWriters,
+          hooks: unsettledRevert,
+          cleanup,
+        }
+      );
+      const completedResult = await withPrintingSecrets(
+        replayPrintingBag(deps, completedReplayEntries(completedOperations), stateResources),
+        () =>
+          replayRollback(completedOperations, stateResources, stackName, ctx, {
+            inlinePolicyWriters,
+            failedOperations,
+            // A failed UPDATE deferred past this replay is restored after it.
+            onOrphan: (record) => mintedOrphans.push(record),
+            // Only the user's Ctrl-C: the engine's other interrupt flag is held by the failure that
+            // started this rollback.
+            isInterrupted: () => deps.userInterrupted(),
+            revisionMoves,
+            reversalUpstreams: failedFirst?.movedUpstreams ?? [],
+            heldReaders: heldFromSweep(lateOps, failedOperations, stateResources),
+            ...(lateOps.length > 0 && {
+              lateFailedOps: { ops: lateOps, run: replayLateRecreates },
+            }),
+            ...cleanup,
+          })
+      );
+      const unsettledDeferred =
+        deferred.size === 0
+          ? undefined
+          : await revertUnsettledFailedUpdates(
+              deps,
+              ctx,
+              stackName,
+              stateResources,
+              failedOperations,
+              new Set(failedOperations.map((_, i) => i).filter((i) => !deferred.has(i))),
+              {
+                emitEnvelope: false,
+                inlinePolicyWriters,
+                hooks: unsettledRevert,
+                cleanup,
+                regeneratedSecrets: new Set(
+                  [...(completedResult.regeneratedSecrets?.values() ?? [])].flatMap((a) => [...a])
+                ),
+              }
+            );
+      return {
+        failed: mergeFailed(failedFirst),
+        unsettled:
+          unsettledDeferred === undefined
+            ? unsettledFirst
+            : {
+                handled: [...unsettledFirst.handled, ...unsettledDeferred.handled],
+                warnings: unsettledFirst.warnings + unsettledDeferred.warnings,
+                interrupted: unsettledFirst.interrupted || unsettledDeferred.interrupted,
+              },
+        result: completedResult,
+        run: scope,
+      };
+    },
+    journaled
+  );
   const pendingOrphans = new Set(failed?.remainingFailedOps ?? []);
   const handled = new Set(orphanIndexes.filter((_, k) => !pendingOrphans.has(orphanOps[k]!)));
   for (const index of unsettled.handled) handled.add(index);

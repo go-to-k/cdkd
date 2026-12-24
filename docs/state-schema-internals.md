@@ -290,10 +290,19 @@ The rollback keeps the new copy when the mark is set, or when either field is
 absent, malformed or contradicts `startedReaders` (an older binary's
 journal). All additive, no `journalVersion` bump: a bump makes an older binary
 refuse every journal; that binary instead ignores these fields and deletes the
-new copy as it did before. Every rollback driver sets `rotationHoldDecided: true`
-on the rotation op just before the state save that keeps its new key held, so
-only that mark makes the journal-only hold stop a later deploy, destroy or
-export; an older binary ignores it.
+new copy as it did before. Before its first step, every rollback saves into
+`state.json` a `supersededResources` row with `heldForCredentialReaders` for
+each such new key, beside the key's current record in `resources`; when that
+save fails, or a deploy's own rollback has no journal to fall back on, the
+rollback does not start. A state recording a key both ways therefore says that
+a rollback began and its result was never saved: while an open journal segment
+can still replay the rotation, deploy, destroy, export and import refuse, and
+the row makes the record version 19, which an older binary refuses. A key a
+later journaled rotation replaced, still an old copy, is held the same way. A
+re-run that stops early writes an earlier run's row back. When no state save
+after the rotation landed, the state still names the old key and the journal
+alone names the new one: the rollback then records it held for good, and a
+deploy writes it to `retained.json` before its success drops the journal.
 It is deliberately **not** part of the state
 schema (its own `journalVersion` field, no `StackState.version` bump) and
 **not** under the `deployments/` prefix (that layer survives destroy by
@@ -1889,8 +1898,11 @@ deploy re-sends and attests).
 
 Schema `version: 19` adds `SupersededResourceRecord.heldForCredentialReaders`
 (issue [#8841](https://github.com/go-to-k/cdkd/issues/8841)). A held key is
-only ever such an old copy: `cdkd rollback --orphan` refuses a rotation a
-reader may hold, so no current record carries a hold. A rollback keeps
+only ever such an old copy once a rollback has finished: `cdkd rollback
+--orphan` refuses a rotation a reader may hold. While a rollback runs, and
+after one whose result was never saved, the entry stands beside the current
+record of the same key; the rollback's last save settles which one stays
+([Rollback journal](#rollback-journal-rollback-journal-json)). A rollback keeps
 a rotated access key's new copy when any reader's operation in the failed
 deploy started ([What a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
 The entry names those readers (`holders`: logical id, type, physical id) and,
@@ -1903,7 +1915,8 @@ start and beside its other work, through its recorded route (SDK or Cloud
 Control, concurrently, only when such an entry exists), and warns for every key
 not reported gone, even when the deploy then fails. Only two reads reporting it
 gone let the cleanup drop the entry, with no delete sent and no further read;
-any other answer keeps it. No other writer drops it: a rename, re-import or
+any other answer keeps it. The rollback that saved an entry ahead of its steps
+drops it again when it did not revert the key. No other writer drops it: a rename, re-import or
 rollback keeps it, and `cdkd import` refuses its key id. An old copy of the IAM user owning a kept key is not deleted, and a
 removed user owning one is held, until the key is gone. `cdkd diff` does not
 list the entry as a pending delete. `cdkd destroy` deletes it like any

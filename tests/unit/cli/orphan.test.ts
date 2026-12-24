@@ -50,6 +50,7 @@ const mockGetState = vi.hoisted(() => vi.fn());
 const mockSaveState = vi.hoisted(() => vi.fn());
 const mockListStacks = vi.hoisted(() => vi.fn());
 const mockVerifyBucketExists = vi.hoisted(() => vi.fn(async () => undefined));
+const mockKeepLostKeys = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
 const mockRotateCreateTokenNonce = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
@@ -58,6 +59,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     saveState: mockSaveState,
     listStacks: mockListStacks,
     verifyBucketExists: mockVerifyBucketExists,
+    keepLostKeysOfState: mockKeepLostKeys,
     rotateCreateTokenNonce: mockRotateCreateTokenNonce,
   })),
 }));
@@ -233,6 +235,12 @@ describe('cdkd orphan (per-resource)', () => {
 
     expect(mockSaveState).not.toHaveBeenCalled();
     expect(mockReleaseLock).toHaveBeenCalledWith('MyStack', 'us-east-1');
+
+    mockRotateCreateTokenNonce.mockClear();
+    mockKeepLostKeys.mockRejectedValueOnce(new Error('retained.json denied'));
+    await expect(runOrphan(['MyStack/Bucket', '--app', 'noop', '--yes'])).rejects.toThrow();
+    expect(mockRotateCreateTokenNonce).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
   });
 
   it('--force does not splice a cached credential into a survivor, nor print it (go-to-k/cdkd#4602)', async () => {
@@ -423,6 +431,9 @@ describe('cdkd orphan (per-resource)', () => {
     // go-to-k/cdkd#4438: the orphaned resource keeps its create token, so the
     // stack's create-token nonce is rotated -- BEFORE the record is saved,
     // so a rotation that fails leaves the record untouched.
+    const [, , before] = mockKeepLostKeys.mock.calls.at(-1)! as [string, string, { resources: object }];
+    expect(Object.keys(before.resources)).toContain('Bucket');
+    expect(mockKeepLostKeys.mock.invocationCallOrder.at(-1)!).toBeLessThan(mockSaveState.mock.invocationCallOrder[0]!);
     expect(mockRotateCreateTokenNonce).toHaveBeenCalledWith('MyStack', 'us-east-1', ['Bucket']);
     expect(mockRotateCreateTokenNonce.mock.invocationCallOrder[0]).toBeLessThan(
       mockSaveState.mock.invocationCallOrder[0]!

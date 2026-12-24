@@ -65,6 +65,8 @@ import {
 } from './ssm-parameter-preflight.js';
 import {
   buildCdkdStateStackTree,
+  refuseStateChangedSincePlan,
+  refuseUnsettledChildKeyHolds,
   cdkd2cfnStackName,
   parseCfnChildStackNameOverrides,
 } from './stack-tree.js';
@@ -375,6 +377,13 @@ export async function exportCommand(
 
     try {
       stopBeforeImport();
+      if (!options.dryRun) {
+        await refuseStateChangedSincePlan(stateBackend, {
+          stackName: resolvedStackName,
+          region: targetRegion,
+          etag,
+        });
+      }
       if (nestedStackRows.length > 0) {
         const nestedStackTree = await buildCdkdStateStackTree(
           resolvedStackName,
@@ -383,6 +392,7 @@ export async function exportCommand(
           state,
           lockRecovery
         );
+        await refuseUnsettledChildKeyHolds(stateBackend, nestedStackTree);
 
         reportDriftBaselineGaps(
           state,
@@ -461,7 +471,6 @@ export async function exportCommand(
           });
         }
 
-        void etag;
         void migrationPending;
         return;
       }
@@ -733,7 +742,6 @@ export async function exportCommand(
         contextOverrides: options.context ?? [],
       });
 
-      void etag;
       void migrationPending;
     } finally {
       if (!options.dryRun) {

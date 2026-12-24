@@ -1,3 +1,4 @@
+import { refuseUnsettledKeyHoldsOf } from '../../../deployment/unsettled-key-holds.js';
 import { withSharedDrainBudget } from '../../../deployment/drain-budget.js';
 import {
   prepareCloudFormationStackRetirement,
@@ -362,6 +363,18 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       targetRegion,
       'nothing was imported and cdkd state was not written'
     );
+    // Before the root's first write; each child is checked again under its own lock.
+    await Promise.all(
+      nestedChecks.map(async ({ stackName }) =>
+        refuseUnsettledKeyHoldsOf(
+          stateBackend,
+          stackName,
+          targetRegion,
+          (await stateBackend.getState(stackName, targetRegion))?.state,
+          'cdkd import'
+        )
+      )
+    );
   }
   let rows = await settleRows(await collectRows());
 
@@ -666,6 +679,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     targetRegion,
     importedRows.map((r) => r.logicalId),
     stackState.resources,
+    existingState,
     logger
   );
   const savedEtag = await stateBackend.saveState(

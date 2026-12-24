@@ -2545,6 +2545,10 @@ describe('the orphans container guard DOMINATES each reader (go-to-k/cdkd#3379)'
       if (file === 'src/deployment/deploy-engine/execute.ts') return false;
       if (file === 'src/deployment/deploy-engine/create-over-leftover.ts') return false;
       if (file === 'src/deployment/deploy-engine/execute/rollback-after-failure.ts') return false;
+      // Carries the record deploy-flow.ts already guarded, like execute.ts.
+      if (file === 'src/deployment/deploy-engine/execute/pre-rollback-state.ts') return false;
+      // Collects ids only, skipping a container or row of another shape.
+      if (file === 'src/deployment/pending-key-holds.ts') return false;
       if (file === 'src/state/logical-id-rename.ts') return false;
       // Asks only whether the container is empty; a malformed one counts as not empty.
       if (file === 'src/state/empty-consumer-record.ts') return false;

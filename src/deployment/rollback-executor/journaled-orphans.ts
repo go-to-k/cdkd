@@ -2,7 +2,7 @@
 import { isReplacementOrphan } from './plan/failed-ops.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import { type RollbackJournalSegment, splitImportedOps } from '../../types/rollback-journal.js';
-import type { ResourceState } from '../../types/state.js';
+import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
 import type { Logger } from '../../types/config.js';
 import { logicalIdShown, resourceTypeShown } from '../../provisioning/composite-id.js';
 import { withSkipPrefix, withStackScope } from '../../provisioning/resource-name.js';
@@ -50,6 +50,8 @@ export interface JournaledOrphans {
   unreadable?: boolean;
   deployLogicalIds?: Set<string>;
   pendingRequests?: number;
+  /** Rotated access keys only the journal names, as the rows a destroy takes with the stack. */
+  lostKeys?: SupersededResourceRecord[];
 }
 
 const NONE: JournaledOrphans = { segments: [], count: 0 };
@@ -597,7 +599,9 @@ function orphanKey(segment: RollbackJournalSegment, op: FailedOperation): string
 export function sameJournaledOrphans(a: JournaledOrphans, b: JournaledOrphans): boolean {
   const keys = (o: JournaledOrphans): string[] =>
     o.segments.flatMap(({ segment, ops }) => ops.map((op) => orphanKey(segment, op))).sort();
-  const ka = keys(a);
-  const kb = keys(b);
+  const lost = (o: JournaledOrphans): string[] =>
+    (o.lostKeys ?? []).map((row) => row.state.physicalId).sort();
+  const ka = [...keys(a), ...lost(a)];
+  const kb = [...keys(b), ...lost(b)];
   return ka.length === kb.length && ka.every((k, i) => k === kb[i]);
 }

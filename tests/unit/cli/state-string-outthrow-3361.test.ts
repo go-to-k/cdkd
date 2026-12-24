@@ -59,6 +59,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     listStacks: mockListStacks,
     deleteState: vi.fn(async () => undefined),
     verifyBucketExists: vi.fn(async () => undefined),
+    keepLostKeysOfState: vi.fn(async () => undefined),
     rotateCreateTokenNonce: vi.fn(async () => undefined),
   })),
 }));
