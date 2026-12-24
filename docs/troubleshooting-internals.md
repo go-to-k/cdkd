@@ -409,9 +409,10 @@ host is part of the signature.
 > `AwsCustomResource` and the `Provider` framework) send their response over
 > https to port 443, whatever scheme and port the response URL carries. Against
 > an endpoint such as `http://s3:4566` or `https://s3:8443` they cannot respond,
-> and the custom resource waits until it times out. Python `cfnresponse`
-> handlers use the full URL and are unaffected. cdkd warns once per run when
-> `CDKD_CR_S3_ENDPOINT_URL` is not https on port 443. For Node.js handlers,
+> and the custom resource waits until it times out. Inline handlers using the
+> `cfn-response` (Node.js) or `cfnresponse` (Python) module cdkd adds to their
+> code use the full URL and are unaffected. cdkd warns once per run when
+> `CDKD_CR_S3_ENDPOINT_URL` is not https on port 443. For CDK's Node.js handlers,
 > serve the emulator's S3 over TLS on port 443 (for example behind a
 > TLS-terminating proxy), and set `CDKD_CR_S3_ENDPOINT_URL=https://<host>`.
 

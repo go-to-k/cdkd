@@ -54,8 +54,8 @@ export function customResourceS3Endpoint(
 let warnedNodeHandlersCannotRespond = false;
 
 /**
- * CDK's Node.js handlers drop the URL's scheme and port and PUT to https port 443; Python
- * cfnresponse does not, so only warn.
+ * CDK's Node.js handlers drop the URL's scheme and port and PUT to https port 443; the inline
+ * cfn-response / cfnresponse modules cdkd adds do not, so only warn.
  */
 export function warnIfNodeHandlersCannotRespond(
   endpoint: CustomResourceS3Endpoint,
@@ -71,7 +71,8 @@ export function warnIfNodeHandlersCannotRespond(
       `resource waits until it times out. Serve the emulator's S3 over TLS on port 443 ` +
       `(e.g. behind a TLS-terminating proxy), with a certificate the Lambda runtime trusts, ` +
       safeMsg`and set ${CR_S3_ENDPOINT_ENV}=https://<host>. ` +
-      `Python cfnresponse handlers are unaffected.`
+      `Python cfnresponse handlers are unaffected, and so are inline Node.js handlers that ` +
+      `require the cfn-response module cdkd adds to their code.`
   );
 }
 
