@@ -207,7 +207,7 @@ async function runImport(args: string[]): Promise<void> {
 /** Every region the command read or wrote `name`'s state record in. */
 function stateRegions(name: string): { read: unknown[]; written: unknown[] } {
   return {
-    read: backend.getState.mock.calls.filter((c) => c[0] === name).map((c) => c[1]),
+    read: [...new Set(backend.getState.mock.calls.filter((c) => c[0] === name).map((c) => c[1]))],
     written: backend.saveState.mock.calls.filter((c) => c[0] === name).map((c) => c[1]),
   };
 }

@@ -43,6 +43,9 @@ vi.mock('../../../src/state/s3-state-backend/markers.js', () =>
 vi.mock('../../../src/state/s3-state-backend/sidecars.js', () =>
   spied('../../../src/state/s3-state-backend/sidecars.js')
 );
+vi.mock('../../../src/state/s3-state-backend/kept-keys.js', () =>
+  spied('../../../src/state/s3-state-backend/kept-keys.js')
+);
 vi.mock('../../../src/state/s3-state-backend/rollback-journal.js', () =>
   spied('../../../src/state/s3-state-backend/rollback-journal.js')
 );
@@ -56,6 +59,7 @@ import * as shared from '../../../src/state/s3-state-backend/shared.js';
 import * as client from '../../../src/state/s3-state-backend/client.js';
 import * as stateRecord from '../../../src/state/s3-state-backend/state-record.js';
 import * as listing from '../../../src/state/s3-state-backend/listing.js';
+import * as keptKeys from '../../../src/state/s3-state-backend/kept-keys.js';
 import * as markers from '../../../src/state/s3-state-backend/markers.js';
 import * as sidecars from '../../../src/state/s3-state-backend/sidecars.js';
 import * as rollbackJournal from '../../../src/state/s3-state-backend/rollback-journal.js';
@@ -67,6 +71,7 @@ const MODULES: Record<string, Record<string, unknown>> = {
   listing,
   markers,
   sidecars,
+  'kept-keys': keptKeys,
   'rollback-journal': rollbackJournal,
   legacy,
 };
@@ -112,6 +117,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, number]> = [
   ['releaseRegistryMarker', 'markers', 3],
   ['loadCreateTokenLedger', 'sidecars', 2],
   ['saveCreateTokenLedger', 'sidecars', 3],
+  ['keepLostKeysOfState', 'kept-keys', 3],
   ['rotateCreateTokenNonce', 'sidecars', 3],
   ['deleteCreateTokenLedger', 'sidecars', 2],
   ['stackInstanceIdForFirstWrite', 'sidecars', 3],
@@ -131,8 +137,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, number]> = [
   ['reduceRollbackJournalToFailedOperations', 'rollback-journal', 5],
   ['popRollbackJournalSegment', 'rollback-journal', 3],
   ['markRollbackJournalSuperseded', 'rollback-journal', 3],
-  ['markRollbackJournalImported', 'rollback-journal', 3],
-  ['markRollbackJournalRotationHolds', 'rollback-journal', 3],
+  ['markRollbackJournalImported', 'rollback-journal', 4],
   ['dropRollbackJournalSegments', 'rollback-journal', 3],
   ['deleteRollbackJournal', 'rollback-journal', 3],
   ['adoptKeyRegion', 'legacy', 4],

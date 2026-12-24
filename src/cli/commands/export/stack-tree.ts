@@ -5,6 +5,7 @@ import {
   renderAssemblyPathEscape,
   resolveAssemblyPath,
 } from '../../../utils/assembly-path.js';
+import { refuseUnsettledKeyHoldsOf } from '../../../deployment/unsettled-key-holds.js';
 import { hasReadableResources } from '../../../state/malformed-resources-bag.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -85,16 +86,16 @@ async function walkCdkdStateStackTree(
           `re-deploy the parent stack to refresh.`
       );
     }
-    nestedChildren.set(
-      logicalId,
-      await walkCdkdStateStackTree(
+    nestedChildren.set(logicalId, {
+      ...(await walkCdkdStateStackTree(
         childStackName,
         region,
         childResult.state,
         stateBackend,
         recovery
-      )
-    );
+      )),
+      etag: childResult.etag,
+    });
   }
   return { stackName, region, state, nestedChildren };
 }
@@ -319,4 +320,44 @@ export function buildPerStackImportNodes(
 export interface NestedStackRow {
   logicalId: string;
   childStackName: string;
+}
+
+/** Refuses the export while any nested stack's last rollback never saved its result. */
+export async function refuseUnsettledChildKeyHolds(
+  stateBackend: Pick<S3StateBackend, 'loadRollbackJournal'>,
+  tree: CdkdStateStackTree
+): Promise<void> {
+  for (const child of tree.nestedChildren.values()) {
+    await refuseUnsettledKeyHoldsOf(
+      stateBackend,
+      child.stackName,
+      child.region,
+      child.state,
+      'cdkd export'
+    );
+    await refuseUnsettledChildKeyHolds(stateBackend, child);
+  }
+}
+
+/**
+ * Refuses the export, under the stack's lock, when its state changed since it was planned from:
+ * exporting the older copy would delete a record another command wrote.
+ */
+export async function refuseStateChangedSincePlan(
+  stateBackend: Pick<S3StateBackend, 'getState'>,
+  planned: { stackName: string; region: string; etag?: string | undefined }
+): Promise<void> {
+  if (planned.etag === undefined) return;
+  const fresh = await stateBackend.getState(planned.stackName, planned.region);
+  if (fresh?.etag === planned.etag) return;
+  throw new Error(
+    `The cdkd state of ${quotedOrNotShown(planned.stackName)} (${quotedRegion(planned.region)}) changed ` +
+      `while cdkd export was starting: another cdkd command ran on it. No CloudFormation changeset ` +
+      `has been submitted and cdkd state is unchanged. Re-run the export to plan from the new state.`
+  );
+}
+
+/** Every node of `tree` but its root, by stack name. */
+export function nestedNodes(tree: CdkdStateStackTree): CdkdStateStackTree[] {
+  return [...tree.nestedChildren.values()].flatMap((child) => [child, ...nestedNodes(child)]);
 }

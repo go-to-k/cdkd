@@ -4783,6 +4783,7 @@
     "--image-recipe-arn",
     "--image-tag",
     "--image-version",
+    "--import",
     "--include",
     "--include-deprecated",
     "--include-non-importable",

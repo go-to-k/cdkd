@@ -85,6 +85,11 @@ pre-rebase green attests to a tree that no longer exists. Then
 `git checkout -B <branch> origin/<branch>`, `git merge origin/main`, the same
 sequence (`ship.md` §9), then push plainly: lossless under the squash merge (#3813).
 
+**Open PRs of one run that each add a fixture or a `src` file conflict on the
+generated coverage docs after EVERY merge**, costing each a merge, a CI cycle
+and often an integ: join related small fixes into one PR before the first
+final integ (#9012).
+
 **A clean merge is no evidence of no collision**: disjoint hunks in
 one file merge cleanly, and a peer PR adding a **repo-wide check** gains
 jurisdiction over files it never touched. Read what a peer added, rebase, run its

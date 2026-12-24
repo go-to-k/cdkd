@@ -103,6 +103,7 @@ export async function recordImportOnRollbackJournal(
   region: string,
   logicalIds: readonly string[],
   resources: StackState['resources'],
+  existingState: StackState | null | undefined,
   logger: ReturnType<typeof getLogger>
 ): Promise<void> {
   const marks = logicalIds.flatMap((logicalId) => {
@@ -118,7 +119,12 @@ export async function recordImportOnRollbackJournal(
   });
   let marked: string[];
   try {
-    marked = await stateBackend.markRollbackJournalImported(stackName, region, marks);
+    marked = await stateBackend.markRollbackJournalImported(
+      stackName,
+      region,
+      marks,
+      ...(existingState ? [existingState] : [])
+    );
   } catch (error) {
     throw new Error(
       `Could not record this import on the rollback journal of ${stackShown(stackName)}, so ` +

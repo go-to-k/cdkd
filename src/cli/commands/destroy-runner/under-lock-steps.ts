@@ -19,7 +19,7 @@ import {
 import { withStackScope } from '../../../provisioning/resource-name.js';
 import { nameScopeOf } from '../../../state/name-generation.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
-import type { StackState } from '../../../types/state.js';
+import type { StackState, SupersededResourceRecord } from '../../../types/state.js';
 import { accountArgs, withheldAccountClause } from '../../../state/malformed-resources-bag.js';
 import {
   CdkdError,
@@ -46,6 +46,7 @@ import type { RollbackJournalSegment } from '../../../types/rollback-journal.js'
 import {
   SKIPPED_REMEDY,
   holdsSameResourcesAs,
+  lostKeyRows,
   refuseNewPendingRequests,
   scanActiveConsumers,
 } from './helpers.js';
@@ -192,7 +193,7 @@ export async function reReadJournaledOrphansUnderLock({
 }: JournalReReadFrame): Promise<Awaited<ReturnType<typeof loadJournaledOrphans>>> {
   // Refuse on a changed set, not just a changed size: never delete an orphan nobody confirmed.
   let segmentsUnderLock: readonly RollbackJournalSegment[] | undefined;
-  const journaledUnderLock = await loadJournaledOrphans(
+  const readUnderLock = await loadJournaledOrphans(
     ctx.stateBackend,
     stackName,
     regionForState,
@@ -200,7 +201,7 @@ export async function reReadJournaledOrphansUnderLock({
     journaledOrphans.unreadable === true ? { warn: () => undefined } : logger,
     { onSegments: (segments) => (segmentsUnderLock = segments) }
   );
-  if (journaledUnderLock.unreadable === true && journaledOrphans.unreadable !== true) {
+  if (readUnderLock.unreadable === true && journaledOrphans.unreadable !== true) {
     throw new Error(
       `The rollback journal of stack ${displayStackName(stackName)} (${displaySafe(regionForState, { asciiOnly: true })}) ` +
         `was readable when this run started and cannot be read now (see the warning above). ` +
@@ -212,6 +213,8 @@ export async function reReadJournaledOrphansUnderLock({
   if (ctx.stateDestroy === true)
     refuseUnsettledKeyHolds(stackName, segments, state, 'cdkd state destroy');
   else refuseUnsettledKeyHolds(stackName, segments, state, 'cdkd destroy');
+  const lostKeys = lostKeyRows(segments, state);
+  const journaledUnderLock = lostKeys.length === 0 ? readUnderLock : { ...readUnderLock, lostKeys };
   refuseNewPendingRequests(journaledUnderLock, stackName, regionForState);
   if (!sameJournaledOrphans(journaledUnderLock, journaledOrphans)) {
     throw new Error(
@@ -220,6 +223,11 @@ export async function reReadJournaledOrphansUnderLock({
         `${journaledUnderLock.count} now, not the same ones — another cdkd process wrote to it. ` +
         `Nothing was deleted; re-run the destroy to act on the current journal.`
     );
+  }
+  // Any other shape is malformed, and already keeps the state.
+  const rows: unknown = state.supersededResources ?? [];
+  if (lostKeys.length > 0 && Array.isArray(rows)) {
+    state.supersededResources = [...(rows as SupersededResourceRecord[]), ...lostKeys];
   }
   return journaledUnderLock;
 }

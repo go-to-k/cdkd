@@ -43,7 +43,13 @@ vi.mock('../../../src/utils/live-renderer.js', () => {
 });
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import { lostKeyRows } from '../../../src/cli/commands/destroy-runner/helpers.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import { CdkdError } from '../../../src/utils/error-handler.js';
+import {
+  ACCESS_KEY_HELD_SKIP_REASON,
+  accessKeyDeleteRefusal,
+} from '../../../src/deployment/stack-access-keys.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 
 const REGION = 'us-east-1';
@@ -64,8 +70,13 @@ function stateWith(extra: Partial<StackState> = {}): StackState {
   };
 }
 
-// `decided`: the rollback marked the rotation before the save recording its hold.
-const journal = (readerStarted: boolean, decided = true) => ({
+const HELD = [
+  { logicalId: 'Key', supersededAt: 1, state: keyState('AKIANEWEXAMPLE'), heldForCredentialReaders: { holders: [] } },
+] as unknown as StackState['supersededResources'];
+/** A rollback saved its hold and never its result. */
+const unsaved = (extra: Partial<StackState> = {}): StackState => stateWith({ supersededResources: HELD, ...extra });
+
+const journal = (readerStarted: boolean) => ({
   journalVersion: 1,
   stackName: STACK,
   region: REGION,
@@ -83,7 +94,6 @@ const journal = (readerStarted: boolean, decided = true) => ({
           readersPresent: true,
           readerStarted,
           ...(readerStarted && { startedReaders: ['Fn'] }),
-          ...(decided && { rotationHoldDecided: true }),
           previousState: keyState('AKIAOLDEXAMPLE'),
         },
       ],
@@ -129,14 +139,14 @@ const outcome = async (state: StackState, load: () => Promise<unknown>, stackDes
   return { h, thrown: thrown as CdkdError | undefined };
 };
 
-describe('a destroy over a journal-only access key hold stops before any write (#8841)', () => {
+describe('a destroy over a rollback that never saved its result stops before any write (#8841)', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it.each([
     ['an explicit destroy', true, undefined, STACK],
     ["a parent deploy's removal of the child", false, 'Root~Mid', 'Root'],
   ])('%s refuses, naming the key and the rollback to run', async (_l, stackDestroy, parentStack, rollbackOf) => {
-    const state = stateWith(parentStack === undefined ? {} : { parentStack });
+    const state = unsaved(parentStack === undefined ? {} : { parentStack });
     const { h, thrown } = await outcome(state, async () => journal(true), stackDestroy);
     expect(thrown).toBeInstanceOf(CdkdError);
     expect(thrown?.code).toBe('UNSETTLED_ACCESS_KEY_HOLD');
@@ -150,8 +160,8 @@ describe('a destroy over a journal-only access key hold stops before any write (
 
   it('refuses a hold another process left while it waited for the lock, before any delete', async () => {
     let reads = 0;
-    const state = stateWith();
-    const h = makeCtx(async () => (++reads === 1 ? journal(true, false) : journal(true)), true);
+    const state = unsaved();
+    const h = makeCtx(async () => (++reads === 1 ? journal(false) : journal(true)), true);
     (h.ctx.stateBackend.getState as ReturnType<typeof vi.fn>).mockResolvedValue({ state: structuredClone(state), etag: 'e' });
     const thrown = (await runDestroyForStack(STACK, state, h.ctx).catch((e: unknown) => e)) as CdkdError | undefined;
     expect(reads, String(thrown?.message)).toBeGreaterThanOrEqual(2);
@@ -184,18 +194,76 @@ describe('a destroy over a journal-only access key hold stops before any write (
     expect(keyed.thrown?.message).toContain('Never delete the journal');
   });
 
+  const lostState = () =>
+    stateWith({ resources: { Key: keyState('AKIAOLDEXAMPLE') } as unknown as StackState['resources'] });
+  const destroyLost = async (stackDestroy: boolean, loads: () => unknown = () => journal(true)) => {
+    const h = makeCtx(async () => loads(), stackDestroy);
+    (h.ctx.stateBackend.getState as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ state: lostState(), etag: 'e' }));
+    const asked: Array<[string, boolean]> = [];
+    h.getProviderFor.mockReturnValue({
+      provider: {
+        delete: vi.fn(async (_l: string, id: string) => {
+          const refused = accessKeyDeleteRefusal(id, 'u') !== undefined;
+          asked.push([id, refused]);
+          return refused ? { outcome: 'skipped', reason: ACCESS_KEY_HELD_SKIP_REASON } : undefined;
+        }),
+      },
+      provisionedBy: 'sdk',
+    });
+    const thrown = await runDestroyForStack(STACK, lostState(), h.ctx).catch((e: unknown) => e);
+    return { h, asked, thrown };
+  };
+
+  it('an explicit destroy deletes a rotated key only the journal names with the stack (#9008)', async () => {
+    const { asked, h } = await destroyLost(true);
+    expect(asked.map(([id]) => id).sort()).toEqual(['AKIANEWEXAMPLE', 'AKIAOLDEXAMPLE']);
+    expect(h.deleteState).toHaveBeenCalledWith(STACK, REGION, { deletedKeys: new Set(['AKIANEWEXAMPLE']) });
+    const lines = vi.mocked(getLogger().info).mock.calls.map((c) => String(c[0]));
+    const listed = lines.findIndex((l) => l.includes('Old resources a replacement left to delete (1)'));
+    expect(listed).toBeGreaterThanOrEqual(0);
+    expect(lines[listed + 1]).toBe(`  - Key (${KEY}), resources may still read it`);
+  });
+
   it.each([
-    ['no reader started', journal(false), stateWith()],
+    ['a nested stack', { parentStack: 'P' }, 1],
+    ['a top-level stack', {}, 0],
+  ])('a key only published Outputs read is listed for %s alone (#9008)', (_l, extra, rows) => {
+    const read = journal(false);
+    Object.assign(read.segments[0]!.operations[0]!, { newCredentialOutputReads: ['Secret'] });
+    expect(lostKeyRows(read, { ...lostState(), ...extra } as StackState)).toHaveLength(rows);
+  });
+
+  it("a parent deploy's removal of the child keeps such a key in the state it leaves (#9008)", async () => {
+    const { h } = await destroyLost(false);
+    expect(h.deleteState).not.toHaveBeenCalled();
+    const left = (h.ctx.stateBackend.saveState as ReturnType<typeof vi.fn>).mock.calls.at(-1)![2] as StackState;
+    expect(left.supersededResources).toEqual([
+      expect.objectContaining({
+        state: expect.objectContaining({ physicalId: 'AKIANEWEXAMPLE' }),
+        heldForCredentialReaders: expect.anything(),
+      }),
+    ]);
+  });
+
+  it('refuses such a key that appeared after the confirmation (#9008)', async () => {
+    let reads = 0;
+    const { h, asked, thrown } = await destroyLost(true, () => (++reads === 1 ? null : journal(true)));
+    expect(String(thrown)).toContain('another cdkd process');
+    expect(asked).toEqual([]);
+    expect(h.deleteState).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no reader started', journal(false), unsaved()],
+    ['no journal is left to replay', null, unsaved()],
     // A refused reader revert leaves the new key as the stack's current key: nothing is held.
-    ['the rollback left the new key as the current key', journal(true, false), stateWith()],
+    ['the rollback left the new key as the current key', journal(true), stateWith()],
     [
       'the state holds the key for readers',
       journal(true),
       stateWith({
         resources: {} as StackState['resources'],
-        supersededResources: [
-          { logicalId: 'Key', supersededAt: 1, state: keyState('AKIANEWEXAMPLE'), heldForCredentialReaders: { holders: [] } },
-        ] as unknown as StackState['supersededResources'],
+        supersededResources: HELD,
       }),
     ],
   ])('goes ahead when %s', async (_l, loaded, state) => {

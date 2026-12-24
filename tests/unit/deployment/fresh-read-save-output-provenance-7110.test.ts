@@ -63,6 +63,11 @@ const SITES: Record<string, Site & { count: number }> = {
     outputs: 'deploy-state',
     count: 2,
   },
+  // `held`: `preRollbackStateOf`'s `currentState.outputs`, plus the kept keys' rows.
+  'src/deployment/deploy-engine/execute/pre-rollback-state.ts#savePendingHolds#held': {
+    outputs: 'deploy-state',
+    count: 2,
+  },
   // The final save: this run's resolved outputs.
   'src/deployment/deploy-engine/deploy-flow.ts#doDeployWithPrefetch#conditionVerdicts ? { ...newState, conditionVerdicts } : newState':
     { outputs: 'deploy-state', count: 1 },

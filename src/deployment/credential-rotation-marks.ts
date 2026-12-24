@@ -40,7 +40,8 @@ export function startedCredentialReaders(
     readers.add(UNNAMED_READER);
   } else if (started) {
     for (const name of Array.isArray(names) ? names : []) {
-      if (typeof name === 'string' && /^[A-Za-z0-9]+$/.test(name)) readers.add(name);
+      if (typeof name === 'string' && /^[A-Za-z0-9]+(\.[A-Za-z0-9]+)?$/.test(name))
+        readers.add(name);
     }
     if (readers.size === 0) readers.add(UNNAMED_READER);
   }
@@ -55,6 +56,25 @@ export function startedCredentialReaders(
 }
 
 /**
+ * Marks `op` started by every reader it already names, its published Outputs included, and by
+ * `holders`: a replay judging it alone then keeps the key for all of them.
+ */
+export function adoptStartedReaders(
+  op: CompletedOperation,
+  outputsPublished: boolean,
+  holders?: unknown
+): void {
+  const named = (Array.isArray(holders) ? holders : [])
+    .map((h) => (h as { logicalId?: unknown } | null)?.logicalId)
+    .filter((id): id is string => typeof id === 'string');
+  const readers = new Set([...startedCredentialReaders(op, outputsPublished), ...named]);
+  if (readers.size === 0 && !Array.isArray(holders)) return;
+  op.readersPresent = true;
+  op.readerStarted = true;
+  op.startedReaders = [...readers].sort();
+}
+
+/**
  * The new access key of a journaled rotation a reader may hold, which the rollback would keep:
  * a record of that key until the rollback settles it. `undefined` for anything else.
  */
@@ -63,15 +83,4 @@ export function heldRotationKey(op: unknown): string | undefined {
   if (o === null || typeof o !== 'object' || o.resourceType !== 'AWS::IAM::AccessKey')
     return undefined;
   return startedCredentialReaders(o, true).length > 0 ? (o.physicalId as string) : undefined;
-}
-
-/**
- * The new key of a journaled rotation a rollback decided to keep as held: it marks the op before the
- * save recording the hold. Unmarked, the key is the stack's current key.
- */
-export function decidedHeldRotationKey(op: unknown): string | undefined {
-  const id = heldRotationKey(op);
-  return id !== undefined && (op as { rotationHoldDecided?: unknown }).rotationHoldDecided === true
-    ? id
-    : undefined;
 }

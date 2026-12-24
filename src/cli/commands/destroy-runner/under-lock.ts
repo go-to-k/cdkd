@@ -87,6 +87,7 @@ import {
   printDestroySummary,
 } from './under-lock-steps.js';
 import { deleteStackResource, type DeleteResourceFrame } from './delete-resource.js';
+import { ACCESS_KEY } from '../../../state/kept-access-keys.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 
 export interface UnderLockFrame {
@@ -262,6 +263,7 @@ export async function destroyStackUnderLock({
       journaledOrphans,
       logger,
     });
+    remainingSuperseded = state.supersededResources;
     const noEchoValues = await stackNoEchoValues();
     const printingBagOf = makePrintingBagOf({ ctx, state, noEchoValues, stackName, logger });
     if (journaledUnderLock.count > 0) {
@@ -354,6 +356,7 @@ export async function destroyStackUnderLock({
       secretPrincipalRegionsIncomplete,
     };
 
+    const deletedKeys = new Set<string>();
     const deleteSupersededRow = async (
       entry: SupersededResourceRecord,
       early = false
@@ -437,6 +440,7 @@ export async function destroyStackUnderLock({
           outcome = { kind: 'failed', error };
         }
         if (outcome.kind === 'deleted') {
+          if (resourceType === ACCESS_KEY) deletedKeys.add(physicalId);
           result.deletedCount++;
           drop();
           logger.info(safeMsg`  ✓ Deleted ${logicalId}'s superseded ${resourceType}`);
@@ -563,7 +567,11 @@ export async function destroyStackUnderLock({
       ));
     statePreserved = preserveState;
     if (!preserveState) {
-      result.stateDeleted = await deleteStateAndReceiver(resourceFrame, regionForState);
+      result.stateDeleted = await deleteStateAndReceiver(
+        resourceFrame,
+        regionForState,
+        deletedKeys
+      );
       // Kept list XOR tombstone, written after deleteState and under the stack lock; the history
       // purge must follow this write.
       const writeKept = (): Promise<void> =>

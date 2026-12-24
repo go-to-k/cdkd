@@ -109,6 +109,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'mask',
     why: '`cdkd scrub` masks leaves it cannot position.',
   },
+  'src/deployment/pending-key-holds.ts#lostRotationRows': {
+    sites: 1,
+    kind: 'copy',
+    why: "The journaled rotation's recorded properties, on the kept row of a key no state save recorded.",
+  },
   'src/deployment/rollback-executor/plan/classify.ts#recreatedNewCopy': {
     sites: 1,
     kind: 'transient',

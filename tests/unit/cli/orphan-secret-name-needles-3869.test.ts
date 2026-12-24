@@ -49,6 +49,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     destroyClient: vi.fn(),
     getState: mockGetState,
+    keepLostKeysOfState: vi.fn(async () => undefined),
     saveState: vi.fn(async () => '"etag-2"'),
     listStacks: vi.fn(async () => [{ stackName: 'App', region: 'us-east-1' }]),
     verifyBucketExists: vi.fn(async () => undefined),

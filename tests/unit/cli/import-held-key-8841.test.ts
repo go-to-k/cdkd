@@ -230,7 +230,7 @@ describe('cdkd import of an access key another stack records', () => {
     expect(await run(b)).toBeUndefined();
   });
 
-  it("reads the importing stack's own journal: a rotation a reader started keeps its key until the rollback records it", async () => {
+  it("refuses the new key of its own journal's started rotation, which a rollback may still take", async () => {
     const op = (readerStarted: boolean) => ({
       logicalId: 'Key',
       changeType: 'UPDATE',
@@ -238,7 +238,7 @@ describe('cdkd import of an access key another stack records', () => {
       physicalId: 'AKIAHELDEXAMPLE',
       readersPresent: true,
       readerStarted,
-      ...(readerStarted && { startedReaders: ['Fn'], rotationHoldDecided: true }),
+      ...(readerStarted && { startedReaders: ['Fn'] }),
       previousState: { physicalId: 'AKIAPRIOREXAMPLE', resourceType: KEY, properties: {} },
     });
     const journal = (readerStarted: boolean) => ({
@@ -251,7 +251,7 @@ describe('cdkd import of an access key another stack records', () => {
     const b = backend({});
     b.listRawKeys.mockImplementation(async () => Object.keys(files));
     b.getRawObject.mockImplementation(async (k: string) => JSON.stringify(files[k]));
-    expect(String(await run(b))).toContain('for resources that may still read it');
+    expect(String(await run(b))).toContain('is Key of');
     files['cdkd/B/us-east-1/rollback-journal.json'] = journal(false);
     expect(await run(b)).toBeUndefined();
   });

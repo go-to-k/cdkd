@@ -12,6 +12,7 @@ import {
 import { removeSuperseded, supersededResourcesOf } from '../superseded-resources.js';
 import { keptKeyOwnerCheckCommands } from '../stack-access-keys.js';
 import { resourceGone } from '../held-copy-gone.js';
+import { heldAndCurrentKeyIds } from '../held-current-keys.js';
 import type { Logger } from '../../types/config.js';
 
 const ownerUserIdOf = (entry: SupersededResourceRecord): string | undefined => {
@@ -70,9 +71,13 @@ function readGone(
 export function settleHeldCredentialCopies(
   engine: Pick<DeployEngine, 'providerRegistry' | 'logger'>,
   stackName: string,
-  state: Pick<StackState, 'supersededResources'>
+  state: Pick<StackState, 'supersededResources'> & Partial<Pick<StackState, 'resources'>>
 ): Promise<unknown> {
-  const held = supersededResourcesOf(state).filter(isHeld);
+  // A key that is also a row's current one is in use: nothing about it is to retire.
+  const current = heldAndCurrentKeyIds(state);
+  const held = supersededResourcesOf(state).filter(
+    (entry) => isHeld(entry) && !current.has(entry.state.physicalId)
+  );
   const read =
     held.length === 0
       ? Promise.resolve(new Set<string>())

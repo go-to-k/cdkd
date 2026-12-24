@@ -281,6 +281,13 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
       expect(String(warn.mock.calls[0]?.[0])).toContain('a reader cdkd could not name');
     });
 
+    it('neither reads nor warns for a held key that is still a current one (#9008)', async () => {
+      const held = entry();
+      await settleHeldCredentialCopies(engine(), 'S', { supersededResources: [held], resources: { Key: held.state } });
+      expect(keyReads).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    });
+
     it('warns nothing without a held entry', async () => {
       await settleHeldCredentialCopies(engine(), 'S', { supersededResources: [plain] });
       await settleHeldCredentialCopies(engine(), 'S', {});

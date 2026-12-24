@@ -1,3 +1,5 @@
+import { lostRotationRows } from '../../../deployment/pending-key-holds.js';
+import { openJournalOps } from '../../../deployment/unsettled-key-holds.js';
 import { isDeepStrictEqual } from 'node:util';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displaySafe, displayStackName, safeMsg } from '../../../utils/display-safe.js';
@@ -149,4 +151,13 @@ export function refuseNewPendingRequests(
       `now records a Cloud Control CREATE a failed deploy stopped waiting for — another cdkd process ` +
       `wrote to it. Nothing was deleted; re-run the destroy, which checks how that CREATE ended first.`
   );
+}
+
+/** The rotated keys only the journal names, as rows this destroy deletes like any kept key. */
+export function lostKeyRows(
+  journal: unknown,
+  state: StackState
+): ReturnType<typeof lostRotationRows> {
+  const ops = openJournalOps(journal, state) as Parameters<typeof lostRotationRows>[1];
+  return lostRotationRows(state, ops, state.parentStack !== undefined);
 }

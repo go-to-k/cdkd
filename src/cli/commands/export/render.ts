@@ -29,6 +29,8 @@ export interface CdkdStateStackTree {
   stackName: string;
   region: string;
   state: StackState;
+  /** Of the read the tree was built from; absent on the root. */
+  etag?: string | undefined;
   nestedChildren: Map<string, CdkdStateStackTree>;
 }
 

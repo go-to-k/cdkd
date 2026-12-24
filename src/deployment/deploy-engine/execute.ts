@@ -1,3 +1,4 @@
+import { preRollbackStateOf } from './execute/pre-rollback-state.js';
 import { recordStackAccessKeys } from '../stack-access-keys.js';
 import { LeftoverRun } from './create-over-leftover.js';
 import { exportsToCompareAfterUpdates } from './late-export-check.js';
@@ -419,24 +420,7 @@ async function executeDeploymentBody(
 
     // Save before rollback, or resources that were created can be left in AWS but not in state.
     try {
-      const preRollbackState: StackState = {
-        version: STATE_SCHEMA_VERSION_CURRENT,
-        region: engine.stackRegion,
-        stackName: currentState.stackName,
-        resources: newResources,
-        outputs: currentState.outputs,
-        ...exportNamesCarriedFrom(currentState),
-        ...skippedOutputsCarriedFrom(currentState),
-        ...orphansCarriedFrom(currentState),
-        ...stackInstanceIdCarriedFrom(currentState),
-        ...crossStackReadsForPartialSave(
-          currentState,
-          engine.recordedImports,
-          engine.recordedOutputReads,
-          engine.crossStackReadKeyNormalizer()
-        ),
-        lastModified: Date.now(),
-      };
+      const preRollbackState = preRollbackStateOf(engine, currentState, newResources);
       const migrate = pendingMigration;
       const expectedEtag = migrate ? undefined : currentEtag;
       currentEtag = await engine.stateBackend.saveState(

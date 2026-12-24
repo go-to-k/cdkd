@@ -42,6 +42,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     return {
       destroyClient: vi.fn(),
       getState: mockGetState,
+      keepLostKeysOfState: vi.fn(async () => undefined),
       saveState: mockSaveState,
       listStacks: vi.fn(async () => [
         stackRegion.value === undefined

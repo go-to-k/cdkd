@@ -121,10 +121,10 @@ import {
   popRollbackJournalSegment,
   markRollbackJournalSuperseded,
   markRollbackJournalImported,
-  markRollbackJournalRotationHolds,
   dropRollbackJournalSegments,
   deleteRollbackJournal,
 } from './s3-state-backend/rollback-journal.js';
+import { keepLostKeysOfState } from './s3-state-backend/kept-keys.js';
 import {
   adoptKeyRegion,
   probeLegacyState,
@@ -394,7 +394,7 @@ export class S3StateBackend {
   deleteState(
     stackName: string,
     region: string,
-    options?: { forgetKeptKeys?: boolean }
+    options?: { forgetKeptKeys?: boolean; deletedKeys?: ReadonlySet<string> }
   ): Promise<void> {
     return deleteState.call(this, stackName, region, options);
   }
@@ -673,6 +673,10 @@ export class S3StateBackend {
     return saveCreateTokenLedger.call(this, stackName, region, ledger);
   }
 
+  keepLostKeysOfState(stackName: string, region: string, state: StackState): Promise<void> {
+    return keepLostKeysOfState.call(this, stackName, region, state);
+  }
+
   rotateCreateTokenNonce(
     stackName: string,
     region: string,
@@ -808,20 +812,13 @@ export class S3StateBackend {
     return markRollbackJournalSuperseded.call(this, stackName, region, logicalIds);
   }
 
-  markRollbackJournalRotationHolds(
-    stackName: string,
-    region: string,
-    keyIds: readonly string[]
-  ): Promise<void> {
-    return markRollbackJournalRotationHolds.call(this, stackName, region, keyIds);
-  }
-
   markRollbackJournalImported(
     stackName: string,
     region: string,
-    marks: readonly ImportedResourceMark[]
+    marks: readonly ImportedResourceMark[],
+    replaced?: StackState
   ): Promise<string[]> {
-    return markRollbackJournalImported.call(this, stackName, region, marks);
+    return markRollbackJournalImported.call(this, stackName, region, marks, replaced);
   }
 
   dropRollbackJournalSegments(

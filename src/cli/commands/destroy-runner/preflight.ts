@@ -58,6 +58,7 @@ import {
   purgeStateHistoryIfOptedIn,
   refuseNewPendingRequests,
   releaseRegistryMarkerAfterDestroy,
+  lostKeyRows,
 } from './helpers.js';
 
 export interface EntryChecksFrame {
@@ -191,7 +192,8 @@ export async function refuseMalformedRecordAndLoadJournaledOrphans({
       .flatMap((g) => g.ops)
       .filter((op) => op.physicalIdRecoveredFromError === true).length
   );
-  return journaledOrphans;
+  const lostKeys = lostKeyRows('journal' in entryRead ? entryRead.journal : null, state);
+  return lostKeys.length === 0 ? journaledOrphans : { ...journaledOrphans, lostKeys };
 }
 
 export interface EmptyStackFrame {

@@ -12,6 +12,8 @@ export interface ChildStateSaver {
   save: () => Promise<void>;
   persisted: () => boolean;
   throwIfDeclined: () => void;
+  /** The first step is about to run: from here a failed save leaves AWS ahead of the state. */
+  begin: () => void;
 }
 
 function errorText(error: unknown): string {
@@ -24,8 +26,6 @@ export function childStateSaver(args: {
   region: string;
   etag: string | undefined;
   nextState: () => StackState;
-  /** Runs on each save's one bag before it is sent, never once the saver declined. */
-  beforeSave?: (bag: StackState) => Promise<void>;
   shownChild: string;
   logicalId: string;
   logger: { warn: (message: string) => void };
@@ -34,21 +34,19 @@ export function childStateSaver(args: {
   let currentEtag = args.etag;
   let persisted = false;
   let declined: string | undefined;
+  let started = false;
   return {
+    begin: () => {
+      started = true;
+    },
     persisted: () => persisted,
     save: async () => {
       persisted = false;
       if (declined !== undefined) return;
       let bag: StackState | undefined;
-      const built = async (): Promise<StackState> => {
-        if (bag === undefined) {
-          bag = nextState();
-          await args.beforeSave?.(bag);
-        }
-        return bag;
-      };
+      const built = (): StackState => (bag ??= nextState());
       try {
-        currentEtag = await stateBackend.saveState(childStackName, region, await built(), {
+        currentEtag = await stateBackend.saveState(childStackName, region, built(), {
           ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
         });
         persisted = true;
@@ -58,14 +56,17 @@ export function childStateSaver(args: {
             stateBackend,
             childStackName,
             region,
-            await built()
+            built()
           );
           persisted = true;
         } catch (retryError) {
           if (retryError instanceof StateOverwriteRefusedError) declined = errorText(retryError);
           logger.warn(
-            safeMsg`Failed to persist the state of nested stack ${shownChild} after reverting it: ` +
-              safeMsg`${errorText(retryError)}. The resources were reverted in AWS.`
+            started
+              ? safeMsg`Failed to persist the state of nested stack ${shownChild} after reverting it: ` +
+                  safeMsg`${errorText(retryError)}. The resources were reverted in AWS.`
+              : safeMsg`Failed to persist the state of nested stack ${shownChild} before reverting it: ` +
+                  safeMsg`${errorText(retryError)}. Nothing in it was reverted.`
           );
         }
       }

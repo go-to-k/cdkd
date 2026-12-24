@@ -169,6 +169,21 @@ const mockGetState = vi.fn<
     r: string
   ) => Promise<{ state: unknown; etag: string; migrationPending?: boolean } | null>
 >();
+const existingRecord = (stackName: string) => ({
+  version: 19,
+  stackName,
+  region: 'us-east-1',
+  resources: {},
+  outputs: {},
+  lastModified: 1,
+});
+/** What a primed read answered, answered again under the lock as S3 would. */
+const answered = new Map<string, Awaited<ReturnType<typeof mockGetState>>>();
+async function readState(stack: string, region: string) {
+  const answer = (await mockGetState(stack, region)) ?? null;
+  if (answer !== null) answered.set(`${stack}|${region}`, answer);
+  return answer ?? answered.get(`${stack}|${region}`) ?? null;
+}
 const mockSaveState = vi.fn<(...args: unknown[]) => Promise<string>>();
 const mockStackInstanceIdForFirstWrite = vi.fn<(...args: unknown[]) => Promise<string>>(async () => '00000000-0000-4000-8000-000000000000');
 const mockPeekStackInstanceSibling = vi.fn<
@@ -180,16 +195,18 @@ const registry = vi.hoisted(() => ({
   claimRegistryMarker: vi.fn(async () => 'claimed' as const),
   listTopLevelPrefixes: vi.fn(async () => [] as string[]),
 }));
+const mockLoadRollbackJournal = vi.hoisted(() => vi.fn<(stack: string, region: string) => Promise<unknown>>());
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     prefix: 'cdkd',
     destroyClient: vi.fn(),
     verifyBucketExists: mockVerifyBucketExists,
-    getState: mockGetState,
+    getState: readState,
     saveState: mockSaveState,
     stackInstanceIdForFirstWrite: mockStackInstanceIdForFirstWrite,
     peekStackInstanceSibling: mockPeekStackInstanceSibling,
     markRollbackJournalImported: mockMarkRollbackJournalImported,
+    loadRollbackJournal: mockLoadRollbackJournal,
     getRegistryMarker: registry.getRegistryMarker,
     claimRegistryMarker: registry.claimRegistryMarker,
     listTopLevelPrefixes: registry.listTopLevelPrefixes,
@@ -346,6 +363,7 @@ describe('cdkd import', () => {
   beforeEach(() => {
     mockVerifyBucketExists.mockReset();
     mockVerifyBucketExists.mockResolvedValue();
+    answered.clear();
     mockGetState.mockReset();
     mockGetState.mockResolvedValue(null);
     mockSaveState.mockReset();
@@ -1130,6 +1148,134 @@ describe('cdkd import', () => {
           `invalid JSON; ${LEAK_BODY_BYTES} byte(s) read`
       );
       expectLeakTokenOnlyAtDebug({ debug: debugSpy, info: infoSpy, warn: warnSpy, error: errorSpy });
+    } finally {
+      rmSync(tmpdirPath, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['writes nothing for the root when a nested stack has an unsettled access key hold (#9008)', true],
+    ['writes nothing for a nested stack whose hold went unsettled after the first check (#9008)', false],
+  ])('%s', async (_l, unsettledAtFirst) => {
+    let childReads = 0;
+    const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-deployed-'));
+    try {
+      const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
+      writeFileSync(
+        childTemplatePath,
+        JSON.stringify({
+          Resources: {
+            ChildPolicy: {
+              Type: 'AWS::IAM::Policy',
+              Properties: { PolicyName: 'p', PolicyDocument: {}, Description: 'synth' },
+            },
+          },
+        })
+      );
+      const tmpl = template({
+        Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'synth-url' } },
+      });
+      mockSynthesize.mockResolvedValue({
+        stacks: [{ ...stackInfo('P', tmpl), nestedTemplates: { Child: childTemplatePath } }],
+      });
+      mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+      const childImport = vi.fn(
+        async (_input: {
+          logicalId: string;
+          properties: Record<string, unknown>;
+          knownPhysicalIdFromCloudFormation?: boolean;
+        }) => ({
+          physicalId: 'p',
+          attributes: {},
+        })
+      );
+      mockGetProvider.mockReturnValue({ import: childImport });
+      const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'P',
+        physicalId: 'P',
+        resources: new Map([['Child', childArn]]),
+        nested: new Map([
+          [
+            'Child',
+            {
+              stackName: childArn,
+              physicalId: childArn,
+              resources: new Map([['ChildPolicy', 'p']]),
+              nested: new Map(),
+            },
+          ],
+        ]),
+      });
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+        args[1] === childArn
+          ? {
+              Resources: {
+                ChildPolicy: {
+                  Type: 'AWS::IAM::Policy',
+                  Properties: { PolicyName: 'p', PolicyDocument: {}, Description: 'deployed' },
+                },
+              },
+            }
+          : {
+              Resources: {
+                Child: {
+                  Type: 'AWS::CloudFormation::Stack',
+                  Properties: { TemplateURL: 'deployed-url' },
+                },
+              },
+            }
+      );
+
+      const key = { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: { UserName: 'u' } };
+      mockGetState.mockImplementation((async (stackName: string) =>
+        stackName !== 'P~Child'
+          ? null
+          : {
+              etag: 'e',
+              state: {
+                version: 19,
+                stackName,
+                region: 'us-east-1',
+                parentStack: 'P',
+                resources: { Key: key },
+                ...((unsettledAtFirst || childReads++ > 0) && {
+                  supersededResources: [
+                    { logicalId: 'Key', supersededAt: 1, state: key, heldForCredentialReaders: { holders: [] } },
+                  ],
+                }),
+                outputs: {},
+                lastModified: 1,
+              },
+            }) as never);
+      mockLoadRollbackJournal.mockImplementation((async (stackName: string) =>
+        stackName !== 'P~Child'
+          ? null
+          : {
+              segments: [
+                {
+                  timestamp: 1,
+                  operations: [
+                    {
+                      logicalId: 'Key',
+                      changeType: 'UPDATE',
+                      resourceType: 'AWS::IAM::AccessKey',
+                      physicalId: 'AKIANEWEXAMPLE',
+                      readersPresent: true,
+                      readerStarted: true,
+                      startedReaders: ['Fn'],
+                      previousState: { ...key, physicalId: 'AKIAOLDEXAMPLE' },
+                    },
+                  ],
+                },
+              ],
+            }) as never);
+      await expect(
+        runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation'])
+      ).rejects.toThrow();
+      expect(mockSaveState.mock.calls.map((c) => c[0])).toEqual(unsettledAtFirst ? [] : ['P']);
+      expect(childImport).not.toHaveBeenCalled();
+      expect(mockLoadRollbackJournal.mock.calls.map((c) => (c as unknown[])[0])).toContain('P~Child');
     } finally {
       rmSync(tmpdirPath, { recursive: true, force: true });
     }
@@ -4758,6 +4904,68 @@ describe('cdkd import', () => {
       });
     }
 
+    const unsavedRollback = () => {
+      const key = { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {}, attributes: {}, dependencies: [] };
+      return {
+        ...existingState({ Key: key }),
+        supersededResources: [{ logicalId: 'Key', supersededAt: 1, state: key, heldForCredentialReaders: { holders: [] } }],
+      };
+    };
+    const rotationJournal = {
+      segments: [
+        {
+          timestamp: 1,
+          operations: [
+            {
+              logicalId: 'Key', changeType: 'UPDATE', resourceType: 'AWS::IAM::AccessKey', physicalId: 'AKIANEWEXAMPLE',
+              readersPresent: true, readerStarted: true, startedReaders: ['Fn'],
+              previousState: { physicalId: 'AKIAOLDEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+            },
+          ],
+        },
+      ],
+    };
+
+    it.each([
+      ['whole-stack', []],
+      ['selective', ['--resource', 'MyBucket=b']],
+    ])('a %s import stops on a rollback whose result was never saved (#9008)', async (_l, flags) => {
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', templateWithBucket())] });
+      mockGetState.mockResolvedValueOnce({ state: unsavedRollback(), etag: '"e"' });
+      mockLoadRollbackJournal.mockResolvedValue(rotationJournal);
+      mockHasProvider.mockReturnValue(true);
+      const imported = vi.fn(async () => ({ physicalId: 'b', attributes: {} }));
+      mockGetProvider.mockImplementation(() => ({ import: imported }));
+      await expect(runImport(['import', '--app', 'x', ...flags, '--yes'])).rejects.toThrow();
+      expect(mockLoadRollbackJournal).toHaveBeenCalledWith('S', 'us-east-1');
+      expect(imported).not.toHaveBeenCalled();
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+
+    it('stops before any write when the state changed between its read and its lock (#9008)', async () => {
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', templateWithBucket())] });
+      mockGetState
+        .mockResolvedValueOnce({ state: existingState(), etag: '"e"' })
+        .mockResolvedValueOnce({ state: existingState(), etag: '"other"' });
+      mockHasProvider.mockReturnValue(true);
+      const imported = vi.fn(async () => ({ physicalId: 'b', attributes: {} }));
+      mockGetProvider.mockImplementation(() => ({ import: imported }));
+      await expect(runImport(['import', '--app', 'x', '--resource', 'MyBucket=b', '--yes'])).rejects.toThrow();
+      expect(imported).not.toHaveBeenCalled();
+      expect(mockMarkRollbackJournalImported).not.toHaveBeenCalled();
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+
+    it('an import of a stack no rollback left unsaved reads no journal (#9008)', async () => {
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', templateWithBucket())] });
+      mockGetState.mockResolvedValueOnce({ state: existingState(), etag: '"e"' });
+      mockHasProvider.mockReturnValue(true);
+      mockGetProvider.mockImplementation(() => ({ import: vi.fn(async () => ({ physicalId: 'b', attributes: {} })) }));
+      await runImport(['import', '--app', 'x', '--resource', 'MyBucket=b', '--yes']);
+      expect(mockSaveState).toHaveBeenCalledTimes(1);
+      expect(mockLoadRollbackJournal).not.toHaveBeenCalled();
+    });
+
     it('marks only the imported row on the rollback journal, not the preserved ones', async () => {
       mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', templateWithBucket())] });
       mockGetState.mockResolvedValueOnce({ state: existingState(), etag: '"existing-etag"' });
@@ -4775,6 +4983,8 @@ describe('cdkd import', () => {
       expect(mockMarkRollbackJournalImported.mock.calls[0]![2]).toEqual([
         { logicalId: 'MyBucket', physicalId: 'b', resourceType: 'AWS::S3::Bucket' },
       ]);
+      // The state it replaces, from which a key only the journal names is found.
+      expect(mockMarkRollbackJournalImported.mock.calls[0]![3]).toMatchObject(existingState());
     });
 
     it('selective merge preserves unlisted existing resources without --force', async () => {
@@ -8646,12 +8856,16 @@ describe('cdkd import', () => {
             ]),
           });
 
+          const childPrior = { ...existingRecord('P~Child'), parentStack: 'P' };
+          mockGetState.mockImplementation((async (s: string) =>
+            s === 'P~Child' ? { state: childPrior, etag: 'e' } : null) as never);
           await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
 
           const saveCalls = mockSaveState.mock.calls.map((c) => (c as unknown[])[0]);
           expect(saveCalls).toContain('P');
           expect(saveCalls).toContain('P~Child');
           expect(saveCalls).toContain('P~Child~Grandchild');
+          expect(mockMarkRollbackJournalImported.mock.calls.find((c) => c[0] === 'P~Child')?.[3]).toEqual(childPrior);
           const markFor = (stack: string) =>
             mockMarkRollbackJournalImported.mock.calls.find((c) => c[0] === stack);
           expect(markFor('P~Child')?.[2]).toEqual([

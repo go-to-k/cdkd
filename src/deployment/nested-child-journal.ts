@@ -1,5 +1,5 @@
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
-import { rotationHoldMarker } from './rotation-hold-marks.js';
+import { RollbackKeyHolds } from './pending-key-holds.js';
 /**
  * A child's journal segments match the parent's by runId, not position: a self-rolled-back child
  * leaves segments the parent never reverts.
@@ -236,6 +236,8 @@ export type SettledNestedRows = Map<string, SettledNestedRows>;
 export interface NestedRevertRun {
   readonly runId: string | undefined;
   readonly settled: SettledNestedRows;
+  /** Whether every stack above has a journal that can replay the row again. */
+  readonly journaled: boolean;
   warnings: number;
 }
 
@@ -243,9 +245,15 @@ const revertRunStorage = new AsyncLocalStorage<NestedRevertRun>();
 
 export function withNestedRevertRun<T>(
   runId: string | undefined,
-  fn: (run: NestedRevertRun) => T
+  fn: (run: NestedRevertRun) => T,
+  journaled = true
 ): T {
-  const run: NestedRevertRun = { runId, settled: new Map(), warnings: 0 };
+  const run: NestedRevertRun = {
+    runId,
+    settled: new Map(),
+    journaled: journaled && (revertRunStorage.getStore()?.journaled ?? true),
+    warnings: 0,
+  };
   return revertRunStorage.run(run, () => fn(run));
 }
 
@@ -563,6 +571,8 @@ async function revertNestedChildScoped(args: {
       );
     }
 
+    const completedOps = segments.flatMap((segment) => segment.operations ?? []);
+    const keyHolds = new RollbackKeyHolds(base, completedOps, true);
     const stateResources = recordsToReplay(base);
     const mintedOrphans: StackOrphanRecord[] = [];
     const rolledBackCreates: RolledBackCreate[] = [];
@@ -580,7 +590,10 @@ async function revertNestedChildScoped(args: {
     const next = (): StackState => ({
       ...carried,
       ...stackInstanceIdCarriedFrom(withoutSuperseded(base)),
-      ...supersededAfterRollback(base, supersededHost, stateResources),
+      ...keyHolds.apply(
+        supersededAfterRollback(base, supersededHost, stateResources),
+        stateResources
+      ),
       version: STATE_SCHEMA_VERSION_CURRENT,
       region,
       resources: { ...stateResources },
@@ -605,20 +618,12 @@ async function revertNestedChildScoped(args: {
       if (restoredReads && !restoredReads.outputReads) delete state.outputReads;
       return state;
     };
-    const markHolds = rotationHoldMarker({
-      backend: ctx.stateBackend,
-      stackName: childStackName,
-      region,
-      ops: segments.flatMap((segment) => segment.operations ?? []),
-      logger,
-    });
     const saver = childStateSaver({
       stateBackend: ctx.stateBackend,
       childStackName,
       region,
       etag: stateData!.etag,
       nextState,
-      beforeSave: markHolds,
       shownChild,
       logicalId,
       logger,
@@ -690,11 +695,17 @@ async function revertNestedChildScoped(args: {
     let warnings = 0;
     const inlinePolicyWriters = new RollbackInlinePolicyWriters();
     const settledBelow: SettledNestedRows = new Map();
+    if (keyHolds.mustSaveAhead(stateResources)) {
+      const notStarted =
+        'it would keep an access key for resources that may still read it, and cdkd could not ' +
+        'save that first, so no step ran.';
+      if (!run.journaled) refuse(`no rollback journal of its parent was written. ${notStarted}`);
+      await save();
+      if (displacedUnsaved || !saver.persisted()) refuse(notStarted);
+    }
+    saver.begin();
     await snapshotSegmentSurvivors(execCtx, segments);
-    holdStartedRotations(
-      segments.flatMap((segment) => segment.operations ?? []),
-      true
-    );
+    holdStartedRotations(completedOps, true);
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
@@ -760,10 +771,16 @@ async function revertNestedChildScoped(args: {
         )
       );
     }
+    keyHolds.end(failures === 0);
     await save();
     saver.throwIfDeclined();
     if (displacedUnsaved) {
       refuse('a kept access key could not be recorded, so its state was not saved.');
+    }
+    if (keyHolds.keepsKeys && !saver.persisted()) {
+      refuse(
+        'it keeps an access key for resources that may still read it, but its state was not saved.'
+      );
     }
     if (restoring && saver.persisted() && restoredOutputs && ctx.exportIndexStore) {
       await ctx.exportIndexStore.updateForStack(

@@ -78,21 +78,25 @@ export async function declineRefusedRewrite(
   stackName: string,
   region: string,
   refusal: unknown,
-  logger: { warn: (message: string) => void }
+  logger: { warn: (message: string) => void },
+  started = true
 ): Promise<{ reason: string; remedy: string }> {
+  const reverted = started
+    ? 'The resource was reverted in AWS.'
+    : 'No step of the rollback has run.';
   const fresh = await stateBackend.getState(stackName, region).catch(() => undefined);
   if (fresh?.divergentBodyRegion !== undefined) {
     const reason = divergedDuringRollbackMessage(fresh.divergentBodyRegion);
     logger.warn(
       safeMsg`Did not persist state after a rollback operation: ${asIsMessage(reason)}. ` +
-        `The resource was reverted in AWS. Repair the record's region field to match ` +
+        safeMsg`${asIsMessage(reverted)} Repair the record's region field to match ` +
         `the key it is stored under, then run the rollback again to reconcile state.`
     );
     return { reason, remedy: "re-run the rollback once the record's region field matches its key" };
   }
   logger.warn(
     safeMsg`Did not persist state after a rollback operation: ${asIsMessage(backendErrorText(refusal, stackName, region))}. ` +
-      'The resource was reverted in AWS.'
+      safeMsg`${asIsMessage(reverted)}`
   );
   return {
     reason:

@@ -140,9 +140,9 @@ BUG_CONFIGS="$BUG_CONFIGS inline-parent/I-prefix:DeclaredIsThere inline-parent/I
 # rule-revert/CdkdRuleRevert.tla (#8391).
 CI_CONFIGS="$CI_CONFIGS rule-revert/R rule-revert/L"
 BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret rule-revert/L-prefix:NoEmptySecret"
-# orphan-reader/CdkdOrphanReader.tla (#8469, #8832, #8841).
+# orphan-reader/CdkdOrphanReader.tla (#8469, #8832, #8841, #9008).
 CI_CONFIGS="$CI_CONFIGS orphan-reader/O"
-BUG_CONFIGS="$BUG_CONFIGS orphan-reader/O-prefix:NoReaderOnDeletedCopy orphan-reader/O-ran-prefix:NoReaderOnDeletedCopy orphan-reader/O-seg-prefix:NoReaderOnDeletedCopy orphan-reader/O-keep-prefix:NoReaderOnDeletedCopy orphan-reader/O-cred-prefix:NoReaderOnDeletedKeepable orphan-reader/O-landed-prefix:NoLandedReaderOnDeletedCopy orphan-reader/O-held-prefix:NoHeldCopyDeleted orphan-reader/O-user-prefix:NoForeignStrip orphan-reader/O-reuse-prefix:NoLiveKeyDropped orphan-reader/O-third-prefix:NoSecondUnrecordedKey orphan-reader/O-unattributed-prefix:NoForeignDelete orphan-reader/O-unbound-prefix:NoLiveKeyDropped orphan-reader/O-journalhold-prefix:NoHeldCopyDeleted"
+BUG_CONFIGS="$BUG_CONFIGS orphan-reader/O-prefix:NoReaderOnDeletedCopy orphan-reader/O-ran-prefix:NoReaderOnDeletedCopy orphan-reader/O-seg-prefix:NoReaderOnDeletedCopy orphan-reader/O-keep-prefix:NoReaderOnDeletedCopy orphan-reader/O-cred-prefix:NoReaderOnDeletedKeepable orphan-reader/O-landed-prefix:NoLandedReaderOnDeletedCopy orphan-reader/O-held-prefix:NoHeldCopyDeleted orphan-reader/O-user-prefix:NoForeignStrip orphan-reader/O-reuse-prefix:NoLiveKeyDropped orphan-reader/O-third-prefix:NoSecondUnrecordedKey orphan-reader/O-unattributed-prefix:NoForeignDelete orphan-reader/O-unbound-prefix:NoLiveKeyDropped orphan-reader/O-journalhold-prefix:NoHeldCopyDeleted orphan-reader/O-stale-prefix:NoDeployOverStaleState orphan-reader/O-settle-prefix:NoHeldCopyDeleted orphan-reader/O-nojournal-prefix:NoHeldCopyDeleted orphan-reader/O-oldbinary-prefix:NoHeldCopyDeleted orphan-reader/O-rerun-prefix:NoHeldCopyDeleted"
 # run-task-creds-teardown/CdkdRunTaskCredsTeardown.tla (#8421).
 CI_CONFIGS="$CI_CONFIGS run-task-creds-teardown/R"
 BUG_CONFIGS="$BUG_CONFIGS run-task-creds-teardown/R-prefix:NoStrandedFile run-task-creds-teardown/R-await-prefix:NoStrandedFile"

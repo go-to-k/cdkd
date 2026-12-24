@@ -22,6 +22,10 @@
 #   6c --no-rollback, then cdkd rollback in a fresh process keeps the new key as the
 #      stack's key (the secret's revert is refused); --orphan Secret then restores the
 #      old key and holds the new one; the journal marks the started readers; --orphan Key refuses.
+#      Before that, with S3 refusing state.json writes (state-write-fault.mjs): from the first
+#      write, the rollback does not start; from the second, its result is lost, and the state
+#      (19) keeps the new key both current and held, so deploy, destroy and the released binary
+#      refuse until the rollback is run again (#9008).
 #   6d removing the user owning the kept key keeps the user (exit 2, user, key and
 #      record kept): the kept old key copy still uses it. CloudFormation's handler
 #      deletes a user's remaining keys (#7117); cdkd does too, except a key a cdkd
@@ -120,9 +124,18 @@ SECRET_ARN=""
 FN_NAME="${USER_NAME}-fn"
 ROLE_NAME="${USER_NAME}-fn-role"
 
+# A rollback whose result was not saved stops the destroy until it is run again.
+settle_rollback() {
+  ( set +eu
+    node "${LOCAL_DIST}" rollback "${STACK}" --orphan Secret \
+      --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1 ) || true
+}
+
 cleanup() {
   rc=$?
   set +eu
+  # The S3 fault must not reach the teardown's own commands.
+  unset NODE_OPTIONS CDKD_TEST_STATE_PUT_FAULT_FROM
   echo "==> cleanup (rc=${rc})"
   case "${STACK}" in
     CdkdSchemaV18ToV19?*) ;;
@@ -133,6 +146,7 @@ cleanup() {
       ;;
   esac
   if [ -f "${LOCAL_DIST}" ]; then
+    settle_rollback
     node "${LOCAL_DIST}" destroy "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   fi
@@ -207,6 +221,7 @@ fi
 echo "==> Pre-run cleanup"
 # A stale state of an earlier run is destroyed by stack name; no user is swept by name.
 if [ -f "${LOCAL_DIST}" ]; then
+  settle_rollback
   CDKD_TEST_USER_NAME="cdkd-schema-v18-v19-0-0" node "${LOCAL_DIST}" destroy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >/dev/null 2>&1 || true
 fi
@@ -539,6 +554,39 @@ assert_eq "local cdkd rollback: the new key stays the stack's key" \
 assert_eq "local cdkd rollback: nothing is held yet" "$(held_count)" "0"
 # The plan's other way out: leave the secret as the deploy made it; the old key is restored and
 # the new one kept for its readers.
+STATE_BEFORE_FAULT="$(state_version_id)"
+BOTH_KEYS="$(printf '%s\n' "${KEY_4}" "${KEY_5}" | sort | tr '\n' ' ' | sed 's/ $//')"
+export NODE_OPTIONS="--import=${PWD}/state-write-fault.mjs"
+export CDKD_TEST_STATE_PUT_FAULT_FROM=1
+run_cdkd fail "local cdkd rollback, no state write lands" "${LOCAL_DIST}" rollback "${STACK}" --orphan Secret \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_line "no state write lands: the fault fired" "[state-write-fault] refusing state.json PUT 1" "[state-write-fault]"
+assert_line "no state write lands: the rollback did not start" "Not rolling back ${STACK}" "Nothing was reverted"
+assert_eq "no state write lands: state.json is untouched" "$(state_version_id)" "${STATE_BEFORE_FAULT}"
+assert_eq "no state write lands: both keys are live" "$(user_keys)" "${BOTH_KEYS}"
+export CDKD_TEST_STATE_PUT_FAULT_FROM=2
+run_cdkd fail "local cdkd rollback, its result is not saved" "${LOCAL_DIST}" rollback "${STACK}" --orphan Secret \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+unset NODE_OPTIONS CDKD_TEST_STATE_PUT_FAULT_FROM
+assert_line "its result is not saved: the fault fired" "[state-write-fault] refusing state.json PUT 2" "[state-write-fault]"
+fetch_state "its result is not saved"
+assert_version "its result is not saved" "19"
+assert_eq "its result is not saved: the new key is still the current record" \
+  "$(state_field '.resources.Key.physicalId // ""')" "${KEY_5}"
+assert_eq "its result is not saved: the new key is held too" \
+  "$(state_field '[.supersededResources[]? | select(.heldForCredentialReaders != null) | .state.physicalId] | join(",")')" "${KEY_5}"
+assert_eq "its result is not saved: both keys are live" "$(user_keys)" "${BOTH_KEYS}"
+STATE_UNSAVED="$(state_version_id)"
+run_cdkd fail "local deploy over the unsaved rollback" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_line "local deploy over the unsaved rollback: refused" "Not running cdkd deploy on ${STACK}" "its result was never saved"
+run_cdkd fail "local destroy over the unsaved rollback" "${LOCAL_DIST}" destroy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_line "local destroy over the unsaved rollback: refused" "Not running cdkd destroy on ${STACK}" "its result was never saved"
+run_cdkd fail "released deploy over the unsaved rollback" "${RELEASED_BIN}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_refusal "released deploy over the unsaved rollback"
+assert_eq "the refused commands wrote no state" "$(state_version_id)" "${STATE_UNSAVED}"
 # The function's failed update stays journaled without --revert-failed.
 run_cdkd partial "local cdkd rollback --orphan Secret" "${LOCAL_DIST}" rollback "${STACK}" --orphan Secret \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -633,7 +681,7 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" \
 ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 
 # Exact count maintained by hand: update it when adding or removing an assertion.
-EXPECTED_ASSERTIONS=95
+EXPECTED_ASSERTIONS=113
 if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
   echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly ${EXPECTED_ASSERTIONS} — a block was skipped," >&2
   echo "      so this run proves less than it claims." >&2
@@ -641,5 +689,5 @@ if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
 fi
 
 echo ""
-echo "==> schema-v18-to-v19-migration test passed (the released record is read by the local binary, a rotation whose secret and function updates started keeps the new key held and stamps 19, the released binary refuses it without a write, a no-change deploy keeps the held key and names the IAM delete, moving the readers off releases nothing, deleting the key in IAM (the named remedy) lets the next deploy drop it below 19, rotating again then succeeds, a key kept on a user the failed deploy created keeps that user until the key is gone, and the destroy deletes a held key too); ${ASSERTIONS_RUN} assertions executed"
+echo "==> schema-v18-to-v19-migration test passed (the released record is read by the local binary, a rotation whose secret and function updates started keeps the new key held and stamps 19, the released binary refuses it without a write, a no-change deploy keeps the held key and names the IAM delete, moving the readers off releases nothing, deleting the key in IAM (the named remedy) lets the next deploy drop it below 19, rotating again then succeeds, a rollback starts nothing until its hold is saved and an unsaved result stops the next deploy, destroy and released binary, a key kept on a user the failed deploy created keeps that user until the key is gone, and the destroy deletes a held key too); ${ASSERTIONS_RUN} assertions executed"
 echo "[verify] PASS -- schema-v18-to-v19-migration"
