@@ -25,7 +25,18 @@ export function withUnsettledProperties<R extends ResourceState>(
   }
   if (merged.size === before && Array.isArray(record.unsettledProperties)) return record;
   if (merged.size === 0) return withoutUnsettledProperties(record);
-  return { ...record, unsettledProperties: [...merged].sort() };
+  return {
+    ...withoutStrayReplacedKeys(record),
+    unsettledProperties: [...merged].sort(),
+  };
+}
+
+/** An entry for a name no longer unsettled is stale (an older binary clears only the marks). */
+function withoutStrayReplacedKeys<R extends ResourceState>(record: R): R {
+  if (!Object.hasOwn(record, 'unsettledReplacedKeys')) return record;
+  const kept = [...unsettledReplacedKeysOf(record)].sort();
+  const { unsettledReplacedKeys: _stale, ...rest } = record;
+  return (kept.length > 0 ? { ...rest, unsettledReplacedKeys: kept } : rest) as R;
 }
 
 export function withoutUnsettledProperties<R extends ResourceState>(record: R): R {

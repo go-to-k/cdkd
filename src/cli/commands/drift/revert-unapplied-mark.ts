@@ -29,7 +29,7 @@ export function stripUnappliedMarkChanges(
   return refused;
 }
 
-/** Keyed by outcome: `revert.ts` passes the refused keys alone. */
+/** Per refused outcome, its replaced-value names, which only the refusal's wording reads. */
 const replacedByOutcome = new WeakMap<DriftedOutcome, ReadonlySet<string>>();
 
 export function unappliedMarkRefusal(

@@ -81,6 +81,23 @@ describe('unsettledReplacedField over generated results (go-to-k/cdkd#9108)', ()
     );
   });
 
+  it('a stale entry an older binary left beside a settled name never returns with a new mark', () => {
+    fc.assert(
+      fc.property(names, names, names, (marked, stale, added) => {
+        const record = {
+          physicalId: 'p',
+          resourceType: 'AWS::X::Y',
+          properties: {},
+          ...(marked.length > 0 && { unsettledProperties: marked }),
+          unsettledReplacedKeys: [...marked, ...stale],
+        } as unknown as ResourceState;
+        const after = unsettledReplacedKeysOf(withUnsettledProperties(record, added));
+        expect([...after].sort()).toEqual([...marked].sort());
+      }),
+      { numRuns: 300 }
+    );
+  });
+
   it('a malformed field reads as none', () => {
     for (const bad of [undefined, null, 'A', 7, { A: true }]) {
       const record = { unsettledProperties: ['A'], unsettledReplacedKeys: bad };
