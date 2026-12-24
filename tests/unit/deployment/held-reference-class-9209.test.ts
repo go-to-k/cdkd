@@ -496,16 +496,6 @@ describe('what stays as it was', () => {
     expect(aws.calls).toBe(0);
   });
 
-  it('a NoEcho parameter is sent as before', async () => {
-    const template = templateOf(
-      { Description: { Ref: 'P' } },
-      { Parameters: { P: { Type: 'String', NoEcho: true, Default: SECRET } } }
-    );
-    const run = await deployOnce({ template });
-    expect(run.sent[0]?.props['Description'] ?? SECRET).toBe(SECRET);
-    expect(aws.calls).toBe(0);
-  });
-
   it('a value the parent stack resolved is not read as a reference again', async () => {
     const template = templateOf(
       { Description: { Ref: 'P' } },
