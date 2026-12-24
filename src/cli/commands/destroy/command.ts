@@ -1,5 +1,5 @@
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
-import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { validateResourceTimeouts, type ResourceTimeoutOption } from '../../options.js';
 import { getLogger } from '../../../utils/logger.js';
 import { asIsMessage, displaySafe, safeMsg } from '../../../utils/display-safe.js';
@@ -202,6 +202,7 @@ export async function destroyCommand(
     let targets = selection.targets;
 
     let totalErrors = 0;
+    let totalRefused = 0;
     let totalSkipped = 0;
     let totalBlocked = 0;
     let totalOrphanSkips = 0;
@@ -234,16 +235,13 @@ export async function destroyCommand(
               stateCommandAccount
             );
             logger.error(`  ✗ ${err.message}`);
-            totalErrors++;
+            totalRefused++;
           } else if (appStacks.length > 0 && !notInApp.includes(pattern)) {
             notInApp.push(pattern);
           }
         }
-        if (totalErrors > 0) {
-          throw new PartialFailureError(
-            `Destroy completed with ${totalErrors} resource error(s). State preserved — ` +
-              `inspect ${pasteableCommand('cdkd state show', [{ hole: 'stack' }]).command} and re-run ${proseQuoted(cdkdRemedy('cdkd destroy'))} to retry.`
-          );
+        if (totalRefused > 0) {
+          throw new PartialFailureError(failedDestroyMessage(0, 0, 'cdkd destroy', totalRefused));
         }
         if (notInApp.length > 0) logger.warn(renderNotInAppWarning(notInApp));
       }
@@ -345,7 +343,7 @@ export async function destroyCommand(
             : safeMsg`  ✗ Stack ${describeTarget(target)} is pinned to account ${target.synth!.account!}, which is not the account this run's credentials resolve to; not destroyed. Run destroy with that account's credentials.`
         );
         notDestroyed.add(target);
-        totalErrors++;
+        totalRefused++;
         continue;
       }
 
@@ -367,7 +365,7 @@ export async function destroyCommand(
             logger.error(protectionNotNamed(target.dependsOnSelected));
           }
           notDestroyed.add(target);
-          totalErrors++;
+          totalRefused++;
           continue;
         }
       }
@@ -438,7 +436,7 @@ export async function destroyCommand(
             logger.error(protectionNotNamed(target.dependsOnSelected));
           }
           notDestroyed.add(target);
-          totalErrors++;
+          totalRefused++;
           continue;
         }
       }
@@ -455,7 +453,7 @@ export async function destroyCommand(
         );
         logger.error(`  ✗ ${err.message}`);
         notDestroyed.add(target);
-        totalErrors++;
+        totalRefused++;
         continue;
       }
 
@@ -629,9 +627,9 @@ export async function destroyCommand(
       }
     }
 
-    if (totalErrors > 0) {
+    if (totalErrors > 0 || totalRefused > 0) {
       throw new PartialFailureError(
-        failedDestroyMessage(totalErrors, totalBlocked, 'cdkd destroy')
+        failedDestroyMessage(totalErrors, totalBlocked, 'cdkd destroy', totalRefused)
       );
     }
     if (interrupted || (interruptWatch.interrupted() && stoppedEarly)) {
