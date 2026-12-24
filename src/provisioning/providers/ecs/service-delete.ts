@@ -12,7 +12,7 @@ import {
   type Tag,
 } from '@aws-sdk/client-ecs';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { markDeleteStarted } from '../../delete-started.js';
+import { markDeleteAccepted, markDeleteStarted } from '../../delete-started.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { logicalIdShown } from '../../composite-id.js';
@@ -195,12 +195,12 @@ export async function waitForServiceInactive(
           physicalId,
           error instanceof Error ? error : undefined
         );
-        throw markDeleteStarted(readFailure);
+        throw markDeleteAccepted(readFailure);
       }
     }
     if (serviceInactiveWait.now() >= deadline) {
       throw markNonRetryable(
-        markDeleteStarted(
+        markDeleteAccepted(
           new ProvisioningError(
             `ECS service ${logicalIdShown(logicalId)} was deleted but did not reach INACTIVE within ${maxWaitSeconds}s (last status: ${lastStatus}). Re-run once the service is INACTIVE, or raise the limit with --resource-timeout AWS::ECS::Service=${commandHole('duration')}.`,
             resourceType,

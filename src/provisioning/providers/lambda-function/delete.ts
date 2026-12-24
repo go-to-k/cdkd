@@ -11,7 +11,7 @@ import {
   DeleteNetworkInterfaceCommand,
 } from '@aws-sdk/client-ec2';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { isRefusedByName, markDeleteStarted } from '../../delete-started.js';
+import { isRefusedByName, markDeleteAccepted, markDeleteStarted } from '../../delete-started.js';
 import { markNotGone } from '../../not-gone.js';
 import {
   deadlineSleep,
@@ -185,7 +185,7 @@ async function carryLateLogWindow(
 }
 
 /**
- * Managed Instances functions stay `Deleting` after DeleteFunction. Expiry must markDeleteStarted,
+ * Managed Instances functions stay `Deleting` after DeleteFunction. Expiry must markDeleteAccepted,
  * never report it gone.
  */
 export async function waitForFunctionGone(
@@ -225,7 +225,7 @@ export async function waitForFunctionGone(
         functionName,
         unread instanceof Error ? unread : undefined
       );
-      markDeleteStarted(stillDeleting);
+      markDeleteAccepted(stillDeleting);
       throw stillDeleting;
     }
     await deadlineSleep(this.latestPublishedPollMs);

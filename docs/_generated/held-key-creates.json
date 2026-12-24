@@ -4888,6 +4888,14 @@
       ]
     },
     {
+      "type": "AWS::Connect::ContactFlowAlias",
+      "verdict": "refuses",
+      "evidence": "CreateContactFlowAlias answers AlreadyExists for a second alias of the same name on the flow, the held one unchanged; a flow holds many aliases in eu-central-1; us-east-1 has no create-handler capture (measured, #9153)",
+      "writes": [
+        "(no create-handler capture)"
+      ]
+    },
+    {
       "type": "AWS::Connect::EvaluationForm",
       "verdict": "own-object",
       "evidence": "ActivateEvaluationForm act on the EvaluationForm its own create makes (inferred)",

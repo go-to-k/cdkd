@@ -12,9 +12,9 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **352**
+- Types: **353**
 - clean: **259**
-- refuses: **40**
+- refuses: **41**
 - no-mutable-property: **43**
 - not-measured: **0**
 - excluded: **10**
@@ -23,8 +23,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
-- Population: **1863**
-- Measured: **342**
+- Population: **1864**
+- Measured: **343**
 - Excluded from measurement (see each row for the missing prerequisite): **10**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **0**
@@ -430,7 +430,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::Athena::WorkGroup | clean | Description (UpdateWorkGroup); WorkGroupConfiguration.BytesScannedCutoffPerQuery (UpdateWorkGroup ConfigurationUpdates) |  | #6676 | 2026-11-20 |  |
 | AWS::AutoScaling::AutoScalingGroup | refuses | MaxSize (UpdateAutoScalingGroup) | `cc-read-back-default-paths` | #8335 | 2026-12-16 | A pinned group with zero instances refused MaxSize 1 to 2 with SuspendedProcesses: []. Removing the empty list in the same patch succeeded and read back MaxSize 2 and the empty list. |
 | AWS::AutoScaling::LifecycleHook | clean | HeartbeatTimeout (PutLifecycleHook) |  | #7213 | 2026-11-29 |  |
-| AWS::AutoScaling::ScalingPolicy | clean | TargetTrackingConfiguration.TargetValue (PutScalingPolicy) |  | #6676 | 2026-11-20 |  |
+| AWS::AutoScaling::ScalingPolicy | refuses | PolicyType from StepScaling to SimpleScaling (PutScalingPolicy) | `cc-read-back-shape-keys` | #9105 | 2026-12-24 | a step policy reads back the MetricAggregationType Auto Scaling filled in, which it refuses on a simple policy; the same patch without it succeeds. The other direction and a TargetTrackingConfiguration.TargetValue change update clean (#6676) |
 | AWS::AutoScaling::ScheduledAction | refuses | Recurrence / MaxSize (PutScheduledUpdateGroupAction), deploy and drift --revert | `cc-read-back-default-paths` | #7212 | 2026-11-28 | read-back EndTime is the string "null" ("Text 'null' could not be parsed"); the read-back StartTime is the computed next run, refused once past |
 | AWS::AutoScaling::WarmPool | clean | MinSize (PutWarmPool) |  | #7213 | 2026-11-29 |  |
 | AWS::Backup::BackupPlan | clean | Rule Lifecycle.DeleteAfterDays (UpdateBackupPlan) |  | #6676 | 2026-11-20 |  |
@@ -508,6 +508,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::Cognito::UserPoolUser | no-mutable-property | none: every property createOnly |  | #6676 | 2026-11-20 |  |
 | AWS::Cognito::UserPoolUserToGroupAttachment | no-mutable-property | none: all properties createOnly |  | #6676 | 2026-11-20 |  |
 | AWS::Config::ConfigRule | clean | Description (PutConfigRule) |  | #7213 | 2026-11-29 |  |
+| AWS::Connect::ContactFlowAlias | clean | Description (UpdateContactFlowAlias) |  | #9153 | 2026-12-24 | eu-central-1, the only Region of the six checked that served the type |
 | AWS::Connect::User | refuses | IdentityInfo.FirstName (UpdateUserIdentityInfo) | `cc-read-back-default-paths` | #6820 | 2026-11-22 | read-back VoiceEnhancementConfigs [{ Channel: VOICE }] lacks the required VoiceEnhancementMode; Cloud Control model validation refuses it |
 | AWS::DSQL::Cluster | clean | DeletionProtectionEnabled (UpdateCluster); PolicyDocument (PutClusterPolicy) |  | #6676 | 2026-11-20 |  |
 | AWS::DataSync::LocationS3 | clean | S3StorageClass (UpdateLocationS3) |  | #6676 | 2026-11-20 |  |

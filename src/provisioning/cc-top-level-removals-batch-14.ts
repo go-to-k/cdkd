@@ -1,5 +1,11 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-14 (dated in scripts/cfn-verdicts.ts) */
-import { KEPT_16, RESET_16, refused16, refusedViaCc16 } from './cc-top-level-removals-batch-16.js';
+import {
+  KEPT_16,
+  KEPT_9153,
+  RESET_16,
+  refused16,
+  refusedViaCc16,
+} from './cc-top-level-removals-batch-16.js';
 import { KEPT_15, RESET_15, refusedViaCc15 } from './cc-top-level-removals-batch-15.js';
 import { keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -289,6 +295,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       EntryPoint: KEPT_14,
       InitializationData: KEPT_14,
       Status: KEPT_14,
+      SyntheticCustomerConfiguration: KEPT_9153,
       Tags: RESET_14,
     },
   ],

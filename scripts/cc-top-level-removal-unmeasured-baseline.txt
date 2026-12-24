@@ -402,7 +402,6 @@ AWS::RTBFabric::ResponderGateway AcmCertificateArn GatewayType ListenerConfig Ma
 AWS::Rbin::Rule Status
 AWS::Redshift::Cluster AquaConfigurationStatus ClusterSecurityGroups ClusterVersion Encrypted Endpoint HsmClientCertificateIdentifier HsmConfigurationIdentifier ResourceAction RevisionTarget RotateEncryptionKey SnapshotCopyManual
 AWS::Redshift::EndpointAuthorization VpcIds
-AWS::RedshiftServerless::ExpressConfiguration MaxCapacity
 AWS::RedshiftServerless::Workgroup Workgroup
 AWS::RefactorSpaces::Application Tags
 AWS::RefactorSpaces::Environment Tags

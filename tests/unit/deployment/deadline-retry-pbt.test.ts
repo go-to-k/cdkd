@@ -53,6 +53,13 @@ const dependencyViolation = (): Error =>
     name: 'DependencyViolation',
   });
 
+/** A handler's throttle, which Cloud Control reports only in its status message. */
+const relayedThrottle = (): Error =>
+  Object.assign(
+    new Error('DELETE failed for Old: Rate exceeded (Service: SageMaker, Status Code: 400)'),
+    { name: 'CloudControlOperationFailedError', ccErrorCode: 'GeneralServiceException' }
+  );
+
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('withRetry under --resource-timeout (property, #8836)', () => {
@@ -264,8 +271,9 @@ describe('a delete no row encloses under --resource-timeout (property, #9055)', 
     await fc.assert(
       fc.asyncProperty(
         fc.array(fc.integer({ min: 1, max: 60_000 }), { minLength: 6, maxLength: 6 }),
+        fc.array(fc.boolean(), { minLength: 6, maxLength: 6 }),
         fc.integer({ min: 1_000, max: 500_000 }),
-        async (durations, timeoutMs) => {
+        async (durations, throttled, timeoutMs) => {
           setResolvedResourceTimeouts({ globalMs: timeoutMs }, { globalMs: timeoutMs / 2 });
           const t0 = Date.now();
           const starts: number[] = [];
@@ -282,9 +290,10 @@ describe('a delete no row encloses under --resource-timeout (property, #9055)', 
               retryWhileInUse(
                 async () => {
                   const ms = durations[starts.length]!;
+                  const refusal = throttled[starts.length]! ? relayedThrottle : dependencyViolation;
                   starts.push(Date.now() - t0);
                   await delay(ms);
-                  throw dependencyViolation();
+                  throw refusal();
                 },
                 () => false
               )

@@ -24,6 +24,10 @@ export const CC_READ_BACK_SHAPE_KEYS: Readonly<Record<string, readonly CcReadBac
       ],
     },
   ],
+  // AWS fills the aggregation type into a step policy, and refuses it on a simple one.
+  'AWS::AutoScaling::ScalingPolicy': [
+    { marker: 'ScalingAdjustment', readBack: ['MetricAggregationType'] },
+  ],
 };
 
 export function hasCcReadBackShapeKeys(resourceType: string): boolean {

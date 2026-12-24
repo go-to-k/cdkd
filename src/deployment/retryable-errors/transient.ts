@@ -210,6 +210,14 @@ export function formatRetryClassificationSignals(error: unknown): string {
  * ambiguous.
  */
 export function isCcHandlerThrottlingError(error: unknown): boolean {
+  return hasCcErrorCode(error, 'Throttling');
+}
+
+export function isCcHandlerDenial(error: unknown): boolean {
+  return hasCcErrorCode(error, 'AccessDenied');
+}
+
+function hasCcErrorCode(error: unknown, code: string): boolean {
   try {
     let current: unknown = error;
     for (
@@ -218,11 +226,11 @@ export function isCcHandlerThrottlingError(error: unknown): boolean {
       depth++
     ) {
       const link = current as { ccErrorCode?: unknown; cause?: unknown };
-      if (link.ccErrorCode === 'Throttling') return true;
+      if (link.ccErrorCode === code) return true;
       current = link.cause;
     }
   } catch {
-    // Unreadable chain: not a handler throttle.
+    // Unreadable chain: no code.
   }
   return false;
 }
@@ -328,6 +336,15 @@ export function explicitDenyPolicyKind(message: string): string | undefined {
   if (article === null) return undefined;
   const tail = rest.slice(article[0].length);
   return EXPLICIT_DENY_POLICY_KINDS.find((kind) => tail.startsWith(kind));
+}
+
+const THROTTLE_STATUS: ReadonlySet<number> = new Set([429]);
+
+/** Throttles only, one Cloud Control relays in a status message included; not a 503. */
+export function isThrottleRefusal(error: unknown): boolean {
+  if (isThrottlingError(error, THROTTLE_STATUS) || isCcHandlerThrottlingError(error)) return true;
+  const text = retryClassificationText(error);
+  return text.includes('Rate exceeded') || text.includes('Too Many Requests');
 }
 
 /** Destroy, rollback deletes and isTerminalDeleteFailure share this verdict and must agree. */

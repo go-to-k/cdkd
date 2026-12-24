@@ -4,12 +4,14 @@ import {
   withMeasuredOffFeatureSettingsRemoved,
 } from '../cc-read-model-omitted-enablers.js';
 import type { ResourceUpdateResult } from '../../types/resource.js';
+import { sentAsRead } from './kms-key-spelling.js';
 import { sameUncutValue } from './unapplied-update.js';
 
 export const CC_CLEARED_SIBLING_TAG = '[cc-cleared-sibling]';
 
 export interface ClearedSiblingInput {
   resourceType: string;
+  physicalId?: string | undefined;
   previous: Readonly<Record<string, unknown>>;
   desired: Readonly<Record<string, unknown>>;
   observedBefore: Readonly<Record<string, unknown>> | undefined;
@@ -29,6 +31,7 @@ export function provenClearedSiblings(input: ClearedSiblingInput): string[] {
   const sent = new Set(input.sent);
   const omitted = new Set(input.readModelOmitted ?? []);
   const out: string[] = [];
+  const asRead = sentAsRead(input.resourceType, input.physicalId, desired, observedBefore);
   for (const key of Object.keys(desired)) {
     const declared = desired[key];
     if (isEmpty(declared)) continue;
@@ -39,7 +42,7 @@ export function provenClearedSiblings(input: ClearedSiblingInput): string[] {
     if (input.heldBeforeSend !== undefined && isEmpty(input.heldBeforeSend[key])) continue;
     if (!Object.hasOwn(previous, key) || !sameUncutValue(previous[key], declared)) continue;
     if (!Object.hasOwn(observedBefore, key)) continue;
-    if (!sameUncutValue(observedBefore[key], declared)) continue;
+    if (!sameUncutValue(observedBefore[key], asRead[key])) continue;
     if (!isEmpty(live[key])) continue;
     out.push(key);
   }

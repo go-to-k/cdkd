@@ -43,10 +43,16 @@
    deadline, so its loop, which stops on the enclosing deadline, never saw one
    and sent on past `--resource-timeout`.
 
+   go-to-k/cdkd#9134: AWS may throttle that delete, and Cloud Control reports
+   its handler's throttle only as a status message.  RetryThrottle = FALSE is
+   main before #9134: the loop re-sent an in-use refusal only, so one throttle
+   left the old copy to the next deploy with its budget and time unspent.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/retry.ts
      src/cli/commands/destroy-runner/delete-resource.ts
      src/deployment/superseded-resources.ts
+     src/deployment/retryable-errors/transient.ts
      src/deployment/resource-deadline.ts
      src/deployment/own-delete-deadline.ts
      src/deployment/rollback-executor/replay-retry.ts
@@ -73,7 +79,8 @@
      PairRestore  its second half (or restore): a re-attach, a re-enable.
      CopyLimit    `withOwnDeleteDeadline`: the time has passed since that delete
                   started; under OwnScope the deadline fires then.
-     CopyStep     one refused send of that delete's loop (`retryWhileInUse`).
+     CopyStep     one refused send of that delete's loop (`retryWhileInUse`):
+                  in use, or throttled (`isThrottleRefusal`).
      CopyEnd      the delete succeeds, or its loop spent its budget.
    Fix = FALSE is main before #8836. SharedFinal = FALSE is #8836's first
    cut: the loop stopped on the deadline while the compensation's answer read
@@ -81,7 +88,7 @@
 EXTENDS Naturals
 
 CONSTANTS Fix, SharedFinal, MaxRetries, SleepStops, KeepGoing, RestoreKeepGoing,
-          OwnScope
+          OwnScope, RetryThrottle
 
 VARIABLES phase, budget, late, timedOut, sendsAfterTimeout, finalAnswer, stripped,
           poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair,
@@ -109,7 +116,7 @@ TypeOK ==
   /\ cleanup \in {"running", "done", "abandoned"}
   /\ cleanupBudget \in 0..MaxRetries
   /\ pair \in {"idle", "skipped", "changed", "restored", "stranded"}
-  /\ copy \in {"deleting", "stopped", "ended"}
+  /\ copy \in {"deleting", "stopped", "ended", "throttledOut"}
   /\ copyBudget \in 0..MaxRetries
   /\ copyPastLimit \in BOOLEAN
   /\ copySendsPastLimit \in 0..MaxRetries
@@ -274,7 +281,8 @@ CopyStep ==
             /\ copyBudget' = copyBudget - 1
             /\ copySendsPastLimit' =
                  IF copyPastLimit THEN copySendsPastLimit + 1 ELSE copySendsPastLimit
-            /\ copy' = "deleting"
+            /\ \E throttled \in BOOLEAN :
+                 copy' = IF throttled /\ ~RetryThrottle THEN "throttledOut" ELSE "deleting"
   /\ UNCHANGED <<rowVars, copyPastLimit>>
 
 CopyEnd ==
@@ -309,4 +317,7 @@ NoChangeStranded == pair # "stranded"
 
 \* go-to-k/cdkd#9055: `--resource-timeout` ends a delete no row encloses too.
 NoCopySendPastLimit == copySendsPastLimit = 0
+
+\* go-to-k/cdkd#9134: a throttle does not end that delete while it may re-send.
+NoCopyLeftOverThrottle == copy # "throttledOut"
 ==============================================================================

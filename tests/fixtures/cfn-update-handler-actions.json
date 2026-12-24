@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-23",
+  "generatedAt": "2026-12-24",
   "updateActions": {
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:TagCertificateAuthority","acm-pca:UntagCertificateAuthority","acm-pca:UpdateCertificateAuthority"],
     "AWS::ACMPCA::CertificateAuthorityActivation": ["acm-pca:ImportCertificateAuthorityCertificate","acm-pca:UpdateCertificateAuthority"],
@@ -26,7 +26,7 @@
     "AWS::AWSExternalAnthropic::Workspace": ["aws-external-anthropic:GetWorkspace","aws-external-anthropic:ListTagsForResource","aws-external-anthropic:TagResource","aws-external-anthropic:UntagResource","aws-external-anthropic:UpdateWorkspace","sts:GetWebIdentityToken","sts:TagGetWebIdentityToken"],
     "AWS::AccessAnalyzer::Analyzer": ["access-analyzer:CreateArchiveRule","access-analyzer:DeleteArchiveRule","access-analyzer:ListAnalyzers","access-analyzer:TagResource","access-analyzer:UntagResource","access-analyzer:UpdateAnalyzer","access-analyzer:UpdateArchiveRule"],
     "AWS::AccessAnalyzer::ArchiveRule": ["access-analyzer:GetArchiveRule","access-analyzer:UpdateArchiveRule"],
-    "AWS::AccountAccess::Application": ["account-access:GetApplication","account-access:ListTagsForResource","account-access:TagResource","account-access:UntagResource"],
+    "AWS::AccountAccess::Application": ["account-access:GetApplication","account-access:ListTagsForResource","account-access:TagResource","account-access:UntagResource","account-access:UpdateApplication","kms:Decrypt","kms:DescribeKey","kms:GenerateDataKeyWithoutPlaintext"],
     "AWS::AgentRegistry::Publisher": ["agent-registry:GetPublisher","agent-registry:ListTagsForResource","agent-registry:TagResource","agent-registry:UntagResource"],
     "AWS::AgentRegistry::Registry": ["agent-registry:GetRegistry","agent-registry:ListTagsForResource","agent-registry:TagResource","agent-registry:UntagResource","agent-registry:UpdateRegistry","iam:CreateServiceLinkedRole","kms:Decrypt","kms:GenerateDataKey"],
     "AWS::AgentRegistry::RegistryRecord": ["agent-registry:GetRegistryRecord","agent-registry:ListTagsForResource","agent-registry:TagResource","agent-registry:UntagResource","agent-registry:UpdateRegistryRecord","bedrock-agentcore:GetResourceOauth2Token","bedrock-agentcore:GetWorkloadAccessToken","iam:PassRole","kms:Decrypt","kms:GenerateDataKey","secretsmanager:GetSecretValue"],

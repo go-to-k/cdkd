@@ -466,7 +466,7 @@ cc-api AWS::Connect::Rule Actions Function InstanceArn Name PublishStatus Trigge
 cc-api AWS::Connect::SecurityKey InstanceId Key
 cc-api AWS::Connect::SecurityProfile AllowedAccessControlHierarchyGroupId AllowedAccessControlTags AllowedFlowModules Description GranularAccessControlConfiguration HierarchyRestrictedResources InstanceArn Permissions SecurityProfileName TagRestrictedResources
 cc-api AWS::Connect::TaskTemplate ClientToken Constraints ContactFlowArn Defaults Fields InstanceArn Name SelfAssignContactFlowArn Status
-cc-api AWS::Connect::TestCase Content Description EntryPoint InitializationData InstanceArn Name Status
+cc-api AWS::Connect::TestCase Content Description EntryPoint InitializationData InstanceArn Name Status SyntheticCustomerConfiguration
 cc-api AWS::Connect::TrafficDistributionGroup Description InstanceArn Name Tags
 cc-api AWS::Connect::UseCase InstanceId IntegrationAssociationId UseCaseType
 cc-api AWS::Connect::User AfterContactWorkConfigs AutoAcceptConfigs DirectoryUserId IdentityInfo InstanceArn PersistentConnectionConfigs PhoneNumberConfigs RoutingProfileArn SecurityProfileArns Username VoiceEnhancementConfigs
@@ -486,6 +486,7 @@ cc-api AWS::ControlTower::LandingZone Manifest RemediationTypes Tags Version
 cc-api AWS::CredentialBroker::CredentialProvider CredentialProviderPoolIdentifier Name
 cc-api AWS::CredentialBroker::CredentialProviderPool EncryptionConfiguration Name
 cc-api AWS::CUR::ReportDefinition AdditionalSchemaElements BillingViewArn Compression Format RefreshClosedReports ReportName ReportVersioning S3Bucket S3Prefix S3Region TimeUnit
+cc-api AWS::Connect::ContactFlowAlias ContactFlowId ContactFlowVersion Description Name
 cc-api AWS::CustomerProfiles::CalculatedAttributeDefinition AttributeDetails CalculatedAttributeName Conditions Description DisplayName DomainName Filter Statistic UseHistoricalData
 cc-api AWS::CustomerProfiles::Domain DataStore DeadLetterQueueUrl DefaultEncryptionKey DefaultExpirationDays DomainName Matching RuleBasedMatching
 cc-api AWS::CustomerProfiles::DomainObjectType DomainName EncryptionKey Fields ObjectTypeName
@@ -1257,7 +1258,7 @@ cc-api AWS::MediaPackageV2::OriginEndpointPolicy CdnAuthConfiguration ChannelGro
 cc-api AWS::MediaStore::Container AccessLoggingEnabled ContainerName CorsPolicy LifecyclePolicy MetricPolicy Policy Tags
 cc-api AWS::MediaTailor::Channel ChannelName FillerSlate Outputs PlaybackMode Tier
 cc-api AWS::MediaTailor::ChannelPolicy ChannelName Policy
-cc-api AWS::MediaTailor::Function AwsServiceRequestConfiguration ConcurrentExecutorConfiguration CustomOutputConfiguration FunctionId FunctionType HttpRequestConfiguration SequentialExecutorConfiguration VastRequestConfiguration
+cc-api AWS::MediaTailor::Function AwsServiceRequestConfiguration ConcurrentExecutorConfiguration CustomOutputConfiguration FunctionId FunctionType HlsTagProcessorConfiguration HttpRequestConfiguration SequentialExecutorConfiguration VastRequestConfiguration
 cc-api AWS::MediaTailor::LiveSource HttpPackageConfigurations LiveSourceName SourceLocationName
 cc-api AWS::MediaTailor::PlaybackConfiguration AdDecisionServerUrl HlsConfiguration LogConfiguration ManifestProcessingRules Name TranscodeProfileName VideoContentSourceUrl
 cc-api AWS::MediaTailor::PrefetchSchedule Consumption Name PlaybackConfigurationName RecurringPrefetchConfiguration Retrieval ScheduleType StreamId

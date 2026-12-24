@@ -237,6 +237,7 @@ describe('child-of-recreated-parent: one verdict per spec-derived candidate (#82
  * PR that refreshes the snapshot.
  */
 const REGISTRY_TYPES_NOT_IN_SPEC: readonly string[] = [
+  'AWS::Connect::ContactFlowAlias',
   'AWS::CustomerProfiles::IntentDefinition',
   'AWS::IAM::WorkloadIdentityProvider',
   'AWS::IAM::WorkloadIdentityTemplate',

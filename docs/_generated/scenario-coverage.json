@@ -870,6 +870,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-refused-update-shapes",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-removal-cfn-completes",
       "annotated": false,
       "scenarios": []
@@ -5414,6 +5419,7 @@
     "cc-read-masked-members",
     "cc-read-only-block-removals",
     "cc-readback-omitted-removal",
+    "cc-refused-update-shapes",
     "cc-removal-cfn-completes",
     "cc-removal-end-states",
     "cc-removal-lifted-refusals",

@@ -113,6 +113,14 @@ export function workloadIdentityTemplatePresenceToggled(
 }
 
 /**
+ * A query makes the group dynamic, and AWS converts neither kind into the other; a new query
+ * updates in place.
+ */
+export function thingGroupKindChanged(oldQuery: unknown, newQuery: unknown): boolean {
+  return (oldQuery == null) !== (newQuery == null);
+}
+
+/**
  * Re-spelling one function (name/ARN) must not replace: the old half's delete would remove the new
  * config. Both undefined = probe.
  */
