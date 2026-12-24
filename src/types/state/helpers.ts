@@ -93,6 +93,7 @@ export function stackInstanceIdCarriedFrom(
         | 'nestedStackTags'
         | 'signalReceiverStackId'
         | 'supersededJournalSegments'
+        | 'destroyUnsettled'
       >
     | null
     | undefined
@@ -108,6 +109,7 @@ export function stackInstanceIdCarriedFrom(
   | 'nestedStackTags'
   | 'signalReceiverStackId'
   | 'supersededJournalSegments'
+  | 'destroyUnsettled'
 > {
   return {
     ...(previous?.stackInstanceId !== undefined && { stackInstanceId: previous.stackInstanceId }),
@@ -131,6 +133,9 @@ export function stackInstanceIdCarriedFrom(
     }),
     ...(previous?.supersededJournalSegments !== undefined && {
       supersededJournalSegments: previous.supersededJournalSegments,
+    }),
+    ...(previous?.destroyUnsettled !== undefined && {
+      destroyUnsettled: previous.destroyUnsettled,
     }),
   };
 }

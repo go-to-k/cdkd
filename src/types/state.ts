@@ -152,6 +152,7 @@ export type {
   StackOrphanRecord,
   SupersededResourceRecord,
   SupersededJournalSegment,
+  DestroyUnsettledMarker,
   HeldCredentialReaders,
   HeldCredentialHolder,
 } from './state/stack-state.js';

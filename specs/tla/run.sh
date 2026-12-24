@@ -173,6 +173,9 @@ BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-ident
 # destroy-holdback/CdkdDestroyHoldback.tla (#8756, recurrence of #5670).
 CI_CONFIGS="$CI_CONFIGS destroy-holdback/H"
 BUG_CONFIGS="$BUG_CONFIGS destroy-holdback/H-prefix:NoLostDependency"
+# destroy-interrupt/CdkdDestroyInterrupt.tla (#9194; D-flush-only: no marker before the first delete).
+CI_CONFIGS="$CI_CONFIGS destroy-interrupt/D"
+BUG_CONFIGS="$BUG_CONFIGS destroy-interrupt/D-prefix:DeployConverges destroy-interrupt/D-flush-only:DeployConverges"
 # kms-pending-deletion/CdkdKmsPendingDeletion.tla (#8786).
 CI_CONFIGS="$CI_CONFIGS kms-pending-deletion/P"
 BUG_CONFIGS="$BUG_CONFIGS kms-pending-deletion/P-prefix:NoSilentPending kms-pending-deletion/P-destroy-prefix:NoStuckDestroy"
@@ -287,6 +290,7 @@ module_for() {
     interrupt-latch) echo CdkdInterruptLatch.tla ;;
     arming-identity) echo CdkdArmingIdentity.tla ;;
     destroy-holdback) echo CdkdDestroyHoldback.tla ;;
+    destroy-interrupt) echo CdkdDestroyInterrupt.tla ;;
     kms-pending-deletion) echo CdkdKmsPendingDeletion.tla ;;
     ecs-drain) echo CdkdEcsDrain.tla ;;
     ecs-protection) echo CdkdEcsProtection.tla ;;

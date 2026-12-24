@@ -96,6 +96,11 @@ import {
 import { deleteStackResource, type DeleteResourceFrame } from './delete-resource.js';
 import { ACCESS_KEY } from '../../../state/kept-access-keys.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
+import { CdkdError } from '../../../utils/error-handler.js';
+import { registerForceQuitFlush } from '../../../deployment/force-quit-journal.js';
+import { destroySuspectsOf, destroyUnsettledMarker } from '../../../state/destroy-unsettled.js';
+import type { DestroyUnsettledMarker } from '../../../types/state.js';
+import { destroyMarkerNow, holdsDeletableRecord, newDeleteProgress } from './unsettled-marker.js';
 
 export interface UnderLockFrame {
   stackName: string;
@@ -178,6 +183,11 @@ export async function destroyStackUnderLock({
   });
 
   const remainingResources: Record<string, ResourceState> = { ...state.resources };
+  const priorSuspects = destroySuspectsOf(state);
+  const deleteProgress = newDeleteProgress();
+  let unsettledMarker: DestroyUnsettledMarker | undefined = state.destroyUnsettled;
+  let forceQuitFlush: ReturnType<typeof registerForceQuitFlush> | undefined;
+  let forceQuitSave: Promise<unknown> = Promise.resolve();
   // A malformed superseded entry is carried, never acted on.
   let remainingSuperseded = state.supersededResources;
 
@@ -196,6 +206,7 @@ export async function destroyStackUnderLock({
       imports: _imports,
       outputReads: _outputReads,
       supersededResources: _superseded,
+      destroyUnsettled: _destroyUnsettled,
       ...rest
     } = state;
     // Keep imports/outputReads while a remaining record's secret-derived principal list needs
@@ -221,6 +232,7 @@ export async function destroyStackUnderLock({
         }),
       outputs: {},
       exportNames: [],
+      ...(unsettledMarker !== undefined && { destroyUnsettled: unsettledMarker }),
       lastModified: Date.now(),
     };
   };
@@ -283,6 +295,33 @@ export async function destroyStackUnderLock({
     );
     const noEchoValues = await stackNoEchoValues();
     const printingBagOf = makePrintingBagOf({ ctx, state, noEchoValues, stackName, logger });
+    // Written before the first delete: a killed run leaves no other trace of what it sent.
+    if (holdsDeletableRecord(remainingResources)) {
+      unsettledMarker = destroyUnsettledMarker(Date.now());
+      try {
+        await ctx.stateBackend.saveState(stackName, regionForState, buildDestroySnapshot());
+      } catch (error) {
+        throw new CdkdError(
+          safeMsg`Could not record in the state of ${stackName} that a destroy is starting, so nothing was deleted: ${describeAwsFailure(error).detail}. Re-run the destroy once the state bucket accepts writes.`,
+          'DESTROY_UNSETTLED_MARKER_WRITE_FAILED'
+        );
+      }
+      forceQuitFlush = registerForceQuitFlush(async () => {
+        unsettledMarker = destroyMarkerNow(
+          Date.now(),
+          priorSuspects,
+          remainingResources,
+          deleteProgress
+        );
+        forceQuitSave = ctx.stateBackend.saveState(
+          stackName,
+          regionForState,
+          buildDestroySnapshot()
+        );
+        await forceQuitSave;
+        return undefined;
+      });
+    }
     if (journaledUnderLock.count > 0) {
       const orphanOutcome = await deleteJournaledOrphans(
         journaledUnderLock,
@@ -371,6 +410,7 @@ export async function destroyStackUnderLock({
       destroyAwsClients,
       secretPrincipalRegions,
       secretPrincipalRegionsIncomplete,
+      deleteProgress,
     };
 
     const deletedKeys = new Set<string>();
@@ -589,6 +629,9 @@ export async function destroyStackUnderLock({
       ));
     statePreserved = preserveState;
     if (!preserveState) {
+      // A force-quit save landing after the delete would leave a record of a destroyed stack.
+      forceQuitFlush?.unregister();
+      await forceQuitSave.catch(() => undefined);
       const { indexSettled } = await deleteStateAndReceiver(
         resourceFrame,
         regionForState,
@@ -624,6 +667,12 @@ export async function destroyStackUnderLock({
         retainedNestedRowChildNames(stackName, state.resources)
       );
     } else {
+      unsettledMarker = destroyMarkerNow(
+        Date.now(),
+        priorSuspects,
+        remainingResources,
+        deleteProgress
+      );
       try {
         await ctx.stateBackend.saveState(stackName, regionForState, buildDestroySnapshot());
         outputsCleared = true;
@@ -677,6 +726,7 @@ export async function destroyStackUnderLock({
       journaledOrphanFailures,
     });
   } finally {
+    forceQuitFlush?.unregister();
     // Do no I/O await between lock release and return: this handler is gone, so a Ctrl-C after a
     // failed release prints only a generic force-unlock hint.
     try {
