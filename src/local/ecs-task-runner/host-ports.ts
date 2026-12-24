@@ -1,4 +1,5 @@
 import type { ResolvedEcsContainer, ResolvedEcsTask } from '../ecs-task-resolver.js';
+import { injectiveKey } from '../../state/record-keys.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { getLogger } from '../../utils/logger.js';
 import { formatAuthority } from '../../utils/url-authority.js';
@@ -47,26 +48,33 @@ export function applyHostPortOverrides(
 }
 
 function refuseOverrideCollision(task: PortTask, overrides: HostPortOverrides): void {
-  const publishers = new Map<string, { containers: string[]; containerPorts: Set<number> }>();
+  const publishers = new Map<
+    string,
+    { published: string; containers: string[]; containerPorts: Set<number> }
+  >();
   for (const container of task.containers) {
     for (const pm of container.portMappings) {
       const hostPort = publishedHostPort(pm);
       if (hostPort === 0) continue;
-      const key = `${hostPort}/${pm.protocol}`;
-      const entry = publishers.get(key) ?? { containers: [], containerPorts: new Set<number>() };
+      const key = injectiveKey(hostPort, pm.protocol);
+      const entry = publishers.get(key) ?? {
+        published: [hostPort, pm.protocol].join('/'),
+        containers: [],
+        containerPorts: new Set<number>(),
+      };
       entry.containers.push(container.name);
       entry.containerPorts.add(pm.containerPort);
       publishers.set(key, entry);
     }
   }
-  for (const [key, entry] of publishers) {
+  for (const entry of publishers.values()) {
     if (entry.containers.length < 2) continue;
     const flags = [...entry.containerPorts]
       .filter((port) => overrides[port] !== undefined)
       .map((port) => `--host-port ${port}=${overrides[port]}`);
     if (flags.length === 0) continue;
     throw new EcsTaskRunnerError(
-      safeMsg`${flags.join(' and ')} would publish host port ${key} from more than one port mapping (containers ${entry.containers.join(', ')}), and Docker publishes a host port once. Give each container port its own host port, or change HostPort in the task definition where they share a container port.`
+      safeMsg`${flags.join(' and ')} would publish host port ${entry.published} from more than one port mapping (containers ${entry.containers.join(', ')}), and Docker publishes a host port once. Give each container port its own host port, or change HostPort in the task definition where they share a container port.`
     );
   }
 }
