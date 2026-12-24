@@ -216,6 +216,7 @@ export async function captureObservedForImportedResources(
               readback: observed,
               properties: resource.properties ?? {},
               noEchoLeaves: resource.noEchoLeaves,
+              derivedSecretLeaves: resource.derivedSecretLeaves,
               physicalId: resource.physicalId,
               ...(prior
                 ? {

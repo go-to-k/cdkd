@@ -17,6 +17,7 @@ import {
   removedKeyOf,
   type PriorSecretRecord,
 } from './removed-secret-keys.js';
+import { maskRenderedDefinition } from './rendered-definition.js';
 import { priorUnderKeysOf } from '../../provisioning/readback-key-aliases.js';
 
 export interface OffTemplateEchoRecord {
@@ -26,6 +27,7 @@ export interface OffTemplateEchoRecord {
   physicalId?: unknown;
   noEchoLeaves?: unknown;
   observedMaskedLeaves?: unknown;
+  derivedSecretLeaves?: unknown;
 }
 
 export type SecretReferenceTest = (token: string) => boolean;
@@ -346,6 +348,10 @@ export interface OffTemplateEchoInput {
   readonly properties: Record<string, unknown>;
   readonly resolvedProperties?: Record<string, unknown>;
   readonly noEchoLeaves?: unknown;
+  /** Where a value derived from a secret stands, such as one part of a split. */
+  readonly derivedSecretLeaves?: unknown;
+  readonly sourceProperties?: Record<string, unknown> | undefined;
+  readonly secretTexts?: readonly string[] | undefined;
   readonly physicalId?: unknown;
   readonly previous?: unknown;
   readonly publicTokens?: ReadonlySet<string> | undefined;
@@ -425,11 +431,17 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   bag: Record<string, unknown>;
   leaves: (string | number)[][];
 } {
-  const { bag, properties, publicTokens } = input;
-  const readback = input.readback ?? bag;
+  const { properties, publicTokens } = input;
+  const readback = input.readback ?? input.bag;
   const resolved = input.resolvedProperties ?? properties;
   const physicalId = typeof input.physicalId === 'string' ? input.physicalId : '';
   const isSecretReference = secretReferenceTest(input.provenPublic);
+  const bag = maskRenderedDefinition(input.bag, properties, {
+    isSecretReference,
+    sent: input.resolvedProperties,
+    source: input.sourceProperties,
+    secretTexts: input.secretTexts,
+  });
   const needles = new Set<string>();
   const exact = new Set<string>();
   // `whole: false`: a readback value differing from the held plaintext is often an AWS placeholder
@@ -444,7 +456,10 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   };
   const corroborated = (live: unknown, held: unknown): boolean =>
     typeof held !== 'string' || mentionsMask(held) || held === live;
-  for (const coordinate of noEchoLeavesOf({ noEchoLeaves: input.noEchoLeaves }) ?? []) {
+  for (const coordinate of [
+    ...(noEchoLeavesOf({ noEchoLeaves: input.noEchoLeaves }) ?? []),
+    ...(noEchoLeavesOf({ noEchoLeaves: input.derivedSecretLeaves }) ?? []),
+  ]) {
     const live = readbackValueAt(readback, resolved, coordinate, isSecretReference);
     const held = valueAtCoordinate(resolved, coordinate);
     learn(live, corroborated(live, held));
@@ -798,6 +813,8 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
   raw: {
     readonly properties?: Record<string, unknown>;
     readonly readback?: Record<string, unknown>;
+    readonly source?: Record<string, unknown> | undefined;
+    readonly secretTexts?: readonly string[] | undefined;
   },
   publicTokens?: ReadonlySet<string>,
   earlier: readonly PriorSecretRecord[] = [],
@@ -828,6 +845,9 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     properties: record.properties ?? {},
     ...(raw.properties !== undefined && { resolvedProperties: raw.properties }),
     noEchoLeaves: record.noEchoLeaves,
+    derivedSecretLeaves: record.derivedSecretLeaves,
+    sourceProperties: raw.source,
+    secretTexts: raw.secretTexts,
     physicalId: record.physicalId,
     previous: record.observedMaskedLeaves,
     publicTokens,

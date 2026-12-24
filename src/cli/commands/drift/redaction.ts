@@ -43,6 +43,8 @@ import {
 } from '../../../deployment/secret-redaction.js';
 import type { ResourceState } from '../../../types/state.js';
 import { derivedSecretLeavesOf } from '../../../deployment/secret-redaction/derived-secret-leaves.js';
+import { maskRenderedDefinition } from '../../../deployment/secret-redaction/rendered-definition.js';
+import { secretReferenceTest } from '../../../deployment/secret-redaction/off-template-echo.js';
 import type { SecretPathSet } from './secret-resolution.js';
 
 export { recordedLiteralsAt, restoreRecordedLiterals };
@@ -441,7 +443,9 @@ function withDeclaredForUnread(record: ResourceState): Record<string, unknown> {
  */
 export function driftBaselineOf(record: ResourceState): Record<string, unknown> {
   if (record.observedProperties === undefined) return record.properties ?? {};
-  const observed = withDeclaredForUnread(record);
+  const observed = maskRenderedDefinition(withDeclaredForUnread(record), record.properties ?? {}, {
+    isSecretReference: secretReferenceTest(),
+  });
   if (record.resourceType !== 'AWS::ApiGateway::Method') return observed;
   const marked = noEchoLeavesOf(record);
   if (!marked?.length) return observed;
@@ -497,6 +501,7 @@ export function maskMarkedNoEchoBaseline(
             readback: live,
             properties: record.properties ?? {},
             noEchoLeaves: record.noEchoLeaves,
+            derivedSecretLeaves: record.derivedSecretLeaves,
             physicalId: record.physicalId,
           }).leaves;
     const valueMasked = maskAtCoordinates(positioned, learnedLeaves);

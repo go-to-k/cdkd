@@ -349,6 +349,7 @@ export async function refreshObservedForStack(
               readback: observed,
               properties: resource.properties ?? {},
               noEchoLeaves: resource.noEchoLeaves,
+              derivedSecretLeaves: resource.derivedSecretLeaves,
               physicalId: resource.physicalId,
               // Previously masked positions stay masked: no needle can find a removed secret
               // again.

@@ -57,6 +57,12 @@ function carriesRecordedSecret(value: string, secrets: RecordedSecretValues): bo
   return false;
 }
 
+/** A value too short to search for is still secret at the leaf that spells its reference. */
+function spellsRecordedReference(value: string, secrets: RecordedSecretValues): boolean {
+  const recorded = new Set(secrets.values());
+  return dynamicReferenceTokens(value).some((token) => recorded.has(token));
+}
+
 function recordPropertiesOf(record: unknown): unknown {
   if (record === null || typeof record !== 'object') return {};
   return Object.hasOwn(record, 'properties') ? (record as { properties?: unknown }).properties : {};
@@ -411,7 +417,7 @@ export async function resolveStateSecretExpressions(
         onUnresolved?.(survivors, path);
       }
       if (
-        carriesRecordedSecret(resolved, secrets) &&
+        (carriesRecordedSecret(resolved, secrets) || spellsRecordedReference(v, secrets)) &&
         !holdsRecordedLiteral(recordedProperties, path, resolved)
       ) {
         secretPaths?.add(path);
