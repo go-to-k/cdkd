@@ -1038,14 +1038,15 @@ function computeEcsServiceRuntimeEdges(
       .flatMap((id): unknown[] => {
         const endpoint = inContext(id);
         // AWS picks the VPC's default group when none is declared.
-        const groupIds =
-          endpoint?.properties?.['SecurityGroupIds'] ??
-          endpoint?.observedProperties?.['SecurityGroupIds'];
+        const groupIds = [
+          endpoint?.properties?.['SecurityGroupIds'],
+          endpoint?.observedProperties?.['SecurityGroupIds'],
+        ];
         return [
           ...recordedDependencies(inContext(id)).filter(
             (dep) => typeOf(dep) === 'AWS::EC2::SecurityGroup'
           ),
-          ...(Array.isArray(groupIds) ? (groupIds as unknown[]) : []),
+          ...groupIds.flatMap((ids): unknown[] => (Array.isArray(ids) ? ids : [])),
         ];
       })
   );
@@ -1087,13 +1088,11 @@ function computeEcsServiceRuntimeEdges(
             (dep) => typeOf(dep) === 'AWS::ECS::Cluster' && own.includes(dep)
           )
         );
-    // A later change of the cluster's default leaves the service on the strategy it was created with.
-    const strategies = [
+    // The cluster's current default proves nothing: the service keeps the one it was created with.
+    const strategy =
       service.properties?.['CapacityProviderStrategy'] ??
-        service.observedProperties?.['CapacityProviderStrategy'],
-      ...ofCluster.map((id) => inContext(id)?.properties?.['DefaultCapacityProviderStrategy']),
-    ];
-    if (onlyFargate(strategies.find((strategy) => strategy != null))) continue;
+      service.observedProperties?.['CapacityProviderStrategy'];
+    if (onlyFargate(strategy)) continue;
     // A group that does not wait for the service is deleted beside it, which ends the instances and
     // the drain.
     const groups = new Set(
@@ -1105,12 +1104,13 @@ function computeEcsServiceRuntimeEdges(
       for (const roleId of reach(groupId, INSTANCE_ROLE_PATH_TYPES)) {
         for (const policyId of policiesOfRole.get(roleId) ?? []) add(serviceId, policyId);
       }
-      // Only the group's own subnets: user data can name a resource in another VPC.
+      // The group's own subnets when it names them: user data can name a resource in another VPC.
       const groupVpcs = new Set(
         recordedDependencies(inContext(groupId))
           .filter((dep) => typeOf(dep) === 'AWS::EC2::Subnet')
           .flatMap((dep) => [...vpcsOf(dep)])
       );
+      if (groupVpcs.size === 0) for (const vpc of vpcsOf(groupId)) groupVpcs.add(vpc);
       for (const targetId of targets) {
         const vpcs = targetVpcs(targetId);
         if (vpcs.size === 0 || [...vpcs].some((vpc) => groupVpcs.has(vpc))) {

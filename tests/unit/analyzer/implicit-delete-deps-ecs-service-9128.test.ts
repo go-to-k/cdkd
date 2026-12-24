@@ -94,20 +94,27 @@ describe('an ECS service is deleted before what its instances need to report the
     expect(after(stack({ Service: r('AWS::ECS::Service', ['Cluster']) }))).toContain('Route');
   });
 
-  it('follows a Fargate default strategy only for a service that names its own provider', () => {
+  it("does not take the cluster's current default strategy for the service's own", () => {
     const association = r(
       'AWS::ECS::ClusterCapacityProviderAssociations',
       ['Cluster', 'Provider'],
       { DefaultCapacityProviderStrategy: [{ CapacityProvider: 'FARGATE', Weight: 1 }] }
     );
-    for (const deps of [['Cluster'], ['Cluster', 'ClusterAssoc']]) {
-      const service = r('AWS::ECS::Service', deps);
-      expect(after(stack({ ClusterAssoc: association, Service: service }))).toEqual([]);
+    const named = { CapacityProviderStrategy: [{ CapacityProvider: 'cp', Weight: 1 }] };
+    for (const properties of [{}, named]) {
+      const service = r('AWS::ECS::Service', ['Cluster'], properties);
+      expect(after(stack({ ClusterAssoc: association, Service: service }))).toContain('Route');
     }
-    const named = r('AWS::ECS::Service', ['Cluster'], {
-      CapacityProviderStrategy: [{ CapacityProvider: 'cp', Weight: 1 }],
-    });
-    expect(after(stack({ ClusterAssoc: association, Service: named }))).toContain('Route');
+  });
+
+  it('finds the VPC of a group whose subnets reach it through another resource', () => {
+    const edges = after(
+      stack({
+        Param: r('AWS::SSM::Parameter', ['Subnet']),
+        Asg: r('AWS::AutoScaling::AutoScalingGroup', ['Lt', 'Param']),
+      })
+    );
+    expect(edges).toContain('Route');
   });
 
   it("reads the service's own cluster and the strategy it was created with", () => {
@@ -138,7 +145,7 @@ describe('an ECS service is deleted before what its instances need to report the
     const edges = after(
       stack({
         Endpoint: {
-          ...r('AWS::EC2::VPCEndpoint', ['Vpc']),
+          ...r('AWS::EC2::VPCEndpoint', ['Vpc'], { SecurityGroupIds: [] }),
           observedProperties: { SecurityGroupIds: ['sg-default'] },
         },
         Rule: r('AWS::EC2::SecurityGroupIngress', ['Vpc', 'Sg'], { GroupId: 'sg-default' }),
