@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { parseAssetManifestBody, publishableFileAssetEntries } from './asset-manifest-loader.js';
+import { FileAssetLookup } from './file-asset-lookup.js';
 import { FileAssetPublisher } from './file-asset-publisher.js';
 import { DockerAssetPublisher } from './docker-asset-publisher.js';
 import { refuseDockerAssetUnderAwsEmulator } from './docker-asset-emulator-refusal.js';
@@ -68,6 +69,36 @@ export class AssetPublisher {
   private logger = getLogger().child('AssetPublisher');
   private filePublisher = new FileAssetPublisher();
   private dockerPublisher = new DockerAssetPublisher();
+  private lookup: FileAssetLookup | undefined;
+
+  /**
+   * Starts asking which file assets are already in `bucket`, for `executeNode` to use. The caller
+   * must create the stack's used-asset ledger first: its clock has to precede every lookup.
+   */
+  lookUpFileAssets(
+    manifest: AssetManifest,
+    options: {
+      accountId: string;
+      region: string;
+      manifestPath: string;
+      redirect: AssetRedirectMap;
+      bucket: string;
+      concurrency: number;
+    }
+  ): void {
+    const { accountId, region, redirect, bucket } = options;
+    const locations = publishableFileAssetEntries(manifest, options.manifestPath)
+      .flatMap(([, asset]) =>
+        this.filePublisher.locations(redirectFileAsset(asset, redirect), accountId, region)
+      )
+      .filter((at) => at.bucket === bucket && at.region === region);
+    this.lookup ??= new FileAssetLookup(accountId, options.concurrency);
+    this.lookup.start(locations);
+  }
+
+  cancelFileAssetLookups(): void {
+    this.lookup?.cancel();
+  }
 
   addAssetsToGraph(
     graph: WorkGraph,
@@ -223,7 +254,8 @@ export class AssetPublisher {
         data.cdkOutputDir,
         data.accountId,
         data.region,
-        data.assetOutdir
+        data.assetOutdir,
+        this.lookup
       );
     } else if (data.kind === 'docker-build') {
       await this.dockerPublisher.build(

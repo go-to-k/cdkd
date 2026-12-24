@@ -9,6 +9,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import type { FileAsset } from '../types/assets.js';
+import type { FileAssetLocation, FileAssetLookup } from './file-asset-lookup.js';
 import { resolveFileAssetSourcePath } from './asset-manifest-loader.js';
 import { displaySafe, safeMsg } from '../utils/display-safe.js';
 import { getLogger } from '../utils/logger.js';
@@ -55,10 +56,11 @@ export class FileAssetPublisher {
     cdkOutputDir: string,
     accountId: string,
     region: string,
-    assetOutdir: string
+    assetOutdir: string,
+    lookup?: FileAssetLookup
   ): Promise<void> {
-    // Containment check must precede any S3 call and the already-exists skip: the manifest chooses
-    // the bucket.
+    // Containment check must precede every S3 call made here and the already-exists skip: the
+    // manifest chooses the bucket.
     const destinations = Object.values(asset.destinations)
       .map(
         (d) =>
@@ -74,17 +76,14 @@ export class FileAssetPublisher {
           : 'package that path, though this manifest names no destination for it',
     });
 
-    for (const [, dest] of Object.entries(asset.destinations)) {
-      const bucketName = this.resolvePlaceholders(dest.bucketName, accountId, region);
-      const objectKey = this.resolvePlaceholders(dest.objectKey, accountId, region);
-      const destRegion = dest.region
-        ? this.resolvePlaceholders(dest.region, accountId, region)
-        : region;
-
+    for (const at of this.locations(asset, accountId, region)) {
+      const { bucket: bucketName, key: objectKey, region: destRegion } = at;
       this.logger.debug(
         `Publishing file asset ${asset.displayName || assetHash} → s3://${bucketName}/${objectKey}`
       );
 
+      // Another region's storage is not in this stack's used-asset ledger: ask at the last moment.
+      const known = destRegion === region ? await lookup?.take(at) : undefined;
       const client = new S3Client({
         ...ambientClientDefaults(),
         ...s3ClientDefaults(),
@@ -92,7 +91,7 @@ export class FileAssetPublisher {
       });
 
       try {
-        if (await this.objectExists(client, bucketName, objectKey)) {
+        if (known ?? (await this.objectExists(client, bucketName, objectKey))) {
           this.logger.debug(`Asset already exists, skipping: s3://${bucketName}/${objectKey}`);
           continue;
         }
@@ -103,11 +102,20 @@ export class FileAssetPublisher {
           await this.uploadFile(client, sourcePath, bucketName, objectKey);
         }
 
+        lookup?.forget(at);
         this.logger.debug(`✅ Published: s3://${bucketName}/${objectKey}`);
       } finally {
         client.destroy();
       }
     }
+  }
+
+  locations(asset: FileAsset, accountId: string, region: string): FileAssetLocation[] {
+    return Object.values(asset.destinations).map((dest) => ({
+      bucket: this.resolvePlaceholders(dest.bucketName, accountId, region),
+      key: this.resolvePlaceholders(dest.objectKey, accountId, region),
+      region: dest.region ? this.resolvePlaceholders(dest.region, accountId, region) : region,
+    }));
   }
 
   private async objectExists(client: S3Client, bucket: string, key: string): Promise<boolean> {

@@ -1,5 +1,9 @@
 import { AssetPublisher } from '../../../assets/asset-publisher.js';
-import { AssetModeResolver, type AssetMode } from '../../../assets/asset-storage.js';
+import {
+  AssetModeResolver,
+  type AssetMode,
+  type BootstrapMarker,
+} from '../../../assets/asset-storage.js';
 import {
   buildAssetRedirectMap,
   loadPublishableAssetManifest,
@@ -70,21 +74,55 @@ export async function addStacksToWorkGraph(args: {
     inferredCrossStackDeps,
     dryRunPredictsAutoCreatedStorage = false,
   } = args;
-  for (const stack of targetStacks) {
+  const assetRegionOf = (stack: StackInfo): string =>
+    stackRegions.get(stack) ?? deployStackRegion(stack, baseRegion);
+
+  /** For every stack of the region at once: later stacks find the storage already verified. */
+  const lookUpFileAssets = (marker: BootstrapMarker, region: string): void => {
+    const stacks = targetStacks.filter((stack) => assetRegionOf(stack) === region);
+    // All before the first lookup, whose answers any of them may use: the ledger's clock is what
+    // finds a `cdkd gc` that ran since.
+    for (const stack of stacks) usedAssetLedgerFor(stack, marker);
+    for (const stack of stacks) {
+      if (!stack.assetManifestPath) continue;
+      try {
+        const manifest = loadPublishableAssetManifest(stack.assetManifestPath);
+        if (!manifest) continue;
+        assetPublisher.lookUpFileAssets(manifest, {
+          accountId,
+          region,
+          manifestPath: stack.assetManifestPath,
+          redirect: buildAssetRedirectMap(manifest, marker, accountId, region),
+          bucket: marker.assetBucket,
+          concurrency: options.assetPublishConcurrency,
+        });
+      } catch {
+        // The loop below reports a malformed manifest, at its own stack's turn.
+      }
+    }
+  };
+
+  let lookupsStarted = false;
+  // Pass the raw region spelling: the marker read's second probe finds keys written by an
+  // unfolded `cdkd bootstrap`.
+  const resolveAssetMode = (stack: StackInfo, assetRegion: string): Promise<AssetMode> =>
+    assetModeResolver.resolve(stack.region || rawNamedRegion || assetRegion, (marker) => {
+      if (options.skipAssets) return;
+      lookupsStarted = true;
+      lookUpFileAssets(marker, assetRegion);
+    });
+
+  const addStack = async (stack: StackInfo): Promise<void> => {
     const stackNodeId = `stack:${graphKey(stack)}`;
     const stackDeps = new Set<string>();
 
     // Rewrite even under --skip-assets: published assets live in cdkd storage, so skipping it
     // deploys split-brain references.
     if (stack.assetManifestPath) {
-      const assetRegion = stackRegions.get(stack) ?? deployStackRegion(stack, baseRegion);
+      const assetRegion = assetRegionOf(stack);
       const manifest = loadPublishableAssetManifest(stack.assetManifestPath);
       if (manifest) {
-        // Pass the raw region spelling: the marker read's second probe finds keys written by an
-        // unfolded `cdkd bootstrap`.
-        const assetMode = await assetModeResolver.resolve(
-          stack.region || rawNamedRegion || assetRegion
-        );
+        const assetMode = await resolveAssetMode(stack, assetRegion);
         logger.debug(
           `Asset mode for region ${assetRegion}: ${assetMode.mode} (stack ${stack.stackName})`
         );
@@ -130,13 +168,11 @@ export async function addStacksToWorkGraph(args: {
     }
 
     if (stack.legacyAssets) {
-      const assetRegion = stackRegions.get(stack) ?? deployStackRegion(stack, baseRegion);
+      const assetRegion = assetRegionOf(stack);
       let legacyMode: AssetMode | undefined;
       const plan = await prepareLegacyStackAssets(stack, {
         assetMode: async () => {
-          const mode = await assetModeResolver.resolve(
-            stack.region || rawNamedRegion || assetRegion
-          );
+          const mode = await resolveAssetMode(stack, assetRegion);
           legacyMode = mode;
           return mode.mode === 'legacy' && dryRunPredictsAutoCreatedStorage
             ? predictedAutoCreatedAssetMode(accountId, assetRegion)
@@ -181,5 +217,12 @@ export async function addStacksToWorkGraph(args: {
       state: 'pending',
       data: { stack },
     });
+  };
+
+  try {
+    for (const stack of targetStacks) await addStack(stack);
+  } catch (error) {
+    if (lookupsStarted) assetPublisher.cancelFileAssetLookups();
+    throw error;
   }
 }

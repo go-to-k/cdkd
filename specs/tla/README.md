@@ -215,10 +215,11 @@ the model changed so that an invariant that held on main no longer does.
 | `gc-scan/S` | `ReadJournals = TRUE`, `Settle = TRUE` (main) | NoLiveAssetDeleted | holds (CI) — #8864 fixed |
 | `gc-scan/S-prefix` | as S with `Settle = FALSE` (the journal read alone: a deploy's partial save between the reads hides the asset) | NoLiveAssetDeleted | **violated: #8864**, pre-fix witness |
 | `gc-scan/J-prefix` | as S with `ReadJournals = FALSE` (main before #8864: gc read `state.json` only) | NoLiveAssetDeleted | **violated: #8864**, pre-fix witness |
-| `gc-scan/R` | `ReuseSpec`: two gc runs and a deploy that finds or uploads an unreferenced asset, no age guard, `Relist`, `DeployCheck`, `CondWrite` all TRUE (main) | ReusedAssetKept | holds (CI) — #8870 fixed |
+| `gc-scan/R` | `ReuseSpec`: two gc runs and a deploy that finds or uploads an unreferenced asset, no age guard, `Relist`, `DeployCheck`, `CondWrite`, `LedgerFirst` all TRUE (main) | ReusedAssetKept | holds (CI) — #8870 fixed |
 | `gc-scan/R-relist-prefix` | as R with one gc and `Relist = FALSE` (a deploy that ran during gc's prompt) | ReusedAssetKept | **violated: #8870**, pre-fix witness |
 | `gc-scan/R-check-prefix` | as R with one gc and `DeployCheck = FALSE` (main before #8870: the deploy read the asset without asking) | ReusedAssetKept | **violated: #8870**, pre-fix witness |
 | `gc-scan/R-cond-prefix` | as R with `CondWrite = FALSE` (two gc runs overwrite each other's marker) | ReusedAssetKept | **violated**, design witness |
+| `gc-scan/R-ledger-prefix` | as R with one gc and `LedgerFirst = FALSE` (files looked up beside the storage check, before the ledger's clock starts) | ReusedAssetKept | **violated**, design witness for #9072 |
 | `failed-update-revert/FR` | `MarkSent`, `RecreateOwn`, `TruthfulClaim`, `OwnMarksOnly`, `JournalOwnMarks`, `RestartFailedStop`, `SettleSecondCall` all TRUE (main) | RollbackTruthful, RevertsOwnFailure, KeepsOutsideDeletion, RunsAfterFailedUpdate, AppliedIsNotFailed | holds (CI) — #8642, #8707, #8945 fixed |
 | `failed-update-revert/FR-second-call-prefix` | as FR with `SettleSecondCall = FALSE` (main before #8945: a feature group update SageMaker made was a failed one) | AppliedIsNotFailed | **violated: #8945**, pre-fix witness |
 | `failed-update-revert/FR-stop-prefix` | as FR with `RestartFailedStop = FALSE` (main before #8707: an instance the failed update stopped stayed stopped) | RunsAfterFailedUpdate | **violated: #8707**, pre-fix witness |

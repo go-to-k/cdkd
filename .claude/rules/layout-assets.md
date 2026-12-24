@@ -9,6 +9,10 @@ paths:
 - **file-asset-publisher.ts** / **docker-asset-publisher.ts** — S3 ZIP upload;
   ECR build and push, refused under `--aws-emulator`
   (`docker-asset-emulator-refusal.ts`).
+- **file-asset-lookup.ts** — on `deploy`, whether file assets are already in
+  cdkd storage, asked beside the storage check. Read only, and only after each
+  stack's used-asset ledger exists: its clock must precede every lookup. It asks
+  the marker's bucket alone, so it may run before the containment check below.
 - **Three manifest-supplied paths are containment-checked
   ([#3489](https://github.com/go-to-k/cdkd/issues/3489)); the passthroughs
   listed below are WARNED about, never refused (#3497).** Checked:
