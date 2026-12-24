@@ -83,11 +83,12 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       "the record persists through the same engine choke point.",
   },
   'src/deployment/unsent-reference-heal.ts': {
-    sites: 1,
+    sites: 2,
     why:
       '`healProperty` rewrites the stored baseline of a create-only property an earlier cdkd sent as ' +
       'the text of a plain ssm reference: the text becomes the public value the comparison resolve ' +
-      'gives, which leaves every secret reference as text.',
+      'gives, which leaves every secret reference as text. The base64 of a reference text becomes ' +
+      'that text.',
   },
   'src/deployment/stack-records-scope.ts': {
     sites: 2,
@@ -326,7 +327,7 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(46);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(47);
     expect(Object.keys(EXPECTED)).toHaveLength(31);
   });
 

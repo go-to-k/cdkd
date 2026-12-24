@@ -475,9 +475,13 @@ export async function calculateDiff(
       }
       // A key left unsettled by a failed update may hold either value in AWS, so re-send it even
       // if template and record agree.
-      const listed = new Set(propertyChanges.map((pc) => pc.path));
+      const listed = new Map(propertyChanges.map((pc) => [pc.path, pc]));
       for (const key of unsettledPropertiesOf(currentResource)) {
-        if (listed.has(key)) continue;
+        const change = listed.get(key);
+        if (change !== undefined) {
+          change.awsUncertain = true;
+          continue;
+        }
         propertyChanges.push({
           path: key,
           oldValue: currentCompared[key],

@@ -54,6 +54,11 @@ import type { LockRecoveryContext } from '../../../state/lock-contention-message
 import type { ReferenceProvenance } from '../../../types/state.js';
 import { inheritedProvenanceForChildDiff } from '../../../deployment/read-provenance-sources.js';
 import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
+import { IntrinsicFunctionResolver } from '../../../deployment/intrinsic-function-resolver.js';
+import {
+  nestedRowsHoldingSentText,
+  nestedSentTextNote,
+} from '../../../deployment/nested-unsent-references.js';
 import { withTokensThroughParameter } from '../../../deployment/unsent-reference-heal.js';
 import type {
   DiffTreeNode,
@@ -248,6 +253,18 @@ export async function buildDiffTree(args: {
         });
   for (const row of nestedSsmCheck?.forcedRows ?? []) logger.info(nestedSsmNameRowNote(row));
   for (const row of nestedSsmCheck?.deferredRows ?? []) logger.info(nestedSsmNameDeferredNote(row));
+  const sentTextRows = await nestedRowsHoldingSentText({
+    template,
+    resources: state.resources ?? {},
+    stackName,
+    region,
+    nestedTemplates,
+    readRecord: async (name, childRegion) =>
+      (await stateBackend.getState(name, childRegion, { readOnly: true }))?.state,
+    resolver: new IntrinsicFunctionResolver(region),
+    compareProperties: (...args) => diffCalculator.compareProperties(...args),
+  });
+  for (const row of sentTextRows) logger.info(nestedSentTextNote(row));
   const ownSecretNames = taintedNamesOf(template, inheritedMixedSecretParameters);
   const passedSecretNames = crossStackPreview?.anyTainted()
     ? subtreeTaintedNames(
@@ -305,7 +322,6 @@ export async function buildDiffTree(args: {
           ...(inheritedNoEchoParametersAnyVerdict && { inheritedNoEchoParametersAnyVerdict }),
           ...(inheritedReferenceProvenance && { inheritedReferenceProvenance }),
           ...(inheritedSecretTokens && { inheritedSecretTokens }),
-          ...(handedDownTokens && { handedDownTokens }),
           ...(attributeHealer && { attributeHealer }),
           ...(liveDbInstanceZoneReaderFor && {
             readLiveDbInstanceZone: liveDbInstanceZoneReaderFor(region),
@@ -314,7 +330,7 @@ export async function buildDiffTree(args: {
           inheritSecretBearingTemplate: false,
           previewMaskedInputs: !isNestedChild,
           ...(ssmNameHeal && { ssmNameHeal }),
-          ...(nestedSsmCheck && { forcedNestedChildRuns: nestedSsmCheck.forcedRows }),
+          forcedNestedChildRuns: new Set([...(nestedSsmCheck?.forcedRows ?? []), ...sentTextRows]),
           ...(stackTags && { stackTags }),
           nestedTemplates,
         }

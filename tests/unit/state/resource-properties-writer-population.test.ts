@@ -190,9 +190,9 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     why: 'Substitutes the revision a reader points at in its existing bag.',
   },
   'src/deployment/unsent-reference-heal.ts#healProperty': {
-    sites: 1,
+    sites: 2,
     kind: 'rename',
-    why: 'The text of a plain ssm reference becomes its public value: either AWS holds that value, or `observedProperties` moves with it so that drift reports the text AWS holds.',
+    why: 'The base64 of a reference text becomes what the diff compares it as, and the baseline moves to the reference, which AWS does not hold, so drift reports it. The text of a plain ssm reference becomes its public value: either AWS holds that value, or `observedProperties` moves with it so that drift reports the text AWS holds.',
   },
   'src/deployment/zoneless-db-instance-heal.ts#healZonelessDbInstanceRecords': {
     sites: 1,

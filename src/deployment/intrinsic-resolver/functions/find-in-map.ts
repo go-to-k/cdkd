@@ -25,7 +25,7 @@ export async function resolveFindInMap(
   const resolveDefault = async (): Promise<unknown> => {
     const node = (rawOptions as Record<string, unknown>)['DefaultValue'];
     const value = await resolver.resolveValue(node, context);
-    if (context.recordedSecretValues !== undefined && readsHeldText(node)) {
+    if (context.recordedSecretValues !== undefined && readsHeldText(node, context.template)) {
       recordIntrinsicLeafResolutionAs(context.recordedSecretValues, source, node);
     }
     return value;

@@ -78,7 +78,9 @@ export async function calculateDeployDiff(
   });
   await healUnsentReferences({
     resources: currentState.resources,
+    stateVersion: currentState.version,
     template: effectiveTemplate,
+    parameters: diffParameters,
     conditions,
     resolve: diffResolveFn,
     compareProperties: (...args) => engine.diffCalculator.compareProperties(...args),

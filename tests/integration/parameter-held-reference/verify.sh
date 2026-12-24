@@ -42,11 +42,13 @@ PUBLIC_VALUE="held-public-marker-9209"
 SECRET_TOKEN="{{resolve:secretsmanager:${SECRET_NAME}:SecretString:pw}}"
 SECURE_TOKEN="{{resolve:ssm-secure:${SECURE_NAME}:1}}"
 PUBLIC_TOKEN="{{resolve:ssm:${PUBLIC_NAME}:1}}"
-ROWS="secret secure public mapped joined nested"
+ROWS="secret secure public mapped joined nested own"
+FUNCTION="cdkd-held-ref-out"
+ROLE_NAME="cdkd-held-ref-out-role"
 
 expected_value() {
   case "$1" in
-    secret | mapped | nested) echo "${SECRET_VALUE}" ;;
+    secret | mapped | nested | own) echo "${SECRET_VALUE}" ;;
     secure) echo "${SECURE_VALUE}" ;;
     public) echo "${PUBLIC_VALUE}" ;;
     joined) echo "joined-${SECRET_VALUE}" ;;
@@ -54,14 +56,14 @@ expected_value() {
 }
 token_of() {
   case "$1" in
-    secret | mapped | nested) echo "${SECRET_TOKEN}" ;;
+    secret | mapped | nested | own) echo "${SECRET_TOKEN}" ;;
     secure) echo "${SECURE_TOKEN}" ;;
     public) echo "${PUBLIC_TOKEN}" ;;
   esac
 }
-live() { # usage: live <row> <Value|Version>
-  aws ssm get-parameter --name "cdkd-held-ref-out-$1" --region "${REGION}" \
-    --query "Parameter.$2" --output text
+live() { # usage: live <row> <Environment.Variables.HELD|LastModified>
+  aws lambda get-function-configuration --function-name "${FUNCTION}-$1" --region "${REGION}" \
+    --query "$2" --output text
 }
 state_keys() {
   aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "cdkd/${STACK}" \
@@ -70,7 +72,7 @@ state_keys() {
 
 cleanup() {
   set +eu
-  local keys key
+  local keys key row
   if [ -n "${STATE_BUCKET:-}" ] && [ -f "${LOCAL_DIST}" ]; then
     keys="$(state_keys)"
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
@@ -80,6 +82,11 @@ cleanup() {
       s3_purge_prefix_versions "${STATE_BUCKET}" "${key%state.json}" noncurrent
     done
   fi
+  # What a failed destroy left behind.
+  for row in ${ROWS}; do
+    aws lambda delete-function --function-name "${FUNCTION}-${row}" --region "${REGION}" >/dev/null 2>&1
+  done
+  aws iam delete-role --role-name "${ROLE_NAME}" >/dev/null 2>&1
   aws secretsmanager delete-secret --secret-id "${SECRET_NAME}" --region "${REGION}" \
     --force-delete-without-recovery >/dev/null 2>&1
   aws ssm delete-parameter --name "${SECURE_NAME}" --region "${REGION}" >/dev/null 2>&1
@@ -131,11 +138,12 @@ run_cdkd() { # usage: run_cdkd <cli> <log> <args...>
 assert_live() {
   local row got
   for row in ${ROWS}; do
-    got="$(live "${row}" Value)"
-    if [ "${got}" != "$(expected_value "${row}")" ]; then
-      echo "FAIL: $1: ${row} holds '${got}' on AWS" >&2
-      exit 1
-    fi
+    got="$(live "${row}" Environment.Variables.HELD)"
+    case "${got}" in
+      "$(expected_value "${row}")") ;;
+      *'{{resolve:'*) echo "FAIL: $1: ${row} holds the text of a reference on AWS" >&2; exit 1 ;;
+      *) echo "FAIL: $1: ${row} holds another value than expected on AWS (withheld)" >&2; exit 1 ;;
+    esac
   done
 }
 assert_state() {
@@ -155,38 +163,41 @@ assert_state() {
     fi
   done
 }
-versions() {
+sent_at() {
   local row
-  for row in ${ROWS}; do echo "${row}=$(live "${row}" Version)"; done
+  for row in ${ROWS}; do echo "${row}=$(live "${row}" LastModified)"; done
 }
 
 echo "==> Phase 1: deploy"
 run_cdkd "${LOCAL_DIST}" "${WORK}/deploy.log" deploy "${STACK}" --yes
 assert_live "after the deploy"
 assert_state "after the deploy"
-FIRST="$(versions)"
+FIRST="$(sent_at)"
 echo "    OK: AWS holds the values, state holds the references"
 
 echo "==> Phase 2: a second deploy sends nothing"
 run_cdkd "${LOCAL_DIST}" "${WORK}/again.log" deploy "${STACK}" --yes
-[ "$(versions)" = "${FIRST}" ] || { echo "FAIL: the second deploy sent an update: $(versions)" >&2; exit 1; }
+[ "$(sent_at)" = "${FIRST}" ] || { echo "FAIL: the second deploy sent an update: $(sent_at)" >&2; exit 1; }
 run_cdkd "${LOCAL_DIST}" "${WORK}/diff.log" diff "${STACK}" --recursive --fail
 
 echo "==> Phase 3: the records and the AWS values an earlier cdkd left behind"
-for row in secret secure public mapped nested; do
-  # --cli-input-json: the CLI must not read the text as anything but a string.
-  jq -n --arg n "cdkd-held-ref-out-${row}" --arg v "$(token_of "${row}")" \
-    '{Name: $n, Value: $v, Type: "String", Overwrite: true}' >"${WORK}/put.json"
-  aws ssm put-parameter --cli-input-json "file://${WORK}/put.json" --region "${REGION}" >/dev/null
+for row in secret secure public mapped nested own; do
+  jq -n --arg v "$(token_of "${row}")" '{Variables: {HELD: $v}}' >"${WORK}/env.json"
+  aws lambda update-function-configuration --function-name "${FUNCTION}-${row}" \
+    --environment "file://${WORK}/env.json" --region "${REGION}" >/dev/null
+  aws lambda wait function-updated --function-name "${FUNCTION}-${row}" --region "${REGION}"
 done
 STATE_COUNT=0
 for key in $(state_keys); do
   aws s3 cp "s3://${STATE_BUCKET}/${key}" "${WORK}/old.json" --quiet
-  # An earlier child was handed the text with no word on where it had been resolved.
+  # A first deploy that only sent text recorded no provenance, a later write an empty entry;
+  # what was joined had been resolved, and names its Region.
   case "${key}" in *"~"*) child=true ;; *) child=false ;; esac
   jq --arg value "${PUBLIC_VALUE}" --arg token "${PUBLIC_TOKEN}" --argjson child "${child}" '
-    walk(if type == "object" and $child and (.referenceProvenance | type) == "object"
-      then .referenceProvenance |= map_values({}) else . end)
+    .resources |= with_entries(
+      if (.value.referenceProvenance | type) != "object" or .key == "Joined" then .
+      elif $child then .value.referenceProvenance |= map_values({})
+      else del(.value.referenceProvenance) end)
     | walk(if type == "object" then del(.throughParameter) elif . == $value then $token else . end)
   ' "${WORK}/old.json" >"${WORK}/older.json"
   if cmp -s <(jq -S . "${WORK}/old.json") <(jq -S . "${WORK}/older.json"); then
@@ -196,39 +207,48 @@ for key in $(state_keys); do
   aws s3 cp "${WORK}/older.json" "s3://${STATE_BUCKET}/${key}" --quiet
   STATE_COUNT=$((STATE_COUNT + 1))
 done
-[ "${STATE_COUNT}" -eq 2 ] || { echo "FAIL: expected 2 state records, found ${STATE_COUNT}" >&2; exit 1; }
-BEFORE="$(versions)"
+[ "${STATE_COUNT}" -eq 3 ] || { echo "FAIL: expected 3 state records, found ${STATE_COUNT}" >&2; exit 1; }
+BEFORE="$(sent_at)"
 run_cdkd "${LOCAL_DIST}" "${WORK}/diff-old.log" diff "${STACK}" --recursive
 if ! grep -qF 'AWS may not hold this value; sent again' "${WORK}/diff-old.log"; then
   cat "${WORK}/diff-old.log" >&2
   echo "FAIL: cdkd diff does not announce the update" >&2
   exit 1
 fi
+for row in Nested Own; do
+  if ! awk -v head="[~] ${row} (" 'index($0, " (AWS::") { on = index($0, head) > 0 } on' \
+    "${WORK}/diff-old.log" | grep -qF 'AWS may not hold this value; sent again'; then
+    cat "${WORK}/diff-old.log" >&2
+    echo "FAIL: cdkd diff does not announce the update of ${row} in the nested stack" >&2
+    exit 1
+  fi
+done
 run_cdkd "${LOCAL_DIST}" "${WORK}/heal.log" deploy "${STACK}" --yes
 assert_live "after the upgrade deploy"
 assert_state "after the upgrade deploy"
-AFTER="$(versions)"
+AFTER="$(sent_at)"
 for row in ${ROWS}; do
   before="$(sed -n "s/^${row}=//p" <<<"${BEFORE}")"
   after="$(sed -n "s/^${row}=//p" <<<"${AFTER}")"
-  want=$((before + 1))
-  [ "${row}" != joined ] || want="${before}"
-  if [ "${after}" != "${want}" ]; then
-    echo "FAIL: ${row} went from version ${before} to ${after}, expected ${want}" >&2
+  if [ "${row}" = joined ]; then
+    [ "${after}" = "${before}" ] || { echo "FAIL: joined was sent again, though it was right" >&2; exit 1; }
+  elif [ "${after}" = "${before}" ]; then
+    echo "FAIL: ${row} was not sent" >&2
     exit 1
   fi
 done
 echo "    OK: each value was sent once, in place"
 run_cdkd "${LOCAL_DIST}" "${WORK}/settled.log" deploy "${STACK}" --yes
-[ "$(versions)" = "${AFTER}" ] || { echo "FAIL: the values were sent a second time: $(versions)" >&2; exit 1; }
+[ "$(sent_at)" = "${AFTER}" ] || { echo "FAIL: the values were sent a second time: $(sent_at)" >&2; exit 1; }
 run_cdkd "${LOCAL_DIST}" "${WORK}/drift.log" drift "${STACK}"
 
 echo "==> Phase 4: destroy"
 LEFT_KEYS="$(state_keys)"
 run_cdkd "${LOCAL_DIST}" "${WORK}/destroy.log" destroy "${STACK}" --force
 for row in ${ROWS}; do
-  assert_gone "SSM parameter ${row} still exists after destroy" aws ssm get-parameter --name "cdkd-held-ref-out-${row}" --region "${REGION}"
+  assert_gone "function ${row} still exists after destroy" aws lambda get-function-configuration --function-name "${FUNCTION}-${row}" --region "${REGION}"
 done
+assert_gone "role ${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}"
 for key in ${LEFT_KEYS}; do
   assert_gone "state file ${key} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}"
 done
@@ -242,5 +262,14 @@ for key in ${LEFT_KEYS}; do
 done
 assert_gone "secure input still exists after cleanup" aws ssm get-parameter --name "${SECURE_NAME}" --region "${REGION}"
 assert_gone "public input still exists after cleanup" aws ssm get-parameter --name "${PUBLIC_NAME}" --region "${REGION}"
+
+# A force-deleted secret stays readable for a moment.
+for attempt in 1 2 3 4 5 6; do
+  if gone_probe aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}"; then
+    break
+  fi
+  [ "${attempt}" -lt 6 ] || { echo "FAIL: secret input still exists after cleanup" >&2; exit 1; }
+  sleep 10
+done
 
 echo "[verify] PASS — a reference held by a parameter or a mapping reaches AWS as its value, once"

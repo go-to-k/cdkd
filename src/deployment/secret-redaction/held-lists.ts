@@ -1,4 +1,8 @@
-import { type RecordedSecretValues, intrinsicLeafResolutionOf } from './pairs.js';
+import {
+  type RecordedSecretValues,
+  intrinsicLeafResolutionOf,
+  leafResolutionBags,
+} from './pairs.js';
 import { takenIfBranchOf } from './resolver-outcomes.js';
 
 export interface HeldListItem {
@@ -20,13 +24,24 @@ export function recordHeldList(
   lists.set(source, items);
 }
 
+function heldListOf(
+  secrets: RecordedSecretValues,
+  source: object
+): readonly HeldListItem[] | undefined {
+  for (const bag of leafResolutionBags(secrets)) {
+    const items = heldLists.get(bag)?.get(source);
+    if (items !== undefined) return items;
+  }
+  return undefined;
+}
+
 export function persistedHeldList(
   bag: readonly unknown[],
   source: unknown,
   secrets: RecordedSecretValues
 ): unknown[] | undefined {
   if (source === null || typeof source !== 'object') return undefined;
-  const items = heldLists.get(secrets)?.get(source);
+  const items = heldListOf(secrets, source);
   if (items === undefined) {
     const branch = (source as Record<string, unknown>)['Fn::If'];
     const taken = takenIfBranchOf(secrets, source);
@@ -43,7 +58,7 @@ export function persistedHeldList(
 /** The node's own result carried the reference whole, so it is that text and not a derivation. */
 export function carriesHeldReference(source: object, secrets: RecordedSecretValues): boolean {
   return (
-    heldLists.get(secrets)?.has(source) === true ||
+    heldListOf(secrets, source) !== undefined ||
     intrinsicLeafResolutionOf(secrets, source)?.complete === true
   );
 }

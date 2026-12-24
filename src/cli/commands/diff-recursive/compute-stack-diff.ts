@@ -56,6 +56,7 @@ import { childTemplateLoader } from '../../../deployment/nested-output-templates
 import type { CrossStackRead } from '../../../deployment/intrinsic-resolver/context.js';
 import { producerStatesFrom } from './producer-states-from.js';
 import type { RedactedAttributeRead } from '../../../deployment/intrinsic-resolver/context/refusals.js';
+import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
 import { crossStackOutputProvenanceSource } from '../../../deployment/read-provenance-sources.js';
 import { logger } from './logger.js';
 import { warnLegacySpelling } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
@@ -80,6 +81,7 @@ import {
 import {
   bindParametersAndConditions,
   unknownConditionNames,
+  warnConditionsOverResolvedText,
   warnMovedConditions,
 } from './parameters-conditions.js';
 import { previewOrphanSplice } from './orphan-splice.js';
@@ -209,6 +211,20 @@ export async function computeStackDiff(
       : undefined;
   if (movedInputs !== undefined && Object.keys(currentState.resources ?? {}).length > 0) {
     warnMovedConditions(template, movedInputs.conditions, stackName);
+  }
+  if (Object.keys(currentState.resources ?? {}).length > 0) {
+    warnConditionsOverResolvedText(
+      template,
+      stillUnknown,
+      Object.entries(parameters ?? {})
+        .filter(([, value]) =>
+          [...referenceTokensIn(value)].some(
+            (token) => options.inheritedReferenceProvenance?.get(token)?.throughParameter === true
+          )
+        )
+        .map(([name]) => name),
+      stackName
+    );
   }
 
   // `diffSecrets` log-only needles are for printing only and must not drive decisions.
@@ -421,13 +437,14 @@ export async function computeStackDiff(
       readLiveDbInstanceZone
     ),
     {
+      stateVersion: currentState.version,
       template: effectiveTemplate,
+      parameters: mergedParameters,
       conditions,
       resolve: resolveFn,
       compareProperties: (...args) => diffCalculator.compareProperties(...args),
       isInheritedSecret: (token) =>
         secretStandInTokens?.has(token) === true ||
-        options.handedDownTokens?.has(token) === true ||
         standsForInheritedSecret(inheritedForResolver, token),
       inheritedProvenance: options.inheritedReferenceProvenance,
       region,

@@ -260,7 +260,7 @@ describe('cdkd diff heals only where the deploy runs an engine (go-to-k/cdkd#627
       // The text and JSON forms name why the row updates.
       const lines: string[] = [];
       renderChangeLines(tree.changes, (m) => lines.push(m));
-      expect(lines.some((m) => m.includes('go-to-k/cdkd#6282'))).toBe(!marked);
+      expect(lines.some((m) => m.includes('deployed to correct a resource below it'))).toBe(!marked);
       const row = diffTreeToJson(tree).changes.find((c) => c.logicalId === 'Child');
       expect(row?.nestedChildHeal).toBe(marked ? undefined : true);
       const childNode = tree.children.find((c) => c.stackName === 'S~Child');

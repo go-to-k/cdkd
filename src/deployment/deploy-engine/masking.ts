@@ -208,6 +208,7 @@ export const OUTPUTS_PASS_FOLD: RecordingPolicy = {
   'physical-name-copies': 'carry',
   'public-proofs': 'withhold',
   'secret-consumption': 'carry',
+  'leaf-resolutions': 'carry',
 };
 
 export function redactOutputs(

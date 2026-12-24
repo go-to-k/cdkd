@@ -7,12 +7,17 @@ import type { ResolverContext } from './context.js';
 import { resolveDynamicReferencesWithLogTwin } from './dynamic-refs.js';
 import { recordLeafResolution } from './masking.js';
 
-/**
- * Conditions compare the text, as before: resolving there could flip a verdict, and so delete
- * resources, on an unchanged template.
- */
+/** Conditions compare the text of their own stack's parameters, as CloudFormation does. */
 export function resolvesHeldReferences(context: ResolverContext): boolean {
   return context.conditionResolver === undefined && context.keepHeldText !== true;
+}
+
+export function declaresParameter(
+  template: { Parameters?: unknown } | undefined,
+  name: string
+): boolean {
+  const declared = template?.Parameters;
+  return declared !== null && typeof declared === 'object' && Object.hasOwn(declared, name);
 }
 
 export function parameterKeepsReferenceText(
@@ -93,11 +98,17 @@ export async function resolveHeldReferences(
   return result;
 }
 
-export function readsHeldText(node: unknown): boolean {
+/** Whether the node yields only text a parameter or a mapping holds, not an id or an attribute. */
+export function readsHeldText(node: unknown, template: ResolverContext['template']): boolean {
+  if (node === null || typeof node !== 'object') return false;
+  const { Ref: ref, 'Fn::FindInMap': lookup } = node as Record<string, unknown>;
+  if (typeof ref === 'string') {
+    return declaresParameter(template, ref) && !parameterKeepsReferenceText(template, ref);
+  }
+  if (!Array.isArray(lookup)) return false;
+  const fallback = (lookup[3] as { DefaultValue?: unknown } | undefined)?.DefaultValue;
   return (
-    node !== null &&
-    typeof node === 'object' &&
-    (Object.hasOwn(node, 'Ref') || Object.hasOwn(node, 'Fn::FindInMap'))
+    fallback === undefined || typeof fallback === 'string' || readsHeldText(fallback, template)
   );
 }
 
@@ -115,10 +126,7 @@ export async function resolveKeepingHeldText(
       ? (node as Record<string, unknown>)['Fn::Split']
       : undefined;
   const origin: unknown = Array.isArray(split) ? split[1] : node;
-  const ref = readsHeldText(origin) ? (origin as Record<string, unknown>)['Ref'] : undefined;
-  const held =
-    readsHeldText(origin) &&
-    !(typeof ref === 'string' && parameterKeepsReferenceText(context.template, ref));
+  const held = readsHeldText(origin, context.template);
   const value = await resolver.resolveValue(
     node,
     held ? { ...context, keepHeldText: true } : context

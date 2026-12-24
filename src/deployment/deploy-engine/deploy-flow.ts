@@ -57,6 +57,7 @@ import { refuseInvalidAttributeNames } from './deploy-flow/attribute-names.js';
 import { resolveDeployParameters } from './deploy-flow/parameters.js';
 import { evaluateDeployConditions } from './deploy-flow/conditions.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
+import { nestedRowsHoldingSentText, nestedSentTextNote } from '../nested-unsent-references.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
 import { snapshotLoadedRecord } from './deploy-flow/record-rewrites.js';
 import { stateWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
@@ -370,6 +371,17 @@ export async function doDeployWithPrefetch(
     for (const row of nestedCheck?.forcedRows ?? []) engine.logger.info(nestedSsmNameRowNote(row));
     for (const row of nestedCheck?.deferredRows ?? [])
       engine.logger.info(nestedSsmNameDeferredNote(row));
+    const sentTextRows = await nestedRowsHoldingSentText({
+      template: effectiveTemplate,
+      resources: currentState.resources,
+      stackName,
+      region: engine.stackRegion,
+      nestedTemplates: getCurrentNestedStackContext()?.nestedTemplates,
+      readRecord: async (name, region) => (await engine.stateBackend.getState(name, region))?.state,
+      resolver: engine.resolver,
+      compareProperties: (...args) => engine.diffCalculator.compareProperties(...args),
+    });
+    for (const row of sentTextRows) engine.logger.info(nestedSentTextNote(row));
     const marksNestedCheck =
       nestedCheck?.complete === true &&
       !Object.values(orphanPlan.adopted).some(
@@ -384,7 +396,7 @@ export async function doDeployWithPrefetch(
         parameterValues,
         conditions,
         clock,
-        forcedNestedChildRuns: nestedCheck?.forcedRows,
+        forcedNestedChildRuns: new Set([...(nestedCheck?.forcedRows ?? []), ...sentTextRows]),
       });
     clock.lap('diff');
     createOnlyPrefetch.cancel();

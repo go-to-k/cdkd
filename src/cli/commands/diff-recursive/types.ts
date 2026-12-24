@@ -162,8 +162,6 @@ export interface ComputeStackDiffOptions {
   nestedTemplates?: Readonly<Record<string, string>>;
   refusalRecovery?: LockRecoveryContext;
   inheritedReferenceProvenance?: ReadonlyMap<string, ReferenceProvenance>;
-  /** References in the parameters a parent stack handed down, which its own pass resolves. */
-  handedDownTokens?: ReadonlySet<string>;
 }
 
 export interface NodeTrust {

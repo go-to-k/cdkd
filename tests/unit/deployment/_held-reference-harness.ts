@@ -5,6 +5,7 @@
 import { vi } from 'vite-plus/test';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { withNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
 import type { StackState } from '../../../src/types/state.js';
 
 export type Bag = Record<string, unknown>;
@@ -12,23 +13,29 @@ export type Bag = Record<string, unknown>;
 export const SECRET = '{{resolve:secretsmanager:app:SecretString:long::}}';
 export const SHORT = '{{resolve:secretsmanager:app:SecretString:short::}}';
 export const SECURE = '{{resolve:ssm:/app/secure:1}}';
+export const SSM_SECURE = '{{resolve:ssm-secure:/app/secure:1}}';
 export const PUBLIC = '{{resolve:ssm:/app/public:1}}';
 export const VALUE_OF: Record<string, string> = {
   [SECRET]: 'plain-secret-value',
   [SHORT]: 'q7',
   [SECURE]: 'plain-secure-value',
+  [SSM_SECURE]: 'plain-secure-value',
   [PUBLIC]: 'public-text',
 };
-export const SECRETS = [SECRET, SHORT, SECURE];
+export const SECRETS = [SECRET, SHORT, SECURE, SSM_SECURE];
 
 export async function deployOnce(input: {
   template: Bag;
   resources?: StackState['resources'];
   outputs?: Bag;
   options?: Bag;
+  stateVersion?: number;
+  /** The records of the nested stacks, by name, and their template files. */
+  children?: Record<string, StackState>;
+  nestedTemplates?: Record<string, string>;
 }) {
   const state = {
-    version: 19,
+    version: input.stateVersion ?? 19,
     stackName: 's',
     region: 'us-east-1',
     resources: structuredClone(input.resources ?? {}),
@@ -59,7 +66,10 @@ export async function deployOnce(input: {
   const journal: unknown[] = [];
   const engine = new DeployEngine(
     {
-      getState: vi.fn().mockResolvedValue({ state, etag: 'e0' }),
+      getState: vi.fn(async (name: string) => {
+        const found = name === 's' ? state : input.children?.[name];
+        return found === undefined ? null : { state: found, etag: 'e0' };
+      }),
       saveState,
       loadRollbackJournal: vi.fn().mockResolvedValue(null),
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
@@ -89,7 +99,12 @@ export async function deployOnce(input: {
     'us-east-1'
   );
   let thrown: unknown;
-  await engine.deploy('s', structuredClone(input.template) as never).catch((e: unknown) => {
+  const run = () => engine.deploy('s', structuredClone(input.template) as never);
+  await (
+    input.nestedTemplates === undefined
+      ? run()
+      : withNestedStackContext({ nestedTemplates: input.nestedTemplates } as never, run)
+  ).catch((e: unknown) => {
     thrown = e;
   });
   const saved = saveState.mock.calls

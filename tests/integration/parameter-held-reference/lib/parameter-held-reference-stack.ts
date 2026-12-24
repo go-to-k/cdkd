@@ -1,23 +1,47 @@
 import * as cdk from 'aws-cdk-lib';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
 import type { Construct } from 'constructs';
 
 const NAME_PREFIX = 'cdkd-held-ref-out';
+
+/** A function's environment takes any string, so verify.sh can put the reference text there. */
+const row = (scope: Construct, id: string, roleArn: string, value: string): void => {
+  new lambda.CfnFunction(scope, id, {
+    functionName: `${NAME_PREFIX}-${id.toLowerCase()}`,
+    runtime: 'nodejs22.x',
+    handler: 'index.handler',
+    role: roleArn,
+    code: { zipFile: 'exports.handler = async () => 1;' },
+    environment: { variables: { HELD: value } },
+  });
+};
 
 class ChildStack extends cdk.NestedStack {
   constructor(scope: Construct, id: string, props: cdk.NestedStackProps) {
     super(scope, id, props);
     const passed = new cdk.CfnParameter(this, 'Passed', { type: 'String' });
-    new ssm.CfnParameter(this, 'Nested', {
-      name: `${NAME_PREFIX}-nested`,
-      type: 'String',
-      value: passed.valueAsString,
-    });
+    const role = new cdk.CfnParameter(this, 'RoleArn', { type: 'String' });
+    row(this, 'Nested', role.valueAsString, passed.valueAsString);
+  }
+}
+
+interface OwnTextProps extends cdk.NestedStackProps {
+  text: string;
+}
+
+/** The parent does not pass the text, so its row does not change when this stack must run. */
+class OwnTextStack extends cdk.NestedStack {
+  constructor(scope: Construct, id: string, props: OwnTextProps) {
+    super(scope, id, props);
+    const role = new cdk.CfnParameter(this, 'RoleArn', { type: 'String' });
+    const own = new cdk.CfnParameter(this, 'OwnText', { default: props.text });
+    row(this, 'Own', role.valueAsString, own.valueAsString);
   }
 }
 
 /**
- * covers: AWS::SSM::Parameter
+ * covers: AWS::Lambda::Function
  * covers: AWS::CloudFormation::Stack
  */
 export class ParameterHeldReferenceStack extends cdk.Stack {
@@ -34,20 +58,24 @@ export class ParameterHeldReferenceStack extends cdk.Stack {
     const open = new cdk.CfnParameter(this, 'PublicText', { default: publicToken });
     const map = new cdk.CfnMapping(this, 'Texts', { mapping: { all: { secret: secretToken } } });
 
-    const row = (rowId: string, value: string): void => {
-      new ssm.CfnParameter(this, rowId, {
-        name: `${NAME_PREFIX}-${rowId.toLowerCase()}`,
-        type: 'String',
-        value,
-      });
-    };
-    row('Secret', secret.valueAsString);
-    row('Secure', secure.valueAsString);
-    row('Public', open.valueAsString);
-    row('Mapped', map.findInMap('all', 'secret'));
-    // Resolved by every earlier cdkd: the redeploy over an older record must not send it.
-    row('Joined', cdk.Fn.join('', ['joined-', secret.valueAsString]));
+    const role = new iam.Role(this, 'Role', {
+      roleName: `${NAME_PREFIX}-role`,
+      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+    });
 
-    new ChildStack(this, 'Child', { parameters: { Passed: secret.valueAsString } });
+    row(this, 'Secret', role.roleArn, secret.valueAsString);
+    row(this, 'Secure', role.roleArn, secure.valueAsString);
+    row(this, 'Public', role.roleArn, open.valueAsString);
+    row(this, 'Mapped', role.roleArn, map.findInMap('all', 'secret'));
+    // Resolved by every earlier cdkd: the redeploy over an older record must not send it.
+    row(this, 'Joined', role.roleArn, cdk.Fn.join('', ['joined-', secret.valueAsString]));
+
+    new ChildStack(this, 'Child', {
+      parameters: { Passed: secret.valueAsString, RoleArn: role.roleArn },
+    });
+    new OwnTextStack(this, 'OwnChild', {
+      text: secretToken,
+      parameters: { RoleArn: role.roleArn },
+    });
   }
 }

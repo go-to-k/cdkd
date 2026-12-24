@@ -93,11 +93,18 @@ import {
   SECRETS,
   SECURE,
   SHORT,
+  SSM_SECURE,
   VALUE_OF,
   type Bag,
 } from './_held-reference-harness.js';
 
-const TOKENS = { secret: SECRET, short: SHORT, secure: SECURE, public: PUBLIC };
+const TOKENS = {
+  secret: SECRET,
+  short: SHORT,
+  secure: SECURE,
+  'ssm-secure': SSM_SECURE,
+  public: PUBLIC,
+};
 
 /** How the text reaches the property: the node that reads it, and what declares it. */
 const SOURCES: Record<string, (token: string) => { node: unknown; template: Bag; options?: Bag }> =
@@ -137,8 +144,8 @@ const POSITIONS: Record<string, (node: unknown) => Bag> = {
   sub: (node) => ({ Description: { 'Fn::Sub': ['a-${V}', { V: node }] } }),
   chosen: (node) => ({ Description: { 'Fn::Select': [0, [node, 'other']] } }),
   base64: (node) => ({ Description: { 'Fn::Base64': node } }),
-  pieces: (node) => ({ Description: 'd', Layers: { 'Fn::Split': ['-', node] } }),
-  piece: (node) => ({ Description: { 'Fn::Select': [0, { 'Fn::Split': ['-', node] }] } }),
+  pieces: (node) => ({ Description: 'd', Layers: { 'Fn::Split': ['|', node] } }),
+  piece: (node) => ({ Description: { 'Fn::Select': [0, { 'Fn::Split': ['|', node] }] } }),
 };
 /** Positions whose property an earlier cdkd sent as the reference text, whole in the record. */
 const SENT_AS_TEXT = ['whole', 'member', 'list', 'taken', 'chosen', 'piece', 'pieces'];
@@ -232,7 +239,7 @@ describe('a reference held by a parameter or a mapping', () => {
 });
 
 const upgrades = rows.filter(([, position]) => SENT_AS_TEXT.includes(position));
-const PROVENANCES = ['no provenance', 'empty entry', 'region only'];
+const PROVENANCES = ['no provenance', 'empty entry'];
 
 /** The record an earlier cdkd left: the text in `properties`, and in AWS. */
 const olderRecord = (
@@ -245,7 +252,6 @@ const olderRecord = (
   const record = out['F']!;
   delete record.referenceProvenance;
   if (provenance === 'empty entry') record.referenceProvenance = { [token]: {} };
-  if (provenance === 'region only') record.referenceProvenance = { [token]: { region: 'us-east-1' } };
   if (observed) record.observedProperties = structuredClone(record.properties);
   return out;
 };
@@ -515,20 +521,82 @@ describe('what stays as it was', () => {
 });
 
 describe('an output', () => {
-  it.each(['secret', 'short', 'secure', 'public'])('%s: is recorded as the template spelling', async (kind) => {
+  const nodes: Record<string, { held: unknown; spelled: (text: string) => string }> = {
+    ref: { held: { Ref: 'P' }, spelled: (text) => text },
+    mapping: { held: { 'Fn::FindInMap': ['M', 'a', 'b'] }, spelled: (text) => text },
+    taken: { held: { 'Fn::If': ['Yes', { Ref: 'P' }, 'x'] }, spelled: (text) => text },
+    chosen: { held: { 'Fn::Select': [0, [{ Ref: 'P' }, 'x']] }, spelled: (text) => text },
+    member: { held: { 'Fn::Select': [1, { Ref: 'L' }] }, spelled: (text) => text },
+    join: { held: { 'Fn::Join': ['-', ['a', { Ref: 'P' }]] }, spelled: (text) => `a-${text}` },
+    'joined list': { held: { 'Fn::Join': ['-', { Ref: 'L' }] }, spelled: (text) => `x-${text}` },
+    sub: { held: { 'Fn::Sub': 'a-${P}' }, spelled: (text) => `a-${text}` },
+    'sub variable': {
+      held: { 'Fn::Sub': ['a-${V}', { V: { Ref: 'P' } }] },
+      spelled: (text) => `a-${text}`,
+    },
+  };
+  it.each(
+    Object.keys(nodes).flatMap((node) =>
+      Object.keys(TOKENS).flatMap((kind) => [
+        [node, kind, ''] as const,
+        [node, kind, 'around'] as const,
+      ])
+    )
+  )('%s, %s %s: is stored as the template spelling, and so is its export', async (node, kind, around) => {
     const token = TOKENS[kind as keyof typeof TOKENS];
+    const text = around === '' ? token : `pre-${token}-post`;
     const outputs = async (value: unknown) => {
       clearRecordedSecretExpressions();
       const template = {
-        ...templateOf({}, { Parameters: { P: { Type: 'String', Default: token } } }),
+        ...templateOf(
+          {},
+          {
+            Parameters: {
+              P: { Type: 'String', Default: text },
+              L: { Type: 'CommaDelimitedList', Default: `x,${text}` },
+            },
+            Mappings: { M: { a: { b: text } } },
+          }
+        ),
         Outputs: { O: { Value: value, Export: { Name: 'x' } } },
       };
       const run = await deployOnce({ template });
       expect(run.thrown).toBeUndefined();
-      expect(leaks([run.saved, logged.all])).toEqual([]);
+      expect(JSON.stringify([run.saved, run.journal, logged.all])).not.toMatch(
+        /pre-(q7|plain-)|"q7"|plain-sec/
+      );
       return run.after.outputs;
     };
-    expect(await outputs({ Ref: 'P' })).toEqual(await outputs(token));
+    const { held, spelled } = nodes[node]!;
+    expect(await outputs(held)).toEqual(await outputs(spelled(text)));
+  });
+});
+
+describe('what is not held by a parameter or a mapping', () => {
+  it.each([
+    ['a physical id', { Ref: 'R' }],
+    ['an attribute', { 'Fn::GetAtt': ['R', 'Arn'] }],
+    ['an attribute as a default', { 'Fn::FindInMap': ['M', 'a', 'none', { DefaultValue: { 'Fn::GetAtt': ['R', 'Arn'] } }] }],
+  ])('%s that reads like a reference is cut without a lookup', async (_label, read) => {
+    const id = `x-{{resolve:secretsmanager:app}}`;
+    const context = {
+      template: {
+        Resources: { R: { Type: 'AWS::SNS::Topic', Properties: {} } },
+        Mappings: { M: { a: { b: 'x' } } },
+      },
+      resources: {
+        R: { physicalId: id, resourceType: 'AWS::SNS::Topic', properties: {}, attributes: { Arn: id } },
+      },
+      parameters: {},
+      recordedSecretValues: new Map(),
+    } as never;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const whole = await resolver.resolve(read, context).catch(() => undefined);
+    aws.calls = 0;
+    clearRecordedSecretExpressions();
+    await resolver.resolve({ 'Fn::Split': ['-', read] }, context).catch(() => undefined);
+    expect(aws.calls).toBe(0);
+    expect(whole === undefined || typeof whole === 'string').toBe(true);
   });
 });
 
@@ -665,6 +733,83 @@ describe('a nested stack', () => {
       inheritedReferenceProvenance: snapshotPassProvenance(bag),
     };
   };
+  it.each([SECRET, SHORT, SECURE])('%s spelled in the row of the parent was always resolved', async (token) => {
+    const bag: RecordedSecretValues = new Map();
+    const row = { TemplateURL: 'x', Parameters: { P: token } };
+    const resolved = (await new IntrinsicFunctionResolver('us-east-1').resolve(row, {
+      template: { Resources: {} },
+      resources: {},
+      parameters: {},
+      recordedSecretValues: bag,
+    } as never)) as { Parameters: Bag };
+    recordNestedStackParameterExpressions(bag, 'AWS::CloudFormation::Stack', resolved, row);
+    const options = {
+      parameters: resolved.Parameters,
+      inheritedSecrets: bag,
+      inheritedReferenceProvenance: snapshotPassProvenance(bag),
+    };
+    const fresh = await deployOnce({ template: child, options });
+    const older = olderRecord(fresh.after.resources, token, 'empty entry', true);
+    expect((await deployOnce({ template: child, options, resources: older })).sent).toEqual([]);
+    // The parent now reads the same reference out of its own parameter: the child held the value.
+    const moved = await deployOnce({
+      template: child,
+      options: await passed(token),
+      resources: fresh.after.resources,
+    });
+    expect(moved.sent).toEqual([]);
+  });
+  it.each(
+    [SECRET, SHORT, SECURE].flatMap((token) =>
+      (['empty entry', 'no provenance'] as const).flatMap((left) =>
+        (['Description', 'FunctionName'] as const).map((key) => [token, left, key] as const)
+      )
+    )
+  )('%s, %s, %s: a child that now joins the text it was given', async (token, left, key) => {
+    const childOf = (node: unknown): Bag => ({
+      Parameters: { P: { Type: 'String' } },
+      Resources: { F: { Type: 'AWS::Lambda::Function', Properties: { [key]: node } } },
+    });
+    const options = await passed(token);
+    const fresh = await deployOnce({ template: childOf({ Ref: 'P' }), options });
+    const older = olderRecord(fresh.after.resources, token, left, true);
+    logged.warn.length = 0;
+    const template = childOf({ 'Fn::Join': ['', [{ Ref: 'P' }]] });
+    const run = await deployOnce({ template, options, resources: older });
+    const said = logged.warn.filter((line) => line.includes(`F.${key}: AWS `));
+    if (key === 'Description') {
+      expect(run.sent).toEqual([{ op: 'update', id: 'F', props: { [key]: VALUE_OF[token] } }]);
+      expect(said).toEqual([]);
+    } else {
+      expect(run.sent).toEqual([]);
+      expect(said).toHaveLength(1);
+    }
+    const again = await deployOnce({ template, options, resources: run.after.resources });
+    expect(again.sent).toEqual([]);
+    expect(logged.warn.filter((line) => line.includes(`F.${key}: AWS `))).toEqual(said);
+  });
+  it('a condition compares the value, and an approval sees what it removes', async () => {
+    const conditional = (gate: string): Bag => ({
+      Parameters: { P: { Type: 'String' } },
+      Conditions: { IsText: { 'Fn::Equals': [{ Ref: 'P' }, gate] } },
+      Resources: {
+        F: { Type: 'AWS::Lambda::Function', Properties: { MemorySize: 128 } },
+        G: { Type: 'AWS::DynamoDB::Table', Condition: 'IsText', Properties: { TableName: 't' } },
+      },
+    });
+    const options = await passed(SECRET);
+    const kept = await deployOnce({ template: conditional(VALUE_OF[SECRET]!), options });
+    expect(kept.sent.map((call) => call.id).sort()).toEqual(['F', 'G']);
+    const approveDeployment = vi.fn().mockResolvedValue(true);
+    const run = await deployOnce({
+      template: conditional('another value'),
+      options: { ...options, requireApproval: 'destructive', approveDeployment },
+      resources: kept.after.resources,
+    });
+    expect(run.thrown).toBeUndefined();
+    expect(JSON.stringify(approveDeployment.mock.calls)).toContain('"G"');
+    expect(run.sent.map((call) => [call.op, call.id])).toEqual([['delete', 'G']]);
+  });
   it.each(
     [SECRET, SHORT, SECURE].flatMap((token) => [1, 2].map((depth) => [token, depth] as const))
   )('%s, %i deep: the child gets the value, and an older child gets it once', async (token, depth) => {

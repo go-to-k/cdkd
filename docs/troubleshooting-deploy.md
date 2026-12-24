@@ -196,7 +196,7 @@ not show that the value was a secret, so the check that reads the template
 (["The following custom resources pass a secure dynamic reference"](troubleshooting-templates.md#the-following-custom-resources-pass-a-secure-dynamic-reference))
 could not catch it. cdkd refuses before the handler runs.
 
-The secret arrives by one of two routes:
+The secret arrives by one of three routes:
 
 - A plain `{{resolve:ssm:...}}` reference names a parameter that is a
   SecureString. Pass the parameter's name or ARN, and have the handler read
@@ -204,6 +204,12 @@ The secret arrives by one of two routes:
 - A nested stack's child stack reads a parameter that the parent filled from
   a secret. Pass the secret's name down as the parameter, and not the resolved
   value.
+- A parameter or a mapping of the same template holds the reference, and the
+  custom resource reads it with `Ref` or `Fn::FindInMap`. Put the secret's name
+  or ARN there instead. A `{{resolve:secretsmanager:...}}` or
+  `{{resolve:ssm-secure:...}}` reference found this way stops the deploy before
+  anything changes, with "The following custom resources read a parameter or a
+  mapping that holds a secure dynamic reference".
 
 A value derived from a secret, such as its base64 encoding or a fragment of
 it, is refused too.

@@ -107,7 +107,7 @@ afterEach(() => {
 
 function comparisonContext(extra: Partial<ResolverContext> = {}): ResolverContext {
   return {
-    template: { Resources: {} },
+    template: { Parameters: { Conn: { Type: 'String' } }, Resources: {} },
     resources: {},
     parameters: { Conn: SPELLING },
     skipDynamicReferences: true,

@@ -376,9 +376,26 @@ export function withRebaselinedFingerprints<T extends object>(
     else next.push([key, value]);
     changed = true;
   }
-  return changed
-    ? { ...record, maskedPropertyInputFingerprints: Object.fromEntries(next) }
-    : record;
+  if (!changed) return record;
+  const references = (record as { maskedPropertyReferenceFingerprints?: unknown })
+    .maskedPropertyReferenceFingerprints;
+  return {
+    ...record,
+    maskedPropertyInputFingerprints: Object.fromEntries(next),
+    // Bound to the text alone until now: bound to the inputs, or the next diff finds none.
+    ...(isPlainObject(references) && {
+      maskedPropertyReferenceFingerprints: Object.fromEntries(
+        Object.entries(references).map(([key, value]) => {
+          const split = typeof value === 'string' ? splitReferenceFingerprint(value) : undefined;
+          return split !== undefined &&
+            Object.hasOwn(fingerprints, key) &&
+            split.binding === text.get(key)
+            ? [key, `${split.digest}+${fingerprints[key]}`]
+            : [key, value];
+        })
+      ),
+    }),
+  };
 }
 
 /**

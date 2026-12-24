@@ -521,15 +521,25 @@ fed such a reference reports a phantom change on every
 A child `Fn::Split` over such a parameter keeps each reference whole in its
 piece, as the deploy's child keeps the secret, when the parent's deploy
 resolves that reference before handing the value down: one the parent's row
-spells in a literal, `Fn::Join` or `Fn::Sub`, or one the parent itself received
-that way. Reference text the parent passes down as plain text (a `Ref` to its
-own parameter, an `Fn::FindInMap` value) is split as text, as the deploy splits
-it. A secret whose value itself holds the delimiter splits differently on the
+spells, one its own parameter or mapping holds, or one it received itself.
+Text the child's own parameter or mapping holds is split as text first, and the
+references left in the pieces are resolved. A `NoEcho` parameter keeps the
+reference as text. A secret whose value itself holds the delimiter splits differently on the
 deploy, so a resource reading such a split reports a change on every run.
 
 `cdkd diff` additionally warns for any parameter whose declared `Type` **could**
 lose the plaintext under coercion, because `cdkd deploy` refuses that parameter
 when the coercion actually destroys it.
+
+## When a condition reads a reference a parameter holds
+
+A condition compares the text of a reference its own stack's parameter holds.
+In a nested child whose parent passes such a parameter with `Ref`, it compares
+the value, as CloudFormation does. An earlier cdkd compared the text there too,
+so the first deploy after an upgrade can create or delete what the condition
+gates. For a public `ssm` parameter the diff shows that change. For a secret it
+names the gated resources in a warning, because it reads no secret, and
+`--require-approval` asks once the deploy has the value.
 
 ## When a recorded condition verdict is reused
 

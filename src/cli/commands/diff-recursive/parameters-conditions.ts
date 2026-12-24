@@ -119,19 +119,39 @@ export function warnMovedConditions(
   conditions: ReadonlySet<string>,
   stackName: string
 ): void {
-  const gated = [
-    ...Object.entries(template.Resources ?? {}),
-    ...Object.entries(template.Outputs ?? {}),
-  ]
+  const gated = gatedOn(template, conditions);
+  if (gated.length === 0) return;
+  logger.warn(
+    safeMsg`Stack ${displayStackName(stackName)}: ${gated.map((name) => displayIdent(name)).join(', ')} depend on a condition over a value the parent stack's deploy changes. This diff decides the condition on the current value, so the deploy may create or delete them.`
+  );
+}
+
+/**
+ * An earlier cdkd handed such a parameter the reference's text, so the deployed resources follow
+ * a comparison of that text. The diff reads no secret, so it cannot say which way it turns.
+ */
+export function warnConditionsOverResolvedText(
+  template: CloudFormationTemplate,
+  undecided: readonly string[],
+  parameters: readonly string[],
+  stackName: string
+): void {
+  if (parameters.length === 0) return;
+  const reading = unknownConditionNames(template, new Set(parameters));
+  const gated = gatedOn(template, new Set(undecided.filter((name) => reading.has(name))));
+  if (gated.length === 0) return;
+  logger.warn(
+    safeMsg`Stack ${displayStackName(stackName)}: ${gated.map((name) => displayIdent(name)).join(', ')} depend on a condition over a parameter that receives a secret. An earlier cdkd compared the text of the {{resolve:...}} reference there; the deploy compares the secret's value, as CloudFormation does, so it may create or delete them. This diff reads no secret and shows no such change.`
+  );
+}
+
+function gatedOn(template: CloudFormationTemplate, conditions: ReadonlySet<string>): string[] {
+  return [...Object.entries(template.Resources ?? {}), ...Object.entries(template.Outputs ?? {})]
     .filter(([, entry]) => {
       const condition = (entry as { Condition?: unknown } | undefined)?.Condition;
       return typeof condition === 'string' && conditions.has(condition);
     })
     .map(([name]) => name);
-  if (gated.length === 0) return;
-  logger.warn(
-    safeMsg`Stack ${displayStackName(stackName)}: ${gated.map((name) => displayIdent(name)).join(', ')} depend on a condition over a value the parent stack's deploy changes. This diff decides the condition on the current value, so the deploy may create or delete them.`
-  );
 }
 
 /**

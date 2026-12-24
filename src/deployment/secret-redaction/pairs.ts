@@ -98,6 +98,35 @@ const intrinsicLeafResolutionsOf = new WeakMap<
   WeakMap<object, IntrinsicLeafResolution | typeof CONFLICTING_LEAF_RESOLUTION>
 >();
 
+const leafResolutionSourcesOf = new WeakMap<RecordedSecretValues, Set<RecordedSecretValues>>();
+
+/** Linked, not copied: leaves are keyed weakly, so `from` cannot be listed. */
+export function carryLeafResolutions(from: RecordedSecretValues, to: RecordedSecretValues): void {
+  let sources = leafResolutionSourcesOf.get(to);
+  if (sources === undefined) leafResolutionSourcesOf.set(to, (sources = new Set()));
+  sources.add(from);
+}
+
+/** The bags whose record of a template node stands for `secrets`, its own first. */
+export function leafResolutionBags(secrets: RecordedSecretValues): RecordedSecretValues[] {
+  return [secrets, ...(leafResolutionSourcesOf.get(secrets) ?? [])];
+}
+
+function recordedLeafOf(
+  secrets: RecordedSecretValues,
+  source: object
+): IntrinsicLeafResolution | undefined {
+  let found: IntrinsicLeafResolution | undefined;
+  for (const bag of leafResolutionBags(secrets)) {
+    const leaf = intrinsicLeafResolutionsOf.get(bag)?.get(source);
+    if (leaf === undefined) continue;
+    if (leaf === CONFLICTING_LEAF_RESOLUTION) return undefined;
+    if (found !== undefined && !sameLeafResolution(found, leaf)) return undefined;
+    found = leaf;
+  }
+  return found;
+}
+
 export function recordIntrinsicLeafResolution(
   secrets: RecordedSecretValues,
   source: object,
@@ -138,8 +167,7 @@ export function intrinsicLeafResolutionOf(
   secrets: RecordedSecretValues,
   source: object
 ): IntrinsicLeafResolution | undefined {
-  const resolution = intrinsicLeafResolutionsOf.get(secrets)?.get(source);
-  return resolution === CONFLICTING_LEAF_RESOLUTION ? undefined : resolution;
+  return recordedLeafOf(secrets, source);
 }
 
 export function recordIntrinsicLeafResolutionAs(
@@ -197,8 +225,8 @@ export function substitutedSpellingOf(
   source: object,
   resolvedValue: string
 ): string | undefined {
-  const resolution = intrinsicLeafResolutionsOf.get(secrets)?.get(source);
-  if (resolution === undefined || resolution === CONFLICTING_LEAF_RESOLUTION) return undefined;
+  const resolution = recordedLeafOf(secrets, source);
+  if (resolution === undefined) return undefined;
   if (!resolution.complete || resolution.output !== resolvedValue) return undefined;
   if (resolution.substitutions.length !== 1) return undefined;
   const [substitution] = resolution.substitutions as [DynamicReferenceSubstitution];

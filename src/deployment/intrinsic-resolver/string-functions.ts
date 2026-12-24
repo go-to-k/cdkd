@@ -264,7 +264,7 @@ export async function resolveSelect(
     : resolvedList[position];
   // allow-template-keyed-bag-read: a checked non-negative integer index into an array
   const chosen: unknown = Array.isArray(list) ? list[position] : undefined;
-  if (context.recordedSecretValues !== undefined && readsHeldText(chosen)) {
+  if (context.recordedSecretValues !== undefined && readsHeldText(chosen, context.template)) {
     const own = intrinsicLeafResolutionOf(context.recordedSecretValues, chosen as object);
     if (own !== undefined && own.input !== own.output && own.output === result) {
       recordIntrinsicLeafResolutionAs(context.recordedSecretValues, selectSource, chosen);
