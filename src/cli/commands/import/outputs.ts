@@ -192,9 +192,12 @@ export async function recordImportedOutputs(
     else delete stackState.outputReferenceProvenance;
     const skipped = engine.outputsRun.skippedOutputs;
     if (skipped && Object.keys(skipped).length > 0) stackState.skippedOutputs = { ...skipped };
-    // An unknown set publishes nothing: the index keeps what it holds rather than dropping exports.
-    if (names === undefined) return { publish: async () => undefined };
-    indexNames = names.filter((name) => Object.hasOwn(stackState.outputs, name));
+    // A legacy bag left without a set keeps its index entries; an empty bag retires them, as state
+    // then holds nothing to import.
+    if (names === undefined && Object.keys(recorded.outputs).length > 0) {
+      return { publish: async () => undefined };
+    }
+    indexNames = (names ?? []).filter((name) => Object.hasOwn(stackState.outputs, name));
   } catch (err) {
     // The error can quote a resolved value: log its class only.
     deps.logger.warn(
@@ -250,13 +253,18 @@ function keepUnproducedStoredOutputs(
   let bag = outputs;
   let names = exportNames;
   if (unproduced.length > 0) {
+    // Stored values must not be positioned by today's template, as the no-change merge rules.
     if (bagHoldsSecretExpression(outputs) && !bagHoldsSecretExpression(persisted)) {
       bag = persisted;
       names = existingState.exportNames;
+      run.outputsSourceUsable = false;
     } else {
       const carried: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
       Object.assign(carried, outputs);
-      for (const key of unproduced) carried[key] = persisted[key];
+      for (const key of unproduced) {
+        carried[key] = persisted[key];
+        Reflect.deleteProperty(run.outputsTemplateSource, key);
+      }
       bag = carried;
     }
   }

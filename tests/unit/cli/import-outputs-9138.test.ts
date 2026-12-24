@@ -656,6 +656,44 @@ describe('recordImportedOutputs (#9138)', () => {
     expect('exportNames' in state).toBe(false);
   });
 
+  it('retires the refused alias from the index even when the set is left unknown', async () => {
+    const existing = record({
+      outputs: { 'exp-noecho-9138-value': 'stored' },
+      exportNames: ['exp-noecho-9138-value'],
+    });
+    const state = record();
+    const pass = await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template({}, { Hidden: { Type: 'String', NoEcho: true, Default: 'noecho-9138-value' } }),
+      state,
+      existing
+    );
+    await pass.publish(state);
+    expect(updateForStack).toHaveBeenCalledTimes(1);
+    expect(updateForStack.mock.calls[0]![2]).toEqual({});
+  });
+
+  it('publishes a kept stored value as stored, never positioned by today\'s template', async () => {
+    const legacy = record({ outputs: { Old: 'old', 'exp-noecho-9138-value': 'stored' } });
+    const state = record();
+    const pass = await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template(
+        { Old: { Value: `{{resolve:secretsmanager:${SECRET_ID}:SecretString:password}}` } },
+        { Hidden: { Type: 'String', NoEcho: true, Default: 'noecho-9138-value' } }
+      ),
+      state,
+      legacy
+    );
+    expect(state.outputs).toEqual({ Old: 'old' });
+    await pass.publish(state);
+    expect(updateForStack.mock.calls[0]![2]).toEqual({ Old: 'old' });
+  });
+
   it('lists and publishes a legacy record\'s surviving keys when a refusal trims its kept bag', async () => {
     const legacy = record({
       outputs: { Old: 'old', 'exp-noecho-9138-value': 'stored' },
