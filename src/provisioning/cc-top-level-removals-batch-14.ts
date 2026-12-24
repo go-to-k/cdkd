@@ -304,7 +304,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ConnectCampaignFlowArn: refused16(
         'the campaign service requires ConnectCampaignFlowArn while Type is JOURNEY',
         'keep ConnectCampaignFlowArn in the template',
-        { onlyWhileSiblingValue: { property: 'Type', values: ['JOURNEY'], orUndeclared: true } }
+        {
+          onlyWhileSiblingValue: { property: 'Type', values: ['JOURNEY'], orUndeclared: true },
+          onlyWhileUndeclared: ['ChannelSubtypeConfig'],
+        }
       ),
       Source: refused16(
         'the campaign service rejects an update that removes the source',

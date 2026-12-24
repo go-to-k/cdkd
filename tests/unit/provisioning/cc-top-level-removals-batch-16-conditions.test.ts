@@ -284,6 +284,12 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
     expect(refused(type, 'EndpointType', {}, { EndpointDetails: [details.EndpointDetails, undefined] })).toBe(false);
   });
 
+  it('leaves the flow of a campaign with its own channel configuration to AWS', () => {
+    const find = (kept: Props) => refused('AWS::ConnectCampaignsV2::Campaign', 'ConnectCampaignFlowArn', kept);
+    expect(find({})).toBe(true);
+    expect(find({ ChannelSubtypeConfig: { Telephony: {} } })).toBe(false);
+  });
+
   it('refuses the removal of an enabled DataZone single sign-on only', () => {
     const type = 'AWS::DataZone::Domain';
     const find = (value: Props) =>
@@ -295,7 +301,7 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
     expect(plan({ Type: 'DISABLED' })).toBe(false);
   });
 
-  it('treats a removed ID namespace role as kept, so destroy deletes the namespace first', () => {
+  it('treats a removed ID namespace role as kept', () => {
     expect(confirmableRemovals('AWS::EntityResolution::IdNamespace', {}, new Set(['RoleArn']))).toEqual([]);
   });
 

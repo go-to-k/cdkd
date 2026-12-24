@@ -43,7 +43,7 @@ export const IN_BATCH_3_16 = {
   schema: {
     CheckpointVersion: refused16(
       'without CheckpointVersion Glue has nothing to change, or no checkpoint for a Compatibility change',
-      'keep CheckpointVersion, or change Description in the same deploy',
+      'keep CheckpointVersion, or change Description and leave Compatibility as it is in the same deploy',
       { unlessSiblingChanges: ['Description'] }
     ),
     Description: refused16(
