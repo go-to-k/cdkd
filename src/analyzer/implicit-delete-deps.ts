@@ -852,22 +852,26 @@ function isVpcHandler(
   return recordedDependencies(handler).some((d) => own(d)?.resourceType === 'AWS::EC2::Subnet');
 }
 
-type OwnResource = (id: string) => DeleteOrderingResource | undefined;
-
-function ownResource(
-  bag: Record<string, DeleteOrderingResource>,
-  id: string
-): DeleteOrderingResource | undefined {
-  return Object.prototype.hasOwnProperty.call(bag, id) && typeof bag[id] === 'object'
-    ? (bag[id] ?? undefined)
-    : undefined;
-}
-
-/** What running code loses when it is deleted first: its role's policies and its network path. */
-function runtimeTargets(
+/**
+ * A custom resource's handler runs during its Delete, so its role's policies and VPC network path
+ * must be deleted after it.
+ */
+function computeCustomResourceRuntimeEdges(
   resources: Record<string, DeleteOrderingResource>,
-  inContext: OwnResource
-): { policiesOfRole: Map<string, string[]>; networkPath: string[] } {
+  context: Record<string, DeleteOrderingResource>,
+  existing: readonly ImplicitDeleteEdge[]
+): ImplicitDeleteEdge[] {
+  const own = (bag: Record<string, DeleteOrderingResource>, id: string) =>
+    Object.prototype.hasOwnProperty.call(bag, id) && typeof bag[id] === 'object' && bag[id] !== null
+      ? bag[id]
+      : undefined;
+  const inContext = (id: string) => own(context, id);
+
+  const customResources = Object.entries(resources).filter(
+    ([, r]) => typeof r === 'object' && r !== null && isCustomResourceType(r.resourceType)
+  );
+  if (customResources.length === 0) return [];
+
   const policiesOfRole = new Map<string, string[]>();
   const networkPath: string[] = [];
   for (const [id, r] of Object.entries(resources)) {
@@ -881,26 +885,6 @@ function runtimeTargets(
       policiesOfRole.set(roleId, list);
     }
   }
-  return { policiesOfRole, networkPath };
-}
-
-/**
- * A custom resource's handler runs during its Delete, so its role's policies and VPC network path
- * must be deleted after it.
- */
-function computeCustomResourceRuntimeEdges(
-  resources: Record<string, DeleteOrderingResource>,
-  context: Record<string, DeleteOrderingResource>,
-  existing: readonly ImplicitDeleteEdge[]
-): ImplicitDeleteEdge[] {
-  const inContext = (id: string) => ownResource(context, id);
-
-  const customResources = Object.entries(resources).filter(
-    ([, r]) => typeof r === 'object' && r !== null && isCustomResourceType(r.resourceType)
-  );
-  if (customResources.length === 0) return [];
-
-  const { policiesOfRole, networkPath } = runtimeTargets(resources, inContext);
   if (policiesOfRole.size === 0 && networkPath.length === 0) return [];
 
   const { add: addEdge, edges } = cycleSafeEdgeAdder(context, existing);
@@ -986,17 +970,19 @@ function computeCustomResourceRuntimeEdges(
 
 const FARGATE_PROVIDERS: ReadonlySet<unknown> = new Set(['FARGATE', 'FARGATE_SPOT']);
 
-/** What else an instance's way out can need: a way into an endpoint or a NAT instance. */
-const INSTANCE_NETWORK_PATH_TYPES: ReadonlySet<string> = new Set([
+/**
+ * What else the ECS agent of an instance can need: a way into an endpoint or a NAT instance, a
+ * public address, a VPN, and its credentials.
+ */
+const INSTANCE_RUNTIME_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::SecurityGroupIngress',
+  'AWS::EC2::EIP',
   'AWS::EC2::EIPAssociation',
-]);
-
-const INSTANCE_ROLE_PATH_TYPES: ReadonlySet<string> = new Set([
-  'AWS::EC2::LaunchTemplate',
-  'AWS::AutoScaling::LaunchConfiguration',
+  'AWS::EC2::VPNConnection',
+  'AWS::EC2::VPNConnectionRoute',
   'AWS::IAM::InstanceProfile',
   'AWS::IAM::Role',
+  ...IAM_ROLE_POLICY_TYPES,
 ]);
 
 function onlyFargate(strategy: unknown): boolean {
@@ -1022,27 +1008,25 @@ function computeEcsServiceRuntimeEdges(
     ([, r]) => r?.resourceType === 'AWS::ECS::Service' && r.properties?.['LaunchType'] !== 'FARGATE'
   );
   if (services.length === 0) return [];
-  const inContext = (id: string) => ownResource(context, id);
-  const { policiesOfRole, networkPath } = runtimeTargets(resources, inContext);
-  const typeOf = (id: string) => inContext(id)?.resourceType;
-  const targets = [
-    ...networkPath,
-    ...Object.keys(resources).filter((id) => INSTANCE_NETWORK_PATH_TYPES.has(typeOf(id) ?? '')),
-  ];
-  if (policiesOfRole.size === 0 && targets.length === 0) return [];
+  const own = (id: string) =>
+    Object.prototype.hasOwnProperty.call(context, id) ? context[id] : undefined;
+  const typeOf = (id: string) => own(id)?.resourceType ?? '';
+  const targets = Object.keys(resources).filter(
+    (id) => HANDLER_NETWORK_PATH_TYPES.has(typeOf(id)) || INSTANCE_RUNTIME_TYPES.has(typeOf(id))
+  );
+  if (targets.length === 0) return [];
   const { add, edges } = cycleSafeEdgeAdder(context, existing);
 
-  const reach = (start: string, follow?: ReadonlySet<string>): string[] => {
+  const reachesGroup = (start: string): boolean => {
     const seen = new Set<string>([start]);
     for (const id of seen) {
-      for (const dep of recordedDependencies(inContext(id))) {
-        if (!follow || follow.has(typeOf(dep) ?? '')) seen.add(dep);
-      }
+      if (typeOf(id) === 'AWS::AutoScaling::AutoScalingGroup') return true;
+      for (const dep of recordedDependencies(own(id))) seen.add(dep);
     }
-    return [...seen];
+    return false;
   };
-  const providers = Object.keys(context).filter(
-    (id) => typeOf(id) === 'AWS::ECS::CapacityProvider'
+  const anyProvider = Object.keys(context).some(
+    (id) => typeOf(id) === 'AWS::ECS::CapacityProvider' && reachesGroup(id)
   );
 
   for (const [serviceId, service] of services) {
@@ -1051,22 +1035,11 @@ function computeEcsServiceRuntimeEdges(
       service.properties?.['CapacityProviderStrategy'] ??
       service.observedProperties?.['CapacityProviderStrategy'];
     if (onlyFargate(strategy)) continue;
-    // A service can name a provider by its plain name, or leave it to the cluster, so each provider
-    // of the stack counts.
-    const groups = new Set(
-      [serviceId, ...(service.properties?.['LaunchType'] ? [] : providers)]
-        .flatMap((id) => reach(id))
-        .filter((id) => typeOf(id) === 'AWS::AutoScaling::AutoScalingGroup')
-    );
-    // A group that does not wait for the service is deleted beside it, which ends the instances and
-    // the drain.
-    if (groups.size === 0) continue;
-    for (const groupId of groups) {
-      for (const roleId of reach(groupId, INSTANCE_ROLE_PATH_TYPES)) {
-        for (const policyId of policiesOfRole.get(roleId) ?? []) add(serviceId, policyId);
-      }
-    }
-    // Of every VPC: the way out can lead through another one.
+    // A service can name a provider by its plain name, or leave it to the cluster, so any provider
+    // of the stack counts. A group that does not wait for the service is deleted beside it, which
+    // ends the instances and the drain.
+    if (!(anyProvider && !service.properties?.['LaunchType']) && !reachesGroup(serviceId)) continue;
+    // Not traced: roles are named by plain text too, and the way out can lead through another VPC.
     for (const targetId of targets) add(serviceId, targetId);
   }
   return edges;

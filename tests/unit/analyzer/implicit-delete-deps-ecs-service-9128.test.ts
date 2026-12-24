@@ -38,6 +38,8 @@ function stack(
   };
 }
 
+const HELD = ['Attach', 'Grants', 'Igw', 'Profile', 'Role', 'Route', 'TableAssoc'];
+
 const after = (resources: Record<string, DeleteOrderingResource>, id = 'Service'): string[] =>
   computeImplicitDeleteEdges(resources)
     .filter((edge) => edge.before === id)
@@ -46,7 +48,7 @@ const after = (resources: Record<string, DeleteOrderingResource>, id = 'Service'
 
 describe('an ECS service is deleted before what its instances need to report the drain (#9128)', () => {
   it('keeps the network path and the instance role policies until the service is gone', () => {
-    expect(after(stack())).toEqual(['Attach', 'Grants', 'Igw', 'Route', 'TableAssoc']);
+    expect(after(stack())).toEqual(HELD);
   });
 
   it('keeps the endpoint and its security group rule in a VPC without a route out', () => {
@@ -79,13 +81,7 @@ describe('an ECS service is deleted before what its instances need to report the
   });
 
   it('reaches the group through the cluster association alone (a default strategy)', () => {
-    expect(after(stack({ Service: r('AWS::ECS::Service', ['Cluster', 'ClusterAssoc']) }))).toEqual([
-      'Attach',
-      'Grants',
-      'Igw',
-      'Route',
-      'TableAssoc',
-    ]);
+    expect(after(stack({ Service: r('AWS::ECS::Service', ['Cluster', 'ClusterAssoc']) }))).toEqual(HELD);
   });
 
   it("follows the cluster's default strategy when the service names no capacity", () => {
@@ -143,16 +139,15 @@ describe('an ECS service is deleted before what its instances need to report the
     expect(edges).toContain('Grants');
   });
 
-  it('ignores a role that only the user data names', () => {
+  it('holds a policy and an address that nothing in the stack links to the instances', () => {
     const edges = after(
       stack({
-        Fn: r('AWS::Lambda::Function', ['Role2']),
-        Role2: r('AWS::IAM::Role'),
-        Grants2: r('AWS::IAM::Policy', ['Role2']),
-        Lt: r('AWS::EC2::LaunchTemplate', ['Profile', 'Sg', 'Fn']),
+        Submit: r('AWS::IAM::Policy', [], { Roles: ['external-ecs'] }),
+        Address: r('AWS::EC2::EIP', []),
+        Vpn: r('AWS::EC2::VPNConnection', []),
       })
     );
-    expect(edges).toEqual(['Attach', 'Grants', 'Igw', 'Route', 'TableAssoc']);
+    expect(edges).toEqual(expect.arrayContaining(['Submit', 'Address', 'Vpn']));
   });
 
   it('orders a stack with very many services and rules', () => {
