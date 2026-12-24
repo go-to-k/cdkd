@@ -25,6 +25,12 @@ import {
 import { failedUpdate, serviceHolds } from './service-api-update.js';
 import { SERVICE_UPDATES } from './service-api-update-types.js';
 import { withoutServiceAddedEntries } from '../cc-service-added-entries.js';
+import {
+  keptAliasEntriesWarning,
+  unsettledAliasNames,
+  withAliasesPrevious,
+  withAliasesRead,
+} from '../cc-read-model-aliases.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
@@ -210,9 +216,11 @@ export async function confirmLateApplyRevert(
   const serviceTagged =
     input.resourceType === SEGMENT_TYPE || SERVICE_TAG_TYPES.has(input.resourceType);
   const segmentTags = (name: string) => name === 'Tags' && (serviceTagged || omics);
-  const removals = new Set(
-    confirmableRemovals(input.resourceType, desired, context?.unsettledProperties)
-  );
+  const unsettled = new Set([
+    ...(context?.unsettledProperties ?? []),
+    ...unsettledAliasNames(input.resourceType, context?.unsettledProperties),
+  ]);
+  const removals = new Set(confirmableRemovals(input.resourceType, desired, unsettled));
   const kept = CC_SWITCHES.get(input.resourceType);
   if (
     kept !== undefined &&
@@ -221,7 +229,7 @@ export async function confirmLateApplyRevert(
   ) {
     removals.delete(kept.property);
   }
-  const names = [...(context?.unsettledProperties ?? [])].filter(
+  const names = [...unsettled].filter(
     (name) => desired[name] !== undefined || segmentTags(name) || removals.has(name)
   );
   if (names.length === 0) return input.first;
@@ -265,10 +273,30 @@ export async function confirmLateApplyRevert(
     serviceNames().length > 0 && progressOf(live) === 'failed';
   // A re-send detaches the Classic ELB policies again: only a read after it proves them attached.
   let attachmentsProven = false;
+  let keptWarned = false;
   for (;;) {
-    const live = withoutHeldBeforeLive(
+    const aliased = withAliasesRead(
       input.resourceType,
       withoutServiceAddedEntries(input.resourceType, await input.read(), desired),
+      {
+        desired,
+        owners: [
+          desired,
+          input.previous,
+          context?.unsettledRecordedValues,
+          context?.unsettledForwardValues,
+        ],
+        attempted: context?.unsettledItems,
+        unsettled: context?.unsettledProperties,
+      }
+    );
+    if (aliased.kept !== undefined && !keptWarned) {
+      keptWarned = true;
+      input.warn(keptAliasEntriesWarning(input.logicalId, input.resourceType, aliased.kept));
+    }
+    const live = withoutHeldBeforeLive(
+      input.resourceType,
+      aliased.live,
       context,
       desired,
       input.previous
@@ -359,12 +387,15 @@ export async function confirmLateApplyRevert(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
         );
         throwIfDeadlineExpired();
+        const base =
+          previous ??
+          (aliased.names === undefined ? undefined : withAliasesPrevious(input.previous, aliased));
         try {
           result = await input.resend(
             removals.size === 0
-              ? previous
+              ? base
               : withManagedClassicElbPolicies(
-                  withRemovalsToResend(previous ?? input.previous, removals, off, live),
+                  withRemovalsToResend(base ?? input.previous, removals, off, live),
                   elbPolicies('Policies') && removals.has('Policies')
                     ? previouslyManaged
                     : undefined

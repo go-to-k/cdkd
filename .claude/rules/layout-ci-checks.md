@@ -119,4 +119,4 @@ shared `gh-subject.ts`, run from `issue-conventions.yml` on `issues` /
   of #N` needs `Class-closure-test: <path>` lines, each a `tests/**`
   `.test.ts` or `.test-d.ts` it adds or modifies, or `Class-closure-test: none —
   <reason>` (implement.md §5-b). Not a body regex: quoted text must not
-  trigger. One declared key (Tooling Policy rule 2); unreadable fails closed.
+  trigger. Unreadable fails closed; the release-please PR is skipped.

@@ -59,6 +59,7 @@ Most first-week problems are one of these.
 | `The following resource types are not supported by cdkd` | cdkd cannot provision the type | [An unsupported resource type](troubleshooting-templates.md#an-unsupported-resource-type) |
 | `s3:PutObject` denied, `ECR login failed`, `Docker push failed` | Asset storage is missing or not writable | ["Asset publishing failed"](troubleshooting-assets.md#asset-publishing-failed) |
 | `self-signed certificate in certificate chain` | cdkd is not using your proxy | ["self-signed certificate in certificate chain" on the very first command](#self-signed-certificate-in-certificate-chain-on-the-very-first-command) |
+| An ECS service that `did not reach steady state`, or a custom resource that failed without a clear reason | The cause is in a stopped task, a log or CloudTrail | [`cdkd diagnose`](cli-diagnose.md) (experimental) |
 | A deploy stopped partway and the stack's state is unclear | A failed or interrupted deploy | [After a failed or interrupted deploy](troubleshooting-failed-deploy.md) |
 
 ## How to read a cdkd error
@@ -376,11 +377,15 @@ name that two state prefixes record.
 
 [Templates cdkd refuses](troubleshooting-templates.md): an unsupported
 resource type, and the checks that stop a deploy before any AWS call.
+[`cdkd validate`](cli-validate.md) (experimental) reports most of these refusals for
+every stack in one run.
 
 ### A deploy that fails on one resource
 
 [Failures during a deploy](troubleshooting-deploy.md): a refused replacement,
 a Lambda function, an ACM certificate, a custom resource.
+[`cdkd diagnose`](cli-diagnose.md) (experimental) looks up the ECS and custom
+resource logs and the failed AWS calls behind the error.
 
 ### A reference cdkd cannot resolve
 

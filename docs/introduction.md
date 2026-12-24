@@ -67,6 +67,9 @@ cdkd also covers the work around a deploy:
   outside cdkd. See [Detect and Fix Drift](drift.md).
 - **Deployment history.** `cdkd events` shows what each past deploy did. See
   [Review Past Deploys](deployment-events.md).
+- **Checks before and after a deploy** (experimental). [`cdkd validate`](cli-validate.md)
+  lists the problems that would stop a deploy, and
+  [`cdkd diagnose`](cli-diagnose.md) looks up why one failed.
 
 ## Find your way
 

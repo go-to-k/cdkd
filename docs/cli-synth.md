@@ -165,6 +165,7 @@ the detail these flags share with `cdkd deploy`.
 ## Related
 
 - [`cdkd list`](cli-list.md): reads the same app and prints stack names
+- [`cdkd validate`](cli-validate.md): the problems that would stop a deploy
 - [`cdkd diff`](cli-diff.md): the synthesized template compared against cdkd state
 - [cdkd deploy: tuning](cli-deploy-tuning.md): `--strict` and `--ignore-errors` in full
 - [Output streams](cli-reference-output.md): the commands whose stdout you can pipe

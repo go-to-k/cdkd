@@ -443,6 +443,8 @@ every command.
 
 ## Related
 
+- [`cdkd validate`](cli-validate.md): the problems that would stop a deploy, before you run it
+- [`cdkd diagnose`](cli-diagnose.md): why a deploy failed
 - [Choose a Wait Mode](wait-modes.md): the same choice, summarized for a first read
 - [Roll Back a Failed Deploy](rollback.md): what the automatic rollback reverts when a deploy fails
 - [State Store](state-management.md): the lock's layout, TTL and renewal
